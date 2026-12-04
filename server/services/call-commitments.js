@@ -2583,11 +2583,17 @@ function matchesEmailAddressForQuote(callerEmail, targetEmail) {
   return levenshtein(aLocal, bLocal) <= 1;
 }
 
+function pushCallerEmails(confirmedByEmail, raw, confirmed) {
+  for (const email of extractEmailAddresses(raw)) {
+    if (confirmed || !confirmedByEmail.has(email)) confirmedByEmail.set(email, confirmed);
+  }
+}
+
 async function collectCallerEmails(conn, { customerId, call, leadIds = [] }) {
-  const raw = [];
+  const confirmedByEmail = new Map();
   if (customerId) {
     const cust = await conn("customers").where({ id: customerId }).whereNull("deleted_at").first("email");
-    if (cust?.email) raw.push(cust.email);
+    if (cust?.email) pushCallerEmails(confirmedByEmail, cust.email, true);
   }
   const sid = call?.twilio_call_sid || null;
   if (sid || leadIds.length) {
@@ -2598,36 +2604,65 @@ async function collectCallerEmails(conn, { customerId, call, leadIds = [] }) {
         if (sid) this.orWhere("twilio_call_sid", sid);
         if (leadIds.length) this.orWhereIn("id", leadIds);
       })
-      .select("email");
-    for (const l of leads) if (l?.email) raw.push(l.email);
+      .select("email", "twilio_call_sid", "created_at");
+    const callStartedAt = call?.created_at || null;
+    for (const l of leads) {
+      if (!l?.email) continue;
+      const confirmed = Boolean(sid && l.twilio_call_sid === sid && mintedByCall(l, { callStartedAt }));
+      pushCallerEmails(confirmedByEmail, l.email, confirmed);
+    }
   }
-  return [...new Set(raw.flatMap(extractEmailAddresses))];
+  return [...confirmedByEmail.entries()].map(([email, confirmed]) => ({ email, confirmed }));
 }
 
-function classifyRecipientMatch(callerEmails, msg) {
-  const toAddrs = parseEmailSnapshotAddresses(msg.recipient_email_snapshot);
-  const ccAddrs = parseEmailSnapshotAddresses(msg.cc_email_snapshot);
-  let best = null;
-  for (const [channel, addrs] of [['to', toAddrs], ['cc', ccAddrs]]) {
+function matchMessageRecipients(callerEntries, msg) {
+  const channels = [
+    ['to', parseEmailSnapshotAddresses(msg.recipient_email_snapshot)],
+    ['cc', parseEmailSnapshotAddresses(msg.cc_email_snapshot)],
+  ];
+  const matches = [];
+  for (const [channel, addrs] of channels) {
     for (const target of addrs) {
-      for (const caller of callerEmails) {
-        if (!matchesEmailAddressForQuote(caller, target)) continue;
-        const fuzzy = caller !== target;
-        // Exact To beats exact CC; exact beats fuzzy.
-        if (!best || (best.fuzzy && !fuzzy) || (best.fuzzy === fuzzy && best.channel === 'cc' && channel === 'to')) {
-          best = { channel, addr: target, fuzzy };
+      for (const entry of callerEntries) {
+        if (matchesEmailAddressForQuote(entry.email, target)) {
+          matches.push({ channel, addr: target, fuzzy: entry.email !== target, confirmed: entry.confirmed });
         }
       }
+    }
+  }
+  return matches;
+}
+
+const WEBHOOK_DELIVERED_EVENTS = new Set(['delivered', 'open', 'click']);
+const WEBHOOK_BOUNCED_EVENTS = new Set(['bounce', 'blocked', 'dropped', 'spamreport']);
+const EMAIL_DELIVERED_STATUSES = new Set(['delivered', 'opened', 'clicked']);
+const EMAIL_BOUNCED_STATUSES = new Set(['bounced', 'bounce', 'dropped', 'blocked']);
+const EMAIL_PRE_SEND_STATUSES = new Set(['draft', 'queued', 'cancelled', 'suppressed']);
+
+function isVerifiedRecipientDelivery(msg, m, eventsByMsgEmail) {
+  const pid = msg.provider_message_id;
+  const ev = pid ? eventsByMsgEmail.get(`${pid}|${m.addr}`) : null;
+  if (ev?.bounced) return false;
+  if (m.channel === 'cc') return Boolean(pid && ev?.delivered);
+  const msgStatus = String(msg.status || '').toLowerCase();
+  if (EMAIL_BOUNCED_STATUSES.has(msgStatus)) return false;
+  return Boolean((pid && ev?.delivered) || EMAIL_DELIVERED_STATUSES.has(msgStatus));
+}
+
+function pickBestVerifiedMatch(msg, matches, eventsByMsgEmail) {
+  let best = null;
+  for (const m of matches) {
+    if (!isVerifiedRecipientDelivery(msg, m, eventsByMsgEmail)) continue;
+    const hintOnly = Boolean(m.fuzzy || !m.confirmed);
+    if (!best || (best.hintOnly && !hintOnly) || (best.hintOnly === hintOnly && best.match.channel === 'cc' && m.channel === 'to')) {
+      best = { msg, match: m, hintOnly };
     }
   }
   return best;
 }
 
-const WEBHOOK_DELIVERED_EVENTS = new Set(['delivered', 'open', 'click']);
-const WEBHOOK_BOUNCED_EVENTS = new Set(['bounce', 'blocked', 'dropped', 'spamreport']);
-
-async function filterVerifiedEmailMatches(conn, matches) {
-  const providerIds = [...new Set(matches.map((m) => m.msg.provider_message_id).filter(Boolean))];
+async function filterVerifiedEmailMatches(conn, candidates) {
+  const providerIds = [...new Set(candidates.map((c) => c.msg.provider_message_id).filter(Boolean))];
   const eventsByMsgEmail = new Map();
   if (providerIds.length) {
     const evRows = await conn("sendgrid_webhook_events")
@@ -2642,29 +2677,25 @@ async function filterVerifiedEmailMatches(conn, matches) {
       eventsByMsgEmail.set(k, cur);
     }
   }
-  return matches.filter(({ msg, match }) => {
-    const pid = msg.provider_message_id;
-    const ev = pid ? eventsByMsgEmail.get(`${pid}|${match.addr}`) : null;
-    if (ev?.bounced) return false;
-    if (match.channel === 'cc') return Boolean(pid && ev?.delivered);
-    return true;
-  });
+  return candidates.map(({ msg, matches }) => pickBestVerifiedMatch(msg, matches, eventsByMsgEmail)).filter(Boolean);
 }
 
 const EMAIL_CANDIDATE_PAGE = 200;
 
-async function loadMatchedQuoteEmails(conn, callerEmails, { after, until }) {
-  const prefilterTokens = [...new Set(callerEmails.map((e) => {
+async function loadMatchedQuoteEmails(conn, callerEntries, { after, until }) {
+  const prefilterTokens = [...new Set(callerEntries.map(({ email: e }) => {
     const domain = e.slice(e.lastIndexOf('@') + 1);
     return FREE_EMAIL_DOMAINS.has(domain) ? e : `@${domain}`;
   }).filter(Boolean))];
   if (!prefilterTokens.length) return [];
-  const matched = [];
+  const { DELIVERY_TEMPLATE_KEYS } = require('./estimate-emailed-service-name');
+  const candidates = [];
   let cursor = null;
   for (;;) {
     const page = await conn("email_messages")
-      .where("template_key", "estimate.delivery")
-      .whereIn("status", PROVIDER_ACCEPTED)
+      .whereIn("template_key", DELIVERY_TEMPLATE_KEYS())
+      .whereNotNull("status")
+      .whereNotIn("status", [...EMAIL_PRE_SEND_STATUSES])
       .whereNotNull("estimate_id")
       .where("sent_at", ">", after)
       .modify((b) => { if (until) b.where("sent_at", "<=", until); })
@@ -2678,35 +2709,22 @@ async function loadMatchedQuoteEmails(conn, callerEmails, { after, until }) {
       })
       .orderBy([{ column: "sent_at", order: "asc" }, { column: "id", order: "asc" }])
       .limit(EMAIL_CANDIDATE_PAGE)
-      .select("id", "estimate_id", "sent_at", "provider_message_id", "recipient_email_snapshot", "cc_email_snapshot");
+      .select("id", "estimate_id", "sent_at", "status", "provider_message_id", "recipient_email_snapshot", "cc_email_snapshot");
     for (const msg of page) {
-      const match = classifyRecipientMatch(callerEmails, msg);
-      if (match) matched.push({ msg, match });
+      const matches = matchMessageRecipients(callerEntries, msg);
+      if (matches.length) candidates.push({ msg, matches });
     }
-    if (page.length < EMAIL_CANDIDATE_PAGE || matched.length >= ASSOCIATION_CANDIDATE_LIMIT) break;
+    if (page.length < EMAIL_CANDIDATE_PAGE || candidates.length >= ASSOCIATION_CANDIDATE_LIMIT) break;
     const last = page[page.length - 1];
     cursor = { at: new Date(last.sent_at).toISOString(), id: last.id };
   }
-  return filterVerifiedEmailMatches(conn, matched);
+  return filterVerifiedEmailMatches(conn, candidates);
 }
 
-// Delivered estimate email (To or CC) matching the caller's email on file (including
-// a 1-char local-part typo on a corporate domain, returned as hint_only), vetted against
-// the promise's asked service lines.
-async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, associated }, accept = null) {
-  const { after, until } = associated;
-  const callerEmails = await collectCallerEmails(conn, { customerId, call, leadIds });
-  if (!callerEmails.length) return null;
-  const verified = await loadMatchedQuoteEmails(conn, callerEmails, { after, until });
-  if (!verified.length) return null;
-  const estIds = [...new Set(verified.map((v) => String(v.msg.estimate_id)))];
-  const estRows = await conn("estimates")
-    .whereIn("id", estIds)
-    .select(...HANDOFF_COLS(conn), "service_interest", "estimate_data");
-  const estById = new Map(estRows.map((r) => [String(r.id), r]));
+function selectCoveringEmailHit(items, estById, accept) {
   const orderedEsts = [];
   const firstMatchByEstId = new Map();
-  for (const v of verified) {
+  for (const v of items) {
     const eid = String(v.msg.estimate_id);
     const est = estById.get(eid);
     if (!est || firstMatchByEstId.has(eid)) continue;
@@ -2719,7 +2737,27 @@ async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, assoc
     : orderedEsts[0];
   if (!chosen) return null;
   const hit = firstMatchByEstId.get(String(chosen.id));
-  return { id: chosen.id, at: hit.msg.sent_at, fuzzy: hit.match.fuzzy };
+  return { id: chosen.id, at: hit.msg.sent_at };
+}
+
+// Delivered estimate email (To or CC) matching the caller's email on file (including
+// a 1-char local-part typo on a corporate domain, returned as hint_only), vetted against
+// the promise's asked service lines.
+async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, associated }, accept = null) {
+  const { after, until } = associated;
+  const callerEntries = await collectCallerEmails(conn, { customerId, call, leadIds });
+  if (!callerEntries.length) return null;
+  const verified = await loadMatchedQuoteEmails(conn, callerEntries, { after, until });
+  if (!verified.length) return null;
+  const estIds = [...new Set(verified.map((v) => String(v.msg.estimate_id)))];
+  const estRows = await conn("estimates")
+    .whereIn("id", estIds)
+    .select(...HANDOFF_COLS(conn), "service_interest", "estimate_data");
+  const estById = new Map(estRows.map((r) => [String(r.id), r]));
+  const exact = selectCoveringEmailHit(verified.filter((v) => !v.hintOnly), estById, accept);
+  if (exact) return { ...exact, hintOnly: false };
+  const hinted = selectCoveringEmailHit(verified, estById, accept);
+  return hinted ? { ...hinted, hintOnly: true } : null;
 }
 
 async function resolveSendEstimate(ctx) {
@@ -2771,7 +2809,7 @@ async function resolveSendEstimate(ctx) {
     },
     async () => {
       const est = await estimateEmailDeliveredTo(conn, ctx, await vet());
-      return est ? { kind: "estimate_sent", record_type: "estimate", record_id: est.id, matched_at: est.at, strength: "association", basis: `estimate_email_or_cc_delivered_within_${ASSOCIATION_WINDOW_DAYS}_days`, ...(est.fuzzy ? { hint_only: true } : {}) } : null;
+      return est ? { kind: "estimate_sent", record_type: "estimate", record_id: est.id, matched_at: est.at, strength: "association", basis: `estimate_email_or_cc_delivered_within_${ASSOCIATION_WINDOW_DAYS}_days`, ...(est.hintOnly ? { hint_only: true } : {}) } : null;
     },
   ]);
 }

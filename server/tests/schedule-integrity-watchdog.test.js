@@ -1683,10 +1683,17 @@ describe('unpricedSeriesAlerts customer names and payment_pending annual prepay 
       service_date: '2026-08-10',
     });
     const customerNames = new Map([['cust-pp-1', 'Jordan Example']]);
+    const termEntry = {
+      invoice_number: 'WPC-2026-9901',
+      total: '492.00',
+      invoice_status: 'draft',
+      coverage_service_type: 'Quarterly Pest Control Service',
+      term_start: '2026-08-01',
+      term_end: '2027-07-31',
+    };
     const pendingPrepayMap = {
-      byTerm: new Map(),
-      byEstimate: new Map([['est-pp-1', { invoice_number: 'WPC-2026-9901', total: '492.00', invoice_status: 'draft', coverage_service_type: 'Quarterly Pest Control Service' }]]),
-      byCustomer: new Map([['cust-pp-1', { invoice_number: 'WPC-2026-9901', total: '492.00', invoice_status: 'draft', coverage_service_type: 'Quarterly Pest Control Service' }]]),
+      byTerm: new Map([['term-pp-1', termEntry]]),
+      byEstimate: new Map([['est-pp-1', termEntry]]),
     };
     const [prepayAlert] = unpricedSeriesAlerts({
       upcomingByRoot: new Map([['ss-prepay-1', row]]),
@@ -1703,9 +1710,9 @@ describe('unpricedSeriesAlerts customer names and payment_pending annual prepay 
     expect(prepayAlert[2]).toContain('Jordan Example selected Annual Prepay, but prepay invoice WPC-2026-9901 ($492.00) is still draft');
     expect(prepayAlert[2]).toContain('will close at $0 unless the prepay invoice is paid or the visit is priced first');
 
-    // Mismatched source_estimate_id does NOT fall back to byCustomer
-    const [mismatchEstAlert] = unpricedSeriesAlerts({
-      upcomingByRoot: new Map([['ss-prepay-1', { ...row, source_estimate_id: 'est-other' }]]),
+    // Recurring parent estimate linkage also attaches when term covers visit
+    const [parentLinkedAlert] = unpricedSeriesAlerts({
+      upcomingByRoot: new Map([['ss-prepay-1', { ...row, source_estimate_id: null, parent_source_estimate_id: 'est-pp-1' }]]),
       overdueByRoot: new Map(),
       completedByRoot: new Map(),
       bellSince: new Map(),
@@ -1714,11 +1721,37 @@ describe('unpricedSeriesAlerts customer names and payment_pending annual prepay 
       customerNames,
       pendingPrepayMap,
     });
-    expect(mismatchEstAlert[1]).toBe('Jordan Example — Recurring Quarterly Pest Control Service has no price — next visit 2026-08-10');
+    expect(parentLinkedAlert[1]).toBe('Jordan Example — Annual prepay unpaid — Quarterly Pest Control Service on 2026-08-10');
 
-    // Null source_estimate_id checks byCustomer coverage_service_type match before attaching
-    const [wrongCovAlert] = unpricedSeriesAlerts({
+    // Unlinked visit (neither annual_prepay_term_id nor source_estimate_id) never guesses by customer
+    const [unlinkedAlert] = unpricedSeriesAlerts({
       upcomingByRoot: new Map([['ss-prepay-1', { ...row, source_estimate_id: null }]]),
+      overdueByRoot: new Map(),
+      completedByRoot: new Map(),
+      bellSince: new Map(),
+      episodes: true,
+      now: NOW,
+      customerNames,
+      pendingPrepayMap,
+    });
+    expect(unlinkedAlert[1]).toBe('Jordan Example — Recurring Quarterly Pest Control Service has no price — next visit 2026-08-10');
+
+    // Out-of-term visit date keeps generic warning
+    const [outOfWindowAlert] = unpricedSeriesAlerts({
+      upcomingByRoot: new Map([['ss-prepay-1', { ...row, service_date: '2027-09-01' }]]),
+      overdueByRoot: new Map(),
+      completedByRoot: new Map(),
+      bellSince: new Map(),
+      episodes: true,
+      now: NOW,
+      customerNames,
+      pendingPrepayMap,
+    });
+    expect(outOfWindowAlert[1]).toBe('Jordan Example — Recurring Quarterly Pest Control Service has no price — next visit 2027-09-01');
+
+    // Coverage service-type mismatch keeps generic warning even with matching estimate link
+    const [wrongCovAlert] = unpricedSeriesAlerts({
+      upcomingByRoot: new Map([['ss-prepay-1', row]]),
       overdueByRoot: new Map(),
       completedByRoot: new Map(),
       bellSince: new Map(),
@@ -1727,23 +1760,10 @@ describe('unpricedSeriesAlerts customer names and payment_pending annual prepay 
       customerNames,
       pendingPrepayMap: {
         byTerm: new Map(),
-        byEstimate: new Map(),
-        byCustomer: new Map([['cust-pp-1', { invoice_number: 'WPC-2026-9902', total: '600.00', invoice_status: 'draft', coverage_service_type: 'Lawn Care' }]]),
+        byEstimate: new Map([['est-pp-1', { ...termEntry, coverage_service_type: 'Lawn Care' }]]),
       },
     });
     expect(wrongCovAlert[1]).toBe('Jordan Example — Recurring Quarterly Pest Control Service has no price — next visit 2026-08-10');
-
-    const [rightCovAlert] = unpricedSeriesAlerts({
-      upcomingByRoot: new Map([['ss-prepay-1', { ...row, source_estimate_id: null }]]),
-      overdueByRoot: new Map(),
-      completedByRoot: new Map(),
-      bellSince: new Map(),
-      episodes: true,
-      now: NOW,
-      customerNames,
-      pendingPrepayMap,
-    });
-    expect(rightCovAlert[1]).toBe('Jordan Example — Annual prepay unpaid — Quarterly Pest Control Service on 2026-08-10');
 
     const [plainNamedAlert] = unpricedSeriesAlerts({
       upcomingByRoot: new Map([['ss-prepay-1', row]]),

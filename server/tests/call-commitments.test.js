@@ -1456,6 +1456,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       leadRows = [],
       callerEmail = 'alex.taylor@acme-builders.invalid',
       askedCategory = 'termite',
+      specificServiceName = null,
       onLeadsQuery = null,
     } = {}) {
       const conn = jest.fn((table) => {
@@ -1497,16 +1498,22 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
               return {
                 v2_extraction_status: 'valid',
                 processing_generation: 1,
-                ai_extraction_enriched: { service_request: { primary_service_category: askedCategory } },
+                ai_extraction_enriched: {
+                  service_request: {
+                    primary_service_category: askedCategory,
+                    ...(specificServiceName ? { specific_service_name: specificServiceName } : {}),
+                  },
+                },
               };
             }
             return null;
           }),
           then: (res, rej) => Promise.resolve(
-            table === 'email_messages' ? emailMsgs
-              : table === 'sendgrid_webhook_events' ? webhookEvents
-                : (table === 'estimates' && isByEstId) ? estimates
-                  : [],
+            table === 'leads' ? leadRows
+              : table === 'email_messages' ? emailMsgs
+                : table === 'sendgrid_webhook_events' ? webhookEvents
+                  : (table === 'estimates' && isByEstId) ? estimates
+                    : [],
           ).then(res, rej),
         };
         return q;
@@ -1533,6 +1540,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       id: 'em-cc-1',
       estimate_id: 'est-cc-1',
       sent_at: sentAt,
+      status: 'delivered',
       provider_message_id: 'sg-cc-1',
       recipient_email_snapshot: 'colleague@acme-builders.invalid',
       cc_email_snapshot: JSON.stringify(['alex.taylor@acme-builders.invalid']),
@@ -1543,6 +1551,14 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       email: 'alex.taylor@acme-builders.invalid',
       event_type: 'delivered',
     };
+
+    // Shares the canonical delivery template set (delivery + proposal_delivery + updated)
+    const { DELIVERY_TEMPLATE_KEYS } = require('../services/estimate-emailed-service-name');
+    expect(DELIVERY_TEMPLATE_KEYS()).toEqual(expect.arrayContaining([
+      'estimate.delivery',
+      'estimate.proposal_delivery',
+      'estimate.updated_delivery',
+    ]));
 
     // Exact CC match with delivered SendGrid webhook -> closes send_estimate without hint_only
     const exactProof = await resolveFulfillment(
@@ -1557,6 +1573,83 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       matched_at: sentAt,
       strength: 'association',
       basis: 'estimate_email_or_cc_delivered_within_14_days',
+    });
+
+    // Primary To bounced (email_messages.status = 'bounced'), but CC delivered in SendGrid -> STILL closes on CC
+    const bouncedPrimaryDeliveredCc = await resolveFulfillment(
+      makeEmailConn({
+        emailMsgs: [{ ...ccMsg, status: 'bounced' }],
+        estimates: [termiteEst],
+        webhookEvents: [
+          { message_id: 'sg-cc-1', email: 'colleague@acme-builders.invalid', event_type: 'bounce' },
+          ccDeliveredEvent,
+        ],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send pre-slab Termidor quote' },
+      call,
+    );
+    expect(bouncedPrimaryDeliveredCc).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-cc-1',
+      matched_at: sentAt,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+    });
+
+    // Primary To match with status = 'sent' and NO delivery webhook -> rejected (must wait for delivery confirmation)
+    const toSentOnlyMsg = {
+      ...ccMsg,
+      status: 'sent',
+      recipient_email_snapshot: 'alex.taylor@acme-builders.invalid',
+      cc_email_snapshot: null,
+    };
+    expect(await resolveFulfillment(
+      makeEmailConn({ emailMsgs: [toSentOnlyMsg], estimates: [termiteEst], webhookEvents: [] }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send quote' },
+      call,
+    )).toBeNull();
+
+    // Primary To match with status = 'delivered' (and no bounce) -> closes
+    expect(await resolveFulfillment(
+      makeEmailConn({ emailMsgs: [{ ...toSentOnlyMsg, status: 'delivered' }], estimates: [termiteEst], webhookEvents: [] }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send quote' },
+      call,
+    )).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-cc-1',
+      matched_at: sentAt,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+    });
+
+    // Reused lead email (created before call) -> stays hint_only: true instead of auto-closing
+    const reusedLeadProof = await resolveFulfillment(
+      makeEmailConn({
+        callerEmail: '',
+        emailMsgs: [ccMsg],
+        estimates: [termiteEst],
+        webhookEvents: [ccDeliveredEvent],
+        leadRows: [{
+          id: 'lead-old-1',
+          email: 'alex.taylor@acme-builders.invalid',
+          twilio_call_sid: 'CAcc1',
+          created_at: new Date('2026-12-01T00:00:00.000Z'),
+          estimate_id: null,
+        }],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send quote' },
+      call,
+    );
+    expect(reusedLeadProof).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-cc-1',
+      matched_at: sentAt,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+      hint_only: true,
     });
 
     // 1-char corporate typo CC match with delivered webhook -> hint_only: true (surfaces hint, does not auto-close)
@@ -1575,6 +1668,52 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       record_type: 'estimate',
       record_id: 'est-cc-1',
       matched_at: sentAt,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+      hint_only: true,
+    });
+
+    // Multi-service promise: fuzzy pest CC + exact lawn CC must remain hint_only (exact lawn does not strip fuzzy flag)
+    const sentAt2 = new Date('2026-12-03T20:56:00.000Z');
+    const pestEst = { ...termiteEst, id: 'est-ms-pest', service_interest: 'Pest Control', estimate_data: { result: { results: { pest: { ann: 400 } } } } };
+    const lawnEst = { ...termiteEst, id: 'est-ms-lawn', sent_at: sentAt2, handed_off_at: sentAt2, first_handed_off_at: sentAt2, delivered_at_history: [sentAt2.toISOString()], service_interest: 'Lawn Care', estimate_data: { result: { results: { lawn: { ann: 900 } } } } };
+    const fuzzyPestMsg = {
+      id: 'em-ms-1',
+      estimate_id: 'est-ms-pest',
+      sent_at: sentAt,
+      status: 'delivered',
+      provider_message_id: 'sg-ms-1',
+      recipient_email_snapshot: 'colleague@acme-builders.invalid',
+      cc_email_snapshot: JSON.stringify(['alex.taylo@acme-builders.invalid']),
+    };
+    const exactLawnMsg = {
+      id: 'em-ms-2',
+      estimate_id: 'est-ms-lawn',
+      sent_at: sentAt2,
+      status: 'delivered',
+      provider_message_id: 'sg-ms-2',
+      recipient_email_snapshot: 'colleague@acme-builders.invalid',
+      cc_email_snapshot: JSON.stringify(['alex.taylor@acme-builders.invalid']),
+    };
+    const multiProof = await resolveFulfillment(
+      makeEmailConn({
+        askedCategory: 'bundled_waveguard',
+        specificServiceName: 'Pest Control + Lawn Care',
+        emailMsgs: [fuzzyPestMsg, exactLawnMsg],
+        estimates: [pestEst, lawnEst],
+        webhookEvents: [
+          { message_id: 'sg-ms-1', email: 'alex.taylo@acme-builders.invalid', event_type: 'delivered' },
+          { message_id: 'sg-ms-2', email: 'alex.taylor@acme-builders.invalid', event_type: 'delivered' },
+        ],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send pest and lawn quotes' },
+      call,
+    );
+    expect(multiProof).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-ms-lawn',
+      matched_at: sentAt2,
       strength: 'association',
       basis: 'estimate_email_or_cc_delivered_within_14_days',
       hint_only: true,

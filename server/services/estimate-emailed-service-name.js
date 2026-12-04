@@ -144,4 +144,4 @@ async function emailedServiceName(estimate, todayLabel) {
   }
 }
 
-module.exports = { serviceNameFromSummary, emailedServiceName };
+module.exports = { serviceNameFromSummary, emailedServiceName, DELIVERY_TEMPLATE_KEYS };
