@@ -48,7 +48,7 @@ const CORE_CHECKS = [
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const normalizeTargetUrl = (raw) => { const u = new URL(raw); u.hash = ''; return u.toString(); };
-const withProbeGclid = (raw) => { const u = new URL(raw); if (!u.searchParams.has('gclid')) u.searchParams.set('gclid', PROBE_GCLID); return u.toString(); };
+const withProbeGclid = (raw) => { const u = new URL(raw); if (!u.searchParams.get('gclid')) u.searchParams.set('gclid', PROBE_GCLID); return u.toString(); };
 const isEnabledEnum = (val, enumTbl) => val === 'ENABLED' || (typeof val === 'number' && (enumTbl?.[val] === 'ENABLED' || val === 2));
 
 function requiredMarkers() {
@@ -85,32 +85,33 @@ function adRowUrls(row, { groupStatus, urlList }) {
   return out;
 }
 
+function settleDiscovery(result, mapRow) {
+  if (result.status === 'rejected') return { urls: [], truncated: false, error: errorText(result.reason) };
+  const rows = result.value || [];
+  return { urls: rows.slice(0, MAX_DISCOVERY_ROWS).flatMap(mapRow), truncated: rows.length > MAX_DISCOVERY_ROWS, error: null };
+}
+
 async function discoverAdUrls(customer) {
   if (!customer) return { urls: [], incomplete: true, fatal: false, error: 'Google Ads client not configured' };
-  try {
-    const [adRows, assetRows] = await Promise.all([
-      customer.query(`SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.ad.final_urls, ad_group_ad.ad.final_mobile_urls
-        FROM ad_group_ad WHERE campaign.status != 'REMOVED' AND ad_group.status != 'REMOVED' AND ad_group_ad.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`),
-      customer.query(`SELECT campaign.status, asset_group.status, asset_group.final_urls, asset_group.final_mobile_urls
-        FROM asset_group WHERE campaign.status != 'REMOVED' AND asset_group.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`),
-    ]);
-    const truncated = (adRows || []).length > MAX_DISCOVERY_ROWS || (assetRows || []).length > MAX_DISCOVERY_ROWS;
-    const urls = [
-      ...(adRows || []).slice(0, MAX_DISCOVERY_ROWS).flatMap((row) => adRowUrls(row, {
-        groupStatus: isEnabledEnum(row.ad_group?.status, enums.AdGroupStatus) && isEnabledEnum(row.ad_group_ad?.status, enums.AdGroupAdStatus),
-        urlList: [...(row.ad_group_ad?.ad?.final_urls || []), ...(row.ad_group_ad?.ad?.final_mobile_urls || [])],
-      })),
-      ...(assetRows || []).slice(0, MAX_DISCOVERY_ROWS).flatMap((row) => adRowUrls(row, {
-        groupStatus: isEnabledEnum(row.asset_group?.status, enums.AssetGroupStatus),
-        urlList: [...(row.asset_group?.final_urls || []), ...(row.asset_group?.final_mobile_urls || [])],
-      })),
-    ];
-    return { urls, incomplete: truncated, fatal: false, error: truncated ? `Google Ads ad list exceeded ${MAX_DISCOVERY_ROWS} rows` : null };
-  } catch (err) {
-    const msg = errorText(err);
-    logger.warn(`[paid-page-health] Google Ads discovery failed: ${msg}`);
-    return { urls: [], incomplete: true, fatal: true, error: msg };
-  }
+  const [adRes, assetRes] = await Promise.allSettled([
+    customer.query(`SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.ad.final_urls, ad_group_ad.ad.final_mobile_urls
+      FROM ad_group_ad WHERE campaign.status != 'REMOVED' AND ad_group.status != 'REMOVED' AND ad_group_ad.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`),
+    customer.query(`SELECT campaign.status, asset_group.status, asset_group.final_urls, asset_group.final_mobile_urls
+      FROM asset_group WHERE campaign.status != 'REMOVED' AND asset_group.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`),
+  ]);
+  const adPart = settleDiscovery(adRes, (row) => adRowUrls(row, {
+    groupStatus: isEnabledEnum(row.ad_group?.status, enums.AdGroupStatus) && isEnabledEnum(row.ad_group_ad?.status, enums.AdGroupAdStatus),
+    urlList: [...(row.ad_group_ad?.ad?.final_urls || []), ...(row.ad_group_ad?.ad?.final_mobile_urls || [])],
+  }));
+  const assetPart = settleDiscovery(assetRes, (row) => adRowUrls(row, {
+    groupStatus: isEnabledEnum(row.asset_group?.status, enums.AssetGroupStatus),
+    urlList: [...(row.asset_group?.final_urls || []), ...(row.asset_group?.final_mobile_urls || [])],
+  }));
+  const errors = [adPart.error, assetPart.error].filter(Boolean);
+  if (errors.length) logger.warn(`[paid-page-health] Google Ads discovery failed: ${errors.join('; ')}`);
+  const truncated = adPart.truncated || assetPart.truncated;
+  const error = errors.join('; ') || (truncated ? `Google Ads ad list exceeded ${MAX_DISCOVERY_ROWS} rows` : null);
+  return { urls: [...adPart.urls, ...assetPart.urls], incomplete: Boolean(errors.length || truncated), fatal: errors.length > 0, error };
 }
 
 function mergeTargets(discovered) {
@@ -354,9 +355,9 @@ async function runPaidPageHealth({
     results: finalResults.map(({ id, tier, source, status, hops, finalUrl, issues }) => ({ url: id, tier, source, status, hops, finalUrl, issues })),
   };
   await saveHealthSnapshot(SETTINGS_KEY, 'Latest morning paid-page and redirect health check', snapshot);
-  const checkedUrls = new Set(targets.map((t) => t.id));
-  const activeAlert = await applyActiveAlert(activeFailures, now, { incomplete: discovery.incomplete, checkedUrls });
-  const pausedPrior = discovery.incomplete ? await preservedUncheckedKeys(db, PAUSED_KEY, checkedUrls, 'paused-page:') : { keys: [], knownPrior: true };
+  const passedUrls = new Set(finalResults.filter((r) => !r.issues.length).map((r) => r.id));
+  const activeAlert = await applyActiveAlert(activeFailures, now, { incomplete: discovery.incomplete, checkedUrls: passedUrls });
+  const pausedPrior = discovery.incomplete ? await preservedUncheckedKeys(db, PAUSED_KEY, passedUrls, 'paused-page:') : { keys: [], knownPrior: true };
   const pausedDigest = await syncEngineeringDigest({
     key: PAUSED_KEY, subject: 'FIX: paused ad landing pages need a look', ...composePausedDigest(pausedFailures, pausedPrior.keys),
     resolvedBy: 'paid-page-health:clean-run', preserveOnEmpty: discovery.incomplete && !pausedPrior.knownPrior,

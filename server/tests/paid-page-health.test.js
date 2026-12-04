@@ -262,6 +262,36 @@ test('covers malformed ad URLs, Performance Max asset_group URLs, portal SPA she
     : []));
   await runPaidPageHealth({ now: NOW, fetchImpl: healthyFetch(), sleepImpl: instantSleep, customer: null, recheckDelayMs: 0 });
   expect(Episodes.closeAdminAlertKeys).toHaveBeenCalledTimes(1);
+
+  // 5. Empty ?gclid= is replaced with PROBE_GCLID; partial discovery keeps successful query URLs and keeps failing prior active alert
+  const emptyGclidRes = await _private.checkUrl({ id: 'eg', url: 'https://wavespestcontrol.com/pest-control?gclid=', tier: 'active' }, {
+    fetchImpl: jest.fn(async (u) => (new URL(u).pathname === '/pest-control'
+      ? redirResp('https://www.wavespestcontrol.com/pest-control/')
+      : okResp())),
+  });
+  expect(emptyGclidRes.issues).toEqual(['redirect stripped gclid']);
+
+  jest.clearAllMocks();
+  const partialCustomer = {
+    query: jest.fn(async (sql) => {
+      if (sql.includes('FROM asset_group')) throw new Error('ASSET_GROUP_ERR');
+      return [{ campaign: { status: 2 }, ad_group: { status: 2 }, ad_group_ad: { status: 2, ad: { final_urls: ['https://www.wavespestcontrol.com/cockroach-control/'], final_mobile_urls: [] } } }];
+    }),
+  };
+  const partial = await _private.discoverAdUrls(partialCustomer);
+  expect(partial.incomplete).toBe(true);
+  expect(partial.fatal).toBe(true);
+  expect(partial.urls).toHaveLength(1);
+
+  // Prior active alert on a paused core page that STILL fails during incomplete discovery stays open
+  jest.clearAllMocks();
+  Episodes.openAdminAlertMetadata.mockImplementation(async (_conn, key) => (key === ACTIVE_KEY
+    ? [{ dedupeKey: ACTIVE_KEY, itemKeys: ['page:https://www.wavespestcontrol.com/cockroach-control/'] }]
+    : []));
+  const failingCore = healthyFetch({ 'https://www.wavespestcontrol.com/cockroach-control/': () => okResp('down', 500) });
+  await runPaidPageHealth({ now: NOW, fetchImpl: failingCore, sleepImpl: instantSleep, customer: null, recheckDelayMs: 0 });
+  expect(Episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+  expect(Episodes.raiseAdminAlertWithReopen).toHaveBeenCalledTimes(1);
 });
 
 test('total egress failure aborts without touching alerts or closing prior bells', async () => {
