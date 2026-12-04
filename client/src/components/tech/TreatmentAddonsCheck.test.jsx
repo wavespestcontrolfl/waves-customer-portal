@@ -91,4 +91,42 @@ describe('Required Treatment Add-On Check (Same-Driveway PR 1C)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/reload before closing/i);
     expect(screen.getByTestId('hold').textContent).toMatch(/reload before closing/i);
   });
+
+  it('enforces CompletionPanel hold and preserves structured generated reports when applying outcomes', () => {
+    const captured = vi.fn();
+    function PanelHarness() {
+      const check = useTreatmentAddonsCheck([addons[0]]);
+      return (
+        <>
+          <TreatmentAddonsSection check={check} />
+          <div data-testid="panel-hold">{check.completionPanelHold({ quickComplete: false, isIncompleteVisit: false })}</div>
+          <div data-testid="skip-hold">{check.completionPanelHold({ quickComplete: true, isIncompleteVisit: false })}</div>
+          <button
+            type="button"
+            onClick={() => {
+              const structured = check.applyToCompletionBody({ aiReportUsed: true, technicianNotes: 'WHAT WE FOUND\nClear.\n\nWHAT WE DID\nTreated.' });
+              const raw = check.applyToCompletionBody({ aiReportUsed: false, technicianNotes: 'Perimeter done.' });
+              captured({ structured, raw, aiInput: check.appendTo('Base notes.') });
+            }}
+          >
+            Apply
+          </button>
+        </>
+      );
+    }
+    render(<PanelHarness />);
+    expect(screen.getByTestId('panel-hold').textContent).toMatch(/Confirm Termite Bait Station/);
+    expect(screen.getByTestId('skip-hold').textContent).toBe('');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    fireEvent.change(screen.getByLabelText('Treatment note for Termite Bait Station'), { target: { value: '12 stations checked' } });
+    expect(screen.getByTestId('panel-hold').textContent).toBe('');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    const { structured, raw, aiInput } = captured.mock.calls[0][0];
+    expect(structured.technicianNotes).toBe('WHAT WE FOUND\nClear.\n\nWHAT WE DID\nTreated.');
+    expect(structured.treatmentAddonOutcomes).toHaveLength(1);
+    expect(raw.technicianNotes).toBe('Perimeter done.\nTermite Bait Station: 12 stations checked');
+    expect(aiInput).toBe('Base notes.\nTermite Bait Station: 12 stations checked');
+  });
 });

@@ -3,6 +3,7 @@
 import { useCallback, useState } from 'react';
 
 const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard\s+(?:membership|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
+const STRUCTURED_REPORT_HEADING_RE = /^\s*(?:WHAT WE FOUND|WHAT WE DID|WHAT TO EXPECT|TODAY['’]S|FINDINGS|TREATMENT|RECOMMENDATIONS|SERVICE SUMMARY)\s*[:\n]/im;
 const isTreatmentAddonRow = (a) => {
   const key = String(a?.serviceKey || a?.service_key_snapshot || '').trim();
   const name = String(a?.serviceName || a?.service_name || '').trim();
@@ -66,13 +67,18 @@ export function useTreatmentAddonsCheck(addons, unavailable = false) {
       ...(notDoneTreatmentAddons.length ? { notDoneTreatmentAddons } : {}),
     };
   }, [list, answers]);
+  const appendTo = useCallback((note) => (list.length ? appendTreatmentAddonsToNote(note, list, answers) : (note || '')), [list, answers]);
+  const completionPanelHold = useCallback(({ quickComplete = false, isIncompleteVisit = false } = {}) => (
+    (quickComplete || isIncompleteVisit) ? '' : treatmentAddonsHoldReason(list, answers, unavailable)
+  ), [list, answers, unavailable]);
   const applyToCompletionBody = useCallback((body) => {
     if (!body || !list.length) return body;
-    body.technicianNotes = appendTreatmentAddonsToNote(body.technicianNotes, list, answers);
+    const structured = body.aiReportUsed === true || STRUCTURED_REPORT_HEADING_RE.test(String(body.technicianNotes || ''));
+    if (!structured) body.technicianNotes = appendTreatmentAddonsToNote(body.technicianNotes, list, answers);
     Object.assign(body, notDoneField());
     return body;
   }, [list, answers, notDoneField]);
-  return { addons: list, unavailable, answers, setAnswer, holdReason, withNote, notDoneField, applyToCompletionBody };
+  return { addons: list, unavailable, answers, setAnswer, holdReason, withNote, appendTo, completionPanelHold, notDoneField, applyToCompletionBody };
 }
 
 export function TreatmentAddonsSection({ check, locked = false }) {

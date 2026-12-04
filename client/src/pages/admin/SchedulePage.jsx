@@ -17346,7 +17346,7 @@ export function CompletionPanel({
             timeZone: "America/New_York",
           })
         : "",
-      serviceNotes: groundingNotes(),
+      serviceNotes: addonCheck.appendTo(groundingNotes()),
       productsApplied,
       areasServiced: completionAreasServiced,
       actionsCompleted,
@@ -18416,6 +18416,7 @@ export function CompletionPanel({
       return;
     }
     const specialtyPrecheckAlert = [
+      addonCheck.completionPanelHold({ quickComplete, isIncompleteVisit: visitOutcome === "incomplete" }),
       exclusiveProtocolProductConflict(
         activeSelectedLabels(selectedProtocolActionLabels),
         specialtyProtocolActions,
