@@ -144,7 +144,8 @@ function lawnTableMinutes(stop, name, { sizing = null, newVisit = false } = {}) 
   }
   const monthly = !newVisit && /^(?!.*\bbi[- ]?monthly\b).*\bmonthly\b/.test(name);
   const kind = monthly ? 'monthlyLawn' : 'recurringLawn';
-  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES[kind];
+  const base = PLANNING_MINUTES[kind] + (newVisit ? 5 : 0);
+  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
 }
 
 function callbackTableMinutes(stop, name) {

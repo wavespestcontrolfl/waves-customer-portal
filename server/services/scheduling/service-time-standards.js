@@ -1,27 +1,28 @@
 'use strict';
 
 /**
- * Canonical service on-site duration standards (owner 2026-12-02 GPS calibration).
+ * Canonical service on-site duration standards (owner 2026-12-02 GPS calibration;
+ * unified 25m recurring pest / 20m recurring lawn base plan times 2026-12-04).
  *
  * Single source of truth for BOTH:
- *   - planMinutes: owner/dispatcher route planning (includes customer conversation buffer)
- *   - workMinutes: pure hands-on job costing & internal quote margin models (no talk buffer)
+ *   - planMinutes: owner/dispatcher route planning
+ *   - workMinutes: pure hands-on job costing & internal quote margin models
  *
  * Strictly internal planning & profit reporting: never mutates customer prices
  * or 1-hour arrival windows.
  */
 
 const SERVICE_TIME_STANDARDS = Object.freeze({
-  quarterlyPest: Object.freeze({ planMinutes: 35, workMinutes: 25 }),
-  biMonthlyPest: Object.freeze({ planMinutes: 30, workMinutes: 25 }),
-  monthlyPest: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
+  quarterlyPest: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
+  biMonthlyPest: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
+  monthlyPest: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
   semiannualPest: Object.freeze({ planMinutes: 40, workMinutes: 30 }),
   oneTimePest: Object.freeze({ planMinutes: 40, workMinutes: 30 }),
   pestReService: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
 
-  recurringLawn: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
+  recurringLawn: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
   monthlyLawn: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
-  lawnRound: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
+  lawnRound: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
   lawnSpot: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
 
   treeShrub: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
@@ -138,7 +139,10 @@ const PEST_TALK_OFFSET = Object.freeze({
 function sizedPestMinutes(kind, measurements, { plan = true, newVisit = false } = {}) {
   const homeSqFt = positiveMeasure(measurements.homeSqFt);
   if (!homeSqFt) return null;
-  const work = 25 + Math.max(0, homeSqFt - 2500) / 1000 * 5;
+  const baseWork = !newVisit && kind === 'monthlyPest'
+    ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
+    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes;
+  const work = baseWork + Math.max(0, homeSqFt - 2500) / 1000 * 5;
   if (newVisit) return Math.round(work + 10);
   const offset = plan ? (PEST_TALK_OFFSET[kind] ?? PEST_TALK_OFFSET.quarterlyPest) : 0;
   return Math.round(work + offset);

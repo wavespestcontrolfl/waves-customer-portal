@@ -316,9 +316,8 @@ describe('router minutes while the planning table is live', () => {
   afterAll(() => { if (saved === undefined) delete process.env.GATE_SCHEDULING_CAPACITY; else process.env.GATE_SCHEDULING_CAPACITY = saved; });
 
   test.each([
-    ['a quarterly stop credits 35, not the catalog 45', stop('Quarterly Pest Control Service', { is_recurring: true }), 60, 35],
-    // Owner 2026-11-26 per-service table: monthly pest plans 25.
-    ['a monthly stop credits 25, not the catalog 32.5', stop('Monthly Pest Control Service', { is_recurring: true }), 60, 25],
+    ['a quarterly stop credits 25, not the catalog 45', stop('Quarterly Pest Control Service', { is_recurring: true }), 60, 25],
+    ['a monthly stop credits 20, not the catalog 32.5', stop('Monthly Pest Control Service', { is_recurring: true }), 60, 20],
     ['a re-service (is_callback) credits 15', stop('Quarterly Pest Control Service', { is_callback: true }), 60, 15],
     ['a long stored estimate is kept, clamped to its window', stop('Quarterly Pest + Termite Bait Station Service', { estimated_duration_minutes: 120 }), 120, 120],
     ['a service the table does not name keeps the catalog', stop('Bed Bug Treatment Service'), 60, 32.5],

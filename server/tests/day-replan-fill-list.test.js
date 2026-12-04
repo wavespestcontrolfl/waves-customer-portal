@@ -714,7 +714,7 @@ describe('fillList', () => {
       slots.resolveCatalogSlotProfile.mockResolvedValue({ ...PROFILE, serviceMode: 'recurring', serviceLabel: 'Quarterly Pest Control + Lawn Care',
         services: [{ service: 'pest_control', label: 'Quarterly Pest Control' }, { service: 'lawn_care', label: 'Lawn Care (Every 6 weeks)' }] });
       // The line names that visit's own service.
-      expect((await fillList(conn, [morning], NOW)).byBlock[0][0]).toMatchObject({ label: 'Quarterly Pest Control', length: 60, onSiteMin: 35 });
+      expect((await fillList(conn, [morning], NOW)).byBlock[0][0]).toMatchObject({ label: 'Quarterly Pest Control', length: 60, onSiteMin: 25 });
     } finally {
       slots.appointmentServicesFor.mockImplementation(fake);
       if (before === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
