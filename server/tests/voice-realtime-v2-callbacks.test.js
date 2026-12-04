@@ -7,7 +7,7 @@ jest.mock('../services/callback-cards', () => ({ enabled: () => true, prepareCal
 
 const retention = require('../services/admin-alert-retention');
 const {
-  OVERDUE_BUSINESS_MINUTES, classifyCallbackPriority, businessMinutesBetween, isPhoneCallbackSuppressed,
+  OVERDUE_BUSINESS_MINUTES, classifyCallbackPriority, businessMinutesBetween, isPhoneCallbackSuppressed, normalizeCallbackPhone, buildBridgeCallbackMeta,
   resolveStaffRingTimeoutSec, createVoiceV2CallbackCard, maybeCreateFromLiveComplete, sweepOverdueVoiceV2Callbacks,
 } = require('../services/voice-agent/realtime-v2-callbacks');
 
@@ -151,10 +151,15 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'no me llames' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'text only' })).toBe(true);
+    expect(isPhoneCallbackSuppressed({ contact_preference: 'text only' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop calling me', preferred_contact_method: 'phone' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Take my phone number off your list' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Do not contact me at all', preferred_contact_method: 'phone' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ preferred_contact_method: 'email' })).toBe(true);
+    expect(normalizeCallbackPhone('anonymous')).toBeNull();
+    expect(normalizeCallbackPhone('(941) 555-0199')).toBe('+19415550199');
+    expect(buildBridgeCallbackMeta({ isProduction: true, ready: true, callbackSuppressed: false, spamClassified: true, pendingBooked: false, closeState: 'callback_owed', fromPhone: '+19415550199', callbackPhone: null }).callback_eligible).toBeUndefined();
+    expect(buildBridgeCallbackMeta({ isProduction: true, ready: true, callbackSuppressed: false, spamClassified: false, pendingBooked: false, closeState: 'callback_owed', fromPhone: 'anonymous', callbackPhone: '+19415550199' })).toMatchObject({ callback_phone: '+19415550199', callback_eligible: true });
   });
 
   test('admin-alert-retention RERING and resolveStaffRingTimeoutSec opt-in/non-WS guards', async () => {
