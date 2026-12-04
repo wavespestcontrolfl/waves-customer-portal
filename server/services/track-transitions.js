@@ -420,21 +420,21 @@ async function markEnRoute(serviceId, opts = {}) {
     await applyStopFanOutOrDrivewaySync(result, {
       row: result._row, kind: 'en_route', actorType: opts.actorType || 'tech', actorId: opts.actorId || null,
       smsOutcome, notificationOwner: result.visitNotificationOwner === true, claimToken: result.visitClaimToken || null,
-      timestamp: result.enRouteAt,
+      timestamp: result.enRouteAt, syncSameDriveway: opts.syncSameDriveway,
     });
   }
   if (result) delete result._row;
   return result;
 }
 
-async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken }) {
+async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken, syncSameDriveway }) {
   const fan = await applyVisitFanOut({ row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken });
   if (fan) {
     result.visitFanOut = fan;
     if (fan.ok === false) { result.ok = false; result.reason = 'visit_fanout_incomplete'; }
     return;
   }
-  if (row && !row.visit_id) {
+  if (syncSameDriveway === true && row && !row.visit_id) {
     const sibSync = await syncSameDrivewaySiblings(row, kind, {
       actorType, actorId, transition: { markEnRoute, markOnProperty },
     });
@@ -1376,7 +1376,7 @@ async function markOnProperty(serviceId, opts = {}) {
         row: svc, kind: 'on_site', actorType: opts.actorType || 'tech',
         actorId: opts.actorId || opts.actingTechId || null, smsOutcome: arrivalSms,
         notificationOwner: visitClaim === 'owner', claimToken,
-        timestamp: result.arrivedAt,
+        timestamp: result.arrivedAt, syncSameDriveway: opts.syncSameDriveway,
       });
     }
   }

@@ -536,6 +536,7 @@ router.post('/:id/en-route', async (req, res, next) => {
       actorType: 'tech',
       actorId: req.technicianId,
       fallbackPosition: parseEnRoutePhoneLocation(req.body),
+      syncSameDriveway: true,
       // Stale-heal delegation: this route skipped its own status flip, so
       // the healed re-entry syncs the operational side (confirmed →
       // en_route, with history) itself.
@@ -662,7 +663,7 @@ router.post('/:id/on-site', async (req, res, next) => {
       }
     }
 
-    const result = await trackTransitions.markOnProperty(svc.id, { actingTechId: req.technicianId });
+    const result = await trackTransitions.markOnProperty(svc.id, { actingTechId: req.technicianId, syncSameDriveway: true });
     if (!result.ok) {
       if (result.reason === 'visit_fanout_incomplete') {
         // The primary moved; its linked services did not fully sync (codex

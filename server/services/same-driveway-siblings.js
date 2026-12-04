@@ -10,6 +10,7 @@ const defaultDb = require('../models/db');
 const logger = require('./logger');
 const { awaitingOfficeReview } = require('./tech-unreviewed-booking-alert');
 const visitHold = require('./visit-hold');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 
 const MAX_DRIVEWAY_WINDOW_GAP_MIN = 120;
 const MAX_SHARED_ARRIVAL_DIFF_MS = 15 * 60 * 1000;
@@ -19,7 +20,7 @@ const NON_STOP_STATUSES = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'n
 
 function dateOnlyStr(value) {
   if (!value) return null;
-  if (typeof value === 'string') { const m = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim()); return m ? m[1] : null; }
+  if (typeof value === 'string') return dateOnlyString(value.trim());
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
     return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
   }
@@ -113,7 +114,7 @@ async function loadSameDrivewayCandidates(conn, primaryRow, statuses, { excludeH
 function expectScheduledDateOf(row) {
   const raw = row?.scheduled_date instanceof Date ? row.scheduled_date.toISOString() : String(row?.scheduled_date || '');
   const day = raw.slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : '';
+  return validDateOnly(day) ? day : '';
 }
 
 function buildSiblingTransitionOpts(primaryRow, sib, kind, { actorType = 'tech', actorId = null } = {}) {
