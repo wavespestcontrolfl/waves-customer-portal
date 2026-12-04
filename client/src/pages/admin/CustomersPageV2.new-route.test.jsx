@@ -108,7 +108,7 @@ describe("CustomersPageV2 new-customer route", () => {
     expect(row).not.toHaveAttribute("role");
     expect(row).not.toHaveAttribute("tabindex");
     expect(profileButton.querySelector("button, a")).toBeNull();
-    expect(screen.getByRole("link", { name: "SMS" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "SMS" })).toBeInTheDocument();
 
     fireEvent.click(profileButton);
     await waitFor(() => {

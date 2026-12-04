@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import CustomerSmsPanel from "./CustomerSmsPanel";
+import CustomerSmsPanel, { CustomerSmsProvider, useCustomerSms } from "./CustomerSmsPanel";
 import { buildScheduleQuickReplies } from "../../../lib/scheduleQuickReplies";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { UNREAD_CHANGED_EVENT } from "../../../hooks/useUnreadConversations";
@@ -672,5 +672,173 @@ describe("CustomerSmsPanel", () => {
     await act(async () => pending.resolve({ sent: true, providerMessageId: "SMcccccccccccccccccccccccccccccccc" }));
     await waitFor(() => expect(box).toHaveValue(""));
     expect(gateBtn).not.toBeDisabled();
+  });
+
+  it("refuses to render or fetch for a technician without a customerId (never queries log?phone=)", async () => {
+    adminFetch.mockResolvedValue({ messages: [] });
+    render(
+      <CustomerSmsPanel
+        customer={{ firstName: "Unlinked", phone: "+19415550109" }}
+        open
+        onClose={vi.fn()}
+        isAdmin={false}
+        markReadOnOpen={false}
+      />,
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(adminFetch).not.toHaveBeenCalled();
+  });
+
+  it("closes on Open full conversation when idle so same-shell navigation clears the panel", async () => {
+    adminFetch.mockResolvedValue({ comms: [] });
+    const onClose = vi.fn();
+    render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={onClose} />);
+    await screen.findByText("No messages yet.");
+    fireEvent.click(screen.getByRole("link", { name: "Open full conversation" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("CustomerSmsProvider (Phase 3 shell host)", () => {
+  beforeEach(() => {
+    mobileState.isMobile = false;
+    sessionStorage.clear();
+    localStorage.setItem("waves_admin_user", JSON.stringify({ id: "staff-a", role: "admin" }));
+    adminFetch.mockReset();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  function Harness({ customer = CUSTOMER_A, options = { layout: "sheet" }, onMount }) {
+    const open = useCustomerSms();
+    React.useEffect(() => { onMount?.(); }, [onMount]);
+    return <button type="button" onClick={() => open?.(customer, options)}>Launch SMS</button>;
+  }
+
+  it("fails closed on role, ignores caller isAdmin escalation, and refuses phone-only opens for technicians", async () => {
+    adminFetch.mockImplementation(async (path) => {
+      if (path === "/admin/communications/log?customerId=cust-a&limit=100") {
+        return { messages: [{ id: "m1", direction: "inbound", body: "Tech thread", isRead: false, status: "received", createdAt: "2026-09-05T14:00:00Z" }] };
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    const { rerender } = render(
+      <CustomerSmsProvider isAdmin={false} markReadOnOpen={false} userId="tech-1">
+        <Harness customer={{ firstName: "PhoneOnly", phone: "+19415550199" }} options={{ isAdmin: true, markReadOnOpen: true }} />
+      </CustomerSmsProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Launch SMS" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(adminFetch).not.toHaveBeenCalled();
+
+    rerender(
+      <CustomerSmsProvider isAdmin={false} markReadOnOpen={false} userId="tech-1">
+        <Harness customer={CUSTOMER_A} options={{ isAdmin: true, markReadOnOpen: true }} />
+      </CustomerSmsProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Launch SMS" }));
+    expect(await screen.findByText("Tech thread")).toBeInTheDocument();
+    expect(adminFetch.mock.calls.some(([p]) => p === "/admin/communications/messages/read")).toBe(false);
+    expect(adminFetch.mock.calls.some(([p]) => p.includes("/comms"))).toBe(false);
+  });
+
+  it("closes on userId change without remounting children", async () => {
+    adminFetch.mockResolvedValue({ comms: [] });
+    const mounts = vi.fn();
+    const { rerender } = render(
+      <CustomerSmsProvider isAdmin userId="staff-a">
+        <Harness onMount={mounts} />
+      </CustomerSmsProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Launch SMS" }));
+    expect(await screen.findByRole("dialog", { name: "Messages with Avery Sample" })).toBeInTheDocument();
+    expect(mounts).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <CustomerSmsProvider isAdmin userId="staff-b">
+        <Harness onMount={mounts} />
+      </CustomerSmsProvider>,
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-closes on pathname change and POP navigation, but stays open on same-path REPLACE/PUSH", async () => {
+    adminFetch.mockResolvedValue({ comms: [] });
+    const { rerender } = render(
+      <CustomerSmsProvider isAdmin userId="staff-a" routePathname="/admin/customers" routeKey="/admin/customers?page=1" navigationType="PUSH">
+        <Harness />
+      </CustomerSmsProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Launch SMS" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    // Same-path REPLACE (background search param update) must NOT close.
+    rerender(
+      <CustomerSmsProvider isAdmin userId="staff-a" routePathname="/admin/customers" routeKey="/admin/customers?page=2" navigationType="REPLACE">
+        <Harness />
+      </CustomerSmsProvider>,
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    // POP to a different search URL closes.
+    rerender(
+      <CustomerSmsProvider isAdmin userId="staff-a" routePathname="/admin/customers" routeKey="/admin/customers?page=1" navigationType="POP">
+        <Harness />
+      </CustomerSmsProvider>,
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // Reopen, then change pathname -> closes.
+    fireEvent.click(screen.getByRole("button", { name: "Launch SMS" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    rerender(
+      <CustomerSmsProvider isAdmin userId="staff-a" routePathname="/admin/dispatch" routeKey="/admin/dispatch" navigationType="PUSH">
+        <Harness />
+      </CustomerSmsProvider>,
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("defers route auto-close while a send is in flight: closes on success and stays open with draft on failure", async () => {
+    const firstSend = deferred();
+    adminFetch.mockImplementation((path) => (path === "/admin/communications/sms" ? firstSend.promise : Promise.resolve({ comms: [] })));
+    const { rerender } = render(
+      <CustomerSmsProvider isAdmin userId="staff-a" routePathname="/admin/customers" routeKey="/admin/customers" navigationType="PUSH">
+        <Harness />
+      </CustomerSmsProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Launch SMS" }));
+    fireEvent.change(await screen.findByLabelText(/Message to Avery/), { target: { value: "Do not double send" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+
+    // Route changes mid-send -> panel stays mounted.
+    rerender(
+      <CustomerSmsProvider isAdmin userId="staff-a" routePathname="/admin/dispatch" routeKey="/admin/dispatch" navigationType="PUSH">
+        <Harness />
+      </CustomerSmsProvider>,
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    // Send fails -> panel stays open with error and draft retained.
+    await act(async () => { firstSend.reject(new Error("Network dropped")); });
+    expect(await screen.findByText("Network dropped")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Message to Avery/)).toHaveValue("Do not double send");
+
+    // Retry succeeds after another route change -> closes once settled.
+    const secondSend = deferred();
+    adminFetch.mockImplementation((path) => (path === "/admin/communications/sms" ? secondSend.promise : Promise.resolve({ comms: [] })));
+    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    rerender(
+      <CustomerSmsProvider isAdmin userId="staff-a" routePathname="/admin/reviews" routeKey="/admin/reviews" navigationType="PUSH">
+        <Harness />
+      </CustomerSmsProvider>,
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(async () => { secondSend.resolve({ sent: true, providerMessageId: "SMdddddddddddddddddddddddddddddddd" }); });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });

@@ -32,6 +32,24 @@ import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
 import { deliveryLabel, formatDuration } from "./activity";
 import { etDateString, formatETDate, formatETTime } from "../../../lib/timezone";
 
+const NOOP = () => {};
+
+function resolveSmsIdentity(customer, useAdminComms) {
+  const customerId = customer?.id ? String(customer.id).trim() : "";
+  const phone = customer?.phone || "";
+  const phoneDigits = phone.replace(/\D/g, "");
+  const phoneIdentity = phoneDigits.length === 10 && !phone.trim().startsWith("+") ? `1${phoneDigits}` : phoneDigits;
+  const identity = customerId || (useAdminComms && phone ? `phone:${phoneIdentity}` : null);
+  return { customerId, phone, identity };
+}
+
+export function canMessageCustomer(customer, isAdmin = false) {
+  const phone = String(customer?.phone || "").trim();
+  if (!phone) return false;
+  const id = customer?.id ? String(customer.id).trim() : "";
+  return isAdmin === true || Boolean(id);
+}
+
 // Estimate contacts are historical snapshots after acceptance. Resolve the
 // account's current phone before opening an account-scoped conversation.
 export async function openEstimateMessages(estimate, openMessages) {
@@ -419,6 +437,7 @@ export default function CustomerSmsPanel({
   open,
   onClose,
   onSent,
+  onSendingChange,
   leadId,
   initialDraft = "",
   appendDraft = "",
@@ -431,13 +450,10 @@ export default function CustomerSmsPanel({
 }) {
   const isMobile = useIsMobile();
   const useAdminComms = isAdmin === true;
+  const notifySending = onSendingChange || NOOP;
   const layoutConfig = panelLayoutConfig(isMobile, layout);
-  useLockBodyScroll(open && layoutConfig.isMobileSheet);
-  const customerId = customer?.id ? String(customer.id) : null;
-  const phone = customer?.phone || "";
-  const phoneDigits = phone.replace(/\D/g, "");
-  const phoneIdentity = phoneDigits.length === 10 && !phone.trim().startsWith("+") ? `1${phoneDigits}` : phoneDigits;
-  const identity = customerId || (phone ? `phone:${phoneIdentity}` : null);
+  const { customerId, phone, identity } = resolveSmsIdentity(customer, useAdminComms);
+  useLockBodyScroll(open && Boolean(identity) && layoutConfig.isMobileSheet);
   const name = `${customer?.firstName || ""} ${customer?.lastName || ""}`.trim() || "Customer";
 
   const [messages, setMessages] = useState([]);
@@ -653,7 +669,9 @@ export default function CustomerSmsPanel({
     if (sendingRef.current || !body || !phone || !identity) return;
     const forCustomerId = identity;
     const to = phone;
+    let sent = false;
     sendingRef.current = true;
+    notifySending(true);
     setSending(true);
     setSendError("");
     setSentNote("");
@@ -665,6 +683,7 @@ export default function CustomerSmsPanel({
       if (!isAcceptedSms(result)) {
         throw new Error(result?.reason || result?.error || "Text was not handed to the provider. Your draft is retained.");
       }
+      sent = true;
       if (customerRef.current === forCustomerId) {
         setDraft("");
         setReviewAsk(null);
@@ -679,6 +698,7 @@ export default function CustomerSmsPanel({
       if (customerRef.current === forCustomerId) setSendError(err?.message || "Text failed to send");
     } finally {
       sendingRef.current = false;
+      notifySending(false, { sent });
       if (customerRef.current === forCustomerId) setSending(false);
     }
   };
@@ -707,7 +727,13 @@ export default function CustomerSmsPanel({
         subtitle={subtitle}
         fullConversationHref={fullConversationHref}
         sending={sending}
-        onLinkClick={(event) => { if (sendingRef.current) event.preventDefault(); }}
+        onLinkClick={(event) => {
+          if (sendingRef.current) {
+            event.preventDefault();
+            return;
+          }
+          close();
+        }}
         onClose={close}
       />
 
@@ -771,14 +797,100 @@ export default function CustomerSmsPanel({
 const ConversationContext = createContext(null);
 export function useCustomerSms() { return useContext(ConversationContext); }
 
-// Pipeline uses the same panel as Customer 360, so opening Messages leaves
-// editor form state mounted. A lead without an account is scoped by phone.
-export function CustomerSmsProvider({ children }) {
+// Shared in-place SMS host mounted once in AdminLayoutV2 so opening a thread
+// leaves page state mounted. Fails closed on role and closes cleanly on route
+// transitions (deferring while a send is in flight so a text cannot double-send).
+export function CustomerSmsProvider({
+  children,
+  isAdmin = false,
+  markReadOnOpen,
+  userId = null,
+  routePathname = null,
+  routeKey = null,
+  navigationType = null,
+}) {
+  const effectiveIsAdmin = isAdmin === true;
+  const effectiveMarkRead = markReadOnOpen !== undefined ? (effectiveIsAdmin && markReadOnOpen === true) : effectiveIsAdmin;
+  const currentUserId = userId == null ? null : String(userId);
   const [conversation, setConversation] = useState(null);
-  const open = useCallback((customer, options = {}) => setConversation({ customer, ...options }), []);
-  return <ConversationContext.Provider value={open}>
-    {children}
-    {conversation && <CustomerSmsPanel key={conversation.customer.id || conversation.customer.phone}
-      {...conversation} open onClose={() => setConversation(null)} />}
-  </ConversationContext.Provider>;
+  const sendingRef = useRef(false);
+  const pendingRouteCloseRef = useRef(false);
+  const prevRouteRef = useRef({ pathname: routePathname, key: routeKey });
+
+  const open = useCallback((customer, options = {}) => {
+    if (!canMessageCustomer(customer, effectiveIsAdmin)) return;
+    const phone = String(customer.phone).trim();
+    const id = customer.id ? String(customer.id).trim() : null;
+    pendingRouteCloseRef.current = false;
+    setConversation({
+      ...options,
+      customer: { ...customer, id, phone },
+      openedByUserId: currentUserId,
+    });
+  }, [effectiveIsAdmin, currentUserId]);
+
+  useEffect(() => {
+    if (!conversation) return;
+    if (conversation.openedByUserId !== currentUserId) {
+      sendingRef.current = false;
+      pendingRouteCloseRef.current = false;
+      setConversation(null);
+    }
+  }, [conversation, currentUserId]);
+
+  useEffect(() => {
+    const prev = prevRouteRef.current;
+    prevRouteRef.current = { pathname: routePathname, key: routeKey };
+    if (!conversation) return;
+    const pathnameChanged = routePathname !== null
+      && prev.pathname !== null
+      && routePathname !== prev.pathname;
+    const popped = navigationType === "POP"
+      && routeKey !== null
+      && prev.key !== null
+      && routeKey !== prev.key;
+    if (!pathnameChanged && !popped) return;
+    if (sendingRef.current) {
+      pendingRouteCloseRef.current = true;
+      return;
+    }
+    setConversation(null);
+  }, [conversation, routePathname, routeKey, navigationType]);
+
+  const handleSendingChange = useCallback((isSending, { sent = false } = {}) => {
+    sendingRef.current = isSending;
+    if (!isSending && pendingRouteCloseRef.current) {
+      pendingRouteCloseRef.current = false;
+      if (sent) setConversation(null);
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    pendingRouteCloseRef.current = false;
+    setConversation(null);
+  }, []);
+
+  const active = conversation && conversation.openedByUserId === currentUserId ? conversation : null;
+  let panel = null;
+  if (active) {
+    const { openedByUserId: _openedByUserId, ...panelProps } = active;
+    panel = (
+      <CustomerSmsPanel
+        key={active.customer.id || active.customer.phone}
+        {...panelProps}
+        isAdmin={effectiveIsAdmin}
+        markReadOnOpen={effectiveMarkRead}
+        open
+        onSendingChange={handleSendingChange}
+        onClose={handleClose}
+      />
+    );
+  }
+
+  return (
+    <ConversationContext.Provider value={open}>
+      {children}
+      {panel}
+    </ConversationContext.Provider>
+  );
 }
