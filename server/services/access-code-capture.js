@@ -2790,6 +2790,7 @@ module.exports = {
   resolveHomeFromText,
   resolveHomeForItem,
   listForVisit,
+  sourceStillOwned,
   VERSION,
   KINDS,
   LIVES,
