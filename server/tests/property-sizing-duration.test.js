@@ -1391,4 +1391,54 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(stop.is_new_visit).toBe(true);
     expect(plannedWorkMinutes(stop)).toBe(67);
   });
+
+  test('attachPropertySizing preserves accepted-visit estimate sizing when property linkage is disabled', async () => {
+    const estimates = [
+      {
+        id: 'est-accepted-20k',
+        address: '100 Main St, Bradenton, FL 34205',
+        estimate_data: { inputs: { measuredTurfSf: 20000 } },
+      },
+      {
+        id: 'est-other-addr',
+        address: '999 Far Rd, Venice, FL 34285',
+        estimate_data: { inputs: { measuredTurfSf: 20000 } },
+      },
+    ];
+    const mockConn = (table) => {
+      const chain = {
+        whereIn: () => chain,
+        where: () => chain,
+        select: () => chain,
+        then: (resolve) => {
+          if (table === 'customer_properties') return resolve([]);
+          if (table === 'customers') return resolve([{ id: 'cust-1', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' }]);
+          if (table === 'estimates') return resolve(estimates);
+          return resolve([]);
+        },
+      };
+      return chain;
+    };
+
+    const matchedAccepted = {
+      id: 'svc-acc-1',
+      customer_id: 'cust-1',
+      source_estimate_id: 'est-accepted-20k',
+      service_type: 'Lawn Care',
+      is_recurring: true,
+    };
+    const mismatchedAccepted = {
+      id: 'svc-acc-2',
+      customer_id: 'cust-1',
+      source_estimate_id: 'est-other-addr',
+      service_type: 'Lawn Care',
+      is_recurring: true,
+    };
+    await attachPropertySizing(mockConn, [matchedAccepted, mismatchedAccepted]);
+
+    expect(matchedAccepted.property_sizing).toEqual({ turfSqFt: 20000 });
+    expect(matchedAccepted.is_new_visit).toBeUndefined();
+    expect(plannedWorkMinutes(matchedAccepted)).toBe(62); // NOT 25m!
+    expect(mismatchedAccepted.property_sizing).toBeUndefined();
+  });
 });
