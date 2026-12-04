@@ -168,3 +168,85 @@ describe('POST /assess binds to the submitted visit', () => {
     expect(scope.technicianCurrentVisitFilter).toHaveBeenCalled();
   });
 });
+
+describe('POST /photos/:photoId/original authorization and validation', () => {
+  const PHOTO_ID = '33333333-2222-4333-8444-555555555555';
+  const SERVICE_ID = '44444444-2222-4333-8444-555555555555';
+
+  const makeChain = (row) => {
+    const chain = {};
+    for (const m of ['where', 'whereNotIn', 'whereIn', 'whereNull', 'join', 'leftJoin', 'select', 'orderBy']) chain[m] = jest.fn(() => chain);
+    chain.first = jest.fn(async () => row);
+    return chain;
+  };
+
+  test('rejects invalid UUID photoId with 400 before touching DB', async () => {
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/photos/not-a-uuid/original`, { method: 'POST' });
+      expect(res.status).toBe(400);
+    });
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  test('returns 404 for a technician who does not service the photo customer', async () => {
+    mockServices = false;
+    db.mockImplementation(() => makeChain({
+      id: PHOTO_ID,
+      customer_id: CUSTOMER,
+      assessment_id: 'a-1',
+      assessment_service_id: SERVICE_ID,
+      original_s3_key: null,
+    }));
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST' });
+      expect(res.status).toBe(404);
+    });
+  });
+
+  test('returns 404 when the parent assessment belongs to another technician visit', async () => {
+    mockServices = true;
+    const scope = require('../services/technician-visit-scope');
+    scope.technicianCurrentVisitFilter.mockImplementation((req, q) => q);
+    db.mockImplementation((table) => makeChain(
+      String(table).startsWith('lawn_assessment_photos')
+        ? { id: PHOTO_ID, customer_id: CUSTOMER, assessment_id: 'a-1', assessment_service_id: SERVICE_ID, original_s3_key: null }
+        : null,
+    ));
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST' });
+      expect(res.status).toBe(404);
+    });
+    expect(scope.technicianCurrentVisitFilter).toHaveBeenCalled();
+  });
+
+  test('returns idempotent 200 alreadyArchived when original_s3_key and display_s3_key are already stored', async () => {
+    mockRole = 'admin';
+    db.mockImplementation((table) => makeChain(
+      String(table).startsWith('lawn_assessment_photos')
+        ? { id: PHOTO_ID, customer_id: CUSTOMER, assessment_id: 'a-1', assessment_service_id: null, original_s3_key: 'lawn-originals/a-1/p.jpg', display_s3_key: 'lawn-display/a-1/p.jpg' }
+        : { id: SERVICE_ID },
+    ));
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, alreadyArchived: true, displayDerived: true });
+    });
+  });
+
+  test('rejects spoofed non-image magic bytes with 400', async () => {
+    mockRole = 'admin';
+    db.mockImplementation(() => makeChain({
+      id: PHOTO_ID,
+      customer_id: CUSTOMER,
+      assessment_id: 'a-1',
+      assessment_service_id: null,
+      original_s3_key: null,
+    }));
+    await withServer(async (base) => {
+      const form = new FormData();
+      form.append('photo', new Blob(['not a real jpeg file at all'], { type: 'image/jpeg' }), 'fake.jpg');
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST', body: form });
+      expect(res.status).toBe(400);
+    });
+  });
+});

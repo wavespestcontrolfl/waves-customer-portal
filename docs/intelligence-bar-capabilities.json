@@ -1882,6 +1882,26 @@
       "status": "unmapped"
     },
     {
+      "id": "07938555b18a4325dd5dfb6a",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
+        "line": 130,
+        "handler": "uploadOriginalPhotosInBackground"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/lawn-assessment/photos/:param/original",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "QQt69bvv1c1oPg2cDG673MxYKwzaB6aKsmQfW6kEx5w",
+      "exception": {
+        "review": "Owner 2026-12-03 lawn photo capture & light-match PR 1: after POST /admin/lawn-assessment/assess succeeds, quietly archives each untouched ~4K phone original file via multipart POST /admin/lawn-assessment/photos/:photoId/original (write-once, technician customer + visit scoped, magic-byte checked, silent background retry). Tests: lawn-assessment-technician-scope.test.js, lawn-photo-light-match.test.js, LawnAssessmentCompletionBlock.test.jsx.",
+        "reason": "Silent background camera-file archiving coupled to the field photo capture step; not an Intelligence Bar command or operator chat action."
+      }
+    },
+    {
       "id": "0b89cdf2ee8e4ef5c5267fe4",
       "module": "shared admin",
       "ui": {
@@ -19470,7 +19490,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
-        "line": 425,
+        "line": 469,
         "handler": "analyze"
       },
       "operation": {
@@ -19479,10 +19499,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "FLHQlOQ-JvWCUKB3cizcP_OQQE_i4yIuElie1bX4v4A",
+      "reviewedFingerprint": "_AB9Hz8K8rgUhEPM6W6j_PyM3uJfWD99FTyOYZjjqvw",
       "exception": {
-        "review": "Same move (PR #5824): Analyze lawn is the unchanged POST /admin/lawn-assessment/assess the step has always made (photos, optional shot zone, mowing height, notes); the technician then reviews and confirms. Tests: SchedulePage.lawn-photo-zones.test.jsx, SchedulePage.lawn-shot-list.test.jsx, FastCompleteLawnSheet.test.jsx. PR #6261 (2026-10-09): with GATE_LAWN_PHOTO_LABEL_PICK on, the same request also carries an optional per-photo labelKey (a closed shot key the server re-validates and drops if unknown; it only picks which customer wording prints under a photo). Tests: SchedulePage.lawn-shot-list.test.jsx, lawn-shot-list-route.test.js, lawn-visit-assess.db.test.js.",
-        "reason": "Technician photo analysis in the completion step, now shared with the lawn Fast Complete sheet; payload, scoring and authorization unchanged. Not an Intelligence Bar tool; capability parity remains unsupported/unverified and in the mapping backlog. The labelKey is a technician-only caption choice on the same photo upload: no new endpoint, no authorization or scoring change."
+        "review": "Same move (PR #5824): Analyze lawn is the unchanged POST /admin/lawn-assessment/assess the step has always made (photos, optional shot zone, mowing height, notes); the technician then reviews and confirms. Tests: SchedulePage.lawn-photo-zones.test.jsx, SchedulePage.lawn-shot-list.test.jsx, FastCompleteLawnSheet.test.jsx. PR #6261 (2026-10-09): with GATE_LAWN_PHOTO_LABEL_PICK on, the same request also carries an optional per-photo labelKey (a closed shot key the server re-validates and drops if unknown; it only picks which customer wording prints under a photo). Owner 2026-12-03 capture PR 1: also forwards optional per-photo captureExif parsed from JPEG APP1 before canvas resize (server sanitizes bounds and uses real shutter time for taken_at). Tests: photo-exif.test.js, lawn-photo-light-match.test.js, LawnAssessmentCompletionBlock.test.jsx.",
+        "reason": "Technician photo analysis in the completion step, now shared with the lawn Fast Complete sheet; authorization and scoring unchanged. Not an Intelligence Bar tool; optional captureExif is strictly passive camera shutter metadata on the same photo upload."
       }
     },
     {

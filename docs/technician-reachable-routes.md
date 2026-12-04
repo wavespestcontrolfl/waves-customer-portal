@@ -550,6 +550,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/knowledge-bridge/search` | admin-knowledge-bridge |
 | GET | `/api/admin/knowledge-bridge/stats` | admin-knowledge-bridge |
 | POST | `/api/admin/knowledge-bridge/sync` | admin-knowledge-bridge |
+| POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lookup/property` | admin-property-lookup |
 | GET | `/api/admin/needs-me` | admin-needs-me |
 | GET | `/api/admin/notification-events` | admin-notification-events |

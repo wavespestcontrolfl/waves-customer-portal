@@ -7,6 +7,7 @@
 
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
 const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, technicianCurrentVisitFilter, technicianServicesCustomer, TECH_DEAD_ASSIGNMENT_STATUSES } = require('../services/technician-visit-scope');
@@ -38,6 +39,76 @@ const { loadCustomerGrassContext, GRASS_SOURCE, photoAiWritesGrass } = require('
 const { getProtocolWindowContext, summarizeProtocolContext } = require('../services/lawn-protocol-operating-layer');
 const { visitProtocolQuery } = require('../services/lawn-program');
 const { applyCustomerSearchFilter, normalizedSearch } = require('../services/customer-list-search');
+const photoLightMatch = require('../services/lawn-photo-light-match');
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_ORIGINAL_PHOTO_BYTES = 20 * 1024 * 1024;
+const originalPhotoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_ORIGINAL_PHOTO_BYTES, files: 1 },
+}).single('photo');
+
+function runOriginalPhotoUpload(req, res) {
+  return new Promise((resolve, reject) => {
+    originalPhotoUpload(req, res, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
+async function authorizeOriginalPhotoUpload(req, photoId) {
+  const row = await db('lawn_assessment_photos as lap')
+    .leftJoin('lawn_assessments as la', 'lap.assessment_id', 'la.id')
+    .where('lap.id', photoId)
+    .first('lap.*', 'la.service_id as assessment_service_id');
+  if (!row) return null;
+  if (!(await technicianServicesCustomer(req, row.customer_id))) return null;
+  if (row.assessment_service_id) {
+    const owned = await technicianCurrentVisitFilter(
+      req,
+      db('scheduled_services').where('scheduled_services.id', row.assessment_service_id),
+    ).first('scheduled_services.id');
+    if (!owned) return null;
+  }
+  return row;
+}
+
+async function uploadAssessPhotoToS3({ photoData, assessmentId, customerId, index, mimeType, ext }) {
+  if (!PhotoService || !config.s3?.bucket) return { s3Key: null, photoBuffer: null };
+  try {
+    const uploadResult = await PhotoService.getUploadUrl(assessmentId, `lawn_${index}`, ext);
+    const s3Key = uploadResult.key;
+    const photoBuffer = Buffer.from(photoData, 'base64');
+    const metadata = { assessmentId, customerId, photoIndex: String(index) };
+    if (typeof PhotoService.putPhotoBuffer === 'function') {
+      await PhotoService.putPhotoBuffer(s3Key, photoBuffer, mimeType, metadata);
+    } else {
+      const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+      const s3 = new S3Client({
+        region: config.s3.region,
+        credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey },
+      });
+      await s3.send(new PutObjectCommand({ Bucket: config.s3.bucket, Key: s3Key, Body: photoBuffer, ContentType: mimeType, Metadata: metadata }));
+    }
+    return { s3Key, photoBuffer };
+  } catch (s3Err) {
+    logger.error(`[lawn-assessment] S3 upload failed for photo ${index}: ${s3Err.message}`);
+    return { s3Key: null, photoBuffer: null };
+  }
+}
+
+function scheduleAssessLightMatch(photoRecord, photoBuffer) {
+  if (!photoRecord?.id || !photoBuffer || !PhotoService?.putPhotoBuffer || !config.s3?.bucket) return;
+  if (!photoLightMatch.isOverviewLightMatchZone(photoRecord.zone)) return;
+  setImmediate(() => {
+    photoLightMatch.lightMatchAssessPhoto({
+      photoRow: photoRecord,
+      buffer: photoBuffer,
+      photoService: PhotoService,
+      db,
+    }).catch((err) => {
+      logger.warn(`[lawn-assessment] background light-match skipped for ${photoRecord.id}: ${err.message}`);
+    });
+  });
+}
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
@@ -1107,36 +1178,17 @@ router.post('/assess', async (req, res, next) => {
         );
       }
 
-      let s3Key = null;
+      const { s3Key, photoBuffer } = await uploadAssessPhotoToS3({
+        photoData: photo.data,
+        assessmentId: assessment.id,
+        customerId,
+        index: i,
+        mimeType,
+        ext,
+      });
 
-      // Upload to S3 if configured
-      if (PhotoService && config.s3?.bucket) {
-        try {
-          const uploadResult = await PhotoService.getUploadUrl(assessment.id, `lawn_${i}`, ext);
-          s3Key = uploadResult.key;
-
-          // Direct upload from server (base64 → S3)
-          const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
-          const s3 = new S3Client({
-            region: config.s3.region,
-            credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey },
-          });
-          await s3.send(new PutObjectCommand({
-            Bucket: config.s3.bucket,
-            Key: s3Key,
-            Body: Buffer.from(photo.data, 'base64'),
-            ContentType: mimeType,
-            Metadata: {
-              assessmentId: assessment.id,
-              customerId,
-              photoIndex: String(i),
-            },
-          }));
-        } catch (s3Err) {
-          logger.error(`[lawn-assessment] S3 upload failed for photo ${i}: ${s3Err.message}`);
-          s3Key = null; // Fall back gracefully
-        }
-      }
+      const captureExif = photoLightMatch.sanitizeCaptureExif(photo.captureExif);
+      const takenAt = photoLightMatch.resolveTakenAt(captureExif, new Date());
 
       // Create photo record (even without S3 — s3_key can be populated later).
       // Failed-quality photos are still stored for audit, but with
@@ -1164,11 +1216,13 @@ router.post('/assess', async (req, res, next) => {
           quality_issues: JSON.stringify(qualityCheck.issues || []),
           customer_visible: customerVisibleForQualityCheck(qualityCheck),
           is_best_photo: false,
-          taken_at: new Date(),
+          capture_exif: captureExif ? JSON.stringify(captureExif) : null,
+          taken_at: takenAt,
         }).returning('*');
 
         photoRecords.push(photoRecord);
         photoRowsByIndex[i] = photoRecord;
+        if (s3Key && photoBuffer) scheduleAssessLightMatch(photoRecord, photoBuffer);
 
         // Best-photo selection considers quality-gated photos only.
         // A failed photo can never become is_best_photo regardless of
@@ -1235,6 +1289,9 @@ router.post('/assess', async (req, res, next) => {
       analyzedCount,
       photosStored: photoRecords.length,
       bestPhotoId,
+      photoIds: photoRowsByIndex
+        .map((row, index) => (row?.id ? { id: row.id, index } : null))
+        .filter(Boolean),
       ...(visitAssessmentEnabled ? {
         aiAvailable: visitAnalysis.status === 'complete',
         visitAssessment: visitRuns.responseForRun(visitRun),
@@ -1660,6 +1717,57 @@ router.post('/reset-baseline/:customerId', requireAdmin, async (req, res, next) 
     }
 
     res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function handleResumedOriginalArchive(res, photoRow) {
+  if (photoRow.display_s3_key) return res.json({ ok: true, alreadyArchived: true, displayDerived: true });
+  if (!PhotoService?.putPhotoBuffer || !config.s3?.bucket) {
+    return res.status(503).json({ error: 'Photo storage unavailable' });
+  }
+  const resumed = await photoLightMatch.processUploadedOriginal({ photoRow, buffer: null, detected: null, photoService: PhotoService, db });
+  return res.json(resumed);
+}
+
+// =========================================================================
+// POST /photos/:photoId/original — background ~4K original photo archiving
+// Multipart field: `photo` (max 20 MB). Write-once, idempotent, scoped to
+// the technician's own customer + visit (404 on denial before buffering file).
+// =========================================================================
+router.post('/photos/:photoId/original', async (req, res, next) => {
+  try {
+    const { photoId } = req.params;
+    if (!UUID_RE.test(photoId)) return res.status(400).json({ error: 'Invalid photoId' });
+
+    const photoRow = await authorizeOriginalPhotoUpload(req, photoId);
+    if (!photoRow) return res.status(404).json({ error: 'Photo not found' });
+    if (photoRow.original_s3_key) return handleResumedOriginalArchive(res, photoRow);
+
+    try {
+      await runOriginalPhotoUpload(req, res);
+    } catch (uploadErr) {
+      const status = uploadErr?.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      const msg = status === 413 ? 'Photo exceeds 20 MB original upload limit' : (uploadErr.message || 'Invalid photo upload');
+      return res.status(status).json({ error: msg });
+    }
+
+    if (!req.file?.buffer?.length) return res.status(400).json({ error: 'photo file is required' });
+    const detected = photoLightMatch.detectImageMimeFromMagicBytes(req.file.buffer);
+    if (!detected) return res.status(400).json({ error: 'Unsupported photo format' });
+    if (!PhotoService?.putPhotoBuffer || !config.s3?.bucket) {
+      return res.status(503).json({ error: 'Photo storage unavailable' });
+    }
+
+    const outcome = await photoLightMatch.processUploadedOriginal({
+      photoRow,
+      buffer: req.file.buffer,
+      detected,
+      photoService: PhotoService,
+      db,
+    });
+    res.json(outcome);
   } catch (err) {
     next(err);
   }
