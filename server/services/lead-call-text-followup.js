@@ -26,6 +26,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { parseCallTextReply } = require('./sms-service-intent');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { withSmsConsentLock } = require('../utils/customer-comms-lock');
 const { CUSTOMER_STAGES, FORMER_CUSTOMER_STAGES } = require('./customer-stages');
 const { etParts, etDateString, addETDays, parseETDateTime, formatETTime, dateOnlyString } = require('../utils/datetime-et');
@@ -159,6 +160,7 @@ async function hasNewerFormSubmission({ customerId, digits, leadCreatedAt, now }
   if (repeatNote) return true;
   const cutoff = new Date(leadAt.getTime() + REPEAT_FORM_GRACE_MS);
   const row = await db('sms_log')
+    .modify(excludeUnresolvedSendReservations)
     .where({ direction: 'outbound' })
     .whereRaw("RIGHT(regexp_replace(to_phone, '[^0-9]', '', 'g'), 10) = ?", [digits])
     .where('message_body', 'like', '%Reply CALL%')
