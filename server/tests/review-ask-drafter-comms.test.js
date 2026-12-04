@@ -449,6 +449,8 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
       'Can you stop service on our account?',
       'We are not renewing next month',
       'Hi, can we cancel please?',
+      'I want to cancel after today',
+      'I want to cancel before the next visit',
       'Please take us off the schedule',
     ]) {
       expect(detectFrictionSignal(phrase)).toBe('cancellation');

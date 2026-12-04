@@ -1699,7 +1699,7 @@ const LOGISTICS_ONLY_RE = /^(?:(?:sunday|monday|tuesday|wednesday|thursday|frida
 
 const CANCEL_ACCOUNT_RE = /\b(?:can(?:cel|cle)(?:l?ing|l?ed|lation)?\s+(?:(?:my|our|the|all|this)\s+)?(?:services?|accounts?|plans?|memberships?|subscriptions?|autopay|auto[- ]?pay|recurring)|stop(?:ping)?\s+(?:(?:my|our|the)\s+)?(?:services?|accounts?|plans?|memberships?|visits?|autopay|auto[- ]?pay)|(?:not|don'?t|do\s+not)\s+renew(?:ing)?|discontinu(?:e|ing)\s+(?:(?:my|our|the)\s+)?(?:services?|accounts?|plans?)|end(?:ing)?\s+(?:my|our|the)\s+(?:services?|accounts?|plans?|memberships?)|(?:take|pull)\s+(?:me|us)\s+off\s+(?:the\s+)?(?:route|schedule|plan))\b/i;
 const CANCEL_ASK_RE = /\b(?:want|need|like|please|can\s+(?:we|you|i)|could\s+(?:we|you))\s+(?:to\s+)?can(?:cel|cle)\b/i;
-const RESCHEDULE_CONTEXT_RE = /\b(?:reschedul\w*|rebook|move\s+(?:it|our|my|the)|appointment|visit|(?:sun|mon|tues|wednes|thurs|fri|satur)day|tomorrow|today)\b/i;
+const RESCHEDULE_CONTEXT_RE = /\b(?:reschedul\w*|rebook\w*|move\s+(?:it|our|my|the)\s+(?:to\b|visit|appointment|service|time|day)|push\s+(?:it|our|my|the)\s+(?:back|out|to))\b/i;
 
 const FRICTION_SIGNALS = [
   ["billing_dispute", /\b(?:charge is wrong|wrong charge|overcharg\w*|double[- ]?charg\w*|unauthorized charge|billing\s+(?:dispute|error|issue|mistake)|wrong\s+(?:bill|invoice|amount|price)|turned off auto[- ]?pay|stop charging|refund|disput(?:e|ing)\s+(?:this|the|a|my)?\s*(?:charge|bill|invoice|payment))\b/i],
