@@ -5127,15 +5127,21 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
 // voicemail carries no workable service signal, comes from no known customer
 // and asks for no callback. Pure decision core — the caller owns the gate check, the
 // customer lookup, and the dedupe.
-function callAlertServiceLabel(extracted) {
-  const specific = concreteServiceText(extracted?.specific_service_name);
+function callAlertServiceLabel(extracted, v2Extraction = null) {
+  const view = v2BookingServiceView(extracted, v2Extraction) || extracted;
+  const specific = concreteServiceText(view?.specific_service_name);
   if (specific && !/^waves\s+assessment$/i.test(specific)) return specific;
-  return concreteServiceText(extracted?.matched_service)
-    || concreteServiceText(extracted?.requested_service)
+  const v2Category = v2Extraction && isV2Extraction(v2Extraction)
+    ? (v2Extraction.service_request?.primary_service_category || null)
+    : null;
+  const familyLabel = v2Category ? concreteServiceText(v2PrimaryLabelForCategory(v2Category)) : '';
+  if (familyLabel) return familyLabel;
+  return concreteServiceText(view?.matched_service)
+    || concreteServiceText(view?.requested_service)
     || null;
 }
 
-function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
+function voicemailCallbackAlertPlan({ extracted = {}, v2Extraction = null, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
   if (!voicemailChannel || voicemailLeadPath) return null;
   // An OUTBOUND call reaching the customer's voicemail records OUR message —
   // a staff recording that names the service would otherwise satisfy the
@@ -5163,7 +5169,7 @@ function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, 
     .join(' ');
   return {
     name: name || null,
-    service: callAlertServiceLabel(extracted),
+    service: callAlertServiceLabel(extracted, v2Extraction),
     phone: vmPhone,
   };
 }
@@ -7203,7 +7209,7 @@ async function reconcileFormerLeadLinkage({
 // CONTRACT: never throws — the race-mint call site sits inside the mint's
 // try/catch, where a thrown notify error would be misread as a mint failure
 // and null out a lead that DID insert.
-async function notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadSourceRow, call }) {
+async function notifyNewCallLead({ leadId, phone, extracted, v2Extraction = null, leadSourceId, leadSourceRow, call }) {
   const callerName = [capitalizeName(extracted.first_name), capitalizeName(extracted.last_name || '')]
     .filter(Boolean)
     .join(' ');
@@ -7230,7 +7236,7 @@ async function notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadS
         name: callerName || (phone ? maskPhone(phone) : null),
         source: leadSourceRow?.name || null,
         zip: extracted.zip || null,
-        service: callAlertServiceLabel(extracted),
+        service: callAlertServiceLabel(extracted, v2Extraction),
         phone,
         message: !!extracted.call_summary,
         leadId,
@@ -14048,6 +14054,7 @@ const CallRecordingProcessor = {
             : await findCustomerForCallContact(vmAlertPhone, extracted).catch(() => null);
           const alertPlan = voicemailCallbackAlertPlan({
             extracted,
+            v2Extraction: v2Result?.status === 'valid' ? v2Result.extraction : null,
             voicemailChannel,
             voicemailLeadPath,
             vmPhone: vmAlertPhone,
@@ -18492,7 +18499,7 @@ const CallRecordingProcessor = {
           // branches live in notifyNewCallLead (shared with the claim-race
           // recovery mint below) and never throw — a notify failure must never
           // break call processing.
-          await notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadSourceRow, call });
+          await notifyNewCallLead({ leadId, phone, extracted, v2Extraction: v2ApprovedExtraction, leadSourceId, leadSourceRow, call });
 
           // No knownSiblingId here: phoneNameConflictLeadId is the lookup's
           // NEWEST conflicting row, not an exact identification — with 2+
@@ -19514,7 +19521,7 @@ const CallRecordingProcessor = {
                 leadId = conflictFresh.id;
                 current = conflictFresh;
                 raceRecovered = true;
-                await notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadSourceRow, call });
+                await notifyNewCallLead({ leadId, phone, extracted, v2Extraction: v2ApprovedExtraction, leadSourceId, leadSourceRow, call });
                 // This mint is the shared-line duplicate case in person — the
                 // conflicting lead is the row the guarded write just bounced
                 // off. Cross-note both timelines like the lookup-miss mint
@@ -19593,7 +19600,7 @@ const CallRecordingProcessor = {
                 // closed, so this lead otherwise landed with no bell or push).
                 // notifyNewCallLead never throws, so a notify failure cannot
                 // be mistaken for a mint failure by the catch below.
-                await notifyNewCallLead({ leadId, phone: null, extracted, leadSourceId, leadSourceRow, call });
+                await notifyNewCallLead({ leadId, phone: null, extracted, v2Extraction: v2ApprovedExtraction, leadSourceId, leadSourceRow, call });
                 // The dropped-call suppression above was judged against the
                 // REPLACED candidate's on-file address; the recovery row
                 // carries only this call's extraction, which the detector

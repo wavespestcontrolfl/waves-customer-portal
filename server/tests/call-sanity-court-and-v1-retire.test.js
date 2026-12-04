@@ -400,6 +400,51 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
         title: 'New call lead',
         service: 'Rodent Control',
       }));
+
+      // Dual-extractor disagreement: stale V1 lawn specific_service_name must NOT override
+      // an approved V2 WDO match when V2 supplies no specific_service_name.
+      const v2WdoApproved = {
+        ...v2Payload,
+        service_request: { primary_service_category: 'wdo', specific_service_name: null },
+      };
+      const staleV1Extracted = {
+        first_name: null,
+        last_name: null,
+        zip: '34205',
+        is_voicemail: false,
+        matched_service: 'WDO Inspection',
+        requested_service: 'wdo',
+        specific_service_name: 'Monthly Lawn Care Service',
+        call_summary: 'Caller requested a WDO inspection for closing.',
+      };
+      triggerSpy.mockClear();
+      await notifyNewCallLead({
+        leadId: 'lead-wdo-1',
+        phone: '+19415550197',
+        extracted: staleV1Extracted,
+        v2Extraction: v2WdoApproved,
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_WDO' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: 'WDO Inspection',
+      }));
+
+      const { _test: { voicemailCallbackAlertPlan } } = require('../services/call-recording-processor');
+      const vmPlan = voicemailCallbackAlertPlan({
+        extracted: { ...staleV1Extracted, is_voicemail: true },
+        v2Extraction: v2WdoApproved,
+        voicemailChannel: true,
+        voicemailLeadPath: false,
+        vmPhone: '+19415550197',
+        outbound: false,
+        knownCustomer: false,
+        transcript: 'Hi, I need a WDO inspection for a closing next week.',
+        callbackAsked: true,
+      });
+      expect(vmPlan).toMatchObject({ service: 'WDO Inspection' });
     } finally {
       triggerSpy.mockRestore();
     }
