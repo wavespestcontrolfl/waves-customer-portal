@@ -8,6 +8,12 @@ const {
 } = require('../../shared/search-query.cjs');
 
 const FORMATTED_PHONE_SPAN_RE = /(^|[^\p{L}\p{N}\-])((?:\+?1[\s.\-]?)?(?:\(\d{3}\)[\s.\-]?\d{3}[\s.\-]?\d{4}|\(\d{3}\)[\s.\-]?\d{3,4}|\d{3}[\s.\-]\d{3}[\s.\-]\d{4}|\d{3}[\s.\-]\d{3,4}))(?=$|[^\p{L}\p{N}\-])/gu;
+const SHORT_NAME_TOKEN_RE = /^\p{L}{1,2}$/u;
+const SINGLE_INITIAL_DOT_RE = /^(\p{L})\.$/u;
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function extractListSearchUnits(rawSearch) {
   const cleaned = cleanSearchInput(rawSearch);
@@ -33,7 +39,8 @@ function extractListSearchUnits(rawSearch) {
   });
 
   for (const rawWord of remaining.split(/\s+/)) {
-    const text = rawWord.replace(/^[,;:()]+|[,;:()]+$/g, '');
+    const stripped = rawWord.replace(/^[,;:()]+|[,;:()]+$/g, '');
+    const text = SINGLE_INITIAL_DOT_RE.test(stripped) ? stripped.slice(0, 1) : stripped;
     if (!text) continue;
     const bareDigits = text.replace(/\D/g, '');
     const phoneDigits = /^\+?[\d\-().]+$/.test(text) && bareDigits.length >= 4
@@ -66,6 +73,14 @@ function addTextOrClauses(builder, textExprs, pattern) {
   });
 }
 
+function addNameWordStartOrClauses(builder, nameExprs, token) {
+  const pattern = `\\m${escapeRegex(token)}`;
+  nameExprs.forEach((expr, idx) => {
+    const fn = idx === 0 ? 'whereRaw' : 'orWhereRaw';
+    builder[fn](`translate(COALESCE(${expr}::text, ''), '${SQL_CURLY_FROM}', '${SQL_CURLY_TO}') ~* ?`, [pattern]);
+  });
+}
+
 function addUnitExistsClauses(builder, unitExistsSqls, pattern) {
   for (const sql of unitExistsSqls) {
     builder.orWhereRaw(sql, [pattern]);
@@ -75,8 +90,14 @@ function addUnitExistsClauses(builder, unitExistsSqls, pattern) {
 /**
  * Shared token-AND + LIKE-escaped + E.164/digit-normalized search predicate
  * for admin daily list queries.
+ *
+ * When `nameExprs` is provided on a digit-free multi-word query (e.g. "John c"
+ * or "John cr"), 1-2 letter tokens match word-start on name expressions only so
+ * initials/short surname prefixes never false-match "Pest Control", "Lawn Care",
+ * ".com" emails, street names ("Creek"), or message/transcript text.
  */
 function applyListSearch(query, rawSearch, {
+  nameExprs = [],
   textExprs = [],
   phoneExprs = [],
   unitExistsSqls = [],
@@ -84,6 +105,8 @@ function applyListSearch(query, rawSearch, {
 } = {}) {
   const { cleaned, phoneOnlyDigits, units } = extractListSearchUnits(rawSearch);
   if (!cleaned || !units.length) return query;
+
+  const nameScopedShortTokens = units.length > 1 && nameExprs.length > 0 && !/\d/.test(cleaned);
 
   return query.where(function listSearchOuter() {
     if (phoneOnlyDigits.length >= 3) {
@@ -94,6 +117,15 @@ function applyListSearch(query, rawSearch, {
     } else {
       this.where(function listSearchAllUnits() {
         units.forEach((unit) => {
+          const isShortNameToken = nameScopedShortTokens
+            && !unit.phoneDigits
+            && SHORT_NAME_TOKEN_RE.test(unit.text);
+          if (isShortNameToken) {
+            this.where(function listSearchShortNameUnit() {
+              addNameWordStartOrClauses(this, nameExprs, unit.text);
+            });
+            return;
+          }
           const pattern = `%${escapeLikePattern(unit.text)}%`;
           this.where(function listSearchUnit() {
             if (textExprs.length) addTextOrClauses(this, textExprs, pattern);

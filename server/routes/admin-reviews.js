@@ -280,6 +280,11 @@ router.get('/', async (req, res, next) => {
       }
       if (search) {
         q = applyListSearch(q, search, {
+          nameExprs: [
+            'google_reviews.reviewer_name',
+            'customers.first_name',
+            'customers.last_name',
+          ],
           textExprs: [
             'google_reviews.reviewer_name',
             'google_reviews.review_text',

@@ -117,4 +117,42 @@ describe('list-search-sql (PR 3 daily lists)', () => {
     expect(curly.sql).toContain('translate(COALESCE(customers.last_name::text');
     expect(curly.bindings).toEqual(["%O'Neill%"]);
   });
+
+  test('scopes 1-2 letter tokens in digit-free multi-word queries to word-start on nameExprs only', () => {
+    const initSql = applyListSearch(pg('scheduled_services'), 'John c', {
+      nameExprs: ['customers.first_name', 'customers.last_name', 'customers.company_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'scheduled_services.service_type', 'customers.address_line1'],
+      unitExistsSqls: [
+        "EXISTS (SELECT 1 FROM scheduled_service_addons ssa WHERE ssa.scheduled_service_id = scheduled_services.id AND ssa.service_name ILIKE ? ESCAPE '\\')",
+      ],
+    }).toSQL();
+    expect(initSql.bindings).toContain('%John%');
+    expect(initSql.bindings).toContain('\\mc');
+    expect(initSql.bindings).not.toContain('%c%');
+
+    // Trailing period on single-letter initial ("John C.") normalizes cleanly
+    const dotted = extractListSearchUnits('John C.');
+    expect(dotted.units).toEqual([
+      { text: 'John', phoneDigits: '' },
+      { text: 'C', phoneDigits: '' },
+    ]);
+
+    // 2-letter surname prefix ("John cr") stays on nameExprs (never matches "Boggy Creek Pl")
+    const twoChar = applyListSearch(pg('scheduled_services'), 'John cr', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'customers.address_line1'],
+    }).toSQL();
+    expect(twoChar.bindings).toContain('%John%');
+    expect(twoChar.bindings).toContain('\\mcr');
+    expect(twoChar.bindings).not.toContain('%cr%');
+
+    // Digit-containing street addresses ("11350 78th St E") still search all textExprs
+    const addr = applyListSearch(pg('scheduled_services'), '11350 78th St E', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'customers.address_line1'],
+    }).toSQL();
+    expect(addr.bindings).toContain('%St%');
+    expect(addr.bindings).toContain('%E%');
+    expect(addr.bindings).not.toContain('\\mSt');
+  });
 });

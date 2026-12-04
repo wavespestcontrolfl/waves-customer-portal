@@ -4840,6 +4840,7 @@ router.get('/source-performance', async (req, res, next) => {
 // here, even when the column is unique on `estimates` today.
 function applyEstimateSearchFilter(query, search) {
   return applyListSearch(query, search, {
+    nameExprs: ['estimates.customer_name'],
     textExprs: [
       'estimates.customer_name',
       'estimates.customer_phone',

@@ -260,4 +260,50 @@ postgres('customer list search PostgreSQL behavior', () => {
       ]);
     });
   });
+
+  test('does not false-match emails or street names on first-name + short surname prefix searches', async () => {
+    await withCustomers(async (trx) => {
+      await trx('customers').insert([
+        {
+          id: '00000000-0000-4000-8000-000000000020',
+          first_name: 'John',
+          last_name: 'Cowley',
+          email: 'cowley@example.com',
+          address_line1: '13782 6th Pl East',
+          city: 'Bradenton',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000021',
+          first_name: 'John',
+          last_name: 'Creaser',
+          email: 'creaser@example.com',
+          address_line1: '11350 78th St E',
+          city: 'Parrish',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000022',
+          first_name: 'John',
+          last_name: 'Sherman',
+          email: 'sherman@example.com',
+          address_line1: '7027 Boggy Creek Pl',
+          city: 'Parrish',
+        },
+      ]);
+
+      expect(await matchingIds(trx, 'John c')).toEqual([
+        '00000000-0000-4000-8000-000000000020',
+        '00000000-0000-4000-8000-000000000021',
+      ]);
+      expect(await matchingIds(trx, 'John cr')).toEqual([
+        '00000000-0000-4000-8000-000000000021',
+      ]);
+      expect(await matchingIds(trx, 'John co')).toEqual([
+        '00000000-0000-4000-8000-000000000020',
+      ]);
+      // Reversed initial + last name still matches
+      expect(await matchingIds(trx, 'J Cowley')).toEqual([
+        '00000000-0000-4000-8000-000000000020',
+      ]);
+    });
+  });
 });

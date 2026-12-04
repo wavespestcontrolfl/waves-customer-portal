@@ -70,6 +70,25 @@ const SECONDARY_CONTACT_TEXT_COLUMNS = [
   'service_contact3_phone',
 ];
 
+const BASE_NAME_COLUMNS = [
+  'first_name',
+  'last_name',
+  'company_name',
+];
+
+const SECONDARY_CONTACT_NAME_COLUMNS = [
+  'secondary_contact_name',
+  'service_contact_name',
+  'service_contact2_name',
+  'service_contact3_name',
+];
+
+const SHORT_NAME_TOKEN_RE = /^\p{L}{1,2}$/u;
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 const SECONDARY_CONTACT_PHONE_COLUMNS = [
   'secondary_phone',
   'service_contact_phone',
@@ -163,10 +182,31 @@ function applyCustomerSearchFilter(query, value, {
 
     // All-token / mixed name+phone fallback: preserve accents/original tokens
     // for Postgres ILIKE, while extracting formatted phone spans for digit match.
+    // On digit-free multi-word queries (e.g. "John c" or "John cr"), 1-2 letter
+    // tokens match word-start on name columns only so initials/short prefixes
+    // never false-match ".com" emails, cities, or street names ("Creek").
     const mixedUnits = extractCustomerMixedUnits(search);
+    const nameScopedShortTokens = mixedUnits.length > 1 && !/\d/.test(search);
+    const nameColumns = [
+      ...BASE_NAME_COLUMNS,
+      ...(secondaryContacts ? SECONDARY_CONTACT_NAME_COLUMNS : []),
+    ];
     if (mixedUnits.length > 1) {
       this.orWhere(function customerSearchAllUnits() {
         mixedUnits.forEach((unit) => {
+          const isShortNameToken = nameScopedShortTokens
+            && !unit.phoneDigits
+            && SHORT_NAME_TOKEN_RE.test(unit.text);
+          if (isShortNameToken) {
+            const pattern = `\\m${escapeRegex(unit.text)}`;
+            this.where(function customerSearchShortNameUnit() {
+              nameColumns.forEach((col, idx) => {
+                const fn = idx === 0 ? 'whereRaw' : 'orWhereRaw';
+                this[fn](`COALESCE(${tableAlias}.${col}::text, '') ~* ?`, [pattern]);
+              });
+            });
+            return;
+          }
           this.where(function customerSearchUnit() {
             if (unit.text) {
               this.whereRaw(`${textSql} ILIKE ? ESCAPE '\\'`, [`%${escapeLikePattern(unit.text)}%`]);

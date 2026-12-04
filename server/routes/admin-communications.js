@@ -2529,9 +2529,15 @@ router.get('/log', async (req, res, next) => {
     if (searchTerm) {
       const targetQuery = needsResponse === 'true' ? query.clone().clearSelect().clearOrder() : query;
       const matchingMessages = applyListSearch(targetQuery, searchTerm, {
+        nameExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          'customers.company_name',
+        ],
         textExprs: [
           'customers.first_name',
           'customers.last_name',
+          'customers.company_name',
           "CONCAT_WS(' ', customers.first_name, customers.last_name)",
           addressProjection.contactPhoneSql,
           addressProjection.endpointSql,

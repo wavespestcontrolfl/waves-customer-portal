@@ -180,6 +180,10 @@ function parseInclusiveStart(startDate) {
 // must have the same membership before pagination.
 function applyLeadSearch(query, search, serviceTexts = []) {
   return applyListSearch(query, search, {
+    nameExprs: [
+      'leads.first_name',
+      'leads.last_name',
+    ],
     textExprs: [
       'leads.first_name',
       'leads.last_name',
