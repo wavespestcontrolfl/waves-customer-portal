@@ -18,7 +18,7 @@ const {
   customerConvertedSince,
   NON_LIVE_APPOINTMENT_STATUSES,
 } = require('./estimate-conversion-guard');
-const { excludePastOrCompletedAssessments } = require('./assessment-booking');
+const { excludeAssessmentBookings, scopeToUpcomingAssessments } = require('./assessment-booking');
 const { etDateString } = require('../utils/datetime-et');
 const { estimateFollowupGuardsActiveFor } = require('./estimate-followup-guards-cutoff');
 
@@ -77,20 +77,30 @@ async function phoneConvertedSince(phone, sinceTs, est = null) {
       .first('id');
     if (cust) return { converted: true, reason: 'phone-customer-created' };
 
-    const bookedQuery = db('scheduled_services as ss')
+    const baseBookingQuery = () => db('scheduled_services as ss')
       .join('customers as c', 'ss.customer_id', 'c.id')
       .whereNotIn('ss.status', NON_LIVE_APPOINTMENT_STATUSES)
       .where('ss.created_at', '>=', since)
       .whereRaw("RIGHT(regexp_replace(COALESCE(c.phone, ''), '[^0-9]', '', 'g'), 10) = ?", [ten]);
-    const booked = est && estimateFollowupGuardsActiveFor(est)
-      ? await excludePastOrCompletedAssessments(
-        bookedQuery.leftJoin('services as s', 's.id', 'ss.service_id'),
-        etDateString(),
+    const guardsActive = Boolean(est && estimateFollowupGuardsActiveFor(est));
+    const booked = guardsActive
+      ? await excludeAssessmentBookings(
+        baseBookingQuery().leftJoin('services as s', 's.id', 'ss.service_id'),
         'ss',
         's',
       ).first('ss.id')
-      : await bookedQuery.first('ss.id');
+      : await baseBookingQuery().first('ss.id');
     if (booked) return { converted: true, reason: 'phone-booking' };
+
+    if (guardsActive) {
+      const upcomingAssessment = await scopeToUpcomingAssessments(
+        baseBookingQuery().leftJoin('services as s', 's.id', 'ss.service_id'),
+        etDateString(),
+        'ss',
+        's',
+      ).first('ss.id');
+      if (upcomingAssessment) return { converted: true, reason: 'upcoming-assessment' };
+    }
 
     return { converted: false };
   } catch (e) {

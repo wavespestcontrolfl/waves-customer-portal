@@ -417,19 +417,30 @@ export function savedAreaAddOns(editSource) {
       return [key, rest];
     }));
   }
-  return selectionFromRequest(editSource?.engineRequest?.options?.areaAddOns);
+  return selectionFromRequest(
+    editSource?.engineRequest?.options?.areaAddOns
+    || editSource?.draftRequestedServices?.areaAddOns,
+  );
+}
+
+function savedAreaAddOnEntries(editSource) {
+  const fromInputs = editSource && editSource.inputs && editSource.inputs.areaAddOns;
+  const fromReq = editSource && editSource.engineRequest && editSource.engineRequest.options && editSource.engineRequest.options.areaAddOns;
+  return [
+    ...(isPlainObject(fromInputs) ? Object.values(fromInputs) : []),
+    ...(Array.isArray(fromReq) ? fromReq : []),
+  ].filter(isPlainObject);
 }
 
 // The group visit a reopened estimate shows: the saved form field, else the
-// stored request's, else (an estimate saved with a visit on each add-on) the
-// same-visit choice only when every add-on had it.
+// stored request's, else a draft prefill's, else (an estimate saved with a
+// visit on each add-on) the same-visit choice only when every add-on had it.
 export function savedAreaAddOnVisit(editSource) {
-  const saved = editSource?.inputs?.areaAddOnVisit ?? editSource?.engineRequest?.options?.areaAddOnVisit;
+  const saved = (editSource && editSource.inputs && editSource.inputs.areaAddOnVisit)
+    ?? (editSource && editSource.engineRequest && editSource.engineRequest.options && editSource.engineRequest.options.areaAddOnVisit)
+    ?? (editSource && editSource.draftRequestedServices && editSource.draftRequestedServices.areaAddOnVisit);
   if (saved !== undefined && saved !== null) return normalizeAreaAddOnVisit(saved);
-  const entries = [
-    ...Object.values(isPlainObject(editSource?.inputs?.areaAddOns) ? editSource.inputs.areaAddOns : {}),
-    ...(Array.isArray(editSource?.engineRequest?.options?.areaAddOns) ? editSource.engineRequest.options.areaAddOns : []),
-  ].filter(isPlainObject);
+  const entries = savedAreaAddOnEntries(editSource);
   return entries.length > 0 && entries.every((entry) => entry.visitContext === SAME_VISIT) ? SAME_VISIT : STANDALONE_VISIT;
 }
 

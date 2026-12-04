@@ -231,6 +231,21 @@ describe('automated draft service prefill (null inputs)', () => {
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).not.toBeChecked();
   });
 
+  it('hydrates otLawnType when reopening a one-time lawn pest automated draft', async () => {
+    currentSource = {
+      ...structuredClone(source),
+      inputs: null,
+      result: null,
+      engineRequest: null,
+      serviceInterest: 'Lawn Pest Control',
+      draftRequestedServices: { svcOnetimeLawn: true, otLawnType: 'PEST' },
+    };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    expect(screen.getByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true })).toBeChecked();
+    expect(screen.getByDisplayValue('Lawn Pest (+30%)')).toHaveValue('PEST');
+  });
+
   it('ignores draftRequestedServices when builder inputs were already saved', async () => {
     currentSource = {
       ...structuredClone(source),

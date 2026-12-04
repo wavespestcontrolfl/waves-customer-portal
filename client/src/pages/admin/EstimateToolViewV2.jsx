@@ -2211,12 +2211,17 @@ function FirstVisitDiscountControl({
   );
 }
 
+const ALLOWED_DRAFT_OT_LAWN_TYPES = new Set(["FERT", "WEED", "PEST", "FUNGICIDE"]);
+
 function hydratedDraftServicePrefillFields(d) {
   if (!d || d.inputs) return {};
   const out = {};
   if (d.draftRequestedServices && typeof d.draftRequestedServices === "object") {
     for (const [k, v] of Object.entries(d.draftRequestedServices)) {
       if (k.startsWith("svc") && v === true) out[k] = true;
+    }
+    if (ALLOWED_DRAFT_OT_LAWN_TYPES.has(d.draftRequestedServices.otLawnType)) {
+      out.otLawnType = d.draftRequestedServices.otLawnType;
     }
   }
   if (d.serviceInterest) out.leadServiceInterest = d.serviceInterest;

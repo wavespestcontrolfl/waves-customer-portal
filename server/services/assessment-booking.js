@@ -81,21 +81,19 @@ function excludeAssessmentBookings(query, bookingAlias = 'scheduled_services', s
   );
 }
 
-// Excludes free Waves Assessments ONLY once they are completed OR their
-// scheduled date is strictly before todayEt (Eastern calendar date).
-// Upcoming/in-progress assessments (status != 'completed' and scheduled_date >= todayEt)
-// stay in the result set so estimate follow-ups pause until the visit passes.
-// Every non-assessment visit (including paid WDO inspections and repointed visits
-// whose catalog row is paid) stays in the result set unconditionally.
-// NULL status or NULL scheduled_date fails closed toward keeping (pausing) via COALESCE.
-function excludePastOrCompletedAssessments(query, todayEt, bookingAlias = 'scheduled_services', serviceAlias = 'services') {
+// Matches ONLY upcoming or in-progress free Waves Assessments (catalog wins:
+// `lawn_inspection` or "Waves Assessment", status != 'completed', and
+// scheduled_date >= todayEt or NULL). Used to place a temporary hold on
+// estimate follow-ups while a free consultation is still pending without
+// treating completed or past-date assessments as closed sales.
+// NULL status or NULL scheduled_date fails closed toward matching (pausing).
+function scopeToUpcomingAssessments(query, todayEt, bookingAlias = 'scheduled_services', serviceAlias = 'services') {
   return query.whereRaw(
-    `NOT (
-      (CASE WHEN ?? IS NOT NULL
+    `((CASE WHEN ?? IS NOT NULL
         THEN (COALESCE(??, '') = ? OR LOWER(TRIM(COALESCE(??, ''))) = ?)
         ELSE LOWER(TRIM(COALESCE(??, ''))) = ? END)
-      AND (COALESCE(??, '') = 'completed' OR COALESCE(?? < ?, false))
-    )`,
+      AND COALESCE(??, '') != 'completed'
+      AND NOT COALESCE(?? < ?, false))`,
     [
       `${serviceAlias}.id`,
       `${serviceAlias}.service_key`, ASSESSMENT_SERVICE_KEY,
@@ -219,7 +217,7 @@ module.exports = {
   paidEstimateVisitsQuery,
   withoutAssessmentVisits,
   excludeAssessmentBookings,
-  excludePastOrCompletedAssessments,
+  scopeToUpcomingAssessments,
   scopeToAssessmentBookings,
   isAssessmentBooking,
 };

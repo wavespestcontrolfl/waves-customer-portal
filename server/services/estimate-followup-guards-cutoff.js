@@ -6,16 +6,27 @@
  * Leaf module (no DB dependency, no conversion-guard import) so unit suites that
  * mock estimate-conversion-guard or feature-gates with a bare object never break.
  *
- * Strictly uses the immutable deliveryState.firstDeliveredAt stamp (and earliest
- * websiteLinkText.at if earlier) — NEVER mutable estimates.sent_at and NEVER
- * post-send viewed_at/accepted_at — so resends and delayed opens can never slide
- * the reply-pause anchor past a real customer reply.
+ * Strictly uses the earliest immutable verified delivery timestamp across
+ * `deliveryState.firstDeliveredAt` (staff/auto send) and `websiteLinkText.at`
+ * (website quote wizard text) — NEVER mutable `estimates.sent_at` and NEVER
+ * post-send `viewed_at` / `accepted_at` — so a later staff resend can neither
+ * activate the cutoff retroactively nor slide the reply-pause anchor past a
+ * real customer reply.
  *
- * Fail-closed: unset/invalid env or missing/unreadable firstDeliveredAt returns
- * false so pre-flip and unverified rows stay on legacy behavior.
+ * Fail-closed: unset/invalid env, unreadable present `firstDeliveredAt`, or no
+ * verified delivery stamp returns false / null so pre-flip and unverified rows
+ * stay on legacy behavior.
  */
 
 const { firstDeliveredAtMs } = require('./self-serve-estimates');
+
+const STRICT_ISO_INSTANT_RE = /^(19|20)\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?(Z|[+-](0\d|1[0-4]):[0-5]\d)$/;
+
+function parseStrictIsoMs(stamp) {
+  if (typeof stamp !== 'string' || !STRICT_ISO_INSTANT_RE.test(stamp)) return null;
+  const [year, month, day] = stamp.slice(0, 10).split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day ? Date.parse(stamp) : null;
+}
 
 function parseEstimateDataObject(raw) {
   if (!raw) return null;
@@ -44,7 +55,18 @@ function immutableFirstDeliveryMs(est) {
   if (!est || est.archived_at) return null;
   const data = parseEstimateDataObject(est.estimate_data);
   if (!data) return null;
-  return firstDeliveredAtMs(data);
+  const rawStaff = data.deliveryState && data.deliveryState.firstDeliveredAt;
+  const staffPresent = rawStaff !== undefined && rawStaff !== null && rawStaff !== '';
+  const staffMs = firstDeliveredAtMs(data);
+  if (staffPresent && staffMs === null) return null;
+
+  const rawWeb = data.websiteLinkText && data.websiteLinkText.at;
+  const webPresent = rawWeb !== undefined && rawWeb !== null && rawWeb !== '';
+  const webMs = parseStrictIsoMs(rawWeb);
+  if (webPresent && webMs === null) return null;
+
+  if (staffMs !== null && webMs !== null) return Math.min(staffMs, webMs);
+  return staffMs !== null ? staffMs : webMs;
 }
 
 function estimateFollowupGuardsActiveFor(est, env = process.env) {

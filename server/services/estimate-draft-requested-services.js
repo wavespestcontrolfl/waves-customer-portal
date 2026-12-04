@@ -3,140 +3,102 @@
 /**
  * Pure mapper from automated/external draft estimate data (where builder `inputs`
  * is null — e.g. lead_webhook, quote_wizard, or estimator_engine drafts) to the
- * Admin Estimate Builder's `svc*` service checkbox flags.
- *
- * Priority:
- *   1. Structured service objects (`estimate_data.services`,
- *      `estimate_data.automation.draftEstimateAutomation.services`,
- *      `estimate_data.engineInput.services`) and `manualQuoteLines`.
- *   2. Text fallback on `estimate.service_interest` ONLY when structured sources
- *      yield no flags.
- *
- * Returns a plain object like `{ svcLawn: true, svcPest: true }` or `null` when
- * no service can be inferred.
+ * Admin Estimate Builder's `svc*` checkboxes, `otLawnType`, and `areaAddOns`.
  */
 
+// Canonical alphanumeric-only keys (lowercased, punctuation/underscores stripped).
 const STRUCTURED_SERVICE_KEY_MAP = Object.freeze({
   pest: 'svcPest',
-  pest_control: 'svcPest',
-  commercial_pest: 'svcPest',
+  pestcontrol: 'svcPest',
+  commercialpest: 'svcPest',
   onetimepest: 'svcOnetimePest',
-  one_time_pest: 'svcOnetimePest',
-  onetime_pest: 'svcOnetimePest',
   lawn: 'svcLawn',
-  lawn_care: 'svcLawn',
-  commercial_lawn: 'svcLawn',
+  lawncare: 'svcLawn',
+  commerciallawn: 'svcLawn',
   onetimelawn: 'svcOnetimeLawn',
-  one_time_lawn: 'svcOnetimeLawn',
-  onetime_lawn: 'svcOnetimeLawn',
   lawnpestcontrol: 'svcOnetimeLawn',
-  lawn_pest_control: 'svcOnetimeLawn',
   treeshrub: 'svcTs',
-  tree_shrub: 'svcTs',
-  commercial_tree_shrub: 'svcTs',
+  commercialtreeshrub: 'svcTs',
   palm: 'svcInjection',
   palminjection: 'svcInjection',
-  palm_injection: 'svcInjection',
-  palm_lethal_bronzing_lab_test: 'svcInjection',
+  palmlethalbronzinglabtest: 'svcInjection',
   mosquito: 'svcMosquito',
-  mosquito_control: 'svcMosquito',
-  commercial_mosquito: 'svcMosquito',
+  mosquitocontrol: 'svcMosquito',
+  commercialmosquito: 'svcMosquito',
+  mosquitomisting: 'svcMisting',
   onetimemosquito: 'svcOnetimeMosquito',
-  one_time_mosquito: 'svcOnetimeMosquito',
-  onetime_mosquito: 'svcOnetimeMosquito',
   termite: 'svcTermiteBait',
   termitebait: 'svcTermiteBait',
-  termite_bait: 'svcTermiteBait',
-  termite_bait_install: 'svcTermiteBait',
-  termite_bond: 'svcTermiteBait',
-  termite_station_rental: 'svcTermiteBait',
-  commercial_termite_bait: 'svcTermiteBait',
+  termitebaitinstall: 'svcTermiteBait',
+  termitebond: 'svcTermiteBait',
+  termitestationrental: 'svcTermiteBait',
+  commercialtermitebait: 'svcTermiteBait',
   wdo: 'svcWdo',
-  wdo_inspection: 'svcWdo',
+  wdoinspection: 'svcWdo',
   trenching: 'svcTrenching',
-  onetime_trenching: 'svcTrenching',
+  onetimetrenching: 'svcTrenching',
   boracare: 'svcBoracare',
-  bora_care: 'svcBoracare',
   preslabtermiticide: 'svcPreslab',
-  pre_slab_termiticide: 'svcPreslab',
   preslabtermidor: 'svcPreslab',
-  pre_slab_termidor: 'svcPreslab',
   preslab: 'svcPreslab',
-  pre_slab: 'svcPreslab',
   foam: 'svcFoam',
   foamdrill: 'svcFoam',
-  foam_drill: 'svcFoam',
-  termite_foam: 'svcFoam',
+  termitefoam: 'svcFoam',
   foamrecurring: 'svcFoamRecurring',
-  foam_recurring: 'svcFoamRecurring',
-  termite_foam_recurring: 'svcFoamRecurring',
+  termitefoamrecurring: 'svcFoamRecurring',
   rodentbait: 'svcRodentBait',
-  rodent_bait: 'svcRodentBait',
-  rodent_bait_setup: 'svcRodentBait',
-  commercial_rodent_bait: 'svcRodentBait',
+  rodentbaitsetup: 'svcRodentBait',
+  commercialrodentbait: 'svcRodentBait',
   rodenttrapping: 'svcRodentTrap',
-  rodent_trapping: 'svcRodentTrap',
-  rodent_trapping_followup: 'svcRodentTrap',
-  rodent_trapping_followups: 'svcRodentTrap',
-  rodent_trapping_emergency_surcharge: 'svcRodentTrap',
+  rodenttrappingfollowup: 'svcRodentTrap',
+  rodenttrappingfollowups: 'svcRodentTrap',
+  rodenttrappingemergencysurcharge: 'svcRodentTrap',
   traponlyretainer: 'svcTrapOnlyRetainer',
-  trap_only_retainer: 'svcTrapOnlyRetainer',
-  trap_only_setup: 'svcTrapOnlyRetainer',
-  trap_only_extra_callback: 'svcTrapOnlyRetainer',
+  traponlysetup: 'svcTrapOnlyRetainer',
+  traponlyextracallback: 'svcTrapOnlyRetainer',
   rodentexclusion: 'svcExclusion',
-  rodent_exclusion: 'svcExclusion',
   exclusion: 'svcExclusion',
   exclusionv2: 'svcExclusion',
-  exclusion_v2: 'svcExclusion',
   rodentwiremesh: 'svcExclusion',
-  rodent_wire_mesh: 'svcExclusion',
   rodentbirdboxes: 'svcExclusion',
-  rodent_bird_boxes: 'svcExclusion',
-  rodent_bird_box: 'svcExclusion',
+  rodentbirdbox: 'svcExclusion',
   rodentplugging: 'svcExclusion',
-  rodent_plugging: 'svcExclusion',
   rodentguarantee: 'svcRodentGuarantee',
-  rodent_guarantee: 'svcRodentGuarantee',
   rodentguaranteecombo: 'svcRodentGuarantee',
-  rodent_guarantee_combo: 'svcRodentGuarantee',
   sanitation: 'svcRodentSanitation',
   rodentsanitation: 'svcRodentSanitation',
-  rodent_sanitation: 'svcRodentSanitation',
   deadanimal: 'svcRodentDeadAnimal',
-  dead_animal: 'svcRodentDeadAnimal',
   deadanimalremoval: 'svcRodentDeadAnimal',
-  dead_animal_removal: 'svcRodentDeadAnimal',
-  rodent_dead_animal_removal: 'svcRodentDeadAnimal',
+  rodentdeadanimalremoval: 'svcRodentDeadAnimal',
   germanroach: 'svcRoach',
-  german_roach: 'svcRoach',
   germanroachinitial: 'svcRoach',
-  german_roach_initial: 'svcRoach',
   pestinitialroach: 'svcRoach',
-  pest_initial_roach: 'svcRoach',
   flea: 'svcFlea',
-  flea_package: 'svcFlea',
-  flea_elimination: 'svcFlea',
+  fleapackage: 'svcFlea',
+  fleaelimination: 'svcFlea',
   fleaexterior: 'svcFleaExterior',
-  flea_exterior: 'svcFleaExterior',
   fireant: 'svcFireAnt',
-  fire_ant: 'svcFireAnt',
-  area_addon_fire_ant_yard: 'svcFireAnt',
   tickcontrol: 'svcTickControl',
-  tick_control: 'svcTickControl',
   bedbug: 'svcBedbug',
-  bed_bug: 'svcBedbug',
   stinging: 'svcWasp',
   stingingv2: 'svcWasp',
-  stinging_v2: 'svcWasp',
   stinginginsect: 'svcWasp',
-  stinging_insect: 'svcWasp',
-  stinging_insect_v2: 'svcWasp',
+  stinginginsectv2: 'svcWasp',
   wasp: 'svcWasp',
   plugging: 'svcPlugging',
-  lawn_plugging: 'svcPlugging',
+  lawnplugging: 'svcPlugging',
   topdressing: 'svcTopdress',
-  top_dressing: 'svcTopdress',
   dethatching: 'svcDethatch',
+});
+
+const ONE_TIME_LAWN_TYPE_MAP = Object.freeze({
+  fert: 'FERT',
+  fertilizer: 'FERT',
+  fertilization: 'FERT',
+  weed: 'WEED',
+  pest: 'PEST',
+  lawnpest: 'PEST',
+  fungicide: 'FUNGICIDE',
 });
 
 const INTEREST_TEXT_RULES = Object.freeze([
@@ -147,6 +109,7 @@ const INTEREST_TEXT_RULES = Object.freeze([
   [/\btermite\b/, () => 'svcTermiteBait'],
   [/\b(tree|shrub|ornamental)\b/, () => 'svcTs'],
   [/\bpalm\b/, () => 'svcInjection'],
+  [/\b(mosquito\s*misting|misting\s*system)\b/, () => 'svcMisting'],
   [/\bmosquito\b/, (s) => (/\bone[\s-]*time\b/.test(s) ? 'svcOnetimeMosquito' : 'svcMosquito')],
   [/\b(german\s*roach|roach\s*cleanout)\b/, () => 'svcRoach'],
   [/\bbed\s*bug\b/, () => 'svcBedbug'],
@@ -160,32 +123,85 @@ const INTEREST_TEXT_RULES = Object.freeze([
   [/\b(pest|ant|spider|roach|cockroach|bug|insect|general)\b/, (s) => (/\bone[\s-]*time\b/.test(s) ? 'svcOnetimePest' : 'svcPest')],
 ]);
 
-function normalizeKey(raw) {
-  return String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+function canonicalKey(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function mapKeyToCheckbox(rawKey) {
-  const norm = normalizeKey(rawKey);
-  if (!norm) return null;
-  return STRUCTURED_SERVICE_KEY_MAP[norm] || STRUCTURED_SERVICE_KEY_MAP[norm.replace(/_/g, '')] || null;
+function addAreaAddOnEntry(flags, entry) {
+  const key = entry && typeof entry.key === 'string' ? entry.key.trim() : '';
+  if (!key) return;
+  if (!Array.isArray(flags.areaAddOns)) flags.areaAddOns = [];
+  if (flags.areaAddOns.some((e) => e.key === key)) return;
+  const item = { key };
+  const area = Number(entry.areaSqFt);
+  if (Number.isFinite(area) && area > 0) item.areaSqFt = area;
+  if (typeof entry.grassType === 'string' && entry.grassType) item.grassType = entry.grassType;
+  flags.areaAddOns.push(item);
+}
+
+function applyOneTimeLawnSubtype(key, val, flags) {
+  if (key === 'lawnpestcontrol') {
+    flags.otLawnType = 'PEST';
+    return;
+  }
+  if (key !== 'onetimelawn' || !val || typeof val !== 'object') return;
+  const mapped = ONE_TIME_LAWN_TYPE_MAP[canonicalKey(val.treatmentType || val.type)];
+  if (mapped && !flags.otLawnType) flags.otLawnType = mapped;
 }
 
 function collectFromServiceMap(obj, flags) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
-  for (const [key, val] of Object.entries(obj)) {
-    if (!val || val === false || (typeof val === 'object' && val.enabled === false)) continue;
-    const cb = mapKeyToCheckbox(key);
-    if (cb) flags[cb] = true;
+  if (Array.isArray(obj.areaAddOns)) {
+    for (const entry of obj.areaAddOns) addAreaAddOnEntry(flags, entry);
   }
+  if (typeof obj.areaAddOnVisit === 'string' && obj.areaAddOnVisit && !flags.areaAddOnVisit) {
+    flags.areaAddOnVisit = obj.areaAddOnVisit;
+  }
+  for (const [rawKey, val] of Object.entries(obj)) {
+    if (!val || val === false || (typeof val === 'object' && val.enabled === false)) continue;
+    const key = canonicalKey(rawKey);
+    const cb = STRUCTURED_SERVICE_KEY_MAP[key];
+    if (cb) {
+      flags[cb] = true;
+      applyOneTimeLawnSubtype(key, val, flags);
+    }
+  }
+}
+
+function collectAreaAddOnFromLine(item, flags) {
+  const addOnKey = typeof item.addOnKey === 'string' ? item.addOnKey.trim() : '';
+  if (!addOnKey) return false;
+  if (addOnKey === 'fire_ant_yard' && flags.svcFireAnt) return true;
+  addAreaAddOnEntry(flags, { key: addOnKey, areaSqFt: item.areaSqFt, grassType: item.grassType });
+  if (typeof item.visitContext === 'string' && item.visitContext && !flags.areaAddOnVisit) {
+    flags.areaAddOnVisit = item.visitContext;
+  }
+  return true;
 }
 
 function collectFromLineArray(arr, flags) {
   if (!Array.isArray(arr)) return;
   for (const item of arr) {
     if (!item || typeof item !== 'object') continue;
-    const cb = mapKeyToCheckbox(item.service || item.serviceKey || item.key);
-    if (cb) flags[cb] = true;
+    if (collectAreaAddOnFromLine(item, flags)) continue;
+    const key = canonicalKey(item.service || item.serviceKey || item.key);
+    if (key === 'areaaddonfireantyard') {
+      flags.svcFireAnt = true;
+      continue;
+    }
+    const cb = STRUCTURED_SERVICE_KEY_MAP[key];
+    if (cb) {
+      flags[cb] = true;
+      applyOneTimeLawnSubtype(key, item, flags);
+    }
   }
+}
+
+function applyOneTimeLawnTextSubtype(s, flags) {
+  if (flags.otLawnType) return;
+  if (/\b(pest|chinch|bug|insect|grub|webworm)\b/.test(s)) flags.otLawnType = 'PEST';
+  else if (/\bweed\b/.test(s)) flags.otLawnType = 'WEED';
+  else if (/\bfung/.test(s)) flags.otLawnType = 'FUNGICIDE';
 }
 
 function collectFromInterestSegment(segment, flags) {
@@ -193,7 +209,9 @@ function collectFromInterestSegment(segment, flags) {
   if (!s) return;
   for (const [pattern, pick] of INTEREST_TEXT_RULES) {
     if (pattern.test(s)) {
-      flags[pick(s)] = true;
+      const cb = pick(s);
+      flags[cb] = true;
+      if (cb === 'svcOnetimeLawn') applyOneTimeLawnTextSubtype(s, flags);
       return;
     }
   }

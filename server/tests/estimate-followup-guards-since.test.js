@@ -147,6 +147,19 @@ describe('GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE parsing & forward-only cutoff', ()
       estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-04T20:05:00.000Z' } },
     };
     expect(estimateFollowupGuardsActiveFor(postCutoff, { GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: cutoff })).toBe(true);
+
+    // Website quote wizard texted before cutoff, then staff resent after cutoff:
+    // earliest verified delivery (websiteLinkText.at) wins — never activates retroactively.
+    const webBeforeCutoffStaffAfter = {
+      created_at: '2026-12-01T12:00:00Z',
+      sent_at: '2026-12-05T12:00:00Z',
+      estimate_data: {
+        websiteLinkText: { at: '2026-12-01T12:05:00.000Z' },
+        deliveryState: { firstDeliveredAt: '2026-12-05T12:00:00.000Z' },
+      },
+    };
+    expect(immutableFirstDeliveryMs(webBeforeCutoffStaffAfter)).toBe(Date.parse('2026-12-01T12:05:00.000Z'));
+    expect(estimateFollowupGuardsActiveFor(webBeforeCutoffStaffAfter, { GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: cutoff })).toBe(false);
   });
 });
 
@@ -186,35 +199,55 @@ describe('Bug 1 guard: excludePastOrCompletedAssessments in customerConvertedSin
     });
   });
 
-  test('post-cutoff estimate applies catalog-wins past/completed free-assessment exclusion while keeping upcoming assessments & paid WDOs', async () => {
+  test('post-cutoff estimate separates paid visits from upcoming free assessments (past/completed assessments never convert; upcoming returns temporary upcoming-assessment hold)', async () => {
     await withEnv({ GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF }, async () => {
       db._rows = () => null;
       const res = await customerConvertedSince(POST_EST);
       expect(res).toEqual({ converted: false });
 
-      const schedCall = db._calls.find((c) => c.table === 'scheduled_services');
-      expect(schedCall).toBeTruthy();
-      expect(schedCall.joins).toEqual([['leftJoin', 'services', 'services.id', 'scheduled_services.service_id']]);
-      expect(schedCall.raws).toHaveLength(1);
-      const [, sql, bindings] = schedCall.raws[0];
-      expect(sql).toContain("= 'completed'");
-      expect(sql).toContain('COALESCE(?? < ?, false)');
-      expect(bindings).toContain('lawn_inspection');
-      expect(bindings).toContain('waves assessment');
-      // Paid WDO must never be listed in the assessment exclusion bindings
-      expect(bindings.join('|').toLowerCase()).not.toContain('wdo');
+      const schedCalls = db._calls.filter((c) => c.table === 'scheduled_services');
+      expect(schedCalls).toHaveLength(2);
+      // Query 1: paid/non-assessment bookings via excludeAssessmentBookings
+      expect(schedCalls[0].joins).toEqual([['leftJoin', 'services', 'services.id', 'scheduled_services.service_id']]);
+      expect(schedCalls[0].raws).toHaveLength(1);
+      expect(schedCalls[0].raws[0][1]).toContain('NOT (CASE WHEN');
+      expect(schedCalls[0].raws[0][2]).toContain('lawn_inspection');
+      expect(schedCalls[0].raws[0][2].join('|').toLowerCase()).not.toContain('wdo');
+      // Query 2: upcoming free assessment hold via scopeToUpcomingAssessments
+      expect(schedCalls[1].joins).toEqual([['leftJoin', 'services', 'services.id', 'scheduled_services.service_id']]);
+      expect(schedCalls[1].raws).toHaveLength(1);
+      expect(schedCalls[1].raws[0][1]).toContain("!= 'completed'");
+      expect(schedCalls[1].raws[0][1]).toContain('NOT COALESCE(?? < ?, false)');
+    });
+
+    db._calls.length = 0;
+    await withEnv({ GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF }, async () => {
+      let schedIdx = 0;
+      db._rows = (table) => {
+        if (table !== 'scheduled_services') return null;
+        schedIdx += 1;
+        return schedIdx === 2 ? { id: 'upcoming-assess-1' } : null;
+      };
+      const res = await customerConvertedSince(POST_EST);
+      expect(res).toEqual({ converted: true, reason: 'upcoming-assessment' });
     });
   });
 
-  test('phoneConvertedSince applies the same assessment exclusion when post-cutoff estimate is passed', async () => {
+  test('phoneConvertedSince separates paid bookings from upcoming free assessments when post-cutoff estimate is passed', async () => {
     await withEnv({ GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF }, async () => {
-      db._rows = () => null;
+      let schedIdx = 0;
+      db._rows = (table) => {
+        if (table !== 'scheduled_services as ss') return null;
+        schedIdx += 1;
+        return schedIdx === 2 ? { id: 'upcoming-phone-assess' } : null;
+      };
       const res = await phoneConvertedSince('+19415550199', POST_EST.created_at, POST_EST);
-      expect(res).toEqual({ converted: false });
-      const schedCall = db._calls.find((c) => c.table === 'scheduled_services as ss');
-      expect(schedCall).toBeTruthy();
-      expect(schedCall.joins).toContainEqual(['leftJoin', 'services as s', 's.id', 'ss.service_id']);
-      expect(schedCall.raws.some(([, sql]) => sql.includes("= 'completed'") && sql.includes('COALESCE(?? < ?, false)'))).toBe(true);
+      expect(res).toEqual({ converted: true, reason: 'upcoming-assessment' });
+      const schedCalls = db._calls.filter((c) => c.table === 'scheduled_services as ss');
+      expect(schedCalls).toHaveLength(2);
+      expect(schedCalls[0].joins).toContainEqual(['leftJoin', 'services as s', 's.id', 'ss.service_id']);
+      expect(schedCalls[0].raws.some(([, sql]) => sql.includes('NOT (CASE WHEN'))).toBe(true);
+      expect(schedCalls[1].raws.some(([, sql]) => sql.includes("!= 'completed'") && sql.includes('NOT COALESCE(?? < ?, false)'))).toBe(true);
     });
   });
 
@@ -223,9 +256,9 @@ describe('Bug 1 guard: excludePastOrCompletedAssessments in customerConvertedSin
       db._rows = (table) => (table === 'leads' ? { id: 'lead-1', status: 'contacted', customer_id: 'cust-9', converted_at: null } : null);
       const res = await leadConvertedSince('lead-1', { ...POST_EST, customer_id: null });
       expect(res).toEqual({ converted: false });
-      const schedCall = db._calls.find((c) => c.table === 'scheduled_services');
-      expect(schedCall.joins).toEqual([['leftJoin', 'services', 'services.id', 'scheduled_services.service_id']]);
-      expect(schedCall.raws).toHaveLength(1);
+      const schedCalls = db._calls.filter((c) => c.table === 'scheduled_services');
+      expect(schedCalls).toHaveLength(2);
+      expect(schedCalls[0].joins).toEqual([['leftJoin', 'services', 'services.id', 'scheduled_services.service_id']]);
     });
   });
 });
@@ -287,6 +320,29 @@ describe('Bug 2 guard: replyPauseWindowStart anchors to immutable firstDelivered
       expect(createdFilter[2].toISOString()).toBe(FIRST_DELIVERED);
       const emailCall = db._calls.find((c) => c.table === 'emails');
       expect(emailCall.wheres.find((w) => w[0] === 'emails.received_at' && w[1] === '>=')[2].toISOString()).toBe(FIRST_DELIVERED);
+    });
+  });
+
+  test('anchors to earlier websiteLinkText.at when both website text and later staff firstDeliveredAt exist', async () => {
+    const WEB_TEXT_AT = '2026-12-04T14:15:00.000Z';
+    await withEnv({
+      GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE: 'true',
+      GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF,
+    }, async () => {
+      db._rows = () => null;
+      await followupPrivate.hasRepliedRecently(
+        makeEst({
+          estimate_data: {
+            websiteLinkText: { at: WEB_TEXT_AT },
+            deliveryState: { firstDeliveredAt: FIRST_DELIVERED },
+          },
+        }),
+        14,
+        { sinceEstimate: true },
+      );
+      const msgCall = db._calls.find((c) => c.table === 'messages');
+      const createdFilter = msgCall.wheres.find((w) => w[0] === 'messages.created_at' && w[1] === '>=');
+      expect(createdFilter[2].toISOString()).toBe(WEB_TEXT_AT);
     });
   });
 
@@ -403,13 +459,72 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
     ).toEqual({ svcTermiteBait: true, svcWasp: true, svcInjection: true });
   });
 
+  test('preserves otLawnType for lawnPestControl/oneTimeLawn, distinguishes mosquito misting, and separates fire ant area add-ons from standalone', () => {
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'Lawn Pest Control' },
+        { services: { lawnPestControl: { track: 'st_augustine' } } },
+      ),
+    ).toEqual({ svcOnetimeLawn: true, otLawnType: 'PEST' });
+
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'One-Time Weed Control' },
+        { services: { oneTimeLawn: { treatmentType: 'weed' } } },
+      ),
+    ).toEqual({ svcOnetimeLawn: true, otLawnType: 'WEED' });
+
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'Mosquito Misting System' },
+        { services: { mosquitoMisting: {} } },
+      ),
+    ).toEqual({ svcMisting: true });
+    expect(
+      draftRequestedServicesFromEstimate({ service_interest: 'Mosquito Misting System' }, {}),
+    ).toEqual({ svcMisting: true });
+
+    // Area add-on fire ant line carrying addOnKey restores areaAddOns, NOT standalone svcFireAnt
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'Lawn Care + Fire Ant Treatment' },
+        {
+          services: { lawn: { tier: 'enhanced' } },
+          engineResult: {
+            lineItems: [
+              { service: 'lawn_care' },
+              { service: 'area_addon_fire_ant_yard', addOnKey: 'fire_ant_yard', areaSqFt: 5000, visitContext: 'sameTripAddOn' },
+            ],
+          },
+        },
+      ),
+    ).toEqual({
+      svcLawn: true,
+      areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 5000 }],
+      areaAddOnVisit: 'sameTripAddOn',
+    });
+
+    // Standalone services.fireAnt keeps svcFireAnt without duplicating into areaAddOns
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'Fire Ant Treatment' },
+        {
+          services: { fireAnt: { areaSqFt: 5000 } },
+          engineResult: {
+            lineItems: [{ service: 'area_addon_fire_ant_yard', addOnKey: 'fire_ant_yard', areaSqFt: 5000 }],
+          },
+        },
+      ),
+    ).toEqual({ svcFireAnt: true });
+  });
+
   test('falls back to service_interest text when structured services are absent', () => {
     expect(
       draftRequestedServicesFromEstimate({ service_interest: 'Recurring Lawn Care + Tree & Shrub' }, {}),
     ).toEqual({ svcLawn: true, svcTs: true });
     expect(
       draftRequestedServicesFromEstimate({ service_interest: 'One-Time Lawn Weed Treatment' }, {}),
-    ).toEqual({ svcOnetimeLawn: true });
+    ).toEqual({ svcOnetimeLawn: true, otLawnType: 'WEED' });
     expect(
       draftRequestedServicesFromEstimate({ service_interest: 'WDO Inspection Service' }, {}),
     ).toEqual({ svcWdo: true });

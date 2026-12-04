@@ -40,7 +40,7 @@
 const db = require("../models/db");
 const logger = require("./logger");
 const { CUSTOMER_STAGES } = require("./customer-stages");
-const { excludeAssessmentBookings, excludePastOrCompletedAssessments } = require("./assessment-booking");
+const { excludeAssessmentBookings, scopeToUpcomingAssessments } = require("./assessment-booking");
 const { etDateString } = require("../utils/datetime-et");
 const { estimateFollowupGuardsActiveFor } = require("./estimate-followup-guards-cutoff");
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require("./visit-outcomes");
@@ -78,14 +78,14 @@ async function customerConvertedSince(est) {
       .first("id");
     if (paid) return { converted: true, reason: "paid-invoice" };
 
-    const booked = estimateFollowupGuardsActiveFor(est)
-      ? await excludePastOrCompletedAssessments(
+    const guardsActive = estimateFollowupGuardsActiveFor(est);
+    const booked = guardsActive
+      ? await excludeAssessmentBookings(
         db("scheduled_services")
           .leftJoin("services", "services.id", "scheduled_services.service_id")
           .where({ "scheduled_services.customer_id": est.customer_id })
           .whereNotIn("scheduled_services.status", NON_LIVE_APPOINTMENT_STATUSES)
           .where("scheduled_services.created_at", ">=", createdAt),
-        etDateString(),
         "scheduled_services",
         "services",
       ).first("scheduled_services.id")
@@ -101,6 +101,20 @@ async function customerConvertedSince(est) {
       .first("pipeline_stage");
     if (customer && CUSTOMER_STAGES.includes(customer.pipeline_stage))
       return { converted: true, reason: `customer-stage:${customer.pipeline_stage}` };
+
+    if (guardsActive) {
+      const upcomingAssessment = await scopeToUpcomingAssessments(
+        db("scheduled_services")
+          .leftJoin("services", "services.id", "scheduled_services.service_id")
+          .where({ "scheduled_services.customer_id": est.customer_id })
+          .whereNotIn("scheduled_services.status", NON_LIVE_APPOINTMENT_STATUSES)
+          .where("scheduled_services.created_at", ">=", createdAt),
+        etDateString(),
+        "scheduled_services",
+        "services",
+      ).first("scheduled_services.id");
+      if (upcomingAssessment) return { converted: true, reason: "upcoming-assessment" };
+    }
 
     return { converted: false };
   } catch (e) {
