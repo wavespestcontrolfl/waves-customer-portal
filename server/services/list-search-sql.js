@@ -103,6 +103,7 @@ function addDistinctNameWordsClause(builder, groups, anchorToken, shortToken) {
   const reverse = `\\m${b}[[:alnum:]]*[^[:alnum:]]+.*\\m${a}`;
   const anchorStart = `\\m${a}`;
   const shortStart = `\\m${b}`;
+  const allNamesHay = groupHaystackSql(groups.flat());
   builder.where(function distinctNameWords() {
     groups.forEach((group, idx) => {
       const hay = groupHaystackSql(group);
@@ -110,14 +111,28 @@ function addDistinctNameWordsClause(builder, groups, anchorToken, shortToken) {
       this[fn](function distinctInGroup() {
         // Either anchor + short token match two DISTINCT words in this name group
         // ("Joren c" -> "Joren Corwin", NOT "Chris C" -> "Chris Halstead"),
-        // OR anchor is not a name word in this group (e.g. "pest Li" where "pest"
-        // matched service_type) and short token starts a word in this name group.
+        // OR anchor is not a name word in ANY name group (e.g. "pest Li" where
+        // "pest" matched service_type, NOT reviewer "Chris Smith" + customer "Dana Cole")
+        // and short token starts a word in this name group.
         this.whereRaw(`${hay} ~* ?`, [forward])
           .orWhereRaw(`${hay} ~* ?`, [reverse])
-          .orWhere(function anchorOutsideGroup() {
-            this.whereRaw(`NOT (${hay} ~* ?)`, [anchorStart])
+          .orWhere(function anchorOutsideAllNames() {
+            this.whereRaw(`NOT (${allNamesHay} ~* ?)`, [anchorStart])
               .whereRaw(`${hay} ~* ?`, [shortStart]);
           });
+      });
+    });
+  });
+}
+
+function addSameFieldTokensOrClauses(builder, exprs, units) {
+  exprs.forEach((expr, idx) => {
+    const fn = idx === 0 ? 'where' : 'orWhere';
+    const colSql = `translate(COALESCE(${expr}::text, ''), '${SQL_CURLY_FROM}', '${SQL_CURLY_TO}')`;
+    builder[fn](function allUnitsInSingleField() {
+      units.forEach((unit) => {
+        const pattern = `\\m${escapeRegex(unit.text)}`;
+        this.whereRaw(`${colSql} ~* ?`, [pattern]);
       });
     });
   });
@@ -189,11 +204,23 @@ function applyListSearch(query, rawSearch, {
           });
         });
       });
-      // Preserve whole-phrase searches containing short words (e.g. "call me", "Main St").
+      // Preserve searches where all words appear in a single non-name field
+      // (e.g. "call me" in "please call or text me", or "Main St" in address).
       if (hasShortNameToken && (textExprs.length || unitExistsSqls.length)) {
+        const nameExprSet = new Set(groups.flat());
+        const nonNameExprs = textExprs.filter((expr) => !nameExprSet.has(expr) && !/CONCAT_WS/i.test(expr));
         const fullPattern = `%${escapeLikePattern(cleaned)}%`;
-        this.orWhere(function listSearchWholePhrase() {
-          if (textExprs.length) addTextOrClauses(this, textExprs, fullPattern);
+        this.orWhere(function listSearchSingleFieldOrPhrase() {
+          if (nonNameExprs.length) {
+            addSameFieldTokensOrClauses(this, nonNameExprs, units);
+            if (textExprs.length) {
+              this.orWhere(function listSearchWholePhrase() {
+                addTextOrClauses(this, textExprs, fullPattern);
+              });
+            }
+          } else if (textExprs.length) {
+            addTextOrClauses(this, textExprs, fullPattern);
+          }
           if (unitExistsSqls.length) addUnitExistsClauses(this, unitExistsSqls, fullPattern);
         });
       }

@@ -131,12 +131,14 @@ describe('list-search-sql (PR 3 daily lists)', () => {
     expect(initSql.bindings).toContain('\\mc[[:alnum:]]*[^[:alnum:]]+.*\\mJoren');
     expect(initSql.bindings).not.toContain('%c%');
 
-    // Whole-phrase searches containing short words ("call me", "Main St") stay preserved
+    // Same-field token matching preserves non-adjacent body phrases ("call me" in "please call or text me")
     const phraseSms = applyListSearch(pg('messages'), 'call me', {
       nameExprs: ['customers.first_name', 'customers.last_name'],
       textExprs: ['customers.first_name', 'customers.last_name', 'messages.body'],
     }).toSQL();
     expect(phraseSms.bindings).toContain('%call me%');
+    expect(phraseSms.bindings).toContain('\\mcall');
+    expect(phraseSms.bindings).toContain('\\mme');
 
     const phraseStreet = applyListSearch(pg('scheduled_services'), 'Main St', {
       nameExprs: ['customers.first_name', 'customers.last_name'],

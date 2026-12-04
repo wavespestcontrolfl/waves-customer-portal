@@ -173,9 +173,16 @@ function applyCustomerSearchFilter(query, value, {
       .orWhereRaw(`CONCAT_WS(' ', ${tableAlias}.first_name, ${tableAlias}.last_name) ILIKE ? ESCAPE '\\'`, [contains])
       .orWhereRaw(`${textSql} ILIKE ? ESCAPE '\\'`, [contains]);
 
+    const mixedUnits = extractCustomerMixedUnits(search);
+    const nameScopedShortTokens = mixedUnits.length > 1 && !/\d/.test(search);
+    const hasShortNameToken = nameScopedShortTokens
+      && mixedUnits.some((unit) => !unit.phoneDigits && SHORT_NAME_TOKEN_RE.test(unit.text));
+
     // Compact name matching treats punctuation and whitespace as separators,
     // so O'Neill/O-Neill/ONeill and Anne-Marie/Anne Marie can find each other.
-    if (compactContains) {
+    // Skip when whitespace separates a short initial/prefix token ("Ann A") so
+    // "anna" cannot bypass the distinct-word rule and falsely match "Anna Smith".
+    if (compactContains && !(hasShortNameToken && /\s/.test(search))) {
       this.orWhereRaw(`${cols.forward} ILIKE ? ESCAPE '\\'`, [compactContains])
         .orWhereRaw(`${cols.reverse} ILIKE ? ESCAPE '\\'`, [compactContains]);
     }
@@ -185,8 +192,6 @@ function applyCustomerSearchFilter(query, value, {
     // On digit-free multi-word queries (e.g. "John c" or "John cr"), 1-2 letter
     // tokens match word-start on name columns only so initials/short prefixes
     // never false-match ".com" emails, cities, or street names ("Creek").
-    const mixedUnits = extractCustomerMixedUnits(search);
-    const nameScopedShortTokens = mixedUnits.length > 1 && !/\d/.test(search);
     const nameColumns = [
       ...BASE_NAME_COLUMNS,
       ...(secondaryContacts ? SECONDARY_CONTACT_NAME_COLUMNS : []),

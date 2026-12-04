@@ -327,6 +327,28 @@ postgres('customer list search PostgreSQL behavior', () => {
       expect(await matchingIds(trx, 'C Chris')).toEqual([
         '00000000-0000-4000-8000-000000000024',
       ]);
+      // "Ann A" must match "Ann Adams" and NOT "Anna Smith" (compact match must not bypass distinct words)
+      await trx('customers').insert([
+        {
+          id: '00000000-0000-4000-8000-000000000025',
+          first_name: 'Ann',
+          last_name: 'Adams',
+          email: 'ann.adams@example.invalid',
+          address_line1: '606 Synthetic Birch Ln',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000026',
+          first_name: 'Anna',
+          last_name: 'Smith',
+          email: 'anna.smith@example.invalid',
+          address_line1: '707 Synthetic Cedar Ln',
+          city: 'Fixtureville',
+        },
+      ]);
+      expect(await matchingIds(trx, 'Ann A')).toEqual([
+        '00000000-0000-4000-8000-000000000025',
+      ]);
       // Surname + 2-letter state abbreviation ("Corwin FL") still matches Florida customers
       await trx('customers').where('id', '00000000-0000-4000-8000-000000000020').update({ state: 'FL' });
       expect(await matchingIds(trx, 'Corwin FL')).toEqual([
