@@ -5143,11 +5143,17 @@ function callAlertServiceLabel(extracted, v2Extraction = null) {
   }
   const v2Flat = flatView(v2Extraction);
   const v2Category = (v2Extraction.service_request || {}).primary_service_category;
+  const v2Specific = nonAssessmentService(v2Flat.specific_service_name);
+  const resolvedSpecific = v2Specific
+    && RECURRING_PEST_PROGRAMS.has(normalizeServiceKey(v2Specific))
+    && RECURRING_PEST_PROGRAMS.has(normalizeServiceKey(ext.matched_service))
+    ? ext.matched_service
+    : v2Specific;
   const termiteLabel = v2Category === 'termite'
     ? (hasTermiteWorkCue([ext.requested_service, ext.matched_service].filter(Boolean).join(' ')) ? 'Termite Service' : 'Termite Inspection')
     : null;
   return [
-    nonAssessmentService(v2Flat.specific_service_name),
+    resolvedSpecific,
     concreteServiceText(v2PrimaryLabelForCategory(v2Category)),
     termiteLabel,
     concreteServiceText(v2Flat.matched_service),

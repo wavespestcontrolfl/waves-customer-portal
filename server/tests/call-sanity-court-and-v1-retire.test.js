@@ -494,6 +494,38 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
         title: 'New call lead',
         service: 'Termite Service',
       }));
+
+      // Recurring cadence override: when applyRecurringIntentDefault corrected matched_service
+      // to Monthly Pest Control Service, alert preserves that cadence over V2's Quarterly pick.
+      triggerSpy.mockClear();
+      await notifyNewCallLead({
+        leadId: 'lead-monthly-cadence',
+        phone: '+19415550194',
+        extracted: {
+          first_name: null,
+          last_name: null,
+          zip: '34205',
+          is_voicemail: false,
+          matched_service: 'Monthly Pest Control Service',
+          requested_service: 'monthly pest control',
+          specific_service_name: 'Monthly Pest Control Service',
+          call_summary: 'Caller asked for monthly pest control.',
+        },
+        v2Extraction: {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'pest_general',
+            specific_service_name: 'Quarterly Pest Control Service',
+          },
+        },
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_MONTHLY' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: 'Monthly Pest Control Service',
+      }));
     } finally {
       triggerSpy.mockRestore();
     }
