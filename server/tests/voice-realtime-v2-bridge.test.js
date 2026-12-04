@@ -131,6 +131,7 @@ describe('realtime-v2-bridge & routing wiring', () => {
       output_token_details: { audio_tokens: 1000, text_tokens: 0 },
     });
     expect(usd).toBe(0.0824); // (500*32 + 500*4 + 1000*0.4 + 1000*64) / 1e6 = 0.0824
+    expect(realtimeResponseCostUsd({ input_tokens: 0, output_tokens: 500, output_token_details: { audio_tokens: 0, text_tokens: 500 } })).toBe(0.012);
     expect(realtimeResponseCostUsd(null)).toBeNull();
   });
 
@@ -167,6 +168,8 @@ describe('realtime-v2-bridge & routing wiring', () => {
     expect(mediaMsg.media.payload).not.toBe(quietSample.toString('base64'));
     twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: marks[0].mark.name } }));
     oaiWs.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_started' }));
+    oaiWs.emit('message', JSON.stringify({ type: 'response.output_audio.delta', delta: quietSample.toString('base64'), item_id: 'item-a', content_index: 0 }));
+    expect(twilio.sent.filter((m) => m.event === 'media')).toHaveLength(2); // interrupted item late delta discarded
     expect(twilio.sent.some((m) => m.event === 'clear' && m.streamSid === 'ST-ok')).toBe(true);
     expect(oaiWs.sent.some((m) => m.type === 'conversation.item.truncate' && m.item_id === 'item-a' && m.audio_end_ms === 20)).toBe(true);
     oaiWs.emit('message', JSON.stringify({ type: 'error', error: { code: 'response_cancel_not_active' } }));
@@ -289,6 +292,16 @@ describe('realtime-v2-bridge & routing wiring', () => {
     await flushMicrotasks();
     expect(await bVad._finalizing).toMatchObject({ close_state: 'no_action', failed: false });
 
+    // 1d. Unrelated failed provider response marks failed=true immediately for voicemail fallback.
+    const tFail = makeWs(), oFail = makeWs(), { db: dbFail } = makeMockDb();
+    const bFail = new RealtimeV2Bridge(tFail, { callSid: 'CA-fail', mode: 'production' }, { db: () => dbFail, openaiSocketFactory: () => oFail }).start();
+    tFail.emit('message', JSON.stringify({ event: 'start', start: { callSid: 'CA-fail', streamSid: 'ST-f' } }));
+    await flushMicrotasks();
+    oFail.emit('open'); oFail.emit('message', JSON.stringify({ type: 'session.updated' }));
+    oFail.emit('message', JSON.stringify({ type: 'response.done', response: { id: 'r-fail', status: 'failed', output: [], usage: { input_tokens: 100, output_tokens: 0 } } }));
+    await flushMicrotasks();
+    expect(await bFail._finalizing).toMatchObject({ close_reason: 'response_failed', failed: true });
+
     // 2. Startup timeout before session_ready marks failed=true for voicemail fallback.
     const tStart = makeWs();
     const oStart = makeWs();
@@ -376,6 +389,9 @@ describe('realtime-v2-bridge & routing wiring', () => {
     oaiTx.emit('open');
     oaiTx.emit('message', JSON.stringify({ type: 'session.updated' }));
     mockExecuteTool.mockImplementationOnce(async (_n, _a, ctx) => {
+      ctx.noteLeadId('lead-captured-1');
+      expect(ctx.leadId()).toBe('lead-captured-1');
+      ctx.say('One moment, connecting you now.');
       await ctx.writeHandoff({ attempt: 'att-1' });
       await ctx.revertHandoff('att-1');
       ctx.endForTransfer();
@@ -386,7 +402,8 @@ describe('realtime-v2-bridge & routing wiring', () => {
       response: { id: 'r-tx', status: 'completed', output: [{ type: 'function_call', call_id: 'c2', name: 'transfer_to_office', arguments: '{}' }], usage: { input_tokens: 100, output_tokens: 50 } },
     }));
     await flushMicrotasks();
-    jest.advanceTimersByTime(1300);
+    expect(oaiTx.sent.some((m) => m.type === 'response.create' && m.response?.tool_choice === 'none')).toBe(true);
+    jest.advanceTimersByTime(2600);
     await flushMicrotasks();
     expect((await bTx._finalizing).close_state).toBe('transferred');
     expect(mockWriteHandoffPacket).toHaveBeenCalledWith(dbTx, expect.objectContaining({ terminal: ['voicemail', 'relay_failed', 'ai_transferred'], fence: expect.any(Function) }));
