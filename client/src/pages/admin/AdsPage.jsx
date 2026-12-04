@@ -400,6 +400,12 @@ function EmptyState() {
   );
 }
 
+function bridgeRecentHeading(data, targetNumber) {
+  return data?.targetNumbers?.length > 1
+    ? "Recent Bridge-Line Calls"
+    : `Recent ${targetNumber} Calls`;
+}
+
 // =========================================================================
 // CALL BRIDGE TAB
 // =========================================================================
@@ -565,7 +571,7 @@ function CallBridgeTab() {
           }
         />
         <KpiCard
-          label="Main-Line CRM Calls"
+          label="Bridge-Line CRM Calls"
           value={fmtInt(summary.crmMainLineCalls)}
         />
       </div>
@@ -649,11 +655,11 @@ function CallBridgeTab() {
 
       <UiCard className="p-6">
         <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-          Recent {targetNumber} Calls
+          {bridgeRecentHeading(data, targetNumber)}
         </div>
         {(data?.recentMainLineCalls || []).length === 0 ? (
           <div className="text-ink-secondary text-ui-body">
-            No recent main-line calls in this period.
+            No recent bridge-line calls in this period.
           </div>
         ) : (
           <div className="overflow-x-auto">
