@@ -107,6 +107,21 @@ const PhotoService = {
   },
 
   /**
+   * Write raw image bytes directly to S3 through the shared bucket client.
+   */
+  async putPhotoBuffer(s3Key, buffer, contentType = 'image/jpeg', metadata = undefined) {
+    const command = new PutObjectCommand({
+      Bucket: config.s3.bucket,
+      Key: s3Key,
+      Body: buffer,
+      ContentType: contentType,
+      ...(metadata ? { Metadata: metadata } : {}),
+    });
+    await s3Client.send(command);
+    return s3Key;
+  },
+
+  /**
    * Delete a photo from S3
    */
   async deletePhoto(s3Key) {
