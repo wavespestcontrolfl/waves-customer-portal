@@ -203,6 +203,36 @@ describe('GET /:token/service-details/:serviceKey/pdf', () => {
     }));
   });
 
+  test('records scope: null when a non-lawn guide is opened on a mixed estimate', async () => {
+    const mixedRow = {
+      ...estimateRow({
+        result: {
+          recurring: { services: [{ service: 'pest_control', mo: 60 }, { service: 'lawn_care', mo: 60 }] },
+          oneTime: { items: [LAWN_ROW('one_time_lawn', 'One-Time Lawn Treatment')] },
+        },
+      }),
+      sent_at: '2026-01-01T12:00:00.000Z',
+    };
+    require('../models/db').__holder.row = mixedRow;
+    const res = await getPdf('pest_control');
+    expect(res.status).toBe(200);
+    const { auditServiceDetailsPdfOpened } = require('../services/audit-log');
+    expect(auditServiceDetailsPdfOpened).toHaveBeenCalledWith(expect.objectContaining({
+      estimateId: mixedRow.id,
+      serviceKey: 'pest_control',
+      scope: null,
+    }));
+  });
+
+  test('does not record an open audit event for HEAD requests', async () => {
+    const rowWithSentAt = { ...estimateRow(oneTime([LAWN_ROW('one_time_lawn', 'One-Time Lawn Treatment')])), sent_at: '2026-01-01T12:00:00.000Z' };
+    require('../models/db').__holder.row = rowWithSentAt;
+    const res = await fetch(`${base}/api/estimates/${TOKEN}/service-details/lawn_care/pdf`, { method: 'HEAD' });
+    expect(res.status).toBe(200);
+    const { auditServiceDetailsPdfOpened } = require('../services/audit-log');
+    expect(auditServiceDetailsPdfOpened).not.toHaveBeenCalled();
+  });
+
   test('still 404s every guide the estimate does not carry', async () => {
     require('../models/db').__holder.row = estimateRow(oneTime([LAWN_ROW('dethatching', 'Lawn dethatching')]));
     for (const key of ['pest_control', 'mosquito', 'termite_bait', 'tree_shrub', 'nope']) {

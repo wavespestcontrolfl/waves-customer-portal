@@ -5332,22 +5332,22 @@ const SERVICE_DETAILS_GUIDE_META = {
   pest_control: {
     label: 'Pest Protection',
     bullets: [
-      'Outside perimeter, eaves, and harborage zones treated on every visit; interior treated on your first visit and whenever you ask.',
-      'Someone needs to be home or provide access for interior service; no need to be home for exterior visits.',
-      'Keep people and pets off treated surfaces until dry — your tech confirms the timing on site.',
+      'Inspects the exterior perimeter and treats eaves, accessible entry points, and harborage zones based on inspection findings, weather, and label directions; interior coverage depends on your selected plan (exterior-only plans can contact the office to add interior visits).',
+      'Someone needs to be home or provide access when interior service is scheduled; no need to be home for exterior-only visits.',
+      'Keep people and pets off treated surfaces until dry — your tech confirms product timing on site.',
     ],
   },
   lawn_care: {
     label: 'Lawn Care',
     bullets: [
-      'Covers seasonal fertilization, weed control, and insect checks matched to your turf — mowing is not included.',
-      'Wait 1–2 days after granular or spray applications as noted in your visit report, and water on your county schedule.',
-      'Weed control takes 10–14 days to show; stubborn weeds may need a follow-up spot round.',
+      'Covers the recurring lawn services listed on your estimate (matched to your turf) — mowing is not included.',
+      'Keep people and pets off treated turf until liquid sprays dry or granular products are watered in — follow the product instructions in your visit report.',
+      'Weed control results develop over 10–14 days when included; stubborn weeds may need a follow-up spot round.',
     ],
     oneTimeBullets: [
       'Covers the one-time lawn treatment listed on your quote — mowing is not included and no ongoing visits are billed unless you choose a plan.',
       'Clear the yard before service, wait 1–2 days to mow after application as noted in your report, and follow your county watering schedule.',
-      'Keep people and pets off treated turf until applications dry — your tech confirms the timing on site.',
+      'Keep people and pets off treated turf until liquid sprays dry or granular products are watered in — follow your tech’s product instructions on site.',
     ],
     mechanicalOnlyBullets: [
       'Covers the mechanical turf work listed on your quote only (such as plugging, dethatching, or top-dressing) — no ongoing chemical program.',
@@ -5368,7 +5368,7 @@ const SERVICE_DETAILS_GUIDE_META = {
     bullets: [
       'Inspects ornamentals and palms for scale, whitefly, mites, and nutrient stress at every visit.',
       'Applies targeted sprays or root-zone drenches matched to the plants on your property.',
-      'Keep people and pets off treated plants until sprays dry.',
+      'Follow your technician’s product instructions in your visit report before allowing people and pets back onto treated plants or soil (until sprays dry or drenches are watered in).',
     ],
   },
   termite_bait: {

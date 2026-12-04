@@ -719,12 +719,28 @@ async function validateServiceGuideSelection(rawKey, sendMethod, estimate) {
   return { ok: true, key: match.key, scope: match.scope || null };
 }
 
+function serviceGuideInputsMatch(a, b) {
+  if (!a || !b) return false;
+  const norm = (v) => String(v || '').trim();
+  return norm(a.customer_email).toLowerCase() === norm(b.customer_email).toLowerCase()
+    && norm(a.customer_phone) === norm(b.customer_phone)
+    && norm(a.customer_name) === norm(b.customer_name)
+    && norm(a.address) === norm(b.address)
+    && norm(a.token) === norm(b.token)
+    && estimateOfferVersion(a) === estimateOfferVersion(b);
+}
+
 async function prepareServiceGuideBeforeSend(estimate, sendMethod, rawKey, claimedGroupSiblings) {
   const key = typeof rawKey === 'string' ? rawKey.trim() : '';
   if (sendMethod === 'sms' || !key || normalizeProposal(estimate).enabled) {
-    return { attachments: [], key: '' };
+    return { attachments: [], key: '', snapshot: null };
   }
-  const validated = await validateServiceGuideSelection(key, sendMethod, estimate);
+  const freshForGuide = (estimate?.id && await db('estimates').where({ id: estimate.id }).first()) || estimate;
+  if (!serviceGuideInputsMatch(freshForGuide, estimate)) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
+  }
+  const validated = await validateServiceGuideSelection(key, sendMethod, freshForGuide);
   if (!validated.ok) {
     await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
     throw Object.assign(new Error(validated.error), { statusCode: validated.status, code: validated.code });
@@ -733,8 +749,8 @@ async function prepareServiceGuideBeforeSend(estimate, sendMethod, rawKey, claim
     const { buildServiceDetailsContent } = require('../services/estimate-service-details');
     const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
     const { estimateServiceDetailsScope } = require('./estimate-public');
-    const detailsScope = await estimateServiceDetailsScope(estimate, { preferOneTime: validated.scope === 'one_time' });
-    const content = await buildServiceDetailsContent(validated.key, estimate, {
+    const detailsScope = await estimateServiceDetailsScope(freshForGuide, { preferOneTime: validated.scope === 'one_time' });
+    const content = await buildServiceDetailsContent(validated.key, freshForGuide, {
       lawnScope: detailsScope.lawnScope,
       mechanicalOnly: detailsScope.mechanicalOnly,
     });
@@ -742,6 +758,7 @@ async function prepareServiceGuideBeforeSend(estimate, sendMethod, rawKey, claim
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw new Error('Empty service guide PDF buffer');
     return {
       key: validated.key,
+      snapshot: freshForGuide,
       attachments: [{
         filename: `Waves_${validated.key}_guide.pdf`,
         content: buffer.toString('base64'),
@@ -2119,7 +2136,7 @@ async function sendEstimateHandler(req, res, next) {
     const confirmedPalmCount = req.body?.confirmedPalmCount;
     const attachPdf = req.body?.attachPdf === true && sendMethod !== 'sms';
     const rawGuideKey = req.body?.attachServiceGuideKey;
-    const attachServiceGuideKey = typeof rawGuideKey === 'string' && sendMethod !== 'sms' ? rawGuideKey.trim() : '';
+    const attachServiceGuideKey = typeof rawGuideKey === 'string' ? rawGuideKey.trim() : '';
 
     if (!['sms', 'email', 'both'].includes(sendMethod)) {
       return res.status(400).json({ error: 'Invalid sendMethod' });
@@ -3652,6 +3669,12 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       if (sendMethod !== 'sms' && emailPdfCopy().reviewedPdfDecisionStale(options.reviewedMessages, await emailPdfCopy().deliveryPdfCopyDecision(verdictRow, trx, { attachPdf: attachPdfEffective }))) {
         return 'saved_offer_changed';
       }
+      if (preBuiltServiceGuide.key && sendMethod !== 'sms') {
+        const guideSelectionStillValid = await validateServiceGuideSelection(preBuiltServiceGuide.key, sendMethod, verdictRow);
+        if (!guideSelectionStillValid.ok || !serviceGuideInputsMatch(verdictRow, preBuiltServiceGuide.snapshot)) {
+          return 'saved_offer_changed';
+        }
+      }
       let data;
       try {
         data = typeof verdictRow.estimate_data === 'string'
@@ -4017,6 +4040,9 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           const noVisit = require('../services/estimate-no-visit-line');
           const noVisitNow = noVisit.noVisitLineFor(freshEstimate, { proposalMode });
           if (noVisit.noVisitLineStale(options.reviewedMessages, noVisitNow)) throw new Error(REVIEWED_EMAIL_LINE_STALE_MESSAGE);
+          if (preBuiltServiceGuide.key && !serviceGuideInputsMatch(freshEstimate, preBuiltServiceGuide.snapshot)) {
+            throw new Error(REVIEW_STALE_MESSAGE);
+          }
           // The updated email: the reviewed choice, or for an unreviewed update the updated template when it can send
           // (the SMTP copy always can). A proposal never takes it.
           const emailUpdated = options.reviewedMessages

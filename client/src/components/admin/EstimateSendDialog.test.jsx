@@ -474,10 +474,10 @@ describe('saved estimate send confirmation',()=>{
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
 
   const estBox=screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i});
-  const guideBox=screen.getByRole('checkbox',{name:/Attach Service Guide PDF \(no pricing\)/i});
+  const guideBox=screen.getByRole('checkbox',{name:/Attach Service Guide PDF \(no estimate total\)/i});
   expect(estBox).not.toBeChecked();
   expect(guideBox).not.toBeChecked();
-  expect(screen.getByText(/Max 1 PDF attachment on first send/i)).toBeInTheDocument();
+  expect(screen.getByText(/Choose either the Estimate PDF or one Service Guide PDF/i)).toBeInTheDocument();
 
   fireEvent.click(estBox);
   expect(estBox).toBeChecked();
@@ -512,7 +512,7 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
-  const guideBox=screen.getByRole('checkbox',{name:/Attach Pest Protection Guide PDF \(no pricing\)/i});
+  const guideBox=screen.getByRole('checkbox',{name:/Attach Pest Protection Guide PDF \(no estimate total\)/i});
   fireEvent.click(guideBox);
   expect(guideBox).toBeChecked();
   await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());

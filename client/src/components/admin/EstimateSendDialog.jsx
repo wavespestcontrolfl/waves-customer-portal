@@ -367,8 +367,8 @@ export default function EstimateSendDialog({ request, onClose }) {
                 />
                 <span>
                   {preview.availableServiceGuides.length === 1
-                    ? `Attach ${preview.availableServiceGuides[0].label} Guide PDF (no pricing)`
-                    : "Attach Service Guide PDF (no pricing)"}
+                    ? `Attach ${preview.availableServiceGuides[0].label} Guide PDF (no estimate total)`
+                    : "Attach Service Guide PDF (no estimate total)"}
                 </span>
               </label>
               {attachServiceGuideKey && preview.availableServiceGuides.length > 1 && (
@@ -382,7 +382,7 @@ export default function EstimateSendDialog({ request, onClose }) {
                   {preview.availableServiceGuides.map((g) => <option key={g.key} value={g.key}>{g.label} Guide</option>)}
                 </select>
               )}
-              <p className="text-12 text-ink-secondary">Max 1 PDF attachment on first send.</p>
+              <p className="text-12 text-ink-secondary">Choose either the Estimate PDF or one Service Guide PDF (product labels/SDS may be attached separately).</p>
             </div>
           )}
           {ccOffered && preview.proposalMode && <p className="text-14 text-ink-secondary">Proposal PDF attaches automatically.</p>}

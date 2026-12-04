@@ -243,4 +243,53 @@ describe('admin estimate send-preview & send with optional Service Guide PDF', (
     expect(sendCustomerMessage).not.toHaveBeenCalled();
     expect(sendTemplate).not.toHaveBeenCalled();
   });
+
+  test('rejects SMS-only request carrying attachServiceGuideKey (400) before sending SMS', async () => {
+    const res = await fetch(`${baseUrl}/api/admin/estimates/est-guide-1/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sendMethod: 'sms', attachServiceGuideKey: 'pest_control' }),
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('SERVICE_GUIDE_REQUIRES_EMAIL');
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(sendTemplate).not.toHaveBeenCalled();
+  });
+
+  test('aborts before SMS or email when customer_email changes between initial read and delivery verdict (P0 race)', async () => {
+    const baseRow = makeEstimate();
+    let reads = 0;
+    db.mockImplementation((table) => {
+      const chain = {
+        where: jest.fn(() => chain),
+        whereIn: jest.fn(() => chain),
+        whereNull: jest.fn(() => chain),
+        whereNotIn: jest.fn(() => chain),
+        whereNotNull: jest.fn(() => chain),
+        whereRaw: jest.fn(() => chain),
+        andWhere: jest.fn(() => chain),
+        orWhere: jest.fn(() => chain),
+        modify: jest.fn((fn) => { fn(chain); return chain; }),
+        forUpdate: jest.fn(() => chain),
+        orderBy: jest.fn(() => chain),
+        select: jest.fn(async () => []),
+        first: jest.fn(async () => {
+          if (table !== 'estimates') return null;
+          reads += 1;
+          return reads === 1 ? { ...baseRow } : { ...baseRow, customer_email: 'corrected@example.invalid' };
+        }),
+        update: jest.fn(async () => 1),
+      };
+      return chain;
+    });
+    const res = await fetch(`${baseUrl}/api/admin/estimates/est-guide-1/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sendMethod: 'both', attachServiceGuideKey: 'pest_control' }),
+    });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe('ESTIMATE_REVIEW_STALE');
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(sendTemplate).not.toHaveBeenCalled();
+  });
 });

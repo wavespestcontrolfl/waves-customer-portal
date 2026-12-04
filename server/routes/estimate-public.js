@@ -31889,11 +31889,11 @@ router.get('/:token/service-details/:serviceKey/pdf', dataLimiter, async (req, r
     const content = await buildServiceDetailsContent(serviceKey, estimate, { lawnScope: detailsScope.lawnScope, mechanicalOnly: detailsScope.mechanicalOnly });
     const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
     const buffer = await renderServiceDetailsPdf(content);
-    if (shouldCountView(req, clientIp(req), estimate)) {
+    if (req.method === 'GET' && shouldCountView(req, clientIp(req), estimate)) {
       require('../services/audit-log').auditServiceDetailsPdfOpened({
         estimateId: estimate.id,
         serviceKey,
-        scope: detailsScope.lawnScope,
+        scope: serviceKey === 'lawn_care' ? detailsScope.lawnScope : null,
         ipAddress: clientIp(req),
         userAgent: requestUserAgent(req),
       }).catch(() => {});
