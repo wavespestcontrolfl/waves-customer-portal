@@ -5743,7 +5743,8 @@ unless the request carries the one-time card's hint (`?scope=one_time` on the
 GET, `scope: 'one_time'` in the send body; the texted link keeps it) — the
 hint only picks the variant when a one-time lawn row is present and never
 widens membership; specialty service guides (`bora_care`, `termite_trenching`,
-`pre_slab_termiticide`, `commercial_proposal`, `termite_foam`, `rodent`)
+`pre_slab_termiticide`, `commercial_proposal`, `termite_foam`, `rodent`,
+`german_roach`, `bed_bug`, `flea`, `wasp`, `mosquito_misting`)
 likewise unlock strictly for quotes carrying matching priced rows or an enabled
 commercial proposal (`wdo_inspection` and `palm_injection` stay 404/excluded),
 and the Bermuda-removal sections render only when

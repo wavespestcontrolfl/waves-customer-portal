@@ -5314,6 +5314,7 @@ const SERVICE_CARD_HEADLINES = {
 const SERVICE_DETAILS_KEYS = new Set([
   'pest_control', 'mosquito', 'termite_bait', 'lawn_care', 'tree_shrub',
   'bora_care', 'termite_trenching', 'pre_slab_termiticide', 'commercial_proposal', 'termite_foam', 'rodent',
+  'german_roach', 'bed_bug', 'flea', 'wasp', 'mosquito_misting',
 ]);
 
 const ONE_TIME_SPECIALTY_GUIDE_MAP = {
@@ -5324,8 +5325,17 @@ const ONE_TIME_SPECIALTY_GUIDE_MAP = {
   rodent: 'rodent', rodent_exclusion: 'rodent', exclusion: 'rodent', exclusion_v2: 'rodent',
   rodent_trapping: 'rodent', trap_only: 'rodent', trap_only_retainer: 'rodent',
   rodent_sanitation: 'rodent', rodent_inspection: 'rodent',
-  rodent_dead_animal_removal: 'rodent', rodent_bait_setup: 'rodent', rodent_bait: 'rodent',
+  rodent_dead_animal_removal: 'rodent', rodent_bait_setup: 'rodent', rodent_bait: 'rodent', rodent_monitoring: 'rodent',
+  rodent_guarantee: 'rodent', rodent_guarantee_combo: 'rodent',
   rodent_plugging: 'rodent', rodent_wire_mesh: 'rodent', rodent_bird_box: 'rodent',
+  german_roach: 'german_roach', roach_cleanout: 'german_roach', german_cockroach: 'german_roach',
+  roach_2_visit: 'german_roach', roach_4_visit: 'german_roach', commercial_roach: 'german_roach',
+  bed_bug: 'bed_bug', bedbug: 'bed_bug', bed_bug_heat: 'bed_bug', bed_bug_chemical: 'bed_bug', bed_bug_hybrid: 'bed_bug', bed_bugs: 'bed_bug',
+  flea: 'flea', flea_treatment: 'flea', flea_cleanout: 'flea', flea_interior: 'flea', flea_yard: 'flea', flea_tick: 'flea', flea_package: 'flea',
+  wasp: 'wasp', wasp_nest: 'wasp', wasp_hornet: 'wasp', hornet: 'wasp', yellow_jacket: 'wasp', yellowjacket: 'wasp', stinging_insect: 'wasp', stinging_insect_v2: 'wasp',
+  mosquito_misting: 'mosquito_misting', mosquito_misting_install: 'mosquito_misting', mosquito_misting_installation: 'mosquito_misting', mosquito_misting_service: 'mosquito_misting',
+  mosquito_misting_refill: 'mosquito_misting', mosquito_misting_system: 'mosquito_misting', misting_system: 'mosquito_misting',
+  misting_install: 'mosquito_misting', misting_service: 'mosquito_misting',
 };
 
 const SPECIALTY_GUIDE_META = {
@@ -5343,6 +5353,11 @@ const SPECIALTY_GUIDE_META = {
     bullets: ['Work covers only the trapping, exclusion sealing, sanitation, or odor steps listed on your estimate.', 'Provide clear attic-hatch and perimeter access, and keep pets clear of traps and active work areas.', 'Trapping-only and spot sealing carry no 1-year re-entry guarantee unless explicitly included on your quote.'],
     reentryBullets: ['Covers the trapping, structural exclusion sealing, and cleanup steps listed on your estimate, with photo-documented closures.', 'Provide clear attic-hatch and perimeter access, trim roofline branches where accessible, and keep pets indoors during service.', 'Includes a 1-year re-entry guarantee covering up to 4 callback visits within 12 months on sealed points.'],
   },
+  german_roach: { label: 'German Roach Cleanout', bullets: ['Applies targeted gel bait, IGR, and non-repellent crack-and-crevice treatments across kitchens, baths, and harborages.', 'Clear sink cabinets and pull light appliances away from walls before arrival; avoid household sprays over treated baits.', 'Visit 2 follows ~14 days later to inspect monitors and treat newly hatched nymphs.'] },
+  bed_bug: { label: 'Bed Bug Treatment', bullets: ['Delivers thermal and/or residual treatment scoped to affected bedrooms, furniture seams, and harborages.', 'Finish bagging, hot-water laundering, and floor clearance before arrival.', 'Keep people and pets clear during treatment; 10–14 day egg-hatch verification follows where quoted.'] },
+  flea: { label: 'Flea Treatment', bullets: ['Breaks the flea egg cycle using interior IGR/adulticide and shaded yard harborage treatment when quoted.', 'Treat pets with vet-approved flea control on or before service day, wash bedding hot, and clear/mow yard areas if included.', 'Vacuum daily for 10–14 days after drying to trigger cocooned pupae emergence into the treated surface residual.'] },
+  wasp: { label: 'Wasp & Hornet', bullets: ['Knocks down active nests on eaves, shrubs, or ground harborages and removes reachable spent comb when quoted.', 'Keep people and pets indoors during treatment; stays within extension-pole reach without opening siding or masonry.', 'Honeybee colonies are referred to a licensed local beekeeper for live relocation.'] },
+  mosquito_misting: { label: 'Mosquito Misting', bullets: ['Installs perimeter nozzle lines and tank or performs concentrate recharge and nozzle/filter calibration as quoted.', 'New installations require a nearby outdoor GFCI outlet and accessible exterior hose spigot.', 'Cycles run primarily at dawn/dusk with nozzles aimed away from pools, koi ponds, and dining areas.'] },
 };
 
 const SERVICE_DETAILS_GUIDE_META = {
@@ -5486,18 +5501,34 @@ function guideRowHasPositivePrice(item) {
   return posGuideNum(item.pricePerApplication) && posGuideNum(item.frequencyPerYear ?? item.visitsPerYear);
 }
 
+const GUIDE_TEXT_MATCHERS = [
+  [/\bpre[- ]?slab\b|\bpreslab\b/i, 'pre_slab_termiticide'],
+  [/\btermite\s+trench\w*\b|\btrenching\b/i, 'termite_trenching'],
+  [/\bbora[- ]?care\b|\bboracare\b/i, 'bora_care'],
+  [/\b(?:termite|drywood)\s+foam\b/i, 'termite_foam'],
+  [/\brodent\b|\bexclusion\b|\btrap_only\b|\bdead\s+rodent\b|\bdead\s+animal\b/i, 'rodent'],
+  [/\bgerman\s+(?:roach|cockroach)\b|\broach\s+cleanout\b|\bcommercial\s+roach\b/i, 'german_roach'],
+  [/\bbed\s*bugs?\b/i, 'bed_bug'],
+  [/\bfleas?\b/i, 'flea'],
+  [/\b(?:mosquito\s+misting|misting\s+(?:system|install|service|refill))\b/i, 'mosquito_misting'],
+  [/\bwasps?\b|\bhornets?\b|\byellow\s*jackets?\b|\bstinging\s+insect/i, 'wasp'],
+];
+
+const GENERIC_GUIDE_RAW_KEYS = new Set(['', 'one_time', 'custom', 'pest', 'commercial', 'other']);
+
 function guideKeyForOneTimeItem(item) {
   if (!guideRowHasPositivePrice(item)) return null;
   const raw = String(item.service || item.serviceKey || '').toLowerCase().trim();
-  if (raw && ONE_TIME_SPECIALTY_GUIDE_MAP[raw]) return ONE_TIME_SPECIALTY_GUIDE_MAP[raw];
-  const text = `${item.service || ''} ${item.label || ''} ${item.name || ''} ${item.description || ''}`;
-  if (/\b(wdo|wdo_inspection|wood\s+destroying\s+organism|palm_injection|lethal\s+bronzing)\b/i.test(text)) return null;
-  if (/\bpre[- ]?slab\b|\bpreslab\b/i.test(text)) return 'pre_slab_termiticide';
-  if (/\btermite\s+trench\w*\b|\btrenching\b/i.test(text)) return 'termite_trenching';
-  if (/\bbora[- ]?care\b|\bboracare\b/i.test(text)) return 'bora_care';
-  if (/\b(?:termite|drywood)\s+foam\b/i.test(text)) return 'termite_foam';
-  if (/\brodent\b|\bexclusion\b|\btrap_only\b|\bdead\s+rodent\b|\bdead\s+animal\b/i.test(text)) return 'rodent';
-  return null;
+  const text = `${item.label || ''} ${item.name || ''} ${item.description || ''}`;
+  const isHoneybee = /\bhoney\s*bees?\b|\bbeehive\b/i.test(text) && !/\bwasps?\b|\bhornets?\b|\byellow\s*jackets?\b/i.test(text);
+  if (raw && ONE_TIME_SPECIALTY_GUIDE_MAP[raw]) {
+    const mapped = ONE_TIME_SPECIALTY_GUIDE_MAP[raw];
+    return mapped === 'wasp' && isHoneybee ? null : mapped;
+  }
+  if (!GENERIC_GUIDE_RAW_KEYS.has(raw)) return null;
+  if (/\b(wdo|wdo_inspection|wood\s+destroying\s+organism|palm_injection|lethal\s+bronzing)\b/i.test(text) || isHoneybee) return null;
+  const match = GUIDE_TEXT_MATCHERS.find(([re]) => re.test(text));
+  return match ? match[1] : null;
 }
 
 function OneTimeGuideRows({ items, serviceDetailsRequest }) {
@@ -5534,9 +5565,14 @@ export function ProposalGuideRows({ proposal, token, terminalState, preview, ena
   const priced = rows.filter(guideRowHasPositivePrice);
   if (!priced.length) return null;
   const disabled = terminalState === 'expired' || terminalState === 'declined';
-  const keys = Array.isArray(proposal.guideKeys) && proposal.guideKeys.length ? [...new Set(['commercial_proposal', ...proposal.guideKeys])] : ['commercial_proposal'];
-  const seen = new Set(keys);
-  for (const r of priced) { const k = guideKeyForOneTimeItem(r); if (k && !seen.has(k)) { seen.add(k); keys.push(k); } }
+  const keys = Array.isArray(proposal.guideKeys)
+    ? [...new Set(proposal.guideKeys)]
+    : (() => {
+      const s = new Set(['commercial_proposal']);
+      for (const r of priced) { const k = guideKeyForOneTimeItem(r); if (k) s.add(k); }
+      return [...s];
+    })();
+  if (!keys.length) return null;
   const rodentReentry = priced.some((r) => hasIncludedReentryGuarantee(r));
   const trenchingWarranty = priced.some((r) => hasPurchasedTrenchingWarranty(r));
   const pestRecurringOnly = proposal.pestRecurringOnly === true;
