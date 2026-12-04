@@ -125,11 +125,13 @@ function specialtyKeysForEstimateData(estData = {}, breakdown = null, extraRows 
 
 function trappingScopeBullets(rodentRows) {
   const trRows = rodentRows.filter((r) => !/\btrap_only\b|\btrap_only_retainer\b/i.test(`${r.service || ''} ${r.label || ''}`) && /\brodent_trapping\b|\btrapping\b/i.test(`${r.service || ''} ${r.label || ''} ${r.description || ''}`));
-  const legacy = trRows.some((r) => r.unlimitedCallbacks === true || (r.includedFollowUps ?? r.includedCallbacks) == null || (r.includedFollowUps ?? r.includedCallbacks) === '');
-  if (legacy) return ['Up to 8 interior attic snap traps placed along active travel routes and mapped in your report', 'Setup visit plus follow-up trap checks until activity stops per your quoted trapping plan'];
-  const n = Math.max(...trRows.map((r) => Number(r.includedFollowUps ?? r.includedCallbacks)).filter((v) => Number.isInteger(v) && v >= 0), 1);
-  const s = n === 1 ? '' : 's';
-  return ['Up to 8 interior attic snap traps placed along active travel routes and mapped in your report', `Setup visit plus ${n} trap-check visit${s} when you report a catch, sound, or odor (additional checks beyond ${n} billed separately)`];
+  const counts = trRows.map((r) => {
+    const raw = r.unlimitedCallbacks === true ? null : (r.includedFollowUps ?? r.includedCallbacks);
+    return raw === '' || raw == null || !Number.isInteger(Number(raw)) || Number(raw) < 0 ? null : Number(raw);
+  });
+  if (counts.some((c) => c == null)) return ['Up to 8 interior attic snap traps placed along active travel routes and mapped in your report', 'Setup visit plus follow-up trap checks until activity stops per your quoted trapping plan'];
+  const n = Math.max(...counts);
+  return ['Up to 8 interior attic snap traps placed along active travel routes and mapped in your report', n === 0 ? 'Setup visit only — return trap checks when you report a catch, sound, or odor are billed separately' : `Setup visit plus ${n} trap-check visit${n === 1 ? '' : 's'} when you report a catch, sound, or odor (additional checks beyond ${n} billed separately)`];
 }
 
 function extractRodentSubScopes(estimate = {}, pricedRows = null) {

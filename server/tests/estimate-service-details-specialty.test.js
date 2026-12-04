@@ -244,6 +244,16 @@ describe('specialty service-details guides (PR 2A)', () => {
     });
     expect(legacyTrap.included.join('\n')).toContain('until activity stops');
 
+    const stringUnlimitedTrap = await buildServiceDetailsContent('rodent', {
+      estimate_data: { result: { oneTime: { items: [{ service: 'rodent_trapping', label: 'Legacy String Trap', price: 450, includedFollowUps: 'unlimited' }] } } },
+    });
+    expect(stringUnlimitedTrap.included.join('\n')).toContain('until activity stops');
+
+    const zeroTrap = await buildServiceDetailsContent('rodent', {
+      estimate_data: { result: { oneTime: { items: [{ service: 'rodent_trapping', label: 'Setup Only Trap', price: 350, includedFollowUps: 0 }] } } },
+    });
+    expect(zeroTrap.included.join('\n')).toContain('Setup visit only');
+
     const cappedTrap = await buildServiceDetailsContent('rodent', {
       estimate_data: { result: { oneTime: { items: [{ service: 'rodent_trapping', label: 'Rodent Trapping', price: 450, includedFollowUps: 2 }] } } },
     });
