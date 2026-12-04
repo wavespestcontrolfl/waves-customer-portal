@@ -95,9 +95,9 @@ describe('dataforseo harvest methods', () => {
       calls.forEach((c) => expect(c.body[0]).not.toHaveProperty('resolve_poisoned_results'));
     });
 
-    test('checkIndexed keeps its own organic call without the flag', async () => {
+    test('checkIndexedDetailed keeps its own organic call without the flag', async () => {
       process.env[ENV] = 'true';
-      await dataforseo.checkIndexed('https://example.com/page');
+      await dataforseo.checkIndexedDetailed('https://example.com/page');
       expect(calls[0].endpoint).toBe('/serp/google/organic/live/advanced');
       expect(calls[0].body[0]).not.toHaveProperty('resolve_poisoned_results');
     });
