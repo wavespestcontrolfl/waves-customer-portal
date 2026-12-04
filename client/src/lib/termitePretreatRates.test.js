@@ -17,9 +17,24 @@ describe("lookupPretreatProduct", () => {
       .toMatchObject({ status: "ok", concentrationPct: "0.060", gallons: 224 });
   });
 
+  it("matches Taurus SC at standard 0.06% pre-construction soil dilution", () => {
+    expect(lookupPretreatProduct("Taurus SC")).toMatchObject({
+      label: "Taurus SC",
+      kind: "soil_liquid",
+      concentrationPct: "0.060",
+      concentrateOzPerGal: 0.8,
+    });
+    expect(computePretreatChemistry({ productName: "Taurus SC", squareFootage: "2400" })).toMatchObject({
+      status: "ok",
+      concentrationPct: "0.060",
+      gallons: 240,
+      concentrateOz: 192,
+      concentrateNote: "~192 fl oz concentrate at 0.8 fl oz/gal",
+    });
+  });
+
   it("does not match unrelated products or prefixes without a word break", () => {
     expect(lookupPretreatProduct("Termidor HE")).toBeNull();
-    expect(lookupPretreatProduct("Taurus SC")).toBeNull();
     expect(lookupPretreatProduct("")).toBeNull();
     expect(lookupPretreatProduct(null)).toBeNull();
   });
@@ -28,7 +43,7 @@ describe("lookupPretreatProduct", () => {
 describe("computePretreatChemistry", () => {
   it("returns unknown_product for blank or unrecognized products", () => {
     expect(computePretreatChemistry({ productName: "" }).status).toBe("unknown_product");
-    expect(computePretreatChemistry({ productName: "Taurus SC" }).status).toBe("unknown_product");
+    expect(computePretreatChemistry({ productName: "Unknown Chem" }).status).toBe("unknown_product");
     expect(computePretreatChemistry().status).toBe("unknown_product");
   });
 
@@ -112,6 +127,8 @@ describe("computePretreatChemistry", () => {
         verticalGallons: 22,
         gallons: 112,
         gallonsText: "112",
+        concentrateOz: 179.2,
+        concentrateNote: "~179.2 fl oz concentrate at 1.6 fl oz/gal",
       });
       expect(result.note).toBe(
         "90 gal horizontal (0.5 gal / 10 sq ft, the label's 0.12% volume adjustment)"
@@ -153,6 +170,8 @@ describe("computePretreatChemistry", () => {
     // the certificate must not print different chemistry than the work order.
     expect(result.verticalGallons).toBe(44); // 220/10 * 4 * 0.5
     expect(result.gallons).toBe(194);
+    expect(result.concentrateOz).toBeNull();
+    expect(result.concentrateNote).toBeNull();
     expect(result.assumedDepth).toBe(true);
     expect(result.note).toMatch(/assuming the 0.5 ft label-standard depth/);
   });

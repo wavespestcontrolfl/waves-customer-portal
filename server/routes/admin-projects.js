@@ -1569,6 +1569,61 @@ function pretreatMethodForPlannedProduct(productName, serviceLabel = '') {
   return 'Soil barrier (chemical)';
 }
 
+function preSlabInputConfig(data) {
+  const inp = data.engineInputs || data.inputs || data.engineInput || {};
+  const svcCfg = inp.services?.preSlabTermiticide || inp.services?.pre_slab_termiticide || inp.services?.preSlab || {};
+  return { inp, svcCfg };
+}
+
+function extractPreSlabSqftFromEstimate(raw) {
+  let data = raw;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { return null; }
+  }
+  if (!data || typeof data !== 'object') return null;
+  const lines = data.engineResult?.lineItems || data.result?.lineItems || [];
+  const preSlabLine = Array.isArray(lines)
+    ? lines.find((l) => ['pre_slab_termiticide', 'pre_slab_termidor'].includes(l?.service) || l?.legacyService === 'pre_slab_termidor')
+    : null;
+  const { inp, svcCfg } = preSlabInputConfig(data);
+  const candidates = [preSlabLine?.slabSqFt, svcCfg.slabSqFt, svcCfg.foundationSqFt, inp.slabSqFt, inp.property?.slabSqFt];
+  const val = candidates.map(Number).find((n) => Number.isFinite(n) && n > 0);
+  return val ? Math.round(val) : null;
+}
+
+async function resolvePretreatSlabSqft(database, scheduled) {
+  try {
+    if (!scheduled?.customer_id) return null;
+    const scopeRow = scheduled.id
+      ? (await database('scheduled_services')
+        .where({ id: scheduled.id })
+        .first(
+          'id', 'customer_id', 'property_id', 'source_estimate_id',
+          'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+        )
+        .catch(() => null)) || scheduled
+      : scheduled;
+    if (scopeRow.source_estimate_id) {
+      const est = await database('estimates').where({ id: scopeRow.source_estimate_id, customer_id: scopeRow.customer_id })
+        .whereNull('archived_at').first('estimate_data').catch(() => null);
+      const fromLinked = extractPreSlabSqftFromEstimate(est?.estimate_data);
+      if (fromLinked) return fromLinked;
+    }
+    const { resolveVisitPropertyScope, sameResolvedProperty } = require('../services/service-report/visit-property-scope');
+    const { normalizedEstimateStreet } = require('../services/estimate-property-linkage');
+    const scope = await resolveVisitPropertyScope(scopeRow, database).catch(() => ({ key: null, hasEvidence: false }));
+    if (scope.hasEvidence && !scope.key) return null;
+    const rows = await database('estimates').where({ customer_id: scopeRow.customer_id, status: 'accepted' })
+      .whereNull('archived_at').orderBy('created_at', 'desc').limit(10).select('address', 'estimate_data').catch(() => []);
+    for (const row of rows || []) {
+      if (scope.key && (!row.address || !normalizedEstimateStreet(row.address) || !sameResolvedProperty(scope.key, normalizedEstimateStreet(row.address)))) continue;
+      const val = extractPreSlabSqftFromEstimate(row.estimate_data);
+      if (val) return val;
+    }
+    return null;
+  } catch { return null; }
+}
+
 // GET /api/admin/projects/scheduled-service/:id/application-prefill
 // The certificate is post-service paperwork, so its application rows begin
 // with the products already planned by the appointment's primary service and
@@ -1587,6 +1642,8 @@ router.get('/scheduled-service/:id/application-prefill', async (req, res, next) 
       && !technicianVisitRowInScope({ techRole: 'technician', technicianId: req.technicianId }, scheduled)) {
       return res.status(403).json({ error: 'Scheduled service access denied' });
     }
+
+    const squareFootage = await resolvePretreatSlabSqft(db, scheduled);
 
     const addonRows = await db('scheduled_service_addons')
       .where({ scheduled_service_id: scheduled.id })
@@ -1635,7 +1692,7 @@ router.get('/scheduled-service/:id/application-prefill', async (req, res, next) 
       };
     });
 
-    return res.json({ applications, source: 'scheduled_service' });
+    return res.json({ applications, squareFootage, source: 'scheduled_service' });
   } catch (err) { return next(err); }
 });
 
