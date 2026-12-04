@@ -22,6 +22,7 @@ const { heldSqlGuard } = require('../visit-hold');
 const {
   sharedArrivalWindowsLive, isHardConflictRow, canShareHour, MAX_STOPS_PER_SHARED_HOUR,
 } = require('../scheduling/shared-arrival-windows');
+const { loadOwnerExceptionBrief, renderOwnerExceptionSection } = require('../owner-exception-brief');
 
 const SEND_MARKER_KEY = 'auto-dispatch-audit-email';
 const DRIVE_DOLLARS_PER_MIN = 0.85;
@@ -284,6 +285,13 @@ async function loadNightAuditData(conn, nowDate) {
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
   const overlaps = rawOverlaps.filter((r) => !isApprovedSharedOverlap(r, hourStopCounts)).slice(0, 20);
 
+  let ownerBrief = null;
+  try {
+    ownerBrief = await loadOwnerExceptionBrief(conn, nowDate);
+  } catch (err) {
+    logger.warn(`[auto-dispatch-audit] owner exception brief query failed (${err.code || err.name || 'error'})`);
+  }
+
   return {
     todayEt,
     run,
@@ -293,6 +301,7 @@ async function loadNightAuditData(conn, nowDate) {
     unexpectedSms,
     overlaps,
     splitVisits: splitVisitsRes.rows || [],
+    ownerBrief,
   };
 }
 
@@ -359,6 +368,8 @@ function composeNightlyAuditEmail(data) {
     return `${customerLabel(m)} (${m.service_type || 'Visit'}): ${fmtDate(m.old_scheduled_date)} ${fmtTime(m.old_window_start)} → ${fmtDate(m.new_scheduled_date)} ${fmtTime(m.new_window_start)} (${saveText}).`;
   });
 
+  const ownerSection = renderOwnerExceptionSection(data.ownerBrief, adminPortalUrl());
+
   const text = [
     summaryLine,
     '',
@@ -367,6 +378,7 @@ function composeNightlyAuditEmail(data) {
     '',
     `Moves Applied (${moveCount}):`,
     ...(moveLines.length ? moveLines.map((l) => `- ${l}`) : ['- No moves applied.']),
+    ...(ownerSection ? ['', ownerSection.text] : []),
     '',
     `Dispatch board: ${adminPortalUrl()}/admin/dispatch`,
   ].join('\n');
@@ -381,6 +393,7 @@ function composeNightlyAuditEmail(data) {
     moveLines.length
       ? `<ul>${moveLines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
       : '<p>No moves applied.</p>',
+    ...(ownerSection ? [ownerSection.html] : []),
     `<p><a href="${esc(adminPortalUrl())}/admin/dispatch">Open Dispatch Board</a></p>`,
   ].join('\n');
 

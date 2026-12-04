@@ -2426,6 +2426,23 @@ function initScheduledJobs() {
   }
 
   // =========================================================================
+  // DAILY 5:20AM ET — Expire Stale AI Message Drafts (owner 2026-12-04).
+  // Marks pending drafts >48h old or superseded by an outbound reply as
+  // rejected so stale drafts stop piling up. Zero customer SMS, $0 spend.
+  // =========================================================================
+  cron.schedule('20 5 * * *', async () => {
+    if (!isEnabled('cronJobs')) return;
+    try {
+      await runExclusive('stale-message-draft-expiry', async () => {
+        const { expireStaleMessageDrafts } = require('./messaging/draft-expiry');
+        await expireStaleMessageDrafts({ now: new Date() });
+      });
+    } catch (err) {
+      logger.error(`[draft-expiry] cron failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 5:00AM — Auto-Dispatch CATCH-UP (owner 2026-10-26). A deploy that restarts the server during the 4:10 run
   // cuts it off: it moves nothing and nothing re-runs it (2026-09-03,
   // 2026-10-26). If today has no finished night run, this job settles the
