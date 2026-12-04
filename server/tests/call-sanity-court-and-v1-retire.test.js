@@ -465,6 +465,19 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       );
       expect(conflictDual.merged.specific_service_name).toBe('Rodent Exclusion');
       expect(conflictDual.merged.matched_service).toBe('Rodent Exclusion');
+
+      // When V1 retained Waves Assessment, V2's concrete catalog pick beats the generic family label
+      const assessV1Dual = adoptV2PrimaryFields(
+        { matched_service: 'Rodent Control', specific_service_name: 'Waves Assessment', requested_service: 'wildlife exclusion' },
+        {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'exclusion',
+            specific_service_name: 'Wildlife Exclusion',
+          },
+        },
+      );
+      expect(assessV1Dual.merged.matched_service).toBe('Wildlife Exclusion');
     } finally {
       triggerSpy.mockRestore();
     }

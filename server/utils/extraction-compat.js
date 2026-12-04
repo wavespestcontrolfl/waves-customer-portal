@@ -513,6 +513,13 @@ function nonAssessmentServiceLabel(value) {
   return s && !/^waves\s+assessment$/i.test(s) ? s : null;
 }
 
+function preciseV2ServiceLabel(mergedSpecific, flatSpecific, v2CategoryLabel) {
+  return nonAssessmentServiceLabel(mergedSpecific)
+    || nonAssessmentServiceLabel(flatSpecific)
+    || v2CategoryLabel
+    || null;
+}
+
 function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock, callerPhone = null } = {}) {
   const adoptedFields = [];
   if (!isV2Extraction(v2Extraction)) return { merged: extracted, adoptedFields };
@@ -803,7 +810,7 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   // fillers alone left a V1 'General Pest Control' canonically mislabeled
   // (codex r9 P2). Cross-family V1 labels and non-concrete Waves Assessment
   // picks are still never overridden.
-  const preciseV2Label = nonAssessmentServiceLabel(merged.specific_service_name) || v2CategoryLabel || null;
+  const preciseV2Label = preciseV2ServiceLabel(merged.specific_service_name, flat.specific_service_name, v2CategoryLabel);
   if (preciseV2Label && coarseAlias) {
     for (const key of ['matched_service', 'requested_service']) {
       if (merged[key] === coarseAlias) adopt(key, preciseV2Label);
