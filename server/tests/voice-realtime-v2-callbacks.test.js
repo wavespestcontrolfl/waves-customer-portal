@@ -11,7 +11,7 @@ const {
   resolveStaffRingTimeoutSec, createVoiceV2CallbackCard, maybeCreateFromLiveComplete, sweepOverdueVoiceV2Callbacks,
 } = require('../services/voice-agent/realtime-v2-callbacks');
 
-function makeMockDb(rows = [], { failCardUpdate = false, existingCommits = [], callLogRow = { id: 'cl-lookup', customer_id: 'cust-lookup' } } = {}) {
+function makeMockDb(rows = [], { failCardUpdate = false, existingCommits = [], callLogRow = { id: 'cl-lookup', customer_id: 'cust-lookup', status: 'completed', duration_seconds: 45 } } = {}) {
   const updates = [];
   const db = jest.fn((table) => {
     const q = {
@@ -102,10 +102,24 @@ describe('realtime-v2-callbacks & canonical 30-business-minute SLA handoff', () 
 
     // Gate off callback-cards: never upserts call_commitments
     mockUpsertCommitments.mockClear();
-    jest.spyOn(callbackCards, 'enabled').mockReturnValueOnce(false).mockReturnValueOnce(false);
+    jest.spyOn(callbackCards, 'enabled').mockReturnValueOnce(false);
     const gateOffRes = await createVoiceV2CallbackCard({ db: makeMockDb().db, notificationService: { notifyAdmin: jest.fn(async () => ({ id: 'n-off' })) }, callSid: 'CA-no-cards', callLogId: 'cl-off', customerId: 'cust-off', fromPhone: '+19415550199' });
     expect(gateOffRes.commitmentSynced).toBe(false);
     expect(mockUpsertCommitments).not.toHaveBeenCalled();
+
+    // Defer prepareCallbackCards when call is still in-progress with zero duration, then prepare once completed
+    mockPrepareCallbackCards.mockClear();
+    const { db: earlyDb } = makeMockDb([], { callLogRow: { id: 'cl-early', customer_id: 'cust-early', status: 'in-progress', duration_seconds: 0, created_at: '2026-06-24T13:00:00Z' } });
+    const earlyRes = await createVoiceV2CallbackCard({ db: earlyDb, notificationService: { notifyAdmin: jest.fn(async () => ({ id: 'n-early' })) }, callSid: 'CA-early', callLogId: 'cl-early', customerId: 'cust-early', fromPhone: '+19415550199', now: new Date('2026-06-24T13:02:00Z') });
+    expect(earlyRes.commitmentSynced).toBe(true);
+    expect(earlyRes.prepared).toBe(false);
+    expect(earlyRes.card.commitment_synced).toBe(false);
+    expect(mockPrepareCallbackCards).not.toHaveBeenCalled();
+
+    const { db: laterDb } = makeMockDb([{ id: 'cl-early', twilio_call_sid: 'CA-early', customer_id: 'cust-early', from_phone: '+19415550199', created_at: new Date('2026-06-24T13:00:00Z'), duration_seconds: 480, call_summary: 'Late finish', metadata: { gpt_live: { mode: 'production', engine: 'realtime_v2', close_state: 'callback_owed', callback_eligible: true, callback_card: earlyRes.card } } }], { callLogRow: { id: 'cl-early', status: 'completed', duration_seconds: 480, created_at: '2026-06-24T13:00:00Z' } });
+    expect(await sweepOverdueVoiceV2Callbacks({ db: laterDb, notificationService: { notifyAdmin: jest.fn() }, now: new Date('2026-06-24T13:10:00Z') }))
+      .toEqual({ skipped: false, checked: 1, reconciled: 1 });
+    expect(mockPrepareCallbackCards).toHaveBeenCalledWith(laterDb, { callId: 'cl-early' });
   });
 
   test('reconciles missed cards/commitments without emitting duplicate overdue bells and retires settled or stale commitments', async () => {

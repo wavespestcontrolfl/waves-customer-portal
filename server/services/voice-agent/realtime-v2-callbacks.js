@@ -2,7 +2,8 @@
 const logger = require('../logger');
 const { voiceRealtimeV2Live } = require('../../config/feature-gates');
 const { etParts, etDateString, addETDays } = require('../../utils/datetime-et');
-const OVERDUE_BUSINESS_MINUTES = 30, BIZ_START_MIN = 480, BIZ_END_MIN = 1080, LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
+const OVERDUE_BUSINESS_MINUTES = 30, BIZ_START_MIN = 480, BIZ_END_MIN = 1080, LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000, FALLBACK_TIMING_WAIT_MS = 10 * 60 * 1000;
+const TERMINAL_CALL_STATUSES = new Set(['completed', 'busy', 'no-answer', 'failed', 'canceled']);
 const PRIORITY_RANK = Object.freeze({ urgent: 3, booked_needs_confirm: 2, standard: 1 });
 const PRIORITY_LABEL = Object.freeze({ urgent: 'URGENT callback', booked_needs_confirm: 'Confirm booking callback', standard: 'Staff callback' });
 const URGENT_RE = /\b(swarm|emergency|infest|biting|stung|wasps?|hornet|bed\s*bug|flea)\b/i;
@@ -98,23 +99,25 @@ async function fetchCommitmentState(conn, callLogId, commitmentId = null) {
   const commitments = require('../call-commitments'), staleSql = typeof commitments.staleAiRowSql === 'function' ? commitments.staleAiRowSql('cc') : 'FALSE';
   return conn('call_commitments as cc').where(commitScope(callLogId, commitmentId, 'cc')).select('cc.id', 'cc.status', conn.raw(`${staleSql} as is_stale`)).first().catch(() => null);
 }
-async function ensureCommitmentCard(db, { callLogId, commitmentId = null, card, cleanSummary }) {
-  if (!callLogId || !require('../callback-cards').enabled()) return { ok: false, commitmentId: null, settledOrStale: false };
+async function ensureCommitmentCard(db, { callLogId, commitmentId = null, card, cleanSummary, nowDate = new Date() }) {
+  if (!callLogId || !require('../callback-cards').enabled()) return { ok: false, commitmentId: null, settledOrStale: false, prepared: false };
   try {
     return await db.transaction(async (trx) => {
       await lockSourceCall(trx, callLogId);
       const existing = await fetchCommitmentState(trx, callLogId, commitmentId);
-      if (existing && (['fulfilled', 'dismissed'].includes(existing.status) || existing.is_stale)) return { ok: true, commitmentId: existing.id, settledOrStale: true };
-      let cId = existing?.id || null, ok = true;
+      if (existing && (['fulfilled', 'dismissed'].includes(existing.status) || existing.is_stale)) return { ok: true, commitmentId: existing.id, settledOrStale: true, prepared: true };
+      const callTiming = await trx('call_log').where({ id: callLogId }).first('duration_seconds', 'status', 'created_at').catch(() => null);
+      const hasFinalTiming = Boolean(callTiming && (Number(callTiming.duration_seconds) > 0 || TERMINAL_CALL_STATUSES.has(callTiming.status) || (callTiming.created_at && nowDate.getTime() - new Date(callTiming.created_at).getTime() >= FALLBACK_TIMING_WAIT_MS)));
+      let cId = existing?.id || null, ok = true, prepared = false;
       if (!existing) {
         const res = await require('../call-commitments').upsertCommitments(trx, callLogId, [{ party: 'waves', kind: 'callback', channel: 'call', origin: 'realtime_v2', description: `[${card.priority}] ${cleanSummary}`.slice(0, 2000), due_at: null, due_basis: null, confidence: 0.95, evidence: [] }], { generation: null, extractorVersion: 'realtime-v2' });
         ok = Boolean(res?.written);
         if (ok) cId = (await trx('call_commitments').where(commitScope(callLogId, commitmentId)).first('id').catch(() => null))?.id || null;
       }
-      if (ok && (!existing || existing.status === 'open')) await require('../callback-cards').prepareCallbackCards(trx, { callId: callLogId });
-      return { ok, commitmentId: cId, settledOrStale: false };
+      if (ok && hasFinalTiming && (!existing || existing.status === 'open')) { await require('../callback-cards').prepareCallbackCards(trx, { callId: callLogId }); prepared = true; }
+      return { ok, commitmentId: cId, settledOrStale: false, prepared };
     });
-  } catch (err) { logger.warn(`[voice-v2-callbacks] commitment write failed callId=${callLogId} code=${errCode(err)}`); return { ok: false, commitmentId: null, settledOrStale: false }; }
+  } catch (err) { logger.warn(`[voice-v2-callbacks] commitment write failed callId=${callLogId} code=${errCode(err)}`); return { ok: false, commitmentId: null, settledOrStale: false, prepared: false }; }
 }
 async function createVoiceV2CallbackCard(opts = {}) {
   if (!voiceRealtimeV2Live()) return { skipped: true, reason: 'gate_off' };
@@ -129,15 +132,15 @@ async function createVoiceV2CallbackCard(opts = {}) {
     inserted = Number(await db('call_log').where({ twilio_call_sid: callSid }).whereRaw("(metadata->'gpt_live'->'callback_card') IS NULL").update({ metadata: db.raw("jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb), true), '{gpt_live,callback_card}', ?::jsonb, true)", [JSON.stringify(card)]), updated_at: new Date() }));
   } catch (err) { logger.warn(`[voice-v2-callbacks] card write failed callSid=${callSid} code=${errCode(err)}`); return { skipped: false, persisted: false, card }; }
   const callRow = await resolveCallLogRow(db, callSid, opts.callLogId, opts.customerId);
-  const { ok: commitmentSynced, commitmentId, settledOrStale } = await ensureCommitmentCard(db, { callLogId: callRow.id, card, cleanSummary });
+  const { ok: commitmentSynced, commitmentId, settledOrStale, prepared } = await ensureCommitmentCard(db, { callLogId: callRow.id, card, cleanSummary, nowDate });
   if (settledOrStale) { Object.assign(card, { status: 'fulfilled', commitment_synced: true, ...(commitmentId ? { commitment_id: commitmentId } : {}) }); await stampJsonPath(db, callSid, '{gpt_live,callback_card}', card).catch(() => {}); return { skipped: false, persisted: true, notified: false, commitmentSynced: true, commitmentId, card }; }
   if (commitmentSynced) {
-    Object.assign(card, { commitment_synced: true, ...(commitmentId ? { commitment_id: commitmentId } : {}) });
+    Object.assign(card, { commitment_synced: prepared, ...(commitmentId ? { commitment_id: commitmentId } : {}) });
     if (inserted > 0) await stampJsonPath(db, callSid, '{gpt_live,callback_card}', card).catch(() => {});
-    else { await stampJsonPath(db, callSid, '{gpt_live,callback_card,commitment_synced}', true).catch(() => {}); if (commitmentId) await stampJsonPath(db, callSid, '{gpt_live,callback_card,commitment_id}', commitmentId).catch(() => {}); }
+    else { await stampJsonPath(db, callSid, '{gpt_live,callback_card,commitment_synced}', prepared).catch(() => {}); if (commitmentId) await stampJsonPath(db, callSid, '{gpt_live,callback_card,commitment_id}', commitmentId).catch(() => {}); }
   }
   const notified = await notifyAndStampBell(db, notify, { ...opts, customerId: callRow.customer_id, commitmentId }, card, cleanSummary, nowDate);
-  return { skipped: false, persisted: true, notified, commitmentSynced, commitmentId, card };
+  return { skipped: false, persisted: true, notified, commitmentSynced, prepared, commitmentId, card };
 }
 const resolveCallCompletedAt = (row, meta) => {
   if (meta?.ended_at) { const d = new Date(meta.ended_at); if (!Number.isNaN(d.getTime())) return d; }
@@ -150,9 +153,9 @@ async function syncExistingCard(db, notify, row, card, leadId, nowDate) {
   const summary = sanitizeText(card.summary || row.call_summary) || 'Pending staff callback';
   let cId = card.commitment_id || null, changed = false;
   if (require('../callback-cards').enabled() && (!card.commitment_synced || !card.commitment_id) && row.id) {
-    const sync = await ensureCommitmentCard(db, { callLogId: row.id, commitmentId: cId, card, cleanSummary: summary });
+    const sync = await ensureCommitmentCard(db, { callLogId: row.id, commitmentId: cId, card, cleanSummary: summary, nowDate });
     if (sync.settledOrStale) { await stampJsonPath(db, row.twilio_call_sid, '{gpt_live,callback_card}', { ...card, status: 'fulfilled', commitment_synced: true, ...(sync.commitmentId ? { commitment_id: sync.commitmentId } : {}) }).catch(() => {}); return 0; }
-    if (sync.ok) { cId = cId || sync.commitmentId; Object.assign(card, { commitment_synced: true, ...(cId ? { commitment_id: cId } : {}) }); await stampJsonPath(db, row.twilio_call_sid, '{gpt_live,callback_card}', card).catch(() => {}); changed = true; }
+    if (sync.ok) { cId = cId || sync.commitmentId; Object.assign(card, { commitment_synced: sync.prepared, ...(cId ? { commitment_id: cId } : {}) }); await stampJsonPath(db, row.twilio_call_sid, '{gpt_live,callback_card}', card).catch(() => {}); changed = sync.prepared; }
   }
   if (!card.notified_at) { await notifyAndStampBell(db, notify, { callSid: row.twilio_call_sid, fromPhone: row.from_phone || null, customerId: row.customer_id || null, commitmentId: cId }, { ...card, lead_id: card.lead_id || leadId }, summary, nowDate); changed = true; }
   return changed ? 1 : 0;
