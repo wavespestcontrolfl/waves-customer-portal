@@ -8028,6 +8028,23 @@ describe('review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, build plan PR 2)', () =>
       mockSendCustomerMessage.mockClear();
     }
   });
+
+  test('Day-0 cancel/friction precheck holds sends even when GATE_REVIEW_ASK_DAY0_COMMS is off or techVoice is off', async () => {
+    const { HeldTouch } = require('../services/review-ask-drafter');
+    for (const techVoice of [true, false]) {
+      mockGates.reviewAskTechVoice = techVoice;
+      mockGates.reviewAskDay0Comms = false;
+      const now = new Date();
+      const heldMock = book({ current_step: 0, service_record_id: 'sr-hold', service_date: now });
+      heldMock.__state.rows.service_records = [{ id: 'sr-hold', customer_id: 'hold-1', service_type: 'pest control', status: 'completed', service_date: now }];
+      db.mockImplementation(heldMock);
+      mockHoldIfRecentFriction.mockRejectedValueOnce(new HeldTouch({ step: 0, kind: 'friction', reason: 'recent_friction', source: 'sms', signal: 'cancellation' }));
+      const heldOut = await ReviewService._runSequenceStep('seq-hold');
+      expect(heldOut).toMatchObject({ stepSkipped: true, reason: 'ask_held_friction', step: 0 });
+      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+      mockSendCustomerMessage.mockClear();
+    }
+  });
 });
 
 

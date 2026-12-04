@@ -118,15 +118,12 @@ beforeEach(() => {
 });
 
 describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
-  test('gate off: Day-0 stays byte-identical fixed line with zero new queries and zero LLM calls', async () => {
+  test('gate off: Day-0 uses rotated approved closing + safe service topic with zero LLM calls (friction guard stays active)', async () => {
     mockGates.reviewAskDay0Comms = false;
     mockTables.sms_log = [{ direction: 'inbound', message_body: 'Surinam roach in kitchen', created_at: new Date() }];
     const out = await Drafter.draftTechVoice(BASE_INPUT);
-    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
+    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out for the mosquito visit today! Drop a few words here: {review_url}");
     expect(mockDispatch).not.toHaveBeenCalled();
-    expect(db).not.toHaveBeenCalledWith('messages as m');
-    expect(db).not.toHaveBeenCalledWith('service_requests');
-    expect(db).not.toHaveBeenCalledWith('agent_messages as am');
   });
 
   test('gate on: Day-0 drafts in 1 SMS segment on reviewAskComms (Sonnet 5.5) using customer comms only — never service report gauges', async () => {
@@ -223,7 +220,7 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
     mockDispatch.mockResolvedValueOnce(payload).mockResolvedValueOnce(payload);
 
     const out = await Drafter.draftTechVoice(BASE_INPUT);
-    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
+    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out for the mosquito visit today! Drop a few words here: {review_url}");
     expect(mockRecordDraft).toHaveBeenCalledWith(BASE_INPUT, expect.objectContaining({ outcome: 'fallback', reason: 'too_many_segments' }));
   });
 
@@ -233,7 +230,7 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
       mockRecordDraft.mockClear();
       mockTables.sms_log = msg ? [{ direction: 'inbound', message_body: msg, created_at: new Date() }] : [];
       const out = await Drafter.draftTechVoice(BASE_INPUT);
-      expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
+      expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out for the mosquito visit today! Drop a few words here: {review_url}");
       expect(mockDispatch).not.toHaveBeenCalled();
       expect(mockRecordDraft).toHaveBeenCalledWith(BASE_INPUT, expect.objectContaining({ outcome: 'fallback', reason: 'no_comms_detail' }));
     }
@@ -383,7 +380,7 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
     mockTables.sms_log = [{ direction: 'inbound', message_body: 'Fire ants near the driveway', created_at: new Date(Date.now() - 86400000) }];
     const yesterday = new Date(Date.now() - 86400000);
     const outDayAfter = await Drafter.draftTechVoice({ ...BASE_INPUT, serviceDate: yesterday });
-    expect(outDayAfter).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out! Mind dropping a quick review? {review_url}");
+    expect(outDayAfter).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out for the mosquito visit! Drop a few words here: {review_url}");
     expect(mockDispatch.mock.calls[0][1].system).toContain('do NOT say "today"');
 
     // Day-4 follow-up with priorTouches triggers repeatCheckTechVoice hold
@@ -421,7 +418,7 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
     mockDispatch.mockResolvedValueOnce(badDraft).mockResolvedValueOnce(badDraft);
     const out = await Drafter.draftTechVoice(BASE_INPUT);
     // Rejected as ungrounded_detail because 'call' visitRequest is background-only, not in commsOwnWords -> fixed fallback.
-    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
+    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out for the mosquito visit today! Drop a few words here: {review_url}");
     expect(mockRecordDraft).toHaveBeenCalledWith(BASE_INPUT, expect.objectContaining({ outcome: 'fallback', reason: 'ungrounded_detail' }));
   });
 
@@ -442,5 +439,68 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
     // Only gatherCommsContext calls getRecentCalls when frictionChecked is true, and asks for transcriptLimit: 4.
     expect(mockGetRecentCalls).toHaveBeenCalledTimes(1);
     expect(mockGetRecentCalls).toHaveBeenCalledWith('cust-1', expect.objectContaining({ phone: '+19415550100', transcriptLimit: 4 }));
+  });
+
+  test('cancel guard catches plural "cancel our services", typos, "stop service", "not renewing" and holds even with GATE_REVIEW_ASK_DAY0_COMMS off', async () => {
+    const { detectFrictionSignal } = Drafter.__private;
+    for (const phrase of [
+      'Hi, can we cancel our services please?',
+      'Please cancle my service',
+      'Can you stop service on our account?',
+      'We are not renewing next month',
+      'Hi, can we cancel please?',
+      'I want to cancel after today',
+      'I want to cancel before the next visit',
+      'Please take us off the schedule',
+    ]) {
+      expect(detectFrictionSignal(phrase)).toBe('cancellation');
+    }
+    expect(detectFrictionSignal("Can we cancel Tuesday's visit and reschedule?")).toBeNull();
+
+    // Must hold even when GATE_REVIEW_ASK_DAY0_COMMS is OFF ($0 deterministic Day-0 mode).
+    mockGates.reviewAskDay0Comms = false;
+    mockTables.sms_log = [{ direction: 'inbound', message_body: 'Hi, can we cancel our services please?', created_at: new Date() }];
+    const precheckErr = await Drafter.holdIfRecentFriction(BASE_INPUT).catch((e) => e);
+    expect(precheckErr).toBeInstanceOf(Drafter.HeldTouch);
+    expect(precheckErr.heldTouch).toMatchObject({ kind: 'friction', reason: 'recent_friction', source: 'sms', signal: 'cancellation' });
+
+    const draftErr = await Drafter.draftTechVoice(BASE_INPUT).catch((e) => e);
+    expect(draftErr).toBeInstanceOf(Drafter.HeldTouch);
+    expect(draftErr.heldTouch).toMatchObject({ kind: 'friction', reason: 'recent_friction', source: 'sms', signal: 'cancellation' });
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  test('Day-0 closing rotation advances past last-used closing, adds safe pest/service topic, omits bed-bug/termite/negated observations, and fits 1 GSM-7 segment', async () => {
+    const { fixedDay0Line, DAY0_CLOSINGS, safeDay0Topic } = Drafter.__private;
+    const { countSegments } = require('../services/messaging/segment-counter');
+
+    // Advances to next closing when customer already received closing[0].
+    const next = fixedDay0Line({
+      firstName: 'Linda', techName: 'Adam', stepKind: 'day0', customerId: 'cust-linda',
+      priorBodies: ["Hi Linda, it's Adam from Waves. Thanks for having us out! Mind dropping a quick review? portal.wavespestcontrol.com/l/abc"],
+      serviceType: 'Quarterly Pest Control Service',
+    });
+    expect(next).toContain(DAY0_CLOSINGS[1]);
+    expect(next).not.toContain(DAY0_CLOSINGS[0]);
+
+    // Safe single-topic services + Phase 1 observations, never bed bugs/termites/negated/multiple pests.
+    expect(safeDay0Topic({ serviceType: 'Bee / Wasp Nest Removal Service' })).toBe('on that nest');
+    expect(safeDay0Topic({ serviceType: 'Every 6 Weeks Lawn Care Service' })).toBe('for the lawn');
+    expect(safeDay0Topic({ serviceType: 'Bed Bug Treatment Service' })).toBeNull();
+    expect(safeDay0Topic({ serviceType: 'Termite Bait Station Service' })).toBeNull();
+    expect(safeDay0Topic({ serviceType: 'Quarterly Pest Control Service', observations: ['Fire ants · Front entry'] })).toBe('for the fire ants');
+    expect(safeDay0Topic({ serviceType: 'Quarterly Pest Control Service', observations: ['No live pest activity was visible.', 'No ants found'] })).toBeNull();
+    expect(safeDay0Topic({ serviceType: 'Quarterly Pest Control Service', observations: ['Ants', 'Spiders'] })).toBeNull();
+
+    // Every closing x long-name combo stays strictly 1 GSM-7 segment (<=160 chars with 43-char link).
+    for (const closing of DAY0_CLOSINGS) {
+      const sample = fixedDay0Line({
+        firstName: 'Christopher', techName: 'Jonathan', stepKind: 'day0',
+        priorBodies: [closing], serviceType: 'Tree and Shrub Care Service',
+      });
+      const seg = countSegments(sample.replace('{review_url}', 'portal.wavespestcontrol.com/l/1234567890123'));
+      expect(seg.encoding).toBe('GSM_7');
+      expect(seg.segmentCount).toBe(1);
+    }
   });
 });
