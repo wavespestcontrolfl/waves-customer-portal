@@ -6398,10 +6398,11 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
 // street's plans count) while the rodent SETUP-WAIVER list is account-wide.
 // Same shared resolver as admin-estimate-persistence, fed the same signals
 // the save body carries (address + group anchor) — never a client key list.
-async function resolveCalculateQualifyingEvidence(options = {}, resolver = null) {
+async function resolveCalculateQualifyingEvidence(options = {}, resolver = null, lead = null) {
   const empty = { priorQualifyingServices: [], setupWaiverPriorQualifyingServices: [], recurringCustomer: false };
-  const customerId = options?.existingCustomerId;
-  if (customerId == null || String(customerId).trim() === '') return empty;
+  const rawId = String(options?.existingCustomerId ?? '').trim();
+  const customerId = rawId || (lead ? await require('../services/admin-estimate-persistence').leadCustomerIdForPreview(require('../models/db'), lead) : '');
+  if (!customerId) return empty;
   const resolve = resolver || (async (id, scope) => {
     const db = require('../models/db');
     const { resolveCustomerQualifyingEvidence, isActivePlanCustomer } = require('../services/waveguard-existing-services');
@@ -6510,7 +6511,7 @@ router.post('/calculate-estimate', async (req, res) => {
     // previewing a different result than the save persists.
     let evidence;
     try {
-      evidence = await resolveCalculateQualifyingEvidence(options || {});
+      evidence = await resolveCalculateQualifyingEvidence(options || {}, null, lead);
       v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
       v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
       require('../services/estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(v1Input, evidence);
