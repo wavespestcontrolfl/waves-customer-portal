@@ -34,6 +34,8 @@ const ENTRY_POINT = 'lead_call_text_followup';
 const TEXT_REPLY_BODY = 'Great, we can handle it by text! What service(s) are you interested in?';
 const NIGHT_CALL_BODY = 'Got it! What time tomorrow works best for us to call you?';
 const FORM_AWARE_MAX_LEAD_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const REPEAT_FORM_GRACE_MS = 5 * 60 * 1000;
+const STREET_NUMBER_RE = /^\s*\d{1,6}\s+[A-Za-z]/;
 // Explicit allowlist (owner 2026-12-04, Fable 5.2 review): only known website
 // form labels map to natural plain-English phrases. Any blank, edited, or
 // unmapped value fails closed to TEXT_REPLY_BODY.
@@ -145,16 +147,29 @@ async function newestLead(customerId) {
     .first('id', 'lead_type', 'service_interest', 'estimate_id', 'created_at');
 }
 
+async function hasNewerQuoteOffer({ digits, leadCreatedAt, now }) {
+  const cutoff = new Date(new Date(leadCreatedAt).getTime() + REPEAT_FORM_GRACE_MS);
+  const row = await db('sms_log')
+    .where({ direction: 'outbound' })
+    .whereRaw("RIGHT(regexp_replace(to_phone, '[^0-9]', '', 'g'), 10) = ?", [digits])
+    .where('message_body', 'like', '%Reply CALL%')
+    .where('created_at', '>', cutoff)
+    .where('created_at', '<=', now)
+    .whereRaw("COALESCE(status, '') NOT IN ('failed', 'undelivered')")
+    .first('id');
+  return Boolean(row);
+}
+
 function formAwareTextBody({ customer, lead, now = new Date() }) {
   if (!customer || !lead || !lead.service_interest || !lead.created_at) return null;
   // Current/former customer quote forms do not create a new lead row, so the
   // newest lead row could belong to an older inquiry. Fail closed.
   if (CUSTOMER_OR_FORMER_STAGES.includes(customer.pipeline_stage)) return null;
-  // Only echo website form submissions (never call/manual leads).
-  if (lead.lead_type && lead.lead_type !== 'form_submission') return null;
-  // Require a real street address on the customer record (not city/ZIP-only
-  // leads.address) so the outgoing question never diverges from address intake.
-  if (!String(customer.address_line1 || '').trim()) return null;
+  // Only echo explicit website form submissions (never null/call/manual leads).
+  if (lead.lead_type !== 'form_submission') return null;
+  // Never close an open address ask or accept city-only address_line1 values.
+  if (customer.lead_intake_status === 'awaiting_address') return null;
+  if (!STREET_NUMBER_RE.test(String(customer.address_line1 || ''))) return null;
   const leadAt = new Date(lead.created_at);
   if (Number.isNaN(leadAt.getTime())) return null;
   if (now.getTime() - leadAt.getTime() > FORM_AWARE_MAX_LEAD_AGE_MS) return null;
@@ -319,9 +334,12 @@ async function startFollowup({ customer, fromPhone, smsLogId, kind, now }) {
   const { requestId } = claim;
 
   const { isEnabled } = require('../config/feature-gates');
-  const formAwareBody = kind === 'text_reply' && isEnabled('leadTextFormAwareReply')
+  let formAwareBody = kind === 'text_reply' && isEnabled('leadTextFormAwareReply')
     ? formAwareTextBody({ customer, lead, now })
     : null;
+  if (formAwareBody && await hasNewerQuoteOffer({ digits, leadCreatedAt: lead.created_at, now })) {
+    formAwareBody = null;
+  }
   const body = kind === 'text_reply' ? (formAwareBody || TEXT_REPLY_BODY) : NIGHT_CALL_BODY;
   // The time question goes only while its request is still open: a TEXT that
   // cancelled it first wins, and that is a choice, not a failed send.

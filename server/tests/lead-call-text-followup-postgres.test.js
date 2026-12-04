@@ -426,12 +426,30 @@ jest.setTimeout(30000);
     expect((await database('customers').where({ id: stale.id }).first()).lead_intake_status).toBe('awaiting_service');
   });
 
-  test('form-aware gate ON + city/ZIP-only lead address (no street): fails closed to service question and awaiting_service', async () => {
+  test('form-aware gate ON + city-only customer.address_line1: fails closed to service question', async () => {
     const c = await lead('+19415550144', {
       serviceInterest: 'One-Time Pest Control',
-      address: null,
+      address: 'Parrish',
       leadAddress: 'Parrish, FL 34219',
       intake: 'awaiting_address',
+    });
+    await reply(c, 'text', NIGHT);
+    expect(sentBodies()).toEqual([TEXT_REPLY_BODY]);
+    expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBe('awaiting_service');
+  });
+
+  test('form-aware gate ON + repeat quote offer newer than lead row: fails closed to service question', async () => {
+    const c = await lead('+19415550147', {
+      serviceInterest: 'Recurring Pest Control',
+      address: '101 Sample Way',
+      estimateId: randomUUID(),
+      leadCreatedAt: new Date(NIGHT.getTime() - 2 * 3600000),
+      intake: 'awaiting_service',
+    });
+    await database('sms_log').insert({
+      id: randomUUID(), customer_id: c.id, direction: 'outbound', from_phone: '+19412975749', to_phone: c.phone,
+      message_body: "Hello Pat, Waves here. We got your quote request. Reply CALL and we'll call you shortly, or TEXT to handle it right here.",
+      twilio_sid: `SM${randomUUID().replaceAll('-', '')}`, status: 'delivered', created_at: new Date(NIGHT.getTime() - 60000),
     });
     await reply(c, 'text', NIGHT);
     expect(sentBodies()).toEqual([TEXT_REPLY_BODY]);
