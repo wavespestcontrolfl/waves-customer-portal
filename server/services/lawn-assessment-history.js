@@ -194,24 +194,19 @@ async function applicableReset({ customerId, propertyId, throughVisitDate, throu
   for (const reset of resets) {
     const isRolloutAutoReset = reset.reset_by === TECH_SCORING_AUTO_RESET_BY;
     const resetDay = etDateString(new Date(reset.created_at));
-    if (isRolloutAutoReset) {
-      // Auto-reset at confirmation of the first tech-scored visit: never rewrites
-      // any report confirmed before the reset, while still taking effect on the
-      // confirming visit itself even if confirmed the next day.
-      if (throughConfirmedOrder && reset.history_reset_order > throughConfirmedOrder) continue;
-    } else {
-      // A later administrative action must not rewrite an earlier report window,
-      // even if that action selected an older visit as its replacement baseline.
-      if (throughVisitDate && resetDay > throughVisitDate) continue;
-      if (resetDay === throughVisitDate && throughConfirmedOrder && reset.history_reset_order > throughConfirmedOrder) continue;
-    }
+    // Admin resets never rewrite an earlier visit day; rollout auto-resets apply
+    // on the confirming visit even on a next-day confirm, never on earlier confirms.
+    if (!isRolloutAutoReset && throughVisitDate && resetDay > throughVisitDate) continue;
+    if (throughConfirmedOrder && reset.history_reset_order > throughConfirmedOrder
+      && (isRolloutAutoReset || resetDay === throughVisitDate)) continue;
     const baseline = reset.new_baseline_id
       ? await assessmentQuery(customerId, knex, { confirmed: false }).where('la.id', reset.new_baseline_id).first()
       : null;
     const visit = baseline ? resolveVisit(baseline) : null;
-    const hasReplacement = visit && !visit.conflict && !visit.invalidLink;
+    const hasReplacement = Boolean(visit && !visit.conflict && !visit.invalidLink);
     const boundary = hasReplacement ? visit.visitDate : resetDay;
-    if (!throughVisitDate || boundary <= throughVisitDate) return {
+    if (throughVisitDate && boundary > throughVisitDate) continue;
+    return {
       ...reset,
       boundary,
       afterConfirmedOrder: isRolloutAutoReset || !hasReplacement ? reset.history_reset_order : null,
