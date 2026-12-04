@@ -12,14 +12,40 @@ describe("lookupPretreatProduct", () => {
   });
 
   it("matches LESCO Crosscheck Plus, the house bifenthrin (label pages 29-32: 0.06%)", () => {
-    expect(lookupPretreatProduct("LESCO Crosscheck Plus")).toMatchObject({ label: "LESCO Crosscheck Plus", kind: "soil_liquid", concentrationPct: "0.060" });
+    expect(lookupPretreatProduct("LESCO Crosscheck Plus")).toMatchObject({
+      label: "LESCO Crosscheck Plus",
+      kind: "soil_liquid",
+      concentrationPct: "0.060",
+      concentrateOzPerGal: 1.0,
+    });
     expect(computePretreatChemistry({ productName: "lesco crosscheck plus", squareFootage: "1,800", linearFeet: "220", trenchDepthFt: "0.5" }))
-      .toMatchObject({ status: "ok", concentrationPct: "0.060", gallons: 224 });
+      .toMatchObject({
+        status: "ok",
+        concentrationPct: "0.060",
+        gallons: 224,
+        concentrateOz: 224,
+        concentrateNote: "~224 fl oz concentrate at 1 fl oz/gal",
+      });
+  });
+
+  it("matches Taurus SC at standard 0.06% pre-construction soil dilution", () => {
+    expect(lookupPretreatProduct("Taurus SC")).toMatchObject({
+      label: "Taurus SC",
+      kind: "soil_liquid",
+      concentrationPct: "0.060",
+      concentrateOzPerGal: 0.8,
+    });
+    expect(computePretreatChemistry({ productName: "Taurus SC", squareFootage: "2400" })).toMatchObject({
+      status: "ok",
+      concentrationPct: "0.060",
+      gallons: 240,
+      concentrateOz: 192,
+      concentrateNote: "~192 fl oz concentrate at 0.8 fl oz/gal",
+    });
   });
 
   it("does not match unrelated products or prefixes without a word break", () => {
     expect(lookupPretreatProduct("Termidor HE")).toBeNull();
-    expect(lookupPretreatProduct("Taurus SC")).toBeNull();
     expect(lookupPretreatProduct("")).toBeNull();
     expect(lookupPretreatProduct(null)).toBeNull();
   });
@@ -28,7 +54,7 @@ describe("lookupPretreatProduct", () => {
 describe("computePretreatChemistry", () => {
   it("returns unknown_product for blank or unrecognized products", () => {
     expect(computePretreatChemistry({ productName: "" }).status).toBe("unknown_product");
-    expect(computePretreatChemistry({ productName: "Taurus SC" }).status).toBe("unknown_product");
+    expect(computePretreatChemistry({ productName: "Unknown Chem" }).status).toBe("unknown_product");
     expect(computePretreatChemistry().status).toBe("unknown_product");
   });
 
@@ -112,6 +138,8 @@ describe("computePretreatChemistry", () => {
         verticalGallons: 22,
         gallons: 112,
         gallonsText: "112",
+        concentrateOz: 224,
+        concentrateNote: "~224 fl oz concentrate at 2 fl oz/gal",
       });
       expect(result.note).toBe(
         "90 gal horizontal (0.5 gal / 10 sq ft, the label's 0.12% volume adjustment)"
@@ -130,14 +158,19 @@ describe("computePretreatChemistry", () => {
         concentrationPct: typed,
       })).toMatchObject({ volumeAdjusted: false, verticalGallons: 80, gallons: 80 });
     }
-    for (const productName of ["Talstar P", "Termidor SC", "Premise 2"]) {
+    for (const productName of ["Talstar P", "Termidor SC", "Taurus SC", "Premise 2"]) {
       expect(computePretreatChemistry({
         productName,
         linearFeet: "200",
         trenchDepthFt: "1",
         concentrationPct: "0.12",
-      })).toMatchObject({ volumeAdjusted: false, gallons: 80 });
+      })).toMatchObject({ volumeAdjusted: false, gallons: 80, concentrateOz: null, concentrateNote: null });
     }
+    expect(computePretreatChemistry({
+      productName: "LESCO Crosscheck Plus",
+      squareFootage: "2400",
+      concentrationPct: "0.1",
+    })).toMatchObject({ volumeAdjusted: false, gallons: 240, concentrateOz: null, concentrateNote: null });
   });
 
   it("combines horizontal + vertical and assumes the 0.5 ft label-standard depth when blank", () => {
@@ -153,6 +186,8 @@ describe("computePretreatChemistry", () => {
     // the certificate must not print different chemistry than the work order.
     expect(result.verticalGallons).toBe(44); // 220/10 * 4 * 0.5
     expect(result.gallons).toBe(194);
+    expect(result.concentrateOz).toBeNull();
+    expect(result.concentrateNote).toBeNull();
     expect(result.assumedDepth).toBe(true);
     expect(result.note).toMatch(/assuming the 0.5 ft label-standard depth/);
   });
