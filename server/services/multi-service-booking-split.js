@@ -447,15 +447,20 @@ function applySplitBookingPrimaryIfActive(insertData, splitDecision, cols, prici
 
 async function hasSameSlotSplitSibling(db, svc) {
   if (require('../config/feature-gates').multiServiceSeparateVisitsMode?.() !== 'true') return false;
-  if (!svc?.id || !svc.customer_id || !svc.scheduled_date || !svc.window_start) return false;
+  if (!svc?.id || !svc.customer_id || !svc.property_id || !svc.technician_id || !svc.scheduled_date || !svc.window_start) return false;
   try {
-    const q = db('scheduled_services')
-      .where({ customer_id: svc.customer_id, scheduled_date: svc.scheduled_date, window_start: svc.window_start })
+    const row = await db('scheduled_services')
+      .where({
+        customer_id: svc.customer_id,
+        property_id: svc.property_id,
+        technician_id: svc.technician_id,
+        scheduled_date: svc.scheduled_date,
+        window_start: svc.window_start,
+      })
       .whereNot({ id: svc.id })
-      .whereIn('status', ['pending', 'confirmed', 'rescheduled']);
-    if (svc.property_id) q.where({ property_id: svc.property_id });
-    else q.whereNull('property_id');
-    return Boolean(await q.first('id'));
+      .whereIn('status', ['pending', 'confirmed', 'rescheduled'])
+      .first('id');
+    return Boolean(row);
   } catch (err) {
     logger.warn(`[multi-service-split] same-slot sibling reschedule check failed for ${svc.id} (suppressing link): ${err?.message || err}`);
     return true;

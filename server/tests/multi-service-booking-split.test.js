@@ -361,11 +361,12 @@ describe('multi-service-booking-split (Same-Driveway PR 2)', () => {
       expect(incompleteInsert.estimated_price).toBe(224.91);
     });
 
-    it('suppresses single-visit self-reschedule link for same-slot siblings ONLY when GATE_MULTI_SERVICE_SEPARATE_VISITS is true', async () => {
+    it('suppresses single-visit self-reschedule link for same-driveway siblings ONLY when GATE_MULTI_SERVICE_SEPARATE_VISITS is true and property+tech match', async () => {
       const prevGate = process.env.GATE_MULTI_SERVICE_SEPARATE_VISITS;
-      const svc = { id: 'svc-1', customer_id: 'c1', property_id: 'p1', scheduled_date: '2026-12-05', window_start: '09:00' };
+      const svc = { id: 'svc-1', customer_id: 'c1', property_id: 'p1', technician_id: 't1', scheduled_date: '2026-12-05', window_start: '09:00' };
+      const whereCalls = [];
       const fakeDb = (row) => () => ({
-        where() { return this; }, whereNot() { return this; }, whereIn() { return this; }, whereNull() { return this; },
+        where(arg) { whereCalls.push(arg); return this; }, whereNot() { return this; }, whereIn() { return this; },
         first: async () => row,
       });
       try {
@@ -374,7 +375,10 @@ describe('multi-service-booking-split (Same-Driveway PR 2)', () => {
         process.env.GATE_MULTI_SERVICE_SEPARATE_VISITS = 'shadow';
         expect(await hasSameSlotSplitSibling(fakeDb({ id: 'svc-2' }), svc)).toBe(false);
         process.env.GATE_MULTI_SERVICE_SEPARATE_VISITS = 'true';
+        expect(await hasSameSlotSplitSibling(fakeDb({ id: 'svc-2' }), { ...svc, property_id: null })).toBe(false);
+        expect(await hasSameSlotSplitSibling(fakeDb({ id: 'svc-2' }), { ...svc, technician_id: null })).toBe(false);
         expect(await hasSameSlotSplitSibling(fakeDb({ id: 'svc-2' }), svc)).toBe(true);
+        expect(whereCalls[whereCalls.length - 1]).toMatchObject({ property_id: 'p1', technician_id: 't1' });
         expect(await hasSameSlotSplitSibling(fakeDb(null), svc)).toBe(false);
         expect(await hasSameSlotSplitSibling(() => { throw new Error('db down'); }, svc)).toBe(true);
       } finally {

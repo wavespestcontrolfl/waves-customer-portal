@@ -181,7 +181,7 @@ async function buildRescheduleLink(scheduledServiceId, { customerId = null, reus
     if (!scheduledServiceId) return { url: null, line: '' };
     const svc = await db('scheduled_services')
       .where({ id: scheduledServiceId })
-      .first('id', 'customer_id', 'property_id', 'reschedule_token', 'source_action', 'status', 'customer_confirmed',
+      .first('id', 'customer_id', 'property_id', 'technician_id', 'reschedule_token', 'source_action', 'status', 'customer_confirmed',
         'visit_id', 'scheduled_date', 'window_start', 'window_end', 'office_move_approved_for',
         // Quick Move customer-pick hand-off: a windowless visit with this set still gets its link.
         'customer_pick_by');
