@@ -161,17 +161,14 @@ async function finishTap(id, tap, { category = null, buttonKind = null } = {}) {
     logger.warn(`[alert-buttons] tap not recorded on ${id}: ${err.message}`);
   }
   try {
-    const auditLog = require('./audit-log');
-    if (typeof auditLog.auditBellButtonTap === 'function') {
-      await auditLog.auditBellButtonTap({
-        actorId: tap.by,
-        notificationId: id,
-        category,
-        buttonKind,
-        actionId: tap.action,
-        outcome: tap.outcome,
-      });
-    }
+    await require('./audit-log').auditBellButtonTap({
+      actorId: tap.by,
+      notificationId: id,
+      category,
+      buttonKind,
+      actionId: tap.action,
+      outcome: tap.outcome,
+    });
   } catch (err) {
     logger.warn(`[alert-buttons] tap audit failed on ${id}: ${err.message}`);
   }
