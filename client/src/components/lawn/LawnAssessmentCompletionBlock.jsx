@@ -221,7 +221,7 @@ function abilities({ disabled, hasResult, confirmed, confirming, modeKnown, phot
   return {
     addPhoto: !hasResult && idle && modeKnown && photoCount < photoCap,
     analyze: false,
-    confirm: !confirmed && !disabled && !confirming && scoresReady && (hasResult || (photoCount > 0 && readsInFlight === 0)),
+    confirm: !confirmed && !disabled && !confirming && (hasResult || (scoresReady && photoCount > 0 && readsInFlight === 0)),
   };
 }
 
@@ -627,9 +627,9 @@ function LawnAssessmentCompletionBlock({
       const isNewAssessment = !result?.assessment?.id;
       const activeResult = await ensureTechAssessment();
       const reviewForConfirm = pickConfirmReview(isNewAssessment, visitReview, activeResult.nextReview);
-      const adjustedScores = Object.fromEntries(
-        LAWN_ASSESSMENT_METRICS.map(({ key }) => [key, lawnScores.lawnScoreValue(techScores?.[key]) ?? null]),
-      );
+      const adjustedScores = isNewAssessment
+        ? Object.fromEntries(LAWN_ASSESSMENT_METRICS.map(({ key }) => [key, lawnScores.lawnScoreValue(techScores?.[key]) ?? null]))
+        : Object.fromEntries([...typedKeys].map((key) => [key, techScores?.[key] ?? null]));
       const { confirmed: confirmationComplete, assessment: savedAssessment, visitAssessment } = await request("/admin/lawn-assessment/confirm", {
         method: "POST",
         body: JSON.stringify({

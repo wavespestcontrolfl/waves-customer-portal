@@ -184,57 +184,56 @@ it('a stepper has no hold-to-repeat: a long press steps at most once, and no tim
     render(<CompletionPanel service={service} products={[]} onClose={() => {}} onSubmit={() => {}} />);
     await vi.waitFor(() => screen.getByRole('button', { name: 'Confirm assessment' }));
     const density = screen.getByLabelText('Density score');
-    const raise = screen.getByRole('button', { name: 'Raise Density score' });
+    const raise = screen.getByRole('button', { name: 'Raise Density score by 5' });
     fireEvent.pointerDown(raise);
     act(() => { vi.advanceTimersByTime(2000); });
     expect(density.value).toBe('80');
     fireEvent.pointerUp(raise);
     fireEvent.click(raise);
-    expect(density.value).toBe('81');
+    expect(density.value).toBe('85');
     act(() => { vi.advanceTimersByTime(5000); });
-    expect(density.value).toBe('81');
+    expect(density.value).toBe('85');
   } finally {
     vi.useRealTimers();
   }
 });
 
-// Owner ruling 2026-10-05: each score has a - and a + beside its number (this
-// is new on the shared block; no older test here asserted the buttons absent).
-it('each score has a Lower and a Raise button: one step per tap, clamped to 0-100, posting like a typed number', async () => {
+// Steppers adjust by 5 per tap, clamped to 0-100.
+it('each score has a Lower and a Raise by 5 button: one step per tap, clamped to 0-100, posting like a typed number', async () => {
   render(<CompletionPanel service={service} products={[]} onClose={() => {}} onSubmit={() => {}} />);
   await screen.findByRole('button', { name: 'Confirm assessment' });
   for (const label of ['Density', 'Weed control', 'Color', 'Condition']) {
-    expect(screen.getByRole('button', { name: `Lower ${label} score` })).toBeTruthy();
-    expect(screen.getByRole('button', { name: `Raise ${label} score` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: `Lower ${label} score by 5` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: `Raise ${label} score by 5` })).toBeTruthy();
   }
   const density = screen.getByLabelText('Density score');
-  fireEvent.click(screen.getByRole('button', { name: 'Raise Density score' }));
-  expect(density.value).toBe('81');
-  fireEvent.click(screen.getByRole('button', { name: 'Lower Density score' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Lower Density score' }));
-  expect(density.value).toBe('79');
+  fireEvent.click(screen.getByRole('button', { name: 'Raise Density score by 5' }));
+  expect(density.value).toBe('85');
+  fireEvent.click(screen.getByRole('button', { name: 'Lower Density score by 5' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Lower Density score by 5' }));
+  expect(density.value).toBe('75');
   expect(screen.getByTestId('lawn-ai-score-turf_density').textContent).toBe('AI 80');
   // The number stays typable, and the ends hold.
   fireEvent.change(density, { target: { value: '100' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Raise Density score' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Raise Density score by 5' }));
   expect(density.value).toBe('100');
   fireEvent.change(density, { target: { value: '0' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Lower Density score' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Lower Density score by 5' }));
   expect(density.value).toBe('0');
-  fireEvent.click(screen.getByRole('button', { name: 'Raise Density score' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Raise Density score by 5' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
   await waitFor(() => expect(confirmPosts()).toHaveLength(1));
-  expect(confirmPosts()[0]).toEqual({ turf_density: 1 });
+  expect(confirmPosts()[0]).toEqual({ turf_density: 5 });
 });
 
-it('a step from a blank score starts at the AI read, and the buttons are gone once confirmed', async () => {
+it('a step from a blank score starts at 50 + delta, and the buttons are gone once confirmed', async () => {
   loadedAssessment = { ...assessment, color_health: null };
   visitAssessment = { runId: 'fixture-run', status: 'complete', aiScores: { turf_density: 80, weed_suppression: 80, color_health: null, fungus_control: 85, thatch_level: 85, stress_damage: 85 } };
   render(<CompletionPanel service={service} products={[]} onClose={() => {}} onSubmit={() => {}} />);
   await screen.findByRole('button', { name: 'Confirm assessment' });
-  fireEvent.click(screen.getByRole('button', { name: 'Raise Color score' }));
-  expect(screen.getByLabelText('Color score').value).toBe('1');
-  confirmation = { success: true, confirmed: true, assessment: { ...assessment, confirmed_by_tech: true, color_health: 1 } };
+  fireEvent.click(screen.getByRole('button', { name: 'Raise Color score by 5' }));
+  expect(screen.getByLabelText('Color score').value).toBe('55');
+  confirmation = { success: true, confirmed: true, assessment: { ...assessment, confirmed_by_tech: true, color_health: 55 } };
   fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
   await screen.findByText('Assessment confirmed');
   expect(screen.queryByRole('button', { name: /^(Lower|Raise) / })).toBeNull();

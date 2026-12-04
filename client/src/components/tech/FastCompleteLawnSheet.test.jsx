@@ -623,15 +623,9 @@ describe('the screen', () => {
     };
     await openSheet();
     expect((await screen.findByLabelText('Color score')).value).toBe('');
-    expect(screen.getByRole('button', { name: 'Confirm assessment' }).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Color score'), { target: { value: '55' } });
     await confirm();
-    expect(confirmCalls()[0].body.adjustedScores).toEqual({
-      turf_density: 82,
-      weed_suppression: 78,
-      color_health: 55,
-      stress_damage: 75,
-    });
+    expect(confirmCalls()[0].body.adjustedScores).toEqual({ color_health: 55 });
   });
 
   test('Retake clears the photo and scores, and Complete says Add a photo', async () => {

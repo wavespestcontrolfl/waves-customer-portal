@@ -266,7 +266,7 @@ async function confirmLockedRun(args, customerId, trx) {
   }
   if (decision.confirmed) {
     const priorReconciliation = parseObject(run.reconciliation);
-    const scoreSource = priorReconciliation?.score_source || (decision.calibrationEligible ? 'ai' : 'tech');
+    const scoreSource = priorReconciliation?.score_source || (decision.calibrationEligible ? null : 'tech');
     // Durable input for the later delivery/recovery unit. Never derive a
     // calibration comparison from a retry's scores or today's mutable row.
     [run] = await trx('lawn_assessment_runs').where({ id: run.id }).update({
@@ -275,7 +275,7 @@ async function confirmLockedRun(args, customerId, trx) {
         confirmation: {
           final_scores: decision.finalScores, ai_scores: decision.aiScores,
           calibration_eligible: decision.calibrationEligible,
-          score_source: scoreSource,
+          ...(scoreSource ? { score_source: scoreSource } : {}),
           // Fungus/Thatch keys that hold no reading (alignWithCondition).
           synthetic_sub_scores: decision.syntheticSubScores,
           technician_id: technicianId,
