@@ -1272,10 +1272,12 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // Strip the client-claimed identity/recurring flags, then set the
   // server-authoritative values. priorQualifyingServices is set unconditionally
   // (empty for a non-member); recurringCustomer is forced true ONLY for a
-  // verified active-plan customer or one with prior qualifying services.
-  // Everyone else is left to the engine's own cart-based auto-derivation
-  // (activeServiceKeys), so a bundle that itself buys a recurring service still
-  // legitimately earns the perk while a one-time-only lead cannot forge it.
+  // verified active-plan customer or one with prior qualifying services, and
+  // explicitly false when the caller verified non-member status (matching the
+  // V2 preview's recurringCustomer:false so non-member quotes with both
+  // recurring and one-time services do not silently drop on save). Legacy
+  // already-sent quotes replayed with replaySavedPricingKnobs keep their
+  // grandfathered cart-derived status when result.isRecurringCustomer was true.
   v1Input = sanitizeClientIdentityFields({ ...v1Input });
   applyStoredYear1PrepaySignal(v1Input, deps.storedEstimateData, deps.replaySavedPricingKnobs, deps.storedEstimateRow);
   require('./commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, deps.storedEstimateData);
@@ -1297,9 +1299,12 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   v1Input.setupWaiverPriorQualifyingServices = Array.isArray(deps.setupWaiverPriorQualifyingServices)
     ? deps.setupWaiverPriorQualifyingServices
     : [];
-  if (deps.recurringCustomer === true || priorQualifyingServices.length > 0) {
-    v1Input.recurringCustomer = true;
-  }
+  require('./estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(v1Input, {
+    recurringCustomer: deps.recurringCustomer,
+    priorQualifyingServices,
+    replaySavedPricingKnobs: deps.replaySavedPricingKnobs,
+    estimateData,
+  });
   // Same rule for the area add-ons' yearly-limit history: server-read or none, never the posted copy.
   require('./area-addon-limits').applyAreaAddOnHistory(v1Input, deps.areaAddOnHistory);
   require('./member-free-wasp-usage').applyMemberFreeWaspUsage(v1Input, deps.memberFreeTier1WaspUsage);
@@ -3020,9 +3025,10 @@ async function resolveEstimateWritePayload({
       throw errorWithStatus('Could not confirm this customer\'s existing services. Retry the save.', 503);
     }
     try {
-      recurringCustomer = await isActivePlanCustomer(database, body.customerId);
+      recurringCustomer = await isActivePlanCustomer(database, body.customerId, { strict: true });
     } catch (err) {
-      logger.warn(`[admin-estimate] active-plan lookup skipped: ${err.message}`);
+      logger.warn(`[admin-estimate] active-plan lookup failed — refusing save: ${err.message}`);
+      throw errorWithStatus('Could not confirm this customer\'s membership status. Retry the save.', 503);
     }
     // The returning-customer rule's evidence: the customer's last performed plan visits (null while the gate is
     // off). A failed read refuses the save, like the existing-services read above: pricing without it would
@@ -3143,6 +3149,10 @@ async function resolveEstimateWritePayload({
       trustedEstimateData.inputs.isRecurringCustomer = 'YES';
     }
   }
+  require('./estimate-client-identity-fields').stampStoredRecurringCustomerPolicy(trustedEstimateData, {
+    repricedAtServer,
+    storedEstimateData,
+  });
   // The estimate tool's tick list (current prices, estimated margins) is a
   // staff-only preview: never stored on the estimate.
   if (trustedEstimateData.result && typeof trustedEstimateData.result === 'object') {

@@ -439,7 +439,7 @@ describe('Agent Estimate draft tool', () => {
       monthly_total: 54.17,
       annual_total: 650,
     }));
-    expect(mockGenerateEstimate).toHaveBeenCalledWith(INPUT.engineInputs);
+    expect(mockGenerateEstimate).toHaveBeenCalledWith({ ...INPUT.engineInputs, recurringCustomer: false });
     const insert = writes.find((write) => write.table === 'estimates' && write.op === 'insert').payload;
     expect(insert.source).toBe('estimator_engine');
     expect(insert.status).toBe('draft');
@@ -448,7 +448,7 @@ describe('Agent Estimate draft tool', () => {
 
     const stored = JSON.parse(insert.estimate_data);
     expect(Object.keys(stored).sort()).toEqual([
-      'agentDraft', 'engineInputs', 'engineResult', 'estimatorEngine', 'lead_id',
+      'agentDraft', 'engineInputs', 'engineResult', 'estimatorEngine', 'lead_id', 'noInCartRecurringPerk',
     ].sort());
     expect(stored.engineInputs).toEqual(INPUT.engineInputs);
     expect(stored.engineResult).toEqual(ENGINE_RESULT);
@@ -602,7 +602,7 @@ describe('Agent Estimate draft tool', () => {
     const result = await executeEstimateTool('create_agent_estimate_draft', INPUT, { confirmed: true });
 
     expect(result.success).toBe(true);
-    expect(mockGenerateEstimate).toHaveBeenCalledWith(INPUT.engineInputs);
+    expect(mockGenerateEstimate).toHaveBeenCalledWith({ ...INPUT.engineInputs, recurringCustomer: false });
     expect(writes.find((write) => write.table === 'estimates').payload.customer_id).toBe('customer-phone-match');
   });
 

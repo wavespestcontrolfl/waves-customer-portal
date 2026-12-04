@@ -6399,13 +6399,15 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
 // Same shared resolver as admin-estimate-persistence, fed the same signals
 // the save body carries (address + group anchor) — never a client key list.
 async function resolveCalculateQualifyingEvidence(options = {}, resolver = null) {
-  const empty = { priorQualifyingServices: [], setupWaiverPriorQualifyingServices: [] };
-  const customerId = options?.existingCustomerId;
-  if (customerId == null || String(customerId).trim() === '') return empty;
+  const empty = { priorQualifyingServices: [], setupWaiverPriorQualifyingServices: [], recurringCustomer: false };
+  const customerId = String(options?.existingCustomerId ?? '').trim();
+  if (!customerId) return empty;
   const resolve = resolver || (async (id, scope) => {
     const db = require('../models/db');
-    const { resolveCustomerQualifyingEvidence } = require('../services/waveguard-existing-services');
-    return resolveCustomerQualifyingEvidence(db, { customerId: id, ...scope, logger });
+    const { resolveCustomerQualifyingEvidence, isActivePlanCustomer } = require('../services/waveguard-existing-services');
+    const res = await resolveCustomerQualifyingEvidence(db, { customerId: id, ...scope, logger });
+    const recurringCustomer = await isActivePlanCustomer(db, id, { strict: true });
+    return { ...res, recurringCustomer };
   });
   const evidence = await resolve(String(customerId), {
     address: typeof options.address === 'string' && options.address.trim() ? options.address.trim() : null,
@@ -6415,6 +6417,7 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
   return {
     priorQualifyingServices: clean(evidence?.tierKeys),
     setupWaiverPriorQualifyingServices: clean(evidence?.setupWaiverKeys),
+    recurringCustomer: evidence?.recurringCustomer === true,
     // The property scope the save's membership snapshot uses — the tick
     // list below must list exactly the rows a save would freeze.
     groupedEstimate: evidence?.groupedEstimate === true,
@@ -6510,6 +6513,7 @@ router.post('/calculate-estimate', async (req, res) => {
       evidence = await resolveCalculateQualifyingEvidence(options || {});
       v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
       v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
+      require('../services/estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(v1Input, evidence);
       if (v1Input.isCommercial && v1Input.services?.germanRoach && options?.existingCustomerId) {
         const { hasActiveMonthlyCommercialPestPlan } = require('../services/waveguard-existing-services');
         v1Input.verifiedActiveMonthlyCommercialPestPlan = await hasActiveMonthlyCommercialPestPlan(
