@@ -6921,7 +6921,10 @@ const EstimateConverter = {
     // two-program routes must stay separated at conversion even after that
     // gate is disabled, or the anchor is rewritten into one combined row and
     // the persisted mix no longer matches its members (codex #4351 P0).
-    const persistedCapacitySeparation = primaryOnlyCapacityReservation || combinedCapacity?.version === 2;
+    const persistedCapacitySeparation = primaryOnlyCapacityReservation
+      || combinedCapacity?.version === 2
+      || opts.separateFirstVisitServices === true
+      || opts.singleFirstVisitBilling === true;
     const separateReservedPrograms = persistedCapacitySeparation
       || process.env.GATE_SEPARATE_COMBO_VISITS === 'true';
     if (persistedCapacitySeparation) {
@@ -7290,7 +7293,8 @@ const EstimateConverter = {
         const retiredPestPairPresent = separateReservedPrograms
           && ((reservedStandalone || []).some((unit) => unit.catalogServiceKey === 'termite_bait')
             || (combos || []).some((combo) => combo.route.primaryKey === 'termite_bait'));
-        const promotedRetiredPestUnits = !retiredPestPairPresent && !combinedCapacity ? [] : (remaining || [])
+        const separatePestPromotion = opts.separateFirstVisitServices === true || opts.singleFirstVisitBilling === true;
+        const promotedRetiredPestUnits = !retiredPestPairPresent && !combinedCapacity && !separatePestPromotion ? [] : (remaining || [])
           .filter((line) => {
             if (String(recurringServiceKey(line) || '') !== 'pest_control') return false;
             const lineName = line.name || line.serviceName || line.service_name || 'Pest Control';
@@ -7488,6 +7492,25 @@ const EstimateConverter = {
             };
           }
         }
+        const directUnitRowAmount = (unit) => {
+          if (opts.singleFirstVisitBilling !== true || !Array.isArray(opts.firstApplicationRowAmounts)) return undefined;
+          const unitKey = RecurringAppointmentSeeder.serviceKeyFor({
+            service_key: unit?.catalogServiceKey || unit?.service?.serviceKey || unit?.service?.service,
+            service_type: unit?.service?.name,
+          });
+          if (!unitKey) return undefined;
+          const matches = opts.firstApplicationRowAmounts.filter((r) => (
+            RecurringAppointmentSeeder.serviceKeyFor({ service: r?.service, service_type: r?.name }) === unitKey
+          ));
+          if (!matches.length) return undefined;
+          let sum = 0;
+          for (const r of matches) {
+            const amt = Number(r?.amount);
+            if (!Number.isFinite(amt) || amt < 0) return undefined;
+            sum += amt;
+          }
+          return Math.round(sum * 100) / 100;
+        };
         for (const unit of promotedUnits) {
           if (!reservedStart?.scheduled_date) break;
           if (unitAlreadyReserved(unit)) continue;
@@ -7581,17 +7604,29 @@ const EstimateConverter = {
             // member keeps today's copy: its offer already needed one technician on
             // every line). Same day, no time: never one slot for two programs. The
             // note is customer-visible, so it says it in plain words.
+            const separateCompanion = opts.singleFirstVisitBilling === true || opts.separateFirstVisitServices === true;
+            const companionUnitPrice = directUnitRowAmount(unit) ?? reservedPerVisitSplit?.byUnit.get(unit);
+            if (opts.singleFirstVisitBilling === true && !combinedCapacity && companionUnitPrice !== undefined) {
+              standaloneRow.estimated_price = companionUnitPrice;
+            }
             if (sameTrip && !combinedCapacity) {
-              const quotedZip = estimate?.address ? (require('../utils/address-normalizer').parseRawAddress(estimate.address).zip || null) : null;
-              const own = await require('./scheduling/promoted-unit-line').ownLineTechnicianForPromotedUnit(database, { row: standaloneRow, unit, unitDate, reservedStart, quotedZip });
-              if (own) {
+              if (separateCompanion) {
                 delete standaloneRow.window_start;
                 delete standaloneRow.window_end;
                 delete standaloneRow.technician_id;
-                if (own.technicianId) standaloneRow.technician_id = own.technicianId;
-                standaloneRow.notes = `${standaloneRow.notes} ${own.technicianId
-                  ? 'This program has its own technician, so we will set its time separately.'
-                  : 'We will set the time for this program separately.'}`;
+                standaloneRow.notes = `${standaloneRow.notes} We will set the time for this program separately.`;
+              } else {
+                const quotedZip = estimate?.address ? (require('../utils/address-normalizer').parseRawAddress(estimate.address).zip || null) : null;
+                const own = await require('./scheduling/promoted-unit-line').ownLineTechnicianForPromotedUnit(database, { row: standaloneRow, unit, unitDate, reservedStart, quotedZip });
+                if (own) {
+                  delete standaloneRow.window_start;
+                  delete standaloneRow.window_end;
+                  delete standaloneRow.technician_id;
+                  if (own.technicianId) standaloneRow.technician_id = own.technicianId;
+                  standaloneRow.notes = `${standaloneRow.notes} ${own.technicianId
+                    ? 'This program has its own technician, so we will set its time separately.'
+                    : 'We will set the time for this program separately.'}`;
+                }
               }
             }
             // Promoted lawn/palm parents get the converter FAMILY duration
@@ -7711,7 +7746,7 @@ const EstimateConverter = {
                   // The promoted parent is deliberately unpriced (the reserved
                   // row's first-application invoice covers the shared trip);
                   // its follow-ups bill this line's own per-visit amount.
-                  estimatedPrice: reservedPerVisitSplit?.byUnit.get(unit),
+                  estimatedPrice: companionUnitPrice,
                   annualPrepay: billingTerm === 'prepay_annual',
                 });
               } catch (seedErr) {
@@ -7751,7 +7786,7 @@ const EstimateConverter = {
             // recurring and unpriced (a priced unit bills itself and is not
             // covered). A designed off-date member raises one advisory
             // divergence alert the office dismisses once.
-            if (parentRow?.id) combinedInvoiceMemberIds.push(parentRow.id);
+            if (parentRow?.id && opts.singleFirstVisitBilling !== true) combinedInvoiceMemberIds.push(parentRow.id);
             scheduledCount += 1;
             // The reserved row's reminders were registered by the public
             // accept route; this added row needs its own (Codex r2) —
@@ -8408,7 +8443,7 @@ const EstimateConverter = {
           if (outcome.insertedId && !firstScheduledServiceId) {
             firstScheduledServiceId = outcome.insertedId;
             anchorScheduledDate = unitFirstDate || null;
-          } else if (outcome.insertedId && isAutoScheduledCombinedInvoiceSibling({
+          } else if (outcome.insertedId && opts.singleFirstVisitBilling !== true && isAutoScheduledCombinedInvoiceSibling({
             sharesCombinedInvoicePricing, unitFirstDate, anchorScheduledDate,
           })) {
             // P1-B: a second-or-later top-level recurring parent this loop

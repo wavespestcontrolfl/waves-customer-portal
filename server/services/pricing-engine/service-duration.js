@@ -813,11 +813,14 @@ function filterPestOnlyRecurringChoice(rows, { estimateRow, estData, showOneTime
   return rows;
 }
 
-function selectRecurringVisitRows(rows, { combinedVisits, estimateRow, estData, showOneTimeOption } = {}) {
+function selectRecurringVisitRows(rows, { combinedVisits, estimateRow, estData, showOneTimeOption, firstVisitService } = {}) {
   const scoped = filterPestOnlyRecurringChoice(rows, { estimateRow, estData, showOneTimeOption });
   const combined = combinedVisits ?? (process.env.GATE_VISIT_COMBINED_CAPACITY === 'true');
   if (combined || scoped.length <= 1) return scoped;
-  const primary = scoped.find((row) => inferCanonicalServiceKey(row) === 'pest_control') || scoped[0];
+  const preferred = typeof firstVisitService === 'string' ? firstVisitService.trim().toLowerCase() : '';
+  const primary = (preferred && scoped.find((row) => inferCanonicalServiceKey(row) === preferred))
+    || scoped.find((row) => inferCanonicalServiceKey(row) === 'pest_control')
+    || scoped[0];
   return primary ? [primary] : [];
 }
 
@@ -833,6 +836,7 @@ function estimateVisitDurationSummary(estimateOrData = {}, options = {}) {
       estimateRow,
       estData,
       showOneTimeOption,
+      firstVisitService: options.firstVisitService,
     });
   const { totalMinutes, maxLineMinutes, lines } = summarizeDurationRows(rows, property, {
     isOneTime: serviceMode === 'one_time',
@@ -918,6 +922,7 @@ function evaluateMultiHourOfficeSchedule(estimate = {}, estDataOverride = null, 
     serviceMode: options.serviceMode === 'one_time' ? 'one_time' : 'recurring',
     selectedFrequency: options.selectedFrequency,
     serviceCadences: options.serviceCadences,
+    firstVisitService: options.firstVisitService,
     pricingAuthority,
     showOneTimeOption,
     estimate,

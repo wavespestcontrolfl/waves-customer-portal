@@ -700,16 +700,25 @@ async function writeAcceptedAreaAddOns(client, appointment, serviceProfile) {
   });
 }
 
+function heldFirstVisitServiceForRow(row) {
+  if (!row) return '';
+  const { serviceKeyFor } = require('./recurring-appointment-seeder');
+  return serviceKeyFor({ service_key: row.service_key_snapshot, service_type: row.service_type }) || '';
+}
+
 async function resolveReservationServiceProfile(client, row, opts = {}) {
   let estimate = opts.estimate || null;
   if (!estimate && row?.source_estimate_id) {
     estimate = await client('estimates').where({ id: row.source_estimate_id }).first();
   }
   if (!estimate) return null;
+  const resolvedFirstVisit = opts.firstVisitService
+    || (!opts.preserveCombinedCapacity ? heldFirstVisitServiceForRow(row) : '');
   const profileOptions = {
     serviceMode: opts.serviceMode,
     selectedFrequency: opts.selectedFrequency,
     serviceCadences: opts.serviceCadences,
+    ...(resolvedFirstVisit ? { firstVisitService: resolvedFirstVisit } : {}),
     durationMinutes: opts.durationMinutes,
     preserveCombinedCapacity: opts.preserveCombinedCapacity,
     preserveCapacity: row?.reservation_policy_version === 2,
@@ -1289,6 +1298,7 @@ async function reserveSlot({
   serviceMode = 'recurring',
   selectedFrequency = '',
   serviceCadences = null,
+  firstVisitService,
   // Optional caller-supplied no-booking revalidation, run on the LOCKED estimate row before any hold is
   // minted - the SAME name and contract as extendReservation's: `(estimateRow, trx, { date }) => null | { status, body }`
   // (may be async; `trx` is the reservation transaction, for reads that must be locked with it; `date` is the selected slot's day). The public /reserve route passes it so a state that appeared after its pre-transaction
@@ -1447,7 +1457,7 @@ async function reserveSlot({
       const estimateForCapacity = await db('estimates').where({ id: estimateId }).first();
       if (!estimateForCapacity || !holdCoords) throw capacityError('missing_coordinates');
       const profile = await estimateSlotAvailability.resolveCatalogSlotProfile(estimateForCapacity, {
-        serviceMode, selectedFrequency, serviceCadences, durationMinutes,
+        serviceMode, selectedFrequency, serviceCadences, firstVisitService, durationMinutes,
       });
       // Authenticate the offered tuple before spending the shared traffic budget.
       // The transaction repeats this check against the locked estimate profile.
@@ -1606,6 +1616,7 @@ async function reserveSlot({
           serviceMode,
           selectedFrequency,
           serviceCadences,
+          firstVisitService,
           durationMinutes,
         }, trx);
       const seasonalSelection = assertSeasonalSelectionInSeason(serviceProfile, date, slotId);
@@ -2211,6 +2222,7 @@ async function commitReservation({
   serviceMode = 'recurring',
   selectedFrequency = '',
   serviceCadences = null,
+  firstVisitService,
   durationMinutes,
   preLockedDate = null,
   preLockedTechId = null,
@@ -2227,7 +2239,7 @@ async function commitReservation({
   await refreshCustomerBookingWindowConfig(trx || db);
   requireKnownBookingWindowConfig();
   if (!trx && !preparedCapacity) preparedCapacity = await prepareReservationCommit(scheduledServiceId, {
-    estimate, serviceMode, selectedFrequency, serviceCadences, durationMinutes,
+    estimate, serviceMode, selectedFrequency, serviceCadences, firstVisitService, durationMinutes,
   });
   // Set by the standalone path's run() when a make-room accept moved stops: the after-commit steps follow its transaction.
   let standaloneMakeRoom = null;
@@ -2474,11 +2486,20 @@ async function commitReservation({
       }
     }
 
+    const lockedHeldService = !require('./combined-visit-capacity').capacityFromReservation(row)
+      ? heldFirstVisitServiceForRow(row)
+      : '';
+    if (firstVisitService && lockedHeldService && lockedHeldService !== String(firstVisitService).trim().toLowerCase()) {
+      const err = new Error('reservation service changed');
+      err.code = 'RESERVATION_EXPIRED';
+      throw err;
+    }
     const serviceProfile = await resolveReservationServiceProfile(client, row, {
       estimate,
       serviceMode,
       selectedFrequency,
       serviceCadences,
+      firstVisitService,
       durationMinutes,
       preserveCombinedCapacity: !!require('./combined-visit-capacity').capacityFromReservation(row),
     });

@@ -71,11 +71,12 @@ export function sortSlots(slots) {
 }
 
 // Same query the list fetch and the date browse build (cadence axes included).
-export function slotQueryParams({ serviceMode, selectedFrequency, serviceCadences }) {
+export function slotQueryParams({ serviceMode, selectedFrequency, serviceCadences, firstVisitService }) {
   const p = new URLSearchParams();
   p.set('serviceMode', serviceMode === 'one_time' ? 'one_time' : 'recurring');
   if (serviceMode !== 'one_time' && selectedFrequency) p.set('selectedFrequency', selectedFrequency);
   if (serviceMode !== 'one_time' && serviceCadences) p.set('serviceCadences', JSON.stringify(serviceCadences));
+  if (serviceMode !== 'one_time' && firstVisitService) p.set('firstVisitService', firstVisitService);
   return p;
 }
 
@@ -136,9 +137,9 @@ const IDLE = { key: null, status: 'idle', slots: [], firstDay: null };
 // starts when it is a bookable answer with no slots (the dead end) and the
 // page is not `blocked` (loading, failed, staff preview).
 function useLookaheadRead({
-  apiBase, token, serviceMode, selectedFrequency, serviceCadences, refreshSignal, answer, blocked, onRefusal = null,
+  apiBase, token, serviceMode, selectedFrequency, serviceCadences, firstVisitService, refreshSignal, answer, blocked, onRefusal = null,
 }) {
-  const key = JSON.stringify([token, serviceMode, selectedFrequency, serviceCadences, refreshSignal]);
+  const key = JSON.stringify([token, serviceMode, selectedFrequency, serviceCadences, firstVisitService || null, refreshSignal]);
   const needed = !blocked && isEmptyBrowsable(answer);
   const [state, setState] = useState(IDLE);
   const startedRef = useRef(null);
@@ -152,7 +153,7 @@ function useLookaheadRead({
     fetchLookaheadSlots({
       apiBase,
       token,
-      params: { serviceMode, selectedFrequency, serviceCadences },
+      params: { serviceMode, selectedFrequency, serviceCadences, firstVisitService },
       onRefusal: (status, body) => onRefusalRef.current?.(status, body) === true,
     })
       .then(
@@ -162,7 +163,7 @@ function useLookaheadRead({
       .then((result) => {
         if (startedRef.current === key) setState({ key, ...result });
       });
-  }, [needed, key, apiBase, token, serviceMode, selectedFrequency, serviceCadences]);
+  }, [needed, key, apiBase, token, serviceMode, selectedFrequency, serviceCadences, firstVisitService]);
   return state.key === key ? state : IDLE;
 }
 

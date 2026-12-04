@@ -6581,6 +6581,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [selected, setSelected] = useState({});
   const [selectedAddOns, setSelectedAddOns] = useState({});
   const [selectedSlotId, setSelectedSlotId] = useState(null);
+  const [firstVisitService, setFirstVisitService] = useState(null);
+  const [slotMultiHourOverride, setSlotMultiHourOverride] = useState(null);
   // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request this tab just sent ({ days, window }). Nothing is stored, so a
   // reopened link shows the normal picker and the request link again.
   const [sentFirstVisitRequest, setSentFirstVisitRequest] = useState(null);
@@ -6999,25 +7001,38 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const rawAcceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
   const modeMultiHourOverride = rawAcceptance.multiHourByMode?.[serviceMode] || null;
   const acceptance = useMemo(() => {
-    if (!modeMultiHourOverride) return rawAcceptance;
-    if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+    let resolved = rawAcceptance;
+    if (modeMultiHourOverride) {
+      if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+        resolved = {
+          ...rawAcceptance,
+          mode: 'multi_hour_office_schedule',
+          ctaLabel: 'Approve estimate',
+          ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
+          ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
+        };
+      } else if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
+        resolved = {
+          ...rawAcceptance,
+          mode: 'standard_slot_pick',
+          ctaLabel: 'Pick appointment',
+        };
+      }
+    }
+    if (serviceMode !== 'one_time' && slotMultiHourOverride === false && resolved.mode === 'multi_hour_office_schedule') {
+      return { ...resolved, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment' };
+    }
+    if (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling && resolved.mode === 'standard_slot_pick') {
       return {
-        ...rawAcceptance,
+        ...resolved,
         mode: 'multi_hour_office_schedule',
         ctaLabel: 'Approve estimate',
-        ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
-        ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
+        ...(slotMultiHourOverride.estimatedMinutes ? { estimatedMinutes: slotMultiHourOverride.estimatedMinutes } : {}),
+        ...(slotMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
       };
     }
-    if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
-      return {
-        ...rawAcceptance,
-        mode: 'standard_slot_pick',
-        ctaLabel: 'Pick appointment',
-      };
-    }
-    return rawAcceptance;
-  }, [rawAcceptance, modeMultiHourOverride]);
+    return resolved;
+  }, [rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride]);
   // C4 plan-restart quote: server-frozen offer (see /data planRestart) —
   // the repricing controls and the one-time mode toggle are omitted.
   // A plan offer's quote (/data planOffer: the quarterly plan with the setup fee waived) is frozen the same way.
@@ -7030,7 +7045,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // linked appointment: no self-servable slots exist, so the accept CTA renders
   // WITHOUT a slot pick — the team schedules after approval.
   const commercialManualScheduleAccept = acceptance.mode === 'commercial_site_confirmation';
-  const multiHourManualScheduleAccept = acceptance.mode === 'multi_hour_office_schedule';
+  const multiHourManualScheduleAccept = (
+    acceptance.mode === 'multi_hour_office_schedule' && slotMultiHourOverride !== false
+  ) || (serviceMode !== 'one_time' && Boolean(slotMultiHourOverride?.multiHourManualScheduling));
   const manualScheduleAccept = commercialManualScheduleAccept || multiHourManualScheduleAccept;
   const firstVisitRequestOffered = acceptance.preferredTime?.offered === true && !restartQuote;
   const pendingFirstVisitRequest = sentFirstVisitRequest;
@@ -8393,6 +8410,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       if (serviceModeForAttempt !== 'one_time' && serviceCadences) {
         reservePayload.serviceCadences = serviceCadences;
       }
+      if (serviceModeForAttempt !== 'one_time' && firstVisitService) {
+        reservePayload.firstVisitService = firstVisitService;
+      }
       const r = await fetch(`${API_BASE}/public/estimates/${token}/reserve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -8644,6 +8664,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         body: JSON.stringify({
           slotId: existingAppointment ? undefined : selectedSlotId,
           existingAppointmentId: existingAppointment?.id,
+          ...(serviceMode !== 'one_time' && firstVisitService ? { firstVisitService } : {}),
           paymentMethodPreference: paymentPreference,
           // Attests which card-hold fee-policy copy THIS TAB RENDERED —
           // render-bound, never a constant: sent only under the same
@@ -9917,6 +9938,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // booking bar and every "book" button read this one condition, so the banner's portal link is the
   // only way forward (codex pre-push P1).
   const canShowSlotPicker = acceptance.mode === 'standard_slot_pick' && !staleQuoteNote;
+  const canShowFirstVisitSlotPicker = canShowSlotPicker || (
+    acceptance.mode === 'multi_hour_office_schedule'
+    && serviceMode !== 'one_time'
+    && Array.isArray(services)
+    && services.length > 1
+    && !staleQuoteNote
+  );
   // Resolve the tier label unconditionally; whether the badge actually renders
   // is decided by per-section eligibility (server-authoritative
   // section.waveGuardTierEligible — true iff the section covers >=1 WaveGuard
@@ -11278,9 +11306,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             {/* Florida consumer notice: right above the accept controls; absent when the server does not ask for it. */}
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
-            {canShowSlotPicker && pickTimePrompt > 0 && !selectedSlotId
+            {canShowFirstVisitSlotPicker && pickTimePrompt > 0 && !selectedSlotId
               ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
-            {canShowSlotPicker ? (
+            {canShowFirstVisitSlotPicker ? (
               // SlotPicker takes no disabled prop, so freeze it from out here
               // while a reserve/accept is in flight (ctaPhase 'submitting'
               // renders this configure layout): pointer-events blocks taps,
@@ -11317,6 +11345,15 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   serviceMode={serviceMode}
                   selectedFrequency={selectedFrequency}
                   serviceCadences={serviceCadences}
+                  firstVisitService={firstVisitService}
+                  onFirstVisitServiceChange={(svc) => {
+                    if (SLOT_SELECTION_LOCKED_PHASES.has(ctaPhaseRef.current)) return;
+                    setFirstVisitService(svc);
+                    setSlotMultiHourOverride(null);
+                    setSelectedSlotId(null);
+                    setSelectedSlotMeta(null);
+                  }}
+                  onMultiHourStatus={setSlotMultiHourOverride}
                   onFirstSlotDate={setFirstSlotDate}
                   cityLabel={estimateCity}
                   onContactReview={(body) => enterContactReviewRef.current(body).catch(() => {})}
