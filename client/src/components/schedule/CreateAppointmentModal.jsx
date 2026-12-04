@@ -1151,6 +1151,12 @@ export function firstGroupSendFlags({ resultsCount, createdCount, sendSms, cardL
   };
 }
 
+function inPersonCardBookingField({ inPersonAvailable, cardHere, resultsCount, createdCount }) {
+  return (inPersonAvailable && cardHere && resultsCount === 0 && createdCount === 0)
+    ? { collectCardInPerson: true }
+    : {};
+}
+
 // "Customer's words": the pest/lawn re-service
 // catalog rows an office booking may attach the customer's own words to. The
 // server re-checks the catalog key; this only decides whether the
@@ -5009,6 +5015,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               sendSms,
               cardLinkAvailable,
               sendCardLink,
+            }),
+            ...inPersonCardBookingField({
+              inPersonAvailable,
+              cardHere,
+              resultsCount: results.length,
+              createdCount: createdGroupKeysRef.current.size,
             }),
             isRecurring,
             ...recurringGroupRequestFields({
