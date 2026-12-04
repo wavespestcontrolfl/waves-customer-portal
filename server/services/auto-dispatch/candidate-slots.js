@@ -197,6 +197,7 @@ function rowToDayStop(r) {
     followup_included: r.followup_included,
     notes: r.notes,
     estimated_duration_minutes: r.estimated_duration_minutes,
+    ...(r.property_sizing ? { property_sizing: r.property_sizing } : {}),
   };
 }
 
@@ -286,6 +287,7 @@ async function loadDayStopRows(db, { technicianIds, dates, excludeIds }) {
     .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id');
   if (ids.length) query.whereNotIn('scheduled_services.id', ids);
   const rows = await query.select(...DAY_STOP_COLUMNS, ...DAY_STOP_KEY_COLUMNS);
+  await require('../property-sizing-sync').attachPropertySizing(db, rows);
   return rows
     .map((r) => ({ ...rowToDayStop(r), scheduled_date: r.scheduled_date, dateStr: toDateStr(r.scheduled_date), technician_id: r.technician_id ?? null }))
     .filter(isActiveRouteStop);

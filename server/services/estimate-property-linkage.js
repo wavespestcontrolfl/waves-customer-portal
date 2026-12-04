@@ -672,6 +672,13 @@ async function linkAcceptedEstimateProperty({
       return null;
     }
 
+    await require('./property-sizing-sync').syncPropertySizingFromEstimate(database, {
+      customerId,
+      propertyId,
+      estimateId,
+      estimateData: estimate.estimate_data,
+    });
+
     // refreshMultiHome false: the caller runs the has_multi_home flip as its own
     // pinned step (estimate-accept-effects 'multi_home').
     const hasMultiHome = refreshMultiHome ? await refreshHasMultiHome(customerId, database) : false;

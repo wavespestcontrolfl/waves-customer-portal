@@ -461,7 +461,7 @@ async function acquireOccupancyLocks(trx, dateStrs) {
 const DEFAULT_EXCLUDE_STATUSES = NOT_A_ROUTE_STOP_STATUSES;
 
 const CONFLICT_COLUMNS = [
-  'id', 'customer_id', 'technician_id', 'scheduled_date',
+  'id', 'customer_id', 'property_id', 'technician_id', 'scheduled_date',
   'window_start', 'window_end', 'status', 'service_type', 'service_key_snapshot',
   'estimated_duration_minutes', 'reservation_expires_at', 'source_estimate_id',
   'reservation_service_mix',
@@ -995,6 +995,7 @@ async function findConflictingVisitsWithTravel({
 
   const rampMap = await loadRowRampMap(db, rows, travel, technicianId);
   applyCandidateRampMinutes(candidate, travel, rampMap, candidateWindowMinutes, technicianId);
+  await require('../property-sizing-sync').attachPropertySizing(db, rows);
 
   const stopExpectedMinutes = stopCreditResolver(rows);
 
@@ -1114,6 +1115,7 @@ async function listOccupiedWindows({
   let stopExpectedMinutes = null;
   if (withCoords) {
     await ensureCatalogLoaded(db);
+    await require('../property-sizing-sync').attachPropertySizing(db, rows);
     rampMap = await loadRowRampMap(db, rows);
     stopExpectedMinutes = stopCreditResolver(rows);
   }

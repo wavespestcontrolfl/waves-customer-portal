@@ -76,8 +76,36 @@ const { primaryProfileService, writeAreaAddOnVisitRows } = require('./area-addon
 // commit, extend), else the not-yet-persisted serviceProfile at fresh
 // reserve time. Undefined (no row/profile, or no positive window) falls
 // back to the window length inside occupancy.js — zero padding, legacy gap.
-async function candidateExpectedMinutesFromRow(conn, row, windowMinutes) {
+async function estimateRowSizing(conn, estimateId) {
+  if (!estimateId || !conn) return null;
+  try {
+    const readEst = (c) => c('estimates').where({ id: estimateId }).first('estimate_data');
+    const estRow = await (conn.isTransaction && typeof conn.transaction === 'function'
+      ? conn.transaction((sp) => readEst(sp))
+      : readEst(conn));
+    return require('./property-sizing-sync').extractEstimateSizing(estRow?.estimate_data);
+  } catch {
+    return null; // fail open for mocked/minimal test DBs
+  }
+}
+
+async function resolveRowPropertySizing(conn, row, { propertySizing = null, estimate = null } = {}) {
+  if (propertySizing) return propertySizing;
+  if (row?.property_sizing) return row.property_sizing;
+  const sizingSync = require('./property-sizing-sync');
+  if (estimate?.estimate_data) return sizingSync.extractEstimateSizing(estimate.estimate_data);
+  const fromEst = await estimateRowSizing(conn, row?.source_estimate_id);
+  if (fromEst) return fromEst;
+  if (row?.customer_id && conn) {
+    await sizingSync.attachPropertySizing(conn, [row]);
+    return row.property_sizing || null;
+  }
+  return null;
+}
+
+async function candidateExpectedMinutesFromRow(conn, row, windowMinutes, opts = {}) {
   if (!row || !Number.isFinite(windowMinutes) || windowMinutes <= 0) return undefined;
+  const propertySizing = await resolveRowPropertySizing(conn, row, opts);
   // A combined-visit hold's reservation_service_mix (combined-visit-
   // capacity.js, version 1/2) carries every member's own engine key (+ per-
   // service minutes on v2) — the row's single service_key_snapshot/
@@ -97,7 +125,7 @@ async function candidateExpectedMinutesFromRow(conn, row, windowMinutes) {
       : mix.services.map(() => windowMinutes / mix.services.length);
     return expectedMinutesForServices(conn, mix.services.map((key, i) => ({
       category: key, durationMinutes: perMemberMinutes[i],
-    })), windowMinutes, { newVisit: true });
+    })), windowMinutes, { newVisit: true, propertySizing });
   }
   // The hold is the visit being booked: the same new-visit minutes its offer
   // and its accept read (expected-service-minutes.js `newVisit`).
@@ -106,13 +134,17 @@ async function candidateExpectedMinutesFromRow(conn, row, windowMinutes) {
     serviceType: row.service_type || null,
     windowMinutes,
     newVisit: true,
+    propertySizing,
   });
 }
 async function candidateExpectedMinutesFromProfile(conn, serviceProfile, windowMinutes) {
   if (!serviceProfile || !Number.isFinite(windowMinutes) || windowMinutes <= 0) return undefined;
   // Every member of the profile, summed — never services[0] alone against
   // the whole window (push-audit P1).
-  return expectedMinutesForServices(conn, serviceProfile.services, windowMinutes, { newVisit: true });
+  return expectedMinutesForServices(conn, serviceProfile.services, windowMinutes, {
+    newVisit: true,
+    propertySizing: serviceProfile.propertySizing || null,
+  });
 }
 
 // Business bounds shared with the slot generators (see the exporting module
@@ -1021,7 +1053,7 @@ async function extendMakeRoomState(trx, { row, estimate, rowUnderCapacity, sched
     estimate, serviceMix: row.reservation_service_mix || null, prospectiveService: heldProspectiveService(row), estimateZone: extendZone,
     coords: row.lat != null && row.lng != null ? { lat: Number(row.lat), lng: Number(row.lng) } : null,
     date: scheduledDate, windowStart, techId: row.technician_id, durationMinutes: heldMinutes,
-    candidateExpectedMinutes: await candidateExpectedMinutesFromRow(trx, row, heldMinutes),
+    candidateExpectedMinutes: await candidateExpectedMinutesFromRow(trx, row, heldMinutes, { estimate }),
   });
   if (!proof.moves || await makeRoomChainClash(trx, { payload: proof.payload, excludeId: row.id })) return { makeRoom: null, refused: true };
   return { makeRoom: { payload: proof.payload, moveIds: proof.moves.map((move) => move.id) }, refused: false };
@@ -3283,7 +3315,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
         technicianId: row.technician_id,
         allowArrivalGrace: true,
         serviceId: row.id,
-        expectedMinutes: await candidateExpectedMinutesFromRow(trx, row, extendWindowMinutes),
+        expectedMinutes: await candidateExpectedMinutesFromRow(trx, row, extendWindowMinutes, { estimate }),
       },
     });
     // Owner rule B per truck (holdKeepsSouthDay): another truck may have taken this far-south day while the hold was
@@ -3395,6 +3427,7 @@ module.exports = {
     notesWithServiceMix,
     catalogLinkForProfile,
     candidateExpectedMinutesFromRow,
+    candidateExpectedMinutesFromProfile,
     refuseGracedOfferOnRivalHoldConflict,
     holdKeepsSouthDay,
     makeRoomDestinationClash,

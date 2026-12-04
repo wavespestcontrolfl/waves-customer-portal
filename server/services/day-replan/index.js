@@ -168,6 +168,7 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
   const rows = await (makeRoomWriteProof
     ? query.where(bookedVisitOrLiveHold)
     : query.whereRaw(_internals.LIVE_HOLD_SQL));
+  await require('../property-sizing-sync').attachPropertySizing(conn, rows);
   return annotateRowRamps(conn, rows);
 }
 

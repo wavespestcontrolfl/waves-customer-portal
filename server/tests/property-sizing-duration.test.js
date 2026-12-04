@@ -1,0 +1,363 @@
+'use strict';
+
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const { SERVICE_TIME_STANDARDS, sizedServiceMinutes } = require('../services/scheduling/service-time-standards');
+const { plannedWorkMinutes, newVisitMinutes } = require('../services/scheduling/planning-minutes');
+const {
+  expectedMinutesForServicesSync,
+  clearExpectedServiceMinutesCache,
+} = require('../services/scheduling/expected-service-minutes');
+const {
+  extractEstimateSizing,
+  sizingFromPropertyRow,
+  syncPropertySizingFromEstimate,
+  attachPropertySizing,
+} = require('../services/property-sizing-sync');
+const { addressKey } = require('../services/customer-properties');
+const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
+const { _internals: reservationInternals } = require('../services/slot-reservation');
+const { backfillPropertySizing } = require('../scripts/backfill-property-sizing-from-estimates');
+
+describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)', () => {
+  const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+
+  beforeEach(() => {
+    process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+    clearExpectedServiceMinutesCache();
+  });
+
+  afterAll(() => {
+    if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+    else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+  });
+
+  test('extractEstimateSizing reads inputs/property sources and rejects zero or out-of-bounds values', () => {
+    expect(extractEstimateSizing({
+      inputs: { homeSqFt: 2850, measuredTurfSf: 6400, bedArea: 720, palmCount: 3, treeCount: 2 },
+      property: { atticSqFt: 1950, mosquitoTreatableSqFt: 9200 },
+    })).toEqual({
+      homeSqFt: 2850,
+      turfSqFt: 6400,
+      bedSqFt: 720,
+      atticSqFt: 1950,
+      mosquitoSqFt: 9200,
+      palmCount: 3,
+      treeCount: 2,
+    });
+    expect(extractEstimateSizing({ inputs: { homeSqFt: 0, measuredTurfSf: -10, palmCount: 9999 } })).toBeNull();
+  });
+
+  test('Pest Re-Service is 15m (plan & work) and never scales up by property size', () => {
+    expect(SERVICE_TIME_STANDARDS.pestReService).toEqual({ planMinutes: 15, workMinutes: 15 });
+    expect(sizedServiceMinutes('pestReService', { homeSqFt: 6000 })).toBe(15);
+    expect(plannedWorkMinutes({
+      service_type: 'Pest Re-Service',
+      is_callback: true,
+      estimated_duration_minutes: 60,
+      property_sizing: { homeSqFt: 6000 },
+    })).toBe(15);
+  });
+
+  test('sizedServiceMinutes computes each service formula and clamps to [15, 180]', () => {
+    // Pest: 25m up to 2,500 sf + 5m/1k sf; quarterly plan adds +10m talk offset, newVisit adds +10m
+    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 2400 }, { plan: true })).toBe(35);
+    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000 }, { plan: true })).toBe(48);
+    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000 }, { plan: false })).toBe(38);
+    expect(sizedServiceMinutes('oneTimePest', { homeSqFt: 5000 }, { newVisit: true })).toBe(48);
+
+    // Lawn: 12 + 2.5/1k <=20k + 1.25/1k >20k, min 20m, +5m newVisit
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 2000 })).toBe(20);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 4000 })).toBe(22);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 8000 })).toBe(32);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 15000 })).toBe(50);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 24000 })).toBe(67);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 4000 }, { newVisit: true })).toBe(27);
+
+    // Tree & Shrub: 15 + bed/500 + trees*1.5
+    expect(sizedServiceMinutes('treeShrub', { bedSqFt: 600, treeCount: 2 })).toBe(19);
+    expect(sizedServiceMinutes('treeShrub', { bedSqFt: 2500 })).toBe(20);
+
+    // Palm: 10 + 5*palms (min 15)
+    expect(sizedServiceMinutes('palm', { palmCount: 4 })).toBe(30);
+    expect(sizedServiceMinutes('palm', { palmCount: 10 })).toBe(60);
+
+    // Mosquito: 15 + 1.5/1k
+    expect(sizedServiceMinutes('mosquito', { mosquitoSqFt: 5000 })).toBe(23);
+    expect(sizedServiceMinutes('mosquito', { mosquitoSqFt: 15000 })).toBe(38);
+
+    // Attic: Assessment, Rodent, WDO (+10 form), Rodent Trapping (min 30)
+    expect(sizedServiceMinutes('assessment', { atticSqFt: 1800 })).toBe(29);
+    expect(sizedServiceMinutes('wdoInspection', { atticSqFt: 3000 })).toBe(45);
+    expect(sizedServiceMinutes('rodentTrapping', { atticSqFt: 1000 })).toBe(30);
+    expect(sizedServiceMinutes('rodentTrapping', { atticSqFt: 3000 })).toBe(35);
+
+    // Missing relevant metric returns null so callers fall back cleanly
+    expect(sizedServiceMinutes('recurringLawn', { homeSqFt: 3000 })).toBeNull();
+  });
+
+  test('newVisitMinutes uses service-specific sized times instead of flat 40m', () => {
+    expect(newVisitMinutes('Lawn Care', 60)).toBe(25);
+    expect(newVisitMinutes('Lawn Care', 60, { turfSqFt: 4000 })).toBe(27);
+    expect(newVisitMinutes('Lawn Care', 60, { turfSqFt: 8000 })).toBe(37);
+    expect(newVisitMinutes('Pest Control', 60, { homeSqFt: 2400 })).toBe(35);
+    expect(newVisitMinutes('Pest Control', 60, { homeSqFt: 5000 })).toBe(48);
+    expect(newVisitMinutes('Mosquito', 60, { mosquitoSqFt: 10000 })).toBe(30);
+    expect(newVisitMinutes('Tree & Shrub', 60, { bedSqFt: 2500, treeCount: 4 })).toBe(26);
+    expect(newVisitMinutes('Palm Injection', 60, { palmCount: 6 })).toBe(40);
+    expect(newVisitMinutes('Waves Assessment', 60, { atticSqFt: 3000 })).toBe(35);
+    expect(newVisitMinutes('Pest Re-Service', 60, { homeSqFt: 5000 })).toBe(15);
+  });
+
+  test('sizingFromPropertyRow respects trust precedence and addressKey guard', () => {
+    const prop = {
+      id: 'prop-1',
+      address_line1: '100 Pine Ave',
+      city: 'Bradenton',
+      zip: '34205',
+      property_sqft: 6200,
+      bed_sqft: 800,
+      palm_count: 5,
+      service_area_measurements: {},
+    };
+    const key = addressKey(prop);
+    prop.service_area_measurements = {
+      addressKey: key,
+      areas: { lawn: { sqft: 7500, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 't1' } },
+      estimateSizing: { homeSqFt: 3200, turfSqFt: 5000, bedSqFt: 600, atticSqFt: 2100, palmCount: 2, treeCount: 3 },
+    };
+
+    const sizing = sizingFromPropertyRow(prop, 7000);
+    expect(sizing).toEqual({
+      turfSqFt: 7500, // reviewed areas.lawn > turfProfile(7000) > property_sqft(6200) > estimateSizing(5000)
+      bedSqFt: 800, // property.bed_sqft > estimateSizing(600)
+      homeSqFt: 3200,
+      atticSqFt: 2100,
+      palmCount: 5, // property.palm_count > estimateSizing(2)
+      treeCount: 3,
+    });
+
+    // Stale addressKey drops estimateSizing/areas cleanly, keeping column values only
+    prop.service_area_measurements.addressKey = 'wrong|key';
+    expect(sizingFromPropertyRow(prop, 7000)).toEqual({
+      turfSqFt: 7000,
+      bedSqFt: 800,
+      palmCount: 5,
+    });
+  });
+
+  test('syncPropertySizingFromEstimate preserves areas/fertilizerMap and blocks address mismatch', async () => {
+    const prop = {
+      id: 'prop-1',
+      customer_id: 'cust-1',
+      is_primary: true,
+      address_line1: '100 Pine Ave',
+      address_line2: null,
+      city: 'Bradenton',
+      state: 'FL',
+      zip: '34205',
+      property_sqft: 4500,
+      bed_sqft: 700,
+      service_area_measurements: null,
+    };
+    const key = addressKey(prop);
+    prop.service_area_measurements = {
+      addressKey: key,
+      areas: { beds: { sqft: 700, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 'tech-1' } },
+      fertilizerMap: { cells: '...', landmarks: 'Front gate' },
+    };
+
+    const updates = [];
+    const mockConn = (table) => {
+      const chain = {
+        where: () => chain,
+        select: async () => (table === 'customer_properties' ? [prop] : []),
+        update: async (patch) => {
+          updates.push(patch);
+          prop.service_area_measurements = JSON.parse(patch.service_area_measurements);
+          return 1;
+        },
+      };
+      return chain;
+    };
+    mockConn.fn = { now: () => 'NOW()' };
+
+    const estData = {
+      inputs: { homeSqFt: 3400, measuredTurfSf: 8200, bedArea: 950, palmCount: 4, treeCount: 3 },
+      property: { atticSqFt: 2200, mosquitoTreatableSqFt: 11000 },
+    };
+
+    // Address mismatch skips write
+    const mismatch = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-1',
+      estimateId: 'est-1',
+      estimateData: estData,
+      estimateAddress: '999 Other Rd, Venice, FL 34285',
+    });
+    expect(mismatch).toEqual({ status: 'skipped', reason: 'address_mismatch' });
+    expect(updates).toHaveLength(0);
+
+    // Matching address writes estimateSizing and preserves areas + fertilizerMap
+    const ok = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-1',
+      estimateId: 'est-1',
+      estimateData: estData,
+      estimateAddress: '100 Pine Ave, Bradenton, FL 34205',
+    });
+    expect(ok.status).toBe('updated');
+    expect(updates).toHaveLength(1);
+    expect(prop.service_area_measurements.areas).toEqual({
+      beds: { sqft: 700, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 'tech-1' },
+    });
+    expect(prop.service_area_measurements.fertilizerMap).toEqual({ cells: '...', landmarks: 'Front gate' });
+    expect(prop.service_area_measurements.estimateSizing).toMatchObject({
+      homeSqFt: 3400,
+      turfSqFt: 8200,
+      bedSqFt: 950,
+      atticSqFt: 2200,
+      mosquitoSqFt: 11000,
+      palmCount: 4,
+      treeCount: 3,
+      sourceEstimateId: 'est-1',
+    });
+    // Existing columns never touched
+    expect(prop.property_sqft).toBe(4500);
+    expect(prop.bed_sqft).toBe(700);
+
+    // Second run is idempotent
+    const second = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-1',
+      estimateId: 'est-1',
+      estimateData: estData,
+      estimateAddress: '100 Pine Ave, Bradenton, FL 34205',
+    });
+    expect(second).toEqual({ status: 'skipped', reason: 'already_synced', propertyId: 'prop-1' });
+  });
+
+  test('attachPropertySizing fails open inside a failing transaction savepoint', async () => {
+    const trx = () => {
+      throw new Error('simulated table error');
+    };
+    trx.isTransaction = true;
+    trx.transaction = async (fn) => fn(trx);
+
+    const rows = [{ id: 'svc-1', customer_id: 'cust-1', service_type: 'Quarterly Pest Control Service' }];
+    await expect(attachPropertySizing(trx, rows)).resolves.toBe(rows);
+    expect(rows[0].property_sizing).toBeUndefined();
+  });
+
+  test('offer profile & slot-reservation commit compute identical expectedMinutes for sized estimates', async () => {
+    const estimateData = {
+      inputs: { measuredTurfSf: 8000 },
+      property: { turfSf: 8000 },
+      result: {
+        recurring: {
+          services: [{ service: 'lawn_care', label: 'Lawn Care (Every 6 weeks)', visitsPerYear: 9 }],
+        },
+      },
+    };
+    const estimate = {
+      id: 'est-lawn-8k',
+      service_interest: 'Lawn Care',
+      estimate_data: estimateData,
+    };
+
+    const profile = resolveEstimateSlotProfile(estimate);
+    expect(profile.propertySizing).toEqual({ turfSqFt: 8000 });
+    expect(profile.services).toHaveLength(1);
+
+    const fakeDb = (table) => {
+      const chain = {
+        where: () => chain,
+        select: async () => [],
+        first: async () => (table === 'estimates' ? { estimate_data: estimateData } : null),
+      };
+      return chain;
+    };
+
+    const offerExpected = expectedMinutesForServicesSync(profile.services, profile.durationMinutes, {
+      newVisit: true,
+      propertySizing: profile.propertySizing,
+    });
+    const reserveExpected = await reservationInternals.candidateExpectedMinutesFromProfile(
+      fakeDb,
+      profile,
+      profile.durationMinutes,
+    );
+    const extendExpected = await reservationInternals.candidateExpectedMinutesFromRow(
+      fakeDb,
+      { id: 'hold-1', source_estimate_id: 'est-lawn-8k', service_type: 'Every 6 Weeks Lawn Care Service', service_key_snapshot: 'lawn_care_6week' },
+      profile.durationMinutes,
+    );
+
+    expect(offerExpected).toBe(37); // 12 + 8*2.5 + 5 newVisit
+    expect(reserveExpected).toBe(offerExpected);
+    expect(extendExpected).toBe(offerExpected);
+  });
+
+  test('backfillPropertySizing scans latest estimate per property in dry-run and apply modes', async () => {
+    const estRows = [
+      {
+        id: 'est-new',
+        customer_id: 'cust-1',
+        property_id: 'prop-1',
+        address: '100 Pine Ave, Bradenton, FL 34205',
+        estimate_data: { inputs: { homeSqFt: 3000, measuredTurfSf: 5000 } },
+      },
+      {
+        id: 'est-old',
+        customer_id: 'cust-1',
+        property_id: 'prop-1',
+        address: '100 Pine Ave, Bradenton, FL 34205',
+        estimate_data: { inputs: { homeSqFt: 2200, measuredTurfSf: 3000 } },
+      },
+    ];
+    const prop = {
+      id: 'prop-1',
+      customer_id: 'cust-1',
+      is_primary: true,
+      address_line1: '100 Pine Ave',
+      city: 'Bradenton',
+      state: 'FL',
+      zip: '34205',
+      service_area_measurements: {},
+    };
+    let updateCalls = 0;
+    const dbMock = (table) => {
+      const chain = {
+        join: () => chain,
+        whereNotNull: () => chain,
+        where: () => chain,
+        whereNull: () => chain,
+        orderBy: () => chain,
+        limit: () => chain,
+        select: () => (table.startsWith('estimates') ? chain : Promise.resolve([prop])),
+        update: async (patch) => {
+          updateCalls += 1;
+          prop.service_area_measurements = JSON.parse(patch.service_area_measurements);
+          return 1;
+        },
+        then: (resolve) => resolve(estRows),
+      };
+      return chain;
+    };
+    dbMock.fn = { now: () => 'NOW()' };
+
+    const dry = await backfillPropertySizing(dbMock, { apply: false });
+    expect(dry.wouldUpdate).toBe(1);
+    expect(dry.skippedAlreadySynced).toBe(1);
+    expect(updateCalls).toBe(0);
+    expect(prop.service_area_measurements).toEqual({});
+
+    const applied = await backfillPropertySizing(dbMock, { apply: true });
+    expect(applied.updated).toBe(1);
+    expect(applied.skippedAlreadySynced).toBe(1);
+    expect(updateCalls).toBe(1); // older est-old must NOT overwrite newer est-new
+    expect(prop.service_area_measurements.estimateSizing).toMatchObject({
+      homeSqFt: 3000,
+      turfSqFt: 5000,
+      sourceEstimateId: 'est-new',
+    });
+  });
+});

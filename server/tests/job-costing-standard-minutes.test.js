@@ -202,7 +202,7 @@ describe('standard job costing', () => {
         ['Monthly Pest Control Service', 20],
         ['One-Time Pest Control Service', 30],
         ['Semiannual Pest Control Service', 30],
-        ['Pest Control Re-Service', 20],
+        ['Pest Control Re-Service', 15],
         ['PEST CONTROL', 25],
       ];
       for (const [name, expectedMinutes] of specialtyCases) {

@@ -1,0 +1,329 @@
+'use strict';
+
+/**
+ * Property sizing sync & batch loader (`service_area_measurements.estimateSizing`).
+ *
+ * Copies saved estimate property measurements (homeSqFt, turfSqFt, bedSqFt,
+ * atticSqFt, mosquitoSqFt, palmCount, treeCount) into the JSONB column
+ * `customer_properties.service_area_measurements.estimateSizing` keyed by
+ * `addressKey(property)`. Never overwrites `property_sqft`, `bed_sqft`,
+ * reviewed `areas`, or `fertilizerMap`.
+ */
+
+const logger = require('./logger');
+const { addressKey } = require('./customer-properties');
+
+const BOUNDS = Object.freeze({
+  homeSqFt: [200, 200000],
+  turfSqFt: [100, 1000000],
+  bedSqFt: [50, 500000],
+  atticSqFt: [100, 200000],
+  mosquitoSqFt: [100, 1000000],
+  palmCount: [1, 500],
+  treeCount: [1, 500],
+});
+
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+
+function parseJsonObject(raw) {
+  if (isObj(raw)) return raw;
+  if (typeof raw !== 'string') return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return isObj(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function boundedInt(val, [min, max]) {
+  if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const rounded = Math.round(n);
+  return rounded >= min && rounded <= max ? rounded : null;
+}
+
+function firstBoundedInt(candidates, bounds) {
+  for (const c of candidates) {
+    const n = boundedInt(c, bounds);
+    if (n !== null) return n;
+  }
+  return null;
+}
+
+/**
+ * Extract bounded positive property measurements from an estimate's `estimate_data`.
+ * Returns null if no usable measurements exist.
+ */
+function extractEstimateSizing(estimateData) {
+  const data = parseJsonObject(estimateData);
+  const inp = parseJsonObject(data.inputs);
+  const eng = parseJsonObject(data.engineInputs);
+  const prop = parseJsonObject(data.property);
+  const resProp = parseJsonObject(data.result?.property);
+  const engProp = parseJsonObject(data.engineResult?.property);
+  const lawnMeta = parseJsonObject(data.result?.results?.lawnMeta || data.result?.lawnMeta || data.lawnMeta);
+
+  const out = {};
+  const homeSqFt = firstBoundedInt([
+    inp.homeSqFt, inp.footprint, eng.homeSqFt, eng.footprint,
+    prop.homeSqFt, prop.livingAreaSqFt, prop.footprintSqFt, prop.footprint,
+    resProp.homeSqFt, resProp.livingAreaSqFt, resProp.footprint,
+    engProp.homeSqFt, engProp.livingAreaSqFt, engProp.footprint,
+  ], BOUNDS.homeSqFt);
+  if (homeSqFt !== null) out.homeSqFt = homeSqFt;
+
+  const turfSqFt = firstBoundedInt([
+    inp.measuredTurfSf, inp.lawnSqFt, inp.turfSf, eng.measuredTurfSf, eng.lawnSqFt, eng.turfSf,
+    prop.turfSf, prop.lawnSqFt, resProp.turfSf, resProp.lawnSqFt, engProp.turfSf, engProp.lawnSqFt,
+    lawnMeta.lsf, lawnMeta.turfSf,
+  ], BOUNDS.turfSqFt);
+  if (turfSqFt !== null) out.turfSqFt = turfSqFt;
+
+  const bedSqFt = firstBoundedInt([
+    inp.bedArea, inp.bedSqFt, inp.ornamentalBedSqFt, eng.bedArea, eng.bedSqFt,
+    prop.bedArea, prop.bedSqFt, resProp.bedArea, engProp.bedArea,
+  ], BOUNDS.bedSqFt);
+  if (bedSqFt !== null) out.bedSqFt = bedSqFt;
+
+  const atticSqFt = firstBoundedInt([
+    inp.atticSqFt, inp.atticSf, eng.atticSqFt, eng.atticSf,
+    prop.atticSqFt, prop.atticSf, resProp.atticSqFt, engProp.atticSqFt,
+  ], BOUNDS.atticSqFt);
+  if (atticSqFt !== null) out.atticSqFt = atticSqFt;
+
+  const mosquitoSqFt = firstBoundedInt([
+    inp.mosquitoTreatableSqFt, inp.treatableSqFt, eng.mosquitoTreatableSqFt,
+    prop.mosquitoTreatableSqFt, resProp.mosquitoTreatableSqFt, engProp.mosquitoTreatableSqFt,
+  ], BOUNDS.mosquitoSqFt);
+  if (mosquitoSqFt !== null) out.mosquitoSqFt = mosquitoSqFt;
+
+  const palmCount = firstBoundedInt([
+    inp.palmCount, eng.palmCount, prop.palmCount, resProp.palmCount, engProp.palmCount,
+  ], BOUNDS.palmCount);
+  if (palmCount !== null) out.palmCount = palmCount;
+
+  const treeCount = firstBoundedInt([
+    inp.treeCount, eng.treeCount, prop.treeCount, resProp.treeCount, engProp.treeCount,
+  ], BOUNDS.treeCount);
+  if (treeCount !== null) out.treeCount = treeCount;
+
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * Resolve highest-trust property measurements for a `customer_properties` row.
+ * Reviewed field areas & confirmed turf profile win over recorded columns,
+ * which win over synced estimateSizing.
+ */
+function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
+  if (!propertyRow || typeof propertyRow !== 'object') return null;
+  const saved = parseJsonObject(propertyRow.service_area_measurements);
+  const key = addressKey(propertyRow);
+  const sameKey = Boolean(key && saved.addressKey === key);
+  const areas = sameKey && isObj(saved.areas) ? saved.areas : {};
+  const est = sameKey && isObj(saved.estimateSizing) ? saved.estimateSizing : {};
+
+  const out = {};
+  const turfSqFt = firstBoundedInt([
+    areas.lawn?.sqft, turfProfileSqft, propertyRow.property_sqft, est.turfSqFt,
+  ], BOUNDS.turfSqFt);
+  if (turfSqFt !== null) out.turfSqFt = turfSqFt;
+
+  const bedSqFt = firstBoundedInt([
+    areas.beds?.sqft, propertyRow.bed_sqft, est.bedSqFt,
+  ], BOUNDS.bedSqFt);
+  if (bedSqFt !== null) out.bedSqFt = bedSqFt;
+
+  const mosquitoSqFt = firstBoundedInt([
+    areas.mosquito?.sqft, est.mosquitoSqFt,
+  ], BOUNDS.mosquitoSqFt);
+  if (mosquitoSqFt !== null) out.mosquitoSqFt = mosquitoSqFt;
+
+  const homeSqFt = boundedInt(est.homeSqFt, BOUNDS.homeSqFt);
+  if (homeSqFt !== null) out.homeSqFt = homeSqFt;
+
+  const atticSqFt = boundedInt(est.atticSqFt, BOUNDS.atticSqFt);
+  if (atticSqFt !== null) out.atticSqFt = atticSqFt;
+
+  const palmCount = firstBoundedInt([propertyRow.palm_count, est.palmCount], BOUNDS.palmCount);
+  if (palmCount !== null) out.palmCount = palmCount;
+
+  const treeCount = boundedInt(est.treeCount, BOUNDS.treeCount);
+  if (treeCount !== null) out.treeCount = treeCount;
+
+  return Object.keys(out).length ? out : null;
+}
+
+function sameEstimateAddress(estimateAddress, property) {
+  if (!estimateAddress || !String(estimateAddress).trim()) return true;
+  const { parseEstimateAddress } = require('./estimate-property-linkage');
+  const parsed = parseEstimateAddress(estimateAddress);
+  if (!parsed || !parsed.address_line1) return false;
+  if (parsed.partial) {
+    const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return norm(parsed.address_line1) === norm(property.address_line1)
+      && (!parsed.city || !property.city || norm(parsed.city) === norm(property.city))
+      && (!parsed.zip || !property.zip || String(parsed.zip).slice(0, 5) === String(property.zip).slice(0, 5));
+  }
+  const estKey = addressKey({
+    address_line1: parsed.address_line1,
+    address_line2: parsed.address_line2 || null,
+    city: parsed.city || null,
+    zip: parsed.zip || null,
+  });
+  return Boolean(estKey && estKey === addressKey(property));
+}
+
+function sizingValuesEqual(a, b) {
+  if (!isObj(a) || !isObj(b)) return false;
+  return Object.keys(BOUNDS).every((k) => (a[k] ?? null) === (b[k] ?? null));
+}
+
+function resolveTargetProperty(props, { propertyId = null, estimateAddress = null } = {}) {
+  let target = propertyId ? props.find((p) => String(p.id) === String(propertyId)) : null;
+  if (!target && estimateAddress) target = props.find((p) => sameEstimateAddress(estimateAddress, p)) || null;
+  if (!target && !estimateAddress) target = props.find((p) => p.is_primary) || (props.length === 1 ? props[0] : null);
+  if (!target) return { reason: 'address_mismatch', target: null };
+  if (estimateAddress && !sameEstimateAddress(estimateAddress, target)) return { reason: 'address_mismatch', target: null };
+  return { reason: null, target };
+}
+
+function buildSyncedMeasurements(target, sizing, estimateId) {
+  const key = addressKey(target);
+  if (!key) return { skipReason: 'no_address_key' };
+  const existing = parseJsonObject(target.service_area_measurements);
+  const sameKey = existing.addressKey === key;
+  if (sameKey && isObj(existing.estimateSizing) && sizingValuesEqual(existing.estimateSizing, sizing)) {
+    return { skipReason: 'already_synced' };
+  }
+  return {
+    nextMeasurements: {
+      ...(sameKey ? existing : {}),
+      addressKey: key,
+      estimateSizing: {
+        ...sizing,
+        ...(estimateId ? { sourceEstimateId: estimateId } : {}),
+        syncedAt: new Date().toISOString(),
+      },
+    },
+  };
+}
+
+/**
+ * Copy `estimateSizing` onto a matching active `customer_properties` row under
+ * `service_area_measurements.estimateSizing` without touching `property_sqft`,
+ * `bed_sqft`, `areas`, or `fertilizerMap`.
+ */
+async function syncPropertySizingFromEstimate(conn, {
+  customerId, propertyId = null, estimateId = null, estimateData, estimateAddress = null,
+  dryRun = false, skipPropertyIds = null,
+} = {}) {
+  try {
+    if (!conn || !customerId) return { status: 'skipped', reason: 'missing_customer' };
+    const sizing = extractEstimateSizing(estimateData);
+    if (!sizing) return { status: 'skipped', reason: 'no_measurements' };
+
+    const props = await conn('customer_properties')
+      .where({ customer_id: customerId, active: true })
+      .select('id', 'customer_id', 'is_primary', 'address_line1', 'address_line2', 'city', 'state', 'zip', 'service_area_measurements');
+    if (!props.length) return { status: 'skipped', reason: 'no_active_property' };
+
+    const { reason, target } = resolveTargetProperty(props, { propertyId, estimateAddress });
+    if (!target) return { status: 'skipped', reason };
+    if (skipPropertyIds && skipPropertyIds.has(String(target.id))) {
+      return { status: 'skipped', reason: 'already_synced', propertyId: target.id };
+    }
+
+    const { skipReason, nextMeasurements } = buildSyncedMeasurements(target, sizing, estimateId);
+    if (skipReason) return { status: 'skipped', reason: skipReason, propertyId: target.id };
+
+    if (!dryRun) {
+      await conn('customer_properties')
+        .where({ id: target.id })
+        .update({ service_area_measurements: JSON.stringify(nextMeasurements), updated_at: conn.fn.now() });
+    }
+    return { status: dryRun ? 'would_update' : 'updated', propertyId: target.id, sizing };
+  } catch (err) {
+    logger.warn(`[property-sizing-sync] sync skipped for customer ${customerId}: ${err.message}`);
+    return { status: 'error', reason: err.message };
+  }
+}
+
+async function readSizingTables(conn, customerIds) {
+  const query = async (c) => {
+    const props = await c('customer_properties')
+      .whereIn('customer_id', customerIds)
+      .where({ active: true })
+      .select(
+        'id', 'customer_id', 'is_primary', 'address_line1', 'address_line2', 'city', 'zip',
+        'property_sqft', 'bed_sqft', 'palm_count', 'service_area_measurements',
+      );
+    const turfs = await c('customer_turf_profiles')
+      .whereIn('customer_id', customerIds)
+      .select('customer_id', 'lawn_sqft');
+    return { props, turfs };
+  };
+  if (conn.isTransaction && typeof conn.transaction === 'function') {
+    return conn.transaction((savepoint) => query(savepoint));
+  }
+  return query(conn);
+}
+
+function indexSizingTables({ props, turfs }) {
+  const turfByCustomer = new Map();
+  for (const t of (turfs || [])) {
+    if (t?.customer_id != null && t.lawn_sqft != null) turfByCustomer.set(String(t.customer_id), t.lawn_sqft);
+  }
+  const propsByCustomer = new Map();
+  const propById = new Map();
+  for (const p of (props || [])) {
+    if (!p) continue;
+    propById.set(String(p.id), p);
+    const cid = String(p.customer_id);
+    if (!propsByCustomer.has(cid)) propsByCustomer.set(cid, []);
+    propsByCustomer.get(cid).push(p);
+  }
+  return { turfByCustomer, propsByCustomer, propById };
+}
+
+function attachSizingToRow(row, { turfByCustomer, propsByCustomer, propById }) {
+  if (!row?.customer_id) return;
+  const cid = String(row.customer_id);
+  const list = propsByCustomer.get(cid) || [];
+  const prop = (row.property_id && propById.get(String(row.property_id)))
+    || list.find((p) => p.is_primary)
+    || (list.length === 1 ? list[0] : null);
+  if (!prop) return;
+  const turfSqft = prop.is_primary ? (turfByCustomer.get(cid) ?? null) : null;
+  const sizing = sizingFromPropertyRow(prop, turfSqft);
+  if (sizing) row.property_sizing = sizing;
+}
+
+/**
+ * Batch-attach `row.property_sizing` onto scheduled_services stop rows (fail-open).
+ * Matches `row.property_id` first, else the customer's primary active property.
+ */
+async function attachPropertySizing(conn, rows) {
+  if (!conn || !Array.isArray(rows) || !rows.length) return rows;
+  const customerIds = [...new Set(
+    rows.map((r) => r?.customer_id).filter((id) => id != null && String(id).trim() !== ''),
+  )];
+  if (!customerIds.length) return rows;
+  try {
+    const indexes = indexSizingTables(await readSizingTables(conn, customerIds));
+    for (const row of rows) attachSizingToRow(row, indexes);
+  } catch (err) {
+    logger.warn(`[property-sizing-sync] batch load failed (failing open): ${err.message}`);
+  }
+  return rows;
+}
+
+module.exports = {
+  extractEstimateSizing,
+  sizingFromPropertyRow,
+  syncPropertySizingFromEstimate,
+  attachPropertySizing,
+  _internals: { BOUNDS, boundedInt, parseJsonObject, sameEstimateAddress, sizingValuesEqual },
+};

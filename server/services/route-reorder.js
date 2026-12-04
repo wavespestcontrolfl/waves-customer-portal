@@ -1514,7 +1514,7 @@ async function runRouteReorder(opts = {}, conn = db) {
               customer_zip: 'customers.zip',
             },
             'scheduled_services.route_order', 'scheduled_services.window_start',
-            'scheduled_services.window_end', 'scheduled_services.visit_id',
+            'scheduled_services.window_end', 'scheduled_services.visit_id', 'scheduled_services.property_id',
             'scheduled_services.time_window',
             // measureDayQuality's double-booking pairs skip version-2
             // combined bookings (visit-capacity allocationKey needs the mix
@@ -1537,6 +1537,7 @@ async function runRouteReorder(opts = {}, conn = db) {
         continue;
       }
       if (!stops || stops.length === 0) continue;
+      await require('./property-sizing-sync').attachPropertySizing(conn, stops);
 
       const byTech = new Map();
       for (const s of stops) {

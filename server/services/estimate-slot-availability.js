@@ -917,6 +917,12 @@ function calibratedBigJobDuration(row, estData, serviceKey, preserveCapacity, pr
   });
 }
 
+function attachEstimateProfileSizing(profile, estData) {
+  const sizing = require('./property-sizing-sync').extractEstimateSizing(estData);
+  if (sizing) profile.propertySizing = sizing;
+  return profile;
+}
+
 function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
   const estData = parseEstimateData(estimate.estimate_data);
   const serviceMode = userOpts.serviceMode === 'one_time' ? 'one_time' : 'recurring';
@@ -1028,7 +1034,7 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
     || estimate.service_interest
     || (serviceMode === 'one_time' ? 'One-time service' : 'Estimate service');
 
-  return {
+  return attachEstimateProfileSizing({
     serviceMode,
     selectedFrequency: normalizeFrequencyKey(selectedFrequency) || null,
     mosquitoCadence: mosquitoAxis || null,
@@ -1036,7 +1042,7 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
     serviceLabel,
     services,
     ...(reservationServiceMix ? { reservationServiceMix } : {}),
-  };
+  }, estData);
 }
 
 // The services THIS appointment performs. Without a combined recurring
@@ -1932,14 +1938,17 @@ async function filterCollidingSlots(slots, {
       // travel-gap check (expected-minutes padding, owner ruling 2026-09-23).
       // Hold identity above also serves the unconditional global overlap check.
       ...(travelGapEnabled()
-        ? [...guardedCoordSelects(conn), 'scheduled_services.service_type', 'scheduled_services.service_key_snapshot',
+        ? [...guardedCoordSelects(conn), 'scheduled_services.property_id', 'scheduled_services.service_type', 'scheduled_services.service_key_snapshot',
           // Planning-minute inputs (stopExpectedMinutesSync), as the booking check's reader selects them.
           'scheduled_services.is_recurring', 'scheduled_services.is_callback',
           'scheduled_services.followup_included', 'scheduled_services.notes']
         : []),
     ), shiftedServiceMinutes);
   const candidatePin = { lat: coords?.lat ?? null, lng: coords?.lng ?? null };
-  if (travelGapEnabled()) await ensureCatalogLoaded(conn);
+  if (travelGapEnabled()) {
+    await ensureCatalogLoaded(conn);
+    await require('./property-sizing-sync').attachPropertySizing(conn, rows);
+  }
 
   const zoneSlug = zoneSlugOf(estimateZone);
   const zoneCities = new Set(
@@ -2641,6 +2650,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     }),
   };
   delete publicServiceProfile.reservationServiceMix;
+  delete publicServiceProfile.propertySizing;
 
   // Cache check — keyed per (estimateId, hour bucket).
   cleanupCache(wrapperCache);
@@ -2894,7 +2904,10 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // duration), never services[0] alone against the whole combined window
   // (push-audit P1) — the same rule slot-reservation applies at commit.
   const candidateExpectedMinutes = travelGapEnabled()
-    ? await expectedMinutesForServices(db, serviceProfile.services, serviceProfile.durationMinutes, { newVisit: true })
+    ? await expectedMinutesForServices(db, serviceProfile.services, serviceProfile.durationMinutes, {
+      newVisit: true,
+      propertySizing: serviceProfile.propertySizing,
+    })
     : serviceProfile.durationMinutes;
 
   // Pull a generous topN so we can split customer-facing slots post-hoc

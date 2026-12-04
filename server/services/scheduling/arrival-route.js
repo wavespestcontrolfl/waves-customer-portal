@@ -307,6 +307,8 @@ async function loadArrivalRouteContext({
   const grouped = hasLiveSibling && !movedTarget;
   (movedTarget?.memberIds || []).forEach(id => excluded.add(String(id)));
   const activeTarget = dateOnly(stored.scheduled_date) === date && ['en_route', 'on_site'].includes(stored.status);
+  const { attachPropertySizing } = require('../property-sizing-sync');
+  await attachPropertySizing(conn, [target, ...rows]);
   const dayRows = exemptFromPlanning(rows.filter(row => !excluded.has(String(row.id))
     && (row.window_start || row.time_window || ['completed', 'en_route', 'on_site'].includes(row.status))
     && !(excludeEstimateId && row.source_estimate_id === excludeEstimateId && row.reservation_expires_at
