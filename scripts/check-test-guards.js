@@ -77,10 +77,12 @@ function entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, entry) {
 function collectGoldenDiffs(cwd, fromRef, headRef, baseRef, mainFresh, locked, seen, hits) {
   if (!fromRef) return;
   const raw = gitStrict(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', fromRef, headRef]);
+  const prevMb = gitMergeBase(cwd, baseRef, fromRef);
   for (const e of parseNameStatusZ(raw)) {
     if (!locked.has(e.oldPath) && !locked.has(e.newPath)) continue;
     if (e.status === 'A' && (!baseRef || !gitBlobOid(cwd, baseRef, e.newPath))) continue;
-    if (entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, e)) continue;
+    const moved = Boolean(prevMb && (gitBlobOid(cwd, baseRef, e.oldPath) !== gitBlobOid(cwd, prevMb, e.oldPath) || gitBlobOid(cwd, baseRef, e.newPath) !== gitBlobOid(cwd, prevMb, e.newPath)));
+    if (moved && entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, e)) continue;
     const entry = `${e.status}\t${e.oldPath === e.newPath ? e.newPath : `${e.oldPath} -> ${e.newPath}`}`;
     if (!seen.has(entry)) { seen.add(entry); hits.push(entry); }
   }

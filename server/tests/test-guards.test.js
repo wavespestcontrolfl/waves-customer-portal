@@ -66,6 +66,9 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
       ['conditional DB-skip alias + .only()', "const describeDb = process.env.DATABASE_URL ? describe : describe.skip; describeDb.only('focused', () => {});"],
       ['conditional DB-skip alias + .skip()', "const maybeTest = SKIP ? test.skip : test; maybeTest.skip('muted', () => {});"],
       ['skipIf() alias + .only()', "const d = describe.skipIf(!process.env.DATABASE_URL); d.only('focused', () => {});"],
+      ['Vitest test.extend() alias + .skip()', "const custom = test.extend({ value: 1 }); custom.skip('muted', () => {});"],
+      ['Vitest test.fails.skip()', "test.fails.skip('muted', () => {});"],
+      ['second lexical scope const SKIP=true after first SKIP=false', "describe('a', () => { const SKIP = false; test.skipIf(SKIP)('ok', () => {}); }); describe('b', () => { const SKIP = true; test.skipIf(SKIP)('bad', () => {}); });"],
       ['unparseable syntax fails closed', "test.skip('broken' => {{{{"],
     ])('flags %s', (_label, src) => {
       const hits = checkMutedTestsInSource(SAMPLE_SERVER_TEST, src);

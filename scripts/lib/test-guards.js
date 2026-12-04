@@ -19,7 +19,7 @@ const TEST_FILE_PATH_RX = /^(?:server\/tests|client\/src)\/.*\.(?:test|spec)\.[c
 
 const TEST_RUNNER_PKGS = new Set(['vitest', '@jest/globals']);
 const TEST_ROOTS = new Set(['test', 'it', 'describe', 'suite']);
-const TEST_CHAIN_PROPS = new Set(['concurrent', 'sequential', 'each', 'failing']);
+const TEST_CHAIN_PROPS = new Set(['concurrent', 'sequential', 'each', 'failing', 'fails', 'extend', 'scoped', 'for']);
 const MUTED_PROPS = new Set(['skip', 'only', 'todo']);
 const COND_MUTED_PROPS = new Set(['skipIf', 'runIf']);
 const ALWAYS_MUTED_IDS = new Set(['xit', 'xtest', 'xdescribe', 'fdescribe', 'ftest']);
@@ -165,7 +165,7 @@ function isConstantExpr(node, constNames = new Set()) {
   if (!node) return true;
   if (node.type === 'TemplateLiteral') return (node.expressions || []).every((e) => isConstantExpr(e, constNames));
   if (node.type.endsWith('Literal') || node.type === 'NullLiteral') return true;
-  if (node.type === 'Identifier') return CONST_IDS.has(node.name) || constNames.has(node.name);
+  if (node.type === 'Identifier') return CONST_IDS.has(node.name) || Boolean(resolveScopeKind(node.name, constNames));
   if (node.type === 'UnaryExpression') return isConstantExpr(node.argument, constNames);
   if (node.type === 'BinaryExpression' || node.type === 'LogicalExpression') {
     return isConstantExpr(node.left, constNames) && isConstantExpr(node.right, constNames);
@@ -182,7 +182,8 @@ function evalConstBool(node, constValues) {
   if (node.type === 'NumericLiteral') return Boolean(node.value);
   if (node.type === 'StringLiteral') return Boolean(node.value);
   if (node.type === 'NullLiteral') return false;
-  if (node.type === 'Identifier' && constValues.has(node.name)) return Boolean(constValues.get(node.name));
+  const cv = node.type === 'Identifier' ? resolveScopeKind(node.name, constValues) : null;
+  if (cv && cv.bool !== null) return cv.bool;
   if (node.type === 'UnaryExpression' && node.operator === '!') {
     const inner = evalConstBool(node.argument, constValues);
     return inner === null ? null : !inner;
@@ -372,11 +373,28 @@ function mutedSpecialReason(node, parent, ctx) {
   return null;
 }
 
+function collectScopeConsts(node, parentConstScopes, declMap) {
+  const map = new Map();
+  for (const name of declMap.keys()) map.set(name, false);
+  const stack = [...parentConstScopes, map];
+  for (const s of (Array.isArray(node.body) ? node.body : [])) {
+    if (s.type !== 'VariableDeclaration' || s.kind !== 'const') continue;
+    for (const d of s.declarations || []) {
+      if (d.id?.type === 'Identifier' && d.init && isConstantExpr(d.init, stack)) map.set(d.id.name, { bool: evalConstBool(d.init, stack) });
+    }
+  }
+  return map;
+}
+
 function walkScopedAst(node, visit, ctx, parent = null) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) { for (const c of node) walkScopedAst(c, visit, ctx, parent); return; }
   const pushed = Boolean(node.type && SCOPE_NODES.has(node.type));
-  if (pushed) ctx.scopes.push(collectScopeDecls(node, ctx.rootAliases, ctx.runnerNs, ctx.mutedAliases));
+  if (pushed) {
+    const decls = collectScopeDecls(node, ctx.rootAliases, ctx.runnerNs, ctx.mutedAliases);
+    ctx.scopes.push(decls);
+    if (ctx.constNames) ctx.constNames.push(collectScopeConsts(node, ctx.constNames, decls));
+  }
   if (!node.type || visit(node, parent) !== false) {
     for (const key of Object.keys(node)) {
       if (SKIP_KEYS.has(key)) continue;
@@ -384,7 +402,7 @@ function walkScopedAst(node, visit, ctx, parent = null) {
       if (val && typeof val === 'object') walkScopedAst(val, visit, ctx, node.type ? node : parent);
     }
   }
-  if (pushed) ctx.scopes.pop();
+  if (pushed) { ctx.scopes.pop(); if (ctx.constNames) ctx.constNames.pop(); }
 }
 
 const resolveAst = (file, src, pre) => (typeof pre === 'function' ? pre() : (pre === undefined ? parseTestAst(src, file) : pre));
@@ -394,9 +412,9 @@ function checkMutedTestsInSource(file, src, preParsedAst = undefined) {
   const lines = src.split('\n');
   const ast = resolveAst(file, src, preParsedAst);
   if (!ast) return [{ line: 1, reason: 'test file failed to parse under muted-test guard', excerpt: lineExcerpt(lines, 1) }];
-  const { rootAliases, mutedAliases, runnerNs, constNames, constValues } = collectAliasesAndConsts(ast);
-  const scopes = [];
-  const ctx = { rootAliases, mutedAliases, runnerNs, constNames, constValues, scopes };
+  const { rootAliases, mutedAliases, runnerNs } = collectAliasesAndConsts(ast);
+  const constScopes = [];
+  const ctx = { rootAliases, mutedAliases, runnerNs, constNames: constScopes, constValues: constScopes, scopes: [] };
   const hits = [];
   const seen = new Set();
   walkScopedAst(ast, (node, parent) => {

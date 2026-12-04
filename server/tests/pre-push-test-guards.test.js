@@ -115,6 +115,12 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
     writeAndCommit(work, { 'server/tests/unrelated-ok.test.js': "test('ok', () => expect(1).toBe(1));\n" }, 'unrelated follow-up');
     const followUp = pushResult(work, {}, 'HEAD:refs/heads/edit-golden');
     expect(followUp.ok).toBe(true);
+
+    // Reverting the approved golden file back to unchanged origin/main still requires approval
+    writeAndCommit(work, { [GOLDEN]: JSON.stringify({ pest_quarterly: 120 }, null, 2) + '\n' }, 'unapproved revert to main');
+    const reverted = pushResult(work, {}, 'HEAD:refs/heads/edit-golden');
+    expect(reverted.ok).toBe(false);
+    expect(reverted.stderr).toMatch(/\[golden-lock\] BLOCKED/);
   });
 
   test('blocks deleting a locked golden file or removing it from locked-golden-files.json', () => {
