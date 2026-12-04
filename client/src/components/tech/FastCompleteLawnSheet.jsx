@@ -111,7 +111,8 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, HotspotMemoryStrip, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { initialCustomerHomeOf } from './SameDrivewayParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
@@ -1660,7 +1661,7 @@ function SheetBody({ service, request, catalog, catalogError, ctx, propertyAreas
   }
   if (submission.recovering) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Checking for an unfinished completion…</ActionFeedback>;
   if (submission.restored) return <RecoveredCompletion submission={submission} />;
-  if (service.recoveryOnly && submission.staged) return <StagedSheetBody submission={submission} />;
+  if (service.recoveryOnly && submission.staged) return <StagedSheetBody submission={submission} driveway={service?.driveway} />;
   if (service.recoveryOnly) return <RecoveryOnlyView submission={submission} />;
   const refusal = refusalWithoutContext(submission, ctx);
   if (refusal) return refusal;
@@ -1679,7 +1680,8 @@ function SheetBody({ service, request, catalog, catalogError, ctx, propertyAreas
   }
   if (waiting) return waiting.framed ? <div className="tech-visit-body">{waiting.content}</div> : waiting.content;
   return (
-    <StagedSheetBody submission={submission}>
+    <StagedSheetBody submission={submission} driveway={service?.driveway}>
+      <DrivewayProgressStrip driveway={service?.driveway} />
       <LawnFastForm service={service} request={request} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
     </StagedSheetBody>
   );
@@ -2039,7 +2041,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
   let areaHold = '';
   if (!propertyAreas.settled) areaHold = 'Checking the lawn area\u2026';
   else if (propertyAreas.refreshing) areaHold = propertyAreas.failed ? 'The property areas did not reload. Tap Retry, then Complete.' : 'Reloading the property areas\u2026';
-  const [form, setForm] = useState({ note: '', condition: '', tipId: '', customTip: '', blogPost: null, customerHome: DEFAULT_CUSTOMER_HOME });
+  const [form, setForm] = useState({ note: '', condition: '', tipId: '', customTip: '', blogPost: null, customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) });
   // The optional lawn length (inches), the full form's own box; null until typed.
   const [gaugeHeightIn, setGaugeHeightIn] = useState(null);
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
@@ -2202,7 +2204,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
               ))}
             </ChoiceSection>
           )}
-          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
+          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CollapsibleExtras enabled={phase1} title="Tip, blog & zone map" summary="Optional tip, blog & zone map" activeValues={[form.tipId, form.customTip, form.blogPost, traced]} locked={locked} busy={dictationPending}>
             {tipsAvailable && (
               <TipSection

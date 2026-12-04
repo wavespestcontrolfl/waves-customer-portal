@@ -69,6 +69,9 @@
 .tf-open-row + .tf-open-row { margin-top: 6px; }
 .tf-open-row:hover { background: var(--tf-subtle); }
 .tf-open-row:disabled { opacity: .5; cursor: not-allowed; }
+.tf-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); background: rgba(9, 9, 11, 0.52); }
+.tf-modal-card { width: 100%; max-width: 420px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); }
+.tf-input { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--tf-line-strong); border-radius: 6px; font: inherit; font-size: 14px; background: var(--tf-surface); color: var(--tf-ink); }
 .tf-card { border: 0.5px solid var(--tf-line); border-radius: 6px; background: var(--tf-surface); overflow: hidden; }
 .tf-card-top { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 0.5px solid var(--tf-line); color: var(--tf-muted); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; }
 .tf-card-top svg { width: 14px; height: 14px; }

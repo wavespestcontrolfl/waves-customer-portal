@@ -91,7 +91,7 @@ import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
-  ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, HotspotMemoryStrip, LastTechHandoffStrip, NoteStarterChips, PestActivitySlot, PreviewGuardNotice, StagedSheetBody,
+  ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, NoteStarterChips, PestActivitySlot, PreviewGuardNotice, StagedSheetBody,
   applyActivityChoice, applyFindingChip, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, initialPestActivityState,
   pestActivityMissingHold, pestActivityRated, pestCompletionActivityFields, pestStarterNotes, pestWriterActivityFields,
   stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
@@ -780,14 +780,16 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   if (stop) return <ActionFeedback error={!!ctx.loadError} className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
   if (reportFlow) {
     return (
-      <StagedSheetBody submission={submission}>
+      <StagedSheetBody submission={submission} driveway={service?.driveway}>
+        <DrivewayProgressStrip driveway={service?.driveway} />
         <PreviewGuardNotice ctx={ctx} />
         <ReportFlowForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />
       </StagedSheetBody>
     );
   }
   return (
-    <StagedSheetBody submission={submission}>
+    <StagedSheetBody submission={submission} driveway={service?.driveway}>
+      <DrivewayProgressStrip driveway={service?.driveway} />
       <PreviewGuardNotice ctx={ctx} />
       <FastCompleteForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onVoiceBusy={onVoiceBusy} onWrapChecking={onWrapChecking} />
     </StagedSheetBody>
@@ -2137,7 +2139,7 @@ function ReportFlowForm({
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => ({
     note: '',
-    customerHome: DEFAULT_CUSTOMER_HOME,
+    customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
     ...initialPestActivityState({ phase1, firstVisit: ctx.rating.firstVisit, firstVisitRating: FIRST_VISIT_RATING }),
     tipId: '',
     customTip: '',
@@ -2737,7 +2739,7 @@ function VisitStep({
               photos wait until the dictation is finished. */}
           {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} />}
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional />
-          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
+          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <PestActivitySlot
             phase1={phase1}
             allowed={ctx.rating.allowed}
