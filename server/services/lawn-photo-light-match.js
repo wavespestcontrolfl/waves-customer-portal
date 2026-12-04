@@ -10,14 +10,15 @@ const sharp = require('sharp');
 const shotList = require('./lawn-photo-shots');
 const logger = require('./logger');
 const { parseETDateTime } = require('../utils/datetime-et');
+const { convertHeicToJpeg } = require('./heic-to-jpeg');
 
 const METHOD_A_VERSION = 'method_a_v1';
 const DISPLAY_MAX_EDGE = 2400;
 const DISPLAY_JPEG_QUALITY = 90;
 const ANALYSIS_MAX_EDGE = 1200;
 const DEFAULT_TARGET_LIN_LUM = 0.48;
-const EXPLICIT_TZ_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
-const NAIVE_DT_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)$/;
+const EXPLICIT_TZ_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+const NAIVE_DT_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
 const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'heim', 'heis']);
 
 const SRGB_TO_LIN = new Float32Array(256);
@@ -81,17 +82,24 @@ function cleanAscii(val, maxLen = 64) {
   return val.replace(/[^\x20-\x7e]/g, '').trim().slice(0, maxLen) || null;
 }
 
+function isValidCalendarClock(y, mo, d, h, mi, s) {
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return false;
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  return check.getUTCFullYear() === y && check.getUTCMonth() === mo - 1 && check.getUTCDate() === d;
+}
+
 function sanitizeTakenAt(rawVal) {
   if (typeof rawVal !== 'string') return null;
   const trimmed = rawVal.trim();
   if (!trimmed) return null;
-  let ms = NaN;
-  if (EXPLICIT_TZ_RE.test(trimmed)) {
-    ms = Date.parse(trimmed);
-  } else {
-    const naive = NAIVE_DT_RE.exec(trimmed);
-    if (naive) ms = parseETDateTime(`${naive[1]}T${naive[2]}`).getTime();
-  }
+  const tzMatch = EXPLICIT_TZ_RE.exec(trimmed);
+  const naiveMatch = tzMatch ? null : NAIVE_DT_RE.exec(trimmed);
+  const m = tzMatch || naiveMatch;
+  if (!m) return null;
+  if (!isValidCalendarClock(+m[1], +m[2], +m[3], +m[4], +m[5], +(m[6] || 0))) return null;
+  const ms = tzMatch
+    ? Date.parse(trimmed)
+    : parseETDateTime(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] || '00'}`).getTime();
   if (!Number.isFinite(ms)) return null;
   return ms >= Date.UTC(2015, 0, 1) && ms <= Date.now() + 86400000 ? new Date(ms).toISOString() : null;
 }
@@ -134,7 +142,9 @@ function isCandidateAnchorPixel(data, width, x, y, step, yNorm) {
   if (g8 > r8 * 1.015 && g8 > b8 * 1.02) return null;
 
   const [L, a, b] = rgbToLab(r8, g8, b8);
-  if (L < 44 || L > 93 || a < -3.5 || a > 11 || b < -16 || b > 26 || Math.hypot(a, b) > 27) return null;
+  // Neutral dry concrete/stucco envelope: rejects green turf (a < -3.5), tan/straw
+  // dormant turf or soil (a > 6 or b > 18 or chroma > 18), and saturated objects.
+  if (L < 44 || L > 93 || a < -3.5 || a > 6 || b < -16 || b > 18 || Math.hypot(a, b) > 18) return null;
   if (yNorm < 0.28 && (b < -2 || L > 80)) return null;
 
   const grad = Math.abs(pixelLum(data, (y * width + (x + step)) * 3) - pixelLum(data, (y * width + (x - step)) * 3))
@@ -365,13 +375,32 @@ async function runDisplayDerivation({ photoRow, buffer, prebuiltDisplay = null, 
   }
 }
 
+async function decodeSourceToDisplay(buffer, ext) {
+  let source = buffer;
+  if (ext === 'heic') {
+    try {
+      source = await convertHeicToJpeg(buffer);
+    } catch (err) {
+      if (err?.code === 'HEIC_CAPACITY') throw Object.assign(new Error(err.message), { status: 503 });
+      throw Object.assign(new Error('Invalid or truncated HEIC image'), { status: 400 });
+    }
+  }
+  try {
+    return await buildDisplayBuffer(source);
+  } catch {
+    throw Object.assign(new Error('Invalid or truncated photo image'), { status: 400 });
+  }
+}
+
 async function resumeUnfinishedDisplay({ photoRow, photoService, db }) {
   if (typeof photoService.getPhotoBuffer !== 'function') {
     return { ok: true, alreadyArchived: true, originalKey: photoRow.original_s3_key, displayDerived: false, lightMatched: false };
   }
   try {
     const stored = await photoService.getPhotoBuffer(photoRow.original_s3_key);
-    const derived = await runDisplayDerivation({ photoRow, buffer: stored.buffer, photoService, db });
+    const detected = detectImageMimeFromMagicBytes(stored.buffer);
+    const prebuiltDisplay = await decodeSourceToDisplay(stored.buffer, detected?.ext);
+    const derived = await runDisplayDerivation({ photoRow, buffer: stored.buffer, prebuiltDisplay, photoService, db });
     return { ok: true, alreadyArchived: true, resumed: true, originalKey: photoRow.original_s3_key, ...derived };
   } catch (err) {
     logger.warn(`[lawn-photo-light-match] Resume read failed for ${photoRow.id}: ${err.message}`);
@@ -387,16 +416,9 @@ async function processUploadedOriginal({ photoRow, buffer, detected, photoServic
     return resumeUnfinishedDisplay({ photoRow, photoService, db });
   }
 
-  // Validate full image decode before claiming original_s3_key so truncated/corrupt
-  // JPEG/PNG/WebP uploads cannot permanently poison the write-once archive slot.
-  let prebuiltDisplay = null;
-  if (detected?.ext !== 'heic') {
-    try {
-      prebuiltDisplay = await buildDisplayBuffer(buffer);
-    } catch {
-      throw Object.assign(new Error('Invalid or truncated photo image'), { status: 400 });
-    }
-  }
+  // Validate full image decode (JPEG/PNG/WebP/HEIC) before claiming original_s3_key
+  // so truncated or corrupt uploads cannot permanently poison the write-once archive slot.
+  const prebuiltDisplay = await decodeSourceToDisplay(buffer, detected?.ext);
 
   const originalKey = `lawn-originals/${photoRow.assessment_id}/${photoRow.id}_${uuidv4().slice(0, 8)}.${detected.ext}`;
   await photoService.putPhotoBuffer(originalKey, buffer, detected.mime, {

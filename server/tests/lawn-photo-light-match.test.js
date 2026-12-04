@@ -92,6 +92,11 @@ describe('lawn-photo-light-match helpers', () => {
     expect(naiveEdt?.takenAt).toBe('2026-10-24T20:11:00.000Z');
     const naiveEst = lightMatch.sanitizeCaptureExif({ takenAt: '2026-12-03 16:11:00' });
     expect(naiveEst?.takenAt).toBe('2026-12-03T21:11:00.000Z');
+
+    // Impossible calendar dates (Feb 30, hour 25) must be rejected instead of rolling forward.
+    expect(lightMatch.sanitizeCaptureExif({ takenAt: '2026-02-30T12:00:00' })).toBeNull();
+    expect(lightMatch.sanitizeCaptureExif({ takenAt: '2026-02-30T12:00:00Z' })).toBeNull();
+    expect(lightMatch.sanitizeCaptureExif({ takenAt: '2026-10-24T25:00:00' })).toBeNull();
   });
 });
 
@@ -114,12 +119,19 @@ describe('Method A concrete-anchor light match', () => {
     expect(outMeta.width).toBe(240);
   });
 
-  test('abstains cleanly on pure green turf with no dry concrete/wall anchor', async () => {
-    const buf = await makeSyntheticImage(240, 180, () => [60, 130, 48]);
-    const res = await lightMatch.applyMethodAToBuffer(buf);
-    expect(res.applied).toBe(false);
-    expect(res.buffer).toBeNull();
-    expect(res.meta.reason).toBe('no_dry_anchor');
+  test('abstains cleanly on pure green turf or smooth dormant tan turf with no hardscape', async () => {
+    const greenBuf = await makeSyntheticImage(240, 180, () => [60, 130, 48]);
+    const greenRes = await lightMatch.applyMethodAToBuffer(greenBuf);
+    expect(greenRes.applied).toBe(false);
+    expect(greenRes.buffer).toBeNull();
+    expect(greenRes.meta.reason).toBe('no_dry_anchor');
+
+    // Dormant winter tan/straw turf (warm yellow-tan) must NOT self-anchor as concrete.
+    const dormantBuf = await makeSyntheticImage(240, 180, () => [168, 150, 108]);
+    const dormantRes = await lightMatch.applyMethodAToBuffer(dormantBuf);
+    expect(dormantRes.applied).toBe(false);
+    expect(dormantRes.buffer).toBeNull();
+    expect(dormantRes.meta.reason).toBe('no_dry_anchor');
   });
 
   test('clamps exposure gain to 1.0 when wet/dark concrete guard fires', async () => {
@@ -282,8 +294,9 @@ describe('processUploadedOriginal write-once archiving', () => {
     expect(updates[0].light_matched_s3_key).toBe('lawn-light-matched/a-1/p-1_display.jpg');
   });
 
-  test('rejects truncated/corrupt JPEG with 400 before uploading or claiming original_s3_key', async () => {
+  test('rejects truncated/corrupt JPEG or HEIC with 400 before uploading or claiming original_s3_key', async () => {
     const truncatedJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 10, 0x45, 0x78, 0x69, 0x66, 0, 0]);
+    const truncatedHeic = Buffer.from('\x00\x00\x00\x18ftypheic\x00\x00\x00\x00', 'binary');
     const putPhotoBuffer = jest.fn(async (key) => key);
     const db = jest.fn();
 
@@ -291,6 +304,14 @@ describe('processUploadedOriginal write-once archiving', () => {
       photoRow: { id: 'p-1', assessment_id: 'a-1', zone: 'front', original_s3_key: null },
       buffer: truncatedJpeg,
       detected: { mime: 'image/jpeg', ext: 'jpg' },
+      photoService: { putPhotoBuffer },
+      db,
+    })).rejects.toMatchObject({ status: 400 });
+
+    await expect(lightMatch.processUploadedOriginal({
+      photoRow: { id: 'p-1', assessment_id: 'a-1', zone: 'front', original_s3_key: null },
+      buffer: truncatedHeic,
+      detected: { mime: 'image/heic', ext: 'heic' },
       photoService: { putPhotoBuffer },
       db,
     })).rejects.toMatchObject({ status: 400 });
