@@ -18,6 +18,7 @@ const NEXT_YEAR = new Date().getUTCFullYear() + 1;
 
 function makeMockDb({ tech, visits = [], insertedRow = null, deletedRow = null, claimedRows = [] }) {
   const techNotifs = [];
+  const blockUpdates = [];
   const fn = (table) => {
     if (table === 'technicians') {
       return {
@@ -37,7 +38,8 @@ function makeMockDb({ tech, visits = [], insertedRow = null, deletedRow = null, 
         insert: (row) => ({
           returning: async () => [insertedRow || { id: BLOCK_ID, ...row }],
         }),
-        where: () => ({
+        where: (cond) => ({
+          update: async (patch) => { blockUpdates.push({ cond, patch }); return 1; },
           whereNotNull: () => ({
             del: () => ({
               returning: async () => (deletedRow ? [deletedRow] : []),
@@ -55,6 +57,7 @@ function makeMockDb({ tech, visits = [], insertedRow = null, deletedRow = null, 
   };
   fn.raw = (sql, bindings) => ({ sql, bindings, rows: claimedRows });
   fn._techNotifs = techNotifs;
+  fn._blockUpdates = blockUpdates;
   return fn;
 }
 
@@ -196,5 +199,19 @@ describe('schedule-block-reminders unit guards', () => {
     });
     expect(res).toEqual({ claimed: 1, delivered: 0, errors: 0 });
     expect(pushes).toHaveLength(0);
+  });
+
+  test('processDueScheduleBlockReminders clears reminder_sent_at when delivery throws so next tick retries', async () => {
+    const db = makeMockDb({
+      tech: { id: ADMIN_ID, name: 'Adam', role: 'admin' },
+      claimedRows: [{ id: BLOCK_ID, technician_id: ADMIN_ID, date: '2026-12-15', start_time: '14:00:00', end_time: '14:30:00', title: 'Retry Me' }],
+    });
+    const res = await processDueScheduleBlockReminders({
+      db,
+      PushService: { sendToAdminUser: async () => {} },
+      NotificationService: { notifyAdmin: async () => { throw new Error('db blip'); } },
+    });
+    expect(res).toEqual({ claimed: 1, delivered: 0, errors: 1 });
+    expect(db._blockUpdates).toEqual([{ cond: { id: BLOCK_ID }, patch: { reminder_sent_at: null } }]);
   });
 });

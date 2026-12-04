@@ -69,7 +69,8 @@ function formatDateOnly(val) {
 
 async function countOverlappingVisits(conn, technicianId, date, startMin, endMin) {
   const rows = await conn('scheduled_services')
-    .where({ technician_id: technicianId, scheduled_date: date })
+    .where({ scheduled_date: date })
+    .where((q) => q.where('technician_id', technicianId).orWhereNull('technician_id'))
     .whereNotIn('status', CLOSED_VISIT_STATUSES)
     .where(bookedVisitOrLiveHold)
     .select(
@@ -348,6 +349,11 @@ async function processDueScheduleBlockReminders(deps = {}) {
     } catch (err) {
       errors += 1;
       logger.error(`[schedule-block-reminders] delivery failed for block ${block.id} (${err.code || err.name})`);
+      try {
+        await conn('tech_schedule_blocks').where({ id: block.id }).update({ reminder_sent_at: null });
+      } catch (releaseErr) {
+        logger.warn(`[schedule-block-reminders] claim release failed for block ${block.id} (${releaseErr.code || releaseErr.name})`);
+      }
     }
   }
   logger.info(`[schedule-block-reminders] claimed=${claimed.length} delivered=${delivered} errors=${errors}`);
