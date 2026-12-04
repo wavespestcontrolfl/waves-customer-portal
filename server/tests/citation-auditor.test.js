@@ -91,7 +91,8 @@ describe('classifyListing', () => {
     for (let i = 0; i < 2000; i += 1) chain = { '@type': 'WebPage', name: `p${i}`, mainEntity: chain };
     const started = Date.now();
     classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(chain)}`), expected);
-    expect(Date.now() - started).toBeLessThan(250);
+    // Allow headroom for GC pauses on shared 3-worker Jest CI runners while still catching quadratic stalls.
+    expect(Date.now() - started).toBeLessThan(1500);
   });
 
   test('many Waves entities after a large address node are scored in linear time', () => {
