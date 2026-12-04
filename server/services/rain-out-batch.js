@@ -225,13 +225,17 @@ function clashesTaken(taken, techId, date, start, end, techScoped = techScopedCo
 
 function slotIsFree(stop, date, startMin, endMin, { occupancy, taken, rainOut, targetTechId = null }) {
   const techId = targetTechId !== null ? targetTechId : stop.anchor.technician_id;
-  if (clashesTaken(taken, techId, date, startMin, endMin)) return false;
+  const origTechId = stop.anchor.technician_id ? String(stop.anchor.technician_id) : null;
+  const isCrossTech = Boolean(techId != null && String(techId) !== origTechId);
+  const isGrouped = stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id);
+  const techScoped = !(isGrouped && isCrossTech) && techScopedConfirmActive();
+  if (clashesTaken(taken, techId, date, startMin, endMin, techScoped)) return false;
   const conflicts = rainOut.conflictsForTarget(
     occupancy,
     stop.anchor.id,
     date,
     { start: minToHHMM(startMin), end: minToHHMM(endMin) },
-    { excludeServiceIds: stop.memberIds, technicianId: techId },
+    { excludeServiceIds: stop.memberIds, technicianId: techScoped ? techId : null },
   );
   return conflicts.length === 0;
 }
@@ -641,6 +645,45 @@ function resolveAlertsReader(deps) {
   return (lat, lng) => weatherForecast.getNwsActiveAlerts(lat, lng, { fetchTimeoutMs: weatherForecast.NWS_PATIENT_WAIT_MS });
 }
 
+const FORECAST_CONCURRENCY = 4;
+const FORECAST_DEADLINE_MS = 12000;
+
+function pointCacheKey(point) {
+  return point ? `${point.lat.toFixed(3)},${point.lng.toFixed(3)}` : null;
+}
+
+async function prefetchForecastsWithDeadline(stops, { readForecast, readAlerts, concurrency = FORECAST_CONCURRENCY, deadlineMs = FORECAST_DEADLINE_MS } = {}) {
+  const out = new Map();
+  const uniquePoints = new Map();
+  for (const s of stops || []) {
+    const key = pointCacheKey(s.point);
+    if (key && !uniquePoints.has(key)) uniquePoints.set(key, s.point);
+  }
+  const entries = [...uniquePoints.entries()];
+  if (!entries.length) return out;
+  let idx = 0;
+  const runWorker = async () => {
+    while (idx < entries.length) {
+      const [key, point] = entries[idx];
+      idx += 1;
+      const [hourly, alerts] = await Promise.all([
+        readForecast(point).catch(() => null),
+        readAlerts ? readAlerts(point).catch(() => null) : Promise.resolve([]),
+      ]);
+      out.set(key, { hourly, alerts });
+    }
+  };
+  const workers = Promise.all(Array.from({ length: Math.min(concurrency, entries.length) }, runWorker));
+  let timer = null;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(resolve, Math.max(25, Number(deadlineMs) || FORECAST_DEADLINE_MS));
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  await Promise.race([workers, deadline]);
+  if (timer) clearTimeout(timer);
+  return out;
+}
+
 function resolvePreviewDeps(conn, deps) {
   const hourlyReader = deps.hourlyRain || ((lat, lng) => weatherForecast.getNwsHourlyRainPatient(lat, lng, { read: deps.nwsHourlyRain, backup: null }));
   return {
@@ -673,19 +716,20 @@ function willMoveWholePlan(job, targetDate, seriesRow = null) {
 async function packMovableStops({
   reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
   assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
-  seriesMap, callList, readForecast, readAlerts, rainOut, sourceDateClosed = false,
+  seriesMap, callList, readForecast, readAlerts, forecastDeadlineMs = FORECAST_DEADLINE_MS, rainOut, sourceDateClosed = false,
 }) {
   const parts = etParts(now);
   const nowMin = parts.hour * 60 + parts.minute;
   const isTomorrow = date > todayStr;
+  const prefetched = await prefetchForecastsWithDeadline(reminderOn, { readForecast, readAlerts, deadlineMs: forecastDeadlineMs });
   const taken = [];
   const vacatedIds = new Set();
   const movable = [];
   for (const stop of reminderOn) {
-    const [hourly, alerts] = await Promise.all([
-      readForecast(stop.point),
-      readAlerts ? readAlerts(stop.point).catch(() => null) : Promise.resolve([]),
-    ]);
+    const key = pointCacheKey(stop.point);
+    const cached = key ? prefetched.get(key) : null;
+    const hourly = cached ? cached.hourly : null;
+    const alerts = cached ? cached.alerts : (readAlerts ? null : []);
     const search = findDryTargetForStop(stop, hourly, alerts, {
       date, block: resolvedBlock, todayStr, nowMin, lookaheadDates, occupancy, occupancyCoords,
       taken, vacatedIds, rainOut, sourceDateClosed, assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
@@ -787,6 +831,12 @@ async function previewBatchRainOut({
   const { reminderOn, callList } = await splitReminderOffStops(outdoorInBlock, {
     conn, loadReminderOffIdsFn: d.loadReminderOffIdsFn, groupMembersFailed: expanded.failed,
   });
+  const packable = [];
+  if (addonsUnreadable) {
+    for (const s of reminderOn) callList.push({ ...stopSummaryBase(s), reason: 'addons_unreadable' });
+  } else {
+    packable.push(...reminderOn);
+  }
 
   const scanEnd = addDateOnlyDays(date, MAX_LOOKAHEAD_DAYS);
   const closed = await d.blackoutsFn(date, scanEnd);
@@ -795,16 +845,17 @@ async function previewBatchRainOut({
     .filter((day) => !closed.has(day));
   const occupancy = await d.rainOut.loadOccupancy({ dateFrom: date, dateTo: scanEnd, nameScope: { mode: 'all' } });
   const { assignableTechs, techShifts, absentDays, blockedByTech, occupancyCoords, techHomes } = await loadTechPackingContext(conn, d, { date, scanEnd, now });
-  await enrichStopsForPacking(reminderOn, { conn, d, addonsByServiceId, blockedByTech });
+  await enrichStopsForPacking(packable, { conn, d, addonsByServiceId, blockedByTech });
 
-  const seriesMap = process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && reminderOn.length
-    ? await d.loadSeriesFn(conn, reminderOn.map((s) => s.anchor.id))
+  const seriesMap = process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && packable.length
+    ? await d.loadSeriesFn(conn, packable.map((s) => s.anchor.id))
     : new Map();
 
   const movable = await packMovableStops({
-    reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
+    reminderOn: packable, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
     assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
-    seriesMap, callList, readForecast: d.readForecast, readAlerts: d.readAlerts, rainOut: d.rainOut, sourceDateClosed,
+    seriesMap, callList, readForecast: d.readForecast, readAlerts: d.readAlerts, forecastDeadlineMs: deps.forecastDeadlineMs,
+    rainOut: d.rainOut, sourceDateClosed,
   });
   const immediateText = isInsideBatchTextWindow(now);
   const activeOutdoorHolds = (await d.loadHoldsFn({ conn, todayEt: todayStr })).filter((h) => h.date === date);
@@ -1616,6 +1667,17 @@ async function reloadFullMembersInTrx(trx, members) {
   return Array.isArray(loaded) && loaded.length ? loaded : members;
 }
 
+function memberTargetHours(m, targets) {
+  const tg = (targets || []).find((t) => String(t.id) === String(m.id));
+  if (typeof tg?.window === 'string' && tg.window.includes('-')) {
+    const [s, e] = tg.window.split('-');
+    const sm = hhmmToMin(s);
+    const em = hhmmToMin(e);
+    if (sm != null && em != null && em > sm) return { startMin: sm, endMin: em };
+  }
+  return guardBlockMinutes(tg?.window && typeof tg.window === 'object' ? tg.window : null, m);
+}
+
 function buildBatchMoveGuards({ anchorId, expectedSourceTechId, hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId, isCrossTech }) {
   const { keepPlanTechnician } = require('./auto-dispatch/apply');
   return {
@@ -1631,10 +1693,15 @@ function buildBatchMoveGuards({ anchorId, expectedSourceTechId, hasExpectedSourc
       await assertMowingAllowedForRows(trx, [srcCheck], targetDateStr);
       if (isCrossTech) await keepPlanTechnician(trx, [srcCheck], destTechId);
     },
-    memberGuard: async ({ trx, members }) => {
+    memberGuard: async ({ trx, members, targets }) => {
       const fullMembers = await reloadFullMembersInTrx(trx, members);
       const destTechId = isCrossTech && fallbackTechId ? fallbackTechId : (fallbackTechId ?? fullMembers[0]?.technician_id ?? null);
-      if (destTechId) await assertCapabilitiesWithAddons(trx, destTechId, fullMembers);
+      if (destTechId) {
+        for (const m of fullMembers) {
+          await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, hours: memberTargetHours(m, targets) });
+        }
+        await assertCapabilitiesWithAddons(trx, destTechId, fullMembers);
+      }
       await assertMowingAllowedForRows(trx, fullMembers, targetDateStr);
       if (isCrossTech) await keepPlanTechnician(trx, fullMembers, destTechId);
     },
@@ -1839,9 +1906,9 @@ function stopInResolvedBlock(job, resolvedBlock) {
   return startMin != null && startMin >= resolvedBlock.startMin && startMin < resolvedBlock.endMin;
 }
 
-function rowMatchesTarget(row, target) {
+function rowMatchesTarget(row, target, { matchTech = false } = {}) {
   if (!row || !target?.date || !target?.window?.start) return false;
-  if (target.technicianId && String(row.technician_id || '') !== String(target.technicianId)) return false;
+  if (matchTech && target.technicianId && String(row.technician_id || '') !== String(target.technicianId)) return false;
   return dateOnlyString(row.scheduled_date) === dateOnlyString(target.date)
     && String(row.window_start || '').slice(0, 5) === String(target.window.start).slice(0, 5);
 }
@@ -2549,7 +2616,7 @@ async function resumeInProgressStop(id, claim, ctx) {
   // source-block checks: a same-day morning->afternoon move still appears in
   // liveById on the source date, so checking liveOnSource first would reject
   // its committed afternoon time as outside_block and drop its customer text.
-  if (currentRow && reqMove?.target && rowMatchesTarget(currentRow, reqMove.target)) {
+  if (currentRow && reqMove?.target && rowMatchesTarget(currentRow, reqMove.target, { matchTech: true })) {
     const moved = {
       newDate: dateOnlyString(reqMove.target.date) || '',
       newWindow: { start: String(reqMove.target.window.start).slice(0, 5), end: String(reqMove.target.window.end).slice(0, 5) },

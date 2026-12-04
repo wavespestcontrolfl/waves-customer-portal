@@ -3454,7 +3454,7 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
       else process.env.GATE_TECH_JOB_TYPE_CHECKS = prevJobChecks;
     }
 
-    // 5) Ungrouped stop with unreadable add-ons stays in outdoor flow (not keptIndoor), and name-mode capabilities work when GATE_TECH_JOB_TYPE_CHECKS is off
+    // 5) Unreadable add-ons hold affected outdoor/unknown-dry stops in callList with reason addons_unreadable
     delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
     const ungroupedAddonErr = await RainOutBatch.previewBatchRainOut({
       date: '2026-12-01',
@@ -3462,13 +3462,100 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
       now: EARLY_MORNING_ET,
       conn: makeFakeConn(),
       deps: baseWeatherDeps({
-        loadDayStops: async () => [makeStop({ id: 'svc-indoor-base', technician_id: 'tech-1', service_type: 'Termite Inspection Service', service_key_snapshot: 'termite_inspection', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
+        loadDayStops: async () => [makeStop({ id: 'svc-addon-err', technician_id: 'tech-1', service_type: 'Quarterly Pest Control Service', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
         loadStopAddons: async () => { throw new Error('addons table timeout'); },
-        withCatalogKeys: async () => [{ name: 'Termite Inspection Service', serviceKey: 'termite_inspection', rain_fit: 'prefer' }],
         hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
       }),
     });
     expect(ungroupedAddonErr.keptIndoor).toHaveLength(0);
-    expect(ungroupedAddonErr.movable).toHaveLength(1);
+    expect(ungroupedAddonErr.movable).toHaveLength(0);
+    expect(ungroupedAddonErr.callList[0]).toMatchObject({ serviceId: 'svc-addon-err', reason: 'addons_unreadable' });
+
+    // 6) Grouped cross-tech occupancy matches tech-blind commit & memberGuard checks derived sibling hours
+    const prevMultiTech = process.env.GATE_MULTI_TECH_CONFIRM;
+    const prevWorkDays = process.env.GATE_TECH_WORK_DAYS;
+    process.env.GATE_MULTI_TECH_CONFIRM = 'true';
+    process.env.GATE_TECH_WORK_DAYS = 'true';
+    try {
+      const groupedPreview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [
+            makeStop({ id: 'svc-g1', visit_id: 'vis-g', technician_id: 'tech-adam', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' }),
+            makeStop({ id: 'svc-g2', visit_id: 'vis-g', technician_id: 'tech-adam', scheduled_date: '2026-12-01', window_start: '09:00:00', window_end: '10:00:00' }),
+          ],
+          loadAssignableTechs: async () => [
+            { id: 'tech-adam', name: 'Adam', work_days: [3, 4, 5, 6, 0] }, // off Tue Dec 1 & blocked after -> crosses to Matt
+            { id: 'tech-matt', name: 'Matt', work_days: null },
+          ],
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+          rainOut: {
+            loadOccupancy: async () => ({ rows: [], byDate: {} }),
+            conflictsForTarget: (occ, id, d, win, opts) => {
+              // Tech-blind grouped cross-tech move to Matt must pass technicianId: null even when GATE_MULTI_TECH_CONFIRM is true
+              expect(opts.technicianId).toBeNull();
+              return d === '2026-12-01' && win.start === '13:00' ? [{ id: 'other-tech-clash' }] : [];
+            },
+            customerPickOffer: async () => ({ available: false, unavailableReason: 'grouped_stop' }),
+            MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+          },
+        }),
+      });
+      expect(groupedPreview.movable[0].target).toMatchObject({ technicianId: 'tech-matt', date: '2026-12-01', window: { start: '14:00' } });
+    } finally {
+      if (prevMultiTech === undefined) delete process.env.GATE_MULTI_TECH_CONFIRM;
+      else process.env.GATE_MULTI_TECH_CONFIRM = prevMultiTech;
+      if (prevWorkDays === undefined) delete process.env.GATE_TECH_WORK_DAYS;
+      else process.env.GATE_TECH_WORK_DAYS = prevWorkDays;
+    }
+
+    // memberGuard rejects if second sibling's derived window extends past shift end
+    const prevShiftGate = process.env.GATE_TECH_SHIFT_HOURS;
+    process.env.GATE_TECH_SHIFT_HOURS = 'true';
+    try {
+      await expect(memberGuard({
+        trx: (tbl) => {
+          const rowsMap = {
+            technicians: [{ id: 'tech-matt', name: 'Matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, work_days: null, shift_start: '08:00:00', shift_end: '15:00:00' }],
+            technician_absences: [],
+            scheduled_services: [
+              makeStop({ id: 'svc-m1', customer_id: 'cust-pest', service_type: 'Quarterly Pest Control Service' }),
+              makeStop({ id: 'svc-m2', customer_id: 'cust-pest', service_type: 'Quarterly Pest Control Service' }),
+            ],
+            scheduled_service_addons: [],
+            technician_capabilities: [],
+          };
+          const r = rowsMap[tbl] || [];
+          const q = { where: () => q, whereIn: () => q, whereNull: () => q, whereNotNull: () => q, orWhereIn: () => q, forShare: () => q, select: async () => r, first: async () => r[0] || null };
+          return q;
+        },
+        members: [{ id: 'svc-m1' }, { id: 'svc-m2' }],
+        targets: [
+          { id: 'svc-m1', window: '10:00-11:00' },
+          { id: 'svc-m2', window: '14:30-15:30' },
+        ],
+      })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+    } finally {
+      if (prevShiftGate === undefined) delete process.env.GATE_TECH_SHIFT_HOURS;
+      else process.env.GATE_TECH_SHIFT_HOURS = prevShiftGate;
+    }
+
+    // 7) Shared forecast deadline fails closed to forecast_unknown for stalls without blocking earlier stops
+    const deadlinePreview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        forecastDeadlineMs: 40,
+        loadDayStops: async () => [makeStop({ id: 'svc-slow-nws', technician_id: 'tech-1', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
+        hourlyRain: () => new Promise(() => {}),
+      }),
+    });
+    expect(deadlinePreview.movable).toHaveLength(0);
+    expect(deadlinePreview.callList[0]).toMatchObject({ serviceId: 'svc-slow-nws', reason: 'forecast_unknown' });
   });
 });
