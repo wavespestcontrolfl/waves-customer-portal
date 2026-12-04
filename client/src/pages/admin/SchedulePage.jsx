@@ -39,6 +39,7 @@ import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
 //   chosen slot is taken between modal open and submit?
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useVisitPrepPhotoState } from "../../hooks/useVisitPrepPhotoUrls";
+import usePriorTrapsSet, { needsTrapCountOutRoster } from "../../hooks/usePriorTrapsSet";
 import useIsMobile from "../../hooks/useIsMobile";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
 import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../../lib/mix-amount";
@@ -12934,6 +12935,12 @@ export function CompletionPanel({
   const [stationStatuses, setStationStatuses] = useState({}); // key → status ('ok' when absent)
   const [stationRetired, setStationRetired] = useState([]); // existing ids retired this session
   const [stationNumberBase, setStationNumberBase] = useState(1); // server's next number (never reuses retired)
+  const priorTrapsSet = usePriorTrapsSet({
+    serviceId: service.id,
+    request: adminFetch,
+    active: needsTrapCountOutRoster(stationTypeSet),
+    loadedCount: priorTrapCountFromStations(stationProgram, stationPreloads),
+  });
   const stationNewSeqRef = useRef(0);
   // Blocks completion (fail closed) while edits exist that the station-less
   // payload below would silently drop — see pendingStationEdits. Pending is
@@ -21452,7 +21459,7 @@ export function CompletionPanel({
                 scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
                 voiceFill={typedVoiceFill}
                 sources={termiteRecord}
-                priorTrapsSet={priorTrapCountFromStations(stationProgram, stationPreloads)}
+                priorTrapsSet={priorTrapsSet}
               />
             )}
             {/* Companion sections — one typed form per companion schema,
@@ -21480,6 +21487,7 @@ export function CompletionPanel({
                   onActivityTap={(n) =>
                     handleCompanionActivityTap(schema.type, n)
                   }
+                  priorTrapsSet={priorTrapsSet}
                   recommendations=""
                   onRecommendationsChange={null}
                 />
@@ -23971,7 +23979,7 @@ export function CompletionPanel({
               scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
               voiceFill={typedVoiceFill}
               sources={termiteRecord}
-              priorTrapsSet={priorTrapCountFromStations(stationProgram, stationPreloads)}
+              priorTrapsSet={priorTrapsSet}
             />
           )}
           {/* Companion sections — one typed form per companion schema,
@@ -23997,6 +24005,7 @@ export function CompletionPanel({
                 activityScore={entry.score}
                 activityScoreTouched={entry.scoreTouched}
                 onActivityTap={(n) => handleCompanionActivityTap(schema.type, n)}
+                priorTrapsSet={priorTrapsSet}
                 recommendations=""
                 onRecommendationsChange={null}
               />

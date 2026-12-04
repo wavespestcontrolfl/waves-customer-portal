@@ -69,6 +69,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
+import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
@@ -1888,6 +1889,12 @@ function useTypedRecord(service, request, note = '') {
     return withCounts(merged, stations.countsFor(heardMarks), heardMarks.statuses);
   };
   const shown = withCounts(schema ? typedRecord : null, stations.counts, stations.marks.statuses);
+  const priorTrapsSet = usePriorTrapsSet({
+    serviceId: service?.id,
+    request,
+    active: needsTrapCountOutRoster([schema?.type]),
+    loadedCount: priorTrapCountFromStationState(stations),
+  });
   // The card hides the count fields the stations fill.
   const cardSchema = schema && stations.active && stations.counts
     ? { ...schema, fields: schema.fields.filter((field) => !Object.hasOwn(stations.counts, field.key)) }
@@ -1964,7 +1971,7 @@ function useTypedRecord(service, request, note = '') {
               scoreUnclear={draft?.facts?.scoreUnclear === true}
               readFailed={draft?.facts?.status === 'failed'}
               locked={locked || writing}
-              priorTrapsSet={priorTrapCountFromStationState(stations)}
+              priorTrapsSet={priorTrapsSet}
               onChange={(key, value) => setTypedRecord((prev) => changeTypedRecord(prev, key, value))}
               onScore={(score) => setTypedRecord((prev) => scoreTypedRecord(prev, score))}
             />
