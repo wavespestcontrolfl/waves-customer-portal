@@ -10,8 +10,14 @@ function createFakeKnex(seed = {}) {
     technicians: (seed.technicians || []).map((r) => ({ ...r })),
     products_catalog: (seed.products_catalog || []).map((r) => ({ ...r })),
     scheduled_services: (seed.scheduled_services || []).map((r) => ({ ...r })),
+    services: (seed.services || []).map((r) => ({ ...r })),
+    service_completion_profiles: (seed.service_completion_profiles || []).map((r) => ({ ...r })),
     product_inventory_movements: (seed.product_inventory_movements || []).map((r) => ({ ...r })),
+    purchase_receipt_lines: (seed.purchase_receipt_lines || []).map((r) => ({ ...r })),
+    emails: (seed.emails || []).map((r) => ({ ...r })),
+    email_attachments: (seed.email_attachments || []).map((r) => ({ ...r })),
     product_restock_requests: (seed.product_restock_requests || []).map((r) => ({ ...r })),
+    vendor_orders: (seed.vendor_orders || []).map((r) => ({ ...r })),
     auto_inventory_truck_sku_state: (seed.auto_inventory_truck_sku_state || []).map((r) => ({ ...r })),
     auto_inventory_shadow_runs: (seed.auto_inventory_shadow_runs || []).map((r) => ({ ...r })),
   };
@@ -19,6 +25,11 @@ function createFakeKnex(seed = {}) {
 
   function matchRow(row, filters) {
     return filters.every((f) => {
+      if (f.op === 'raw') {
+        if (f.sql.includes('placed_at IS NOT NULL')) return Boolean(row.placed_at);
+        if (f.sql.includes('revokedAt')) return !(row.evidence && row.evidence.revokedAt);
+        return true;
+      }
       const val = row[f.col];
       if (f.val instanceof Date) {
         const ms = val ? new Date(val).getTime() : NaN;
@@ -28,6 +39,7 @@ function createFakeKnex(seed = {}) {
       if (f.op === '=') return val === f.val;
       if (f.op === '>=') return val >= f.val;
       if (f.op === '<=') return val <= f.val;
+      if (f.op === 'in') return f.val.includes(val);
       if (f.op === 'notIn') return !f.val.includes(val);
       if (f.op === 'notNull') return val != null;
       return true;
@@ -36,10 +48,13 @@ function createFakeKnex(seed = {}) {
 
   function query(table) {
     const filters = [];
+    let wantFirst = false;
     const q = {
       where(a, b, c) {
         if (typeof a === 'object' && a !== null) {
           for (const [k, v] of Object.entries(a)) filters.push({ col: k, op: '=', val: v });
+        } else if (typeof a === 'function') {
+          a.call(q, q);
         } else if (c !== undefined) {
           filters.push({ col: a, op: b, val: c });
         } else {
@@ -47,13 +62,17 @@ function createFakeKnex(seed = {}) {
         }
         return q;
       },
+      whereIn(col, vals) { filters.push({ col, op: 'in', val: vals }); return q; },
       whereNotIn(col, vals) { filters.push({ col, op: 'notIn', val: vals }); return q; },
       whereNotNull(col) { filters.push({ col, op: 'notNull' }); return q; },
+      whereRaw(sql) { filters.push({ op: 'raw', sql: String(sql || '') }); return q; },
       orderBy() { return q; },
+      limit() { return q; },
       select() { return q; },
+      first() { wantFirst = true; return q; },
       then(resolve, reject) {
         const rows = (tables[table] || []).filter((r) => matchRow(r, filters)).map((r) => ({ ...r }));
-        return Promise.resolve(rows).then(resolve, reject);
+        return Promise.resolve(wantFirst ? (rows[0] || undefined) : rows).then(resolve, reject);
       },
       insert(payload) {
         mutations.push({ table, op: 'insert' });
@@ -77,7 +96,7 @@ function createFakeKnex(seed = {}) {
   }
 
   const knex = (t) => query(t);
-  knex.schema = { hasTable: async () => true };
+  knex.schema = { hasTable: async (name) => Object.prototype.hasOwnProperty.call(tables, name) };
   knex.transaction = async (fn) => fn(knex);
   knex._tables = tables;
   knex._mutations = mutations;
@@ -120,31 +139,57 @@ describe('procurement/auto-inventory-shadow', () => {
       estimatedContainers: 0.5, openOrderContainers: 1.0, upcoming10dWeightedVisits: 200, calibratedRate: 3.0, packSize: 78,
       clampTripped: false, trailing8wReceiptCents: 80000, unitPriceCents: 8663,
     });
-    // position = 1.5 -> maxByCeiling = floor(3 - 1.5) = 1
     expect(capped.recommendedContainers).toBe(1);
     expect(capped.ceilingCapped).toBe(true);
     expect(capped.suggestedWeeklyCapCents).toBe(13000);
   });
 
-  test('scoreShadowAgainstReceipts counts only strictly prior shadow recommendations within 7d', () => {
-    const score = shadow.scoreShadowAgainstReceipts({
-      shadowRows: [
-        { technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-13', recommended_containers: 1, estimated_spend_cents: 8663 },
-        { technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-20', recommended_containers: 1, estimated_spend_cents: 8663 },
-        { technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-27', recommended_containers: 1, estimated_spend_cents: 8663 },
-        { technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-12-04', recommended_containers: 1, estimated_spend_cents: 8663 },
-      ],
+  test('scoreShadowAgainstReceipts groups multi-line invoices as 1 purchase and withholds verdict without historical spend', () => {
+    const shadowRows = [
+      { technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-13', recommended_containers: 1, estimated_spend_cents: 8663 },
+      { technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-20', recommended_containers: 1, estimated_spend_cents: 8663 },
+      { technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-27', recommended_containers: 1, estimated_spend_cents: 8663 },
+      { technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-12-04', recommended_containers: 1, estimated_spend_cents: 8663 },
+    ];
+    // 4 lines sharing one invoice -> 1 distinct purchase, never satisfies 4-buy minimum
+    const singleInvoice = shadow.scoreShadowAgainstReceipts({
+      shadowRows,
+      actualReceipts: [1, 2, 3, 4].map(() => ({
+        technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-16', containers: 0.5,
+        actualLineCents: 4332, purchaseKey: 'siteone:INV-100', isTermiteJob: false,
+      })),
+    });
+    expect(singleInvoice.actualBaseBuys).toBe(1);
+    expect(singleInvoice.readyForLive).toBe(false);
+
+    // 4 distinct purchases WITH historical spend -> readyForLive true
+    const full = shadow.scoreShadowAgainstReceipts({
+      shadowRows,
       actualReceipts: [
-        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-16', containers: 1, unitPriceCents: 8663, isTermiteJob: false },
-        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-23', containers: 1, unitPriceCents: 8663, isTermiteJob: false },
-        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-30', containers: 1, unitPriceCents: 8663, isTermiteJob: false },
-        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-12-04', containers: 1, unitPriceCents: 8663, isTermiteJob: false }, // same-day does not count for 12-04 row, but 11-27 row is 7d prior!
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-16', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:1', isTermiteJob: false },
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-23', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:2', isTermiteJob: false },
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-30', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:3', isTermiteJob: false },
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-12-04', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:4', isTermiteJob: false },
       ],
     });
-    expect(score.actualBaseBuys).toBe(4);
-    expect(score.precededPct).toBe(100);
-    expect(score.spendRatio).toBe(1);
-    expect(score.readyForLive).toBe(true);
+    expect(full.actualBaseBuys).toBe(4);
+    expect(full.precededPct).toBe(100);
+    expect(full.spendRatio).toBe(1);
+    expect(full.readyForLive).toBe(true);
+
+    // Missing historical spend on one purchase -> withholds spendRatio and readyForLive
+    const missingSpend = shadow.scoreShadowAgainstReceipts({
+      shadowRows,
+      actualReceipts: [
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-16', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:1', isTermiteJob: false },
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-23', containers: 1, actualLineCents: null, purchaseKey: 'siteone:2', isTermiteJob: false },
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-30', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:3', isTermiteJob: false },
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-12-04', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:4', isTermiteJob: false },
+      ],
+    });
+    expect(missingSpend.actualSpendCents).toBeNull();
+    expect(missingSpend.spendRatio).toBeNull();
+    expect(missingSpend.readyForLive).toBe(false);
   });
 
   test('runAutoInventoryShadowSweep never writes to legal/catalog tables, skips ride-along techs, and stays idempotent on same-day rerun', async () => {
@@ -171,8 +216,8 @@ describe('procurement/auto-inventory-shadow', () => {
       ],
       scheduled_services: [...completedVisits, ...upcomingVisits],
       product_inventory_movements: [
-        { product_id: TAURUS_ID, technician_id: null, movement_type: 'restock', quantity: 78, unit: 'fl_oz', created_at: '2026-11-12T14:00:00Z' },
-        { product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 78, unit: 'fl_oz', created_at: '2026-11-26T14:00:00Z' },
+        { id: 'm-1', product_id: TAURUS_ID, technician_id: null, movement_type: 'restock', quantity: 78, unit: 'fl_oz', created_at: '2026-11-12T14:00:00Z' },
+        { id: 'm-2', product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 78, unit: 'fl_oz', created_at: '2026-11-26T14:00:00Z' },
       ],
     });
     const alerts = [];
@@ -188,17 +233,13 @@ describe('procurement/auto-inventory-shadow', () => {
     const firstState = conn._tables.auto_inventory_truck_sku_state.map((r) => ({ ...r }));
     const second = await shadow.runAutoInventoryShadowSweep({ conn, now: new Date('2026-12-04T12:25:00Z'), notify });
     expect(second.evaluated).toBe(2);
-    expect(conn._tables.auto_inventory_shadow_runs).toHaveLength(2); // upserted, no dupes
-    expect(conn._tables.auto_inventory_truck_sku_state.map((r) => r.calibrated_rate_per_unit)).toEqual(
-      firstState.map((r) => r.calibrated_rate_per_unit),
-    );
-    expect(conn._tables.auto_inventory_truck_sku_state.map((r) => r.last_evaluated_at)).toEqual(
-      firstState.map((r) => r.last_evaluated_at),
-    );
+    expect(conn._tables.auto_inventory_shadow_runs).toHaveLength(2);
+    expect(conn._tables.auto_inventory_truck_sku_state.map((r) => r.calibrated_rate_per_unit)).toEqual(firstState.map((r) => r.calibrated_rate_per_unit));
+    expect(conn._tables.auto_inventory_truck_sku_state.map((r) => r.last_evaluated_at)).toEqual(firstState.map((r) => r.last_evaluated_at));
 
-    // Friday 10 AM ET receipt + Friday afternoon visits AFTER 7:17 AM are captured on next Friday's sweep (no dropped Fridays!)
+    // Friday 10 AM ET receipt + Friday afternoon visits AFTER 7:17 AM are captured on next Friday's sweep
     conn._tables.product_inventory_movements.push({
-      product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 78, unit: 'fl_oz', created_at: '2026-12-04T15:00:00Z',
+      id: 'm-3', product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 78, unit: 'fl_oz', created_at: '2026-12-04T15:00:00Z',
     });
     conn._tables.scheduled_services.push({
       id: 'v-fri-pm', technician_id: TECH_1, scheduled_date: '2026-12-04', completed_at: '2026-12-04T19:00:00Z',
@@ -210,20 +251,81 @@ describe('procurement/auto-inventory-shadow', () => {
     expect(nextTaurus.estimatedContainers).toBeGreaterThan(prevTaurusEst + 0.9);
   });
 
+  test('applies garage tech transfers, reconciles post-sweep undos, counts vendor pack-rounded orders, uses invoice date/spend, and honors typed completion profiles', async () => {
+    const conn = createFakeKnex({
+      technicians: [
+        { id: TECH_1, name: 'Adam', active: true, supply_store: 'SiteOne #238' },
+        { id: TECH_2, name: 'Tech 2', active: true, supply_store: 'SiteOne #9' },
+      ],
+      products_catalog: [
+        { id: CROSSCHECK_ID, name: 'LESCO Crosscheck Plus', active: true, inventory_unit: 'fl_oz', best_price: 99.99 },
+      ],
+      services: [
+        { id: 'svc-typed', service_key: 'rodent_followup', name: 'Callback', category: 'pest' },
+      ],
+      service_completion_profiles: [
+        { service_key: 'rodent_followup', completion_mode: 'service_report', findings_type: 'rodent_inspection', active: true },
+      ],
+      scheduled_services: [
+        { id: 'v-1', technician_id: TECH_1, scheduled_date: '2026-12-05', customer_id: 'c-1', status: 'confirmed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' },
+        { id: 'v-2', technician_id: TECH_2, scheduled_date: '2026-12-05', customer_id: 'c-2', status: 'confirmed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' },
+        // Keyless Callback whose completion profile has typed_findings -> MUST be excluded from house mix!
+        { id: 'v-typed', technician_id: TECH_2, scheduled_date: '2026-12-06', customer_id: 'c-3', status: 'confirmed', service_type: 'Callback', service_id: 'svc-typed', is_callback: true },
+      ],
+      auto_inventory_truck_sku_state: [
+        { technician_id: TECH_1, product_id: CROSSCHECK_ID, stream: 'base_pest', calibrated_rate_per_unit: 2.5, estimated_containers: 2.0, last_evaluated_at: '2026-11-27T12:17:00Z' },
+        { technician_id: TECH_2, product_id: CROSSCHECK_ID, stream: 'base_pest', calibrated_rate_per_unit: 2.5, estimated_containers: 0.2, last_evaluated_at: '2026-11-27T12:17:00Z' },
+      ],
+      auto_inventory_shadow_runs: [
+        { run_date: '2026-11-27', technician_id: TECH_1, product_id: CROSSCHECK_ID, stream: 'base_pest', recommended_containers: 1, estimated_spend_cents: 3090 },
+      ],
+      product_inventory_movements: [
+        // Prior restock already counted before Nov 27, then UNDONE on Dec 1 -> must subtract 1.0 from Tech 1!
+        { id: 'm-old', product_id: CROSSCHECK_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 128, unit: 'fl_oz', created_at: '2026-11-20T14:00:00Z' },
+        { id: 'm-undo', product_id: CROSSCHECK_ID, technician_id: TECH_1, movement_type: 'correction', quantity: -128, unit: 'fl_oz', created_at: '2026-12-01T14:00:00Z', metadata: { undoOfMovementId: 'm-old' } },
+        // Garage transfer: Tech 1 -> Tech 2 (0.5 jug) -> Tech 1 loses 0.5, Tech 2 gains 0.5, NOT counted as purchase!
+        { id: 'm-xfer', product_id: CROSSCHECK_ID, technician_id: TECH_2, movement_type: 'tech_transfer', quantity: 64, unit: 'fl_oz', created_at: '2026-12-02T14:00:00Z', metadata: { source: 'garage_transfer', fromTechnicianId: TECH_1 } },
+        // Delayed invoice: purchased Nov 25 (BEFORE Nov 27 shadow run!), posted Dec 2 -> credits Tech 1 stock (+1.0) but must NOT count as preceded by Nov 27 run!
+        { id: 'm-delayed', product_id: CROSSCHECK_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 128, unit: 'fl_oz', created_at: '2026-12-02T16:00:00Z', metadata: { emailId: 'e-1', orderNumber: 'INV-55' } },
+      ],
+      purchase_receipt_lines: [
+        { id: 'prl-1', movement_id: 'm-delayed', email_id: 'e-1', vendor: 'siteone', order_number: 'INV-55', line_no: 1 },
+      ],
+      emails: [{ id: 'e-1', received_at: '2026-11-25T15:00:00Z' }],
+      email_attachments: [{ email_id: 'e-1', is_invoice: true, extracted_data: { invoice_date: '2026-11-25', line_items: [{ total: 30.90 }] } }],
+      // Open restock request for Tech 2 asking 130 fl oz, but vendor order rounded up to 256 fl oz (2 jugs) -> prevents duplicate recommendation!
+      product_restock_requests: [
+        { id: 'req-1', product_id: CROSSCHECK_ID, status: 'ordered', requested_quantity: 130, unit: 'fl_oz', metadata: { technicianId: TECH_2 } },
+      ],
+      vendor_orders: [
+        { restock_request_id: 'req-1', placed_at: '2026-12-03T12:00:00Z', request_payload: { orderedQuantity: 256 }, evidence: {} },
+      ],
+    });
+    const notify = async () => ({ id: 'a-2' });
+    const res = await shadow.runAutoInventoryShadowSweep({ conn, now: new Date('2026-12-04T12:17:00Z'), notify });
+    const r1 = res.recommendations.find((r) => r.technicianId === TECH_1);
+    const r2 = res.recommendations.find((r) => r.technicianId === TECH_2);
+    // Tech 1: start 2.0 - 1.0 (undo) - 0.5 (transfer out) + 1.0 (delayed receipt posted Dec 2) = 1.5
+    expect(r1.estimatedContainers).toBe(1.5);
+    // Tech 2: start 0.2 + 0.5 (transfer in) = 0.7; only 1 upcoming pest visit (typed callback excluded); + 2.0 jugs inbound from vendor_orders => 0 recommended!
+    expect(r2.estimatedContainers).toBe(0.7);
+    expect(r2.projectedDemandContainers).toBe(Math.round(((1 * 0.7 * 2.5) / 128) * 10000) / 10000);
+    expect(r2.recommendedContainers).toBe(0);
+    // Delayed receipt dated Nov 25 was BEFORE Nov 27 shadow run -> 0% preceded; actual spend came from invoice ($30.90), NOT catalog ($99.99)!
+    expect(res.scorecard.actualBaseBuys).toBe(1);
+    expect(res.scorecard.precededCount).toBe(0);
+    expect(res.scorecard.actualSpendCents).toBe(3090);
+  });
+
   test('buildObservedIntervalRates merges split same-day receipts and clamp alert passes admin alert rules', async () => {
     const taurus = shadow.TRACKED_BASE_SKUS[0];
     const rates = shadow.buildObservedIntervalRates(
-      [
-        { date: '2026-11-01', containers: 1 },
-        { date: '2026-11-01', containers: 1 }, // split line on same invoice day -> 2 containers total
-        { date: '2026-11-15', containers: 1 },
-      ],
+      [{ date: '2026-11-01', containers: 1 }, { date: '2026-11-01', containers: 1 }, { date: '2026-11-15', containers: 1 }],
       Array.from({ length: 20 }, (_, i) => ({ d: `2026-11-${String(2 + (i % 13)).padStart(2, '0')}` })),
       taurus,
     );
     expect(rates).toEqual([(2 * 78) / 20]);
 
-    // Trigger physics clamp (7 bottles in 56d on only 5 visits) and verify needs-you bell alert composes cleanly
     const conn = createFakeKnex({
       technicians: [{ id: TECH_1, name: 'Adam', active: true, supply_store: 'SiteOne Lakewood Ranch #238' }],
       products_catalog: [{ id: TAURUS_ID, name: 'Taurus SC', active: true, inventory_unit: 'fl_oz', best_price: 86.63 }],
@@ -232,7 +334,7 @@ describe('procurement/auto-inventory-shadow', () => {
         status: 'completed', service_type: 'Quarterly Pest Control Service', is_callback: false, service_key_snapshot: 'pest_general_quarterly',
       })),
       product_inventory_movements: Array.from({ length: 7 }, (_, i) => ({
-        product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 78, unit: 'fl_oz',
+        id: `m-c-${i}`, product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 78, unit: 'fl_oz',
         created_at: `2026-11-${String(10 + i * 2).padStart(2, '0')}T14:00:00Z`,
       })),
     });

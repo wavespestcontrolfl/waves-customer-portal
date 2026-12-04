@@ -11,6 +11,8 @@ const { dateOnlyString } = require('../../utils/date-only');
 const { convertInventoryQuantity } = require('../inventory-units');
 const { restockMeta } = require('../inventory-restock-queue');
 const { isPestHouseMixVisit } = require('./pest-house-mix');
+const { withCompletionKind } = require('./weekly-buy-list');
+const { orderedQuantityFor } = require('./order-dispatch');
 const { extractStoreNumbersFromText } = require('../purchase-receipts/siteone-tech-attribution');
 const { breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { raiserFor } = require('../admin-alert-injected');
@@ -37,6 +39,20 @@ const dayDiff = (a, b) => Math.round((new Date(`${a}T12:00:00Z`) - new Date(`${b
 const isTermiteTreatment = (v) => TERMITE_JOB_RE.test(String(v?.service_type || '')) && !INSPECTION_RE.test(String(v?.service_type || ''));
 const isBasePestVisit = (v) => !INSPECTION_RE.test(String(v?.service_type || '')) && isPestHouseMixVisit(v);
 const toValidMs = (ts) => (ts && Number.isFinite(new Date(ts).getTime()) ? new Date(ts).getTime() : null);
+const sameId = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
+const asObj = (v) => (typeof v === 'string' ? (() => { try { return JSON.parse(v) || {}; } catch { return {}; } })() : (v || {}));
+
+function parseYmd(value) {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const iso = value.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (iso) return iso[1];
+    const us = value.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (us) return `${us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`;
+  }
+  const ms = toValidMs(value);
+  return ms != null ? etDateString(new Date(ms)) : null;
+}
 
 function median(values) {
   if (!values.length) return null;
@@ -52,9 +68,8 @@ function quantityToContainers(qty, unit, spec) {
 
 function isTermiteJobReceipt(receipt, spec, termiteDates) {
   if (!spec.splitTermiteStream || quantityToContainers(receipt.quantity, receipt.unit, spec) < 1.5) return false;
-  const ms = toValidMs(receipt.created_at);
-  if (ms == null) return false;
-  const rDate = etDateString(new Date(ms));
+  const rDate = receipt.purchaseDate || parseYmd(receipt.created_at);
+  if (!rDate) return false;
   return termiteDates.some((td) => Math.abs(dayDiff(rDate, td)) <= 2);
 }
 
@@ -104,17 +119,35 @@ function recommendShadowOrder({
   };
 }
 
+function groupDistinctPurchases(actualReceipts) {
+  const grouped = new Map();
+  for (const r of actualReceipts || []) {
+    if (r.isTermiteJob || !(r.containers > 0) || !r.date) continue;
+    const key = `${String(r.technicianId || '').toLowerCase()}|${String(r.productId)}|${r.purchaseKey || r.date}`;
+    const lineCents = Number.isFinite(Number(r.actualLineCents)) && Number(r.actualLineCents) > 0 ? Math.round(Number(r.actualLineCents)) : null;
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, { technicianId: r.technicianId, productId: r.productId, date: r.date, containers: r.containers, actualCents: lineCents });
+    } else {
+      if (r.date < existing.date) existing.date = r.date;
+      existing.containers += r.containers;
+      existing.actualCents = existing.actualCents != null && lineCents != null ? existing.actualCents + lineCents : null;
+    }
+  }
+  return [...grouped.values()];
+}
+
 function scoreShadowAgainstReceipts({ shadowRows, actualReceipts, windowDays = 7, spendFromDate = null, spendBeforeDate = null }) {
-  const baseReceipts = (actualReceipts || []).filter((r) => !r.isTermiteJob && r.containers > 0 && r.date);
+  const purchases = groupDistinctPurchases(actualReceipts);
   let preceded = 0;
-  let actualCents = 0;
-  for (const r of baseReceipts) {
-    actualCents += Math.round(r.containers * (r.unitPriceCents || 0));
+  let actualCents = purchases.length > 0 ? 0 : null;
+  for (const p of purchases) {
+    if (actualCents != null) actualCents = p.actualCents != null ? actualCents + p.actualCents : null;
     const hit = (shadowRows || []).some((s) => {
-      if (String(s.technician_id) !== String(r.technicianId) || String(s.product_id) !== String(r.productId)) return false;
+      if (!sameId(s.technician_id, p.technicianId) || String(s.product_id) !== String(p.productId)) return false;
       if (Number(s.recommended_containers) <= 0) return false;
       const runYmd = dateOnlyString(s.run_date);
-      const diff = runYmd ? dayDiff(r.date, runYmd) : -1;
+      const diff = runYmd ? dayDiff(p.date, runYmd) : -1;
       return diff >= 1 && diff <= windowDays;
     });
     if (hit) preceded += 1;
@@ -123,12 +156,12 @@ function scoreShadowAgainstReceipts({ shadowRows, actualReceipts, windowDays = 7
     const runYmd = dateOnlyString(s.run_date);
     return Boolean(runYmd) && (!spendFromDate || runYmd >= spendFromDate) && (!spendBeforeDate || runYmd < spendBeforeDate);
   }).reduce((sum, s) => sum + Number(s.estimated_spend_cents || 0), 0);
-  const precededPct = baseReceipts.length ? Math.round((preceded / baseReceipts.length) * 100) : null;
-  const spendRatio = actualCents > 0 ? round4(shadowCents / actualCents) : null;
+  const precededPct = purchases.length ? Math.round((preceded / purchases.length) * 100) : null;
+  const spendRatio = actualCents != null && actualCents > 0 ? round4(shadowCents / actualCents) : null;
   return {
-    actualBaseBuys: baseReceipts.length, precededCount: preceded, precededPct,
+    actualBaseBuys: purchases.length, precededCount: preceded, precededPct,
     shadowSpendCents: shadowCents, actualSpendCents: actualCents, spendRatio,
-    readyForLive: baseReceipts.length >= 4 && precededPct >= 80 && spendRatio != null && spendRatio <= 1.15,
+    readyForLive: purchases.length >= 4 && precededPct >= 80 && spendRatio != null && spendRatio <= 1.15,
   };
 }
 
@@ -147,12 +180,79 @@ function buildObservedIntervalRates(baseReceipts, completedVisits, spec) {
 function openOrderContainersFor({ openOrders, productId, fallbackUnit, technicianId, soleActiveTech, spec }) {
   let total = 0;
   for (const req of openOrders || []) {
-    if (String(req.product_id) !== String(productId) || req.status !== 'ordered') continue;
+    if (String(req.product_id) !== String(productId)) continue;
     const reqTech = restockMeta(req.metadata).technicianId;
-    if (reqTech ? String(reqTech) !== String(technicianId) : !soleActiveTech) continue;
-    total += quantityToContainers(req.requested_quantity, req.unit || fallbackUnit, spec);
+    if (reqTech ? !sameId(reqTech, technicianId) : !soleActiveTech) continue;
+    const qty = Number(req.effectiveQuantity) > 0 ? Number(req.effectiveQuantity) : Number(req.requested_quantity);
+    total += quantityToContainers(qty, req.unit || fallbackUnit, spec);
   }
   return round4(total);
+}
+
+async function loadOpenOrders(conn) {
+  const rows = await conn('product_restock_requests').whereIn('status', ['ordered', 'open'])
+    .select('id', 'product_id', 'status', 'requested_quantity', 'unit', 'metadata');
+  const enriched = await Promise.all(rows.map(async (req) => {
+    const orderedQty = req.id ? await orderedQuantityFor(conn, req.id) : null;
+    if (req.status !== 'ordered' && !(orderedQty > 0)) return null;
+    return { ...req, effectiveQuantity: orderedQty > 0 ? orderedQty : Number(req.requested_quantity) };
+  }));
+  return enriched.filter(Boolean);
+}
+
+async function loadReceiptEvidence(conn, movementRows) {
+  const restockIds = movementRows.filter((m) => m.movement_type === 'restock' && m.id).map((m) => m.id);
+  const prlByMovement = new Map();
+  const emailIds = new Set();
+  for (const m of movementRows) {
+    const meta = asObj(m.metadata);
+    if (meta.emailId) emailIds.add(String(meta.emailId));
+  }
+  if (restockIds.length && await conn.schema.hasTable('purchase_receipt_lines')) {
+    const prls = await conn('purchase_receipt_lines').whereIn('movement_id', restockIds)
+      .select('id', 'movement_id', 'email_id', 'vendor', 'order_number', 'line_no');
+    for (const prl of prls) {
+      prlByMovement.set(String(prl.movement_id), prl);
+      if (prl.email_id) emailIds.add(String(prl.email_id));
+    }
+  }
+  const emailMap = new Map();
+  const invoiceMap = new Map();
+  const ids = [...emailIds];
+  if (ids.length && await conn.schema.hasTable('emails')) {
+    const emails = await conn('emails').whereIn('id', ids).select('id', 'received_at');
+    for (const e of emails) emailMap.set(String(e.id), e);
+  }
+  if (ids.length && await conn.schema.hasTable('email_attachments')) {
+    const atts = await conn('email_attachments').whereIn('email_id', ids).where({ is_invoice: true }).whereNotNull('extracted_data')
+      .select('email_id', 'extracted_data');
+    for (const a of atts) if (!invoiceMap.has(String(a.email_id))) invoiceMap.set(String(a.email_id), asObj(a.extracted_data));
+  }
+  return { prlByMovement, emailMap, invoiceMap };
+}
+
+async function loadMovementsAndUndos(conn, now) {
+  const since = new Date(now.getTime() - (CLAMP_WINDOW_DAYS + 1) * 86400000);
+  const cols = ['id', 'product_id', 'technician_id', 'movement_type', 'quantity', 'unit', 'unit_cost', 'cost_used', 'created_at', 'metadata'];
+  const rows = await conn('product_inventory_movements').whereIn('movement_type', ['restock', 'tech_transfer', 'correction'])
+    .where('created_at', '>=', since).orderBy('created_at', 'asc').select(cols);
+  const undoByTargetId = new Map();
+  const loadedIds = new Set(rows.map((r) => r.id && String(r.id)).filter(Boolean));
+  const missingTargets = [];
+  for (const r of rows) {
+    const targetId = asObj(r.metadata).undoOfMovementId;
+    const undoMs = toValidMs(r.created_at);
+    if (!targetId || undoMs == null || undoMs > now.getTime()) continue;
+    const key = `${r.product_id}:${targetId}`;
+    if (!undoByTargetId.has(key) || undoMs < undoByTargetId.get(key)) undoByTargetId.set(key, undoMs);
+    if (!loadedIds.has(String(targetId))) missingTargets.push(String(targetId));
+  }
+  const extra = missingTargets.length
+    ? await conn('product_inventory_movements').whereIn('id', missingTargets).select(cols)
+    : [];
+  const movementRows = [...extra, ...rows];
+  const evidence = await loadReceiptEvidence(conn, movementRows);
+  return { movementRows, undoByTargetId, evidence };
 }
 
 async function loadShadowInputs(conn, now) {
@@ -160,66 +260,107 @@ async function loadShadowInputs(conn, now) {
   const lookback56 = etDateString(addETDays(now, -CLAMP_WINDOW_DAYS));
   const lookback30 = etDateString(addETDays(now, -30));
   const horizonEnd = etDateString(addETDays(now, HORIZON_DAYS));
-  const [techs, catalog, completedRows, upcomingRows, movementRows, openOrders, stateRows] = await Promise.all([
+  const [techs, catalog, rawCompleted, rawUpcoming, moveBundle, openOrders, stateRows] = await Promise.all([
     conn('technicians').where({ active: true }).select('id', 'name', 'supply_store'),
     conn('products_catalog').where({ active: true }).orderBy('category').orderBy('name').orderBy('id').select('id', 'name', 'inventory_unit', 'best_price'),
     conn('scheduled_services').where('status', 'completed').where('scheduled_date', '>=', lookback56).where('scheduled_date', '<=', today)
-      .select('id', 'technician_id', 'scheduled_date', 'completed_at', 'service_type', 'is_callback', 'service_key_snapshot'),
+      .select('id', 'technician_id', 'scheduled_date', 'completed_at', 'service_type', 'is_callback', 'service_key_snapshot', 'service_id', 'is_recurring'),
     conn('scheduled_services').whereNotIn('status', FINISHED_STATUSES).whereNotNull('customer_id').where('scheduled_date', '>=', today).where('scheduled_date', '<=', horizonEnd)
-      .select('id', 'technician_id', 'scheduled_date', 'service_type', 'is_callback', 'service_key_snapshot'),
-    conn('product_inventory_movements').where('movement_type', 'restock')
-      .where('created_at', '>=', new Date(now.getTime() - (CLAMP_WINDOW_DAYS + 1) * 86400000)).orderBy('created_at', 'asc')
-      .select('product_id', 'technician_id', 'quantity', 'unit', 'created_at', 'metadata'),
-    conn('product_restock_requests').where({ status: 'ordered' }).select('product_id', 'status', 'requested_quantity', 'unit', 'metadata'),
+      .select('id', 'technician_id', 'scheduled_date', 'service_type', 'is_callback', 'service_key_snapshot', 'service_id', 'is_recurring'),
+    loadMovementsAndUndos(conn, now),
+    loadOpenOrders(conn),
     conn('auto_inventory_truck_sku_state').select('*'),
   ]);
+  const [completedRows, upcomingRows] = await Promise.all([withCompletionKind(rawCompleted, conn), withCompletionKind(rawUpcoming, conn)]);
   const matchedSkus = TRACKED_BASE_SKUS.map((spec) => ({ spec, product: catalog.find((p) => spec.pattern.test(String(p.name || '').trim())) || null })).filter((x) => x.product);
-  return { today, lookback56, lookback30, nowMs: now.getTime(), techs, matchedSkus, completedRows, upcomingRows, movementRows, openOrders, stateRows };
+  return { today, lookback56, lookback30, nowMs: now.getTime(), techs, matchedSkus, completedRows, upcomingRows, ...moveBundle, openOrders, stateRows };
 }
 
-function estimateTruckContainers({ priorState, sameDayRerun, receiptsSinceEval, completedSinceEval, calibratedRate, packSize }) {
-  if (sameDayRerun && priorState) return Number(priorState.estimated_containers);
-  const start = priorState ? Number(priorState.estimated_containers) : SPARE_FLOOR_CONTAINERS;
-  const next = Math.max(0, start + receiptsSinceEval.reduce((s, r) => s + r.containers, 0) - (completedSinceEval * calibratedRate) / packSize);
-  return round4(priorState ? next : Math.min(CONTAINER_CEILING, next));
+function resolveReceiptSpendCents(m, meta, prl, extracted) {
+  if (Number.isFinite(Number(meta.lineTotalCents)) && Number(meta.lineTotalCents) > 0) return Math.round(Number(meta.lineTotalCents));
+  const idx = prl && Number(prl.line_no) >= 1 ? Number(prl.line_no) - 1 : -1;
+  const lineTotal = idx >= 0 && Array.isArray(extracted?.line_items) ? Number(extracted.line_items[idx]?.total) : NaN;
+  if (Number.isFinite(lineTotal) && lineTotal > 0) return Math.round(lineTotal * 100);
+  if (Number(m.cost_used) > 0) return Math.round(Number(m.cost_used) * 100);
+  if (Number(m.unit_cost) > 0 && Number(m.quantity) > 0) return Math.round(Number(m.unit_cost) * Number(m.quantity) * 100);
+  return null;
 }
 
-async function ringShadowAlert({ notify, runDate, recommendations, clampedCount, scorecard }) {
-  const orderCount = recommendations.filter((r) => r.recommendedContainers > 0).length;
-  const totalDollars = (recommendations.reduce((s, r) => s + r.estimatedSpendCents, 0) / 100).toFixed(2);
-  const rawAction = clampedCount > 0 ? `review shadow clamp (${clampedCount} paused)` : `shadow buy check (${orderCount} would order)`;
-  const scorePart = scorecard.actualBaseBuys > 0
-    ? `4-wk hit ${scorecard.precededPct}% (${scorecard.precededCount}/${scorecard.actualBaseBuys}), zero orders placed.`
-    : 'zero orders placed while shadow tracks receipts.';
-  const rawWhy = cutAtWord(`Would order ${orderCount} item(s) (~$${totalDollars}); ${scorePart}`, MAX_WHY_CHARS);
-  const action = cutAtWord(breaksAlertRules(rawAction) ? 'review Friday shadow report' : rawAction, 48);
-  const why = breaksAlertRules(rawWhy) ? 'Weekly shadow comparison logged; zero orders were placed.' : rawWhy;
-  return raiserFor(notify)('system', {
-    area: 'Inventory', action, why, severity: clampedCount > 0 ? 'needs-you' : 'fyi', link: '/admin/inventory?tab=restock',
-    subject: { type: 'check', id: `auto-inv-shadow:${runDate}` }, doneWhen: 'reviewed', who: 'person',
-  }, { bell: clampedCount > 0, fyiRow: true, dedupeKey: `auto-inv-shadow:${runDate}`, metadata: { runDate, orderCount, clampedCount, scorecard } });
+function resolvePurchaseIdentity({ prl, meta, email, extracted, emailId, createdAtMs }) {
+  const hasEmailReceipt = Boolean(prl || emailId);
+  const purchaseDate = parseYmd(extracted?.invoice_date || extracted?.date || meta.invoiceDate || meta.purchaseDate)
+    || (email?.received_at ? parseYmd(email.received_at) : null)
+    || (!hasEmailReceipt ? etDateString(new Date(createdAtMs)) : null);
+  let purchaseKey = purchaseDate;
+  if (prl) purchaseKey = `${prl.vendor}:${prl.order_number || prl.email_id || prl.id}`;
+  else if (meta.orderNumber) purchaseKey = `order:${meta.orderNumber}`;
+  else if (emailId) purchaseKey = `email:${emailId}`;
+  return { purchaseDate, purchaseKey };
 }
 
-function prepareSkuContext({ spec, product, completedRows, movementRows, lookback56, today, nowMs }) {
+function buildRestockEntry(m, { pid, product, spec, evidence, companyTermiteDates, undoByTargetId }) {
+  const createdAtMs = toValidMs(m.created_at);
+  const unit = m.unit || product.inventory_unit;
+  const containers = quantityToContainers(m.quantity, unit, spec);
+  if (createdAtMs == null || !(containers > 0)) return null;
+  const meta = asObj(m.metadata);
+  const prl = m.id ? evidence.prlByMovement.get(String(m.id)) : null;
+  const emailId = prl?.email_id || meta.emailId || null;
+  const email = emailId ? evidence.emailMap.get(String(emailId)) : null;
+  const extracted = emailId ? evidence.invoiceMap.get(String(emailId)) : null;
+  const { purchaseDate, purchaseKey } = resolvePurchaseIdentity({ prl, meta, email, extracted, emailId, createdAtMs });
+  return {
+    id: m.id ? String(m.id) : null, productId: pid, technicianId: m.technician_id ? String(m.technician_id) : null,
+    date: purchaseDate, createdDate: etDateString(new Date(createdAtMs)), createdAt: new Date(createdAtMs), createdAtMs,
+    containers, actualLineCents: resolveReceiptSpendCents(m, meta, prl, extracted), purchaseKey,
+    undoAtMs: m.id ? (undoByTargetId.get(`${pid}:${m.id}`) ?? null) : null,
+    isTermiteJob: isTermiteJobReceipt({ ...m, unit, purchaseDate }, spec, companyTermiteDates),
+  };
+}
+
+function prepareSkuContext({ spec, product, completedRows, movementRows, undoByTargetId, evidence, lookback56, today, nowMs }) {
   const pid = String(product.id);
   const unitPriceCents = Number(product.best_price) > 0 ? Math.round(Number(product.best_price) * 100) : spec.fallbackUnitPriceCents;
   const companyTermiteDates = completedRows.filter(isTermiteTreatment).map((v) => dateOnlyString(v.scheduled_date)).filter(Boolean);
-  const companyBaseReceipts = movementRows.filter((m) => String(m.product_id) === pid).map((m) => {
-    const createdAtMs = toValidMs(m.created_at);
-    if (createdAtMs == null || createdAtMs > nowMs) return null;
-    const unit = m.unit || product.inventory_unit;
-    const createdAt = new Date(createdAtMs);
-    return {
-      productId: pid, technicianId: m.technician_id ? String(m.technician_id) : null, date: etDateString(createdAt),
-      containers: quantityToContainers(m.quantity, unit, spec), unitPriceCents,
-      isTermiteJob: isTermiteJobReceipt({ ...m, unit }, spec, companyTermiteDates), createdAt, createdAtMs,
-    };
-  }).filter((r) => r && r.date >= lookback56 && r.date <= today && r.containers > 0 && !r.isTermiteJob);
+  const restocks = movementRows.filter((m) => String(m.product_id) === pid && m.movement_type === 'restock')
+    .map((m) => buildRestockEntry(m, { pid, product, spec, evidence, companyTermiteDates, undoByTargetId }))
+    .filter((r) => r && r.createdAtMs <= nowMs && !r.isTermiteJob);
+  const companyBaseReceipts = restocks.filter((r) => r.undoAtMs == null && (!r.date || (r.date >= lookback56 && r.date <= today)) && r.createdDate >= lookback56);
+  const undoneRestocks = restocks.filter((r) => r.undoAtMs != null);
+  const transfers = movementRows.filter((m) => String(m.product_id) === pid && m.movement_type === 'tech_transfer')
+    .map((m) => {
+      const createdAtMs = toValidMs(m.created_at);
+      const meta = asObj(m.metadata);
+      const containers = quantityToContainers(m.quantity, m.unit || product.inventory_unit, spec);
+      if (createdAtMs == null || createdAtMs > nowMs || !(containers > 0) || meta.source !== 'garage_transfer') return null;
+      return {
+        toTechId: m.technician_id ? String(m.technician_id) : null, fromTechId: meta.fromTechnicianId ? String(meta.fromTechnicianId) : null,
+        createdAtMs, createdDate: etDateString(new Date(createdAtMs)), containers,
+        undoAtMs: m.id ? (undoByTargetId.get(`${pid}:${m.id}`) ?? null) : null,
+      };
+    }).filter(Boolean);
   const companyClamp = evaluatePhysicsClamp({
     trailing56dReceiptContainers: companyBaseReceipts.reduce((s, r) => s + r.containers, 0),
     trailing56dCompletedUnits: completedRows.filter(isBasePestVisit).length, labelMaxDose: spec.labelMaxDose, packSize: spec.packSize,
   });
-  return { pid, unitPriceCents, companyBaseReceipts, companyClamp };
+  return { pid, unitPriceCents, companyBaseReceipts, undoneRestocks, transfers, companyClamp };
+}
+
+function stockDeltaForTech({ tid, soleActiveTech, skuCtx, techReceipts, lastEvalMs, lookback30, nowMs }) {
+  const inWindow = (ms, ymd) => (lastEvalMs != null ? (ms > lastEvalMs && ms <= nowMs) : (ymd >= lookback30 && ms <= nowMs));
+  const isPostEvalUndo = (origMs, undoMs) => lastEvalMs != null && origMs <= lastEvalMs && undoMs != null && undoMs > lastEvalMs && undoMs <= nowMs;
+  let delta = techReceipts.filter((r) => inWindow(r.createdAtMs, r.createdDate)).reduce((s, r) => s + r.containers, 0);
+  for (const u of skuCtx.undoneRestocks) {
+    const belongs = sameId(u.technicianId, tid) || (soleActiveTech && !u.technicianId);
+    if (belongs && isPostEvalUndo(u.createdAtMs, u.undoAtMs)) delta -= u.containers;
+  }
+  for (const t of skuCtx.transfers) {
+    const sign = sameId(t.toTechId, tid) ? 1 : (sameId(t.fromTechId, tid) ? -1 : 0);
+    if (!sign || sameId(t.toTechId, t.fromTechId)) continue;
+    if (t.undoAtMs == null && inWindow(t.createdAtMs, t.createdDate)) delta += sign * t.containers;
+    if (isPostEvalUndo(t.createdAtMs, t.undoAtMs)) delta -= sign * t.containers;
+  }
+  return delta;
 }
 
 function countCompletedSinceEval(techCompleted, { lastEvalMs, lastEvalDate, lookback30, today, nowMs }) {
@@ -227,6 +368,47 @@ function countCompletedSinceEval(techCompleted, { lastEvalMs, lastEvalDate, look
     if (v.completedAtMs != null) return lastEvalMs != null ? (v.completedAtMs > lastEvalMs && v.completedAtMs <= nowMs) : (v.d >= lookback30 && v.completedAtMs <= nowMs);
     return lastEvalDate ? (v.d >= lastEvalDate && v.d < today) : (v.d >= lookback30 && v.d < today);
   }).length;
+}
+
+function nextCalibratedRate({ prior, spec, sameDayRerun, latestReceipt, techReceipts, techCompleted }) {
+  const baseRate = prior ? Number(prior.calibrated_rate_per_unit) : spec.protocolDose;
+  const priorReceiptMs = toValidMs(prior?.last_receipt_at);
+  const hasNew = Boolean(latestReceipt && (priorReceiptMs == null || latestReceipt.getTime() > priorReceiptMs));
+  return (!sameDayRerun && hasNew)
+    ? calibrateRate({ priorRate: spec.protocolDose, currentRate: baseRate, observedRates: buildObservedIntervalRates(techReceipts, techCompleted, spec) })
+    : baseRate;
+}
+
+function evaluateTechSku({ tech, spec, product, skuCtx, input, soleActiveTech, techCompleted, techUpcoming, now }) {
+  const tid = String(tech.id);
+  const techReceipts = skuCtx.companyBaseReceipts
+    .filter((r) => sameId(r.technicianId, tid) || (soleActiveTech && !r.technicianId))
+    .map((r) => (r.technicianId ? r : { ...r, technicianId: tid }));
+  const prior = input.stateRows.find((s) => sameId(s.technician_id, tid) && String(s.product_id) === skuCtx.pid && s.stream === STREAM_BASE_PEST) || null;
+  const lastEvalMs = toValidMs(prior?.last_evaluated_at);
+  const lastEvalDate = lastEvalMs != null ? etDateString(new Date(lastEvalMs)) : null;
+  const sameDayRerun = lastEvalDate === input.today;
+  const latestReceipt = techReceipts.reduce((max, r) => (!max || r.createdAtMs > max.getTime() ? r.createdAt : max), null);
+  const calibratedRate = nextCalibratedRate({ prior, spec, sameDayRerun, latestReceipt, techReceipts, techCompleted });
+  const delta = stockDeltaForTech({ tid, soleActiveTech, skuCtx, techReceipts, lastEvalMs, lookback30: input.lookback30, nowMs: input.nowMs });
+  const completedSinceEval = countCompletedSinceEval(techCompleted, { lastEvalMs, lastEvalDate, lookback30: input.lookback30, today: input.today, nowMs: input.nowMs });
+  const start = prior ? Number(prior.estimated_containers) : SPARE_FLOOR_CONTAINERS;
+  const nextEst = Math.max(0, start + delta - (completedSinceEval * calibratedRate) / spec.packSize);
+  const estimatedContainers = sameDayRerun && prior ? Number(prior.estimated_containers) : round4(prior ? nextEst : Math.min(CONTAINER_CEILING, nextEst));
+  const techClamp = evaluatePhysicsClamp({ trailing56dReceiptContainers: techReceipts.reduce((s, r) => s + r.containers, 0), trailing56dCompletedUnits: techCompleted.length, labelMaxDose: spec.labelMaxDose, packSize: spec.packSize });
+  const openOrderContainers = openOrderContainersFor({ openOrders: input.openOrders, productId: skuCtx.pid, fallbackUnit: product.inventory_unit, technicianId: tid, soleActiveTech, spec });
+  const trailing8wReceiptCents = Math.round(techReceipts.reduce((s, r) => s + (r.actualLineCents != null ? r.actualLineCents : r.containers * skuCtx.unitPriceCents), 0));
+  const decision = recommendShadowOrder({
+    estimatedContainers, openOrderContainers, upcoming10dWeightedVisits: techUpcoming, calibratedRate, packSize: spec.packSize,
+    clampTripped: techClamp.tripped || skuCtx.companyClamp.tripped, clampReason: techClamp.reason || skuCtx.companyClamp.reason,
+    trailing8wReceiptCents, unitPriceCents: skuCtx.unitPriceCents,
+  });
+  const branchStoreId = [...extractStoreNumbersFromText(tech?.supply_store || '')][0] || null;
+  return {
+    techReceipts, decision,
+    statePatch: { calibratedRate, estimatedContainers, lastReceiptAt: sameDayRerun ? (prior?.last_receipt_at || null) : (latestReceipt || prior?.last_receipt_at || null), lastEvaluatedAt: sameDayRerun ? prior.last_evaluated_at : now },
+    summary: { technicianId: tid, technicianName: tech.name, productId: skuCtx.pid, productName: product.name, branchStoreId, estimatedContainers, calibratedRate, ...decision },
+  };
 }
 
 async function persistEvaluation(conn, { runDate, tech, spec, pid, branchStoreId, statePatch, decision, now }) {
@@ -246,46 +428,20 @@ async function persistEvaluation(conn, { runDate, tech, spec, pid, branchStoreId
   });
 }
 
-function nextCalibratedRate({ prior, spec, sameDayRerun, latestReceipt, techReceipts, techCompleted }) {
-  const baseRate = prior ? Number(prior.calibrated_rate_per_unit) : spec.protocolDose;
-  const priorReceiptMs = toValidMs(prior?.last_receipt_at);
-  const hasNew = Boolean(latestReceipt && (priorReceiptMs == null || latestReceipt.getTime() > priorReceiptMs));
-  return (!sameDayRerun && hasNew)
-    ? calibrateRate({ priorRate: spec.protocolDose, currentRate: baseRate, observedRates: buildObservedIntervalRates(techReceipts, techCompleted, spec) })
-    : baseRate;
-}
-
-function evaluateTechSku({ tech, spec, product, skuCtx, input, soleActiveTech, techCompleted, techUpcoming, now }) {
-  const tid = String(tech.id);
-  const techReceipts = skuCtx.companyBaseReceipts
-    .filter((r) => r.technicianId === tid || (soleActiveTech && !r.technicianId))
-    .map((r) => (r.technicianId ? r : { ...r, technicianId: tid }));
-  const prior = input.stateRows.find((s) => String(s.technician_id) === tid && String(s.product_id) === skuCtx.pid && s.stream === STREAM_BASE_PEST) || null;
-  const lastEvalMs = toValidMs(prior?.last_evaluated_at);
-  const lastEvalDate = lastEvalMs != null ? etDateString(new Date(lastEvalMs)) : null;
-  const sameDayRerun = lastEvalDate === input.today;
-  const latestReceipt = techReceipts.reduce((max, r) => (!max || r.createdAtMs > max.getTime() ? r.createdAt : max), null);
-  const calibratedRate = nextCalibratedRate({ prior, spec, sameDayRerun, latestReceipt, techReceipts, techCompleted });
-  const receiptsSinceEval = lastEvalMs != null ? techReceipts.filter((r) => r.createdAtMs > lastEvalMs && r.createdAtMs <= input.nowMs) : techReceipts.filter((r) => r.date >= input.lookback30);
-  const completedSinceEval = countCompletedSinceEval(techCompleted, { lastEvalMs, lastEvalDate, lookback30: input.lookback30, today: input.today, nowMs: input.nowMs });
-  const estimatedContainers = estimateTruckContainers({ priorState: prior, sameDayRerun, receiptsSinceEval, completedSinceEval, calibratedRate, packSize: spec.packSize });
-  const techClamp = evaluatePhysicsClamp({ trailing56dReceiptContainers: techReceipts.reduce((s, r) => s + r.containers, 0), trailing56dCompletedUnits: techCompleted.length, labelMaxDose: spec.labelMaxDose, packSize: spec.packSize });
-  const openOrderContainers = openOrderContainersFor({ openOrders: input.openOrders, productId: skuCtx.pid, fallbackUnit: product.inventory_unit, technicianId: tid, soleActiveTech, spec });
-  const decision = recommendShadowOrder({
-    estimatedContainers, openOrderContainers, upcoming10dWeightedVisits: techUpcoming, calibratedRate, packSize: spec.packSize,
-    clampTripped: techClamp.tripped || skuCtx.companyClamp.tripped, clampReason: techClamp.reason || skuCtx.companyClamp.reason,
-    trailing8wReceiptCents: Math.round(techReceipts.reduce((s, r) => s + r.containers * skuCtx.unitPriceCents, 0)), unitPriceCents: skuCtx.unitPriceCents,
-  });
-  const branchStoreId = [...extractStoreNumbersFromText(tech?.supply_store || '')][0] || null;
-  return {
-    techReceipts, decision,
-    statePatch: {
-      calibratedRate, estimatedContainers,
-      lastReceiptAt: sameDayRerun ? (prior?.last_receipt_at || null) : (latestReceipt || prior?.last_receipt_at || null),
-      lastEvaluatedAt: sameDayRerun ? prior.last_evaluated_at : now,
-    },
-    summary: { technicianId: tid, technicianName: tech.name, productId: skuCtx.pid, productName: product.name, branchStoreId, estimatedContainers, calibratedRate, ...decision },
-  };
+async function ringShadowAlert({ notify, runDate, recommendations, clampedCount, scorecard }) {
+  const orderCount = recommendations.filter((r) => r.recommendedContainers > 0).length;
+  const totalDollars = (recommendations.reduce((s, r) => s + r.estimatedSpendCents, 0) / 100).toFixed(2);
+  const rawAction = clampedCount > 0 ? `review shadow clamp (${clampedCount} paused)` : `shadow buy check (${orderCount} would order)`;
+  const scorePart = scorecard.actualBaseBuys > 0
+    ? `4-wk hit ${scorecard.precededPct}% (${scorecard.precededCount}/${scorecard.actualBaseBuys}), zero orders placed.`
+    : 'zero orders placed while shadow tracks receipts.';
+  const rawWhy = cutAtWord(`Would order ${orderCount} item(s) (~$${totalDollars}); ${scorePart}`, MAX_WHY_CHARS);
+  const action = cutAtWord(breaksAlertRules(rawAction) ? 'review Friday shadow report' : rawAction, 48);
+  const why = breaksAlertRules(rawWhy) ? 'Weekly shadow comparison logged; zero orders were placed.' : rawWhy;
+  return raiserFor(notify)('system', {
+    area: 'Inventory', action, why, severity: clampedCount > 0 ? 'needs-you' : 'fyi', link: '/admin/inventory?tab=restock',
+    subject: { type: 'check', id: `auto-inv-shadow:${runDate}` }, doneWhen: 'reviewed', who: 'person',
+  }, { bell: clampedCount > 0, fyiRow: true, dedupeKey: `auto-inv-shadow:${runDate}`, metadata: { runDate, orderCount, clampedCount, scorecard } });
 }
 
 async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify = null } = {}) {
@@ -293,16 +449,19 @@ async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify
   const input = await loadShadowInputs(conn, now);
   const activeTechMeta = input.techs.map((tech) => {
     const tid = String(tech.id);
-    const techCompleted = input.completedRows.filter((v) => String(v.technician_id) === tid && isBasePestVisit(v))
+    const techCompleted = input.completedRows.filter((v) => sameId(v.technician_id, tid) && isBasePestVisit(v))
       .map((v) => ({ d: dateOnlyString(v.scheduled_date), completedAtMs: toValidMs(v.completed_at) })).filter((v) => Boolean(v.d));
-    const techUpcoming = input.upcomingRows.filter((v) => String(v.technician_id) === tid && isBasePestVisit(v)).length;
+    const techUpcoming = input.upcomingRows.filter((v) => sameId(v.technician_id, tid) && isBasePestVisit(v)).length;
     return { tech, techCompleted, techUpcoming, recent30dCompleted: techCompleted.filter((v) => v.d >= input.lookback30).length };
   }).filter((t) => t.recent30dCompleted > 0 || t.techUpcoming > 0);
   const soleActiveTech = activeTechMeta.length === 1;
   const recommendations = [];
   const scoredReceipts = [];
   for (const { spec, product } of input.matchedSkus) {
-    const skuCtx = prepareSkuContext({ spec, product, completedRows: input.completedRows, movementRows: input.movementRows, lookback56: input.lookback56, today: input.today, nowMs: input.nowMs });
+    const skuCtx = prepareSkuContext({
+      spec, product, completedRows: input.completedRows, movementRows: input.movementRows,
+      undoByTargetId: input.undoByTargetId, evidence: input.evidence, lookback56: input.lookback56, today: input.today, nowMs: input.nowMs,
+    });
     for (const meta of activeTechMeta) {
       const evaluated = evaluateTechSku({ ...meta, spec, product, skuCtx, input, soleActiveTech, now });
       scoredReceipts.push(...evaluated.techReceipts);
@@ -313,7 +472,7 @@ async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify
   const lookback28 = etDateString(addETDays(now, -28));
   const lookback35 = etDateString(addETDays(now, -35));
   const recentShadowRows = await conn('auto_inventory_shadow_runs').where({ stream: STREAM_BASE_PEST }).where('run_date', '>=', lookback35).where('run_date', '<=', input.today).select('*');
-  const scorecard = scoreShadowAgainstReceipts({ shadowRows: recentShadowRows, actualReceipts: scoredReceipts.filter((r) => r.date >= lookback28), spendFromDate: lookback28, spendBeforeDate: input.today });
+  const scorecard = scoreShadowAgainstReceipts({ shadowRows: recentShadowRows, actualReceipts: scoredReceipts.filter((r) => r.date && r.date >= lookback28), spendFromDate: lookback28, spendBeforeDate: input.today });
   const clampedCount = recommendations.filter((r) => r.clampTripped).length;
   if (recommendations.length > 0) {
     try { await ringShadowAlert({ notify, runDate: input.today, recommendations, clampedCount, scorecard }); }
