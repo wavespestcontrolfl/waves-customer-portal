@@ -4023,7 +4023,10 @@ function stripCatalogOwnerPricing(row) {
 // GET /api/admin/dispatch/products/catalog
 router.get('/products/catalog', async (req, res, next) => {
   try {
-    const products = await db('products_catalog').where({ active: true }).orderBy('category').orderBy('name');
+    const products = await db('products_catalog')
+      .where({ active: true, tech_selectable: true })
+      .orderBy('category')
+      .orderBy('name');
     const isAdminRequest = req.techRole === 'admin';
     res.json({ products: isAdminRequest ? products : products.map(stripCatalogOwnerPricing) });
   } catch (err) { next(err); }

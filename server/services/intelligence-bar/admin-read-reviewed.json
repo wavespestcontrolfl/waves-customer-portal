@@ -765,7 +765,7 @@
     },
     {
       "endpoint": "/admin/dispatch/products/catalog",
-      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end.",
+      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees).",
       "scope": "broad",
       "freeText": {
         "compatibility_notes": "content",
@@ -787,7 +787,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "f88497ea5ae17d07f02c66165b81c9d3"
+      "hash": "04dfb846146c2dbc053353b273d616a7"
     },
     {
       "endpoint": "/admin/dispatch/technicians",

@@ -86,7 +86,7 @@ test('catalog rows add the short label, stock unit, formulation and a numeric st
 
   const result = await buildRecapContext(visit.id, knex);
 
-  expect(seen.catalogWhere).toEqual({ active: true });
+  expect(seen.catalogWhere).toEqual({ active: true, tech_selectable: true });
   expect(seen.catalogColumns).toEqual(expect.arrayContaining([
     'id', 'name', 'category', 'default_rate', 'rate_unit', 'default_rate_per_1000', 'max_label_rate_per_1000',
     'application_method', 'display_name', 'inventory_unit', 'inventory_on_hand', 'formulation', 'epa_reg_number',

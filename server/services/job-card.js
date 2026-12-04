@@ -1118,6 +1118,7 @@ const PRODUCT_COLUMNS = [
 async function loadCatalog(dbh = db) {
   const products = await dbh('products_catalog')
     .where(function activeOrUnknown() { this.where({ active: true }).orWhereNull('active'); })
+    .where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); })
     .select(PRODUCT_COLUMNS)
     .catch((err) => { throw unavailable('Product catalog unavailable', err); });
   if (!products.length) return [];
