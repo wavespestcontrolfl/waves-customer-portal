@@ -8114,7 +8114,7 @@ export function CustomerAccessCodesBlock({ customerId }) {
   );
 }
 
-function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWatchEnabled }) {
+function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWatchEnabled, refreshToken = 0 }) {
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
@@ -8133,6 +8133,9 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
     setScopedPrefs(null);
     setScopedInherited(false);
     setScopedError("");
+  }, [customerId]);
+
+  useEffect(() => {
     if (!isAdmin || !customerId) {
       setActiveHomes([]);
       return undefined;
@@ -8144,10 +8147,15 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
         const rows = Array.isArray(data?.properties) ? data.properties.filter((p) => p && p.active !== false) : [];
         rows.sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)));
         setActiveHomes(rows);
+        setSelectedPropertyId((prev) => {
+          if (!prev) return null;
+          const match = rows.find((h) => h.id === prev);
+          return match && !match.is_primary && rows.length > 1 ? prev : null;
+        });
       })
       .catch(() => { if (!cancelled) setActiveHomes([]); });
     return () => { cancelled = true; };
-  }, [customerId, isAdmin]);
+  }, [customerId, isAdmin, refreshToken]);
 
   const selectedHome = selectedPropertyId ? activeHomes.find((h) => h.id === selectedPropertyId) : null;
   const isSecondarySelected = Boolean(selectedHome && !selectedHome.is_primary && activeHomes.length > 1);
@@ -8557,6 +8565,7 @@ function CustomerProfileProperty({
             isAdmin={isAdmin}
             prefs={prefs}
             awayWatchEnabled={awayWatchEnabled}
+            refreshToken={profileVersion}
             onSaved={handlePropertyChanged}
           />
           {/* Outside the Access & Preferences read/edit switch, so opening or closing that editor keeps a note draft. */}

@@ -9624,6 +9624,7 @@ function PropertyTab({
   propertyId = null,
   propertyLabel = null,
   isSecondaryProperty = false,
+  selectedPropertyEntry = null,
   wateringPlanCustomerId,
   onOpenWateringProperty,
 }) {
@@ -10229,21 +10230,25 @@ function PropertyTab({
     if (!value || value === 'no_preference') return fallback;
     return String(value).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   };
-  const fullAddress = formatPropertyAddress(customer);
-  const cleanTurf = (customer.property?.lawnType || '').replace(/\s*(Full Sun|Shade|Sun\/Shade)\s*/gi, '').trim() || 'Not set';
+  const fullAddress = isSecondaryProperty
+    ? (selectedPropertyEntry ? formatPropertyAddress(selectedPropertyEntry) : (propertyLabel || ''))
+    : formatPropertyAddress(customer);
+  const cleanTurf = isSecondaryProperty
+    ? 'Not set'
+    : ((customer.property?.lawnType || '').replace(/\s*(Full Sun|Shade|Sun\/Shade)\s*/gi, '').trim() || 'Not set');
   const tierHasLawnCare = ['Silver', 'Gold', 'Platinum'].includes(String(customer.tier || ''));
   // Local shortcut OR the server's recurring-lawn-service evidence — a
   // standalone lawn-plan customer with no turf type on file used to get no
   // Weekly Inches field at all (found on a customer's phone 2026-08-27).
-  const hasLawnCare = tierHasLawnCare || !!String(customer.property?.lawnType || '').trim() || serverHasLawnCare === true;
+  const hasLawnCare = tierHasLawnCare || (!isSecondaryProperty && !!String(customer.property?.lawnType || '').trim()) || serverHasLawnCare === true;
   // The sprinkler timer card is a lawn surface: the server's answer only, by the Lawn Health card's rule (owner ruling
   // 2026-08-28). A tier counts any two services and a pest-only home can have a turf type on file, so neither counts.
   const hasLawnService = serverHasLawnService === true;
   // Schema semantics (initial_schema.js): property_sqft IS the treated lawn
   // area and bed_sqft is the separate ornamental-bed measurement — never
   // subtract one from the other, that understates the service area.
-  const lawnSqFt = Number(customer.property?.propertySqFt || 0);
-  const bedSqFt = Number(customer.property?.bedSqFt || 0);
+  const lawnSqFt = isSecondaryProperty ? 0 : Number(customer.property?.propertySqFt || 0);
+  const bedSqFt = isSecondaryProperty ? 0 : Number(customer.property?.bedSqFt || 0);
   const accessReady = [
     prefs.neighborhoodGateCode,
     prefs.propertyGateCode,
@@ -10289,8 +10294,11 @@ function PropertyTab({
     : (String(prefs.mowingNotes || '').trim() ? 'Schedule notes added' : 'No mowing schedule listed');
   const hoaSummary = prefs.hoaName || prefs.hoaCompany || 'No HOA details listed';
   const mapsKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
-  const staticMapUrl = mapsKey && customer.address?.line1
-    ? `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(formatAddress(customer.address))}&zoom=19&size=640x280&scale=2&maptype=satellite&key=${mapsKey}`
+  const staticMapAddress = isSecondaryProperty
+    ? (selectedPropertyEntry ? formatPropertyAddress(selectedPropertyEntry) : '')
+    : (customer.address?.line1 ? formatAddress(customer.address) : '');
+  const staticMapUrl = mapsKey && staticMapAddress
+    ? `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(staticMapAddress)}&zoom=19&size=640x280&scale=2&maptype=satellite&key=${mapsKey}`
     : '';
   const saveText = saveStatus === 'saving'
     ? 'Saving changes'
@@ -20148,6 +20156,7 @@ export default function PortalPage() {
               propertyId={selectedProperty?.propertyId || null}
               propertyLabel={activeProperty?.label || activeProperty?.addressLine1 || null}
               isSecondaryProperty={Boolean(savedSecondarySelection)}
+              selectedPropertyEntry={savedSecondarySelection ? activeProperty : null}
               wateringPlanCustomerId={savedSecondarySelection ? null : wateringPlanCustomerId}
               onOpenWateringProperty={savedSecondarySelection ? undefined : (wateringPlanProperty ? () => selectProperty(wateringPlanProperty.id, { tab: 'property' }) : undefined)}
             />
