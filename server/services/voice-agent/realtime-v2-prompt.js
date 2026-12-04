@@ -21,7 +21,8 @@ const AI_DISCLOSURE_RESPONSE_CLOSED =
 const UNSAFE_EN_RE = /\b(?:safe|pet[-\s]?safe|kid[-\s]?safe|child[-\s]?safe|eco[-\s]?friendly|epa[-\s]?approved)\b/i;
 const UNSAFE_ES_RE = /\b(?:segur[ao]s?\s+(?:para|con|alrededor\s+de)\s+(?:mascotas|perros|gatos|ni[ñn]os|beb[eé]s|familias?|personas?|plantas?|jard[ií]n)|apto\s+para\s+(?:mascotas|ni[ñn]os)|ecol[oó]gic[ao]s?|aprobado\s+por\s+(?:la\s+)?epa|no\s+(?:es\s+)?t[oó]xic[ao]|sin\s+riesgo\s+para\s+(?:mascotas|ni[ñn]os))\b/i;
 const NEGATED_WRITE_RE = /\b(?:not\s+(?:yet\s+)?(?:booked|confirmed|scheduled|moved|rescheduled)|no\s+est[áa]\s+(?:confirmad[ao]|agendad[ao]|reservad[ao])|pendiente)\b/i;
-const BOOKING_CLAIM_RE = /\b(?:(?:i(?:'ve| have)?|we(?:'ve| have)?)\s+(?:booked|confirmed|scheduled)|(?:you(?:'re| are)|it(?:'s| is))\s+(?:booked|confirmed|scheduled)|your\s+(?:appointment|visit|service)\s+(?:is|has\s+been|'s|was)\s+(?:booked|confirmed|scheduled)|all\s+set\s+for\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d))\b/i;
+const CALLBACK_OBJ_NEG = "(?!\\s+(?:a|an|your|the)\\s+(?:call[-\\s]?back|return\\s+call|message|note|follow[-\\s]?up))";
+const BOOKING_CLAIM_RE = new RegExp(`\\b(?:(?:i(?:'ve| have)?|we(?:'ve| have)?)\\s+(?:booked|confirmed|scheduled)${CALLBACK_OBJ_NEG}|(?:you(?:'re| are)|it(?:'s| is))\\s+(?:booked|confirmed|scheduled)|your\\s+(?:appointment|visit|service)\\s+(?:is|has\\s+been|'s|was)\\s+(?:booked|confirmed|scheduled)|all\\s+set\\s+for\\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\\d))\\b`, 'i');
 const BOOKING_CLAIM_ES_RE = /\b(?:(?:su|tu)\s+cita\s+(?:est[áa]\s+|qued[óo]\s+|ha\s+sido\s+)?(?:confirmad[ao]|agendad[ao]|reservad[ao]|programad[ao])|(?:he|hemos|le)\s+(?:confirmado|agendado|reservado|programado)\s+(?:su|tu)?\s*cita|ya\s+est[áa]\s+(?:confirmad[ao]|agendad[ao]|reservad[ao]))\b/i;
 const RESCHEDULE_CLAIM_RE = /\b(?:(?:i(?:'ve| have)?|we(?:'ve| have)?)\s+(?:moved|rescheduled)|your\s+(?:appointment|visit|service)\s+(?:is|has\s+been|'s|was)\s+(?:moved|rescheduled)|moved\s+you\s+to\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d))\b/i;
 const RESCHEDULE_CLAIM_ES_RE = /\b(?:(?:su|tu)\s+cita\s+(?:fue|est[áa]|ha\s+sido|qued[óo])\s+(?:reprogramad[ao]|reagendad[ao]|cambiad[ao]|movid[ao])|(?:he|hemos|le)\s+(?:reprogramado|reagendado|cambiado|movido)\s+(?:su|tu)?\s*cita)\b/i;
@@ -36,7 +37,8 @@ const SPOKEN_DOLLAR_RE = new RegExp(`\\b(${NW}(?:[\\s-]+(?:(?:and|y)[\\s-]+)?${N
 
 const PART_PAT = '(?:am|pm|in\\s+the\\s+morning|in\\s+the\\s+afternoon|in\\s+the\\s+evening|at\\s+night|de\\s+la\\s+manana|de\\s+la\\s+tarde|de\\s+la\\s+noche)';
 const WH_PAT = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)';
-const WM_PAT = "(?:o'clock|oh\\s+(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?)";
+const ES_MIN_WORDS = 'media|cuarto|cinco|diez|quince|veinte|veinticinco|treinta|cuarenta|cincuenta';
+const WM_PAT = `(?:o'clock|y\\s+(?:${ES_MIN_WORDS})|oh\\s+(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?)`;
 const BTW_NUM_RANGE_RE = new RegExp(`\\bbetween\\s+(1[0-2]|[1-9])(?::([0-5]\\d))?(?:\\s*(am|pm))?\\s+and\\s+(1[0-2]|[1-9])(?::([0-5]\\d))?\\s*(${PART_PAT})\\b`, 'gi');
 const BTW_WORD_RANGE_RE = new RegExp(`\\bbetween\\s+(${WH_PAT})(?:\\s+(${WM_PAT}))?(?:\\s*(am|pm))?\\s+and\\s+(${WH_PAT})(?:\\s+(${WM_PAT}))?\\s*(${PART_PAT})\\b`, 'gi');
 const NUM_RANGE_RE = new RegExp(`\\b(1[0-2]|[1-9])(?::([0-5]\\d))?(?:\\s*(am|pm))?\\s*(?:-|to|through|until|a)\\s*(1[0-2]|[1-9])(?::([0-5]\\d))?\\s*(${PART_PAT})\\b`, 'gi');
@@ -91,6 +93,8 @@ const BASIS_PATTERNS = [
   ['per_application', /\b(?:per\s+application|por\s+aplicacion|each\s+application)\b/i],
   ['one_time', /\b(?:one[-\s]?time|setup|initial|fixed|flat)\b/i],
   ['per_month', /\b(?:per\s+month|\/mo|monthly|al\s+mes)\b/i],
+  ['per_year', /\b(?:per\s+year|\/yr|a\s+year|annual(?:ly)?|yearly|al\s+ano)\b/i],
+  ['per_visit', /\b(?:per\s+visit|por\s+visita)\b/i],
 ];
 const PRICE_TOOLS = new Set(['get_pricing', 'get_caller_context']);
 
@@ -180,7 +184,10 @@ const periodToAmPm = (p) => (/am|morning|manana/i.test(p) ? 'am' : (/pm|afternoo
 function parseMinWords(rawMin, isHalfPast) {
   if (isHalfPast) return '30';
   if (!rawMin || /o'clock/i.test(rawMin)) return '00';
-  const val = wordsToNumber(rawMin);
+  const clean = rawMin.replace(/^y\s+/i, '').trim().toLowerCase();
+  if (clean === 'media') return '30';
+  if (clean === 'cuarto') return '15';
+  const val = wordsToNumber(clean);
   return val != null && val >= 0 && val < 60 ? String(val).padStart(2, '0') : '00';
 }
 
@@ -422,7 +429,7 @@ function checkSentenceClocksAndDays(sentence, grounded, violations, now) {
   let activeDays = [];
   const maskedSentence = maskSentenceRanges(sentence);
   const hasCue = DATE_OFFER_CUE_RE.test(sentence) || fullRanges.length > 0 || extractTimeRefs(maskedSentence).standalone.length > 0;
-  for (const clause of maskedSentence.split(/\s*[,;]\s*|\s+\b(?:and|or|o|y)\b\s+/i)) {
+  for (const clause of maskedSentence.split(new RegExp(`\\s*[,;]\\s*|\\s+\\b(?:and|or|o|y(?!\\s+(?:${ES_MIN_WORDS})))\\b\\s+`, 'i'))) {
     const groups = groupDays(extractDays(clause, now));
     if (groups.length) activeDays = groups[groups.length - 1].tokens;
     const { standalone } = extractTimeRefs(clause);

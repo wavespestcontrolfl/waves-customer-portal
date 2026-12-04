@@ -221,5 +221,29 @@ describe('realtime-v2-prompt & post-call truth audit', () => {
       now: fixedNow,
     });
     expect(spanishMorningClean).toEqual({ ok: true, violations: [] });
+
+    const spanishMinutesUngrounded = auditRealtimeTranscript({
+      spokenAgentTurns: [
+        { text: 'Tenemos una cita a las nueve y media de la mañana.', atTurn: 0 },
+        { text: 'O a las nueve y treinta de la tarde.', atTurn: 0 },
+      ],
+      toolResults: [],
+      now: fixedNow,
+    });
+    expect(spanishMinutesUngrounded.ok).toBe(false);
+    expect(spanishMinutesUngrounded.violations.filter((v) => v.code === 'ungrounded_time')).toHaveLength(2);
+
+    const annualBasisMismatch = auditRealtimeTranscript({
+      spokenAgentTurns: [{ text: 'General Pest is $50 per year.', atTurn: 0 }],
+      toolResults: [{ name: 'get_pricing', ok: true, atTurn: 0, text: 'General Pest is $50 per application.' }],
+    });
+    expect(annualBasisMismatch.ok).toBe(false);
+    expect(annualBasisMismatch.violations.map((v) => v.code)).toContain('ungrounded_price');
+
+    const callbackAckClean = auditRealtimeTranscript({
+      spokenAgentTurns: [{ text: "I've scheduled a callback from the office.", atTurn: 0 }],
+      toolResults: [],
+    });
+    expect(callbackAckClean).toEqual({ ok: true, violations: [] });
   });
 });
