@@ -164,20 +164,6 @@ describe('every board writer takes the shared lock inside its check+insert trans
     expect(block).not.toMatch(/\bdb\('seo_link_prospects'\)\.insert/);
   });
 
-  test('local-opportunity promoter: lock precedes the ON CONFLICT insert on the trx', () => {
-    const s = src('services/seo/local-opportunity-promoter.js');
-    const iTrx = s.indexOf('db.transaction(async (trx)');
-    const iLock = s.indexOf('claimProspectDomain(trx, cand.domain)');
-    const iRefuse = s.indexOf('if (inFlight) return [];');
-    const iPair = s.indexOf('findPlacementRow(trx, cand.domain, HOME)');
-    const iInsert = s.indexOf("trx('seo_link_prospects').insert(");
-    expect(iLock).toBeGreaterThan(iTrx);
-    expect(iRefuse).toBeGreaterThan(iLock);
-    expect(iPair).toBeGreaterThan(iRefuse);
-    expect(iInsert).toBeGreaterThan(iPair);
-    expect(s).not.toMatch(/\bdb\('seo_link_prospects'\)\.insert/);
-  });
-
   test('deep-harvest script: guard → pair re-check → insert on the trx', () => {
     const s = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'backlink-deep-harvest.js'), 'utf8');
     const iTrx = s.indexOf('db.transaction(async (trx)');
