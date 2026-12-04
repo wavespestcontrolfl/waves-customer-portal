@@ -26,6 +26,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { parseCallTextReply } = require('./sms-service-intent');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { withSmsConsentLock } = require('../utils/customer-comms-lock');
 const { CUSTOMER_STAGES, FORMER_CUSTOMER_STAGES } = require('./customer-stages');
 const { etParts, etDateString, addETDays, parseETDateTime, formatETTime, dateOnlyString } = require('../utils/datetime-et');
@@ -33,6 +34,21 @@ const { etParts, etDateString, addETDays, parseETDateTime, formatETTime, dateOnl
 const ENTRY_POINT = 'lead_call_text_followup';
 const TEXT_REPLY_BODY = 'Great, we can handle it by text! What service(s) are you interested in?';
 const NIGHT_CALL_BODY = 'Got it! What time tomorrow works best for us to call you?';
+const FORM_AWARE_MAX_LEAD_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const REPEAT_FORM_GRACE_MS = 5 * 60 * 1000;
+const STREET_NUMBER_RE = /^\s*\d{1,6}\s+[A-Za-z]/;
+// Explicit allowlist (owner 2026-12-04, Fable 5.2 review): only known website
+// form labels map to natural plain-English phrases. Any blank, edited, or
+// unmapped value fails closed to TEXT_REPLY_BODY.
+const FORM_SERVICE_PHRASES = Object.freeze({
+  'Recurring Pest Control': 'recurring pest control',
+  'One-Time Pest Control': 'one-time pest control',
+  'Recurring Lawn Care': 'recurring lawn care',
+  'One-Time Lawn Care': 'one-time lawn care',
+  'Recurring Pest Control + Recurring Lawn Care': 'pest control and lawn care',
+  'One-Time Pest Control + One-Time Lawn Care': 'one-time pest control and lawn care',
+  'Cockroach Control': 'cockroach control',
+});
 const ONE_PER_KIND_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ANSWER_WINDOW_MS = 24 * 60 * 60 * 1000;
 const FIRST_SLOT_MINUTES = 8 * 60;
@@ -124,10 +140,53 @@ async function sentKindRecently({ digits, kind, now }, conn = db) {
     .first('id');
 }
 
-async function newestLeadId(customerId) {
-  const lead = await db('leads').where({ customer_id: customerId }).whereNull('deleted_at')
-    .orderBy('created_at', 'desc').first('id');
-  return lead?.id || null;
+async function newestLead(customerId) {
+  return db('leads')
+    .where({ customer_id: customerId })
+    .whereNull('deleted_at')
+    .orderBy('created_at', 'desc')
+    .first('id', 'lead_type', 'service_interest', 'estimate_id', 'created_at');
+}
+
+async function hasNewerFormSubmission({ customerId, digits, leadCreatedAt, now }) {
+  const leadAt = new Date(leadCreatedAt);
+  // A repeat form from an existing lead logs a customer_interactions note
+  // without creating a new lead row or sending a second quote SMS.
+  const repeatNote = await db('customer_interactions')
+    .where({ customer_id: customerId, subject: 'Form submission (existing customer)' })
+    .where('created_at', '>', leadAt)
+    .where('created_at', '<=', now)
+    .first('id');
+  if (repeatNote) return true;
+  const cutoff = new Date(leadAt.getTime() + REPEAT_FORM_GRACE_MS);
+  const row = await db('sms_log')
+    .modify(excludeUnresolvedSendReservations)
+    .where({ direction: 'outbound' })
+    .whereRaw("RIGHT(regexp_replace(to_phone, '[^0-9]', '', 'g'), 10) = ?", [digits])
+    .where('message_body', 'like', '%Reply CALL%')
+    .where('created_at', '>', cutoff)
+    .where('created_at', '<=', now)
+    .whereRaw("COALESCE(status, '') NOT IN ('failed', 'undelivered')")
+    .first('id');
+  return Boolean(row);
+}
+
+function formAwareTextBody({ customer, lead, now = new Date() }) {
+  if (!customer || !lead || !lead.service_interest || !lead.created_at) return null;
+  // Current/former customer quote forms do not create a new lead row, so the
+  // newest lead row could belong to an older inquiry. Fail closed.
+  if (CUSTOMER_OR_FORMER_STAGES.includes(customer.pipeline_stage)) return null;
+  // Only echo explicit website form submissions (never null/call/manual leads).
+  if (lead.lead_type !== 'form_submission') return null;
+  // Never close an open address ask or accept city-only address_line1 values.
+  if (customer.lead_intake_status === 'awaiting_address') return null;
+  if (!STREET_NUMBER_RE.test(String(customer.address_line1 || ''))) return null;
+  const leadAt = new Date(lead.created_at);
+  if (Number.isNaN(leadAt.getTime())) return null;
+  if (now.getTime() - leadAt.getTime() > FORM_AWARE_MAX_LEAD_AGE_MS) return null;
+  const key = String(lead.service_interest).trim().replace(/\s+/g, ' ');
+  if (!Object.prototype.hasOwnProperty.call(FORM_SERVICE_PHRASES, key)) return null;
+  return `Great, we can handle it by text! We have your request for ${FORM_SERVICE_PHRASES[key]}. Anything specific you're seeing or want us to know?`;
 }
 
 // ── Sending ──────────────────────────────────────────────────────────────
@@ -229,13 +288,45 @@ async function settleSend(requestId, outcome, { sentState, now }) {
   }
 }
 
+async function resolveTextReplyBody({ customer, lead, digits, now }) {
+  try {
+    const { isEnabled } = require('../config/feature-gates');
+    if (!isEnabled('leadTextFormAwareReply')) return null;
+    const candidate = formAwareTextBody({ customer, lead, now });
+    if (!candidate) return null;
+    if (await hasNewerFormSubmission({ customerId: customer.id, digits, leadCreatedAt: lead.created_at, now })) return null;
+    return candidate;
+  } catch (err) {
+    logger.warn(`[lead-call-text-followup] form-aware lookup failed for customer ${customer?.id} (${errCode(err)})`);
+    return null;
+  }
+}
+
+async function syncIntakeStatusAfterTextReply({ customer, lead, formAwareBody, now }) {
+  if (CUSTOMER_OR_FORMER_STAGES.includes(customer.pipeline_stage)) return;
+  if (formAwareBody) {
+    // Only stamp estimate_drafted when a linked draft exists; otherwise clear
+    // intake to null so diagnostic replies route directly to the normal Inbox
+    // without falsely claiming a draft exists. Never overwrite awaiting_address.
+    const nextStatus = lead?.estimate_id ? 'estimate_drafted' : null;
+    await db('customers').where({ id: customer.id })
+      .where((q) => q.whereNull('lead_intake_status').orWhere('lead_intake_status', 'awaiting_service'))
+      .update({ lead_intake_status: nextStatus, updated_at: now });
+  } else {
+    await db('customers').where({ id: customer.id })
+      .where((q) => q.whereNull('lead_intake_status').orWhere('lead_intake_status', 'awaiting_address'))
+      .update({ lead_intake_status: 'awaiting_service', updated_at: now });
+  }
+}
+
 // ── Flows ────────────────────────────────────────────────────────────────
 async function startFollowup({ customer, fromPhone, smsLogId, kind, now }) {
   const digits = phoneDigits(fromPhone);
   const { leadTextBlocker } = require('./lead-call-reply-ring');
   const blocker = await leadTextBlocker({ customer, digits, now });
   if (blocker) return { action: 'none', reason: blocker };
-  const leadId = await newestLeadId(customer.id);
+  const lead = await newestLead(customer.id);
+  const leadId = lead?.id || null;
 
   // The once-a-day check and the claim share one per-phone lock, and the
   // claim commits before the text goes out: a second handler for the same
@@ -267,24 +358,18 @@ async function startFollowup({ customer, fromPhone, smsLogId, kind, now }) {
   if (!claim.requestId) return { action: 'none', reason: claim.reason };
   const { requestId } = claim;
 
-  const body = kind === 'text_reply' ? TEXT_REPLY_BODY : NIGHT_CALL_BODY;
+  const formAwareBody = kind === 'text_reply'
+    ? await resolveTextReplyBody({ customer, lead, digits, now })
+    : null;
+  const body = kind === 'text_reply' ? (formAwareBody || TEXT_REPLY_BODY) : NIGHT_CALL_BODY;
   // The time question goes only while its request is still open: a TEXT that
   // cancelled it first wins, and that is a choice, not a failed send.
   const outcome = await sendFollowup({ customer, phone: fromPhone, body, kind, requestId, requireState: kind === 'call_request' ? 'asked' : null });
   const cancelledFirst = kind === 'call_request' && outcome === 'not_sent'
     && (await db('lead_callback_requests').where({ id: requestId }).first('state'))?.state === 'cancelled';
   await settleSend(requestId, outcome, { sentState: kind === 'text_reply' ? 'done' : 'asked', now });
-  // We asked which service: the intake machine must read the answer as
-  // one. A cleared state (a repeat form) or one waiting on the address goes
-  // back to awaiting_service; a drafted quote is left alone. A question
-  // that provably never left changes nothing. A current or past customer
-  // (one our current-customer quote text reached) never enters the intake
-  // machine, by stage alone: existing customers never enter lead
-  // acquisition (lead-webhook.js), so a person answers them from the Inbox.
-  if (kind === 'text_reply' && outcome !== 'not_sent' && !CUSTOMER_OR_FORMER_STAGES.includes(customer.pipeline_stage)) {
-    await db('customers').where({ id: customer.id })
-      .where((q) => q.whereNull('lead_intake_status').orWhere('lead_intake_status', 'awaiting_address'))
-      .update({ lead_intake_status: 'awaiting_service', updated_at: now });
+  if (kind === 'text_reply' && outcome !== 'not_sent') {
+    await syncIntakeStatusAfterTextReply({ customer, lead, formAwareBody, now });
   }
   if (outcome === 'not_sent' && !cancelledFirst) {
     await raiseLeadBell({
@@ -433,7 +518,8 @@ module.exports = {
   ENTRY_POINT,
   TEXT_REPLY_BODY,
   NIGHT_CALL_BODY,
-  _test: { targetDateFor, slotInstant, bookSlot, dateText },
+  FORM_SERVICE_PHRASES,
+  _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody },
   // For lead-callback-scheduler.js (part 2b): the same send and bell rules.
   _shared: { sendFollowup, raiseLeadBell },
 };

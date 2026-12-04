@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_LEAD_TEXT_FORM_AWARE_REPLY=true (owner 2026-12-04 "build it", $0/mo extra SMS / ~$0.16/mo AI reply suggestions, dark by default: when a website quote lead replies TEXT within 14 days of a form carrying one of the 7 allowlisted service labels, acknowledges the requested service in plain English [<=160 GSM-7 chars] and asks for extra details instead of re-asking which service they want; for leads with a street address, advances intake to estimate_drafted so diagnostic replies land directly in the normal Inbox. Off = sends the existing "What service(s) are you interested in?" question and keeps awaiting_service. Kill = unset.)
  *   GATE_UNIFIED_CARD_ADD_TRIGGER=true (owner 2026-12-04 "build 10 min, audit blocks", ~$0.40/mo Twilio SMS approved, dark by default [off]. Modes: off | shadow | live. Enables unified 10-min card-add window + daytime 10-min sweep + pre-8 AM alert. Kill: unset or set GATE_UNIFIED_CARD_ADD_TRIGGER=off.)
  *   GATE_UNIFIED_CARD_ADD_SINCE=true (ISO timestamp cutoff paired with GATE_UNIFIED_CARD_ADD_TRIGGER so flip day skips pre-flip bookings; missing/invalid fails closed. Owner 2026-12-04. Kill: unset GATE_UNIFIED_CARD_ADD_TRIGGER.)
  *   GATE_ESTIMATE_PRODUCT_DOCS=true (owner 2026-12-03 "also is there a way to attach labels from estimantes?" + "ok do all", $0/mo: instant kill switch, LIVE by default [process.env.GATE_ESTIMATE_PRODUCT_DOCS !== 'false']. Enables the optional Product labels & SDS attachment picker in Admin Estimate Send Dialog + GET /api/admin/estimates/:id/product-docs + SSRF-safe attachment fetch in POST /api/admin/estimates/:id/send [max 4 PDFs]. Read at call time via estimateProductDocsLive(). Off ['false'] = GET returns {enabled:false,maxDocs:4,products:[]}, picker hides, and non-empty productDocs in /send refuses 403 PRODUCT_DOCS_DISABLED. Kill = set GATE_ESTIMATE_PRODUCT_DOCS=false.)
@@ -1816,6 +1817,15 @@ const gates = {
   // and bell"). Off unless exactly 'true'; off, the form writes its note
   // only, as before. See services/lead-auto-reply.js.
   currentCustomerQuoteText: process.env.GATE_CURRENT_CUSTOMER_QUOTE_TEXT === 'true',
+
+  // Form-Aware Lead TEXT Reply (owner 2026-12-04, "build it"): when a website
+  // quote lead replies TEXT within 14 days of a form carrying one of the 7
+  // allowlisted service labels, acknowledge the service in plain English and
+  // ask for extra details instead of re-asking which service they want; for
+  // leads with a street address, advance intake to estimate_drafted so their
+  // diagnostic reply lands in the normal Inbox. Off unless exactly 'true'.
+  // See services/lead-call-text-followup.js.
+  leadTextFormAwareReply: process.env.GATE_LEAD_TEXT_FORM_AWARE_REPLY === 'true',
 
   // SMS prompt auto-promote (owner rulings 2026-09-27 and 2026-10-24): the texting drafter's
   // prompt improves with no human approval step. A pathology proposal becomes ONE candidate
