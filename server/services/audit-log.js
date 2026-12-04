@@ -575,6 +575,36 @@ async function auditBellPolicyMuted({ category, triggerKey = null, title = '', m
 const ADMIN_PUSH_DELIVERY_ACTION = 'notification.admin_push.delivery';
 const AUDIT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PUSH_RECEIPT_DEVICES = 16;
+const KNOWN_PUSH_STATUS_CODE_RE = /^(?:apns|fcm)_status_\d{3}$/;
+const KNOWN_PUSH_PLATFORMS = new Set(['ios', 'android', 'web']);
+const KNOWN_PUSH_REASONS = new Set([
+  // APNs reason strings
+  'BadDeviceToken', 'Unregistered', 'DeviceTokenNotForTopic', 'ExpiredProviderToken',
+  'InvalidProviderToken', 'TopicDisallowed', 'BadCertificate', 'BadCertificateEnvironment',
+  'PayloadTooLarge', 'TooManyRequests', 'TooManyProviderTokenUpdates', 'InternalServerError',
+  'ServiceUnavailable', 'Shutdown', 'IdleTimeout', 'MissingDeviceToken', 'MissingTopic',
+  'BadTopic', 'BadExpirationDate', 'BadMessageId', 'BadPath', 'MethodNotAllowed', 'ExpiredToken',
+  // FCM error codes
+  'UNREGISTERED', 'INVALID_ARGUMENT', 'SENDER_ID_MISMATCH', 'QUOTA_EXCEEDED',
+  'UNAVAILABLE', 'INTERNAL', 'THIRD_PARTY_AUTH_ERROR', 'NOT_FOUND', 'PERMISSION_DENIED', 'RESOURCE_EXHAUSTED',
+  // Internal transport & dispatch codes
+  'unregistered', 'apns_not_configured', 'missing_device_token', 'apns_timeout', 'apns_sign_failed',
+  'fcm_not_configured', 'fcm_token_unavailable', 'fcm_auth_failed', 'pre_send_check_blocked',
+  'android_channel_disabled', 'push_not_configured', 'subscription_expired', 'send_window_closed',
+  'provider_failure', 'provider_error', 'superseded', 'superseded_before_push', 'push_in_flight',
+  'preferences_unavailable', 'push_disabled', 'subscription_lookup_failed',
+  'recipient_lookup', 'before_handoff', 'push_dispatch',
+]);
+
+function normalizePushReason(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (KNOWN_PUSH_REASONS.has(trimmed) || KNOWN_PUSH_STATUS_CODE_RE.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('apns_sign_failed:')) return 'apns_sign_failed';
+  if (trimmed.startsWith('fcm_auth_failed:')) return 'fcm_auth_failed';
+  return 'provider_error';
+}
 
 function sanitizePushCode(value, maxLen = 48) {
   if (typeof value !== 'string') return null;
@@ -604,31 +634,51 @@ function deviceLegOutcome(leg) {
 function summarizePushDevices(results) {
   if (!Array.isArray(results) || results.length === 0) return [];
   return results.slice(0, MAX_PUSH_RECEIPT_DEVICES).map((leg) => {
-    const reason = sanitizePushCode(leg?.reason);
+    const reason = normalizePushReason(leg?.reason);
+    const platform = KNOWN_PUSH_PLATFORMS.has(leg?.platform) ? leg.platform : 'unknown';
     return {
       ...(leg?.subscriptionId ? { sub: String(leg.subscriptionId).slice(0, 8) } : {}),
-      platform: sanitizePushCode(leg?.platform, 16) || 'unknown',
+      platform,
       outcome: deviceLegOutcome(leg),
       ...(reason ? { reason } : {}),
     };
   });
 }
 
+function countPushAttemptStats(stats) {
+  if (Array.isArray(stats?.results)) {
+    const results = stats.results;
+    return {
+      subscriptions: Number(stats.subscriptions) || results.length,
+      sent: results.filter((r) => r?.sent && !r?.deduped).length,
+      deduped: results.filter((r) => r?.deduped).length,
+      failed: results.filter((r) => r?.failed).length,
+      expired: results.filter((r) => r?.expired).length,
+      skipped: results.filter((r) => r?.skipped).length,
+    };
+  }
+  return {
+    subscriptions: Number(stats?.subscriptions) || 0,
+    sent: Number(stats?.sent) || 0,
+    deduped: 0,
+    failed: Number(stats?.failed) || 0,
+    expired: Number(stats?.expired) || 0,
+    skipped: typeof stats?.skipped === 'number' ? stats.skipped : 0,
+  };
+}
+
 function buildAdminPushDeliveryMetadata({ triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, errorTag }) {
   const safeDedupe = sanitizePushDedupeKey(dedupeKey);
   const devices = summarizePushDevices(stats?.results);
-  const safeError = sanitizePushCode(errorTag);
+  const safeError = normalizePushReason(errorTag);
+  const counts = countPushAttemptStats(stats);
   return {
     trigger_key: sanitizePushCode(triggerKey, 64) || 'unknown',
     ...(safeDedupe ? { dedupe_key: safeDedupe } : {}),
     dispatched_at: dispatchedAt || new Date().toISOString(),
     status: sanitizePushCode(status, 32) || 'unknown',
     push_only: Boolean(pushOnly),
-    subscriptions: Number(stats?.subscriptions) || 0,
-    sent: Number(stats?.sent) || 0,
-    failed: Number(stats?.failed) || 0,
-    expired: Number(stats?.expired) || 0,
-    skipped: typeof stats?.skipped === 'number' ? stats.skipped : 0,
+    ...counts,
     ...(devices.length ? { devices } : {}),
     ...(safeError ? { error_tag: safeError } : {}),
   };

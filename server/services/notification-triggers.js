@@ -1677,12 +1677,17 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // every admin as opted in to bell + push — an explicit opt-out was
     // silently overridden whenever the query blipped. FAIL CLOSED: no prefs,
     // no delivery to anyone.
+    const pushDispatchedAt = new Date().toISOString();
     let prefs = [];
     try {
       prefs = await db('notification_preferences')
         .where({ trigger_key: triggerKey });
     } catch (e) {
       logger.error(`[notification-triggers] preferences lookup failed for '${triggerKey}' — delivering to nobody (fail closed): ${e.message}`);
+      await recordAdminPushReceipt({
+        triggerKey, bellRowId: null, dedupeKey, dispatchedAt: pushDispatchedAt,
+        pushOnly, pushFailed: 'preferences_unavailable',
+      });
       return { bellWritten: false, push: null, prefsUnavailable: true };
     }
 
@@ -1738,7 +1743,13 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     } catch (e) {
       logger.warn(`[notification-triggers] technicians query failed: ${e.message}`);
       pushFailed = 'recipient_lookup';
-      if (dedupeKey) return { bellWritten: false, push: null, retryable: true };
+      if (dedupeKey) {
+        await recordAdminPushReceipt({
+          triggerKey, bellRowId: null, dedupeKey, dispatchedAt: pushDispatchedAt,
+          pushOnly, pushFailed: 'recipient_lookup',
+        });
+        return { bellWritten: false, push: null, retryable: true };
+      }
     }
 
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
@@ -1912,7 +1923,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // Push: send to all admin/technician subscriptions whose user has push enabled.
     let pushLease = null;
     const subPersistPromises = [];
-    const pushDispatchedAt = new Date().toISOString();
+    let receiptPushStats = null;
     try {
       const enabledUserIds = pushEnabledIds;
 
@@ -2079,6 +2090,8 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           newlyDeliveredIds, persistedSubIds, confirmedSubIds, subPersistPromises,
           leaseLost: leaseGuard.isLost(), lookupFailed: leaseGuard.isLookupFailed(),
         });
+        // Preserve raw transport results for audit before normalizing the caller-facing sentinel.
+        receiptPushStats = stats.push;
         // Stopped before any device: nothing went. A fan-out beforeHandoff stopped part way keeps its count.
         if (stats.push?.superseded && !stats.push.sent && !leaseGuard.isAborted()) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
@@ -2095,7 +2108,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     }
     await recordAdminPushReceipt({
       triggerKey, bellRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
-      pushOnly, stats: stats.push, pushFailed: stats.pushFailed,
+      pushOnly, stats: receiptPushStats, pushFailed: stats.pushFailed,
       enabledCount: pushEnabledIds.length, activeAdminCount: activeAdmins.length,
     });
     return stats;
@@ -2251,15 +2264,39 @@ async function markKeyedPushDeliveredSafe(pushLease) {
   }
 }
 
+function extractAttemptCounts(pushStats) {
+  if (Array.isArray(pushStats?.results)) {
+    const results = pushStats.results;
+    return {
+      subscriptions: Number(pushStats.subscriptions) || results.length,
+      sent: results.filter((r) => r?.sent && !r?.deduped).length,
+      deduped: results.filter((r) => r?.deduped).length,
+      failed: results.filter((r) => r?.failed).length,
+      expired: results.filter((r) => r?.expired).length,
+      skipped: results.filter((r) => r?.skipped).length,
+    };
+  }
+  return {
+    subscriptions: Number(pushStats?.subscriptions) || 0,
+    sent: Number(pushStats?.sent) || 0,
+    deduped: 0,
+    failed: Number(pushStats?.failed) || 0,
+    expired: Number(pushStats?.expired) || 0,
+    skipped: typeof pushStats?.skipped === 'number' ? pushStats.skipped : 0,
+  };
+}
+
 function classifyAdminPushStatus(pushStats) {
   if (!pushStats) return 'no_devices';
-  if (pushStats.skipped === 'superseded_before_push' || (pushStats.superseded && !(Number(pushStats.sent) > 0))) {
+  const counts = extractAttemptCounts(pushStats);
+  if (pushStats.skipped === 'superseded_before_push' || (pushStats.superseded && counts.sent === 0)) {
     return 'superseded';
   }
-  if (Number(pushStats.sent) > 0) return 'sent';
-  if (Number(pushStats.failed) > 0 || Number(pushStats.expired) > 0) return 'failed';
-  if (Number(pushStats.skipped) > 0) return 'skipped';
-  if (Number(pushStats.subscriptions) > 0) return 'failed';
+  if (counts.sent > 0) return 'sent';
+  if (counts.failed > 0 || counts.expired > 0) return 'failed';
+  if (counts.skipped > 0) return 'skipped';
+  if (counts.deduped > 0) return 'deduped';
+  if (counts.subscriptions > 0) return 'failed';
   return 'no_devices';
 }
 

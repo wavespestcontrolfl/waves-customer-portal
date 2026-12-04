@@ -288,5 +288,104 @@ test('auditAdminPushDelivery sanitizes phone numbers in dedupeKey, caps devices 
   expect(row.metadata.dedupe_key).toBe('sms-phone:#:fbb9794b-30ef-42ce-af7b-da9291a9915e');
   expect(row.metadata.devices).toHaveLength(16);
   expect(row.metadata.devices[0].sub).toBe('sub00000');
-  expect(row.metadata.devices[0].reason).not.toMatch(/[/?=]/);
+  // Arbitrary provider exception text must never be stored verbatim in audit_log.
+  expect(row.metadata.devices[0].reason).toBe('provider_error');
+});
+
+test('retry with previously delivered (deduped) device and failing remaining device reports status failed and sent 0', async () => {
+  mockApnsSend.mockReset();
+  mockApnsSend.mockResolvedValueOnce({ ok: false, failed: true, reason: 'ServiceUnavailable' });
+
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Retry check',
+    twilioSid: 'SM-retry-1',
+  }, { deliveredSubscriptionIds: [SUB_OK] });
+
+  expect(stats.push.failed).toBe(1);
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    status: 'failed',
+    subscriptions: 2,
+    sent: 0,
+    deduped: 1,
+    failed: 1,
+    devices: [
+      { sub: '8f1a2487', platform: 'ios', outcome: 'deduped' },
+      { sub: '6ffa8cd9', platform: 'ios', outcome: 'failed', reason: 'ServiceUnavailable' },
+    ],
+  });
+});
+
+test('superseded push after subscription lookup preserves matched subscriptions in receipt while returning sentinel to caller', async () => {
+  const beforePush = jest.fn(async ({ dispatching }) => !dispatching);
+
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Read mid-flight',
+    twilioSid: 'SM-superseded-1',
+  }, { beforePush });
+
+  expect(stats.push).toEqual({ sent: 0, skipped: 'superseded_before_push' });
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    status: 'superseded',
+    subscriptions: 2,
+    sent: 0,
+  });
+});
+
+test('preferences lookup failure writes an error receipt and still fails closed', async () => {
+  const db = require('../models/db');
+  db.mockImplementationOnce(() => ({
+    where: () => Promise.reject(new Error('prefs db offline')),
+  }));
+
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Prefs down',
+    twilioSid: 'SM-prefs-err',
+  });
+
+  expect(stats).toEqual({ bellWritten: false, push: null, prefsUnavailable: true });
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    trigger_key: 'sms_reply',
+    status: 'error',
+    error_tag: 'preferences_unavailable',
+  });
+});
+
+test('keyed recipient lookup failure writes an error receipt and preserves retryable result', async () => {
+  const db = require('../models/db');
+  const originalImpl = db.getMockImplementation();
+  db.mockImplementation((table) => {
+    if (table === 'technicians') {
+      return {
+        where() { return this; },
+        select: () => Promise.reject(new Error('tech table offline')),
+      };
+    }
+    return originalImpl(table);
+  });
+
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Techs down',
+    twilioSid: 'SM-techs-err',
+  }, { dedupeKey: 'sms-thread:fbb9794b-30ef-42ce-af7b-da9291a9915e' });
+  db.mockImplementation(originalImpl);
+
+  expect(stats).toEqual({ bellWritten: false, push: null, retryable: true });
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    trigger_key: 'sms_reply',
+    status: 'error',
+    error_tag: 'recipient_lookup',
+    dedupe_key: 'sms-thread:fbb9794b-30ef-42ce-af7b-da9291a9915e',
+  });
 });
