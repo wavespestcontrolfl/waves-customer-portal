@@ -719,6 +719,24 @@ function parseCustomEstimateSms(rawCustomSms, sendMethod, estimate) {
       error: 'Custom text message must keep the estimate link so the customer can open it.',
     };
   }
+  if (!/\breply\s+stop\b/i.test(text)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_MISSING_OPT_OUT',
+      error: 'Custom text message must keep the "Reply STOP to opt out." disclosure.',
+    };
+  }
+  const { reentrySafetyClaimFinding } = require('../services/content/content-guardrails');
+  const complianceFinding = reentrySafetyClaimFinding(text);
+  if (complianceFinding) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_COMPLIANCE_BLOCKED',
+      error: complianceFinding.message || 'Custom text message contains prohibited treatment or safety wording.',
+    };
+  }
   return { ok: true, customSmsText: text, customSmsField: { customSmsText: text }, binding: [{ customSmsText: text }] };
 }
 

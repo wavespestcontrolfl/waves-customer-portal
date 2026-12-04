@@ -35,6 +35,9 @@ function validateCustomSmsInput({ hasAttempt, method, smsDraft, smsEdited, previ
   if (linkNeedle && !trimmed.includes(linkNeedle)) {
     return { error: "Keep the estimate link in the text message so the customer can open it." };
   }
+  if (!/\breply\s+stop\b/i.test(trimmed)) {
+    return { error: 'Keep the "Reply STOP to opt out." disclosure in the text message.' };
+  }
   return { customSmsText: trimmed !== String(preview.messages?.sms || "").trim() ? trimmed : null };
 }
 

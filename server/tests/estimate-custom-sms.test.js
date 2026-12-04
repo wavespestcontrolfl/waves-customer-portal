@@ -32,8 +32,26 @@ describe('parseCustomEstimateSms', () => {
     });
   });
 
-  it('accepts valid custom SMS containing either bare or https estimate URL and binds it to the attempt', () => {
-    const bareBody = `Hi Trish, sorry for the delay! Here is your quote: ${bareUrl}`;
+  it('rejects missing Reply STOP disclosure and prohibited treatment/safety claims', () => {
+    expect(parseCustomEstimateSms(`Hi Trish, your quote is ready: ${bareUrl}`, 'both', estimate)).toMatchObject({
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_MISSING_OPT_OUT',
+    });
+    expect(parseCustomEstimateSms(`Hi Trish, our spray is pet-safe! ${bareUrl}\n\nReply STOP to opt out.`, 'sms', estimate)).toMatchObject({
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_COMPLIANCE_BLOCKED',
+    });
+    expect(parseCustomEstimateSms(`Hi Trish, EPA-approved products: ${bareUrl}\n\nReply STOP to opt out.`, 'both', estimate)).toMatchObject({
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_COMPLIANCE_BLOCKED',
+    });
+  });
+
+  it('accepts valid custom SMS containing estimate URL and Reply STOP disclosure and binds it to the attempt', () => {
+    const bareBody = `Hi Trish, sorry for the delay! Here is your quote: ${bareUrl}\n\nReply STOP to opt out.`;
     const resBare = parseCustomEstimateSms(`  ${bareBody}  `, 'both', estimate);
     expect(resBare).toEqual({
       ok: true,
@@ -42,7 +60,7 @@ describe('parseCustomEstimateSms', () => {
       binding: [{ customSmsText: bareBody }],
     });
 
-    const fullBody = `Hi Trish, your updated quote: ${fullUrl}`;
+    const fullBody = `Hi Trish, your updated quote: ${fullUrl}\n\nReply STOP to opt out.`;
     const resFull = parseCustomEstimateSms(fullBody, 'sms', estimate);
     expect(resFull).toEqual({
       ok: true,

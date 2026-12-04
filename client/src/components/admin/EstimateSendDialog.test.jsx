@@ -550,9 +550,15 @@ describe('saved estimate send confirmation',()=>{
   expect(smsBox).toHaveValue(previewWithUrl.messages.sms);
 
   // Removing the estimate link blocks before any POST
-  fireEvent.change(smsBox,{target:{value:'Hi Trish, sorry for the delay!'}});
+  fireEvent.change(smsBox,{target:{value:'Hi Trish, sorry for the delay!\n\nReply STOP to opt out.'}});
   fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
   expect(await screen.findByRole('alert')).toHaveTextContent('Keep the estimate link in the text message');
+  expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
+
+  // Removing the opt-out disclosure blocks before any POST
+  fireEvent.change(smsBox,{target:{value:'Hi Trish, sorry for the delay! portal.wavespestcontrol.com/estimate/trish-123'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reply STOP to opt out.');
   expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
 
   // Reset restores default and omits customSmsText
