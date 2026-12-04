@@ -4,6 +4,7 @@ const mockAcquireOccupancyLock = jest.fn(async () => null);
 const mockFindConflictingVisits = jest.fn(async () => []);
 const mockAcquireSelfBookingDayCapLock = jest.fn(async () => null);
 const mockLockCustomerComms = jest.fn(async () => null);
+const mockLockSmsPhone = jest.fn(async () => null);
 const mockLoadBookableCallServices = jest.fn(async () => [
   { id: 'svc-waves', service_key: 'lawn_inspection', name: 'Waves Assessment' },
   { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' },
@@ -14,7 +15,7 @@ jest.mock('../services/scheduling/occupancy', () => ({
   findConflictingVisits: mockFindConflictingVisits,
 }));
 jest.mock('../services/availability', () => ({ acquireSelfBookingDayCapLock: mockAcquireSelfBookingDayCapLock }));
-jest.mock('../utils/customer-comms-lock', () => ({ lockCustomerComms: mockLockCustomerComms }));
+jest.mock('../utils/customer-comms-lock', () => ({ lockCustomerComms: mockLockCustomerComms, lockSmsPhone: mockLockSmsPhone }));
 jest.mock('../services/technician-eligibility', () => ({
   assertAssignableTechnician: jest.fn(async () => null),
   NOT_ASSIGNABLE: 'NOT_ASSIGNABLE',
@@ -191,19 +192,21 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
 
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: null } })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: 450 } })).toEqual({ status: 'requires_office_review' });
-    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-otp', service_key: 'one_time_pest_control', name: 'One-Time Pest', billing_type: 'one_time', pricing_type: 'variable' } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_line1: 'Genoa Blvd' } })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, allowlistCustomerData: { ...basePayload.allowlistCustomerData, phone: '+449415550199' } })).toEqual({ status: 'missing_customer' });
 
-    const oneTimeQuoted = makeCommitDb({ capCount: 1 });
+    const oneTimeVariable = makeCommitDb({ capCount: 1 });
     expect(await relayBooking.commitVoiceBooking({
-      ...basePayload, db: oneTimeQuoted.db,
+      ...basePayload, db: oneTimeVariable.db,
       insertData: { ...basePayload.insertData, estimated_price: 195, service_address_state: 'Florida' },
       allowlistCustomerData: { ...basePayload.allowlistCustomerData, state: 'Florida' },
-      catalogRow: { id: 'svc-otp', service_key: 'one_time_pest_control', name: 'One-Time Pest', billing_type: 'one_time', pricing_type: 'fixed', base_price: 225 },
+      catalogRow: { id: 'svc-otp', service_key: 'one_time_pest_control', name: 'One-Time Pest', billing_type: 'one_time', pricing_type: 'variable' },
     })).toEqual({ status: 'ok', scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', callLogId: 'call-1' });
-    expect(oneTimeQuoted.serviceInserts[0].estimated_price).toBe(195);
-    expect(oneTimeQuoted.serviceInserts[0].service_address_state).toBe('FL');
-    expect(oneTimeQuoted.customerInserts[0].state).toBe('FL');
+    expect(oneTimeVariable.serviceInserts[0].estimated_price).toBeNull();
+    expect(oneTimeVariable.serviceInserts[0].create_invoice_on_complete).toBe(false);
+    expect(oneTimeVariable.serviceInserts[0].service_address_state).toBe('FL');
+    expect(oneTimeVariable.customerInserts[0].state).toBe('FL');
+    expect(mockLockSmsPhone).toHaveBeenCalled();
 
     const sameCallRetry = makeCommitDb({ capCount: 1, existingVisit: null, priorForCall: { id: 'ss-earlier-date' } });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: sameCallRetry.db, dateStr: '2026-12-12' })).toEqual({ status: 'duplicate' });

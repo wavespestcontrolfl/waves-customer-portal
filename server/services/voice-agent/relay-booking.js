@@ -288,7 +288,7 @@ function isAllowlistAddressValid(insertRow) {
   const street = String(insertRow?.service_address_line1 || '').trim();
   const rawZip = String(insertRow?.service_address_zip || '').trim();
   const zipMatch = rawZip.match(/^(\d{5})(?:-\d{4})?$/);
-  if (!street || !zipMatch) return false;
+  if (!/^\d+\s+\S/.test(street) || !zipMatch) return false;
   const zip = zipMatch[1];
   const state = String(insertRow?.service_address_state || 'FL').trim().toUpperCase();
   const city = String(insertRow?.service_address_city || '').trim();
@@ -299,22 +299,18 @@ function isAllowlistAddressValid(insertRow) {
     && !namesSharedZipWithoutCity({ city, zip });
 }
 
-function resolveAllowlistCatalogPrice(catalogRow, insertRow) {
+function resolveAllowlistCatalogPrice(catalogRow) {
   const { resolveCallBookingPrice, callBookingInvoiceOnComplete } = require('../call-booking-catalog');
   const row = catalogRow && catalogRow.service_key === 'rodent_trapping' && catalogRow.pricing_type !== 'fixed'
     ? { ...catalogRow, pricing_type: 'fixed' }
     : catalogRow;
-  const quoted = insertRow && Number.isFinite(Number(insertRow.estimated_price)) && Number(insertRow.estimated_price) > 0
-    ? Number(insertRow.estimated_price) : null;
-  const priceInfo = resolveCallBookingPrice({ quotedPrice: quoted, catalogRow: row });
+  const priceInfo = resolveCallBookingPrice({ quotedPrice: null, catalogRow: row });
   return { price: priceInfo.price, invoiceOnComplete: callBookingInvoiceOnComplete({ price: priceInfo.price, catalogRow: row }) };
 }
 
-function allowlistPriceAllowed(catalogRow, insertRow) {
-  const { price } = resolveAllowlistCatalogPrice(catalogRow, insertRow);
-  if (catalogRow.service_key === 'rodent_trapping') return price === 350;
-  if (catalogRow.service_key === 'one_time_pest_control') return Number.isFinite(price) && price > 0;
-  return true;
+function allowlistPriceAllowed(catalogRow) {
+  if (catalogRow.service_key !== 'rodent_trapping') return true;
+  return resolveAllowlistCatalogPrice(catalogRow).price === 350;
 }
 
 function allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty }) {
@@ -328,7 +324,7 @@ function allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty }
     && insertRow?.status === 'confirmed'
     && insertRow?.customer_confirmed === true
     && isAllowlistAddressValid(insertRow)
-    && allowlistPriceAllowed(catalogRow, insertRow);
+    && allowlistPriceAllowed(catalogRow);
 }
 
 async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap) {
@@ -378,6 +374,8 @@ async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allow
   const { toE164, isLikelyE164 } = require('../../utils/phone');
   const canonicalPhone = toE164(digits);
   if (!isLikelyE164(canonicalPhone)) return { status: 'missing_customer' };
+  const { lockSmsPhone } = require('../../utils/customer-comms-lock');
+  await lockSmsPhone(trx, canonicalPhone);
   const { KNOWN_CALLER_PHONE_COLS } = require('../../utils/known-caller-phone');
   const existing = await trx('customers').whereNull('deleted_at').where(function matchPhone() {
     for (const col of KNOWN_CALLER_PHONE_COLS) {
@@ -390,8 +388,10 @@ async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allow
   return inserted && inserted.id ? { customerId: inserted.id, created: true } : { status: 'missing_customer' };
 }
 
-function stampAllowlistDirectRow(insertRow, { catalogRow, callLogId }) {
-  const { price, invoiceOnComplete } = resolveAllowlistCatalogPrice(catalogRow, insertRow);
+function stampAllowlistDirectRow(insertRow, { catalogRow, callLogId, dateStr, windowStart }) {
+  const { price, invoiceOnComplete } = resolveAllowlistCatalogPrice(catalogRow);
+  insertRow.scheduled_date = dateStr;
+  insertRow.window_start = windowStart;
   insertRow.service_id = catalogRow.id;
   insertRow.service_type = catalogRow.name;
   insertRow.estimated_price = price;
@@ -596,7 +596,7 @@ async function commitVoiceBooking({
       const targetCustomerId = custRes.customerId;
       if (custRes.created) await lockCustomerComms(trx, targetCustomerId);
       insertRow.customer_id = targetCustomerId;
-      if (allowlistDirect) stampAllowlistDirectRow(insertRow, { catalogRow, callLogId });
+      if (allowlistDirect) stampAllowlistDirectRow(insertRow, { catalogRow, callLogId, dateStr, windowStart });
       const [created] = await trx('scheduled_services').insert(insertRow).returning('*');
       // Surface the pending request in the existing admin confirm queue — the
       // same outbound_booking_review card the office already works. Only
@@ -617,11 +617,11 @@ async function commitVoiceBooking({
       return { status: 'ok', scheduledServiceId: created && created.id, customerId: targetCustomerId, callLogId };
     });
   } catch (err) {
-    return handleCommitVoiceBookingError(err, { callLogId, customerId, dateStr, allowlistDirect });
+    return handleCommitVoiceBookingError(err, { callLogId, customerId, dateStr, redactErr: Boolean(allowlistDirect || allowlistCustomerData) });
   }
 }
 
-function handleCommitVoiceBookingError(err, { callLogId, customerId, dateStr, allowlistDirect }) {
+function handleCommitVoiceBookingError(err, { callLogId, customerId, dateStr, redactErr }) {
   if (err && err.code === VOICE_BOOKING_CARD_TAKEN) {
     logger.warn(
       `[voice-relay-booking] second booking on call ${callLogId} rolled back — `
@@ -633,7 +633,7 @@ function handleCommitVoiceBookingError(err, { callLogId, customerId, dateStr, al
     logger.warn(`[voice-relay-booking] ${dateStr} ${callLogId || ''} refused at the commit for customer ${customerId}: technician ${err.technicianId} outside_shift`);
     return { status: 'slot_taken' };
   }
-  const errDetail = allowlistDirect ? String(err?.code || err?.name || 'Error') : err.message;
+  const errDetail = redactErr ? String(err?.code || err?.name || 'Error') : err.message;
   logger.error(`[voice-relay-booking] commit failed for customer ${customerId} on ${dateStr}: ${errDetail}`);
   return { status: 'error' };
 }
