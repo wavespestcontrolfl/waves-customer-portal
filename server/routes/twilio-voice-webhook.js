@@ -2895,6 +2895,9 @@ function resolveSandboxAnswerMode(req) {
     if (relayCell || queryCell === '99') return { kind: 'relay_cell', cell: relayCell };
   }
   if (process.env.VOICE_SANDBOX_MENU_DEFAULT === 'true') return { kind: 'gather' };
+  if (process.env.VOICE_SANDBOX_V2_DEFAULT === 'true' && require('../config/feature-gates').voiceRealtimeV2Live()) {
+    return { kind: 'gpt_live', liveCell: { cell: '73', voice: 'marin', engine: 'realtime_v2' } };
+  }
   return { kind: 'gpt_live', liveCell: GPT_LIVE_DEFAULT_CELL };
 }
 
@@ -3020,7 +3023,7 @@ router.post('/relay-sandbox', async (req, res) => {
 // the per-call token ride as path segments of /ws/voice-live/.
 // =========================================================================
 const GPT_LIVE_COMPLETE_ACTION = '/api/webhooks/twilio/relay-sandbox/live-complete';
-const GPT_LIVE_CELLS = new Map([['71', 'marin'], ['72', 'delta']]);
+const GPT_LIVE_CELLS = new Map([['71', 'marin'], ['72', 'delta'], ['73', 'marin']]);
 const GPT_LIVE_DEFAULT_CELL = Object.freeze({ cell: '71', voice: 'marin' });
 const GPT_LIVE_TIME_LIMIT_S = 600;
 const GPT_LIVE_DEFAULT_MAX_USD = 5; // the owner's spend yes, 2026-11-19: $5 of OpenAI charges in all
@@ -3042,7 +3045,9 @@ const GPT_LIVE_UNCLAIMED_SQL = "(metadata->'gpt_live') IS NULL";
 
 function gptLiveCellFor(digits) {
   if (!GPT_LIVE_CELLS.has(digits)) return null;
-  if (!require('../config/feature-gates').voiceGptLiveTestLive()) return null;
+  const gates = require('../config/feature-gates');
+  if (!gates.voiceGptLiveTestLive()) return null;
+  if (digits === '73') return gates.voiceRealtimeV2Live() ? { cell: '73', voice: 'marin', engine: 'realtime_v2' } : null;
   return { cell: digits, voice: GPT_LIVE_CELLS.get(digits) };
 }
 
@@ -3077,7 +3082,7 @@ function gptLiveProdMonthlyMaxUsd() {
 // reservation. Returns false when the
 // reservation does not fit under the cap; a database error, or a call already
 // claimed, throws and the caller refuses the call (fail closed).
-async function reserveGptLiveCall(callSid, { cell, voice, token }) {
+async function reserveGptLiveCall(callSid, { cell, voice, engine = null, token }) {
   const { callTokenDigest } = require('../services/voice-agent/relay-protocol');
   const { PER_CALL_RESERVE_USD } = require('../services/voice-agent/live-bridge');
   return db.transaction(async (trx) => {
@@ -3101,7 +3106,7 @@ async function reserveGptLiveCall(callSid, { cell, voice, token }) {
       .returning('call_sid');
     if (!claimed || !claimed.length) throw new Error('call already claimed a GPT-Live reservation');
     // stream_token_sha256 binds the reservation to the one token issued here.
-    const stamp = { gpt_live: { cell, voice, started_at: new Date().toISOString(), reserved_usd: PER_CALL_RESERVE_USD, stream_token_sha256: callTokenDigest(token) } };
+    const stamp = { gpt_live: { cell, voice, ...(engine ? { engine } : {}), started_at: new Date().toISOString(), reserved_usd: PER_CALL_RESERVE_USD, stream_token_sha256: callTokenDigest(token) } };
     const updated = await trx('call_log')
       .where({ twilio_call_sid: callSid })
       .whereRaw(GPT_LIVE_UNCLAIMED_SQL)
@@ -3155,7 +3160,7 @@ async function claimOrReuseProductionLedgerRow(trx, { callSid, maxUsd, reserveUs
 // the initial <Gather> already reserved this CallSid), reuses an existing
 // unadmitted/unsettled reservation and rotates its stream token atomically.
 async function reserveGptLiveProductionCall(callSid, {
-  voice = 'marin', token, language = null, resetStatus = false, reuseUnadmitted = false,
+  voice = 'marin', engine = null, token, language = null, resetStatus = false, reuseUnadmitted = false,
 }) {
   const { callTokenDigest, INTERNAL_CALL_SOURCES } = require('../services/voice-agent/relay-protocol');
   const { PER_CALL_RESERVE_USD } = require('../services/voice-agent/live-bridge');
@@ -3173,6 +3178,7 @@ async function reserveGptLiveProductionCall(callSid, {
         started_at: new Date().toISOString(),
         reserved_usd: PER_CALL_RESERVE_USD,
         stream_token_sha256: callTokenDigest(token),
+        ...(engine ? { engine } : {}),
         ...(language ? { language } : {}),
       },
       ...(language === 'es' ? { caller_language: 'es' } : {}),
@@ -3213,7 +3219,8 @@ async function tryStartProductionGptLive({
   const { mintCallToken, LIVE_PROD_TOKEN_AUDIENCE } = require('../services/voice-agent/relay-protocol');
   const token = mintCallToken(callSid, { audience: LIVE_PROD_TOKEN_AUDIENCE });
   if (!token) return { ok: false, reason: 'no_token' };
-  const reservePromise = reserveGptLiveProductionCall(callSid, { voice: 'marin', token, language, resetStatus, reuseUnadmitted })
+  const engine = require('../config/feature-gates').voiceRealtimeV2Live() ? 'realtime_v2' : null;
+  const reservePromise = reserveGptLiveProductionCall(callSid, { voice: 'marin', engine, token, language, resetStatus, reuseUnadmitted })
     .catch((err) => {
       logger.warn(`[gpt-live-prod] reservation failed for ${maskSid(callSid)} code=${String((err && (err.code || err.name)) || 'error').replace(/[^\w.-]/g, '').slice(0, 32)}`);
       return false;
@@ -3293,7 +3300,7 @@ function gptLiveStreamXml(req, callSid, token, recordingXml = '') {
   return twiml.toString().replace('<Connect', `${recordingXml}<Connect`);
 }
 
-async function respondGptLiveCell(req, res, callSid, { cell, voice }, recordingXml = '') {
+async function respondGptLiveCell(req, res, callSid, { cell, voice, engine = null }, recordingXml = '') {
   if (!isRelayAttached()) {
     logger.warn(`[gpt-live] relay not attached — hanging up ${maskSid(callSid)}`);
     return gptLiveSayAndHangup(res, 'The voice relay is not attached on this deploy. Goodbye.');
@@ -3303,7 +3310,7 @@ async function respondGptLiveCell(req, res, callSid, { cell, voice }, recordingX
     const { mintCallToken, LIVE_TOKEN_AUDIENCE } = require('../services/voice-agent/relay-protocol');
     const token = mintCallToken(callSid, { audience: LIVE_TOKEN_AUDIENCE });
     if (!token) throw new Error('no call token (VOICE_RELAY_WS_SECRET unset)');
-    if (!(await reserveGptLiveCall(callSid, { cell, voice, token }))) {
+    if (!(await reserveGptLiveCall(callSid, { cell, voice, engine, token }))) {
       logger.warn(`[gpt-live] budget used up — refused ${maskSid(callSid)} cell ${cell}`);
       return gptLiveSayAndHangup(res, 'The GPT-Live test budget is used up. Goodbye.');
     }
@@ -5397,6 +5404,8 @@ router._test = {
   isLiveEndpoint,
   gptLiveProdMonthlyMaxUsd,
   reserveGptLiveProductionCall,
+  gptLiveCellFor,
+  resolveSandboxAnswerMode,
 };
 
 module.exports = router;
