@@ -95,8 +95,10 @@ function isPrivateIp(ip) {
   return true;
 }
 
+const PDF_MAGIC = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d]);
+
 function isPdfBuffer(buf) {
-  return Buffer.isBuffer(buf) && buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
+  return Buffer.isBuffer(buf) && buf.length >= PDF_MAGIC.length && PDF_MAGIC.equals(buf.subarray(0, PDF_MAGIC.length));
 }
 
 function parseEstimateJson(raw) {
@@ -138,14 +140,23 @@ function collectPreSlabProductHints(data, hints) {
 }
 
 function collectLineItemHints(data, hints) {
-  const lists = [data.engineResult?.lineItems, data.proposal?.lineItems, data.lineItems];
+  const lists = [
+    data.engineResult?.lineItems,
+    data.result?.lineItems,
+    data.result?.oneTime?.items,
+    data.result?.oneTime?.specItems,
+    data.engineResult?.oneTime?.items,
+    data.engineResult?.oneTime?.specItems,
+    data.proposal?.lineItems,
+    data.lineItems,
+  ];
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
-      addHintName(hints, item.product);
-      addHintName(hints, item.productName);
-      addHintName(hints, item.chemical);
+      for (const field of [item.product, item.productName, item.productLabel, item.productKey, item.chemical]) {
+        addHintName(hints, field);
+      }
     }
   }
 }
@@ -414,6 +425,7 @@ function requestRemoteOnce(urlObj, hostname, pinned, { requestImpl, maxBytes, de
     const fail = (err) => finish(() => reject(err));
     const req = reqFn(urlObj, {
       method: 'GET',
+      agent: false,
       timeout: remainingMs,
       servername: hostname,
       headers: {

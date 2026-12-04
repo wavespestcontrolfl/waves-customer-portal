@@ -2055,7 +2055,10 @@ async function sendEstimateHandler(req, res, next) {
       customerEmail: estimate.customer_email,
     });
     const parsedDocsBinding = parseProductDocsBinding(req.body?.productDocs);
-    const bindingDocs = parsedDocsBinding.ok ? parsedDocsBinding.items : [];
+    if (!parsedDocsBinding.ok) {
+      return res.status(400).json({ error: parsedDocsBinding.error, code: 'INVALID_PRODUCT_DOCS' });
+    }
+    const bindingDocs = parsedDocsBinding.items;
     const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);

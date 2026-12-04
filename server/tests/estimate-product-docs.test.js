@@ -476,7 +476,10 @@ describe('estimate-product-docs service', () => {
       { requestImpl, lookupImpl: publicLookup },
     );
     expect(pdfBuf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(requestImpl.mock.calls[0][1].agent).toBe(false);
     expect(requestImpl.mock.calls[0][1].servername).toBe('assets.syngentapmp.com');
+
+    expect(_private.isPdfBuffer(Buffer.from([0xa5, 0x50, 0x44, 0x46, 0x2d, 0x31]))).toBe(false);
     const pinnedRes = await new Promise((resolve) => {
       requestImpl.mock.calls[0][1].lookup('assets.syngentapmp.com', { all: true }, (_e, addrs) => resolve(addrs));
     });
@@ -798,5 +801,33 @@ describe('admin-estimates product docs routes', () => {
       [sibling],
     )).rejects.toThrow('transient db outage');
     expect(mutations.some((m) => m.table === 'estimates' && m.patch.status === 'draft')).toBe(true);
+  });
+
+  test('listCatalogProductDocs reads productKey/productLabel from stored oneTime.items and rejects malformed productDocs before no-doc replay', async () => {
+    const oneTimeEstimate = {
+      ...estimateRow,
+      service_interest: null,
+      estimate_data: {
+        result: {
+          oneTime: { items: [{ service: 'custom', productKey: 'termidor_sc', productLabel: 'Termidor SC' }] },
+        },
+      },
+    };
+    const listed = await listCatalogProductDocs(makeFakeDb(), oneTimeEstimate);
+    expect(listed.products.find((p) => p.id === ID_TERMIDOR).suggested).toBe(true);
+
+    const noDocSend = await invokeRoute('/:id/send', 'post', {
+      sendMethod: 'email',
+      idempotencyKey: 'no-docs-key',
+    });
+    expect(noDocSend.statusCode).toBe(200);
+
+    const badReplay = await invokeRoute('/:id/send', 'post', {
+      sendMethod: 'email',
+      idempotencyKey: 'no-docs-key',
+      productDocs: 'bad-shape',
+    });
+    expect(badReplay.statusCode).toBe(400);
+    expect(badReplay.body.code).toBe('INVALID_PRODUCT_DOCS');
   });
 });
