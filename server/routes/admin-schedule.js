@@ -51,12 +51,15 @@ const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
 const { isAreaAddOnCatalogKey } = require('../services/pricing-engine/constants');
+const NON_CHEMICAL_LAWN_SERVICE_KEYS = new Set(require('../../shared/non-chemical-lawn-keys.json'));
 
-// An area add-on (GATE_AREA_ADDONS) is generic one-time work: its completion
-// profile is lawn care or pest control by family, but it is never the lawn
-// Fast Complete sheet or the pest report flow.
+// An area add-on (GATE_AREA_ADDONS) is generic one-time work, and non-chemical
+// mechanical/soil-test lawn jobs (dethatching, plugging, top dressing, soil
+// test) stay on the full form rather than the chemical lawn Fast Complete sheet.
 function lawnFastCompleteOffered(completionProfile) {
-  return lawnFastCompleteLive() && !isAreaAddOnCatalogKey(completionProfile?.serviceKey);
+  return lawnFastCompleteLive()
+    && !isAreaAddOnCatalogKey(completionProfile?.serviceKey)
+    && !NON_CHEMICAL_LAWN_SERVICE_KEYS.has(String(completionProfile?.serviceKey || ''));
 }
 // A visit that carries an attached area add-on row (a same-trip add-on rides a normal
 // pest or lawn visit as a scheduled_service_addons row) has work the lightweight flows
