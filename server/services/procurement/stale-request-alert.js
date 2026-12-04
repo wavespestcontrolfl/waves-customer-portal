@@ -94,6 +94,7 @@ async function syncStaleRequestAlerts({ knex = require('../../models/db'), now =
   const standing = await episodes.openAdminAlertKeys(knex, KEY_PREFIX);
   const gone = standing.filter((k) => !live.has(k));
   const closed = gone.length ? Number(await episodes.closeAdminAlertKeys(knex, gone, 'request_closed', { now, resolution: 'Cleared: the restock request is closed' })) || 0 : 0;
+  await require('./red-tags').retryOpenRedTagBells({ conn: knex, notify });
   if (errors.length) throw Object.assign(new Error(`Stale restock alerts: ${errors.join('; ')}`), { result: { stale: live.size, closed } });
   return { stale: live.size, closed };
 }

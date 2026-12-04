@@ -152,4 +152,42 @@ describe('admin-inventory red-tags route auth', () => {
       expect(patchRes.status).toBe(200);
     });
   });
+
+  test('projectTechRestockRequest redacts cross-truck red-tag metadata and vendor details', () => {
+    const projected = inventoryRouter._test.projectTechRestockRequest({
+      id: 'req-1',
+      product_id: 'prod-1',
+      red_tag_id: 'tag-1',
+      status: 'open',
+      priority: 'normal',
+      requested_quantity: 1,
+      unit: 'gal',
+      current_stock: 2,
+      vendor: 'SiteOne',
+      reason: 'Red-tag spare container opened — restock queued',
+      source: 'red_tag',
+      created_by: 'tech-other',
+      created_by_name: 'Other Tech',
+      metadata: { tagCode: 'T1-CROSSCHECK-1', branchLabel: 'SiteOne #9', maxUnitPriceCents: 3500 },
+      created_at: '2026-12-03T15:00:00Z',
+      updated_at: '2026-12-03T15:00:00Z',
+    });
+    expect(projected).toEqual({
+      id: 'req-1',
+      product_id: 'prod-1',
+      status: 'open',
+      priority: 'normal',
+      requested_quantity: 1,
+      unit: 'gal',
+      current_stock: 2,
+      reason: 'Red-tag spare container opened — restock queued',
+      source: 'red_tag',
+      created_at: '2026-12-03T15:00:00Z',
+      updated_at: '2026-12-03T15:00:00Z',
+    });
+    expect(projected.metadata).toBeUndefined();
+    expect(projected.vendor).toBeUndefined();
+    expect(projected.red_tag_id).toBeUndefined();
+    expect(projected.created_by_name).toBeUndefined();
+  });
 });

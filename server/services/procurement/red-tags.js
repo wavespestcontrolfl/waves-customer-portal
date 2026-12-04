@@ -1,21 +1,13 @@
-/**
- * procurement/red-tags.js — whole-container Red-Tag Two-Bin truck replenishment
- * foundation (owner 2026-12-03: "this need to be automatic, do red tag").
- *
- * Decouples truck bottle restocking from fractional-ounce stock balances:
- * each sealed spare slot on a truck holds one permanent physical red tag
- * (`tag_code`). Pulling the tag (strictly POST, never on GET) transitions
- * `on_bottle -> pulled`, inserts ONE `product_restock_requests` row keyed by
- * `red_tag_id` (enforced by partial unique index), and rings ONE buy alert.
- * Re-scanning while live is an idempotent no-op. Re-scanning within 5 days of
- * a recent pickup requires explicit cooldown confirmation.
- */
+/** procurement/red-tags.js — Red-Tag Two-Bin whole-container truck replenishment. */
 const db = require('../../models/db');
 const logger = require('../logger');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
 const { LIVE_RESTOCK_STATUSES, findLiveRestockRequest } = require('./live-restock-request');
 const { fitAction } = require('../admin-alert-names');
 const { cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
+const { restockMeta } = require('../inventory-restock-queue');
+const { raiseOn } = require('./weekly-buy-alert');
+
 const { raiserFor } = require('../admin-alert-injected');
 
 const RED_TAG_SOURCE = 'red_tag';
@@ -144,11 +136,7 @@ function cooldownInfo(lastDoneAt, now) {
   if (!lastDoneAt) return { cooldownActive: false, lastPickedUpAt: null };
   const ts = new Date(lastDoneAt).getTime();
   if (!Number.isFinite(ts)) return { cooldownActive: false, lastPickedUpAt: null };
-  const elapsed = now.getTime() - ts;
-  return {
-    cooldownActive: elapsed >= 0 && elapsed < COOLDOWN_MS,
-    lastPickedUpAt: new Date(ts).toISOString(),
-  };
+  return { cooldownActive: now.getTime() - ts < COOLDOWN_MS, lastPickedUpAt: new Date(ts).toISOString() };
 }
 
 async function latestClosedRequestAt(conn, redTagId) {
@@ -306,12 +294,14 @@ async function updateRedTag({ conn = db, id, input = {}, now = new Date() } = {}
   return projectTag(row, { isAdmin: true });
 }
 
-async function ringPullBell({ notify, tag, request, productName, techName, vendorName }) {
-  const unitText = String(tag.pack_unit || '').replace(/_/g, ' ');
-  const pack = (tag.pack_label || `${Number(tag.pack_quantity)} ${unitText}`).replace(/_/g, ' ');
-  const where = (tag.branch_label || vendorName || 'preferred supplier').replace(/_/g, ' ');
-  const detail = `Red tag ${tag.tag_code} pulled for ${techName || 'truck'}: reorder 1 x ${pack} of ${productName} from ${where}.`;
-  const rawWhy = `${techName || 'Tech'} opened the spare (${pack}); order from ${where}.`;
+async function ringPullBell({ notify, request, productName }) {
+  const m = restockMeta(request.metadata);
+  const unitText = String(request.unit || '').replace(/_/g, ' ');
+  const pack = (m.packLabel || `${Number(request.requested_quantity)} ${unitText}`).replace(/_/g, ' ');
+  const where = (m.branchLabel || request.vendor || 'preferred supplier').replace(/_/g, ' ');
+  const who = m.technicianName || 'truck';
+  const detail = `Red tag ${m.tagCode || request.red_tag_id} pulled for ${who}: reorder 1 x ${pack} of ${productName} from ${where}.`;
+  const rawWhy = `${m.technicianName || 'Tech'} opened the spare (${pack}); order from ${where}.`;
   return raiserFor(notify)('system', {
     area: 'Inventory',
     action: fitAction('Inventory', productName, [(n) => `restock ${n} (red tag)`, (n) => `restock ${n}`]),
@@ -327,10 +317,10 @@ async function ringPullBell({ notify, tag, request, productName, techName, vendo
     detail,
     metadata: {
       restockRequestId: request.id,
-      redTagId: tag.id,
-      tagCode: tag.tag_code,
-      productId: tag.product_id,
-      technicianId: tag.technician_id,
+      redTagId: request.red_tag_id || m.redTagId || null,
+      tagCode: m.tagCode || null,
+      productId: request.product_id,
+      technicianId: m.technicianId || null,
     },
   });
 }
@@ -345,42 +335,20 @@ function buildRestockMetadata({ tag, tech, activeVendor }) {
     branchStoreId: tag.branch_store_id || null,
     branchLabel: tag.branch_label || tech?.supply_store || null,
     packLabel: tag.pack_label || null,
-    maxUnitPriceCents: tag.max_unit_price_cents != null ? Number(tag.max_unit_price_cents) : null,
-    autoOrderEligible: Boolean(tag.auto_order_eligible),
   };
 }
 
 function buildRestockPayload({ tag, product, tech, activeVendor, actor, now }) {
-  const packText = tag.pack_label || `${Number(tag.pack_quantity)} ${tag.pack_unit}`;
   return {
-    product_id: tag.product_id,
-    red_tag_id: tag.id,
-    status: 'open',
-    priority: 'normal',
-    requested_quantity: Number(tag.pack_quantity),
-    unit: tag.pack_unit,
+    product_id: tag.product_id, red_tag_id: tag.id, status: 'open', priority: 'normal',
+    requested_quantity: Number(tag.pack_quantity), unit: tag.pack_unit,
     current_stock: product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null,
     vendor: activeVendor?.name || null,
-    reason: `Red tag pulled (${tag.tag_code}): ${packText} for ${tech?.name || 'technician'}`,
+    reason: 'Red-tag spare container opened — restock queued',
     source: RED_TAG_SOURCE,
-    created_by: actor?.technicianId || null,
-    created_by_name: actor?.name || 'Red Tag',
+    created_by: actor?.technicianId || null, created_by_name: actor?.name || 'Red Tag',
     metadata: buildRestockMetadata({ tag, tech, activeVendor }),
-    created_at: now,
-    updated_at: now,
-  };
-}
-
-async function loadBellMeta(trx, tag) {
-  const [product, tech, vendor] = await Promise.all([
-    trx('products_catalog').where({ id: tag.product_id }).first('name'),
-    trx('technicians').where({ id: tag.technician_id }).first('name'),
-    tag.vendor_id ? trx('vendors').where({ id: tag.vendor_id }).first('name', 'active') : Promise.resolve(null),
-  ]);
-  return {
-    productName: product?.name || 'Product',
-    techName: tech?.name || null,
-    vendorName: vendor && vendor.active !== false ? vendor.name : null,
+    created_at: now, updated_at: now,
   };
 }
 
@@ -398,13 +366,28 @@ async function loadPullContext(trx, tag) {
 async function handleLiveTagRequest(trx, tag, live, now) {
   const syncedState = live.status === 'ordered' ? 'ordered' : 'pulled';
   if (tag.state !== syncedState) await trx('red_tags').where({ id: tag.id }).update({ state: syncedState, updated_at: now });
-  if (live.status !== 'open') return { status: 'already_queued', retryBell: false, tagId: tag.id, request: live };
-  const bellMeta = await loadBellMeta(trx, tag);
-  return { status: 'already_queued', retryBell: true, tagId: tag.id, tag, request: live, ...bellMeta };
+  return { status: 'already_queued', retryBell: live.status === 'open', tagId: tag.id, request: live };
+}
+
+async function deliverOpenRedTagBell({ conn = db, requestId, notify = null }) {
+  return conn.transaction(async (trx) => {
+    const req = await trx('product_restock_requests').where({ id: requestId }).forUpdate().first();
+    if (!req || req.status !== 'open' || req.source !== RED_TAG_SOURCE) return false;
+    const prod = await trx('products_catalog').where({ id: req.product_id }).first('name');
+    await ringPullBell({ notify: notify || raiseOn(trx), request: req, productName: prod?.name || 'Product' });
+    return true;
+  });
 }
 
 async function assertProductClearToBuy(trx, tag, checkLiveAutoOrder) {
-  await checkLiveAutoOrder(trx, tag.product_id);
+  try {
+    await checkLiveAutoOrder(trx, tag.product_id);
+  } catch (err) {
+    if (err?.code === 'auto_order_live') {
+      throw opError(409, 'auto_order_live', 'An order for this product is already in progress — check the Restock tab before ordering more.');
+    }
+    throw err;
+  }
   const existingProductReq = await findLiveRestockRequest(trx, tag.product_id);
   if (existingProductReq && existingProductReq.red_tag_id !== tag.id) {
     throw opError(409, 'live_request_exists', 'A restock request for this product is already open or ordered — check the Restock tab before ordering more.');
@@ -417,10 +400,11 @@ async function runPullTransaction(trx, { code, actor, confirmCooldown, now, chec
   assertTagAccess(tag, actor);
   if (tag.active === false) throw opError(400, 'tag_inactive', 'This red tag is inactive.');
 
+  const effectiveNow = now || new Date();
   const live = await trx('product_restock_requests').where({ red_tag_id: tag.id }).whereIn('status', LIVE_RESTOCK_STATUSES).first();
-  if (live) return handleLiveTagRequest(trx, tag, live, now);
+  if (live) return handleLiveTagRequest(trx, tag, live, effectiveNow);
 
-  const cd = cooldownInfo(await latestDoneAt(trx, tag), now);
+  const cd = cooldownInfo(await latestDoneAt(trx, tag), effectiveNow);
   if (cd.cooldownActive && !confirmCooldown) {
     return { status: 'needs_cooldown_confirm', tagId: tag.id, lastPickedUpAt: cd.lastPickedUpAt };
   }
@@ -428,7 +412,7 @@ async function runPullTransaction(trx, { code, actor, confirmCooldown, now, chec
   const { product, tech, activeVendor } = await loadPullContext(trx, tag);
   await assertProductClearToBuy(trx, tag, checkLiveAutoOrder);
   const inserted = await trx('product_restock_requests')
-    .insert(buildRestockPayload({ tag, product, tech, activeVendor, actor, now }))
+    .insert(buildRestockPayload({ tag, product, tech, activeVendor, actor, now: effectiveNow }))
     .onConflict(trx.raw("(red_tag_id) WHERE status IN ('open', 'ordered') AND red_tag_id IS NOT NULL"))
     .ignore()
     .returning('*');
@@ -436,22 +420,22 @@ async function runPullTransaction(trx, { code, actor, confirmCooldown, now, chec
   const request = inserted?.[0];
   if (!request) {
     const concurrent = await trx('product_restock_requests').where({ red_tag_id: tag.id }).whereIn('status', LIVE_RESTOCK_STATUSES).first();
-    return concurrent ? handleLiveTagRequest(trx, tag, concurrent, now) : { status: 'already_queued', retryBell: false, tagId: tag.id, request: null };
+    return concurrent ? handleLiveTagRequest(trx, tag, concurrent, effectiveNow) : { status: 'already_queued', retryBell: false, tagId: tag.id, request: null };
   }
 
-  await trx('red_tags').where({ id: tag.id }).update({ state: 'pulled', last_pulled_at: now, updated_at: now });
-  return { status: 'pulled', retryBell: false, tagId: tag.id, tag, request, productName: product.name, techName: tech?.name || null, vendorName: activeVendor?.name || null };
+  await trx('red_tags').where({ id: tag.id }).update({ state: 'pulled', last_pulled_at: effectiveNow, updated_at: effectiveNow });
+  return { status: 'pulled', retryBell: false, tagId: tag.id, request };
 }
 
-async function pullRedTag({ conn = db, tagCode, actor, confirmCooldown = false, notify = null, now = new Date(), checkLiveAutoOrder = null } = {}) {
+async function pullRedTag({ conn = db, tagCode, actor, confirmCooldown = false, notify = null, now = null, checkLiveAutoOrder = null } = {}) {
   const code = normalizeTagCode(tagCode);
   const admin = isAdminActor(actor);
   const liveOrderGuard = checkLiveAutoOrder || require('./order-dispatch').assertNoLiveAutoOrder;
   const txResult = await conn.transaction((trx) => runPullTransaction(trx, { code, actor, confirmCooldown, now, checkLiveAutoOrder: liveOrderGuard }));
 
-  if (txResult.status === 'pulled' || txResult.retryBell) {
+  if ((txResult.status === 'pulled' || txResult.retryBell) && txResult.request?.id) {
     try {
-      await ringPullBell({ notify, ...txResult });
+      await deliverOpenRedTagBell({ conn, requestId: txResult.request.id, notify });
     } catch (err) {
       logger.error(`[red-tags] pull bell failed for ${code}: ${err.message}`);
     }
@@ -459,22 +443,22 @@ async function pullRedTag({ conn = db, tagCode, actor, confirmCooldown = false, 
 
   const fresh = await baseTagQuery(conn).where('rt.id', txResult.tagId).first();
   return {
-    status: txResult.status,
-    alreadyQueued: txResult.status === 'already_queued',
-    needsCooldownConfirm: txResult.status === 'needs_cooldown_confirm',
-    lastPickedUpAt: txResult.lastPickedUpAt || null,
-    tag: projectTag(fresh, { isAdmin: admin }),
-    requestId: txResult.request?.id || fresh?.active_request_id || null,
+    status: txResult.status, alreadyQueued: txResult.status === 'already_queued',
+    needsCooldownConfirm: txResult.status === 'needs_cooldown_confirm', lastPickedUpAt: txResult.lastPickedUpAt || null,
+    tag: projectTag(fresh, { isAdmin: admin }), requestId: txResult.request?.id || fresh?.active_request_id || null,
   };
 }
 
-module.exports = {
-  RED_TAG_SOURCE,
-  COOLDOWN_DAYS,
-  normalizeTagCode,
-  listRedTags,
-  getRedTagByCode,
-  createRedTag,
-  updateRedTag,
-  pullRedTag,
-};
+async function retryOpenRedTagBells({ conn = db, notify = null } = {}) {
+  if (typeof conn?.schema?.hasTable !== 'function' || !(await conn.schema.hasTable('red_tags'))) return 0;
+  const rows = await conn('product_restock_requests').where({ source: RED_TAG_SOURCE, status: 'open' }).select('id');
+  let retried = 0;
+  for (const row of rows) {
+    try {
+      if (await deliverOpenRedTagBell({ conn, requestId: row.id, notify })) retried += 1;
+    } catch (err) { logger.error(`[red-tags] retry bell failed for request ${row.id}: ${err.message}`); }
+  }
+  return retried;
+}
+
+module.exports = { RED_TAG_SOURCE, COOLDOWN_DAYS, normalizeTagCode, listRedTags, getRedTagByCode, createRedTag, updateRedTag, pullRedTag, retryOpenRedTagBells };

@@ -3075,6 +3075,15 @@ router.get('/waveguard-forecast', async (req, res, next) => {
 // A technician's request may ask for at most this many standard packs.
 const TECH_RESTOCK_MAX_PACKS = 20;
 
+function projectTechRestockRequest(row) {
+  if (!row) return null;
+  return {
+    id: row.id, product_id: row.product_id, status: row.status, priority: row.priority,
+    requested_quantity: row.requested_quantity, unit: row.unit, current_stock: row.current_stock,
+    reason: row.reason, source: row.source, created_at: row.created_at, updated_at: row.updated_at,
+  };
+}
+
 // POST /waveguard-forecast/:productId/restock-request — save projected demand.
 router.post('/waveguard-forecast/:productId/restock-request', async (req, res, next) => {
   try {
@@ -3118,7 +3127,7 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
         priority: 'high', allowDuplicate: false,
         reason: `Job card: ${standard.name} (visit ${visitId.slice(0, 8)})`,
       }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'waveguard_inventory_forecast' });
-      return res.json({ success: true, existing: result.existing, restockRequest: result.restockRequest });
+      return res.json({ success: true, existing: result.existing, restockRequest: projectTechRestockRequest(result.restockRequest) });
     }
     const result = await inventoryOperations.createRestockRequest(req.params.productId, {
       requestedQuantity: body.requestedQuantity, unit: body.unit, reason: body.reason,
@@ -4478,6 +4487,7 @@ router._test = {
   approvedPerOzFields,
   scoreVendorRows,
   snapshotPricingFields,
+  projectTechRestockRequest,
 };
 
 // The ONE best-price writer (codex #3465 r2 P1): every approval surface —

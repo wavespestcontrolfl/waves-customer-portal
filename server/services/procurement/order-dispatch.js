@@ -499,6 +499,12 @@ async function hasLiveSkuOrderForRequest(conn, requestId, requestRow = null) {
 }
 
 async function settleRequestLedgerBells(trx, requestId, { preserveOutstanding = false } = {}) {
+  const redTagReq = await trx('product_restock_requests').where({ id: requestId, source: 'red_tag' }).first('id');
+  if (redTagReq) {
+    await require('../notification-service')._private.openToCloser(
+      trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`red-tag-pull:${requestId}`]), 'procurement',
+    ).update(require('../notification-service')._private.doneColumns({ by: 'procurement', resolution: 'The restock request was handled', keepExisting: true, conn: trx }));
+  }
   const row = await trx('vendor_orders')
     .where({ restock_request_id: requestId })
     .forUpdate()

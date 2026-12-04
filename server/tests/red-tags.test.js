@@ -114,6 +114,7 @@ function createFakeKnex(seed = {}) {
 
   const knex = (t) => builder(t);
   knex.raw = (sql) => sql;
+  knex.schema = { hasTable: async () => true };
   knex.transaction = async (fn) => fn(knex);
   knex._tables = tables;
   return knex;
@@ -159,10 +160,12 @@ describe('procurement/red-tags', () => {
       ],
     });
     const delivered = new Map();
+    const seenKeys = [];
     let failFirst = true;
-    const notify = async (opts) => {
+    const notify = async (_category, _title, _message, opts) => {
       if (failFirst) { failFirst = false; throw new Error('bell store down'); }
-      if (!delivered.has(opts.dedupeKey)) delivered.set(opts.dedupeKey, opts);
+      seenKeys.push(opts?.dedupeKey);
+      if (!delivered.has(opts?.dedupeKey)) delivered.set(opts?.dedupeKey, opts);
       return { id: 'notif-1' };
     };
 
@@ -184,7 +187,10 @@ describe('procurement/red-tags', () => {
       product_id: PROD_1,
       requested_quantity: 1,
       unit: 'gal',
+      reason: 'Red-tag spare container opened — restock queued',
     });
+    expect(conn._tables.product_restock_requests[0].reason).not.toContain('T2-CROSSCHECK-1');
+    expect(conn._tables.product_restock_requests[0].reason).not.toContain('Tech One');
     expect(delivered.size).toBe(0);
 
     const retry = await redTags.pullRedTag({
@@ -199,6 +205,18 @@ describe('procurement/red-tags', () => {
     expect(retry.alreadyQueued).toBe(true);
     expect(conn._tables.product_restock_requests).toHaveLength(1);
     expect(delivered.size).toBe(1);
+    expect(seenKeys).toEqual([`red-tag-pull:${REQ_ID}`]);
+
+    await redTags.pullRedTag({
+      conn,
+      tagCode: 'T2-CROSSCHECK-1',
+      actor: { techRole: 'technician', technicianId: TECH_A, name: 'Tech One' },
+      notify,
+      checkLiveAutoOrder: noLiveOrder,
+      now: new Date('2026-12-03T15:10:00Z'),
+    });
+    expect(delivered.size).toBe(1);
+    expect(seenKeys).toEqual([`red-tag-pull:${REQ_ID}`, `red-tag-pull:${REQ_ID}`]);
   });
 
   test('pullRedTag blocks duplicate purchase when a live automatic order or sibling restock request exists', async () => {
@@ -210,7 +228,7 @@ describe('procurement/red-tags', () => {
     const bells = [];
     const notify = async (opts) => { bells.push(opts); return { id: 'notif-x' }; };
     const liveOrderError = async () => {
-      throw Object.assign(new Error('Auto order in flight'), { statusCode: 409, code: 'auto_order_live' });
+      throw Object.assign(new Error('An automatic SiteOne order is already out'), { statusCode: 409, code: 'auto_order_live' });
     };
 
     await expect(redTags.pullRedTag({
@@ -219,7 +237,7 @@ describe('procurement/red-tags', () => {
       actor: { techRole: 'technician', technicianId: TECH_A, name: 'Tech One' },
       notify,
       checkLiveAutoOrder: liveOrderError,
-    })).rejects.toMatchObject({ statusCode: 409, code: 'auto_order_live' });
+    })).rejects.toMatchObject({ status: 409, statusCode: 409, code: 'auto_order_live', isOperational: true });
     expect(connAuto._tables.product_restock_requests).toHaveLength(0);
     expect(bells).toHaveLength(0);
 
@@ -346,5 +364,36 @@ describe('procurement/red-tags', () => {
     });
     expect(blocked.needsCooldownConfirm).toBe(true);
     expect(blocked.lastPickedUpAt).toBe('2026-12-01T12:00:00.000Z');
+
+    const concurrentRearm = await redTags.pullRedTag({
+      conn,
+      tagCode: 'T2-TAURUS-1',
+      actor: { techRole: 'technician', technicianId: TECH_A, name: 'Tech One' },
+      checkLiveAutoOrder: noLiveOrder,
+      now: new Date('2026-12-01T11:59:59Z'),
+    });
+    expect(concurrentRearm.needsCooldownConfirm).toBe(true);
+  });
+
+  test('retryOpenRedTagBells builds alerts from the saved restock request and skips closed rows', async () => {
+    const conn = createFakeKnex({
+      red_tags: [
+        { id: TAG_ID, tag_code: 'T2-CROSSCHECK-1', technician_id: TECH_A, product_id: PROD_1, branch_label: 'Edited Branch #999', pack_quantity: 5, pack_unit: 'gal', pack_label: '5 gal drum', state: 'pulled', active: true },
+      ],
+      product_restock_requests: [
+        { id: REQ_ID, red_tag_id: TAG_ID, product_id: PROD_1, status: 'open', source: 'red_tag', requested_quantity: 1, unit: 'gal', vendor: 'SiteOne', metadata: { redTagId: TAG_ID, tagCode: 'T2-CROSSCHECK-1', technicianId: TECH_A, technicianName: 'Tech One', branchLabel: 'SiteOne Sarasota #9', packLabel: '1 gal jug' } },
+        { id: '88888888-8888-4888-8888-888888888888', red_tag_id: TAG_ID, product_id: PROD_1, status: 'ordered', source: 'red_tag', requested_quantity: 1, unit: 'gal', vendor: 'SiteOne', metadata: { tagCode: 'T2-CROSSCHECK-1' } },
+      ],
+    });
+    const sent = [];
+    const notify = async (_cat, _title, body, opts) => { sent.push({ body, opts }); return { id: 'notif-retry' }; };
+
+    const count = await redTags.retryOpenRedTagBells({ conn, notify });
+    expect(count).toBe(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].opts.dedupeKey).toBe(`red-tag-pull:${REQ_ID}`);
+    expect(sent[0].body).toContain('1 gal jug');
+    expect(sent[0].body).toContain('SiteOne Sarasota #9');
+    expect(sent[0].body).not.toContain('Edited Branch #999');
   });
 });
