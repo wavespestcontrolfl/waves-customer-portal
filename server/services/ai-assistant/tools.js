@@ -172,6 +172,30 @@ const OFFER_RESERVICE_TOOL = {
     additionalProperties: false,
   },
 };
+const UPDATE_ACCESS_CODE_TOOL = {
+  name: 'update_access_code',
+  description: 'Save or update a gate, garage, or lockbox code for the customer\'s property. Call this when the customer gives a new or updated access code in chat. For customers with more than one active home, omit property_id if they did not name which home — the tool will return their homes so you can ask them to pick one first.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      code_type: {
+        type: 'string',
+        enum: ['neighborhood_gate', 'property_gate', 'garage', 'lockbox'],
+        description: 'Which access point this code opens: neighborhood_gate (community/HOA gate), property_gate (private driveway/side gate), garage, or lockbox.',
+      },
+      code: {
+        type: 'string',
+        description: 'The access code exactly as the customer typed it (e.g. "#4821" or "1973").',
+      },
+      property_id: {
+        type: 'string',
+        description: 'Optional property UUID when the customer has multiple active homes and named which home.',
+      },
+    },
+    required: ['code_type', 'code'],
+    additionalProperties: false,
+  },
+};
 // An email change is a confirmed hand-off (owner ruling 2026-10-02). The chat
 // reads the new address back, and the confirmed address goes to the office on
 // one bell beside the address on file; staff make the change. Nothing here
@@ -198,6 +222,7 @@ function portalToolsFor({ payments = false, reservice = false, emailChange = tru
     ...PORTAL_TOOLS.slice(0, 4),
     ...(payments ? [SHOW_RECENT_PAYMENTS_TOOL] : []),
     GET_RECENT_VISITS_TOOL,
+    UPDATE_ACCESS_CODE_TOOL,
     ...(reservice ? [OFFER_RESERVICE_TOOL] : []),
     ...(emailChange ? [REQUEST_EMAIL_CHANGE_TOOL] : []),
     ...(open ? [portalOpen.REQUEST_QUOTE_TOOL, portalOpen.REQUEST_MOVE_TOOL] : []),
@@ -211,7 +236,7 @@ const THREAD_TOOLS = [TOOLS[0], threadLane.RESCHEDULE_TOOL, threadLane.STAY_SILE
 // The same four for the office-hours turn (GATE_PORTAL_MESSAGES_DAY_AI): only stay_silent's description differs.
 const THREAD_DAY_TOOLS = THREAD_TOOLS.map((tool) => (tool === threadLane.STAY_SILENT_TOOL ? threadLane.STAY_SILENT_DAY_TOOL : tool));
 
-const CUSTOMER_SCOPED_TOOLS = new Set(['get_upcoming_services', 'offer_reschedule_link', 'show_recent_payments', 'get_recent_visits', 'offer_reservice', 'request_email_change', 'request_quote', 'request_move']);
+const CUSTOMER_SCOPED_TOOLS = new Set(['get_upcoming_services', 'offer_reschedule_link', 'show_recent_payments', 'get_recent_visits', 'update_access_code', 'offer_reservice', 'request_email_change', 'request_quote', 'request_move']);
 const TOOL_CANCELLATION_CODES = new Set(['PORTAL_CHAT_DEADLINE', 'ABORT_ERR', '57014']);
 const TOOL_CANCELLATION_NAMES = new Set(['AbortError', 'KnexTimeoutError']);
 
@@ -226,6 +251,7 @@ const TOOL_EXECUTORS = new Map([
   ['open_portal_section', ({ input, actions, turn }) => openPortalSection(input.section, actions, turn)],
   ['show_recent_payments', ({ customerId, actions, cards, turn }) => showRecentPayments(customerId, actions, cards, turn)],
   ['get_recent_visits', ({ customerId, actions, cards, turn }) => getRecentVisits(customerId, actions, cards, turn)],
+  ['update_access_code', ({ customerId, input, context, turn }) => updateAccessCode(customerId, input, context, turn)],
   ['offer_reservice', ({ customerId, input, actions, context, turn }) => offerReservice(customerId, input, actions, context, turn)],
   ['request_email_change', ({ customerId, input, context, turn }) => requestEmailChange(customerId, input, context, turn)],
   ['request_quote', ({ customerId, input, context, turn }) => portalOpen.requestQuote(customerId, input, context, turn)],
@@ -913,6 +939,79 @@ async function getPestAdvice(topic, turn) {
   } catch (err) {
     if (isToolCancellation(err)) throw err;
     return { answer: 'Knowledge base unavailable. General SWFL advice: contact your technician for specific pest identification and treatment recommendations.' };
+  }
+}
+
+const PORTAL_ACCESS_CODE_TYPES = new Set(['neighborhood_gate', 'property_gate', 'garage', 'lockbox']);
+const PORTAL_ACCESS_CODE_LABELS = {
+  neighborhood_gate: 'neighborhood gate',
+  property_gate: 'property gate',
+  garage: 'garage',
+  lockbox: 'lockbox',
+};
+
+function validateAccessCodeInput(input = {}) {
+  const codeType = String(input.code_type || '').trim();
+  const code = String(input.code || '').trim();
+  if (!PORTAL_ACCESS_CODE_TYPES.has(codeType)) return { error: 'Unsupported code type.' };
+  if (!code || code.length > 40 || /[\r\n]/.test(code) || !/[A-Za-z0-9]/.test(code)) {
+    return { error: 'Please ask the customer for a valid access code (1–40 characters).' };
+  }
+  return { codeType, code };
+}
+
+function resolvePortalCodeHome(homes, wantedPropertyId) {
+  if (!homes.length) return { error: 'No active property found on your account.' };
+  if (homes.length === 1) return { target: homes[0] };
+  const wanted = String(wantedPropertyId || '').trim();
+  const target = homes.find((h) => h.id === wanted) || null;
+  if (target) return { target };
+  return {
+    needs_property: true,
+    properties: homes.map((h) => ({ id: h.id, address: [h.address_line1, h.city].filter(Boolean).join(', ') })),
+    instruction: 'Ask the customer which property this code is for, then call update_access_code again with that property_id.',
+  };
+}
+
+async function updateAccessCode(customerId, input = {}, _context = {}, turn = null) {
+  const validated = validateAccessCodeInput(input);
+  if (validated.error) return { updated: false, error: validated.error };
+  const { codeType, code } = validated;
+  try {
+    turn?.assertActive('access code homes');
+    const homes = await db('customer_properties')
+      .where({ customer_id: customerId, active: true })
+      .orderBy('is_primary', 'desc')
+      .orderBy('id', 'asc')
+      .select('id', 'address_line1', 'city');
+    const resolved = resolvePortalCodeHome(homes, input.property_id);
+    if (!resolved.target) return { updated: false, ...resolved };
+    const { target } = resolved;
+    turn?.assertActive('save access code');
+    const accessCodeCapture = require('../access-code-capture');
+    const res = await accessCodeCapture.addByStaff(db, {
+      customerId,
+      propertyId: target.id,
+      kind: codeType,
+      life: 'standing',
+      code,
+      adminUserId: null,
+    });
+    const address = [target.address_line1, target.city].filter(Boolean).join(', ');
+    if (res?.ok || res?.code === 'duplicate_active') {
+      return {
+        updated: true,
+        already_on_file: res.code === 'duplicate_active',
+        code_type: codeType,
+        label: PORTAL_ACCESS_CODE_LABELS[codeType],
+        address,
+      };
+    }
+    return { updated: false, error: 'Could not save the access code right now. Please update it on the Property tab.' };
+  } catch (err) {
+    if (isToolCancellation(err)) throw err;
+    logger.warn(`[ai-assistant] access code update failed for ${customerId} (${err.code || err.name || 'error'})`);
+    return { updated: false, error: 'Could not save the access code right now. Please update it on the Property tab.' };
   }
 }
 

@@ -76,6 +76,38 @@
     }
   },
   {
+    "name": "update_access_code",
+    "description": "Save or update a gate, garage, or lockbox code for the customer's property. Call this when the customer gives a new or updated access code in chat. For customers with more than one active home, omit property_id if they did not name which home — the tool will return their homes so you can ask them to pick one first.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "code_type": {
+          "type": "string",
+          "enum": [
+            "neighborhood_gate",
+            "property_gate",
+            "garage",
+            "lockbox"
+          ],
+          "description": "Which access point this code opens: neighborhood_gate (community/HOA gate), property_gate (private driveway/side gate), garage, or lockbox."
+        },
+        "code": {
+          "type": "string",
+          "description": "The access code exactly as the customer typed it (e.g. \"#4821\" or \"1973\")."
+        },
+        "property_id": {
+          "type": "string",
+          "description": "Optional property UUID when the customer has multiple active homes and named which home."
+        }
+      },
+      "required": [
+        "code_type",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "offer_reservice",
     "description": "For a customer reporting household pests, or a lawn problem, back between scheduled visits: checks whether their plan covers a free re-service for that service line and, when it does, shows a button that opens its booking page. If one is already booked, shows a button to move it instead. You are told which case applies.",
     "input_schema": {

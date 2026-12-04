@@ -77,7 +77,7 @@ test('the tool is in the set only when its gate is on, and escalate stays last',
   expect(portalToolsFor({}).map((t) => t.name)).not.toContain('offer_reservice');
   expect(portalToolsFor({ payments: true, reservice: true }).map((t) => t.name)).toEqual([
     'get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section',
-    'show_recent_payments', 'get_recent_visits', 'offer_reservice', 'request_email_change', 'escalate',
+    'show_recent_payments', 'get_recent_visits', 'update_access_code', 'offer_reservice', 'request_email_change', 'escalate',
   ]);
 });
 

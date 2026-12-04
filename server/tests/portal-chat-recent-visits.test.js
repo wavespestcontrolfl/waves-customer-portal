@@ -35,7 +35,7 @@ test('the tool is always in the portal tool set, and escalate stays last', () =>
   expect(portalToolsFor({}).map((t) => t.name)).toContain('get_recent_visits');
   expect(portalToolsFor({ payments: true }).map((t) => t.name)).toEqual([
     'get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section',
-    'show_recent_payments', 'get_recent_visits', 'request_email_change', 'escalate',
+    'show_recent_payments', 'get_recent_visits', 'update_access_code', 'request_email_change', 'escalate',
   ]);
 });
 
