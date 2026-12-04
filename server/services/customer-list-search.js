@@ -200,14 +200,24 @@ function applyCustomerSearchFilter(query, value, {
             && !unit.phoneDigits
             && SHORT_NAME_TOKEN_RE.test(unit.text);
           if (isShortNameToken) {
+            const stateMatch = unit.text.length === 2;
             if (firstAnchor && firstAnchor !== unit && !firstAnchor.phoneDigits) {
               const a = escapeRegex(firstAnchor.text);
               const b = escapeRegex(unit.text);
               const forward = `\\m${a}[[:alnum:]]*[^[:alnum:]]+.*\\m${b}`;
               const reverse = `\\m${b}[[:alnum:]]*[^[:alnum:]]+.*\\m${a}`;
+              const anchorStart = `\\m${a}`;
+              const shortStart = `\\m${b}`;
               this.where(function customerSearchDistinctNameWords() {
                 this.whereRaw(`${nameHaystack} ~* ?`, [forward])
-                  .orWhereRaw(`${nameHaystack} ~* ?`, [reverse]);
+                  .orWhereRaw(`${nameHaystack} ~* ?`, [reverse])
+                  .orWhere(function anchorOutsideName() {
+                    this.whereRaw(`NOT (${nameHaystack} ~* ?)`, [anchorStart])
+                      .whereRaw(`${nameHaystack} ~* ?`, [shortStart]);
+                  });
+                if (stateMatch) {
+                  this.orWhereRaw(`LOWER(COALESCE(${tableAlias}.state, '')) = LOWER(?)`, [unit.text]);
+                }
               });
             } else {
               const pattern = `\\m${escapeRegex(unit.text)}`;
@@ -216,6 +226,9 @@ function applyCustomerSearchFilter(query, value, {
                   const fn = idx === 0 ? 'whereRaw' : 'orWhereRaw';
                   this[fn](`COALESCE(${tableAlias}.${col}::text, '') ~* ?`, [pattern]);
                 });
+                if (stateMatch) {
+                  this.orWhereRaw(`LOWER(COALESCE(${tableAlias}.state, '')) = LOWER(?)`, [unit.text]);
+                }
               });
             }
             return;

@@ -144,12 +144,30 @@ describe('list-search-sql (PR 3 daily lists)', () => {
     }).toSQL();
     expect(phraseStreet.bindings).toContain('%Main St%');
 
-    // Trailing period on single-letter initial ("Joren C.") normalizes cleanly
-    const dotted = extractListSearchUnits('Joren C.');
-    expect(dotted.units).toEqual([
-      { text: 'Joren', phoneDigits: '' },
-      { text: 'C', phoneDigits: '' },
-    ]);
+    // Standalone "C." stays literal; dotted initial in multi-word name ("Joren C.") normalizes to "C"
+    expect(extractListSearchUnits('C.').units).toEqual([{ text: 'C.', phoneDigits: '' }]);
+    const dottedSql = applyListSearch(pg('scheduled_services'), 'Joren C.', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'scheduled_services.service_type'],
+    }).toSQL();
+    expect(dottedSql.bindings).toContain('\\mJoren[[:alnum:]]*[^[:alnum:]]+.*\\mC');
+
+    // Mixed service + short surname ("pest Li") allows non-name anchor alongside name-word-start short token
+    const mixedServiceSql = applyListSearch(pg('scheduled_services'), 'pest Li', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'scheduled_services.service_type'],
+    }).toSQL();
+    expect(mixedServiceSql.sql).toContain('NOT (');
+    expect(mixedServiceSql.bindings).toContain('\\mpest');
+    expect(mixedServiceSql.bindings).toContain('\\mLi');
+
+    // Separate nameGroups (Reviews: reviewer_name vs linked customer name) never concatenate across both
+    const reviewSql = applyListSearch(pg('google_reviews'), 'Chris C', {
+      nameGroups: [['google_reviews.reviewer_name'], ['customers.first_name', 'customers.last_name']],
+      textExprs: ['google_reviews.reviewer_name', 'customers.first_name', 'customers.last_name'],
+    }).toSQL();
+    expect(reviewSql.sql).toContain("CONCAT_WS(' ', COALESCE(google_reviews.reviewer_name::text, ''))");
+    expect(reviewSql.sql).toContain("CONCAT_WS(' ', COALESCE(customers.first_name::text, ''), COALESCE(customers.last_name::text, ''))");
 
     // 2-letter surname prefix ("Joren cr") stays on distinct name words (never matches "Synthetic Creek Pl")
     const twoChar = applyListSearch(pg('scheduled_services'), 'Joren cr', {

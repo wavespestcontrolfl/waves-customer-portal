@@ -327,6 +327,11 @@ postgres('customer list search PostgreSQL behavior', () => {
       expect(await matchingIds(trx, 'C Chris')).toEqual([
         '00000000-0000-4000-8000-000000000024',
       ]);
+      // Surname + 2-letter state abbreviation ("Corwin FL") still matches Florida customers
+      await trx('customers').where('id', '00000000-0000-4000-8000-000000000020').update({ state: 'FL' });
+      expect(await matchingIds(trx, 'Corwin FL')).toEqual([
+        '00000000-0000-4000-8000-000000000020',
+      ]);
     });
   });
 });
