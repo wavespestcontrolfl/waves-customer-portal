@@ -47,10 +47,7 @@ function parseEstimateDataObject(raw) {
 }
 
 function estimateFollowupGuardsCutoffMs(env = process.env) {
-  const gates = require('../config/feature-gates');
-  const since = typeof gates.estimateFollowupGuardsSinceDate === 'function'
-    ? gates.estimateFollowupGuardsSinceDate(env)
-    : null;
+  const since = require('../config/feature-gates').estimateFollowupGuardsSinceDate?.(env);
   if (!(since instanceof Date)) return null;
   const ms = since.getTime();
   return Number.isFinite(ms) ? ms : null;
