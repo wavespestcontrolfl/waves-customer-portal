@@ -406,4 +406,48 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     expect(sessionStorage.getItem(`c360:sms-review-ask:staff-admin:${STOP.customerId}`)).toBeNull();
     expect(writes()).toEqual(['POST /admin/communications/customer-link', 'POST /admin/communications/customer-link']);
   });
+
+  it('office: Email takes the review link out of the saved text even after the person changed its capitals', async () => {
+    const answers = [reviewLink('sms'), { kind: 'review_request', channel: 'email', sent: true, requestId: 'rr-1', firstName: 'Avery' }];
+    answerLinks(async () => answers.shift());
+    renderDispatch('admin');
+    await pickReview(/^Text/);
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Message to Avery Sample' }), {
+      target: { value: "Hi Avery, it's Waves. Would you share how we did? It takes 30 seconds: HTTPS://Example.test/RV/r1 See you Friday." },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close messages' }));
+
+    await pickReview(/^Email/);
+    const menu = screen.getByRole('dialog', { name: 'Actions for Avery Sample' });
+    expect(await within(menu).findByRole('status')).toHaveTextContent('The review link was removed from the saved text.');
+    const saved = sessionStorage.getItem(`c360:sms-draft:staff-admin:${STOP.customerId}`);
+    expect(saved).toContain('See you Friday.');
+    expect(saved.toLowerCase()).not.toContain('example.test/rv/r1');
+    expect(saved).not.toMatch(/https:/i);
+    expect(sessionStorage.getItem(`c360:sms-review-ask:staff-admin:${STOP.customerId}`)).toBeNull();
+  });
+
+  it('office: a review link the cleanup cannot take out stays tracked without the email, so the send names its review row', async () => {
+    const answers = [reviewLink('both'), { kind: 'review_request', channel: 'email', sent: true, requestId: 'rr-1', firstName: 'Avery' }];
+    answerLinks(async () => answers.shift());
+    const sends = answerSends();
+    renderDispatch('admin');
+    await pickReview(/^Both/);
+    // Taking this link out joins its two halves into a new copy of it.
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Message to Avery Sample' }), {
+      target: { value: 'Hi Avery, exexample.test/rv/r1ample.test/rv/r1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close messages' }));
+
+    await pickReview(/^Email/);
+    const menu = screen.getByRole('dialog', { name: 'Actions for Avery Sample' });
+    expect(await within(menu).findByRole('status')).toHaveTextContent(/^Review request emailed to Avery\.$/);
+    fireEvent.click(within(menu).getByRole('button', { name: 'Message' }));
+    expect(await screen.findByRole('textbox', { name: 'Message to Avery Sample' })).toHaveValue('Hi Avery, example.test/rv/r1');
+    expect(screen.queryByText(EMAIL_TOO)).not.toBeInTheDocument();
+    sendText();
+    await screen.findByText(/^Provider accepted/);
+    expect(sends[0]).toMatchObject({ reviewRequestId: 'rr-1' });
+    expect(sends[0]).not.toHaveProperty('reviewRequestEmail');
+  });
 });

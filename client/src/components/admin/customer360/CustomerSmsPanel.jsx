@@ -25,7 +25,7 @@ import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
-import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf, reviewEmailNote } from "../../../lib/composerLinks";
+import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf, removeLink, reviewEmailNote } from "../../../lib/composerLinks";
 import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
@@ -136,18 +136,22 @@ function reviewSendFields(entry, body) {
 // The Email channel sent the review request, so its cooldown has started and /sms would refuse a send that still
 // carries the menu's Text or Both link. That link comes out of the saved draft (the sheet is closed while the stop
 // menu is open, so storage holds the only copy): the greeted text whole if the menu started the draft and it is
-// unchanged, else the menu's line, else only the address, so the person's words stay. Returns whether it came out.
+// unchanged, else the menu's line, then the address wherever bodyHasLink finds it, so the person's words stay. While
+// the link is somehow still there, its review row stays tracked (without the email), so a send names it and /sms
+// refuses it. Returns whether the link came out.
 export function dropEmailedReviewLink(identity) {
   const entry = readReviewAsk(identity);
-  writeReviewAsk(identity, null);
   const draft = readDraft(identity);
-  if (!entry?.url || !bodyHasLink(draft, entry.url)) return false;
-  let next;
-  if (draft.trim() === entry.prefill) next = "";
-  else if (draft.includes(entry.line)) next = draft.split(entry.line).join("");
-  else next = draft.split(entry.url).join("");
-  writeDraft(identity, next.replace(/\n{3,}/g, "\n\n").trim());
-  return next !== draft;
+  if (!entry?.url || !bodyHasLink(draft, entry.url)) {
+    writeReviewAsk(identity, null);
+    return false;
+  }
+  const kept = draft.trim() === entry.prefill ? "" : draft.split(entry.line).join("");
+  const next = removeLink(kept, entry.url).replace(/\n{3,}/g, "\n\n").trim();
+  writeDraft(identity, next);
+  const out = !bodyHasLink(next, entry.url);
+  writeReviewAsk(identity, out ? null : { ...entry, emailToo: false });
+  return out;
 }
 
 function stampLabel(iso) {

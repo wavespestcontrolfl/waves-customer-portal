@@ -246,6 +246,16 @@ export function stripLinkLines(body, url) {
     .trim();
 }
 
+// Takes the link out wherever bodyHasLink finds it (scheme optional, case
+// ignored) and keeps the words around it.
+export function removeLink(body, url) {
+  const text = String(body || "");
+  const frag = linkFragment(url);
+  if (!frag) return text;
+  const pattern = frag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(?:https?://)?${pattern}`, "gi"), "");
+}
+
 // A clause that already names Waves skips the "it's Waves." intro: say Waves
 // once (owner ruling 2026-09-28).
 const SAYS_WAVES_RE = /\bWaves\b/;
