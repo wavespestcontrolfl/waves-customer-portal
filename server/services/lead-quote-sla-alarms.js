@@ -828,9 +828,7 @@ async function loadBookedVisitsForDrafts(conn, drafts) {
 async function loadCallLogBySid(conn, leads) {
   const sids = [...new Set((leads || []).map((l) => l?.twilio_call_sid).filter(Boolean).map(String))];
   if (!sids.length) return new Map();
-  const query = conn('call_log');
-  if (!query || typeof query.whereIn !== 'function' || typeof query.select !== 'function') return new Map();
-  const rows = await query
+  const rows = await conn('call_log')
     .whereIn('twilio_call_sid', sids)
     .select('twilio_call_sid', 'duration_seconds', 'disposition', 'answered_by', 'source');
   return new Map((rows || []).map((r) => [String(r.twilio_call_sid), r]));
