@@ -6,7 +6,8 @@ jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn() }));
 
 const {
   defaultPayDate, validateWeek, resolvePayDate, centsText, buildCheck, tokenOf, checksToCsv,
-  draftRun, finalizeRun, voidRun, setCheckNumber, getRun, PAYROLL_LOCK_NS, PAYROLL_LOCK_KEY,
+  draftRun, finalizeRun, voidRun, setCheckNumber, getRun, evaluateTechReadinessWarnings,
+  PAYROLL_LOCK_NS, PAYROLL_LOCK_KEY,
 } = require('../services/payroll-runs');
 
 const RUN_ID = '33333333-3333-4333-8333-333333333333';
@@ -452,5 +453,77 @@ describe('checksToCsv with pay lines', () => {
     expect(on[1]).toMatch(/30\.00,0\.00,0\.00,0\.00,200\.00$/);
     delete process.env.GATE_PAYROLL_PAY_LINES;
     expect(checksToCsv([row]).split('\n')[0]).toMatch(/Pay Method,Check Number$/);
+  });
+});
+
+describe('evaluateTechReadinessWarnings', () => {
+  const readyTech = (patch = {}) => ({
+    id: TECH_ID,
+    name: 'Sample Tech',
+    employment_type: 'w2',
+    flsa_overtime_covered: true,
+    pto_hours_per_year: 80,
+    work_days: [1, 2, 3, 4],
+    ...patch,
+  });
+
+  it('returns no warnings when a W-2 technician has every 2027 pay and schedule setting configured', () => {
+    expect(evaluateTechReadinessWarnings({
+      tech: readyTech(),
+      payDate: '2027-01-15',
+      simpleElection: { participant: true, deferralBp: 0 },
+      hasMinimumFloor: true,
+      hasShareSettings: true,
+      timeOffEnabled: true,
+      shareEnabled: true,
+    })).toEqual([]);
+  });
+
+  it('flags missing SIMPLE election and participant=false (0% nonelective IRS trap) from 2027-01-01 onward, and skips SIMPLE before 2027', () => {
+    const base = {
+      tech: readyTech(), hasMinimumFloor: true, hasShareSettings: true, timeOffEnabled: true, shareEnabled: true,
+    };
+    expect(evaluateTechReadinessWarnings({ ...base, payDate: '2026-12-25', simpleElection: null })).toEqual([]);
+    expect(evaluateTechReadinessWarnings({ ...base, payDate: '2027-01-15', simpleElection: null }))
+      .toEqual([expect.objectContaining({ technicianId: TECH_ID, code: 'simple_missing', name: 'Sample Tech' })]);
+    expect(evaluateTechReadinessWarnings({ ...base, payDate: '2027-01-15', simpleElection: { participant: false, deferralBp: 0 } }))
+      .toEqual([expect.objectContaining({
+        technicianId: TECH_ID,
+        code: 'simple_not_participating',
+        message: expect.stringContaining('even at 0% deferral'),
+      })]);
+  });
+
+  it('flags missing 40h floor, production share, FLSA, PTO, and work days on W-2 hires, and skips non-W2 or gated checks', () => {
+    const warnings = evaluateTechReadinessWarnings({
+      tech: readyTech({ flsa_overtime_covered: null, pto_hours_per_year: null, work_days: null }),
+      payDate: '2027-01-15',
+      simpleElection: { participant: true, deferralBp: 300 },
+      hasMinimumFloor: false,
+      hasShareSettings: false,
+      timeOffEnabled: true,
+      shareEnabled: true,
+    });
+    expect(warnings.map((w) => w.code)).toEqual([
+      'minimum_week_missing',
+      'production_share_missing',
+      'flsa_unset',
+      'pto_unset',
+      'work_days_unset',
+    ]);
+    expect(evaluateTechReadinessWarnings({
+      tech: readyTech(),
+      payDate: '2027-01-15',
+      simpleElection: { participant: true, deferralBp: 300 },
+      hasMinimumFloor: false,
+      hasShareSettings: false,
+      timeOffEnabled: false,
+      shareEnabled: false,
+    })).toEqual([]);
+    expect(evaluateTechReadinessWarnings({
+      tech: readyTech({ employment_type: '1099', flsa_overtime_covered: null, work_days: null }),
+      payDate: '2027-01-15',
+      shareEnabled: true,
+    })).toEqual([]);
   });
 });
