@@ -9,6 +9,7 @@ const {
   latestPhotoChainEntry,
 } = require('./service-report/photo-chain');
 const { findBannedCustomerCopy } = require('./service-report/activity-indicators');
+const { heldAccessCode } = require('./service-report/technician-report-copy');
 const { normalizeTreeShrubPhotoSlot } = require('../config/tree-shrub-photo-slots');
 
 const SERVICE_PHOTO_PREFIX = 'service-photos/';
@@ -36,7 +37,10 @@ function nullIfEmpty(value) {
 
 function sanitizeCustomerFacingPhotoCaption(value) {
   const caption = nullIfEmpty(value)?.slice(0, 200) || null;
-  const violations = [...new Set(findBannedCustomerCopy(caption))];
+  const violations = [...new Set([
+    ...findBannedCustomerCopy(caption),
+    ...(caption && heldAccessCode(caption) ? ['access_code'] : []),
+  ])];
   if (violations.length) {
     const err = new Error(
       `Photo caption contains wording we can't put on a customer report (${violations.join(', ')}).`
