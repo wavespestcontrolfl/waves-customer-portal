@@ -14088,6 +14088,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // converter honors it only for that same row while its lane is
           // still unstamped (see holdsExistingMembership).
           createdCustomerId: customerCreatedThisAccept ? customerId : null,
+          ...(process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true' ? { separateFirstVisitServices: true } : {}),
           skipAutoSchedule: true,
           // The prepay invoice the converter mints bills the misting install: raise the install office bell (misting PR 2a).
           mistingInstallBilled: true,
