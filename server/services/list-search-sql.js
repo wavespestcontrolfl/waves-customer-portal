@@ -215,7 +215,9 @@ function applyListSearch(query, rawSearch, {
         });
       });
       // Preserve searches where all words appear in a single prose/address/service field
-      // (e.g. "call me" in "please call or text me", or "Main St" in address).
+      // (e.g. "call me" in "please call or text me", or "Main St" in address), plus
+      // separator-insensitive compound surnames ("De La Cruz" -> "Delacruz-Smith",
+      // "O Neill" -> "ONeill") without letting 1-char initials self-match first names.
       // Exclude email/phone columns so "Chris C" cannot match "chris.halstead@example.com".
       if (hasShortNameWord && (textExprs.length || unitExistsSqls.length)) {
         const nameExprSet = new Set(groups.flat());
@@ -223,6 +225,11 @@ function applyListSearch(query, rawSearch, {
           (expr) => !nameExprSet.has(expr) && !/CONCAT_WS|email|phone|endpoint/i.test(expr),
         );
         const fullPattern = `%${escapeLikePattern(cleaned)}%`;
+        const compact = cleaned.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+        const hasSingleChar = units.some((u) => !u.phoneDigits && shortNameWordText(u.text).length === 1);
+        const compactNameExprs = compact.length >= 4
+          ? [...nameExprSet].filter((expr) => !hasSingleChar || !/first_name/i.test(expr))
+          : [];
         this.orWhere(function listSearchSingleFieldOrPhrase() {
           if (nonNameExprs.length) {
             addSameFieldWordsOrClauses(this, nonNameExprs, units);
@@ -233,6 +240,15 @@ function applyListSearch(query, rawSearch, {
             }
           } else if (textExprs.length) {
             addTextOrClauses(this, textExprs, fullPattern);
+          }
+          if (compactNameExprs.length) {
+            const compactPattern = `%${escapeLikePattern(compact)}%`;
+            compactNameExprs.forEach((expr) => {
+              this.orWhereRaw(
+                `regexp_replace(lower(COALESCE(${expr}::text, '')), '[^[:alnum:]]+', '', 'g') LIKE ? ESCAPE '\\'`,
+                [compactPattern],
+              );
+            });
           }
           if (unitExistsSqls.length) addUnitExistsClauses(this, unitExistsSqls, fullPattern);
         });

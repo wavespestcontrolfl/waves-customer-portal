@@ -171,6 +171,20 @@ describe('list-search-sql (PR 3 daily lists)', () => {
     expect(invoiceEmailSql.sql).not.toMatch(/customers\.email::text[^?]*~\*/);
     expect(invoiceEmailSql.sql).toMatch(/invoices\.title::text[^?]*~\*/);
 
+    // Compound surnames ("De La Cruz" -> "Delacruz-Smith") match separator-insensitively on name columns,
+    // while 1-char initials ("Ann A") exclude first_name from compact matching so "Anna Smith" is not matched.
+    const compoundSql = applyListSearch(pg('invoices'), 'De La Cruz', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'invoices.title'],
+    }).toSQL();
+    expect(compoundSql.bindings).toContain('%delacruz%');
+
+    const annInitialSql = applyListSearch(pg('invoices'), 'Ann A', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'invoices.title'],
+    }).toSQL();
+    expect(annInitialSql.sql).not.toContain("regexp_replace(lower(COALESCE(customers.first_name::text, '')), '[^[:alnum:]]+', '', 'g') LIKE ?");
+
     // Separate nameGroups (Reviews: reviewer_name vs linked customer name) never concatenate across both
     const reviewSql = applyListSearch(pg('google_reviews'), 'Chris C', {
       nameGroups: [['google_reviews.reviewer_name'], ['customers.first_name', 'customers.last_name']],
