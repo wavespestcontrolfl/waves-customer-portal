@@ -514,5 +514,11 @@ describe('Before you book: commercial page', () => {
     const comTermite = textsOf(comPreSlab).find((s) => s.key === 'termite').lines.join(' ');
     expect(comTermite).toContain('compacted, dry building pad');
     expect(comTermite).not.toContain('WDO (termite) inspection report');
+
+    // Mixed pre-slab + unclassified generic termite row preserves pre-slab copy alongside fallback copy.
+    const mixedCom = pageOf(authored(['Pre-Slab Termite Treatment', 'Termite Inspection and Service']));
+    const mixedLines = textsOf(mixedCom).find((s) => s.key === 'termite').lines.join(' ');
+    expect(mixedLines).toContain('compacted, dry building pad');
+    expect(mixedLines).toContain('WDO (termite) inspection report');
   });
 });

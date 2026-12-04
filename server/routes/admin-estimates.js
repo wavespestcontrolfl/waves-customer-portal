@@ -719,59 +719,54 @@ async function validateServiceGuideSelection(rawKey, sendMethod, estimate) {
   return { ok: true, key: match.key, scope: match.scope || null };
 }
 
+function stripDeliveryClaimData(row) {
+  const data = row && parseEstimateData(row.estimate_data);
+  if (!data?.estimatorEngine) return row;
+  const { delivering_at: _da, delivering_token: _dt, ...restEngine } = data.estimatorEngine;
+  const nextData = { ...data };
+  if (Object.keys(restEngine).length) nextData.estimatorEngine = restEngine;
+  else delete nextData.estimatorEngine;
+  return { ...row, estimate_data: nextData };
+}
+
 function serviceGuideInputsMatch(a, b) {
   if (!a || !b) return false;
   const norm = (v) => String(v || '').trim();
   return norm(a.customer_email).toLowerCase() === norm(b.customer_email).toLowerCase()
-    && norm(a.customer_phone) === norm(b.customer_phone)
-    && norm(a.customer_name) === norm(b.customer_name)
-    && norm(a.address) === norm(b.address)
-    && norm(a.token) === norm(b.token)
-    && estimateOfferVersion(a) === estimateOfferVersion(b);
+    && ['customer_phone', 'customer_name', 'address', 'token'].every((k) => norm(a[k]) === norm(b[k]))
+    && estimateOfferVersion(stripDeliveryClaimData(a)) === estimateOfferVersion(stripDeliveryClaimData(b));
 }
 
 async function prepareServiceGuideBeforeSend(estimate, sendMethod, rawKey, claimedGroupSiblings) {
   const key = typeof rawKey === 'string' ? rawKey.trim() : '';
-  if (sendMethod === 'sms' || !key || normalizeProposal(estimate).enabled) {
-    return { attachments: [], key: '', snapshot: null };
-  }
-  const freshForGuide = (estimate?.id && await db('estimates').where({ id: estimate.id }).first()) || estimate;
-  if (!serviceGuideInputsMatch(freshForGuide, estimate)) {
-    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
-    throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
-  }
-  const validated = await validateServiceGuideSelection(key, sendMethod, freshForGuide);
-  if (!validated.ok) {
-    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
-    throw Object.assign(new Error(validated.error), { statusCode: validated.status, code: validated.code });
-  }
+  if (sendMethod === 'sms' || !key || normalizeProposal(estimate).enabled) return { attachments: [], key: '', snapshot: null };
+  let preCheckErr = null;
   try {
+    const freshForGuide = (estimate?.id && await db('estimates').where({ id: estimate.id }).first()) || estimate;
+    if (!serviceGuideInputsMatch(freshForGuide, estimate)) {
+      preCheckErr = Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
+      throw preCheckErr;
+    }
+    const validated = await validateServiceGuideSelection(key, sendMethod, freshForGuide);
+    if (!validated.ok) {
+      preCheckErr = Object.assign(new Error(validated.error), { statusCode: validated.status, code: validated.code });
+      throw preCheckErr;
+    }
     const { buildServiceDetailsContent } = require('../services/estimate-service-details');
     const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
     const { estimateServiceDetailsScope } = require('./estimate-public');
     const detailsScope = await estimateServiceDetailsScope(freshForGuide, { preferOneTime: validated.scope === 'one_time' });
-    const content = await buildServiceDetailsContent(validated.key, freshForGuide, {
-      lawnScope: detailsScope.lawnScope,
-      mechanicalOnly: detailsScope.mechanicalOnly,
-    });
+    const content = await buildServiceDetailsContent(validated.key, freshForGuide, { lawnScope: detailsScope.lawnScope, mechanicalOnly: detailsScope.mechanicalOnly });
     const buffer = await renderServiceDetailsPdf(content);
-    if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw new Error('Empty service guide PDF buffer');
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('Empty service guide PDF buffer');
     return {
       key: validated.key,
       snapshot: freshForGuide,
-      attachments: [{
-        filename: `Waves_${validated.key}_guide.pdf`,
-        content: buffer.toString('base64'),
-        type: 'application/pdf',
-        disposition: 'attachment',
-      }],
+      attachments: [{ filename: `Waves_${validated.key}_guide.pdf`, content: buffer.toString('base64'), type: 'application/pdf', disposition: 'attachment' }],
     };
   } catch (err) {
     await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
-    throw Object.assign(
-      new Error('Could not generate the Service Guide PDF. Uncheck it or try again.'),
-      { statusCode: 422, code: 'SERVICE_GUIDE_PDF_FAILED', cause: err },
-    );
+    throw preCheckErr || Object.assign(new Error('Could not generate the Service Guide PDF. Uncheck it or try again.'), { statusCode: 422, code: 'SERVICE_GUIDE_PDF_FAILED', cause: err });
   }
 }
 
@@ -2364,10 +2359,7 @@ async function sendEstimateHandler(req, res, next) {
         });
       }
       if (scheduleOutcome.serviceGuideRequiresEmail) {
-        return res.status(400).json({
-          code: 'SERVICE_GUIDE_REQUIRES_EMAIL',
-          error: 'Service Guide PDF attachment requires sending an email to a saved customer email address.',
-        });
+        return res.status(400).json({ code: 'SERVICE_GUIDE_REQUIRES_EMAIL', error: 'Service Guide PDF attachment requires sending an email to a saved customer email address.' });
       }
       if (scheduleOutcome.blockingSibling) {
         const { blockingSibling } = scheduleOutcome;
@@ -3670,8 +3662,10 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
         return 'saved_offer_changed';
       }
       if (preBuiltServiceGuide.key && sendMethod !== 'sms') {
-        const guideSelectionStillValid = await validateServiceGuideSelection(preBuiltServiceGuide.key, sendMethod, verdictRow);
-        if (!guideSelectionStillValid.ok || !serviceGuideInputsMatch(verdictRow, preBuiltServiceGuide.snapshot)) {
+        if (process.env.GATE_SERVICE_DETAILS_PDF === 'false'
+          || !String(verdictRow.customer_email || '').trim()
+          || normalizeProposal(verdictRow).enabled
+          || !serviceGuideInputsMatch(verdictRow, preBuiltServiceGuide.snapshot)) {
           return 'saved_offer_changed';
         }
       }

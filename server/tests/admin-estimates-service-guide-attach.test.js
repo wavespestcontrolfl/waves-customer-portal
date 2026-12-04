@@ -292,4 +292,22 @@ describe('admin estimate send-preview & send with optional Service Guide PDF', (
     expect(sendCustomerMessage).not.toHaveBeenCalled();
     expect(sendTemplate).not.toHaveBeenCalled();
   });
+
+  test('succeeds across persisted delivery claim when estimate starts without estimatorEngine', async () => {
+    const noEngineRow = makeEstimate({
+      estimate_data: {
+        result: { recurring: { services: [{ service: 'pest_control', name: 'Pest Control', visitsPerYear: 4 }] } },
+      },
+    });
+    wireDb(noEngineRow);
+    const res = await fetch(`${baseUrl}/api/admin/estimates/est-guide-1/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sendMethod: 'both', attachServiceGuideKey: 'pest_control' }),
+    });
+    expect(res.status).toBe(200);
+    expect(sendTemplate).toHaveBeenCalledTimes(1);
+    const emailArg = sendTemplate.mock.calls[0][0];
+    expect(emailArg.attachments).toHaveLength(1);
+  });
 });

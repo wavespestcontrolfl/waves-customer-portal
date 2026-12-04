@@ -76,32 +76,16 @@ const SECTIONS = [
     key: 'termite',
     heading: 'If your estimate includes termite work',
     lines: [
-      {
-        rank: 1,
-        when: (s) => residentialFamilyApplies('termite')(s)
-          && (!(s.termiteSubtypes instanceof Set) || s.termiteSubtypes.has('drywood') || s.termiteSubtypes.has('bora_care') || s.termiteSubtypes.has('bait')),
-        text: 'We do not tent. For drywood termites in wood we can reach, we treat the infested wood directly. If the activity is widespread or the wood is out of reach, we refer you to a fumigation company.',
-      },
-      {
-        rank: 2,
-        when: (s) => residentialFamilyApplies('termite')(s) && (!(s.termiteSubtypes instanceof Set) || s.termiteSubtypes.has('wdo')),
-        text: 'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day.',
-      },
-      {
-        rank: 1,
-        when: (s) => residentialFamilyApplies('termite')(s) && (s.termiteSubtypes instanceof Set) && s.termiteSubtypes.has('pre_slab'),
-        text: 'Pre-slab soil treatment requires a compacted, dry building pad before the vapor barrier goes down, with final exterior treatment after final grade and before occupancy.',
-      },
-      {
-        rank: 1,
-        when: (s) => residentialFamilyApplies('termite')(s) && (s.termiteSubtypes instanceof Set) && s.termiteSubtypes.has('trenching'),
-        text: 'A Waves specialist confirms your measured foundation perimeter, access, and product before scheduling your trenching visit.',
-      },
-      {
-        rank: 2,
-        when: (s) => residentialFamilyApplies('termite')(s) && (s.termiteSubtypes instanceof Set) && s.termiteSubtypes.has('bora_care'),
-        text: 'Borate wood treatment applies to bare, accessible wood only. Keep people and pets off treated surfaces until dry.',
-      },
+      { rank: 1, when: (s) => residentialFamilyApplies('termite')(s) && (!(s.termiteSubtypes instanceof Set) || s.termiteSubtypes.has('drywood') || s.termiteSubtypes.has('bora_care') || s.termiteSubtypes.has('bait') || s.termiteSubtypes.has('generic')),
+        text: 'We do not tent. For drywood termites in wood we can reach, we treat the infested wood directly. If the activity is widespread or the wood is out of reach, we refer you to a fumigation company.' },
+      { rank: 2, when: (s) => residentialFamilyApplies('termite')(s) && (!(s.termiteSubtypes instanceof Set) || s.termiteSubtypes.has('wdo') || s.termiteSubtypes.has('generic')),
+        text: 'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day.' },
+      { rank: 1, when: (s) => residentialFamilyApplies('termite')(s) && (s.termiteSubtypes instanceof Set) && s.termiteSubtypes.has('pre_slab'),
+        text: 'Pre-slab soil treatment requires a compacted, dry building pad before the vapor barrier goes down, with final exterior treatment after final grade and before occupancy.' },
+      { rank: 1, when: (s) => residentialFamilyApplies('termite')(s) && (s.termiteSubtypes instanceof Set) && s.termiteSubtypes.has('trenching'),
+        text: 'A Waves specialist confirms your measured foundation perimeter, access, and product before scheduling your trenching visit.' },
+      { rank: 2, when: (s) => residentialFamilyApplies('termite')(s) && (s.termiteSubtypes instanceof Set) && s.termiteSubtypes.has('bora_care'),
+        text: 'Borate wood treatment applies to bare, accessible wood only. Keep people and pets off treated surfaces until dry.' },
     ],
   },
   {
@@ -401,33 +385,20 @@ const TERMITE_SUBTYPE_PATTERNS = [
 ];
 
 const TERMITE_KEY_SUBTYPES = new Map([
-  ['wdo', 'wdo'],
-  ['wdo_inspection', 'wdo'],
-  ['pre_slab_termiticide', 'pre_slab'],
-  ['pre_slab_termidor', 'pre_slab'],
-  ['termite_slab_pretreat', 'pre_slab'],
-  ['trenching', 'trenching'],
-  ['termite_trenching', 'trenching'],
-  ['bora_care', 'bora_care'],
-  ['boracare', 'bora_care'],
-  ['termite_foam', 'drywood'],
-  ['foam_drill', 'drywood'],
-  ['foam_recurring', 'drywood'],
-  ['termite_bait', 'bait'],
-  ['termite_bait_installation', 'bait'],
-  ['termite_bond', 'bait'],
+  ['wdo', 'wdo'], ['wdo_inspection', 'wdo'],
+  ['pre_slab_termiticide', 'pre_slab'], ['pre_slab_termidor', 'pre_slab'], ['termite_slab_pretreat', 'pre_slab'],
+  ['trenching', 'trenching'], ['termite_trenching', 'trenching'],
+  ['bora_care', 'bora_care'], ['boracare', 'bora_care'],
+  ['termite_foam', 'drywood'], ['foam_drill', 'drywood'], ['foam_recurring', 'drywood'],
+  ['termite_bait', 'bait'], ['termite_bait_installation', 'bait'], ['termite_bond', 'bait'],
 ]);
 
 function termiteSubtypesForRow(row) {
   const matched = new Set();
   const rawService = String(row?.service || row?.serviceKey || '').toLowerCase().trim();
-  if (rawService && TERMITE_KEY_SUBTYPES.has(rawService)) {
-    matched.add(TERMITE_KEY_SUBTYPES.get(rawService));
-  }
+  if (rawService && TERMITE_KEY_SUBTYPES.has(rawService)) matched.add(TERMITE_KEY_SUBTYPES.get(rawService));
   const text = rowTextForFamily(row);
-  for (const [subtype, pattern] of TERMITE_SUBTYPE_PATTERNS) {
-    if (pattern.test(text)) matched.add(subtype);
-  }
+  for (const [subtype, pattern] of TERMITE_SUBTYPE_PATTERNS) if (pattern.test(text)) matched.add(subtype);
   return matched;
 }
 
@@ -443,8 +414,9 @@ function proposalTermiteSubtypes(proposal) {
     if (!row || typeof row !== 'object') continue;
     if (!familiesForRow(row).has('termite')) continue;
     const rowSubtypes = termiteSubtypesForRow(row);
-    // Any unclassifiable termite row fails open so generic termite quotes keep standard lines.
-    if (rowSubtypes.size === 0) return null;
+    // Preserve recognized subtypes while still flagging unclassified termite rows
+    // so mixed proposals keep specific instructions alongside fail-open fallback copy.
+    if (rowSubtypes.size === 0) subtypes.add('generic');
     for (const st of rowSubtypes) subtypes.add(st);
   }
   return subtypes.size > 0 ? subtypes : null;
