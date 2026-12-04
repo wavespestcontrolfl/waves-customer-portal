@@ -1,14 +1,16 @@
 'use strict';
 
 const mockInserted = [];
+const mockUpdates = [];
+let mockExistingRow = null;
 jest.mock('../models/db', () => {
   const chain = () => {
     const q = {
       where: jest.fn(() => q),
       whereRaw: jest.fn(() => q),
       orderBy: jest.fn(() => q),
-      first: jest.fn(async () => null),
-      update: jest.fn(async () => 1),
+      first: jest.fn(async () => mockExistingRow),
+      update: jest.fn(async (patch) => { mockUpdates.push(patch); return 1; }),
       insert: jest.fn(async (row) => { mockInserted.push(row); return [row]; }),
     };
     return q;
@@ -36,6 +38,8 @@ const ADMIN_ID = '00000000-0000-4000-8000-0000000000e4';
 beforeEach(() => {
   jest.clearAllMocks();
   mockInserted.length = 0;
+  mockUpdates.length = 0;
+  mockExistingRow = null;
 });
 
 describe('estimator-engine notify Call button (fast path)', () => {
@@ -61,13 +65,40 @@ describe('estimator-engine notify Call button (fast path)', () => {
     });
   });
 
-  test('omits Call button when activityOnly or customer phone is ambiguous with no callSid/leadId', async () => {
+  test('omits Call button when activityOnly, SMS-origin threadKey without callSid, or customer phone is ambiguous', async () => {
     await notify({ call: { twilio_call_sid: CALL_SID }, context: { lead: { id: LEAD_ID } }, title: 'Quiet note', body: 'Quiet.', lane: 'GREEN', activityOnly: true });
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].metadata.buttons).toBeUndefined();
+
+    NotificationService.notifyAdmin.mockClear();
+    await notify({ call: null, context: { customer: { id: CUST_ID } }, threadKey: 'sms:9415550199', title: 'SMS draft', body: 'Draft.', lane: 'GREEN' });
     expect(NotificationService.notifyAdmin.mock.calls[0][3].metadata.buttons).toBeUndefined();
 
     NotificationService.notifyAdmin.mockClear();
     await notify({ call: null, context: { customer: { id: CUST_ID }, customerPhoneAmbiguous: true }, title: 'Ambiguous', body: 'Check.', lane: 'RED' });
     expect(NotificationService.notifyAdmin.mock.calls[0][3].metadata.buttons).toBeUndefined();
+  });
+
+  test('clears stale Call buttons when upgrading an existing bell onto a context with no valid Call target', async () => {
+    mockExistingRow = {
+      id: NOTIF_ID,
+      done_at: null,
+      metadata: {
+        estimator_engine: true,
+        callSid: CALL_SID,
+        buttons: { kind: 'call_back', items: [{ id: 'call', label: 'Call', args: { customerId: CUST_ID } }] },
+      },
+    };
+    await notify({
+      call: null,
+      context: { customer: { id: CUST_ID } },
+      threadKey: 'sms:9415550199',
+      title: 'Refreshed SMS draft',
+      body: 'Updated.',
+      lane: 'GREEN',
+      forceUpdate: true,
+    });
+    expect(mockUpdates).toHaveLength(1);
+    expect(JSON.parse(mockUpdates[0].metadata).buttons).toBeUndefined();
   });
 });
 

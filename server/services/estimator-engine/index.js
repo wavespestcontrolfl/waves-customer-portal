@@ -626,8 +626,8 @@ function buildNotifyActivityMeta(activityOnly) {
   return activityOnly ? { feed: 'activity', quiet: true } : {};
 }
 
-function buildNotifyCallMeta(callSid, context, activityOnly) {
-  if (activityOnly) return {};
+function buildNotifyCallMeta(callSid, context, activityOnly, threadKey) {
+  if (activityOnly || (threadKey && !callSid)) return {};
   return require('../alert-call-button').callButtonField({
     callSid,
     leadId: context?.lead?.id,
@@ -639,11 +639,7 @@ function buildNotifyUpgradePatch({ title, body, link, existingMeta, metadata, ac
   const { feed: _oldFeed, quiet: _oldQuiet, buttons: _oldButtons, ...baseMeta } = existingMeta;
   const nextMeta = activityOnly
     ? { ...baseMeta, ...metadata, feed: 'activity', quiet: true }
-    : { ...existingMeta, ...metadata, feed: undefined, quiet: undefined };
-  if (!activityOnly) {
-    delete nextMeta.feed;
-    delete nextMeta.quiet;
-  }
+    : { ...baseMeta, ...metadata };
   return {
     title,
     // body + detail together: "Show full text" must never keep the
@@ -678,7 +674,7 @@ async function notify({ call, context, title, body, lane, estimateId = null, quo
     // A quote we promised is a promise we owe the customer; a quote the customer asked
     // for is the customer reaching us. Either one rings once the gate is on (muted by the bell policy before).
     ...(quotePromised === true ? { promise: true } : { contact: true }),
-    ...buildNotifyCallMeta(callSid, context, activityOnly),
+    ...buildNotifyCallMeta(callSid, context, activityOnly, threadKey),
     ...buildNotifyActivityMeta(activityOnly),
   };
   // SMS-origin bells dedupe on the phone-scoped thread key the way call
