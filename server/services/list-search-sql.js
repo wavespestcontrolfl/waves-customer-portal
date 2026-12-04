@@ -72,7 +72,7 @@ function addTextOrClauses(builder, textExprs, pattern) {
   });
 }
 
-function shortNameTokenText(text) {
+function shortNameWordText(text) {
   if (SINGLE_INITIAL_DOT_RE.test(text)) return text.slice(0, 1);
   return SHORT_NAME_TOKEN_RE.test(text) ? text : '';
 }
@@ -125,17 +125,17 @@ function addDistinctNameWordsClause(builder, groups, anchorToken, shortToken) {
   });
 }
 
-function addSameFieldTokensOrClauses(builder, exprs, units) {
-  const firstAnchor = units.find((u) => !u.phoneDigits && !shortNameTokenText(u.text)) || units[0];
+function addSameFieldWordsOrClauses(builder, exprs, units) {
+  const firstAnchor = units.find((u) => !u.phoneDigits && !shortNameWordText(u.text)) || units[0];
   exprs.forEach((expr, idx) => {
     const fn = idx === 0 ? 'where' : 'orWhere';
     const colSql = `translate(COALESCE(${expr}::text, ''), '${SQL_CURLY_FROM}', '${SQL_CURLY_TO}')`;
     builder[fn](function allUnitsInSingleField() {
       units.forEach((unit) => {
-        const shortTok = shortNameTokenText(unit.text);
-        if (shortTok && firstAnchor && firstAnchor !== unit && !firstAnchor.phoneDigits) {
-          const a = escapeRegex(shortNameTokenText(firstAnchor.text) || firstAnchor.text);
-          const b = escapeRegex(shortTok);
+        const shortWord = shortNameWordText(unit.text);
+        if (shortWord && firstAnchor && firstAnchor !== unit && !firstAnchor.phoneDigits) {
+          const a = escapeRegex(shortNameWordText(firstAnchor.text) || firstAnchor.text);
+          const b = escapeRegex(shortWord);
           this.where(function distinctInSingleField() {
             this.whereRaw(`${colSql} ~* ?`, [`\\m${a}[[:alnum:]]*[^[:alnum:]]+.*\\m${b}`])
               .orWhereRaw(`${colSql} ~* ?`, [`\\m${b}[[:alnum:]]*[^[:alnum:]]+.*\\m${a}`]);
@@ -177,9 +177,9 @@ function applyListSearch(query, rawSearch, {
   if (!cleaned || !units.length) return query;
 
   const groups = resolveNameGroups(nameExprs, nameGroups);
-  const nameScopedShortTokens = units.length > 1 && groups.length > 0 && !/\d/.test(cleaned);
-  const hasShortNameToken = nameScopedShortTokens
-    && units.some((unit) => !unit.phoneDigits && Boolean(shortNameTokenText(unit.text)));
+  const nameScopedShortWords = units.length > 1 && groups.length > 0 && !/\d/.test(cleaned);
+  const hasShortNameWord = nameScopedShortWords
+    && units.some((unit) => !unit.phoneDigits && Boolean(shortNameWordText(unit.text)));
 
   return query.where(function listSearchOuter() {
     if (phoneOnlyDigits.length >= 3) {
@@ -188,18 +188,18 @@ function applyListSearch(query, rawSearch, {
       if (phoneExprs.length) addPhoneDigitsOrClauses(this, phoneExprs, phoneOnlyDigits, !textExprs.length);
       if (unitExistsSqls.length) addUnitExistsClauses(this, unitExistsSqls, fullPattern);
     } else {
-      const firstAnchor = units.find((u) => !u.phoneDigits && !shortNameTokenText(u.text)) || units[0];
+      const firstAnchor = units.find((u) => !u.phoneDigits && !shortNameWordText(u.text)) || units[0];
       this.where(function listSearchAllUnits() {
         units.forEach((unit) => {
-          const shortToken = nameScopedShortTokens && !unit.phoneDigits
-            ? shortNameTokenText(unit.text)
+          const shortWord = nameScopedShortWords && !unit.phoneDigits
+            ? shortNameWordText(unit.text)
             : '';
-          if (shortToken) {
+          if (shortWord) {
             if (firstAnchor && firstAnchor !== unit && !firstAnchor.phoneDigits) {
-              addDistinctNameWordsClause(this, groups, shortNameTokenText(firstAnchor.text) || firstAnchor.text, shortToken);
+              addDistinctNameWordsClause(this, groups, shortNameWordText(firstAnchor.text) || firstAnchor.text, shortWord);
             } else {
               this.where(function listSearchShortNameUnit() {
-                addNameWordStartOrClauses(this, groups, shortToken);
+                addNameWordStartOrClauses(this, groups, shortWord);
               });
             }
             return;
@@ -217,7 +217,7 @@ function applyListSearch(query, rawSearch, {
       // Preserve searches where all words appear in a single prose/address/service field
       // (e.g. "call me" in "please call or text me", or "Main St" in address).
       // Exclude email/phone columns so "Chris C" cannot match "chris.halstead@example.com".
-      if (hasShortNameToken && (textExprs.length || unitExistsSqls.length)) {
+      if (hasShortNameWord && (textExprs.length || unitExistsSqls.length)) {
         const nameExprSet = new Set(groups.flat());
         const nonNameExprs = textExprs.filter(
           (expr) => !nameExprSet.has(expr) && !/CONCAT_WS|email|phone|endpoint/i.test(expr),
@@ -225,7 +225,7 @@ function applyListSearch(query, rawSearch, {
         const fullPattern = `%${escapeLikePattern(cleaned)}%`;
         this.orWhere(function listSearchSingleFieldOrPhrase() {
           if (nonNameExprs.length) {
-            addSameFieldTokensOrClauses(this, nonNameExprs, units);
+            addSameFieldWordsOrClauses(this, nonNameExprs, units);
             if (textExprs.length) {
               this.orWhere(function listSearchWholePhrase() {
                 addTextOrClauses(this, textExprs, fullPattern);
