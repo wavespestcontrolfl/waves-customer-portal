@@ -2414,7 +2414,10 @@ function initScheduledJobs() {
       try {
         await runExclusive('auto-dispatch-audit-email', async () => {
           const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
-          await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+          const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+          if (res && (res.skipped === 'query_failed' || res.error === true)) {
+            throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+          }
         });
       } catch (err) {
         logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);

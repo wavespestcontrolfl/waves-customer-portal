@@ -13,7 +13,7 @@ describe('1. Near-term full-day repack tidyOriginRouteOrder (real effectiveDayOr
       { id: 'stop-a', window_start: '09:00:00', route_order: 1 },
     ];
 
-    const makeChain = (mode, state = {}) => {
+    const makeChain = (state = {}) => {
       const chain = {
         where(arg) {
           if (arg && typeof arg === 'object' && arg.id) state.id = arg.id;
@@ -21,10 +21,7 @@ describe('1. Near-term full-day repack tidyOriginRouteOrder (real effectiveDayOr
         },
         whereNotIn() { return chain; },
         whereNull() { return chain; },
-        whereRaw(sql, bindings) {
-          if (bindings && bindings.length) state.nextOrder = bindings[0];
-          return chain;
-        },
+        whereRaw() { return chain; },
         select() { return Promise.resolve(originRows); },
         update(vals) {
           updates.push({ id: state.id, route_order: vals.route_order });
@@ -54,19 +51,31 @@ describe('2. Package follow-up guard (Visit 1 completion + 10-21d window + half-
   const mockConn = (visit1Row, shouldThrow = false) => () => ({
     where() {
       return {
-        first() {
+        first(...cols) {
           if (shouldThrow) return Promise.reject(new Error('db down'));
+          if (visit1Row && !cols.includes('completed_at')) {
+            return Promise.reject(new Error('missing completed_at in select'));
+          }
           return Promise.resolve(visit1Row);
         },
       };
     },
   });
 
-  test('passes non-package visits through untouched', async () => {
-    const res = await packageFollowupGuard.checkPackageFollowupGuard({
+  test('passes non-package visits and non-package linked follow-ups through untouched', async () => {
+    const res1 = await packageFollowupGuard.checkPackageFollowupGuard({
       id: 'v1', source_action: 'recurring', followup_source_service_id: null,
     }, mockConn(null));
-    expect(res).toEqual({ skip: null, dateBounds: null, halfDayWindow: null });
+    expect(res1).toEqual({ skip: null, dateBounds: null, halfDayWindow: null });
+
+    // Linked follow-up for a non-package service (e.g. lawn re-check) is not subject to 10-21d package rule
+    const res2 = await packageFollowupGuard.checkPackageFollowupGuard({
+      id: 'v2',
+      source_action: 'completion_followup',
+      followup_source_service_id: 'v1',
+      service_key_snapshot: 'lawn_care',
+    }, mockConn(null));
+    expect(res2).toEqual({ skip: null, dateBounds: null, halfDayWindow: null });
   });
 
   test('skips package follow-up while Visit 1 is still pending', async () => {
@@ -75,7 +84,7 @@ describe('2. Package follow-up guard (Visit 1 completion + 10-21d window + half-
       source_action: 'package_followup_auto',
       followup_source_service_id: 'v1',
       window_start: '07:00:00',
-    }, mockConn({ id: 'v1', status: 'pending', scheduled_date: '2026-12-04', actual_end_time: null }));
+    }, mockConn({ id: 'v1', status: 'pending', scheduled_date: '2026-12-04', actual_end_time: null, completed_at: null }));
 
     expect(res.skip?.reason_code).toBe('PACKAGE_VISIT1_PENDING');
   });
@@ -91,7 +100,7 @@ describe('2. Package follow-up guard (Visit 1 completion + 10-21d window + half-
     expect(res.skip?.reason_code).toBe('PACKAGE_VISIT1_PENDING');
   });
 
-  test('allows completed Visit 1 and clamps window to 10-21d + same half-day', async () => {
+  test('anchors completed Visit 1 on completed_at when actual_end_time is null', async () => {
     const guard = await packageFollowupGuard.checkPackageFollowupGuard({
       id: 'v2',
       source_action: 'package_followup_auto',
@@ -101,31 +110,15 @@ describe('2. Package follow-up guard (Visit 1 completion + 10-21d window + half-
       id: 'v1',
       status: 'completed',
       scheduled_date: '2026-12-04',
-      actual_end_time: '2026-12-04T13:30:00Z',
+      actual_end_time: null,
+      completed_at: '2026-12-06T16:00:00Z', // completed 2 days later
     }));
 
     expect(guard.skip).toBeNull();
-    expect(guard.dateBounds).toEqual({ minDate: '2026-12-14', maxDate: '2026-12-25' });
+    expect(guard.dateBounds).toEqual({ minDate: '2026-12-16', maxDate: '2026-12-27' });
     expect(guard.halfDayWindow.key).toBe('morning');
-
-    const { prefs, tierWindow } = packageFollowupGuard.applyPackageFollowupConstraints(
-      guard,
-      { preferred_time_window: null },
-      { dateFrom: '2026-12-10', dateTo: '2026-12-28' },
-    );
-    expect(tierWindow).toEqual({ dateFrom: '2026-12-14', dateTo: '2026-12-25' });
-    expect(prefs.preferred_time_window.startMin).toBe(7 * 60);
-    expect(prefs.preferred_time_window.endMin).toBe(12 * 60);
-  });
-
-  test('preserves customer explicit preferred_time_window over half-day default', () => {
-    const explicit = { key: 'late_morning', startMin: 10 * 60, endMin: 12 * 60 };
-    const { prefs } = packageFollowupGuard.applyPackageFollowupConstraints(
-      { dateBounds: { minDate: '2026-12-14', maxDate: '2026-12-25' }, halfDayWindow: packageFollowupGuard.halfDayWindowFor('14:00:00') },
-      { preferred_time_window: explicit },
-      null,
-    );
-    expect(prefs.preferred_time_window).toBe(explicit);
+    expect(guard.halfDayWindow.startMin).toBe(7 * 60);
+    expect(guard.halfDayWindow.endMin).toBe(12 * 60);
   });
 });
 
@@ -194,13 +187,14 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       total_failed: 0,
     },
     moves: [{
-      first_name: 'Allen',
-      last_name: 'Adkins',
-      city: 'Ellenton',
+      scheduled_service_id: 'svc-1',
+      first_name: 'Sample',
+      last_name: 'CustomerA',
+      city: 'ZoneNorth',
       service_type: 'Quarterly Pest Control Service',
-      old_scheduled_date: '2026-12-26',
+      old_scheduled_date: new Date('2026-12-26T00:00:00.000Z'),
       old_window_start: '12:00:00',
-      new_scheduled_date: '2026-12-21',
+      new_scheduled_date: new Date('2026-12-21T00:00:00.000Z'),
       new_window_start: '10:00:00',
       route_metrics_snapshot: { road: { saving_minutes: 35 } },
     }],
@@ -211,7 +205,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     splitVisits: [],
   };
 
-  test('sends clean daily email without raising an error bell', async () => {
+  test('sends clean daily email with UTC-DATE calendar dates preserved (no off-by-one shift)', async () => {
     const sent = [];
     const alerts = [];
     let stamped = false;
@@ -221,31 +215,48 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       alreadySentToday: async () => false,
       loadData: async () => cleanData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notifyAdmin: async (a) => { alerts.push(a); },
+      notificationService: { notifyAdmin(...args) { alerts.push(args); return Promise.resolve(); } },
       stampSentToday: async () => { stamped = true; },
     });
 
     expect(res.sent).toBe(true);
     expect(res.subject).toMatch(/^Auto-Dispatch Audit \(2026-12-04\)/);
+    expect(res.text).toContain('2026-12-26 12 PM → 2026-12-21 10 AM');
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe('contact@wavespestcontrol.com');
     expect(alerts).toHaveLength(0);
     expect(stamped).toBe(true);
   });
 
-  test('escalates subject to FIX: and raises admin alert when a move fails', async () => {
+  test('escalates subject to FIX: and calls notificationService.notifyAdmin with positional args + receiver', async () => {
     const sent = [];
     const alerts = [];
+    const notifSvc = {
+      tag: 'real-receiver',
+      notifyAdmin(category, title, body, opts) {
+        if (this.tag !== 'real-receiver') throw new Error('lost receiver');
+        alerts.push({ category, title, body, opts });
+        return Promise.resolve();
+      },
+    };
     const failedData = {
       ...cleanData,
       run: { ...cleanData.run, status: 'completed_with_errors', total_failed: 1 },
       failures: [{
-        first_name: 'John',
-        last_name: 'Natoli',
-        city: 'Lakewood Ranch',
+        first_name: 'Sample',
+        last_name: 'CustomerB',
+        city: 'ZoneEast',
         old_scheduled_date: '2026-12-18',
         new_scheduled_date: '2026-12-19',
-        error_message: "Cannot read properties of undefined (reading 'length')",
+        error_message: 'Synthetic apply error',
+      }],
+      proofreaderHolds: [{
+        first_name: 'Sample',
+        last_name: 'CustomerC',
+        city: 'ZoneWest',
+        old_scheduled_date: '2026-12-22',
+        reason_code: 'PROOFREADER_HOLD',
+        constraints_checked: { proofreader: { why: 'customer_rule' } },
       }],
     };
 
@@ -254,25 +265,35 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       alreadySentToday: async () => false,
       loadData: async () => failedData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notifyAdmin: async (a) => { alerts.push(a); },
+      notificationService: notifSvc,
       stampSentToday: async () => {},
     });
 
     expect(res.sent).toBe(true);
     expect(res.subject).toMatch(/^FIX: Auto-Dispatch Audit \(2026-12-04\)/);
+    expect(res.text).toContain('Proofreader held (rule)');
     expect(alerts).toHaveLength(1);
-    expect(alerts[0].dedupeKey).toBe('auto-dispatch-audit-issues:2026-12-04');
+    expect(alerts[0].category).toBe('ops_digest');
+    expect(alerts[0].opts.dedupeKey).toBe('auto-dispatch-audit-issues:2026-12-04');
+  });
+
+  test('deduplicates paired two-way-swap savings across both legs', () => {
+    const total = nightlyAuditEmail._private.sumNetDriveMinutes([
+      { scheduled_service_id: 'a', constraints_checked: { two_way_swap: { partner_id: 'b', road_saving_minutes: 24 } } },
+      { scheduled_service_id: 'b', constraints_checked: { two_way_swap: { partner_id: 'a', road_saving_minutes: 24 } } },
+    ]);
+    expect(total).toBe(24);
   });
 
   test('fails closed for non-internal email recipients', async () => {
     const sent = [];
     const res = await nightlyAuditEmail.runAutoDispatchAuditEmail({
       nowDate: new Date('2026-12-04T09:25:00Z'),
-      to: 'random.customer@gmail.com',
+      to: 'external.user@example.com',
       alreadySentToday: async () => false,
       loadData: async () => cleanData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notifyAdmin: async () => {},
+      notificationService: { notifyAdmin: async () => {} },
       stampSentToday: async () => {},
     });
 
@@ -280,17 +301,17 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(sent).toHaveLength(0);
   });
 
-  test('defers 4:25 AM tick if run is missing/running, then reports missed run on 5:15 AM catch-up tick', async () => {
+  test('defers 4:25 AM tick if run is missing or hard-failed, then reports on 5:15 AM catch-up tick', async () => {
     const sent = [];
-    const missingData = { ...cleanData, run: null, moves: [] };
+    const hardFailedData = { ...cleanData, run: { ...cleanData.run, status: 'failed' }, moves: [] };
 
     const early = await nightlyAuditEmail.runAutoDispatchAuditEmail({
       nowDate: new Date('2026-12-04T09:25:00Z'),
       isCatchUpTick: false,
       alreadySentToday: async () => false,
-      loadData: async () => missingData,
+      loadData: async () => hardFailedData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notifyAdmin: async () => {},
+      notificationService: { notifyAdmin: async () => {} },
       stampSentToday: async () => {},
     });
     expect(early.skipped).toBe('waiting_for_catchup');
@@ -300,9 +321,9 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       nowDate: new Date('2026-12-04T10:15:00Z'),
       isCatchUpTick: true,
       alreadySentToday: async () => false,
-      loadData: async () => missingData,
+      loadData: async () => hardFailedData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notifyAdmin: async () => {},
+      notificationService: { notifyAdmin: async () => {} },
       stampSentToday: async () => {},
     });
     expect(late.sent).toBe(true);

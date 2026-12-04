@@ -1445,11 +1445,10 @@ async function evaluateServiceForRun(service, run) {
   if (personPlaced.degraded) run.guardReadDegraded = true;
   if (personPlaced.placed) return logSkip(run, service, personPlaced);
 
-  const rawPrefs = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, db, { serviceId: service.service_id, serviceKey: service.service_key_snapshot });
-  if (config.requirePortalPreferences && !rawPrefs.has_explicit_prefs) {
+  const prefs = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, db, { serviceId: service.service_id, serviceKey: service.service_key_snapshot });
+  if (config.requirePortalPreferences && !prefs.has_explicit_prefs) {
     return logSkip(run, service, { reason_code: 'NO_PORTAL_PREFERENCES', reason_description: 'Customer has no explicit scheduling preferences' });
   }
-  const { prefs, tierWindow: effectiveTierWindow } = packageFollowupGuard.applyPackageFollowupConstraints(pkgGuard, rawPrefs, guard.window);
 
   const ctx = {
     db,
@@ -1492,7 +1491,12 @@ async function evaluateServiceForRun(service, run) {
     recentLeftDates: recentLeftDatesFor(run, service),
     // ROUTE-TIERS: pre-intersected candidate window (null/absent when the
     // gate is off — candidate-slots then runs its legacy window math).
-    ...(effectiveTierWindow ? { tierWindow: effectiveTierWindow, tierMeta: guard.meta } : {}),
+    ...(guard.window ? { tierWindow: guard.window, tierMeta: guard.meta } : {}),
+    // PACKAGE FOLLOW-UP GUARD: date bounds + half-day lock passed separately
+    // so raw customer prefs stay untouched for preferencesChanged checks.
+    ...(pkgGuard && (pkgGuard.dateBounds || pkgGuard.halfDayWindow)
+      ? { packageFollowup: { dateBounds: pkgGuard.dateBounds, halfDayWindow: pkgGuard.halfDayWindow } }
+      : {}),
   };
   // At most N automatic day moves per visit: decided before any candidate search.
   const limited = await moveLimitGate(service, ctx, run, run.moveCounts);

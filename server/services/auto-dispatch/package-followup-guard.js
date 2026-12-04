@@ -3,19 +3,20 @@
 /**
  * Package follow-up guard for auto-dispatch (owner 2026-12-04).
  *
- * 2nd-treatment package follow-ups (flea, cockroach, bed bug, vehicle roach;
- * source_action = 'package_followup_auto' or followup_source_service_id set)
+ * 2nd-treatment package follow-ups (flea, cockroach, bed bug, vehicle roach)
  * may be moved by auto-dispatch (owner 2026-12-03), subject to three guards:
  *   1. Visit 1 must be completed first — never move Visit 2 while Visit 1 is
  *      still pending/confirmed/uncompleted.
  *   2. Stay inside the protocol follow-up window (10-21 days after Visit 1's
  *      actual completion date, falling back to scheduled_date).
  *   3. Keep the same half-day (morning < 12:00, afternoon >= 12:00) when the
- *      customer has no explicit preferred_time_window, so an interior visit
- *      booked at 7 AM never flips to 3 PM.
+ *      customer has no explicit preferred_time_window, passed separately on
+ *      ctx.packageFollowup so raw customer preferences stay untouched for
+ *      change-detection comparisons.
  */
 const { toDateStr, shiftDateStr } = require('./dates');
 const { etDateString } = require('../../utils/datetime-et');
+const { TWO_TREATMENT_PACKAGE_KEYS } = require('../typed-followup-obligation');
 
 const MIN_FOLLOWUP_DAYS = 10;
 const MAX_FOLLOWUP_DAYS = 21;
@@ -25,7 +26,9 @@ const AFTERNOON_WINDOW = Object.freeze({ key: 'afternoon', label: 'Afternoon (pa
 
 function isPackageFollowupVisit(service) {
   if (!service) return false;
-  return service.source_action === 'package_followup_auto' || Boolean(service.followup_source_service_id);
+  if (service.source_action === 'package_followup_auto') return true;
+  return Boolean(service.followup_source_service_id)
+    && TWO_TREATMENT_PACKAGE_KEYS.has(service.service_key_snapshot);
 }
 
 function parseWindowStartMin(windowStart) {
@@ -50,17 +53,6 @@ function visitOneAnchorDate(visit1) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(et)) return et;
   }
   return toDateStr(visit1.scheduled_date);
-}
-
-function intersectDateWindow(tierWindow, minDate, maxDate) {
-  if (!minDate || !maxDate) return tierWindow || null;
-  const baseFrom = tierWindow?.dateFrom || minDate;
-  const baseTo = tierWindow?.dateTo || maxDate;
-  const dateFrom = baseFrom > minDate ? baseFrom : minDate;
-  const dateTo = baseTo < maxDate ? baseTo : maxDate;
-  const out = { ...(tierWindow || {}), dateFrom, dateTo };
-  if (out.dayMoveFrom && out.dayMoveFrom < minDate) out.dayMoveFrom = minDate;
-  return out;
 }
 
 /**
@@ -90,7 +82,7 @@ async function checkPackageFollowupGuard(service, conn) {
   try {
     visit1 = await conn('scheduled_services')
       .where({ id: sourceId })
-      .first('id', 'status', 'scheduled_date', 'actual_end_time');
+      .first('id', 'status', 'scheduled_date', 'actual_end_time', 'completed_at');
   } catch (err) {
     return {
       skip: {
@@ -136,26 +128,11 @@ async function checkPackageFollowupGuard(service, conn) {
   };
 }
 
-function applyPackageFollowupConstraints(pkgGuard, prefs, guardWindow) {
-  if (!pkgGuard || (!pkgGuard.dateBounds && !pkgGuard.halfDayWindow)) {
-    return { prefs, tierWindow: guardWindow || null };
-  }
-  const effectivePrefs = pkgGuard.halfDayWindow && !prefs.preferred_time_window
-    ? { ...prefs, preferred_time_window: pkgGuard.halfDayWindow }
-    : prefs;
-  const effectiveWindow = pkgGuard.dateBounds
-    ? intersectDateWindow(guardWindow, pkgGuard.dateBounds.minDate, pkgGuard.dateBounds.maxDate)
-    : (guardWindow || null);
-  return { prefs: effectivePrefs, tierWindow: effectiveWindow };
-}
-
 module.exports = {
   MIN_FOLLOWUP_DAYS,
   MAX_FOLLOWUP_DAYS,
   isPackageFollowupVisit,
   halfDayWindowFor,
   visitOneAnchorDate,
-  intersectDateWindow,
-  applyPackageFollowupConstraints,
   checkPackageFollowupGuard,
 };

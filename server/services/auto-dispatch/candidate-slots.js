@@ -1174,8 +1174,8 @@ function violatesPreferredDay(dateStr, prefs) {
 // slot's start falls outside it. Uses preferred_time_window (the EXPLICIT pref),
 // NOT effective/default — the service-type default window is soft scoring only.
 // Boundary semantics mirror scoring.js: [startMin, endMin).
-function violatesPreferredTime(startTime, prefs) {
-  const win = prefs.preferred_time_window;
+function violatesPreferredTime(startTime, prefs, ctx) {
+  const win = prefs.preferred_time_window || (ctx && ctx.packageFollowup && ctx.packageFollowup.halfDayWindow);
   if (!win) return false;
   const startMin = hhmmToMin(startTime);
   if (startMin == null) return false; // unparseable start → don't hard-drop
@@ -1395,7 +1395,7 @@ const HARD_FILTERS = [
   ['sibling', (slot, h) => h.siblingDates.has(slot.date)],
   ['weekend', (slot, h) => h.service.skip_weekends === true && isWeekendDay(slot.date)],
   ['preferred_day', (slot, h) => violatesPreferredDay(slot.date, h.prefs)],
-  ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs)],
+  ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs, h.ctx)],
   ['mowing_day', (slot, h) => mowingDays.blocksDay(slot.date, h.mowing)],
   ['south_day_kept', (slot, h) => southDayKept.blocks(slot.date, h.south, slotTechId(slot))],
   ['other_tech', (slot, h) => h.ctx.keepTech === true && !!h.service.technician_id && String(slotTechId(slot)) !== String(h.service.technician_id)],
@@ -1662,6 +1662,11 @@ function searchWindow(service, ctx) {
       if (dateFrom < round.start) dateFrom = round.start;
       if (dateTo > round.end) dateTo = round.end;
     }
+  }
+  const pkgBounds = ctx && ctx.packageFollowup && ctx.packageFollowup.dateBounds;
+  if (pkgBounds) {
+    if (pkgBounds.minDate && dateFrom < pkgBounds.minDate) dateFrom = pkgBounds.minDate;
+    if (pkgBounds.maxDate && dateTo > pkgBounds.maxDate) dateTo = pkgBounds.maxDate;
   }
   return { dateFrom, dateTo };
 }

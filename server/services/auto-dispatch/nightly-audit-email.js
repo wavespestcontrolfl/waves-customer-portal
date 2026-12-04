@@ -7,7 +7,7 @@
  * auto-dispatch catch-up). Reads today's auto-dispatch run, moves, errors,
  * 30-day schedule overlaps, split same-customer visits, and proofreader holds,
  * then emails one plain-English summary directly to the owner (contact@) and
- * raises an in-app admin notification whenever bugs/issues are detected.
+ * raises an in-app admin notification whenever high-severity issues exist.
  *
  * Idempotent per ET calendar day via ops_email_send_state ('auto-dispatch-audit-email').
  * Kill switch: AUTO_DISPATCH_AUDIT_EMAIL_DISABLED=1. $0 extra API spend.
@@ -17,9 +17,14 @@ const logger = require('../logger');
 const sendgrid = require('../sendgrid-mail');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
+const { toDateStr } = require('./dates');
+const { heldSqlGuard } = require('../visit-hold');
+const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
 
 const SEND_MARKER_KEY = 'auto-dispatch-audit-email';
 const DRIVE_DOLLARS_PER_MIN = 0.85;
+const FINISHED_STATUSES = ['completed', 'completed_with_errors'];
+const PROOFREADER_HOLD_CODES = ['PROOFREADER_HOLD', 'PROOFREADER_UNSURE'];
 
 const auditDisabled = () => ['1', 'true', 'on']
   .includes(String(process.env.AUTO_DISPATCH_AUDIT_EMAIL_DISABLED || '').toLowerCase());
@@ -35,10 +40,7 @@ function esc(s) {
 }
 
 function fmtDate(val) {
-  if (!val) return '?';
-  if (typeof val === 'string') return val.slice(0, 10);
-  if (val instanceof Date && !Number.isNaN(val.getTime())) return etDateString(val);
-  return String(val).slice(0, 10);
+  return toDateStr(val) || '?';
 }
 
 function fmtTime(val) {
@@ -51,23 +53,68 @@ function fmtTime(val) {
   return m[2] === '00' ? `${h12} ${suffix}` : `${h12}:${m[2]} ${suffix}`;
 }
 
+function pairMoveMeta(row) {
+  const c = row.constraints_checked || {};
+  const swap = c.two_way_swap;
+  if (swap && swap.partner_id) {
+    const min = Number.isFinite(Number(swap.road_saving_minutes))
+      ? Number(swap.road_saving_minutes)
+      : Number(swap.net_saving_minutes || 0);
+    const key = [String(row.scheduled_service_id || ''), String(swap.partner_id)].sort().join(':');
+    return { key: `swap:${key}`, minutes: min, source: 'road' };
+  }
+  const clear = c.two_stop_clear;
+  if (clear && clear.partner_id) {
+    const min = Number.isFinite(Number(clear.road_saving_minutes))
+      ? Number(clear.road_saving_minutes)
+      : Number(clear.net_saving_minutes || 0);
+    const key = [String(row.scheduled_service_id || ''), String(clear.partner_id)].sort().join(':');
+    return { key: `clear:${key}`, minutes: min, source: 'road' };
+  }
+  return null;
+}
+
 function driveSavedMinutes(row) {
+  const pair = pairMoveMeta(row);
+  if (pair) return { minutes: pair.minutes, source: pair.source, pairKey: pair.key };
   const snap = row.route_metrics_snapshot || {};
   const road = snap.road && Number.isFinite(Number(snap.road.saving_minutes))
     ? Number(snap.road.saving_minutes) : null;
-  if (road != null) return { minutes: road, source: 'road' };
+  if (road != null) return { minutes: road, source: 'road', pairKey: null };
   const repack = row.constraints_checked?.full_day_repack;
   if (repack && Number.isFinite(Number(repack.road_saving_minutes))) {
-    return { minutes: Number(repack.road_saving_minutes), source: 'road' };
+    return { minutes: Number(repack.road_saving_minutes), source: 'road', pairKey: null };
   }
   const model = Number.isFinite(Number(snap.drive_saving_minutes))
     ? Number(snap.drive_saving_minutes) : null;
-  return model != null ? { minutes: model, source: 'est' } : { minutes: 0, source: 'est' };
+  return { minutes: model != null ? model : 0, source: 'est', pairKey: null };
+}
+
+function sumNetDriveMinutes(moves) {
+  const seenPairs = new Set();
+  let total = 0;
+  for (const m of moves) {
+    const saved = driveSavedMinutes(m);
+    if (saved.pairKey) {
+      if (seenPairs.has(saved.pairKey)) continue;
+      seenPairs.add(saved.pairKey);
+    }
+    total += saved.minutes;
+  }
+  return total;
 }
 
 function customerLabel(row) {
   const name = [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || 'Unknown customer';
   return row.city ? `${name} (${row.city})` : name;
+}
+
+function isApprovedSharedOverlap(row) {
+  if (!sharedArrivalWindowsLive()) return false;
+  if (!row.start_a || !row.start_b || String(row.start_a) !== String(row.start_b)) return false;
+  const rowA = { id: row.id_a, technician_id: row.technician_id, visit_id: row.visit_id_a, status: row.status_a };
+  const rowB = { id: row.id_b, technician_id: row.technician_id, visit_id: row.visit_id_b, status: row.status_b };
+  return !isHardConflictRow(rowA, row.technician_id) && !isHardConflictRow(rowB, row.technician_id);
 }
 
 async function alreadySentToday(conn, todayEt) {
@@ -76,7 +123,7 @@ async function alreadySentToday(conn, todayEt) {
     if (!row?.last_sent_at) return false;
     return etDateString(new Date(row.last_sent_at)) === todayEt;
   } catch (err) {
-    logger.warn(`[auto-dispatch-audit] marker read failed (${err.message})`);
+    logger.warn(`[auto-dispatch-audit] marker read failed (${err.code || err.name || 'error'})`);
     return false;
   }
 }
@@ -88,7 +135,7 @@ async function stampSentToday(conn, nowDate) {
       .onConflict('email_key')
       .merge({ last_sent_at: nowDate, updated_at: nowDate });
   } catch (err) {
-    logger.warn(`[auto-dispatch-audit] marker write failed (${err.message})`);
+    logger.warn(`[auto-dispatch-audit] marker write failed (${err.code || err.name || 'error'})`);
   }
 }
 
@@ -118,7 +165,7 @@ async function loadNightAuditData(conn, nowDate) {
       .where('l.auto_dispatch_run_id', run.id)
       .where(function () {
         this.whereIn('l.action', ['changed', 'failed'])
-          .orWhere('l.reason_code', 'PROOFREADER_UNSURE');
+          .orWhereIn('l.reason_code', PROOFREADER_HOLD_CODES);
       })
       .select(
         'l.scheduled_service_id', 'l.action', 'l.reason_code', 'l.reason_description',
@@ -130,7 +177,7 @@ async function loadNightAuditData(conn, nowDate) {
 
     moves = auditRows.filter((r) => r.action === 'changed');
     failures = auditRows.filter((r) => r.action === 'failed');
-    proofreaderHolds = auditRows.filter((r) => r.reason_code === 'PROOFREADER_UNSURE');
+    proofreaderHolds = auditRows.filter((r) => PROOFREADER_HOLD_CODES.includes(r.reason_code));
 
     unexpectedSms = await conn('reschedule_log as rl')
       .leftJoin('customers as c', 'c.id', 'rl.customer_id')
@@ -141,8 +188,10 @@ async function loadNightAuditData(conn, nowDate) {
   }
 
   const overlapsRes = await conn.raw(`
-    SELECT a.scheduled_date, t.name AS tech,
+    SELECT a.scheduled_date, a.technician_id, t.name AS tech,
+           a.id AS id_a, a.visit_id AS visit_id_a, a.status AS status_a,
            ca.first_name || ' ' || ca.last_name AS cust_a, a.window_start AS start_a,
+           b.id AS id_b, b.visit_id AS visit_id_b, b.status AS status_b,
            cb.first_name || ' ' || cb.last_name AS cust_b, b.window_start AS start_b
     FROM scheduled_services a
     JOIN scheduled_services b
@@ -158,6 +207,8 @@ async function loadNightAuditData(conn, nowDate) {
     WHERE a.scheduled_date BETWEEN ? AND ?
       AND a.status IN ('pending', 'confirmed')
       AND b.status IN ('pending', 'confirmed')
+      ${heldSqlGuard('a')}
+      ${heldSqlGuard('b')}
     ORDER BY a.scheduled_date, a.window_start
     LIMIT 20
   `, [todayEt, horizonEnd]);
@@ -180,6 +231,7 @@ async function loadNightAuditData(conn, nowDate) {
          AND mid.technician_id = a.technician_id
          AND mid.customer_id <> a.customer_id
          AND mid.status IN ('pending', 'confirmed')
+         ${heldSqlGuard('mid')}
          AND mid.window_start > LEAST(a.window_start, b.window_start)
          AND mid.window_start < GREATEST(a.window_start, b.window_start)
      )
@@ -188,9 +240,13 @@ async function loadNightAuditData(conn, nowDate) {
     WHERE a.scheduled_date BETWEEN ? AND ?
       AND a.status IN ('pending', 'confirmed')
       AND b.status IN ('pending', 'confirmed')
+      ${heldSqlGuard('a')}
+      ${heldSqlGuard('b')}
     ORDER BY a.scheduled_date
     LIMIT 15
   `, [todayEt, horizonEnd]);
+
+  const overlaps = (overlapsRes.rows || []).filter((r) => !isApprovedSharedOverlap(r));
 
   return {
     todayEt,
@@ -199,7 +255,7 @@ async function loadNightAuditData(conn, nowDate) {
     failures,
     proofreaderHolds,
     unexpectedSms,
-    overlaps: overlapsRes.rows || [],
+    overlaps,
     splitVisits: splitVisitsRes.rows || [],
   };
 }
@@ -233,9 +289,10 @@ function buildIssuesList(data) {
     });
   }
   for (const h of data.proofreaderHolds) {
+    const label = h.reason_code === 'PROOFREADER_HOLD' ? 'Proofreader held (rule)' : 'Proofreader held (unsure)';
     issues.push({
       severity: 'low',
-      text: `Proofreader held ${customerLabel(h)} (${fmtDate(h.old_scheduled_date)}): ${h.constraints_checked?.proofreader?.why || h.reason_description || 'record incomplete'}.`,
+      text: `${label} ${customerLabel(h)} (${fmtDate(h.old_scheduled_date)}): ${h.constraints_checked?.proofreader?.why || h.reason_description || 'record incomplete'}.`,
     });
   }
   return issues;
@@ -244,7 +301,7 @@ function buildIssuesList(data) {
 function composeNightlyAuditEmail(data) {
   const issues = buildIssuesList(data);
   const highCount = issues.filter((i) => i.severity === 'high').length;
-  const netMin = data.moves.reduce((sum, m) => sum + driveSavedMinutes(m).minutes, 0);
+  const netMin = sumNetDriveMinutes(data.moves);
   const estDollars = Math.round(netMin * DRIVE_DOLLARS_PER_MIN);
   const moveCount = data.moves.length;
 
@@ -294,21 +351,23 @@ function composeNightlyAuditEmail(data) {
   return { subject, text, html, issues, highCount, moveCount, netMin, estDollars };
 }
 
-async function notifyOnHighIssues(composed, todayEt, notifyFn) {
+async function notifyOnHighIssues(composed, todayEt, notifSvc) {
   if (composed.highCount <= 0) return;
-  const emit = notifyFn || require('../notification-service').notifyAdmin;
-  if (typeof emit !== 'function') return;
+  const svc = notifSvc || require('../notification-service');
+  if (!svc || typeof svc.notifyAdmin !== 'function') return;
   try {
-    await emit({
-      category: 'ops_digest',
-      title: composed.subject.slice(0, 60),
-      body: composed.issues.filter((i) => i.severity === 'high').map((i) => i.text).join(' '),
-      detail: composed.text,
-      link: '/admin/dispatch',
-      dedupeKey: `auto-dispatch-audit-issues:${todayEt}`,
-    });
+    await svc.notifyAdmin(
+      'ops_digest',
+      composed.subject.slice(0, 60),
+      composed.issues.filter((i) => i.severity === 'high').map((i) => i.text).join(' '),
+      {
+        detail: composed.text,
+        link: '/admin/dispatch',
+        dedupeKey: `auto-dispatch-audit-issues:${todayEt}`,
+      },
+    );
   } catch (err) {
-    logger.warn(`[auto-dispatch-audit] admin alert failed (${err.message})`);
+    logger.warn(`[auto-dispatch-audit] admin alert failed (${err.code || err.name || 'error'})`);
   }
 }
 
@@ -334,7 +393,9 @@ async function deliverAuditEmail({ composed, to, mailer }) {
     });
     return { sent: true, ...composed };
   } catch (err) {
-    logger.error(`[auto-dispatch-audit] send failed: ${err.message}`);
+    const status = Number.isInteger(err?.status) ? err.status : 'network';
+    const category = err?.code || err?.name || 'send_error';
+    logger.error(`[auto-dispatch-audit] send failed (status ${status}, ${category})`);
     return { sent: false, error: true, ...composed };
   }
 }
@@ -352,25 +413,26 @@ async function runAutoDispatchAuditEmail(opts = {}) {
   try {
     data = await (opts.loadData || loadNightAuditData)(conn, nowDate);
   } catch (err) {
-    logger.error(`[auto-dispatch-audit] query failed: ${err.message}`);
-    return { skipped: 'query_failed', error: err.message };
+    logger.error(`[auto-dispatch-audit] query failed (${err.code || err.name || 'error'})`);
+    return { skipped: 'query_failed', error: true };
   }
 
-  const composed = composeNightlyAuditEmail(data);
-
-  // If the 4:10 AM run is still running or hasn't finished yet on the 4:25 AM
-  // tick, let the 5:15 AM post-catch-up tick send the definitive report.
-  if (!opts.isCatchUpTick && (!data.run || data.run.status === 'running')) {
+  // Match catch-up.js FINISHED_STATUSES: if the 4:10 AM run is missing,
+  // still running, or hard-failed, the 5:00 AM catch-up will retry it — defer
+  // the 4:25 AM audit email so the 5:15 AM tick sends the definitive report.
+  if (!opts.isCatchUpTick && (!data.run || !FINISHED_STATUSES.includes(data.run.status))) {
     logger.info(`[auto-dispatch-audit] deferring to catch-up tick (run ${data.run ? data.run.status : 'missing'})`);
     return { skipped: 'waiting_for_catchup', todayEt };
   }
+
+  const composed = composeNightlyAuditEmail(data);
 
   if (auditDisabled()) {
     logger.info(`[auto-dispatch-audit] disabled — would send "${composed.subject}"`);
     return { skipped: 'disabled', ...composed };
   }
 
-  await notifyOnHighIssues(composed, todayEt, opts.notifyAdmin);
+  await notifyOnHighIssues(composed, todayEt, opts.notificationService);
 
   const delivery = await deliverAuditEmail({
     composed,
@@ -391,6 +453,8 @@ module.exports = {
     composeNightlyAuditEmail,
     buildIssuesList,
     driveSavedMinutes,
+    sumNetDriveMinutes,
+    isApprovedSharedOverlap,
     loadNightAuditData,
   },
 };
