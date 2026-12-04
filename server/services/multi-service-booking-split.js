@@ -11,7 +11,7 @@ const { isPackageFollowUpServiceKey } = require('./package-followup-booking');
 const { isReService } = require('./re-service');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 
-const NON_SPLITTABLE_ADDON_RE = /(termite_bond|\bbond\b|guarantee|waveguard|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|inspect(?:ion)?|general_appointment|placeholder|assessment|consultation|estimate|monitor|audit|sample|certificate)/i;
+const NON_SPLITTABLE_ADDON_RE = /(termite_bond|\bbond\b|guarantee|waveguard_membership|waveguard\s+(?:membership|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|inspect(?:ion)?|general_appointment|placeholder|assessment|consultation|estimate|monitor|audit|sample|certificate)/i;
 const toCents = (dollars) => Math.round((Number(dollars) || 0) * 100);
 const fromCents = (cents) => Math.round(cents) / 100;
 const posInt = (v) => { const n = Number.parseInt(v, 10); return Number.isFinite(n) && n > 0 ? n : null; };

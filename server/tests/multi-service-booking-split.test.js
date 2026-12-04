@@ -45,6 +45,7 @@ describe('multi-service-booking-split (Same-Driveway PR 2)', () => {
       expect(isLiveTreatmentCatalogRow({ ...liveBee, is_active: false })).toBe(false);
 
       expect(isSplittableTreatmentAddon({ serviceKey: 'bee_wasp_removal', serviceName: 'Bee / Wasp Removal' }, liveBee)).toBe(true);
+      expect(isSplittableTreatmentAddon({ serviceKey: 'mosquito_treatment', serviceName: 'WaveGuard Mosquito Treatment' }, { id: 'sm', service_key: 'mosquito_treatment', name: 'WaveGuard Mosquito Treatment', default_duration_minutes: 45, is_active: true, is_archived: false })).toBe(true);
       expect(isSplittableTreatmentAddon({ serviceKey: 'rodent_inspection', serviceName: 'Rodent Inspection' }, rodentInspection)).toBe(false);
       expect(isSplittableTreatmentAddon({ serviceKey: 'general_appointment', serviceName: 'Waves Pest Control Appointment' }, placeholderAppt)).toBe(false);
       expect(isSplittableTreatmentAddon({ serviceKey: 'rodent_guarantee', serviceName: 'Rodent Guarantee' }, rodentGuarantee)).toBe(false);
