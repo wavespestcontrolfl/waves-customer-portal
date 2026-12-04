@@ -142,11 +142,19 @@ async function newestLead(customerId) {
     .where({ customer_id: customerId })
     .whereNull('deleted_at')
     .orderBy('created_at', 'desc')
-    .first('id', 'service_interest', 'address', 'created_at');
+    .first('id', 'lead_type', 'service_interest', 'estimate_id', 'created_at');
 }
 
-function formAwareTextBody(lead, now = new Date()) {
-  if (!lead || !lead.service_interest || !lead.created_at) return null;
+function formAwareTextBody({ customer, lead, now = new Date() }) {
+  if (!customer || !lead || !lead.service_interest || !lead.created_at) return null;
+  // Current/former customer quote forms do not create a new lead row, so the
+  // newest lead row could belong to an older inquiry. Fail closed.
+  if (CUSTOMER_OR_FORMER_STAGES.includes(customer.pipeline_stage)) return null;
+  // Only echo website form submissions (never call/manual leads).
+  if (lead.lead_type && lead.lead_type !== 'form_submission') return null;
+  // Require a real street address on the customer record (not city/ZIP-only
+  // leads.address) so the outgoing question never diverges from address intake.
+  if (!String(customer.address_line1 || '').trim()) return null;
   const leadAt = new Date(lead.created_at);
   if (Number.isNaN(leadAt.getTime())) return null;
   if (now.getTime() - leadAt.getTime() > FORM_AWARE_MAX_LEAD_AGE_MS) return null;
@@ -256,12 +264,15 @@ async function settleSend(requestId, outcome, { sentState, now }) {
 
 async function syncIntakeStatusAfterTextReply({ customer, lead, formAwareBody, now }) {
   if (CUSTOMER_OR_FORMER_STAGES.includes(customer.pipeline_stage)) return;
-  const hasAddress = Boolean(String(customer.address_line1 || '').trim() || String(lead?.address || '').trim());
-  if (formAwareBody && hasAddress) {
+  if (formAwareBody) {
+    // Only stamp estimate_drafted when a linked draft exists; otherwise clear
+    // intake to null so diagnostic replies route directly to the normal Inbox
+    // without falsely claiming a draft exists.
+    const nextStatus = lead?.estimate_id ? 'estimate_drafted' : null;
     await db('customers').where({ id: customer.id })
       .where((q) => q.whereNull('lead_intake_status').orWhereIn('lead_intake_status', ['awaiting_service', 'awaiting_address']))
-      .update({ lead_intake_status: 'estimate_drafted', updated_at: now });
-  } else if (!formAwareBody) {
+      .update({ lead_intake_status: nextStatus, updated_at: now });
+  } else {
     await db('customers').where({ id: customer.id })
       .where((q) => q.whereNull('lead_intake_status').orWhere('lead_intake_status', 'awaiting_address'))
       .update({ lead_intake_status: 'awaiting_service', updated_at: now });
@@ -309,7 +320,7 @@ async function startFollowup({ customer, fromPhone, smsLogId, kind, now }) {
 
   const { isEnabled } = require('../config/feature-gates');
   const formAwareBody = kind === 'text_reply' && isEnabled('leadTextFormAwareReply')
-    ? formAwareTextBody(lead, now)
+    ? formAwareTextBody({ customer, lead, now })
     : null;
   const body = kind === 'text_reply' ? (formAwareBody || TEXT_REPLY_BODY) : NIGHT_CALL_BODY;
   // The time question goes only while its request is still open: a TEXT that

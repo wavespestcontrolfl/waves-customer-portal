@@ -97,11 +97,16 @@ test('a foreign number is never handled', async () => {
 describe('form-aware TEXT reply allowlist and SMS segment guards', () => {
   const NOW = new Date('2026-12-04T15:00:00Z');
   const FRESH = new Date('2026-12-04T14:59:00Z');
+  const LEAD_CUSTOMER = { pipeline_stage: 'new_lead', address_line1: '101 Sample Way' };
 
   test.each(Object.entries(FORM_SERVICE_PHRASES))(
     'allowlisted label "%s" maps to <=160 ASCII GSM-7 chars with approved wording',
     (label, phrase) => {
-      const body = _test.formAwareTextBody({ service_interest: label, created_at: FRESH }, NOW);
+      const body = _test.formAwareTextBody({
+        customer: LEAD_CUSTOMER,
+        lead: { lead_type: 'form_submission', service_interest: label, created_at: FRESH },
+        now: NOW,
+      });
       expect(body).toBe(`Great, we can handle it by text! We have your request for ${phrase}. Anything specific you're seeing or want us to know?`);
       expect(body.length).toBeLessThanOrEqual(160);
       // Plain printable ASCII only (no curly apostrophes or unicode that force UCS-2 multi-segment billing).
@@ -111,15 +116,18 @@ describe('form-aware TEXT reply allowlist and SMS segment guards', () => {
   );
 
   test.each([
-    ['unknown/edited label', { service_interest: 'General Inquiry', created_at: FRESH }],
-    ['internal tag', { service_interest: 'custom_internal_tag', created_at: FRESH }],
-    ['blank label', { service_interest: '   ', created_at: FRESH }],
-    ['null label', { service_interest: null, created_at: FRESH }],
-    ['prototype key', { service_interest: 'toString', created_at: FRESH }],
-    ['stale lead (>14 days)', { service_interest: 'Recurring Pest Control', created_at: new Date('2026-11-19T14:59:59Z') }],
-    ['missing created_at', { service_interest: 'Recurring Pest Control', created_at: null }],
-    ['null lead', null],
-  ])('fails closed to null (fallback to TEXT_REPLY_BODY) for %s', (_desc, lead) => {
-    expect(_test.formAwareTextBody(lead, NOW)).toBeNull();
+    ['unknown/edited label', LEAD_CUSTOMER, { lead_type: 'form_submission', service_interest: 'General Inquiry', created_at: FRESH }],
+    ['internal tag', LEAD_CUSTOMER, { lead_type: 'form_submission', service_interest: 'custom_internal_tag', created_at: FRESH }],
+    ['blank label', LEAD_CUSTOMER, { lead_type: 'form_submission', service_interest: '   ', created_at: FRESH }],
+    ['null label', LEAD_CUSTOMER, { lead_type: 'form_submission', service_interest: null, created_at: FRESH }],
+    ['prototype key', LEAD_CUSTOMER, { lead_type: 'form_submission', service_interest: 'toString', created_at: FRESH }],
+    ['stale lead (>14 days)', LEAD_CUSTOMER, { lead_type: 'form_submission', service_interest: 'Recurring Pest Control', created_at: new Date('2026-11-19T14:59:59Z') }],
+    ['non-form lead', LEAD_CUSTOMER, { lead_type: 'inbound_call', service_interest: 'Recurring Pest Control', created_at: FRESH }],
+    ['missing street address', { pipeline_stage: 'new_lead', address_line1: '   ' }, { lead_type: 'form_submission', service_interest: 'Recurring Pest Control', created_at: FRESH }],
+    ['existing customer', { pipeline_stage: 'active_customer', address_line1: '101 Sample Way' }, { lead_type: 'form_submission', service_interest: 'Recurring Pest Control', created_at: FRESH }],
+    ['missing created_at', LEAD_CUSTOMER, { lead_type: 'form_submission', service_interest: 'Recurring Pest Control', created_at: null }],
+    ['null lead', LEAD_CUSTOMER, null],
+  ])('fails closed to null (fallback to TEXT_REPLY_BODY) for %s', (_desc, customer, lead) => {
+    expect(_test.formAwareTextBody({ customer, lead, now: NOW })).toBeNull();
   });
 });

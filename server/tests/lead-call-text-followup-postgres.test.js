@@ -67,7 +67,8 @@ jest.setTimeout(30000);
   // A lead who got our "Reply CALL" text an hour before `when`.
   async function lead(phone, {
     first = 'Pat', last = 'Sample', when = NIGHT, stage = 'new_lead', intake = 'awaiting_service',
-    serviceInterest = null, address = null, leadCreatedAt = null,
+    serviceInterest = null, address = null, leadAddress = null, leadType = 'form_submission',
+    estimateId = null, leadCreatedAt = null,
   } = {}) {
     const customer = {
       id: randomUUID(), first_name: first, last_name: last, phone, pipeline_stage: stage,
@@ -76,9 +77,10 @@ jest.setTimeout(30000);
     const leadAt = leadCreatedAt || when;
     await database('customers').insert({ ...customer, created_at: when, updated_at: when });
     await database('leads').insert({
-      id: randomUUID(), customer_id: customer.id,
+      id: randomUUID(), customer_id: customer.id, lead_type: leadType,
       ...(serviceInterest !== null ? { service_interest: serviceInterest } : {}),
-      ...(address ? { address } : {}),
+      ...(leadAddress || address ? { address: leadAddress || address } : {}),
+      ...(estimateId ? { estimate_id: estimateId } : {}),
       created_at: leadAt, updated_at: leadAt,
     });
     await database('sms_log').insert({
@@ -364,10 +366,11 @@ jest.setTimeout(30000);
     expect(bellSpecs()[0].why).toBe('Replied CALL after 8 PM; our text asking for a call time did not send.');
   });
 
-  test('form-aware gate ON + allowlisted service + address: confirms service and advances intake to estimate_drafted', async () => {
+  test('form-aware gate ON + allowlisted service + street + linked draft: confirms service and sets estimate_drafted', async () => {
     const c = await lead('+19415550140', {
       serviceInterest: 'Recurring Pest Control + Recurring Lawn Care',
-      address: '101 Sample Way, Parrish, FL 34219',
+      address: '101 Sample Way',
+      estimateId: randomUUID(),
       intake: 'awaiting_service',
     });
     await expect(reply(c, 'TEXT', NIGHT)).resolves.toMatchObject({ action: 'text_reply_sent', outcome: 'sent' });
@@ -377,11 +380,26 @@ jest.setTimeout(30000);
     expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBe('estimate_drafted');
   });
 
+  test('form-aware gate ON + allowlisted service + street without linked draft: confirms service and clears intake to null', async () => {
+    const c = await lead('+19415550146', {
+      serviceInterest: 'One-Time Pest Control',
+      address: '101 Sample Way',
+      estimateId: null,
+      intake: 'awaiting_service',
+    });
+    await expect(reply(c, 'TEXT', NIGHT)).resolves.toMatchObject({ action: 'text_reply_sent', outcome: 'sent' });
+    expect(sentBodies()).toEqual([
+      "Great, we can handle it by text! We have your request for one-time pest control. Anything specific you're seeing or want us to know?",
+    ]);
+    expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBeNull();
+  });
+
   test('form-aware gate OFF: falls back to service question and keeps awaiting_service', async () => {
     isEnabled.mockImplementation((key) => key !== 'leadTextFormAwareReply');
     const c = await lead('+19415550141', {
       serviceInterest: 'Recurring Pest Control + Recurring Lawn Care',
-      address: '101 Sample Way, Parrish, FL 34219',
+      address: '101 Sample Way',
+      estimateId: randomUUID(),
       intake: 'awaiting_service',
     });
     await expect(reply(c, 'TEXT', NIGHT)).resolves.toMatchObject({ action: 'text_reply_sent', outcome: 'sent' });
@@ -392,12 +410,12 @@ jest.setTimeout(30000);
   test('form-aware gate ON + unknown or stale (>14d) service: fails closed to service question', async () => {
     const unknown = await lead('+19415550142', {
       serviceInterest: 'Custom Internal Note',
-      address: '101 Sample Way, Parrish, FL 34219',
+      address: '101 Sample Way',
       intake: null,
     });
     const stale = await lead('+19415550143', {
       serviceInterest: 'Recurring Lawn Care',
-      address: '101 Sample Way, Parrish, FL 34219',
+      address: '101 Sample Way',
       intake: null,
       leadCreatedAt: new Date(NIGHT.getTime() - 15 * 24 * 3600000),
     });
@@ -408,34 +426,31 @@ jest.setTimeout(30000);
     expect((await database('customers').where({ id: stale.id }).first()).lead_intake_status).toBe('awaiting_service');
   });
 
-  test('form-aware gate ON + allowlisted service without address: sends form-aware text and leaves awaiting_address alone', async () => {
+  test('form-aware gate ON + city/ZIP-only lead address (no street): fails closed to service question and awaiting_service', async () => {
     const c = await lead('+19415550144', {
       serviceInterest: 'One-Time Pest Control',
       address: null,
+      leadAddress: 'Parrish, FL 34219',
       intake: 'awaiting_address',
     });
     await reply(c, 'text', NIGHT);
-    expect(sentBodies()).toEqual([
-      "Great, we can handle it by text! We have your request for one-time pest control. Anything specific you're seeing or want us to know?",
-    ]);
-    expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBe('awaiting_address');
+    expect(sentBodies()).toEqual([TEXT_REPLY_BODY]);
+    expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBe('awaiting_service');
   });
 
-  test('form-aware gate ON + current customer with allowlisted service: sends form-aware text and keeps intake null', async () => {
+  test('form-aware gate ON + current customer: fails closed to service question (old lead row may not match new form)', async () => {
     const c = await lead('+19415550145', {
       stage: 'active_customer',
       intake: null,
       serviceInterest: 'Recurring Pest Control',
-      address: '101 Sample Way, Parrish, FL 34219',
+      address: '101 Sample Way',
     });
     await database('current_customer_quote_texts').insert({
       id: randomUUID(), phone_digits: '9415550145', customer_id: c.id,
       twilio_sid: `SM${randomUUID().replaceAll('-', '')}`, claimed_at: new Date(NIGHT.getTime() - 3600000),
     });
     await reply(c, 'text', NIGHT);
-    expect(sentBodies()).toEqual([
-      "Great, we can handle it by text! We have your request for recurring pest control. Anything specific you're seeing or want us to know?",
-    ]);
+    expect(sentBodies()).toEqual([TEXT_REPLY_BODY]);
     expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBeNull();
   });
 });
