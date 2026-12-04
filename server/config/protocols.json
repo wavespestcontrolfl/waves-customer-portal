@@ -1855,7 +1855,7 @@
         "visit": 1,
         "month": "Any",
         "primary": "Treated exterior perimeter band\nApplied repellent solution with surfactant to perimeter\nApplied non-repellent to foundation (1 ft up + 1 ft out; 1-in pin stream at openings) + crack & crevice\nTreated interior cracks & crevices (activity present)\nSwept eaves, window frames, door frames, and lanai",
-        "secondary": "Applied WDG or granular bait in landscape beds (targeted non-routine bed baiting only)\nPlaced glue boards in garage or utility areas\nDocumented moisture, exclusion, or sanitation conditions",
+        "secondary": "Applied WDG or granular bait in landscape beds (targeted non-routine bed baiting only)\nPlaced insect monitoring glue boards in garage or utility areas (never for rodents)\nDocumented moisture, exclusion, or sanitation conditions",
         "lineMeta": {
           "Treated exterior perimeter band": {
             "scope": "exterior",
@@ -1893,10 +1893,10 @@
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Advion WDG Granular"
+              "Advion Insect Granule"
             ]
           },
-          "Placed glue boards in garage or utility areas": {
+          "Placed insect monitoring glue boards in garage or utility areas (never for rodents)": {
             "scope": "interior",
             "treatmentApplied": false
           }
@@ -2241,10 +2241,12 @@
     ],
     "safety_rules": [
       "Nitrile gloves for every trap and every rat: leptospirosis, rat-bite fever, and hantavirus in Florida cotton rats.",
-      "Spray a dead rat and its droppings with 1 part bleach to 9 parts water, wait 5 minutes, then double-bag. Never sweep or vacuum dry droppings.",
-      "Heavy sanitation needs a P100 half-mask, not an N95, and the wearer needs a fit test first.",
-      "Outdoors: never an open snap trap, and never a glue board. Bait only in a locked, anchored station, out of reach of children and pets.",
-      "Check for bats before sealing any entry point."
+      "May through October: finish attic work by 10:00 AM before attic heat peaks; hydrate and exit immediately if feeling faint.",
+      "Attic footing: step only on solid wood trusses or joists (never drywall) and verify ladder footing, attic hatch clearance, wiring, and HVAC lines.",
+      "Spray a dead rat and its droppings with 1 part bleach to 9 parts water, wait 5 minutes, then double-bag. Never sweep or vacuum dry droppings, never mix bleach with ammonia/vinegar/enzymes, and never oversaturate attic insulation above drywall.",
+      "Heavy sanitation needs a fit-tested P100 half-mask (never N95) under OSHA medical clearance; heavy sanitation stays in Adam's lane.",
+      "Outdoors: never an open snap trap or glue board. Bait only in locked, anchored stations within 100 ft of man-made structures (EPA 12455-132 / 12455-79 labels), out of reach of children and pets.",
+      "Check for bats before sealing any entry point (Florida maternity blackout Apr 15 to Aug 15)."
     ],
     "visits": [
       {
@@ -2299,10 +2301,10 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Rodent Trapping Setup\nAttic only: set up to 8 Victor M326 expanded-trigger traps, spread across the attic (A1 to A8 on the trap map), never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: hazelnut spread or dried fruit\nMap each trap (A1 to A8) and photograph it in place",
+        "primary": "Rodent Trapping Setup\nAttic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each trap (A1 to A8), hang a dated hatch count tag at the attic hatch, and photograph traps in place",
         "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo glue boards, and no open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
         "lineMeta": {
-          "Attic only: set up to 8 Victor M326 expanded-trigger traps, spread across the attic (A1 to A8 on the trap map), never bunched": {
+          "Attic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2318,11 +2320,11 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Bait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: hazelnut spread or dried fruit": {
+          "Bait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each trap (A1 to A8) and photograph it in place": {
+          "Map each trap (A1 to A8), hang a dated hatch count tag at the attic hatch, and photograph traps in place": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2356,7 +2358,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nFoam alone, chicken wire and steel wool (it rusts) are not exclusion\nFinal trap check: remove every trap, log the catches by trap (A1 to A8), and take out the trap map",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nFoam alone, chicken wire and steel wool (it rusts) are not exclusion\nFinal trap check: remove every trap, log catches by trap (A1 to A8), count out against the hatch count tag (record Traps removed), and pull the trap map",
         "secondary": "Flag inaccessible or declined repairs in the customer note\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2368,7 +2370,7 @@
         },
         "notes": "The exclusion visit is the last trap check (owner 2026-11-25, D15a). Exclusion is a separate scope unless on the estimate.",
         "lineMeta": {
-          "Final trap check: remove every trap, log the catches by trap (A1 to A8), and take out the trap map": {
+          "Final trap check: remove every trap, log catches by trap (A1 to A8), count out against the hatch count tag (record Traps removed), and pull the trap map": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2401,7 +2403,7 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Rodent Trap Check (on the customer's report, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nRe-bait and reset each sprung trap\nLog which traps caught (A1 to A8)\nLast check (no new catches and the entries are sealed): remove every trap and the trap map",
+        "primary": "Rodent Trap Check (on the customer's report, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nRe-bait and reset each sprung trap\nLog which traps caught (A1 to A8)\nLast check (no new catches and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
         "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrap-only retainer: the numbered 8-trap check and catch map each booked visit; traps come out when it ends",
         "material_cost": "inventory",
         "labor_cost": "follow_up",
@@ -2421,7 +2423,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Last check (no new catches and the entries are sealed): remove every trap and the trap map": {
+          "Last check (no new catches and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2504,25 +2506,25 @@
         },
         "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only).",
         "mixRates": [
-          { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Outdoors at a home in locked, anchored stations only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "limit": "Homes only — never Contrac at homes", "epa": "12455-132" },
-          { "product": "Contrac Blox", "where": "Commercial sites only — outdoor locked, anchored stations", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "limit": "Commercial sites only — never at homes", "epa": "12455-79" }
+          { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Outdoors at a home in locked, anchored stations within 100 ft of structures only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "limit": "Homes only — within 100 ft of structures; never Contrac at homes", "epa": "12455-132" },
+          { "product": "Contrac Blox", "where": "Commercial sites only — outdoor locked, anchored stations within 100 ft of structures", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "limit": "Commercial sites only — within 100 ft of structures; never at homes", "epa": "12455-79" }
         ]
       },
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nAttic only: set up to 8 Victor M326 expanded-trigger traps, spread across the attic (A1 to A8 on the trap map), never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (no peanut with a peanut allergy)\nMap each trap (A1 to A8). Follow-up checks catch the rats sealed inside; the last check removes every trap",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nAttic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each trap (A1 to A8) and hang a dated hatch count tag; final check removes and counts out every trap",
         "secondary": "Foam alone, chicken wire and steel wool are not exclusion\nTell the customer: call us on a snap or a dead-rat smell",
         "lineMeta": {
-          "Attic only: set up to 8 Victor M326 expanded-trigger traps, spread across the attic (A1 to A8 on the trap map), never bunched": {
+          "Attic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Screw or zip-tie every trap; bait pea-size (no peanut with a peanut allergy)": {
+          "Screw or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each trap (A1 to A8). Follow-up checks catch the rats sealed inside; the last check removes every trap": {
+          "Map each trap (A1 to A8) and hang a dated hatch count tag; final check removes and counts out every trap": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2611,7 +2613,7 @@
         "month": "Any",
         "visit_type": "Rodent Sanitation & Attic Cleanup",
         "stepsOnly": true,
-        "primary": "Rodent Sanitation & Attic Cleanup\nPut on biohazard PPE: nitrile gloves and eye protection; wear a fit-tested P100 half-mask respirator (never N95) for heavy attic cleanup\nWet droppings and soiled nesting thoroughly with 1 part bleach to 9 parts water and wait 5 minutes before handling\nRemove wetted droppings and nesting by hand into contractor bags and double-bag; never sweep or vacuum dry droppings\nApply labeled disinfectant or odor neutralizer to accessible soiled framing and decking per label\nPhotograph accessible cleaned zones and document inaccessible insulation or structural limits",
+        "primary": "Rodent Sanitation & Attic Cleanup\nPut on biohazard PPE: nitrile gloves and eye protection; wear a fit-tested P100 half-mask respirator (never N95) for heavy attic cleanup\nWet droppings and soiled nesting thoroughly with 1 part bleach to 9 parts water and wait 5 minutes before handling (never oversaturate above drywall ceilings)\nRemove wetted droppings and nesting by hand into contractor bags and double-bag; never sweep or vacuum dry droppings\nAfter surfaces dry, apply Biokleen Bac-Out enzyme odor treatment to accessible soiled framing only if odor persists (never mix bleach with enzymes, vinegar, or ammonia)\nPhotograph accessible cleaned zones and document inaccessible insulation or structural limits",
         "secondary": "Do not promise complete odor elimination or insulation replacement outside quoted scope\nTell the customer: keep clear of treated attic zones until dry and review any remaining exclusion work",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2622,7 +2624,7 @@
         "month": "Any",
         "visit_type": "Dead Rodent Removal & Odor Treatment",
         "stepsOnly": true,
-        "primary": "Dead Rodent Removal & Odor Treatment\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag\nApply labeled odor neutralizer to accessible void or surface where carcass sat\nInspect nearby roofline and openings for active entry points and photograph findings",
+        "primary": "Dead Rodent Removal & Odor Treatment\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag (never mix bleach with enzymes or vinegar)\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor treatment to accessible spot where carcass sat if odor remains\nInspect nearby roofline and openings for active entry points and photograph findings",
         "secondary": "Carcass inside a sealed wall or inaccessible chase: do not cut drywall without written customer approval; note full service fee still applies with one 14-day recheck\nDo not guarantee complete odor elimination; quote trapping or exclusion separately if new activity is found",
         "material_cost": "materials",
         "labor_cost": "standard",
@@ -2644,7 +2646,7 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies, fasten up to 8 Victor M326 traps spread across attic (A1 to A8), bait pea-size, and photograph each trap and seal\nApply labeled odor/disinfectant treatment to accessible soiled zones and document inaccessible limits",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies (use Provoke Pro nut-free lure or dried fruit if allergic), fasten up to 8 Victor M326 traps spread across attic (numbered A1 to A8), hang a dated hatch count tag, and photograph each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
         "secondary": "Foam alone, chicken wire, and steel wool are not exclusion\nTell the customer: call on a snap or odor; follow-up checks catch trapped rats and the final check removes every trap",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2768,7 +2770,7 @@
             "epa": "53883-335"
           },
           {
-            "product": "Summit Bti Dunks",
+            "product": "Summit Mosquito Dunk Tablets",
             "where": "Standing water that cannot be dumped",
             "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
             "epa": "6218-87"
@@ -2915,7 +2917,7 @@
             "epa": "53883-335"
           },
           {
-            "product": "Summit Bti Dunks",
+            "product": "Summit Mosquito Dunk Tablets",
             "where": "Standing water that cannot be dumped",
             "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
             "epa": "6218-87"
@@ -4583,7 +4585,7 @@
         "visit": 7,
         "month": "Any",
         "visit_type": "Pre-Slab / New Construction Termite Pretreatment",
-        "primary": "Pre-Slab / New Construction Termite Pretreatment (FL s. 482.0815)\nVerify FDACS written pretreatment notice / permit timing (FL s. 482.0815 and Rule 5E-14.105: file notice before preconstruction soil treatment when required)\nVerify product appears on the current FDACS approved new-construction termiticide list; never substitute a lawn-only bifenthrin formulation\nHorizontal soil pretreatment: apply 0.06% Termidor SC (or work-order Taurus SC) at 1.0 to 1.5 gal per 10 sq ft over compacted fill before vapor barrier and concrete pour\nVertical footers, grade beams, and plumbing penetrations: apply 4 gal per 10 linear ft per foot of depth\nWood pretreatment option (when sold as borate): apply Bora-Care 1:1 to accessible raw framing after dried-in stage",
+        "primary": "Pre-Slab / New Construction Termite Pretreatment (FL s. 482.0815)\nVerify FDACS written pretreatment notice / permit timing (FL s. 482.0815 and Rule 5E-14.105: file notice before preconstruction soil treatment when required)\nVerify product appears on the current FDACS approved new-construction termiticide list; never substitute a lawn-only bifenthrin formulation\nHorizontal soil pretreatment: apply 0.06% Termidor SC (or work-order Taurus SC) at 1.0 to 1.5 gal per 10 sq ft over compacted fill before 6-mil vapor barrier and concrete pour (retreat if heavy rain washes or dilutes uncovered soil before vapor barrier installation)\nVertical footers, grade beams, and plumbing penetrations: apply 4 gal per 10 linear ft per foot of depth; hollow masonry block voids: 2 gal per 10 linear ft\nWood pretreatment option (when sold as borate): apply Bora-Care 1:1 to accessible raw framing after dried-in stage",
         "secondary": "Do not apply to rain-saturated fill, standing water, or disturbed gravel beds; protect wells, drains, and water bodies per label\nDiagram slab square footage, plumbing traps, perimeter linear footage, product, EPA number, and total gallons applied; collect before/after photos\nIssue the FDACS preconstruction termite treatment certificate and schedule the final exterior perimeter grade treatment after final grading",
         "material_cost": "inventory",
         "labor_cost": "square_footage",
