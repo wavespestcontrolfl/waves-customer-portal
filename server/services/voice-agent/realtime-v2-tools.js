@@ -118,15 +118,16 @@ async function preloadCallerContext(fromPhone, opts = {}) {
   if (!matched) return { officeOpen, officeHours, callerVerified: true, customerTier: 'new_caller', customer: null, nextVisit: null, lines };
   if (matched.tier !== 'full') return { officeOpen, officeHours, callerVerified: true, customerTier: 'redacted', customer: matched, nextVisit: null, lines };
 
-  lines.push(`Verified primary caller: ${trimStr(matched.first_name) || 'there'} (never recite full street address unprompted).`);
+  const safe = (v) => (typeof relayContext.systemBlockSafe === 'function' ? relayContext.systemBlockSafe(v) : trimStr(v));
+  lines.push(`Verified primary caller: ${safe(matched.first_name) || 'there'} (never recite full street address unprompted).`);
   const [overview, estimatesNote] = await Promise.all([
     typeof relayContext.accountOverviewText === 'function'
       ? relayContext.accountOverviewText(matched.id, { tier: 'full', attested: session.attested }).catch(() => null)
       : Promise.resolve(null),
     require('./relay-money').openEstimatesText(matched.id, { tier: 'full' }).catch(() => null),
   ]);
-  if (overview) lines.push(String(overview).slice(0, 320));
-  if (estimatesNote && !/^No open estimates/i.test(estimatesNote)) lines.push(clipEstimateLines(estimatesNote));
+  if (overview) lines.push(safe(String(overview).slice(0, 320)));
+  if (estimatesNote && !/^No open estimates/i.test(estimatesNote)) lines.push(safe(clipEstimateLines(estimatesNote)));
   return { officeOpen, officeHours, callerVerified: true, attested: session.attested, customerTier: 'full', customer: matched, nextVisit: null, lines };
 }
 
@@ -162,10 +163,11 @@ async function handleFindSlots(args, ctx) {
   const zip = normalizeZip(args.zip);
   if (zip && !zipToCity(zip)) return `ZIP ${zip} is outside Waves Pest Control's service area. Do not offer times; explain politely or call log_callback.`;
   const whenStr = trimStr(args.when);
-  const useTimed = Boolean(whenStr) && !/^soonest$/i.test(whenStr);
+  const useTimed = ctx.practiceLine !== true && Boolean(whenStr) && !/^soonest$/i.test(whenStr);
   const out = await require('./relay-tools').executeTool(useTimed ? 'find_slots' : 'get_availability', args, ctx);
   if (ctx.practiceLine === true) return out;
-  return `${out} To confirm or move a visit, use book_visit or reschedule_visit (or log_callback to take a note).`;
+  const cleaned = String(out || '').replace(/\s*After they choose,[\s\S]*$/i, '').trim();
+  return `${cleaned} Confirm allowlisted visits with book_visit, move existing visits with reschedule_visit, or save callback notes with log_callback.`.trim();
 }
 
 async function loadCustomerPinIfNeeded(db, cust) {
@@ -218,7 +220,7 @@ function normAddr(v) {
 }
 
 function isFullCustomerPropertyMatch(args, cust, offer, customerId) {
-  if (offer?.accountCustomerId != null && String(offer.accountCustomerId) !== String(customerId)) return false;
+  if (String(offer?.accountCustomerId || '') !== String(customerId)) return false;
   const argZip = normalizeZip(args.zip);
   if (argZip && normalizeZip(cust.zip) && argZip !== normalizeZip(cust.zip)) return false;
   const argStreet = normAddr(args.address_line1);
@@ -374,7 +376,8 @@ async function handleBookVisit(args, ctx) {
 }
 
 async function handleInside24hVisit(svc, ctx) {
-  const eta = await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true }).catch(() => '');
+  const isToday = String(svc.scheduled_date || '').slice(0, 10) === etDateString();
+  const eta = isToday ? await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true }).catch(() => '') : '';
   let alerted = false;
   if (ctx.sandbox !== true) {
     alerted = Boolean(await require('./relay-alert').alertOwnerHotLead({
@@ -502,7 +505,7 @@ async function executeVoiceRescheduleCommit({ svc, elig, offer, matched, startCl
     await require('../rebooker').reschedule(svc.id, offer.date, newWindow, 'customer_request', 'customer_self_serve', {
       technicianId: matched.technician_id, travelGap: true, seriesPolicy: 'single', capacityPlacement: true,
       expect: { scheduled_date: svc.scheduled_date, window_start: svc.window_start, customer_id: svc.customer_id, visit_id: svc.visit_id ?? null },
-      beforeMove, moveGuard,
+      beforeMove, moveGuard, ...(await reschedulePublic.dayPromiseMoveIntent(svc).catch(() => ({}))),
     });
   } catch (err) {
     if (err?.code === 'SELF_SERVE_NOTICE') return handleInside24hVisit(svc, ctx);

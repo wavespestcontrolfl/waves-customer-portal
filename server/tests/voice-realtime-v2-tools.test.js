@@ -57,6 +57,7 @@ jest.mock('../services/service-area', () => {
 jest.mock('../services/voice-agent/relay-money', () => ({ openEstimatesText: mockOpenEstimatesText }));
 jest.mock('../services/voice-agent/relay-context', () => ({
   isContextEnabled: mockIsContextEnabled,
+  systemBlockSafe: (v) => String(v || '').replace(/[\r\n]+/g, ' ').trim(),
   pricingText: mockPricingText,
   accountOverviewText: mockAccountOverviewText,
   claimOwnedElsewhere: mockClaimOwnedElsewhere,
@@ -80,6 +81,7 @@ jest.mock('../routes/reschedule-public', () => ({
     bookingRange: mockBookingRange,
     buildAvailabilityForService: mockBuildAvailForSvc,
     shouldReanchor: mockShouldReanchor,
+    dayPromiseMoveIntent: jest.fn(async () => ({})),
   },
 }));
 jest.mock('../services/call-booking-catalog', () => ({
