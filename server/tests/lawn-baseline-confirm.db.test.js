@@ -180,6 +180,8 @@ describeDb('confirmed lawn baseline transactions', () => {
         customer_id: assessmentRow.customer_id,
         service_id: assessmentRow.service_id,
         status,
+        prompt_version: status === 'tech_scored' ? 'tech-scored-v1' : 'lawn-visit-v1-scale2',
+        context_hash: '0'.repeat(64),
         reconciliation: JSON.stringify(reconciliation),
       });
     }
