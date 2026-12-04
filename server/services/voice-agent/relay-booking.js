@@ -282,6 +282,17 @@ const allowlistDailyCap = () => {
   return Number.isInteger(raw) && raw > 0 ? raw : 4;
 };
 
+function allowlistCommitAllowed({ catalogRow, insertRow, callLogId }) {
+  const gates = require('../../config/feature-gates');
+  const { zipToCity } = require('../../utils/zip-to-city');
+  const zip = String(insertRow?.service_address_zip || '').trim().slice(0, 5);
+  return Boolean(gates.voiceAiAllowlistBookingLive?.())
+    && isBookingGateOn()
+    && Boolean(callLogId)
+    && isAllowlistBookingService(catalogRow)
+    && Boolean(zipToCity(zip));
+}
+
 async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap) {
   if (!allowlistDirect) return true;
   const cap = Number.isInteger(dailyAllowlistCap) && dailyAllowlistCap > 0 ? dailyAllowlistCap : allowlistDailyCap();
@@ -296,14 +307,22 @@ async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap)
   return parseInt((capRow && capRow.count) || 0, 10) < cap;
 }
 
+async function enforceAllowlistPreconditions(trx, { allowlistDirect, dailyAllowlistCap, catalogRow, insertRow, callLogId }) {
+  if (!allowlistDirect) return null;
+  if (!allowlistCommitAllowed({ catalogRow, insertRow, callLogId })) return { status: 'requires_office_review' };
+  const capOk = await enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap);
+  return capOk ? null : { status: 'daily_cap_reached' };
+}
+
 async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allowlistCustomerData) {
   if (existingCustomerId) return { customerId: existingCustomerId };
   if (!allowlistCustomerData) return { status: 'missing_customer' };
   const digits = String(allowlistCustomerData.phone || '').replace(/\D/g, '').slice(-10);
   if (digits.length !== 10) return { status: 'missing_customer' };
   const { CONTACT_MATCH_PHONE_COLS } = require('../call-recording-processor');
+  const phoneCols = Array.from(new Set([...(CONTACT_MATCH_PHONE_COLS || ['phone']), 'secondary_phone']));
   const existing = await trx('customers').whereNull('deleted_at').where(function matchPhone() {
-    for (const col of CONTACT_MATCH_PHONE_COLS || ['phone']) {
+    for (const col of phoneCols) {
       this.orWhereRaw(`RIGHT(regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g'), 10) = ?`, [digits]);
     }
   }).first('id');
@@ -418,9 +437,8 @@ async function commitVoiceBooking({
       // Rung 1 — FIRST statement in the transaction, before every row lock.
       await acquireOccupancyLock(trx, dateStr);
       await lockVoiceBookingRungs(trx, { customerId, techId: insertData.technician_id, dateStr, acquireSelfBookingDayCapLock, lockCustomerComms });
-      if (!(await enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap))) {
-        return { status: 'daily_cap_reached' };
-      }
+      const allowlistStop = await enforceAllowlistPreconditions(trx, { allowlistDirect, dailyAllowlistCap, catalogRow, insertRow, callLogId });
+      if (allowlistStop) return allowlistStop;
 
       // ⭐ OWNERSHIP RE-PROVEN INSIDE THE WRITE TRANSACTION. The tool-entry
       // fence is check-then-act — a takeover landing mid-write must abort
@@ -509,6 +527,10 @@ async function commitVoiceBooking({
       const targetCustomerId = custRes.customerId;
       if (custRes.created) await lockCustomerComms(trx, targetCustomerId);
       insertRow.customer_id = targetCustomerId;
+      if (allowlistDirect) {
+        insertRow.source_call_log_id = callLogId;
+        insertRow.source_action = VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION;
+      }
       const [created] = await trx('scheduled_services').insert(insertRow).returning('*');
       // Surface the pending request in the existing admin confirm queue — the
       // same outbound_booking_review card the office already works. Only

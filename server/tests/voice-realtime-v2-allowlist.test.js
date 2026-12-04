@@ -33,6 +33,7 @@ function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = n
   const customerInserts = [];
   const serviceInserts = [];
   const triageInserts = [];
+  const phoneSqls = [];
 
   const trx = (table) => {
     if (table === 'scheduled_services') {
@@ -52,9 +53,14 @@ function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = n
     }
     if (table === 'customers') {
       return {
-        whereNull: () => ({ where: () => ({ first: async () => existingCustomer }) }),
+        whereNull: () => ({
+          where: (fn) => {
+            if (typeof fn === 'function') fn.call({ orWhereRaw: (sql) => phoneSqls.push(sql) });
+            return { first: async () => existingCustomer };
+          },
+        }),
         insert: (row) => {
-          customerInserts.push(row);
+          customerInserts.push({ ...row, _phoneSqls: phoneSqls });
           return { returning: async () => [{ id: 'cust-allow-1' }] };
         },
       };
@@ -84,14 +90,20 @@ function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = n
 
 describe('realtime-v2 allowlist booking & atomic commit', () => {
   const savedCap = process.env.VOICE_AI_ALLOWLIST_DAILY_CAP;
+  const savedAllowlist = process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING;
+  const savedBooking = process.env.GATE_VOICE_AI_BOOKING;
 
   beforeEach(() => {
     jest.clearAllMocks();
     delete process.env.VOICE_AI_ALLOWLIST_DAILY_CAP;
+    process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING = 'true';
+    process.env.GATE_VOICE_AI_BOOKING = 'true';
   });
 
   afterAll(() => {
     process.env.VOICE_AI_ALLOWLIST_DAILY_CAP = savedCap;
+    process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING = savedAllowlist;
+    process.env.GATE_VOICE_AI_BOOKING = savedBooking;
   });
 
   test('isAllowlistBookingService and allowlistDailyCap enforce exact keys and default cap 4', () => {
@@ -116,7 +128,7 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     expect(strictNull).toBeNull();
   });
 
-  test('commitVoiceBooking allowlist enforces daily cap, phone-collision review, and atomic customer insert without status column', async () => {
+  test('commitVoiceBooking allowlist enforces gates, ZIP, callLogId dedupe, daily cap, secondary_phone collision, and atomic customer insert', async () => {
     const basePayload = {
       customerId: null,
       dateStr: '2026-12-10',
@@ -125,10 +137,10 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
       insertData: {
         customer_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-10',
         window_start: '09:00:00', window_end: '10:00:00', service_type: 'Rodent Trapping Service',
-        estimated_duration_minutes: 60, status: 'confirmed', source_action: relayBooking.VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION,
+        estimated_duration_minutes: 60, status: 'confirmed', service_address_zip: '34202',
       },
       callLogId: 'call-1',
-      catalogRow: { id: 'svc-rodent', name: 'Rodent Trapping Service' },
+      catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' },
       slot: { start_label: '9:00 AM' },
       thirdParty: false,
       allowlistDirect: true,
@@ -139,6 +151,14 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
         status: 'active',
       },
     };
+
+    process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING = 'false';
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db })).toEqual({ status: 'requires_office_review' });
+    process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING = 'true';
+
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-x', service_key: 'termite_liquid', name: 'Termite' } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, callLogId: null })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_zip: '10001' } })).toEqual({ status: 'requires_office_review' });
 
     const capped = makeCommitDb({ capCount: 4 });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: capped.db })).toEqual({ status: 'daily_cap_reached' });
@@ -152,8 +172,11 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     const res = await relayBooking.commitVoiceBooking({ ...basePayload, db: okRun.db });
     expect(res).toEqual({ status: 'ok', scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', callLogId: 'call-1' });
     expect(okRun.customerInserts[0]).toEqual(expect.objectContaining({ active: true, phone: '+19415550199' }));
+    expect(okRun.customerInserts[0]._phoneSqls.join(' ')).toContain('secondary_phone');
     expect(okRun.customerInserts[0].status).toBeUndefined();
     expect(okRun.serviceInserts[0].customer_id).toBe('cust-allow-1');
+    expect(okRun.serviceInserts[0].source_call_log_id).toBe('call-1');
+    expect(okRun.serviceInserts[0].source_action).toBe(relayBooking.VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION);
     expect(okRun.triageInserts).toHaveLength(0);
   });
 });
