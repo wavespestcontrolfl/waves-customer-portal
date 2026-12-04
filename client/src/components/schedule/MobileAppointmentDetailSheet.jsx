@@ -37,6 +37,7 @@ import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
 import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
+import { cancelPermissionsFor } from './visitActions';
 import PrepaySwitchSheet from './PrepaySwitchSheet';
 import { useCustomerCards } from '../../hooks/useCustomerCards';
 import { attachedVisitInvoice, visitInvoiceStatusNote } from './visitInvoice';
@@ -49,6 +50,8 @@ import { ScheduleAccessSection } from './ScheduleAccess';
 import { useUiDensity } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+// How long Confirm cancellation stays off after the stop menu opens the cancel panel.
+const CANCEL_ARM_MS = 400;
 
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -119,13 +122,6 @@ function durationHrs(svc) {
   return `${h} hr ${m} min`;
 }
 
-function cancelPermissionsFor(service, adminActions, canCompleteService) {
-  return {
-    canCancelSeries: Boolean(adminActions && (service?.isRecurring || service?.recurringPattern)),
-    canCancelVisit: Boolean(adminActions && canCompleteService),
-  };
-}
-
 function formatDetailMoney(amount, { adminActions, rawPrice, service, visitInvoice }) {
   const unavailable = !adminActions && rawPrice == null && !service.isCallback
     && service.billingLane?.prediction?.amount == null && !visitInvoice;
@@ -179,6 +175,9 @@ export default function MobileAppointmentDetailSheet({
   // onHoldChanged refetches the route after either one.
   visitHold = false,
   onHoldChanged,
+  // The phone stop menu's Cancel row (owner 2026-12-03) opens the sheet on this visit's cancel panel. A person
+  // still picks the text choice and taps Confirm; the page drops the flag on close or on any other visit.
+  openCancelPanel,
 }) {
   const [note, setNote] = useState(service?.notes || '');
   const [showOutcome, setShowOutcome] = useState(false);
@@ -193,6 +192,7 @@ export default function MobileAppointmentDetailSheet({
   // modal already send. Non-recurring visits never show the picker and stay
   // on 'this_only'.
   const [cancelScope, setCancelScope] = useState('this_only');
+  const cancelPanelRef = useRef(null);
   const [showCustomer, setShowCustomer] = useState(false);
   const [showRainOut, setShowRainOut] = useState(false);
   // A Quick Move that committed but stayed open on a warning: this sheet's row is
@@ -282,6 +282,24 @@ export default function MobileAppointmentDetailSheet({
     setActionBusy('');
     rainOutCommitted.current = false;
   }, [service?.id]);
+
+  const { canCancelSeries, canCancelVisit } = cancelPermissionsFor(service, adminActions);
+  // Runs after the reset above, so the stop menu's panel survives it. The panel's controls stay off for a moment,
+  // so a second tap on the menu row cannot land on Confirm cancellation (its default is to text the customer).
+  useEffect(() => {
+    if (!openCancelPanel || !canCancelVisit) return undefined;
+    const settle = () => setActionBusy((busy) => (busy === 'arming' ? '' : busy));
+    setConfirmingCancel(true);
+    setActionBusy('arming');
+    const armTimer = setTimeout(settle, CANCEL_ARM_MS);
+    return () => {
+      clearTimeout(armTimer);
+      settle();
+    };
+  }, [openCancelPanel, canCancelVisit]);
+  useEffect(() => {
+    if (openCancelPanel && confirmingCancel) cancelPanelRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [openCancelPanel, confirmingCancel]);
 
   useEffect(() => {
     setNote(service?.notes || '');
@@ -539,7 +557,6 @@ export default function MobileAppointmentDetailSheet({
     onClose?.();
   };
 
-  const { canCancelSeries, canCancelVisit } = cancelPermissionsFor(service, adminActions, canCompleteService);
   const cancelAppointment = async () => {
     // Busy BEFORE the async card-hold preview — a slow preview must not
     // leave the Cancel control active for a double-tap re-entry.
@@ -1108,7 +1125,7 @@ export default function MobileAppointmentDetailSheet({
                   Cancel appointment
                 </button>
               ) : (
-                <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-4 py-4">
+                <div ref={cancelPanelRef} className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-4 py-4">
                   <div className="text-14 font-bold text-zinc-900">
                     Cancel appointment for {service.customerName || 'this customer'}? This cannot be undone.
                   </div>

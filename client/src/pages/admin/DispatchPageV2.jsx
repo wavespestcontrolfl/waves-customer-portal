@@ -56,7 +56,7 @@ import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { customerMessageHref } from "../../components/schedule/customerMessageHref";
-import { formatTimeWindow } from "../../components/schedule/timeWindow";
+import { stopSubtitle } from "../../components/schedule/timeWindow";
 import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
 import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
@@ -70,6 +70,7 @@ import TimeGridDays from "../../components/schedule/TimeGridDays";
 import MobileWeekGrid from "../../components/schedule/MobileWeekGrid";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
+import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
 import { onSiteTimeOf } from "../../lib/on-site-time";
@@ -412,15 +413,10 @@ export function buildScheduleMessageTarget(svc, isAdminRole) {
   const phone = firstTrimmed([svc.customerPhone, svc.customer_phone, svc.phone]);
   const firstName = firstTrimmed([svc.customerName, svc.customer_name]);
   const greetingFirstName = id ? (firstTrimmed([svc.customerFirstName]) || null) : null;
-  const windowLabel = formatTimeWindow(
-    svc.windowStart || svc.window_start,
-    svc.windowEnd || svc.window_end,
-  );
-  const address = String(svc.address || "").trim();
   return {
     customer: { id, firstName, lastName: "", phone },
     greetingFirstName,
-    subtitle: [windowLabel, address].filter(Boolean).join(" · "),
+    subtitle: stopSubtitle(svc),
   };
 }
 
@@ -647,6 +643,14 @@ export default function DispatchPageV2({
   const [rescheduleService, setRescheduleService] = useState(null);
   const [editingService, setEditingService] = useState(null);
   const [detailService, setDetailService] = useState(null);
+  // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
+  const [stopMenuService, setStopMenuService] = useState(null);
+  // Its Cancel row opens Details on that visit's cancel panel, once. The flag is the row it opened: closing
+  // Details or opening any other row drops it, so a later tap on the card opens Details as usual.
+  const [cancelPanelFor, setCancelPanelFor] = useState(null);
+  useEffect(() => {
+    setCancelPanelFor((row) => (row === detailService ? row : null));
+  }, [detailService]);
   // Edit appointment reads /admin/payers and saves through PUT /:id/update-details,
   // both office-only: a technician who opens a visit on the desktop grids,
   // the list or the sidebar gets its Details sheet instead.
@@ -1826,6 +1830,7 @@ export default function DispatchPageV2({
           }}
           onEnRoute={handleEnRoute}
           onMessage={openCustomerMessages}
+          onOpenStopMenu={setStopMenuService}
           // The week list's Protocol button opens the panel (its Plan tab holds the lawn plan).
           onProtocol={(svc) => setProtocolService(svc)}
           // Open-hour rows book; POST /admin/schedule is admin-only.
@@ -2201,6 +2206,7 @@ export default function DispatchPageV2({
               }}
               onEnRoute={handleEnRoute}
               onMessage={openCustomerMessages}
+              onOpenStopMenu={setStopMenuService}
               onProtocol={(svc) => setProtocolService(svc)}
               onViewAudit={(svc) =>
                 setAuditContext({
@@ -2720,6 +2726,7 @@ export default function DispatchPageV2({
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"}
+          openCancelPanel={cancelPanelFor === detailService}
           onClose={() => setDetailService(null)}
           onMessage={(svc) => {
             closeFastSheetsBehindDetails();
@@ -3152,6 +3159,17 @@ export default function DispatchPageV2({
         target={messageTarget}
         isAdmin={isAdminRole}
         onClose={closeCustomerMessages}
+      />
+      <QuickActionMenu
+        service={stopMenuService}
+        office={isAdminRole}
+        onMessage={openCustomerMessages}
+        onReschedule={setRescheduleService}
+        onCancel={(svc) => {
+          setCancelPanelFor(svc);
+          setDetailService(svc);
+        }}
+        onClose={() => setStopMenuService(null)}
       />
     </div>
   );

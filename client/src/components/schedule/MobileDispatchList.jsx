@@ -11,11 +11,11 @@
 // against America/New_York — the business is in SW Florida. No UTC.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MoreHorizontal } from 'lucide-react';
 import { Badge } from '../ui';
 import { serviceColor } from '../../lib/service-colors';
 import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib/timezone';
 import InlineTechPicker from './InlineTechPicker';
-import QuickActionMenu from './QuickActionMenu';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import { openHoursForDay, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
@@ -244,7 +244,47 @@ function MessageStopButton({ service, onMessage, requireCustomerId, className, s
   );
 }
 
-function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onQuickAction, onRefresh }) {
+// Map and ⋯ wrap as one unit, so ⋯ never sits alone on a line. ⋯ opens the stop menu (owner 2026-12-03).
+function MapAndMoreButtons({ service, onOpenStopMenu, mapClassName, moreClassName, btnStyle }) {
+  if (!service.address && !onOpenStopMenu) return null;
+  const name = String(service.customerName || '').trim();
+  return (
+    <span className="flex items-stretch gap-2" style={{ flex: service.address ? '1 1 124px' : '0 0 44px' }}>
+      {service.address && (
+        <a
+          href={directionsHref(service.address, service.gateWaypoint)}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className={mapClassName}
+          style={btnStyle}
+          title="Open in Google Maps"
+          aria-label={`Open ${service.address} in Google Maps`}
+        >
+          <ButtonLabel>Map</ButtonLabel>
+        </a>
+      )}
+      {onOpenStopMenu && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenStopMenu(service);
+          }}
+          className={moreClassName}
+          style={{ height: 56, width: 44, flex: '0 0 44px' }}
+          title="More actions"
+          aria-haspopup="dialog"
+          aria-label={name ? `More actions for ${name}` : 'More actions'}
+        >
+          <MoreHorizontal size={20} strokeWidth={2} aria-hidden />
+        </button>
+      )}
+    </span>
+  );
+}
+
+function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onOpenStopMenu, onRefresh }) {
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
   const needsAttention =
@@ -266,25 +306,37 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
     : '';
 
   const [showTechPicker, setShowTechPicker] = useState(false);
-  const [showQuickMenu, setShowQuickMenu] = useState(false);
   const techBtnRef = useRef(null);
-  const longPressTimer = useRef(null);
-  const longPressTriggered = useRef(false);
-
-  const handlePointerDown = useCallback(() => {
-    longPressTriggered.current = false;
-    if (!onQuickAction) return;
-    longPressTimer.current = setTimeout(() => {
-      longPressTriggered.current = true;
-      setShowQuickMenu(true);
+  // Long-press on the card opens the stop menu, like ⋯ (owner 2026-12-03). A press that moves 10 px, a scroll or
+  // a cancelled pointer drops it, so a scroll that starts on a card never opens the menu.
+  const longPress = useRef({ timer: null, x: 0, y: 0, triggered: false, onScroll: null });
+  const endLongPress = useCallback(() => {
+    const press = longPress.current;
+    clearTimeout(press.timer);
+    press.timer = null;
+    if (press.onScroll) window.removeEventListener('scroll', press.onScroll, true);
+    press.onScroll = null;
+  }, []);
+  useEffect(() => endLongPress, [endLongPress]);
+  const handlePointerDown = useCallback((event) => {
+    const press = longPress.current;
+    press.triggered = false;
+    if (!onOpenStopMenu) return;
+    endLongPress();
+    press.x = event.clientX;
+    press.y = event.clientY;
+    press.onScroll = endLongPress;
+    window.addEventListener('scroll', endLongPress, true);
+    press.timer = setTimeout(() => {
+      endLongPress();
+      press.triggered = true;
+      onOpenStopMenu(service);
     }, 500);
-  }, [onQuickAction]);
-  const handlePointerUp = useCallback(() => {
-    clearTimeout(longPressTimer.current);
-  }, []);
-  const handlePointerCancel = useCallback(() => {
-    clearTimeout(longPressTimer.current);
-  }, []);
+  }, [onOpenStopMenu, service, endLongPress]);
+  const handlePointerMove = useCallback((event) => {
+    const press = longPress.current;
+    if (press.timer && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) endLongPress();
+  }, [endLongPress]);
 
   const showProtocol = Boolean(onProtocol);
   const showAudit =
@@ -294,6 +346,7 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
   const showEnRoute = Boolean(onEnRoute) && canMarkEnRoute(service);
   const showNavigate = Boolean(service.address);
   const showMessage = Boolean(onMessage && customerMessageHref(service, { requireCustomerId: !canAssign }));
+  const showMore = Boolean(onOpenStopMenu);
   // Only admins with a technician list can reassign stops (P1-10: prevents
   // Tech #2 from seeing a primary Tech picker that 403s on select).
   const canAssignTechnician = Boolean(canAssign && technicians?.length);
@@ -304,6 +357,7 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
     showEnRoute,
     showMessage,
     showNavigate,
+    showMore,
   ].some(Boolean);
 
   const actionBtnClass =
@@ -326,15 +380,18 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
         <button
           type="button"
           onClick={(event) => {
-            if (longPressTriggered.current) return;
+            if (longPress.current.triggered) return;
             event.currentTarget.focus({ preventScroll: true });
             onEdit?.(service);
           }}
           onPointerDown={handlePointerDown}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerCancel}
+          onPointerMove={handlePointerMove}
+          onPointerUp={endLongPress}
+          onPointerCancel={endLongPress}
+          onPointerLeave={endLongPress}
           onContextMenu={(e) => e.preventDefault()}
-          className="block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring"
+          className="block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring select-none"
+          style={{ WebkitTouchCallout: 'none' }}
         >
           <span className="flex items-baseline gap-2 flex-wrap">
             <span className={'font-bold ' + (done ? 'text-ink-tertiary' : 'text-zinc-900')} style={{ fontSize: 16 }}>
@@ -487,33 +544,16 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
               className={messageBtnClass}
               style={btnStyle}
             />
-            {showNavigate && (
-              <a
-                href={directionsHref(service.address, service.gateWaypoint)}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
-                className={primaryBtnClass}
-                style={btnStyle}
-                title="Open in Google Maps"
-                aria-label={`Open ${service.address} in Google Maps`}
-              >
-                <ButtonLabel>Map</ButtonLabel>
-              </a>
-            )}
+            <MapAndMoreButtons
+              service={service}
+              onOpenStopMenu={onOpenStopMenu}
+              mapClassName={primaryBtnClass}
+              moreClassName={actionBtnClass}
+              btnStyle={btnStyle}
+            />
           </div>
         )}
       </div>
-      {showQuickMenu && onQuickAction && (
-        <QuickActionMenu
-          service={service}
-          isMobile
-          onReschedule={(svc) => onQuickAction('reschedule', svc)}
-          onCancel={(svc) => onQuickAction('cancel', svc)}
-          onMarkPrepaid={(svc) => onQuickAction('markPrepaid', svc)}
-          onClose={() => setShowQuickMenu(false)}
-        />
-      )}
     </div>
   );
 }
@@ -577,7 +617,7 @@ function withOpenHours(sorted, openHours) {
   return rows;
 }
 
-function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onQuickAction, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   const sorted = useMemo(() => sortByWindow(services || []), [services]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
@@ -668,7 +708,7 @@ function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute,
             owesCompletion={owesCompletion}
             technicians={technicians}
             canAssign={canAssign}
-            onQuickAction={onQuickAction}
+            onOpenStopMenu={onOpenStopMenu}
             onRefresh={onRefresh}
           />
           </Fragment>
@@ -690,7 +730,7 @@ function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute,
   );
 }
 
-export default function MobileDispatchList({ mode, date, services, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onQuickAction, onRefresh, onCreateSlot, bookingHours }) {
+export default function MobileDispatchList({ mode, date, services, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
   const [weekData, setWeekData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -754,7 +794,7 @@ export default function MobileDispatchList({ mode, date, services, refreshKey, o
           owesCompletion={owesCompletion}
           technicians={technicians}
           canAssign={canAssign}
-          onQuickAction={onQuickAction}
+          onOpenStopMenu={onOpenStopMenu}
           onRefresh={onRefresh}
           onCreateSlot={onCreateSlot}
           bookingHours={bookingHours}
@@ -794,7 +834,7 @@ export default function MobileDispatchList({ mode, date, services, refreshKey, o
           owesCompletion={owesCompletion}
           technicians={technicians}
           canAssign={canAssign}
-          onQuickAction={onQuickAction}
+          onOpenStopMenu={onOpenStopMenu}
           onRefresh={onRefresh}
           // A week still loading shows the previous week's rows: no booking from them.
           onCreateSlot={loading || weekData?.startDate !== weekStart ? undefined : onCreateSlot}
