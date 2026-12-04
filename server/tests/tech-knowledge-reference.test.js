@@ -136,6 +136,15 @@ describe('GET /api/tech/knowledge/reference', () => {
         label_verified_at: '2026-10-01T00:00:00Z',
         active: true,
       },
+      {
+        id: 'prod-granule',
+        name: 'Heritage G',
+        category: 'fungicide',
+        formulation: 'granular',
+        active_ingredient: 'Azoxystrobin',
+        label_verified_at: '2026-10-01T00:00:00Z',
+        active: true,
+      },
     ];
   });
 
@@ -175,6 +184,23 @@ describe('GET /api/tech/knowledge/reference', () => {
       const metric = body.products.find((p) => p.id === 'prod-ml');
       expect(metric.defaultRate).toBeNull();
       expect(metric.defaultUnit).toBeNull();
+      expect(metric.spreader).toBeUndefined();
+
+      const granule = body.products.find((p) => p.id === 'prod-granule');
+      expect(granule.spreader).toMatchObject({
+        spreader: 'LESCO rotary',
+        rows: expect.arrayContaining([
+          expect.objectContaining({ lbPer1000: 2, settingLabel: '#10½' }),
+          expect.objectContaining({ lbPer1000: 3, settingLabel: '#13½' }),
+          expect.objectContaining({ lbPer1000: 4, settingLabel: '#15½' }),
+        ]),
+      });
+
+      const areaAddonFireAnt = body.protocols.find((p) => p.id === 'area_addon')?.visits.find((v) => v.visit === 3);
+      const topchoiceMix = (areaAddonFireAnt?.mixRates || []).find((r) => /Topchoice/i.test(r.product));
+      if (topchoiceMix) {
+        expect(topchoiceMix.spreader).toMatchObject({ setting: 8 });
+      }
 
       // Protocols: non-empty, free of $ tokens or owner cost keys, and preserves Area Add-On visitType/productHints/labelFacts
       expect(body.protocols.length).toBeGreaterThan(0);

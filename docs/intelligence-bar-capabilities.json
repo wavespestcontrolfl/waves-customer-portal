@@ -43514,6 +43514,46 @@
         "review": "Non-blocking Calendar Reminders & Drive-Bys modal tab (owner 2026-12-04 build both): tested in CalendarRemindersStrip.test.jsx and CreateAppointmentModal.schedule-cleanup.test.jsx",
         "reason": "Loads active teammate first-name options from GET /admin/schedule/reminders/teammates inside the New Appointment modal Reminder / Drive-By tab."
       }
+    },
+    {
+      "id": "73f3373d877298c08df9dcf4",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/TechMixSafetySection.jsx",
+        "line": 68,
+        "handler": "runCheck"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/product-mix-rules/check",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "9ZB3ATQvATIXUGodUC2tHNL3NDGdaB7SBNVgFg2EQtI",
+      "exception": {
+        "review": "Tech Field Reference -> Mix safety tank checker: GET /api/admin/product-mix-rules/check?productIds=... checks 2 to 5 products for pair compatibility warnings. Read only; technician-or-admin staff auth.",
+        "reason": "Read-only technician tank-mix check on selected products. Writes nothing, sends nothing, and all verdicts are warning-only. No Intelligence Bar tool is added."
+      }
+    },
+    {
+      "id": "fcb52708818b674908244e4b",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/TechMixSafetySection.jsx",
+        "line": 166,
+        "handler": "TechMixSafetySection"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/product-mix-rules",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "xaKFE0DtmIOde-Fr-4lqcMV-oeZodQvOg-gWeu9cwBM",
+      "exception": {
+        "review": "Tech Field Reference -> Mix safety tab: GET /api/admin/product-mix-rules loads active tank mix rules, product picker list, and product groups. Read only; technician-or-admin staff auth; zero cost fields returned.",
+        "reason": "Read-only technician safety reference lookup of owner-defined mix rules. Writes nothing, sends nothing, blocks nothing (warnings only). No Intelligence Bar tool is added."
+      }
     }
   ],
   "backend": {
