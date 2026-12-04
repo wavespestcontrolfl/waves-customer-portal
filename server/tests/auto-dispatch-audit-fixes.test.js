@@ -120,6 +120,29 @@ describe('2. Package follow-up guard (Visit 1 completion + 10-21d window + half-
     expect(guard.halfDayWindow.startMin).toBe(7 * 60);
     expect(guard.halfDayWindow.endMin).toBe(12 * 60);
   });
+
+  test('recheckNeighborTimePrefs blocks shifting a package follow-up neighbor across noon', async () => {
+    const trx = mockConn({
+      id: 'v1',
+      status: 'completed',
+      scheduled_date: '2026-12-04',
+      actual_end_time: '2026-12-04T13:00:00Z',
+      completed_at: '2026-12-04T13:00:00Z',
+    });
+    const destRows = [{
+      id: 'pkg-neighbor',
+      customer_id: 'c1',
+      service_type: 'Cockroach Treatment Service',
+      source_action: 'package_followup_auto',
+      followup_source_service_id: 'v1',
+      window_start: '11:00:00',
+    }];
+    await expect(fullDayRepackApply._internals.recheckNeighborTimePrefs(
+      trx,
+      { getCustomerSchedulingPreferences: async () => ({ preferred_time_window: null }) },
+      { destRows, neighborMoves: [{ id: 'pkg-neighbor', toStart: 12 * 60 }] },
+    )).rejects.toThrow(/half-day boundary/);
+  });
 });
 
 describe('3. Proofreader stale terminal no_transcription call handling', () => {

@@ -136,6 +136,18 @@ function clampDateWindow(dateFrom, dateTo, dateBounds) {
   };
 }
 
+function neighborMovesRespectPackageHalfDay(neighborMoves, destRows) {
+  if (!neighborMoves || !neighborMoves.length) return true;
+  const byId = new Map((destRows || []).map((r) => [String(r.id), r]));
+  for (const move of neighborMoves) {
+    const row = byId.get(String(move.id));
+    if (!row || !isPackageFollowupVisit(row)) continue;
+    const half = halfDayWindowFor(row.window_start);
+    if (half && (move.toStart < half.startMin || move.toStart >= half.endMin)) return false;
+  }
+  return true;
+}
+
 module.exports = {
   MIN_FOLLOWUP_DAYS,
   MAX_FOLLOWUP_DAYS,
@@ -143,5 +155,6 @@ module.exports = {
   halfDayWindowFor,
   visitOneAnchorDate,
   clampDateWindow,
+  neighborMovesRespectPackageHalfDay,
   checkPackageFollowupGuard,
 };

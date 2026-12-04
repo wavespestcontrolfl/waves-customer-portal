@@ -175,23 +175,25 @@ async function loadNightAuditData(conn, nowDate) {
   const dayStart = parseETDateTime(`${todayEt}T00:00`);
   const dayEnd = parseETDateTime(`${tomorrowEt}T00:00`);
 
-  const run = await conn('auto_dispatch_runs')
+  const runs = await conn('auto_dispatch_runs')
     .whereIn('triggered_by', ['cron', 'catch_up'])
     .where('started_at', '>=', dayStart)
     .where('started_at', '<', dayEnd)
-    .orderBy('started_at', 'desc')
-    .first();
+    .orderBy('started_at', 'desc');
+  const run = runs[0] || null;
+  const runIds = runs.map((r) => r.id);
+  const earliestStart = runs.length ? runs[runs.length - 1].started_at : null;
 
   let moves = [];
   let failures = [];
   let proofreaderHolds = [];
   let unexpectedSms = [];
 
-  if (run) {
+  if (runIds.length > 0) {
     const auditRows = await conn('auto_dispatch_audit_logs as l')
       .leftJoin('customers as c', 'c.id', 'l.customer_id')
       .leftJoin('scheduled_services as ss', 'ss.id', 'l.scheduled_service_id')
-      .where('l.auto_dispatch_run_id', run.id)
+      .whereIn('l.auto_dispatch_run_id', runIds)
       .where(function () {
         this.whereIn('l.action', ['changed', 'failed'])
           .orWhereIn('l.reason_code', PROOFREADER_HOLD_CODES);
@@ -210,7 +212,7 @@ async function loadNightAuditData(conn, nowDate) {
 
     unexpectedSms = await conn('reschedule_log as rl')
       .leftJoin('customers as c', 'c.id', 'rl.customer_id')
-      .where('rl.created_at', '>=', run.started_at)
+      .where('rl.created_at', '>=', earliestStart)
       .whereIn('rl.reason_code', ['auto_dispatch', 'auto_dispatch_repack'])
       .whereNotNull('rl.sms_sent_at')
       .select('rl.scheduled_service_id', 'rl.sms_sent_at', 'c.first_name', 'c.last_name');
