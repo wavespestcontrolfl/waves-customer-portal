@@ -323,14 +323,31 @@ maybeDescribe('monday review fell-off list (live Postgres)', () => {
         metadata: { quietHoldFrom: ago(1).toISOString() },
       });
 
+      // Created >30d ago, reopened 5 days ago (lastActivityMs = 5d ago): survives retention and >72h idle -> included.
+      const reopenedOldCust = await addCustomer('OldReopened');
+      await textAlert(reopenedOldCust, {
+        name: 'OldReopened',
+        sentDaysAgo: 40,
+        closed: false,
+        metadata: { quietHoldFrom: ago(5).toISOString() },
+      });
+
+      // Created >30d ago with no recent activity (lastActivityMs = 40d ago): past 30-day ceiling -> excluded.
+      const ancientCust = await addCustomer('AncientSilent');
+      await textAlert(ancientCust, { name: 'AncientSilent', sentDaysAgo: 40, closed: false });
+
       const out = await fellOff.loadStaleOpenContacts({ now: NOW });
       const titles = mine(out).map((e) => e.title);
       expect(out.kind).toBe('stale-open-contacts');
       expect(titles.some((t) => t.includes('Tango'))).toBe(true);
       expect(titles.some((t) => t.includes('Zebra'))).toBe(true);
+      expect(titles.some((t) => t.includes('OldReopened'))).toBe(true);
+      expect(titles.some((t) => t.includes('AncientSilent'))).toBe(false);
       expect(titles.some((t) => t.includes('DeltaTwo'))).toBe(false);
       expect(titles.some((t) => t.includes('FreshTwo'))).toBe(false);
       expect(titles.some((t) => t.includes('HeldTwo'))).toBe(false);
+      expect(mine(out).find((e) => e.title.includes('Zebra')).category).toBe('inbound_email');
+      expect(mine(out).find((e) => e.title.includes('Tango')).category).toBe('inbound_sms');
     });
   });
 });

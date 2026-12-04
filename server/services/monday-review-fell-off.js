@@ -147,13 +147,11 @@ async function loadStaleOpenContacts({ now = new Date(), database = db, limit = 
   const { bellEventAt } = require('./admin-alert-relevance');
   const nowMs = now.getTime();
   const quietCutoff = new Date(nowMs - QUIET_HOURS * HOUR_MS);
-  const oldestCutoff = new Date(nowMs - AGE_DAYS * DAY_MS);
   const rows = await database('notifications')
     .where({ recipient_type: 'admin' })
     .whereNull('done_at')
     .whereIn('category', KEEP_OPEN_CONTACT_CATEGORIES)
     .where('created_at', '<', quietCutoff)
-    .where('created_at', '>=', oldestCutoff)
     .whereRaw("COALESCE(metadata->>'feed', '') <> 'activity'")
     .whereRaw("COALESCE(metadata->>'claudeQueue', '') = ''")
     .whereRaw("metadata->'sentToClaude' IS NULL")
@@ -162,11 +160,15 @@ async function loadStaleOpenContacts({ now = new Date(), database = db, limit = 
     .select('id', 'category', 'title', 'link', 'metadata', 'created_at');
   const capped = rows.length >= limit;
   if (capped) logger.warn(`[monday-review] stale-open-contacts scan stopped at ${limit} rows; the count is a floor`);
-  const stale = rows.filter((row) => nowMs - lastActivityMs(row, parseMeta(row.metadata), nowMs) > QUIET_HOURS * HOUR_MS);
+  const stale = rows.filter((row) => {
+    const idleMs = nowMs - lastActivityMs(row, parseMeta(row.metadata), nowMs);
+    return idleMs > QUIET_HOURS * HOUR_MS && idleMs <= AGE_DAYS * DAY_MS;
+  });
   const named = await customersForAlerts(database, stale);
   const kept = stale.filter((row) => !isInternalTestCustomerId(named.get(String(row.id))?.id));
   const verdicts = await judgeRows(kept, database, now);
   const entries = kept.filter((row) => !verdicts.get(String(row.id)).handled).map((row) => ({
+    category: row.category || null,
     name: named.get(String(row.id))?.name || '',
     title: String(row.title || '').trim(),
     at: bellEventAt(row) || toDate(row.created_at) || now,

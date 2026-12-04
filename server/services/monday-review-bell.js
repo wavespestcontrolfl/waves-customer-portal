@@ -216,19 +216,27 @@ function fellOffList(alerts) {
 // inbound_sms / inbound_email no longer close via quiet-72h, so this list flags any that sat unanswered 3+ days).
 function staleContactsList(stale) {
   const { entryLine, ENTRY_SHOWN } = require('./monday-review-fell-off');
-  const shown = (stale.entries || []).slice(0, ENTRY_SHOWN);
+  const entries = stale.entries || [];
+  const shown = entries.slice(0, ENTRY_SHOWN);
   const more = stale.count - shown.length;
+  const hasSms = entries.some((e) => e.category === 'inbound_sms');
+  const hasEmail = entries.some((e) => e.category === 'inbound_email');
+  const emailOnly = hasEmail && !hasSms;
+  const link = emailOnly ? '/admin/communications#tab=email' : '/admin/communications?needsResponse=true';
+  const pageNote = hasSms && hasEmail
+    ? 'Pages: /admin/communications?needsResponse=true (texts) and /admin/communications#tab=email (emails)'
+    : `Page: ${link}`;
   return {
     key: 'staleContacts',
     count: stale.count,
     phrase: `${stale.count}${stale.capped ? '+' : ''} unanswered ${plural(stale.count, 'text or email', 'texts or emails')} open 3+ days`,
     detail: [
-      `Unanswered customer texts and emails still open after 3 days: ${stale.count}${stale.capped ? '+' : ''}. Page: /admin/communications?needsResponse=true`,
+      `Unanswered customer texts and emails still open after 3 days: ${stale.count}${stale.capped ? '+' : ''}. ${pageNote}`,
       ...uncheckedNote(stale),
       ...shown.map((entry) => entryLine(entry, shortDate)),
       ...(more > 0 ? [`   +${more} more`] : []),
     ].join('\n'),
-    link: '/admin/communications?needsResponse=true',
+    link,
   };
 }
 

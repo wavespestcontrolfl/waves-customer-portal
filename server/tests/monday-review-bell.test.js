@@ -335,27 +335,41 @@ describe('assembly', () => {
     expect(reviewerLabel('1234 \u{1F600}')).toBe('A reviewer');
   });
 
-  test('stale unanswered texts/emails open 3+ days list links directly to Communications Unanswered and honors unknown on unread/capped', async () => {
-    const stale = {
+  test('stale unanswered texts/emails open 3+ days routes SMS, email-only, and mixed lists to the right inbox and honors unknown on unread/capped', async () => {
+    const mixed = {
       kind: 'stale-open-contacts',
       count: 2,
       capped: false,
       unchecked: false,
       entries: [
-        { name: 'Customer Three', title: 'SMS from Customer Three', at: new Date('2026-10-29T15:00:00Z'), unchecked: false },
-        { name: 'Customer Four', title: 'New email from Customer Four', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+        { category: 'inbound_sms', name: 'Customer Three', title: 'SMS from Customer Three', at: new Date('2026-10-29T15:00:00Z'), unchecked: false },
+        { category: 'inbound_email', name: 'Customer Four', title: 'New email from Customer Four', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
       ],
     };
-    const [only] = buildLists({ staleContacts: stale });
+    const [only] = buildLists({ staleContacts: mixed });
     expect(only).toMatchObject({
       key: 'staleContacts',
       count: 2,
       phrase: '2 unanswered texts or emails open 3+ days',
       link: '/admin/communications?needsResponse=true',
     });
-    expect(only.detail).toContain('Page: /admin/communications?needsResponse=true');
+    expect(only.detail).toContain('Pages: /admin/communications?needsResponse=true (texts) and /admin/communications#tab=email (emails)');
     expect(only.detail).toContain('SMS from Customer Three (Oct 29)');
     expect(composeReview([only]).spec.link).toBe('/admin/communications?needsResponse=true');
+
+    const emailOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'inbound_email', name: 'Customer Four', title: 'New email from Customer Four', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [emailList] = buildLists({ staleContacts: emailOnly });
+    expect(emailList.link).toBe('/admin/communications#tab=email');
+    expect(emailList.detail).toContain('Page: /admin/communications#tab=email');
+    expect(composeReview([emailList]).spec.link).toBe('/admin/communications#tab=email');
 
     episodes.openAdminAlertKeys.mockResolvedValue(['monday-review:2026-11-02']);
     const unknownOut = await review.runMondayReview({
