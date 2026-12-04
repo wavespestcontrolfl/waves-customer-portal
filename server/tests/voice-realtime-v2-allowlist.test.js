@@ -137,7 +137,7 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
       insertData: {
         customer_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-10',
         window_start: '09:00:00', window_end: '10:00:00', service_type: 'Rodent Trapping Service',
-        estimated_duration_minutes: 60, status: 'confirmed', service_address_zip: '34202',
+        estimated_duration_minutes: 60, status: 'confirmed', service_address_city: 'Lakewood Ranch', service_address_zip: '34202',
       },
       callLogId: 'call-1',
       catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' },
@@ -156,9 +156,16 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db })).toEqual({ status: 'requires_office_review' });
     process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING = 'true';
 
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: null, service_key: 'rodent_trapping', name: 'Rodent' } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, thirdParty: true })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-x', service_key: 'termite_liquid', name: 'Termite' } })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, callLogId: null })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_zip: '10001' } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_city: 'Punta Gorda', service_address_zip: '33982' } })).toEqual({ status: 'requires_office_review' });
+
+    process.env.VOICE_AI_ALLOWLIST_DAILY_CAP = '1';
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb({ capCount: 1 }).db, dailyAllowlistCap: 10 })).toEqual({ status: 'daily_cap_reached' });
+    delete process.env.VOICE_AI_ALLOWLIST_DAILY_CAP;
 
     const capped = makeCommitDb({ capCount: 4 });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: capped.db })).toEqual({ status: 'daily_cap_reached' });

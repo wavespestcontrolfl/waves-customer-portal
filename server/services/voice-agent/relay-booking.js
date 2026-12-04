@@ -282,20 +282,27 @@ const allowlistDailyCap = () => {
   return Number.isInteger(raw) && raw > 0 ? raw : 4;
 };
 
-function allowlistCommitAllowed({ catalogRow, insertRow, callLogId }) {
+function allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty }) {
   const gates = require('../../config/feature-gates');
   const { zipToCity } = require('../../utils/zip-to-city');
+  const { namesExcludedPlace, namesSharedZipWithoutCity } = require('../service-area');
   const zip = String(insertRow?.service_address_zip || '').trim().slice(0, 5);
+  const city = String(insertRow?.service_address_city || '').trim();
   return Boolean(gates.voiceAiAllowlistBookingLive?.())
     && isBookingGateOn()
+    && !thirdParty
     && Boolean(callLogId)
+    && Boolean(catalogRow && catalogRow.id)
     && isAllowlistBookingService(catalogRow)
-    && Boolean(zipToCity(zip));
+    && Boolean(zipToCity(zip))
+    && !namesExcludedPlace({ city, zip })
+    && !namesSharedZipWithoutCity({ city, zip });
 }
 
 async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap) {
   if (!allowlistDirect) return true;
-  const cap = Number.isInteger(dailyAllowlistCap) && dailyAllowlistCap > 0 ? dailyAllowlistCap : allowlistDailyCap();
+  const configured = allowlistDailyCap();
+  const cap = Number.isInteger(dailyAllowlistCap) && dailyAllowlistCap > 0 ? Math.min(dailyAllowlistCap, configured) : configured;
   const todayEt = require('../../utils/datetime-et').etDateString();
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['voice-ai-allowlist-cap', todayEt]);
   // Count every direct confirmation created this ET day regardless of later status so cancellations never refill the cap.
@@ -307,9 +314,9 @@ async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap)
   return parseInt((capRow && capRow.count) || 0, 10) < cap;
 }
 
-async function enforceAllowlistPreconditions(trx, { allowlistDirect, dailyAllowlistCap, catalogRow, insertRow, callLogId }) {
+async function enforceAllowlistPreconditions(trx, { allowlistDirect, dailyAllowlistCap, catalogRow, insertRow, callLogId, thirdParty }) {
   if (!allowlistDirect) return null;
-  if (!allowlistCommitAllowed({ catalogRow, insertRow, callLogId })) return { status: 'requires_office_review' };
+  if (!allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty })) return { status: 'requires_office_review' };
   const capOk = await enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap);
   return capOk ? null : { status: 'daily_cap_reached' };
 }
@@ -437,7 +444,7 @@ async function commitVoiceBooking({
       // Rung 1 — FIRST statement in the transaction, before every row lock.
       await acquireOccupancyLock(trx, dateStr);
       await lockVoiceBookingRungs(trx, { customerId, techId: insertData.technician_id, dateStr, acquireSelfBookingDayCapLock, lockCustomerComms });
-      const allowlistStop = await enforceAllowlistPreconditions(trx, { allowlistDirect, dailyAllowlistCap, catalogRow, insertRow, callLogId });
+      const allowlistStop = await enforceAllowlistPreconditions(trx, { allowlistDirect, dailyAllowlistCap, catalogRow, insertRow, callLogId, thirdParty });
       if (allowlistStop) return allowlistStop;
 
       // ⭐ OWNERSHIP RE-PROVEN INSIDE THE WRITE TRANSACTION. The tool-entry
@@ -551,25 +558,25 @@ async function commitVoiceBooking({
       return { status: 'ok', scheduledServiceId: created && created.id, customerId: targetCustomerId, callLogId };
     });
   } catch (err) {
-    // Not a failure: the deliberate rollback that keeps "one booking per call"
-    // true when the session latch has been reset by a reconnect.
-    if (err && err.code === VOICE_BOOKING_CARD_TAKEN) {
-      logger.warn(
-        `[voice-relay-booking] second booking on call ${callLogId} rolled back — `
-        + 'this call already holds an open outbound_booking_review card'
-      );
-      return { status: 'already_requested' };
-    }
-    // Not a failure either: the technician's shift stopped holding this block after the engine's
-    // re-check (the hours changed, or today's clock-in arrived). Nothing was written, and the time
-    // is gone as a taken one is, so the agent looks for fresh times. Every other refusal stays an error.
-    if (err && err.code === NOT_ASSIGNABLE && err.outsideShift) {
-      logger.warn(`[voice-relay-booking] ${dateStr} ${windowStart} refused at the commit for customer ${customerId}: technician ${err.technicianId} outside_shift`);
-      return { status: 'slot_taken' };
-    }
-    logger.error(`[voice-relay-booking] commit failed for customer ${customerId} on ${dateStr}: ${err.message}`);
-    return { status: 'error' };
+    return handleCommitVoiceBookingError(err, { callLogId, customerId, dateStr, allowlistDirect });
   }
+}
+
+function handleCommitVoiceBookingError(err, { callLogId, customerId, dateStr, allowlistDirect }) {
+  if (err && err.code === VOICE_BOOKING_CARD_TAKEN) {
+    logger.warn(
+      `[voice-relay-booking] second booking on call ${callLogId} rolled back — `
+      + 'this call already holds an open outbound_booking_review card'
+    );
+    return { status: 'already_requested' };
+  }
+  if (err && err.code === NOT_ASSIGNABLE && err.outsideShift) {
+    logger.warn(`[voice-relay-booking] ${dateStr} ${callLogId || ''} refused at the commit for customer ${customerId}: technician ${err.technicianId} outside_shift`);
+    return { status: 'slot_taken' };
+  }
+  const errDetail = allowlistDirect ? String(err?.code || err?.name || 'Error') : err.message;
+  logger.error(`[voice-relay-booking] commit failed for customer ${customerId} on ${dateStr}: ${errDetail}`);
+  return { status: 'error' };
 }
 
 /** 'HH:MM[:SS]' + minutes → 'HH:MM:SS' (the conflict predicate needs a real end). */
