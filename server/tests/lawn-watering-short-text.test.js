@@ -452,12 +452,19 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
       later: { waterInInches: 0.5, waterInBy: '2026-12-18T17:00:00.000Z' },
       forecast: { inches: 0.5, checkpointLabel: 'Sat 6 PM', afterHold: true },
     };
+    const dryHoldWaterIn = {
+      ...base,
+      state: 'hold_then_water_in',
+      holdUntil: null,
+      holdUntilLabel: 'today’s treatment has dried',
+    };
     const cases = [
       { instr: { state: 'none' }, rule: 'dry', morningWindow: null },
       { instr: { state: 'hold', holdUntil: '2026-12-05T17:00:00.000Z', holdUntilLabel: 'Sat 12 PM' }, rule: 'dry', morningWindow: null },
       { instr: base, rule: 'watered_in_and_dry', morningWindow: EARLY },
       { instr: base, rule: 'watered_in_and_dry', morningWindow: SIX_AM },
       { instr: base, rule: 'watered_in_and_dry', morningWindow: null },
+      { instr: dryHoldWaterIn, rule: 'watered_in_and_dry', morningWindow: EARLY },
       { instr: heldMix, rule: 'watered_in_and_dry', morningWindow: 'Sun morning between 12:01 and 4 AM' },
       { instr: { ...base, amountOnly: false, minutes: { measured: 20 } }, rule: 'watered_in_and_dry', morningWindow: EARLY },
       { instr: { ...base, amountOnly: false, minutes: { spray: 15, rotor: 40 } }, rule: 'watered_in_and_dry', morningWindow: EARLY },
@@ -485,7 +492,7 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
       expect(seg.segmentCount).toBeLessThanOrEqual(2);
       expect(body.length).toBeLessThanOrEqual(306);
       if (c.instr.state === 'hold_then_water_in') {
-        expect(body).toContain("Hold off watering until Sat 12 PM and it's dry");
+        expect(body).toContain(c.instr.holdUntil ? "Hold off watering until Sat 12 PM and it's dry" : 'Let it dry first, then run');
         expect(body).toContain(KEEP_WATERED);
       }
     }
