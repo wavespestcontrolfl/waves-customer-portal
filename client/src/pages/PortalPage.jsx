@@ -9695,6 +9695,11 @@ function PropertyTab({
       : api.getPropertyPreferences();
     req
       .then(d => {
+        if (isSecondaryProperty && targetPropertyId && d.isSecondary !== true) {
+          setLoadError('Per-property settings are not enabled for this home yet. Please refresh shortly.');
+          setLoading(false);
+          return;
+        }
         setPrefs(d.preferences);
         lastSavedRef.current = d.preferences;
         screenStampRef.current = d.preferences?.irrigationHomeChangedAt ?? null;
@@ -20143,8 +20148,8 @@ export default function PortalPage() {
               propertyId={selectedProperty?.propertyId || null}
               propertyLabel={activeProperty?.label || activeProperty?.addressLine1 || null}
               isSecondaryProperty={Boolean(savedSecondarySelection)}
-              wateringPlanCustomerId={wateringPlanCustomerId}
-              onOpenWateringProperty={wateringPlanProperty ? () => selectProperty(wateringPlanProperty.id, { tab: 'property' }) : undefined}
+              wateringPlanCustomerId={savedSecondarySelection ? null : wateringPlanCustomerId}
+              onOpenWateringProperty={savedSecondarySelection ? undefined : (wateringPlanProperty ? () => selectProperty(wateringPlanProperty.id, { tab: 'property' }) : undefined)}
             />
         )}
         {/* A deep link (a push tap) can land before the first probe answers: show the page unless the server said it is off. */}

@@ -8160,6 +8160,11 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
     adminFetch(`/admin/customers/${customerId}/property-preferences?propertyId=${encodeURIComponent(propId)}`)
       .then((data) => {
         if (seq !== scopedReqSeq.current) return;
+        if (data?.isSecondary !== true) {
+          setScopedError("Per-property settings are not enabled on the server yet.");
+          setScopedLoading(false);
+          return;
+        }
         setScopedPrefs(data?.preferences || {});
         setScopedInherited(Boolean(data?.inherited));
         setScopedLoading(false);
@@ -8173,6 +8178,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
 
   useEffect(() => {
     if (!isSecondarySelected || !selectedPropertyId) {
+      scopedReqSeq.current += 1;
       setScopedPrefs(null);
       setScopedInherited(false);
       setScopedError("");
@@ -8348,11 +8354,13 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
             <button
               key={h.id}
               type="button"
+              disabled={saving}
               onClick={() => {
+                if (saving) return;
                 if (draft) closeEditor();
                 setSelectedPropertyId(isPrimary ? null : h.id);
               }}
-              className={`px-2.5 py-1 rounded-xs text-ui-label border-hairline transition-colors ${
+              className={`px-2.5 py-1 rounded-xs text-ui-label border-hairline transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                 active
                   ? "bg-zinc-900 text-white border-zinc-900 font-medium"
                   : "bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50"
