@@ -706,6 +706,21 @@ async function auditHistoryOrderPolicyChange({ actor_id = null, key, before, aft
   });
 }
 
+async function auditServiceDetailsPdfOpened({
+  estimateId, serviceKey, scope = null, ipAddress = null, userAgent = null,
+}) {
+  if (!estimateId || !serviceKey) return;
+  return recordAuditEvent({
+    actor_type: 'customer',
+    action: 'estimate.service_details_pdf_opened',
+    resource_type: 'estimate',
+    resource_id: String(estimateId),
+    metadata: { service_key: String(serviceKey), ...(scope ? { scope: String(scope) } : {}) },
+    ip_address: ipAddress,
+    user_agent: userAgent,
+  });
+}
+
 module.exports = {
   recordAuditEvent,
   auditPestFrequencyChange,
@@ -716,6 +731,7 @@ module.exports = {
   auditVendorOrder,
   auditHistoryOrderPolicyChange,
   auditTerminalHandoffMint,
+  auditServiceDetailsPdfOpened,
   auditTerminalHandoffRateLimited,
   auditTerminalHandoffValidate,
   auditPaymentReconcile,

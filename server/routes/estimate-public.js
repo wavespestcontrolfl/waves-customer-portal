@@ -31842,6 +31842,22 @@ async function estimateServiceDetailsScope(estimate, { preferOneTime = false } =
   return { keys, lawnScope: recurringLawn ? 'recurring' : null, mechanicalOnly: false };
 }
 
+async function availableServiceGuidesForEstimate(estimate) {
+  if (!estimate) return [];
+  const { serviceDetailsAvailable, serviceGuideLabel } = require('../services/estimate-service-details');
+  const detailsScope = await estimateServiceDetailsScope(estimate);
+  const guides = [];
+  for (const key of detailsScope.keys) {
+    if (!serviceDetailsAvailable(key)) continue;
+    guides.push({
+      key,
+      label: serviceGuideLabel(key),
+      ...(key === 'lawn_care' && detailsScope.lawnScope === 'one_time' ? { scope: 'one_time' } : {}),
+    });
+  }
+  return guides;
+}
+
 router.get('/:token/service-details/:serviceKey/pdf', dataLimiter, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -31873,6 +31889,15 @@ router.get('/:token/service-details/:serviceKey/pdf', dataLimiter, async (req, r
     const content = await buildServiceDetailsContent(serviceKey, estimate, { lawnScope: detailsScope.lawnScope, mechanicalOnly: detailsScope.mechanicalOnly });
     const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
     const buffer = await renderServiceDetailsPdf(content);
+    if (req.method === 'GET' && shouldCountView(req, clientIp(req), estimate)) {
+      require('../services/audit-log').auditServiceDetailsPdfOpened({
+        estimateId: estimate.id,
+        serviceKey,
+        scope: serviceKey === 'lawn_care' ? detailsScope.lawnScope : null,
+        ipAddress: clientIp(req),
+        userAgent: requestUserAgent(req),
+      }).catch(() => {});
+    }
     res.set('Content-Type', 'application/pdf');
     res.set('Content-Disposition', `inline; filename="Waves_${serviceKey}_details.pdf"`);
     res.send(buffer);
@@ -34818,6 +34843,7 @@ module.exports.transferGroupFollowupOwnership = transferGroupFollowupOwnership;
 module.exports.groupFollowupOwnerId = groupFollowupOwnerId;
 module.exports.buildPricingServices = buildPricingServices;
 module.exports.estimateServiceDetailsScope = estimateServiceDetailsScope;
+module.exports.availableServiceGuidesForEstimate = availableServiceGuidesForEstimate;
 // Test hook (owner ruling 2026-08-03): per-service manual-discount slices on
 // split multi-service plans.
 module.exports.stampPerServiceManualDiscountSlices = stampPerServiceManualDiscountSlices;

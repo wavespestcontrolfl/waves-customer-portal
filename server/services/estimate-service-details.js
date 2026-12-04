@@ -1007,6 +1007,29 @@ function formatGuidePhone(raw) {
   return raw ? String(raw) : null;
 }
 
+const SERVICE_DETAILS_LABELS = {
+  pest_control: 'Pest Protection',
+  lawn_care: 'Lawn Care',
+  mosquito: 'Mosquito Defense',
+  tree_shrub: 'Tree & Shrub',
+  termite_bait: 'Termite Defense',
+  bora_care: 'Bora-Care Wood Treatment',
+  termite_trenching: 'Termite Trenching',
+  pre_slab_termiticide: 'Pre-Slab Termite',
+  commercial_proposal: 'Commercial Service',
+  termite_foam: 'Termite Foam Treatment',
+  rodent: 'Rodent Remediation',
+  german_roach: 'German Roach Cleanout',
+  bed_bug: 'Bed Bug Treatment',
+  flea: 'Flea Treatment',
+  wasp: 'Wasp & Hornet',
+  mosquito_misting: 'Mosquito Misting',
+};
+
+function serviceGuideLabel(serviceKey) {
+  return SERVICE_DETAILS_LABELS[String(serviceKey || '')] || 'Service';
+}
+
 function serviceDetailsAvailable(serviceKey) {
   return Object.prototype.hasOwnProperty.call(SERVICE_DETAILS_COPY, serviceKey);
 }
@@ -1261,6 +1284,8 @@ async function buildServiceDetailsContent(serviceKey, estimate = {}, options = {
 
 module.exports = {
   SERVICE_DETAILS_COPY,
+  SERVICE_DETAILS_LABELS,
+  serviceGuideLabel,
   serviceDetailsAvailable,
   buildServiceDetailsContent,
 };
