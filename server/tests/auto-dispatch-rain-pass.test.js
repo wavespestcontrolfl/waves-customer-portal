@@ -682,5 +682,33 @@ describe('auto-dispatch rain pass', () => {
       expect(await judge(65, { hasThunder: true, shortForecast: 'Chance Thunderstorms' }))
         .toMatchObject({ wet: true, reason: 'storm', peak: 65, hasThunder: true });
     });
+
+    test('overnight drying spans use elapsed UTC hours across ET spring-forward and fall-back DST', () => {
+      // Spring forward 2026-03-08: 02:00 EST does not exist (01:00-05:00 -> 03:00-04:00).
+      const springHourly = [
+        { startTime: '2026-03-07T23:00:00-05:00', rainChance: 10 },
+        { startTime: '2026-03-08T00:00:00-05:00', rainChance: 10 },
+        { startTime: '2026-03-08T01:00:00-05:00', rainChance: 15 },
+        { startTime: '2026-03-08T03:00:00-04:00', rainChance: 80 },
+      ];
+      expect(_test.spanRain(springHourly, '2026-03-07', 23 * 60, 24 * 60, { afterHours: 3 })).toEqual({ peak: 80, complete: true });
+
+      // Fall back 2026-11-01: two 01:00 hours (-04:00 EDT then -05:00 EST). Must check the second 01:00 hour!
+      const fallHourly = [
+        { startTime: '2026-10-31T23:00:00-04:00', rainChance: 10 },
+        { startTime: '2026-11-01T00:00:00-04:00', rainChance: 10 },
+        { startTime: '2026-11-01T01:00:00-04:00', rainChance: 15 },
+        { startTime: '2026-11-01T01:00:00-05:00', rainChance: 85 },
+      ];
+      expect(_test.spanRain(fallHourly, '2026-10-31', 23 * 60, 24 * 60, { afterHours: 3 })).toEqual({ peak: 85, complete: true });
+
+      // Bounded alert overlap even when hourly feed is null (today's expired warning never wets tomorrow).
+      const expiredWarning = [{
+        event: 'Severe Thunderstorm Warning', category: 'severe_thunderstorm', moveTrigger: true,
+        onset: '2026-12-01T10:00:00-05:00', expires: '2026-12-01T12:00:00-05:00',
+      }];
+      const tomorrowWithNullHourly = _test.spanStorm(null, '2026-12-02', 8 * 60, 9 * 60, expiredWarning);
+      expect(tomorrowWithNullHourly.wetByStorm).toBe(false);
+    });
   });
 });

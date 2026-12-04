@@ -1,5 +1,5 @@
 /**
- * Measured rain by WORK HOUR, the grader for the two rain records (ads/rain-mode.js, scheduling/rain-schedule-record.js).
+ * Measured rain by WORK HOUR, the grader for the schedule rain record (scheduling/rain-schedule-record.js).
  * 2026-11-26: both graded against a DAILY radar total, but the rule they test is about work hours (DAY_OPEN to
  * DAY_CLOSE, 8 AM to 5 PM ET). On 2026-11-25 most of the rain fell before 8 AM (Sarasota 0.49 of 0.55 in) while Venice and
  * Punta Gorda had measurable rain in 7 or 8 of 9 work hours; a daily total scored every area alike.

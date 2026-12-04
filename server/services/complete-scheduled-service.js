@@ -15939,6 +15939,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // completion-text resume) that never reach the end of this chain. At most once per visit via the
     // lawnWateringSmsStatus marker; best-effort, never blocks completion;
     // gate off = returns before any read or write.
+    const wateringCompletingTechId = (
+      completionInput?.actor?.technicianId
+      && svc.technician_id
+      && String(completionInput.actor.technicianId) === String(svc.technician_id)
+    ) ? completionInput.actor.technicianId : null;
     const sendLawnWateringSmsOnce = () => sendLawnWateringSms({
       record,
       svc,
@@ -15951,6 +15956,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // still sends the watering text.
       completionTextRequested: effectiveSendCompletionSms === true,
       noClaim: wateringNoClaim,
+      completingTechnicianId: wateringCompletingTechId,
     }, {
       db,
       sendCustomerMessage,

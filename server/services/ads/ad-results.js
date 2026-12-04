@@ -16,8 +16,6 @@
  *     survives a reactivation). customer-stages.js has no churn predicate to call; past_customer and dormant are
  *     archival labels, not churn (owner ruling 2026-08-07).
  *   - Dates: ET days through datetime-et.js; a pg DATE value through dateOnlyString (utils/date-only.js).
- *   - Rain day: system_settings 'ads.rain_mode.days', written by ads/rain-mode.js (read here, never imported: that
- *     module pulls in the Google Ads client).
  *
  * A customer is credited to ONE row: the row of their first lead in the window (earliest lead_date, then created_at, then id). So the
  * paid, plan, cancel and paid90 numbers add up across rows and campaigns without counting a customer twice. Their
@@ -31,7 +29,6 @@ const { isInternalTestContact } = require('../internal-test-customers');
 const { netCollections } = require('../customer-lifetime-revenue');
 const { wherePaidLead } = require('../ad-cost-allocation');
 
-const RAIN_DAYS_KEY = 'ads.rain_mode.days';
 const PAID90_DAYS = 90;
 const NO_CAMPAIGN = '(no campaign)';
 // Drill-down list size per row; counts always cover every customer.
@@ -40,12 +37,6 @@ const ID_CHUNK = 500;
 const BOOKED_STAGES = ['booked', 'completed'];
 
 const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
-
-function parseJson(v, fallback) {
-  if (v && typeof v === 'object') return v;
-  if (typeof v !== 'string') return fallback;
-  try { return JSON.parse(v) ?? fallback; } catch { return fallback; }
-}
 
 // The ET calendar day `n` days after `day` (YYYY-MM-DD), through the shared ET helpers.
 function daysAfter(day, n) {
@@ -77,7 +68,6 @@ function rowFor(rows, { campaignId, campaign, platform, date }) {
       paid90: 0,
       cancels: 0,
       customers: [],
-      rain_day: null,
     });
   }
   return rows.get(key);
@@ -136,25 +126,6 @@ async function loadPaidInvoices(conn, ids, from) {
     out.push(...rows);
   }
   return out;
-}
-
-async function loadRainDays(conn) {
-  const row = await conn('system_settings').where({ key: RAIN_DAYS_KEY }).first();
-  const days = parseJson(row?.value, {});
-  return days && typeof days === 'object' && !Array.isArray(days) ? days : {};
-}
-
-function rainDayOf(entry) {
-  if (!entry || typeof entry !== 'object') return null;
-  const score = entry.score && typeof entry.score === 'object' ? entry.score : null;
-  return {
-    call: entry.call || null,
-    cutoff_call: entry.cutoff_call || null,
-    scored: !!score,
-    wet_day: score ? score.wet_day ?? null : null,
-    hit: score ? score.hit ?? null : null,
-    cutoff_hit: score ? score.cutoff_hit ?? null : null,
-  };
 }
 
 function sumTotals(out) {
@@ -308,20 +279,14 @@ async function adResults({ since, until, conn = db } = {}) {
 
   if (firstLead.size) await creditPaid(conn, rows, firstLead, customers);
 
-  const rainDays = await loadRainDays(conn);
   const out = [...rows.values()].map((row) => ({
     ...row,
     customers: row.customers.slice(0, LIST_MAX),
-    rain_day: rainDayOf(rainDays[row.date]),
   }));
   out.sort((a, b) => a.campaign.localeCompare(b.campaign) || b.date.localeCompare(a.date));
 
   const totals = sumTotals(out);
-
-  // Every recorded day in the window, also a day with no spend or lead row: the period's rain total reads this.
-  const rain_days = Object.keys(rainDays).filter((d) => d >= since && d <= until).sort()
-    .map((date) => ({ date, ...rainDayOf(rainDays[date]) }));
-  return { since, until, rows: out, totals, rain_days };
+  return { since, until, rows: out, totals };
 }
 
 module.exports = { adResults, NO_CAMPAIGN, PAID90_DAYS, LIST_MAX };

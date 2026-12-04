@@ -337,6 +337,17 @@ describe('PR 2 full-auto SiteOne ordering guards', () => {
     expect(overMonth.reason).toBe('over_monthly_cap');
   });
 
+  test('splitAllocatedRestock distributes shared Branch #238 receipt containers and spend across allocated techs', () => {
+    const entry = { productId: 'p-1', technicianId: null, containers: 2, actualLineCents: 17326, purchaseKey: 'siteone:INV-1' };
+    const split = shadow.splitAllocatedRestock(entry, [
+      { technicianId: 'tech-1', containers: 1 },
+      { technicianId: 'tech-2', containers: 1 },
+    ]);
+    expect(split).toHaveLength(2);
+    expect(split[0]).toMatchObject({ technicianId: 'tech-1', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:INV-1' });
+    expect(split[1]).toMatchObject({ technicianId: 'tech-2', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:INV-1' });
+  });
+
   test('Mac runner liveStopReason aborts checkout if GATE_FULL_AUTO_INVENTORY flips off mid-run', () => {
     const launch = { SITEONE_BOT_DRY_RUN: 'false', GATE_FULL_AUTO_INVENTORY: 'true' };
     const on = { GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac', SITEONE_BOT_DRY_RUN: 'false', GATE_FULL_AUTO_INVENTORY: 'true' };

@@ -1019,3 +1019,199 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
     expect(out.renders).toBe(1);
   });
 });
+
+describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets keep-off text', () => {
+  const { loadWateringHome } = require('../services/watering-home');
+  const { parseETDateTime } = require('../utils/datetime-et');
+  const ENV_KEYS = [
+    'GATE_LAWN_WATERING_SMS',
+    'GATE_LAWN_WATERING_RULE',
+    'GATE_LAWN_WATERING_TEXT_HOURS',
+    'GATE_LAWN_WATERING_TEXT_VOICE',
+    'GATE_LAWN_WATERING_FORECAST',
+    'GATE_LAWN_WATERING_TEXT_FORECAST',
+    'IRRIGATION_RESTRICTION_POLICY',
+  ];
+  const NOW = parseETDateTime('2026-11-12T18:00');
+  const ORDER = {
+    maxDaysPerWeek: 1,
+    effectiveFrom: '2026-08-27',
+    expiresOn: '2027-03-31',
+    label: 'Test order',
+    hoursNote: "on your assigned day, during your area's allowed hours",
+    allowedHours: [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }],
+    coverage: { counties: ['Manatee'], partial: [] },
+  };
+  const HOME = { address_line1: '1 Test St', address_line2: null, city: 'Bradenton', zip: '34205' };
+  let saved;
+  beforeEach(() => {
+    saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+    process.env.GATE_LAWN_WATERING_SMS = 'true';
+    process.env.GATE_LAWN_WATERING_RULE = 'true';
+    process.env.GATE_LAWN_WATERING_TEXT_HOURS = 'true';
+    process.env.GATE_LAWN_WATERING_TEXT_VOICE = 'true';
+    process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify(ORDER);
+    jest.clearAllMocks();
+    jest.spyOn(Date, 'now').mockReturnValue(NOW.getTime());
+    loadWateringHome.mockResolvedValue({ prefs: {}, county: 'Manatee', moveStamp: null, home: HOME });
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    for (const k of ENV_KEYS) {
+      if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    }
+  });
+
+  const frozen = (over = {}) => ({
+    state: 'water_in',
+    lines: ['Water in today\u2019s treatment with about \u00bc inch by Fri 12 PM.'],
+    completedAt: NOW.toISOString(),
+    waterInBy: parseETDateTime('2026-11-13T12:00').toISOString(),
+    waterInByLabel: 'Fri 12 PM',
+    waterInInches: 0.25,
+    amountOnly: true,
+    ...over,
+  });
+
+  async function sendVoice({
+    instruction = frozen(),
+    record = {},
+    svc = {},
+    reentryRule = 'watered_in_and_dry',
+    reentryAdjusted = false,
+    completingTechnicianId = 2,
+    getTemplate,
+    db,
+  } = {}) {
+    const defaultGetTemplate = jest.fn(async (key, vars) => (
+      key === 'lawn_watering_instruction_voice' ? vars.watering_lines : `Lawn watering: ${vars.watering_lines}`
+    ));
+    const defaultDb = jest.fn(() => ({
+      where: jest.fn(() => ({ first: jest.fn(async () => ({ name: 'Matt Schwab' })) })),
+    }));
+    const state = {
+      record: { id: 'rec-v', technician_id: 2, structured_notes: {}, ...record },
+      svc: { id: 'svc-v', customer_id: 'cust-v', cust_phone: '+19415550100', city: 'Bradenton', customer_zip: '34205', service_address_line1: null, technician_id: 2, tech_name: 'Matt Schwab', ...svc },
+      notes: {
+        lawnWateringFreeze: { wateringInstruction: instruction },
+        ...(reentryRule ? { lawnReportFacts: { v: 1, reentry: { rule: reentryRule, source: 'facts', products: [{ id: 'p1', rule: reentryRule, source: 'facts' }] } } } : {}),
+        ...(reentryAdjusted ? { reentryAdjusted: true } : {}),
+      },
+      completingTechnicianId,
+      isBackfill: false,
+      deliveryMode: 'auto_send',
+      internalOnly: false,
+      completionTextRequested: true,
+    };
+    const deps = {
+      db: db || defaultDb,
+      sendCustomerMessage: jest.fn(async () => ({ sent: true })),
+      getTemplate: getTemplate || defaultGetTemplate,
+      mergeNotes: jest.fn(async () => {}),
+      throwIfDeliveryUnverified: (r) => r,
+    };
+    const result = await sendLawnWateringSms(state, deps);
+    return { result, body: deps.sendCustomerMessage.mock.calls[0]?.[0].body, getTemplate: deps.getTemplate, db: deps.db };
+  }
+
+  test('gate on: sends natural tech-voice text with keep-off line FIRST after verifying active template', async () => {
+    const out = await sendVoice();
+    expect(out.result).toEqual({ status: 'sent' });
+    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it dries, is watered in, and dries again (your tech confirms timing). Run about 1/4 inch Fri morning (12:01-4 AM, ok on an off day).");
+    expect(out.getTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  test('uses tech first name only when completingTechnicianId matches assigned svc.technician_id', async () => {
+    const first = jest.fn(async () => ({ name: 'Adam Benetti' }));
+    const where = jest.fn(() => ({ first }));
+    const db = jest.fn(() => ({ where }));
+    const matched = await sendVoice({
+      completingTechnicianId: 1,
+      record: { technician_id: 1 },
+      svc: { technician_id: 1, tech_name: 'Adam Benetti' },
+      db,
+    });
+    expect(db).toHaveBeenCalledWith('technicians');
+    expect(where).toHaveBeenCalledWith({ id: 1 });
+    expect(matched.body.startsWith("Hey, it's Adam with Waves. ")).toBe(true);
+
+    // Office user or different tech closing another tech's visit -> Waves-only greeting
+    const mismatchDb = jest.fn();
+    const mismatch = await sendVoice({
+      completingTechnicianId: 99,
+      svc: { technician_id: 2, tech_name: 'Matt Schwab' },
+      db: mismatchDb,
+    });
+    expect(mismatchDb).not.toHaveBeenCalled();
+    expect(mismatch.body.startsWith("Hey, it's Waves. ")).toBe(true);
+
+    const noActorDb = jest.fn();
+    const noActor = await sendVoice({ completingTechnicianId: null, db: noActorDb });
+    expect(noActorDb).not.toHaveBeenCalled();
+    expect(noActor.body.startsWith("Hey, it's Waves. ")).toBe(true);
+  });
+
+  test('honors admin reentryAdjusted override via frozenReentryForRecord (omits keep-off condition)', async () => {
+    const out = await sendVoice({ reentryAdjusted: true });
+    expect(out.result).toEqual({ status: 'sent' });
+    expect(out.body).not.toMatch(/Keep people and pets off/i);
+    expect(out.body).toBe("Hey, it's Matt with Waves. Run about 1/4 inch Fri morning (12:01-4 AM, ok on an off day).");
+  });
+
+  test('respects disabled SMS templates: skips send when both watering templates are inactive', async () => {
+    const out = await sendVoice({ getTemplate: jest.fn(async () => null) });
+    expect(out.result).toEqual({ status: 'skip_no_template' });
+    expect(out.body).toBeUndefined();
+  });
+
+  test('rain forecast + morning window: names lawful morning window when it falls AFTER rain checkpoint, else keeps deadline', async () => {
+    process.env.GATE_LAWN_WATERING_FORECAST = 'true';
+    process.env.GATE_LAWN_WATERING_TEXT_FORECAST = 'true';
+    // Checkpoint Fri 6 PM, deadline Sat 3 PM -> Sat morning 12:01-4 AM fits cleanly AFTER checkpoint
+    const fits = await sendVoice({
+      instruction: frozen({
+        waterInBy: parseETDateTime('2026-11-14T15:00').toISOString(),
+        waterInByLabel: 'Sat 3 PM',
+        forecast: {
+          line: 'About 1/2 inch of rain is forecast by Fri 6 PM.',
+          inches: 0.5,
+          checkpointLabel: 'Fri 6 PM',
+          checkpointAt: parseETDateTime('2026-11-13T18:00').toISOString(),
+          source: 'open_meteo',
+          agreement: { source: 'nws', peakChance: 70, hours: 3 },
+        },
+      }),
+    });
+    expect(fits.body).toContain('Sat morning (12:01-4 AM');
+    expect(fits.body).toContain('About 1/2 inch of rain is forecast by Fri 6 PM');
+
+    // Checkpoint Fri 6 AM, deadline Fri 12 PM -> Fri 12:01-4 AM already passed, so keep "by Fri 12 PM"
+    const past = await sendVoice({
+      instruction: frozen({
+        forecast: {
+          line: 'About 1/2 inch of rain is forecast by Fri 6 AM.',
+          inches: 0.5,
+          checkpointLabel: 'Fri 6 AM',
+          checkpointAt: parseETDateTime('2026-11-13T06:00').toISOString(),
+          source: 'open_meteo',
+          agreement: { source: 'nws', peakChance: 70, hours: 3 },
+        },
+      }),
+    });
+    expect(past.body).toContain('by Fri 12 PM');
+    expect(past.body).not.toContain('12:01-4 AM');
+  });
+
+  test('gate off (unset or "1"): byte-identical legacy text with zero technicians lookup', async () => {
+    delete process.env.GATE_LAWN_WATERING_TEXT_VOICE;
+    const db = jest.fn();
+    const off = await sendVoice({ db });
+    expect(off.body).toBe('Lawn watering: Water about 1/4 inch Fri morning between 12:01 and 4 AM, even on an off day.');
+    expect(db).not.toHaveBeenCalled();
+
+    process.env.GATE_LAWN_WATERING_TEXT_VOICE = '1';
+    const one = await sendVoice({ db });
+    expect(one.body).toBe('Lawn watering: Water about 1/4 inch Fri morning between 12:01 and 4 AM, even on an off day.');
+    expect(db).not.toHaveBeenCalled();
+  });
+});

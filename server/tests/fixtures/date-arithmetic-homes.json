@@ -105,7 +105,6 @@
     "scripts/import-tax-ledger-csv.js": 1,
     "scripts/trip-link-backfill.js": 1,
     "services/admin-cancellation.js": 1,
-    "services/ads/rain-mode.js": 1,
     "services/application-limits.js": 2,
     "services/assessment-estimate-closeout.js": 1,
     "services/call-held-visits.js": 1,

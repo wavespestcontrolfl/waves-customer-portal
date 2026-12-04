@@ -834,7 +834,7 @@ router.get('/health', async (req, res, next) => {
 });
 
 // GET /api/admin/ads/results?period=30d|90d|180d — the read-only Ad results card (owner 2026-11-23, plan v2): per
-// campaign and ET day, spend, leads, paid customers (plan or one-time), 90-day paid, cancels and the rain-day call.
+// campaign and ET day, spend, leads, paid customers (plan or one-time), 90-day paid, and cancels.
 // The window covers today and the days before it, like /service-lines.
 const RESULTS_PERIOD_DAYS = { '30d': 30, '90d': 90, '180d': 180 };
 router.get('/results', async (req, res, next) => {

@@ -3762,7 +3762,10 @@ const REVIEW_LINK_CHANNELS = ['sms', 'email', 'both'];
 // owner must be unambiguous — resolveLinkOwner's emailSend).
 const EMAIL_SEND_CHANNELS = ['email', 'both'];
 
-// POST /api/admin/communications/customer-link  { phone, customerId?, kind }
+// POST /api/admin/communications/customer-link  { phone, customerId?, kind, serviceId? }
+// serviceId: the schedule's stop menu names the tapped visit (owner 2026-12-03).
+// It must come with its customerId and be that customer's visit, else refuse
+// before anything is built or sent; prep_guide then links that visit or none.
 // The Insert Link sheet's other per-customer links — kind ∈ review_request |
 // pay_balance | estimate | referral | autopay_setup | appointment |
 // card_request | prep_guide | service_report | contract | statement |
@@ -3825,7 +3828,7 @@ async function statementLinkInsert(builders, last10, bodyCustomerId) {
 // number — which must sit on ONE account (cross-account 409). Same fail-
 // closed contract as /reschedule-link. Returns { customerIds } or
 // { status, error }.
-async function resolveComposerRecipient(customerId, last10) {
+async function resolveComposerRecipient(customerId, last10, serviceId = null) {
   if (customerId && UUID_RE.test(String(customerId))) {
     const customer = await db('customers')
       .where({ id: customerId })
@@ -3833,6 +3836,9 @@ async function resolveComposerRecipient(customerId, last10) {
       .first('id', 'phone', 'account_id');
     if (!customer) return { status: 404, error: 'Customer not found' };
     if (fullPhoneLast10(customer.phone) !== last10) return { status: 400, error: 'phone must match the selected customer' };
+    if (serviceId && !(await db('scheduled_services').where({ id: serviceId, customer_id: customer.id }).first('id'))) {
+      return { status: 409, error: 'That visit is not on this customer\'s record. Reopen the schedule and try again.' };
+    }
     const customerIds = await customerIdsForAccount(customer.account_id || customer.id);
     return customerIds.length ? { customerIds } : { status: 404, error: 'No customer found for that number' };
   }
@@ -3886,7 +3892,7 @@ function composerLinkBuilders(body = {}) {
     // the visit pick is the phone owner's row — never an account sibling's
     // (a sibling's visit would insert a link the send then refuses; pre-
     // push Codex P1). STRICT_OWNER_KINDS below.
-    prep_guide: (ids, primaryId) => builders.buildPrepGuideLink([primaryId]),
+    prep_guide: (ids, primaryId) => builders.buildPrepGuideLink([primaryId], body.serviceId || undefined),
     service_report: (ids) => builders.buildServiceReportLink(ids),
     // Bearer credentials for a payment-adjacent page (card request) or a
     // signable document (contract) are per customer ROW — the phone's
@@ -4092,7 +4098,11 @@ function customerLinkRequest(body, builderByKind) {
   if (!last10) return { status: 400, error: 'Enter a full 10-digit phone number first' };
   const channel = kind === 'review_request' ? String(body.channel || 'sms') : undefined;
   if (channel && !REVIEW_LINK_CHANNELS.includes(channel)) return { status: 400, error: 'channel must be one of sms, email, both' };
-  return { kind, last10, channel };
+  const serviceId = body.serviceId ? String(body.serviceId) : null;
+  if (serviceId && !(UUID_RE.test(serviceId) && UUID_RE.test(String(body.customerId || '')))) {
+    return { status: 400, error: 'serviceId must be a valid visit id, sent with its customerId' };
+  }
+  return { kind, last10, channel, serviceId };
 }
 
 async function customerLinkHandler(req, res) {
@@ -4101,14 +4111,14 @@ async function customerLinkHandler(req, res) {
     const builderByKind = composerLinkBuilders(body);
     const request = customerLinkRequest(body, builderByKind);
     if (request.error) return res.status(request.status).json({ error: request.error });
-    const { kind, last10, channel } = request;
+    const { kind, last10, channel, serviceId } = request;
     if (kind === 'statement') {
       const answer = await statementLinkInsert(require('../services/composer-customer-links'), last10, body.customerId);
       return res.status(answer.status).json(answer.body);
     }
 
     const { customerId } = body;
-    const recipient = await resolveComposerRecipient(customerId, last10);
+    const recipient = await resolveComposerRecipient(customerId, last10, serviceId);
     if (recipient.error) {
       // Lead-only fallback only when NO customer was selected (Codex #4709
       // r14 P1): a selected customer that went stale is reported as such,

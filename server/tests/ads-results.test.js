@@ -154,33 +154,15 @@ describe('adResults', () => {
     expect(rowOf(out, CAMP, '2026-10-09').paid_customers).toBe(0);
   });
 
-  test('the rain day record joins on the ET day: the call and the measured result', async () => {
+  test('omits retired rain-day fields from ad results rows and payload', async () => {
     const conn = fakeConn({
       ad_performance_daily: [
         { campaign_id: CAMP, date: '2026-10-01', cost: 1, clicks: 1, ...CAMP_ROW },
-        { campaign_id: CAMP, date: '2026-10-02', cost: 1, clicks: 1, ...CAMP_ROW },
-        { campaign_id: CAMP, date: '2026-10-03', cost: 1, clicks: 1, ...CAMP_ROW },
       ],
-      system_settings: [{
-        key: 'ads.rain_mode.days',
-        value: JSON.stringify({
-          '2026-10-01': { day: '2026-10-01', call: 'rain', cutoff_call: 'dry', score: { wet_day: true, hit: true, cutoff_hit: false } },
-          '2026-10-02': { day: '2026-10-02', call: 'dry', cutoff_call: 'dry' },
-          '2026-11-05': { day: '2026-11-05', call: 'rain', cutoff_call: 'rain' },
-          '2027-01-02': { day: '2027-01-02', call: 'rain', cutoff_call: 'rain' },
-        }),
-      }],
     });
     const out = await adResults({ ...WINDOW, conn });
-    expect(rowOf(out, CAMP, '2026-10-01').rain_day).toEqual({
-      call: 'rain', cutoff_call: 'dry', scored: true, wet_day: true, hit: true, cutoff_hit: false,
-    });
-    expect(rowOf(out, CAMP, '2026-10-02').rain_day).toMatchObject({ call: 'dry', scored: false, wet_day: null, hit: null });
-    expect(rowOf(out, CAMP, '2026-10-03').rain_day).toBeNull();
-    // Every recorded day in the window, with or without an ad row; a day outside the window is left out.
-    expect(out.rain_days.map((d) => [d.date, d.cutoff_call])).toEqual([
-      ['2026-10-01', 'dry'], ['2026-10-02', 'dry'], ['2026-11-05', 'rain'],
-    ]);
+    expect(rowOf(out, CAMP, '2026-10-01').rain_day).toBeUndefined();
+    expect(out.rain_days).toBeUndefined();
   });
 
   test('the owner test account is left out', async () => {

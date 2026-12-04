@@ -6,6 +6,7 @@ const mockAcquireSelfBookingDayCapLock = jest.fn(async () => null);
 const mockLockCustomerComms = jest.fn(async () => null);
 const mockLockSmsPhone = jest.fn(async () => null);
 const mockEnsureCustomerAccount = jest.fn(async () => ({ accountId: 'acct-allow-1', created: true }));
+const mockInsertPreClosedPlaceholderRowInTx = jest.fn(async () => ({ id: 'rem-pre-1' }));
 const mockLoadBookableCallServices = jest.fn(async () => [
   { id: 'svc-waves', service_key: 'lawn_inspection', name: 'Waves Assessment' },
   { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' },
@@ -18,6 +19,7 @@ jest.mock('../services/scheduling/occupancy', () => ({
 jest.mock('../services/availability', () => ({ acquireSelfBookingDayCapLock: mockAcquireSelfBookingDayCapLock }));
 jest.mock('../utils/customer-comms-lock', () => ({ lockCustomerComms: mockLockCustomerComms, lockSmsPhone: mockLockSmsPhone }));
 jest.mock('../routes/admin-customers', () => ({ ensureCustomerAccount: mockEnsureCustomerAccount }));
+jest.mock('../services/appointment-reminders', () => ({ insertPreClosedPlaceholderRowInTx: mockInsertPreClosedPlaceholderRowInTx }));
 jest.mock('../services/technician-eligibility', () => ({
   assertAssignableTechnician: jest.fn(async () => null),
   NOT_ASSIGNABLE: 'NOT_ASSIGNABLE',
@@ -236,6 +238,11 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     const okRun = makeCommitDb({ capCount: 2 });
     const res = await relayBooking.commitVoiceBooking({ ...basePayload, db: okRun.db });
     expect(res).toEqual({ status: 'ok', scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', callLogId: 'call-1' });
+    expect(mockInsertPreClosedPlaceholderRowInTx).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', apptTime: expect.any(Date), serviceLabel: 'Rodent Trapping Service', source: 'booking_new',
+    }));
+    mockInsertPreClosedPlaceholderRowInTx.mockRejectedValueOnce(new Error('reminder tx failure'));
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb({ capCount: 2 }).db })).toEqual({ status: 'error' });
     expect(okRun.customerInserts[0]).toEqual(expect.objectContaining({
       account_id: 'acct-allow-1', is_primary_profile: true, profile_label: 'Primary',
       active: true, phone: '+19415550199', first_name: 'R'.repeat(50), last_name: 'M'.repeat(50), city: 'C'.repeat(50),

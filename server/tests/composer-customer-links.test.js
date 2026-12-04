@@ -1125,6 +1125,28 @@ describe('buildPrepGuideLink', () => {
     expect(ensureServicePrepToken).not.toHaveBeenCalled();
   });
 
+  // The schedule's stop menu names the tapped visit (owner 2026-12-03): link that visit or none.
+  const fleaVisitOnly = async (_ids, keyword) => (
+    keyword === 'flea' ? { id: 'v-flea', customer_id: 'c1', scheduled_date: '2026-09-20', prep_template_key: null, prep_expires_at: null } : null
+  );
+
+  test('stop menu: the soonest prep visit is another visit → refuses before any token write, naming that guide and day', async () => {
+    nextUpcomingVisit.mockImplementation(fleaVisitOnly);
+    const r = await buildPrepGuideLink(['c1'], 'v-tapped');
+    expect(r.url).toBeNull();
+    expect(r.reason).toBe('This visit has no prep guide to send. The next one is the Flea Treatment guide for Sun, Sep 20.');
+    expect(ensureServicePrepToken).not.toHaveBeenCalled();
+    expect(loadTemplateByKey).not.toHaveBeenCalled();
+  });
+
+  test('stop menu: the tapped visit is the soonest prep visit → links it as before', async () => {
+    nextUpcomingVisit.mockImplementation(fleaVisitOnly);
+    const r = await buildPrepGuideLink(['c1'], 'v-flea');
+    expect(ensureServicePrepToken).toHaveBeenCalledWith('v-flea', 'prep.flea');
+    expect(r.url).toContain(`/prep/${'a'.repeat(32)}`);
+    expect(r.prep).toMatchObject({ pestType: 'flea', scheduledDate: '2026-09-20' });
+  });
+
   test('no prep-family visit on the account → reason, nothing minted', async () => {
     nextUpcomingVisit.mockResolvedValue(null);
     const r = await buildPrepGuideLink(['c1', 'c2']);

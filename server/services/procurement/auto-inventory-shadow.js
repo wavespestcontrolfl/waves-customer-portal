@@ -238,7 +238,7 @@ async function loadReceiptEvidence(conn, movementRows) {
     if (meta.emailId) emailIds.add(String(meta.emailId));
     if (meta.restockRequestId) requestIds.add(String(meta.restockRequestId));
   }
-  const prlByMovement = new Map(); const reqTechMap = new Map(); const reqOrderDateMap = new Map();
+  const prlByMovement = new Map(); const reqTechMap = new Map(); const reqAllocMap = new Map(); const reqOrderDateMap = new Map();
   if (restockIds.length && await conn.schema.hasTable('purchase_receipt_lines')) {
     await inChunks(restockIds, async (chunk) => {
       for (const prl of await conn('purchase_receipt_lines').whereIn('movement_id', chunk).select('id', 'movement_id', 'email_id', 'vendor', 'order_number', 'shipment_key', 'line_no', 'raw_title', 'quantity')) {
@@ -249,14 +249,19 @@ async function loadReceiptEvidence(conn, movementRows) {
   if (requestIds.size && await conn.schema.hasTable('product_restock_requests')) {
     const hasVo = await conn.schema.hasTable('vendor_orders');
     await inChunks([...requestIds], async (chunk) => {
-      for (const r of await conn('product_restock_requests').whereIn('id', chunk).select('id', 'metadata')) { const tid = restockMeta(r.metadata).technicianId; if (tid) reqTechMap.set(String(r.id), String(tid)); }
+      for (const r of await conn('product_restock_requests').whereIn('id', chunk).select('id', 'metadata')) {
+        const rawMeta = asObj(r.metadata);
+        const tid = restockMeta(r.metadata).technicianId;
+        if (tid) reqTechMap.set(String(r.id), String(tid));
+        if (Array.isArray(rawMeta.allocations) && rawMeta.allocations.length) reqAllocMap.set(String(r.id), rawMeta.allocations);
+      }
       if (hasVo) for (const vo of await conn('vendor_orders').whereIn('restock_request_id', chunk).whereNotNull('placed_at').select('restock_request_id', 'placed_at', 'evidence')) { const ymd = !asObj(vo.evidence).revokedAt ? parseYmd(vo.placed_at) : null; if (ymd && !reqOrderDateMap.has(String(vo.restock_request_id))) reqOrderDateMap.set(String(vo.restock_request_id), ymd); }
     });
   }
-  return { prlByMovement, reqTechMap, reqOrderDateMap, ...(await loadEmailMaps(conn, [...emailIds])) };
+  return { prlByMovement, reqTechMap, reqAllocMap, reqOrderDateMap, ...(await loadEmailMaps(conn, [...emailIds])) };
 }
 async function loadMovementsAndUndos(conn, now, replayFloorYmd, productIds) {
-  if (!productIds.length) return { movementRows: [], undoneKeys: new Set(), evidence: { prlByMovement: new Map(), reqTechMap: new Map(), reqOrderDateMap: new Map(), emailMap: new Map(), invoiceMap: new Map() } };
+  if (!productIds.length) return { movementRows: [], undoneKeys: new Set(), evidence: { prlByMovement: new Map(), reqTechMap: new Map(), reqAllocMap: new Map(), reqOrderDateMap: new Map(), emailMap: new Map(), invoiceMap: new Map() } };
   const since = new Date(`${replayFloorYmd}T00:00:00Z`);
   const cols = ['id', 'product_id', 'technician_id', 'movement_type', 'quantity', 'unit', 'unit_cost', 'cost_used', 'created_at', 'metadata'];
   const movementRows = await conn('product_inventory_movements').whereIn('product_id', productIds).whereIn('movement_type', ['restock', 'tech_transfer', 'damaged_lost', 'correction'])
@@ -362,10 +367,22 @@ function resolveRestockTechnician(m, meta, evidence, ymd, completedBaseVisits) {
   const linked = meta.restockRequestId ? evidence.reqTechMap.get(String(meta.restockRequestId)) : null;
   return linked || soleTechAtDate(ymd, completedBaseVisits) || null;
 }
-function buildRestockEntry(m, { pid, product, spec, evidence, completedBaseVisits }) {
+function splitAllocatedRestock(entry, allocations) {
+  const valid = (allocations || []).filter((a) => a && a.technicianId && Number(a.containers) > 0);
+  const totalAlloc = valid.reduce((s, a) => s + Number(a.containers), 0);
+  if (!valid.length || !(totalAlloc > 0)) return [entry];
+  let remCents = entry.actualLineCents;
+  return valid.map((a, idx) => {
+    const share = Number(a.containers) / totalAlloc;
+    const lineCents = remCents == null ? null : (idx === valid.length - 1 ? remCents : Math.round(entry.actualLineCents * share));
+    if (remCents != null) remCents -= lineCents;
+    return { ...entry, technicianId: String(a.technicianId), containers: round4(entry.containers * share), actualLineCents: lineCents };
+  });
+}
+function buildRestockEntries(m, { pid, product, spec, evidence, completedBaseVisits }) {
   const createdAtMs = toValidMs(m.created_at);
   const containers = quantityToContainers(m.quantity, m.unit || product.inventory_unit, spec);
-  if (createdAtMs == null || !(containers > 0)) return null;
+  if (createdAtMs == null || !(containers > 0)) return [];
   const meta = asObj(m.metadata);
   const prl = m.id ? evidence.prlByMovement.get(String(m.id)) : null;
   const emailId = prl?.email_id || meta.emailId || null;
@@ -374,7 +391,9 @@ function buildRestockEntry(m, { pid, product, spec, evidence, completedBaseVisit
   const { purchaseDate, purchaseKey } = resolvePurchaseIdentity({ prl, meta, email: emailId ? evidence.emailMap.get(String(emailId)) : null, extracted, emailId, linkedOrderDate, createdAtMs });
   const createdDate = etDateString(new Date(createdAtMs));
   const technicianId = resolveRestockTechnician(m, meta, evidence, purchaseDate || createdDate, completedBaseVisits);
-  return { id: m.id ? String(m.id) : null, productId: pid, technicianId, date: purchaseDate, createdDate, createdAt: new Date(createdAtMs), createdAtMs, containers, actualLineCents: resolveReceiptSpendCents(m, meta, prl, extracted), purchaseKey };
+  const base = { id: m.id ? String(m.id) : null, productId: pid, technicianId, date: purchaseDate, createdDate, createdAt: new Date(createdAtMs), createdAtMs, containers, actualLineCents: resolveReceiptSpendCents(m, meta, prl, extracted), purchaseKey };
+  const allocs = !m.technician_id && meta.restockRequestId ? evidence.reqAllocMap?.get(String(meta.restockRequestId)) : null;
+  return allocs && allocs.length > 1 ? splitAllocatedRestock(base, allocs) : [base];
 }
 function classifyTermitePurchases(entries, spec, companyTermiteDates) {
   const totals = new Map();
@@ -423,7 +442,7 @@ function prepareSkuContext({ spec, product, completedRows, movementRows, undoneK
   const completedBaseVisits = completedRows.filter(isBasePestVisit).map((v) => ({ techId: v.technician_id ? String(v.technician_id) : null, d: dateOnlyString(v.scheduled_date) })).filter((v) => Boolean(v.d));
   const activeMoves = movementRows.filter((m) => String(m.product_id) === pid && !(m.id && undoneKeys.has(`${pid}:${m.id}`)));
   const rawRestocks = activeMoves.filter((m) => m.movement_type === 'restock')
-    .map((m) => buildRestockEntry(m, { pid, product, spec, evidence, completedBaseVisits })).filter((r) => r && r.createdAtMs <= nowMs);
+    .flatMap((m) => buildRestockEntries(m, { pid, product, spec, evidence, completedBaseVisits })).filter((r) => r && r.createdAtMs <= nowMs);
   const classifiedRestocks = classifyTermitePurchases(rawRestocks, spec, companyTermiteDates);
   const activeRestocks = classifiedRestocks.filter((r) => !r.isTermiteJob);
   const windowBaseReceipts = activeRestocks.filter((r) => (r.date ? (r.date >= lookback56 && r.date <= today) : (r.createdDate >= lookback56 && r.createdDate <= today)));
@@ -654,4 +673,4 @@ async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify
   if (recommendations.length > 0) try { await ringShadowAlert({ notify, runDate: input.today, recommendations, clampedCount, scorecard, liveMode, queuedOrders }); } catch (err) { logger.error(`[auto-inventory-shadow] alert failed: ${err.message}`); }
   return { runDate: input.today, evaluated: recommendations.length, clampedCount, recommendations, scorecard, liveMode, queuedOrders };
 }
-module.exports = { STREAM_BASE_PEST, STREAM_TERMITE_JOB, SOURCE_AUTO_INVENTORY, AUTO_INVENTORY_CAPS, TRACKED_BASE_SKUS, isTrackedBaseSku, maxContainersUnderPerOrderCap, calibrateRate, evaluatePhysicsClamp, isTermiteJobReceipt, recommendShadowOrder, scoreShadowAgainstReceipts, buildObservedIntervalRates, expireStaleAutoInventoryRequests, enqueueAutoInventoryOrder, runAutoInventoryShadowSweep };
+module.exports = { STREAM_BASE_PEST, STREAM_TERMITE_JOB, SOURCE_AUTO_INVENTORY, AUTO_INVENTORY_CAPS, TRACKED_BASE_SKUS, isTrackedBaseSku, maxContainersUnderPerOrderCap, splitAllocatedRestock, calibrateRate, evaluatePhysicsClamp, isTermiteJobReceipt, recommendShadowOrder, scoreShadowAgainstReceipts, buildObservedIntervalRates, expireStaleAutoInventoryRequests, enqueueAutoInventoryOrder, runAutoInventoryShadowSweep };

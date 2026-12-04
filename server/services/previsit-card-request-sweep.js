@@ -86,8 +86,10 @@ function previsitCardInviteEligible({
   customerEverInvited = false,
   existingRecurringCustomer = false,
   activePlanMember = false,
+  visitStarted = false,
 } = {}) {
   if (!LIVE_VISIT_STATUSES.includes(String(status || ''))) return { send: false, reason: 'not_live' };
+  if (visitStarted) return { send: false, reason: 'visit_started' };
   if (isCallback || reServiceLabel) return { send: false, reason: 'callback_visit' };
   if (outboundReviewUncleared) return { send: false, reason: 'outbound_review_uncleared' };
   if (cardLinkSentAt) return { send: false, reason: 'already_texted' };
@@ -254,6 +256,8 @@ async function runSweep(dbh = db) {
     .limit(500);
 
   const seenCustomers = new Set();
+  const { scheduledServiceApptTime } = require('./appointment-reminders');
+  const nowMs = Date.now();
   let considered = 0;
   let attempts = 0;
   let sent = 0;
@@ -267,6 +271,19 @@ async function runSweep(dbh = db) {
     // through a provider incident.
     if (attempts >= BATCH_CAP) break;
     if (seenCustomers.has(visit.customer_id)) continue;
+    let visitStarted = false;
+    if (require('../config/feature-gates').unifiedCardAddTriggerLive()) {
+      let apptTime = null;
+      try {
+        apptTime = await scheduledServiceApptTime(visit.id, { throwOnError: true });
+      } catch (err) {
+        skipped += 1;
+        logger.warn(`[previsit-card-sweep] appt time lookup failed for visit ${visit.id}: ${err.message}`);
+        continue;
+      }
+      visitStarted = Boolean(apptTime && nowMs >= apptTime.getTime());
+      if (visitStarted) { skipped += 1; continue; }
+    }
     seenCustomers.add(visit.customer_id);
     considered += 1;
 
@@ -289,6 +306,7 @@ async function runSweep(dbh = db) {
         waveguard_tier: visit.customer_waveguard_tier,
         monthly_rate: visit.customer_monthly_rate,
       }),
+      visitStarted,
     });
     if (!verdict.send) { skipped += 1; continue; }
 

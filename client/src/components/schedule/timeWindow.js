@@ -16,6 +16,12 @@ function clock(mins) {
   };
 }
 
+// The line under a stop's name in the schedule message sheet and the stop menu: "9:00–10:00 AM · 123 Palm Ave".
+export function stopSubtitle(svc) {
+  const windowLabel = formatTimeWindow(svc.windowStart || svc.window_start, svc.windowEnd || svc.window_end);
+  return [windowLabel, String(svc.address || '').trim()].filter(Boolean).join(' · ');
+}
+
 // "7:00–8:00 AM"; the start alone ("7:00 AM") when the end is unreadable;
 // '' when the start is.
 export function formatTimeWindow(start, end) {

@@ -66,4 +66,60 @@ describe('BatchRainOutSheet layering and controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('shows cross-tech target pill, added drive minutes, and forecast_unknown warning banner', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        today: '2026-12-02',
+        movable: [
+          {
+            serviceId: 'svc-1',
+            customerName: 'Avery Example',
+            serviceType: 'Quarterly Pest Control Service',
+            currentWindow: { start: '09:00', end: '10:00' },
+            planMoves: 'one_visit',
+            target: {
+              date: '2026-12-04',
+              window: { start: '14:00', end: '15:00' },
+              rainChance: 10,
+              isSameDay: false,
+              technicianId: 'tech-2',
+              technicianName: 'Matt',
+              isCrossTech: true,
+              addedDriveMinutes: 4,
+              highDetour: false,
+            },
+            pickLinkEligible: false,
+          },
+        ],
+        callList: [
+          {
+            serviceId: 'svc-2',
+            customerName: 'Jordan Example',
+            serviceType: 'Lawn Care Service',
+            currentWindow: { start: '10:00', end: '11:00' },
+            reason: 'forecast_unknown',
+          },
+        ],
+        keptIndoor: [],
+        keptOutsideBlock: [],
+        summary: { forecastUnknownCount: 1 },
+      }),
+    });
+    render(
+      <BatchRainOutSheet
+        initialDate="2026-12-02"
+        todayDate="2026-12-02"
+        technicians={[{ id: 'tech-1', name: 'Adam' }, { id: 'tech-2', name: 'Matt' }]}
+        onClose={() => {}}
+        onDone={() => {}}
+      />,
+    );
+    expect(await screen.findByText('→ Matt')).toBeInTheDocument();
+    expect(screen.getByText('+4m drive')).toBeInTheDocument();
+    expect(screen.getByText(/Forecast unavailable for/)).toBeInTheDocument();
+    expect(screen.getByText('Forecast unavailable — verify before moving')).toBeInTheDocument();
+  });
 });

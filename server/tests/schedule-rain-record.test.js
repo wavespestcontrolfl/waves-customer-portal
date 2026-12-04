@@ -24,7 +24,8 @@ const fs = require('fs');
 const path = require('path');
 const weather = require('../services/weather-forecast');
 const record = require('../services/scheduling/rain-schedule-record');
-const rainMode = require('../services/ads/rain-mode');
+const workHours = require('../services/scheduling/work-hour-rain');
+const { ZONE_COORDS } = require('../services/scheduling/forecast-zones');
 const rainPass = require('../services/auto-dispatch/rain-pass');
 const { parseETDateTime } = require('../utils/datetime-et');
 
@@ -602,7 +603,7 @@ describe('scoring against the measured rain in each visit\'s hours', () => {
       expect(daysOf(conn)[WED].score).toMatchObject({ partial: true, day: { wet_day: null } });
     });
 
-    test('at the give-up deadline both graders reach the same partial day verdict from the same readings', async () => {
+    test('at the give-up deadline the partial day verdict matches work-hour wetDayFrom on the same readings', async () => {
       // Gaps at SRQ leave Parrish, Palmetto and Bradenton N open (no second gauge reports); Lakewood, Sarasota (they read the
       // Venice gauge for those hours) and Venice settle dry: the three settled areas decide, marked partial.
       const o = obsWith({ VNC: [], SRQ: [8, 9] }, { SRQ: [10, 11, 12, 13, 14, 15, 16], VNC: [] });
@@ -610,10 +611,8 @@ describe('scoring against the measured rain in each visit\'s hours', () => {
       const conn = emptyDay();
       await run({ now: parseETDateTime('2026-12-02T06:06'), conn, fetchObs: obs, deps: deps([]) });
       const mine = daysOf(conn)[WED].score.day;
-      const theirs = rainMode.scoreDay;
-      const ads = await theirs({ day: WED, call: 'rain' }, { fetchObs: obs, now: parseETDateTime('2026-12-02T06:06') });
-      expect(ads).toMatchObject({ partial: true, wet_areas: mine.wet_areas, wet_day: mine.wet_day });
-      expect(mine).toMatchObject({ partial: true, wet_day: false, unknown: 3 });
+      const expected = workHours.wetDayFrom(workHours.measureAreas(o, Object.keys(ZONE_COORDS), record.RAIN_HOURS), { final: true });
+      expect(mine).toMatchObject({ partial: true, wet_areas: expected.wet_areas, wet_day: false, unknown: 3 });
     });
 
     test('a day read in full is scored final with its wet day', async () => {

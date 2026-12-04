@@ -5818,6 +5818,11 @@ function initScheduledJobs() {
   // Monday seasonal-reactivation job; both hold runExclusive pool
   // connections, recreating the 10am pileup the stagger exists to prevent).
   cron.schedule('26 10 * * *', async () => {
+    const fg = require('../config/feature-gates');
+    if (fg.unifiedCardAddTriggerLive() && fg.unifiedCardAddSinceDate()) {
+      logger.info('Pre-visit card invitations skipped: superseded by live GATE_UNIFIED_CARD_ADD_TRIGGER');
+      return;
+    }
     logger.info('Running: pre-visit card/Auto Pay invitation backstop');
     try {
       await runExclusive('previsit-card-request-sweep', async () => {
@@ -5832,6 +5837,26 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Pre-visit card invitation sweep failed: ${err.message}`);
     }
+  }, { timezone: 'America/New_York' });
+
+  // Unified card-add sweep (owner 2026-12-04 "build 10 min"): 8 AM–7:50 PM ET every 10m + 8:17 AM monitor.
+  cron.schedule('*/10 8-19 * * *', async () => {
+    const mode = require('../config/feature-gates').unifiedCardAddTriggerMode();
+    if (mode === 'off') return;
+    try {
+      await runExclusive('unified-card-add-sweep', async () => {
+        const r = await require('./unified-card-add-sweep').runUnifiedCardAddSweep();
+        if (r.skipped !== true) logger.info(`[unified-card-add-sweep] ${r.mode}: sent=${r.sent} shadow_send=${r.wouldSend} shadow_auto=${r.wouldAutoSecure} pre8am=${r.alertedPre8am} skipped=${r.skipped}/${r.considered}`);
+      }, mode === 'shadow' ? { recordHealth: false } : undefined);
+    } catch (err) { logger.error(`[unified-card-add-sweep] failed: ${err.message}`); }
+  }, { timezone: 'America/New_York' });
+
+  cron.schedule('17 8 * * *', async () => {
+    const mode = require('../config/feature-gates').unifiedCardAddTriggerMode();
+    if (mode === 'off') return;
+    try {
+      await runExclusive('unified-card-add-monitor', () => require('./unified-card-add-sweep').runCardAddMissMonitor(), mode === 'shadow' ? { recordHealth: false } : undefined);
+    } catch (err) { logger.error(`[unified-card-add-monitor] failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -8773,14 +8798,6 @@ function initScheduledJobs() {
       await runExclusive('ads-route-fill', () => require('./ads/route-fill').recordRouteFill());
     } catch (err) {
       logger.error(`Ad route-fill record failed: ${err.message}`);
-    }
-    // Rain-day ads (record only, $0; owner 2026-11-23): what the rain rule would set for each campaign on the day the
-    // ads sell (decided from 2 PM the day before), and the next days' score against measured radar rain. Its own try
-    // and job_health row; NWS only, no Google call, no budget change. See ads/rain-mode.js.
-    try {
-      await runExclusive('ads-rain-mode', () => require('./ads/rain-mode').recordRainMode());
-    } catch (err) {
-      logger.error(`Ad rain-mode record failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
