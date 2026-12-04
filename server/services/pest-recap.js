@@ -698,12 +698,6 @@ async function findCatalogBySubmittedName(trx, rawName) {
   if (exactMatches.length === 1) return { row: exactMatches[0], ambiguous: false };
   if (exactMatches.length > 1) return { row: null, ambiguous: true };
 
-  // Legacy unit-test stub fallback (id-only catalogRow with no name)
-  const legacyStub = await trx('products_catalog')
-    .whereRaw('LOWER(TRIM(name)) = ?', [rawName])
-    .first('*');
-  if (legacyStub && legacyStub.id && !legacyStub.name) return { row: legacyStub, ambiguous: false };
-
   const aliasRows = await trx('product_aliases')
     .whereRaw('LOWER(TRIM(alias_name)) = ?', [rawName])
     .select('product_id');

@@ -20,7 +20,8 @@ function parseConditionsObject(raw) {
 }
 
 async function lookupCatalogByLiteralName(k, productName) {
-  const needle = String(productName).trim();
+  const needle = String(productName || '').trim();
+  if (!needle) return null;
   const escaped = needle.replace(/[\\%_]/g, '\\$&');
   const candidate = await k('products_catalog').where('name', 'ilike', `%${escaped}%`).first();
   return candidate && String(candidate.name || '').toLowerCase().includes(needle.toLowerCase()) ? candidate : null;
