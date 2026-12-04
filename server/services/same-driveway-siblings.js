@@ -121,12 +121,13 @@ function buildSiblingTransitionOpts(primaryRow, sib, kind, { actorType = 'tech',
     actorType,
     actorId: actorId || null,
     _visitSibling: true,
+    expectTechnicianId: primaryRow.technician_id,
     expect: { visitId: '', scheduledDate: expectScheduledDateOf(sib), status: sib.status },
   };
   if (kind === 'en_route') {
     return { ...baseOpts, syncOperationalStatus: true, suppressCustomerSms: true };
   }
-  return { ...baseOpts, actingTechId: actorId || null, expectTechnicianId: primaryRow.technician_id, suppressArrivalSms: true };
+  return { ...baseOpts, actingTechId: actorId || null, suppressArrivalSms: true };
 }
 
 const OPEN_STATUSES_BY_KIND = { en_route: EN_ROUTE_OPEN_STATUSES, on_site: ON_SITE_OPEN_STATUSES };
@@ -190,6 +191,24 @@ function partitionSharedArrivalGroups(rows) {
   return clusters;
 }
 
+function subtractIntervals(start, end, covered) {
+  if (!(end > start)) return [];
+  let segments = [[start, end]];
+  for (const [cStart, cEnd] of covered) {
+    const next = [];
+    for (const [s, e] of segments) {
+      if (cEnd <= s || cStart >= e) {
+        next.push([s, e]);
+      } else {
+        if (cStart > s) next.push([s, cStart]);
+        if (cEnd < e) next.push([cEnd, e]);
+      }
+    }
+    segments = next;
+  }
+  return segments;
+}
+
 async function resolveSameDrivewayCostShare(conn, svc) {
   if (!conn || !svc || svc.status !== 'completed' || svc.visit_id) return null;
   const myArrivalMs = arrivalMsOf(svc);
@@ -212,9 +231,13 @@ async function resolveSameDrivewayCostShare(conn, svc) {
   const index = group.findIndex((row) => String(row.id) === String(svc.id));
   if (index <= 0) return { ownsDriveCost: true, effectiveStartTime: svc.actual_start_time };
 
-  const prevEndMs = completionMsOf(group[index - 1]);
-  const effectiveStartMs = Math.max(myArrivalMs, prevEndMs);
-  const deltaMin = Math.max(0, Math.round((myEndMs - effectiveStartMs) / 60000));
+  const covered = group.slice(0, index)
+    .map((row) => [arrivalMsOf(row), completionMsOf(row)])
+    .filter(([s, e]) => e > s);
+  const uncovered = subtractIntervals(myArrivalMs, myEndMs, covered);
+  const uncoveredMs = uncovered.reduce((sum, [s, e]) => sum + (e - s), 0);
+  const effectiveStartMs = uncovered.length ? uncovered[0][0] : myEndMs;
+  const deltaMin = Math.max(0, Math.round(uncoveredMs / 60000));
   return { ownsDriveCost: false, effectiveStartTime: new Date(effectiveStartMs), allocatedLaborMinutes: deltaMin };
 }
 

@@ -101,6 +101,7 @@ describe('same-driveway-siblings (PR 1A)', () => {
         actorType: 'tech',
         actorId: 'tech-1',
         _visitSibling: true,
+        expectTechnicianId: 'tech-1',
         syncOperationalStatus: true,
         suppressCustomerSms: true,
         expect: { visitId: '', scheduledDate: '2026-12-04', status: 'confirmed' },
@@ -149,6 +150,60 @@ describe('same-driveway-siblings (PR 1A)', () => {
         else process.env.GATE_VISIT_HOLD = prevGate;
       }
     });
+
+    it('fences markEnRoute against sibling reassignment both before and during the atomic CAS write', async () => {
+      jest.resetModules();
+      const setTechJobStatus = jest.fn(async () => {});
+      const whereCalls = [];
+      let loadCount = 0;
+      const rows = [
+        // Case 1: reassigned before initial load
+        { id: 'sib-reassigned', technician_id: 'tech-2', status: 'confirmed', track_state: 'scheduled', scheduled_date: '2026-12-04', visit_id: null },
+        // Case 2: matches tech-1 on load, CAS misses (0 rows), fresh read shows tech-2 now en_route
+        { id: 'sib-raced', technician_id: 'tech-1', status: 'confirmed', track_state: 'scheduled', scheduled_date: '2026-12-04', visit_id: null },
+        { id: 'sib-raced', technician_id: 'tech-2', status: 'en_route', track_state: 'en_route', scheduled_date: '2026-12-04', visit_id: null },
+      ];
+      const makeBuilder = () => {
+        const b = {
+          where(...args) { whereCalls.push(args); return b; },
+          whereIn() { return b; },
+          leftJoin() { return b; },
+          select() { return b; },
+          forUpdate() { return b; },
+          first: () => Promise.resolve(rows[loadCount++]),
+          update: () => Promise.resolve(0),
+        };
+        return b;
+      };
+      const dbMock = Object.assign(() => makeBuilder(), {
+        transaction: async (fn) => fn(Object.assign(() => makeBuilder(), { raw: jest.fn(async () => ({ rows: [] })) })),
+      });
+      jest.doMock('../models/db', () => dbMock);
+      jest.doMock('../services/street-level-hold', () => ({ isStreetLevelHoldVisit: jest.fn(async () => false) }));
+      jest.doMock('../services/visit-hold', () => ({ isVisitHeld: jest.fn(async () => false) }));
+      jest.doMock('../services/tech-status', () => ({ setTechJobStatus }));
+      const { markEnRoute } = require('../services/track-transitions');
+
+      const r1 = await markEnRoute('sib-reassigned', {
+        _visitSibling: true,
+        expectTechnicianId: 'tech-1',
+        suppressCustomerSms: true,
+        syncOperationalStatus: true,
+        expect: { visitId: '', scheduledDate: '2026-12-04', status: 'confirmed' },
+      });
+      expect(r1).toEqual({ ok: false, reason: 'technician_changed' });
+
+      const r2 = await markEnRoute('sib-raced', {
+        _visitSibling: true,
+        expectTechnicianId: 'tech-1',
+        suppressCustomerSms: true,
+        syncOperationalStatus: true,
+        expect: { visitId: '', scheduledDate: '2026-12-04', status: 'confirmed' },
+      });
+      expect(r2).toEqual({ ok: false, reason: 'technician_changed' });
+      expect(whereCalls.some((c) => c[0] === 'technician_id' && c[1] === 'tech-1')).toBe(true);
+      expect(setTechJobStatus).not.toHaveBeenCalled();
+    });
   });
 
   describe('resolveSameDrivewayCostShare — consistent arrival partition & override guard', () => {
@@ -179,6 +234,19 @@ describe('same-driveway-siblings (PR 1A)', () => {
       expect([sA.ownsDriveCost, sB.ownsDriveCost, sC.ownsDriveCost]).toEqual([true, false, false]);
       expect(sC.allocatedLaborMinutes).toBe(10);
       expect(sB.allocatedLaborMinutes).toBe(10);
+    });
+
+    it('preserves early labor span when a later arrival finishes first (18:00-18:50 + 18:10-18:30 = 20m + 30m = 50m)', async () => {
+      const a = { ...base, id: '11111111-1111-4111-8111-111111111111', status: 'completed', actual_start_time: '2026-12-04T18:00:00.000Z', actual_end_time: '2026-12-04T18:50:00.000Z' };
+      const b = { ...base, id: '22222222-2222-4222-8222-222222222222', status: 'completed', actual_start_time: '2026-12-04T18:10:00.000Z', actual_end_time: '2026-12-04T18:30:00.000Z' };
+
+      const sB = await resolveSameDrivewayCostShare(dbReturning([a, b]), b);
+      const sA = await resolveSameDrivewayCostShare(dbReturning([a, b]), a);
+      expect(sB).toEqual({ ownsDriveCost: true, effectiveStartTime: b.actual_start_time });
+      expect(sA.ownsDriveCost).toBe(false);
+      // A keeps 18:00-18:10 (10m) + 18:30-18:50 (20m) = 30m so B(20m) + A(30m) = 50m union
+      expect(sA.allocatedLaborMinutes).toBe(30);
+      expect(sA.effectiveStartTime.toISOString()).toBe('2026-12-04T18:00:00.000Z');
     });
 
     it('allocates exact 5m, 0m, and caps non-overlapping 15m arrivals without inflating to estimate', async () => {
