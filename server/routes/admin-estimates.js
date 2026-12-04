@@ -2125,6 +2125,10 @@ async function sendEstimateHandler(req, res, next) {
         // The typed palm count must match the row this schedule locks, not
         // only the pre-read (a revision may have landed in between).
         assertSatellitePalmCountTyped(lockedRow, { confirmedPalmCount });
+        if (attachPdf && !normalizeProposal(lockedRow).enabled
+          && !(await emailPdfCopy().deliveryPdfCopyDecision(lockedRow, trx, { attachPdf: true }))) {
+          return { pdfUnavailable: true };
+        }
         const lockedData = parseEstimateData(lockedRow?.estimate_data) || {};
         const priorAttempts = Array.isArray(lockedData.manualSendAttempts) ? lockedData.manualSendAttempts : [];
         const effectiveAttemptKey = scheduledAttemptKeyFor(idempotencyKey, {
@@ -2187,6 +2191,12 @@ async function sendEstimateHandler(req, res, next) {
         return { claimed };
       });
       if (scheduleOutcome.stale) return res.status(409).json({ error: 'The saved estimate changed before scheduling. Review the current offer.', code: 'ESTIMATE_REVIEW_STALE' });
+      if (scheduleOutcome.pdfUnavailable) {
+        return res.status(422).json({
+          code: 'ESTIMATE_PDF_FAILED',
+          error: 'Could not attach the estimate PDF copy (this estimate may be in a multi-property group or PDF generation is disabled). Uncheck "Attach estimate PDF copy".',
+        });
+      }
       if (scheduleOutcome.blockingSibling) {
         const { blockingSibling } = scheduleOutcome;
         return res.status(blockingSibling.statusCode).json({

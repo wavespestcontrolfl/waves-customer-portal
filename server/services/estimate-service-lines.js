@@ -324,6 +324,15 @@ function isPreSlabOneTimeItem(item = {}) {
   return /pre[- ]?slab|preslab/i.test(String(item.name || item.label || ''));
 }
 
+function specialtyOneTimeSummaryLabel(item = {}) {
+  if (isPreSlabOneTimeItem(item)) return 'Pre-Slab Termite Treatment';
+  const service = String(item.service || '').toLowerCase();
+  if (service === 'wdo' || service === 'wdo_inspection' || /\bwdo\b/i.test(String(item.name || item.label || ''))) {
+    return 'WDO Inspection';
+  }
+  return null;
+}
+
 function oneTimeServicesFromData(data) {
   const sources = [
     ...(Array.isArray(data?.result?.oneTime?.items) ? data.result.oneTime.items : []),
@@ -361,7 +370,8 @@ function oneTimeServicesFromData(data) {
       detail,
     );
     const meta = measurementMetadata(item);
-    if (isPreSlabOneTimeItem(item)) meta.summaryLabel = 'Pre-Slab Termite Treatment';
+    const specialtyLabel = specialtyOneTimeSummaryLabel(item);
+    if (specialtyLabel) meta.summaryLabel = specialtyLabel;
     addLine(
       linesByKey,
       keys[0] || 'unknown',
@@ -403,7 +413,7 @@ function requestedAreaAddOnKeys(data) {
   ];
   return lists.filter(Array.isArray).flat().map(entryKey);
 }
-function areaAddOnLinesFromData(data, pricingAuthority) {
+function areaAddOnLinesFromData(data, pricingAuthority, { preferStructured = false } = {}) {
   // An enabled, itemized authored proposal that sells no add-on has none, whatever engine rows it retains (the persisted
   // detector's rule, v1-legacy-mapper estimateDataCarriesAreaAddOns): the estimate list and the follow-up copy read this.
   if (data && data.proposal && data.proposal.enabled === true
@@ -417,7 +427,14 @@ function areaAddOnLinesFromData(data, pricingAuthority) {
   } catch { return []; }
   const known = (key) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(items, key);
   const soldRows = rows.filter((row) => known(row.addOnKey));
-  const keys = new Set((soldRows.length ? soldRows.map((row) => row.addOnKey) : requestedAreaAddOnKeys(data)).filter(known));
+  const hasPricedResult = Boolean(
+    data.result?.recurring?.services?.length
+    || data.result?.oneTime?.items?.length
+    || data.result?.oneTime?.specItems?.length
+    || data.engineResult?.lineItems?.length,
+  );
+  const fallbackKeys = soldRows.length || (preferStructured && hasPricedResult) ? [] : requestedAreaAddOnKeys(data);
+  const keys = new Set((soldRows.length ? soldRows.map((row) => row.addOnKey) : fallbackKeys).filter(known));
   return Object.keys(items).filter((key) => keys.has(key) && ADD_ON_FAMILY_KEY[items[key].category]).map((key) => ({
     key: ADD_ON_FAMILY_KEY[items[key].category],
     summaryLabel: items[key].name,
@@ -567,7 +584,7 @@ function structuredServiceLinesFromData(estimate = {}) {
       oneTimeLines = [...oneTimeLines, ...preSlabLines];
     }
   }
-  const addOnLines = areaAddOnLinesFromData(rawData, pricingAuthority);
+  const addOnLines = areaAddOnLinesFromData(rawData, pricingAuthority, { preferStructured: true });
   if (commercialLines.length) {
     return [...commercialLines, ...recurringLines, ...oneTimeLines, ...addOnLines];
   }

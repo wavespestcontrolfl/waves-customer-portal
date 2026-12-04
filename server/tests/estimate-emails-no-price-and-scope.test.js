@@ -223,6 +223,33 @@ describe('Pre-Slab naming, stale service_interest recalc, Scope summary, and pri
     };
     expect(inferEstimateServiceInterest(recurringWithAreaAddon, { preferStructured: true })).toBe('Lawn Care + Web Sweep');
 
+    const wdoOnly = {
+      id: 'est-wdo-only',
+      token: 'tok-wdo-only',
+      category: 'RESIDENTIAL',
+      service_interest: 'WDO Inspection',
+      estimate_data: {
+        result: {
+          oneTime: { items: [{ service: 'wdo_inspection', name: 'WDO Inspection', price: 250 }] },
+        },
+      },
+    };
+    expect(inferEstimateServiceInterest(wdoOnly, { preferStructured: true })).toBe('WDO Inspection');
+
+    const repricedRemovedAddon = {
+      id: 'est-addon-removed',
+      token: 'tok-addon-removed',
+      category: 'RESIDENTIAL',
+      pricing_authority: 'SERVER',
+      estimate_data: {
+        inputs: { areaAddOns: { web_sweep: { sqFt: 2500 } } },
+        result: { recurring: { services: [{ service: 'lawn_care', monthly: 75, visitsPerYear: 9 }] } },
+      },
+    };
+    expect(inferEstimateServiceInterest(repricedRemovedAddon, { preferStructured: true })).toBe('Lawn Care');
+
+    expect(sanitizeEmailServiceSummary('Annual termite plan, 2,596 USD')).toBe('');
+
     const sameFamily = {
       id: 'est-termite-plus-preslab',
       token: 'tok-termite-plus-preslab',

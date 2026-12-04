@@ -123,6 +123,8 @@ function recurringScope(data, container, estimate) {
   return commercial ? `Commercial · ${cadence}` : cadence;
 }
 
+const CURRENCY_TEXT_RE = /\$|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|dollars?)\b|\busd\s*\d/i;
+
 function buildEstimateScopeSummary(estimate = {}) {
   const data = parseEstimateData(estimate.estimateData ?? estimate.estimate_data);
   if (!data) return '';
@@ -139,15 +141,15 @@ function buildEstimateScopeSummary(estimate = {}) {
     scope = preSlabScope(data, container, estimate) || recurringScope(data, container, estimate);
   }
 
-  // Hard guard: Scope row must never carry dollar figures.
-  if (!scope || /\$/.test(scope)) return '';
+  // Hard guard: Scope row must never carry dollar figures or currency amounts.
+  if (!scope || CURRENCY_TEXT_RE.test(scope)) return '';
   return scope;
 }
 
 function sanitizeEmailServiceSummary(summary, estimate = {}) {
   const clean = String(summary || '').trim();
   if (!clean) return '';
-  if (!/\$/.test(clean)) return clean;
+  if (!CURRENCY_TEXT_RE.test(clean)) return clean;
   const { inferEstimateServiceInterest } = require('./estimate-service-lines');
   const fallback = inferEstimateServiceInterest({
     estimateData: estimate.estimateData ?? estimate.estimate_data,
@@ -157,7 +159,7 @@ function sanitizeEmailServiceSummary(summary, estimate = {}) {
     pricingAuthority: estimate.pricingAuthority ?? estimate.pricing_authority,
   }, { preferStructured: true });
   const cleanFallback = String(fallback || '').trim();
-  return cleanFallback && !/\$/.test(cleanFallback) ? cleanFallback : '';
+  return cleanFallback && !CURRENCY_TEXT_RE.test(cleanFallback) ? cleanFallback : '';
 }
 
 module.exports = { buildEstimateScopeSummary, sanitizeEmailServiceSummary };

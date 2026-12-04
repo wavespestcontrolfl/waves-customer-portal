@@ -2532,6 +2532,22 @@ describe('estimate PDF copy on the delivery email', () => {
     expect(email.sendTemplate).not.toHaveBeenCalled();
   });
 
+  test('reviewed send: scheduling with attachPdf: true fails closed with 422 ESTIMATE_PDF_FAILED when PDF is unavailable', async () => {
+    setGates(false);
+    row.status = 'draft';
+    const preview = await invoke('/:id/send-preview', 'get');
+    const res = await invoke('/:id/send', 'post', {
+      sendMethod: 'email',
+      attachPdf: true,
+      scheduledAt: new Date(Date.now() + 86400000).toISOString(),
+      expectedEditVersion: preview.body.editVersion,
+      messageVersion: preview.body.messageVersion,
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.body.code).toBe('ESTIMATE_PDF_FAILED');
+    expect(row.status).toBe('draft');
+  });
+
   // codex #6343 r6 P1/P2: the reviewed PDF decision travels with the review and
   // the schedule; a grouped estimate carries no PDF; the delivery fence also
   // requires the claimed 'sending' state.
@@ -3240,24 +3256,30 @@ describe('CC email on estimate send', () => {
   });
 
   test('scheduled send persists attachPdf without idempotencyKey and clears it on same-slot reschedule without attachPdf', async () => {
-    const slot = new Date(Date.now() + 86400000).toISOString();
-    row.status = 'draft';
-    const sched = await invoke('/:id/send', 'post', {
-      sendMethod: 'email',
-      scheduledAt: slot,
-      attachPdf: true,
-    });
-    expect(sched.statusCode).toBe(200);
-    expect(dataOf().manualSendAttempts.at(-1).scheduleReview.attachPdf).toBe(true);
+    const featureGates = require('../config/feature-gates');
+    featureGates.isEnabled.mockImplementation((name) => name === 'estimateDocPdf');
+    try {
+      const slot = new Date(Date.now() + 86400000).toISOString();
+      row.status = 'draft';
+      const sched = await invoke('/:id/send', 'post', {
+        sendMethod: 'email',
+        scheduledAt: slot,
+        attachPdf: true,
+      });
+      expect(sched.statusCode).toBe(200);
+      expect(dataOf().manualSendAttempts.at(-1).scheduleReview.attachPdf).toBe(true);
 
-    // Reschedule same exact slot without attachPdf and without idempotencyKey -> supersedes prior PDF decision.
-    row.status = 'draft';
-    const nextSched = await invoke('/:id/send', 'post', {
-      sendMethod: 'email',
-      scheduledAt: slot,
-    });
-    expect(nextSched.statusCode).toBe(200);
-    expect(dataOf().manualSendAttempts.at(-1).scheduleReview.attachPdf).toBeUndefined();
+      // Reschedule same exact slot without attachPdf and without idempotencyKey -> supersedes prior PDF decision.
+      row.status = 'draft';
+      const nextSched = await invoke('/:id/send', 'post', {
+        sendMethod: 'email',
+        scheduledAt: slot,
+      });
+      expect(nextSched.statusCode).toBe(200);
+      expect(dataOf().manualSendAttempts.at(-1).scheduleReview.attachPdf).toBeUndefined();
+    } finally {
+      featureGates.isEnabled.mockImplementation(() => false);
+    }
   });
 
   test('refuses invalid CC inputs and SMS+CC with 400 before any provider call', async () => {
