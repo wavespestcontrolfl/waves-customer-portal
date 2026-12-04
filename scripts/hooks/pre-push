@@ -332,13 +332,29 @@ fi
 # Blocks muted/focused tests (zero bypass), new feature-gates mocks & char-slice
 # source guards (shrink-only baseline), and edits to owner-locked pricing/golden
 # files unless ALLOW_GOLDEN_EDIT=1 (blocked for agents in guard-bash).
+# Scoped to repos with portal tests or locked-golden-files.json (working tree or
+# origin/main) so synthetic hook tests without Node/tests keep their contract.
 TG_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
-if command -v node >/dev/null 2>&1 && [ -n "$TG_SCRIPT_DIR" ] && [ -f "$TG_SCRIPT_DIR/check-test-guards.js" ]; then
+TG_APPLIES=0
+if [ -f "$REPO_ROOT/scripts/locked-golden-files.json" ] \
+  || [ -f "$REPO_ROOT/scripts/check-test-guards.js" ] \
+  || [ -d "$REPO_ROOT/server/tests" ] \
+  || git cat-file -e "$GUARD_BASE:scripts/locked-golden-files.json" 2>/dev/null; then
+  TG_APPLIES=1
+fi
+if [ "$TG_APPLIES" = "1" ]; then
+  if ! command -v node >/dev/null 2>&1 || [ -z "$TG_SCRIPT_DIR" ] || [ ! -f "$TG_SCRIPT_DIR/check-test-guards.js" ]; then
+    echo "[test-guards] BLOCKED — node or scripts/check-test-guards.js is unavailable; cannot verify muted tests or locked golden baselines." >&2
+    exit 1
+  fi
   TG_SEEN=" "
-  for tg_sha in "${GUARD_SHAS[@]}"; do
-    case "$TG_SEEN" in *" $tg_sha "*) continue ;; esac
-    TG_SEEN="$TG_SEEN$tg_sha "
-    node "$TG_SCRIPT_DIR/check-test-guards.js" --base "$GUARD_BASE" --head "$tg_sha" --main-fresh "${MAIN_FRESH:-0}" >&2
+  for i in "${!GUARD_SHAS[@]}"; do
+    tg_sha="${GUARD_SHAS[$i]}"
+    tg_remote="${GUARD_REMOTE_SHAS[$i]:-$ZERO_SHA}"
+    tg_key="$tg_sha:$tg_remote"
+    case "$TG_SEEN" in *" $tg_key "*) continue ;; esac
+    TG_SEEN="$TG_SEEN$tg_key "
+    node "$TG_SCRIPT_DIR/check-test-guards.js" --base "$GUARD_BASE" --head "$tg_sha" --remote "$tg_remote" --main-fresh "${MAIN_FRESH:-0}" >&2
     tg_rc=$?
     if [ "$tg_rc" -ne 0 ]; then
       exit 1

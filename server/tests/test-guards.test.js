@@ -52,6 +52,9 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
       ['constant ternary Boolean(1)', "(Boolean(1) ? it.skip : it)('a', () => {});"],
       ['dynamic ternary with .only (never allowed)', "(SKIP ? test.only : test)('a', () => {});"],
       ['dynamic ternary with .todo (never allowed)', "(SKIP ? test.todo : test)('a');"],
+      ['dynamic ternary skipping in both branches', "(SKIP ? describe.skip : describe.skip)('a', () => {});"],
+      ['const binding true in ternary', "const ALWAYS = true; (ALWAYS ? describe.skip : describe)('a', () => {});"],
+      ['top-level fit() not shadowed by inner helper param', "function helper(fit) { return fit(1); } fit('focused', () => {});"],
       ['unparseable syntax fails closed', "test.skip('broken' => {{{{"],
     ])('flags %s', (_label, src) => {
       const hits = checkMutedTestsInSource(SAMPLE_SERVER_TEST, src);

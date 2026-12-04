@@ -16,12 +16,16 @@ const {
 } = require('./lib/test-guards');
 
 const TEST_FILE_RX = /^(?:server\/tests|client\/src)\/.*\.test\.jsx?$/;
+const ZERO_SHA = '0000000000000000000000000000000000000000';
+const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
 
-function git(cwd, args) {
-  try { return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch { return null; }
+function gitStrict(cwd, args) { return execFileSync('git', args, { cwd, ...GIT_OPTS }); }
+function gitProbe(cwd, args) { try { return gitStrict(cwd, args); } catch { return null; } }
+const gitBlobOid = (cwd, ref, rel) => (gitProbe(cwd, ['rev-parse', '--verify', '-q', `${ref}:${rel}`]) || '').trim() || null;
+function gitBlobText(cwd, ref, rel) {
+  if (!ref || !gitBlobOid(cwd, ref, rel)) return null;
+  return gitStrict(cwd, ['show', `${ref}:${rel}`]);
 }
-const gitBlobText = (cwd, ref, rel) => git(cwd, ['show', `${ref}:${rel}`]);
-const gitBlobOid = (cwd, ref, rel) => (git(cwd, ['rev-parse', '--verify', '-q', `${ref}:${rel}`]) || '').trim() || null;
 const parseJson = (text) => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
 
 function parseNameStatusZ(raw) {
@@ -41,9 +45,9 @@ function parseNameStatusZ(raw) {
   return out;
 }
 
-function loadLockedSet(cwd, baseRef, mergeBase, headRef) {
+function loadLockedSet(cwd, refs, headRef) {
   const locked = new Set();
-  for (const ref of [baseRef, mergeBase]) {
+  for (const ref of refs) {
     const data = ref ? parseJson(gitBlobText(cwd, ref, LOCKED_GOLDEN_REL)) : null;
     if (Array.isArray(data?.files)) data.files.forEach((f) => locked.add(f));
   }
@@ -68,41 +72,58 @@ function isIdenticalToFreshMain(cwd, mainFresh, baseRef, headRef, relPath) {
   return Boolean(a && a === gitBlobOid(cwd, baseRef, relPath));
 }
 
-function checkLockedGoldenDiff(cwd, baseRef, mergeBase, headRef, mainFresh) {
-  const locked = loadLockedSet(cwd, baseRef, mergeBase, headRef);
-  if (locked.size === 0 || !mergeBase) return [];
-  const raw = git(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', mergeBase, headRef]);
-  const hits = [];
+function collectGoldenDiffs(cwd, fromRef, headRef, baseRef, mainFresh, locked, seen, hits) {
+  if (!fromRef) return;
+  const raw = gitStrict(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', fromRef, headRef]);
   for (const e of parseNameStatusZ(raw)) {
     if (!locked.has(e.oldPath) && !locked.has(e.newPath)) continue;
     if (e.status === 'A' && (!baseRef || !gitBlobOid(cwd, baseRef, e.newPath))) continue;
     if ((e.status === 'M' || e.status === 'A') && isIdenticalToFreshMain(cwd, mainFresh, baseRef, headRef, e.newPath)) continue;
-    hits.push(`${e.status}\t${e.oldPath === e.newPath ? e.newPath : `${e.oldPath} -> ${e.newPath}`}`);
+    const entry = `${e.status}\t${e.oldPath === e.newPath ? e.newPath : `${e.oldPath} -> ${e.newPath}`}`;
+    if (!seen.has(entry)) { seen.add(entry); hits.push(entry); }
+  }
+}
+
+function checkLockedGoldenDiff(cwd, baseRef, mergeBase, remoteSha, headRef, mainFresh) {
+  const locked = loadLockedSet(cwd, [baseRef, mergeBase, remoteSha], headRef);
+  if (locked.size === 0) return [];
+  const seen = new Set();
+  const hits = [];
+  collectGoldenDiffs(cwd, mergeBase, headRef, baseRef, mainFresh, locked, seen, hits);
+  if (remoteSha && remoteSha !== mergeBase) {
+    collectGoldenDiffs(cwd, remoteSha, headRef, baseRef, mainFresh, locked, seen, hits);
   }
   return hits;
 }
 
-function checkBaselineFileChange(cwd, baseRef, mergeBase, headRef, mainFresh) {
-  if (!mergeBase) return [];
-  const entries = parseNameStatusZ(git(cwd, ['diff', '-z', '--name-status', '--diff-filter=MDRTC', mergeBase, headRef, '--', BASELINE_REL]));
+function checkBaselineFileChange(cwd, baseRef, mergeBase, remoteSha, headRef, mainFresh) {
+  const baseRefs = [mergeBase, remoteSha].filter(Boolean);
+  if (baseRefs.length === 0) return [];
+  const entries = baseRefs.flatMap((ref) => parseNameStatusZ(
+    gitStrict(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', ref, headRef, '--', BASELINE_REL]),
+  ));
   if (entries.length === 0) return [];
-  if (entries.every((e) => e.status === 'M') && isIdenticalToFreshMain(cwd, mainFresh, baseRef, headRef, BASELINE_REL)) return [];
+  if (entries.every((e) => e.status === 'M' || e.status === 'A') && isIdenticalToFreshMain(cwd, mainFresh, baseRef, headRef, BASELINE_REL)) return [];
   if (entries.some((e) => e.status === 'D' || e.status.startsWith('R'))) return [`${BASELINE_REL} cannot be deleted or renamed without ALLOW_GOLDEN_EDIT=1`];
-  const baseParsed = parseJson(gitBlobText(cwd, baseRef, BASELINE_REL) ?? gitBlobText(cwd, mergeBase, BASELINE_REL));
+  const baseRaw = gitBlobText(cwd, baseRef, BASELINE_REL) ?? gitBlobText(cwd, mergeBase, BASELINE_REL) ?? gitBlobText(cwd, remoteSha, BASELINE_REL);
   const headParsed = parseJson(gitBlobText(cwd, headRef, BASELINE_REL));
   if (!headParsed) return [`${BASELINE_REL} is not valid JSON`];
+  const baseParsed = parseJson(baseRaw);
   if (!baseParsed) return [];
   return checkBaselineGrowth(baseParsed, headParsed).map((r) => `${r.section}[${r.file}]: ${r.headVal} > ${r.baseVal} (${r.reason})`);
 }
 
-function checkChangedTests(cwd, baseRef, mergeBase, headRef, allowGoldenEdit = false) {
-  const diffBase = mergeBase || baseRef;
+function listChangedTestFiles(cwd, diffBase, headRef) {
   const raw = diffBase
-    ? git(cwd, ['diff', '-z', '--name-only', '--diff-filter=ACMR', diffBase, headRef])
-    : git(cwd, ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', headRef]);
-  const files = (raw || '').split('\0').filter((f) => TEST_FILE_RX.test(f));
+    ? gitStrict(cwd, ['diff', '-z', '--name-only', '--diff-filter=ACMR', diffBase, headRef])
+    : gitStrict(cwd, ['ls-tree', '-r', '--name-only', '-z', headRef]);
+  return raw.split('\0').filter((f) => TEST_FILE_RX.test(f));
+}
+
+function checkChangedTests(cwd, baseRef, mergeBase, remoteSha, headRef, allowGoldenEdit = false) {
+  const files = listChangedTestFiles(cwd, mergeBase || remoteSha || baseRef, headRef);
   if (files.length === 0) return { muted: [], brittle: [] };
-  const baseline = loadBaselineFromRefs(cwd, allowGoldenEdit ? [headRef, baseRef, mergeBase] : [baseRef, mergeBase, headRef]);
+  const baseline = loadBaselineFromRefs(cwd, allowGoldenEdit ? [headRef, baseRef, mergeBase, remoteSha] : [baseRef, mergeBase, remoteSha, headRef]);
   const muted = [];
   const brittle = [];
   for (const relPath of files) {
@@ -121,13 +142,31 @@ function checkChangedTests(cwd, baseRef, mergeBase, headRef, allowGoldenEdit = f
   return { muted, brittle };
 }
 
-function runChecks({ cwd, baseRef, headRef, mainFresh, allowGoldenEdit }) {
-  const hasBase = Boolean(baseRef && git(cwd, ['rev-parse', '--verify', '-q', baseRef]));
+function resolveComparisonRefs(cwd, baseRef, remoteSha, headRef) {
+  const hasRemote = Boolean(remoteSha && remoteSha !== ZERO_SHA);
+  const validRemote = hasRemote && gitProbe(cwd, ['cat-file', '-e', `${remoteSha}^{commit}`]) !== null;
+  if (hasRemote && !validRemote) {
+    return { error: `[test-guards] BLOCKED — destination tip ${remoteSha.slice(0, 9)} is not fetched locally. Run git fetch and retry.` };
+  }
+  const hasBase = Boolean(baseRef && gitProbe(cwd, ['rev-parse', '--verify', '-q', baseRef]) !== null);
+  const hasAnyRemoteRef = Boolean((gitProbe(cwd, ['for-each-ref', '--count=1', 'refs/remotes']) || '').trim());
+  if (!hasBase && (hasRemote || hasAnyRemoteRef)) {
+    return { error: `[test-guards] BLOCKED — ${baseRef || 'origin/main'} is missing locally in an existing repo. Run git fetch origin main and retry.` };
+  }
   const base = hasBase ? baseRef : null;
-  const mergeBase = base ? (git(cwd, ['merge-base', base, headRef]) || '').trim() : null;
-  const goldenHits = checkLockedGoldenDiff(cwd, base, mergeBase, headRef, mainFresh);
-  const baselineHits = checkBaselineFileChange(cwd, base, mergeBase, headRef, mainFresh);
-  const { muted, brittle } = checkChangedTests(cwd, base, mergeBase, headRef, allowGoldenEdit);
+  const mergeBase = base ? (gitProbe(cwd, ['merge-base', base, headRef]) || '').trim() || null : null;
+  if (base && !mergeBase) {
+    return { error: `[test-guards] BLOCKED — no merge-base between ${base} and ${headRef.slice(0, 9)}. Fetch/sync origin/main and retry.` };
+  }
+  return { error: null, base, mergeBase, remote: validRemote ? remoteSha : null };
+}
+
+function runChecks({ cwd, baseRef, headRef, remoteSha = '', mainFresh = false, allowGoldenEdit = false }) {
+  const refs = resolveComparisonRefs(cwd, baseRef, remoteSha, headRef);
+  if (refs.error) return { ok: false, errors: [refs.error], goldenHits: [], baselineHits: [], muted: [], brittle: [] };
+  const goldenHits = checkLockedGoldenDiff(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh);
+  const baselineHits = checkBaselineFileChange(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh);
+  const { muted, brittle } = checkChangedTests(cwd, refs.base, refs.mergeBase, refs.remote, headRef, allowGoldenEdit);
   const errors = [];
   if (muted.length) errors.push('[test-guards] BLOCKED — muted/focused tests are forbidden (zero bypass):', ...muted.map((m) => `    ${m}`));
   if (brittle.length) errors.push('[test-guards] BLOCKED — new brittle test pattern exceeds baseline:', ...brittle.map((b) => `    ${b}`));
@@ -141,14 +180,15 @@ function runChecks({ cwd, baseRef, headRef, mainFresh, allowGoldenEdit }) {
 }
 
 function main() {
-  const opts = { base: 'origin/main', head: 'HEAD', mainFresh: false, allowGoldenEdit: process.env.ALLOW_GOLDEN_EDIT === '1' };
+  const opts = { base: 'origin/main', head: 'HEAD', remote: '', mainFresh: false, allowGoldenEdit: process.env.ALLOW_GOLDEN_EDIT === '1' };
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--base') opts.base = argv[++i];
     else if (argv[i] === '--head') opts.head = argv[++i];
+    else if (argv[i] === '--remote') opts.remote = argv[++i];
     else if (argv[i] === '--main-fresh') opts.mainFresh = argv[++i] === '1';
   }
-  const res = runChecks({ cwd: process.cwd(), baseRef: opts.base, headRef: opts.head, mainFresh: opts.mainFresh, allowGoldenEdit: opts.allowGoldenEdit });
+  const res = runChecks({ cwd: process.cwd(), baseRef: opts.base, headRef: opts.head, remoteSha: opts.remote, mainFresh: opts.mainFresh, allowGoldenEdit: opts.allowGoldenEdit });
   if (!res.ok) { res.errors.forEach((l) => console.error(l)); process.exit(1); }
 }
 

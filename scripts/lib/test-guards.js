@@ -25,6 +25,7 @@ const SLICE_METHODS = new Set(['indexOf', 'lastIndexOf', 'slice', 'substring']);
 const CONST_IDS = new Set(['undefined', 'NaN', 'Infinity']);
 const CONST_CAST_FNS = new Set(['Boolean', 'Number', 'String']);
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'tokens', 'comments', 'extra', 'leadingComments', 'trailingComments', 'innerComments']);
+const SCOPE_NODES = new Set(['Program', 'BlockStatement', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'CatchClause', 'ForStatement', 'ForInStatement', 'ForOfStatement']);
 
 const MUTED_PRECHECK_RX = /\??\.\s*(?:skip|only|todo)\b|\b(?:xit|xtest|xdescribe|fdescribe|ftest)\b|\bfit\s*\(|\b(?:test|it|describe|suite|global|globalThis)\s*\[|=\s*(?:test|it|describe|suite|global|globalThis)\b|\bReflect\s*\.\s*get\s*\(/;
 const FEATURE_GATES_SPEC_RX = /(?:^|\/)config\/feature-gates(?:\.[cm]?js)?$/;
@@ -67,23 +68,61 @@ function memberPropName(node) {
   return node.computed ? staticStringValue(node.property) : null;
 }
 
-function isConstCastCall(node) {
-  return isCallLike(node) && node.callee?.type === 'Identifier'
-    && CONST_CAST_FNS.has(node.callee.name) && (node.arguments || []).every(isConstantExpr);
+function addPatternNames(pat, target) {
+  if (!pat) return;
+  if (pat.type === 'Identifier') target.add(pat.name);
+  else if (pat.type === 'AssignmentPattern') addPatternNames(pat.left, target);
+  else if (pat.type === 'RestElement') addPatternNames(pat.argument, target);
+  else if (pat.type === 'ArrayPattern') (pat.elements || []).forEach((e) => addPatternNames(e, target));
+  else if (pat.type === 'ObjectPattern') (pat.properties || []).forEach((p) => addPatternNames(p.type === 'RestElement' ? p.argument : p.value, target));
 }
 
-function isConstantExpr(node) {
+function addVarDeclNames(decl, target) {
+  if (decl?.type !== 'VariableDeclaration') return;
+  for (const d of decl.declarations || []) addPatternNames(d.id, target);
+}
+
+function addStmtDeclNames(stmts, target) {
+  for (const s of stmts || []) {
+    if (s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') {
+      if (s.id?.type === 'Identifier') target.add(s.id.name);
+    } else {
+      addVarDeclNames(s, target);
+    }
+  }
+}
+
+function collectScopeDecls(node) {
+  const names = new Set();
+  if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
+    if (node.id?.type === 'Identifier') names.add(node.id.name);
+    (node.params || []).forEach((p) => addPatternNames(p, names));
+  }
+  if (node.type === 'CatchClause' && node.param) addPatternNames(node.param, names);
+  const stmts = Array.isArray(node.body) ? node.body : [];
+  addStmtDeclNames(stmts, names);
+  addVarDeclNames(node.init, names);
+  addVarDeclNames(node.left, names);
+  return names;
+}
+
+function isConstCastCall(node, constNames) {
+  return isCallLike(node) && node.callee?.type === 'Identifier'
+    && CONST_CAST_FNS.has(node.callee.name) && (node.arguments || []).every((a) => isConstantExpr(a, constNames));
+}
+
+function isConstantExpr(node, constNames = new Set()) {
   if (!node || node.type.endsWith('Literal') || node.type === 'NullLiteral') return true;
   if (node.type === 'TemplateLiteral') return node.expressions.length === 0;
-  if (node.type === 'Identifier') return CONST_IDS.has(node.name);
-  if (node.type === 'UnaryExpression') return isConstantExpr(node.argument);
+  if (node.type === 'Identifier') return CONST_IDS.has(node.name) || constNames.has(node.name);
+  if (node.type === 'UnaryExpression') return isConstantExpr(node.argument, constNames);
   if (node.type === 'BinaryExpression' || node.type === 'LogicalExpression') {
-    return isConstantExpr(node.left) && isConstantExpr(node.right);
+    return isConstantExpr(node.left, constNames) && isConstantExpr(node.right, constNames);
   }
   if (node.type === 'ConditionalExpression') {
-    return isConstantExpr(node.test) && isConstantExpr(node.consequent) && isConstantExpr(node.alternate);
+    return isConstantExpr(node.test, constNames) && isConstantExpr(node.consequent, constNames) && isConstantExpr(node.alternate, constNames);
   }
-  return isConstCastCall(node);
+  return isConstCastCall(node, constNames);
 }
 
 function isTestRootChain(node, rootAliases) {
@@ -98,27 +137,18 @@ function isTestRootChain(node, rootAliases) {
   return false;
 }
 
-function collectBindings(ast) {
-  const declared = new Set();
+function collectAliasesAndConsts(ast) {
   const rootAliases = new Set(TEST_ROOTS);
+  const constNames = new Set();
   const aliasDecls = [];
-  const addPat = (pat) => {
-    if (!pat) return;
-    if (pat.type === 'Identifier') declared.add(pat.name);
-    else if (pat.type === 'AssignmentPattern') addPat(pat.left);
-    else if (pat.type === 'RestElement') addPat(pat.argument);
-    else if (pat.type === 'ArrayPattern') (pat.elements || []).forEach(addPat);
-    else if (pat.type === 'ObjectPattern') (pat.properties || []).forEach((p) => addPat(p.type === 'RestElement' ? p.argument : p.value));
-  };
-  walkAst(ast, (node) => {
-    if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') {
-      if (node.id?.type === 'Identifier') declared.add(node.id.name);
-      (node.params || []).forEach(addPat);
-    } else if (node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
-      (node.params || []).forEach(addPat);
-    } else if (node.type === 'VariableDeclarator') {
-      addPat(node.id);
-      if (node.id?.type === 'Identifier' && node.init) aliasDecls.push([node.id.name, node.init]);
+  const constDecls = [];
+  const mutated = new Set();
+  walkAst(ast, (node, parent) => {
+    if (node.type === 'AssignmentExpression' && node.left?.type === 'Identifier') mutated.add(node.left.name);
+    if (node.type === 'UpdateExpression' && node.argument?.type === 'Identifier') mutated.add(node.argument.name);
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
+      aliasDecls.push([node.id.name, node.init]);
+      if (parent?.kind === 'const') constDecls.push([node.id.name, node.init]);
     }
   });
   for (let pass = 0; pass < 4; pass += 1) {
@@ -126,9 +156,12 @@ function collectBindings(ast) {
     for (const [name, init] of aliasDecls) {
       if (!rootAliases.has(name) && isTestRootChain(init, rootAliases)) { rootAliases.add(name); grew = true; }
     }
+    for (const [name, init] of constDecls) {
+      if (!constNames.has(name) && !mutated.has(name) && isConstantExpr(init, constNames)) { constNames.add(name); grew = true; }
+    }
     if (!grew) break;
   }
-  return { declared, rootAliases };
+  return { rootAliases, constNames };
 }
 
 function isNonRefId(node, parent) {
@@ -147,16 +180,6 @@ function isGlobalDestructureMuted(node) {
   });
 }
 
-function mutedMemberReason(node, parent, rootAliases) {
-  if (!isMemberLike(node) || !isTestRootChain(node.object, rootAliases)) return null;
-  const prop = memberPropName(node);
-  if (node.computed && prop === null) return 'dynamic computed property on test/it/describe/suite';
-  if (!prop || !MUTED_PROPS.has(prop)) return null;
-  const isCondSkip = prop === 'skip' && parent?.type === 'ConditionalExpression'
-    && (parent.consequent === node || parent.alternate === node) && !isConstantExpr(parent.test);
-  return isCondSkip ? null : `unconditional .${prop} on test/it/describe/suite`;
-}
-
 function isGlobalMutedMember(node) {
   if (!isMemberLike(node) || !isGlobalObj(node.object)) return null;
   const p = memberPropName(node);
@@ -169,23 +192,60 @@ function isReflectGetOnTestRoot(node, rootAliases) {
     && isTestRootChain(node.arguments?.[0], rootAliases);
 }
 
-function isUnshadowedFitCall(node, declared) {
-  return isCallLike(node) && node.callee?.type === 'Identifier' && node.callee.name === 'fit' && !declared.has('fit');
+function isAllowedConditionalSkip(node, parent, rootAliases, constNames) {
+  if (!parent || parent.type !== 'ConditionalExpression') return false;
+  if (parent.consequent !== node && parent.alternate !== node) return false;
+  if (isConstantExpr(parent.test, constNames)) return false;
+  const other = parent.consequent === node ? parent.alternate : parent.consequent;
+  return isTestRootChain(other, rootAliases);
 }
 
-function mutedSpecialReason(node, parent, declared, rootAliases) {
-  if (node.type === 'Identifier' && ALWAYS_MUTED_IDS.has(node.name) && !declared.has(node.name) && !isNonRefId(node, parent)) {
+function mutedMemberReason(node, parent, ctx) {
+  if (!isMemberLike(node) || !isTestRootChain(node.object, ctx.rootAliases)) return null;
+  const prop = memberPropName(node);
+  if (node.computed && prop === null) return 'dynamic computed property on test/it/describe/suite';
+  if (!prop || !MUTED_PROPS.has(prop)) return null;
+  if (prop === 'skip' && isAllowedConditionalSkip(node, parent, ctx.rootAliases, ctx.constNames)) return null;
+  return `unconditional .${prop} on test/it/describe/suite`;
+}
+
+function isDeclaredInScopes(name, scopes) {
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    if (scopes[i].has(name)) return true;
+  }
+  return false;
+}
+
+function mutedSpecialReason(node, parent, ctx) {
+  if (node.type === 'Identifier' && ALWAYS_MUTED_IDS.has(node.name) && !isDeclaredInScopes(node.name, ctx.scopes) && !isNonRefId(node, parent)) {
     return `unconditional ${node.name}() muted/focused test`;
   }
   const globalMuted = isGlobalMutedMember(node);
   if (globalMuted) return `unconditional global.${globalMuted} muted/focused test`;
-  if (isUnshadowedFitCall(node, declared)) return 'unconditional fit() focused test';
-  if (node.type === 'VariableDeclarator' && node.id?.type === 'ObjectPattern' && isTestRootChain(node.init, rootAliases)) {
+  if (isCallLike(node) && node.callee?.type === 'Identifier' && node.callee.name === 'fit' && !isDeclaredInScopes('fit', ctx.scopes)) {
+    return 'unconditional fit() focused test';
+  }
+  if (node.type === 'VariableDeclarator' && node.id?.type === 'ObjectPattern' && isTestRootChain(node.init, ctx.rootAliases)) {
     return 'destructuring from test/it/describe/suite is disallowed';
   }
   if (isGlobalDestructureMuted(node)) return 'destructuring test globals from global/globalThis is disallowed';
-  if (isReflectGetOnTestRoot(node, rootAliases)) return 'Reflect.get() on test/it/describe/suite is disallowed';
+  if (isReflectGetOnTestRoot(node, ctx.rootAliases)) return 'Reflect.get() on test/it/describe/suite is disallowed';
   return null;
+}
+
+function walkScopedAst(node, visit, scopes, parent = null) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) { for (const c of node) walkScopedAst(c, visit, scopes, parent); return; }
+  const pushed = Boolean(node.type && SCOPE_NODES.has(node.type));
+  if (pushed) scopes.push(collectScopeDecls(node));
+  if (!node.type || visit(node, parent) !== false) {
+    for (const key of Object.keys(node)) {
+      if (SKIP_KEYS.has(key)) continue;
+      const val = node[key];
+      if (val && typeof val === 'object') walkScopedAst(val, visit, scopes, node.type ? node : parent);
+    }
+  }
+  if (pushed) scopes.pop();
 }
 
 const resolveAst = (file, src, pre) => (typeof pre === 'function' ? pre() : (pre === undefined ? parseTestAst(src, file) : pre));
@@ -195,15 +255,17 @@ function checkMutedTestsInSource(file, src, preParsedAst = undefined) {
   const lines = src.split('\n');
   const ast = resolveAst(file, src, preParsedAst);
   if (!ast) return [{ line: 1, reason: 'test file failed to parse under muted-test guard', excerpt: lineExcerpt(lines, 1) }];
-  const { declared, rootAliases } = collectBindings(ast);
+  const { rootAliases, constNames } = collectAliasesAndConsts(ast);
+  const scopes = [];
+  const ctx = { rootAliases, constNames, scopes };
   const hits = [];
   const seen = new Set();
-  walkAst(ast, (node, parent) => {
-    const reason = mutedSpecialReason(node, parent, declared, rootAliases) || mutedMemberReason(node, parent, rootAliases);
+  walkScopedAst(ast, (node, parent) => {
+    const reason = mutedSpecialReason(node, parent, ctx) || mutedMemberReason(node, parent, ctx);
     if (!reason) return;
     const line = node.loc?.start?.line || 1;
     if (!seen.has(line)) { seen.add(line); hits.push({ line, reason, excerpt: lineExcerpt(lines, line) }); }
-  });
+  }, scopes);
   return hits;
 }
 
@@ -255,11 +317,9 @@ function isJsonParseCall(parent) {
 function recordReadFileVarOrSlice(node, parent, src, lines, srcVars, hits) {
   if (!isReadFileSyncCall(node) || isJsonParseCall(parent)) return;
   if (NON_CODE_ASSET_RX.test(src.slice(node.start, node.end))) return;
-  if (parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier') {
-    srcVars.add(parent.id.name);
-  } else if (parent?.type === 'AssignmentExpression' && parent.left?.type === 'Identifier') {
-    srcVars.add(parent.left.name);
-  } else if (isMemberLike(parent) && parent.object === node && SLICE_METHODS.has(memberPropName(parent))) {
+  if (parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier') srcVars.add(parent.id.name);
+  else if (parent?.type === 'AssignmentExpression' && parent.left?.type === 'Identifier') srcVars.add(parent.left.name);
+  else if (isMemberLike(parent) && parent.object === node && SLICE_METHODS.has(memberPropName(parent))) {
     const line = parent.loc?.start?.line || 1;
     hits.push({ line, method: memberPropName(parent), excerpt: lineExcerpt(lines, line) });
   }

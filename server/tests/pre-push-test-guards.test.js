@@ -212,4 +212,59 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
     const merged = pushResult(work, {}, 'HEAD:refs/heads/feature-behind-main');
     expect(merged.ok).toBe(true);
   });
+
+  test('blocks force-pushing main backward to revert a locked golden file', () => {
+    const prevMain = git(work, ['rev-parse', 'origin/main~1']).trim();
+    git(work, ['checkout', '-q', '-B', 'rewind-main', prevMain]);
+    const blocked = pushResult(work, {}, '+HEAD:refs/heads/main');
+    expect(blocked.ok).toBe(false);
+    expect(blocked.stderr).toMatch(/\[golden-lock\] BLOCKED/);
+    expect(blocked.stderr).toContain(GOLDEN);
+  });
+
+  test('blocks a branch predating the baseline from adding higher caps vs origin/main', () => {
+    const preBaselineRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'test-guards-stale-'));
+    try {
+      const staleRemote = path.join(preBaselineRoot, 'remote.git');
+      const staleWork = path.join(preBaselineRoot, 'work');
+      git(preBaselineRoot, ['init', '-q', '--bare', '--initial-branch=main', staleRemote]);
+      git(preBaselineRoot, ['clone', '-q', staleRemote, staleWork]);
+      git(staleWork, ['config', 'core.hooksPath', HOOKS_DIR]);
+      git(staleWork, ['checkout', '-q', '-b', 'main']);
+      writeAndCommit(staleWork, { 'server/index.js': 'module.exports = 1;\n' }, 'base before baseline');
+      git(staleWork, ['push', '-q', 'origin', 'HEAD:main']);
+      const preBaseSha = git(staleWork, ['rev-parse', 'HEAD']).trim();
+
+      writeAndCommit(staleWork, {
+        [BASELINE]: JSON.stringify({ featureGatesMocks: { 'server/tests/old.test.js': 1 }, sourceCharSlice: {} }, null, 2) + '\n',
+      }, 'main adds baseline');
+      git(staleWork, ['push', '-q', 'origin', 'HEAD:main']);
+      git(staleWork, ['fetch', '-q', 'origin']);
+
+      git(staleWork, ['checkout', '-q', '-B', 'stale-branch', preBaseSha]);
+      writeAndCommit(staleWork, {
+        [BASELINE]: JSON.stringify({ featureGatesMocks: { 'server/tests/old.test.js': 2 }, sourceCharSlice: {} }, null, 2) + '\n',
+      }, 'stale branch adds raised baseline');
+
+      const blocked = pushResult(staleWork, {}, 'HEAD:refs/heads/stale-branch');
+      expect(blocked.ok).toBe(false);
+      expect(blocked.stderr).toMatch(/test-guard-baselines\.json is shrink-only/);
+    } finally {
+      fs.rmSync(preBaselineRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('fails closed when an existing repo lacks origin/main locally', () => {
+    const { runChecks } = require('../../scripts/check-test-guards');
+    const missingBase = runChecks({
+      cwd: work,
+      baseRef: 'origin/nonexistent-main',
+      headRef: 'HEAD',
+      remoteSha: '',
+      mainFresh: false,
+      allowGoldenEdit: false,
+    });
+    expect(missingBase.ok).toBe(false);
+    expect(missingBase.errors.join('\n')).toMatch(/missing locally in an existing repo/);
+  });
 });
