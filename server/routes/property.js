@@ -9,6 +9,7 @@ const TermiteStations = require('../services/termite-stations');
 const { signedMapImagePathFromLiveConfig } = require('../services/signed-map-image');
 const { appPlanEnabled, loadCustomerWateringPlan } = require('../services/irrigation-app-plan');
 const AwayWatch = require('../services/away-watch');
+const PropertyPrefsStore = require('../services/property-preferences-store');
 const { yardPets } = require('../services/pet-name-line');
 const { isMembershipCustomerRow } = require('../services/waveguard-existing-services');
 const { hasCustomerLawnCare } = require('../services/lawn-health-shared');
@@ -160,8 +161,9 @@ router.get('/pet-name-ask', async (req, res) => {
 
 router.get('/preferences', async (req, res, next) => {
   try {
-    const [prefs, hasLawnCare, hasLawnService] = await Promise.all([
-      db('property_preferences').where({ customer_id: req.customerId }).first(),
+    const requestedPropertyId = req.query?.propertyId ? String(req.query.propertyId).trim() : null;
+    const [effective, hasLawnCare, hasLawnService] = await Promise.all([
+      PropertyPrefsStore.readEffectivePreferences(db, req.customerId, requestedPropertyId),
       customerQualifiesForLawnInches(req.customer).catch((err) => {
         logger.warn(`[property] lawn evidence lookup failed for ${req.customerId}: ${err.message}`);
         return false;
@@ -173,6 +175,16 @@ router.get('/preferences', async (req, res, next) => {
         return false;
       }),
     ]);
+
+    if (effective?.error) {
+      return res.status(effective.status || 400).json({ error: effective.error });
+    }
+    const prefs = effective?.prefs || null;
+    const scopeMeta = {
+      propertyId: effective?.propertyId || null,
+      inherited: Boolean(effective?.inherited),
+      isSecondary: Boolean(effective?.isSecondary),
+    };
 
     if (!prefs) {
       // Return empty defaults
@@ -199,6 +211,7 @@ router.get('/preferences', async (req, res, next) => {
         hasLawnCare,
         hasLawnService,
         irrigationSuppressed: false,
+        ...scopeMeta,
         ...awayWatchPayload(req),
       });
     }
@@ -228,7 +241,7 @@ router.get('/preferences', async (req, res, next) => {
     const irrigationSuppressed = fields.irrigation_system === false;
     camelFields.irrigationSystem = true;
 
-    res.json({ preferences: camelFields, hasLawnCare, hasLawnService, irrigationSuppressed, ...awayWatchPayload(req) });
+    res.json({ preferences: camelFields, hasLawnCare, hasLawnService, irrigationSuppressed, ...scopeMeta, ...awayWatchPayload(req) });
   } catch (err) {
     next(err);
   }
@@ -307,6 +320,9 @@ router.put('/preferences', async (req, res, next) => {
     const renderStamp = prefsRenderStamp(req.body);
 
     // The read-then-upsert holds the customer-scoped preference advisory
+    const requestedPropertyId = (req.body?.propertyId ?? req.query?.propertyId)
+      ? String(req.body?.propertyId ?? req.query?.propertyId).trim()
+      : null;
     // lock (`property-preferences:<customerId>`): a collective series move
     // takes the same lock before it re-judges the weekday preference under
     // its own locks, so a preference written — INCLUDING a first row a
@@ -323,9 +339,33 @@ router.put('/preferences', async (req, res, next) => {
         .forShare()
         .first('id');
       if (!liveCustomer) return { customerGone: true };
+      const target = await PropertyPrefsStore.resolveTargetProperty(trx, req.customerId, requestedPropertyId);
+      if (target.error) return { targetError: target };
       const current = await trx('property_preferences')
         .where({ customer_id: req.customerId })
         .first();
+      if (target.isSecondary) {
+        const effectiveCurrent = await PropertyPrefsStore.readEffectiveSecondaryForUpdate(
+          trx,
+          req.customerId,
+          target.propertyId,
+          current || null,
+        );
+        rejected.push(...settleControllerTimer(updates, {
+          fresh: true,
+          stored: effectiveCurrent,
+          seen: controllerTimerSeen(req.body),
+        }));
+        if (Object.keys(updates).length === 0) return NOTHING_SAVED;
+        const { previous } = await PropertyPrefsStore.writeSecondaryPreferences(
+          trx,
+          req.customerId,
+          target.propertyId,
+          { ...updates, ...stampIrrigationOn },
+          { primaryRow: current || null },
+        );
+        return previous;
+      }
       // Rendered against the current home? No move on record always passes;
       // after a move the request must carry the matching stamp (an absent
       // token — an old bundle — fails closed, gh-r43).
@@ -373,14 +413,16 @@ router.put('/preferences', async (req, res, next) => {
     if (existing?.customerGone) {
       return res.status(403).json({ error: 'This account is not active.' });
     }
+    if (existing?.targetError) {
+      return res.status(existing.targetError.status || 400).json({ error: existing.targetError.error });
+    }
     if (existing === NOTHING_SAVED) {
       return res.status(400).json({ error: [...new Set(rejected.map((r) => r.message))].join('; '), rejected });
     }
 
     // Return the full updated record
-    const prefs = await db('property_preferences')
-      .where({ customer_id: req.customerId })
-      .first();
+    const effective = await PropertyPrefsStore.readEffectivePreferences(db, req.customerId, requestedPropertyId);
+    const prefs = effective?.prefs || {};
 
     const { id, customer_id, created_at, ...fields } = prefs;
     const camelFields = AwayWatch.awayWatchFieldsFor(req.customer, transformKeys(fields, snakeToCamel));
@@ -399,8 +441,21 @@ router.put('/preferences', async (req, res, next) => {
     // fields above are already persisted — but names what it dropped so the
     // client can surface exactly those fields instead of poisoning retries
     // for the whole batch (2026-09-11 prod incident).
-    res.json({ preferences: camelFields, saved: true, ...(rejected.length ? { rejected } : {}) });
+    res.json({
+      preferences: camelFields,
+      saved: true,
+      propertyId: effective?.propertyId || null,
+      inherited: Boolean(effective?.inherited),
+      isSecondary: Boolean(effective?.isSecondary),
+      ...(rejected.length ? { rejected } : {}),
+    });
   } catch (err) {
+    if (err?.code === 'ACCESS_CODE_REJECTED') {
+      return res.status(err.status || 400).json({
+        error: err.message,
+        rejected: [{ field: err.field ? snakeToCamel(err.field) : 'accessCode', message: err.message }],
+      });
+    }
     next(err);
   }
 });

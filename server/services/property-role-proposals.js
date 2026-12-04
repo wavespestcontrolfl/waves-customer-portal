@@ -1127,8 +1127,20 @@ async function applyPropertyRoleProposals(trx, { customerId, proposals = [] }) {
       // transaction (codex #3565 gh-r26). A same-house flip stamps nothing:
       // the settings, the new-sod record and the confirmation ledger all still
       // describe the home, like the lawn measurement above.
+      const PropertyPrefsStore = require('./property-preferences-store');
+      const flipPrefsState = !sameHomeFlip
+        ? await PropertyPrefsStore.preparePrimaryFlipPreferences(trx, customerId, {
+          oldPrimaryId: oldPrimary?.id || null,
+          newPrimaryId: newPrimary.id,
+        })
+        : null;
       if (!sameHomeFlip) await require('./customer-address-fanout').markSprinklerSettingsMoved(customerId, trx);
       await require('./customer-address-fanout').clearMovedHomeAccessOnAddressChange(customerId, formerHome, newPrimary, trx, { retirePrimaryProperty: false });
+      if (sameHomeFlip) {
+        await PropertyPrefsStore.foldSameAddressPromotionOverrides(trx, customerId, newPrimary.id);
+      } else if (flipPrefsState?.promotedOverrides) {
+        await PropertyPrefsStore.finishPrimaryFlipPreferences(trx, customerId, flipPrefsState);
+      }
       // The move marker just cleared the confirmation ledger. The promoted property's own reviewed lawn IS the
       // current home's area, so re-establish it for the weekly plan's gallons line at once (its own ledger entry —
       // codex #6498 r1 P2).

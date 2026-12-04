@@ -5781,7 +5781,8 @@ function blackoutPairError(updates) {
 // The sprinkler timer on file is settled here too (settleControllerTimer): it saves whole, only from a form rendered
 // against the current home, and only over the timer the form showed (`timerSeen`); its rejections come back in
 // `outcome.timerRejected`.
-async function writeAdminPreferences(customerId, updates, outcome = {}, { renderStamp = null, timerSeen = null } = {}) {
+async function writeAdminPreferences(customerId, updates, outcome = {}, { renderStamp = null, timerSeen = null, propertyId = null, adminUserId = null } = {}) {
+  const PropertyPrefsStore = require('../services/property-preferences-store');
   return db.transaction(async (trx) => {
     // Same advisory-lock key/order the portal PUT and the customer-edit
     // route's address sync already take on this customer — one shared lock
@@ -5798,9 +5799,38 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
       .first('id');
     if (!liveCustomer) return false;
 
+    const target = await PropertyPrefsStore.resolveTargetProperty(trx, customerId, propertyId);
+    if (target.error) {
+      outcome.targetError = target;
+      return true;
+    }
+
     const current = await trx('property_preferences')
       .where({ customer_id: customerId })
       .first();
+    if (target.isSecondary) {
+      const effectiveCurrent = await PropertyPrefsStore.readEffectiveSecondaryForUpdate(
+        trx,
+        customerId,
+        target.propertyId,
+        current || null,
+      );
+      const row = PREFS_IRRIGATION_INPUT_FIELDS.some((f) => f in updates)
+        ? { ...updates, irrigation_system: true }
+        : { ...updates };
+      outcome.timerRejected = settleControllerTimer(row, { fresh: true, stored: effectiveCurrent, seen: timerSeen });
+      if (SOD_PREFS_INPUT_FIELDS.some((f) => f in updates)) {
+        for (const f of SOD_PREFS_INPUT_FIELDS) delete row[f];
+        outcome.sodRejected = { field: 'sodLaidOn', message: 'New-sod holds are tracked on the primary property only.' };
+      }
+      outcome.written = Object.keys(row);
+      if (!outcome.written.length) return true;
+      await PropertyPrefsStore.writeSecondaryPreferences(trx, customerId, target.propertyId, row, {
+        primaryRow: current || null,
+        adminUserId,
+      });
+      return true;
+    }
     // Irrigation is ON by default (owner ruling 2026-08-27: no toggle);
     // ANY genuine irrigation-field edit — including a staff correction —
     // is the row working a system that exists, mirroring the portal
@@ -5843,6 +5873,27 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
     return true;
   });
 }
+
+router.get('/:id/property-preferences', requireAdmin, async (req, res, next) => {
+  try {
+    const customerId = req.params.id;
+    const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'waveguard_tier', 'monthly_rate');
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    const PropertyPrefsStore = require('../services/property-preferences-store');
+    const requestedPropertyId = req.query?.propertyId ? String(req.query.propertyId).trim() : null;
+    const effective = await PropertyPrefsStore.readEffectivePreferences(db, customerId, requestedPropertyId);
+    if (effective?.error) return res.status(effective.status || 400).json({ error: effective.error });
+    const awayWatchCustomer = AwayWatch.awayWatchLive() ? customer : null;
+    return res.json({
+      preferences: effective.prefs ? AwayWatch.awayWatchFieldsFor(awayWatchCustomer, effective.prefs) : null,
+      propertyId: effective.propertyId,
+      inherited: Boolean(effective.inherited),
+      isSecondary: Boolean(effective.isSecondary),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => {
   try {
@@ -5915,18 +5966,29 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
 
     // A missing or archived customer is a 404, not a foreign-key 500 on
     // the insert, and a stale tab must not edit a soft-deleted customer.
+    const requestedPropertyId = (req.body?.propertyId ?? req.query?.propertyId)
+      ? String(req.body?.propertyId ?? req.query?.propertyId).trim()
+      : null;
     const outcome = {};
-    if (!(await writeAdminPreferences(customerId, updates, outcome, { renderStamp: prefsRenderStamp(req.body), timerSeen: controllerTimerSeen(req.body) }))) {
+    if (!(await writeAdminPreferences(customerId, updates, outcome, {
+      renderStamp: prefsRenderStamp(req.body),
+      timerSeen: controllerTimerSeen(req.body),
+      propertyId: requestedPropertyId,
+      adminUserId: req.technicianId || null,
+    }))) {
       return res.status(404).json({ error: 'Customer not found' });
+    }
+    if (outcome.targetError) {
+      return res.status(outcome.targetError.status || 400).json({ error: outcome.targetError.error });
     }
     const nothingSaved = recordsRejectedWithNothingSaved(outcome, rejected);
     if (nothingSaved) {
       return res.status(400).json({ error: nothingSaved, rejected });
     }
 
-    const preferences = await db('property_preferences')
-      .where({ customer_id: customerId })
-      .first();
+    const PropertyPrefsStore = require('../services/property-preferences-store');
+    const effective = await PropertyPrefsStore.readEffectivePreferences(db, customerId, requestedPropertyId);
+    const preferences = effective?.prefs || null;
 
     const loggedFields = savedPrefFieldNames(updates, outcome);
     await recordAuditEvent({
@@ -5944,7 +6006,16 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
     logger.info(`[customers] property_preferences updated for ${customerId}: ${JSON.stringify({ fields: loggedFields })}`);
 
     res.json({ success: true, preferences: AwayWatch.awayWatchFieldsFor(awayWatchCustomer, preferences), saved: true, ...(rejected.length ? { rejected } : {}) });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err?.code === 'ACCESS_CODE_REJECTED') {
+      const camelField = err.field ? err.field.replace(/_([a-z])/g, (_, l) => l.toUpperCase()) : 'accessCode';
+      return res.status(err.status || 400).json({
+        error: err.message,
+        rejected: [{ field: camelField, message: err.message }],
+      });
+    }
+    next(err);
+  }
 });
 
 // GET /api/admin/customers/:id/new-sod — the read-only hold lines beside the

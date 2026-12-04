@@ -237,7 +237,13 @@ async function preferredDayConflict(service, conn, dateStr) {
 // for the same reason as the saved day. A person hears about it when no slot
 // fits (index.js standingConflict, needs-person-notice.js).
 async function customerBlackoutConflict(service, conn, dateStr) {
-  const row = await conn('property_preferences').where('customer_id', service.customer_id).first('blackout_start', 'blackout_end');
+  let row = null;
+  if (service.property_id) {
+    const effective = await require('../property-preferences-store').readEffectivePreferences(conn, service.customer_id, service.property_id);
+    row = effective && !effective.error ? effective.prefs : null;
+  } else {
+    row = await conn('property_preferences').where('customer_id', service.customer_id).first('blackout_start', 'blackout_end');
+  }
   const { normalizePreferences } = require('./preferences');
   const off = normalizePreferences(row, service.service_type).blackout;
   if (!off || !(dateStr >= off.start && dateStr <= off.end)) return null;
