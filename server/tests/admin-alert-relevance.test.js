@@ -761,11 +761,18 @@ describe('class rules', () => {
       ]) expect(classify(other)).toBeNull();
     });
 
-    test('new lead: an unowned manual quote handed off to the lead\'s phone after the bell closes it; a pre-bell one does not', async () => {
+    test('new lead: an unowned manual quote uses real handoff timestamps (latestHandoffAt), never bare sent_at', async () => {
       mockTables.leads = [lead({ phone: '+19415550199', estimate_id: null })];
-      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL }];
-      expect((await reasonFor(leadNote())).reason).toBeNull();
+      // Bare sent_at with no real handoff witness (suppressed resend) must not close the bell.
       mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: AFTER_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBeNull();
+      // Pre-bell delivery alone does not close it.
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, handed_off_at: BEFORE_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBeNull();
+      // Originally sent before the bell, then re-delivered or accepted after the bell -> closes.
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, handed_off_at: AFTER_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBe('Estimate was sent');
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, accept_witness_at: AFTER_BELL }];
       expect((await reasonFor(leadNote())).reason).toBe('Estimate was sent');
     });
 

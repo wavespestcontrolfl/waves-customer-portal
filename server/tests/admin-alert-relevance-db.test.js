@@ -1221,16 +1221,23 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       const draftBellB = await bell({ category: 'lead', link: '/admin/estimates', created_at: bellAt,
         metadata: { estimator_engine: true, callSid: callSidB, leadId: leadB.id } });
 
-      // Unowned manual estimate matching custA/leadA's phone after bellAt -> closes both bells.
-      await insert('estimates', { status: 'viewed', customer_id: null, customer_phone: phoneA, sent_at: after, estimate_data: delivered(after) });
+      // Unowned manual estimate originally sent before bellAt, then re-delivered after bellAt -> closes both bells.
+      await insert('estimates', { status: 'viewed', customer_id: null, customer_phone: phoneA, sent_at: mins(bellAt, -60), estimate_data: delivered(after) });
       // Estimate owned by another customer (even with phoneB) -> must NOT close custB/leadB's bells.
       await insert('estimates', { status: 'viewed', customer_id: other.id, customer_phone: phoneB, sent_at: after, estimate_data: delivered(after) });
+      // Suppressed resend on an unowned estimate (old delivery before bellAt + post-bell sent_at with no new delivery) -> must NOT close a new_lead bell.
+      const phoneC = '+15555558613';
+      const leadC = await insert('leads', { first_name: 'Prospect', phone: phoneC, status: 'new', customer_id: null });
+      const leadBellC = await bell({ category: 'new_lead', link: `/admin/leads?lead=${leadC.id}`, created_at: bellAt,
+        metadata: { triggerKey: 'new_lead', payload: { leadId: leadC.id } } });
+      await insert('estimates', { status: 'sent', customer_id: null, customer_phone: phoneC, sent_at: after, estimate_data: delivered(mins(bellAt, -60)) });
 
       await sweep();
       expect(await get(leadBellA.id)).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
       expect(await get(draftBellA.id)).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
       expect((await get(leadBellB.id)).done_at).toBeNull();
       expect((await get(draftBellB.id)).done_at).toBeNull();
+      expect((await get(leadBellC.id)).done_at).toBeNull();
     }, 30000);
   });
 });

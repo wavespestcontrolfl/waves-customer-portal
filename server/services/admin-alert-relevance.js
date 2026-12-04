@@ -609,18 +609,17 @@ async function loadLeadPhoneQuotes(rows, data, conn) {
     .filter((d) => !Number.isNaN(d.getTime()));
   if (!bellTimes.length) return;
   const earliestBellAt = new Date(Math.min(...bellTimes.map((d) => d.getTime())));
-  const { ESTIMATE_OWNER_SQL, handedOffWithin } = require('./call-commitments');
+  const { ESTIMATE_OWNER_SQL, HANDOFF_COLS, handedOffWithin, latestHandoffAt } = require('./call-commitments');
   const { phoneIdentitySql } = require('./sms-response-policy');
   const phoneQuotes = await handedOffWithin(
     conn('estimates')
       .whereNull('customer_id')
       .whereRaw(`(${ESTIMATE_OWNER_SQL} IS NULL AND ${phoneIdentitySql("BTRIM(COALESCE(estimates.customer_phone, ''))")} = ANY(?::text[]))`, [leadPhoneKeys]),
     earliestBellAt,
-  ).select('customer_phone', 'sent_at', 'accepted_at');
+  ).select('customer_phone', ...HANDOFF_COLS(conn));
   for (const r of phoneQuotes) {
     const key = canonicalPhoneKey(r.customer_phone);
-    const atRaw = r.sent_at || r.accepted_at;
-    const at = atRaw ? new Date(atRaw) : null;
+    const at = latestHandoffAt(r);
     if (!key || !at || Number.isNaN(at.getTime())) continue;
     const prev = data.leadPhoneQuotes.get(key);
     if (!prev || at > prev) data.leadPhoneQuotes.set(key, at);
