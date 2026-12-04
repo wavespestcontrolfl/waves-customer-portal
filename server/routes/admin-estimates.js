@@ -671,17 +671,92 @@ function scheduledSendReceipt(row) {
   return (Array.isArray(attempts) ? attempts : []).findLast((entry) => entry.scheduleReview?.scheduledAt === scheduledAt) || null;
 }
 
-function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, attachServiceGuideKey = '', productDocs = [], priorAttempts, scheduledAtIso }) {
+function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, attachServiceGuideKey = '', productDocs = [], customSmsText = null, priorAttempts, scheduledAtIso }) {
   if (idempotencyKey) return idempotencyKey;
   const hadPriorSlotCc = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.ccEmails?.length > 0);
   const hadPriorSlotPdf = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso
     && (entry.scheduleReview?.attachPdf === true || entry.scheduleReview?.reviewedMessages?.email?.pdfCopy === true));
   const hadPriorSlotGuide = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && !!entry.scheduleReview?.attachServiceGuideKey);
   const hadPriorSlotDocs = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.productDocs?.length > 0);
-  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || !!attachServiceGuideKey || hadPriorSlotGuide || productDocs.length > 0 || hadPriorSlotDocs) {
+  const hadPriorSlotCustomSms = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && !!entry.scheduleReview?.customSmsText);
+  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || !!attachServiceGuideKey || hadPriorSlotGuide || productDocs.length > 0 || hadPriorSlotDocs || !!customSmsText || hadPriorSlotCustomSms) {
     return crypto.randomUUID();
   }
   return null;
+}
+
+const CUSTOM_ESTIMATE_SMS_MAX_LENGTH = 480;
+
+// Validate an optional operator-edited SMS body on POST /api/admin/estimates/:id/send.
+// Keeps the estimate link mandatory so a customer never gets a linkless estimate text,
+// and caps length at 480 chars (<= 3 GSM-7 segments) to avoid runaway SMS spend.
+function parseCustomEstimateSms(rawCustomSms, sendMethod, estimate) {
+  if (rawCustomSms === undefined || rawCustomSms === null || sendMethod === 'email') {
+    return { ok: true, customSmsText: null, customSmsField: {}, binding: [] };
+  }
+  if (typeof rawCustomSms !== 'string') {
+    return { ok: false, status: 400, code: 'INVALID_CUSTOM_SMS', error: 'Custom text message must be plain text.' };
+  }
+  const text = rawCustomSms.trim();
+  if (!text) {
+    return { ok: false, status: 400, code: 'INVALID_CUSTOM_SMS', error: 'Custom text message cannot be empty.' };
+  }
+  if (text.length > CUSTOM_ESTIMATE_SMS_MAX_LENGTH) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_TOO_LONG',
+      error: `Custom text message must be ${CUSTOM_ESTIMATE_SMS_MAX_LENGTH} characters or fewer.`,
+    };
+  }
+  const longUrl = `https://portal.wavespestcontrol.com/estimate/${estimate.token}`;
+  const bareUrl = stripSmsUrlScheme(longUrl);
+  if (!text.includes(bareUrl) && !text.includes(longUrl)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_MISSING_LINK',
+      error: 'Custom text message must keep the estimate link so the customer can open it.',
+    };
+  }
+  if (!/\breply\s+stop\b/i.test(text)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_MISSING_OPT_OUT',
+      error: 'Custom text message must keep the "Reply STOP to opt out." disclosure.',
+    };
+  }
+  const { reentrySafetyClaimFinding } = require('../services/content/content-guardrails');
+  const complianceFinding = reentrySafetyClaimFinding(text);
+  if (complianceFinding) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_COMPLIANCE_BLOCKED',
+      error: complianceFinding.message || 'Custom text message contains prohibited treatment or safety wording.',
+    };
+  }
+  return { ok: true, customSmsText: text, customSmsField: { customSmsText: text }, binding: [{ customSmsText: text }] };
+}
+
+function assertValidCustomEstimateSms(body, sendMethod, estimate) {
+  const parsed = parseCustomEstimateSms(body?.customSmsText, sendMethod, estimate);
+  if (!parsed.ok) {
+    throw Object.assign(new Error(parsed.error), { statusCode: parsed.status, code: parsed.code });
+  }
+  return parsed;
+}
+
+function resolveEstimateSmsBody(options, { longUrl, smsViewUrl, currentSmsBody }) {
+  if (options.customSmsText) {
+    return String(options.customSmsText)
+      .split(longUrl).join(stripSmsUrlScheme(smsViewUrl))
+      .split(stripSmsUrlScheme(longUrl)).join(stripSmsUrlScheme(smsViewUrl));
+  }
+  return options.reviewedMessages
+    ? options.reviewedMessages.sms?.split(stripSmsUrlScheme(longUrl)).join(stripSmsUrlScheme(smsViewUrl))
+    : currentSmsBody;
 }
 
 async function resolveAvailableServiceGuides(estimate) {
@@ -2173,7 +2248,8 @@ async function sendEstimateHandler(req, res, next) {
       return res.status(400).json({ error: parsedDocsBinding.error, code: 'INVALID_PRODUCT_DOCS' });
     }
     const bindingDocs = parsedDocsBinding.items;
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...ccBinding]);
+    const { customSmsText, customSmsField, binding: customSmsBinding } = assertValidCustomEstimateSms(req.body, sendMethod, estimate);
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...customSmsBinding, ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2302,7 +2378,7 @@ async function sendEstimateHandler(req, res, next) {
         const lockedData = parseEstimateData(lockedRow?.estimate_data) || {};
         const priorAttempts = Array.isArray(lockedData.manualSendAttempts) ? lockedData.manualSendAttempts : [];
         const effectiveAttemptKey = scheduledAttemptKeyFor(idempotencyKey, {
-          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
+          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, customSmsText, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
         });
         const receipt = effectiveAttemptKey ? {
           key: effectiveAttemptKey, binding: attemptBinding, scheduleResult, channels: {},
@@ -2316,6 +2392,7 @@ async function sendEstimateHandler(req, res, next) {
             ...(attachPdf ? { attachPdf: true } : {}),
             ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
             ...(productDocs.length ? { productDocs } : {}),
+            ...customSmsField,
             ...ccField,
           },
         } : null;
@@ -2488,6 +2565,7 @@ async function sendEstimateHandler(req, res, next) {
           ...(attachPdf ? { attachPdf: true } : {}),
           ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
           ...(productDocs.length ? { productDocs } : {}),
+          ...customSmsField,
           ...ccField,
         },
       );
@@ -3907,9 +3985,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           // (estimate_updated, estimate_sent_move or estimate_sent), never to another template's.
           const smsTemplateKey = reviewedUpdatedText ? updatedWording.UPDATED_SMS_TEMPLATE_KEY : (unreviewedSms?.key || smsTemplate.key);
           if (!reviewedUpdatedText && !currentSmsBody) throw new Error(`SMS template ${smsTemplateKey} is missing or inactive`);
-          const smsBody = options.reviewedMessages
-            ? options.reviewedMessages.sms?.split(stripSmsUrlScheme(longUrl)).join(stripSmsUrlScheme(smsViewUrl))
-            : currentSmsBody;
+          const smsBody = resolveEstimateSmsBody(options, { longUrl, smsViewUrl, currentSmsBody });
           if (!smsBody) throw new Error('The reviewed text message is unavailable; nothing was sent');
           // EVERY claimed member of a grouped send, not only the anchor: a
           // county warning landing on a sibling before the provider call
@@ -7492,6 +7568,8 @@ router._internals = {
   operatorFirstVisitDiscountForEditSource,
   operatorSetupFeeWaiverForEditSource,
   prepareProductDocsBeforeSend,
+  parseCustomEstimateSms,
+  CUSTOM_ESTIMATE_SMS_MAX_LENGTH,
 };
 
 module.exports = router;
