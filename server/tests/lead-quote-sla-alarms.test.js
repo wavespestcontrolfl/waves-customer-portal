@@ -23,6 +23,7 @@ const {
   settleUnsentDraftQuotesAlarm,
   selectOverdueDigitalLeads,
   selectUnsentRecentDrafts,
+  selectUnquotedQualifiedCalls,
   composeLeadSpeedAlert,
   composeUnsentDraftsAlert,
   isWithinOfficeHoursET,
@@ -600,5 +601,295 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     expect(updates).toHaveLength(2);
     expect(updates[0].resolution.binds[0]).toContain('Replaced by a newer end-of-day draft quote summary');
     expect(updates[1].resolution.binds[0]).toBe('All listed draft quotes were sent or cleared');
+  });
+
+  test('selectUnquotedQualifiedCalls catches 48h qualified commercial/WDO/rodent calls and excludes vendor, short, booked, drafted, or delivered-quote calls', () => {
+    const now = new Date('2026-12-03T22:30:00Z'); // 5:30 PM ET
+    const callLeads = [
+      // Valid qualified commercial Pre-Slab call (26h ago, callback_task_created, no quote/visit) -> CAUGHT
+      {
+        id: 'call-preslab',
+        lead_type: 'inbound_call',
+        status: 'contacted',
+        is_qualified: true,
+        first_name: 'Marco',
+        last_name: 'Vega',
+        phone: '+19415550201',
+        twilio_call_sid: 'CA-preslab',
+        service_interest: 'Pre-Slab Termidor',
+        first_contact_at: '2026-12-02T20:30:00Z',
+        created_at: '2026-12-02T20:30:00Z',
+      },
+      // Valid qualified rodent call with ONLY a suppressed (un-delivered) estimate -> STILL CAUGHT
+      {
+        id: 'call-rodent',
+        lead_type: 'inbound_call',
+        status: 'contacted',
+        is_qualified: true,
+        customer_id: 'c-rodent',
+        first_name: 'Linda',
+        last_name: 'Price',
+        phone: '+19415550202',
+        twilio_call_sid: 'CA-rodent',
+        service_interest: 'Rodent Control',
+        first_contact_at: '2026-12-03T15:00:00Z',
+        created_at: '2026-12-03T15:00:00Z',
+      },
+      // Duplicate call from same person as call-rodent (older) -> deduped out
+      {
+        id: 'call-rodent-older',
+        lead_type: 'inbound_call',
+        status: 'contacted',
+        is_qualified: true,
+        customer_id: 'c-rodent',
+        first_name: 'Linda',
+        last_name: 'Price',
+        phone: '+19415550202',
+        twilio_call_sid: 'CA-rodent-2',
+        service_interest: 'Rodent Control',
+        first_contact_at: '2026-12-03T14:00:00Z',
+        created_at: '2026-12-03T14:00:00Z',
+      },
+      // Unqualified vendor message (is_qualified: null, ai_agent) -> EXCLUDED
+      {
+        id: 'call-vendor',
+        lead_type: 'inbound_call',
+        status: 'new',
+        is_qualified: null,
+        first_name: 'Pestmaster',
+        last_name: '',
+        phone: '+19415550203',
+        twilio_call_sid: 'CA-vendor',
+        service_interest: '',
+        first_contact_at: '2026-12-03T16:00:00Z',
+        created_at: '2026-12-03T16:00:00Z',
+      },
+      // Short hang-up (<30s) -> EXCLUDED
+      {
+        id: 'call-short',
+        lead_type: 'inbound_call',
+        status: 'contacted',
+        is_qualified: true,
+        first_name: 'Short',
+        last_name: 'Call',
+        phone: '+19415550204',
+        twilio_call_sid: 'CA-short',
+        service_interest: 'Pest Control',
+        first_contact_at: '2026-12-03T16:00:00Z',
+        created_at: '2026-12-03T16:00:00Z',
+      },
+      // Already has active draft quote -> EXCLUDED from calls (covered by draft list)
+      {
+        id: 'call-has-draft',
+        lead_type: 'inbound_call',
+        status: 'contacted',
+        is_qualified: true,
+        first_name: 'Has',
+        last_name: 'Draft',
+        phone: '+19415550205',
+        twilio_call_sid: 'CA-draft',
+        service_interest: 'Lawn Care',
+        first_contact_at: '2026-12-03T16:00:00Z',
+        created_at: '2026-12-03T16:00:00Z',
+      },
+      // Already has delivered quote -> EXCLUDED
+      {
+        id: 'call-quoted',
+        lead_type: 'inbound_call',
+        status: 'contacted',
+        is_qualified: true,
+        first_name: 'Already',
+        last_name: 'Quoted',
+        phone: '+19415550206',
+        twilio_call_sid: 'CA-quoted',
+        service_interest: 'General Pest',
+        first_contact_at: '2026-12-03T16:00:00Z',
+        created_at: '2026-12-03T16:00:00Z',
+      },
+      // Already booked live visit -> EXCLUDED
+      {
+        id: 'call-booked',
+        lead_type: 'inbound_call',
+        status: 'contacted',
+        is_qualified: true,
+        customer_id: 'c-booked-call',
+        first_name: 'Already',
+        last_name: 'Booked',
+        phone: '+19415550207',
+        twilio_call_sid: 'CA-booked',
+        service_interest: 'Waves Assessment',
+        first_contact_at: '2026-12-03T16:00:00Z',
+        created_at: '2026-12-03T16:00:00Z',
+      },
+      // Older than 48h -> EXCLUDED
+      {
+        id: 'call-old',
+        lead_type: 'inbound_call',
+        status: 'contacted',
+        is_qualified: true,
+        first_name: 'Too',
+        last_name: 'Old',
+        phone: '+19415550208',
+        twilio_call_sid: 'CA-old',
+        service_interest: 'WDO Inspection',
+        first_contact_at: '2026-12-01T20:00:00Z',
+        created_at: '2026-12-01T20:00:00Z',
+      },
+      // Too fresh (<15m) -> EXCLUDED
+      {
+        id: 'call-fresh',
+        lead_type: 'inbound_call',
+        status: 'new',
+        is_qualified: true,
+        first_name: 'Just',
+        last_name: 'Called',
+        phone: '+19415550209',
+        twilio_call_sid: 'CA-fresh',
+        service_interest: 'WDO Inspection',
+        first_contact_at: '2026-12-03T22:25:00Z',
+        created_at: '2026-12-03T22:25:00Z',
+      },
+    ];
+    const callLogBySid = new Map([
+      ['CA-preslab', { twilio_call_sid: 'CA-preslab', duration_seconds: 125, disposition: 'callback_task_created', answered_by: 'human', source: 'twilio' }],
+      ['CA-rodent', { twilio_call_sid: 'CA-rodent', duration_seconds: 127, disposition: 'technician_follow_up', answered_by: 'human', source: 'twilio' }],
+      ['CA-rodent-2', { twilio_call_sid: 'CA-rodent-2', duration_seconds: 60, disposition: 'callback_task_created', answered_by: 'human', source: 'twilio' }],
+      ['CA-vendor', { twilio_call_sid: 'CA-vendor', duration_seconds: 41, disposition: 'callback_task_created', answered_by: 'ai_agent', source: 'twilio' }],
+      ['CA-short', { twilio_call_sid: 'CA-short', duration_seconds: 18, disposition: 'callback_task_created', answered_by: 'human', source: 'twilio' }],
+      ['CA-draft', { twilio_call_sid: 'CA-draft', duration_seconds: 140, disposition: 'callback_task_created', answered_by: 'human', source: 'twilio' }],
+      ['CA-quoted', { twilio_call_sid: 'CA-quoted', duration_seconds: 210, disposition: 'estimate_send', answered_by: 'human', source: 'twilio' }],
+      ['CA-booked', { twilio_call_sid: 'CA-booked', duration_seconds: 154, disposition: 'callback_task_created', answered_by: 'human', source: 'twilio' }],
+    ]);
+    const activeDrafts = [
+      { id: 'est-draft-1', status: 'draft', customer_phone: '941-555-0205', created_at: '2026-12-03T16:10:00Z', archived_at: null },
+    ];
+    const laterSentEstimates = [
+      // Real delivery for call-quoted -> excludes call-quoted
+      { id: 'est-sent-1', status: 'sent', customer_phone: '+19415550206', created_at: '2026-12-03T16:15:00Z', sent_at: '2026-12-03T16:16:00Z', handed_off_at: '2026-12-03T16:16:00Z', archived_at: null },
+      // Suppressed send (no handed_off_at) for call-rodent -> MUST NOT exclude call-rodent!
+      { id: 'est-suppressed', status: 'sent', customer_id: 'c-rodent', created_at: '2026-12-03T15:10:00Z', sent_at: '2026-12-03T15:10:00Z', archived_at: null },
+    ];
+    const bookedByCustomer = new Map([
+      ['c-booked-call', [{ customer_id: 'c-booked-call', created_at: '2026-12-03T16:05:00Z' }]],
+    ]);
+
+    const picked = selectUnquotedQualifiedCalls(callLeads, {
+      now,
+      callLogBySid,
+      activeDrafts,
+      laterSentEstimates,
+      bookedByCustomer,
+    });
+    expect(picked.map((l) => l.id)).toEqual(['call-rodent', 'call-preslab']);
+
+    // Calls-only alert sanitizes forbidden tokens and links cleanly
+    const singleCallAlert = composeUnsentDraftsAlert([], [{
+      ...picked[0],
+      service_interest: 'ACT: pre_slab_termidor',
+    }]);
+    expect(singleCallAlert.spec.link).toBe('/admin/leads?lead=call-rodent');
+    expect(singleCallAlert.composed.headline).toBe('Estimates — 1 qualified call needs a quote');
+
+    // Combined drafts + calls alert stays within one EOD bell
+    const combinedAlert = composeUnsentDraftsAlert(
+      [{ id: 'd-1', customer_name: 'Sam T.', service_interest: 'Lawn Care', annual_total: 1200 }],
+      picked,
+    );
+    expect(combinedAlert.spec.link).toBe('/admin/estimates?filter=drafts');
+    expect(combinedAlert.composed.headline).toContain('1 draft + 2 unquoted calls ($1,200)');
+    expect(combinedAlert.detail).toContain('unquoted call');
+  });
+
+  test('runUnsentDraftQuotesAlarm includes unquoted calls in EOD bell and settleUnsentDraftQuotesAlarm requires real quote delivery or booking (not an unsent draft)', async () => {
+    const now = new Date('2026-12-03T22:30:00Z'); // 5:30 PM ET
+    const unquotedCall = {
+      id: 'lead-call-1',
+      lead_type: 'inbound_call',
+      status: 'contacted',
+      is_qualified: true,
+      customer_id: 'c-call-1',
+      first_name: 'Marco',
+      last_name: 'Vega',
+      phone: '+19415550299',
+      twilio_call_sid: 'CA-call-1',
+      service_interest: 'Pre-Slab Termidor',
+      first_contact_at: '2026-12-03T18:00:00Z',
+      created_at: '2026-12-03T18:00:00Z',
+    };
+    const connRun = makeFakeConn({
+      estimates: () => [],
+      leads: () => [unquotedCall],
+      call_log: () => [{ twilio_call_sid: 'CA-call-1', duration_seconds: 130, disposition: 'callback_task_created', answered_by: 'human', source: 'twilio' }],
+      scheduled_services: () => [],
+      notifications: () => [],
+    });
+    raiseAdminAlert.mockResolvedValueOnce({ id: 'notif-calls-only', suppressed: false });
+    const runRes = await runUnsentDraftQuotesAlarm({ now, conn: connRun, calendar: OPEN_CAL });
+    expect(runRes).toEqual({
+      skipped: false,
+      count: 1,
+      drafts: 0,
+      unquotedCalls: 1,
+      total: 0,
+      alerted: true,
+    });
+    expect(raiseAdminAlert).toHaveBeenCalledWith(
+      'alert',
+      expect.objectContaining({ area: 'Estimates', link: '/admin/leads?lead=lead-call-1' }),
+      expect.objectContaining({
+        dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-03`,
+        metadata: { unsent_draft_ids: [], total_dollars: 0, unquoted_call_lead_ids: ['lead-call-1'] },
+      }),
+    );
+
+    // Settle while ONLY an unsent draft or suppressed send exists -> MUST stay open!
+    const openUpdates = [];
+    const connStillOpen = makeFakeConn({
+      notifications: (op, state, patch) => {
+        if (op === 'select') {
+          return [{ id: 'n-call', metadata: { dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-03`, unsent_draft_ids: [], unquoted_call_lead_ids: ['lead-call-1'] } }];
+        }
+        if (op === 'update') { openUpdates.push(patch); return 1; }
+        return [];
+      },
+      leads: () => [unquotedCall],
+      call_log: () => [{ twilio_call_sid: 'CA-call-1', duration_seconds: 130, disposition: 'callback_task_created', answered_by: 'human', source: 'twilio' }],
+      estimates: () => [
+        // Unsent draft + suppressed send (no handed_off_at) -> neither settles the bell!
+        { id: 'est-unsent', status: 'draft', customer_id: 'c-call-1', created_at: '2026-12-03T23:00:00Z' },
+        { id: 'est-suppressed', status: 'sent', customer_id: 'c-call-1', sent_at: '2026-12-03T23:05:00Z', created_at: '2026-12-03T23:04:00Z' },
+      ],
+      scheduled_services: () => [],
+    });
+    const stayOpen = await settleUnsentDraftQuotesAlarm({ now: new Date('2026-12-03T23:15:00Z'), conn: connStillOpen });
+    expect(stayOpen).toEqual({ checked: 1, closed: 0 });
+    expect(openUpdates).toHaveLength(0);
+
+    // Settle once a genuinely delivered quote reaches the caller — including an older quote created days before the call!
+    const closedUpdates = [];
+    let settleEstimateState = null;
+    const connDelivered = makeFakeConn({
+      notifications: (op, state, patch) => {
+        if (op === 'select') {
+          return [{ id: 'n-call', metadata: { dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-03`, unsent_draft_ids: [], unquoted_call_lead_ids: ['lead-call-1'] } }];
+        }
+        if (op === 'update') { closedUpdates.push(patch); return 1; }
+        return [];
+      },
+      leads: () => [unquotedCall],
+      call_log: () => [{ twilio_call_sid: 'CA-call-1', duration_seconds: 130, disposition: 'callback_task_created', answered_by: 'human', source: 'twilio' }],
+      estimates: (op, state) => {
+        settleEstimateState = state;
+        return [
+          // Quote created 10 days BEFORE the call, delivered AFTER the call -> must settle!
+          { id: 'est-older-delivered', status: 'sent', customer_id: 'c-call-1', sent_at: '2026-12-03T23:20:00Z', handed_off_at: '2026-12-03T23:20:00Z', created_at: '2026-11-23T14:00:00Z' },
+        ];
+      },
+      scheduled_services: () => [],
+    });
+    const settled = await settleUnsentDraftQuotesAlarm({ now: new Date('2026-12-03T23:30:00Z'), conn: connDelivered });
+    expect(settled).toEqual({ checked: 1, closed: 1 });
+    expect(settleEstimateState.created_at).toBeUndefined();
+    expect(closedUpdates[0].resolution.binds[0]).toBe('All listed unquoted calls were quoted or closed');
   });
 });
