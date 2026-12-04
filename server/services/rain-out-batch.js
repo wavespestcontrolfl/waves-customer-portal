@@ -1605,10 +1605,15 @@ const STRICT_SERIES_STOP_CODES = new Set([
 ]);
 
 async function tryMoveSeriesStrict({ job, targetDateStr, newWindow, reasonCode, baseOpts, actorUserId, rebooker, conn, qualityDates, applySeriesEffectsFn }) {
+  let preview = null;
+  if (typeof rebooker?.previewSeriesMove === 'function') {
+    try {
+      preview = await rebooker.previewSeriesMove(job.id, targetDateStr, newWindow, { conn: conn || db });
+    } catch (err) {
+      return { ok: false, error: err.message || 'Series preview failed', code: err.code || 'SERIES_PREVIEW_FAILED' };
+    }
+  }
   try {
-    const preview = typeof rebooker?.previewSeriesMove === 'function'
-      ? await rebooker.previewSeriesMove(job.id, targetDateStr, newWindow, { conn: conn || db })
-      : null;
     const seriesRes = await rebooker.rescheduleSeries(job.id, targetDateStr, newWindow, reasonCode, 'admin', {
       ...baseOpts,
       sourceSurface: 'rain_out_batch',
@@ -1687,7 +1692,7 @@ async function assertCapabilitiesWithAddons(trx, techId, rows, addons) {
 async function reloadServiceForGuard(trx, service) {
   if (!service?.id) return service;
   const live = await trx('scheduled_services').where({ id: service.id }).forShare().first(
-    'id', 'technician_id', 'is_recurring', 'recurring_parent_id', 'service_type', 'service_id', 'service_key_snapshot',
+    'id', 'visit_id', 'technician_id', 'is_recurring', 'recurring_parent_id', 'service_type', 'service_id', 'service_key_snapshot',
     'customer_id', 'window_start', 'window_end', 'estimated_duration_minutes',
   );
   return live || service;
@@ -1735,7 +1740,7 @@ function guardMemberHours({ destination, service, anchorId, newWindow, nextVisit
 
 async function resolveMoveGuardService({ trx, service, hasExpectedSourceTech, expectedSourceTechId, anchorId, isCrossTech, isAssignmentTx }) {
   const pinExpected = hasExpectedSourceTech && String(service?.id || '') === String(anchorId);
-  if (!pinExpected && !(isCrossTech && isAssignmentTx) && !service?.window_start) return service;
+  if (!pinExpected && !(isCrossTech && isAssignmentTx) && !service?.window_start && service?.visit_id !== undefined) return service;
   return assertExpectedSourceTechInTrx(trx, service, pinExpected ? expectedSourceTechId : undefined, pinExpected);
 }
 
@@ -2879,16 +2884,35 @@ async function verifyGroupMembersRecovery({ conn, currentRow, target, plannedMem
   return { status: ok ? 'ok' : 'incomplete' };
 }
 
+async function markRecoveryIncomplete(conn, cleanBatchKey, id, claim, target, now, claimLeaseMs, message) {
+  const newDate = dateOnlyString(target.date) || '';
+  const newWindow = target.window ? { start: String(target.window.start).slice(0, 5), end: String(target.window.end).slice(0, 5) } : null;
+  await updateBatchStopRecord(conn, cleanBatchKey, id, {
+    state: 'incomplete',
+    mode: 'moved',
+    newDate,
+    newWindow,
+    needsAttention: { code: 'VISIT_MOVE_INCOMPLETE', message },
+    target,
+  }, { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now, claimLeaseMs });
+}
+
 async function resumeInProgressStop(id, claim, ctx) {
-  const { conn, cleanBatchKey, date, reasonCode, liveById, moveById, pickSet, loadStopByIdFn, loadGroupMembersFn, now, getNow } = ctx;
+  const { conn, cleanBatchKey, date, reasonCode, liveById, moveById, pickSet, loadStopByIdFn, loadGroupMembersFn, now, getNow, claimLeaseMs } = ctx;
   const readNow = typeof getNow === 'function' ? getNow : () => now;
   const reqMove = moveById.get(id);
   const liveOnSource = liveById.get(id);
   const currentRow = liveOnSource || await loadStopByIdFn(conn, id).catch(() => null);
-  // Check whether the stop (and EVERY originally planned grouped sibling)
-  // already reached the exact target BEFORE rerunning source-block checks; on
-  // transient lookup failure, keep the claim retryable rather than dropping notices.
-  if (currentRow && reqMove?.target && rowMatchesTarget(currentRow, reqMove.target, { matchTech: true })) {
+  // Check whether date/window already moved (and whether tech reassignment
+  // + EVERY planned grouped sibling finished) BEFORE source-block checks.
+  if (currentRow && reqMove?.target && rowMatchesTarget(currentRow, reqMove.target, { matchTech: false })) {
+    if (!rowMatchesTarget(currentRow, reqMove.target, { matchTech: true })) {
+      await markRecoveryIncomplete(
+        conn, cleanBatchKey, id, claim, reqMove.target, readNow(), claimLeaseMs,
+        'Move interrupted before technician reassignment finished — check Dispatch before texting.',
+      );
+      return { id, ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' };
+    }
     const groupCheck = await verifyGroupMembersRecovery({
       conn, currentRow, target: reqMove.target, plannedMembers: claim.existing?.plannedMembers,
       loadGroupMembersFn, loadStopByIdFn,
@@ -2897,7 +2921,10 @@ async function resumeInProgressStop(id, claim, ctx) {
       return { id, ok: false, retryable: true, reason: 'group_recheck_failed' };
     }
     if (groupCheck.status !== 'ok') {
-      await releaseBatchStopClaim(conn, cleanBatchKey, id, claim.raw);
+      await markRecoveryIncomplete(
+        conn, cleanBatchKey, id, claim, reqMove.target, readNow(), claimLeaseMs,
+        'Only part of this grouped stop finished moving — check Dispatch before texting.',
+      );
       return { id, ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' };
     }
     const moved = {

@@ -3807,6 +3807,7 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
       // 11) Carried grouped partner on a future series occurrence refuses mowing-day collision
       const prevWorkDays2 = process.env.GATE_TECH_WORK_DAYS;
       process.env.GATE_TECH_WORK_DAYS = 'true';
+      let carriedGuard;
       try {
         const carriedRebooker = {
           previewSeriesMove: jest.fn(async (_id, _d, _w, opts) => ({
@@ -3829,7 +3830,7 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
           conn: makeFakeConn(),
           deps: { rebooker: carriedRebooker, syncRescheduleReminder: async () => true, loadDayStops: async () => [seriesJob], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
         });
-        const carriedGuard = carriedRebooker.rescheduleSeries.mock.calls[0][5].moveGuard;
+        carriedGuard = carriedRebooker.rescheduleSeries.mock.calls[0][5].moveGuard;
         const makePartnerTrx = ({ mode = 'carried', folTechWorkDays = null, mowingDaysList = ['Wed'] } = {}) => {
           const rowsMap = {
             scheduled_services: [
@@ -3991,6 +3992,98 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
         },
       });
       expect(detachedRes.results[0]).toMatchObject({ id: 'svc-g-anchor', ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' });
+
+      // 13) Anchor's own visit_id partner with NULL status is retained by reloadServiceForGuard & blocks mowing day
+      const anchorWithPartner = makeStop({
+        id: 'svc-series-anchor', visit_id: 'vis-anchor', is_recurring: true, recurring_pattern: 'quarterly',
+        technician_id: 'tech-matt', scheduled_date: '2026-12-01', window_start: '09:00:00', window_end: '10:00:00',
+      });
+      await expect(carriedGuard({
+        trx: (tbl) => {
+          const nullStatusPartner = { ...makeStop({ id: 'svc-anch-lawn', visit_id: 'vis-anchor', service_type: 'Lawn Care Service', technician_id: 'tech-matt', scheduled_date: '2026-12-01', window_start: '10:00:00', window_end: '11:00:00' }), status: null };
+          const rowsMap = {
+            scheduled_services: [anchorWithPartner, nullStatusPartner],
+            technicians: [{ id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '17:00:00' }],
+            technician_absences: [],
+            scheduled_service_addons: [],
+            technician_capabilities: [],
+            property_preferences: [{ customer_id: 'cust-1', mowing_days: ['Wed'], preferred_day: null }],
+          };
+          const rows = rowsMap[tbl] || [];
+          let filtered = rows;
+          const q = {
+            where: (cond) => { if (cond?.id != null) filtered = rows.filter((r) => String(r.id) === String(cond.id)); return q; },
+            whereIn: (col, vals) => {
+              if ((col === 'id' || col === 'visit_id') && Array.isArray(vals)) {
+                const set = new Set(vals.map(String));
+                filtered = rows.filter((r) => set.has(String(r[col])));
+              }
+              return q;
+            },
+            whereNot: () => q, whereNull: () => q, whereNotNull: () => q, whereRaw: () => q, orWhereIn: () => q, forShare: () => q,
+            select: async () => filtered,
+            first: async () => filtered[0] || null,
+          };
+          return q;
+        },
+        technicianId: 'tech-matt',
+        // Simulate caller passing a thin service row without visit_id so reloadServiceForGuard must restore visit_id!
+        service: { id: 'svc-series-anchor', customer_id: 'cust-1', technician_id: 'tech-matt' },
+        nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+      })).rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED' });
+
+      // Transient previewSeriesMove failure returns SERIES_PREVIEW_FAILED without single fallback
+      const prevErrRebooker = {
+        previewSeriesMove: jest.fn(async () => { throw new Error('preview db timeout'); }),
+        rescheduleSeries: jest.fn(),
+        reschedule: jest.fn(),
+      };
+      const prevErrCommit = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-preview-err',
+        moves: [{ serviceId: 'svc-series-anchor', target: { date: '2026-12-02', window: { start: '09:00', end: '10:00' } } }],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: { rebooker: prevErrRebooker, syncRescheduleReminder: async () => true, loadDayStops: async () => [seriesJob], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+      });
+      expect(prevErrRebooker.rescheduleSeries).not.toHaveBeenCalled();
+      expect(prevErrRebooker.reschedule).not.toHaveBeenCalled();
+      expect(prevErrCommit.results[0]).toMatchObject({ ok: false, reason: 'SERIES_PREVIEW_FAILED' });
+
+      // Interrupted cross-tech future-date move (date/window moved, still on old tech-adam) marks claim incomplete (not alreadyMoved)
+      const splitTechConn = makeFakeConn();
+      const splitTechKey = RainOutBatch.stopClaimKey('batch-split-tech', 'svc-split-tech');
+      splitTechConn._settings.set(splitTechKey, JSON.stringify({
+        state: 'in_progress',
+        batchKey: 'batch-split-tech',
+        serviceId: 'svc-split-tech',
+        leaseToken: 'dead-worker-split',
+        leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+        at: new Date(MID_MORNING_ET.getTime() - 120_000).toISOString(),
+      }));
+      const splitTechRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-split-tech',
+        moves: [{ serviceId: 'svc-split-tech', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt' } }],
+        notifyCustomer: true,
+        now: MID_MORNING_ET,
+        conn: splitTechConn,
+        deps: {
+          rebooker: { reschedule: jest.fn(), rescheduleSeries: jest.fn() },
+          rainOut: { sendMovedSms: sendSmsCrashMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+          loadDayStops: async () => [],
+          loadStopById: async () => makeStop({ id: 'svc-split-tech', visit_id: 'vis-split', technician_id: 'tech-adam', scheduled_date: '2026-12-02', window_start: '10:00:00' }),
+          loadGroupMembers: async () => [],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(splitTechRes.results[0]).toMatchObject({ id: 'svc-split-tech', ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' });
+      expect(JSON.parse(splitTechConn._settings.get(splitTechKey)).state).toBe('incomplete');
     } finally {
       if (prevShift === undefined) delete process.env.GATE_TECH_SHIFT_HOURS;
       else process.env.GATE_TECH_SHIFT_HOURS = prevShift;
