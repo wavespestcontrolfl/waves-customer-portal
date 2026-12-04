@@ -114,9 +114,33 @@ describe('Method A concrete-anchor light match', () => {
     expect(res.meta.coveragePct).toBeGreaterThan(20);
     // Cool blue sidewalk needs higher R gain than B gain to warm back to daylight
     expect(res.meta.gains[0]).toBeGreaterThan(res.meta.gains[2]);
+    expect(res.meta.version).toBe('method_a_v2');
     const outMeta = await sharp(res.buffer).metadata();
     expect(outMeta.format).toBe('jpeg');
     expect(outMeta.width).toBe(240);
+  });
+
+  test('clamps per-channel tint divergence tightly while preserving full exposure leveling (method_a_v2)', () => {
+    const cases = [
+      // Very warm sunlit concrete (previously caused -30% red / cool blue cast)
+      { medLin: [0.78, 0.70, 0.45], wetGuard: false },
+      // Shaded warm concrete in split light (previously caused +25% green / +45% blue shift)
+      { medLin: [0.30, 0.24, 0.16], wetGuard: false },
+      // Very cool blue overcast shadow
+      { medLin: [0.16, 0.22, 0.32], wetGuard: false },
+    ];
+    for (const anchor of cases) {
+      const { gR, gG, gB, expGain } = lightMatch.computeMethodAGains(anchor);
+      const minG = Math.min(gR, gG, gB);
+      const maxG = Math.max(gR, gG, gB);
+      // Max channel spread stays <= 8.5% so grass/concrete never shift noticeably blue or fake green
+      expect(maxG / minG).toBeLessThanOrEqual(1.085);
+      // Green channel stays within +-3% of neutral exposure gain (never paints weak turf artificially green)
+      expect(Math.abs((gG / expGain) - 1)).toBeLessThanOrEqual(0.03);
+    }
+    // Exposure leveling still spans the full 0.80..1.24x range across bright sun vs dark shade
+    expect(lightMatch.computeMethodAGains({ medLin: [0.82, 0.80, 0.78], wetGuard: false }).expGain).toBe(0.8);
+    expect(lightMatch.computeMethodAGains({ medLin: [0.18, 0.18, 0.18], wetGuard: false }).expGain).toBe(1.24);
   });
 
   test('abstains cleanly on pure green turf or smooth dormant tan turf with no hardscape', async () => {
