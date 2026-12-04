@@ -161,6 +161,9 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/intelligence-bar/threads/:id` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/threads/latest` | admin-intelligence-bar |
 | GET | `/api/admin/inventory` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/inventory/red-tags` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/inventory/red-tags/code/:code` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/red-tags/code/:code/pull` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/restock-requests` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/stats` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/waveguard-forecast` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |

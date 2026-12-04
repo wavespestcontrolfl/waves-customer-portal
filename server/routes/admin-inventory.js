@@ -48,7 +48,8 @@ const STAFF_INVENTORY_REQUEST = (req) => {
     // projection on GET / (codex P0). Techs use /tech/protocols for
     // protocol reference.
     return p === '/' || p === '/stats' || p === '/waveguard-forecast'
-      || p === '/unit-review' || p === '/restock-requests';
+      || p === '/unit-review' || p === '/restock-requests'
+      || p === '/red-tags' || /^\/red-tags\/code\/[^/]+$/.test(p);
     // NOTE: /restock-requests/:id/order-evidence (adapter checkout
     // screenshots — billing account, totals) is owner-only, like every
     // other cost-bearing read here; the tab shows its button to admins only.
@@ -59,7 +60,8 @@ const STAFF_INVENTORY_REQUEST = (req) => {
   return /^\/[^/]+\/adjust$/.test(p)
     || /^\/waveguard-forecast\/[^/]+\/restock-request$/.test(p)
     || /^\/restock-requests\/[^/]+\/action$/.test(p)
-    || /^\/unit-review\/[^/]+\/fix$/.test(p);
+    || /^\/unit-review\/[^/]+\/fix$/.test(p)
+    || (req.method === 'POST' && /^\/red-tags\/code\/[^/]+\/pull$/.test(p));
 };
 router.use((req, res, next) => (
   STAFF_INVENTORY_REQUEST(req) ? next() : requireAdmin(req, res, next)
@@ -4409,6 +4411,52 @@ router.post('/ai-price-lookup/bulk', async (req, res, next) => {
       queued: unpriced.length,
       products: unpriced.map(p => ({ id: p.id, name: p.name, containerSize: p.container_size })),
     });
+  } catch (err) { next(err); }
+});
+
+const redTags = require('../services/procurement/red-tags');
+const redTagActor = (req) => ({
+  techRole: req.techRole,
+  technicianId: req.technicianId || null,
+  name: req.technician?.name || req.adminUser?.name || null,
+});
+
+router.get('/red-tags', async (req, res, next) => {
+  try {
+    const tags = await redTags.listRedTags({
+      actor: redTagActor(req),
+      includeInactive: req.query.includeInactive === 'true',
+      technicianId: req.query.technicianId || null,
+    });
+    res.json({ tags });
+  } catch (err) { next(err); }
+});
+
+router.get('/red-tags/code/:code', async (req, res, next) => {
+  try {
+    res.json(await redTags.getRedTagByCode({ tagCode: req.params.code, actor: redTagActor(req) }));
+  } catch (err) { next(err); }
+});
+
+router.post('/red-tags/code/:code/pull', async (req, res, next) => {
+  try {
+    res.json(await redTags.pullRedTag({
+      tagCode: req.params.code,
+      actor: redTagActor(req),
+      confirmCooldown: req.body?.confirmCooldown === true,
+    }));
+  } catch (err) { next(err); }
+});
+
+router.post('/red-tags', requireAdmin, async (req, res, next) => {
+  try {
+    res.status(201).json({ tag: await redTags.createRedTag({ input: req.body || {} }) });
+  } catch (err) { next(err); }
+});
+
+router.patch('/red-tags/:id', requireAdmin, async (req, res, next) => {
+  try {
+    res.json({ tag: await redTags.updateRedTag({ id: req.params.id, input: req.body || {} }) });
   } catch (err) { next(err); }
 });
 

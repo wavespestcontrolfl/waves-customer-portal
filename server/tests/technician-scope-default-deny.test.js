@@ -93,6 +93,12 @@ describe('matcher', () => {
     ['GET', '/api/admin/inventory/waveguard-forecast', true],
     ['GET', '/api/admin/inventory/restock-requests', true],
     ['POST', '/api/admin/inventory/waveguard-forecast/11111111-2222-4333-8444-555555555555/restock-request', true],
+    // Red-Tag Two-Bin truck spares (owner 2026-12-03): techs list/inspect own truck tags and confirm pulls via POST; admin creates/edits.
+    ['GET', '/api/admin/inventory/red-tags', true],
+    ['GET', '/api/admin/inventory/red-tags/code/T2-CROSSCHECK-1', true],
+    ['POST', '/api/admin/inventory/red-tags/code/T2-CROSSCHECK-1/pull', true],
+    ['POST', '/api/admin/inventory/red-tags', false],
+    ['PATCH', '/api/admin/inventory/red-tags/11111111-2222-4333-8444-555555555555', false],
     ['GET', '/api/admin/inventory/vendors', false],
     ['GET', '/api/admin/inventory/price-history/11111111-2222-4333-8444-555555555555', false],
     ['GET', '/api/admin/inventory/price-sync/vendors', false],

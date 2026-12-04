@@ -235,6 +235,12 @@ const TECHNICIAN_ALLOW_LIST = [
   // vehicle assigned to req.technicianId), never from the body. Marking a tool
   // lost or retired stays an admin write on the alert.
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
+  // Red-Tag Two-Bin truck spares (owner 2026-12-03): a technician lists and
+  // inspects only red tags assigned to their own truck (pricing fields
+  // stripped) and confirms pulling an opened spare via POST. Creating or
+  // editing/re-arming red tags stays requireAdmin.
+  { bucket: 'own-truck', methods: READ, pattern: /^\/api\/admin\/inventory\/red-tags(\/code\/[^/]+)?$/ },
+  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/red-tags\/code\/[^/]+\/pull$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];
