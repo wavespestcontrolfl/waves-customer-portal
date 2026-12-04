@@ -1,5 +1,5 @@
 const { buildWateringInstruction } = require('../services/service-report/lawn-watering-instruction');
-const { shortWateringText, shortForecastSentence, morningWindowPhrase } = require('../services/service-report/lawn-watering-short-text');
+const { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText } = require('../services/service-report/lawn-watering-short-text');
 const { parseETDateTime } = require('../utils/datetime-et');
 const { countSegments } = require('../services/messaging/segment-counter');
 const { PURPOSE_POLICY } = require('../services/messaging/policy');
@@ -297,5 +297,121 @@ describe('morningWindowPhrase', () => {
     ['no completion time', { state: 'water_in', waterInBy: '2026-11-13T19:00:00.000Z' }, inPhaseIII],
   ])('%s returns null', (_name, instruction, policyAt) => {
     expect(morningWindowPhrase(instruction, policyAt)).toBeNull();
+  });
+
+  test('minStartMs skips morning windows before a rain checkpoint and picks the next lawful morning', () => {
+    const instr = at('2026-11-12T14:00', '2026-11-14T15:00');
+    // Rain checkpoint is Fri 6 PM -> Fri 12:01-4 AM already passed, so pick Sat morning
+    expect(morningWindowPhrase(instr, inPhaseIII, { minStartMs: parseETDateTime('2026-11-13T18:00').getTime() }))
+      .toBe('Sat morning between 12:01 and 4 AM');
+    // Rain checkpoint is Fri 6 AM, deadline Fri 12 PM -> no lawful Phase III morning window fits after checkpoint
+    const shortInstr = at('2026-11-12T14:00', '2026-11-13T12:00');
+    expect(morningWindowPhrase(shortInstr, inPhaseIII, { minStartMs: parseETDateTime('2026-11-13T06:00').getTime() }))
+      .toBeNull();
+  });
+});
+
+describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
+  const base = { state: 'water_in', waterInByLabel: 'Fri 12 PM', waterInInches: 0.25, amountOnly: true };
+  const EARLY = 'Fri morning between 12:01 and 4 AM';
+  const SIX_AM = 'Fri morning at 6 AM';
+
+  test('renders natural tech-voice text with keep-off line FIRST and 1-segment GSM-7 for standard granular visit', () => {
+    const body = humanWateringText(base, {
+      morningWindow: EARLY,
+      techFirstName: 'Matt Schwab',
+      reentryRule: 'watered_in_and_dry',
+    });
+    expect(body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (12:01-4 AM, ok on an off day).");
+    const seg = countSegments(body);
+    expect(seg.encoding).toBe('GSM_7');
+    expect(seg.segmentCount).toBe(1);
+  });
+
+  test('renders portal measured minutes and mixed spray/rotor minutes naturally', () => {
+    const measured = humanWateringText(
+      { ...base, amountOnly: false, minutes: { measured: 20 } },
+      { morningWindow: EARLY, techFirstName: 'Matt', reentryRule: 'watered_in_and_dry' },
+    );
+    expect(measured).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Run about 20 min per zone Fri morning (12:01-4 AM, ok on an off day).");
+    expect(countSegments(measured).encoding).toBe('GSM_7');
+
+    const mixed = humanWateringText(
+      { ...base, amountOnly: false, minutes: { spray: 15, rotor: 40 } },
+      { morningWindow: SIX_AM, techFirstName: 'Adam', reentryRule: 'watered_in_and_dry' },
+    );
+    expect(mixed).toBe("Hey, it's Adam with Waves. Keep people and pets off the lawn until it's watered in and dry. Run Fri morning at 6 AM (ok on an off day): spray zones about 15 min, rotors about 40 min.");
+    expect(countSegments(mixed).segmentCount).toBeLessThanOrEqual(2);
+  });
+
+  test('24h hold with drying requirement keeps BOTH conditions ("and it\'s dry") and keep-off line first', () => {
+    const held = {
+      ...base,
+      state: 'hold_then_water_in',
+      holdUntil: '2026-12-04T20:00:00.000Z',
+      holdUntilLabel: 'Fri 3 PM',
+      holdUntilPlanLabel: 'Fri 3 PM and the spray has dried',
+      waterInByLabel: 'Sat 3 PM',
+    };
+    const body = humanWateringText(held, {
+      morningWindow: 'Sat morning between 12:01 and 4 AM',
+      techFirstName: 'Matt',
+      reentryRule: 'watered_in_and_dry',
+    });
+    expect(body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Hold off watering until Fri 3 PM and it's dry, then run about 1/4 inch Sat morning (12:01-4 AM, ok on an off day).");
+    expect(countSegments(body).segmentCount).toBe(2);
+  });
+
+  test('spray-only hold and no-change render cleanly within 1 segment', () => {
+    const hold = { state: 'hold', holdUntil: '2026-11-13T18:00:00.000Z', holdUntilLabel: 'Fri 1 PM' };
+    expect(humanWateringText(hold, { techFirstName: 'Matt', reentryRule: 'dry' }))
+      .toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's dry, and hold off watering until Fri 1 PM.");
+    expect(humanWateringText({ state: 'none' }, { techFirstName: 'Matt', reentryRule: 'dry' }))
+      .toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's dry. No watering change today - keep your normal schedule.");
+  });
+
+  test('fails closed on unknown/default reentry rule (never invents a weaker condition)', () => {
+    for (const rule of ['default', null, undefined, 'custom']) {
+      const body = humanWateringText(base, { morningWindow: EARLY, techFirstName: 'Matt', reentryRule: rule });
+      expect(body).not.toMatch(/Keep people and pets off/i);
+      expect(body).toBe("Hey, it's Matt with Waves. Run about 1/4 inch Fri morning (12:01-4 AM, ok on an off day).");
+    }
+  });
+
+  test('non-GSM-7 or missing tech names fall back to "Hey, it\'s Waves." so encoding stays GSM-7', () => {
+    for (const bad of ['José', 'Matt🌿', '', null, undefined, 'A'.repeat(25)]) {
+      const body = humanWateringText(base, { morningWindow: EARLY, techFirstName: bad, reentryRule: 'dry' });
+      expect(body.startsWith("Hey, it's Waves. ")).toBe(true);
+      expect(countSegments(body).encoding).toBe('GSM_7');
+    }
+  });
+
+  test('never contains banned safety/evening/non-GSM-7 words and trims long shapes to <= 2 segments without dropping hold or keep-off', () => {
+    const complex = {
+      state: 'hold_then_water_in',
+      completedAt: '2026-11-12T23:00:00.000Z',
+      holdUntil: '2026-11-13T20:00:00.000Z',
+      holdUntilLabel: 'Fri 3 PM',
+      holdUntilPlanLabel: 'Fri 3 PM and the spray has dried',
+      waterInByLabel: 'Sat 3 PM',
+      waterInInches: 0.25,
+      amountOnly: false,
+      minutes: { spray: 15, rotor: 40 },
+      later: { waterInInches: 0.5, waterInBy: '2026-11-19T23:00:00.000Z' },
+      forecast: { inches: 0.5, checkpointLabel: 'Sat 9 AM', afterHold: true },
+    };
+    const body = humanWateringText(complex, {
+      morningWindow: 'Sat morning between 12:01 and 4 AM',
+      techFirstName: 'Matt',
+      reentryRule: 'watered_in_and_dry',
+      forecastLine: 'About 1/2 inch of rain is forecast...',
+    });
+    expect(body).not.toBeNull();
+    expect(body).toContain("Keep people and pets off the lawn until it's watered in and dry.");
+    expect(body).toContain("Hold off watering until Fri 3 PM and it's dry");
+    expect(body).not.toMatch(/\bsafe\b|pet-safe|\bkids\b|8 PM|midnight|\u2014|\u2019/i);
+    const { encoding, segmentCount } = countSegments(body);
+    expect(encoding).toBe('GSM_7');
+    expect(segmentCount).toBeLessThanOrEqual(PURPOSE_POLICY.lawn_watering_instruction.maxSegments);
   });
 });
