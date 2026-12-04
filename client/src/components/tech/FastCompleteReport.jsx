@@ -190,7 +190,7 @@ const NOTE_PHOTO_ERRORS = {
   photo_not_found: 'That photo is no longer on this visit.',
 };
 
-export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold }) {
+export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold, nudgeText = null, captionPresets = [] }) {
   const [describing, setDescribing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(null);
@@ -232,6 +232,8 @@ export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFa
         addLockedWhileEditing
         onAdd={onAdd}
         onEditingChange={setDescribing}
+        nudgeText={nudgeText}
+        captionPresets={captionPresets}
         onCaption={(index, caption) => {
           const photo = photos[index];
           return change(photo, { method: 'PATCH', body: JSON.stringify({ caption }) }, (list, answer) => list.map((each) => (

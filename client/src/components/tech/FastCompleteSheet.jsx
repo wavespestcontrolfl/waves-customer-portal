@@ -96,6 +96,7 @@ import {
   pestActivityMissingHold, pestActivityRated, pestCompletionActivityFields, pestStarterNotes, pestWriterActivityFields,
   stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
+import { resolveVisitPhotoPrompt } from '../../lib/service-photo-presets';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import TechServicePhotosModal from './TechServicePhotosModal';
@@ -2619,6 +2620,7 @@ function VisitStep({
   stationServicedCount = 0, baitAutoAdded = false,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
+  const photoPrompt = useMemo(() => resolveVisitPhotoPrompt(service, ctx, form), [service, ctx, form]);
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
   const [productsOpen, setProductsOpen] = useState(() => Boolean(ctx.protocolSeeded || ctx.pickerProducts?.length));
   useEffect(() => {
@@ -2702,6 +2704,8 @@ function VisitStep({
                 onChanged={onPhotosChanged}
                 onRetry={onPhotosChanged}
                 onHold={onPhotoHold}
+                nudgeText={photoPrompt.nudgeText}
+                captionPresets={photoPrompt.presets}
               />
             ) : null}
           </VisitNote>

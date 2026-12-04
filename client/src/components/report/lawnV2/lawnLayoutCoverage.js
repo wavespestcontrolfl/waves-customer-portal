@@ -43,6 +43,7 @@ export const STANDARD_BODY_COVERAGE = Object.freeze({
   LawnAssessmentCard: { how: 'unreachable', note: 'needs !data.reportV2' },
   LawnMowingHeight: { how: 'unreachable', note: 'needs !data.reportV2' },
   TreeShrubReportV2Section: { how: 'unreachable', note: 'tree & shrub line only' },
+  LiveServicePhotosCard: { how: 'unreachable', note: 'needs !data.reportV2 && !isLawnReport' },
   RecommendationsSection: { how: 'slot', key: 'recommendations' },
   AppliedProductsSection: { how: 'slot', key: 'products' },
   ReferralCard: { how: 'slot', key: 'referral' },
@@ -60,5 +61,5 @@ export const STANDARD_BODY_COVERAGE = Object.freeze({
   'host:div#map': { how: 'unreachable', note: 'needs !isV2LeadLayout (the traced map is $tracedMapMount)' },
   ServiceCoverageCard: { how: 'unreachable', note: 'needs !isV2LeadLayout (the traced map is $tracedMapMount)' },
   ServiceHighlightsSection: { how: 'slot', key: 'highlights' },
-  'host:section#photos': { how: 'unreachable', note: 'needs !data.reportV2' },
+  BottomFieldPhotosCard: { how: 'unreachable', note: 'needs !data.reportV2' },
 });

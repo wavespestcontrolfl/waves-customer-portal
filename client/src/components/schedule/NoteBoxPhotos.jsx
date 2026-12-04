@@ -38,6 +38,8 @@ export default function NoteBoxPhotos({
   summaryLabel,
   onSummary,
   onAddSummaryToNotes,
+  nudgeText = null,
+  captionPresets = [],
 }) {
   // The open description: which photo, and a session count that remounts
   // its editor (and the editor's own mic) for every photo opened.
@@ -112,6 +114,7 @@ export default function NoteBoxPhotos({
           palette={palette}
           button={button}
           dictationServiceId={dictationServiceId}
+          captionPresets={captionPresets}
           onSave={(caption) => {
             const saved = onCaption(editing, caption);
             if (saved && typeof saved.then === 'function') {
@@ -135,6 +138,7 @@ export default function NoteBoxPhotos({
         onAdd={onAdd}
         onDescribeWithAi={onDescribeWithAi}
         describing={describing}
+        nudgeText={nudgeText}
       />
       {describeError && <div style={{ fontSize: 14, color: palette.danger }}>{describeError}</div>}
 
@@ -153,6 +157,36 @@ export default function NoteBoxPhotos({
   );
 }
 
+function CaptionPresetChips({ presets, draft, disabled, button, palette, onPick }) {
+  if (!Array.isArray(presets) || !presets.length) return null;
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Quick photo descriptions">
+      {presets.map((preset) => {
+        const active = draft.trim() === preset;
+        return (
+          <button
+            key={preset}
+            type="button"
+            data-testid="photo-caption-preset"
+            disabled={disabled}
+            onClick={() => onPick(preset)}
+            style={{
+              ...button,
+              padding: '6px 12px',
+              fontSize: 14,
+              background: active ? palette.text : palette.card,
+              color: active ? palette.card : palette.text,
+              borderColor: active ? palette.text : palette.border,
+            }}
+          >
+            {preset}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 // One photo's description, with its own mic: the editor mounts for that
 // photo and unmounts when it closes or another photo opens, so the
 // dictation hook's own unmount ends the session. A recording stops without
@@ -162,7 +196,7 @@ export default function NoteBoxPhotos({
 // editor locks: nothing changes a caption the report request already read.
 // `micBusy`: the notes mic is recording or transcribing, and one microphone
 // records at a time (an upload recording would hear both).
-function CaptionEditor({ index, initial, disabled, micBusy, palette, button, dictationServiceId, onSave, onCancel }) {
+function CaptionEditor({ index, initial, disabled, micBusy, palette, button, dictationServiceId, captionPresets, onSave, onCancel }) {
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -256,6 +290,7 @@ function CaptionEditor({ index, initial, disabled, micBusy, palette, button, dic
           )}
         </span>
       </label>
+      <CaptionPresetChips presets={captionPresets} draft={draft} disabled={locked} button={button} palette={palette} onPick={setDraft} />
       <div style={{ display: 'flex', gap: 8 }}>
         <button type="button" onClick={save} disabled={saveOff} style={{ ...button, opacity: saveOff ? 0.5 : 1, background: palette.text, color: palette.card, borderColor: palette.text }}>
           {saveLabel}
@@ -369,7 +404,7 @@ function PhotoSummary({ summary, label, disabled, palette, button, onSummary, on
 
 // The notes box's photo actions: Add photo (up to the visit's limit),
 // "Describe with AI" once there are photos, and the tap-to-describe hint.
-function PhotoActions({ count, max, disabled, editing, addLocked, button, palette, onAdd, onDescribeWithAi, describing }) {
+function PhotoActions({ count, max, disabled, editing, addLocked, button, palette, onAdd, onDescribeWithAi, describing, nudgeText = null }) {
   const limited = Number.isFinite(max);
   const addOff = disabled || addLocked || (limited && count >= max);
   const describeOff = disabled || describing;
@@ -388,6 +423,11 @@ function PhotoActions({ count, max, disabled, editing, addLocked, button, palett
         >
           {describing ? 'Describing…' : 'Describe with AI'}
         </button>
+      )}
+      {count === 0 && !editing && nudgeText && (
+        <span data-testid="photo-nudge-hint" style={{ fontSize: 14, lineHeight: 1.4, color: palette.muted }}>
+          {nudgeText}
+        </span>
       )}
       {count > 0 && !editing && <span style={{ fontSize: 14, color: palette.muted }}>Tap a photo to describe it</span>}
     </div>
