@@ -675,6 +675,7 @@ async function mergePendingClarify(trx, existing, { askable, firstName, linkage 
         ...(askable.includes('bedroom_count') && linkage.estimateId ? { bedroom_estimate_id: String(linkage.estimateId) } : {}),
         source: linkage.source,
         channel_provenance: linkage.channelProvenance || null,
+        refreshed_at: new Date().toISOString(),
       }),
     });
   // 0 rows = the claim landed first; the caller must NOT report a merge

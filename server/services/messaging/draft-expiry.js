@@ -10,8 +10,9 @@
  *   2. The draft is older than `maxAgeHours` (default 48h).
  *
  * Positive inbound evidence (`md.sms_log_id IS NOT NULL` + `inb.direction = 'inbound'`)
- * guarantees outbound writers (estimate clarification, Agent Ops follow-ups, campaigns)
- * are never touched even though DB `draft_trigger` defaults to 'inbound'.
+ * or explicit AI queue intents (`md.sms_log_id IS NULL` + `intent IN ('estimate_clarify', 'photo_triage')`,
+ * honoring `flags.refreshed_at` set by `mergePendingClarify`) guarantees deterministic
+ * appointment/visit-hold/campaign drafts are never touched even though DB `draft_trigger` defaults to 'inbound'.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -68,17 +69,31 @@ async function expireStaleMessageDrafts({
     RETURNING md.id
   `, [FLAG_HUMAN_REPLIED, FLAG_HUMAN_REPLIED, FLAG_HUMAN_REPLIED, FLAG_HUMAN_REPLIED]);
 
-  // 2. Expire remaining inbound reply drafts older than maxAgeHours.
+  // 2. Expire remaining inbound reply drafts and stale AI clarify/photo-triage drafts older than maxAgeHours.
+  // Deterministic appointment/visit-hold/campaign drafts (other intents or non-null campaign_type/purpose) are never touched.
   const staleRes = await database.raw(`
     UPDATE message_drafts md
     SET status = 'rejected', flags = ${MERGE_FLAGS_SQL}
-    FROM sms_log inb
     WHERE md.status = 'pending'
       AND md.campaign_type IS NULL
       AND md.purpose IS NULL
-      AND md.sms_log_id = inb.id
-      AND inb.direction = 'inbound'
-      AND md.created_at <= ?
+      AND (
+        EXISTS (
+          SELECT 1 FROM sms_log inb
+          WHERE md.sms_log_id = inb.id AND inb.direction = 'inbound'
+        )
+        OR (
+          md.sms_log_id IS NULL
+          AND md.intent IN ('estimate_clarify', 'photo_triage')
+        )
+      )
+      AND COALESCE(
+        CASE WHEN jsonb_typeof(md.flags::jsonb) = 'object' AND NULLIF(md.flags::jsonb->>'refreshed_at', '') IS NOT NULL
+          THEN (md.flags::jsonb->>'refreshed_at')::timestamptz
+          ELSE NULL
+        END,
+        md.created_at
+      ) <= ?
     RETURNING md.id
   `, [FLAG_STALE_48H, FLAG_STALE_48H, FLAG_STALE_48H, FLAG_STALE_48H, cutoff]);
 
