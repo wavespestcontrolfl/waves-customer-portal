@@ -618,12 +618,11 @@ postgres('access codes section', () => {
       const c = await customer();
       const first = await found(c.id);
       await access.accept(trx, first.id, {});
-      await text(c.id, 'The gate code is #4821, press 2 first');
+      await text(c.id, 'The gate code is #4821, press 2 first', { at: '2040-03-10T17:00:00Z' });
       const read = stub([gateItem({ instructions: 'press 2 first', quote: 'The gate code is #4821, press 2 first' })]);
       expect(await sweep(read)).toMatchObject({ found: 1 });
-      const second = (await rows(c.id)).find((r) => r.status === 'found');
-      const out = await access.accept(trx, second.id, { adminUserId: ADMIN_ID });
-      expect(out).toMatchObject({ ok: true, row: { status: 'active', instructions: 'press 2 first' } });
+      const second = (await rows(c.id)).find((r) => r.status === 'active');
+      expect(second).toMatchObject({ status: 'active', instructions: 'press 2 first' });
       expect((await trx('customer_access_codes').where({ id: first.id }).first()).status).toBe('retired');
       expect((await trx('property_preferences').where({ customer_id: c.id }).first()).neighborhood_gate_code).toBe('#4821');
       expect((await access.listForCustomer(trx, c.id)).active.map((r) => r.id)).toEqual([second.id]);
@@ -754,7 +753,7 @@ postgres('access codes section', () => {
     });
 
     test('a code from a text that moved to another customer is hidden and cannot be accepted', async () => {
-      const winner = await customer();
+      const winner = await customer({ properties: 2 });
       const loser = await customer();
       const id = await text(winner.id, 'The gate code is #4821');
       await sweep(stub([gateItem()]));
@@ -772,20 +771,20 @@ postgres('access codes section', () => {
       expect(await sweep(stub([gateItem()]))).toMatchObject({ found: 1 });
       await trx('sms_log').where({ id }).update({ customer_id: second.id });
       expect(await sweep(stub([gateItem()]))).toMatchObject({ read: 1, found: 1 });
-      expect((await rows(second.id)).map((r) => r.status)).toEqual(['found']);
+      expect((await rows(second.id)).map((r) => r.status)).toEqual(['active']);
     });
 
     test('a hidden code whose text moved away never blocks a new find or a staff add', async () => {
-      const winner = await customer();
+      const winner = await customer({ properties: 2 });
       const loser = await customer();
       const id = await text(winner.id, 'The door code is 2468');
       await sweep(stub([gateItem({ kind: 'door', code: '2468', quote: 'The door code is 2468' })]));
-      await access.accept(trx, (await rows(winner.id))[0].id, {});
+      await access.accept(trx, (await rows(winner.id))[0].id, { propertyId: winner.propertyIds[0] });
       await trx('sms_log').where({ id }).update({ customer_id: loser.id });
       await text(winner.id, 'Door code 2468', { at: '2040-03-10T15:30:00Z' });
       await sweep(stub([gateItem({ kind: 'door', code: '2468', quote: 'Door code 2468' })]));
       expect((await rows(winner.id)).filter((r) => r.status === 'found')).toHaveLength(1);
-      expect(await access.addByStaff(trx, { customerId: winner.id, kind: 'door', life: 'standing', code: '2468' })).toMatchObject({ ok: true });
+      expect(await access.addByStaff(trx, { customerId: winner.id, propertyId: winner.propertyIds[0], kind: 'door', life: 'standing', code: '2468' })).toMatchObject({ ok: true });
     });
 
     test('after a merge undo the next sweep retires the moved code and clears its profile copy', async () => {
@@ -804,26 +803,27 @@ postgres('access codes section', () => {
     });
 
     test('a text changed after filing cannot be accepted from a stale page', async () => {
-      const c = await customer();
+      const c = await customer({ properties: 2 });
       const id = await text(c.id, 'The gate code is #4821');
       await sweep(stub([gateItem()]));
       const [row] = await rows(c.id);
       await trx('sms_log').where({ id }).update({ message_body: 'See you Tuesday' });
-      expect(await access.accept(trx, row.id, {})).toMatchObject({ ok: false, status: 409, code: 'source_changed' });
+      expect(await access.accept(trx, row.id, { propertyId: c.propertyIds[0] })).toMatchObject({ ok: false, status: 409, code: 'source_changed' });
       expect((await trx('customer_access_codes').where({ id: row.id }).first()).status).toBe('found');
     });
 
     test('an accept needs the text\'s current words to have been read', async () => {
-      const c = await customer();
-      const id = await text(c.id, 'I set up a visitor pass for you, check your email');
-      await sweep(stub([gateItem({ kind: 'pass', code: null, instructions: 'check your email', quote: 'I set up a visitor pass for you' })]));
+      const c = await customer({ properties: 2 });
+      const passUrl = 'https://pass.example.com/v/abc123';
+      const id = await text(c.id, `I set up a visitor pass for you: ${passUrl}`);
+      await sweep(stub([gateItem({ kind: 'pass', code: null, instructions: passUrl, quote: `I set up a visitor pass for you: ${passUrl}` })]));
       const [row] = await rows(c.id);
       await trx('sms_log').where({ id }).update({ message_body: 'I set up a visitor pass for you' });
-      expect(await access.accept(trx, row.id, {})).toMatchObject({ ok: false, code: 'source_changed' });
+      expect(await access.accept(trx, row.id, { propertyId: c.propertyIds[0] })).toMatchObject({ ok: false, code: 'source_changed' });
     });
 
     test('an accept needs the NEWEST read: words restored to an older read do not count', async () => {
-      const c = await customer();
+      const c = await customer({ properties: 2 });
       const id = await text(c.id, 'The gate code is #1111');
       await sweep(stub([gateItem({ code: '#1111', quote: 'The gate code is #1111' })]));
       await trx('data_hygiene_source_extractions').update({ last_attempted_at: trx.raw("last_attempted_at - interval '1 minute'") });
@@ -831,7 +831,7 @@ postgres('access codes section', () => {
       await sweep(stub([gateItem({ code: '#2222', quote: 'The gate code is #2222' })]));
       const row = (await rows(c.id)).find((r) => r.code === '#2222');
       await trx('sms_log').where({ id }).update({ message_body: 'The gate code is #1111' });
-      expect(await access.accept(trx, row.id, {})).toMatchObject({ ok: false, code: 'source_changed' });
+      expect(await access.accept(trx, row.id, { propertyId: c.propertyIds[0] })).toMatchObject({ ok: false, code: 'source_changed' });
     });
 
     test('the same one-visit code for the same visit is a duplicate; for another visit it is not', async () => {
@@ -870,7 +870,7 @@ postgres('access codes section', () => {
     });
 
     test('a waiting code whose text loses its customer is filed again as unlinked', async () => {
-      const owner = await customer();
+      const owner = await customer({ properties: 2 });
       const id = await text(owner.id, 'The garage code is 1357');
       await sweep(stub([gateItem({ kind: 'garage', code: '1357', quote: 'The garage code is 1357' })]));
       expect(await rows(owner.id)).toHaveLength(1);
@@ -882,12 +882,12 @@ postgres('access codes section', () => {
     });
 
     test('a text that is no longer an inbound text cannot be accepted', async () => {
-      const c = await customer();
+      const c = await customer({ properties: 2 });
       const id = await text(c.id, 'The gate code is #4821');
       await sweep(stub([gateItem()]));
       const [row] = await rows(c.id);
       await trx('sms_log').where({ id }).update({ direction: 'outbound' });
-      expect(await access.accept(trx, row.id, {})).toMatchObject({ ok: false, code: 'source_changed' });
+      expect(await access.accept(trx, row.id, { propertyId: c.propertyIds[0] })).toMatchObject({ ok: false, code: 'source_changed' });
     });
 
     test('moved codes of deleted customers never hold up the cleanup of live ones', async () => {
@@ -910,7 +910,7 @@ postgres('access codes section', () => {
     });
 
     test('a text reclassified as not readable clears what it filed', async () => {
-      const c = await customer();
+      const c = await customer({ properties: 2 });
       const id = await text(c.id, 'The gate code is #4821');
       await sweep(stub([gateItem()]));
       expect(await rows(c.id)).toHaveLength(1);
@@ -920,15 +920,15 @@ postgres('access codes section', () => {
     });
 
     test('a refused accept leaves the active twin untouched', async () => {
-      const winner = await customer();
+      const winner = await customer({ properties: 2 });
       const loser = await customer();
       const first = await found(winner.id);
-      await access.accept(trx, first.id, {});
+      await access.accept(trx, first.id, { propertyId: winner.propertyIds[0] });
       const id = await text(winner.id, 'The gate code is #4821, press 2 first');
       await sweep(stub([gateItem({ instructions: 'press 2 first', quote: 'The gate code is #4821, press 2 first' })]));
       const candidate = (await rows(winner.id)).find((r) => r.status === 'found');
       await trx('sms_log').where({ id }).update({ customer_id: loser.id });
-      expect(await access.accept(trx, candidate.id, {})).toMatchObject({ ok: false, code: 'source_moved' });
+      expect(await access.accept(trx, candidate.id, { propertyId: winner.propertyIds[0] })).toMatchObject({ ok: false, code: 'source_moved' });
       expect((await trx('customer_access_codes').where({ id: first.id }).first()).status).toBe('active');
     });
 
@@ -957,8 +957,9 @@ postgres('access codes section', () => {
     });
 
     test('the same door code sent for a second appointment is found again, while the first is still open', async () => {
-      const c = await customer();
+      const c = await customer({ properties: 2 });
       const first = await visit(c.id, day(2));
+      await trx('scheduled_services').where({ id: first }).update({ property_id: c.propertyIds[0] });
       const row = await found(c.id, { kind: 'door', code: '#9090', life: 'visit' });
       await access.accept(trx, row.id, { scheduledServiceId: first, now: NOW });
       await text(c.id, 'The door code is #9090');
@@ -1806,7 +1807,7 @@ postgres('access codes section', () => {
       const [row, ...rest] = await rows(home.id);
       expect(rest).toEqual([]);
       expect(row).toMatchObject({
-        customer_id: home.id, sender_phone: SENDER, suggested_customer_id: home.id, kind: 'pass', code: null,
+        customer_id: home.id, sender_phone: null, suggested_customer_id: null, kind: 'pass', code: null,
         instructions: `View your pass: ${LINK}`, status: 'active', source_type: 'sms', source_id: messageId,
         property_id: home.propertyIds[0],
       });
@@ -1873,8 +1874,18 @@ postgres('access codes section', () => {
 
     test('the found list shows the sender and the suggested home, then the link makes it an ordinary found row', async () => {
       const home = await customer();
-      await text(null, PASS_TEXT, { from: SENDER });
-      await sweep(stub([passItem()]));
+      const messageId = await text(null, PASS_TEXT, { from: SENDER });
+      await trx('customer_access_codes').insert({
+        customer_id: null, sender_phone: SENDER, suggested_customer_id: home.id, property_id: home.propertyIds[0],
+        kind: 'pass', code: null, instructions: `View your pass: ${LINK}`, life: 'standing', status: 'found',
+        source_type: 'sms', source_id: messageId, source_quote: PASS_TEXT, source_at: NOW,
+        value_hash: access.valueHash(null, `View your pass: ${LINK}`),
+      });
+      await trx('data_hygiene_source_extractions').insert({
+        source_type: 'sms', source_id: messageId, extractor_version: 'access-net-v1',
+        source_hash: require('crypto').createHash('sha256').update(`${''}:inbound:inbound:${OUR_NUMBER}:${SENDER}:${PASS_TEXT}`).digest('hex'),
+        status: 'ok', proposal_count: 1, attempt_count: 1, last_attempted_at: NOW,
+      });
       let res = await call('GET', '/found');
       expect(res.body.items).toHaveLength(1);
       expect(res.body.items[0]).toMatchObject({
@@ -1900,8 +1911,18 @@ postgres('access codes section', () => {
     test('the suggested home shows its unit; a suggested home that is gone is never swapped for the home left', async () => {
       const home = await customer({ properties: 2 });
       await trx('customer_properties').where({ id: home.propertyIds[0] }).update({ address_line2: 'Apt 4' });
-      await text(null, PASS_TEXT, { from: SENDER });
-      await sweep(stub([passItem()]));
+      const messageId = await text(null, PASS_TEXT, { from: SENDER });
+      await trx('customer_access_codes').insert({
+        customer_id: null, sender_phone: SENDER, suggested_customer_id: home.id, property_id: home.propertyIds[0],
+        kind: 'pass', code: null, instructions: `View your pass: ${LINK}`, life: 'standing', status: 'found',
+        source_type: 'sms', source_id: messageId, source_quote: PASS_TEXT, source_at: NOW,
+        value_hash: access.valueHash(null, `View your pass: ${LINK}`),
+      });
+      await trx('data_hygiene_source_extractions').insert({
+        source_type: 'sms', source_id: messageId, extractor_version: 'access-net-v1',
+        source_hash: require('crypto').createHash('sha256').update(`${''}:inbound:inbound:${OUR_NUMBER}:${SENDER}:${PASS_TEXT}`).digest('hex'),
+        status: 'ok', proposal_count: 1, attempt_count: 1, last_attempted_at: NOW,
+      });
       let res = await call('GET', '/found');
       expect(res.body.items[0].suggestedCustomer).toMatchObject({ id: home.id, address: '4455 Example Lane, Apt 4, Lakewood Ranch' });
       const id = res.body.items[0].id;
@@ -1943,7 +1964,7 @@ postgres('access codes section', () => {
     });
 
     test('a text that later gets a customer drops its unlinked rows and files for that customer', async () => {
-      const home = await customer();
+      const home = await customer({ house: '9001' });
       const messageId = await text(null, PASS_TEXT, { from: SENDER });
       await sweep(stub([passItem()]));
       await trx('sms_log').where({ id: messageId }).update({ customer_id: home.id });
@@ -1951,11 +1972,11 @@ postgres('access codes section', () => {
       expect((await call('GET', '/found')).body.items).toEqual([]);
       expect(await sweep(stub([passItem()]))).toMatchObject({ found: 1 });
       expect(await unlinked()).toEqual([]);
-      expect((await rows(home.id)).map((r) => r.status)).toEqual(['found']);
+      expect((await rows(home.id)).map((r) => r.status)).toEqual(['active']);
     });
 
     test('a text corrected to say nothing clears its unlinked row, and the one the office linked', async () => {
-      const home = await customer();
+      const home = await customer({ house: '9001' });
       const messageId = await text(null, PASS_TEXT, { from: SENDER });
       await sweep(stub([passItem()]));
       const [row] = await unlinked();
@@ -2114,7 +2135,7 @@ postgres('access codes section', () => {
     });
 
     test('a multi-home pass needs its home and shows at that home\'s visit only', async () => {
-      const c = await customer({ properties: 2 });
+      const c = await customer({ properties: 2, house: '9001' });
       const [a, b] = c.propertyIds;
       const hoodA = await hood('Alpha Glen');
       const hoodB = await hood('Beta Glen');
@@ -2123,9 +2144,8 @@ postgres('access codes section', () => {
       await text(null, PASS_TEXT, { from: SENDER });
       await sweep(stub([passItem()]));
       const [row] = await unlinked();
-      // Linked, the row keeps the home the text named (home a); the office can name another.
       let res = await call('POST', `/${row.id}/link`, { customerId: c.id });
-      expect([res.status, res.body.accessCode.propertyId]).toEqual([200, a]);
+      expect([res.status, res.body.accessCode.propertyId]).toEqual([200, null]);
       res = await call('POST', `/${row.id}/accept`, { propertyId: b }, { 'x-test-admin': ADMIN_ID });
       expect([res.status, res.body.accessCode.propertyId]).toEqual([200, b]);
       expect(await directoryRows()).toEqual([]);
@@ -2471,7 +2491,7 @@ postgres('access codes section', () => {
         const callId = await phoneCall(GATE_CALL, { customerId: c.id });
         await sweepCalls(stub([callItem()]));
         const [row] = await callRows({ source_id: callId });
-        expect((await access.accept(trx, row.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
+        expect(row.status).toBe('active');
         await trx('call_log').where({ id: callId }).update({ customer_id: other.id });
         expect(await sweepCalls(stub([]))).toMatchObject({ movedRetired: 1 });
         expect((await trx('customer_access_codes').where({ id: row.id }).first()).status).toBe('retired');
@@ -2480,21 +2500,21 @@ postgres('access codes section', () => {
 
     describe('accepting a code from a call', () => {
       test('a call corrected after the sweep cannot be accepted from a stale page', async () => {
-        const c = await owner();
+        const c = await owner(FAR, { properties: 2 });
         const callId = await phoneCall(GATE_CALL, { customerId: c.id });
         await sweepCalls(stub([callItem()]));
         const [row] = await callRows({ source_id: callId });
         await trx('call_log').where({ id: callId }).update({ transcription: 'Agent: Hello.\nCaller: Wrong number.' });
-        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID })).toMatchObject({ ok: false, code: 'source_changed' });
+        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID, propertyId: c.propertyIds[0] })).toMatchObject({ ok: false, code: 'source_changed' });
         // a spam verdict on the call, same
         await trx('call_log').where({ id: callId }).update({ transcription: GATE_CALL });
         await sweepCalls(stub([callItem()]));
         await trx('call_log').where({ id: callId }).update({ processing_status: 'spam' });
-        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID })).toMatchObject({ ok: false, code: 'source_changed' });
+        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID, propertyId: c.propertyIds[0] })).toMatchObject({ ok: false, code: 'source_changed' });
       });
 
       test('a call marked spam later drops what it filed', async () => {
-        const c = await owner();
+        const c = await owner(FAR, { properties: 2 });
         const callId = await phoneCall(GATE_CALL, { customerId: c.id });
         await sweepCalls(stub([callItem()]));
         expect(await callRows({ status: 'found' })).toHaveLength(1);
@@ -2503,15 +2523,14 @@ postgres('access codes section', () => {
         expect(await callRows({ status: 'found' })).toEqual([]);
       });
 
-      test('a standing gate code from a call during a live visit is standing and reaches the visit read after accept', async () => {
+      test('a standing gate code from a call during a live visit is standing and reaches the visit read immediately', async () => {
         const c = await owner();
         const visitId = await visit(c.id, day(0));
         const callId = await phoneCall(GATE_CALL, { customerId: c.id });
         // the model says "visit"; the call has no temporary words, so the code is standing
         await sweepCalls(stub([callItem({ life: 'visit' })]));
         const [row] = await callRows({ source_id: callId });
-        expect(row).toMatchObject({ life: 'standing', scheduled_service_id: null });
-        expect((await access.accept(trx, row.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
+        expect(row).toMatchObject({ life: 'standing', status: 'active', scheduled_service_id: null });
         const read = await access.listForVisit(trx, { headers: {} }, visitId);
         expect(read.codes.map((r) => r.code)).toContain('#4417');
       });
@@ -2523,7 +2542,7 @@ postgres('access codes section', () => {
         const callId = await phoneCall(GATE_CALL, { customerId: a.id });
         await sweepCalls(stub([callItem()]));
         const [row] = await callRows({ source_id: callId });
-        expect((await access.accept(trx, row.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
+        expect(row.status).toBe('active');
         expect((await trx('property_preferences').where({ customer_id: a.id }).first()).neighborhood_gate_code).toBe('#4417');
         // the office clears the wrong link; the far-end phone is another customer's now
         await trx('call_log').where({ id: callId }).update({ customer_id: null });
@@ -2534,16 +2553,16 @@ postgres('access codes section', () => {
         expect(await sweepCalls(stub([callItem()]))).toMatchObject({ movedRetired: 1, calls: { read: 1, found: 1 } });
         expect((await trx('customer_access_codes').where({ id: row.id }).first()).status).toBe('retired');
         expect((await trx('property_preferences').where({ customer_id: a.id }).first()).neighborhood_gate_code).toBeNull();
-        expect((await callRows({ customer_id: b.id, status: 'found' }))).toHaveLength(1);
+        expect((await callRows({ customer_id: b.id, status: 'active' }))).toHaveLength(1);
       });
 
       test('a found row follows the same rule: hidden at once, then moved to the new owner, or to nobody', async () => {
-        const a = await owner();
+        const a = await owner(FAR, { properties: 2 });
         const callId = await phoneCall(GATE_CALL, { customerId: a.id });
         await sweepCalls(stub([callItem()]));
         await trx('call_log').where({ id: callId }).update({ customer_id: null });
         await trx('customers').where({ id: a.id }).update({ phone: '+19415550100' });
-        const b = await owner(FAR);
+        const b = await owner(FAR, { properties: 2 });
         expect((await access.listForCustomer(trx, a.id)).found).toEqual([]);
         expect((await access.listFound(trx)).items.filter((r) => r.sourceId === callId)).toEqual([]);
         await sweepCalls(stub([callItem()]));
@@ -2559,7 +2578,7 @@ postgres('access codes section', () => {
         const callId = await phoneCall(GATE_CALL);
         await sweepCalls(stub([callItem()]));
         const [first] = await callRows({ source_id: callId });
-        expect((await access.accept(trx, first.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
+        expect(first.status).toBe('active');
         await trx('customers').where({ id: a.id }).update({ phone: '+19415550100' });
         const out = await sweepCalls(stub([callItem()]));
         expect(out).toMatchObject({ movedRetired: 1, calls: { read: 1, found: 1 } });
@@ -2574,12 +2593,12 @@ postgres('access codes section', () => {
         const callId = await phoneCall(GATE_CALL);
         await sweepCalls(stub([callItem()]));
         const [first] = await callRows({ source_id: callId });
-        expect((await access.accept(trx, first.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
+        expect(first.status).toBe('active');
         await trx('customers').where({ id: a.id }).update({ phone: '+19415550100' });
         const b = await owner(FAR);
         expect(await sweepCalls(stub([callItem()]))).toMatchObject({ movedRetired: 1, calls: { found: 1 } });
         expect((await trx('customer_access_codes').where({ id: first.id }).first()).status).toBe('retired');
-        expect(await callRows({ source_id: callId, status: 'found' })).toEqual([expect.objectContaining({ customer_id: b.id, code: '#4417' })]);
+        expect(await callRows({ source_id: callId, status: 'active' })).toEqual([expect.objectContaining({ customer_id: b.id, code: '#4417' })]);
       });
 
       test('a phone that now belongs to nobody retires an active code that came by the phone, but not one the office linked', async () => {
@@ -2592,8 +2611,8 @@ postgres('access codes section', () => {
         const [phoneRow] = await callRows({ source_id: byPhone });
         const [officeRow] = await callRows({ source_id: byOffice });
         expect(phoneRow.customer_id).toBe(phoneOwner.id);
+        expect(phoneRow.status).toBe('active');
         expect(await access.link(trx, officeRow.id, { customerId: linkedTo.id })).toMatchObject({ ok: true });
-        expect((await access.accept(trx, phoneRow.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
         expect((await access.accept(trx, officeRow.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
         await trx('customers').where({ id: phoneOwner.id }).update({ phone: '+19415550100' });
         expect(await sweepCalls(stub([]))).toMatchObject({ movedRetired: 1 });
@@ -2631,7 +2650,7 @@ postgres('access codes section', () => {
       });
 
       test('a transcript rejected, or a call marked pending, after the read removes what it filed', async () => {
-        const c = await owner();
+        const c = await owner(FAR, { properties: 2 });
         const callId = await phoneCall(GATE_CALL, { customerId: c.id });
         await sweepCalls(stub([callItem()]));
         expect(await callRows({ status: 'found' })).toHaveLength(1);
@@ -2822,14 +2841,12 @@ postgres('access codes section', () => {
         expect(readEmail.mock.calls[0][0].message.message_body).toBe(BODY);
       });
 
-      test('the office sees it as an email row and accepts it like any other', async () => {
+      test('auto-saves an email code and updates the profile field immediately', async () => {
         const c = await owner();
         const id = await mail(BODY, { customerId: c.id });
         await sweepEmails(stub([emailItem()]));
-        const listed = (await access.listFound(trx)).items.filter((r) => r.sourceId === id);
-        expect(listed).toEqual([expect.objectContaining({ sourceType: 'email', senderEmail: null, customerId: c.id })]);
-        const accepted = await access.accept(trx, listed[0].id, { adminUserId: ADMIN_ID });
-        expect(accepted).toMatchObject({ ok: true, profileField: 'neighborhood_gate_code' });
+        const [row] = await emailRows({ source_id: id });
+        expect(row).toMatchObject({ source_type: 'email', sender_email: null, customer_id: c.id, status: 'active' });
         expect((await trx('property_preferences').where({ customer_id: c.id }).first()).neighborhood_gate_code).toBe('#4821');
       });
 
@@ -2956,12 +2973,12 @@ postgres('access codes section', () => {
         expect(await emailRows({ source_id: id })).toHaveLength(1);
       });
 
-      test('an unlinked email names its home: the suggested customer is the one live home the address in the email matches', async () => {
+      test('an unlinked email names its home: auto-links and auto-saves to the one live home the address matches', async () => {
         const c = await customer({ house: '4455', zip: '34202' });
         const id = await mail('I live at 4455 Example Lane, Lakewood Ranch, FL 34202. Hi, the gate code is #4821. Thanks', { from: 'stranger@example.invalid' });
         await sweepEmails(stub([emailItem()]));
         const [row] = await emailRows({ source_id: id });
-        expect(row).toMatchObject({ customer_id: null, suggested_customer_id: c.id, property_id: c.propertyIds[0] });
+        expect(row).toMatchObject({ customer_id: c.id, property_id: c.propertyIds[0], status: 'active' });
       });
 
       test('an unlinked email row is linked by the office, then accepted; the link clears the sender address', async () => {
@@ -3015,7 +3032,7 @@ postgres('access codes section', () => {
         const id = await mail(BODY, { customerId: c.id });
         await sweepEmails(stub([emailItem()]));
         const [row] = await emailRows({ source_id: id });
-        expect((await access.accept(trx, row.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
+        expect(row.status).toBe('active');
         await trx('emails').where({ id }).update({ customer_id: other.id });
         expect(await sweepEmails(stub([]))).toMatchObject({ movedRetired: 1 });
         expect((await trx('customer_access_codes').where({ id: row.id }).first()).status).toBe('retired');
@@ -3023,12 +3040,12 @@ postgres('access codes section', () => {
       });
 
       test('a sender address that now belongs to another customer moves a found row at once and the next pass files it for the new owner', async () => {
-        const a = await owner();
+        const a = await owner(SENDER, { properties: 2 });
         const id = await mail(BODY);
         await sweepEmails(stub([emailItem()]));
         expect((await emailRows({ source_id: id, status: 'found' })).map((r) => r.customer_id)).toEqual([a.id]);
         await trx('customers').where({ id: a.id }).update({ email: 'moved.away@example.invalid' });
-        const b = await owner();
+        const b = await owner(SENDER, { properties: 2 });
         expect((await access.listForCustomer(trx, a.id)).found).toEqual([]);
         expect((await access.listFound(trx)).items.filter((r) => r.sourceId === id && r.customerId === a.id)).toEqual([]);
         await sweepEmails(stub([emailItem()]));
@@ -3048,8 +3065,8 @@ postgres('access codes section', () => {
         const [senderRow] = await emailRows({ source_id: bySender });
         const [officeRow] = await emailRows({ source_id: byOffice });
         expect(senderRow.customer_id).toBe(phoneOwner.id);
+        expect(senderRow.status).toBe('active');
         expect(await access.link(trx, officeRow.id, { customerId: linkedTo.id })).toMatchObject({ ok: true });
-        expect((await access.accept(trx, senderRow.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
         expect((await access.accept(trx, officeRow.id, { adminUserId: ADMIN_ID })).ok).toBe(true);
         await trx('customers').where({ id: phoneOwner.id }).update({ email: 'moved.away@example.invalid' });
         expect(await sweepEmails(stub([]))).toMatchObject({ movedRetired: 1 });
@@ -3060,25 +3077,25 @@ postgres('access codes section', () => {
 
     describe('accepting a code from an email', () => {
       test('an email corrected, reclassified or marked spam after the sweep cannot be accepted from a stale page', async () => {
-        const c = await owner();
+        const c = await owner(SENDER, { properties: 2 });
         const id = await mail(BODY, { customerId: c.id });
         await sweepEmails(stub([emailItem()]));
         const [row] = await emailRows({ source_id: id });
         await trx('emails').where({ id }).update({ body_text: 'Hello, wrong number.' });
-        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID })).toMatchObject({ ok: false, code: 'source_changed' });
+        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID, propertyId: c.propertyIds[0] })).toMatchObject({ ok: false, code: 'source_changed' });
         await trx('emails').where({ id }).update({ body_text: BODY });
         // the words are back, but a spam label makes the email one the sweep would not read
         await trx('emails').where({ id }).update({ label_ids: JSON.stringify(['INBOX', 'SPAM']) });
-        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID })).toMatchObject({ ok: false, code: 'source_changed' });
+        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID, propertyId: c.propertyIds[0] })).toMatchObject({ ok: false, code: 'source_changed' });
       });
 
       test('a numeric code that becomes the customer\'s house number after the read is refused at accept', async () => {
-        const c = await owner(SENDER, { house: '7000' });
+        const c = await owner(SENDER, { house: '7000', properties: 2 });
         const id = await mail(BODY);
         await sweepEmails(stub([emailItem()]));
         const [row] = await emailRows({ source_id: id });
         await trx('customer_properties').where({ id: c.propertyIds[0] }).update({ address_line1: '4821 Example Lane' });
-        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID })).toMatchObject({ ok: false, code: 'code_is_address' });
+        expect(await access.accept(trx, row.id, { adminUserId: ADMIN_ID, propertyId: c.propertyIds[0] })).toMatchObject({ ok: false, code: 'code_is_address' });
       });
     });
 
@@ -3144,7 +3161,7 @@ postgres('access codes section', () => {
         ['found to be a list mailing', { unsubscribe: '<mailto:u@example.invalid>' }],
         ['sent from our own address', { from: 'contact@wavespestcontrol.com' }],
       ])('an email %s after the read removes what it filed, and back again files it again', async (_name, patch) => {
-        const c = await owner();
+        const c = await owner(SENDER, { properties: 2 });
         const id = await mail(BODY, { customerId: c.id });
         await sweepEmails(stub([emailItem()]));
         expect(await emailRows({ status: 'found' })).toHaveLength(1);
