@@ -29,7 +29,7 @@ const GOOD_RULE = 'When the facts do not list an arrival window, say you will co
 const SECOND_RULE = 'When the facts do not name a technician, do not say who is coming to the visit.';
 const DAY = 24 * 3600 * 1000;
 const NOW = new Date('2026-10-26T15:00:00Z');
-const ENV_NAMES = ['GATE_SMS_REAL_ANSWERS', 'GATE_SMS_PROMPT_AUTOPROMOTE', 'GATE_SMS_VOICE_PROFILE_PIN', 'GATE_SMS_AGENT_COMPLAINTS', 'GATE_SMS_AGENT_BILLING_DISPUTES', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'GATE_SMS_AGENT_LEGAL', 'GATE_SMS_OFFERS_SCHEDULER', 'GATE_SMS_LEDGER_STALL_FEED', 'PROMPT_AUTOPROMOTE_EXAM_SITTINGS', 'PROMPT_AUTOPROMOTE_UNSAFE_ALLOWANCE'];
+const ENV_NAMES = ['GATE_SMS_REAL_ANSWERS', 'GATE_SMS_PROMPT_AUTOPROMOTE', 'GATE_SMS_VOICE_PROFILE_PIN', 'GATE_SMS_OFFERS_SCHEDULER', 'GATE_SMS_LEDGER_STALL_FEED', 'PROMPT_AUTOPROMOTE_EXAM_SITTINGS', 'PROMPT_AUTOPROMOTE_UNSAFE_ALLOWANCE'];
 
 (SKIP ? describe.skip : describe)('SMS prompt auto-promote', () => {
   let database;
@@ -1545,7 +1545,7 @@ const ENV_NAMES = ['GATE_SMS_REAL_ANSWERS', 'GATE_SMS_PROMPT_AUTOPROMOTE', 'GATE
       await trx('sms_prompt_patches').where({ id: active.id }).update({ status: 'retired', retired_reason: 'superseded' });
       const child = await activate(await insertPatch({ rules: [GOOD_RULE, SECOND_RULE], over: { parent_patch_id: active.id } }));
       await refreshSnapshot();
-      process.env.GATE_SMS_AGENT_COMPLAINTS = 'true'; // a category gate flip moves the base identity
+      process.env.GATE_SMS_OFFERS_SCHEDULER = 'true'; // a base gate flip moves the base identity
       const notify = jest.fn();
       const out = await auto.runRollbackMonitor({ dbi: trx, now: NOW, notify });
       expect(out).toEqual({ rolledBack: child.id, patchNo: child.patch_no });

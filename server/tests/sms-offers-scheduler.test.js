@@ -349,14 +349,17 @@ describe('gate on — an upcoming visit is offered through the reschedule link p
     expect(mockIdentity.prompts.join('\n')).not.toContain('it is about the NEXT one');
   });
 
-  test('gate on: the effective prompt version is the next-of-series cohort, with or without category tags (Codex r2 P1)', () => {
+  test('gate on: the effective prompt version is the next-of-series cohort, ignoring retired category env vars (Codex r2 P1)', () => {
     const drafter = freshDrafter();
     process.env.GATE_SMS_REAL_ANSWERS = 'true';
     expect(drafter.currentPromptVersion()).toBe('house_voice_v12_real_answers94_n');
     expect(drafter.NEXT_OF_SERIES_PROMPT_VERSION).toBe('house_voice_v12_real_answers94_n');
     process.env.GATE_SMS_AGENT_COMPLAINTS = 'true';
-    expect(drafter.currentPromptVersion()).toBe('house_voice_v12_real_answers94_n+c');
-    delete process.env.GATE_SMS_AGENT_COMPLAINTS;
+    try {
+      expect(drafter.currentPromptVersion()).toBe('house_voice_v12_real_answers94_n');
+    } finally {
+      delete process.env.GATE_SMS_AGENT_COMPLAINTS;
+    }
   });
 
   test('a single upcoming visit: the identity prompt carries no next-of-series line and no year', async () => {

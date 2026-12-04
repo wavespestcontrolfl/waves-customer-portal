@@ -1,7 +1,6 @@
 // GATE_SMS_VOICE_PROFILE_PIN + edit learning: the pin reader and the prompt-version identity (no DB needed).
 // The Postgres contract (pin resolution, miner, exemplar ranking) is in sms-voice-pin-edit-learning-postgres.test.js.
 const GATES = ['GATE_SMS_VOICE_PROFILE_PIN', 'GATE_SMS_REAL_ANSWERS', 'GATE_SMS_OFFERS_SCHEDULER',
-  'GATE_SMS_AGENT_COMPLAINTS', 'GATE_SMS_AGENT_BILLING_DISPUTES', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'GATE_SMS_AGENT_LEGAL',
   'SHADOW_VOICE_PROFILE', 'SHADOW_FEWSHOT', 'SHADOW_DRAFT_VERIFY'];
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -53,40 +52,27 @@ describe('prompt version follows the pin and edit learning', () => {
     expect(d.currentPromptVersion()).toBe(`${d.REAL_ANSWERS_PROMPT_VERSION}+e`);
   });
 
-  test('the identity follows the scheduler gate and the hand-off categories with the new tags', () => {
+  test('the identity follows the scheduler gate and ignores retired hand-off category env vars', () => {
     const d = freshDrafter();
     process.env.GATE_SMS_REAL_ANSWERS = 'true';
     process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
     process.env.GATE_SMS_AGENT_COMPLAINTS = 'true';
-    expect(d.currentPromptVersion()).toBe(`${d.NEXT_OF_SERIES_PROMPT_VERSION}+ce`);
+    try {
+      expect(d.currentPromptVersion()).toBe(`${d.NEXT_OF_SERIES_PROMPT_VERSION}+e`);
+    } finally {
+      delete process.env.GATE_SMS_AGENT_COMPLAINTS;
+    }
   });
 
-  test('flip order never changes the identity (tags are sorted across categories and voice inputs)', () => {
-    const d = freshDrafter();
-    process.env.GATE_SMS_REAL_ANSWERS = 'true';
-    process.env.GATE_SMS_AGENT_LEGAL = 'true';
-    process.env.GATE_SMS_VOICE_PROFILE_PIN = '2';
-    process.env.GATE_SMS_AGENT_BILLING_DISPUTES = 'true';
-    const first = d.currentPromptVersion();
-    GATES.forEach((k) => delete process.env[k]);
-    process.env.GATE_SMS_REAL_ANSWERS = 'true';
-    process.env.GATE_SMS_AGENT_BILLING_DISPUTES = 'true';
-    process.env.GATE_SMS_VOICE_PROFILE_PIN = '2';
-    process.env.GATE_SMS_AGENT_LEGAL = 'true';
-    expect(d.currentPromptVersion()).toBe(first);
-    expect(first).toBe(`${d.REAL_ANSWERS_PROMPT_VERSION}+belv`);
-  });
-
-  test('every gate on at once still fits the varchar(40) prompt_version columns', () => {
+  test('every active tag on at once still fits the varchar(40) prompt_version columns', () => {
     const d = freshDrafter();
     process.env.GATE_SMS_REAL_ANSWERS = 'true';
     process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
     process.env.GATE_SMS_VOICE_PROFILE_PIN = '99';
-    for (const k of ['GATE_SMS_AGENT_COMPLAINTS', 'GATE_SMS_AGENT_BILLING_DISPUTES', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'GATE_SMS_AGENT_LEGAL']) process.env[k] = 'true';
     const v = d.currentPromptVersion();
-    expect(v).toBe(`${d.NEXT_OF_SERIES_PROMPT_VERSION}+bcelmv`);
+    expect(v).toBe(`${d.NEXT_OF_SERIES_PROMPT_VERSION}+ev`);
     expect(v.length).toBeLessThanOrEqual(40);
-    expect(`${d.REAL_ANSWERS_PROMPT_VERSION}+bcelmv`.length).toBeLessThanOrEqual(40);
+    expect(`${d.REAL_ANSWERS_PROMPT_VERSION}+ev`.length).toBeLessThanOrEqual(40);
   });
 
   test('the bare v11 identity (real answers off) also follows the pin', () => {

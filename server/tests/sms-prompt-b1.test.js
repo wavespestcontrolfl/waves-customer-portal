@@ -3,9 +3,8 @@
  * promises in ONE prompt version. Gate off is byte-identical (the pinned hashes live in sms-company-facts.test.js; here the
  * prompt, facts and checks are compared off vs on). Synthetic names only; nothing here sends anything.
  */
-const GATES = ['GATE_SMS_PROMPT_B1', 'GATE_SMS_REAL_ANSWERS', 'GATE_SMS_OFFERS_SCHEDULER', 'GATE_SMS_AGENT_COMPLAINTS',
-  'GATE_SMS_AGENT_BILLING_DISPUTES', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'GATE_SMS_AGENT_LEGAL', 'GATE_SMS_VOICE_PROFILE_PIN',
-  'SHADOW_VOICE_PROFILE', 'SHADOW_FEWSHOT', 'SHADOW_DRAFT_VERIFY'];
+const GATES = ['GATE_SMS_PROMPT_B1', 'GATE_SMS_REAL_ANSWERS', 'GATE_SMS_OFFERS_SCHEDULER',
+  'GATE_SMS_VOICE_PROFILE_PIN', 'SHADOW_VOICE_PROFILE', 'SHADOW_FEWSHOT', 'SHADOW_DRAFT_VERIFY'];
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
@@ -67,11 +66,10 @@ describe('version identity', () => {
     const d = freshDrafter();
     on();
     process.env.GATE_SMS_OFFERS_SCHEDULER = 'true';
-    for (const c of d.REAL_ANSWERS_HANDOFF_CATEGORIES) process.env[c.gate] = 'true';
     process.env.GATE_SMS_VOICE_PROFILE_PIN = '3';
     const longest = d.currentPromptVersion();
-    expect(longest).toBe('house_voice_v12_real_answers96_n+bcelmv');
-    expect(longest.length).toBe(39);
+    expect(longest).toBe('house_voice_v12_real_answers96_n+ev');
+    expect(longest.length).toBe(35);
     expect(longest.length).toBeLessThanOrEqual(40);
   });
 

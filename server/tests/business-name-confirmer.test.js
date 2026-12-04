@@ -219,6 +219,16 @@ describe('extractCompanyNames', () => {
 // The owner-list check at the publisher's commit chokepoint, on the FINAL
 // committed text (Codex r5 on #5146).
 describe('assertOwnerListForCommit', () => {
+  let priorNamedCompetitorAutopublish;
+  beforeEach(() => {
+    priorNamedCompetitorAutopublish = process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+    process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = 'true';
+  });
+  afterEach(() => {
+    if (priorNamedCompetitorAutopublish === undefined) delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+    else process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = priorNamedCompetitorAutopublish;
+  });
+
   // An operator-intercept brief naming the competitors the drafts mention
   // (the final-text comparison gate authorizes exactly as the runner does).
   const BLOG_BRIEF = {
@@ -228,6 +238,13 @@ describe('assertOwnerListForCommit', () => {
   };
   const TABLE = (cols) => `Intro.\n\n<ComparisonTable columns={${JSON.stringify(cols)}} rows={[{ label: "Recurring plans", values: ["Yes","Yes","Yes"] }]} caption="Attributes as of June 2026, per each company public website." />\n\nOutro.`;
   const finalFm = { title: 'Orkin alternatives in Sarasota', slug: '/pest-control/orkin-alternatives/', meta_description: 'Compare plans.' };
+
+  test('fails closed when GATE_NAMED_COMPETITOR_AUTOPUBLISH is unset', async () => {
+    delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+    await expect(assertOwnerListForCommit({
+      draft: {}, brief: BLOG_BRIEF, frontmatter: finalFm, body: 'Orkin offers recurring residential plans.',
+    })).rejects.toThrow('final text names Orkin outside the unattended named-competitor lane');
+  });
 
   test('an unchanged final text reuses the stored result (no model call)', async () => {
     const body = 'Orkin offers recurring residential plans.';

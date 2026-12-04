@@ -1587,10 +1587,10 @@ async function maybeAutoMerge(run, pr) {
   //    therefore has the publisher article bytes and gates intact; any
   //    other push — human or agent — waits for a human merge. The kill
   //    switch stays live: for intercept-class runs
-  //    the scoped eligibility (raw persisted brief marker + BOTH
-  //    named-competitor gates) is re-checked at this last instant, so
-  //    unsetting GATE_NAMED_COMPETITOR_AUTOPUBLISH (or
-  //    GATE_NAMED_COMPETITOR_COMPARISON) stops an already-open PR.
+  //    scoped eligibility (raw persisted brief marker + BOTH named-competitor
+  //    gates) is re-checked at this last instant, so turning off or unsetting
+  //    GATE_NAMED_COMPETITOR_AUTOPUBLISH (or GATE_NAMED_COMPETITOR_COMPARISON)
+  //    stops an already-open PR.
   //    Ordinary (non-competitor, non-intercept, non-approved) runs keep the
   //    pre-existing green-build + Codex-clear auto-merge unchanged.
   if (run.action_type === 'new_supporting_blog' || run.action_type === 'refresh_existing_page') {

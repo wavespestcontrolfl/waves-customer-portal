@@ -15,7 +15,6 @@ const {
   validateOpenLoopAnswer,
   factsListOpenLoop,
   REAL_ANSWERS_PROMPT_VERSION,
-  REAL_ANSWERS_HANDOFF_CATEGORIES,
 } = require('../services/sms-shadow-drafter');
 const { requiredFactMarkers, forbiddenFactMarkers, itemCompatibleWith } = require('../services/sms-sealed-eval');
 
@@ -39,7 +38,6 @@ const fullLoops = () => ({
 
 afterEach(() => {
   delete process.env[GATE];
-  for (const c of REAL_ANSWERS_HANDOFF_CATEGORIES) delete process.env[c.gate];
 });
 
 describe('renderVisitLoopsSection', () => {
@@ -387,12 +385,11 @@ describe('visitLoopStatus', () => {
 });
 
 describe('identity + sealed-eval marker', () => {
-  test('the identity carries the cumulative set (compact key m: cflvp + the MISSED VISIT scope line) and fits the column with all four tags', () => {
+  test('the identity carries the cumulative set (compact key m: cflvp + the MISSED VISIT scope line) and fits the column', () => {
     expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers93_n');
-    expect(`${REAL_ANSWERS_PROMPT_VERSION}+bcelm`.length).toBeLessThanOrEqual(40);
+    expect(`${REAL_ANSWERS_PROMPT_VERSION}+e`.length).toBeLessThanOrEqual(40);
     process.env[GATE] = 'true';
-    for (const c of REAL_ANSWERS_HANDOFF_CATEGORIES) process.env[c.gate] = 'true';
-    expect(currentPromptVersion()).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+bcelm`);
+    expect(currentPromptVersion()).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+e`);
   });
 
   test('3_cflv requires the marker; every older identity (incl. the shipped 3_cfl) forbids it', () => {

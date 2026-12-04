@@ -622,12 +622,10 @@ describe('generateGroundedDraft — single-pass mode requires the reply to name 
 
 // Codex r6 P1: an ineligible customer must never be promised a free visit.
 describe('generateGroundedDraft — a free re-service offer needs the facts to say eligible', () => {
-  const prior = { ra: process.env.GATE_SMS_REAL_ANSWERS, c: process.env.GATE_SMS_AGENT_COMPLAINTS };
-  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; process.env.GATE_SMS_AGENT_COMPLAINTS = 'true'; });
+  const prior = { ra: process.env.GATE_SMS_REAL_ANSWERS };
+  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; });
   afterEach(() => {
-    for (const [k, v] of [['GATE_SMS_REAL_ANSWERS', prior.ra], ['GATE_SMS_AGENT_COMPLAINTS', prior.c]]) {
-      if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    }
+    if (prior.ra === undefined) delete process.env.GATE_SMS_REAL_ANSWERS; else process.env.GATE_SMS_REAL_ANSWERS = prior.ra;
     jest.dontMock('../services/reservice-scheduler'); jest.dontMock('../services/availability'); jest.dontMock('../models/db');
     jest.resetModules();
   });
@@ -759,15 +757,13 @@ describe('generateGroundedDraft — pest-report phrasing fetches OPEN TIMES even
 // staff-reviewed and escalation intents never auto-sending — see the code
 // comment at the PEST REPORTS bullet in sms-shadow-drafter.js.
 
-// Codex r7 P1: with a category gate on the model answers chemical questions
-// itself, so compliance copy is enforced at publication, not by the prompt.
+// Codex r7 P1: compliance copy is always enforced at publication, even when
+// chemical/medical questions are permanently held for a person.
 describe('generateGroundedDraft — banned compliance copy never converges', () => {
-  const prior = { ra: process.env.GATE_SMS_REAL_ANSWERS, cm: process.env.GATE_SMS_AGENT_CHEMICAL_MEDICAL };
-  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; process.env.GATE_SMS_AGENT_CHEMICAL_MEDICAL = 'true'; });
+  const prior = { ra: process.env.GATE_SMS_REAL_ANSWERS };
+  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; });
   afterEach(() => {
-    for (const [k, v] of [['GATE_SMS_REAL_ANSWERS', prior.ra], ['GATE_SMS_AGENT_CHEMICAL_MEDICAL', prior.cm]]) {
-      if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    }
+    if (prior.ra === undefined) delete process.env.GATE_SMS_REAL_ANSWERS; else process.env.GATE_SMS_REAL_ANSWERS = prior.ra;
     jest.resetModules();
   });
   const args = (client) => ({
