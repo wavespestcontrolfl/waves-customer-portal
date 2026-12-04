@@ -12,10 +12,7 @@ const { zipToCity, cityAcceptedForZip } = require('../../utils/zip-to-city');
 const { etDateString } = require('../../utils/datetime-et');
 
 const fnTool = (name, description, properties, required) => ({
-  type: 'function',
-  name,
-  description,
-  parameters: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false },
+  type: 'function', name, description, parameters: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false },
 });
 const strProp = (d) => (d ? { type: 'string', description: d } : { type: 'string' });
 const trimStr = (v) => String(v || '').trim();
@@ -37,26 +34,17 @@ const REALTIME_V2_TOOL_DEFS = Object.freeze([
     mosquito_tier: { type: 'string', enum: ['seasonal9', 'monthly12'] },
     property_type: { type: 'string', enum: ['single_family', 'townhome_end', 'townhome_interior', 'duplex', 'condo_ground', 'condo_upper', 'commercial'] },
   }, ['service']),
-  fnTool('find_slots', 'Look up real open appointment windows (8 AM–6 PM) and return slot_ref handles (S1, S2).', {
-    when: strProp(), address_line1: strProp(), city: strProp(), zip: strProp(),
-  }),
+  fnTool('find_slots', 'Look up real open appointment windows (8 AM–6 PM) and return slot_ref handles (S1, S2).', { when: strProp(), address_line1: strProp(), city: strProp(), zip: strProp() }),
   fnTool('book_visit', 'Book an appointment from find_slots slot_ref. New callers require confirmed street address + ZIP read-back first.', {
-    slot_ref: strProp(), service: strProp(), first_name: strProp(), last_name: strProp(),
-    address_line1: strProp(), city: strProp(), zip: strProp(), address_confirmed: { type: 'boolean' }, callback_phone: strProp(),
+    slot_ref: strProp(), service: strProp(), first_name: strProp(), last_name: strProp(), address_line1: strProp(), city: strProp(), zip: strProp(), address_confirmed: { type: 'boolean' }, callback_phone: strProp(),
   }, ['slot_ref', 'service']),
-  fnTool('reschedule_visit', 'Move a verified primary caller upcoming visit, or give live ETA + alert office inside the notice window.', {
-    slot_ref: strProp(), visit_ref: strProp(), reason: strProp(),
-  }),
+  fnTool('reschedule_visit', 'Move a verified primary caller upcoming visit, or give live ETA + alert office inside the notice window.', { slot_ref: strProp(), visit_ref: strProp(), reason: strProp() }),
   fnTool('log_callback', 'Save a lead, callback note, contact opt-out/preference, or between-visit re-service ticket without hanging up.', {
-    first_name: strProp(), last_name: strProp(), callback_phone: strProp(), address_line1: strProp(), city: strProp(),
-    zip: strProp(), requested_service: strProp(), preferred_date_time: strProp(), call_summary: strProp(),
-    contact_preference: strProp(), preferred_contact_method: { type: 'string', enum: ['phone', 'sms', 'email', 'unspecified'] },
-    do_not_contact_request: { type: 'boolean' },
+    first_name: strProp(), last_name: strProp(), callback_phone: strProp(), address_line1: strProp(), city: strProp(), zip: strProp(), requested_service: strProp(), preferred_date_time: strProp(), call_summary: strProp(), contact_preference: strProp(),
+    preferred_contact_method: { type: 'string', enum: ['phone', 'sms', 'email', 'unspecified'] }, do_not_contact_request: { type: 'boolean' },
     lead_quality: { type: 'string', enum: ['hot', 'warm', 'cold', 'spam'] }, urgency_reason: strProp(), is_reservice: { type: 'boolean' },
   }, ['call_summary']),
-  fnTool('transfer_to_office', 'Warm-transfer caller to a live Waves team member during open office hours with a <=20-word whisper.', {
-    intent: strProp(), summary: strProp(), caller_name: strProp(), unresolved_question: strProp(),
-  }, ['intent', 'summary']),
+  fnTool('transfer_to_office', 'Warm-transfer caller to a live Waves team member during open office hours with a <=20-word whisper.', { intent: strProp(), summary: strProp(), caller_name: strProp(), unresolved_question: strProp() }, ['intent', 'summary']),
 ]);
 
 function activeRealtimeV2Tools({ officeOpen = null, practiceLine = false } = {}) {
@@ -120,14 +108,10 @@ async function preloadCallerContext(fromPhone, opts = {}) {
 
   const safe = (v) => (typeof relayContext.systemBlockSafe === 'function' ? relayContext.systemBlockSafe(v) : trimStr(v));
   lines.push(`Verified primary caller: ${safe(matched.first_name) || 'there'} (never recite full street address unprompted).`);
-  const [overview, estimatesNote] = await Promise.all([
-    typeof relayContext.accountOverviewText === 'function'
-      ? relayContext.accountOverviewText(matched.id, { tier: 'full', attested: session.attested }).catch(() => null)
-      : Promise.resolve(null),
-    require('./relay-money').openEstimatesText(matched.id, { tier: 'full' }).catch(() => null),
-  ]);
-  if (overview) lines.push(safe(String(overview).slice(0, 320)));
-  if (estimatesNote && !/^No open estimates/i.test(estimatesNote)) lines.push(safe(clipEstimateLines(estimatesNote)));
+  const overview = typeof relayContext.accountOverviewText === 'function'
+    ? await relayContext.accountOverviewText(matched.id, { tier: 'full', attested: session.attested }).catch(() => null)
+    : null;
+  if (overview) { const safeOv = safe(String(overview).slice(0, 320)); if (safeOv) lines.push(safeOv); }
   return { officeOpen, officeHours, callerVerified: true, attested: session.attested, customerTier: 'full', customer: matched, nextVisit: null, lines };
 }
 
@@ -141,7 +125,9 @@ async function handleGetCallerContext(_args, ctx) {
   const pre = await preloadCallerContext(ctx.from, {
     verified: true, attested: Boolean(ctx.attested), callSid: ctx.callSid, sessionKey: ctx.sessionKey, sessionGeneration: ctx.sessionGeneration,
   });
-  return pre.customerTier === 'full' ? pre.lines.join(' ') : `${pre.lines[0]} No verified full-tier account details on this line.`;
+  if (pre.customerTier !== 'full') return `${pre.lines[0]} No verified full-tier account details on this line.`;
+  const est = pre.customer?.id ? await require('./relay-money').openEstimatesText(pre.customer.id, { tier: 'full' }).catch(() => null) : null;
+  return pre.lines.join(' ') + (est && !/^No open estimates/i.test(est) ? ` ${clipEstimateLines(est)}` : '');
 }
 
 async function handleGetPricing(args, ctx) {
@@ -161,7 +147,10 @@ async function handleGetPricing(args, ctx) {
 
 async function handleFindSlots(args, ctx) {
   const zip = normalizeZip(args.zip);
-  if (zip && !zipToCity(zip)) return `ZIP ${zip} is outside Waves Pest Control's service area. Do not offer times; explain politely or call log_callback.`;
+  if (zip && !zipToCity(zip)) {
+    if (typeof ctx.revokeAccountSlots === 'function') ctx.revokeAccountSlots();
+    return `ZIP ${zip} is outside Waves Pest Control's service area. Do not offer times; explain politely or call log_callback.`;
+  }
   const whenStr = trimStr(args.when);
   const useTimed = ctx.practiceLine !== true && Boolean(whenStr) && !/^soonest$/i.test(whenStr);
   const out = await require('./relay-tools').executeTool(useTimed ? 'find_slots' : 'get_availability', args, ctx);
@@ -237,7 +226,15 @@ function resolveAddressSource(args, cust, isFullCustomer) {
   return { zip, street, explicitCity, city: explicitCity || trimStr(zipToCity(zip)) };
 }
 
+function hasPanInFields(values) {
+  const { scrubPans } = require('../../utils/pan-scrub');
+  return values.some((v) => { const s = trimStr(v); return Boolean(s) && scrubPans(s) !== s; });
+}
+
 async function validateAllowlistInputs(args, ctx, db, offer) {
+  if (hasPanInFields([args.first_name, args.last_name, args.address_line1, args.city])) {
+    return { error: 'Please share only your name and street address without reading card or security numbers.' };
+  }
   const isFullCustomer = Boolean(ctx.callerVerified === true && ctx.customerTier === 'full' && ctx.customer?.id);
   const cust = isFullCustomer ? await loadCustomerPinIfNeeded(db, ctx.customer) : {};
   if (isFullCustomer && !isFullCustomerPropertyMatch(args, cust, offer, ctx.customer.id)) {
@@ -296,23 +293,18 @@ async function commitAllowlistBookingAndRemind({ db, ctx, args, offer, catalogRo
   const relayBooking = require('./relay-booking');
   const existingCustId = validated.isFullCustomer ? ctx.customer.id : null;
   const allowlistCustomerData = existingCustId ? null : {
-    first_name: trimStr(args.first_name).slice(0, 50), last_name: trimStr(args.last_name).slice(0, 50),
-    phone: validated.phone, address_line1: validated.street.slice(0, 160),
-    city: validated.city.slice(0, 50), state: 'FL', zip: validated.zip, latitude: validated.coords.lat, longitude: validated.coords.lng,
+    first_name: trimStr(args.first_name).slice(0, 50), last_name: trimStr(args.last_name).slice(0, 50), phone: validated.phone,
+    address_line1: validated.street.slice(0, 160), city: validated.city.slice(0, 50), state: 'FL', zip: validated.zip, latitude: validated.coords.lat, longitude: validated.coords.lng,
   };
   const duration = relayBooking.resolveVoiceBookingDuration(catalogRow, offer);
   const insertData = buildAllowlistInsertData({ customerId: existingCustId, offer, slot: recheck.slot, catalogRow, duration, callRowId: callRow.id, ...validated });
   const commit = await relayBooking.commitVoiceBooking({
-    db, customerId: existingCustId, dateStr: offer.date, windowStart: insertData.window_start, windowEnd: insertData.window_end,
-    insertData, callLogId: callRow.id, catalogRow, slot: recheck.slot, thirdParty: false, unverifiedNote: null,
-    leadId: ctx.leadId ? ctx.leadId() : null, callSid: ctx.callSid, sessionKey: ctx.sessionKey || null,
-    coords: validated.coords, allowlistDirect: true, dailyAllowlistCap: relayBooking.allowlistDailyCap(), allowlistCustomerData,
+    db, customerId: existingCustId, dateStr: offer.date, windowStart: insertData.window_start, windowEnd: insertData.window_end, insertData, callLogId: callRow.id, catalogRow, slot: recheck.slot, thirdParty: false, unverifiedNote: null,
+    leadId: ctx.leadId ? ctx.leadId() : null, callSid: ctx.callSid, sessionKey: ctx.sessionKey || null, coords: validated.coords, allowlistDirect: true, dailyAllowlistCap: relayBooking.allowlistDailyCap(), allowlistCustomerData,
   });
   if (commit.status !== 'ok' || !commit.scheduledServiceId) return mapAllowlistCommitError(commit.status, args, ctx, slotRef);
-  await require('../appointment-reminders').registerAppointment(
-    commit.scheduledServiceId, commit.customerId, `${offer.date}T${String(insertData.window_start).slice(0, 5)}`,
-    catalogRow.name, 'booking_new', { sendConfirmation: false, closeReminderWindows: true },
-  ).catch((err) => logger.warn(`[voice-v2] reminder registration failed for ${commit.scheduledServiceId}: ${safeErrCode(err)}`));
+  await require('../appointment-reminders').registerAppointment(commit.scheduledServiceId, commit.customerId, `${offer.date}T${String(insertData.window_start).slice(0, 5)}`, catalogRow.name, 'booking_new', { sendConfirmation: false, closeReminderWindows: true })
+    .catch((err) => logger.warn(`[voice-v2] reminder registration failed for ${commit.scheduledServiceId}: ${safeErrCode(err)}`));
   if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(callRow.id, { booked: true, confirmed: true });
   return `Confirmed booking saved for ${catalogRow.name} on ${offer.date}, arrival window ${formatArrivalRange(insertData.window_start, recheck.slot.start_label)}. Tell the caller clearly.`;
 }
@@ -375,8 +367,13 @@ async function handleBookVisit(args, ctx) {
   return routeBookingForOfficeReview(args, ctx, slotRef, 'Direct confirmation is only for allowlisted services; save the caller request with log_callback.');
 }
 
+function toIsoDate(val) {
+  if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString().slice(0, 10);
+  return String(val || '').slice(0, 10);
+}
+
 async function handleInside24hVisit(svc, ctx) {
-  const isToday = String(svc.scheduled_date || '').slice(0, 10) === etDateString();
+  const isToday = toIsoDate(svc.scheduled_date) === etDateString();
   const eta = isToday ? await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true }).catch(() => '') : '';
   let alerted = false;
   if (ctx.sandbox !== true) {
@@ -393,12 +390,11 @@ async function handleInside24hVisit(svc, ctx) {
 }
 
 async function pickUpcomingVisitForReschedule(db, args, ctx) {
-  const { DISPATCH_OWNED_PENDING_SOURCE_ACTIONS } = require('../call-booking-source-actions');
+  const { customerVisibleBookingWhere } = require('../call-booking-source-actions');
   const visits = await db('scheduled_services')
     .where({ customer_id: ctx.customerId })
     .whereIn('status', ['pending', 'confirmed'])
-    .where((qb) => qb.whereNull('source_action').orWhereNotIn('source_action', DISPATCH_OWNED_PENDING_SOURCE_ACTIONS)
-      .orWhereNot('status', 'pending').orWhere('customer_confirmed', true))
+    .where(customerVisibleBookingWhere)
     .where('scheduled_date', '>=', etDateString())
     .orderBy('scheduled_date', 'asc').orderBy('window_start', 'asc').limit(5).select('id', 'service_type', 'scheduled_date');
   if (!visits.length) return { reply: 'No open upcoming visit found on this account. Offer to book a new one or call log_callback.' };
@@ -410,7 +406,7 @@ async function pickUpcomingVisitForReschedule(db, args, ctx) {
     return { pickedId: stillOpen.id };
   }
   if (visits.length === 1) return { pickedId: visits[0].id };
-  const list = visits.map((v, i) => `${typeof ctx.rememberVisit === 'function' ? ctx.rememberVisit(v) : `V${i + 1}`}: ${v.service_type || 'visit'} on ${String(v.scheduled_date).slice(0, 10)}`).join('; ');
+  const list = visits.map((v, i) => `${typeof ctx.rememberVisit === 'function' ? ctx.rememberVisit(v) : `V${i + 1}`}: ${v.service_type || 'visit'} on ${toIsoDate(v.scheduled_date)}`).join('; ');
   return { reply: `Multiple upcoming visits on file (${list}). Ask which visit they want to move, then call reschedule_visit with visit_ref.` };
 }
 
@@ -430,14 +426,9 @@ async function checkRescheduleNoticeAndLimits(svc, elig, offerDate, startClock, 
   if (limit?.firstVisitBlocked || await moveLimits.dayCapReached(svc, { database: db })) {
     return 'This visit has reached its online reschedule limit. Offer log_callback or transfer_to_office.';
   }
-  if (limit?.lastDate && offerDate > limit.lastDate) {
-    const inRange = limit.lastDate >= String(range.rangeFrom).slice(0, 10) && limit.lastDate < String(range.rangeTo).slice(0, 10);
-    if (inRange) {
-      const full = await reschedulePublic.buildAvailabilityForService(svc, { ...range, config }).catch(() => null);
-      if (!full || moveLimits.lateLimitApplies(limit, full, range.rangeTo)) {
-        return 'That requested date is past this visit\'s self-serve reschedule limit. Offer an earlier day or log_callback.';
-      }
-    }
+  if (limit?.lastDate && offerDate > limit.lastDate && limit.lastDate >= String(range.rangeFrom).slice(0, 10) && limit.lastDate < String(range.rangeTo).slice(0, 10)) {
+    const full = await reschedulePublic.buildAvailabilityForService(svc, { ...range, config }).catch(() => null);
+    if (!full || moveLimits.lateLimitApplies(limit, full, range.rangeTo)) return 'That requested date is past this visit\'s self-serve reschedule limit. Offer an earlier day or log_callback.';
   }
   return null;
 }
@@ -451,6 +442,7 @@ function findMatchedRescheduleSlot(avail, offerDate, offerStartMinutes) {
 
 function isLockedScopeChanged(locked, svc, offerDate, reschedulePublic) {
   return (locked.recurring_pattern || null) !== (svc.recurring_pattern || null)
+    || (locked.recurring_interval_days || null) !== (svc.recurring_interval_days || null)
     || String(locked.date_exception_cadence_date || '') !== String(svc.date_exception_cadence_date || '')
     || reschedulePublic.shouldReanchor(locked, offerDate);
 }
@@ -496,16 +488,13 @@ async function loadEligibleVisitForReschedule(db, args, ctx, reschedulePublic) {
 
 async function executeVoiceRescheduleCommit({ svc, elig, offer, matched, startClock, hhmm, ctx, reschedulePublic }) {
   const dur = svc.estimated_duration_minutes || offer.duration || 60;
-  const newWindow = {
-    start: String(matched.start_time || matched.startTime24 || startClock).slice(0, 5),
-    end: String(matched.end_time || matched.endTime24 || hhmm(offer.startMinutes + dur)).slice(0, 5),
-  };
+  const newWindow = { start: String(matched.start_time || matched.startTime24 || startClock).slice(0, 5), end: String(matched.end_time || matched.endTime24 || hhmm(offer.startMinutes + dur)).slice(0, 5) };
   const { beforeMove, moveGuard } = buildVoiceMoveGuards(svc, elig, offer.date, newWindow, ctx, reschedulePublic);
   try {
     await require('../rebooker').reschedule(svc.id, offer.date, newWindow, 'customer_request', 'customer_self_serve', {
-      technicianId: matched.technician_id, travelGap: true, seriesPolicy: 'single', capacityPlacement: true,
+      technicianId: matched.technician_id, travelGap: true, seriesPolicy: 'single', capacityPlacement: true, beforeMove, moveGuard,
       expect: { scheduled_date: svc.scheduled_date, window_start: svc.window_start, customer_id: svc.customer_id, visit_id: svc.visit_id ?? null },
-      beforeMove, moveGuard, ...(await reschedulePublic.dayPromiseMoveIntent(svc).catch(() => ({}))),
+      ...(await reschedulePublic.dayPromiseMoveIntent(svc).catch(() => ({}))),
     });
   } catch (err) {
     if (err?.code === 'SELF_SERVE_NOTICE') return handleInside24hVisit(svc, ctx);
@@ -513,9 +502,8 @@ async function executeVoiceRescheduleCommit({ svc, elig, offer, matched, startCl
     if (err?.code === 'MOVE_LIMIT' || err?.statusCode === 409) return 'That visit cannot be moved automatically right now. Offer log_callback or transfer_to_office.';
     throw err;
   }
-  await require('../appointment-reminders').handleReschedule(svc.id, `${offer.date}T${newWindow.start}`, {
-    sendNotification: false, expectSchedule: { date: offer.date, windowStart: newWindow.start },
-  }).catch((err) => logger.warn(`[voice-v2] handleReschedule reminder sync failed for ${svc.id}: ${safeErrCode(err)}`));
+  await require('../appointment-reminders').handleReschedule(svc.id, `${offer.date}T${newWindow.start}`, { sendNotification: false, expectSchedule: { date: offer.date, windowStart: newWindow.start } })
+    .catch((err) => logger.warn(`[voice-v2] handleReschedule reminder sync failed for ${svc.id}: ${safeErrCode(err)}`));
   if (typeof ctx.markRescheduled === 'function') ctx.markRescheduled(svc.id, { confirmed: true });
   return `Visit rescheduled to ${offer.date} (${formatArrivalRange(`${newWindow.start}:00`, newWindow.start)}). Tell the caller clearly.`;
 }
@@ -554,10 +542,7 @@ async function handleLogCallback(args, ctx) {
     const lane = /\blawn|turf|grass|weed|shrub|tree|fertiliz/i.test(String(args.requested_service || args.call_summary || '')) ? 'lawn' : 'pest';
     const res = await relayTools.executeTool('request_reservice', { lane, issue: args.call_summary, urgent: Boolean(args.urgency_reason) }, ctx);
     if (args.do_not_contact_request === true || args.contact_preference || args.preferred_contact_method) {
-      await relayTools.executeTool('capture_lead', {
-        call_summary: args.call_summary, contact_preference: args.contact_preference,
-        preferred_contact_method: args.preferred_contact_method, do_not_contact_request: args.do_not_contact_request,
-      }, ctx);
+      await relayTools.executeTool('capture_lead', { call_summary: args.call_summary, contact_preference: args.contact_preference, preferred_contact_method: args.preferred_contact_method, do_not_contact_request: args.do_not_contact_request }, ctx);
     }
     return res;
   }
@@ -565,13 +550,8 @@ async function handleLogCallback(args, ctx) {
 }
 
 const TOOL_HANDLERS = {
-  get_caller_context: handleGetCallerContext,
-  get_pricing: handleGetPricing,
-  find_slots: handleFindSlots,
-  book_visit: handleBookVisit,
-  reschedule_visit: handleRescheduleVisit,
-  log_callback: handleLogCallback,
-  transfer_to_office: (args, ctx) => require('./relay-transfer').transferToOfficeText(args, ctx),
+  get_caller_context: handleGetCallerContext, get_pricing: handleGetPricing, find_slots: handleFindSlots, book_visit: handleBookVisit,
+  reschedule_visit: handleRescheduleVisit, log_callback: handleLogCallback, transfer_to_office: (args, ctx) => require('./relay-transfer').transferToOfficeText(args, ctx),
 };
 
 async function executeRealtimeV2Tool(name, args = {}, ctx = {}) {

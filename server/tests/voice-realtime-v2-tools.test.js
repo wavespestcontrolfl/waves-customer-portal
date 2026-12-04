@@ -152,9 +152,8 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     expect(deniedTool).toMatch(/No verified full-tier account/i);
 
     mockFindUniqueByAni.mockResolvedValueOnce({ id: 'cust-1', first_name: 'Alice', tier: 'full' });
-    const full = await preloadCallerContext('+19415550101', { verified: true, attested: true });
-    expect(full.customerTier).toBe('full');
-    expect(full.lines.join(' ')).toContain('$112.50 per application; Mosquito at $65.00');
+    const full = await executeRealtimeV2Tool('get_caller_context', {}, { from: '+19415550101', callerVerified: true, attested: true, customerTier: 'full' });
+    expect(full).toContain('$112.50 per application; Mosquito at $65.00');
     expect(mockAccountOverviewText).toHaveBeenCalledWith('cust-1', { tier: 'full', attested: true });
   });
 
@@ -201,6 +200,14 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
       slot_ref: 'S1', service: 'Rodent Trapping', first_name: 'Randy', last_name: 'M', zip: '34202', address_line1: '8309 Genoa Blvd', address_confirmed: true,
     }, { from: '+19415550199', callerVerified: false, resolveSlotRef: () => offer, bookingRequested: () => false });
     expect(unverifiedOut).toMatch(/not verified/i);
+
+    // Spoken PAN in name field is rejected cleanly before geocoding or persistence.
+    resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
+    const panOut = await executeRealtimeV2Tool('book_visit', {
+      slot_ref: 'S1', service: 'Rodent Trapping', first_name: '4111 1111 1111 1111', last_name: 'M', zip: '34202', address_line1: '8309 Genoa Blvd', address_confirmed: true,
+    }, { from: '+19415550199', callerVerified: true, customerTier: 'new_caller', resolveSlotRef: () => offer, bookingRequested: () => false });
+    expect(panOut).toMatch(/without reading card/i);
+    expect(mockGeocodeWithStatus).not.toHaveBeenCalled();
 
     // Partial geocode refuses direct confirmation.
     resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
