@@ -150,14 +150,20 @@ test("the pinned predicate checks metadata->>'kind' first, falling back to the l
   });
 });
 
-test('loadActivityFeedRows loads non-digest, non-quiet rows stamped feed=activity (excluding claudeQueue)', async () => {
+test('loadActivityFeedRows enforces ownerOnly for non-owner logins and keeps bid-kit overflow visible', async () => {
   const windowed = builder([{ id: 'act-fyi-1', category: 'inventory', title: 'Receipt agent logged a purchase', metadata: { feed: 'activity', severity: 'fyi' } }]);
   mockQueue.push(windowed);
   const db = require('../models/db');
-  const rows = await _private.loadActivityFeedRows(db, new Date('2026-12-02T00:00:00Z'));
+  const rows = await _private.loadActivityFeedRows(db, new Date('2026-12-02T00:00:00Z'), null, false);
   expect(rows.map((r) => r.id)).toEqual(['act-fyi-1']);
   expect(windowed._ops).toContainEqual(['whereRaw', 'category <> ?', ['ops_digest']]);
   expect(windowed._ops).toContainEqual(['whereRaw', "COALESCE(metadata->>'claudeQueue', '') = ''"]);
   expect(windowed._ops).toContainEqual(['whereRaw', "metadata->>'feed' = 'activity'"]);
-  expect(windowed._ops).toContainEqual(['whereRaw', "COALESCE(metadata->>'quiet', '') <> 'true'"]);
+  expect(windowed._ops).toContainEqual(['whereRaw', "(COALESCE(metadata->>'quiet', '') <> 'true' OR COALESCE(metadata->>'dedupeKey', '') LIKE 'bid-kit:expiry-overflow:%')"]);
+  expect(windowed._ops).toContainEqual(['whereRaw', "COALESCE(metadata->>'ownerOnly', '') <> 'true'"]);
+
+  const ownerWindowed = builder([]);
+  mockQueue.push(ownerWindowed);
+  await _private.loadActivityFeedRows(db, new Date('2026-12-02T00:00:00Z'), null, true);
+  expect(ownerWindowed._ops).not.toContainEqual(['whereRaw', "COALESCE(metadata->>'ownerOnly', '') <> 'true'"]);
 });

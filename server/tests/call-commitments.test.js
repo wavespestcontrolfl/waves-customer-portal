@@ -1456,6 +1456,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       estimates = [],
       webhookEvents = [],
       leadRows = [],
+      customerEmailRows = [],
       callerEmail = 'alex.taylor@acme-builders.invalid',
       askedCategory = 'termite',
       specificServiceName = null,
@@ -1495,6 +1496,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
               if (onLeadsQuery) onLeadsQuery();
               return leadRows;
             }
+            if (table === 'customers') return customerEmailRows;
             if (table === 'email_messages') return nextEmailPage();
             if (table === 'sendgrid_webhook_events') return webhookEvents;
             if (table === 'estimates') return isByEstId ? estimates : [];
@@ -1518,10 +1520,11 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
           }),
           then: (res, rej) => Promise.resolve().then(() => (
             table === 'leads' ? leadRows
-              : table === 'email_messages' ? nextEmailPage()
-                : table === 'sendgrid_webhook_events' ? webhookEvents
-                  : (table === 'estimates' && isByEstId) ? estimates
-                    : []
+              : table === 'customers' ? customerEmailRows
+                : table === 'email_messages' ? nextEmailPage()
+                  : table === 'sendgrid_webhook_events' ? webhookEvents
+                    : (table === 'estimates' && isByEstId) ? estimates
+                      : []
           )).then(res, rej),
         };
         return q;
@@ -1552,6 +1555,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       provider_message_id: 'sg-cc-1',
       recipient_email_snapshot: 'colleague@acme-builders.invalid',
       cc_email_snapshot: JSON.stringify(['alex.taylor@acme-builders.invalid']),
+      payload_snapshot: JSON.stringify({ service_summary: 'Termite Control' }),
     };
 
     const ccDeliveredEvent = {
@@ -1693,6 +1697,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       provider_message_id: 'sg-ms-1',
       recipient_email_snapshot: 'colleague@acme-builders.invalid',
       cc_email_snapshot: JSON.stringify(['alex.taylo@acme-builders.invalid']),
+      payload_snapshot: JSON.stringify({ service_summary: 'Pest Control' }),
     };
     const exactLawnMsg = {
       id: 'em-ms-2',
@@ -1702,6 +1707,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       provider_message_id: 'sg-ms-2',
       recipient_email_snapshot: 'colleague@acme-builders.invalid',
       cc_email_snapshot: JSON.stringify(['alex.taylor@acme-builders.invalid']),
+      payload_snapshot: JSON.stringify({ service_summary: 'Lawn Care' }),
     };
     const multiProof = await resolveFulfillment(
       makeEmailConn({
@@ -1884,5 +1890,66 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
     expect(caughtErr).not.toBeNull();
     expect(caughtErr.message).toContain('ECONNRESET');
     expect(caughtErr.message).not.toContain('secret.user@gmail.com');
+
+    // Missing send-time service summary falls back to hint_only: true instead of auto-closing on mutable estimate rows
+    expect(await resolveFulfillment(
+      makeEmailConn({
+        emailMsgs: [{ ...ccMsg, payload_snapshot: null, text_snapshot: null }],
+        estimates: [termiteEst],
+        webhookEvents: [ccDeliveredEvent],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send termite quote' },
+      call,
+    )).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-cc-1',
+      matched_at: sentAt,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+      hint_only: true,
+    });
+
+    // Ownership conflict (estimate belongs to another customer_id) stays hint_only: true instead of auto-closing
+    expect(await resolveFulfillment(
+      makeEmailConn({
+        emailMsgs: [ccMsg],
+        estimates: [{ ...termiteEst, customer_id: 'cust-other' }],
+        webhookEvents: [ccDeliveredEvent],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send termite quote' },
+      call,
+    )).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-cc-1',
+      matched_at: sentAt,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+      hint_only: true,
+    });
+
+    // Shared household/office mailbox with unowned estimate stays hint_only: true instead of auto-closing
+    expect(await resolveFulfillment(
+      makeEmailConn({
+        emailMsgs: [ccMsg],
+        estimates: [termiteEst],
+        webhookEvents: [ccDeliveredEvent],
+        customerEmailRows: [
+          { id: 'cust-cc-1', email: 'alex.taylor@acme-builders.invalid' },
+          { id: 'cust-spouse', email: 'alex.taylor@acme-builders.invalid' },
+        ],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send termite quote' },
+      call,
+    )).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-cc-1',
+      matched_at: sentAt,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+      hint_only: true,
+    });
   });
 });

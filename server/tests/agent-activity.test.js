@@ -397,6 +397,29 @@ describe('buildActivity digests', () => {
       link: '/admin/inventory',
     });
   });
+
+  it('classifies open overdue-promises backlog rows in activityFeed as awaiting_review instead of FYI', () => {
+    const { items } = buildActivity({
+      activityFeed: [
+        {
+          id: 'ovd-1',
+          category: 'alert',
+          title: '5 promises to callers are overdue',
+          body: 'Open the Owed tab.',
+          link: '/admin/communications#tab=owed',
+          metadata: { triggerKey: 'call_commitments_overdue_summary', retired: false, feed: 'activity' },
+          read_at: null,
+          done_at: null,
+          created_at: '2026-12-03T12:00:00Z',
+        },
+      ],
+    });
+    expect(items[0]).toMatchObject({
+      id: 'digest:ovd-1',
+      status: 'awaiting_review',
+      subtitle: 'alert · needs review',
+    });
+  });
 });
 
 describe('getActivity gate', () => {

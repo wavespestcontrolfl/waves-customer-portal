@@ -1688,6 +1688,7 @@ describe('unpricedSeriesAlerts customer names and payment_pending annual prepay 
     });
     const customerNames = new Map([['cust-pp-1', 'Jordan Example']]);
     const termEntry = {
+      customer_id: 'cust-pp-1',
       invoice_number: 'WPC-2026-9901',
       total: '492.00',
       invoice_status: 'draft',
@@ -1784,6 +1785,22 @@ describe('unpricedSeriesAlerts customer names and payment_pending annual prepay 
       },
     });
     expect(wrongCovAlert[1]).toBe('Jordan Example — Recurring Quarterly Pest Control Service has no price — next visit 2026-08-10');
+
+    // Mismatched customer_id on linked term keeps generic warning instead of exposing another customer's invoice
+    const [otherCustomerTermAlert] = unpricedSeriesAlerts({
+      upcomingByRoot: new Map([['ss-prepay-1', row]]),
+      overdueByRoot: new Map(),
+      completedByRoot: new Map(),
+      bellSince: new Map(),
+      episodes: true,
+      now: NOW,
+      customerNames,
+      pendingPrepayMap: {
+        byTerm: new Map(),
+        byEstimate: new Map([['est-pp-1', { ...termEntry, customer_id: 'cust-other' }]]),
+      },
+    });
+    expect(otherCustomerTermAlert[1]).toBe('Jordan Example — Recurring Quarterly Pest Control Service has no price — next visit 2026-08-10');
 
     const [plainNamedAlert] = unpricedSeriesAlerts({
       upcomingByRoot: new Map([['ss-prepay-1', row]]),

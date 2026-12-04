@@ -2493,7 +2493,10 @@ describe('customer-contact classes', () => {
             scheduledDate: '2026-10-05',
           },
         });
-        expect(classify(conflictRow)?.key).toBe('auto_dispatch_needs_person');
+        const cls = classify(conflictRow);
+        expect(cls?.key).toBe('auto_dispatch_needs_person');
+        expect(cls?.rearm).toBe(false);
+        expect(typeof cls?.onRetired).toBe('function');
 
         // Still confirmed on the conflict date with window -> stays open
         mockTables['scheduled_services as ss'] = [visit({ id: VISIT, status: 'confirmed', service_date: '2026-10-05', window_start: '09:00:00' })];
@@ -2514,6 +2517,21 @@ describe('customer-contact classes', () => {
         // Visit deleted -> closes
         mockTables['scheduled_services as ss'] = [];
         expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: 'Visit is gone' });
+
+        // onRetired marks title RESOLVED_TITLE so auto-dispatch standingNoticeKeys allows same-date re-ring
+        mockTables.notifications = [{
+          ...conflictRow,
+          recipient_type: 'admin',
+          done_by: 'relevance',
+          done_at: new Date('2026-10-05T12:00:00Z'),
+          title: 'Visit conflict',
+          detail: 'old detail',
+        }];
+        await cls.onRetired(conflictRow, 'Visit is gone');
+        expect(mockTables.notifications[0]).toMatchObject({
+          title: 'Visit placement alert resolved',
+          detail: null,
+        });
       });
     });
   });

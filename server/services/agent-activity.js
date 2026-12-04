@@ -393,14 +393,22 @@ function claudeQueueItem(row) {
   };
 }
 
+function activityStateFor(meta, done, closed) {
+  if (done) return ['completed', 'done'];
+  if (closed) return ['completed', 'cleared'];
+  if (meta.severity === 'broken') return ['failed', 'needs a fix'];
+  const needsReview = meta.severity === 'needs-you'
+    || (meta.triggerKey === 'call_commitments_overdue_summary' && meta.retired !== true);
+  return needsReview ? ['awaiting_review', 'needs review'] : ['completed', 'FYI'];
+}
+
 // A non-digest Activity-feed FYI (or status item) carrying metadata.feed = 'activity'.
 function activityFeedItem(row) {
   const meta = parseJson(row.metadata, {}) || {};
   const item = digestItem(row);
   const done = Boolean(row.done_at);
   const closed = done || meta.resolved === true;
-  const status = closed ? 'completed' : meta.severity === 'broken' ? 'failed' : meta.severity === 'needs-you' ? 'awaiting_review' : 'completed';
-  const state = done ? 'done' : closed ? 'cleared' : meta.severity === 'broken' ? 'needs a fix' : meta.severity === 'needs-you' ? 'needs review' : 'FYI';
+  const [status, state] = activityStateFor(meta, done, closed);
   const catLabel = row.category ? humanize(row.category) : 'activity';
   return {
     ...item,
@@ -587,15 +595,18 @@ async function loadClaudeQueueRows(db, since, focusId, fullAccess = false) {
   return rows;
 }
 
-// Non-digest Activity-feed items (metadata.feed = 'activity', excluding quieted bell holds).
-async function loadActivityFeedRows(db, since, focusId) {
-  const base = () => db('notifications')
-    .select(...DIGEST_COLUMNS, 'category', db.raw(`${NOTIFICATION_VERSION_SQL} AS version`))
-    .where({ recipient_type: 'admin' })
-    .whereRaw('category <> ?', [DIGEST_CATEGORY])
-    .whereRaw("COALESCE(metadata->>'claudeQueue', '') = ''")
-    .whereRaw("metadata->>'feed' = 'activity'")
-    .whereRaw("COALESCE(metadata->>'quiet', '') <> 'true'");
+// Non-digest Activity-feed items (metadata.feed = 'activity', excluding quieted bell holds while keeping bid-kit overflow).
+async function loadActivityFeedRows(db, since, focusId, fullAccess = false) {
+  const base = () => {
+    const query = db('notifications')
+      .select(...DIGEST_COLUMNS, 'category', db.raw(`${NOTIFICATION_VERSION_SQL} AS version`))
+      .where({ recipient_type: 'admin' })
+      .whereRaw('category <> ?', [DIGEST_CATEGORY])
+      .whereRaw("COALESCE(metadata->>'claudeQueue', '') = ''")
+      .whereRaw("metadata->>'feed' = 'activity'")
+      .whereRaw("(COALESCE(metadata->>'quiet', '') <> 'true' OR COALESCE(metadata->>'dedupeKey', '') LIKE 'bid-kit:expiry-overflow:%')");
+    return fullAccess ? query : query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
+  };
   const windowed = await base()
     .where((w) => w.where('created_at', '>=', since)
       .orWhereRaw("NULLIF(metadata->>'resolvedAt', '')::timestamptz >= ?", [since])
@@ -678,7 +689,7 @@ async function loadRows(windowHours, focusId, fullAccess = false) {
         .limit(MAX_ITEMS)),
     safe('notifications', () => loadDigestRows(db, since, focusId)),
     safe('notifications', () => loadClaudeQueueRows(db, since, focusId, fullAccess)),
-    safe('notifications', () => loadActivityFeedRows(db, since, focusId)),
+    safe('notifications', () => loadActivityFeedRows(db, since, focusId, fullAccess)),
   ]);
   // Approvals (any status — a terminal one tells us a pending-review run
   // was decided): every row on a loaded run, PLUS any still awaiting that

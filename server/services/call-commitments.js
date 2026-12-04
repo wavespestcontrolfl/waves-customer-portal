@@ -2765,19 +2765,20 @@ function emailedServiceSummary(msg) {
   return null;
 }
 
-function vetRowForEmailHit(v, est) {
+function vetRowForEmailHit(v, est, requireSendTimeService) {
   const summary = emailedServiceSummary(v.msg);
-  if (summary && linesOfServiceName(summary).length > 0) {
-    return { ...est, _hit: v, service_interest: summary, estimate_data: null };
+  const hasSendTimeService = Boolean(summary && linesOfServiceName(summary).length > 0);
+  if (hasSendTimeService) {
+    return { ...est, _hit: v, _uncertainService: false, service_interest: summary, estimate_data: null };
   }
-  return { ...est, _hit: v };
+  return { ...est, _hit: v, _uncertainService: Boolean(requireSendTimeService) };
 }
 
-function selectCoveringEmailHit(items, estById, accept) {
+function selectCoveringEmailHit(items, estById, accept, requireSendTimeService = false) {
   const orderedRows = [];
   for (const v of items) {
     const est = estById.get(String(v.msg.estimate_id));
-    if (est) orderedRows.push(vetRowForEmailHit(v, est));
+    if (est) orderedRows.push(vetRowForEmailHit(v, est, requireSendTimeService));
   }
   if (!orderedRows.length) return null;
   const chosen = accept
@@ -2786,9 +2787,46 @@ function selectCoveringEmailHit(items, estById, accept) {
   return chosen ? { id: chosen.id, at: chosen._hit.msg.sent_at } : null;
 }
 
+async function loadSharedCustomerMailboxes(conn, emails) {
+  const unique = [...new Set((emails || []).filter(Boolean))];
+  if (!unique.length) return new Set();
+  try {
+    const rows = await conn("customers")
+      .whereNull("deleted_at")
+      .whereNotNull("email")
+      .where(function matchEmails() {
+        for (const e of unique) this.orWhereRaw("LOWER(TRIM(email)) = ?", [e]);
+      })
+      .select("id", "email");
+    const byEmail = new Map();
+    for (const r of rows || []) {
+      for (const addr of extractEmailAddresses(r.email)) {
+        if (!unique.includes(addr)) continue;
+        let ids = byEmail.get(addr);
+        if (!ids) { ids = new Set(); byEmail.set(addr, ids); }
+        if (r.id != null) ids.add(String(r.id));
+      }
+    }
+    return new Set([...byEmail.entries()].filter(([, ids]) => ids.size > 1).map(([addr]) => addr));
+  } catch (err) {
+    throw sanitizeLookupError('shared mailbox lookup failed', err);
+  }
+}
+
+function isVerifiedExactEmailHit(v, est, { customerId, sharedMailboxes, requireSendTimeService }) {
+  if (!est || v.hintOnly) return false;
+  if (est.customer_id && (!customerId || String(est.customer_id) !== String(customerId))) return false;
+  if (!est.customer_id && sharedMailboxes.has(v.match.addr)) return false;
+  if (requireSendTimeService) {
+    const summary = emailedServiceSummary(v.msg);
+    if (!summary || linesOfServiceName(summary).length === 0) return false;
+  }
+  return true;
+}
+
 // Delivered estimate email (To or CC) matching the caller's email on file (including
 // a 1-char local-part typo on a corporate domain, returned as hint_only), vetted against
-// the promise's asked service lines.
+// the promise's asked service lines at send time.
 async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, associated }, accept = null) {
   const { after, until } = associated;
   const callerEntries = await collectCallerEmails(conn, { customerId, call, leadIds });
@@ -2798,11 +2836,17 @@ async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, assoc
   const estIds = [...new Set(verified.map((v) => String(v.msg.estimate_id)))];
   const estRows = await conn("estimates")
     .whereIn("id", estIds)
-    .select(...HANDOFF_COLS(conn), "service_interest", "estimate_data");
+    .select(...HANDOFF_COLS(conn), "customer_id", "service_interest", "estimate_data");
   const estById = new Map(estRows.map((r) => [String(r.id), r]));
-  const exact = selectCoveringEmailHit(verified.filter((v) => !v.hintOnly), estById, accept);
+  const unownedExactEmails = verified
+    .filter((v) => !v.hintOnly && estById.get(String(v.msg.estimate_id))?.customer_id == null)
+    .map((v) => v.match.addr);
+  const sharedMailboxes = await loadSharedCustomerMailboxes(conn, unownedExactEmails);
+  const requireSendTimeService = Boolean(accept);
+  const exactItems = verified.filter((v) => isVerifiedExactEmailHit(v, estById.get(String(v.msg.estimate_id)), { customerId, sharedMailboxes, requireSendTimeService }));
+  const exact = selectCoveringEmailHit(exactItems, estById, accept, requireSendTimeService);
   if (exact) return { ...exact, hintOnly: false };
-  const hinted = selectCoveringEmailHit(verified, estById, accept);
+  const hinted = selectCoveringEmailHit(verified, estById, accept, requireSendTimeService);
   return hinted ? { ...hinted, hintOnly: true } : null;
 }
 

@@ -1223,6 +1223,7 @@ function findPendingPrepayForRow(lead, pendingPrepayMap) {
     ? pendingPrepayMap.byTerm?.get(String(termId))
     : (estId && pendingPrepayMap.byEstimate?.get(String(estId)));
   if (!cand) return null;
+  if (cand.customer_id && (!lead.customer_id || String(cand.customer_id) !== String(lead.customer_id))) return null;
   const { serviceMatchesCoverage, _private } = require('./annual-prepay-renewals');
   if (cand.coverage_service_type && !serviceMatchesCoverage(lead, cand.coverage_service_type)) return null;
   return visitWithinPrepayWindow(lead, cand, _private) ? cand : null;

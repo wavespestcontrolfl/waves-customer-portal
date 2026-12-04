@@ -1376,6 +1376,19 @@ function needsPersonConflictSettled(s) {
   return null;
 }
 
+async function retireNeedsPersonNoticeTitle(bell) {
+  const { RESOLVED_TITLE } = require('./auto-dispatch/needs-person-notice');
+  await db('notifications')
+    .where({ id: bell.id, recipient_type: 'admin', done_by: 'relevance' })
+    .whereNotNull('done_at')
+    .whereRaw("COALESCE(title, '') <> ?", [RESOLVED_TITLE])
+    .update({
+      title: RESOLVED_TITLE,
+      body: 'This visit moved, was fixed or is no longer on that date.',
+      detail: null,
+    });
+}
+
 // Alert classes: category (+ dedupeKey prefix, looked up in each emitter) → a
 // rule returning null while the alert is still relevant, else a short reason.
 const CLASSES = [
@@ -1389,7 +1402,7 @@ const CLASSES = [
     key: 'series_move', categories: ['schedule_conflict'], match: (meta) => !!meta.seriesMoveId, rule: seriesMoveMovedOn,
   },
   { // auto-dispatch/needs-person-notice.js — one bell per visit and conflict date
-    key: 'auto_dispatch_needs_person', categories: ['schedule_conflict'], prefix: 'auto-dispatch-needs-person:', rule: needsPersonConflictSettled, rearm: false,
+    key: 'auto_dispatch_needs_person', categories: ['schedule_conflict'], prefix: 'auto-dispatch-needs-person:', rule: needsPersonConflictSettled, onRetired: retireNeedsPersonNoticeTitle, rearm: false,
   },
   { // notification-triggers.js new_lead — the intake bell, one event per
     // submission, no dedupe key. A direct notifyAdmin('new_lead') (a repeat
