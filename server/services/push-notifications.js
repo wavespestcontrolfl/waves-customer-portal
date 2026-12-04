@@ -473,13 +473,14 @@ class PushNotificationService {
       }
       : null;
     for (const sub of subs) {
+      const leg = { subscriptionId: sub.id, platform: sub.platform };
       if (delivered.has(sub.id)) {
-        results.push({ sent: true, deduped: true });
+        results.push({ sent: true, deduped: true, ...leg });
         continue;
       }
       // Android defers the check to FCM's post-OAuth boundary (below).
       if (stillCurrent && sub.platform !== 'android' && !(await stillCurrent())) {
-        results.push({ sent: false, skipped: true, reason: 'superseded' });
+        results.push({ sent: false, skipped: true, reason: 'superseded', ...leg });
         continue;
       }
       const notification = typeof notificationForUser === 'function'
@@ -487,7 +488,7 @@ class PushNotificationService {
         : notificationForUser;
       const result = await sendSubscription(sub, notification, stillCurrent ? { shouldContinue: stillCurrent } : undefined)
         .catch(() => ({ sent: false, failed: true, reason: 'provider_failure' }));
-      results.push(result);
+      results.push({ ...result, ...leg });
       if (result.sent) {
         delivered.add(sub.id);
         tellDelivered(onDelivered, sub);

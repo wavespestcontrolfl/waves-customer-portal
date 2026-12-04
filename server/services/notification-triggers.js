@@ -1912,6 +1912,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // Push: send to all admin/technician subscriptions whose user has push enabled.
     let pushLease = null;
     const subPersistPromises = [];
+    const pushDispatchedAt = new Date().toISOString();
     try {
       const enabledUserIds = pushEnabledIds;
 
@@ -1921,6 +1922,10 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         const stillWanted = await Promise.resolve(beforePush({ dispatching: false })).catch(() => true);
         if (stillWanted === false) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
+          await recordAdminPushReceipt({
+            triggerKey, bellRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
+            pushOnly, stats: stats.push, enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
+          });
           return stats;
         }
       }
@@ -2088,6 +2093,11 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       // subscription lookup) must not read as a delivered push.
       if (dedupeKey) { stats.push = null; stats.retryable = true; stats.error = e.message; }
     }
+    await recordAdminPushReceipt({
+      triggerKey, bellRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
+      pushOnly, stats: stats.push, pushFailed: stats.pushFailed,
+      enabledCount: pushEnabledIds.length, activeAdminCount: activeAdmins.length,
+    });
     return stats;
   } catch (err) {
     logger.error(`[notification-triggers] dispatch failed for ${triggerKey}: ${err.message}`);
@@ -2238,6 +2248,42 @@ async function markKeyedPushDeliveredSafe(pushLease) {
     await markPushDedupeDelivered(pushLease.key, pushLease.ownerToken, db);
   } catch (err) {
     logger.warn(`[notification-triggers] failed to mark keyed push delivered: ${err?.code || err?.message || 'error'}`);
+  }
+}
+
+function classifyAdminPushStatus(pushStats) {
+  if (!pushStats) return 'no_devices';
+  if (pushStats.skipped === 'superseded_before_push' || (pushStats.superseded && !(Number(pushStats.sent) > 0))) {
+    return 'superseded';
+  }
+  if (Number(pushStats.sent) > 0) return 'sent';
+  if (Number(pushStats.failed) > 0 || Number(pushStats.expired) > 0) return 'failed';
+  if (Number(pushStats.skipped) > 0) return 'skipped';
+  if (Number(pushStats.subscriptions) > 0) return 'failed';
+  return 'no_devices';
+}
+
+function resolveAdminPushStatus({ stats, pushFailed, enabledCount, activeAdminCount }) {
+  if (pushFailed) return 'error';
+  if (enabledCount === 0) return activeAdminCount > 0 ? 'push_disabled' : 'no_devices';
+  return classifyAdminPushStatus(stats);
+}
+
+async function recordAdminPushReceipt({
+  bellRowId = null, stats = null, pushFailed = null, enabledCount = 0, activeAdminCount = 0, ...rest
+}) {
+  try {
+    const audit = require('./audit-log');
+    if (typeof audit.auditAdminPushDelivery !== 'function') return;
+    await audit.auditAdminPushDelivery({
+      ...rest,
+      notificationId: bellRowId,
+      stats,
+      status: resolveAdminPushStatus({ stats, pushFailed, enabledCount, activeAdminCount }),
+      errorTag: pushFailed || null,
+    });
+  } catch (err) {
+    logger.warn(`[notification-triggers] push receipt audit failed (${err.code || err.name || 'error'})`);
   }
 }
 

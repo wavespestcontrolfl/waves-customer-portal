@@ -1,0 +1,292 @@
+// Guards append-only admin push delivery receipts in audit_log and per-device
+// subscriptionId/platform tagging in PushService.sendToAdminUsers.
+const mockAuditInserts = [];
+const mockDbState = {
+  admins: [],
+  prefs: [],
+  subs: [],
+};
+
+function mockMakeChain(rows) {
+  const chain = {
+    where() { return chain; },
+    whereIn() { return chain; },
+    whereRaw() { return chain; },
+    join() { return chain; },
+    select() { return Promise.resolve(rows); },
+    first() { return Promise.resolve(rows[0] || null); },
+    update() { return Promise.resolve(1); },
+    then(resolve, reject) { return Promise.resolve(rows).then(resolve, reject); },
+  };
+  return chain;
+}
+
+jest.mock('../models/db', () => {
+  const db = jest.fn((table) => {
+    if (table === 'audit_log') {
+      return {
+        insert: jest.fn(async (row) => {
+          mockAuditInserts.push(row);
+          return [{ id: 'audit-1' }];
+        }),
+      };
+    }
+    if (table === 'technicians') return mockMakeChain(mockDbState.admins);
+    if (table === 'notification_preferences') return mockMakeChain(mockDbState.prefs);
+    if (table === 'push_subscriptions as ps' || table === 'push_subscriptions') return mockMakeChain(mockDbState.subs);
+    return mockMakeChain([]);
+  });
+  db.raw = jest.fn((sql) => sql);
+  return db;
+});
+
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/admin-unread', () => ({
+  getUnreadCountForAdmin: jest.fn(async () => ({ count: 2, at: Date.now() })),
+}));
+jest.mock('../services/alert-call-button', () => ({
+  ...jest.requireActual('../services/alert-call-button'),
+  pushCallAction: jest.fn(async () => null),
+}));
+
+const mockNotifyAdmin = jest.fn();
+jest.mock('../services/notification-service', () => ({
+  notifyAdmin: (...args) => mockNotifyAdmin(...args),
+  create: jest.fn(async () => ({ id: '00000000-0000-4000-8000-000000000001' })),
+}));
+
+const mockApnsSend = jest.fn();
+jest.mock('../services/apns', () => ({
+  STAFF_APP_BUNDLE_ID: 'com.wavespestcontrol.wavespay',
+  send: (...args) => mockApnsSend(...args),
+  status: () => ({ configured: true }),
+}));
+jest.mock('../services/fcm', () => ({
+  send: jest.fn(async () => ({ ok: true })),
+  channelIdForNotification: () => 'default',
+  status: () => ({ configured: false }),
+}));
+
+const { triggerNotification } = require('../services/notification-triggers');
+const PushService = require('../services/push-notifications');
+const { auditAdminPushDelivery, ADMIN_PUSH_DELIVERY_ACTION } = require('../services/audit-log');
+
+const ADMIN_ID = '36ec9727-d81c-4649-8dde-8b9583258191';
+const BELL_UUID = '543f8916-3daa-45cc-b90f-47b0bc557063';
+const SUB_OK = '8f1a2487-fb7b-4dbe-a000-db1344c9ff95';
+const SUB_EXPIRED = '6ffa8cd9-b8dd-4278-81a4-f23321558a0d';
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockAuditInserts.length = 0;
+  mockDbState.admins = [{ id: ADMIN_ID, role: 'admin', active: true, email: 'contact@wavespestcontrol.com' }];
+  mockDbState.prefs = [];
+  mockDbState.subs = [
+    {
+      id: SUB_OK,
+      admin_user_id: ADMIN_ID,
+      platform: 'ios',
+      device_token: 'a'.repeat(64),
+      subscription_data: JSON.stringify({ topic: 'com.wavespestcontrol.wavespay', environment: 'sandbox' }),
+    },
+    {
+      id: SUB_EXPIRED,
+      admin_user_id: ADMIN_ID,
+      platform: 'ios',
+      device_token: 'b'.repeat(64),
+      subscription_data: JSON.stringify({ topic: 'com.wavespestcontrol.wavespay', environment: 'sandbox' }),
+    },
+  ];
+  mockNotifyAdmin.mockResolvedValue({ notification: { id: BELL_UUID }, deduped: false });
+  mockApnsSend
+    .mockResolvedValueOnce({ ok: true })
+    .mockResolvedValueOnce({ ok: false, expired: true, reason: 'BadDeviceToken' });
+});
+
+test('ADMIN_PUSH_DELIVERY_ACTION fits audit_log.action varchar(96)', () => {
+  expect(ADMIN_PUSH_DELIVERY_ACTION.length).toBeLessThanOrEqual(96);
+});
+
+test('sendToAdminUsers tags every device result with subscriptionId and platform, and triggerNotification logs an append-only receipt', async () => {
+  const beforeIso = new Date().toISOString();
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Fire ants near front door',
+    threadId: 'fbb9794b-30ef-42ce-af7b-da9291a9915e',
+    twilioSid: 'SM-test-1',
+  });
+  const afterIso = new Date().toISOString();
+
+  expect(stats.bellWritten).toBe(true);
+  expect(stats.push.sent).toBe(1);
+  expect(stats.push.expired).toBe(1);
+  expect(stats.push.results).toEqual([
+    expect.objectContaining({ sent: true, subscriptionId: SUB_OK, platform: 'ios' }),
+    expect.objectContaining({ sent: false, expired: true, reason: 'BadDeviceToken', subscriptionId: SUB_EXPIRED, platform: 'ios' }),
+  ]);
+
+  expect(mockAuditInserts).toHaveLength(1);
+  const row = mockAuditInserts[0];
+  expect(row.action).toBe(ADMIN_PUSH_DELIVERY_ACTION);
+  expect(row.actor_type).toBe('system');
+  expect(row.resource_type).toBe('notification');
+  expect(row.resource_id).toBe(BELL_UUID);
+  expect(row.metadata).toMatchObject({
+    trigger_key: 'sms_reply',
+    status: 'sent',
+    push_only: false,
+    subscriptions: 2,
+    sent: 1,
+    failed: 0,
+    expired: 1,
+    skipped: 0,
+    devices: [
+      { sub: '8f1a2487', platform: 'ios', outcome: 'sent' },
+      { sub: '6ffa8cd9', platform: 'ios', outcome: 'expired', reason: 'BadDeviceToken' },
+    ],
+  });
+  expect(row.metadata.dispatched_at >= beforeIso && row.metadata.dispatched_at <= afterIso).toBe(true);
+});
+
+test('pushOnly reminder push (null bellRowId) still writes a delivery receipt', async () => {
+  mockApnsSend.mockReset();
+  mockApnsSend.mockResolvedValue({ ok: true });
+  mockDbState.subs = [mockDbState.subs[0]];
+
+  const stats = await triggerNotification('new_lead', {
+    name: 'Jordan Sample',
+    source: 'GBP Lakewood Ranch',
+    service: 'Pest Control',
+  }, { pushOnly: true });
+
+  expect(stats.bellWritten).toBe(false);
+  expect(stats.push.sent).toBe(1);
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].resource_id).toBeNull();
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    trigger_key: 'new_lead',
+    status: 'sent',
+    push_only: true,
+    subscriptions: 1,
+    sent: 1,
+  });
+});
+
+test('push_disabled admin preference records status push_disabled without calling APNs', async () => {
+  mockDbState.prefs = [{ admin_user_id: ADMIN_ID, trigger_key: 'sms_reply', bell_enabled: true, push_enabled: false, sound_enabled: false }];
+
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Hello',
+    twilioSid: 'SM-test-2',
+  });
+
+  expect(stats.push).toBeNull();
+  expect(mockApnsSend).not.toHaveBeenCalled();
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    trigger_key: 'sms_reply',
+    status: 'push_disabled',
+    subscriptions: 0,
+    sent: 0,
+  });
+});
+
+test('no active devices records status no_devices', async () => {
+  mockDbState.subs = [];
+
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Hello',
+    twilioSid: 'SM-test-3',
+  });
+
+  expect(stats.push.subscriptions).toBe(0);
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    trigger_key: 'sms_reply',
+    status: 'no_devices',
+    subscriptions: 0,
+    sent: 0,
+  });
+});
+
+test('superseded beforePush records status superseded and skips provider send', async () => {
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Hello',
+    twilioSid: 'SM-test-4',
+  }, { beforePush: async () => false });
+
+  expect(stats.push).toEqual({ sent: 0, skipped: 'superseded_before_push' });
+  expect(mockApnsSend).not.toHaveBeenCalled();
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    trigger_key: 'sms_reply',
+    status: 'superseded',
+  });
+});
+
+test('dispatch throw records status error with error_tag and does not fail triggerNotification', async () => {
+  const spy = jest.spyOn(PushService, 'sendToAdminUsers').mockRejectedValueOnce(new Error('boom'));
+
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Hello',
+    twilioSid: 'SM-test-5',
+  });
+  spy.mockRestore();
+
+  expect(stats.pushFailed).toBe('before_handoff');
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    trigger_key: 'sms_reply',
+    status: 'error',
+    error_tag: 'before_handoff',
+  });
+});
+
+test('dedupedNoPush bell hit does not write a misleading duplicate receipt', async () => {
+  mockNotifyAdmin.mockResolvedValueOnce({ notification: { id: BELL_UUID }, deduped: true });
+
+  const stats = await triggerNotification('new_lead', {
+    name: 'Jordan Sample',
+    source: 'GBP Lakewood Ranch',
+    service: 'Pest Control',
+  }, { dedupeKey: 'sms-tracking-thread:abc123' });
+
+  expect(stats.deduped).toBe(true);
+  expect(mockAuditInserts).toHaveLength(0);
+});
+
+test('auditAdminPushDelivery sanitizes phone numbers in dedupeKey, caps devices at 16, and coerces non-UUID resource_id to null', async () => {
+  const twentyDevices = Array.from({ length: 20 }, (_, i) => ({
+    subscriptionId: `sub${String(i).padStart(5, '0')}-extra`,
+    platform: 'ios',
+    sent: false,
+    failed: true,
+    reason: `http://secret.token/bad?x=${i}`,
+  }));
+
+  await auditAdminPushDelivery({
+    triggerKey: 'sms_reply',
+    notificationId: 'not-a-uuid',
+    dedupeKey: 'sms-phone:9417052360:fbb9794b-30ef-42ce-af7b-da9291a9915e',
+    dispatchedAt: '2026-12-04T12:00:00.000Z',
+    status: 'failed',
+    stats: { subscriptions: 20, sent: 0, failed: 20, expired: 0, skipped: 0, results: twentyDevices },
+  });
+
+  expect(mockAuditInserts).toHaveLength(1);
+  const row = mockAuditInserts[0];
+  expect(row.resource_id).toBeNull();
+  expect(row.metadata.dedupe_key).toBe('sms-phone:#:fbb9794b-30ef-42ce-af7b-da9291a9915e');
+  expect(row.metadata.devices).toHaveLength(16);
+  expect(row.metadata.devices[0].sub).toBe('sub00000');
+  expect(row.metadata.devices[0].reason).not.toMatch(/[/?=]/);
+});

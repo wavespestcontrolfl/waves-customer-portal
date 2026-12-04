@@ -572,6 +572,96 @@ async function auditBellPolicyMuted({ category, triggerKey = null, title = '', m
   return 1;
 }
 
+const ADMIN_PUSH_DELIVERY_ACTION = 'notification.admin_push.delivery';
+const AUDIT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_PUSH_RECEIPT_DEVICES = 16;
+
+function sanitizePushCode(value, maxLen = 48) {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.trim().replace(/[^A-Za-z0-9_.:-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, maxLen);
+  return cleaned || null;
+}
+
+function sanitizePushDedupeKey(dedupeKey) {
+  if (typeof dedupeKey !== 'string' || !dedupeKey.trim()) return null;
+  // Preserve UUIDs while masking any stray long digit run (e.g. phone numbers).
+  return dedupeKey
+    .trim()
+    .split(':')
+    .map((part) => (AUDIT_UUID_RE.test(part) ? part : part.replace(/\d{7,}/g, '#')))
+    .join(':')
+    .slice(0, 120);
+}
+
+function deviceLegOutcome(leg) {
+  if (leg?.deduped) return 'deduped';
+  if (leg?.sent) return 'sent';
+  if (leg?.expired) return 'expired';
+  if (leg?.failed) return 'failed';
+  return 'skipped';
+}
+
+function summarizePushDevices(results) {
+  if (!Array.isArray(results) || results.length === 0) return [];
+  return results.slice(0, MAX_PUSH_RECEIPT_DEVICES).map((leg) => {
+    const reason = sanitizePushCode(leg?.reason);
+    return {
+      ...(leg?.subscriptionId ? { sub: String(leg.subscriptionId).slice(0, 8) } : {}),
+      platform: sanitizePushCode(leg?.platform, 16) || 'unknown',
+      outcome: deviceLegOutcome(leg),
+      ...(reason ? { reason } : {}),
+    };
+  });
+}
+
+function buildAdminPushDeliveryMetadata({ triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, errorTag }) {
+  const safeDedupe = sanitizePushDedupeKey(dedupeKey);
+  const devices = summarizePushDevices(stats?.results);
+  const safeError = sanitizePushCode(errorTag);
+  return {
+    trigger_key: sanitizePushCode(triggerKey, 64) || 'unknown',
+    ...(safeDedupe ? { dedupe_key: safeDedupe } : {}),
+    dispatched_at: dispatchedAt || new Date().toISOString(),
+    status: sanitizePushCode(status, 32) || 'unknown',
+    push_only: Boolean(pushOnly),
+    subscriptions: Number(stats?.subscriptions) || 0,
+    sent: Number(stats?.sent) || 0,
+    failed: Number(stats?.failed) || 0,
+    expired: Number(stats?.expired) || 0,
+    skipped: typeof stats?.skipped === 'number' ? stats.skipped : 0,
+    ...(devices.length ? { devices } : {}),
+    ...(safeError ? { error_tag: safeError } : {}),
+  };
+}
+
+/**
+ * Append-only delivery receipt for an admin/staff push dispatch
+ * (notification-triggers.js). Stored in audit_log instead of notifications.metadata
+ * so receipts survive Railway deploys, cover pushOnly reminders (null bellRowId),
+ * and never disturb notification version hashes, refreshOnDedupe diffs, or sweep fences.
+ */
+async function auditAdminPushDelivery({
+  triggerKey,
+  notificationId = null,
+  dedupeKey = null,
+  dispatchedAt,
+  status,
+  pushOnly = false,
+  stats = null,
+  errorTag = null,
+}) {
+  const safeNotificationId = AUDIT_UUID_RE.test(String(notificationId || '')) ? String(notificationId) : null;
+  return recordAuditEvent({
+    actor_type: 'system',
+    action: ADMIN_PUSH_DELIVERY_ACTION,
+    resource_type: 'notification',
+    resource_id: safeNotificationId,
+    metadata: buildAdminPushDeliveryMetadata({
+      triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, errorTag,
+    }),
+  });
+}
+
 function ipFromReq(req) {
   return (req.headers?.['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || null;
 }
@@ -748,6 +838,8 @@ module.exports = {
   auditInternalAdminAlertDeliveryIssue,
   auditBellPolicyMuted,
   BELL_POLICY_MUTED_ACTION,
+  auditAdminPushDelivery,
+  ADMIN_PUSH_DELIVERY_ACTION,
   ipFromReq,
   uaFromReq,
 };

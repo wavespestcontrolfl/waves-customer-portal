@@ -1319,8 +1319,10 @@ router.post('/sms', async (req, res) => {
           logger.info(`[lead-intake] Scope-vetoed (no draft) for ${customer.first_name}: ${customer.lead_intake_status} — continuing to normal inbound handling`);
           intakeScopeVetoed = true;
         } else if (outcome === 'consumed') {
-          // The machine ANSWERED the customer (asked for the address, or
-          // drafted and alerted the owner) — it owns this reply end to end.
+          // The machine consumed this reply for quoting (drafted, hit an existing open
+          // estimate, or parked an address ask) — keep lead_intake retyping so AI auto-reply
+          // and scheduling sweeps stand aside, ack Twilio first, then ring the normal inbound
+          // thread bell/push post-ack so the customer's words never disappear silently.
           logger.info(`[lead-intake] Handled for customer ${customer.id}: ${customer.lead_intake_status} → ${intakeResult.next}`);
           await retypeConsumedInbound(smsLogEntry.id, 'lead_intake', 'lead-intake');
           // A consumed intake reply can still CONTAIN an explicit contact
@@ -1330,7 +1332,12 @@ router.post('/sms', async (req, res) => {
           // entry reservation. The gate and the LLM extraction decide
           // whether anything applies.
           await fireContactCorrection(smsLogEntry.id);
-          return res.type('text/xml').send('<Response></Response>');
+          res.type('text/xml').send('<Response></Response>');
+          void ringInboundNotifications({
+            customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
+            To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry,
+          });
+          return;
         }
         intakeLeadPreference = await LeadIntake.recordCallTextReply(customer, Body, { triggerSmsLogId: smsLogEntry.id });
       } catch (e) { logger.error(`[lead-intake] Failed: ${e.message}`); }
@@ -1358,7 +1365,10 @@ router.post('/sms', async (req, res) => {
         // Ack Twilio first, then ring the office thread bell the post-ack block below rings for any text to an office line
         // (a slow push must not hold the webhook open: Twilio retries a late ack). The bell never throws.
         res.type('text/xml').send('<Response></Response>');
-        void ringConsumedOfficeText({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, message: Body, smsLogEntry });
+        void ringInboundNotifications({
+          customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
+          To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry,
+        });
         return;
       }
     }
@@ -1492,74 +1502,11 @@ router.post('/sms', async (req, res) => {
     res.type('text/xml').send('<Response></Response>');
     setImmediate(() => { void (async () => {
      try {
-    const isTrackingLeadInbound = numberConfig.type === 'domain_tracking' || numberConfig.type === 'van_tracking';
-    // gbp_tracking is deliberately in this list: a known customer who replies
-    // to a GBP tracking number (the number Google shows them) used to skip the
-    // sms_reply thread bell entirely and surface only as the legacy
-    // "📩 New SMS" dashboard forward — the thread in /admin/communications
-    // never rang (observed 2026-07-17, customer texting three Waves numbers).
-    // tech_line: the office keeps full visibility of a tech line's thread; the
-    // technician holding the line gets their own card below.
-    const shouldNotifyKnownInbound = numberConfig.type === 'location' || numberConfig.type === 'gbp_tracking' || numberConfig.type === 'tech_line' || isTrackingLeadInbound;
-
-    // In-app + push notification for inbound SMS from known customers.
-    // knownInboundNotified records whether this modern bell/push actually
-    // landed — when it did, the legacy owner-SMS forward below is suppressed
-    // so a single inbound message can't raise two admin notifications.
-    // Owner 2026-11-04, "ring new": a text from a number with no customer record to a location
-    // or Google profile line rings the same one-row-per-sender bell as a tracking line, and it too counts as
-    // delivered here, so the quiet Activity row below is skipped. Ring failed or not eligible: false, the quiet row stays.
-    let knownInboundNotified = await require('../services/sms-reply-alert-delivery').ringUnknownOfficeText({
-      customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, message: Body, mediaCount: inboundMedia.length,
+    await ringInboundNotifications({
+      customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
+      To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry,
+      leadPreference: intakeLeadPreference,
     });
-    if (customer && (Body || inboundMedia.length) && shouldNotifyKnownInbound && !smsReaction && !courtesyOnly) {
-      try {
-        const stats = await ringSmsReplyBell({ customer, From, MessageSid, message: Body || `${inboundMedia.length} photo${inboundMedia.length === 1 ? '' : 's'}`, leadPreference: intakeLeadPreference });
-        // suppressed counts as HANDLED: an internal-test/demo customer's
-        // inbound must not fall through to the legacy owner-SMS forward —
-        // that would re-create the exact alert the suppression removed.
-        knownInboundNotified = bellLanded(stats);
-      } catch (e) {
-        if (e.alreadyRead) { knownInboundNotified = true; logger.info('[notifications] sms_reply skipped — thread read before the bell'); }
-        else logger.error(`[notifications] sms_reply trigger failed: ${e.message}`);
-      }
-    }
-
-    // Tech line (GATE_TECH_LINES): the technician holding the line gets the
-    // text as a tech-home card + push (services/tech-line.js) in ADDITION to
-    // the office bell above / owner forward below — the office never loses
-    // sight of a tech line's thread. No auto-reply ever fires from a tech
-    // line (owner ruling: automated texts stay on the location lines).
-    if (numberConfig.type === 'tech_line' && (Body || inboundMedia.length) && !smsReaction && !courtesyOnly) {
-      await require('../services/tech-line').notifyTechLineText({
-        lineNumber: To, from: From, body: Body, customer, mediaCount: inboundMedia.length,
-      }).catch((e) => logger.warn(`[tech-line] text notify failed: ${e.message}`));
-    }
-
-    // Notify Adam of regular inbound SMS. Domain/van tracking leads use the
-    // admin notification dispatcher above instead of owner SMS. Skip this
-    // legacy owner forward when the sms_reply bell/push above already fired
-    // (known customers) — for owner phones it is redirected to the SAME admin
-    // notification, so sending both raised a duplicate. Unknown senders have no
-    // customer match (sms_reply never fires), so they still get this alert.
-    // Per-sender rate limit for UNKNOWN senders: spam robotext threads from
-    // one number raised a separate owner alert per message (19 alerts from a
-    // single roof-repair thread, 2026-07). One alert per unknown sender per
-    // 4h window — the full thread is still in /admin/communications and
-    // sms_log. Known customers are unaffected. Fails open on query error.
-    //
-    // Only rows STRICTLY OLDER than this message's own sms_log row count:
-    // two near-simultaneous first texts must not each see the other and both
-    // suppress (leaving a new thread with no alert at all) — with a strict
-    // created_at ordering, at most the later one suppresses. An exact
-    // timestamp tie fails open to two alerts, the safe direction.
-    const repeatUnknownSender = await isRepeatUnknownSender({ customer, hasContent: Boolean(Body || inboundMedia.length), smsLogEntry, From, MessageSid });
-
-    // A staff text to a tracking line gets this forward: the tracking-line bell above skips staff
-    // senders (GATE_TECH_STAFF_GUARDS), and the office must still hear about it.
-    if ((Body || inboundMedia.length) && !smsReaction && !courtesyOnly && (!isTrackingLeadInbound || staffSender) && !knownInboundNotified && !repeatUnknownSender && !(From === process.env.ADAM_PHONE && To === process.env.ADAM_PHONE)) {
-      await recordInboundTextAlert({ customer, From, MessageSid, Body, mediaCount: inboundMedia.length });
-    }
 
     // Van wrap tracking — new lead flow
     if (numberConfig.type === 'tracking' && !staffSender) {
@@ -2226,27 +2173,73 @@ function bellLanded(stats) {
   return Boolean(stats && !stats.error && (stats.suppressed || stats.bellWritten || Number(stats.push?.sent || 0) > 0));
 }
 
-// The office thread bell for an inbound text a branch consumed and answered itself (the new-home postcard reply), run AFTER
-// the ack. What the post-ack block of POST /sms rings for any text to an office line, in the same order and with the same
-// fallbacks: the unknown-sender bell, the known customer's sms_reply bell, then the quiet Activity row when neither landed,
-// skipped for an unknown sender who texted in the last 4 hours (isRepeatUnknownSender). The caller has excluded reactions and
-// a text to the owner's own phone (the line is an office line). One bell per text, no customer reply. Never throws.
-async function ringConsumedOfficeText(ctx) {
-  const { customer, courtesyOnly, From, MessageSid, message, smsLogEntry } = ctx;
+const KNOWN_INBOUND_NOTIFY_TYPES = new Set(['location', 'gbp_tracking', 'tech_line', 'domain_tracking', 'van_tracking']);
+
+function shouldSendFallbackInboundAlert({
+  hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender, knownInboundNotified, repeatUnknownSender, From, To,
+}) {
+  return hasContent && !smsReaction && !courtesyOnly
+    && (!isTrackingLeadInbound || staffSender)
+    && !knownInboundNotified && !repeatUnknownSender
+    && !(From === process.env.ADAM_PHONE && To === process.env.ADAM_PHONE);
+}
+
+async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCount, leadPreference }) {
   try {
-    let notified = await require('../services/sms-reply-alert-delivery').ringUnknownOfficeText({ ...ctx, mediaCount: 0 });
-    if (customer && !courtesyOnly) {
-      try {
-        notified = bellLanded(await ringSmsReplyBell({ customer, From, MessageSid, message }));
-      } catch (e) {
-        if (e.alreadyRead) notified = true;
-        else logger.error(`[notifications] sms_reply trigger failed: ${e.code || e.name}`);
-      }
-    }
-    const repeat = await isRepeatUnknownSender({ customer, hasContent: true, smsLogEntry, From, MessageSid });
-    if (!notified && !repeat) await recordInboundTextAlert({ customer, From, MessageSid, Body: message });
+    const message = Body || `${mediaCount} photo${mediaCount === 1 ? '' : 's'}`;
+    const stats = await ringSmsReplyBell({
+      customer, From, MessageSid, message,
+      ...(leadPreference !== undefined ? { leadPreference } : {}),
+    });
+    return bellLanded(stats);
   } catch (e) {
-    logger.error(`[twilio-webhook] consumed-text bell failed: ${e.code || e.name}`);
+    if (e.alreadyRead) {
+      logger.info('[notifications] sms_reply skipped — thread read before the bell');
+      return true;
+    }
+    logger.error(`[notifications] sms_reply trigger failed: ${e.code || e.name || 'error'}`);
+    return false;
+  }
+}
+
+// Single shared post-ack inbound notification path used by the main POST /sms
+// flow, lead_intake consumed exits, and mail_home_text_to_book consumed exits:
+// unknown-sender office bell, known-customer sms_reply thread bell/push,
+// tech-line card/push, and quiet Activity fallback when no bell landed.
+// Always runs after the TwiML ack and catches its own errors. Never throws.
+async function ringInboundNotifications(ctx) {
+  const {
+    customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
+    To, From, MessageSid, Body, mediaCount = 0, smsLogEntry, leadPreference,
+  } = ctx;
+  const hasContent = Boolean(Body || mediaCount);
+  const lineType = numberConfig?.type;
+  const isTrackingLeadInbound = lineType === 'domain_tracking' || lineType === 'van_tracking';
+  const ringable = hasContent && !smsReaction && !courtesyOnly;
+  try {
+    let knownInboundNotified = await require('../services/sms-reply-alert-delivery').ringUnknownOfficeText({
+      customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
+      To, From, MessageSid, message: Body, mediaCount,
+    });
+    if (customer && ringable && KNOWN_INBOUND_NOTIFY_TYPES.has(lineType)) {
+      knownInboundNotified = await ringKnownCustomerBell({
+        customer, From, MessageSid, Body, mediaCount, leadPreference,
+      });
+    }
+    if (lineType === 'tech_line' && ringable) {
+      await require('../services/tech-line').notifyTechLineText({
+        lineNumber: To, from: From, body: Body, customer, mediaCount,
+      }).catch((e) => logger.warn(`[tech-line] text notify failed: ${e.code || e.name || 'error'}`));
+    }
+    const repeatUnknownSender = await isRepeatUnknownSender({ customer, hasContent, smsLogEntry, From, MessageSid });
+    if (shouldSendFallbackInboundAlert({
+      hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender,
+      knownInboundNotified, repeatUnknownSender, From, To,
+    })) {
+      await recordInboundTextAlert({ customer, From, MessageSid, Body, mediaCount });
+    }
+  } catch (e) {
+    logger.error(`[twilio-webhook] inbound notifications failed: ${e.code || e.name || 'error'}`);
   }
 }
 
