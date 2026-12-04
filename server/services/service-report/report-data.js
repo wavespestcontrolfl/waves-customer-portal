@@ -4221,7 +4221,7 @@ function isSafeFallbackInstruction(inst) {
   if (inst.later?.lines !== undefined && !Array.isArray(inst.later.lines)) return false;
   const { customerCopyViolations, heldAccessCode } = require('./technician-report-copy');
   const ok = (s) => typeof s === 'string' && customerCopyViolations(s).length === 0 && !heldAccessCode(s);
-  const all = [...inst.lines, ...(inst.later?.lines || []), ...(inst.mowHold?.line ? [inst.mowHold.line] : [])];
+  const all = [...inst.lines, ...(inst.later?.lines || []), ...(inst.mowHold?.line ? [inst.mowHold.line] : []), ...(inst.forecast?.line ? [inst.forecast.line] : [])];
   return all.every(ok);
 }
 

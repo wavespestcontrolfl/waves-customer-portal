@@ -222,7 +222,7 @@ describe('report-relevance-context — past-visit continuity', () => {
     });
     expect(advisoryOnly).toBeNull();
 
-    // Ambiguous multi-zone finding omits locations rather than misassigning both pests to one zone.
+    // Ambiguous multi-pest free-text finding ("Ant trail in kitchen, wasp nest in garage") is omitted rather than misassigned.
     const multiZone = buildVisitContinuity({
       serviceLine: 'pest',
       priorVisit: {
@@ -236,7 +236,7 @@ describe('report-relevance-context — past-visit continuity', () => {
       currentRawFindings: [],
       currentProvenFindings: [],
     });
-    expect(multiZone.lines).toEqual(['Last visit (Oct 10), ants and wasps activity was noted.']);
+    expect(multiZone).toBeNull();
 
     // Partial no_activity row alongside an unrecognized pest finding (fleas) never claims whole-visit all-clear.
     const partialClear = buildVisitContinuity({
@@ -287,9 +287,25 @@ describe('report-relevance-context — past-visit continuity', () => {
         products: [],
       },
       currentStructured: { reportNote: { text: 'Checked everything.' } },
-      currentRawFindings: [{ category: 'no_activity', title: 'No active pest activity observed' }],
+      currentRawFindings: [{ category: 'no_activity', title: 'No activity observed this visit' }],
       currentProvenFindings: [],
     });
+    expect(suppressedClear.lines).toEqual(['Last visit (Oct 10), ants activity was noted.']);
+
+    // Failed current-findings read withholds the all-clear sentence even when pestActivityRating is 0.
+    const unreadableCur = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [{ category: 'observation', title: 'Activity noted: Ants.', detail: null }],
+        provenFindings: [],
+        products: [],
+      },
+      currentStructured: { pestActivityRating: 0 },
+      currentFindingsUnavailable: true,
+    });
+    expect(unreadableCur.lines).toEqual(['Last visit (Oct 10), ants activity was noted.']);
     // Area-specific no_activity ("Garage clear") never becomes a whole-visit all-clear.
     const garageClear = buildVisitContinuity({
       serviceLine: 'pest',
@@ -733,11 +749,11 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
         opts: { mode: 'live' }, knex: makeMultiHomeKnex(null),
       });
       expect(liveReplayed.lawnFallbackBanner.lines.join(' ')).toMatch(/Run each zone about 40 minutes/i);
-      // Poisoned frozen fallback watering copy fails the customer-copy screen and falls back safely.
+      // Poisoned frozen fallback watering copy (including forecast.line) fails the customer-copy screen and falls back safely.
       const poisonedFallback = {
         reportRelevance: {
           v: 1,
-          wateringInstruction: { ...primaryOut.fallbackInstruction, lines: ['Gate code 9912 — water is pet-safe.'] },
+          wateringInstruction: { ...primaryOut.fallbackInstruction, forecast: { line: 'Gate code 9912 forecast clear.' } },
         },
       };
       const livePoisoned = await resolveLawnFallbackBanner({
@@ -747,7 +763,7 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
         completionTime: '2026-12-04T15:00:00.000Z', lawnClosedLate: false,
         opts: { mode: 'live' }, knex: makeMultiHomeKnex(null),
       });
-      expect(livePoisoned.lawnFallbackBanner.lines.join(' ')).not.toMatch(/9912|pet-safe/i);
+      expect(livePoisoned.lawnFallbackBanner.lines.join(' ')).not.toMatch(/9912|40 minutes/i);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_LAWN_WATERING_RULE;
       else process.env.GATE_LAWN_WATERING_RULE = prevGate;

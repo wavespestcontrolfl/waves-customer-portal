@@ -160,10 +160,9 @@ function provenFindingPairs(f) {
   const title = String(f.title || '').trim();
   if (!title || NEGATION_RE.test(title) || ADVISORY_ONLY_RE.test(title) || !OBSERVED_ACTIVITY_RE.test(title)) return [];
   const fPests = tokensIn(title, PEST_TOKENS);
-  if (!fPests.length) return [];
+  if (fPests.length !== 1) return [];
   const fZones = tokensIn(title, ZONE_TOKENS);
-  const zone = fZones.length === 1 ? fZones[0] : null;
-  return fPests.map((pest) => ({ pest, zone }));
+  return [{ pest: fPests[0], zone: fZones.length === 1 ? fZones[0] : null }];
 }
 
 function collectPestPairs(rawFindings, provenFindings) {
@@ -208,9 +207,9 @@ function isWholeVisitAllClear(structured, rawFindings, provenFindings) {
     || proven.some((f) => f?.category === 'no_activity' && String(f.title || '').trim().toLowerCase() === CANONICAL_PEST_CLEAR_TITLE);
 }
 
-function buildPestContinuity({ priorDateLabel, priorRawFindings, priorProvenFindings, priorProducts, currentStructured, currentRawFindings, currentProvenFindings }) {
+function buildPestContinuity({ priorDateLabel, priorRawFindings, priorProvenFindings, priorProducts, currentStructured, currentRawFindings, currentProvenFindings, currentFindingsUnavailable = false }) {
   const priorPairs = collectPestPairs(priorRawFindings, priorProvenFindings);
-  const currentPairs = collectPestPairs(currentRawFindings, currentProvenFindings);
+  const currentPairs = currentFindingsUnavailable ? [] : collectPestPairs(currentRawFindings, currentProvenFindings);
   const methods = summarizePestMethods(priorProducts);
   const priorActivity = formatPestPairs(priorPairs);
   const priorSentence = priorActivity
@@ -218,8 +217,8 @@ function buildPestContinuity({ priorDateLabel, priorRawFindings, priorProvenFind
     : (methods.length ? `Last visit (${priorDateLabel}), we completed ${joinNatural(methods)}.` : null);
   if (!priorSentence) return null;
 
-  const hasNoActivity = !currentPairs.length && isWholeVisitAllClear(currentStructured, currentRawFindings, currentProvenFindings);
-  const repeated = priorPairs.find((p) => currentPairs.some((c) => c.pest === p.pest));
+  const hasNoActivity = !currentFindingsUnavailable && !currentPairs.length && isWholeVisitAllClear(currentStructured, currentRawFindings, currentProvenFindings);
+  const repeated = currentFindingsUnavailable ? null : priorPairs.find((p) => currentPairs.some((c) => c.pest === p.pest));
   const todaySentence = repeated
     ? `Today we noted ${repeated.pest} activity again during your service.`
     : (hasNoActivity && priorPairs.length ? "Today's visit recorded no active pest activity." : null);
@@ -291,14 +290,14 @@ function continuityLineFor(serviceLine, hasLawnAssessment, currentTypedSnapshot)
 }
 
 function buildVisitContinuity(opts = {}) {
-  const { serviceLine, hasLawnAssessment = false, priorVisit, currentStructured = {}, currentRawFindings = [], currentProvenFindings = [], currentTypedSnapshot = null } = opts;
+  const { serviceLine, hasLawnAssessment = false, priorVisit, currentStructured = {}, currentRawFindings = [], currentProvenFindings = [], currentFindingsUnavailable = false, currentTypedSnapshot = null } = opts;
   const cLine = continuityLineFor(serviceLine, hasLawnAssessment, currentTypedSnapshot);
   const priorDateLabel = cLine && priorVisit ? shortDateLabel(priorVisit.serviceDate) : null;
   if (!priorDateLabel) return null;
   if (cLine === 'pest') {
     return buildPestContinuity({
       priorDateLabel, priorRawFindings: priorVisit.rawFindings, priorProvenFindings: priorVisit.provenFindings,
-      priorProducts: priorVisit.products, currentStructured, currentRawFindings, currentProvenFindings,
+      priorProducts: priorVisit.products, currentStructured, currentRawFindings, currentProvenFindings, currentFindingsUnavailable,
     });
   }
   if (cLine === 'rodent') return buildRodentContinuity({ priorDateLabel, priorSnapshot: priorVisit.typedSnapshot, currentSnapshot: currentTypedSnapshot });
@@ -426,7 +425,7 @@ function buildFreezeRelevanceUpdateQuery(knex, serviceId, payload) {
 function isSafeWateringInstruction(inst) {
   if (!inst?.state || !Array.isArray(inst.lines)) return false;
   if (inst.later?.lines !== undefined && !Array.isArray(inst.later.lines)) return false;
-  const all = [...inst.lines, ...(inst.later?.lines || []), ...(inst.mowHold?.line ? [inst.mowHold.line] : [])];
+  const all = [...inst.lines, ...(inst.later?.lines || []), ...(inst.mowHold?.line ? [inst.mowHold.line] : []), ...(inst.forecast?.line ? [inst.forecast.line] : [])];
   return all.every((s) => typeof s === 'string' && isSafeCustomerLine(s));
 }
 
@@ -453,11 +452,14 @@ async function freezeReportRelevanceForRecord(args = {}) {
   if (cLine) {
     const [priorVisit, currentFindings] = await Promise.all([
       loadPriorSamePropertyVisit({ knex, service, scheduledService, serviceLine: cLine }).catch(() => null),
-      cLine === 'pest' ? knex('service_findings').where({ service_record_id: service.id }).select('id', 'title', 'detail', 'recommendation', 'category').catch(() => []) : [],
+      cLine === 'pest' ? knex('service_findings').where({ service_record_id: service.id }).select('id', 'title', 'detail', 'recommendation', 'category').catch(() => null) : [],
     ]);
+    const findingsUnavailable = cLine === 'pest' && !Array.isArray(currentFindings);
+    const safeFindings = Array.isArray(currentFindings) ? currentFindings : [];
     continuity = buildVisitContinuity({
       serviceLine, hasLawnAssessment, priorVisit, currentStructured,
-      currentRawFindings: currentFindings, currentProvenFindings: provenFindingRows(currentFindings, currentStructured), currentTypedSnapshot,
+      currentRawFindings: safeFindings, currentProvenFindings: provenFindingRows(safeFindings, currentStructured),
+      currentFindingsUnavailable: findingsUnavailable, currentTypedSnapshot,
     });
   }
   const watering = serviceLine === 'lawn' && !hasLawnAssessment && fallbackWateringInstruction?.state ? fallbackWateringInstruction : null;
