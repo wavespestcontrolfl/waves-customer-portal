@@ -746,6 +746,7 @@ means the field is legal on a primary OR a companion submission.
 | `trap_visit_type` | This visit (internal) | select | both | required | Today's Result trap-setup wording (isInitialRodentTrapSetup) (activity-indicators.js); Narrative visitStage "initial_trap_setup" (rodent-report-narrative.js) |
 | `traps_checked` | Traps checked | count | both | hidden | Trap counts (station summary) (report-data.js) |
 | `captures` | Captures | count | both | hidden | Grounded capture sentence (rodent-report-narrative.js) |
+| `traps_removed` | Traps removed (final check) | count | both | hidden | — |
 | `trap_actions` | Trap actions | chips | both | hidden | — |
 | `trap_activity_locations` | Locations with activity | text | both | hidden | — |
 | `sanitation_recommendations` | Sanitation recommendations | chips | both | hidden | — |
@@ -766,6 +767,7 @@ means the field is legal on a primary OR a companion submission.
 |---|---|---|---|---|---|
 | `entry_points_addressed` | Entry points addressed | chips | both | required | — |
 | `exclusion_work_completed` | Work completed | chips | both | required | Today's Result rodent exclusion story (buildTodaysResult) (activity-indicators.js) |
+| `traps_removed` | Traps removed (final check) | count | both | hidden | — |
 | `exclusion_materials` | Materials used | chips | both | required | — |
 | `remaining_concerns` | Remaining concerns | chips | both | required | Today's Result rodent exclusion story (buildTodaysResult) (activity-indicators.js) |
 
@@ -792,9 +794,6 @@ means the field is legal on a primary OR a companion submission.
 | `target_animal` | Suspected species | select | both | required | — |
 | `evidence_observed` | Evidence observed | chips | both | hidden | — |
 | `entry_points` | Entry / access points | chips | both | hidden | — |
-| `traps_checked` | Traps checked | count | both | hidden | — |
-| `captures` | Captures | count | both | hidden | — |
-| `trap_actions` | Trap / device status | chips | both | hidden | — |
 | `customer_recommendations` | Customer recommendations | chips | both | hidden | — |
 
 ### `flea` — typed `flea` form

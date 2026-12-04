@@ -745,5 +745,5 @@ async function readWeek(conn, { now, fromDate, weekEnd }) {
 }
 
 module.exports = {
-  buildWeeklyBuyList, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, UNASSIGNED, FORECAST_VISIT_LIMIT,
+  buildWeeklyBuyList, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, withCompletionKind, UNASSIGNED, FORECAST_VISIT_LIMIT,
 };

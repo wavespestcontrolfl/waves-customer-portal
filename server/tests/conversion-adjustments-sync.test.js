@@ -1070,4 +1070,283 @@ describe('admin-ads conversion-adjustments HTTP routes', () => {
       reason: 'invoice_void',
     });
   });
+
+  test('skips RESTATEMENT when invoice.total delta is solely card surcharge pass-through', async () => {
+    const now = new Date('2026-12-03T11:00:00Z');
+    dbState.uploads = [
+      {
+        id: 'u-sur-only',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-sur-only',
+        event_timestamp: '2026-11-23T00:00:00Z',
+        conversion_value: '231.00',
+        invoice_id: 'inv-sur-only',
+        status: 'sent',
+        payload_summary: {},
+        sent_at: '2026-11-25T11:40:00Z',
+        updated_at: '2026-11-25T11:40:00Z',
+      },
+      {
+        id: 'u-sur-plus-addon',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-sur-addon',
+        event_timestamp: '2026-11-23T00:00:00Z',
+        conversion_value: '231.00',
+        invoice_id: 'inv-sur-addon',
+        status: 'sent',
+        payload_summary: {},
+        sent_at: '2026-11-25T11:40:00Z',
+        updated_at: '2026-11-25T11:40:00Z',
+      },
+      {
+        id: 'u-sur-void',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-sur-void',
+        event_timestamp: '2026-11-23T00:00:00Z',
+        conversion_value: '231.00',
+        invoice_id: 'inv-sur-void',
+        status: 'sent',
+        payload_summary: {},
+        sent_at: '2026-11-25T11:40:00Z',
+        updated_at: '2026-11-25T11:40:00Z',
+      },
+    ];
+    dbState.invoices = [
+      {
+        id: 'inv-sur-only',
+        status: 'paid',
+        total: '237.69',
+        stripe_payment_intent_id: 'pi_sur_only',
+        updated_at: '2026-12-02T15:00:00Z',
+      },
+      {
+        id: 'inv-sur-addon',
+        status: 'paid',
+        total: '287.69',
+        stripe_payment_intent_id: 'pi_sur_addon',
+        updated_at: '2026-12-02T15:00:00Z',
+      },
+      {
+        id: 'inv-sur-void',
+        status: 'void',
+        total: '237.69',
+        stripe_payment_intent_id: 'pi_sur_void',
+        updated_at: '2026-12-02T15:00:00Z',
+      },
+    ];
+    dbState.payments = [
+      { id: 'p-1', status: 'paid', surcharge_amount_cents: 669, stripe_payment_intent_id: 'pi_sur_only' },
+      { id: 'p-2', status: 'paid', surcharge_amount_cents: 669, stripe_payment_intent_id: 'pi_sur_addon' },
+      { id: 'p-3', status: 'paid', surcharge_amount_cents: 669, stripe_payment_intent_id: 'pi_sur_void' },
+    ];
+
+    const candidates = await syncService.findConversionAdjustmentCandidates({ now });
+    expect(candidates).toHaveLength(2);
+    expect(candidates.find((c) => c.uploadId === 'u-sur-only')).toBeUndefined();
+    expect(candidates.find((c) => c.uploadId === 'u-sur-plus-addon')).toMatchObject({
+      adjustmentType: 'RESTATEMENT',
+      adjustedValue: 287.69,
+    });
+    expect(candidates.find((c) => c.uploadId === 'u-sur-void')).toMatchObject({
+      adjustmentType: 'RETRACTION',
+      reason: 'invoice_void',
+    });
+  });
+
+  test('skips RESTATEMENT for recurring_year1_acv uploads while still allowing RETRACTION', async () => {
+    const now = new Date('2026-12-03T11:00:00Z');
+    dbState.uploads = [
+      {
+        id: 'u-acv-paid',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-acv-paid',
+        event_timestamp: '2026-11-28T00:00:00Z',
+        conversion_value: '596.00',
+        invoice_id: 'inv-acv-paid',
+        status: 'sent',
+        payload_summary: { valueSource: 'recurring_year1_acv' },
+        sent_at: '2026-11-29T11:40:00Z',
+        updated_at: '2026-11-29T11:40:00Z',
+      },
+      {
+        id: 'u-acv-void',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-acv-void',
+        event_timestamp: '2026-11-28T00:00:00Z',
+        conversion_value: '596.00',
+        invoice_id: 'inv-acv-void',
+        status: 'sent',
+        payload_summary: { valueSource: 'recurring_year1_acv' },
+        sent_at: '2026-11-29T11:40:00Z',
+        updated_at: '2026-11-29T11:40:00Z',
+      },
+    ];
+    dbState.invoices = [
+      { id: 'inv-acv-paid', status: 'paid', total: '149.00', updated_at: '2026-12-01T12:00:00Z' },
+      { id: 'inv-acv-void', status: 'void', total: '149.00', updated_at: '2026-12-01T12:00:00Z' },
+    ];
+
+    const candidates = await syncService.findConversionAdjustmentCandidates({ now });
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
+      uploadId: 'u-acv-void',
+      adjustmentType: 'RETRACTION',
+      reason: 'invoice_void',
+    });
+  });
+
+  test('stamps terminal CONVERSION_NOT_FOUND after 24h settle window (even when all fail) and skips future scans', async () => {
+    process.env.GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS = 'true';
+    const now = new Date('2026-12-03T11:20:00Z');
+    dbState.uploads = [
+      {
+        id: 'u-old-cnf',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-old-cnf',
+        event_timestamp: '2026-11-20T00:00:00Z',
+        conversion_value: '200.00',
+        invoice_id: 'inv-old-cnf',
+        status: 'sent',
+        payload_summary: { keep: 'old' },
+        sent_at: '2026-12-01T11:40:00Z',
+        updated_at: '2026-12-01T11:40:00Z',
+      },
+      {
+        id: 'u-fresh-cnf',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-fresh-cnf',
+        event_timestamp: '2026-12-02T20:00:00Z',
+        conversion_value: '200.00',
+        invoice_id: 'inv-fresh-cnf',
+        status: 'sent',
+        payload_summary: { keep: 'fresh' },
+        sent_at: '2026-12-03T06:40:00Z',
+        updated_at: '2026-12-03T06:40:00Z',
+      },
+    ];
+    dbState.invoices = [
+      { id: 'inv-old-cnf', status: 'void', total: '200.00', updated_at: '2026-12-02T15:00:00Z' },
+      { id: 'inv-fresh-cnf', status: 'void', total: '200.00', updated_at: '2026-12-03T08:00:00Z' },
+    ];
+
+    // All rows failed -> uploaded=false; index 0 is numeric enum 5, index 1 is string CONVERSION_NOT_FOUND
+    const uploadMock = jest.fn().mockResolvedValue({
+      results: [{ adjustment_type: 'UNSPECIFIED' }, { adjustment_type: 'UNSPECIFIED' }],
+      partial_failure_error: {
+        code: 3,
+        message: 'Conversion not found',
+        details: [{
+          errors: [
+            {
+              error_code: { conversion_adjustment_upload_error: 5 },
+              location: { field_path_elements: [{ field_name: 'conversion_adjustments', index: 0 }] },
+            },
+            {
+              error_code: { conversion_adjustment_upload_error: 'CONVERSION_NOT_FOUND' },
+              location: { field_path_elements: [{ field_name: 'conversion_adjustments', index: 1 }] },
+            },
+          ],
+        }],
+      },
+    });
+    mockGetCustomer.mockReturnValue({
+      conversionAdjustmentUploads: { uploadConversionAdjustments: uploadMock },
+    });
+
+    const res = await syncService.runDailyConversionAdjustmentsSync({ dryRun: false, now, knex: mockDb });
+    expect(res.uploaded).toBe(false);
+    expect(res.stampedCount).toBe(0);
+    expect(res.terminalStampedCount).toBe(1);
+
+    // Older (>= 24h) upload was stamped terminal; fresh (< 24h) upload stays retryable
+    const oldRow = dbState.uploads.find((u) => u.id === 'u-old-cnf');
+    const freshRow = dbState.uploads.find((u) => u.id === 'u-fresh-cnf');
+    expect(oldRow.status).toBe('sent');
+    expect(JSON.parse(oldRow.payload_summary)).toMatchObject({
+      keep: 'old',
+      lastAdjustment: {
+        adjustmentType: 'RETRACTION',
+        status: 'conversion_not_found',
+        errorCode: 'CONVERSION_NOT_FOUND',
+        recordedAt: now.toISOString(),
+      },
+    });
+    expect(freshRow.payload_summary).toEqual({ keep: 'fresh' });
+
+    // Next scan skips u-old-cnf permanently and only returns u-fresh-cnf
+    const nextCandidates = await syncService.findConversionAdjustmentCandidates({ now, knex: mockDb });
+    expect(nextCandidates.map((c) => c.uploadId)).toEqual(['u-fresh-cnf']);
+  });
+
+  test('stamps terminal already_retracted and expired outcomes and skips them on future scans', async () => {
+    process.env.GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS = 'true';
+    const now = new Date('2026-12-03T11:20:00Z');
+    dbState.uploads = [
+      {
+        id: 'u-already-ret',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-already-ret',
+        event_timestamp: '2026-12-02T01:00:00Z',
+        conversion_value: '200.00',
+        invoice_id: 'inv-already-ret',
+        status: 'sent',
+        payload_summary: {},
+        sent_at: '2026-12-03T06:40:00Z',
+        updated_at: '2026-12-03T06:40:00Z',
+      },
+      {
+        id: 'u-expired',
+        conversion_type: 'completed_job_revenue',
+        transaction_id: 'waves_completed_job:sr-expired',
+        event_timestamp: '2026-12-02T00:00:00Z',
+        conversion_value: '200.00',
+        invoice_id: 'inv-expired',
+        status: 'sent',
+        payload_summary: {},
+        sent_at: '2026-12-03T06:40:00Z',
+        updated_at: '2026-12-03T06:40:00Z',
+      },
+    ];
+    dbState.invoices = [
+      { id: 'inv-already-ret', status: 'void', total: '200.00', updated_at: '2026-12-03T08:00:00Z' },
+      { id: 'inv-expired', status: 'paid', total: '350.00', updated_at: '2026-12-03T08:00:00Z' },
+    ];
+
+    const uploadMock = jest.fn().mockResolvedValue({
+      results: [{ adjustment_type: 'UNSPECIFIED' }, { adjustment_type: 'UNSPECIFIED' }],
+      partial_failure_error: {
+        code: 3,
+        message: 'Terminal errors',
+        details: [{
+          errors: [
+            {
+              error_code: { conversion_adjustment_upload_error: 4 },
+              location: { field_path_elements: [{ field_name: 'conversion_adjustments', index: 0 }] },
+            },
+            {
+              error_code: { conversion_adjustment_upload_error: 6 },
+              location: { field_path_elements: [{ field_name: 'conversion_adjustments', index: 1 }] },
+            },
+          ],
+        }],
+      },
+    });
+    mockGetCustomer.mockReturnValue({
+      conversionAdjustmentUploads: { uploadConversionAdjustments: uploadMock },
+    });
+
+    const res = await syncService.runDailyConversionAdjustmentsSync({ dryRun: false, now, knex: mockDb });
+    expect(res.terminalStampedCount).toBe(2);
+    expect(JSON.parse(dbState.uploads[0].payload_summary).lastAdjustment).toMatchObject({
+      status: 'already_retracted',
+      errorCode: 'CONVERSION_ALREADY_RETRACTED',
+    });
+    expect(JSON.parse(dbState.uploads[1].payload_summary).lastAdjustment).toMatchObject({
+      status: 'expired',
+      errorCode: 'CONVERSION_EXPIRED',
+    });
+
+    const nextCandidates = await syncService.findConversionAdjustmentCandidates({ now, knex: mockDb });
+    expect(nextCandidates).toHaveLength(0);
+  });
 });

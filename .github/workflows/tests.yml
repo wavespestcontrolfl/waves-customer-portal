@@ -514,6 +514,7 @@ jobs:
             tests/compliance-per-property-caps.db.test.js \
             tests/compliance-rolling-year.db.test.js \
             tests/customer-estimates-on-record.test.js \
+            tests/geo-grid-weak-neighborhoods.db.test.js \
             tests/invoice-create-discount-stacking-postgres.test.js \
             tests/lawn-bermuda-removal-config-migrations.db.test.js \
             tests/lawn-bermuda-removal-pricing.test.js \

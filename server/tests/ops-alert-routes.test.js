@@ -47,9 +47,9 @@ describe('routeFor — owner checks', () => {
     expect(r).toMatchObject({ area: 'Properties', link: ACTIVITY_LINK, audience: 'owner' });
   });
 
-  test('the data-hygiene sweep matches by regex on the FULL key (no plain check id)', () => {
+  test('the data-hygiene sweep matches by regex on the FULL key and routes to engineering (Activity-only)', () => {
     const r = routeFor('local:data-hygiene_sweep_2_fixed_66_exceptions_2_new_', 'ACT');
-    expect(r).toMatchObject({ area: 'Data hygiene', link: ACTIVITY_LINK, audience: 'owner' });
+    expect(r).toMatchObject({ area: 'Data hygiene', link: ACTIVITY_LINK, audience: 'engineering' });
     expect(typeof r.headline).toBe('function');
     expect(typeof r.counts).toBe('function');
   });

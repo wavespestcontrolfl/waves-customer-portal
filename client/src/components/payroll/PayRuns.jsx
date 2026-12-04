@@ -261,6 +261,19 @@ function ProductionShareNotes({ notes = [] }) {
   </div>;
 }
 
+// Read-only setup checks before finalizing a draft run (missing SIMPLE 2% election, 40h floor, production share, FLSA/PTO/work days).
+function ReadinessWarnings({ items = [] }) {
+  if (!items.length) return null;
+  return <div>
+    <h4 className="m-0 mb-1 text-ui-body font-medium">Setup checks before you finalize</h4>
+    <ul className="m-0 grid list-none gap-1 p-0" aria-label="Payroll setup checks">
+      {items.map(item => <li key={`${item.technicianId}:${item.code}`} className="rounded-sm border-hairline border-warn-fg p-2 text-ui-caption text-warn-fg">
+        <strong>{item.name}:</strong> {item.message}
+      </li>)}
+    </ul>
+  </div>;
+}
+
 // `action(item)`: a button for the row, or nothing.
 function Problems({ title, items, action }) {
   if (!items.length) return null;
@@ -706,6 +719,7 @@ export function RunDetail({ call, run, unverified, onChanged, onMessage, onRunsC
 
     <Problems title="Waiting for approval" items={run.waiting} />
     <Problems title="Blocked" items={run.blocked} action={payoutAction} />
+    <ReadinessWarnings items={isDraft ? run.readinessWarnings : []} />
     <WaitingBonuses notes={run.techRewardsNotes} />
     <ProductionShareNotes notes={run.productionShareNotes} />
     <UnpaidTimeOff rows={run.unpaidTimeOff} />

@@ -890,9 +890,11 @@ describe('generate-report typed findings prompt block (buildTypedFindingsPromptB
     expect(trap.work.join(' ')).toContain('Traps reset');
     expect(trap.work.join(' ')).not.toContain('Damaged or missing');
     expect(trap.observations.join(' ')).toContain('Damaged or missing traps found');
+    // wildlife_trapping retired trap_actions under the Waves Refer-Out policy (2026-12-03),
+    // so legacy trap_actions values are ignored rather than narrated as completed work.
     const wild = typedFindingsPromptSections('wildlife_trapping', { trap_actions: 'No activity at traps' });
     expect(wild.work).toHaveLength(0);
-    expect(wild.observations.join(' ')).toContain('No activity at traps');
+    expect(wild.observations).toHaveLength(0);
   });
 
   test('bare "Noises reported" is second-hand evidence too (r25)', () => {

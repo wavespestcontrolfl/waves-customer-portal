@@ -288,7 +288,7 @@ describe('the check -> destination map fills in what the caller did not send', (
     expect(opts.metadata.feed).toBe('activity');
   });
 
-  test('the data-hygiene sweep\'s own headline(subject) parser wins over the generic fallback', async () => {
+  test('the data-hygiene sweep\'s own headline(subject) parser wins and defaults to engineering (Activity-only)', async () => {
     mockNotifyAdmin.mockResolvedValue({ id: 'n-hygiene', deduped: false });
     await post({
       ...good(), key: 'local:data-hygiene_sweep_2_fixed_66_exceptions_2_new_',
@@ -298,20 +298,23 @@ describe('the check -> destination map fills in what the caller did not send', (
     const [, title, , opts] = mockNotifyAdmin.mock.calls[0];
     expect(title).toBe('Data hygiene — 2 new issues, 66 open');
     expect(opts.link).toBe('/admin/agents?tab=activity'); // no better page than Activity for hygiene
+    expect(opts.metadata.audience).toBe('engineering');
+    expect(opts.metadata.feed).toBe('activity');
   });
 
   // admin-alerts-ring scope (2026-09-28): the data-hygiene sweep's own
   // subject already carries count + newCount ("N fixed, M exceptions (K
-  // new)") via config/ops-alert-routes.js's dataHygieneCounts — a "(0 new)"
-  // day with the SAME backlog size as the standing comparison row goes
-  // quiet; a "(2 new)" day always rings, whatever the backlog size did.
-  describe('data-hygiene end to end: "(K new)" drives the ring decision', () => {
+  // new)") via config/ops-alert-routes.js's dataHygieneCounts. With owner
+  // audience (caller override), a "(0 new)" day with the SAME backlog size
+  // goes quiet while "(2 new)" rings; default audience is engineering (Activity-only).
+  describe('data-hygiene end to end: "(K new)" drives the ring decision when audience is owner', () => {
     test('"(0 new)" with an unchanged backlog size goes quiet — Activity-only, not new bell news', async () => {
       mockNotifyAdmin.mockResolvedValue({ id: 'n-hygiene-quiet', deduped: false });
       mockStanding.row = { metadata: { count: 63 } }; // the last RUNG row's own backlog size
       await post({
         ...good(), key: 'local:data-hygiene_sweep_1_fixed_63_exceptions_0_new_',
         subject: 'data-hygiene sweep — 1 fixed, 63 exceptions (0 new)',
+        audience: 'owner',
         link: undefined,
       });
       const opts = mockNotifyAdmin.mock.calls[0][3];
@@ -321,12 +324,13 @@ describe('the check -> destination map fills in what the caller did not send', (
       expect(opts.metadata.feed).toBe('activity'); // out of the bell list/unread count/read-all
     });
 
-    test('"(2 new)" rings, even against the same or a larger standing backlog', async () => {
+    test('"(2 new)" rings for owner audience, even against the same or a larger standing backlog', async () => {
       mockNotifyAdmin.mockResolvedValue({ id: 'n-hygiene-ring', deduped: false });
       mockStanding.row = { metadata: { count: 66 } };
       await post({
         ...good(), key: 'local:data-hygiene_sweep_3_fixed_66_exceptions_2_new_',
         subject: 'data-hygiene sweep — 3 fixed, 66 exceptions (2 new)',
+        audience: 'owner',
         link: undefined,
       });
       const opts = mockNotifyAdmin.mock.calls[0][3];
@@ -342,6 +346,7 @@ describe('the check -> destination map fills in what the caller did not send', (
       await post({
         ...good(), key: 'local:data-hygiene_sweep_1_fixed_63_exceptions_0_new_',
         subject: 'data-hygiene sweep — 1 fixed, 63 exceptions (0 new)',
+        audience: 'owner',
         link: undefined,
         count: 90,
         newCount: 5,
@@ -352,12 +357,13 @@ describe('the check -> destination map fills in what the caller did not send', (
       expect(opts.metadata.quiet).toBe(false);
     });
 
-    test('no standing row at all — the first post-deploy row for this class — rings once', async () => {
+    test('no standing row at all — the first post-deploy row for this class — rings once for owner audience', async () => {
       mockNotifyAdmin.mockResolvedValue({ id: 'n-hygiene-first', deduped: false });
       mockStanding.row = null;
       await post({
         ...good(), key: 'local:data-hygiene_sweep_1_fixed_63_exceptions_0_new_',
         subject: 'data-hygiene sweep — 1 fixed, 63 exceptions (0 new)',
+        audience: 'owner',
         link: undefined,
       });
       const opts = mockNotifyAdmin.mock.calls[0][3];
@@ -380,6 +386,7 @@ describe('the check -> destination map fills in what the caller did not send', (
       await post({
         ...good(), key: 'local:data-hygiene_sweep_1_fixed_66_exceptions_0_new_',
         subject: 'data-hygiene sweep — 1 fixed, 66 exceptions (0 new)',
+        audience: 'owner',
         link: undefined,
       });
       const { ringOnRefresh } = mockNotifyAdmin.mock.calls[0][3];

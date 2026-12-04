@@ -125,6 +125,7 @@ describe('Google Data Manager upload helpers', () => {
     expect(event.userData.userIdentifiers).toHaveLength(2);
     expect(JSON.stringify(summary)).not.toContain('customer@example.com');
     expect(JSON.stringify(summary)).not.toContain('9415550100');
+    expect(summary.valueSource).toBeUndefined();
     expect(summary.matchKeys).toEqual(expect.objectContaining({
       gclid: true,
       wbraid: true,
@@ -132,6 +133,9 @@ describe('Google Data Manager upload helpers', () => {
       phone: true,
       userIdentifiers: 2,
     }));
+
+    const acvSummary = redactedEventSummary({ ...candidate, metadata: { valueSource: 'recurring_year1_acv' } }, event);
+    expect(acvSummary.valueSource).toBe('recurring_year1_acv');
   });
 
   test('parses Google Ads account and conversion action IDs from common inputs', () => {

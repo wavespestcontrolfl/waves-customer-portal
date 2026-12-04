@@ -24067,9 +24067,15 @@ const CallRecordingProcessor = {
                       conflictBits.push(`outside ${callBookingHourLabel(CALL_BOOKING_DAY_START_MIN)}–${callBookingHourLabel(resolvedDayEndMinutes)}`);
                     }
                     if (timeSanityFlags.includes('weekend')) conflictBits.push('on a weekend');
+                    // Owner 2026-12-03 ("cut both"): outside-normal-hours-only notes stay in Activity;
+                    // real schedule overlaps continue ringing the owner bell.
+                    const bookingAlertVariant = [
+                      { title: 'Call booking outside normal hours', extraMeta: { feed: 'activity', quiet: true } },
+                      { title: 'Call booking overlaps the schedule', extraMeta: {} },
+                    ][Number(bookingTimeConflicts.length > 0)];
                     await require('./notification-service').notifyAdmin(
                       'schedule',
-                      bookingTimeConflicts.length ? 'Call booking overlaps the schedule' : 'Call booking outside normal hours',
+                      bookingAlertVariant.title,
                       `Phone-booked ${svc.service_type || 'visit'} on ${scheduledDate} at ${windowStart || '09:00'} ${conflictBits.join(' and ')} — review it on the dispatch board.`,
                       {
                         link: '/admin/dispatch',
@@ -24081,6 +24087,7 @@ const CallRecordingProcessor = {
                           time_sanity_flags: timeSanityFlags,
                           fence_primary: bookingFence ? bookingFence.acquired : null,
                           fence_follow_up: followUpCreated ? (followUpFence ? followUpFence.acquired : null) : null,
+                          ...bookingAlertVariant.extraMeta,
                         },
                       },
                     );

@@ -123,7 +123,7 @@ const INPUT = {
   inventoryReview: [
     { serviceKey: 'pest', productName: 'LESCO Crosscheck Plus', status: 'in_stock', onHand: 8 },
     { serviceKey: 'pest', productName: 'Atticus Antapex WSG', status: 'in_stock', onHand: 8 },
-    { serviceKey: 'pest', productName: 'Advion WDG Granular', status: 'in_stock', onHand: 8 },
+    { serviceKey: 'pest', productName: 'Advion Insect Granule', status: 'in_stock', onHand: 8 },
     { serviceKey: 'pest', productName: 'Advion Ant Gel', status: 'in_stock', onHand: 8 },
     { serviceKey: 'pest', productName: 'Tekko Pro IGR', status: 'in_stock', onHand: 8 },
     { serviceKey: 'pest', productName: 'Topchoice Granular Insecticide', status: 'in_stock', onHand: 8 },
@@ -722,7 +722,7 @@ describe('Agent Estimate draft tool', () => {
 
     expect(result.lane_reasons).toEqual(expect.arrayContaining([
       'inventory review for pest is missing protocol product: Atticus Antapex WSG',
-      'inventory review for pest is missing protocol product: Advion WDG Granular',
+      'inventory review for pest is missing protocol product: Advion Insect Granule',
     ]));
   });
 
