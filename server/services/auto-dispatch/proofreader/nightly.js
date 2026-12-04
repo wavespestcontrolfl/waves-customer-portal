@@ -605,25 +605,63 @@ async function countRecentHoldNights(conn, service, nowDate) {
   const date = toDateStr(service.scheduled_date);
   if (!date) return 0;
   const since = new Date(nowDate.getTime() - REPEATED_HOLD_LOOKBACK_DAYS * 86400 * 1000);
+  const brokeReasons = [...CHECK_BROKE];
   const row = await conn('auto_dispatch_audit_logs')
     .where({ scheduled_service_id: service.id, old_scheduled_date: date })
     .whereIn('reason_code', [REASON_CODE.hold, REASON_CODE.unknown])
     .where('created_at', '>=', since)
-    .countDistinct('auto_dispatch_run_id as nights')
+    .whereRaw(
+      `COALESCE(constraints_checked->'proofreader'->>'why', '') NOT IN (${brokeReasons.map(() => '?').join(', ')})`,
+      brokeReasons,
+    )
+    .select(conn.raw("COUNT(DISTINCT (created_at AT TIME ZONE 'America/New_York')::date)::int AS nights"))
     .first();
   return Number(row?.nights) || 0;
 }
 
-async function raiseStuckHoldAlert(conn, candidate, nights) {
+async function retireStuckHoldNotices(conn, { enabled, nowDate, episodes }) {
+  const staleQuery = conn('notifications')
+    .where({ recipient_type: 'admin', category: 'schedule_conflict' })
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${STUCK_HOLD_KEY_PREFIX}%`])
+    .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
+    .select(conn.raw("DISTINCT metadata->>'dedupeKey' AS dedupe_key"));
+  if (enabled) {
+    staleQuery.whereNotExists(function stillMatches() {
+      this.select('s.id').from('scheduled_services as s')
+        .join('customers as c', 'c.id', 's.customer_id')
+        .whereRaw('c.active IS NOT FALSE')
+        .whereNull('c.deleted_at')
+        .whereRaw("s.id::text = notifications.metadata->>'scheduledServiceId'")
+        .whereRaw(PLACEMENT_SQL)
+        .whereIn('s.status', OPEN_STATUSES)
+        .whereRaw('s.auto_dispatch_locked IS NOT TRUE')
+        .whereRaw('s.auto_dispatch_excluded IS NOT TRUE');
+    });
+  }
+  const rows = await staleQuery;
+  const keys = (Array.isArray(rows) ? rows : []).map((r) => r.dedupe_key).filter(Boolean);
+  if (!keys.length) return 0;
+  return episodes.closeAdminAlertKeys(
+    conn,
+    keys,
+    enabled ? 'hold_resolved' : 'check_off',
+    {
+      now: nowDate,
+      resolution: enabled ? 'The held visit moved, was locked or is no longer open' : 'The move check is turned off',
+    },
+  );
+}
+
+async function raiseStuckHoldAlert(conn, candidate, nights, episodes) {
   const { service, reasonCode, why, entryId } = candidate;
   const date = toDateStr(service.scheduled_date);
   const names = require('../../admin-alert-names');
   const who = (await names.lookupCustomerName(conn, service.customer_id)) || 'a customer';
   const spokenDate = names.shortDateET(`${date}T12:00:00Z`);
-  const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('../../admin-alert-compose');
+  const { composeAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('../../admin-alert-compose');
   const dedupeKey = `${STUCK_HOLD_KEY_PREFIX}${service.id}:${date}`;
   const kindWord = reasonCode === REASON_CODE.hold ? 'held' : 'could not clear';
-  await raiseAdminAlert('schedule_conflict', {
+  const composed = composeAdminAlert({
     area: 'Schedule',
     action: names.fitAction('Schedule', who, [
       (n) => `review ${n}'s repeated move hold`,
@@ -634,11 +672,17 @@ async function raiseStuckHoldAlert(conn, candidate, nights) {
     link: `/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}&appointment=${encodeURIComponent(service.id)}`,
     subject: { type: 'visit', id: String(service.id) },
     doneWhen: 'hold_reviewed',
-    who: 'claude',
-  }, {
+    who: 'person',
+  });
+  return episodes.raiseAdminAlertWithReopen('schedule_conflict', composed.headline, composed.why, {
     dedupeKey,
-    detail: `Auto-dispatch tried to move this ${spokenDate} visit across ${nights} separate nightly runs and stopped each time (${reasonCode}${why ? ` / ${why}` : ''}${entryId ? `, entry ${entryId}` : ''}). Review the customer record to either fix the blocking note/email or mark the visit locked so it stops retrying.`,
+    bell: true,
+    refreshOnDedupe: true,
+    ringOnRefresh: () => false,
+    link: composed.link,
+    detail: `Auto-dispatch tried to move this ${spokenDate} visit across ${nights} separate nights and stopped each time (${reasonCode}${why ? ` / ${why}` : ''}${entryId ? `, entry ${entryId}` : ''}). Review the customer record to either fix the blocking note/email or mark the visit locked so it stops retrying.`,
     metadata: {
+      ...composed.metadata,
       dedupeKey,
       scheduledServiceId: String(service.id),
       scheduledDate: date,
@@ -653,21 +697,13 @@ async function raiseStuckHoldAlert(conn, candidate, nights) {
 }
 
 // Surface any visit held by the proofreader across 3+ nights ONCE (owner 2026-12-03
-// "build holds fix"), and auto-retire resolved cards when the visit moves or closes.
-// Never throws; best-effort end-of-run upkeep.
-async function escalateRepeatedHolds(state, { enabled = true, nowDate = new Date(), conn: injectedConn = null } = {}) {
+// "build holds fix"), and auto-retire resolved cards when the visit moves, is
+// locked/excluded, closes, or the check turns off. Never throws; best-effort upkeep.
+async function escalateRepeatedHolds(state, { enabled = true, nowDate = new Date(), conn: injectedConn = null, episodes: injectedEpisodes = null } = {}) {
   try {
     const conn = injectedConn || require('../../../models/db');
-    await require('../audit').retireResolvedNotices({
-      keyPattern: `${STUCK_HOLD_KEY_PREFIX}%`,
-      stillOpen: (q) => {
-        if (enabled) q.whereRaw(PLACEMENT_SQL).whereIn('s.status', OPEN_STATUSES);
-        else q.whereRaw('1 = 0');
-      },
-      resolvedTitle: STUCK_HOLD_RESOLVED_TITLE,
-      resolution: enabled ? 'The held visit moved or is no longer open' : 'The move check is turned off',
-      body: enabled ? 'This visit moved, was completed or is no longer on that date.' : 'The move check is off; no repeated hold remains.',
-    }, nowDate, conn);
+    const episodes = injectedEpisodes || require('../../admin-alert-episodes');
+    await retireStuckHoldNotices(conn, { enabled, nowDate, episodes });
     if (!enabled || !state || !Array.isArray(state.stuckCandidates) || !state.stuckCandidates.length) {
       return { escalated: 0 };
     }
@@ -675,7 +711,7 @@ async function escalateRepeatedHolds(state, { enabled = true, nowDate = new Date
     for (const candidate of state.stuckCandidates) {
       const nights = await countRecentHoldNights(conn, candidate.service, nowDate);
       if (nights < REPEATED_HOLD_NIGHTS) continue;
-      await raiseStuckHoldAlert(conn, candidate, nights);
+      await raiseStuckHoldAlert(conn, candidate, nights, episodes);
       escalated += 1;
     }
     return { escalated };

@@ -591,4 +591,44 @@ describe('needs-a-person notice: far double bookings are listed quietly until 14
     notice.collect(bucket, visit('far', '2026-11-20'), 'no_slot', { kind: 'overlap' });
     expect(await notice.raiseNotices(bucket, { nowDate: NOW, scanComplete: true })).toBe(1);
   });
+
+  test('retireResolvedAfterChange clears same-day repaired overlaps, keeps real conflicts, and fails closed on read error', async () => {
+    audit.retireResolvedNotices.mockClear();
+    const openNotices = [
+      { metadata: { scheduledServiceId: 'v-clear', scheduledDate: '2026-12-04' } },
+      { metadata: { scheduledServiceId: 'v-still', scheduledDate: '2026-12-04' } },
+      { metadata: { scheduledServiceId: 'v-err', scheduledDate: '2026-12-04' } },
+      { metadata: { scheduledServiceId: 'v-other-day', scheduledDate: '2026-12-09' } },
+    ];
+    const visits = [
+      { id: 'v-clear', scheduled_date: '2026-12-04', window_start: '10:00:00', status: 'confirmed' },
+      { id: 'v-still', scheduled_date: '2026-12-04', window_start: '08:00:00', status: 'confirmed' },
+      { id: 'v-err', scheduled_date: '2026-12-04', window_start: '09:00:00', status: 'confirmed' },
+    ];
+    const conn = jest.fn((table) => {
+      const q = {
+        where: () => q,
+        whereNot: () => q,
+        whereNull: () => q,
+        whereNotNull: () => q,
+        whereRaw: () => q,
+        whereIn: () => q,
+        select: async () => (table === 'notifications' ? openNotices : visits),
+      };
+      return q;
+    });
+    const readConflict = jest.fn(async (svc) => {
+      if (svc.id === 'v-clear') return null;
+      if (svc.id === 'v-still') return { kind: 'overlap' };
+      throw new Error('conflict read failed');
+    });
+
+    await notice.retireResolvedAfterChange({ dates: ['2026-12-04'], nowDate: NOW, conn, readConflict });
+    expect(readConflict).toHaveBeenCalledTimes(3);
+    expect(audit.retireResolvedNotices).toHaveBeenCalledTimes(1);
+    const [spec] = audit.retireResolvedNotices.mock.calls[0];
+    const q = { whereRaw: jest.fn(() => q), whereIn: jest.fn(() => q), whereNotIn: jest.fn(() => q) };
+    spec.stillOpen(q);
+    expect(q.whereNotIn).toHaveBeenCalledWith('s.id', ['v-clear']);
+  });
 });

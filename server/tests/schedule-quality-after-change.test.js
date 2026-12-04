@@ -277,19 +277,19 @@ test('failed discovery retains original identifiers for a later retry', async ()
 
 test('reconciled schedule-quality refresh retires resolved auto-dispatch overlap notices without failing on error', async () => {
   const needsPerson = require('../services/auto-dispatch/needs-person-notice');
-  const closeSpy = jest.spyOn(needsPerson, 'closeResolved').mockResolvedValue(undefined);
+  const retireSpy = jest.spyOn(needsPerson, 'retireResolvedAfterChange').mockResolvedValue(undefined);
   refreshScheduleQualityAlerts.mockResolvedValueOnce({ status: 'reconciled', created: 0, resolved: 1 });
   const fnConn = Object.assign(jest.fn(), conn);
   try {
     expect(await refreshScheduleQualityAfterChange({ dates: ['2040-09-10'], now }, fnConn))
       .toMatchObject({ status: 'recorded', dates: ['2040-09-10'] });
-    expect(closeSpy).toHaveBeenCalledWith(expect.any(Map), expect.objectContaining({ nowDate: now, conn: fnConn }));
+    expect(retireSpy).toHaveBeenCalledWith(expect.objectContaining({ dates: ['2040-09-10'], nowDate: now, conn: fnConn }));
 
-    closeSpy.mockRejectedValueOnce(new Error('notice store down'));
+    retireSpy.mockRejectedValueOnce(new Error('notice store down'));
     refreshScheduleQualityAlerts.mockResolvedValueOnce({ status: 'reconciled', created: 0, resolved: 0 });
     expect(await refreshScheduleQualityAfterChange({ dates: ['2040-09-10'], now }, fnConn))
       .toMatchObject({ status: 'recorded', dates: ['2040-09-10'] });
   } finally {
-    closeSpy.mockRestore();
+    retireSpy.mockRestore();
   }
 });

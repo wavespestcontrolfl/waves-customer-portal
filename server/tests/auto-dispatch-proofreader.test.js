@@ -361,10 +361,11 @@ describe('the customer record', () => {
     expect(SYSTEM_PROMPT).toContain('2nd treatments in a package may move normally');
   });
 
-  test('silent internal ops move-log notes are labeled system; notes with ongoing timing rules stay staff', async () => {
+  test('silent internal ops move-log notes are labeled system; notes with embedded or multi-line timing rules stay staff', async () => {
     const silentMove = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00 to keep monthly first-Tuesday cadence (Aug 4, Sep 1, Oct 6, Nov 3). Tree & shrub stays 2026-11-27. No text sent.';
+    const embeddedRule = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00. Customer requires every Tuesday. No text sent.';
+    const multilineNote = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00. No text sent.\nTuesdays only.';
     const ongoingRule = '[2026-09-24] Owner: quarterly pest $136 ongoing; first visit Sat 9/26 (weekend by owner request), later visits weekdays. Monthly plan retired. No confirmation text sent.';
-    const moveWithRule = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00; always Fridays going forward. No text sent.';
 
     const recSilent = await buildCustomerRecord(fakeConn({
       ...TABLES,
@@ -374,21 +375,15 @@ describe('the customer record', () => {
       expect.objectContaining({ from: 'system', text: silentMove }),
     ]);
 
-    const recOngoing = await buildCustomerRecord(fakeConn({
-      ...TABLES,
-      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Quarterly Pest Control Service', notes: null, internal_notes: ongoingRule }],
-    }), { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
-    expect(recOngoing.entries.filter((e) => e.channel === 'visit_note')).toEqual([
-      expect.objectContaining({ from: 'staff', text: ongoingRule }),
-    ]);
-
-    const recRule = await buildCustomerRecord(fakeConn({
-      ...TABLES,
-      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Monthly Lawn Care Service', notes: null, internal_notes: moveWithRule }],
-    }), { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
-    expect(recRule.entries.filter((e) => e.channel === 'visit_note')).toEqual([
-      expect.objectContaining({ from: 'staff', text: moveWithRule }),
-    ]);
+    for (const staffText of [embeddedRule, multilineNote, ongoingRule]) {
+      const recStaff = await buildCustomerRecord(fakeConn({
+        ...TABLES,
+        scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Monthly Lawn Care Service', notes: null, internal_notes: staffText }],
+      }), { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+      expect(recStaff.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+        expect.objectContaining({ from: 'staff' }),
+      ]);
+    }
     expect(SYSTEM_PROMPT).toContain('internal ops move-log note');
   });
 

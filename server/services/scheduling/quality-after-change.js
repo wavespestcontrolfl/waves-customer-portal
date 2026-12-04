@@ -95,7 +95,7 @@ async function runRefreshOperation(job, now, conn) {
       logger.info(`[schedule-quality] refresh ${job.id} reconciled alerts created=${alerts.created} resolved=${alerts.resolved}`);
       if (typeof conn === 'function') {
         await require('../auto-dispatch/needs-person-notice')
-          .closeResolved(new Map(), { nowDate: now || new Date(), clearedIds: new Set(), conn })
+          .retireResolvedAfterChange({ dates: affectedDates, nowDate: now || new Date(), conn })
           .catch(() => {});
       }
     }
