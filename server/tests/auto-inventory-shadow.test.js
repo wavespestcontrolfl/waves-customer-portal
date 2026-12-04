@@ -342,6 +342,7 @@ describe('procurement/auto-inventory-shadow', () => {
         { id: 'req-live', product_id: CROSSCHECK_ID, status: 'cancelled', requested_quantity: 130, unit: 'fl_oz', metadata: { technicianId: TECH_2 } },
       ],
       vendor_orders: [
+        { id: 'vo-rec', restock_request_id: 'req-rec', status: 'placed', placed_at: '2026-12-01T15:00:00Z', request_payload: { orderedQuantity: 128 }, evidence: {} },
         { id: 'vo-1', restock_request_id: 'req-live', status: 'placed', placed_at: '2026-12-03T12:00:00Z', request_payload: { orderedQuantity: 256 }, evidence: {} },
       ],
       product_inventory_movements: [
@@ -388,7 +389,8 @@ describe('procurement/auto-inventory-shadow', () => {
       technicians: [{ id: TECH_1, name: 'Adam', active: true, supply_store: 'SiteOne #238' }],
       products_catalog: [{ id: CROSSCHECK_ID, name: 'LESCO Crosscheck Plus', active: true, inventory_unit: 'fl_oz', best_price: 30.90, unit_size_oz: 128 }],
       scheduled_services: [
-        { id: 'v-termite', technician_id: TECH_1, scheduled_date: '2026-12-01', status: 'completed', service_type: 'Termite Pre-Treat Slab' },
+        // Canonical Waves termite labels ("Pre-Slab Termiticide Treatment", "Termidor Trench") must trigger termite split!
+        { id: 'v-termite', technician_id: TECH_1, scheduled_date: '2026-12-01', status: 'completed', service_type: 'Pre-Slab Termiticide Treatment' },
         { id: 'v-up', technician_id: TECH_1, scheduled_date: '2026-12-06', customer_id: 'c-1', status: 'confirmed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' },
       ],
       // State row created Oct 20 -> immutable baselineStart = Aug 25 (keeps Oct 1 bottle alive even on Dec 4!)
@@ -456,8 +458,10 @@ describe('procurement/auto-inventory-shadow', () => {
     expect(t1.estimatedContainers).toBeCloseTo(1.9795, 3);
     // TECH_2: 1.0 base + 1.0 (received from garage transfer) - 0.5 (damaged_lost) + 1.0 (m-amz) = 2.5
     expect(t2.estimatedContainers).toBe(2.5);
-    // Amazon delivery email without order_date is excluded from prediction scoring (only m-nov10 dated Nov 10 is in scorecard)
+    // Amazon delivery email without order_date is excluded from prediction scoring AND counted as unresolved timing (withholding readyForLive)
     expect(res.scorecard.actualBaseBuys).toBe(1);
+    expect(res.scorecard.unresolvedTimingCount).toBe(1);
+    expect(res.scorecard.readyForLive).toBe(false);
   });
 
   test('buildObservedIntervalRates merges split same-day receipts and clamp alert passes admin alert rules', async () => {

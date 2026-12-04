@@ -22,7 +22,7 @@ const STREAM_BASE_PEST = 'base_pest';
 const STREAM_TERMITE_JOB = 'termite_job';
 const CFG = { completionRate: 0.7, horizonDays: 10, spareFloor: 1.0, ceiling: 3.0, clampMult: 1.3, clampDays: 56 };
 const FINISHED_STATUSES = ['completed', 'cancelled', 'canceled', 'void', 'rescheduled', 'skipped', 'no_show'];
-const TERMITE_JOB_RE = /termite|pre-?treat/i;
+const TERMITE_JOB_RE = /termite|termiticide|termidor|pre-?treat|pre-?slab|subterranean|soil\s*treat/i;
 const INSPECTION_RE = /wdo|inspection|consult|assessment|bond/i;
 const STATE_MERGE_COLS = ['pack_size_units', 'pack_unit', 'protocol_rate_per_unit', 'calibrated_rate_per_unit', 'estimated_containers', 'clamp_paused', 'clamp_reason', 'last_receipt_at', 'last_evaluated_at', 'updated_at'];
 const TRACKED_BASE_SKUS = Object.freeze([
@@ -32,7 +32,7 @@ const TRACKED_BASE_SKUS = Object.freeze([
 
 const round4 = (n) => Math.round(Number(n) * 10000) / 10000;
 const dayDiff = (a, b) => Math.round((new Date(`${a}T12:00:00Z`) - new Date(`${b}T12:00:00Z`)) / 86400000);
-const isTermiteTreatment = (v) => TERMITE_JOB_RE.test(String(v?.service_type || '')) && !INSPECTION_RE.test(String(v?.service_type || ''));
+const isTermiteTreatment = (v) => (TERMITE_JOB_RE.test(String(v?.service_type || '')) || /termite|pre_?slab|pre_?treat/i.test(String(v?.profile_service_key || v?.service_key_snapshot || ''))) && !INSPECTION_RE.test(String(v?.service_type || ''));
 const isBasePestVisit = (v) => !INSPECTION_RE.test(String(v?.service_type || '')) && isPestHouseMixVisit(v);
 const toValidMs = (ts) => (ts && Number.isFinite(new Date(ts).getTime()) ? new Date(ts).getTime() : null);
 const sameId = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
@@ -151,7 +151,7 @@ function dedupeWeeklyShadowRows(shadowRows, spendFromDate, spendBeforeDate) {
   }
   return [...byCycle.values()];
 }
-function scoreShadowAgainstReceipts({ shadowRows, actualReceipts, windowDays = 7, spendFromDate = null, spendBeforeDate = null }) {
+function scoreShadowAgainstReceipts({ shadowRows, actualReceipts, windowDays = 7, spendFromDate = null, spendBeforeDate = null, unresolvedTimingCount = 0 }) {
   const purchases = groupDistinctPurchases(actualReceipts);
   const alignedShadow = dedupeWeeklyShadowRows(shadowRows, spendFromDate, spendBeforeDate);
   const pool = alignedShadow.filter((s) => s.remaining > 0).sort((a, b) => a.runYmd.localeCompare(b.runYmd));
@@ -165,8 +165,8 @@ function scoreShadowAgainstReceipts({ shadowRows, actualReceipts, windowDays = 7
   const observedWeeks = new Set(alignedShadow.map((s) => s.etWeek)).size;
   const precededPct = purchases.length ? Math.round((preceded / purchases.length) * 100) : null;
   const spendRatio = actualCents != null && actualCents > 0 ? round4(shadowCents / actualCents) : null;
-  const ready = observedWeeks >= 4 && purchases.length >= 4 && preceded * 5 >= purchases.length * 4 && actualCents > 0 && shadowCents * 100 <= actualCents * 115;
-  return { actualBaseBuys: purchases.length, precededCount: preceded, precededPct, observedWeeks, shadowSpendCents: shadowCents, actualSpendCents: actualCents, spendRatio, readyForLive: ready };
+  const ready = unresolvedTimingCount === 0 && observedWeeks >= 4 && purchases.length >= 4 && preceded * 5 >= purchases.length * 4 && actualCents > 0 && shadowCents * 100 <= actualCents * 115;
+  return { actualBaseBuys: purchases.length, precededCount: preceded, precededPct, observedWeeks, unresolvedTimingCount, shadowSpendCents: shadowCents, actualSpendCents: actualCents, spendRatio, readyForLive: ready };
 }
 function buildObservedIntervalRates(baseReceipts, completedVisits, spec) {
   const byDate = new Map();
@@ -227,10 +227,11 @@ async function loadReceiptEvidence(conn, movementRows) {
     const meta = asObj(m.metadata);
     if (m.movement_type === 'restock' && m.id) restockIds.push(m.id);
     if (meta.emailId) emailIds.add(String(meta.emailId));
-    if (!m.technician_id && meta.restockRequestId) requestIds.add(String(meta.restockRequestId));
+    if (meta.restockRequestId) requestIds.add(String(meta.restockRequestId));
   }
   const prlByMovement = new Map();
   const reqTechMap = new Map();
+  const reqOrderDateMap = new Map();
   if (restockIds.length && await conn.schema.hasTable('purchase_receipt_lines')) {
     await inChunks(restockIds, async (chunk) => {
       for (const prl of await conn('purchase_receipt_lines').whereIn('movement_id', chunk).select('id', 'movement_id', 'email_id', 'vendor', 'order_number', 'shipment_key', 'line_no', 'raw_title', 'quantity')) {
@@ -240,14 +241,18 @@ async function loadReceiptEvidence(conn, movementRows) {
     });
   }
   if (requestIds.size && await conn.schema.hasTable('product_restock_requests')) {
+    const hasVo = await conn.schema.hasTable('vendor_orders');
     await inChunks([...requestIds], async (chunk) => {
-      for (const r of await conn('product_restock_requests').whereIn('id', chunk).select('id', 'metadata')) {
-        const tid = restockMeta(r.metadata).technicianId;
-        if (tid) reqTechMap.set(String(r.id), String(tid));
+      for (const r of await conn('product_restock_requests').whereIn('id', chunk).select('id', 'metadata')) { const tid = restockMeta(r.metadata).technicianId; if (tid) reqTechMap.set(String(r.id), String(tid)); }
+      if (hasVo) {
+        for (const vo of await conn('vendor_orders').whereIn('restock_request_id', chunk).whereNotNull('placed_at').select('restock_request_id', 'placed_at', 'evidence')) {
+          const ymd = !asObj(vo.evidence).revokedAt ? parseYmd(vo.placed_at) : null;
+          if (ymd && !reqOrderDateMap.has(String(vo.restock_request_id))) reqOrderDateMap.set(String(vo.restock_request_id), ymd);
+        }
       }
     });
   }
-  return { prlByMovement, reqTechMap, ...(await loadEmailMaps(conn, [...emailIds])) };
+  return { prlByMovement, reqTechMap, reqOrderDateMap, ...(await loadEmailMaps(conn, [...emailIds])) };
 }
 async function loadMovementsAndUndos(conn, now, replayFloorYmd, productIds) {
   if (!productIds.length) return { movementRows: [], undoneKeys: new Set(), evidence: { prlByMovement: new Map(), reqTechMap: new Map(), emailMap: new Map(), invoiceMap: new Map() } };
@@ -321,12 +326,13 @@ function resolveReceiptSpendCents(m, meta, prl, extracted) {
   if (Number(m.unit_cost) > 0 && Number(m.quantity) > 0) return Math.round(Number(m.unit_cost) * Number(m.quantity) * 100);
   return null;
 }
-function resolvePurchaseDate({ prl, meta, email, extracted, emailId, createdAtMs }) {
+function resolvePurchaseDate({ prl, meta, email, extracted, emailId, linkedOrderDate, createdAtMs }) {
   if (String(prl?.vendor || '').toLowerCase() === 'amazon' || meta.source === 'amazon_receipt') {
     return parseYmd(extracted?.order_date || meta.orderDate || meta.purchaseDate);
   }
   const fromDoc = parseYmd(extracted?.invoice_date || extracted?.date || meta.invoiceDate || meta.purchaseDate);
   if (fromDoc) return fromDoc;
+  if (meta.restockRequestId) return linkedOrderDate || null;
   if (email?.received_at) return parseYmd(email.received_at);
   return !(prl || emailId) ? etDateString(new Date(createdAtMs)) : null;
 }
@@ -348,21 +354,25 @@ function soleTechAtDate(ymd, completedBaseVisits) {
   }
   return active.size === 1 ? [...active][0] : null;
 }
+function resolveRestockTechnician(m, meta, evidence, ymd, completedBaseVisits) {
+  if (m.technician_id) return { technicianId: String(m.technician_id), inferredFromUnassigned: false };
+  const linked = meta.restockRequestId ? evidence.reqTechMap.get(String(meta.restockRequestId)) : null;
+  const techId = linked || soleTechAtDate(ymd, completedBaseVisits);
+  return { technicianId: techId || null, inferredFromUnassigned: Boolean(techId) };
+}
 function buildRestockEntry(m, { pid, product, spec, evidence, completedBaseVisits }) {
   const createdAtMs = toValidMs(m.created_at);
-  const unit = m.unit || product.inventory_unit;
-  const containers = quantityToContainers(m.quantity, unit, spec);
+  const containers = quantityToContainers(m.quantity, m.unit || product.inventory_unit, spec);
   if (createdAtMs == null || !(containers > 0)) return null;
   const meta = asObj(m.metadata);
   const prl = m.id ? evidence.prlByMovement.get(String(m.id)) : null;
   const emailId = prl?.email_id || meta.emailId || null;
   const extracted = emailId ? matchInvoiceExtraction(prl, meta, evidence.invoiceMap.get(String(emailId))) : null;
-  const { purchaseDate, purchaseKey } = resolvePurchaseIdentity({ prl, meta, email: emailId ? evidence.emailMap.get(String(emailId)) : null, extracted, emailId, createdAtMs });
-  const linkedTech = !m.technician_id && meta.restockRequestId ? evidence.reqTechMap.get(String(meta.restockRequestId)) : null;
+  const linkedOrderDate = meta.restockRequestId ? evidence.reqOrderDateMap?.get(String(meta.restockRequestId)) || null : null;
+  const { purchaseDate, purchaseKey } = resolvePurchaseIdentity({ prl, meta, email: emailId ? evidence.emailMap.get(String(emailId)) : null, extracted, emailId, linkedOrderDate, createdAtMs });
   const createdDate = etDateString(new Date(createdAtMs));
-  const explicitTech = m.technician_id ? String(m.technician_id) : (linkedTech || null);
-  const inferredTech = !explicitTech ? soleTechAtDate(purchaseDate || createdDate, completedBaseVisits) : null;
-  return { id: m.id ? String(m.id) : null, productId: pid, technicianId: explicitTech || inferredTech, inferredFromUnassigned: Boolean(inferredTech), date: purchaseDate, createdDate, createdAt: new Date(createdAtMs), createdAtMs, containers, actualLineCents: resolveReceiptSpendCents(m, meta, prl, extracted), purchaseKey };
+  const { technicianId, inferredFromUnassigned } = resolveRestockTechnician(m, meta, evidence, purchaseDate || createdDate, completedBaseVisits);
+  return { id: m.id ? String(m.id) : null, productId: pid, technicianId, inferredFromUnassigned, date: purchaseDate, createdDate, createdAt: new Date(createdAtMs), createdAtMs, containers, actualLineCents: resolveReceiptSpendCents(m, meta, prl, extracted), purchaseKey };
 }
 function classifyTermitePurchases(entries, spec, companyTermiteDates) {
   const totals = new Map();
@@ -383,18 +393,15 @@ function scaledContainerPriceCents(product, spec) {
 }
 
 function reconcileGarageTransfers(activeRestocks, rawTransfers) {
-  const credits = activeRestocks.filter((r) => r.inferredFromUnassigned && r.technicianId)
-    .map((r) => ({ day: r.createdDate, techId: r.technicianId, remaining: r.containers }))
-    .sort((a, b) => a.day.localeCompare(b.day));
+  const credits = activeRestocks.filter((r) => r.inferredFromUnassigned && r.technicianId).map((r) => ({ createdAtMs: r.createdAtMs, techId: r.technicianId, remaining: r.containers })).sort((a, b) => a.createdAtMs - b.createdAtMs);
   const resolved = [];
-  for (const t of [...rawTransfers].sort((a, b) => a.createdDate.localeCompare(b.createdDate))) {
+  for (const t of [...rawTransfers].sort((a, b) => a.createdAtMs - b.createdAtMs)) {
     if (t.fromTechId || !t.toTechId) { resolved.push(t); continue; }
     let need = t.containers;
     for (const c of credits) {
-      if (need <= 1e-6 || c.day > t.createdDate || c.remaining <= 1e-6) continue;
+      if (need <= 1e-6 || c.createdAtMs > t.createdAtMs || c.remaining <= 1e-6) continue;
       const take = Math.min(need, c.remaining);
-      c.remaining -= take;
-      need -= take;
+      c.remaining -= take; need -= take;
       if (!sameId(c.techId, t.toTechId)) resolved.push({ toTechId: t.toTechId, fromTechId: c.techId, createdDate: t.createdDate, containers: take });
     }
     if (need > 1e-6) resolved.push({ toTechId: t.toTechId, fromTechId: null, createdDate: t.createdDate, containers: need });
@@ -416,7 +423,7 @@ function prepareSkuContext({ spec, product, completedRows, movementRows, undoneK
     const meta = asObj(m.metadata);
     const containers = quantityToContainers(m.quantity, m.unit || product.inventory_unit, spec);
     if (createdAtMs == null || createdAtMs > nowMs || !(containers > 0) || meta.source !== 'garage_transfer') return null;
-    return { toTechId: m.technician_id ? String(m.technician_id) : null, fromTechId: meta.fromTechnicianId ? String(meta.fromTechnicianId) : null, createdDate: etDateString(new Date(createdAtMs)), containers };
+    return { toTechId: m.technician_id ? String(m.technician_id) : null, fromTechId: meta.fromTechnicianId ? String(meta.fromTechnicianId) : null, createdAtMs, createdDate: etDateString(new Date(createdAtMs)), containers };
   }).filter((t) => t && t.createdDate <= today);
   const transfers = reconcileGarageTransfers(activeRestocks, rawTransfers);
   const losses = activeMoves.filter((m) => m.movement_type === 'damaged_lost' && m.technician_id).map((m) => {
@@ -512,7 +519,8 @@ async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify
   }
   const lookback28 = etDateString(addETDays(now, -28));
   const recentShadowRows = await conn('auto_inventory_shadow_runs').where({ stream: STREAM_BASE_PEST }).where('run_date', '>=', lookback28).where('run_date', '<', input.today).select('*');
-  const scorecard = scoreShadowAgainstReceipts({ shadowRows: recentShadowRows, actualReceipts: allWindowReceipts.filter((r) => r.date && r.date > lookback28 && r.date <= input.today), spendFromDate: lookback28, spendBeforeDate: input.today });
+  const unresolvedTimingCount = allWindowReceipts.filter((r) => !r.date && r.createdDate > lookback28 && r.createdDate <= input.today).length;
+  const scorecard = scoreShadowAgainstReceipts({ shadowRows: recentShadowRows, actualReceipts: allWindowReceipts.filter((r) => r.date && r.date > lookback28 && r.date <= input.today), spendFromDate: lookback28, spendBeforeDate: input.today, unresolvedTimingCount });
   const clampedCount = recommendations.filter((r) => r.clampTripped).length;
   if (recommendations.length > 0) try { await ringShadowAlert({ notify, runDate: input.today, recommendations, clampedCount, scorecard }); } catch (err) { logger.error(`[auto-inventory-shadow] alert failed: ${err.message}`); }
   return { runDate: input.today, evaluated: recommendations.length, clampedCount, recommendations, scorecard };
