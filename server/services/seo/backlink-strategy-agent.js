@@ -11,12 +11,11 @@
  */
 
 const logger = require('../logger');
-const db = require('../../models/db');
 const { executeBacklinkTool } = require('./backlink-strategy-tools');
 const { BACKLINK_STRATEGY_AGENT_CONFIG } = require('./backlink-strategy-agent-config');
 const { recordSessionUsage } = require('../llm-dispatch-metrics');
 const { isSessionTerminal, streamFailureOf } = require('../agent-control/session-events');
-const { sessionBudget } = require('../agent-control/session-guard');
+const { sessionBudget, stopAbandonedSession } = require('../agent-control/session-guard');
 const { readSessionFrames } = require('../agent-control/session-stream');
 
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
@@ -26,7 +25,151 @@ const BACKLINK_STRATEGY_AGENT_ENVIRONMENT_ID = process.env.BACKLINK_STRATEGY_AGE
   || process.env.ANTHROPIC_ENVIRONMENT_ID;
 const API_BASE = 'https://api.anthropic.com/v1';
 const BETA_HEADER = 'managed-agents-2026-04-01';
+const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 const REQUIRED_TOOL_NAMES = ['list_prospects', 'create_link_prospects'];
+const STAGE_MAP = {
+  get_backlink_dashboard: 'auditing',
+  scan_backlinks: 'auditing',
+  get_signup_agent_stats: 'auditing',
+  get_citation_dashboard: 'auditing',
+  scan_competitor_gaps: 'analyzing competitors',
+  get_competitor_gap_opportunities: 'analyzing competitors',
+  add_targets_to_queue: 'adding targets',
+  get_queue_status: 'reviewing queue',
+  get_completed_profiles: 'reviewing profiles',
+  list_prospects: 'reviewing prospects',
+  create_link_prospects: 'adding prospects',
+  check_search_volume: 'checking keywords',
+  check_llm_mentions: 'checking LLM visibility',
+  save_strategy_report: 'saving report',
+};
+
+function buildBacklinkPrompt(opts) {
+  let prompt = 'Run the weekly backlink strategy cycle. Follow your full workflow: audit → competitor gaps → target discovery → queue prioritization → editorial outreach → LLM visibility → report.';
+  if (opts.competitors) prompt += `\n\nFocus competitor analysis on: ${opts.competitors.join(', ')}`;
+  if (opts.skipScan) prompt += '\n\nSkip the fresh DataForSEO backlink scan — use the existing dashboard data to save credits.';
+  if (opts.skipLLM) prompt += '\n\nSkip the LLM mentions check to save credits.';
+  if (opts.focus) prompt += `\n\nPay special attention to: ${opts.focus}`;
+  return `${prompt}\n\nAt the end, save your strategy report using the save_strategy_report tool.`;
+}
+
+function isTextFrame(frameType, event) {
+  return frameType === 'agent.message' || event === 'assistant' || event === 'text';
+}
+
+function closeStream(stream) {
+  if (!stream) return;
+  clearTimeout(stream.timer);
+  try { stream.controller.abort(); } catch { /* no-op */ }
+}
+
+function queueCustomToolUse(data, pendingCustomToolUses) {
+  const toolUseId = toolUseIdFromEvent(data);
+  if (!toolUseId) {
+    logger.error(`[backlink-strategy] Tool ${data.name || '(unknown)'} missing tool use id: ${JSON.stringify(data).slice(0, 500)}`);
+    return;
+  }
+  pendingCustomToolUses.set(toolUseId, { toolName: data.name, toolInput: data.input || {} });
+}
+
+async function runBacklinkToolCall(state, toolName, toolInput, toolUseId) {
+  if (!toolUseId || state.resolvedToolUseIds.has(toolUseId)) return null;
+  if (--state.maxToolCalls <= 0) {
+    logger.warn(`[backlink-strategy] Hit max tool calls for session ${state.sessionId}`);
+    state.failure = 'max_tool_calls';
+    return null;
+  }
+  remainingMs(state.sessionId, state.deadline);
+  state.notify(STAGE_MAP[toolName] || 'working', `Executing: ${toolName}`);
+  logger.info(`[backlink-strategy] Tool: ${toolName}(${JSON.stringify(toolInput).slice(0, 200)})`);
+
+  let toolResult;
+  try {
+    toolResult = await executeBacklinkTool(toolName, toolInput);
+    if (toolResult.added && (toolName === 'add_targets_to_queue' || toolName === 'create_link_prospects')) {
+      state.targetsAdded += toolResult.added;
+    }
+    if (toolName === 'scan_competitor_gaps' && toolResult.gaps) state.gapsFound += toolResult.gaps;
+  } catch (err) {
+    toolResult = { error: `Tool failed: ${err.message}` };
+    logger.error(`[backlink-strategy] Tool ${toolName} error: ${err.message}`);
+  }
+
+  state.resolvedToolUseIds.add(toolUseId);
+  state.toolsExecuted.push({ tool: toolName, input: toolInput, result: toolResult });
+  return toolResult;
+}
+
+async function collectToolResultEvents(stopReason, pendingCustomToolUses, executeToolUse) {
+  const toolResultEvents = [];
+  for (const toolUseId of stopReason.event_ids || []) {
+    const pending = pendingCustomToolUses.get(toolUseId);
+    if (!pending) {
+      logger.error(`[backlink-strategy] Missing pending custom tool use for required event ${toolUseId}`);
+      continue;
+    }
+    const toolResult = await executeToolUse(pending.toolName, pending.toolInput, toolUseId);
+    if (!toolResult) break;
+    pendingCustomToolUses.delete(toolUseId);
+    toolResultEvents.push(buildToolResultEvent(toolUseId, toolResult));
+  }
+  return toolResultEvents;
+}
+
+async function consumeBacklinkStream(sessionId, stream, deadline, state) {
+  const pendingCustomToolUses = new Map();
+  const executeToolUse = (toolName, toolInput, toolUseId) => runBacklinkToolCall(state, toolName, toolInput, toolUseId);
+  let sessionEnded = false;
+
+  for await (const { event, data } of readBacklinkFrames(sessionId, stream, deadline)) {
+    const frameType = data?.type || event;
+    if (isTextFrame(frameType, event)) state.finalReport += extractFrameText(data);
+    if (frameType === 'agent.custom_tool_use') queueCustomToolUse(data, pendingCustomToolUses);
+
+    const stopReason = stopReasonFromEvent(data);
+    if (frameType === 'session.status_idle' && stopReason?.type === 'requires_action') {
+      const toolResultEvents = await collectToolResultEvents(stopReason, pendingCustomToolUses, executeToolUse);
+      if (state.failure) break;
+      if (toolResultEvents.length) await sendSessionEvents(sessionId, toolResultEvents, deadline);
+      continue;
+    }
+
+    if (isSessionTerminal(event, data)) {
+      sessionEnded = true;
+      break;
+    }
+
+    const streamFailure = streamFailureOf(event, data);
+    if (streamFailure) {
+      logger.error(`[backlink-strategy] Agent ${streamFailure}: ${JSON.stringify(data)}`);
+      state.failure = streamFailure;
+      break;
+    }
+  }
+  // The stream closed (or was left) before the session said it ended:
+  // not a success, whatever the session GET reports later.
+  if (!state.failure && !sessionEnded) {
+    logger.error(`[backlink-strategy] Stream ended without a terminal event for session ${sessionId}`);
+    state.failure = 'session_stream_eof';
+  }
+}
+
+function resolveTimeoutMs() {
+  const raw = process.env.BACKLINK_AGENT_TIMEOUT_MS;
+  if (raw == null || String(raw).trim() === '') return DEFAULT_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_TIMEOUT_MS;
+}
+
+function deadlineError(sessionId, deadline) {
+  return Object.assign(new Error(`session ${sessionId} timed out at its ${new Date(deadline).toISOString()} deadline`), { code: 'session_timeout' });
+}
+
+function remainingMs(sessionId, deadline) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw deadlineError(sessionId, deadline);
+  return remaining;
+}
 
 function buildSessionCreateBody(agentId, environmentId) {
   return { agent: agentId, environment_id: environmentId, ...sessionBudget('agent_backlink') };
@@ -36,19 +179,12 @@ function buildUserMessageEvent(text) {
   return { type: 'user.message', content: [{ type: 'text', text }] };
 }
 
-function buildToolResultEvent(toolUseId, toolResult, { custom = true } = {}) {
-  if (custom) {
-    return {
-      type: 'user.custom_tool_result',
-      custom_tool_use_id: toolUseId,
-      content: [{ type: 'text', text: JSON.stringify(toolResult) }],
-      ...(toolResult?.error ? { is_error: true } : {}),
-    };
-  }
+function buildToolResultEvent(toolUseId, toolResult) {
   return {
-    type: 'tool_result',
-    tool_use_id: toolUseId,
+    type: 'user.custom_tool_result',
+    custom_tool_use_id: toolUseId,
     content: [{ type: 'text', text: JSON.stringify(toolResult) }],
+    ...(toolResult?.error ? { is_error: true } : {}),
   };
 }
 
@@ -60,11 +196,7 @@ function stopReasonFromEvent(data = {}) {
   return typeof data.stop_reason === 'string' ? { type: data.stop_reason } : data.stop_reason;
 }
 
-function sendSessionEvents(sessionId, events) {
-  return apiCall('POST', `/sessions/${sessionId}/events`, { events });
-}
-
-async function apiCall(method, path, body) {
+async function apiCall(method, path, body, signal) {
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers: {
@@ -74,6 +206,7 @@ async function apiCall(method, path, body) {
       'content-type': 'application/json',
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal,
   });
   if (!res.ok) {
     const err = await res.text();
@@ -82,30 +215,84 @@ async function apiCall(method, path, body) {
   return res.json();
 }
 
-async function* streamSessionEvents(sessionId) {
-  const res = await fetch(`${API_BASE}/sessions/${sessionId}/events/stream`, {
-    headers: {
-      'x-api-key': ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
-      'anthropic-beta': BETA_HEADER,
-      'accept': 'text/event-stream',
-    },
-  });
-  if (!res.ok) {
-    const err = await res.text();
-    throw Object.assign(new Error(`Stream error ${res.status}: ${err}`), { status: res.status, code: `anthropic_${res.status}` });
-  }
-
-  for await (const { event, data } of readSessionFrames(res.body)) {
-    let parsed;
-    try { parsed = JSON.parse(data); } catch { continue; }
-    yield { event, data: parsed };
+async function apiCallWithinDeadline(method, path, body, sessionId, deadline) {
+  const signal = AbortSignal.timeout(remainingMs(sessionId, deadline));
+  try {
+    return await apiCall(method, path, body, signal);
+  } catch (err) {
+    if (err?.name === 'AbortError' || signal.aborted) throw deadlineError(sessionId, deadline);
+    throw err;
   }
 }
 
+function sendSessionEvents(sessionId, events, deadline) {
+  return apiCallWithinDeadline('POST', `/sessions/${sessionId}/events`, { events }, sessionId, deadline);
+}
+
+async function openSessionStream(sessionId, deadline) {
+  const controller = new AbortController();
+  const timeoutMs = remainingMs(sessionId, deadline);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/sessions/${sessionId}/events/stream`, {
+      headers: {
+        'x-api-key': ANTHROPIC_API_KEY,
+        'anthropic-version': '2023-06-01',
+        'anthropic-beta': BETA_HEADER,
+        'accept': 'text/event-stream',
+      },
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    if (err?.name === 'AbortError' || controller.signal.aborted) throw deadlineError(sessionId, deadline);
+    throw err;
+  }
+  if (!res.ok || !res.body) {
+    let errText = '';
+    try {
+      errText = res.body ? await res.text() : '';
+    } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) throw deadlineError(sessionId, deadline);
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+    throw Object.assign(new Error(`Stream error ${res.status}: ${errText}`), { status: res.status, code: `anthropic_${res.status}` });
+  }
+  return { res, timer, controller };
+}
+
+async function* readBacklinkFrames(sessionId, stream, deadline) {
+  const { res, controller } = stream;
+  try {
+    for await (const { event, data } of readSessionFrames(res.body)) {
+      if (controller.signal.aborted || Date.now() >= deadline) throw deadlineError(sessionId, deadline);
+      let parsed;
+      try { parsed = JSON.parse(data); } catch { continue; }
+      yield { event, data: parsed };
+    }
+    if (controller.signal.aborted || Date.now() >= deadline) throw deadlineError(sessionId, deadline);
+  } catch (err) {
+    if (err?.name === 'AbortError' || controller.signal.aborted) throw deadlineError(sessionId, deadline);
+    throw err;
+  }
+}
+
+function extractFrameText(data) {
+  let out = data?.text || '';
+  if (Array.isArray(data?.content)) {
+    for (const block of data.content) {
+      if (block?.type === 'text' && block.text) out += block.text;
+    }
+  }
+  return out;
+}
+
 const BacklinkStrategyAgent = {
-  async assertAgentConfigSynced() {
-    const agent = await apiCall('GET', `/agents/${BACKLINK_STRATEGY_AGENT_ID}`);
+  async assertAgentConfigSynced(deadline = Date.now() + resolveTimeoutMs()) {
+    const agent = await apiCallWithinDeadline('GET', `/agents/${BACKLINK_STRATEGY_AGENT_ID}`, undefined, 'agent_config_check', deadline);
     const configuredTools = new Set((agent.tools || []).map((tool) => tool && tool.name).filter(Boolean));
     const missingTools = REQUIRED_TOOL_NAMES.filter((name) => !configuredTools.has(name));
     if (missingTools.length) {
@@ -135,197 +322,50 @@ const BacklinkStrategyAgent = {
     }
 
     const startTime = Date.now();
+    const deadline = startTime + resolveTimeoutMs();
     const notify = opts.onProgress || (() => {});
 
     // Build prompt
-    let prompt = 'Run the weekly backlink strategy cycle. Follow your full workflow: audit → competitor gaps → target discovery → queue prioritization → editorial outreach → LLM visibility → report.';
-
-    if (opts.competitors) {
-      prompt += `\n\nFocus competitor analysis on: ${opts.competitors.join(', ')}`;
-    }
-    if (opts.skipScan) {
-      prompt += '\n\nSkip the fresh DataForSEO backlink scan — use the existing dashboard data to save credits.';
-    }
-    if (opts.skipLLM) {
-      prompt += '\n\nSkip the LLM mentions check to save credits.';
-    }
-    if (opts.focus) {
-      prompt += `\n\nPay special attention to: ${opts.focus}`;
-    }
-
-    prompt += '\n\nAt the end, save your strategy report using the save_strategy_report tool.';
+    const prompt = buildBacklinkPrompt(opts);
 
     notify('starting', 'Creating backlink strategy session...');
-    await this.assertAgentConfigSynced();
+    await this.assertAgentConfigSynced(deadline);
 
-    const session = await apiCall('POST', '/sessions', buildSessionCreateBody(
+    const session = await apiCallWithinDeadline('POST', '/sessions', buildSessionCreateBody(
       BACKLINK_STRATEGY_AGENT_ID,
       BACKLINK_STRATEGY_AGENT_ENVIRONMENT_ID
-    ));
+    ), 'new session', deadline);
 
     const sessionId = session.id;
     logger.info(`[backlink-strategy] Session created: ${sessionId}`);
-    let finalReport = '';
-    let toolsExecuted = [];
-    let targetsAdded = 0;
-    let gapsFound = 0;
-    // Call ledger (never throws): one session row with the session's token
-    // usage, written however the session ends from here on — a failed first
-    // event, a stream that throws or times out, all still consumed tokens —
-    // carrying this runner's own outcome. Upserted by session id, so
-    // re-billing is safe.
-    let failure = null;
-    // Set only by a terminal event: any other stream exit is a failure.
-    let sessionEnded = false;
-    // The run's own end — the ledger's usage GET after it is observability
-    // time, not agent time, and stays out of the reported duration.
+    const state = {
+      sessionId,
+      deadline,
+      notify,
+      maxToolCalls: 60,
+      resolvedToolUseIds: new Set(),
+      toolsExecuted: [],
+      targetsAdded: 0,
+      gapsFound: 0,
+      finalReport: '',
+      failure: null,
+    };
     let runEndedAt = null;
+    let stream = null;
     try {
-      await sendSessionEvents(sessionId, [buildUserMessageEvent(prompt)]);
-
-      let maxToolCalls = 60; // strategy agent may need lots of tool calls
-      const pendingCustomToolUses = new Map();
-      const resolvedToolUseIds = new Set();
-
+      // Open SSE stream BEFORE posting kickoff user.message (managed-agents-2026-04-01 does not replay earlier events).
+      stream = await openSessionStream(sessionId, deadline);
+      await sendSessionEvents(sessionId, [buildUserMessageEvent(prompt)], deadline);
       notify('auditing', 'Agent is auditing the backlink profile...');
-
-      const executeToolUse = async (toolName, toolInput, toolUseId) => {
-        if (!toolUseId || resolvedToolUseIds.has(toolUseId)) return null;
-        if (--maxToolCalls <= 0) {
-          logger.warn(`[backlink-strategy] Hit max tool calls for session ${sessionId}`);
-          failure = 'max_tool_calls';
-          return null;
-        }
-
-        const stageMap = {
-          get_backlink_dashboard: 'auditing',
-          scan_backlinks: 'auditing',
-          get_signup_agent_stats: 'auditing',
-          get_citation_dashboard: 'auditing',
-          scan_competitor_gaps: 'analyzing competitors',
-          get_competitor_gap_opportunities: 'analyzing competitors',
-          add_targets_to_queue: 'adding targets',
-          get_queue_status: 'reviewing queue',
-          get_completed_profiles: 'reviewing profiles',
-          list_prospects: 'reviewing prospects',
-          create_link_prospects: 'adding prospects',
-          check_search_volume: 'checking keywords',
-          check_llm_mentions: 'checking LLM visibility',
-          save_strategy_report: 'saving report',
-        };
-        notify(stageMap[toolName] || 'working', `Executing: ${toolName}`);
-
-        logger.info(`[backlink-strategy] Tool: ${toolName}(${JSON.stringify(toolInput).slice(0, 200)})`);
-
-        let toolResult;
-        try {
-          toolResult = await executeBacklinkTool(toolName, toolInput);
-
-          if (toolName === 'add_targets_to_queue' && toolResult.added) {
-            targetsAdded += toolResult.added;
-          }
-          if (toolName === 'create_link_prospects' && toolResult.added) {
-            targetsAdded += toolResult.added;
-          }
-          if (toolName === 'scan_competitor_gaps' && toolResult.gaps) {
-            gapsFound += toolResult.gaps;
-          }
-        } catch (err) {
-          toolResult = { error: `Tool failed: ${err.message}` };
-          logger.error(`[backlink-strategy] Tool ${toolName} error: ${err.message}`);
-        }
-
-        resolvedToolUseIds.add(toolUseId);
-        toolsExecuted.push({ tool: toolName, input: toolInput, result: toolResult });
-        return toolResult;
-      };
-
-      for await (const { event, data } of streamSessionEvents(sessionId)) {
-        if (event === 'assistant' || event === 'text') {
-          if (data.text) finalReport += data.text;
-          if (data.content) {
-            for (const block of data.content) {
-              if (block.type === 'text') finalReport += block.text;
-            }
-          }
-        }
-
-        const isCustomToolUse = event === 'agent.custom_tool_use' || data?.type === 'agent.custom_tool_use';
-        const isLegacyToolUse = event === 'tool_use' || data?.type === 'tool_use';
-        if (isCustomToolUse) {
-          const toolName = data.name;
-          const toolInput = data.input || {};
-          const toolUseId = toolUseIdFromEvent(data);
-          if (!toolUseId) {
-            logger.error(`[backlink-strategy] Tool ${toolName || '(unknown)'} missing tool use id: ${JSON.stringify(data).slice(0, 500)}`);
-            continue;
-          }
-          pendingCustomToolUses.set(toolUseId, { toolName, toolInput });
-        } else if (isLegacyToolUse) {
-          const toolName = data.name;
-          const toolInput = data.input || {};
-          const toolUseId = toolUseIdFromEvent(data);
-          if (!toolUseId) {
-            logger.error(`[backlink-strategy] Tool ${toolName || '(unknown)'} missing tool use id: ${JSON.stringify(data).slice(0, 500)}`);
-            continue;
-          }
-
-          const toolResult = await executeToolUse(toolName, toolInput, toolUseId);
-          if (!toolResult) break;
-
-          await sendSessionEvents(sessionId, [
-            buildToolResultEvent(toolUseId, toolResult, { custom: false }),
-          ]);
-        }
-
-        const stopReason = stopReasonFromEvent(data);
-        if (event === 'session.status_idle' && stopReason?.type === 'requires_action') {
-          const toolResultEvents = [];
-          for (const toolUseId of stopReason.event_ids || []) {
-            const pending = pendingCustomToolUses.get(toolUseId);
-            if (!pending) {
-              logger.error(`[backlink-strategy] Missing pending custom tool use for required event ${toolUseId}`);
-              continue;
-            }
-            const toolResult = await executeToolUse(pending.toolName, pending.toolInput, toolUseId);
-            if (!toolResult) break;
-            pendingCustomToolUses.delete(toolUseId);
-            toolResultEvents.push(buildToolResultEvent(toolUseId, toolResult, { custom: true }));
-          }
-          if (toolResultEvents.length) {
-            await sendSessionEvents(sessionId, toolResultEvents);
-          }
-          continue;
-        }
-
-        if (isSessionTerminal(event, data)) {
-          sessionEnded = true;
-          break;
-        }
-
-        // An error event, or the session's spend cap (budget_exhausted).
-        // A local, so an event that is neither never clears a failure an
-        // earlier event set (max_tool_calls / max_events).
-        const streamFailure = streamFailureOf(event, data);
-        if (streamFailure) {
-          logger.error(`[backlink-strategy] Agent ${streamFailure}: ${JSON.stringify(data)}`);
-          failure = streamFailure;
-          break;
-        }
-      }
-      // The stream closed (or was left) before the session said it ended:
-      // not a success, whatever the session GET reports later.
-      if (!failure && !sessionEnded) {
-        logger.error(`[backlink-strategy] Stream ended without a terminal event for session ${sessionId}`);
-        failure = 'session_stream_eof';
-      }
-
+      await consumeBacklinkStream(sessionId, stream, deadline, state);
     } catch (err) {
-      failure = err;
+      state.failure = err;
       throw err;
     } finally {
+      closeStream(stream);
       runEndedAt = Date.now();
-      await recordSessionUsage({ laneId: 'agent_backlink', sessionId, agentId: BACKLINK_STRATEGY_AGENT_ID, model: BACKLINK_STRATEGY_AGENT_CONFIG.model, startedAt: startTime, failure });
+      if (state.failure) await stopAbandonedSession({ laneId: 'agent_backlink', sessionId, failure: state.failure });
+      await recordSessionUsage({ laneId: 'agent_backlink', sessionId, agentId: BACKLINK_STRATEGY_AGENT_ID, model: BACKLINK_STRATEGY_AGENT_CONFIG.model, startedAt: startTime, failure: state.failure });
     }
 
     const durationSeconds = Math.round((runEndedAt - startTime) / 1000);
@@ -333,14 +373,14 @@ const BacklinkStrategyAgent = {
 
     const result = {
       sessionId,
-      targetsAdded,
-      gapsFound,
-      toolsExecuted: toolsExecuted.map(t => t.tool),
+      targetsAdded: state.targetsAdded,
+      gapsFound: state.gapsFound,
+      toolsExecuted: state.toolsExecuted.map(t => t.tool),
       durationSeconds,
-      report: finalReport,
+      report: state.finalReport,
     };
 
-    logger.info(`[backlink-strategy] Complete: ${targetsAdded} targets added, ${gapsFound} gaps found, ${durationSeconds}s`);
+    logger.info(`[backlink-strategy] Complete: ${result.targetsAdded} targets added, ${result.gapsFound} gaps found, ${durationSeconds}s`);
     return result;
   },
 };
