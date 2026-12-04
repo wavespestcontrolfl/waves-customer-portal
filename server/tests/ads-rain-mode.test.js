@@ -103,12 +103,55 @@ describe('forecastDay', () => {
     expect(none.unread.length).toBe(6);
   });
 
-  test('an area is wet at 4 work hours at 70%+, not at 3 or at 69%', async () => {
-    expect(rainMode.countWetHours(hours('2026-11-25', 4), '2026-11-25').wet).toBe(4);
-    expect(rainMode.countWetHours(hours('2026-11-25', 9, 69), '2026-11-25').wet).toBe(0);
+  test('an area is wet at 4 work hours at seasonal threshold (60% Nov–May, 70% Jun–Oct), not below', async () => {
+    expect(rainMode.countWetHours(hours('2026-11-25', 4, 60), '2026-11-25').wet).toBe(4);
+    expect(rainMode.countWetHours(hours('2026-11-25', 9, 59), '2026-11-25').wet).toBe(0);
+    expect(rainMode.countWetHours(hours('2026-07-15', 4, 70), '2026-07-15').wet).toBe(4);
+    expect(rainMode.countWetHours(hours('2026-07-15', 9, 69), '2026-07-15').wet).toBe(0);
     const out = await rainMode.forecastDay('2026-11-25', { read: readerFor('2026-11-25', [4, 4, 4, 3, 0, 0]) });
+    expect(out.threshold_pct).toBe(60);
     expect(out.areas.map((a) => a.rain)).toEqual([true, true, true, false, false, false]);
     expect(out.call).toBe('rain'); // half the areas read
+  });
+
+  test('dry-season Dec 1-like 60-66% morning + elapsed hours preserved from priorChances flips call to rain', async () => {
+    const conn = fakeConn({
+      campaigns: [{ id: 2, campaign_name: 'Pest route', status: 'active', metadata: { route_line: 'pest' } }],
+      settings: {
+        [rainMode.DAYS_KEY]: JSON.stringify({
+          '2026-12-01': {
+            day: '2026-12-01',
+            call: 'dry',
+            latest_chances: Object.fromEntries(ZONES.map((z) => [z, [62, 64, 55, 50, 40, 20, 10, 10, 10]])),
+          },
+        }),
+      },
+    });
+    // At 10:00 AM ET on Dec 1, NWS dropped 8 AM & 9 AM; 10 AM & 11 AM read 63%, 66% (with prior 62, 64 -> 4 hours >= 60%).
+    const dec1Morning = [
+      { startTime: '2026-12-01T10:00:00-05:00', rainChance: 63 },
+      { startTime: '2026-12-01T11:00:00-05:00', rainChance: 66 },
+      { startTime: '2026-12-01T12:00:00-05:00', rainChance: 52 },
+      { startTime: '2026-12-01T13:00:00-05:00', rainChance: 35 },
+      { startTime: '2026-12-01T14:00:00-05:00', rainChance: 24 },
+      { startTime: '2026-12-01T15:00:00-05:00', rainChance: 15 },
+      { startTime: '2026-12-01T16:00:00-05:00', rainChance: 10 },
+    ];
+    const run = await rainMode.recordRun({
+      now: new Date('2026-12-01T15:05:00Z'), // 10:05 AM ET
+      conn,
+      read: jest.fn(async () => dec1Morning),
+      readAlerts: jest.fn(async () => []),
+      fetchRain: jest.fn(),
+    });
+    expect(run.day).toBe('2026-12-01');
+    expect(run.call).toBe('rain');
+    const days = JSON.parse(conn.store[rainMode.DAYS_KEY]);
+    expect(days['2026-12-01']).toMatchObject({
+      call: 'rain',
+      threshold_pct: 60,
+      rule_version: '2026-12-04-dry60',
+    });
   });
 
   test('fewer than half wet is a dry day', async () => {
