@@ -25,11 +25,12 @@
 
 const logger = require('../logger');
 const {
-  lawnWateringSmsLive, lawnWateringRuleLive, lawnWateringForecastLive, lawnWateringTextForecastLive, lawnWateringEveryVisitLive, lawnWateringTextHoursLive,
+  lawnWateringSmsLive, lawnWateringRuleLive, lawnWateringForecastLive, lawnWateringTextForecastLive, lawnWateringEveryVisitLive, lawnWateringTextHoursLive, lawnWateringTextVoiceLive,
 } = require('../../config/feature-gates');
 const { etDateString } = require('../../utils/datetime-et');
 const { textForecastLine } = require('./lawn-watering-forecast');
-const { shortWateringText, shortForecastSentence, morningWindowPhrase } = require('./lawn-watering-short-text');
+const { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText } = require('./lawn-watering-short-text');
+const { frozenReentryForRecord } = require('./lawn-report-facts');
 const { countSegments } = require('../messaging/segment-counter');
 const { PURPOSE_POLICY } = require('../messaging/policy');
 const { sendWateringTechNote } = require('./lawn-watering-tech-note');
@@ -39,6 +40,7 @@ const TEMPLATE_KEY = 'lawn_watering_instruction';
 // ("Lawn watering: {watering_lines}"). A shape the short writer does not know,
 // or a missing short row, sends the full lines.
 const SHORT_TEMPLATE_KEY = 'lawn_watering_instruction_short';
+const VOICE_TEMPLATE_KEY = 'lawn_watering_instruction_voice';
 const PURPOSE = 'lawn_watering_instruction';
 const SENDABLE_STATES = Object.freeze(['hold', 'water_in', 'hold_then_water_in']);
 // GATE_LAWN_WATERING_EVERY_VISIT (owner 2026-10-22, "for all combinations, a
@@ -127,7 +129,7 @@ function shortPlan(instruction, forecastLine, morningWindow = null) {
 // The morning window the text may name (GATE_LAWN_WATERING_TEXT_HOURS), or null for deadline wording. Reads the
 // customer's county and home once (loadWateringHome throws when the reads straddle a move), requires the visit to be
 // at that home, and judges the restriction policy in force at the window. Any failure logs one warning and gives null.
-async function morningWindowFor(svc, instruction, nowMs, deps) {
+async function morningWindowFor(svc, instruction, nowMs, deps, { minStartMs = null } = {}) {
   try {
     const { loadWateringHome } = require('../watering-home');
     const { visitAtCustomerHome } = require('../stamped-address');
@@ -138,26 +140,81 @@ async function morningWindowFor(svc, instruction, nowMs, deps) {
       : (await deps.db('scheduled_services').where({ id: svc.id })
         .first('service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip')) || {};
     if (!visitAtCustomerHome({ ...stamp, ...home })) return null;
-    return morningWindowPhrase(instruction, (at) => currentRestrictionPolicy(at, { county }), { nowMs });
+    return morningWindowPhrase(instruction, (at) => currentRestrictionPolicy(at, { county }), { nowMs, minStartMs });
   } catch (err) {
     logger.warn(`[lawn-watering-sms] morning window lookup failed for scheduled_service ${svc?.id}; the text keeps its deadline wording: ${err.message}`);
     return null;
   }
 }
 
-// The plan, with morning window wording when GATE_LAWN_WATERING_TEXT_HOURS is on.
-// Only a short text that will send, with no rain sentence and a plain "by <deadline>" run clause reads the home.
-async function planWithMorningWindow(planInput, svc, deps) {
-  const planned = lawnWateringSmsPlan(planInput);
+const nonEmptyStr = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+
+async function resolveCompletingTechName(completingTechnicianId, svc, deps) {
+  if (!completingTechnicianId || !svc?.technician_id || String(completingTechnicianId) !== String(svc.technician_id)) {
+    return null;
+  }
+  if (typeof deps?.db !== 'function') return null;
+  try {
+    const row = await deps.db('technicians').where({ id: completingTechnicianId }).first('name');
+    return nonEmptyStr(row?.name);
+  } catch (err) {
+    logger.warn(`[lawn-watering-sms] tech name lookup failed for scheduled_service ${svc?.id}: ${err.message}`);
+    return null;
+  }
+}
+
+async function resolveMorningWindowForPlan(planInput, planned, svc, deps, voiceOn) {
   const { instruction } = planInput;
   const plainRun = ['water_in', 'hold_then_water_in'].includes(instruction?.state) && instruction.longWindow !== true;
-  if (!lawnWateringTextHoursLive() || !planned.send || planned.templateKey !== SHORT_TEMPLATE_KEY || planInput.forecastLine || !plainRun) return planned;
-  const morningWindow = await morningWindowFor(svc, instruction, planInput.nowMs, deps);
+  if (!lawnWateringTextHoursLive() || !plainRun) return null;
+  if (!planInput.forecastLine && planned.templateKey === SHORT_TEMPLATE_KEY) {
+    return morningWindowFor(svc, instruction, planInput.nowMs, deps);
+  }
+  if (voiceOn && planInput.forecastLine) {
+    const checkpointMs = Date.parse(instruction?.forecast?.checkpointAt);
+    if (Number.isFinite(checkpointMs)) {
+      return morningWindowFor(svc, instruction, planInput.nowMs, deps, { minStartMs: checkpointMs });
+    }
+  }
+  return null;
+}
+
+// The plan, with morning window wording when GATE_LAWN_WATERING_TEXT_HOURS is on,
+// and natural tech-voice + keep-off body when GATE_LAWN_WATERING_TEXT_VOICE is on.
+async function planWithMorningWindow(planInput, svc, deps, { notes = null, completingTechnicianId = null } = {}) {
+  const planned = lawnWateringSmsPlan(planInput);
+  if (!planned.send) return planned;
+  const voiceOn = lawnWateringTextVoiceLive();
+  const morningWindow = await resolveMorningWindowForPlan(planInput, planned, svc, deps, voiceOn);
+  if (voiceOn) {
+    const techFirstName = await resolveCompletingTechName(completingTechnicianId, svc, deps);
+    const frozenReentry = frozenReentryForRecord({ structured_notes: notes });
+    const reentryVerified = frozenReentry
+      && frozenReentry.source === 'facts'
+      && Array.isArray(frozenReentry.products)
+      && frozenReentry.products.length > 0;
+    const reentryRule = reentryVerified ? frozenReentry.rule : null;
+    const voiceBody = humanWateringText(planInput.instruction, {
+      morningWindow,
+      techFirstName,
+      reentryRule,
+      forecastLine: planInput.forecastLine,
+      maxSegments: PURPOSE_POLICY[PURPOSE].maxSegments,
+    });
+    if (voiceBody) {
+      return {
+        send: true,
+        templateKey: VOICE_TEMPLATE_KEY,
+        vars: { watering_lines: voiceBody },
+        morningWindow,
+      };
+    }
+  }
   return morningWindow ? lawnWateringSmsPlan({ ...planInput, morningWindow }) : planned;
 }
 
-// The text body for a plan. A missing or inactive short row falls back to the
-// full text under the original row. Returns { plan, body } (body null = none).
+// The text body for a plan. A missing or inactive voice row falls back to the
+// short row, and a missing or inactive short row falls back to the full row.
 async function renderWateringBody(plan, planInput, record, deps) {
   const render = (p) => deps.getTemplate(
     p.templateKey || TEMPLATE_KEY,
@@ -166,18 +223,25 @@ async function renderWateringBody(plan, planInput, record, deps) {
     { requiredVars: ['watering_lines'] },
   );
   const body = await render(plan);
-  if (body || plan.templateKey !== SHORT_TEMPLATE_KEY) return { plan, body };
+  if (body) return { plan, body };
+  if (plan.templateKey === VOICE_TEMPLATE_KEY) {
+    logger.warn(`[lawn-watering-sms] template ${VOICE_TEMPLATE_KEY} missing or inactive; falling back to short text for service_record ${record.id}`);
+    const fallbackShort = lawnWateringSmsPlan({ ...planInput, morningWindow: plan.morningWindow || null });
+    return renderWateringBody(fallbackShort, planInput, record, deps);
+  }
+  if (plan.templateKey !== SHORT_TEMPLATE_KEY) return { plan, body };
   logger.warn(`[lawn-watering-sms] template ${SHORT_TEMPLATE_KEY} missing or inactive; sending the full text for service_record ${record.id}`);
   const full = lawnWateringSmsPlan({ ...planInput, shortText: false });
   return { plan: full, body: full.send ? await render(full) : null };
 }
 
-// The morning wording must keep the purpose's segment target on the body as RENDERED (the selected template or variant,
-// as staff may have edited it; GH Codex #7889 r1). A body past it renders the deadline wording instead. Rendering only
-// reads: a variant pick writes nothing.
+// The morning or voice wording must keep the purpose's segment target on the body as RENDERED (the selected template
+// or variant, as staff may have edited it; GH Codex #7889 r1). A body past it renders the deadline wording instead.
 async function renderWithinSegmentTarget(planned, planInput, record, deps) {
   const rendered = await renderWateringBody(planned, planInput, record, deps);
-  if (!rendered.plan.morningWindow || !rendered.body) return rendered;
+  if (!rendered.body) return rendered;
+  const needsSegmentGuard = Boolean(rendered.plan.morningWindow || rendered.plan.templateKey === VOICE_TEMPLATE_KEY);
+  if (!needsSegmentGuard) return rendered;
   if (countSegments(rendered.body).segmentCount <= PURPOSE_POLICY[PURPOSE].maxSegments) return rendered;
   return renderWateringBody(lawnWateringSmsPlan(planInput), planInput, record, deps);
 }
@@ -266,7 +330,10 @@ async function sendLawnWateringSms(args, deps) {
       forecastLine: lawnWateringTextForecastLive() && lawnWateringForecastLive() ? textForecastLine(instruction) : null,
       nowMs: Date.now(),
     };
-    const planned = await planWithMorningWindow(planInput, svc, deps);
+    const planned = await planWithMorningWindow(planInput, svc, deps, {
+      notes,
+      completingTechnicianId: args.completingTechnicianId || null,
+    });
     if (!planned.send) {
       // GATE_LAWN_WATERING_EVERY_VISIT: the text was due (every earlier skip,
       // such as no phone or a backfill, means it was not) but the visit froze
