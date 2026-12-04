@@ -1,34 +1,318 @@
 {
   "spreader": "LESCO rotary",
-  "source": "Owner field test 2026-11-27, page QVyz36VN v18, and verified EPA/bag labels: LESCO SGN-230/240 fertilizer bags use printed number minus 4; pesticide granules (Heritage G, Pillar G) use the EPA label's Lesco Commercial Plus setting without minus-4. Only 10-0-22 is field tested; all others are start numbers to weigh test at first use.",
+  "spreaderModel": "LESCO 80 lb Commercial Rotary",
+  "swathFt": 10,
+  "source": "Owner field test 2026-11-24 (#12 = 4.5 lb/1k on 4,200 sq ft) + 2026-11-23 (#18 = 7.54 lb/1k across 19,900 sq ft), verified EPA/bag labels, and Fable 5.2 + Astra 6.2 math review (2026-12-04). Only LESCO 10-0-22 at #12 is field tested; every other row requires a first-use weigh test. One dial belongs to one spreader and one walker (Matt's spreader requires its own weigh test).",
+  "firstUseRule": "First-use weigh test: weigh product in and out over a known area (4,000+ sq ft) at normal pace; adjust by (target - measured) / 0.6 notches, rounded down. Never re-treat a lean Atrazine lawn. Mark field-tested after 2 lawns within ±5%; Matt's spreader requires its own weigh test.",
   "rateTolerance": 0.03,
   "handheldRule": "LESCO 5 lb handheld (model 1235445) uses a 1-5 dial that never maps to the 0-24 push-spreader scale. Measure bed or spot square footage, weigh the exact dose (rate x area), and spread evenly in two crossing passes.",
   "rows": [
-    { "productMatch": "LESCO 10-0-22", "lbPer1000": 4.5, "setting": 12, "basis": "tested" },
-    { "productMatch": "LESCO 24-0-11", "lbPer1000": 3.1, "setting": 9.5, "basis": "start" },
-    { "productMatch": "LESCO 24-0-11", "lbPer1000": 4.17, "setting": 11, "basis": "start" },
-    { "productMatch": "LESCO 24-0-10", "lbPer1000": 4.16, "setting": 11, "bagSetting": 15, "basis": "start", "source": "LESCO #511673 bag #15 minus 4 (50 lb / 12,000 sq ft = 4.16 lb/1k = 1.00 lb N/1k, SGN 230)" },
-    { "productMatch": "LESCO 44-0-0", "lbPer1000": 2.27, "setting": 8, "basis": "start" },
-    { "productMatch": "LESCO Stonewall 0.37% 18-0-10", "lbPer1000": 4.04, "setting": 11, "basis": "start" },
-    { "productMatch": "LESCO Stonewall 0.43% 15-0-15", "lbPer1000": 4.02, "setting": 11, "bagSetting": 15, "basis": "start", "source": "EPA 10404-89 bag #15 minus 4 (SGN 240 fertilizer carrier; never copy onto mini-granular Stonewall 0.43% 0-0-8)" },
-    { "productMatch": "LESCO Dimension 0.21% 18-0-10", "lbPer1000": 2.78, "setting": 9, "basis": "start" },
-    { "productMatch": "LESCO Black Out 0-0-24", "lbPer1000": 4.125, "setting": 11, "basis": "start" },
-    { "productMatch": "Dylox 6.2 G", "lbPer1000": 3, "setting": 10, "basis": "start" },
-    { "productMatch": "Topchoice", "lbPer1000": 2, "setting": 8, "basis": "start" },
-    { "productMatch": "LESCO 13-0-13", "lbPer1000": 7.5, "setting": 16, "basis": "start" },
-    { "productMatch": "Heritage G", "lbPer1000": 2, "setting": 10.5, "bagSetting": 10.5, "basis": "start", "source": "Syngenta EPA 100-1323 Lesco Commercial Plus label setting (pesticide granule: no minus-4)" },
-    { "productMatch": "Heritage G", "lbPer1000": 3, "setting": 13.5, "bagSetting": 13.5, "basis": "start", "source": "Syngenta EPA 100-1323 Lesco Commercial Plus label setting (pesticide granule: no minus-4)" },
-    { "productMatch": "Heritage G", "lbPer1000": 4, "setting": 15.5, "bagSetting": 15.5, "basis": "start", "source": "Syngenta EPA 100-1323 Lesco Commercial Plus label setting (pesticide granule: no minus-4)" },
-    { "productMatch": "Pillar G", "lbPer1000": 3, "setting": 12, "bagSetting": 12, "basis": "start", "source": "BASF EPA 7969-304 Lesco Commercial Plus Rotary 80 LB label setting (3 mph, 9 ft swath; pesticide granule: no minus-4)" }
+    {
+      "productMatch": "LESCO 10-0-22",
+      "lbPer1000": 4.5,
+      "setting": 12,
+      "bagSetting": 16,
+      "basis": "tested",
+      "testedBy": "Adam",
+      "spreaderModel": "LESCO 80 lb Commercial Rotary",
+      "swathFt": 10,
+      "source": "Owner field test 2026-11-24 (4,200 sq ft at 4.5 lb/1k; Nov 23 #18 ran 7.54 lb/1k across 19,900 sq ft — gate opens ~4 notches early)."
+    },
+    {
+      "productMatch": "LESCO 24-0-11",
+      "lbPer1000": 3.1,
+      "setting": 9.5,
+      "bagSetting": 15,
+      "basis": "math_estimate",
+      "source": "LESCO 24-0-11 SGN 230 bag prints #15 at 4.17 lb; #9½ is a reduced-rate math estimate for 3.1 lb/1k (Fable 5.2 models bracket 2.8-3.2 lb, <=0.78 lb N/1k)."
+    },
+    {
+      "productMatch": "LESCO 24-0-11",
+      "lbPer1000": 4.17,
+      "setting": 11,
+      "bagSetting": 15,
+      "basis": "label_minus_4",
+      "source": "LESCO 24-0-11 SGN 230 bag #15 at 4.17 lb (1.0 lb N); Fable 5.2 models predict 3.8-4.0 lb at #11 (safely under 1.0 lb N cap)."
+    },
+    {
+      "productMatch": "LESCO 24-0-10",
+      "lbPer1000": 4.16,
+      "setting": 11,
+      "bagSetting": 15,
+      "basis": "label_minus_4",
+      "source": "LESCO #511673 SGN 230 bag #15 at 4.16 lb (1.0 lb N); Fable 5.2 models predict 3.8-4.0 lb at #11 (safely under 1.0 lb N cap)."
+    },
+    {
+      "productMatch": "LESCO 44-0-0",
+      "lbPer1000": 2.27,
+      "setting": 7.5,
+      "bagSetting": 13,
+      "basis": "math_estimate",
+      "source": "LESCO 44-0-0 OPTI120 bag #13 at 2.84 lb; Fable 5.2 (#7½) + Astra 6.2 (#6½) flagged old #8 hot case (2.6 lb = 1.15 lb N) over 1.0 lb N cap. #7½ projects 1.5-2.4 lb.",
+      "note": "Do not split into two half-rate passes; weigh test full lawn at #7½ and adjust."
+    },
+    {
+      "productMatch": "LESCO Stonewall 0.37% 18-0-10",
+      "lbPer1000": 4.04,
+      "setting": 11,
+      "bagSetting": 15,
+      "basis": "label_minus_4",
+      "source": "SGN 240 herbicide+fertilizer bag table (#13=3.1, #16=4.7); Fable 5.2 models predict 3.8-4.0 lb at #11.",
+      "note": "Pre-emergent pesticide + fertilizer: stay lean on first pass and water in 0.5 in within 14 days."
+    },
+    {
+      "productMatch": "LESCO Stonewall 0.43% 15-0-15",
+      "lbPer1000": 4.02,
+      "setting": 11,
+      "bagSetting": 15,
+      "basis": "label_minus_4",
+      "source": "EPA 10404-89 bag #15 at 4.02 lb (SGN 240); Fable 5.2 models predict 3.8-4.0 lb at #11. Never copy onto mini-granular Stonewall 0.43% 0-0-8.",
+      "note": "Pre-emergent pesticide + fertilizer: water in 0.5 in within 14 days."
+    },
+    {
+      "productMatch": "LESCO Dimension 0.21% 18-0-10",
+      "lbPer1000": 2.78,
+      "setting": 9,
+      "bagSetting": 13,
+      "basis": "label_minus_4",
+      "source": "SGN 240 herbicide+fertilizer bag table (#13=2.72 lb); Fable 5.2 models bracket 2.5-3.0 lb at #9.",
+      "note": "Pre-emergent pesticide + fertilizer: water in 0.5 in within 14 days."
+    },
+    {
+      "productMatch": "LESCO Black Out 0-0-24",
+      "lbPer1000": 4.125,
+      "setting": 11,
+      "bagSetting": 15,
+      "basis": "label_minus_4",
+      "source": "LESCO 0-0-24 SGN 230 bag #15 at 4.16 lb; Fable 5.2 models predict 3.8-4.0 lb at #11."
+    },
+    {
+      "productMatch": "LESCO 13-0-13",
+      "lbPer1000": 7.5,
+      "setting": 16,
+      "basis": "start",
+      "source": "No dial printed on bag; bed rate 0.75 lb/100 sq ft (7.5 lb/1k). Kept #16 for bed pass safety (Astra 6.2); open-turf math suggests ~#17.",
+      "note": "Weigh dose for beds or weigh-test open turf (measured #18 = 7.54 lb on 10-0-22)."
+    },
+    {
+      "productMatch": "LESCO Atrazine 0.92% 20-0-20",
+      "lbPer1000": 3.74,
+      "setting": 10,
+      "bagSetting": 15,
+      "basis": "math_estimate",
+      "source": "EPA 10404-96 bag HPST00105 prints #15 at 3.74 lb/1k (1.5 lb ai/A cap); both Fable 5.2 and Astra 6.2 independently picked #10 (expected 3.2-3.5 lb) to stay under cap.",
+      "note": "Pesticide + fertilizer (St. Augustine/centipede only). Never exceed 3.74 lb/1k, never re-treat a lean lawn, never over tree/shrub roots, never June 1-Sept 30."
+    },
+    {
+      "productMatch": "LESCO Elite 0-0-28",
+      "lbPer1000": 1.8,
+      "setting": 8,
+      "bagSetting": 8,
+      "basis": "label_number",
+      "source": "LESCO SGN-100 bag prints #8 at 1.8 lb/1k (mini-granule: no blind minus-4).",
+      "note": "SGN 100 mini-granule throws a narrower swath (stripes easily). On Adam's hot-gate spreader, catch-test starting near #4 before turf use."
+    },
+    {
+      "productMatch": "LESCO Elite 0-0-28",
+      "lbPer1000": 3.6,
+      "setting": 11,
+      "bagSetting": 11,
+      "basis": "label_number",
+      "source": "LESCO SGN-100 bag prints #11 at 3.6 lb/1k (mini-granule: no blind minus-4).",
+      "note": "SGN 100 mini-granule throws a narrower swath (stripes easily). On Adam's hot-gate spreader, catch-test starting near #5½-#6 before turf use."
+    },
+    {
+      "productMatch": "LESCO 0-0-62",
+      "lbPer1000": 1.6,
+      "setting": 6,
+      "bagSetting": 11,
+      "basis": "math_estimate",
+      "source": "LESCO 0-0-62 AM MOP bag prints #11 at 1.6 lb/1k; Fable 5.2 (#5½) and Astra 6.2 (#7) both start lean due to high salt index.",
+      "note": "High salt index (muriate of potash) — over-application burns turf. Weigh test before turf use; dust irritates eyes and lungs."
+    },
+    {
+      "productMatch": "Dylox 6.2 G",
+      "lbPer1000": 2,
+      "setting": 11,
+      "bagSetting": 11,
+      "basis": "label_number",
+      "source": "Dylox 6.2 G EPA label Lesco Rotary setting (#11 at 2 lb/1k; no minus-4).",
+      "note": "No hand-held or chest spreader; water in immediately. Weigh test first use."
+    },
+    {
+      "productMatch": "Dylox 6.2 G",
+      "lbPer1000": 3,
+      "setting": 10,
+      "bagSetting": 14,
+      "basis": "label_minus_4",
+      "source": "Dylox 6.2 G EPA label Lesco Rotary prints #14 at 3 lb/1k; existing #10 minus-4 start retained untouched (untested).",
+      "note": "No hand-held or chest spreader; water in immediately. Weigh test first use — #10 may run lean."
+    },
+    {
+      "productMatch": "Topchoice",
+      "lbPer1000": 2,
+      "setting": 8,
+      "basis": "start",
+      "source": "No LESCO number on EPA label; untested start number — weigh test at first use. Own pass only; Restricted Use Pesticide."
+    },
+    {
+      "productMatch": "Heritage G",
+      "lbPer1000": 2,
+      "setting": 10.5,
+      "bagSetting": 10.5,
+      "basis": "label_number",
+      "source": "Syngenta EPA 100-1323 Lesco Commercial Plus label setting (pesticide granule: no minus-4)."
+    },
+    {
+      "productMatch": "Heritage G",
+      "lbPer1000": 3,
+      "setting": 13.5,
+      "bagSetting": 13.5,
+      "basis": "label_number",
+      "source": "Syngenta EPA 100-1323 Lesco Commercial Plus label setting (pesticide granule: no minus-4)."
+    },
+    {
+      "productMatch": "Heritage G",
+      "lbPer1000": 4,
+      "setting": 15.5,
+      "bagSetting": 15.5,
+      "basis": "label_number",
+      "source": "Syngenta EPA 100-1323 Lesco Commercial Plus label setting (pesticide granule: no minus-4).",
+      "note": "4 lb/1k sits at the label maximum — weigh test first use so a hot gate does not exceed the label cap."
+    },
+    {
+      "productMatch": "Pillar G",
+      "lbPer1000": 3,
+      "setting": 12,
+      "bagSetting": 12,
+      "basis": "label_number",
+      "source": "BASF EPA 7969-304 Lesco Commercial Plus Rotary 80 LB label setting (3 mph, 9 ft swath; pesticide granule: no minus-4).",
+      "note": "3 lb/1k sits at the label maximum — weigh test first use."
+    },
+    {
+      "productMatch": "ALOFT LC G",
+      "lbPer1000": 2,
+      "setting": 10,
+      "bagSetting": 10,
+      "basis": "label_number",
+      "source": "ALOFT LC G EPA label Lesco setting (#10 at 2 lb/1k; omit label #16 at 4 lb because yearly cap is 3.6 lb/1k).",
+      "note": "Max 3.6 lb/1k/year across all applications; weigh test first use."
+    },
+    {
+      "productMatch": "ALOFT LC G",
+      "lbPer1000": 3,
+      "setting": 15,
+      "bagSetting": 15,
+      "basis": "label_number",
+      "source": "ALOFT LC G EPA label Lesco setting (#15 at 3 lb/1k; omit label #16 at 4 lb because yearly cap is 3.6 lb/1k).",
+      "note": "Max 3.6 lb/1k/year across all applications; weigh test first use."
+    },
+    {
+      "productMatch": "Humic DG",
+      "lbPer1000": 1,
+      "setting": 10,
+      "bagSetting": 10,
+      "basis": "label_number",
+      "source": "The Andersons Humic DG label (Lesco Rotary pattern 0.5: #10 at 1 lb/1k).",
+      "note": "Two notches doubles output — weigh test at first use; water in >=0.3 in."
+    },
+    {
+      "productMatch": "Humic DG",
+      "lbPer1000": 2,
+      "setting": 12,
+      "bagSetting": 12,
+      "basis": "label_number",
+      "source": "The Andersons Humic DG label (Lesco Rotary pattern 0.5: #12 at 2 lb/1k).",
+      "note": "Two notches doubles output — weigh test at first use; water in >=0.3 in."
+    },
+    {
+      "productMatch": "17-0-3 Fertilizer with Grubout Plus",
+      "lbPer1000": 2.2,
+      "setting": 11,
+      "bagSetting": 11,
+      "basis": "label_number",
+      "spreaderModel": "LESCO 705698 (7 ft swath)",
+      "swathFt": 7,
+      "source": "The Andersons EPA 228-610-9198 50-lb Pro label for LESCO 705698 (3 mph, 7 ft swath).",
+      "note": "Requires a 7-ft swath on LESCO 705698 (standard 10-ft spacing under-applies ~30%). Pesticide + fertilizer (imidacloprid + lambda-cyhalothrin); verify truck spreader model & 40-lb bag table; 25 ft from water, water in within 24 h."
+    },
+    {
+      "productMatch": "17-0-3 Fertilizer with Grubout Plus",
+      "lbPer1000": 3.4,
+      "setting": 12,
+      "bagSetting": 12,
+      "basis": "label_number",
+      "spreaderModel": "LESCO 705698 (7 ft swath)",
+      "swathFt": 7,
+      "source": "The Andersons EPA 228-610-9198 50-lb Pro label for LESCO 705698 (3 mph, 7 ft swath).",
+      "note": "Requires a 7-ft swath on LESCO 705698 (standard 10-ft spacing under-applies ~30%). Pesticide + fertilizer (imidacloprid + lambda-cyhalothrin); verify truck spreader model & 40-lb bag table; 25 ft from water, water in within 24 h."
+    },
+    {
+      "productMatch": "17-0-3 Fertilizer with Grubout Plus",
+      "lbPer1000": 4.6,
+      "setting": 13,
+      "bagSetting": 13,
+      "basis": "label_number",
+      "spreaderModel": "LESCO 705698 (7 ft swath)",
+      "swathFt": 7,
+      "source": "The Andersons EPA 228-610-9198 50-lb Pro label for LESCO 705698 (3 mph, 7 ft swath).",
+      "note": "Requires a 7-ft swath on LESCO 705698 (standard 10-ft spacing under-applies ~30%). 4.6 lb/1k is the yearly maximum — verify truck spreader model & weigh test first use; 25 ft from water, water in within 24 h."
+    }
   ],
   "weighTestOnly": [
-    { "productMatch": "Snapshot 2.5TG", "reason": "EPA 62719-175 prints no LESCO rotary dial number (1 lb = 0.75 qt = 3 cups). Weigh dose for bed area and spread in two crossing passes." },
-    { "productMatch": "Headway G", "reason": "EPA 100-1378 prints no LESCO rotary dial number. Weigh test at first use." },
-    { "productMatch": "Talstar XTRA", "reason": "EPA 101563-388 omits a spreader setting table. Weigh test at first use." },
-    { "productMatch": "LESCO T-Storm 2G", "reason": "EPA 228-631-10404 prints no LESCO rotary dial number (rate 1.5 to 6 lb/1,000 sq ft) and prohibits hand or bellygrinder application. Push rotary spreader weigh test only." },
-    { "productMatch": "LESCO Stonewall 0.43% 0-0-8", "reason": "Mini-granular carrier differs from SGN-240 Stonewall 0.43% 15-0-15. Weigh test at first use." }
+    {
+      "productMatch": "Snapshot 2.5TG",
+      "reason": "EPA 62719-175 prints no LESCO rotary dial number (1 lb = 0.75 qt = 3 cups). Weigh dose for bed area and spread in two crossing passes."
+    },
+    {
+      "productMatch": "Headway G",
+      "reason": "EPA 100-1378 prints no LESCO rotary dial number. Weigh test at first use."
+    },
+    {
+      "productMatch": "Talstar XTRA",
+      "reason": "EPA 101563-388 omits a spreader setting table. Weigh test at first use."
+    },
+    {
+      "productMatch": "LESCO T-Storm 2G",
+      "reason": "EPA 228-631-10404 prints no LESCO rotary dial number (rate 1.5 to 6 lb/1,000 sq ft) and prohibits hand or bellygrinder application. Push rotary spreader weigh test only."
+    },
+    {
+      "productMatch": "LESCO Stonewall 0.43% 0-0-8",
+      "reason": "Mini-granular carrier throws a narrower swath and never copies SGN-240 Stonewall 0.43% 15-0-15 (bag 701006 lists #14 at 4.02 lb / #15 at 5.34 lb). Weigh test at first use."
+    },
+    {
+      "productMatch": "Arena 0.25G",
+      "reason": "EPA label prints no LESCO rotary dial number (1.84 to 3.67 lb/1,000 sq ft; max 3.67 lb/1,000 per season). Weigh test at first use; keep off blooming plants."
+    },
+    {
+      "productMatch": "LESCO 8-0-12",
+      "reason": "No spreader dial printed on bag (#511542). Palms use canopy chart (width² ÷ 105); beds cap at 1¼ lb per 100 sq ft (1 lb N/1k limit). Weigh dose for handheld or push spreader."
+    },
+    {
+      "productMatch": "LESCO 0-0-16",
+      "reason": "No spreader dial printed on bag (#510513). Summer palms use canopy chart (width² ÷ 105); beds 1 to 1½ lb per 100 sq ft. Weigh dose for handheld or push spreader."
+    },
+    {
+      "productMatch": "LESCO 8-2-12",
+      "reason": "No spreader dial printed on bag. Contains phosphorus (soil test first). Palms use canopy chart; weigh dose for handheld or push spreader."
+    }
   ],
   "noNumber": [
-    { "productMatch": "Advion Insect Granule", "reason": "A bait put down by hand shaker on the tunnel spots, not with the spreader." }
+    {
+      "productMatch": "Advion Insect Granule",
+      "reason": "A bait put down by hand shaker on the tunnel spots, not with the spreader."
+    },
+    {
+      "productMatch": "Advion Fire Ant Bait",
+      "reason": "Fire ant bait at 1.5 lb/acre (0.55 oz/1,000 sq ft) or 4 level Tbsp/mound — no LESCO rotary dial. Use hand placement or a low-rate bait spreader only."
+    },
+    {
+      "productMatch": "Manganese sulfate",
+      "reason": "Spread by hand under the palm canopy or drip line for frizzle top only (stains concrete and pavers). Never use a push spreader."
+    },
+    {
+      "productMatch": "46-0-0 Urea",
+      "reason": "Not spread on lawns: 100% quick-release nitrogen conflicts with Sarasota and Manatee 50% slow-release fertilizer rules. Tank-dissolve or non-program use only."
+    }
   ]
 }
