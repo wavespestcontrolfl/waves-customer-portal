@@ -5127,6 +5127,10 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
 // voicemail carries no workable service signal, comes from no known customer
 // and asks for no callback. Pure decision core — the caller owns the gate check, the
 // customer lookup, and the dedupe.
+function validV2Extraction(v2Result) {
+  return v2Result && v2Result.status === 'valid' && isV2Extraction(v2Result.extraction) ? v2Result.extraction : null;
+}
+
 function callAlertServiceLabel(extracted, v2Extraction = null) {
   const view = v2BookingServiceView(extracted, v2Extraction) || extracted;
   const specific = concreteServiceText(view?.specific_service_name);
@@ -14054,7 +14058,7 @@ const CallRecordingProcessor = {
             : await findCustomerForCallContact(vmAlertPhone, extracted).catch(() => null);
           const alertPlan = voicemailCallbackAlertPlan({
             extracted,
-            v2Extraction: v2Result?.status === 'valid' ? v2Result.extraction : null,
+            v2Extraction: validV2Extraction(v2Result),
             voicemailChannel,
             voicemailLeadPath,
             vmPhone: vmAlertPhone,
