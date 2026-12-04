@@ -116,6 +116,28 @@ async function findEstimateAuditSmsPhone(database, estimate, allowedDigits) {
   return row?.from_phone || null;
 }
 
+function parseWebsiteLinkProviderMessageId(estimate) {
+  let data = estimate?.estimate_data;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { data = null; }
+  }
+  const sid = data?.websiteLinkText?.providerMessageId;
+  return typeof sid === 'string' && sid.trim() ? sid.trim() : null;
+}
+
+async function findWebsiteLinkSmsPhone(database, estimate, allowedDigits) {
+  const providerMessageId = parseWebsiteLinkProviderMessageId(estimate);
+  if (!providerMessageId) return null;
+  const query = database('sms_log')
+    .where({ twilio_sid: providerMessageId, direction: 'outbound' });
+  excludeFailedSms(query, 'status');
+  filterAllowedFromPhone(query, 'from_phone', allowedDigits);
+  const row = await query
+    .orderBy('created_at', 'desc')
+    .first('from_phone');
+  return row?.from_phone || null;
+}
+
 async function findCustomerHomeLine(database, customerId) {
   if (!customerId) return null;
   const cust = await database('customers').where({ id: customerId }).first(
@@ -139,6 +161,12 @@ async function resolveEstimateContactPhone(estimate, { database = db } = {}) {
     if (byEstimate) return byEstimate;
   } catch (err) {
     logger.warn(`[estimate-contact-phone] audit SMS lookup failed: ${err.message}`);
+  }
+  try {
+    const byWebsiteLink = pick(await findWebsiteLinkSmsPhone(database, estimate, allowedDigits));
+    if (byWebsiteLink) return byWebsiteLink;
+  } catch (err) {
+    logger.warn(`[estimate-contact-phone] website link SMS lookup failed: ${err.message}`);
   }
   try {
     const byHomeLine = pick(await findCustomerHomeLine(database, estimate?.customer_id));

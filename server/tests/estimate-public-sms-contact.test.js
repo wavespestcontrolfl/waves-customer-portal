@@ -102,6 +102,7 @@ function makeMockDb({ auditRows = [], smsLogRows = [], estimates = [], customers
         if (table === 'sms_log') {
           const matches = smsLogRows
             .filter((sl) => {
+              if (state.filters.twilio_sid && sl.twilio_sid !== state.filters.twilio_sid) return false;
               if (state.filters.direction && sl.direction !== state.filters.direction) return false;
               if (state.filters.customer_id && sl.customer_id !== state.filters.customer_id) return false;
               if (state.inFilters.message_type && !state.inFilters.message_type.includes(sl.message_type)) return false;
@@ -315,10 +316,66 @@ describe('resolveEstimateContactPhone', () => {
     process.env.GATE_HOME_LINE = 'true';
     try {
       const out = await resolveEstimateContactPhone({ id: 'est-err', customer_id: 'cust-fallback' }, { database: throwingAuditDb });
-      expect(out).toEqual({ smsPhone: venice, smsPhoneDisplay: '(941) 297-3337' });
+    expect(out).toEqual({ smsPhone: venice, smsPhoneDisplay: '(941) 297-3337' });
     } finally {
       if (prevGate === undefined) delete process.env.GATE_HOME_LINE;
       else process.env.GATE_HOME_LINE = prevGate;
     }
+  });
+
+  test('resolves website instant-quote SMS sender via websiteLinkText.providerMessageId receipt', async () => {
+    const bradenton = TWILIO_NUMBERS.locations.bradenton.number;
+    const { recordWebsiteLinkTexted } = require('../services/website-quote-publication');
+    let storedReceipt = null;
+    const fakeConn = (table) => {
+      if (table !== 'estimates') throw new Error(`unexpected table ${table}`);
+      const q = {
+        where: () => q,
+        whereRaw: () => q,
+        update: async (patch) => {
+          storedReceipt = JSON.parse(patch.estimate_data.bindings[0]);
+          return 1;
+        },
+      };
+      return q;
+    };
+    fakeConn.raw = (sql, bindings) => ({ sql, bindings });
+
+    const recorded = await recordWebsiteLinkTexted('est-web-quote', {
+      result: {
+        sent: true,
+        deliveryOutcome: 'accepted',
+        sentAt: '2026-12-03T18:00:00.000Z',
+        providerMessageId: 'SM-web-quote-1',
+        sentBody: 'Your quote is ready: portal.wavespestcontrol.com/estimate/abc123',
+      },
+      url: 'https://portal.wavespestcontrol.com/estimate/abc123',
+      conn: fakeConn,
+    });
+    expect(recorded).toBe(true);
+    expect(storedReceipt).toEqual({
+      at: '2026-12-03T18:00:00.000Z',
+      providerMessageId: 'SM-web-quote-1',
+    });
+
+    const database = makeMockDb({
+      auditRows: [],
+      smsLogRows: [
+        {
+          twilio_sid: 'SM-web-quote-1',
+          customer_id: null,
+          direction: 'outbound',
+          message_type: 'auto_reply',
+          status: 'delivered',
+          from_phone: bradenton,
+          created_at: '2026-12-03T18:00:00.000Z',
+        },
+      ],
+    });
+    const out = await resolveEstimateContactPhone(
+      { id: 'est-web-quote', customer_id: null, estimate_data: { websiteLinkText: storedReceipt } },
+      { database },
+    );
+    expect(out).toEqual({ smsPhone: bradenton, smsPhoneDisplay: '(941) 318-7612' });
   });
 });

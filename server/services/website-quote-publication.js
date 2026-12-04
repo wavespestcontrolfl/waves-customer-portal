@@ -150,13 +150,17 @@ async function recordWebsiteLinkTexted(estimateId, { result, url, conn = db } = 
   const at = result?.sentAt ? new Date(result.sentAt) : null;
   if (!accepted || !url || !at || Number.isNaN(at.getTime()) || !carriesLinkWhole(result.sentBody, url)) return false;
   // No receipt on any error path (a thrown write included): the quote then has no anchor, which fails closed.
+  const providerMessageId = typeof result.providerMessageId === 'string' && result.providerMessageId.trim()
+    ? result.providerMessageId.trim()
+    : null;
+  const receipt = { at: at.toISOString(), ...(providerMessageId ? { providerMessageId } : {}) };
   const updated = await conn('estimates')
     .where({ id: estimateId })
     .whereRaw("(estimate_data -> 'websiteLinkText') IS NULL")
     .update({
       estimate_data: conn.raw(
-        "COALESCE(estimate_data, '{}'::jsonb) || jsonb_build_object('websiteLinkText', jsonb_build_object('at', ?::text))",
-        [at.toISOString()],
+        "COALESCE(estimate_data, '{}'::jsonb) || jsonb_build_object('websiteLinkText', ?::jsonb)",
+        [JSON.stringify(receipt)],
       ),
     });
   return updated > 0;
