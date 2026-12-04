@@ -248,7 +248,7 @@ function resolveVoiceBookingDuration(catalogRow, offer) {
 }
 
 /** The real catalog row for the caller's ask, or the Waves Assessment fallback, or null. */
-async function resolveBookableService(db, requestedService) {
+async function resolveBookableService(db, requestedService, { fallbackToAssessment = true } = {}) {
   const {
     loadBookableCallServices,
     resolveCallBookingCatalogService,
@@ -264,10 +264,95 @@ async function resolveBookableService(db, requestedService) {
     })
     : null;
   if (resolved) return resolved;
+  if (!fallbackToAssessment) return null;
   // Unclear ask → the "Waves Assessment" catalog row (assess on-site) — a
   // real admin-portal service, never a guessed one. Same fallback (and same
   // name match) the call pipeline uses.
   return services.find((s) => /^waves assessment$/i.test(String(s.name || ''))) || null;
+}
+
+const VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION = 'voice_ai_allowlist';
+const ALLOWLIST_SERVICE_KEYS = new Set([
+  'pest_general_quarterly', 'pest_general_bimonthly', 'pest_general_monthly',
+  'pest_general_semiannual', 'one_time_pest_control', 'rodent_trapping', 'lawn_inspection',
+]);
+const isAllowlistBookingService = (row) => Boolean(row && ALLOWLIST_SERVICE_KEYS.has(String(row.service_key || '').trim()));
+const allowlistDailyCap = () => {
+  const raw = Number(String(process.env.VOICE_AI_ALLOWLIST_DAILY_CAP ?? '').trim());
+  return Number.isInteger(raw) && raw > 0 ? raw : 4;
+};
+
+async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap) {
+  if (!allowlistDirect) return true;
+  const cap = Number.isInteger(dailyAllowlistCap) && dailyAllowlistCap > 0 ? dailyAllowlistCap : allowlistDailyCap();
+  const todayEt = require('../../utils/datetime-et').etDateString();
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['voice-ai-allowlist-cap', todayEt]);
+  // Count every direct confirmation created this ET day regardless of later status so cancellations never refill the cap.
+  const capRow = await trx('scheduled_services')
+    .where({ source_action: VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION })
+    .whereRaw("created_at >= (date_trunc('day', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York')")
+    .count('* as count')
+    .first();
+  return parseInt((capRow && capRow.count) || 0, 10) < cap;
+}
+
+async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allowlistCustomerData) {
+  if (existingCustomerId) return { customerId: existingCustomerId };
+  if (!allowlistCustomerData) return { status: 'missing_customer' };
+  const digits = String(allowlistCustomerData.phone || '').replace(/\D/g, '').slice(-10);
+  if (digits.length !== 10) return { status: 'missing_customer' };
+  const { CONTACT_MATCH_PHONE_COLS } = require('../call-recording-processor');
+  const existing = await trx('customers').whereNull('deleted_at').where(function matchPhone() {
+    for (const col of CONTACT_MATCH_PHONE_COLS || ['phone']) {
+      this.orWhereRaw(`RIGHT(regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g'), 10) = ?`, [digits]);
+    }
+  }).first('id');
+  if (existing) return { status: 'requires_office_review' };
+  const { status: _dropStatus, ...safeFields } = allowlistCustomerData;
+  const [inserted] = await trx('customers').insert({ ...safeFields, active: true }).returning('id');
+  return inserted && inserted.id ? { customerId: inserted.id, created: true } : { status: 'missing_customer' };
+}
+
+async function lockVoiceBookingRungs(trx, { customerId, techId, dateStr, acquireSelfBookingDayCapLock, lockCustomerComms }) {
+  if (customerId) {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['self-booking-confirm', `${customerId}:${dateStr}`]);
+  }
+  if (techId) {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['slot-reserve', `${techId}:${dateStr}`]);
+  }
+  await acquireSelfBookingDayCapLock(trx, dateStr);
+  if (customerId) await lockCustomerComms(trx, customerId);
+}
+
+async function persistVoicePendingReviewCard(trx, {
+  callLogId, created, catalogRow, dateStr, windowStart, slot, customerId, leadId, thirdParty, unverifiedNote,
+}) {
+  if (!callLogId) {
+    logger.error(
+      `[voice-relay-booking] pending booking ${created.id} for customer ${customerId} created with NO `
+      + 'outbound_booking_review card (no call_log row for this call) — it is invisible to the office confirm queue',
+    );
+    return;
+  }
+  const { buildTriageItem } = require('../call-routing-gates');
+  const noteSuffix = unverifiedNote ? ` ⚠️ ${unverifiedNote}` : '';
+  const synopsis = `Voice-agent booking request: ${catalogRow.name} on ${dateStr} at ${slot.start_label || windowStart}.${noteSuffix}`;
+  const [card] = await trx('triage_items')
+    .insert(buildTriageItem({
+      callLogId, flag: 'outbound_booking_review', extraction: { meta: { call_summary: synopsis } }, severity: 'advisory',
+      extraPayload: {
+        origin: 'voice_agent', scheduled_service_id: created.id, lead_id: leadId || null,
+        keep_open_for_quote: false, unverified_requester: Boolean(thirdParty),
+        ...(unverifiedNote ? { unverified_requester_note: unverifiedNote } : {}),
+      },
+    }))
+    .onConflict(trx.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
+    .ignore().returning('id');
+  if (!card) {
+    const err = new Error('a review card is already open for this call');
+    err.code = VOICE_BOOKING_CARD_TAKEN;
+    throw err;
+  }
 }
 
 const { VOICE_AGENT_BOOKING_SOURCE_ACTION } = require('../call-booking-source-actions');
@@ -302,11 +387,14 @@ const { VOICE_AGENT_BOOKING_SOURCE_ACTION } = require('../call-booking-source-ac
  */
 async function commitVoiceBooking({
   db, customerId, dateStr, windowStart, windowEnd, insertData, callLogId,
-  catalogRow, slot, thirdParty, unverifiedNote, leadId,
+  catalogRow, slot, thirdParty, unverifiedNote = null, leadId = null,
   callSid = null, sessionKey = null,
   // The visit's own pin (property linkage geocode, else the customer's) for
   // the travel-gap probe; null → buffer-only.
   coords = null,
+  allowlistDirect = false,
+  dailyAllowlistCap = null,
+  allowlistCustomerData = null,
 }) {
   const { acquireOccupancyLock, findConflictingVisits } = require('../scheduling/occupancy');
   const { acquireSelfBookingDayCapLock } = require('../availability');
@@ -323,29 +411,16 @@ async function commitVoiceBooking({
   // a window_end shorter than the duration would under-cover this visit for
   // everyone else too. Identical to `windowEnd` whenever the two agree.
   const insertRow = { ...insertData, window_end: endTime };
+  const travel = coords ? { lat: coords.lat ?? null, lng: coords.lng ?? null } : { lat: null, lng: null };
 
   try {
     return await db.transaction(async (trx) => {
       // Rung 1 — FIRST statement in the transaction, before every row lock.
       await acquireOccupancyLock(trx, dateStr);
-      // Rung 2 — serializes this customer's own same-day writers, which is
-      // what makes the read-then-insert dedupe below safe (it was a bare
-      // read-then-insert with no constraint behind it).
-      await trx.raw(
-        'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
-        ['self-booking-confirm', `${customerId}:${dateStr}`],
-      );
-      // Rung 3 — only when the offer carries a technician.
-      if (insertData.technician_id) {
-        await trx.raw(
-          'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
-          ['slot-reserve', `${insertData.technician_id}:${dateStr}`],
-        );
+      await lockVoiceBookingRungs(trx, { customerId, techId: insertData.technician_id, dateStr, acquireSelfBookingDayCapLock, lockCustomerComms });
+      if (!(await enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap))) {
+        return { status: 'daily_cap_reached' };
       }
-      // Rung 5 — the global self-booking day lock.
-      await acquireSelfBookingDayCapLock(trx, dateStr);
-      // Rung 6 — every scheduled_services INSERT owes this one.
-      await lockCustomerComms(trx, customerId);
 
       // ⭐ OWNERSHIP RE-PROVEN INSIDE THE WRITE TRANSACTION. The tool-entry
       // fence is check-then-act — a takeover landing mid-write must abort
@@ -362,7 +437,7 @@ async function commitVoiceBooking({
       // booking", it is "do not put this customer in two places at once", so
       // any live row of theirs at that date+start counts.
       const existing = await trx('scheduled_services')
-        .where({ customer_id: customerId, scheduled_date: dateStr })
+        .where({ customer_id: customerId || '00000000-0000-0000-0000-000000000000', scheduled_date: dateStr })
         // A REJECTED request (office 'skipped') is not a live booking and
         // must not block a replacement — the same inactive set the
         // activation helper honours.
@@ -420,7 +495,7 @@ async function commitVoiceBooking({
         // treats all three as inactive, and counting them here made the very
         // slot the office just freed report slot_taken to its replacement.
         excludeStatuses: ['cancelled', 'skipped', 'rescheduled'],
-        travel: { lat: coords?.lat ?? null, lng: coords?.lng ?? null },
+        travel,
         technicianId: insertRow.technician_id || null, // tech-aware scope, gate-dark (occupancy.js header)
       });
       if (clash.length) return { status: 'slot_taken' };
@@ -429,74 +504,19 @@ async function commitVoiceBooking({
       // offer was held to (the /book engine). A refusal books nothing and answers slot_taken (the catch below).
       await assertAssignableTechnician(insertRow.technician_id || null, { conn: trx, date: dateStr, workDays: true,
         hours: visitBlock(windowStart, windowEnd, insertData.estimated_duration_minutes) });
+      const custRes = await resolveOrInsertAllowlistCustomerTx(trx, customerId, allowlistCustomerData);
+      if (custRes.status) return custRes;
+      const targetCustomerId = custRes.customerId;
+      if (custRes.created) await lockCustomerComms(trx, targetCustomerId);
+      insertRow.customer_id = targetCustomerId;
       const [created] = await trx('scheduled_services').insert(insertRow).returning('*');
       // Surface the pending request in the existing admin confirm queue — the
       // same outbound_booking_review card the office already works. Only
       // possible when the live call has a call_log row (the card FKs it).
-      if (callLogId && created) {
-        const { buildTriageItem } = require('../call-routing-gates');
-        const synopsis = `Voice-agent booking request: ${catalogRow.name} on ${dateStr} at `
-          + `${slot.start_label || windowStart}.`
-          + (unverifiedNote ? ` ⚠️ ${unverifiedNote}` : '');
-        const [card] = await trx('triage_items')
-          .insert(buildTriageItem({
-            callLogId,
-            flag: 'outbound_booking_review',
-            extraction: {
-              // buildTriageItem reads meta.call_summary for the card's synopsis.
-              meta: { call_summary: synopsis },
-            },
-            severity: 'advisory',
-            extraPayload: {
-              origin: 'voice_agent',
-              scheduled_service_id: created.id,
-              // Threaded from capture_lead when it already ran on this call.
-              // outbound-review-confirm.js falls back to "the customer's single
-              // active lead" when this is null — which can convert an unrelated
-              // open quote to WON.
-              lead_id: leadId || null,
-              keep_open_for_quote: false,
-              // Read by the office confirm queue UI alongside the synopsis.
-              unverified_requester: Boolean(thirdParty),
-              ...(unverifiedNote ? { unverified_requester_note: unverifiedNote } : {}),
-            },
-          }))
-          .onConflict(trx.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
-          .ignore()
-          .returning('id');
-        // ⭐ THE ONE-BOOKING-PER-CALL INVARIANT, ENFORCED BY THE DATABASE.
-        //
-        // requestBookingText refuses a second booking using the session's
-        // in-memory latch, and that latch is only as durable as the session
-        // object: a WebSocket reconnect on the SAME CallSid builds a fresh
-        // RelayConversation with the latch cleared and the slot registry
-        // empty, so a second booking on a DIFFERENT date clears the
-        // customer+date dedupe above and inserts. Its card is then swallowed
-        // by `triage_items_open_unique_idx` (one open card per
-        // call_log_id+reason_code) — and a pending row with no card is
-        // invisible to the office confirm queue, which is the only thing that
-        // makes a pending voice booking real.
-        //
-        // So the CARD is the invariant, not the latch: no card, no booking.
-        // The conflict-ignore returns no row precisely when this call already
-        // holds an open review card, and throwing here rolls the
-        // scheduled_services insert back with it. Same transaction, so the
-        // check cannot be raced by a concurrent second session either.
-        if (!card) {
-          const err = new Error('a review card is already open for this call');
-          err.code = VOICE_BOOKING_CARD_TAKEN;
-          throw err;
-        }
-      } else if (created) {
-        // LOUD: a pending row with no review card is invisible to the office
-        // confirm queue. requestBookingText refuses to reach this state at all
-        // (no call_log row ⇒ no booking), so this is a defensive guard for any
-        // other caller of this exported writer — if it ever fires, the row
-        // needs finding by hand.
-        logger.error(
-          `[voice-relay-booking] pending booking ${created.id} for customer ${customerId} created with NO `
-          + 'outbound_booking_review card (no call_log row for this call) — it is invisible to the office confirm queue'
-        );
+      if (!allowlistDirect && created) {
+        await persistVoicePendingReviewCard(trx, {
+          callLogId, created, catalogRow, dateStr, windowStart, slot, customerId: targetCustomerId, leadId, thirdParty, unverifiedNote,
+        });
       }
       // Number the pending visit on its technician's
       // day (stop numbers only: no message, no notification, no Google call), in
@@ -506,7 +526,7 @@ async function commitVoiceBooking({
       if (created) {
         await require('../scheduling/staff-save-route-check').placeBookingSavedVisit(trx, { visit: created, source: 'voice_relay' });
       }
-      return { status: 'ok', scheduledServiceId: created && created.id, callLogId };
+      return { status: 'ok', scheduledServiceId: created && created.id, customerId: targetCustomerId, callLogId };
     });
   } catch (err) {
     // Not a failure: the deliberate rollback that keeps "one booking per call"
@@ -1191,6 +1211,13 @@ module.exports = {
   requestBookingText,
   commitVoiceBooking,
   revalidateSlot,
+  resolveBookableService,
+  bookingServiceLines,
+  isAllowlistBookingService,
+  allowlistDailyCap,
+  ALLOWLIST_SERVICE_KEYS,
+  VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION,
+  SLOT_NOT_OPEN,
   parseTimeToMinutes,
   normalizeDateInput,
   addMinutesToClock,

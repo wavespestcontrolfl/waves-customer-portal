@@ -1,0 +1,159 @@
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const mockAcquireOccupancyLock = jest.fn(async () => null);
+const mockFindConflictingVisits = jest.fn(async () => []);
+const mockAcquireSelfBookingDayCapLock = jest.fn(async () => null);
+const mockLockCustomerComms = jest.fn(async () => null);
+const mockLoadBookableCallServices = jest.fn(async () => [
+  { id: 'svc-waves', service_key: 'lawn_inspection', name: 'Waves Assessment' },
+  { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' },
+]);
+
+jest.mock('../services/scheduling/occupancy', () => ({
+  acquireOccupancyLock: mockAcquireOccupancyLock,
+  findConflictingVisits: mockFindConflictingVisits,
+}));
+jest.mock('../services/availability', () => ({ acquireSelfBookingDayCapLock: mockAcquireSelfBookingDayCapLock }));
+jest.mock('../utils/customer-comms-lock', () => ({ lockCustomerComms: mockLockCustomerComms }));
+jest.mock('../services/technician-eligibility', () => ({
+  assertAssignableTechnician: jest.fn(async () => null),
+  NOT_ASSIGNABLE: 'NOT_ASSIGNABLE',
+}));
+jest.mock('../services/scheduling/staff-save-route-check', () => ({
+  placeBookingSavedVisit: jest.fn(async () => null),
+}));
+jest.mock('../services/call-booking-catalog', () => {
+  const actual = jest.requireActual('../services/call-booking-catalog');
+  return { ...actual, loadBookableCallServices: mockLoadBookableCallServices };
+});
+
+const relayBooking = require('../services/voice-agent/relay-booking');
+
+function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = null } = {}) {
+  const customerInserts = [];
+  const serviceInserts = [];
+  const triageInserts = [];
+
+  const trx = (table) => {
+    if (table === 'scheduled_services') {
+      return {
+        where: (cond) => {
+          if (cond && cond.source_action === relayBooking.VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION) {
+            return { whereRaw: () => ({ count: () => ({ first: async () => ({ count: String(capCount) }) }) }) };
+          }
+          const q = { where: () => q, whereIn: () => q, whereNotIn: () => q, whereBetween: () => q, orWhere: () => q, first: async () => existingVisit };
+          return q;
+        },
+        insert: (row) => {
+          serviceInserts.push(row);
+          return { returning: async () => [{ id: 'ss-allow-1', ...row }] };
+        },
+      };
+    }
+    if (table === 'customers') {
+      return {
+        whereNull: () => ({ where: () => ({ first: async () => existingCustomer }) }),
+        insert: (row) => {
+          customerInserts.push(row);
+          return { returning: async () => [{ id: 'cust-allow-1' }] };
+        },
+      };
+    }
+    if (table === 'triage_items') {
+      return {
+        insert: (row) => {
+          triageInserts.push(row);
+          return { onConflict: () => ({ ignore: () => ({ returning: async () => [{ id: 'ti-1' }] }) }) };
+        },
+      };
+    }
+    if (table === 'call_log') {
+      return { where: () => ({ update: async () => 1 }) };
+    }
+    return {};
+  };
+  trx.raw = jest.fn(async () => ({ rows: [] }));
+
+  return {
+    db: { transaction: async (fn) => fn(trx) },
+    customerInserts,
+    serviceInserts,
+    triageInserts,
+  };
+}
+
+describe('realtime-v2 allowlist booking & atomic commit', () => {
+  const savedCap = process.env.VOICE_AI_ALLOWLIST_DAILY_CAP;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    delete process.env.VOICE_AI_ALLOWLIST_DAILY_CAP;
+  });
+
+  afterAll(() => {
+    process.env.VOICE_AI_ALLOWLIST_DAILY_CAP = savedCap;
+  });
+
+  test('isAllowlistBookingService and allowlistDailyCap enforce exact keys and default cap 4', () => {
+    for (const key of ['pest_general_quarterly', 'pest_general_bimonthly', 'pest_general_monthly', 'pest_general_semiannual', 'one_time_pest_control', 'rodent_trapping', 'lawn_inspection']) {
+      expect(relayBooking.isAllowlistBookingService({ service_key: key })).toBe(true);
+    }
+    expect(relayBooking.isAllowlistBookingService({ service_key: 'termite_liquid' })).toBe(false);
+    expect(relayBooking.isAllowlistBookingService(null)).toBe(false);
+
+    expect(relayBooking.allowlistDailyCap()).toBe(4);
+    process.env.VOICE_AI_ALLOWLIST_DAILY_CAP = '7';
+    expect(relayBooking.allowlistDailyCap()).toBe(7);
+    process.env.VOICE_AI_ALLOWLIST_DAILY_CAP = '0';
+    expect(relayBooking.allowlistDailyCap()).toBe(4);
+  });
+
+  test('resolveBookableService honors fallbackToAssessment: false on unmatched ask', async () => {
+    const withFallback = await relayBooking.resolveBookableService({}, 'Mysterious Bug', { fallbackToAssessment: true });
+    expect(withFallback?.service_key).toBe('lawn_inspection');
+
+    const strictNull = await relayBooking.resolveBookableService({}, 'Mysterious Bug', { fallbackToAssessment: false });
+    expect(strictNull).toBeNull();
+  });
+
+  test('commitVoiceBooking allowlist enforces daily cap, phone-collision review, and atomic customer insert without status column', async () => {
+    const basePayload = {
+      customerId: null,
+      dateStr: '2026-12-10',
+      windowStart: '09:00',
+      windowEnd: '10:00',
+      insertData: {
+        customer_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-10',
+        window_start: '09:00:00', window_end: '10:00:00', service_type: 'Rodent Trapping Service',
+        estimated_duration_minutes: 60, status: 'confirmed', source_action: relayBooking.VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION,
+      },
+      callLogId: 'call-1',
+      catalogRow: { id: 'svc-rodent', name: 'Rodent Trapping Service' },
+      slot: { start_label: '9:00 AM' },
+      thirdParty: false,
+      allowlistDirect: true,
+      dailyAllowlistCap: 4,
+      allowlistCustomerData: {
+        first_name: 'Randy', last_name: 'M', phone: '+19415550199',
+        address_line1: '8309 Genoa Blvd', city: 'Lakewood Ranch', state: 'FL', zip: '34202',
+        status: 'active',
+      },
+    };
+
+    const capped = makeCommitDb({ capCount: 4 });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: capped.db })).toEqual({ status: 'daily_cap_reached' });
+    expect(capped.customerInserts).toHaveLength(0);
+
+    const existingPhone = makeCommitDb({ capCount: 1, existingCustomer: { id: 'cust-existing' } });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: existingPhone.db })).toEqual({ status: 'requires_office_review' });
+    expect(existingPhone.serviceInserts).toHaveLength(0);
+
+    const okRun = makeCommitDb({ capCount: 2 });
+    const res = await relayBooking.commitVoiceBooking({ ...basePayload, db: okRun.db });
+    expect(res).toEqual({ status: 'ok', scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', callLogId: 'call-1' });
+    expect(okRun.customerInserts[0]).toEqual(expect.objectContaining({ active: true, phone: '+19415550199' }));
+    expect(okRun.customerInserts[0].status).toBeUndefined();
+    expect(okRun.serviceInserts[0].customer_id).toBe('cust-allow-1');
+    expect(okRun.triageInserts).toHaveLength(0);
+  });
+});
