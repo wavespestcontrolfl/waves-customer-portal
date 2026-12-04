@@ -72,13 +72,15 @@ function validateAllowedUrl(raw, base = undefined) {
   return { url: u.toString(), parsed: u };
 }
 
-function adRowUrls(row) {
-  const active = isEnabledEnum(row.campaign?.status, enums.CampaignStatus)
-    && isEnabledEnum(row.ad_group?.status, enums.AdGroupStatus) && isEnabledEnum(row.ad_group_ad?.status, enums.AdGroupAdStatus);
-  const rawUrls = [...(row.ad_group_ad?.ad?.final_urls || []), ...(row.ad_group_ad?.ad?.final_mobile_urls || [])];
+function adRowUrls(row, { groupStatus, urlList }) {
+  const active = isEnabledEnum(row.campaign?.status, enums.CampaignStatus) && groupStatus;
   const out = [];
-  for (const raw of rawUrls) {
-    try { out.push({ url: normalizeTargetUrl(raw), tier: active ? 'active' : 'paused', source: 'google_ads' }); } catch { /* skip */ }
+  for (const raw of urlList) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    let url = trimmed;
+    try { url = normalizeTargetUrl(trimmed); } catch { /* keep malformed URL so checkUrl reports it */ }
+    out.push({ url, tier: active ? 'active' : 'paused', source: 'google_ads' });
   }
   return out;
 }
@@ -86,10 +88,23 @@ function adRowUrls(row) {
 async function discoverAdUrls(customer) {
   if (!customer) return { urls: [], incomplete: true, fatal: false, error: 'Google Ads client not configured' };
   try {
-    const rows = await customer.query(`SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.ad.final_urls, ad_group_ad.ad.final_mobile_urls
-      FROM ad_group_ad WHERE campaign.status != 'REMOVED' AND ad_group.status != 'REMOVED' AND ad_group_ad.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`);
-    const truncated = (rows || []).length > MAX_DISCOVERY_ROWS;
-    const urls = (rows || []).slice(0, MAX_DISCOVERY_ROWS).flatMap(adRowUrls);
+    const [adRows, assetRows] = await Promise.all([
+      customer.query(`SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.ad.final_urls, ad_group_ad.ad.final_mobile_urls
+        FROM ad_group_ad WHERE campaign.status != 'REMOVED' AND ad_group.status != 'REMOVED' AND ad_group_ad.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`),
+      customer.query(`SELECT campaign.status, asset_group.status, asset_group.final_urls, asset_group.final_mobile_urls
+        FROM asset_group WHERE campaign.status != 'REMOVED' AND asset_group.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`),
+    ]);
+    const truncated = (adRows || []).length > MAX_DISCOVERY_ROWS || (assetRows || []).length > MAX_DISCOVERY_ROWS;
+    const urls = [
+      ...(adRows || []).slice(0, MAX_DISCOVERY_ROWS).flatMap((row) => adRowUrls(row, {
+        groupStatus: isEnabledEnum(row.ad_group?.status, enums.AdGroupStatus) && isEnabledEnum(row.ad_group_ad?.status, enums.AdGroupAdStatus),
+        urlList: [...(row.ad_group_ad?.ad?.final_urls || []), ...(row.ad_group_ad?.ad?.final_mobile_urls || [])],
+      })),
+      ...(assetRows || []).slice(0, MAX_DISCOVERY_ROWS).flatMap((row) => adRowUrls(row, {
+        groupStatus: isEnabledEnum(row.asset_group?.status, enums.AssetGroupStatus),
+        urlList: [...(row.asset_group?.final_urls || []), ...(row.asset_group?.final_mobile_urls || [])],
+      })),
+    ];
     return { urls, incomplete: truncated, fatal: false, error: truncated ? `Google Ads ad list exceeded ${MAX_DISCOVERY_ROWS} rows` : null };
   } catch (err) {
     const msg = errorText(err);
@@ -101,7 +116,8 @@ async function discoverAdUrls(customer) {
 function mergeTargets(discovered) {
   const byUrl = new Map();
   for (const entry of [...CORE_CHECKS, ...discovered]) {
-    const key = normalizeTargetUrl(entry.url);
+    let key = String(entry.url || '').trim();
+    try { key = normalizeTargetUrl(key); } catch { /* preserve malformed key for checkUrl */ }
     const cur = byUrl.get(key);
     if (!cur) byUrl.set(key, { id: key, url: key, tier: entry.tier, source: entry.source });
     else { if (entry.tier === 'active') cur.tier = 'active'; if (entry.source === 'google_ads') cur.source = 'google_ads'; }
@@ -109,10 +125,13 @@ function mergeTargets(discovered) {
   return [...byUrl.values()];
 }
 
-function evaluateHtml(html, markers) {
+function evaluateHtml(html, markers, finalUrl = null) {
   const issues = [];
   const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html || '');
   if (!titleMatch || !titleMatch[1].trim()) issues.push('missing page title');
+  try {
+    if (finalUrl && new URL(finalUrl).hostname.toLowerCase() === 'portal.wavespestcontrol.com') return issues;
+  } catch { /* fall through to marker checks */ }
   for (const m of markers) if (!String(html || '').includes(m.needle)) issues.push(`missing ${m.label}`);
   return issues;
 }
@@ -168,6 +187,7 @@ function nextRedirectUrl(currentUrl, location, expectedGclid) {
   if (!location) return { error: 'redirect missing Location header' };
   const checked = validateAllowedUrl(location, currentUrl);
   if (checked.error) return { error: `off-domain or invalid redirect (${checked.error})` };
+  if (new URL(currentUrl).protocol === 'https:' && checked.parsed.protocol !== 'https:') return { error: 'redirect downgraded HTTPS to HTTP' };
   if (expectedGclid && checked.parsed.searchParams.get('gclid') !== expectedGclid) return { error: 'redirect stripped gclid' };
   return { url: checked.url };
 }
@@ -194,7 +214,7 @@ async function checkUrl(target, { fetchImpl = safeNodeFetch, markers = requiredM
     const issues = [];
     if (new URL(currentUrl).protocol !== 'https:') issues.push('final URL is not HTTPS');
     if (resp.status !== 200) issues.push(`HTTP ${resp.status}`);
-    else issues.push(...evaluateHtml(await readBoundedText(resp), markers));
+    else issues.push(...evaluateHtml(await readBoundedText(resp), markers, currentUrl));
     return { ...target, status: resp.status, hops, finalUrl: currentUrl, networkError: false, issues };
   } catch (err) {
     const reason = err?.name === 'TimeoutError' ? 'request timed out' : (err?.message || 'fetch failed');
@@ -221,14 +241,19 @@ async function verifyEgress(fetchImpl) {
   }
 }
 
-async function preservedUncheckedKeys(conn, alertKey, checkedIds) {
+async function preservedUncheckedKeys(conn, alertKey, checkedUrls, prefix) {
   if (!alertEpisodesLive()) return { keys: [], knownPrior: false };
   const rows = await require('../admin-alert-episodes').openAdminAlertMetadata(conn, alertKey);
   const matching = rows.filter((m) => m?.dedupeKey === alertKey || m?.opsKey === alertKey);
   if (!matching.length) return { keys: [], knownPrior: false };
   const knownPrior = matching.every((m) => Array.isArray(m.itemKeys));
   const kept = new Set();
-  for (const meta of matching) for (const k of meta.itemKeys || []) if (!checkedIds.has(k)) kept.add(k);
+  for (const meta of matching) {
+    for (const k of meta.itemKeys || []) {
+      const stripped = k.startsWith(prefix) ? k.slice(prefix.length) : k;
+      if (!checkedUrls.has(stripped)) kept.add(k);
+    }
+  }
   return { keys: [...kept].sort(), knownPrior };
 }
 
@@ -273,10 +298,10 @@ function composePausedDigest(failures, extraUncheckedKeys = []) {
   return { spec: out.spec, text: out.body, itemKeys: out.itemKeys, count: out.count };
 }
 
-async function applyActiveAlert(failures, now, { incomplete = false, checkedKeys = new Set() } = {}) {
+async function applyActiveAlert(failures, now, { incomplete = false, checkedUrls = new Set() } = {}) {
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${ACTIVE_KEY}`]);
-    const prior = incomplete ? await preservedUncheckedKeys(trx, ACTIVE_KEY, checkedKeys) : { keys: [], knownPrior: true };
+    const prior = incomplete ? await preservedUncheckedKeys(trx, ACTIVE_KEY, checkedUrls, 'page:') : { keys: [], knownPrior: true };
     if (!failures.length && !prior.keys.length) {
       if (incomplete && !prior.knownPrior) return { count: 0, outcome: 'preserved_on_error' };
       const closed = alertEpisodesLive()
@@ -329,10 +354,9 @@ async function runPaidPageHealth({
     results: finalResults.map(({ id, tier, source, status, hops, finalUrl, issues }) => ({ url: id, tier, source, status, hops, finalUrl, issues })),
   };
   await saveHealthSnapshot(SETTINGS_KEY, 'Latest morning paid-page and redirect health check', snapshot);
-  const checkedActiveKeys = new Set(targets.filter((t) => t.tier === 'active').map((t) => `page:${t.id}`));
-  const checkedPausedKeys = new Set(targets.filter((t) => t.tier !== 'active').map((t) => `paused-page:${t.id}`));
-  const activeAlert = await applyActiveAlert(activeFailures, now, { incomplete: discovery.incomplete, checkedKeys: checkedActiveKeys });
-  const pausedPrior = discovery.incomplete ? await preservedUncheckedKeys(db, PAUSED_KEY, checkedPausedKeys) : { keys: [], knownPrior: true };
+  const checkedUrls = new Set(targets.map((t) => t.id));
+  const activeAlert = await applyActiveAlert(activeFailures, now, { incomplete: discovery.incomplete, checkedUrls });
+  const pausedPrior = discovery.incomplete ? await preservedUncheckedKeys(db, PAUSED_KEY, checkedUrls, 'paused-page:') : { keys: [], knownPrior: true };
   const pausedDigest = await syncEngineeringDigest({
     key: PAUSED_KEY, subject: 'FIX: paused ad landing pages need a look', ...composePausedDigest(pausedFailures, pausedPrior.keys),
     resolvedBy: 'paid-page-health:clean-run', preserveOnEmpty: discovery.incomplete && !pausedPrior.knownPrior,

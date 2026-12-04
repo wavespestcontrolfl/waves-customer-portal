@@ -216,14 +216,52 @@ test('final_mobile_urls are discovered alongside final_urls, and local rejection
   expect(urls).toEqual([{ url: 'https://www.wavespestcontrol.com/cockroach-control/', tier: 'active', source: 'google_ads' }]);
 
   const badAndDown = {
-    query: jest.fn(async () => [{
+    query: jest.fn(async (sql) => (sql.includes('FROM asset_group') ? [] : [{
       campaign: { status: 2 }, ad_group: { status: 2 },
       ad_group_ad: { status: 2, ad: { final_urls: ['https://evil.example.com/bad'], final_mobile_urls: [] } },
-    }]),
+    }])),
   };
   const downFetch = jest.fn(async () => { throw new Error('ENETUNREACH'); });
   await expect(runPaidPageHealth({ now: NOW, fetchImpl: downFetch, sleepImpl: instantSleep, customer: badAndDown, recheckDelayMs: 0 }))
     .rejects.toThrow(/egress/);
+});
+
+test('covers malformed ad URLs, Performance Max asset_group URLs, portal SPA shell, HTTPS downgrade, and cross-tier recovery', async () => {
+  // 1. Malformed ad URL surfaces as invalid URL without fetching, and PMax asset_group URL is discovered
+  const mixedCustomer = {
+    query: jest.fn(async (sql) => (sql.includes('FROM asset_group')
+      ? [{ campaign: { status: 2 }, asset_group: { status: 2, final_urls: ['https://portal.wavespestcontrol.com/quote/'], final_mobile_urls: [] } }]
+      : [{ campaign: { status: 2 }, ad_group: { status: 2 }, ad_group_ad: { status: 2, ad: { final_urls: ['not a url'], final_mobile_urls: [] } } }])),
+  };
+  const { urls } = await _private.discoverAdUrls(mixedCustomer);
+  const merged = _private.mergeTargets(urls);
+  expect(merged.some((t) => t.url === 'not a url')).toBe(true);
+  expect(merged.some((t) => t.url === 'https://portal.wavespestcontrol.com/quote/' && t.tier === 'active')).toBe(true);
+
+  const spy = jest.fn(async () => okResp());
+  const badRes = await _private.checkUrl({ id: 'not a url', url: 'not a url', tier: 'active' }, { fetchImpl: spy });
+  expect(badRes.issues).toEqual(['invalid URL']);
+  expect(spy).not.toHaveBeenCalled();
+
+  // 2. Portal SPA shell passes with <title> alone (no Astro markers required)
+  const portalRes = await _private.checkUrl({ id: 'p', url: 'https://portal.wavespestcontrol.com/quote/', tier: 'active' }, {
+    fetchImpl: jest.fn(async () => okResp('<html><head><title>Waves Quote</title></head><body><div id="root"></div></body></html>')),
+  });
+  expect(portalRes.issues).toEqual([]);
+
+  // 3. HTTPS -> HTTP redirect downgrade rejected before fetching HTTP target
+  const downgradeFetch = jest.fn(async () => redirResp('http://www.wavespestcontrol.com/pest-control/?gclid=waves_health_probe'));
+  const downRes = await _private.checkUrl({ id: 'd', url: 'https://www.wavespestcontrol.com/pest-control/', tier: 'active' }, { fetchImpl: downgradeFetch });
+  expect(downRes.issues).toEqual(['redirect downgraded HTTPS to HTTP']);
+  expect(downgradeFetch).toHaveBeenCalledTimes(1);
+
+  // 4. Cross-tier recovery: active alert for a page that fell back to paused core tier still clears when it passes
+  jest.clearAllMocks();
+  Episodes.openAdminAlertMetadata.mockImplementation(async (_conn, key) => (key === ACTIVE_KEY
+    ? [{ dedupeKey: ACTIVE_KEY, itemKeys: ['page:https://www.wavespestcontrol.com/cockroach-control/'] }]
+    : []));
+  await runPaidPageHealth({ now: NOW, fetchImpl: healthyFetch(), sleepImpl: instantSleep, customer: null, recheckDelayMs: 0 });
+  expect(Episodes.closeAdminAlertKeys).toHaveBeenCalledTimes(1);
 });
 
 test('total egress failure aborts without touching alerts or closing prior bells', async () => {
