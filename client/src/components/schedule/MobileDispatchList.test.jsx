@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MobileDispatchList from './MobileDispatchList';
 
@@ -739,5 +739,88 @@ describe('MobileDispatchList 1-tap Message jump and anti-slop styling', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: /^Message/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('MobileDispatchList stop menu entry (owner 2026-12-03)', () => {
+  const card = () => screen.getByRole('button', { name: /1 Test Lane/ });
+
+  function renderDay(props = {}) {
+    const onEdit = vi.fn();
+    const onOpenStopMenu = vi.fn();
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[SERVICE]}
+        onEdit={onEdit}
+        onOpenStopMenu={onOpenStopMenu}
+        {...props}
+      />,
+    );
+    return { onEdit, onOpenStopMenu };
+  }
+
+  // jsdom has no PointerEvent, so pointer moves would carry no coordinates: a MouseEvent stands in.
+  beforeEach(() => {
+    window.PointerEvent = class PointerEvent extends MouseEvent {};
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    delete window.PointerEvent;
+  });
+
+  it('⋯ beside Map opens the menu for that stop without opening the visit', () => {
+    const { onEdit, onOpenStopMenu } = renderDay();
+    const more = screen.getByRole('button', { name: 'More actions for Pat Sample' });
+    expect(more).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(more).toHaveStyle({ height: '56px', width: '44px' });
+    // Map and ⋯ wrap together, so ⋯ never sits alone on a line.
+    expect(more.parentElement).toContainElement(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }));
+    fireEvent.click(more);
+    expect(onOpenStopMenu).toHaveBeenCalledWith(SERVICE);
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('shows no ⋯ when the page offers no stop menu', () => {
+    renderDay({ onOpenStopMenu: undefined });
+    expect(screen.queryByRole('button', { name: /More actions/ })).not.toBeInTheDocument();
+  });
+
+  it('a 500 ms long-press opens the menu, and its release does not open the visit', () => {
+    vi.useFakeTimers();
+    const { onEdit, onOpenStopMenu } = renderDay();
+    fireEvent.pointerDown(card(), { clientX: 20, clientY: 20 });
+    act(() => { vi.advanceTimersByTime(499); });
+    expect(onOpenStopMenu).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(onOpenStopMenu).toHaveBeenCalledWith(SERVICE);
+    fireEvent.pointerUp(card());
+    fireEvent.click(card());
+    expect(onEdit).not.toHaveBeenCalled();
+    // A plain tap afterwards still opens the visit.
+    fireEvent.pointerDown(card(), { clientX: 20, clientY: 20 });
+    fireEvent.pointerUp(card());
+    fireEvent.click(card());
+    expect(onEdit).toHaveBeenCalledWith(SERVICE);
+  });
+
+  it('a press that moves 10 px, or a scroll, never opens the menu', () => {
+    vi.useFakeTimers();
+    const { onOpenStopMenu } = renderDay();
+    fireEvent.pointerDown(card(), { clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(card(), { clientX: 20, clientY: 31 });
+    act(() => { vi.advanceTimersByTime(600); });
+
+    fireEvent.pointerDown(card(), { clientX: 20, clientY: 20 });
+    fireEvent.scroll(window);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(onOpenStopMenu).not.toHaveBeenCalled();
+
+    // A small wobble is still a long-press.
+    fireEvent.pointerDown(card(), { clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(card(), { clientX: 24, clientY: 23 });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(onOpenStopMenu).toHaveBeenCalledTimes(1);
   });
 });
