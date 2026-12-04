@@ -110,6 +110,19 @@ describe('report-relevance-context — past-visit continuity', () => {
       currentProvenFindings: [],
     });
     expect(emptyCur.lines).toEqual(['Last visit (Sep 18), ants activity was noted.']);
+
+    // Negated finding ("no ants in the kitchen") must never become an ant observation.
+    const negated = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-09-18',
+        structuredNotes: { activityFound: false, foundPests: ['Ants'], foundZones: ['Kitchen'] },
+        provenFindings: [{ title: 'No ants in the kitchen', detail: 'Kitchen inspected, zero activity' }],
+        products: [],
+      },
+      currentStructured: { activityFound: false },
+    });
+    expect(negated).toBeNull();
   });
 
   test('Pest continuity flags ongoing watch when the same pest repeats today', () => {
@@ -149,16 +162,33 @@ describe('report-relevance-context — past-visit continuity', () => {
       serviceLine: 'rodent',
       priorVisit: {
         serviceDate: '2026-11-20',
-        typedSnapshot: { values: { traps_checked: 6, captures: 1 } },
+        typedSnapshot: { values: { trap_visit_type: 'Follow-up check', traps_checked: 6, captures: 1 } },
       },
       currentTypedSnapshot: {
         type: 'rodent_trapping',
-        values: { traps_checked: 6, captures: 0 },
+        values: { trap_visit_type: 'Follow-up check', traps_checked: 6, captures: 0 },
       },
     });
     expect(trapRes.lines).toEqual([
       'Last visit (Nov 20): 6 traps checked, 1 capture.',
       'Today: 6 traps checked, 0 captures.',
+    ]);
+
+    // Initial setup stores traps set in traps_checked and must not report "checked, 0 captures".
+    const fromSetup = buildVisitContinuity({
+      serviceLine: 'rodent',
+      priorVisit: {
+        serviceDate: '2026-11-10',
+        typedSnapshot: { values: { trap_visit_type: 'Initial setup', traps_checked: 6, captures: 0 } },
+      },
+      currentTypedSnapshot: {
+        type: 'rodent_trapping',
+        values: { trap_visit_type: 'Follow-up check', traps_checked: 6, captures: 2 },
+      },
+    });
+    expect(fromSetup.lines).toEqual([
+      'Last visit (Nov 10): 6 traps set (initial setup).',
+      'Today: 6 traps checked, 2 captures.',
     ]);
   });
 
@@ -171,17 +201,18 @@ describe('report-relevance-context — past-visit continuity', () => {
         structuredNotes: {},
         products: [
           { product_name: 'LESCO 24-0-11 Fertilizer', product_category: 'fertilizer', active_ingredient: 'nitrogen' },
-          { product_name: 'Celsius WG', product_category: 'herbicide', active_ingredient: 'thiencarbazone' },
-          { product_name: 'LESCO 90/10 Surfactant', product_category: 'adjuvant' },
+          { product_name: 'Pendulum AquaCap', product_category: 'herbicide', active_ingredient: 'pendimethalin' },
+          { product_name: 'SpeedZone Southern', product_category: 'herbicide', active_ingredient: 'dicamba' },
+          { product_name: 'Primo Maxx', product_category: 'pgr', active_ingredient: 'trinexapac-ethyl' },
         ],
       },
     });
 
     expect(res).not.toBeNull();
     expect(res.title).toBe('Prior Lawn Treatment');
-    expect(res.lines).toEqual(['Last lawn visit (Nov 10): applied fertilizer and weed control.']);
+    expect(res.lines).toEqual(['Last lawn visit (Nov 10): applied fertilizer, weed prevention, and weed control.']);
     expect(res.footnote).toContain('Turf scores appear only on visits with a scored assessment');
-    expect(res.lines[0]).not.toMatch(/LESCO|Celsius|24-0-11|thiencarbazone/i);
+    expect(res.lines[0]).not.toMatch(/LESCO|Pendulum|SpeedZone|Primo|24-0-11|pendimethalin|dicamba|trinexapac/i);
 
     // Authoritative lawnAssessmentId memory entry wins; superseded assessment entries are ignored.
     const authRes = buildVisitContinuity({

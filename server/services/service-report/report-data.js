@@ -4098,7 +4098,9 @@ async function loadLabelTargets(products, knex) {
 // the watering state and freezes with the rest of the record).
 const FROZEN_INSTRUCTION_STATES = ['hold', 'water_in', 'hold_then_water_in', 'none'];
 function readFrozenWateringInstruction(structured) {
-  const frozen = structured?.lawnWateringFreeze?.wateringInstruction || structured?.lawnReportV2?.wateringInstruction;
+  const frozen = structured?.lawnWateringFreeze?.wateringInstruction
+    || structured?.lawnReportV2?.wateringInstruction
+    || structured?.reportRelevance?.wateringInstruction;
   if (!frozen || typeof frozen !== 'object' || Array.isArray(frozen)) return null;
   const stateOk = frozen.state === null || FROZEN_INSTRUCTION_STATES.includes(frozen.state);
   const linesOk = Array.isArray(frozen.lines) && frozen.lines.every((line) => typeof line === 'string');
@@ -4216,23 +4218,39 @@ function bannerSetupExtras(instruction) {
 // last line on the page); it never enters `lines`, which other readers take as
 // watering text. A visit with a mow hold and no watering claim still gets a
 // banner (state null, no lines).
-// Non-assessment lawn stops (e.g., lawn re-services): restore live watering banner without stale scores/photos (owner 2026-12-04).
-// Unfrozen legacy records pass scheduleUnconfirmed: true so reopening an older report never mutates minutes from later sprinkler edits.
+async function resolveLiveFallbackBanner({ structured, rulesKnown, products, service, completionTime, lawnClosedLate, opts, knex }) {
+  const frozenInstruction = readFrozenWateringInstruction(structured);
+  let instruction = frozenInstruction;
+  if (!instruction && rulesKnown) {
+    instruction = await buildReportWateringInstruction({
+      products, service, completionTime, lawnAssessment: { waterContext: { scheduleUnconfirmed: true } }, knex, lateClose: lawnClosedLate,
+    });
+  }
+  if (instruction && frozenInstruction && opts.lawnWaterInRain === true && featureGates.lawnWaterInRainLive?.()) {
+    instruction = await waterInRainInstruction(instruction, { products, service });
+  }
+  const banner = buildWateringBanner(instruction, null);
+  return banner ? { lawnFallbackBanner: banner } : {};
+}
+
+// Non-assessment lawn stops: freeze completion-time watering instruction into
+// reportRelevance (without altering no_lawn_read) and replay on live web reports;
+// unfrozen legacy records pass scheduleUnconfirmed: true so reopening never drifts.
 async function resolveLawnFallbackBanner({ serviceLine, lawnAssessment, reportV2, products, productsLoadFailed, structured, service, completionTime, lawnClosedLate, opts, knex }) {
-  if (serviceLine !== 'lawn' || lawnAssessment?.scores || reportV2?.banner || opts.mode !== 'live' || !featureGates.lawnWateringRuleLive()) return {};
+  const forCompletionFallback = Boolean(opts.wateringInstructionOut && !opts.mode);
+  if (serviceLine !== 'lawn' || lawnAssessment?.scores || reportV2?.banner || !featureGates.lawnWateringRuleLive()) return {};
+  if (!forCompletionFallback && opts.mode !== 'live') return {};
+  const rulesKnown = !products.wateringRuleLookupFailed && !products.catalogEnrichmentFailed && !productsLoadFailed;
   try {
-    const frozenInstruction = readFrozenWateringInstruction(structured);
-    let instruction = frozenInstruction;
-    if (!instruction && !products.wateringRuleLookupFailed && !products.catalogEnrichmentFailed && !productsLoadFailed) {
-      instruction = await buildReportWateringInstruction({
-        products, service, completionTime, lawnAssessment: { waterContext: { scheduleUnconfirmed: true } }, knex, lateClose: lawnClosedLate,
-      });
+    if (forCompletionFallback) {
+      if (rulesKnown) {
+        opts.wateringInstructionOut.fallbackInstruction = await buildReportWateringInstruction({
+          products, service, completionTime, lawnAssessment: null, knex, forCompletion: true, lateClose: lawnClosedLate,
+        });
+      }
+      return {};
     }
-    if (instruction && frozenInstruction && !opts.wateringInstructionOut && opts.lawnWaterInRain === true && featureGates.lawnWaterInRainLive?.()) {
-      instruction = await waterInRainInstruction(instruction, { products, service });
-    }
-    const banner = buildWateringBanner(instruction, null);
-    return banner ? { lawnFallbackBanner: banner } : {};
+    return await resolveLiveFallbackBanner({ structured, rulesKnown, products, service, completionTime, lawnClosedLate, opts, knex });
   } catch { return {}; }
 }
 
