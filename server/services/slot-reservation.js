@@ -700,16 +700,25 @@ async function writeAcceptedAreaAddOns(client, appointment, serviceProfile) {
   });
 }
 
+function heldFirstVisitServiceForRow(row) {
+  if (!row) return '';
+  const { serviceKeyFor } = require('./recurring-appointment-seeder');
+  return serviceKeyFor({ service_key: row.service_key_snapshot, service_type: row.service_type }) || '';
+}
+
 async function resolveReservationServiceProfile(client, row, opts = {}) {
   let estimate = opts.estimate || null;
   if (!estimate && row?.source_estimate_id) {
     estimate = await client('estimates').where({ id: row.source_estimate_id }).first();
   }
   if (!estimate) return null;
+  const resolvedFirstVisit = opts.firstVisitService
+    || (!opts.preserveCombinedCapacity ? heldFirstVisitServiceForRow(row) : '');
   const profileOptions = {
     serviceMode: opts.serviceMode,
     selectedFrequency: opts.selectedFrequency,
     serviceCadences: opts.serviceCadences,
+    ...(resolvedFirstVisit ? { firstVisitService: resolvedFirstVisit } : {}),
     durationMinutes: opts.durationMinutes,
     preserveCombinedCapacity: opts.preserveCombinedCapacity,
     preserveCapacity: row?.reservation_policy_version === 2,
@@ -2230,7 +2239,7 @@ async function commitReservation({
   await refreshCustomerBookingWindowConfig(trx || db);
   requireKnownBookingWindowConfig();
   if (!trx && !preparedCapacity) preparedCapacity = await prepareReservationCommit(scheduledServiceId, {
-    estimate, serviceMode, selectedFrequency, serviceCadences, durationMinutes,
+    estimate, serviceMode, selectedFrequency, serviceCadences, firstVisitService, durationMinutes,
   });
   // Set by the standalone path's run() when a make-room accept moved stops: the after-commit steps follow its transaction.
   let standaloneMakeRoom = null;
@@ -2482,6 +2491,7 @@ async function commitReservation({
       serviceMode,
       selectedFrequency,
       serviceCadences,
+      firstVisitService,
       durationMinutes,
       preserveCombinedCapacity: !!require('./combined-visit-capacity').capacityFromReservation(row),
     });

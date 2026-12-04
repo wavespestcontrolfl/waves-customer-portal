@@ -527,7 +527,7 @@ async function hasLinkedUpcomingAppointmentForEstimate(estimate, estData) {
   return !!(await findLinkedUpcomingAppointment(estimate, estData, serviceModes ? { serviceModes } : {}));
 }
 
-function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selectedFrequency = '', serviceCadences = undefined, browse = false } = {}) {
+function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selectedFrequency = '', serviceCadences = undefined, firstVisitService = undefined, browse = false } = {}) {
   const estData = parseEstimateData(estimate);
   if (isCommercialAutoEstimate(estimate) || isRodentGuaranteeOnlyEstimate(estimate, estData)) return null;
   const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
@@ -535,6 +535,7 @@ function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selecte
     serviceMode,
     selectedFrequency,
     serviceCadences,
+    ...(firstVisitService ? { firstVisitService } : {}),
   });
   if (!check.multiHourOfficeSchedule) return null;
   const durationFields = {
@@ -611,6 +612,7 @@ router.get('/:token/available-slots', async (req, res) => {
       serviceMode: opts.serviceMode,
       selectedFrequency: opts.selectedFrequency,
       serviceCadences: opts.serviceCadences,
+      firstVisitService: opts.firstVisitService,
       browse: true,
     });
     if (multiHourBrowse) return res.status(multiHourBrowse.status).json(multiHourBrowse.body);
@@ -794,6 +796,7 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res) => {
       serviceMode,
       selectedFrequency,
       serviceCadences: findServiceCadences,
+      ...parseFirstVisitServiceField(req.body && req.body.firstVisitService),
       browse: true,
     });
     if (multiHourFind) return res.status(multiHourFind.status).json(multiHourFind.body);
@@ -892,6 +895,7 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
       serviceMode: slotOpts.serviceMode,
       selectedFrequency: slotOpts.selectedFrequency,
       serviceCadences: slotOpts.serviceCadences,
+      firstVisitService: slotOpts.firstVisitService,
       browse: false,
     });
     if (multiHourReserve) return res.status(multiHourReserve.status).json(multiHourReserve.body);
@@ -915,6 +919,7 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
               serviceMode: resolveSlotServiceMode(row, requestedServiceMode),
               selectedFrequency: slotOpts.selectedFrequency,
               serviceCadences: slotOpts.serviceCadences,
+              firstVisitService: slotOpts.firstVisitService,
               browse: false,
             });
         },

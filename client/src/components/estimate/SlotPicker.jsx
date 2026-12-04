@@ -325,6 +325,7 @@ export default function SlotPicker({
     serviceMode,
     selectedFrequency,
     serviceCadences,
+    firstVisitService,
     refreshSignal,
     blocked,
     data,

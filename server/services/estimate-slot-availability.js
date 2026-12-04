@@ -1035,13 +1035,17 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
     || estimate.service_interest
     || (serviceMode === 'one_time' ? 'One-time service' : 'Estimate service');
 
+  const bookedServices = (!reservationServiceMix && serviceMode !== 'one_time' && primaryBookedService)
+    ? [primaryBookedService]
+    : services;
+
   return attachEstimateProfileSizing({
     serviceMode,
     selectedFrequency: normalizeFrequencyKey(selectedFrequency) || null,
     mosquitoCadence: mosquitoAxis || null,
     durationMinutes,
     serviceLabel,
-    services,
+    services: bookedServices,
     ...firstVisitFields,
     ...(reservationServiceMix ? { reservationServiceMix } : {}),
   }, estData);
@@ -3206,6 +3210,7 @@ async function findEstimateSlots(estimateId, userOpts = {}) {
       serviceMode: userOpts.serviceMode,
       selectedFrequency: userOpts.selectedFrequency,
       serviceCadences: userOpts.serviceCadences,
+      firstVisitService: userOpts.firstVisitService,
     }))) {
       maxDaysOut = seasonalMaxHorizonDays();
     }
@@ -3222,6 +3227,7 @@ async function findEstimateSlots(estimateId, userOpts = {}) {
     serviceMode: userOpts.serviceMode,
     selectedFrequency: userOpts.selectedFrequency,
     serviceCadences: userOpts.serviceCadences,
+    firstVisitService: userOpts.firstVisitService,
     dateFrom: when.dateFrom,
     dateTo: when.dateTo,
     timeOfDay: when.timeOfDay,
