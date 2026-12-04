@@ -73,6 +73,8 @@ function mergeCallRoutingConfig(value) {
     agentTimeoutSec: clampInt(c.agentTimeoutSec, 5, 30, d.agentTimeoutSec),
     spanishMenuEnabled: c.spanishMenuEnabled === true,
     spanishVoice: typeof c.spanishVoice === 'string' ? c.spanishVoice.trim().slice(0, 64) : '',
+    ...(c.daytimeOverflowSec !== undefined ? { daytimeOverflowSec: clampInt(c.daytimeOverflowSec, 12, 30, 18) } : {}),
+    ...(c.v2StagedPickup === false ? { v2StagedPickup: false } : {}),
   };
 }
 
@@ -82,12 +84,17 @@ function mergeCallRoutingConfig(value) {
  * so a settings-read failure can never block or misroute a live call.
  */
 async function getCallRoutingConfig(db) {
+  let cfg;
   try {
     const row = await db('system_settings').where({ key: CALL_ROUTING_CONFIG_KEY }).first();
-    return mergeCallRoutingConfig(row?.value);
+    cfg = mergeCallRoutingConfig(row?.value);
   } catch {
-    return mergeCallRoutingConfig(null);
+    cfg = mergeCallRoutingConfig(null);
   }
+  if (require('../config/feature-gates').voiceRealtimeV2Live()) {
+    cfg.ringTimeoutSec = require('./voice-agent/realtime-v2-callbacks').resolveStaffRingTimeoutSec(cfg);
+  }
+  return cfg;
 }
 
 module.exports = {

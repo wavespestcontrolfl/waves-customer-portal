@@ -28,10 +28,24 @@ const { etParts } = require('../utils/datetime-et');
 
 // Twilio DialCallStatus values that mean "no human took the call".
 const NO_ANSWER_STATUSES = new Set(['no-answer', 'busy', 'failed', 'canceled']);
+const DAYTIME_OVERFLOW_DEFAULT_SEC = 18;
+const DAYTIME_OVERFLOW_MIN_SEC = 12;
+const DAYTIME_OVERFLOW_MAX_SEC = 30;
 
 function isNoAnswerStatus(dialStatus) {
   if (!dialStatus) return false;
   return NO_ANSWER_STATUSES.has(String(dialStatus).toLowerCase());
+}
+
+function isAfterHoursOrWeekendET(now = new Date()) {
+  const { hour, dayOfWeek } = etParts(now);
+  return dayOfWeek === 0 || dayOfWeek === 6 || hour < 8 || hour >= 18;
+}
+
+function resolveStagedDaytimeOverflowSec(config = {}) {
+  const raw = Number(config?.daytimeOverflowSec ?? DAYTIME_OVERFLOW_DEFAULT_SEC);
+  if (!Number.isFinite(raw)) return DAYTIME_OVERFLOW_DEFAULT_SEC;
+  return Math.max(DAYTIME_OVERFLOW_MIN_SEC, Math.min(DAYTIME_OVERFLOW_MAX_SEC, Math.round(raw)));
 }
 
 /**
@@ -76,10 +90,11 @@ function isAnswerFirstScheduleActive(schedule, now = new Date()) {
  * @param {Date}    [args.now]              injectable clock for schedule evaluation.
  * @returns {{ action: 'normal'|'agent', reason: string }}
  */
-function decideVoiceRoute({ phase, gateEnabled, config, noHumanAnswered, dialStatus, now } = {}) {
+function decideVoiceRoute({ phase, gateEnabled, v2Enabled = undefined, config, noHumanAnswered, dialStatus, now } = {}) {
   if (!gateEnabled) return { action: 'normal', reason: 'gate_off' };
 
   const cfg = config && typeof config === 'object' ? config : {};
+  const v2On = v2Enabled === undefined ? Boolean(require('../config/feature-gates').voiceRealtimeV2Live()) : Boolean(v2Enabled);
 
   // Hard safety backstop: with no configured agent endpoint we can never hand a
   // live call to the agent, no matter what toggles say.
@@ -89,6 +104,12 @@ function decideVoiceRoute({ phase, gateEnabled, config, noHumanAnswered, dialSta
     if (cfg.aiAnswersFirst === true) return { action: 'agent', reason: 'answers_first_toggle' };
     if (isAnswerFirstScheduleActive(cfg.answerFirstSchedule, now)) {
       return { action: 'agent', reason: 'answers_first_schedule' };
+    }
+    if (v2On && cfg.v2StagedPickup !== false && isAfterHoursOrWeekendET(now)) {
+      return { action: 'agent', reason: 'v2_after_hours_instant_pickup' };
+    }
+    if (v2On) {
+      return { action: 'normal', reason: 'ring_staff_first', ringTimeoutSec: resolveStagedDaytimeOverflowSec(cfg) };
     }
     return { action: 'normal', reason: 'ring_staff_first' };
   }
@@ -112,4 +133,7 @@ function decideVoiceRoute({ phase, gateEnabled, config, noHumanAnswered, dialSta
   return { action: 'normal', reason: 'unknown_phase' };
 }
 
-module.exports = { decideVoiceRoute, isAnswerFirstScheduleActive, isNoAnswerStatus };
+module.exports = {
+  decideVoiceRoute, isAnswerFirstScheduleActive, isNoAnswerStatus,
+  isAfterHoursOrWeekendET, resolveStagedDaytimeOverflowSec,
+};

@@ -192,6 +192,8 @@ const RERING = [
     decision: 'expire: only a new unexpected booking crash on a confirmed call raises it again' },
   { emitter: 'termite-quote-rescue', files: ['services/termite-quote-rescue-alerts.js'], prefixes: ['termite-draft-stale:', 'termite-quote-hot-unfollowed:'], kind: 'periodic',
     decision: 'expire, capped: while a stale termite draft or unfollowed multi-view termite quote stays open, the daily sweep raises one fresh row (auto-closes on send/follow-up)' },
+  { emitter: 'voice-v2-callback-overdue', files: ['services/voice-agent/realtime-v2-callbacks.js'], prefixes: ['voice_v2_callback_overdue:'], kind: 'periodic',
+    decision: 'expire, capped: while an unfulfilled Realtime V2 staff callback stays past 30 business minutes, the 5-minute sweep raises one fresh row' },
 ];
 
 const parseMeta = (metadata) => {
