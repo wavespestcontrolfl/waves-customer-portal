@@ -1206,7 +1206,8 @@ async function buildUnpricedSeriesAlerts(params) {
 }
 
 function visitWithinPrepayWindow(lead, cand, _private) {
-  const toDay = _private?.dateOnly || ((d) => (d == null ? null : String(d).slice(0, 10)));
+  const { dateOnlyString } = require('../utils/date-only');
+  const toDay = _private?.dateOnly || dateOnlyString;
   const visitDay = toDay(lead.service_date);
   if (!visitDay) return true;
   const effectiveStart = _private?.effectiveFirstVisitDate || ((t) => toDay(t?.first_visit_date) || toDay(t?.term_start));

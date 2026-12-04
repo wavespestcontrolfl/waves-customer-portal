@@ -1367,11 +1367,12 @@ function termiteHotClosed(s) {
 // mid-day when the visit is gone, closed, moved off the conflict date, or cleared
 // of its arrival window, instead of waiting for the 4:10 AM dispatch run.
 function needsPersonConflictSettled(s) {
-  const conflictDate = String(s.meta?.scheduledDate || '').slice(0, 10);
-  if (!DATE_RE.test(conflictDate) || !s.refs?.visitId) return null;
+  const { dateOnlyString } = require('../utils/date-only');
+  const conflictDate = dateOnlyString(s.meta?.scheduledDate);
+  if (!DATE_RE.test(String(conflictDate || '')) || !s.refs?.visitId) return null;
   if (!s.visit) return 'Visit is gone';
   if (!['pending', 'confirmed'].includes(String(s.visit.status || ''))) return 'Visit is no longer pending or confirmed';
-  if (String(s.visit.service_date || '').slice(0, 10) !== conflictDate) return 'Visit moved off the conflict date';
+  if (dateOnlyString(s.visit.service_date) !== conflictDate) return 'Visit moved off the conflict date';
   if (s.visit.window_start == null) return 'Visit no longer has an arrival window';
   return null;
 }
