@@ -684,4 +684,85 @@ describe('admin-estimates product docs routes', () => {
     });
     expect(bindingMismatch.statusCode).toBe(409);
   });
+
+  test('inferred service line objects suggest matching categories even when service_interest is blank', async () => {
+    const bareEstimate = {
+      ...estimateRow,
+      service_interest: null,
+      estimate_data: {
+        engineResult: {
+          recurring: { services: [{ service: 'lawn', monthly: 110 }] },
+        },
+      },
+    };
+    const res = await listCatalogProductDocs(makeFakeDb(), bareEstimate);
+    const snapshot = res.products.find((p) => p.id === ID_SNAPSHOT);
+    const lesco = res.products.find((p) => p.id === ID_LESCO);
+    expect(snapshot.suggested).toBe(true);
+    expect(lesco.suggested).toBe(true);
+  });
+
+  test('fetchRemotePdf enforces wall-clock deadline even while stream drips bytes', async () => {
+    const trickleRequest = jest.fn((_urlObj, _opts, onResponse) => {
+      const req = new EventEmitter();
+      req.destroy = jest.fn((err) => {
+        if (err) process.nextTick(() => req.emit('error', err));
+      });
+      req.end = jest.fn(() => {
+        process.nextTick(() => {
+          const res = new EventEmitter();
+          res.statusCode = 200;
+          res.headers = {};
+          res.destroy = jest.fn();
+          onResponse(res);
+          res.emit('data', Buffer.from('%PDF-1.4\n'));
+        });
+      });
+      return req;
+    });
+    const publicLookup = jest.fn(async () => [{ address: '93.184.216.34', family: 4 }]);
+    await expect(_private.fetchRemotePdf(
+      'https://assets.syngentapmp.com/pdf/labels/termidor-sc-label.pdf',
+      { requestImpl: trickleRequest, lookupImpl: publicLookup, timeoutMs: 25 },
+    )).rejects.toThrow(/deadline/i);
+  });
+
+  test('retrying completed send returns saved receipt even if catalog item was deactivated or gate disabled, and omits attachedProductDocs when not freshly accepted', async () => {
+    const selection = [{ productId: ID_LESCO, docType: 'label' }];
+    const first = await invokeRoute('/:id/send', 'post', {
+      sendMethod: 'email',
+      idempotencyKey: 'replay-after-deactivate',
+      productDocs: selection,
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.body.channels.email.attachedProductDocs).toHaveLength(1);
+
+    catalogRows[1].active = false;
+    process.env.GATE_ESTIMATE_PRODUCT_DOCS = 'false';
+    const replay = await invokeRoute('/:id/send', 'post', {
+      sendMethod: 'email',
+      idempotencyKey: 'replay-after-deactivate',
+      productDocs: selection,
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.replayed).toBe(true);
+    expect(replay.body.channels.email.attachedProductDocs).toHaveLength(1);
+
+    delete process.env.GATE_ESTIMATE_PRODUCT_DOCS;
+    catalogRows[1].active = true;
+    estimateRow.status = 'draft';
+    emailLibrary.sendTemplate.mockResolvedValueOnce({
+      sent: true,
+      providerAttempted: false,
+      providerAccepted: false,
+      message: { provider_message_id: 'deduped-earlier' },
+    });
+    const deduped = await invokeRoute('/:id/send', 'post', {
+      sendMethod: 'email',
+      idempotencyKey: 'deduped-email-send',
+      productDocs: selection,
+    });
+    expect(deduped.statusCode).toBe(200);
+    expect(deduped.body.channels.email).not.toHaveProperty('attachedProductDocs');
+  });
 });

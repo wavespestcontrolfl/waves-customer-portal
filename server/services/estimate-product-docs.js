@@ -4,7 +4,7 @@ const dns = require('dns');
 const https = require('https');
 const net = require('net');
 const { estimateProductDocsLive } = require('../config/feature-gates');
-const { inferEstimateServiceLines } = require('./estimate-service-lines');
+const { inferEstimateServiceLines, SERVICE_LINE_LABELS } = require('./estimate-service-lines');
 const { matchServiceProtocol } = require('./protocol-matcher');
 const protocols = require('../config/protocols.json');
 
@@ -187,21 +187,37 @@ function collectLabelCategories(labels, hints) {
   }
 }
 
-function collectEstimateHints(estimate) {
-  const hints = { productNames: new Set(), categories: new Set() };
-  if (!estimate || typeof estimate !== 'object') return hints;
-  const data = parseEstimateJson(estimate.estimate_data);
-  collectPreSlabProductHints(data, hints);
-  collectLineItemHints(data, hints);
+function inferredServiceInfo(estimate) {
   let lines = [];
   try {
     lines = inferEstimateServiceLines(estimate) || [];
   } catch {
     lines = [];
   }
-  const labels = new Set([...lines, estimate.service_interest].filter(Boolean));
+  const labels = [];
+  const keys = [];
+  for (const entry of lines) {
+    if (typeof entry === 'string' && entry) labels.push(entry);
+    else if (entry && typeof entry === 'object') {
+      const label = entry.summaryLabel || entry.label || SERVICE_LINE_LABELS[entry.key];
+      if (label) labels.push(label);
+      if (entry.key && entry.key !== 'unknown') keys.push(entry.key);
+    }
+  }
+  return { labels, keys };
+}
+
+function collectEstimateHints(estimate) {
+  const hints = { productNames: new Set(), categories: new Set() };
+  if (!estimate || typeof estimate !== 'object') return hints;
+  const data = parseEstimateJson(estimate.estimate_data);
+  collectPreSlabProductHints(data, hints);
+  collectLineItemHints(data, hints);
+  const inferred = inferredServiceInfo(estimate);
+  const labels = new Set([...inferred.labels, estimate.service_interest].filter(Boolean));
   for (const label of labels) collectProtocolHintsForLine(String(label), hints);
-  for (const key of Array.isArray(estimate.serviceKeys) ? estimate.serviceKeys : []) {
+  const keys = [...inferred.keys, ...(Array.isArray(estimate.serviceKeys) ? estimate.serviceKeys : [])];
+  for (const key of keys) {
     for (const cat of SERVICE_KEY_TO_CATEGORIES[key] || []) hints.categories.add(cat);
   }
   collectLabelCategories(labels, hints);
@@ -354,18 +370,23 @@ async function resolveAndPinHost(hostname, lookupImpl) {
   return { address: first.address, family: first.family || net.isIP(first.address) || 4 };
 }
 
-function requestRemoteOnce(urlObj, hostname, pinned, { requestImpl, maxBytes }) {
+function requestRemoteOnce(urlObj, hostname, pinned, { requestImpl, maxBytes, deadlineMs }) {
   const reqFn = requestImpl || https.request;
+  const remainingMs = deadlineMs - Date.now();
+  if (remainingMs <= 0) return Promise.reject(new Error('Product document fetch exceeded total timeout deadline.'));
   return new Promise((resolve, reject) => {
     let settled = false;
-    const fail = (err) => {
+    let activeRes = null;
+    const finish = (cb) => {
       if (settled) return;
       settled = true;
-      reject(err);
+      clearTimeout(deadlineTimer);
+      cb();
     };
+    const fail = (err) => finish(() => reject(err));
     const req = reqFn(urlObj, {
       method: 'GET',
-      timeout: FETCH_TIMEOUT_MS,
+      timeout: remainingMs,
       servername: hostname,
       headers: {
         Accept: 'application/pdf,*/*;q=0.8',
@@ -375,12 +396,12 @@ function requestRemoteOnce(urlObj, hostname, pinned, { requestImpl, maxBytes }) 
         ? cb(null, [{ address: pinned.address, family: pinned.family }])
         : cb(null, pinned.address, pinned.family)),
     }, (res) => {
+      activeRes = res;
       const status = Number(res.statusCode || 0);
       if (status >= 300 && status < 400) {
         const location = res.headers?.location || null;
         res.destroy();
-        settled = true;
-        resolve({ statusCode: status, redirectLocation: location, buffer: null });
+        finish(() => resolve({ statusCode: status, redirectLocation: location, buffer: null }));
         return;
       }
       const chunks = [];
@@ -396,28 +417,31 @@ function requestRemoteOnce(urlObj, hostname, pinned, { requestImpl, maxBytes }) 
         }
         chunks.push(bufChunk);
       });
-      res.on('end', () => {
-        if (settled) return;
-        settled = true;
-        resolve({ statusCode: status, redirectLocation: null, buffer: Buffer.concat(chunks) });
-      });
+      res.on('end', () => finish(() => resolve({ statusCode: status, redirectLocation: null, buffer: Buffer.concat(chunks) })));
       res.on('error', fail);
     });
-    req.on('timeout', () => {
-      req.destroy(new Error('Product document fetch timed out.'));
-    });
+    const deadlineTimer = setTimeout(() => {
+      const err = new Error('Product document fetch exceeded total timeout deadline.');
+      if (activeRes) activeRes.destroy();
+      req.destroy(err);
+      fail(err);
+    }, remainingMs);
+    if (typeof deadlineTimer.unref === 'function') deadlineTimer.unref();
+    req.on('timeout', () => req.destroy(new Error('Product document fetch timed out.')));
     req.on('error', fail);
     req.end();
   });
 }
 
-async function fetchRemotePdf(rawUrl, { requestImpl, lookupImpl, maxBytes = MAX_SINGLE_DOC_BYTES } = {}) {
+async function fetchRemotePdf(rawUrl, { requestImpl, lookupImpl, maxBytes = MAX_SINGLE_DOC_BYTES, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  const deadlineMs = Date.now() + timeoutMs;
   let currentUrl = rawUrl;
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    if (Date.now() >= deadlineMs) throw new Error('Product document fetch exceeded total timeout deadline.');
     const check = validateRemoteUrl(currentUrl);
     if (!check.ok) throw new Error(check.error);
     const pinned = await resolveAndPinHost(check.hostname, lookupImpl);
-    const response = await requestRemoteOnce(check.url, check.hostname, pinned, { requestImpl, maxBytes });
+    const response = await requestRemoteOnce(check.url, check.hostname, pinned, { requestImpl, maxBytes, deadlineMs });
     if (response.redirectLocation) {
       if (hop === MAX_REDIRECT_HOPS) throw new Error('Product document exceeded maximum redirect hops.');
       currentUrl = new URL(response.redirectLocation, check.url).toString();
@@ -529,6 +553,7 @@ module.exports = {
   MAX_REDIRECT_HOPS,
   FETCH_TIMEOUT_MS,
   listCatalogProductDocs,
+  parseSelectionShapes,
   validateProductDocsSelection,
   fetchProductDocAttachments,
   _private: {

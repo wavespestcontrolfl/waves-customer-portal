@@ -683,6 +683,13 @@ function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKe
   return null;
 }
 
+function parseProductDocsBinding(rawProductDocs) {
+  const { parseSelectionShapes } = require('../services/estimate-product-docs');
+  const parsed = parseSelectionShapes(rawProductDocs);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  return { ok: true, items: parsed.entries.map(({ productId, docType }) => ({ productId, docType })) };
+}
+
 async function resolveProductDocsForHandler(rawProductDocs, sendMethod, customerEmail) {
   const hasNonEmptyInput = rawProductDocs != null && !(Array.isArray(rawProductDocs) && rawProductDocs.length === 0);
   if (!hasNonEmptyInput) return { ok: true, items: [] };
@@ -2047,12 +2054,9 @@ async function sendEstimateHandler(req, res, next) {
       sendMethod,
       customerEmail: estimate.customer_email,
     });
-    const productDocsResult = await resolveProductDocsForHandler(req.body?.productDocs, sendMethod, estimate.customer_email);
-    if (!productDocsResult.ok) {
-      return res.status(productDocsResult.status).json({ error: productDocsResult.error, code: productDocsResult.code });
-    }
-    const productDocs = productDocsResult.items;
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(productDocs.length ? [{ productDocs }] : []), ...ccBinding]);
+    const parsedDocsBinding = parseProductDocsBinding(req.body?.productDocs);
+    const bindingDocs = parsedDocsBinding.ok ? parsedDocsBinding.items : [];
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2068,6 +2072,11 @@ async function sendEstimateHandler(req, res, next) {
       if (receipt) return res.status(receipt.sent || receipt.scheduled ? 200 : 422).json({ ...receipt, replayed: true });
       return res.status(409).json({ error: 'The earlier send may have reached a provider. Check its channel outcome before starting a new send.', code: 'SEND_OUTCOME_UNCERTAIN', channels: previousAttempt.channels || {} });
     }
+    const productDocsResult = await resolveProductDocsForHandler(req.body?.productDocs, sendMethod, estimate.customer_email);
+    if (!productDocsResult.ok) {
+      return res.status(productDocsResult.status).json({ error: productDocsResult.error, code: productDocsResult.code });
+    }
+    const productDocs = productDocsResult.items;
     if ((Array.isArray(attempts) ? attempts : []).some((entry) => entry.startedAt && !entry.result) && req.body?.acknowledgeUncertainSend !== true) {
       return res.status(409).json({ error: 'An earlier send has an uncertain outcome. Check delivery records before authorizing a deliberate resend.', code: 'SEND_OUTCOME_UNCERTAIN' });
     }
@@ -3928,7 +3937,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
                 providerAttempted: result.providerAttempted,
                 providerAccepted: result.providerAccepted,
                 provider: result.template || result.provider || 'email',
-                ...(preBuiltProductDocs.summary.length ? { attachedProductDocs: preBuiltProductDocs.summary } : {}),
+                ...(result.providerAccepted === true && preBuiltProductDocs.summary.length ? { attachedProductDocs: preBuiltProductDocs.summary } : {}),
                 ...ccSpread(result.cc),
               }
             : { ok: false, error: result.error || 'Email send failed' };
