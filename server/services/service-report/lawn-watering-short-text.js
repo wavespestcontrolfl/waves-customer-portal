@@ -36,7 +36,9 @@ const EARLY_MORNING_START = '00:01';
 const EARLY_MORNING_END = '04:00';
 const SIX_AM_PHRASE = 'morning at 6 AM';
 const SIX_AM_START = '06:00';
-const MIN_SIX_AM_RUN_MINUTES = 120;
+// Four-hour morning run floor (06:00-10:00), symmetric with the 4-hour 00:01-04:00 order window
+// and matching SWFWMD's permanent 10 AM morning cutoff so multi-zone runs finish inside verified hours.
+const MIN_SIX_AM_RUN_MINUTES = 240;
 const MAX_WEEKDAY_OFFSET = 6;
 
 const ascii = (text) => text.replace(/’/g, "'").replace(/½/g, '1/2').replace(/¼/g, '1/4').replace(/¾/g, '3/4');
@@ -155,7 +157,7 @@ function hhmmAfterSixAm(minutes) {
  * weekday and keeps the deadline wording) to find the first lawful morning window that starts
  * at or after `max(holdUntil || completedAt, nowMs)`, fits the prescribed cycle duration, and
  * finishes by `waterInBy`.
- *   - Under a policy that allows 06:00 through max(08:00, 06:00 + prescribed cycle) (or explicit
+ *   - Under a policy that allows 06:00 through max(10:00, 06:00 + prescribed cycle) (or explicit
  *     noHourRestriction): `<Day> morning at 6 AM`.
  *   - Under a water-shortage order allowing 12:01-4:00 AM (e.g. SWFWMD Modified Phase III) whose
  *     elapsed span fits the prescribed cycle: `<Day> morning between 12:01 and 4 AM`.

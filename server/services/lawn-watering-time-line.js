@@ -42,14 +42,15 @@ function isOrderShape(windows) {
 }
 
 // Shared policy classifier for after-visit morning watering texts (owner 2026-12-03):
-// requires a positive watering-day allowance (same guard as wateringTimeLine), then returns
-// 'morning_6am' when 06:00 through max('08:00', minEnd) is allowed (or explicit noHourRestriction),
-// 'early_morning_order' when 6 AM is not allowed but the 12:01-4 AM order window is, else null.
-function afterVisitMorningWindowKind(policy, { minEnd = '08:00' } = {}) {
+// requires a positive watering-day allowance (same guard as wateringTimeLine) and fails closed
+// when allowedHours was malformed, then returns 'morning_6am' when 06:00 through max('10:00', minEnd)
+// is allowed (matching SWFWMD's 10 AM cutoff and the 4-hour overnight window) or explicit
+// noHourRestriction, 'early_morning_order' when 6 AM is not allowed but 12:01-4 AM is, else null.
+function afterVisitMorningWindowKind(policy, { minEnd = '10:00' } = {}) {
   const days = Number(policy?.maxDaysPerWeek);
-  if (!(days > 0)) return null;
+  if (!(days > 0) || policy?.allowedHoursMalformed === true) return null;
   const windows = Array.isArray(policy.allowedHours) ? policy.allowedHours : null;
-  const requiredEnd = typeof minEnd === 'string' && minEnd >= '08:00' ? minEnd : '08:00';
+  const requiredEnd = typeof minEnd === 'string' && minEnd >= '10:00' ? minEnd : '10:00';
   const sixAmOk = windows
     ? windows.some((w) => w.start <= '06:00' && w.end >= requiredEnd)
     : policy.noHourRestriction === true;
@@ -60,7 +61,7 @@ function afterVisitMorningWindowKind(policy, { minEnd = '08:00' } = {}) {
 
 function wateringTimeLine(policy) {
   const days = Number(policy?.maxDaysPerWeek);
-  if (!(days > 0)) return '';
+  if (!(days > 0) || policy?.allowedHoursMalformed === true) return '';
   const windows = Array.isArray(policy.allowedHours) ? policy.allowedHours : null;
   const morningOk = windows ? windows.some(coversMorning) : policy.noHourRestriction === true;
   if (morningOk) return days === 1 ? MORNING_LINE_ONE_DAY : MORNING_LINE;

@@ -879,7 +879,7 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
   test('gate on with no hour restriction or 6 AM allowed hours: names 6 AM morning', async () => {
     process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({ ...ORDER, allowedHours: undefined, noHourRestriction: true });
     expect((await send()).body).toBe(`Lawn watering: ${SIX_AM_MORNING}`);
-    process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({ ...ORDER, allowedHours: [{ start: '05:00', end: '09:00' }] });
+    process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({ ...ORDER, allowedHours: [{ start: '00:00', end: '10:00' }] });
     expect((await send()).body).toBe(`Lawn watering: ${SIX_AM_MORNING}`);
   });
 
@@ -960,6 +960,7 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
   test.each([
     ['no policy in force (expired)', { ...ORDER, expiresOn: '2026-11-01' }],
     ['a zero-day watering ban even with noHourRestriction', { ...ORDER, maxDaysPerWeek: 0, allowedHours: undefined, noHourRestriction: true }],
+    ['malformed allowedHours even with noHourRestriction', { ...ORDER, allowedHours: 'bad', noHourRestriction: true }],
     ['a county the order does not cover', { ...ORDER, coverage: { counties: ['Sarasota'], partial: [] } }],
     ['an order with only evening hours', { ...ORDER, allowedHours: [{ start: '20:00', end: '23:59' }] }],
     ['no allowedHours and noHourRestriction false', { ...ORDER, allowedHours: undefined, noHourRestriction: false }],

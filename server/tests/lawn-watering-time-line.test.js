@@ -106,17 +106,19 @@ describe('afterVisitMorningWindowKind: shared morning classifier', () => {
     expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '00:00', end: '04:00' }] }))).toBe('early_morning_order');
   });
 
-  test('classifies 06:00-08:00+ windows (respecting minEnd) or noHourRestriction as morning_6am', () => {
-    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '09:00' }] }))).toBe('morning_6am');
-    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '08:00' }] }))).toBe('morning_6am');
-    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '08:00' }] }), { minEnd: '08:30' })).toBeNull();
-    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '09:00' }] }), { minEnd: '08:30' })).toBe('morning_6am');
+  test('classifies 06:00-10:00+ windows (respecting minEnd) or noHourRestriction as morning_6am', () => {
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '00:00', end: '10:00' }] }))).toBe('morning_6am');
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '10:00' }] }))).toBe('morning_6am');
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '10:00' }] }), { minEnd: '10:30' })).toBeNull();
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '11:00' }] }), { minEnd: '10:30' })).toBe('morning_6am');
     expect(afterVisitMorningWindowKind({ maxDaysPerWeek: 2, allowedHours: null, noHourRestriction: true })).toBe('morning_6am');
   });
 
-  test('zero-day, negative, or missing maxDaysPerWeek returns null even with noHourRestriction', () => {
+  test('zero-day, negative, malformed allowedHours, or missing maxDaysPerWeek returns null even with noHourRestriction', () => {
     expect(afterVisitMorningWindowKind(policy({ maxDaysPerWeek: 0 }))).toBeNull();
     expect(afterVisitMorningWindowKind({ maxDaysPerWeek: 0, allowedHours: null, noHourRestriction: true })).toBeNull();
+    expect(afterVisitMorningWindowKind({ maxDaysPerWeek: 2, allowedHours: null, allowedHoursMalformed: true, noHourRestriction: true })).toBeNull();
+    expect(wateringTimeLine({ maxDaysPerWeek: 2, allowedHours: null, allowedHoursMalformed: true, noHourRestriction: true })).toBe('');
     expect(afterVisitMorningWindowKind(policy({ maxDaysPerWeek: -1 }))).toBeNull();
     expect(afterVisitMorningWindowKind({ allowedHours: null, noHourRestriction: true })).toBeNull();
   });
@@ -124,8 +126,8 @@ describe('afterVisitMorningWindowKind: shared morning classifier', () => {
   test('evening-only, missing, or too-short morning windows return null', () => {
     expect(afterVisitMorningWindowKind(null)).toBeNull();
     expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '20:00', end: '23:59' }] }))).toBeNull();
-    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '07:00' }] }))).toBeNull();
-    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '07:59' }] }))).toBeNull();
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '08:00' }] }))).toBeNull();
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '09:59' }] }))).toBeNull();
     expect(afterVisitMorningWindowKind({ maxDaysPerWeek: 1, allowedHours: null, noHourRestriction: false })).toBeNull();
   });
 });

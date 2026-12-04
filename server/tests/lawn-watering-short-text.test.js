@@ -190,7 +190,7 @@ describe('shortWateringText with the morning window', () => {
 describe('morningWindowPhrase', () => {
   const et = (s) => parseETDateTime(s).toISOString();
   const PHASE_III = Object.freeze({ maxDaysPerWeek: 1, allowedHours: [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }], noHourRestriction: false });
-  const SIX_AM_POLICY = Object.freeze({ maxDaysPerWeek: 2, allowedHours: [{ start: '05:00', end: '09:00' }, { start: '20:00', end: '23:59' }], noHourRestriction: false });
+  const SIX_AM_POLICY = Object.freeze({ maxDaysPerWeek: 2, allowedHours: [{ start: '00:00', end: '10:00' }, { start: '16:00', end: '23:59' }], noHourRestriction: false });
   const NO_HOUR_RESTRICTION = Object.freeze({ maxDaysPerWeek: 2, allowedHours: null, noHourRestriction: true });
   const inPhaseIII = () => PHASE_III;
   const inSixAm = () => SIX_AM_POLICY;
@@ -206,22 +206,21 @@ describe('morningWindowPhrase', () => {
     expect(morningWindowPhrase(at('2026-12-03T14:04', '2026-12-05T15:00', '2026-12-04T15:00'), inPhaseIII)).toBe('Sat morning between 12:01 and 4 AM');
   });
 
-  test('when 6 AM is allowed (06:00-08:00+ or noHourRestriction) and the prescribed cycle fits, picks "<Day> morning at 6 AM"', () => {
+  test('when 6 AM is allowed (06:00-10:00+ or noHourRestriction) and the run fits, picks "<Day> morning at 6 AM"', () => {
     expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00'), inSixAm)).toBe('Fri morning at 6 AM');
     expect(morningWindowPhrase(at('2026-12-03T14:04', '2026-12-05T15:00', '2026-12-04T15:00'), inUnrestricted)).toBe('Sat morning at 6 AM');
-    // Policy ending at 08:00 fits an 80-minute rotor zone starting at 6 AM
-    const toEight = () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '06:00', end: '08:00' }], noHourRestriction: false });
-    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T08:00', null, { minutes: { rotor: 80 } }), toEight)).toBe('Fri morning at 6 AM');
-    // Policy ending at 07:00 cannot fit the 2-hour 6 AM floor (or an 80-min rotor zone) -> falls back to deadline wording
-    const toSeven = () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '06:00', end: '07:00' }], noHourRestriction: false });
-    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { rotor: 80 } }), toSeven)).toBeNull();
-    // Deadline before 08:00 (or before 6 AM + prescribed cycle) falls back to deadline wording
-    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T07:30'), inSixAm)).toBeNull();
-    // Prescribed cycle longer than the 06:00-08:00 policy window (e.g. 150 min) falls back to deadline wording,
-    // while a wider 00:00-10:00 window accepts it
-    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { measured: 150 } }), toEight)).toBeNull();
+    // Policy covering 06:00-10:00 (SWFWMD Year-Round 10 AM cutoff) fits multi-zone rotor runs starting at 6 AM
     const toTen = () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '00:00', end: '10:00' }], noHourRestriction: false });
-    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { measured: 150 } }), toTen)).toBe('Fri morning at 6 AM');
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T10:00', null, { minutes: { rotor: 80 } }), toTen)).toBe('Fri morning at 6 AM');
+    // Narrow 06:00-08:00 policy cannot guarantee multi-zone rotor runs finish before 8 AM -> falls back to deadline wording
+    const toEight = () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '06:00', end: '08:00' }], noHourRestriction: false });
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { rotor: 80 } }), toEight)).toBeNull();
+    // Deadline before 10:00 (less than the 4-hour 6 AM run floor) falls back to deadline wording
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T09:30'), inSixAm)).toBeNull();
+    // Prescribed cycle longer than the 4-hour 06:00-10:00 window (e.g. 250 min) falls back unless wider window allows it
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { measured: 250 } }), toTen)).toBeNull();
+    const toEleven = () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '00:00', end: '11:00' }], noHourRestriction: false });
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { measured: 250 } }), toEleven)).toBe('Fri morning at 6 AM');
     // On DST spring-forward (2027-03-14), 00:01-04:00 is only 179 elapsed minutes: a 180-min cycle does not fit
     expect(morningWindowPhrase(at('2027-03-13T14:00', '2027-03-14T14:00', null, { minutes: { measured: 180 } }), inPhaseIII)).toBeNull();
     expect(morningWindowPhrase(at('2027-03-13T14:00', '2027-03-14T14:00', null, { minutes: { measured: 179 } }), inPhaseIII)).toBe('Sun morning between 12:01 and 4 AM');
@@ -256,11 +255,12 @@ describe('morningWindowPhrase', () => {
   test.each([
     ['no policy', () => null],
     ['zero-day watering ban', () => ({ maxDaysPerWeek: 0, allowedHours: null, noHourRestriction: true })],
+    ['malformed allowedHours even with noHourRestriction', () => ({ maxDaysPerWeek: 2, allowedHours: null, allowedHoursMalformed: true, noHourRestriction: true })],
     ['no hours on the policy', () => ({ maxDaysPerWeek: 1, allowedHours: null, noHourRestriction: false })],
     ['evening window only (never recommended)', () => ({ maxDaysPerWeek: 1, allowedHours: [{ start: '20:00', end: '23:59' }], noHourRestriction: false })],
     ['overnight window that ends early', () => ({ maxDaysPerWeek: 1, allowedHours: [{ start: '00:01', end: '03:30' }], noHourRestriction: false })],
     ['overnight window that starts late', () => ({ maxDaysPerWeek: 1, allowedHours: [{ start: '01:00', end: '04:00' }], noHourRestriction: false })],
-    ['morning window that ends before 8 AM', () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '05:00', end: '07:59' }], noHourRestriction: false })],
+    ['morning window that ends before 10 AM', () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '05:00', end: '09:59' }], noHourRestriction: false })],
   ])('%s returns null', (_name, policyAt) => {
     expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00'), policyAt)).toBeNull();
   });
