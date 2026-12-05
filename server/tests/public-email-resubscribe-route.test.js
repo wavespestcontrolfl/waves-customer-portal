@@ -316,4 +316,33 @@ describe('the early guard ahead of the global /api limiter and the body parsers'
       expectPrivacy(res);
     });
   });
+
+  test('an undecodable path segment returns the generic 404 expired response with privacy headers on GET and POST, never 500 or 429', async () => {
+    await withStack({ exhaustedLimiter: true }, async (url) => {
+      const badUrl = url.replace(TOKEN, '%E0%A4%A');
+      const getRes = await fetch(badUrl);
+      expect(getRes.status).toBe(404);
+      expectPrivacy(getRes);
+      expect(await getRes.text()).toContain('This link has expired or was already used.');
+
+      const formRes = await fetch(badUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: '',
+      });
+      expect(formRes.status).toBe(404);
+      expectPrivacy(formRes);
+      expect(await formRes.text()).toContain('This link has expired or was already used.');
+
+      const jsonRes = await fetch(badUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(jsonRes.status).toBe(404);
+      expectPrivacy(jsonRes);
+      expect(await jsonRes.json()).toEqual({ success: false, state: 'expired' });
+    });
+    expect(db).not.toHaveBeenCalled();
+  });
 });

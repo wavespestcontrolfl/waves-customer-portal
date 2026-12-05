@@ -56,12 +56,21 @@ function expired(req, res) {
   return page(res, 404, PAGE.expiredHeading, para(PAGE.expiredBody));
 }
 
-// Privacy headers on every answer. server/index.js mounts this SAME guard ahead of
-// the global /api limiter and the body parsers, so every answer (429s and parser 400s
-// included) carries the privacy headers. The router runs it again (harmless) so a mount
-// without the early guard keeps the contract.
+// Privacy headers on every answer, plus fail-closed generic 404 on undecodable path
+// segments before Express param decoding. server/index.js mounts this SAME guard ahead of
+// the global /api limiter and the body parsers, so every answer (429s, parser 400s, and
+// invalid percent-encoding included) carries the privacy headers and never leaks raw tokens
+// to the error logger. The router runs it again (harmless) so a mount without the early
+// guard keeps the contract.
 function preParserGuard(req, res, next) {
-  privacyHeaders(req, res, next);
+  privacyHeaders(req, res, () => {
+    try {
+      decodeURIComponent(req.path);
+    } catch {
+      return expired(req, res);
+    }
+    return next();
+  });
 }
 
 router.use(preParserGuard);
