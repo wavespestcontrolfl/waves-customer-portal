@@ -1,6 +1,6 @@
 'use strict';
 
-// The one email behind GATE_PORTAL_EMAIL_RESUBSCRIBE: "Turn Waves emails back on?".
+// The "Turn Waves emails back on?" confirmation email.
 // Sent to a holder's own address after they ask in the app (services/email-resubscribe.js
 // requestResubscribeEmail). The button opens GET /api/public/email-resubscribe/:token,
 // a read-only page; only the page's POST undoes the block.

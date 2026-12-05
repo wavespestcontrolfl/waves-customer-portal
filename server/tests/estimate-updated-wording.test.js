@@ -1,4 +1,4 @@
-// GATE_ESTIMATE_UPDATED_WORDING (owner 2026-11-04 "updated"): which sends count as a corrected estimate.
+// Owner 2026-11-04 "updated": which sends count as a corrected estimate.
 const wording = require('../services/estimate-updated-wording');
 
 const SCOPE = { lines: [{ name: 'Synthetic pest service', cadence: 'quarterly' }], address: 'Synthetic street', property: null };
@@ -99,21 +99,5 @@ describe('updatedEmailTemplateUsable', () => {
     expect(wording.updatedEmailTemplateUsable({ template: { status: 'disabled' }, activeVersion: { id: 'v' } })).toBe(false);
     expect(wording.updatedEmailTemplateUsable({ template: { status: 'active' }, activeVersion: null })).toBe(false);
     expect(wording.updatedEmailTemplateUsable(null)).toBe(false);
-  });
-});
-
-describe('updatedWordingLive', () => {
-  const before = process.env.GATE_ESTIMATE_UPDATED_WORDING;
-  afterEach(() => {
-    if (before === undefined) delete process.env.GATE_ESTIMATE_UPDATED_WORDING;
-    else process.env.GATE_ESTIMATE_UPDATED_WORDING = before;
-  });
-  test('reads the gate at call time, strict true only', () => {
-    process.env.GATE_ESTIMATE_UPDATED_WORDING = 'true';
-    expect(wording.updatedWordingLive()).toBe(true);
-    process.env.GATE_ESTIMATE_UPDATED_WORDING = '1';
-    expect(wording.updatedWordingLive()).toBe(false);
-    delete process.env.GATE_ESTIMATE_UPDATED_WORDING;
-    expect(wording.updatedWordingLive()).toBe(false);
   });
 });

@@ -6,7 +6,7 @@ const db = require('../models/db');
 const { accountPropertyIds, resolvePrimaryProfileId, appPropertyScopeEnabled, accountSavedProperties } = require('../services/account-properties');
 const PropertyTexts = require('../services/property-notification-prefs');
 const rateLimit = require('express-rate-limit');
-const { gateEnvValue, portalEmailResubscribeLive } = require('../config/feature-gates');
+const { gateEnvValue } = require('../config/feature-gates');
 const { authenticate } = require('../middleware/auth');
 const logger = require('../services/logger');
 const AccountMembershipEmail = require('../services/account-membership-email');
@@ -562,17 +562,17 @@ async function ensurePrefs(customerId) {
 }
 
 
-// GATE_PORTAL_EMAIL_RESUBSCRIBE: the holder's own address on file, for the "Turn emails
-// back on" flow. The app never releases an unsubscribe itself: it can only ask for one
-// confirmation email to this address (POST /email-resubscribe below). Contacts are out.
+// The holder's own address on file, for the "Turn emails back on" flow. The app never
+// releases an unsubscribe itself: it can only ask for one confirmation email to this
+// address (POST /email-resubscribe below). Contacts are out.
 async function holderEmailForResubscribe(customerId) {
   const row = await db('customers').where({ id: customerId }).first('email', 'first_name');
   return deliverableEmail(row?.email) ? { email: String(row.email).trim(), firstName: row.first_name || '' } : null;
 }
 
-// Gate off, a contact session, or no deliverable address: the field is absent.
+// A contact session, or no deliverable address: the field is absent.
 async function emailResubscribeField(req) {
-  if (!portalEmailResubscribeLive() || req.contactSession) return null;
+  if (req.contactSession) return null;
   try {
     const holder = await holderEmailForResubscribe(req.customerId);
     return holder ? await require('../services/email-resubscribe').resubscribeStatus(holder.email, { dbh: db }) : null;
@@ -752,7 +752,7 @@ router.get('/preferences', async (req, res, next) => {
 });
 
 // =========================================================================
-// POST /api/notifications/email-resubscribe — GATE_PORTAL_EMAIL_RESUBSCRIBE
+// POST /api/notifications/email-resubscribe
 // The account holder asks for ONE "Turn Waves emails back on?" email to their own
 // address on file. Only a click on its button (public-email-resubscribe.js) undoes
 // the unsubscribe. Answers { state: 'not_paused' | 'sent' | 'failed' }; 'sent' carries
@@ -768,7 +768,6 @@ const emailResubscribeLimiter = rateLimit({
 });
 
 router.post('/email-resubscribe', (req, res, next) => {
-  if (!portalEmailResubscribeLive()) return res.status(404).json({ state: 'off' });
   if (req.contactSession) return res.status(403).json({ error: 'Account holders only', code: 'HOLDER_SESSION_ONLY' });
   return next();
 }, emailResubscribeLimiter, async (req, res, next) => {

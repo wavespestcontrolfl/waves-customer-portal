@@ -1258,9 +1258,8 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   if (delivered) {
     Object.assign(sendSnapshot, scopeRevision(sendSnapshot, await deliveryScopeOf(estimate), deliveredAt || snapshotAt));
     // The prices this delivery carried (the totals and a digest of every line's price), beside its scope:
-    // GATE_ESTIMATE_UPDATED_WORDING's witness that a later send with other prices is a corrected quote. Stamped on
-    // every delivery, gate on or off, so a quote delivered before the flip still counts; a suppressed attempt carries
-    // the prior stamp forward like the scope.
+    // the witness that a later send with other prices is a corrected quote. Stamped on every delivery; a
+    // suppressed attempt carries the prior stamp forward like the scope.
     sendSnapshot.priced = updatedWording.pricedContent(estimate);
   }
 
@@ -1321,7 +1320,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
 const PROPOSAL_FALLBACK_NOTE = `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`;
 const proposalFallbackIntro = (firstName) => `Hi ${firstName}, thank you for calling Waves Pest Control. Your proposal is attached as a PDF, and you can also open it online.`;
 
-// updated (GATE_ESTIMATE_UPDATED_WORDING): the same email for a corrected estimate, saying it is the updated one.
+// Updated-estimate wording: the same email for a corrected estimate, saying it is the updated one.
 // A proposal never takes it (it keeps its own copy).
 function escEmailHtml(s) {
   if (s == null) return '';
@@ -1423,11 +1422,11 @@ function estimateSmsTemplate(estimate) {
   return { key: 'estimate_sent', vars: {} };
 }
 
-// GATE_ESTIMATE_UPDATED_WORDING: true when this send re-delivers an estimate whose priced lines, address or prices
-// changed since the customer last received it (services/estimate-updated-wording.js). A grouped send judges the row
-// it is called with (no live group sends since September). Any failure reads as the normal wording.
+// True when this send re-delivers an estimate whose priced lines, address or prices changed since the
+// customer last received it (services/estimate-updated-wording.js). A grouped send judges the row it
+// is called with (no live group sends since September). Any failure reads as the normal wording.
 async function updatedWordingFor(estimate, proposalMode) {
-  if (proposalMode || !updatedWording.updatedWordingLive()) return false;
+  if (proposalMode) return false;
   try {
     const sendSnapshot = (parseEstimateData(estimate.estimate_data) || {}).sendSnapshot;
     return updatedWording.offerChangedSinceDelivery(sendSnapshot, await deliveryScopeOf(estimate, { rethrow: true }), updatedWording.pricedContent(estimate));
@@ -1468,15 +1467,13 @@ async function deliverySms(updated, own, vars, context = {}, opts = {}) {
   return { key: own.key, body: await smsTemplatesRouter.getTemplate(own.key, { ...vars, ...own.vars }, context, opts), marker: {} };
 }
 
-// GATE_ESTIMATE_UPDATED_WORDING: a review that chose the updated wording needs it still allowed at dispatch: the gate
-// on, and each updated template it used still on (estimate_updated active; estimate.updated_delivery sendable). Else
-// the whole send is refused before any channel and the office reviews again (a gate flip after a review is stale,
-// like the PDF and monthly-average decisions). The SMTP copy is code, so it cannot be turned off.
+// A review that chose the updated wording needs each updated template it used still on (estimate_updated active;
+// estimate.updated_delivery sendable). Else the whole send is refused before any channel and the office reviews
+// again (like the PDF and monthly-average decisions). The SMTP copy is code, so it cannot be turned off.
 async function reviewedUpdatedWordingStale(reviewedMessages, sendMethod) {
   const smsUpdated = sendMethod !== 'email' && reviewedMessages?.smsTemplate === updatedWording.UPDATED_SMS_TEMPLATE_KEY;
   const emailUpdated = sendMethod !== 'sms' && reviewedMessages?.email?.updated === true;
   if (!smsUpdated && !emailUpdated) return false;
-  if (!updatedWording.updatedWordingLive()) return true;
   if (smsUpdated && !(await smsTemplatesRouter.getTemplate(updatedWording.UPDATED_SMS_TEMPLATE_KEY, { first_name: 'there', estimate_url: 'portal.wavespestcontrol.com' }, {}, { noVariants: true, audit: false }))) return true;
   return emailUpdated && reviewedMessages.email.provider === 'sendgrid'
     && !updatedWording.updatedEmailTemplateUsable(await EmailTemplateLibrary.loadTemplateByKey(updatedWording.UPDATED_EMAIL_TEMPLATE_KEY));
@@ -1525,9 +1522,9 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   // The "no visit needed" line of this email. The review records it when it changes the email (below), and the
   // send refuses a reviewed line that no longer fits the estimate (estimate-no-visit-line.js). Absent = none.
   const noVisitLine = require('../services/estimate-no-visit-line').noVisitLineFor(estimate, { proposalMode });
-  // GATE_ESTIMATE_UPDATED_WORDING: a corrected estimate's text and email say "updated". Each channel falls back to its
-  // normal template when the updated one is off or missing, and the email carries `updated` only when it used the
-  // updated template, so the send loads that same template. Gate off = the same template reads as before.
+  // A corrected estimate's text and email say "updated". Each channel falls back to its normal template
+  // when the updated one is off or missing, and the email carries `updated` only when it used the updated
+  // template, so the send loads that same template.
   const updated = await updatedWordingFor(estimate, proposalMode);
   const smsChoice = await deliverySms(updated, estimateSmsTemplate(estimate), { first_name: firstName, estimate_url: viewUrl }, {}, { noVariants: true, audit: false });
   let email = null;
@@ -1639,8 +1636,8 @@ function normalizeSendCcList(cc, toEmail) {
   return [...new Set(cc.map((e) => String(e || '').trim().toLowerCase()).filter((e) => e && e !== primary))];
 }
 
-// updated (GATE_ESTIMATE_UPDATED_WORDING): send the updated-estimate email (template estimate.updated_delivery, or the
-// SMTP copy that says "updated"). The caller sets it only when that template can send, or from the review.
+// Updated-estimate email: send template estimate.updated_delivery, or the SMTP copy that says "updated".
+// The caller sets it only when that template can send, or from the review.
 async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, serviceGuideSnapshot = null, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, noVisitLine, cc }) {
   const ccField = ccSpread(normalizeSendCcList(cc, estimate.customer_email));
   const provider = sendgrid.isConfigured() ? 'sendgrid' : 'smtp';
@@ -3931,9 +3928,9 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     ? await shortenOrPassthrough(longUrl, { ...linkMeta, channel: 'email' })
     : longUrl;
   const firstName = await estimateGreetingFirstName(db, estimate);
-  // GATE_ESTIMATE_UPDATED_WORDING: a reviewed send delivers what was reviewed (its text body, and its email's
-  // `updated` flag picks the template the review rendered). An unreviewed send (auto-send, a schedule built without
-  // a review) decides here, from the row it delivers, before this delivery restamps the scope.
+  // A reviewed send delivers what was reviewed (its text body, and its email's `updated` flag picks the template
+  // the review rendered). An unreviewed send (auto-send, a schedule built without a review) decides here, from
+  // the row it delivers, before this delivery restamps the scope.
   const updatedSend = options.reviewedMessages ? false : await updatedWordingFor(estimate, normalizeProposal(estimate).enabled);
 
   // Commercial proposal PDF — attached to the delivery email only when the
@@ -3974,8 +3971,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           const smsTemplate = estimateSmsTemplate(estimate);
           // The template this text uses must be on. A reviewed send delivers the reviewed body: a review of the
           // estimate's own text needs that template on; an updated one had estimate_updated checked before the claim.
-          // An unreviewed update takes estimate_updated while it is on, else the estimate's own text
-          // (GATE_ESTIMATE_UPDATED_WORDING).
+          // An unreviewed update takes estimate_updated while it is on, else the estimate's own text.
           const reviewedUpdatedText = options.reviewedMessages?.smsTemplate === updatedWording.UPDATED_SMS_TEMPLATE_KEY;
           const unreviewedSms = options.reviewedMessages ? null : await deliverySms(updatedSend, smsTemplate, smsVars, smsContext, { noVariants: false });
           const currentSmsBody = reviewedUpdatedText ? null : (options.reviewedMessages

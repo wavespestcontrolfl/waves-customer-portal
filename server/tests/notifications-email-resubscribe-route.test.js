@@ -1,9 +1,9 @@
 'use strict';
 
-// GATE_PORTAL_EMAIL_RESUBSCRIBE on the account holder's notification routes:
+// Account holder notification routes for email resubscribe:
 //   GET  /api/notifications/preferences          adds emailResubscribe (never changes emailEnabled)
 //   POST /api/notifications/email-resubscribe    asks for ONE "Turn Waves emails back on?" email
-// Gate off: nothing changes (no read, no route). Contact sessions are out (403 / no field).
+// Contact sessions are out (403 / no field).
 // The service rules (24 h limit, bounce block, hashed token) are proven on real SQL in
 // email-resubscribe-postgres.test.js; here the service is mocked and the route wiring is checked.
 //
@@ -114,10 +114,9 @@ beforeEach(() => {
   Resub.resubscribeStatus.mockReset().mockResolvedValue({ state: 'paused', maskedEmail: 'p***@example.com' });
   Resub.requestResubscribeEmail.mockReset().mockResolvedValue({ state: 'sent', maskedEmail: 'p***@example.com', sentAt: '2026-11-04T12:00:00.000Z' });
   mockSession.current = { customer: tables.customers[0], customerId: 'cust-1', accountId: 'cust-1', contactSession: null };
-  delete process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE;
   process.env.GATE_CONTACT_LOGIN = 'true';
 });
-afterEach(() => { delete process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE; delete process.env.GATE_CONTACT_LOGIN; });
+afterEach(() => { delete process.env.GATE_CONTACT_LOGIN; });
 
 async function call(method, path, body) {
   const res = await fetch(`${baseUrl}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -125,22 +124,14 @@ async function call(method, path, body) {
   try { json = await res.json(); } catch { /* none */ }
   return { status: res.status, body: json || {} };
 }
-const gateOn = () => { process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE = 'true'; };
 const holderGet = () => call('GET', '/api/notifications/preferences');
 const ask = () => call('POST', '/api/notifications/email-resubscribe');
 const asContact = () => { mockSession.current = { ...mockSession.current, contactSession: SAM }; };
 
 describe('GET /preferences: emailResubscribe', () => {
-  test('gate off: the field is absent and the service is never read', async () => {
-    const res = await holderGet();
-    expect(res.status).toBe(200);
-    expect(res.body).not.toHaveProperty('emailResubscribe');
-    expect(Resub.resubscribeStatus).not.toHaveBeenCalled();
-  });
-
-  test('gate on, paused: the field carries the masked address; emailEnabled and every other field are unchanged', async () => {
+  test('paused: the field carries the masked address; emailEnabled and every other field are unchanged', async () => {
+    Resub.resubscribeStatus.mockResolvedValueOnce(null);
     const before = (await holderGet()).body;
-    gateOn();
     const res = await holderGet();
     expect(Resub.resubscribeStatus).toHaveBeenCalledWith('pat@example.com', expect.anything());
     expect(res.body.emailResubscribe).toEqual({ state: 'paused', maskedEmail: 'p***@example.com' });
@@ -151,34 +142,29 @@ describe('GET /preferences: emailResubscribe', () => {
     expect(tables.notification_prefs[0].email_enabled).toBeUndefined();
   });
 
-  test('gate on, sent: the field carries the sent state and time', async () => {
-    gateOn();
+  test('sent: the field carries the sent state and time', async () => {
     Resub.resubscribeStatus.mockResolvedValue({ state: 'sent', maskedEmail: 'p***@example.com', sentAt: '2026-11-04T12:00:00.000Z' });
     expect((await holderGet()).body.emailResubscribe).toEqual({ state: 'sent', maskedEmail: 'p***@example.com', sentAt: '2026-11-04T12:00:00.000Z' });
   });
 
-  test('gate on, paused with nextAt (the link was already used today): the field carries nextAt', async () => {
-    gateOn();
+  test('paused with nextAt (the link was already used today): the field carries nextAt', async () => {
     Resub.resubscribeStatus.mockResolvedValue({ state: 'paused', maskedEmail: 'p***@example.com', nextAt: '2026-11-05T12:00:00.000Z' });
     expect((await holderGet()).body.emailResubscribe).toEqual({ state: 'paused', maskedEmail: 'p***@example.com', nextAt: '2026-11-05T12:00:00.000Z' });
   });
 
-  test('gate on, nothing paused (or the service reads nothing): the field is absent', async () => {
-    gateOn();
+  test('nothing paused (or the service reads nothing): the field is absent', async () => {
     Resub.resubscribeStatus.mockResolvedValue(null);
     expect((await holderGet()).body).not.toHaveProperty('emailResubscribe');
   });
 
-  test('gate on, a contact session: no field and no read', async () => {
-    gateOn();
+  test('a contact session: no field and no read', async () => {
     asContact();
     const res = await holderGet();
     expect(res.body).not.toHaveProperty('emailResubscribe');
     expect(Resub.resubscribeStatus).not.toHaveBeenCalled();
   });
 
-  test('gate on, a failing read never fails the screen', async () => {
-    gateOn();
+  test('a failing read never fails the screen', async () => {
     Resub.resubscribeStatus.mockRejectedValue(new Error('boom'));
     const res = await holderGet();
     expect(res.status).toBe(200);
@@ -187,14 +173,7 @@ describe('GET /preferences: emailResubscribe', () => {
 });
 
 describe('POST /email-resubscribe', () => {
-  test('gate off: 404 { state: off } and nothing is read or sent', async () => {
-    const res = await ask();
-    expect(res).toEqual({ status: 404, body: { state: 'off' } });
-    expect(Resub.requestResubscribeEmail).not.toHaveBeenCalled();
-  });
-
-  test('gate on, a contact session: 403 and nothing is sent', async () => {
-    gateOn();
+  test('a contact session: 403 and nothing is sent', async () => {
     asContact();
     const res = await ask();
     expect(res.status).toBe(403);
@@ -202,8 +181,7 @@ describe('POST /email-resubscribe', () => {
     expect(Resub.requestResubscribeEmail).not.toHaveBeenCalled();
   });
 
-  test("gate on: asks for the holder's OWN address on file (never an address from the request) and returns the answer", async () => {
-    gateOn();
+  test("asks for the holder's OWN address on file (never an address from the request) and returns the answer", async () => {
     const res = await call('POST', '/api/notifications/email-resubscribe', { email: 'someone-else@example.com' });
     expect(res).toEqual({ status: 200, body: { state: 'sent', maskedEmail: 'p***@example.com', sentAt: '2026-11-04T12:00:00.000Z' } });
     expect(Resub.requestResubscribeEmail).toHaveBeenCalledWith(
@@ -214,21 +192,18 @@ describe('POST /email-resubscribe', () => {
     ['not_paused', { state: 'not_paused' }],
     ['failed', { state: 'failed' }],
     ['wait', { state: 'wait', maskedEmail: 'p***@example.com', nextAt: '2026-11-05T12:00:00.000Z' }],
-  ])('gate on: %s is passed through', async (_name, answer) => {
-    gateOn();
+  ])('%s is passed through', async (_name, answer) => {
     Resub.requestResubscribeEmail.mockResolvedValue(answer);
     expect(await ask()).toEqual({ status: 200, body: answer });
   });
 
-  test('gate on, no usable address on file: not_paused and nothing is sent', async () => {
-    gateOn();
+  test('no usable address on file: not_paused and nothing is sent', async () => {
     tables.customers[0].email = '';
     expect(await ask()).toEqual({ status: 200, body: { state: 'not_paused' } });
     expect(Resub.requestResubscribeEmail).not.toHaveBeenCalled();
   });
 
-  test('gate on: the 7th tap in ten minutes is a 429 and sends nothing more', async () => {
-    gateOn();
+  test('the 7th tap in ten minutes is a 429 and sends nothing more', async () => {
     mockSession.current = { ...mockSession.current, customerId: 'cust-rate', customer: { ...HOLDER, id: 'cust-rate' } };
     tables.customers.push({ ...HOLDER, id: 'cust-rate' });
     const statuses = [];
@@ -237,8 +212,7 @@ describe('POST /email-resubscribe', () => {
     expect(Resub.requestResubscribeEmail).toHaveBeenCalledTimes(6);
   });
 
-  test('gate on: a thrown error with the address in its message answers 500 { state: failed }; only the error word is logged and nothing reaches the error middleware', async () => {
-    gateOn();
+  test('a thrown error with the address in its message answers 500 { state: failed }; only the error word is logged and nothing reaches the error middleware', async () => {
     const logger = require('../services/logger');
     logger.error.mockClear();
     Resub.requestResubscribeEmail.mockRejectedValue(Object.assign(
@@ -252,16 +226,14 @@ describe('POST /email-resubscribe', () => {
 });
 
 describe('the contact switch and the holder save are exactly as on main', () => {
-  test('gate on: PUT /preferences stores emailEnabled as before and reads/sends nothing for resubscribe', async () => {
-    gateOn();
+  test('PUT /preferences stores emailEnabled as before and reads/sends nothing for resubscribe', async () => {
     const res = await call('PUT', '/api/notifications/preferences', { emailEnabled: true });
     expect(res.status).toBe(200);
     expect(Resub.requestResubscribeEmail).not.toHaveBeenCalled();
     expect(tables.notification_prefs[0].email_enabled).toBe(true);
   });
 
-  test('gate on: GET /contact-preferences has no emailResubscribe field', async () => {
-    gateOn();
+  test('GET /contact-preferences has no emailResubscribe field', async () => {
     asContact();
     const res = await call('GET', '/api/notifications/contact-preferences');
     expect(res.body).not.toHaveProperty('emailResubscribe');
