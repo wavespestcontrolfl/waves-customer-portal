@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Public "Turn Waves emails back on?" confirm page (GATE_PORTAL_EMAIL_RESUBSCRIBE).
+ * Public "Turn Waves emails back on?" confirm page.
  * Mounted at /api/public/email-resubscribe. The emailed button opens GET /:token; only the
  * POST undoes the customer's email unsubscribe.
  *
@@ -10,9 +10,8 @@
  * a scanner undo an unsubscribe the customer never reversed. The GET renders a form; the
  * POST is the deliberate gesture. Same split as GET/POST /api/public/newsletter/confirm/:token.
  *
- * The token is 32 random bytes (base64url, 43 chars); only its sha256 is stored. A dark gate,
- * a malformed, unknown, never-sent or expired token all answer the same generic page with
- * 404, and the gate check runs before the limiter so a probe never sees a revealing 429.
+ * The token is 32 random bytes (base64url, 43 chars); only its sha256 is stored. A malformed,
+ * unknown, never-sent or expired token all answer the same generic page with 404.
  * Copy strings: services/email-resubscribe-copy.js.
  */
 
@@ -20,7 +19,6 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const logger = require('../services/logger');
-const { portalEmailResubscribeLive } = require('../config/feature-gates');
 const Resub = require('../services/email-resubscribe');
 const { PAGE } = require('../services/email-resubscribe-copy');
 const { escapeHtml, renderConfirmPage } = require('./public-newsletter');
@@ -58,12 +56,12 @@ function expired(req, res) {
   return page(res, 404, PAGE.expiredHeading, para(PAGE.expiredBody));
 }
 
-// Privacy headers on every answer, then the dark gate. server/index.js mounts this SAME guard
-// ahead of the global /api limiter and the body parsers, so a dark route never answers a 429
-// or a parser 400 and every answer (those included) carries the privacy headers. The router
-// runs it again (harmless) so a mount without the early guard keeps the contract.
+// Privacy headers on every answer. server/index.js mounts this SAME guard ahead of
+// the global /api limiter and the body parsers, so every answer (429s and parser 400s
+// included) carries the privacy headers. The router runs it again (harmless) so a mount
+// without the early guard keeps the contract.
 function preParserGuard(req, res, next) {
-  privacyHeaders(req, res, () => (portalEmailResubscribeLive() ? next() : expired(req, res)));
+  privacyHeaders(req, res, next);
 }
 
 router.use(preParserGuard);

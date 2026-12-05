@@ -1,8 +1,8 @@
 'use strict';
 
 // Every customer-facing word of the "Turn Waves emails back on?" flow that the
-// server writes lives here, so the owner can edit the copy in one place
-// (GATE_PORTAL_EMAIL_RESUBSCRIBE). The app's own lines are in
+// server writes lives here, so the owner can edit the copy in one place.
+// The app's own lines are in
 // client/src/pages/PortalPage.jsx (EMAIL_RESUBSCRIBE_COPY).
 //
 // Rules for editors: the greeting and the address are inserted ESCAPED by the

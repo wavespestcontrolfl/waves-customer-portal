@@ -1,6 +1,6 @@
 'use strict';
 
-// services/email-resubscribe-confirm.js (GATE_PORTAL_EMAIL_RESUBSCRIBE): the one
+// services/email-resubscribe-confirm.js: the one
 // "Turn Waves emails back on?" email. Real sendgrid-mail and email-template; only
 // fetch is faked, so the assertions are on the payload SendGrid would receive.
 

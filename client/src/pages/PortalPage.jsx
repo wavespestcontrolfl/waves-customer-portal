@@ -4890,7 +4890,7 @@ function NotificationLabelDisclosure({ label, description }) {
   );
 }
 
-// GATE_PORTAL_EMAIL_RESUBSCRIBE: the account holder's own address carries an unsubscribe the
+// Email resubscribe: the account holder's own address carries an unsubscribe the
 // customer made by email link. The app cannot undo it (a phone code does not prove the mailbox);
 // the button asks for ONE email to that address, and only its link turns emails back on.
 const EMAIL_RESUBSCRIBE_COPY = {

@@ -1,5 +1,5 @@
 /**
- * GATE_PORTAL_EMAIL_RESUBSCRIBE end to end on real PostgreSQL: the public confirm page and its
+ * Email resubscribe end to end on real PostgreSQL: the public confirm page and its
  * button through the real router. Rows are committed (SendGrid's pre-clear reads on its own
  * connection) and deleted at the end. SendGrid is a fake fetch.
  */
@@ -17,7 +17,6 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
   const nativeFetch = (...args) => realFetch(...args);
 
   beforeAll((done) => {
-    process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE = 'true';
     const express = require('express');
     db = require('../models/db');
     service = require('../services/email-resubscribe');
@@ -26,7 +25,6 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
     server = app.listen(0, '127.0.0.1', () => { baseUrl = `http://127.0.0.1:${server.address().port}`; done(); });
   });
   afterAll(async () => {
-    delete process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE;
     await new Promise((resolve) => server.close(resolve));
     await db.destroy();
   });

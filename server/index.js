@@ -520,9 +520,8 @@ app.use('/api/public/track', require('./middleware/track-public-preparser').trac
 // Digital business card (/api/card/:token, wallet.pkpass, contact.vcf): privacy
 // headers ahead of the global /api limiter so 404s and 429s carry them too.
 app.use('/api/card', require('./middleware/no-store').noStore);
-// Email resubscribe confirm link (GATE_PORTAL_EMAIL_RESUBSCRIBE): privacy headers on every
-// outcome, the GLOBAL /api limiter's 429s and the body parsers' 400s included, and while dark
-// the generic 404 page before either of them (same reasoning as secure-card above).
+// Email resubscribe confirm link: privacy headers on every outcome, the GLOBAL /api
+// limiter's 429s and the body parsers' 400s included (same reasoning as secure-card above).
 app.use('/api/public/email-resubscribe', require('./routes/public-email-resubscribe').preParserGuard);
 // Public "Already handled / close my file" confirmation link from new_lead drip emails
 // (GATE_NEW_LEAD_DRIP_EXTENDED): uniform 404 + privacy headers while dark, read-only GET.

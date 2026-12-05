@@ -1,6 +1,6 @@
 'use strict';
 
-// GET/POST /api/public/email-resubscribe/:token (GATE_PORTAL_EMAIL_RESUBSCRIBE).
+// GET/POST /api/public/email-resubscribe/:token.
 // Real router, real express, the real service over a recording fake db. The release itself
 // (SendGrid first, then the transaction, retry after a failure) is proven on real SQL in
 // public-email-resubscribe-postgres.test.js and email-resubscribe-postgres.test.js.
@@ -71,13 +71,12 @@ beforeEach((done) => {
   suppressions = [{ id: 'sup-1', email: 'pat@example.com', group_key: null }];
   hardBlock = false;
   installDb();
-  process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE = 'true';
   const app = express();
   app.use(express.json());
   app.use('/api/public/email-resubscribe', router);
   server = app.listen(0, '127.0.0.1', () => { baseUrl = `http://127.0.0.1:${server.address().port}`; done(); });
 });
-afterEach(() => { delete process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE; jest.restoreAllMocks(); });
+afterEach(() => { jest.restoreAllMocks(); });
 
 const get = (token = TOKEN) => fetch(`${baseUrl}/api/public/email-resubscribe/${token}`);
 const post = (token = TOKEN, { form = true } = {}) => fetch(`${baseUrl}/api/public/email-resubscribe/${token}`, {
@@ -171,17 +170,6 @@ describe('GET /:token is read-only', () => {
       expect(res.status).toBe(404);
       expect(await res.text()).toContain('This link has expired or was already used.');
     }
-    expect(db).not.toHaveBeenCalled();
-  });
-
-  test('the gate off: every route is the same 404 page and nothing is read', async () => {
-    delete process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE;
-    const res = await get();
-    expect(res.status).toBe(404);
-    expectPrivacy(res);
-    expect(await res.text()).toContain('This link has expired or was already used.');
-    expect((await post()).status).toBe(404);
-    expect((await post(TOKEN, { form: false })).status).toBe(404);
     expect(db).not.toHaveBeenCalled();
   });
 });
@@ -283,7 +271,7 @@ describe('POST /:token', () => {
 });
 
 describe('limiter', () => {
-  test('the 21st request in a minute is a 429 (gate on)', async () => {
+  test('the 21st request in a minute is a 429', async () => {
     request = undefined;
     const statuses = [];
     for (let i = 0; i < 21; i += 1) statuses.push((await get()).status);
@@ -316,28 +304,7 @@ describe('the early guard ahead of the global /api limiter and the body parsers'
     }
   }
 
-  test('dark: an IP the global limiter refuses still gets the generic 404 page with privacy headers, never a 429', async () => {
-    delete process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE;
-    await withStack({ exhaustedLimiter: true }, async (url) => {
-      const res = await fetch(url);
-      expect(res.status).toBe(404);
-      expectPrivacy(res);
-      expect(await res.text()).toContain('Link expired.');
-    });
-    expect(calls).toEqual([]);
-  });
-
-  test('dark: malformed JSON is the same 404, never a parser 400', async () => {
-    delete process.env.GATE_PORTAL_EMAIL_RESUBSCRIBE;
-    await withStack({ exhaustedLimiter: false }, async (url) => {
-      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{bad' });
-      expect(res.status).toBe(404);
-      expectPrivacy(res);
-      expect(await res.json()).toEqual({ success: false, state: 'expired' });
-    });
-  });
-
-  test('live: the global limiter\'s 429 and a parser 400 still carry the privacy headers', async () => {
+  test('the global limiter\'s 429 and a parser 400 still carry the privacy headers', async () => {
     await withStack({ exhaustedLimiter: true }, async (url) => {
       const res = await fetch(url);
       expect(res.status).toBe(429);
