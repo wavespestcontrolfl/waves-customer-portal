@@ -32,6 +32,7 @@ const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { assertScoredStartPoints } = require('./start-point-fence');
 const { techChangeBlocked } = require('./keep-tech');
 const reminderOff = require('./reminder-off');
+const { checkHardDateBounds } = require('./placement-guards');
 
 // GATE_AUTO_DISPATCH_SHARED_MODEL (owner-approved 2026-09-26, dispatch
 // backlog item 3): total placements tried per visit, including the first —
@@ -71,7 +72,8 @@ async function revalidatePlacement(service) {
   const fresh = await db('scheduled_services')
     .where({ id: service.id })
     .first('scheduled_date', 'window_start', 'window_end', 'technician_id', 'status',
-      'auto_dispatch_locked', 'auto_dispatch_excluded', 'visit_id', 'recurring_dispatch_due_date', ...LOCATION_FIELDS);
+      'auto_dispatch_locked', 'auto_dispatch_excluded', 'visit_id', 'recurring_dispatch_due_date',
+      'recurring_pattern', ...LOCATION_FIELDS);
   if (!fresh) {
     return { ok: false, fresh: null, code: 'STALE_PLACEMENT', reason: 'Service no longer exists' };
   }
@@ -662,6 +664,18 @@ function makeMoveGuard({ service, best, config = {} }) {
     trx, technicianId, service: movingRow, destination,
   }) => {
     const row = movingRow || service;
+    // Recheck hard date bounds under the write lock so a concurrent change to
+    // recurring_dispatch_due_date or recurring_pattern (lawn_rounds_9) cannot slip past.
+    if (destination) {
+      const hardBound = checkHardDateBounds(row, best.date);
+      if (!hardBound.ok) {
+        throw Object.assign(new Error(hardBound.message), {
+          statusCode: 409,
+          code: hardBound.code,
+          isOperational: true,
+        });
+      }
+    }
     // At most N automatic day moves per visit, counted on this transaction so a
     // move another run landed minutes ago is seen (move-limit.js).
     await moveLimit.assertUnderLimit(trx, [row], config, refuse);
@@ -794,10 +808,8 @@ function buildMemberEligCtx(guardMode, config, today) {
 // checkMemberStatusAndTiming above).
 async function checkMemberEligibility(rows, best, eligCtx, trx, refuse) {
   for (const r of rows) {
-    if (r.recurring_dispatch_due_date) {
-      const drift = routeTiers.daysBetween(toDateStr(r.recurring_dispatch_due_date), best.date);
-      if (drift == null || Math.abs(drift) > 3) throw refuse(r.id, 'would leave its recurring due date ±3 days');
-    }
+    const dateBound = checkHardDateBounds(r, best.date);
+    if (!dateBound.ok) throw refuse(r.id, dateBound.memberReason);
     if (r.customer_deleted_at) throw refuse(r.id, 'belongs to an archived customer');
     const elig = isEligibleForAutoDispatch(r, eligCtx);
     if (!elig.eligible) throw refuse(r.id, `is not auto-dispatchable (${elig.reason_code}: ${elig.reason_description})`);
@@ -1310,11 +1322,10 @@ function buildSingleMoveSpec(service, best, fresh, config) {
   }
   options.memberGuard = makeMemberGuard({ service, best, config, techChanged });
   options.moveGuard = makeMoveGuard({ service, best, config });
-  if (fresh.recurring_dispatch_due_date) {
-    const drift = routeTiers.daysBetween(toDateStr(fresh.recurring_dispatch_due_date), best.date);
-    if (drift == null || Math.abs(drift) > 3) {
-      throw Object.assign(new Error('Placement is outside the recurring due date ±3 days'), { code: 'RECURRING_DUE_DATE_LIMIT' });
-    }
+  const boundTarget = { ...fresh, recurring_pattern: fresh.recurring_pattern ?? service.recurring_pattern };
+  const dateBound = checkHardDateBounds(boundTarget, best.date);
+  if (!dateBound.ok) {
+    throw Object.assign(new Error(dateBound.message), { code: dateBound.code });
   }
   options.expect = {
     auto_dispatch_locked: false,
@@ -1324,7 +1335,7 @@ function buildSingleMoveSpec(service, best, fresh, config) {
     window_start: fresh.window_start,
     window_end: fresh.window_end,
     technician_id: fresh.technician_id,
-    ...Object.fromEntries(['recurring_dispatch_due_date', ...LOCATION_FIELDS]
+    ...Object.fromEntries(['recurring_dispatch_due_date', 'recurring_pattern', ...LOCATION_FIELDS]
       .map((field) => [field, fresh[field] ?? null])),
   };
   options.seriesPolicy = 'single';

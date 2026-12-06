@@ -41,6 +41,8 @@ const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
 const { isBounceBackDate } = require('./bounce-guard');
+const { checkHardDateBounds, hasSameHousePartner, movedRowsSplitSameHouse } = require('./placement-guards');
+const { effectiveDayOrder } = require('../route-reorder-window-fit');
 const { scoreAppointmentPlacement } = require('./scoring');
 const routeModel = require('./route-model');
 const { physicalStops, routeCost, routeOrderCovers } = routeModel;
@@ -80,6 +82,8 @@ function isEnabled(config) {
 
 function isEligibleEntry(service, evalResult, ctx) {
   if (!service || !evalResult || evalResult.kind !== 'no_change' || evalResult.conflict) return false;
+  if (evalResult.pairProtected === true) return false;
+  if (evalResult.current && (evalResult.current.same_tech_co_visit === true || evalResult.current.nearby_multi_property === true)) return false;
   if (service.visit_id != null || !service.technician_id || !service.scheduled_date || !service.window_start) return false;
   if (!resolveGeo(service)) return false;
   return Boolean(ctx && ctx.tierWindow && ctx.tierMeta && ctx.tierMeta.mode === 'flex');
@@ -125,6 +129,7 @@ function passesPreferenceChecks(service, prefs, targetDate, targetSlot) {
 
 function passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run }) {
   if (!flexTier.flexWindowAdmits(ctx.tierWindow, origDate, targetDate)) return false;
+  if (!checkHardDateBounds(service, targetDate).ok) return false;
   const nowDate = ctx.nowDate || (run && run.nowDate) || new Date();
   if (flexTier.destinationFrozen(service, targetDate, targetSlot.start_time, nowDate, true)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, targetDate)) return false;
@@ -203,6 +208,10 @@ function toRouteStop(service, geo, slot, routeOrder = null, insertByTime = false
   return base;
 }
 
+function sameTechStops(stops, techId) {
+  return (stops || []).filter((s) => s && s.technician_id != null && String(s.technician_id) === String(techId));
+}
+
 function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, southRuleB, run, absentDays = null, shiftOf = null }) {
   const a = entryA.service;
   const b = entryB.service;
@@ -219,6 +228,8 @@ function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, s
 
   const otherD1 = (stopsD1 || []).filter((s) => String(s.id) !== String(a.id));
   const otherD2 = (stopsD2 || []).filter((s) => String(s.id) !== String(b.id));
+  if (hasSameHousePartner(a, sameTechStops(otherD1, a.technician_id))
+    || hasSameHousePartner(b, sameTechStops(otherD2, b.technician_id))) return null;
   if (overlapsOtherStops(slotBOnD1, otherD1) || overlapsOtherStops(slotAOnD2, otherD2)) return null;
 
   const geoA = resolveGeo(a);
@@ -238,6 +249,58 @@ function buildSlotMetrics(slot, cost, otherCount) {
   };
 }
 
+function expandSwapChain(chain, otherRows, incomingRow) {
+  const byId = new Map();
+  const byVisitId = new Map();
+  for (const r of (otherRows || [])) {
+    if (!r) continue;
+    byId.set(String(r.id), r);
+    if (r.visit_id != null) {
+      const key = String(r.visit_id);
+      if (!byVisitId.has(key)) byVisitId.set(key, []);
+      byVisitId.get(key).push(r);
+    }
+  }
+  const seen = new Set();
+  const out = [];
+  const pushRow = (r) => {
+    if (!r || seen.has(String(r.id))) return;
+    seen.add(String(r.id));
+    out.push(r);
+  };
+  for (const stop of (chain || [])) {
+    if (!stop) continue;
+    if (String(stop.id) === String(incomingRow.id)) {
+      pushRow(incomingRow);
+      continue;
+    }
+    if (Array.isArray(stop.coIds) && stop.coIds.length) {
+      for (const cid of stop.coIds) pushRow(byId.get(String(cid)));
+    } else if (stop.visit_id != null && byVisitId.has(String(stop.visit_id))) {
+      for (const r of byVisitId.get(String(stop.visit_id))) pushRow(r);
+    } else if (byId.has(String(stop.id))) {
+      pushRow(byId.get(String(stop.id)));
+    }
+  }
+  return out;
+}
+
+function swapChainsSplitSameHouse({
+  stopsD1, stopsD2, otherD1, otherD2, a, b, slotAOnD2, slotBOnD1, afterD1Chain, afterD2Chain, useChain = false,
+}) {
+  const techId = a.technician_id;
+  const techOtherD1 = sameTechStops(otherD1, techId);
+  const techOtherD2 = sameTechStops(otherD2, techId);
+  const incomingBOnD1 = { ...b, window_start: slotBOnD1.start_time, window_end: slotBOnD1.end_time, route_order: null };
+  const incomingAOnD2 = { ...a, window_start: slotAOnD2.start_time, window_end: slotAOnD2.end_time, route_order: null };
+  const beforeD1 = sameTechStops(stopsD1 || [...otherD1, a], techId);
+  const beforeD2 = sameTechStops(stopsD2 || [...otherD2, b], techId);
+  const plannedD1 = useChain ? expandSwapChain(afterD1Chain, techOtherD1, incomingBOnD1) : effectiveDayOrder([...techOtherD1, incomingBOnD1]);
+  const plannedD2 = useChain ? expandSwapChain(afterD2Chain, techOtherD2, incomingAOnD2) : effectiveDayOrder([...techOtherD2, incomingAOnD2]);
+  return movedRowsSplitSameHouse([...beforeD1, incomingBOnD1], plannedD1, [b.id])
+    || movedRowsSplitSameHouse([...beforeD2, incomingAOnD2], plannedD2, [a.id]);
+}
+
 function evaluateStraightLineSwap({
   entryA, entryB, stopsD1, stopsD2, home = HQ, southRuleA = null, southRuleB = null,
   run = null, minSaving = MIN_SWAP_SAVING_MINUTES, maxSingleDayWorse = MAX_SINGLE_DAY_WORSE_MINUTES,
@@ -255,6 +318,12 @@ function evaluateStraightLineSwap({
   const stopBBefore = toRouteStop(b, geoB, null, b.route_order, false);
   const stopAOnD2 = toRouteStop(a, geoA, slotAOnD2, null, false);
   const stopBOnD1 = toRouteStop(b, geoB, slotBOnD1, null, false);
+
+  const afterD1Chain = routeModel._internals.chainWithVisit(physicalStops(otherD1), stopBOnD1);
+  const afterD2Chain = routeModel._internals.chainWithVisit(physicalStops(otherD2), stopAOnD2);
+  if (swapChainsSplitSameHouse({ stopsD1, stopsD2, otherD1, otherD2, a, b, slotAOnD2, slotBOnD1, afterD1Chain, afterD2Chain })) {
+    return null;
+  }
 
   const beforeD1 = routeCost(otherD1, stopABefore, home, rampOpts);
   const beforeD2 = routeCost(otherD2, stopBBefore, home, rampOpts);
@@ -310,15 +379,17 @@ function evaluateStraightLineSwap({
     beforeD2RouteMin: beforeD2.routeTimeWithMinutes,
     otherD1,
     otherD2,
+    stopsD1,
+    stopsD2,
     deltaD1,
     deltaD2,
     netSaving,
     home,
     chains: {
       beforeD1: routeModel._internals.chainWithVisit(physicalStops(otherD1), stopABefore),
-      afterD1: routeModel._internals.chainWithVisit(physicalStops(otherD1), stopBOnD1),
+      afterD1: afterD1Chain,
       beforeD2: routeModel._internals.chainWithVisit(physicalStops(otherD2), stopBBefore),
-      afterD2: routeModel._internals.chainWithVisit(physicalStops(otherD2), stopAOnD2),
+      afterD2: afterD2Chain,
     },
     signatures: {
       d1: dayStopSignature(stopsD1),
@@ -329,7 +400,7 @@ function evaluateStraightLineSwap({
 
 function dayStopSignature(stops) {
   return (stops || [])
-    .map((s) => `${String(s.id)}:${String(s.window_start || '').slice(0, 5)}:${String(s.window_end || '').slice(0, 5)}:${s.route_order ?? ''}`)
+    .map((s) => `${String(s.id)}:${String(s.window_start || '').slice(0, 5)}:${String(s.window_end || '').slice(0, 5)}:${s.route_order ?? ''}:${s.customer_id ?? ''}:${s.property_id ?? ''}:${s.geo?.lat ?? s.lat ?? ''}:${s.geo?.lng ?? s.lng ?? ''}:${s.technician_id ?? ''}`)
     .sort()
     .join('|');
 }
@@ -682,6 +753,13 @@ function rescoreCertifiedSwap(swap, routeOrderIdsA, routeOrderIdsB, { minSaving 
     - (afterD1.driveWithMinutes + afterD2.driveWithMinutes));
   if (netSaving < minSaving || deltaD1 > maxSingleDayWorse || deltaD2 > maxSingleDayWorse) return null;
 
+  const afterD1Chain = routeModel._internals.chainWithVisit(physicalStops(otherD1), stopBOnD1);
+  const afterD2Chain = routeModel._internals.chainWithVisit(physicalStops(otherD2), stopAOnD2);
+  if (swapChainsSplitSameHouse({
+    stopsD1: swap.stopsD1, stopsD2: swap.stopsD2, otherD1, otherD2, a, b,
+    slotAOnD2: swap.slotAOnD2, slotBOnD1: swap.slotBOnD1, afterD1Chain, afterD2Chain, useChain: true,
+  })) return null;
+
   return {
     ...swap,
     slotAOnD2: { ...buildSlotMetrics(swap.slotAOnD2, afterD2, otherD2.length), ...(routeOrderIdsA ? { route_order_ids: routeOrderIdsA } : {}) },
@@ -693,8 +771,8 @@ function rescoreCertifiedSwap(swap, routeOrderIdsA, routeOrderIdsB, { minSaving 
     netSaving,
     chains: {
       ...swap.chains,
-      afterD1: routeModel._internals.chainWithVisit(physicalStops(otherD1), stopBOnD1),
-      afterD2: routeModel._internals.chainWithVisit(physicalStops(otherD2), stopAOnD2),
+      afterD1: afterD1Chain,
+      afterD2: afterD2Chain,
     },
   };
 }
