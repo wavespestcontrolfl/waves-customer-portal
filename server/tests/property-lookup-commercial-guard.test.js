@@ -1397,6 +1397,34 @@ describe('unit-address lookup on an apartment building (GATE_UNIT_SCOPE_GUARDRAI
     expect(mixed.isCommercial).toBe(true);
   });
 
+  test('vision\'s HOA_COMMON_AREA beside propertyUse COMMERCIAL resolves as residential HOA (no cross-field "commercial hoa" fusion) and honors the unit override', () => {
+    expect(resolveCommercialSubtype(
+      { propertyType: 'Single Family', unitCount: 1, _source: 'county' },
+      { propertyUse: 'COMMERCIAL', commercialUseType: 'HOA_COMMON_AREA' },
+    )).toBe('hoa_common_area_residential');
+    expect(resolveCommercialSubtype(
+      { propertyType: 'Commercial HOA', unitCount: 1, _source: 'county' }, {},
+    )).toBe('hoa_common_area_commercial');
+    expect(resolveCommercialSubtype(
+      { _raw: { landUse: 'Business Park' }, unitCount: 1, _source: 'county' }, {},
+    )).toBe('hoa_common_area_commercial');
+
+    const unitHoa = buildEnrichedProfile(
+      rentalComplexRecord({ propertyType: 'Residential', unitCount: 1 }),
+      { propertyUse: 'COMMERCIAL', commercialUseType: 'HOA_COMMON_AREA' },
+      null, null, null, null, unit,
+    );
+    expect(unitHoa.isCommercial).toBe(false);
+    expect(unitHoa.propertyType).toBe('Condo');
+
+    const mixedHoa = buildEnrichedProfile(
+      rentalComplexRecord({ propertyType: 'Residential', unitCount: 1 }),
+      { propertyUse: 'MIXED', commercialUseType: 'HOA_COMMON_AREA' },
+      null, null, null, null, unit,
+    );
+    expect(mixedHoa.isCommercial).toBe(true);
+  });
+
   test('gate OFF: unit address changes nothing', () => {
     delete process.env.GATE_UNIT_SCOPE_GUARDRAILS;
     const profile = buildEnrichedProfile(rentalComplexRecord(), null, null, null, null, null, unit);

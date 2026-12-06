@@ -390,3 +390,137 @@ describe('cached aggregates vs own-unit resolution', () => {
     expect(cachedAggregateResolvesToOwnUnit(null, ADDR)).toBe(false);
   });
 });
+
+describe('resolved association unit vs clubhouse/common-area satellite vision', () => {
+  function resolvedAssociationCondo(overrides = {}) {
+    return {
+      formattedAddress: '4105 Pebblewalk Ct, Bradenton, FL 34203',
+      propertyType: 'Condo',
+      squareFootage: 1200,
+      lotSize: null,
+      stories: 1,
+      yearBuilt: 1984,
+      unitCount: 1,
+      hasPool: false,
+      _source: 'county',
+      _parcel: {
+        county: 'Manatee',
+        parcelId: '170041059',
+        paoParcelId: '170041059',
+        dorUseCode: '0403',
+        livingAreaSqft: 1200,
+        lotSqft: null,
+        residentialUnits: 1,
+        association: {
+          residentialUnits: 64,
+          buildingCount: 64,
+          livingAreaSqft: 76800,
+          lotSqft: 240000,
+          aggregateUnitParcels: 64,
+        },
+      },
+      ...overrides,
+    };
+  }
+
+  test.each([
+    ['COMMERCIAL + HOA_COMMON_AREA', { propertyUse: 'COMMERCIAL', commercialUseType: 'HOA_COMMON_AREA', pool: 'YES', estimatedTurfSf: 0 }],
+    ['RESIDENTIAL + MULTIFAMILY_COMMON_AREA', { propertyUse: 'RESIDENTIAL', commercialUseType: 'MULTIFAMILY_COMMON_AREA', pool: 'YES', estimatedTurfSf: 1200 }],
+    ['UNKNOWN + HOA_COMMON_AREA', { propertyUse: 'UNKNOWN', commercialUseType: 'HOA_COMMON_AREA' }],
+  ])('county-resolved association unit stays RESIDENTIAL when vision sees the shared clubhouse/common area (%s)', (_label, ai) => {
+    const profile = buildEnrichedProfile(resolvedAssociationCondo(), ai, PT.lat, PT.lng);
+
+    expect(profile.category).toBe('RESIDENTIAL');
+    expect(profile.isCommercial).toBe(false);
+    expect(profile.propertyType).toBe('Condo');
+    expect(profile.commercialSubtype).toBeNull();
+    expect(profile.commercialDetectionSource).toBeNull();
+    expect(profile.homeSqFt).toBe(1200);
+    expect(profile.lotSqFt).toBe(0);
+    expect(profile.association).toMatchObject({ residentialUnits: 64, lotSqft: 240000 });
+    expect(profile.fieldVerifyFlags.find((f) => f.field === 'association')).toBeDefined();
+    expect(profile.fieldVerifyFlags.find((f) => f.field === 'commercialSubtype')).toBeUndefined();
+  });
+
+  test.each([
+    ['OFFICE_RETAIL', { propertyUse: 'COMMERCIAL', commercialUseType: 'OFFICE_RETAIL' }],
+    ['WAREHOUSE_LIGHT', { propertyUse: 'COMMERCIAL', commercialUseType: 'WAREHOUSE_LIGHT' }],
+    ['OTHER', { propertyUse: 'COMMERCIAL', commercialUseType: 'OTHER' }],
+    ['bare COMMERCIAL', { propertyUse: 'COMMERCIAL' }],
+    ['MIXED + HOA_COMMON_AREA', { propertyUse: 'MIXED', commercialUseType: 'HOA_COMMON_AREA' }],
+    ['MIXED + MULTIFAMILY_COMMON_AREA', { propertyUse: 'MIXED', commercialUseType: 'MULTIFAMILY_COMMON_AREA' }],
+  ])('genuine commercial or MIXED vision verdict (%s) still classifies COMMERCIAL', (_label, ai) => {
+    const profile = buildEnrichedProfile(resolvedAssociationCondo(), ai, PT.lat, PT.lng);
+
+    expect(profile.category).toBe('COMMERCIAL');
+    expect(profile.isCommercial).toBe(true);
+    expect(profile.commercialDetectionSource).toBe('satellite_ai_property_use');
+  });
+
+  test('commercial condo inside a stacked association stays COMMERCIAL even with HOA_COMMON_AREA vision', () => {
+    const ai = { propertyUse: 'COMMERCIAL', commercialUseType: 'HOA_COMMON_AREA' };
+    const commercialType = buildEnrichedProfile(resolvedAssociationCondo({ propertyType: 'Commercial' }), ai, PT.lat, PT.lng);
+    expect(commercialType.category).toBe('COMMERCIAL');
+    expect(commercialType.commercialSubtype).toBe('office_retail');
+    expect(commercialType.commercialDetectionSource).toBe('property_record_property_type');
+
+    const officeCondo = buildEnrichedProfile(
+      resolvedAssociationCondo({ _raw: { landUse: 'Office Condominium' } }), ai, PT.lat, PT.lng,
+    );
+    expect(officeCondo.category).toBe('COMMERCIAL');
+    expect(officeCondo.commercialSubtype).toBe('office_retail');
+    expect(officeCondo.commercialDetectionSource).toBe('property_record_commercial_signal');
+  });
+
+  test('whole-association aggregate with HOA_COMMON_AREA vision stays COMMERCIAL', async () => {
+    mockArcgis([COMMON_FEATURE, ...[101, 102, 103, 104, 105, 106].map(stackedUnitFeature)]);
+    const parcel = await lookupCountyParcelByPoint(PT.lat, PT.lng, { county: 'Manatee' });
+    const record = attachParcelMeta(buildCadastralRecord(parcel, '4200 Pebblewalk Ct, Bradenton, FL 34203'), parcel);
+    const profile = buildEnrichedProfile(
+      record, { propertyUse: 'COMMERCIAL', commercialUseType: 'HOA_COMMON_AREA' }, PT.lat, PT.lng,
+    );
+
+    expect(profile.category).toBe('COMMERCIAL');
+    expect(profile.isCommercial).toBe(true);
+  });
+
+  test('non-association parcel with HOA_COMMON_AREA vision stays COMMERCIAL as residential HOA common area', () => {
+    const nonAssociation = {
+      formattedAddress: '100 Example Common Ln, Bradenton, FL 34203',
+      propertyType: 'Single Family',
+      squareFootage: 1800,
+      unitCount: 1,
+      _source: 'county',
+      _parcel: { county: 'Manatee', parcelId: '1001001', residentialUnits: 1 },
+    };
+    const profile = buildEnrichedProfile(
+      nonAssociation, { propertyUse: 'COMMERCIAL', commercialUseType: 'HOA_COMMON_AREA' }, PT.lat, PT.lng,
+    );
+
+    expect(profile.category).toBe('COMMERCIAL');
+    expect(profile.isCommercial).toBe(true);
+    expect(profile.commercialSubtype).toBe('hoa_common_area_residential');
+    expect(profile.commercialDetectionSource).toBe('satellite_ai_property_use');
+  });
+
+  test('tech-verified multi-unit (>4) count or untrusted hybrid type on a resolved association unit fails closed to COMMERCIAL', () => {
+    const ai = { propertyUse: 'COMMERCIAL', commercialUseType: 'HOA_COMMON_AREA' };
+    const verifiedMulti = buildEnrichedProfile(resolvedAssociationCondo({
+      unitCount: 12,
+      _fieldEvidence: {
+        unitCount: { value: 12, sourceType: 'verified', fieldVerify: false },
+      },
+    }), ai, PT.lat, PT.lng);
+    expect(verifiedMulti.category).toBe('COMMERCIAL');
+    expect(verifiedMulti.isCommercial).toBe(true);
+
+    const untrustedHybrid = buildEnrichedProfile(resolvedAssociationCondo({
+      _source: 'hybrid',
+      _fieldEvidence: {
+        propertyType: { value: 'Condo', sourceType: 'listing', fieldVerify: true },
+      },
+    }), ai, PT.lat, PT.lng);
+    expect(untrustedHybrid.category).toBe('COMMERCIAL');
+    expect(untrustedHybrid.isCommercial).toBe(true);
+  });
+});
