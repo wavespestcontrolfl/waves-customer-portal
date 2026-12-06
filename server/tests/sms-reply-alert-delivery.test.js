@@ -286,10 +286,11 @@ describe('known-sender thread bell', () => {
       isReaction: true,
       message: 'Questioned \u201cDoes 9am work?\u201d',
     });
-    // Open unread row holding a real customer text -> keepContent: true preserves body/buttons.
+    // Open unread row holding a real customer text -> keepContent: true preserves body/buttons
+    // while recording the reaction's newer activity time in observedAt for retention.
     const unreadReal = rowAt({}, { twilioSid: 'SM-real', textCount: 1, receivedAtMs: 0 });
     expect(await options.refreshPayload(unreadReal, unreadReal.metadata.payload)).toEqual({
-      payload: { textCount: 2 }, keepContent: true,
+      payload: { textCount: 2 }, keepContent: true, metadata: { observedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
     });
     // Already read/done row -> standalone loud reaction takes over with count 1.
     const readReal = rowAt({ read_at: new Date() }, { twilioSid: 'SM-real', textCount: 2, receivedAtMs: 0 });

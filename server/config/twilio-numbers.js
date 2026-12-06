@@ -335,6 +335,7 @@ const TWILIO_NUMBERS = {
 
   isCustomerFacingSmsLine(numberConfig, phoneNumber) {
     if (!numberConfig?.type || this.EXCLUDED_INBOUND_RING_TYPES.has(numberConfig.type)) return false;
+    if (this.tollFree?.number === phoneNumber) return false;
     if (this.isTechVoiceLine(phoneNumber)) return false;
     if (this.internalAlertLine()?.number === phoneNumber) return false;
     if (Array.isArray(this.unassigned) && this.unassigned.some((u) => u.number === phoneNumber)) return false;

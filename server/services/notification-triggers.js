@@ -1860,7 +1860,14 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
               // The row keeps the buttons of the text it still shows, rebuilt from its own payload like its title: an
               // older emission's own buttons (a late CALL text's Call) must not land on it. Always set, because
               // notifyAdmin merges this over the older emission's metadata.
-              return { title: rebuilt.title, body: existing.body, link: existing.link, detail: existing.detail ?? undefined, metadata: { payload: kept, buttons: rebuilt.alert?.buttons ?? null }, quiet: true };
+              return {
+                title: rebuilt.title,
+                body: existing.body,
+                link: existing.link,
+                detail: existing.detail ?? undefined,
+                metadata: { ...r.metadata, payload: kept, buttons: rebuilt.alert?.buttons ?? null },
+                quiet: true,
+              };
             }
             const merged = { ...payload, ...r.payload };
             const rebuilt = sanitizeBuiltNotification(trigger.build(merged), trigger);

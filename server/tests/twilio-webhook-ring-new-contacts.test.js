@@ -175,6 +175,13 @@ test('a known customer sending a loud emoji reaction on a paid-ad line rings sms
   expect(sendCustomerMessage).not.toHaveBeenCalled();
 });
 
+test('the toll-free AI assistant line stays silent even for a known customer', async () => {
+  mockState.customer = { id: 'cust-ai-1', first_name: 'Jordan', last_name: 'Sample', phone: sender };
+  await receive('Checking on tomorrow', numbers.tollFree.number);
+  expect(smsReplyRings()).toHaveLength(0);
+  expect(leadRings()).toHaveLength(0);
+});
+
 test('the staff-only tech voice line does not ring inbound bells even for a known customer', async () => {
   const prevTechVoice = process.env.TECH_VOICE_NUMBER;
   process.env.TECH_VOICE_NUMBER = '+19415550199';

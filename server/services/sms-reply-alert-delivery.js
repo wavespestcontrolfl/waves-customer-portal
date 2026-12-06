@@ -94,8 +94,17 @@ const threadRefresh = (MessageSid, receivedAtMs, { isReaction = false } = {}) =>
   if (base.twilioSid === MessageSid) return { payload: { textCount: count } };
   if (existing.read_at || existing.done_at) return { payload: { textCount: 1 } };
   // Real customer texts always take precedence over loud tapback reactions
-  // regardless of webhook arrival or processing order.
-  if (isReaction && !base.isReaction) return { payload: { textCount: count + 1 }, keepContent: true };
+  // regardless of webhook arrival or processing order. Keep the reaction's
+  // newer activity time in metadata.observedAt so 30-day retention never
+  // closes a thread right after new customer activity.
+  if (isReaction && !base.isReaction) {
+    const latestMs = Math.max(Number(receivedAtMs) || 0, Number(base.receivedAtMs) || 0);
+    return {
+      payload: { textCount: count + 1 },
+      keepContent: true,
+      ...(latestMs > 0 ? { metadata: { observedAt: new Date(latestMs).toISOString() } } : {}),
+    };
+  }
   if (!isReaction && base.isReaction) return { payload: { textCount: count + 1 }, keepContent: false };
   return { payload: { textCount: count + 1 }, keepContent: isOlderMessage(receivedAtMs, MessageSid, base) };
 };
