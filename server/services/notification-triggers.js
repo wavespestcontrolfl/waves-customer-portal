@@ -1852,7 +1852,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         ...(dedupeKey && refreshOnDedupe && typeof refreshPayload === 'function' ? {
           standingRefresh: async (existing, existingMeta) => {
             const base = existingMeta?.payload || {};
-            const r = await refreshPayload(existing, base);
+            const r = await refreshPayload(existing, base, existingMeta);
             if (!r) return null;
             if (r.keepContent) {
               const kept = { ...base, ...r.payload };

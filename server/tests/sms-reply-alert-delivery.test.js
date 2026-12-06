@@ -287,10 +287,17 @@ describe('known-sender thread bell', () => {
       message: 'Questioned \u201cDoes 9am work?\u201d',
     });
     // Open unread row holding a real customer text -> keepContent: true preserves body/buttons
-    // while recording the reaction's newer activity time in observedAt for retention.
+    // while tracking latestInboundSid and keeping the max observedAt across out-of-order reactions.
     const unreadReal = rowAt({}, { twilioSid: 'SM-real', textCount: 1, receivedAtMs: 0 });
-    expect(await options.refreshPayload(unreadReal, unreadReal.metadata.payload)).toEqual({
-      payload: { textCount: 2 }, keepContent: true, metadata: { observedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+    expect(await options.refreshPayload(unreadReal, unreadReal.metadata.payload, { observedAt: '2099-01-01T00:00:00.000Z' })).toEqual({
+      payload: { textCount: 2, latestInboundSid: 'SM-react-1', latestInboundAtMs: expect.any(Number) },
+      keepContent: true,
+      metadata: { observedAt: '2099-01-01T00:00:00.000Z' },
+    });
+    // Pre-deploy standing reaction without isReaction flag -> still recognized as a reaction.
+    const predeployReaction = rowAt({ body: 'Disliked \u201cSee you Tuesday\u201d' }, { twilioSid: 'SM-old-react', textCount: 1, receivedAtMs: 0, message: 'Disliked \u201cSee you Tuesday\u201d' });
+    expect(await options.refreshPayload(predeployReaction, predeployReaction.metadata.payload)).toEqual({
+      payload: { textCount: 2 }, keepContent: false,
     });
     // Already read/done row -> standalone loud reaction takes over with count 1.
     const readReal = rowAt({ read_at: new Date() }, { twilioSid: 'SM-real', textCount: 2, receivedAtMs: 0 });
@@ -302,10 +309,12 @@ describe('known-sender thread bell', () => {
       payload: { textCount: 2 }, keepContent: false,
     });
     // Out-of-order processing: reaction finished first with a LATER timestamp, then the earlier real
-    // customer text finishes second -> real customer text STILL replaces the reaction preview.
-    const newerReaction = rowAt({}, { twilioSid: 'SM-react-1', textCount: 1, receivedAtMs: Date.now() + 60000, isReaction: true });
+    // customer text finishes second -> real customer text STILL replaces the reaction preview
+    // while retaining latestInboundSid from the newer reaction.
+    const futureMs = Date.now() + 60000;
+    const newerReaction = rowAt({}, { twilioSid: 'SM-react-1', textCount: 1, receivedAtMs: futureMs, isReaction: true });
     expect(await lastCall()[2].refreshPayload(newerReaction, newerReaction.metadata.payload)).toEqual({
-      payload: { textCount: 2 }, keepContent: false,
+      payload: { textCount: 2, latestInboundSid: 'SM-react-1', latestInboundAtMs: futureMs }, keepContent: false,
     });
   });
 

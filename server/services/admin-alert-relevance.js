@@ -344,7 +344,7 @@ function contactRefs(kind, row, data, cls) {
   if (kind === 'sms') {
     const key = String(refs.meta.dedupeKey || '');
     const customerId = key.startsWith(SMS_THREAD_PREFIX) ? uuidOrNull(key.slice(SMS_THREAD_PREFIX.length)) : uuidOrNull(first(payload.threadId, params.get('thread')));
-    const sid = first(params.get('message'), payload.twilioSid);
+    const sid = first(payload.latestInboundSid, params.get('message'), payload.twilioSid);
     // An unknown sender's sms_reply bell (no customer on file) is not judged. A tracking-line text row (new_lead, the
     // tracking_text class) names the text it shows, so that text anchors it and its sender's number is the
     // subject (the witnesses resolve the number from the text).

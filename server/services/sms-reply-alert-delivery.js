@@ -89,23 +89,38 @@ const isOlderMessage = (ms, sid, base) => {
   if (!Number.isFinite(other)) return false;
   return ms < other || (ms === other && String(sid) < String(base.twilioSid || ''));
 };
-const threadRefresh = (MessageSid, receivedAtMs, { isReaction = false } = {}) => (existing, base) => {
+const positiveMs = (value) => {
+  const ms = typeof value === 'string' ? Date.parse(value) : Number(value);
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+};
+const threadRefresh = (MessageSid, receivedAtMs, { isReaction = false } = {}) => (existing, base, existingMeta = null) => {
   const count = Math.max(1, Math.floor(Number(base.textCount)) || 1);
-  if (base.twilioSid === MessageSid) return { payload: { textCount: count } };
+  if (base.twilioSid === MessageSid || base.latestInboundSid === MessageSid) return { payload: { textCount: count } };
   if (existing.read_at || existing.done_at) return { payload: { textCount: 1 } };
+  const { isSmsReaction } = require('./sms-intent');
+  const standingIsReaction = Boolean(base.isReaction || isSmsReaction(base.message || existing.body));
+  const incomingMs = positiveMs(receivedAtMs);
+  const priorLatestMs = Math.max(positiveMs(base.latestInboundAtMs), positiveMs(base.receivedAtMs));
   // Real customer texts always take precedence over loud tapback reactions
-  // regardless of webhook arrival or processing order. Keep the reaction's
-  // newer activity time in metadata.observedAt so 30-day retention never
-  // closes a thread right after new customer activity.
-  if (isReaction && !base.isReaction) {
-    const latestMs = Math.max(Number(receivedAtMs) || 0, Number(base.receivedAtMs) || 0);
+  // regardless of webhook arrival or processing order. Keep the latest inbound
+  // SID and observedAt so relevance checks and 30-day retention see the newest activity.
+  if (isReaction && !standingIsReaction) {
+    const latestMs = Math.max(incomingMs, priorLatestMs, positiveMs(existingMeta?.observedAt));
+    const payload = { textCount: count + 1 };
+    if (incomingMs >= priorLatestMs) Object.assign(payload, { latestInboundSid: MessageSid, latestInboundAtMs: incomingMs });
     return {
-      payload: { textCount: count + 1 },
+      payload,
       keepContent: true,
       ...(latestMs > 0 ? { metadata: { observedAt: new Date(latestMs).toISOString() } } : {}),
     };
   }
-  if (!isReaction && base.isReaction) return { payload: { textCount: count + 1 }, keepContent: false };
+  if (!isReaction && standingIsReaction) {
+    const payload = { textCount: count + 1 };
+    if (priorLatestMs > incomingMs) {
+      Object.assign(payload, { latestInboundSid: base.latestInboundSid || base.twilioSid, latestInboundAtMs: priorLatestMs });
+    }
+    return { payload, keepContent: false };
+  }
   return { payload: { textCount: count + 1 }, keepContent: isOlderMessage(receivedAtMs, MessageSid, base) };
 };
 
