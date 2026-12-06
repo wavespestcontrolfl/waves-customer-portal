@@ -294,6 +294,11 @@ describe('known-sender thread bell', () => {
       keepContent: true,
       metadata: { observedAt: '2099-01-01T00:00:00.000Z' },
     });
+    // Duplicate retry of a reaction that previously preserved a real customer text keeps the real text preview.
+    const retriedReactionRow = rowAt({}, { twilioSid: 'SM-real', latestInboundSid: 'SM-react-1', textCount: 2, receivedAtMs: 0 });
+    expect(await options.refreshPayload(retriedReactionRow, retriedReactionRow.metadata.payload)).toEqual({
+      payload: { textCount: 2 }, keepContent: true,
+    });
     // Pre-deploy standing reaction without isReaction flag -> still recognized as a reaction.
     const predeployReaction = rowAt({ body: 'Disliked \u201cSee you Tuesday\u201d' }, { twilioSid: 'SM-old-react', textCount: 1, receivedAtMs: 0, message: 'Disliked \u201cSee you Tuesday\u201d' });
     expect(await options.refreshPayload(predeployReaction, predeployReaction.metadata.payload)).toEqual({
@@ -315,6 +320,11 @@ describe('known-sender thread bell', () => {
     const newerReaction = rowAt({}, { twilioSid: 'SM-react-1', textCount: 1, receivedAtMs: futureMs, isReaction: true });
     expect(await lastCall()[2].refreshPayload(newerReaction, newerReaction.metadata.payload)).toEqual({
       payload: { textCount: 2, latestInboundSid: 'SM-react-1', latestInboundAtMs: futureMs }, keepContent: false,
+    });
+    // A delayed real text arriving after a real text + newer reaction keeps the newer reaction's latestInboundSid.
+    const textPlusNewerReaction = rowAt({}, { twilioSid: 'SM-real-0', latestInboundSid: 'SM-react-9', latestInboundAtMs: futureMs, textCount: 2, receivedAtMs: 0 });
+    expect(await lastCall()[2].refreshPayload(textPlusNewerReaction, textPlusNewerReaction.metadata.payload)).toEqual({
+      payload: { textCount: 3, latestInboundSid: 'SM-react-9', latestInboundAtMs: futureMs }, keepContent: false,
     });
   });
 
