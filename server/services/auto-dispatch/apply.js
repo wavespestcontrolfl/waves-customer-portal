@@ -664,6 +664,18 @@ function makeMoveGuard({ service, best, config = {} }) {
     trx, technicianId, service: movingRow, destination,
   }) => {
     const row = movingRow || service;
+    // Recheck hard date bounds under the write lock so a concurrent change to
+    // recurring_dispatch_due_date or recurring_pattern (lawn_rounds_9) cannot slip past.
+    if (destination) {
+      const hardBound = checkHardDateBounds(row, best.date);
+      if (!hardBound.ok) {
+        throw Object.assign(new Error(hardBound.message), {
+          statusCode: 409,
+          code: hardBound.code,
+          isOperational: true,
+        });
+      }
+    }
     // At most N automatic day moves per visit, counted on this transaction so a
     // move another run landed minutes ago is seen (move-limit.js).
     await moveLimit.assertUnderLimit(trx, [row], config, refuse);
@@ -1323,7 +1335,7 @@ function buildSingleMoveSpec(service, best, fresh, config) {
     window_start: fresh.window_start,
     window_end: fresh.window_end,
     technician_id: fresh.technician_id,
-    ...Object.fromEntries(['recurring_dispatch_due_date', ...LOCATION_FIELDS]
+    ...Object.fromEntries(['recurring_dispatch_due_date', 'recurring_pattern', ...LOCATION_FIELDS]
       .map((field) => [field, fresh[field] ?? null])),
   };
   options.seriesPolicy = 'single';

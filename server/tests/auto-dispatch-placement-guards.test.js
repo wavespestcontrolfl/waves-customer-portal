@@ -98,7 +98,37 @@ describe('placement-guards: hard date bounds', () => {
       } catch (err) {
         expect(err.code).toBe(tc.expectedCode);
       }
+      expect(applyMod.buildSingleMoveSpec(
+        { ...tc.svc, recurring_dispatch_due_date: null, recurring_pattern: 'lawn_rounds_9', scheduled_date: '2026-12-24' },
+        { date: '2026-12-20', start_time: '10:00', end_time: '11:00', technician_id: 't1' },
+        { ...tc.svc, recurring_dispatch_due_date: null, recurring_pattern: 'lawn_rounds_9', scheduled_date: '2026-12-24' },
+        {},
+      ).options.expect.recurring_pattern).toBe('lawn_rounds_9');
     }
+  });
+
+  test('makeMoveGuard rechecks lawn_rounds_9 under the write lock when movingRow changed concurrently', async () => {
+    const scored = {
+      id: 'v-r9-race',
+      scheduled_date: '2026-12-24',
+      recurring_pattern: 'quarterly',
+      status: 'pending',
+      technician_id: 't1',
+      window_start: '10:00:00',
+      window_end: '11:00:00',
+    };
+    const guard = applyMod.makeMoveGuard({
+      service: scored,
+      best: { date: '2026-12-26', start_time: '10:00', end_time: '11:00', technician_id: 't1' },
+      config: {},
+    });
+    const lockedRow = { ...scored, recurring_pattern: 'lawn_rounds_9' };
+    await expect(guard({
+      trx: {},
+      technicianId: 't1',
+      service: lockedRow,
+      destination: { date: '2026-12-26', start: '10:00', end: '11:00' },
+    })).rejects.toMatchObject({ code: 'LAWN_ROUND_BOUND_LIMIT' });
   });
 });
 
@@ -146,6 +176,19 @@ describe('placement-guards: same-house moved-row integrity', () => {
     const aDone = row('aDone', 'cA', 'pA', 27.42, -82.49, 'completed');
     expect(hasSameHousePartner(a1, [aDone, b1])).toBe(false);
     expect(movedRowsSplitSameHouse([a1, aDone, b1], [a1, b1, aDone], ['a1'])).toBe(false);
+
+    // Ambiguous missing-location visit X never transitively merges two conflicting known properties (pA vs pB)
+    const ambigX = row('x1', 'cA', null, null, null);
+    const houseB = row('bSameCust', 'cA', 'pB', 27.55, -82.44);
+    expect(guards.buildSameHouseSets([a1, ambigX, houseB]).every((g) => !(g.includes(a1) && g.includes(houseB)))).toBe(true);
+    expect(movedRowsSplitSameHouse([a1, a2, houseB, ambigX], [a1, houseB, a2, ambigX], ['bSameCust'])).toBe(true);
+
+    // Equal window_start on shared-window days uses stored route_order (effectiveDayOrder), not input order
+    const swA1 = { ...a1, window_start: '09:00:00', window_end: '10:00:00', route_order: 1 };
+    const swA2 = { ...a2, window_start: '09:00:00', window_end: '10:00:00', route_order: 2 };
+    const swB1 = { ...b1, window_start: '09:00:00', window_end: '10:00:00', route_order: 3 };
+    // Input array has [swA1, swB1, swA2], but stored route_order is [swA1(1), swA2(2), swB1(3)] (contiguous!)
+    expect(movedRowsSplitSameHouse([swA1, swB1, swA2], [swA1, swB1, swA2], ['b1'])).toBe(true);
   });
 
   test('day-replan computeTechDay rejects a plan that widens or splits a same-house pair', async () => {

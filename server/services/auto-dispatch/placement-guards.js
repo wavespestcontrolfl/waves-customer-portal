@@ -11,6 +11,7 @@
 const { toDateStr, shiftDateStr } = require('./dates');
 const routeTiers = require('./route-tiers');
 const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
+const { effectiveDayOrder } = require('../route-reorder-window-fit');
 
 const RECURRING_DUE_DATE_RADIUS_DAYS = 3;
 const RECURRING_DUE_DATE_ERROR = 'Placement is outside the recurring due date ±3 days';
@@ -129,17 +130,14 @@ function buildSameHouseSets(rows) {
   const sets = [];
   for (let i = 0; i < active.length; i += 1) {
     if (visited.has(i)) continue;
-    const queue = [i];
+    const group = [active[i]];
     visited.add(i);
-    const group = [];
-    while (queue.length) {
-      const idx = queue.shift();
-      group.push(active[idx]);
-      for (let j = 0; j < active.length; j += 1) {
-        if (!visited.has(j) && isSameHousePair(active[idx], active[j])) {
-          visited.add(j);
-          queue.push(j);
-        }
+    for (let j = i + 1; j < active.length; j += 1) {
+      // Require pairwise compatibility with every existing member so an ambiguous row
+      // (missing property_id and coords) never transitively merges two distinct properties.
+      if (!visited.has(j) && group.every((member) => isSameHousePair(member, active[j]))) {
+        visited.add(j);
+        group.push(active[j]);
       }
     }
     if (group.length >= 2) sets.push(group);
@@ -152,52 +150,55 @@ function sortActiveRows(rows) {
   if (active.length <= 1 || !active.every((r) => typeof r.window_start === 'string' && r.window_start.length >= 5)) {
     return active;
   }
-  return active
-    .map((r, idx) => ({ r, idx, key: r.window_start.slice(0, 8) }))
-    .sort((a, b) => (a.key < b.key ? -1 : (a.key > b.key ? 1 : a.idx - b.idx)))
-    .map((x) => x.r);
+  return effectiveDayOrder(active);
 }
 
-function isContiguousGroup(memberIds, orderedRows, indexById) {
-  let firstIdx = Infinity;
-  let lastIdx = -1;
-  for (const id of memberIds) {
-    const idx = indexById.get(id);
-    if (idx == null) return false;
-    if (idx < firstIdx) firstIdx = idx;
-    if (idx > lastIdx) lastIdx = idx;
-  }
-  for (let i = firstIdx + 1; i < lastIdx; i += 1) {
-    if (!memberIds.has(String(orderedRows[i].id))) return false;
+function isPairContiguous(u, v, orderedRows, indexById) {
+  const iu = indexById.get(String(u.id));
+  const iv = indexById.get(String(v.id));
+  if (iu == null || iv == null) return false;
+  const lo = Math.min(iu, iv);
+  const hi = Math.max(iu, iv);
+  for (let k = lo + 1; k < hi; k += 1) {
+    const mid = orderedRows[k];
+    if (!isSameHousePair(u, mid) || !isSameHousePair(v, mid)) return false;
   }
   return true;
 }
 
 /**
- * Same-house integrity rule for intra-day route plans (`day-replan`, `full-day-repack`):
- *   - Any same-house set that was contiguous before MUST stay present and contiguous
+ * Same-house integrity rule for intra-day route plans (`day-replan`, `full-day-repack`,
+ * `two-way-swap`):
+ *   - Uses `effectiveDayOrder` when rows carry `window_start` so shared-window days keep
+ *     their real route_order baseline.
+ *   - Checks direct pairwise same-house relationships so an ambiguous row (no property_id
+ *     or coords) can never transitively merge two conflicting known properties.
+ *   - Any same-house pair that was contiguous before MUST stay present and contiguous
  *     after (even if only an unrelated stop moves into an open hour between them).
- *   - Any same-house set that was ALREADY split before does NOT freeze unrelated moves;
- *     if a member of that set moves, the whole set must end present and contiguous
- *     (reuniting is allowed; shifting while still split or removing a member is rejected).
+ *   - Any same-house pair that was ALREADY split before does NOT freeze unrelated moves;
+ *     if either member moves, the pair must end present and contiguous (reuniting is
+ *     allowed; shifting while still split or removing a member is rejected).
  */
 function movedRowsSplitSameHouse(beforeRows, plannedRows, movedIds) {
   const movedSet = new Set((movedIds || []).map((id) => String(id)));
   if (!movedSet.size) return false;
   const activeBefore = sortActiveRows(beforeRows);
-  const sets = buildSameHouseSets(activeBefore);
-  if (!sets.length) return false;
+  if (activeBefore.length < 2) return false;
 
   const beforeIndexById = new Map(activeBefore.map((r, idx) => [String(r.id), idx]));
   const activePlanned = (plannedRows || []).filter(isActiveScheduleRow);
   const plannedIndexById = new Map(activePlanned.map((r, idx) => [String(r.id), idx]));
 
-  for (const group of sets) {
-    const memberIds = new Set(group.map((r) => String(r.id)));
-    const wasContiguous = isContiguousGroup(memberIds, activeBefore, beforeIndexById);
-    const memberMoved = group.some((r) => movedSet.has(String(r.id)));
-    if (!wasContiguous && !memberMoved) continue;
-    if (!isContiguousGroup(memberIds, activePlanned, plannedIndexById)) return true;
+  for (let i = 0; i < activeBefore.length; i += 1) {
+    const u = activeBefore[i];
+    for (let j = i + 1; j < activeBefore.length; j += 1) {
+      const v = activeBefore[j];
+      if (!isSameHousePair(u, v)) continue;
+      const wasContiguous = isPairContiguous(u, v, activeBefore, beforeIndexById);
+      const memberMoved = movedSet.has(String(u.id)) || movedSet.has(String(v.id));
+      if (!wasContiguous && !memberMoved) continue;
+      if (!isPairContiguous(u, v, activePlanned, plannedIndexById)) return true;
+    }
   }
   return false;
 }

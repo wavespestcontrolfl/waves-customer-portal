@@ -704,4 +704,32 @@ describe('two-way swap hard date bounds and same-house partner guards', () => {
     const stopsD2 = [stopRow('s-d2', SOUTH_2, '08:00', '09:00', DAY_2), stopRow('svc-b', NORTH_1, '10:00', '11:00', DAY_2)];
     expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2 })).toBeNull();
   });
+
+  test('rejects swap when an incoming leg would land split from a same-house partner on its receiving day', () => {
+    const entryA = makeEntry({ id: 'svc-a', customerId: 'cust-a', date: DAY_1, start: '09:00', end: '10:00', geo: SOUTH_1 });
+    const entryB = makeEntry({ id: 'svc-b', customerId: 'cust-b', date: DAY_2, start: '09:00', end: '10:00', geo: NORTH_1 });
+    entryA.service.property_id = 'prop-a';
+    const stopsD1 = [
+      stopRow('n-d1', NORTH_2, '08:00', '09:00', DAY_1),
+      stopRow('svc-a', SOUTH_1, '09:00', '10:00', DAY_1),
+    ];
+    // On DAY_2, cust-a already has a same-house stop at 14:00, separated by an unrelated stop at 11:00.
+    // Swapping svc-a into 09:00 on DAY_2 would create a new same-house split on DAY_2.
+    const destPartner = { ...stopRow('svc-a-dest', SOUTH_1, '14:00', '15:00', DAY_2), customer_id: 'cust-a', property_id: 'prop-a' };
+    const stopsD2Split = [
+      stopRow('svc-b', NORTH_1, '09:00', '10:00', DAY_2),
+      stopRow('s-mid', SOUTH_2, '11:00', '12:00', DAY_2),
+      destPartner,
+    ];
+    expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2: stopsD2Split })).toBeNull();
+
+    // If svc-a lands adjacent to its DAY_2 partner (no intervening stop), the swap reunites them and is allowed
+    const destPartnerAdjacent = { ...stopRow('svc-a-dest', SOUTH_1, '10:00', '11:00', DAY_2), customer_id: 'cust-a', property_id: 'prop-a' };
+    const stopsD2Adjacent = [
+      stopRow('svc-b', NORTH_1, '09:00', '10:00', DAY_2),
+      destPartnerAdjacent,
+      stopRow('s-after', SOUTH_2, '12:00', '13:00', DAY_2),
+    ];
+    expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2: stopsD2Adjacent })).not.toBeNull();
+  });
 });

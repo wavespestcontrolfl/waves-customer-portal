@@ -277,6 +277,11 @@ async function loadNightAuditData(conn, nowDate) {
          AND (
            mid.customer_id <> a.customer_id
            OR (a.property_id IS NOT NULL AND mid.property_id IS NOT NULL AND mid.property_id <> a.property_id)
+           OR (
+             (a.property_id IS NULL OR mid.property_id IS NULL)
+             AND a.lat IS NOT NULL AND a.lng IS NOT NULL AND mid.lat IS NOT NULL AND mid.lng IS NOT NULL
+             AND (ABS(a.lat::float - mid.lat::float) >= 1e-5 OR ABS(a.lng::float - mid.lng::float) >= 1e-5)
+           )
          )
          AND mid.status IN ('pending', 'confirmed')
          ${heldSqlGuard('mid')}
