@@ -1,0 +1,177 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const {
+  AI_FENCE_BASELINE_REL,
+  checkCronSchedulesInSource,
+  checkInternalsExportInSource,
+  checkAiFenceBaselineGrowth,
+  isProdCodePath,
+  parseNumstatZ,
+  evaluateGodFileGrowth,
+} = require('../../scripts/lib/ai-fences');
+const { runAiFenceChecks } = require('../../scripts/check-ai-fences');
+
+describe('scripts/lib/ai-fences', () => {
+  describe('checkCronSchedulesInSource (Rule 17)', () => {
+    test('detects CommonJS, destructured, computed, inline require, and TypeScript cron.schedule calls', () => {
+      expect(checkCronSchedulesInSource('server/services/a.js', `
+        const cron = require('../utils/scheduled-cron');
+        cron.schedule('0 8 * * *', () => {});
+        cron['schedule']('0 9 * * *', () => {});
+      `)).toHaveLength(2);
+
+      expect(checkCronSchedulesInSource('server/services/b.ts', `
+        import { schedule } from '../utils/scheduled-cron';
+        const run = (n: number): void => { schedule('*/5 * * * *', () => n); };
+      `)).toHaveLength(1);
+
+      expect(checkCronSchedulesInSource('server/services/c.js', `
+        const { schedule } = require('../utils/scheduled-cron');
+        schedule('0 6 * * 1', () => {});
+        require('../utils/scheduled-cron').schedule('0 7 * * 1', () => {});
+      `)).toHaveLength(2);
+    });
+
+    test('ignores unrelated .schedule() calls in files that do not import scheduled-cron or node-cron', () => {
+      expect(checkCronSchedulesInSource('server/services/ok.js', `
+        const planner = { schedule: () => true };
+        planner.schedule('2026-12-07');
+      `)).toEqual([]);
+    });
+  });
+
+  describe('checkInternalsExportInSource (Rule 18)', () => {
+    test('detects CJS, Object.assign, and ESM _internals exports including .ts files', () => {
+      expect(checkInternalsExportInSource('server/services/a.js', 'module.exports = { run, _internals: { helper } };')).toHaveLength(1);
+      expect(checkInternalsExportInSource('server/services/b.js', 'module.exports._internals = { helper };')).toHaveLength(1);
+      expect(checkInternalsExportInSource('server/services/c.js', 'exports._internals = { helper };')).toHaveLength(1);
+      expect(checkInternalsExportInSource('server/services/d.js', 'Object.assign(module.exports, { _internals: { helper } });')).toHaveLength(1);
+      expect(checkInternalsExportInSource('server/services/e.ts', 'export const _internals: Record<string, unknown> = {};')).toHaveLength(1);
+      expect(checkInternalsExportInSource('client/src/lib/f.ts', 'const x = 1; export { x as _internals };')).toHaveLength(1);
+    });
+
+    test('ignores local non-exported _internals variables', () => {
+      expect(checkInternalsExportInSource('server/services/ok.js', `
+        const _internals = { helper: () => 1 };
+        module.exports = { publicApi: () => _internals.helper() };
+      `)).toEqual([]);
+    });
+  });
+
+  describe('checkAiFenceBaselineGrowth', () => {
+    test('allows shrinking or unchanged caps and rejects increases, new entries, and invalid values', () => {
+      const base = { cronSchedules: { 'server/services/scheduler.js': 10 }, internalsExports: { 'server/services/a.js': 1 } };
+      expect(checkAiFenceBaselineGrowth(base, { cronSchedules: { 'server/services/scheduler.js': 9 }, internalsExports: {} })).toEqual([]);
+      expect(checkAiFenceBaselineGrowth(base, base)).toEqual([]);
+
+      const grew = checkAiFenceBaselineGrowth(base, {
+        cronSchedules: { 'server/services/scheduler.js': 11, 'server/services/new.js': 1 },
+        internalsExports: { 'server/services/a.js': -1 },
+      });
+      expect(grew).toHaveLength(3);
+      expect(grew.map((r) => r.file).sort()).toEqual(['server/services/a.js', 'server/services/new.js', 'server/services/scheduler.js']);
+    });
+  });
+
+  describe('evaluateGodFileGrowth & parseNumstatZ', () => {
+    test('parses ordinary and -M renamed NUL-delimited numstat entries', () => {
+      const raw = ['80\t2\tserver/routes/big.js', '10\t0\t', 'server/old.js', 'server/new.js', '-\t-\tassets/logo.png', ''].join('\0');
+      expect(parseNumstatZ(raw)).toEqual([
+        { added: 80, deleted: 2, oldPath: 'server/routes/big.js', newPath: 'server/routes/big.js' },
+        { added: 10, deleted: 0, oldPath: 'server/old.js', newPath: 'server/new.js' },
+        { added: null, deleted: null, oldPath: 'assets/logo.png', newPath: 'assets/logo.png' },
+      ]);
+    });
+
+    test('blocks >75 net lines on >=1,000-line prod files, ignores tests/migrations/small files/shrinks, and honors override', () => {
+      expect(isProdCodePath('server/routes/big.js')).toBe(true);
+      expect(isProdCodePath('client/src/pages/Big.tsx')).toBe(true);
+      expect(isProdCodePath('server/tests/big.test.js')).toBe(false);
+      expect(isProdCodePath('server/models/migrations/20261206_x.js')).toBe(false);
+
+      const entries = [
+        { added: 90, deleted: 5, oldPath: 'server/routes/big.js', newPath: 'server/routes/big.js' },
+        { added: 100, deleted: 40, oldPath: 'server/routes/ok-net.js', newPath: 'server/routes/ok-net.js' },
+        { added: 200, deleted: 0, oldPath: 'server/routes/small.js', newPath: 'server/routes/small.js' },
+        { added: 300, deleted: 0, oldPath: 'server/tests/huge.test.js', newPath: 'server/tests/huge.test.js' },
+      ];
+      const sizes = {
+        'server/routes/big.js': 1500,
+        'server/routes/ok-net.js': 1500,
+        'server/routes/small.js': 400,
+        'server/tests/huge.test.js': 2000,
+      };
+      const blocked = evaluateGodFileGrowth(entries, (p) => sizes[p] || 0);
+      expect(blocked.violations).toHaveLength(1);
+      expect(blocked.violations[0]).toMatchObject({ file: 'server/routes/big.js', baseLines: 1500, net: 85, maxNetGrowth: 75 });
+
+      const accepted = evaluateGodFileGrowth(entries, (p) => sizes[p] || 0, {
+        acceptedRaw: 'server/routes/big.js:indivisible hotfix',
+      });
+      expect(accepted.violations).toEqual([]);
+      expect(accepted.acceptedHits).toHaveLength(1);
+    });
+  });
+
+  describe('runAiFenceChecks end-to-end in git repo', () => {
+    let tmp;
+    const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+    const git = (args) => execFileSync('git', args, { cwd: tmp, env: cleanEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const write = (rel, content) => {
+      const full = path.join(tmp, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content);
+    };
+
+    beforeEach(() => {
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'waves-ai-fences-'));
+      git(['init', '-b', 'main']);
+      git(['config', 'user.email', 'test@waves.local']);
+      git(['config', 'user.name', 'Test']);
+      write('server/routes/big.js', Array.from({ length: 1050 }, (_, i) => `const x${i} = ${i};`).join('\n') + '\n');
+      write(AI_FENCE_BASELINE_REL, JSON.stringify({ cronSchedules: { 'server/services/scheduler.js': 2 }, internalsExports: {} }) + '\n');
+      git(['add', '.']);
+      git(['commit', '--no-verify', '-m', 'base']);
+      git(['checkout', '-b', 'feat/test']);
+    });
+
+    afterEach(() => {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    test('blocks god-file growth >75 lines and baseline cap increases, and allows shrinking + overrides', () => {
+      const baseText = fs.readFileSync(path.join(tmp, 'server/routes/big.js'), 'utf8');
+      write('server/routes/big.js', baseText + Array.from({ length: 80 }, (_, i) => `const y${i} = ${i};`).join('\n') + '\n');
+      write(AI_FENCE_BASELINE_REL, JSON.stringify({ cronSchedules: { 'server/services/scheduler.js': 3 }, internalsExports: {} }) + '\n');
+      git(['add', '.']);
+      git(['commit', '--no-verify', '-m', 'bloat']);
+
+      const failRes = runAiFenceChecks({ cwd: tmp, env: cleanEnv(), baseRef: 'main', headRef: 'HEAD' });
+      expect(failRes.ok).toBe(false);
+      expect(failRes.godViolations).toHaveLength(1);
+      expect(failRes.baselineErrors).toHaveLength(1);
+
+      const overrideRes = runAiFenceChecks({
+        cwd: tmp,
+        env: cleanEnv(),
+        baseRef: 'main',
+        headRef: 'HEAD',
+        godAcceptedRaw: 'server/routes/big.js:approved',
+        baselineAccepted: true,
+      });
+      expect(overrideRes.ok).toBe(true);
+      expect(overrideRes.godAccepted).toHaveLength(1);
+
+      // Shrink baseline and trim growth back within cap -> clean
+      write('server/routes/big.js', baseText + 'const ok = 1;\n');
+      write(AI_FENCE_BASELINE_REL, JSON.stringify({ cronSchedules: { 'server/services/scheduler.js': 1 }, internalsExports: {} }) + '\n');
+      git(['add', '.']);
+      git(['commit', '--no-verify', '-m', 'shrink']);
+
+      const okRes = runAiFenceChecks({ cwd: tmp, env: cleanEnv(), baseRef: 'main', headRef: 'HEAD' });
+      expect(okRes.ok).toBe(true);
+    });
+  });
+});

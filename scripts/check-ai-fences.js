@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * Pre-push AI code fences (owner 2026-12-06 "fence now"):
+ *   1. God-file growth cap (>75 net lines on >=1,000-line prod files).
+ *   2. Shrink-only guard on `server/tests/fixtures/ai-fence-baselines.json`.
+ */
+const { execFileSync } = require('child_process');
+const {
+  AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP,
+  countLines, parseNumstatZ, evaluateGodFileGrowth, checkAiFenceBaselineGrowth,
+} = require('./lib/ai-fences');
+
+const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
+const gitStrict = (cwd, args, env) => execFileSync('git', args, { cwd, ...GIT_OPTS, ...(env ? { env } : {}) });
+const gitProbe = (cwd, args, env) => { try { return gitStrict(cwd, args, env); } catch { return null; } };
+const gitBlob = (cwd, ref, rel, env) => (ref && rel ? gitProbe(cwd, ['show', `${ref}:${rel}`], env) : null);
+const parseJson = (text) => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
+
+function checkBaselineDiff(cwd, mergeBase, headRef, env) {
+  const raw = gitProbe(cwd, ['diff', '--name-status', '--diff-filter=AMDRTC', mergeBase, headRef, '--', AI_FENCE_BASELINE_REL], env);
+  if (!raw || !raw.trim()) return [];
+  if (raw.trim().split('\n').some((l) => l.startsWith('D\t') || l.startsWith('R'))) {
+    return [`${AI_FENCE_BASELINE_REL} cannot be deleted or renamed without AI_FENCE_BASELINE_ACCEPTED`];
+  }
+  const baseRaw = gitBlob(cwd, mergeBase, AI_FENCE_BASELINE_REL, env);
+  if (baseRaw === null) return [];
+  const headParsed = parseJson(gitBlob(cwd, headRef, AI_FENCE_BASELINE_REL, env));
+  if (!headParsed) return [`${AI_FENCE_BASELINE_REL} is not valid JSON`];
+  return checkAiFenceBaselineGrowth(parseJson(baseRaw), headParsed)
+    .map((r) => `${r.section}[${r.file}]: ${r.headVal} > ${r.baseVal} (${r.reason})`);
+}
+
+function runAiFenceChecks(opts) {
+  const cwd = opts.cwd || process.cwd();
+  const env = opts.env;
+  const mergeBase = (gitProbe(cwd, ['merge-base', opts.baseRef || 'origin/main', opts.headRef || 'HEAD'], env) || '').trim();
+  if (!mergeBase) return { ok: true, skipped: true, godViolations: [], godAccepted: [], baselineErrors: [] };
+  const entries = parseNumstatZ(gitStrict(cwd, ['diff', '--numstat', '-z', '-M', '--diff-filter=AMR', mergeBase, opts.headRef || 'HEAD'], env));
+  const { violations: godViolations, acceptedHits: godAccepted } = evaluateGodFileGrowth(entries, (p) => countLines(gitBlob(cwd, mergeBase, p, env)), {
+    minLines: opts.minLines ?? DEFAULT_GOD_FILE_MIN_LINES,
+    maxNetGrowth: opts.maxNetGrowth ?? DEFAULT_GOD_FILE_NET_CAP,
+    acceptedRaw: opts.godAcceptedRaw || '',
+  });
+  const baselineErrors = opts.baselineAccepted ? [] : checkBaselineDiff(cwd, mergeBase, opts.headRef || 'HEAD', env);
+  return { ok: godViolations.length === 0 && baselineErrors.length === 0, skipped: false, godViolations, godAccepted, baselineErrors };
+}
+
+function parseArgs(argv) {
+  const opts = {
+    baseRef: 'origin/main', headRef: 'HEAD',
+    minLines: Number(process.env.GOD_FILE_MIN_LINES || DEFAULT_GOD_FILE_MIN_LINES),
+    maxNetGrowth: Number(process.env.GOD_FILE_NET_CAP || DEFAULT_GOD_FILE_NET_CAP),
+    godAcceptedRaw: process.env.GOD_FILE_ACCEPTED || '',
+    baselineAccepted: Boolean(process.env.AI_FENCE_BASELINE_ACCEPTED),
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--base') opts.baseRef = argv[++i];
+    else if (argv[i] === '--head') opts.headRef = argv[++i];
+  }
+  return opts;
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const res = runAiFenceChecks({ cwd: process.cwd(), ...opts });
+  res.godAccepted.forEach((h) => console.log(`[ai-fences] ACCEPTED (GOD_FILE_ACCEPTED): ${h.file} (+${h.net} net lines on ${h.baseLines}-line file)`));
+  if (res.godViolations.length) {
+    console.error(`[ai-fences] BLOCKED — god-file growth cap (max +${opts.maxNetGrowth} net lines on >=${opts.minLines}-line files, owner 2026-12-06):`);
+    res.godViolations.forEach((v) => console.error(`[ai-fences]   ${v.file}: +${v.added}/-${v.deleted} (net +${v.net} > +${v.maxNetGrowth}) on ${v.baseLines}-line file`));
+    console.error('[ai-fences] Extract new logic into a small module (<=300 lines), or set GOD_FILE_ACCEPTED="<file>:<reason>".');
+  }
+  if (res.baselineErrors.length) {
+    console.error(`[ai-fences] BLOCKED — ${AI_FENCE_BASELINE_REL} is shrink-only (no new crons or _internals exports):`);
+    res.baselineErrors.forEach((e) => console.error(`[ai-fences]   ${e}`));
+    console.error('[ai-fences] Reuse an existing scheduler/public API, or set AI_FENCE_BASELINE_ACCEPTED="<reason>".');
+  }
+  if (!res.ok) process.exit(1);
+}
+
+if (require.main === module) main();
+module.exports = { runAiFenceChecks, checkBaselineDiff, parseArgs };

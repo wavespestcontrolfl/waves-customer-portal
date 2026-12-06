@@ -2,7 +2,8 @@
 // (scripts/check-changed-complexity.js). No git, no ESLint run.
 const {
   parseDiffRanges, isLintable, rangesTouch, findFunctionForMessage,
-  parseComplexityMessage, parseDepthMessage, violationsForFile, formatViolation, HINT, WARN_NOTE,
+  parseComplexityMessage, parseDepthMessage, parseLinesMessage, exceedsLegacyBlockFloor,
+  violationsForFile, formatViolation, HINT, WARN_NOTE,
   parseDiffOldPaths, keyFunctions, countAnonymous, baseScoreMap, classifyViolations, flaggedItems,
   fullyChanged, functionName, functionOwner, assertParsed, duplicateKeys,
 } = require('../../scripts/lib/changed-complexity');
@@ -501,5 +502,41 @@ describe('duplicate owner::name keys are never matched by ordinal', () => {
     const base = { scores: new Map(), anonMatches: true, dups: new Set(['A::run']) };
     const all = [{ start: 10, end: 40, deletion: false }];
     expect(classifyViolations([v({ dup: true })], base, all).fail).toHaveLength(1);
+  });
+});
+
+describe('tightened AI fences: max-lines-per-function and 15/3/80 new vs 20/4 legacy block floor', () => {
+  test('parses and formats max-lines-per-function warnings', () => {
+    expect(parseLinesMessage("Function 'build' has too many lines (95). Maximum allowed is 80."))
+      .toEqual({ name: 'build', score: 95, max: 80 });
+    expect(parseLinesMessage('Arrow function has too many lines (82). Maximum allowed is 80.'))
+      .toEqual({ name: null, score: 82, max: 80 });
+    expect(formatViolation({ file: 'server/a.js', line: 10, rule: 'max-lines-per-function', name: 'build', score: 95, max: 80 }))
+      .toBe('server/a.js:10  build  95 lines (max 80)');
+  });
+
+  test('under --block, partial edits in legacy 16-20 complexity / depth 4 / >80-line functions warn only, while NEW/WORSE and >20/>4 still block', () => {
+    const spy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const legacy17 = { file: 'a.js', line: 10, rule: 'complexity', name: 'oldFn', score: 17, max: 15, base: 17, key: 'oldFn#1' };
+      const legacyDepth4 = { file: 'a.js', line: 20, rule: 'max-depth', name: 'oldFn', score: 4, max: 3, base: 4, key: 'oldFn#1' };
+      const legacyLong = { file: 'a.js', line: 30, rule: 'max-lines-per-function', name: 'oldFn', score: 110, max: 80, base: 110, key: 'oldFn#1' };
+      const legacy25 = { file: 'a.js', line: 40, rule: 'complexity', name: 'hugeFn', score: 25, max: 15, base: 30, key: 'hugeFn#1' };
+      const newLong = { file: 'b.js', line: 1, rule: 'max-lines-per-function', name: 'newFn', score: 85, max: 80, base: null, key: 'newFn#1' };
+
+      expect(exceedsLegacyBlockFloor(legacy17)).toBe(false);
+      expect(exceedsLegacyBlockFloor(legacyDepth4)).toBe(false);
+      expect(exceedsLegacyBlockFloor(legacyLong)).toBe(false);
+      expect(exceedsLegacyBlockFloor(legacy25)).toBe(true);
+
+      // Partial edits within legacy 20/4 ceiling do not block
+      expect(report([], [legacy17, legacyDepth4, legacyLong], 1, false, { block: true })).toBe(0);
+      // Partial edit still over legacy 20 floor blocks
+      expect(report([], [legacy25], 1, false, { block: true })).toBe(1);
+      // New function over 80 lines blocks
+      expect(report([newLong], [], 1, false, { block: true })).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

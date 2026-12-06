@@ -54,6 +54,11 @@
 #                                         non-test code on branch pushes (0 disables;
 #                                         never blocks main; override with
 #                                         SPLIT_ACCEPTED="<reason>")
+#   GOD_FILE_MIN_LINES=1000            — min base lines for god-file growth cap
+#   GOD_FILE_NET_CAP=75                — max net lines added to a god file on branch
+#                                         pushes (override: GOD_FILE_ACCEPTED="<file>:<why>")
+#   AI_FENCE_BASELINE_ACCEPTED="<why>" — override shrink-only ai-fence-baselines.json
+#   SKIP_AI_FENCES=1 git push          — skip god-file growth & baseline shrink checks
 #   CODEX_REVIEW_ROUND_LOG=off         — do not log this push in the round log; or
 #                                         a directory to log it in (default: the
 #                                         clone's common git dir)
@@ -555,6 +560,31 @@ if git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
         echo "[split-cap] PRs <=400 code lines qualify for 1-pass tail merges; >400 need 2 passes and >$SPLIT_BLOCK_LINES block." >&2
         echo "" >&2
       fi
+    fi
+  done
+fi
+
+# ── AI code fences: god-file growth cap & shrink-only baseline (owner 2026-12-06) ──
+# Blocks non-main branch pushes adding >75 net non-test lines to any prod file
+# already >=1,000 lines at origin/main, or increasing ai-fence-baselines.json.
+if [ "${SKIP_AI_FENCES:-0}" = "1" ]; then
+  echo "[ai-fences] SKIP_AI_FENCES=1 set — skipping AI code fences." >&2
+elif command -v node >/dev/null 2>&1 && [ -f scripts/check-ai-fences.js ] && git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
+  AF_SEEN=" "
+  for i in "${!GUARD_SHAS[@]}"; do
+    af_sha="${GUARD_SHAS[$i]}"
+    af_ref="${GUARD_REMOTE_REFS[$i]:-}"
+    case "$af_ref" in
+      main|refs/heads/main) continue ;;
+      ""|refs/heads/*) ;;
+      *) continue ;;
+    esac
+    case "$AF_SEEN" in *" $af_sha "*) continue ;; esac
+    AF_SEEN="$AF_SEEN$af_sha "
+    node scripts/check-ai-fences.js --base "$SPLIT_CAP_BASE" --head "$af_sha" >&2
+    af_rc=$?
+    if [ "$af_rc" -ne 0 ]; then
+      exit 1
     fi
   done
 fi

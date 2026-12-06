@@ -39,8 +39,19 @@ describe('scripts/audit-dead-code.mjs', () => {
 
     expect(svc.total).toBe(6);
     expect(svc.reached).toBe(4);
+    expect(svc.live_reached).toBe(3);
+    expect(svc.script_only.map((x) => x.file)).toEqual(['server/services/ops-only-svc.js']);
     expect(svc.zero_callers.map((x) => x.file)).toEqual(['server/services/zero-caller-svc.js']);
     expect(svc.test_only.map((x) => x.file)).toEqual(['server/services/test-only-svc.js']);
+
+    const liveRaw = execFileSync(process.execPath, [SCRIPT, '--json', '--live-only', '--root', tmp], { encoding: 'utf8' });
+    const liveReport = JSON.parse(liveRaw);
+    expect(liveReport.live_only).toBe(true);
+    expect(liveReport.scopes.server_services.reached).toBe(3);
+    expect(liveReport.scopes.server_services.zero_callers.map((x) => x.file).sort()).toEqual([
+      'server/services/ops-only-svc.js',
+      'server/services/zero-caller-svc.js',
+    ]);
     expect(report.duplicate_exports).toEqual([
       {
         symbol: 'computeRoomScore',
