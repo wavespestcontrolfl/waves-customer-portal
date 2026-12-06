@@ -4045,7 +4045,10 @@ function commercialSignalText(rc = {}, ai = {}) {
     ...structuredAiSignals,
   ]
     .filter(Boolean)
-    .join(' ')
+    // Separate fields so adjacent tokens cannot fuse across field boundaries
+    // (e.g. propertyUse "COMMERCIAL" + commercialUseType "HOA_COMMON_AREA"
+    // must not match /commercial\s*hoa/ as a business park).
+    .join(' | ')
     .toLowerCase();
 }
 
@@ -4235,6 +4238,32 @@ function visionCommercialUseSignal(ai) {
   return hasStructuredCommercialAiSignal(ai);
 }
 
+// One dwelling resolved out of a stacked county association (paired villa,
+// townhome, or per-unit condo folio on a shared association polygon): the
+// geocoded pin often lands on the community clubhouse/pool, so satellite
+// vision reports HOA_COMMON_AREA or MULTIFAMILY_COMMON_AREA for the shared
+// parcel rather than this home. Only county-attested small residential unit
+// records (trusted record, not aggregated, <=4 units) qualify; genuine
+// commercial vision uses (OFFICE_RETAIL, WAREHOUSE_LIGHT, MIXED, bare
+// COMMERCIAL, etc.) and any commercial text/count on the record itself keep
+// their COMMERCIAL verdict.
+function isResolvedAssociationUnitRecord(rc) {
+  if (!rc || rc._parcel?.aggregated === true) return false;
+  if (!(Number(rc._parcel?.association?.residentialUnits) > 1)) return false;
+  if (!hasCountyEvidence(rc) || !recordCommercialSignalTrusted(rc)) return false;
+  const verifiedUnits = verifiedUnitCountOf(rc);
+  if (verifiedUnits != null) return verifiedUnits <= 4;
+  if (Number(trustedUnitCount(rc)) > 4) return false;
+  return countyAttestedSmallResidential(rc);
+}
+
+function effectiveVisionForCategory(rc, ai = {}) {
+  if (!ai || typeof ai !== 'object') return ai;
+  if (!isResolvedAssociationUnitRecord(rc)) return ai;
+  if (visionCommercialUseSignal(ai) || !hasStructuredCommercialAiSignal(ai)) return ai;
+  return { ...ai, propertyUse: 'RESIDENTIAL', commercialUseType: 'NONE' };
+}
+
 function recordCommercialUseSignal(rc) {
   return COMMERCIAL_USE_VETO_RE.test(commercialSignalText(commercialSignalRecord(rc), {}));
 }
@@ -4242,7 +4271,8 @@ function recordCommercialUseSignal(rc) {
 function detectCategory(rc, ai = {}) {
   if (!rc && !ai) return 'RESIDENTIAL';
   const signalRc = commercialSignalRecord(rc);
-  const text = commercialSignalText(signalRc, ai);
+  const effectiveAi = effectiveVisionForCategory(rc, ai);
+  const text = commercialSignalText(signalRc, effectiveAi);
   if (COMMERCIAL_USE_RE.test(text)) return 'COMMERCIAL';
   // Common-area parcels are association-owned regardless of unit count; the
   // multifamily-flavored strings alone defer to a county-attested small
@@ -4255,7 +4285,7 @@ function detectCategory(rc, ai = {}) {
   if (/(hoa\s*common|common\s*area)/.test(text)) return 'COMMERCIAL';
   if (/(apartment|apartments|multi\s*family|multifamily)/.test(text)
     && !(unitScopeGuardrailsEnabled() && countyAttestedSmallResidential(signalRc))) return 'COMMERCIAL';
-  if (hasStructuredCommercialAiSignal(ai)) return 'COMMERCIAL';
+  if (hasStructuredCommercialAiSignal(effectiveAi)) return 'COMMERCIAL';
   if (signalRc?.unitCount && signalRc.unitCount > 4)
     return 'COMMERCIAL';
   return 'RESIDENTIAL';
@@ -4269,7 +4299,8 @@ function hasCommercialSignalText(rc = {}, ai = {}) {
 }
 
 function resolveCommercialSubtype(rc = {}, ai = {}) {
-  const text = commercialSignalText(commercialSignalRecord(rc), ai);
+  const effectiveAi = effectiveVisionForCategory(rc, ai);
+  const text = commercialSignalText(commercialSignalRecord(rc), effectiveAi);
   if (/warehouse|light\s*industrial/.test(text)) return 'warehouse_light';
   if (/restaurant|food\s*service|commercial\s*kitchen/.test(text)) return 'restaurant_food_service';
   if (/medical|clinic/.test(text)) return 'medical_office';
@@ -4285,10 +4316,11 @@ function resolveCommercialSubtype(rc = {}, ai = {}) {
 
 function resolveCommercialDetectionSource(rc = {}, ai = {}) {
   const signalRc = commercialSignalRecord(rc);
+  const effectiveAi = effectiveVisionForCategory(rc, ai);
   if (signalRc?.propertyType && normalizePricingPropertyType(signalRc.propertyType) === 'commercial') return 'property_record_property_type';
   if (signalRc?.unitCount && signalRc.unitCount > 4) return 'property_record_unit_count';
   if (hasCommercialSignalText(signalRc || {}, {})) return 'property_record_commercial_signal';
-  if (hasStructuredCommercialAiSignal(ai)) return 'satellite_ai_property_use';
+  if (hasStructuredCommercialAiSignal(effectiveAi)) return 'satellite_ai_property_use';
   return 'commercial_signal';
 }
 
