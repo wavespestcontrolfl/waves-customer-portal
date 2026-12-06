@@ -268,13 +268,26 @@ function expandSwapChain(chain, otherRows, incomingRow) {
       pushRow(incomingRow);
       continue;
     }
-    if (stop.visit_id != null && byVisitId.has(String(stop.visit_id))) {
+    if (Array.isArray(stop.coIds) && stop.coIds.length) {
+      for (const cid of stop.coIds) pushRow(byId.get(String(cid)));
+    } else if (stop.visit_id != null && byVisitId.has(String(stop.visit_id))) {
       for (const r of byVisitId.get(String(stop.visit_id))) pushRow(r);
     } else if (byId.has(String(stop.id))) {
       pushRow(byId.get(String(stop.id)));
     }
   }
   return out;
+}
+
+function swapChainsSplitSameHouse({
+  stopsD1, stopsD2, otherD1, otherD2, a, b, slotAOnD2, slotBOnD1, afterD1Chain, afterD2Chain,
+}) {
+  const incomingBOnD1 = { ...b, window_start: slotBOnD1.start_time, window_end: slotBOnD1.end_time, route_order: null };
+  const incomingAOnD2 = { ...a, window_start: slotAOnD2.start_time, window_end: slotAOnD2.end_time, route_order: null };
+  const beforeD1 = stopsD1 || [...otherD1, a];
+  const beforeD2 = stopsD2 || [...otherD2, b];
+  return movedRowsSplitSameHouse([...beforeD1, incomingBOnD1], expandSwapChain(afterD1Chain, otherD1, incomingBOnD1), [b.id])
+    || movedRowsSplitSameHouse([...beforeD2, incomingAOnD2], expandSwapChain(afterD2Chain, otherD2, incomingAOnD2), [a.id]);
 }
 
 function evaluateStraightLineSwap({
@@ -297,16 +310,7 @@ function evaluateStraightLineSwap({
 
   const afterD1Chain = routeModel._internals.chainWithVisit(physicalStops(otherD1), stopBOnD1);
   const afterD2Chain = routeModel._internals.chainWithVisit(physicalStops(otherD2), stopAOnD2);
-  const incomingBOnD1 = {
-    ...b, window_start: slotBOnD1.start_time, window_end: slotBOnD1.end_time, route_order: null,
-  };
-  const incomingAOnD2 = {
-    ...a, window_start: slotAOnD2.start_time, window_end: slotAOnD2.end_time, route_order: null,
-  };
-  if (movedRowsSplitSameHouse([...stopsD1, incomingBOnD1], expandSwapChain(afterD1Chain, otherD1, incomingBOnD1), [b.id])) {
-    return null;
-  }
-  if (movedRowsSplitSameHouse([...stopsD2, incomingAOnD2], expandSwapChain(afterD2Chain, otherD2, incomingAOnD2), [a.id])) {
+  if (swapChainsSplitSameHouse({ stopsD1, stopsD2, otherD1, otherD2, a, b, slotAOnD2, slotBOnD1, afterD1Chain, afterD2Chain })) {
     return null;
   }
 
@@ -364,6 +368,8 @@ function evaluateStraightLineSwap({
     beforeD2RouteMin: beforeD2.routeTimeWithMinutes,
     otherD1,
     otherD2,
+    stopsD1,
+    stopsD2,
     deltaD1,
     deltaD2,
     netSaving,
@@ -736,6 +742,13 @@ function rescoreCertifiedSwap(swap, routeOrderIdsA, routeOrderIdsB, { minSaving 
     - (afterD1.driveWithMinutes + afterD2.driveWithMinutes));
   if (netSaving < minSaving || deltaD1 > maxSingleDayWorse || deltaD2 > maxSingleDayWorse) return null;
 
+  const afterD1Chain = routeModel._internals.chainWithVisit(physicalStops(otherD1), stopBOnD1);
+  const afterD2Chain = routeModel._internals.chainWithVisit(physicalStops(otherD2), stopAOnD2);
+  if (swapChainsSplitSameHouse({
+    stopsD1: swap.stopsD1, stopsD2: swap.stopsD2, otherD1, otherD2, a, b,
+    slotAOnD2: swap.slotAOnD2, slotBOnD1: swap.slotBOnD1, afterD1Chain, afterD2Chain,
+  })) return null;
+
   return {
     ...swap,
     slotAOnD2: { ...buildSlotMetrics(swap.slotAOnD2, afterD2, otherD2.length), ...(routeOrderIdsA ? { route_order_ids: routeOrderIdsA } : {}) },
@@ -747,8 +760,8 @@ function rescoreCertifiedSwap(swap, routeOrderIdsA, routeOrderIdsB, { minSaving 
     netSaving,
     chains: {
       ...swap.chains,
-      afterD1: routeModel._internals.chainWithVisit(physicalStops(otherD1), stopBOnD1),
-      afterD2: routeModel._internals.chainWithVisit(physicalStops(otherD2), stopAOnD2),
+      afterD1: afterD1Chain,
+      afterD2: afterD2Chain,
     },
   };
 }

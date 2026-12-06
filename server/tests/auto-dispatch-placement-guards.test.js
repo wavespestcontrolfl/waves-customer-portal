@@ -144,6 +144,17 @@ describe('placement-guards: same-house moved-row integrity', () => {
     expect(isSameHousePair(row('a', 'c1', null, 27.4, -82.5), row('b', 'c1', null, 27.5, -82.4))).toBe(false);
     // Missing location on both rows -> fails closed as same house
     expect(isSameHousePair(row('a', 'c1', null, null, null), row('b', 'c1', null, null, null))).toBe(true);
+    // Stamped service address diverges from customer address -> ignores customer_latitude fallback and fails closed
+    const stampedNoCoords = {
+      id: 'a', customer_id: 'c1', property_id: null, lat: null, lng: null,
+      service_address_line1: '200 Second St', customer_address_line1: '100 First St',
+      customer_latitude: 27.9, customer_longitude: -82.1, status: 'pending', held_at: null,
+    };
+    const partnerAtSecond = {
+      id: 'b', customer_id: 'c1', property_id: null, lat: 27.4, lng: -82.5,
+      service_address_line1: '200 Second St', status: 'pending', held_at: null,
+    };
+    expect(isSameHousePair(stampedNoCoords, partnerAtSecond)).toBe(true);
     expect(isSameHousePair(row('a', 'c1', 'p1', 27.4, -82.5), row('b', 'c2', 'p1', 27.4, -82.5))).toBe(false);
   });
 

@@ -1,14 +1,10 @@
 'use strict';
 
 /**
- * Shared hard placement & same-house integrity guards for auto-dispatch and day-replan.
- *
- * Single source of truth enforced at apply time (`apply.js`) and prefiltered by every
- * proposer (`candidate-slots.js`, `two-way-swap.js`, `full-day-repack.js`, `day-replan/index.js`)
- * so no proposer can emit a move the apply guard rejects and no route pass can split
- * same-house visits on a technician-day. Pure, zero DB, $0 extra API spend.
+ * Shared hard date bounds & same-house integrity guards for auto-dispatch and day-replan.
  */
 const { toDateStr, shiftDateStr } = require('./dates');
+const { resolveGeo } = require('./geo');
 const routeTiers = require('./route-tiers');
 const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
 const { effectiveDayOrder } = require('../route-reorder-window-fit');
@@ -48,21 +44,12 @@ function checkLawnRoundBound(service, targetDate) {
   };
 }
 
-/**
- * Verify a proposed targetDate satisfies every hard date bound enforced at apply time:
- *   1. permanent `recurring_dispatch_due_date` ±3 days (customer re-anchors / deferred rows)
- *   2. `lawn_rounds_9` program round boundaries (anchored on `due || scheduled_date`)
- */
 function checkHardDateBounds(service, targetDate) {
   const dueCheck = checkRecurringDueDate(service, targetDate);
   if (!dueCheck.ok) return dueCheck;
   return checkLawnRoundBound(service, targetDate);
 }
 
-/**
- * Clamp a candidate `[dateFrom, dateTo]` window to the same hard bounds checked by
- * `checkHardDateBounds`. Callers handle collapsed windows (`dateFrom > dateTo`).
- */
 function clampHardDateBounds(service, dateFrom, dateTo) {
   let from = dateFrom;
   let to = dateTo;
@@ -91,17 +78,14 @@ function isActiveScheduleRow(row) {
 
 function resolveCoords(row) {
   if (!row) return null;
-  const lat = Number(row.lat ?? row.geo?.lat ?? row.customer_latitude);
-  const lng = Number(row.lng ?? row.geo?.lng ?? row.customer_longitude);
+  const g = (row.geo && row.geo.lat != null && row.geo.lng != null) ? row.geo : resolveGeo(row);
+  if (!g) return null;
+  const lat = Number(g.lat);
+  const lng = Number(g.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
   return { lat, lng };
 }
 
-/**
- * True when two visits belong to the same customer at the same service house.
- * Distinguishes multi-property landlords by `property_id` or coordinates; fails closed
- * (treats same customer as same house) only when location data is missing.
- */
 function isSameHousePair(a, b) {
   if (!a || !b || a.customer_id == null || b.customer_id == null) return false;
   if (String(a.customer_id) !== String(b.customer_id)) return false;
@@ -166,19 +150,6 @@ function isPairContiguous(u, v, orderedRows, indexById) {
   return true;
 }
 
-/**
- * Same-house integrity rule for intra-day route plans (`day-replan`, `full-day-repack`,
- * `two-way-swap`):
- *   - Uses `effectiveDayOrder` when rows carry `window_start` so shared-window days keep
- *     their real route_order baseline.
- *   - Checks direct pairwise same-house relationships so an ambiguous row (no property_id
- *     or coords) can never transitively merge two conflicting known properties.
- *   - Any same-house pair that was contiguous before MUST stay present and contiguous
- *     after (even if only an unrelated stop moves into an open hour between them).
- *   - Any same-house pair that was ALREADY split before does NOT freeze unrelated moves;
- *     if either member moves, the pair must end present and contiguous (reuniting is
- *     allowed; shifting while still split or removing a member is rejected).
- */
 function movedRowsSplitSameHouse(beforeRows, plannedRows, movedIds) {
   const movedSet = new Set((movedIds || []).map((id) => String(id)));
   if (!movedSet.size) return false;

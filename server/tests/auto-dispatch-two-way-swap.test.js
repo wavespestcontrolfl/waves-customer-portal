@@ -732,4 +732,21 @@ describe('two-way swap hard date bounds and same-house partner guards', () => {
     ];
     expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2: stopsD2Adjacent })).not.toBeNull();
   });
+
+  test('expands untouched legacy co-visit pairs (null visit_id) and rejects certified order that splits a pair', () => {
+    const entryA = makeEntry({ id: 'svc-a', customerId: 'cust-a', date: DAY_1, start: '09:00', end: '10:00', geo: SOUTH_1 });
+    const entryB = makeEntry({ id: 'svc-b', customerId: 'cust-b', date: DAY_2, start: '12:00', end: '13:00', geo: NORTH_1 });
+    // Untouched legacy same-house co-visit on DAY_2 (null visit_id, adjacent hours) merged by physicalStops into coIds
+    const leg1 = { ...stopRow('leg-1', SOUTH_2, '08:00', '09:00', DAY_2), customer_id: 'cust-leg', property_id: 'prop-leg', visit_id: null };
+    const leg2 = { ...stopRow('leg-2', SOUTH_2, '09:00', '10:00', DAY_2), customer_id: 'cust-leg', property_id: 'prop-leg', visit_id: null };
+    const stopsD1 = [stopRow('n-d1', NORTH_2, '08:00', '09:00', DAY_1), stopRow('svc-a', SOUTH_1, '09:00', '10:00', DAY_1)];
+    const stopsD2 = [leg1, leg2, stopRow('svc-b', NORTH_1, '12:00', '13:00', DAY_2)];
+
+    const swap = evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2 });
+    expect(swap).not.toBeNull();
+
+    // If arrival certification inserts svc-a BETWEEN leg-1 and leg-2 (splitting them), rescoreCertifiedSwap must reject
+    const splitCertified = twoWaySwap._internals.rescoreCertifiedSwap(swap, ['leg-1', 'svc-a', 'leg-2'], null);
+    expect(splitCertified).toBeNull();
+  });
 });

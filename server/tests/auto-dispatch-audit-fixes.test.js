@@ -424,7 +424,10 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     const splitSql = rawSqls.find((s) => s.includes('EXTRACT(EPOCH FROM'));
     expect(splitSql).toBeTruthy();
     expect(splitSql).toMatch(/a\.property_id\s*=\s*b\.property_id/);
-    // Intervening stop also uses coordinate fallback for same-customer multi-location visits without property_id
+    // Intervening stop compares against BOTH endpoints a and b (property_id + coordinate fallback)
+    expect(splitSql).toMatch(/mid\.property_id\s*<>\s*a\.property_id/);
+    expect(splitSql).toMatch(/mid\.property_id\s*<>\s*b\.property_id/);
     expect(splitSql).toMatch(/ABS\(a\.lat::float\s*-\s*mid\.lat::float\)\s*>=\s*1e-5/);
+    expect(splitSql).toMatch(/ABS\(b\.lat::float\s*-\s*mid\.lat::float\)\s*>=\s*1e-5/);
   });
 });
