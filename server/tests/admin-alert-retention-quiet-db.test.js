@@ -136,30 +136,36 @@ maybeDescribe('admin alert quiet policy (live Postgres)', () => {
     expect((await get(other.id)).done_by).toBe('quiet-72h');
   });
 
-  test('unanswered inbound_sms, inbound_email, unworked new_lead, and unworked lead stay open past 72h quiet fall-off, while age30 still caps them at 30 days', async () => {
+  test('unanswered inbound_sms, inbound_email, unworked new_lead, and quote-related lead bells stay open past 72h, while unrelated lead alerts expire and age30 caps all at 30 days', async () => {
     const sms = await bell({ category: 'inbound_sms' });
     const email = await bell({ category: 'inbound_email' });
     const newLead = await bell({ category: 'new_lead' });
-    const quoteLead = await bell({ category: 'lead' });
+    const quoteLead = await bell({ category: 'lead', metadata: { estimator_engine: true, quote_promised: true } });
+    const bidDeskLead = await bell({ category: 'lead', metadata: { dedupeKey: 'bid-desk:new:fixture-1' } });
+    const predeployUnpriced = await bell({ category: 'alert', metadata: { dedupeKey: 'unpriced-series:fixture-1' } });
     const other = await bell({ category: 'schedule' });
-    expect((await run('true')).written).toBe(1);
+    expect((await run('true')).written).toBe(2);
     expect((await get(sms.id)).done_at).toBeNull();
     expect((await get(email.id)).done_at).toBeNull();
     expect((await get(newLead.id)).done_at).toBeNull();
     expect((await get(quoteLead.id)).done_at).toBeNull();
+    expect((await get(predeployUnpriced.id)).done_at).toBeNull();
+    expect((await get(bidDeskLead.id)).done_by).toBe('quiet-72h');
     expect((await get(other.id)).done_by).toBe('quiet-72h');
 
-    // Past 30 days the nightly age30 safety ceiling still closes them (unlike money categories).
+    // Past 30 days the nightly age30 safety ceiling still closes contacts/quote-leads, while unpriced-series stays until settled.
     const oldSms = await bell({ category: 'inbound_sms', created_at: ago(31 * 24) });
     const oldEmail = await bell({ category: 'inbound_email', created_at: ago(31 * 24) });
     const oldNewLead = await bell({ category: 'new_lead', created_at: ago(31 * 24) });
-    const oldQuoteLead = await bell({ category: 'lead', created_at: ago(31 * 24) });
+    const oldQuoteLead = await bell({ category: 'lead', created_at: ago(31 * 24), metadata: { estimator_engine: true } });
+    const oldPredeployUnpriced = await bell({ category: 'alert', created_at: ago(31 * 24), metadata: { dedupeKey: 'unpriced-series:fixture-old' } });
     const retained = await retention.runAdminAlertRetention({ now, scope });
     runIds.push(retained.runId);
     expect((await get(oldSms.id)).done_by).toBe('retention');
     expect((await get(oldEmail.id)).done_by).toBe('retention');
     expect((await get(oldNewLead.id)).done_by).toBe('retention');
     expect((await get(oldQuoteLead.id)).done_by).toBe('retention');
+    expect((await get(oldPredeployUnpriced.id)).done_at).toBeNull();
   });
 
   test('a row an emitter re-raises by itself stays; one raised only by a new event falls', async () => {

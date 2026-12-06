@@ -93,10 +93,11 @@ const threadRefresh = (MessageSid, receivedAtMs, { isReaction = false } = {}) =>
   const count = Math.max(1, Math.floor(Number(base.textCount)) || 1);
   if (base.twilioSid === MessageSid) return { payload: { textCount: count } };
   if (existing.read_at || existing.done_at) return { payload: { textCount: 1 } };
-  // A loud tapback reaction must not overwrite an unread real customer message
-  // waiting on the bell row; keep the unread text preview & buttons intact.
-  const preserveUnreadMessage = Boolean(isReaction && !base.isReaction);
-  return { payload: { textCount: count + 1 }, keepContent: preserveUnreadMessage || isOlderMessage(receivedAtMs, MessageSid, base) };
+  // Real customer texts always take precedence over loud tapback reactions
+  // regardless of webhook arrival or processing order.
+  if (isReaction && !base.isReaction) return { payload: { textCount: count + 1 }, keepContent: true };
+  if (!isReaction && base.isReaction) return { payload: { textCount: count + 1 }, keepContent: false };
+  return { payload: { textCount: count + 1 }, keepContent: isOlderMessage(receivedAtMs, MessageSid, base) };
 };
 
 function reactionLeadWord(emojiToken) {

@@ -300,6 +300,12 @@ describe('known-sender thread bell', () => {
     expect(await lastCall()[2].refreshPayload(unreadReaction, unreadReaction.metadata.payload)).toEqual({
       payload: { textCount: 2 }, keepContent: false,
     });
+    // Out-of-order processing: reaction finished first with a LATER timestamp, then the earlier real
+    // customer text finishes second -> real customer text STILL replaces the reaction preview.
+    const newerReaction = rowAt({}, { twilioSid: 'SM-react-1', textCount: 1, receivedAtMs: Date.now() + 60000, isReaction: true });
+    expect(await lastCall()[2].refreshPayload(newerReaction, newerReaction.metadata.payload)).toEqual({
+      payload: { textCount: 2 }, keepContent: false,
+    });
   });
 
   test('formatLoudReactionPreview rewrites emoji-led tapbacks into plain English and leaves prose alone', () => {
