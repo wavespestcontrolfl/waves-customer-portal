@@ -327,6 +327,20 @@ const TWILIO_NUMBERS = {
     return this.fieldTech.some((t) => t.number === phoneNumber);
   },
 
+  // Non-customer-facing line types excluded from default inbound text ringing.
+  // Every customer-facing line (locations, GBP, domain/van tracking, paid ad
+  // tracking such as google_ads / facebook, and any future paidTracking source)
+  // rings by default unless excluded here (owner ruling 2026-12-06).
+  EXCLUDED_INBOUND_RING_TYPES: new Set(['tech_voice', 'internal_alert', 'unassigned', 'customer_chat']),
+
+  isCustomerFacingSmsLine(numberConfig, phoneNumber) {
+    if (!numberConfig?.type || this.EXCLUDED_INBOUND_RING_TYPES.has(numberConfig.type)) return false;
+    if (this.isTechVoiceLine(phoneNumber)) return false;
+    if (this.internalAlertLine()?.number === phoneNumber) return false;
+    if (Array.isArray(this.unassigned) && this.unassigned.some((u) => u.number === phoneNumber)) return false;
+    return true;
+  },
+
   // Website tracking entries carry no label, and the voice/SMS webhooks stamp
   // `location: numberConfig.label || 'unknown'`, so every website call was
   // logged as 'unknown' and its missed-call alert showed no line. Name the

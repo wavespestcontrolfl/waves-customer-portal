@@ -136,26 +136,30 @@ maybeDescribe('admin alert quiet policy (live Postgres)', () => {
     expect((await get(other.id)).done_by).toBe('quiet-72h');
   });
 
-  test('unanswered inbound_sms, inbound_email, and unworked new_lead stay open past 72h quiet fall-off, while age30 still caps them at 30 days', async () => {
+  test('unanswered inbound_sms, inbound_email, unworked new_lead, and unworked lead stay open past 72h quiet fall-off, while age30 still caps them at 30 days', async () => {
     const sms = await bell({ category: 'inbound_sms' });
     const email = await bell({ category: 'inbound_email' });
-    const lead = await bell({ category: 'new_lead' });
+    const newLead = await bell({ category: 'new_lead' });
+    const quoteLead = await bell({ category: 'lead' });
     const other = await bell({ category: 'schedule' });
     expect((await run('true')).written).toBe(1);
     expect((await get(sms.id)).done_at).toBeNull();
     expect((await get(email.id)).done_at).toBeNull();
-    expect((await get(lead.id)).done_at).toBeNull();
+    expect((await get(newLead.id)).done_at).toBeNull();
+    expect((await get(quoteLead.id)).done_at).toBeNull();
     expect((await get(other.id)).done_by).toBe('quiet-72h');
 
     // Past 30 days the nightly age30 safety ceiling still closes them (unlike money categories).
     const oldSms = await bell({ category: 'inbound_sms', created_at: ago(31 * 24) });
     const oldEmail = await bell({ category: 'inbound_email', created_at: ago(31 * 24) });
-    const oldLead = await bell({ category: 'new_lead', created_at: ago(31 * 24) });
+    const oldNewLead = await bell({ category: 'new_lead', created_at: ago(31 * 24) });
+    const oldQuoteLead = await bell({ category: 'lead', created_at: ago(31 * 24) });
     const retained = await retention.runAdminAlertRetention({ now, scope });
     runIds.push(retained.runId);
     expect((await get(oldSms.id)).done_by).toBe('retention');
     expect((await get(oldEmail.id)).done_by).toBe('retention');
-    expect((await get(oldLead.id)).done_by).toBe('retention');
+    expect((await get(oldNewLead.id)).done_by).toBe('retention');
+    expect((await get(oldQuoteLead.id)).done_by).toBe('retention');
   });
 
   test('a row an emitter re-raises by itself stays; one raised only by a new event falls', async () => {

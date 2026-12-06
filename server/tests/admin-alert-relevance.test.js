@@ -296,6 +296,7 @@ describe('class rules', () => {
 
   test.each([
     ['unpriced-series:', 'alert', { series_root_id: PARENT }],
+    ['unpriced-series:', 'billing', { series_root_id: PARENT }],
     ['prepay-coverage:', 'alert', {}],
     ['accepted-schedule:', 'alert', { estimate_id: EST }],
     ['first_application_sibling_divergence:', 'billing', { alertKind: 'diverged', invoiceId: INV, stampedInvoiceId: INV }],

@@ -139,10 +139,10 @@ describe('what a pass judges', () => {
     // billing and payment are money owed (payment_failed and bill_payment_error both write 'payment'); dispute, refund,
     // payout and payroll are money at risk; tax is money owed; llm_cost is spend.
     expect(retention.KEEP_UNTIL_SETTLED_CATEGORIES).toEqual(['billing', 'payment', 'dispute', 'refund', 'tax', 'payout', 'payroll', 'llm_cost']);
-    // Unanswered customer texts, emails, and unworked new leads stay open past 72h
-    // (owner rulings 2026-12-04 "fast path" + Dec 4 audit "ok go") while remaining
+    // Unanswered customer texts, emails, unworked new leads, and unworked quote-promised/asked
+    // lead bells stay open past 72h (owner rulings 2026-12-04 + 2026-12-06) while remaining
     // separate from KEEP_UNTIL_SETTLED_CATEGORIES so the 30-day age30 safety ceiling still applies.
-    expect(retention.KEEP_OPEN_CONTACT_CATEGORIES).toEqual(['inbound_sms', 'inbound_email', 'new_lead']);
+    expect(retention.KEEP_OPEN_CONTACT_CATEGORIES).toEqual(['inbound_sms', 'inbound_email', 'new_lead', 'lead']);
   });
 
   test('one list of stamps for both policies, the quiet closer matches the notification service, the run is a retention stamp', () => {

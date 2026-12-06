@@ -894,8 +894,8 @@ async function runInner({ now = new Date() } = {}) {
 
 // One finding to the bell: [dedupeKey, title, body, metadata, options].
 // Returns the notification result; realRing says whether it was a real ring.
-async function ringAlert(episodes, dedupeKey, title, body, metadata, { link = '/admin/dispatch', detail, refreshOnDedupe, bumpOnRefresh, ringOnRefresh, dedupeVersion } = {}) {
-  // bell: true — under GATE_ADMIN_BELL_POLICY the 'alert' category is
+async function ringAlert(episodes, dedupeKey, title, body, metadata, { category = 'alert', link = '/admin/dispatch', detail, refreshOnDedupe, bumpOnRefresh, ringOnRefresh, dedupeVersion } = {}) {
+  // bell: true — under GATE_ADMIN_BELL_POLICY 'alert' and 'billing' are
   // silenced-by-default (OVERRIDABLE_CATEGORIES), so without the explicit
   // site-level tag these money-loss pages would return a suppressed
   // sentinel instead of ringing.
@@ -918,8 +918,8 @@ async function ringAlert(episodes, dedupeKey, title, body, metadata, { link = '/
   // Episodes: the reopen wrapper (an auto-cleared row rings again; a
   // standing one is a silent dedupe). Killed: exactly the pre-episode call.
   const created = episodes
-    ? await alertEpisodes.raiseAdminAlertWithReopen('alert', title, body, alertOpts)
-    : await NotificationService.notifyAdmin('alert', title, body, alertOpts);
+    ? await alertEpisodes.raiseAdminAlertWithReopen(category, title, body, alertOpts)
+    : await NotificationService.notifyAdmin(category, title, body, alertOpts);
   // NotificationService.create swallows insert errors into a null result;
   // this job's ONLY output is the bell, so a lost bell must fail the run
   // loudly instead of logging success. Internal-test suppression
@@ -1279,8 +1279,12 @@ function unpricedSeriesAlerts({ upcomingByRoot, overdueByRoot, completedByRoot, 
   roots.sort((a, b) => urgency(a) - urgency(b));
   // Under episodes a standing bell's text follows the series through a quiet
   // refresh that never re-rings it, so a person's read stands; a reopen still
-  // rings (raiseAdminAlertWithReopen).
-  const quiet = episodes ? { refreshOnDedupe: true, ringOnRefresh: () => false } : {};
+  // rings (raiseAdminAlertWithReopen). Filed under 'billing' so quiet-72h and
+  // age30 retention never drop unpaid annual prepay or unpriced-series alerts
+  // (KEEP_UNTIL_SETTLED_CATEGORIES; owner ruling 2026-12-06).
+  const alertOptions = episodes
+    ? { category: 'billing', refreshOnDedupe: true, ringOnRefresh: () => false }
+    : { category: 'billing' };
   return roots.map((root) => {
     const up = upcomingByRoot.get(root);
     const done = completedByRoot.get(root);
@@ -1306,7 +1310,7 @@ function unpricedSeriesAlerts({ upcomingByRoot, overdueByRoot, completedByRoot, 
           episode_started_at: new Date(Math.min(bellSince.get(root) ?? Infinity, now.getTime())).toISOString(),
           ...(held ? { held: held.state, visit_date: lead.service_date } : {}),
         } : {}) },
-      quiet,
+      alertOptions,
     ];
   });
 }

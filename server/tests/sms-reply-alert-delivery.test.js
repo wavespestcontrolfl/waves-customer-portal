@@ -276,6 +276,43 @@ describe('known-sender thread bell', () => {
     expect(await decide(rowAt({}, { twilioSid: 'SM-3', textCount: 2 }))).toEqual({ payload: { textCount: 2 } });
   });
 
+  test('a loud reaction preserves an open unread customer message instead of overwriting its preview', async () => {
+    await delivery.ringSmsReplyBell({
+      customer, From: input.From, MessageSid: 'SM-react-1',
+      message: '\u200b\u2753\u200b to \u201cDoes 9am work?\u201d', isReaction: true,
+    });
+    const [, payload, options] = lastCall();
+    expect(payload).toMatchObject({
+      isReaction: true,
+      message: 'Questioned \u201cDoes 9am work?\u201d',
+    });
+    // Open unread row holding a real customer text -> keepContent: true preserves body/buttons.
+    const unreadReal = rowAt({}, { twilioSid: 'SM-real', textCount: 1, receivedAtMs: 0 });
+    expect(await options.refreshPayload(unreadReal, unreadReal.metadata.payload)).toEqual({
+      payload: { textCount: 2 }, keepContent: true,
+    });
+    // Already read/done row -> standalone loud reaction takes over with count 1.
+    const readReal = rowAt({ read_at: new Date() }, { twilioSid: 'SM-real', textCount: 2, receivedAtMs: 0 });
+    expect(await options.refreshPayload(readReal, readReal.metadata.payload)).toEqual({ payload: { textCount: 1 } });
+    // A subsequent real customer text overwrites a standing loud-reaction preview.
+    await ring('SM-real-2', 'Yes 9am works');
+    const unreadReaction = rowAt({}, { twilioSid: 'SM-react-1', textCount: 1, receivedAtMs: 0, isReaction: true });
+    expect(await lastCall()[2].refreshPayload(unreadReaction, unreadReaction.metadata.payload)).toEqual({
+      payload: { textCount: 2 }, keepContent: false,
+    });
+  });
+
+  test('formatLoudReactionPreview rewrites emoji-led tapbacks into plain English and leaves prose alone', () => {
+    expect(delivery.formatLoudReactionPreview('\u200b\u2753\u200b to \u201cDoes 9am work?\u201d')).toBe('Questioned \u201cDoes 9am work?\u201d');
+    expect(delivery.formatLoudReactionPreview('Reacted \u2753 to "Can we come at 10?"')).toBe('Questioned "Can we come at 10?"');
+    expect(delivery.formatLoudReactionPreview('\uD83D\uDC4E to \u201cYour balance is due\u201d')).toBe('Disliked \u201cYour balance is due\u201d');
+    expect(delivery.formatLoudReactionPreview('\uD83D\uDC4D to \u201cReply YES to confirm\u201d')).toBe('Liked \u201cReply YES to confirm\u201d');
+    expect(delivery.formatLoudReactionPreview('\uD83D\uDEA8 to \u201cAll done\u201d')).toBe('Flagged \u201cAll done\u201d');
+    expect(delivery.formatLoudReactionPreview('\uD83E\uDD14 to \u201cSee you Thursday\u201d')).toBe('Reacted to \u201cSee you Thursday\u201d');
+    expect(delivery.formatLoudReactionPreview('Disliked \u201cWe will treat inside\u201d')).toBe('Disliked \u201cWe will treat inside\u201d');
+    expect(delivery.formatLoudReactionPreview('Want to "confirm Thursday"')).toBe('Want to "confirm Thursday"');
+  });
+
   test('an unknown sender keeps one bell per message and never refreshes', async () => {
     await dispatch();
     const [, payload, options] = lastCall();
@@ -368,6 +405,18 @@ describe('unknown-sender text to an office line', () => {
     expect(triggerNotification).not.toHaveBeenCalled();
   });
 
+  test('rings by default for paid-ad tracking lines (Google Ads, Facebook Ads, and future paid sources)', async () => {
+    const gads = { ...numbers.paidTracking.googleAdsPest, type: numbers.paidTracking.googleAdsPest.source };
+    const fb = { ...numbers.paidTracking.facebookAdsPest, type: numbers.paidTracking.facebookAdsPest.source };
+    const futurePaid = { number: '+19415550199', label: 'Google LSA — Pest', type: 'google_lsa' };
+    expect(await ring({ numberConfig: gads, To: gads.number, MessageSid: 'SM-gads' })).toBe(true);
+    expect(triggerNotification.mock.calls.at(-1)[1].source).toBe('the Google Ads — Pest line');
+    expect(await ring({ numberConfig: fb, To: fb.number, MessageSid: 'SM-fb' })).toBe(true);
+    expect(triggerNotification.mock.calls.at(-1)[1].source).toBe('the Facebook Ads — Pest line');
+    expect(await ring({ numberConfig: futurePaid, To: futurePaid.number, MessageSid: 'SM-lsa' })).toBe(true);
+    expect(triggerNotification.mock.calls.at(-1)[1].source).toBe('the Google LSA — Pest line');
+  });
+
   test.each([
     ['a customer on file', { customer: { id: 'c-1' } }],
     ['a staff sender', { staffSender: true }],
@@ -375,6 +424,10 @@ describe('unknown-sender text to an office line', () => {
     ['a courtesy closer', { courtesyOnly: true }],
     ['the AI assistant line', { isAiNumber: true, numberConfig: { ...numbers.tollFree, type: 'location' }, To: numbers.tollFree.number }],
     ['a tech line', { numberConfig: { ...numbers.fieldTech[0], type: 'location' }, To: numbers.fieldTech[0].number }],
+    ['the tech voice line', { numberConfig: { number: '+19415550198', label: 'Waves Tech voice line', type: 'tech_voice' }, To: '+19415550198' }],
+    ['an internal alert type', { numberConfig: { number: '+19415550197', label: 'Internal Alerts', type: 'internal_alert' }, To: '+19415550197' }],
+    ['an unassigned type', { numberConfig: { number: '+19415550196', label: 'Spare', type: 'unassigned' }, To: '+19415550196' }],
+    ['a customer_chat type', { numberConfig: { number: '+19415550195', label: 'Customer Chat', type: 'customer_chat' }, To: '+19415550195' }],
     ['a website tracking line', { numberConfig: { ...numbers.domainTracking[0], type: 'domain_tracking' } }],
     ['a van tracking line', { numberConfig: { ...numbers.tracking.vanWrap, type: 'van_tracking' } }],
   ])('does not ring for %s', async (_name, args) => {
