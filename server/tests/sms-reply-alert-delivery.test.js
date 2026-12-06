@@ -310,6 +310,8 @@ describe('known-sender thread bell', () => {
 
   test('formatLoudReactionPreview rewrites emoji-led tapbacks into plain English and leaves prose alone', () => {
     expect(delivery.formatLoudReactionPreview('\u200b\u2753\u200b to \u201cDoes 9am work?\u201d')).toBe('Questioned \u201cDoes 9am work?\u201d');
+    expect(delivery.formatLoudReactionPreview('\u2753\u200bto \u201cStill coming?\u201d')).toBe('Questioned \u201cStill coming?\u201d');
+    expect(delivery.formatLoudReactionPreview('\u2753to \u201cStill coming?\u201d')).toBe('Questioned \u201cStill coming?\u201d');
     expect(delivery.formatLoudReactionPreview('Reacted \u2753 to "Can we come at 10?"')).toBe('Questioned "Can we come at 10?"');
     expect(delivery.formatLoudReactionPreview('\uD83D\uDC4E to \u201cYour balance is due\u201d')).toBe('Disliked \u201cYour balance is due\u201d');
     expect(delivery.formatLoudReactionPreview('\uD83D\uDC4D to \u201cReply YES to confirm\u201d')).toBe('Liked \u201cReply YES to confirm\u201d');

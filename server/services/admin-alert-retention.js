@@ -132,7 +132,7 @@ const KEPT_MONEY_DEDUPE_SQL = KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
   .map(() => "starts_with(COALESCE(metadata->>'dedupeKey', ''), ?)").join(' OR ');
 // Unworked quote-asked / quote-promised estimator bells (category 'lead') stay open past 72 quiet
 // hours without exempting unrelated 'lead' alerts such as Bid Desk addenda (owner ruling 2026-12-06).
-const KEEP_OPEN_QUOTE_LEAD_SQL = "(category = 'lead' AND (metadata->>'estimator_engine' = 'true' OR metadata->>'quote_promised' = 'true'))";
+const KEEP_OPEN_QUOTE_LEAD_SQL = "(COALESCE(category, '') = 'lead' AND (COALESCE(metadata->>'estimator_engine', '') = 'true' OR COALESCE(metadata->>'quote_promised', '') = 'true'))";
 const isKeptOpenQuoteLead = (row, meta) => row.category === 'lead'
   && (meta?.estimator_engine === true || meta?.quote_promised === true);
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.

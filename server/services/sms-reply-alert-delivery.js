@@ -110,18 +110,22 @@ function reactionLeadWord(emojiToken) {
   return 'Reacted to';
 }
 
+// Match the same emoji + zero-width padding grammar as sms-intent.js so reactions like
+// `❓\u200bto “Still coming?”` or `Reacted ❓ to “...”` keep their meaning after stripEmoji.
+const REACTION_EMOJI_SEQ_RE = '(?:\\p{Extended_Pictographic}|\\p{Emoji_Modifier}|\\u200d|\\ufe0f|\\p{Regional_Indicator}|[0-9#*]\\ufe0f?\\u20e3|[\\u{E0020}-\\u{E007F}])+';
+const REACTION_PAD_RE = '[\\s\\u200b\\u200c\\ufeff]';
+const REACTION_TARGET_RE = '(?:[\\u201c"][\\s\\S]+[\\u201d"]|an?\\s+(?:image|photo|video|audio message|attachment|message))';
+const EMOJI_REACTION_PREVIEW_RE = new RegExp(`^${REACTION_PAD_RE}*(?:reacted\\s+)?(${REACTION_EMOJI_SEQ_RE})${REACTION_PAD_RE}*to\\s+(${REACTION_TARGET_RE})$`, 'iu');
+
 // Rewrite emoji-led loud tapbacks (Android `<emoji> to “...”` and iOS `Reacted <emoji> to “...”`)
 // into plain English before stripEmoji strips the leading emoji into a bare `"to “...”"` fragment.
 function formatLoudReactionPreview(body) {
   const raw = String(body || '');
-  const cleaned = raw.replace(/[\u200b\u200c\ufeff]/g, '').trim();
-  if (!cleaned || cleaned.length > 4000) return raw;
-  const match = /^(?:reacted\s+)?([^\s"\u201c]+)\s+to\s+((?:[\u201c"][\s\S]+[\u201d"]|an?\s+(?:image|photo|video|audio message|attachment|message)))$/iu.exec(cleaned);
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 4000) return raw;
+  const match = EMOJI_REACTION_PREVIEW_RE.exec(trimmed);
   if (!match) return raw;
-  const [, token, target] = match;
-  const { stripEmoji } = require('../utils/strip-emoji');
-  if (stripEmoji(token).trim() !== '') return raw;
-  return `${reactionLeadWord(token)} ${target}`;
+  return `${reactionLeadWord(match[1])} ${match[2]}`;
 }
 
 // When the text reached us: the unified message row's own time, else now.
