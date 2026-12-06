@@ -108,27 +108,6 @@ function hasSameHousePartner(service, otherRows) {
     && isSameHousePair(service, r));
 }
 
-function buildSameHouseSets(rows) {
-  const active = (rows || []).filter(isActiveScheduleRow);
-  const visited = new Set();
-  const sets = [];
-  for (let i = 0; i < active.length; i += 1) {
-    if (visited.has(i)) continue;
-    const group = [active[i]];
-    visited.add(i);
-    for (let j = i + 1; j < active.length; j += 1) {
-      // Require pairwise compatibility with every existing member so an ambiguous row
-      // (missing property_id and coords) never transitively merges two distinct properties.
-      if (!visited.has(j) && group.every((member) => isSameHousePair(member, active[j]))) {
-        visited.add(j);
-        group.push(active[j]);
-      }
-    }
-    if (group.length >= 2) sets.push(group);
-  }
-  return sets;
-}
-
 function sortActiveRows(rows) {
   const active = (rows || []).filter(isActiveScheduleRow);
   if (active.length <= 1 || !active.every((r) => typeof r.window_start === 'string' && r.window_start.length >= 5)) {
@@ -183,6 +162,5 @@ module.exports = {
   isActiveScheduleRow,
   isSameHousePair,
   hasSameHousePartner,
-  buildSameHouseSets,
   movedRowsSplitSameHouse,
 };

@@ -723,14 +723,21 @@ describe('two-way swap hard date bounds and same-house partner guards', () => {
     ];
     expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2: stopsD2Split })).toBeNull();
 
-    // If svc-a lands adjacent to its DAY_2 partner (no intervening stop), the swap reunites them and is allowed
-    const destPartnerAdjacent = { ...stopRow('svc-a-dest', SOUTH_1, '10:00', '11:00', DAY_2), customer_id: 'cust-a', property_id: 'prop-a' };
+    // If svc-a lands adjacent to its DAY_2 partner (no intervening stop), even on a numbered day, the swap is allowed
+    const destPartnerAdjacent = { ...stopRow('svc-a-dest', SOUTH_1, '10:00', '11:00', DAY_2), customer_id: 'cust-a', property_id: 'prop-a', route_order: 2 };
     const stopsD2Adjacent = [
-      stopRow('svc-b', NORTH_1, '09:00', '10:00', DAY_2),
+      { ...stopRow('svc-b', NORTH_1, '09:00', '10:00', DAY_2), route_order: 1 },
       destPartnerAdjacent,
-      stopRow('s-after', SOUTH_2, '12:00', '13:00', DAY_2),
+      { ...stopRow('s-after', SOUTH_2, '12:00', '13:00', DAY_2), route_order: 3 },
     ];
     expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2: stopsD2Adjacent })).not.toBeNull();
+
+    // Unassigned same-house stop on DAY_1 (technician_id: null) does NOT veto a tech-1 swap,
+    // whereas an assigned same-tech partner on DAY_1 DOES veto it
+    const unassignedSameHouse = { ...stopRow('unassigned-a', SOUTH_1, '15:00', '16:00', DAY_1, null), customer_id: 'cust-a', property_id: 'prop-a' };
+    const assignedSameHouse = { ...unassignedSameHouse, id: 'assigned-a', technician_id: 'tech-1' };
+    expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1: [...stopsD1, unassignedSameHouse], stopsD2: stopsD2Adjacent, minSaving: -100, maxSingleDayWorse: 100 })).not.toBeNull();
+    expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1: [...stopsD1, assignedSameHouse], stopsD2: stopsD2Adjacent, minSaving: -100, maxSingleDayWorse: 100 })).toBeNull();
   });
 
   test('expands untouched legacy co-visit pairs (null visit_id) and rejects certified order that splits a pair', () => {
@@ -740,13 +747,17 @@ describe('two-way swap hard date bounds and same-house partner guards', () => {
     const leg1 = { ...stopRow('leg-1', SOUTH_2, '08:00', '09:00', DAY_2), customer_id: 'cust-leg', property_id: 'prop-leg', visit_id: null };
     const leg2 = { ...stopRow('leg-2', SOUTH_2, '09:00', '10:00', DAY_2), customer_id: 'cust-leg', property_id: 'prop-leg', visit_id: null };
     const stopsD1 = [stopRow('n-d1', NORTH_2, '08:00', '09:00', DAY_1), stopRow('svc-a', SOUTH_1, '09:00', '10:00', DAY_1)];
-    const stopsD2 = [leg1, leg2, stopRow('svc-b', NORTH_1, '12:00', '13:00', DAY_2)];
+    const stopsD2Legacy = [leg1, leg2, stopRow('svc-b', NORTH_1, '12:00', '13:00', DAY_2)];
+    expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2: stopsD2Legacy })).not.toBeNull();
 
-    const swap = evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2 });
+    // Two independently ranked same-house stops (08:00 and 10:00, no intervening stop) with valid '__candidate__' marker:
+    // placing __candidate__ after them passes rescoreCertifiedSwap; inserting __candidate__ between them must be rejected.
+    const pair1 = { ...stopRow('pair-1', SOUTH_2, '08:00', '09:00', DAY_2), customer_id: 'cust-pair', property_id: 'prop-pair' };
+    const pair2 = { ...stopRow('pair-2', SOUTH_2, '10:00', '11:00', DAY_2), customer_id: 'cust-pair', property_id: 'prop-pair' };
+    const stopsD2Pair = [pair1, pair2, stopRow('svc-b', NORTH_1, '12:00', '13:00', DAY_2)];
+    const swap = evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2: stopsD2Pair });
     expect(swap).not.toBeNull();
-
-    // If arrival certification inserts svc-a BETWEEN leg-1 and leg-2 (splitting them), rescoreCertifiedSwap must reject
-    const splitCertified = twoWaySwap._internals.rescoreCertifiedSwap(swap, ['leg-1', 'svc-a', 'leg-2'], null);
-    expect(splitCertified).toBeNull();
+    expect(twoWaySwap._internals.rescoreCertifiedSwap(swap, ['pair-1', 'pair-2', '__candidate__'], null)).not.toBeNull();
+    expect(twoWaySwap._internals.rescoreCertifiedSwap(swap, ['pair-1', '__candidate__', 'pair-2'], null)).toBeNull();
   });
 });

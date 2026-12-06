@@ -191,7 +191,6 @@ describe('placement-guards: same-house moved-row integrity', () => {
     // Ambiguous missing-location visit X never transitively merges two conflicting known properties (pA vs pB)
     const ambigX = row('x1', 'cA', null, null, null);
     const houseB = row('bSameCust', 'cA', 'pB', 27.55, -82.44);
-    expect(guards.buildSameHouseSets([a1, ambigX, houseB]).every((g) => !(g.includes(a1) && g.includes(houseB)))).toBe(true);
     expect(movedRowsSplitSameHouse([a1, a2, houseB, ambigX], [a1, houseB, a2, ambigX], ['bSameCust'])).toBe(true);
 
     // Equal window_start on shared-window days uses stored route_order (effectiveDayOrder), not input order

@@ -42,6 +42,7 @@ const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
 const { isBounceBackDate } = require('./bounce-guard');
 const { checkHardDateBounds, hasSameHousePartner, movedRowsSplitSameHouse } = require('./placement-guards');
+const { effectiveDayOrder } = require('../route-reorder-window-fit');
 const { scoreAppointmentPlacement } = require('./scoring');
 const routeModel = require('./route-model');
 const { physicalStops, routeCost, routeOrderCovers } = routeModel;
@@ -207,6 +208,10 @@ function toRouteStop(service, geo, slot, routeOrder = null, insertByTime = false
   return base;
 }
 
+function sameTechStops(stops, techId) {
+  return (stops || []).filter((s) => s && s.technician_id != null && String(s.technician_id) === String(techId));
+}
+
 function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, southRuleB, run, absentDays = null, shiftOf = null }) {
   const a = entryA.service;
   const b = entryB.service;
@@ -223,7 +228,8 @@ function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, s
 
   const otherD1 = (stopsD1 || []).filter((s) => String(s.id) !== String(a.id));
   const otherD2 = (stopsD2 || []).filter((s) => String(s.id) !== String(b.id));
-  if (hasSameHousePartner(a, otherD1) || hasSameHousePartner(b, otherD2)) return null;
+  if (hasSameHousePartner(a, sameTechStops(otherD1, a.technician_id))
+    || hasSameHousePartner(b, sameTechStops(otherD2, b.technician_id))) return null;
   if (overlapsOtherStops(slotBOnD1, otherD1) || overlapsOtherStops(slotAOnD2, otherD2)) return null;
 
   const geoA = resolveGeo(a);
@@ -280,14 +286,19 @@ function expandSwapChain(chain, otherRows, incomingRow) {
 }
 
 function swapChainsSplitSameHouse({
-  stopsD1, stopsD2, otherD1, otherD2, a, b, slotAOnD2, slotBOnD1, afterD1Chain, afterD2Chain,
+  stopsD1, stopsD2, otherD1, otherD2, a, b, slotAOnD2, slotBOnD1, afterD1Chain, afterD2Chain, useChain = false,
 }) {
+  const techId = a.technician_id;
+  const techOtherD1 = sameTechStops(otherD1, techId);
+  const techOtherD2 = sameTechStops(otherD2, techId);
   const incomingBOnD1 = { ...b, window_start: slotBOnD1.start_time, window_end: slotBOnD1.end_time, route_order: null };
   const incomingAOnD2 = { ...a, window_start: slotAOnD2.start_time, window_end: slotAOnD2.end_time, route_order: null };
-  const beforeD1 = stopsD1 || [...otherD1, a];
-  const beforeD2 = stopsD2 || [...otherD2, b];
-  return movedRowsSplitSameHouse([...beforeD1, incomingBOnD1], expandSwapChain(afterD1Chain, otherD1, incomingBOnD1), [b.id])
-    || movedRowsSplitSameHouse([...beforeD2, incomingAOnD2], expandSwapChain(afterD2Chain, otherD2, incomingAOnD2), [a.id]);
+  const beforeD1 = sameTechStops(stopsD1 || [...otherD1, a], techId);
+  const beforeD2 = sameTechStops(stopsD2 || [...otherD2, b], techId);
+  const plannedD1 = useChain ? expandSwapChain(afterD1Chain, techOtherD1, incomingBOnD1) : effectiveDayOrder([...techOtherD1, incomingBOnD1]);
+  const plannedD2 = useChain ? expandSwapChain(afterD2Chain, techOtherD2, incomingAOnD2) : effectiveDayOrder([...techOtherD2, incomingAOnD2]);
+  return movedRowsSplitSameHouse([...beforeD1, incomingBOnD1], plannedD1, [b.id])
+    || movedRowsSplitSameHouse([...beforeD2, incomingAOnD2], plannedD2, [a.id]);
 }
 
 function evaluateStraightLineSwap({
@@ -389,7 +400,7 @@ function evaluateStraightLineSwap({
 
 function dayStopSignature(stops) {
   return (stops || [])
-    .map((s) => `${String(s.id)}:${String(s.window_start || '').slice(0, 5)}:${String(s.window_end || '').slice(0, 5)}:${s.route_order ?? ''}`)
+    .map((s) => `${String(s.id)}:${String(s.window_start || '').slice(0, 5)}:${String(s.window_end || '').slice(0, 5)}:${s.route_order ?? ''}:${s.customer_id ?? ''}:${s.property_id ?? ''}:${s.geo?.lat ?? s.lat ?? ''}:${s.geo?.lng ?? s.lng ?? ''}:${s.technician_id ?? ''}`)
     .sort()
     .join('|');
 }
@@ -746,7 +757,7 @@ function rescoreCertifiedSwap(swap, routeOrderIdsA, routeOrderIdsB, { minSaving 
   const afterD2Chain = routeModel._internals.chainWithVisit(physicalStops(otherD2), stopAOnD2);
   if (swapChainsSplitSameHouse({
     stopsD1: swap.stopsD1, stopsD2: swap.stopsD2, otherD1, otherD2, a, b,
-    slotAOnD2: swap.slotAOnD2, slotBOnD1: swap.slotBOnD1, afterD1Chain, afterD2Chain,
+    slotAOnD2: swap.slotAOnD2, slotBOnD1: swap.slotBOnD1, afterD1Chain, afterD2Chain, useChain: true,
   })) return null;
 
   return {
