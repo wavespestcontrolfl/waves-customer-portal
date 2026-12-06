@@ -42,7 +42,7 @@ const { etDateString, addETDays, etParts } = require('../../utils/datetime-et');
 const { resolveGeo, driveMin, haversine, HQ } = require('./geo');
 const { clampDateWindow } = require('./package-followup-guard');
 const { toDateStr, shiftDateStr } = require('./dates');
-const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
+const { clampHardDateBounds } = require('./placement-guards');
 const { flexCandidateRules } = require('./flex-tier');
 const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { isActiveRouteStop } = require('./overlap-predicate');
@@ -1660,31 +1660,15 @@ function searchWindow(service, ctx) {
     dateTo = shiftDateStr(origDate, tol);
     if (!dateTo || dateTo > horizonCap) dateTo = horizonCap;
   }
-  // Customer re-anchors carry a permanent due date. Repeated route nudges
-  // must stay within the SAME ±3 days, including when route tiers are off.
-  if (service.recurring_dispatch_due_date) {
-    const due = toDateStr(service.recurring_dispatch_due_date);
-    const dueFrom = shiftDateStr(due, -3);
-    const dueTo = shiftDateStr(due, 3);
-    if (!service.window_start) {
-      // No promised time to freeze: first placement can use tomorrow onward.
-      dateFrom = etDateString(addETDays(ctx.nowDate, 1));
-      dateTo = horizonCap;
-    }
-    if (dateFrom < dueFrom) dateFrom = dueFrom;
-    if (dateTo > dueTo) dateTo = dueTo;
+  // Customer re-anchors carry a permanent due date (±3 days), and lawn_rounds_9
+  // visits never leave their round. Both hard bounds share placement-guards.js
+  // with apply.js, two-way-swap.js, and full-day-repack.js.
+  if (service.recurring_dispatch_due_date && !service.window_start) {
+    // No promised time to freeze: first placement can use tomorrow onward.
+    dateFrom = etDateString(addETDays(ctx.nowDate, 1));
+    dateTo = horizonCap;
   }
-  // A lawn_rounds_9 visit never leaves its round: a ±3 day hand-off or a ±5
-  // day flex move off the first or last days of a round would land in the next
-  // round, leaving this one empty and that one with two. A window that
-  // collapses is handled by the caller (dateFrom > dateTo).
-  if (service.recurring_pattern === LAWN_ROUNDS_9) {
-    const round = roundOf(toDateStr(service.recurring_dispatch_due_date) || toDateStr(service.scheduled_date));
-    if (round) {
-      if (dateFrom < round.start) dateFrom = round.start;
-      if (dateTo > round.end) dateTo = round.end;
-    }
-  }
+  ({ dateFrom, dateTo } = clampHardDateBounds(service, dateFrom, dateTo));
   ({ dateFrom, dateTo } = clampDateWindow(dateFrom, dateTo, ctx?.packageFollowup?.dateBounds));
   return { dateFrom, dateTo };
 }

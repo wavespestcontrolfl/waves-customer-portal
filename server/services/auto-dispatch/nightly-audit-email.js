@@ -258,13 +258,26 @@ async function loadNightAuditData(conn, nowDate) {
      AND a.technician_id = b.technician_id
      AND a.customer_id = b.customer_id
      AND a.id < b.id
+     AND (
+       (a.property_id IS NOT NULL AND a.property_id = b.property_id)
+       OR (
+         (a.property_id IS NULL OR b.property_id IS NULL)
+         AND (
+           a.lat IS NULL OR a.lng IS NULL OR b.lat IS NULL OR b.lng IS NULL
+           OR (ABS(a.lat::float - b.lat::float) < 1e-5 AND ABS(a.lng::float - b.lng::float) < 1e-5)
+         )
+       )
+     )
      AND a.window_start IS NOT NULL AND b.window_start IS NOT NULL
      AND ABS(EXTRACT(EPOCH FROM (b.window_start - a.window_start))) >= 7200
      AND EXISTS (
        SELECT 1 FROM scheduled_services mid
        WHERE mid.scheduled_date = a.scheduled_date
          AND mid.technician_id = a.technician_id
-         AND mid.customer_id <> a.customer_id
+         AND (
+           mid.customer_id <> a.customer_id
+           OR (a.property_id IS NOT NULL AND mid.property_id IS NOT NULL AND mid.property_id <> a.property_id)
+         )
          AND mid.status IN ('pending', 'confirmed')
          ${heldSqlGuard('mid')}
          AND mid.window_start > LEAST(a.window_start, b.window_start)

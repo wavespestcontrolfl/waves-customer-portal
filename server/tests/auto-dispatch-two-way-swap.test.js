@@ -647,3 +647,61 @@ describe('applyAutoDispatchPairMove — atomic rollback with excludePartnerIds',
     }));
   });
 });
+
+describe('two-way swap hard date bounds and same-house partner guards', () => {
+  test('rejects swap when partner has recurring_dispatch_due_date more than 3 days from target date', () => {
+    const entryA = makeEntry({
+      id: 'svc-round-a', customerId: 'cust-a', date: '2026-12-31', start: '13:00', end: '14:00',
+      geo: SOUTH_1, windowFrom: '2026-12-26', windowTo: '2027-01-05',
+    });
+    entryA.service.recurring_pattern = 'lawn_rounds_9';
+    const entryB = makeEntry({
+      id: 'svc-due-b', customerId: 'cust-b', date: '2027-01-04', start: '12:00', end: '13:00',
+      geo: NORTH_1, windowFrom: '2026-12-28', windowTo: '2027-01-11',
+    });
+    entryB.service.recurring_dispatch_due_date = '2027-01-04';
+
+    const stopsD1 = [stopRow('n-d1', NORTH_2, '09:00', '10:00', '2026-12-31'), stopRow('svc-round-a', SOUTH_1, '13:00', '14:00', '2026-12-31')];
+    const stopsD2 = [stopRow('s-d2', SOUTH_2, '09:00', '10:00', '2027-01-04'), stopRow('svc-due-b', NORTH_1, '12:00', '13:00', '2027-01-04')];
+
+    // 4 days off recurring_dispatch_due_date (2027-01-04 -> 2026-12-31) must be rejected before apply
+    const rejected = evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2 });
+    expect(rejected).toBeNull();
+
+    // Moving to 2027-01-01 (3 days off due date) is legal and accepted
+    entryA.service.scheduled_date = '2027-01-01';
+    entryA.ctx.tierMeta.anchor = '2027-01-01';
+    const stopsD1Legal = [stopRow('n-d1', NORTH_2, '09:00', '10:00', '2027-01-01'), stopRow('svc-round-a', SOUTH_1, '13:00', '14:00', '2027-01-01')];
+    const accepted = evaluateStraightLineSwap({ entryA, entryB, stopsD1: stopsD1Legal, stopsD2 });
+    expect(accepted).not.toBeNull();
+  });
+
+  test('rejects swap when a lawn_rounds_9 leg crosses into a different program round (Dec 24 -> Dec 26)', () => {
+    const entryA = makeEntry({
+      id: 'svc-r9-a', customerId: 'cust-r9', date: '2026-12-24', start: '10:00', end: '11:00',
+      geo: SOUTH_1, windowFrom: '2026-12-19', windowTo: '2026-12-29',
+    });
+    entryA.service.recurring_pattern = 'lawn_rounds_9';
+    const entryB = makeEntry({
+      id: 'svc-r1-b', customerId: 'cust-r1', date: '2026-12-26', start: '10:00', end: '11:00',
+      geo: NORTH_1, windowFrom: '2026-12-21', windowTo: '2026-12-31',
+    });
+    const stopsD1 = [stopRow('n-d1', NORTH_2, '08:00', '09:00', '2026-12-24'), stopRow('svc-r9-a', SOUTH_1, '10:00', '11:00', '2026-12-24')];
+    const stopsD2 = [stopRow('s-d2', SOUTH_2, '08:00', '09:00', '2026-12-26'), stopRow('svc-r1-b', NORTH_1, '10:00', '11:00', '2026-12-26')];
+
+    expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2 })).toBeNull();
+  });
+
+  test('rejects swap when a leg is pairProtected / co-visit or leaves a same-house partner behind on its day', () => {
+    const entryA = makeEntry({ id: 'svc-a', customerId: 'cust-a', date: DAY_1, geo: SOUTH_1 });
+    expect(isEligibleEntry(entryA.service, { ...entryA.evalResult, pairProtected: true }, entryA.ctx)).toBe(false);
+    expect(isEligibleEntry(entryA.service, { ...entryA.evalResult, current: { ...entryA.evalResult.current, same_tech_co_visit: true } }, entryA.ctx)).toBe(false);
+
+    const entryB = makeEntry({ id: 'svc-b', customerId: 'cust-b', date: DAY_2, geo: NORTH_1 });
+    entryA.service.property_id = 'prop-a';
+    const partnerSameHouse = { ...stopRow('svc-a-sib', SOUTH_1, '14:00', '15:00', DAY_1), customer_id: 'cust-a', property_id: 'prop-a' };
+    const stopsD1 = [stopRow('n-d1', NORTH_2, '08:00', '09:00', DAY_1), stopRow('svc-a', SOUTH_1, '10:00', '11:00', DAY_1), partnerSameHouse];
+    const stopsD2 = [stopRow('s-d2', SOUTH_2, '08:00', '09:00', DAY_2), stopRow('svc-b', NORTH_1, '10:00', '11:00', DAY_2)];
+    expect(evaluateStraightLineSwap({ entryA, entryB, stopsD1, stopsD2 })).toBeNull();
+  });
+});

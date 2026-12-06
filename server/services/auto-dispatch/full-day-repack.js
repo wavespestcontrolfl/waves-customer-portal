@@ -34,7 +34,7 @@ const { toDateStr } = require('./dates');
 const { HQ, resolveGeo } = require('./geo');
 const flexTier = require('./flex-tier');
 const { neighborMovesRespectPackageHalfDay } = require('./package-followup-guard');
-const routeTiers = require('./route-tiers');
+const { checkHardDateBounds, movedRowsSplitSameHouse } = require('./placement-guards');
 const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
@@ -136,12 +136,6 @@ function sundayAllowed(service, targetDate, run) {
   if (!moveRules.isSundayDate(targetDate)) return true;
   if (!run || !run.config || run.config.dayRules !== true) return false;
   return !run.sundays || !run.sundays.holds(service, { date: targetDate });
-}
-
-function recurringDueAllows(service, targetDate) {
-  if (!service || !service.recurring_dispatch_due_date) return true;
-  const drift = routeTiers.daysBetween(toDateStr(service.recurring_dispatch_due_date), targetDate);
-  return drift != null && Math.abs(drift) <= 3;
 }
 
 function buildCandidatePref(prefs) {
@@ -415,6 +409,7 @@ function verifyPlannedDestRoute({ order, slots, groups, candidateRow, origin, de
   return {
     ok: true,
     route: { order: flatRows.map((r) => r.id), finalStarts },
+    flatRows,
     sim: sim.current,
   };
 }
@@ -621,7 +616,7 @@ async function passesDestDateFilters({ entry, destDate, origDate, southRule, env
   const { service, prefs, ctx } = entry;
   if (destDate === origDate) return false;
   if (!flexTier.flexWindowAdmits(ctx.tierWindow, origDate, destDate)) return false;
-  if (!recurringDueAllows(service, destDate)) return false;
+  if (!checkHardDateBounds(service, destDate).ok) return false;
   if (env.unavailableTechDays && env.unavailableTechDays.has(`${service.technician_id}:${destDate}`)) return false;
   if (!sundayAllowed(service, destDate, run)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, destDate)) return false;
@@ -682,6 +677,7 @@ async function evaluateDestOption({
 
   const neighborMoves = buildNeighborMoves(destWith.groups, destWith.slots);
   if (!neighborMovesRespectPackageHalfDay(neighborMoves, destBase.allRows)) return null;
+  if (movedRowsSplitSameHouse(destBase.techRows, cert.flatRows, [service.id, ...neighborMoves.map((m) => m.id)])) return null;
   const width = durationMinutesOf(service);
   const targetSlot = {
     date: destDate,

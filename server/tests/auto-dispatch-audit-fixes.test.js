@@ -401,4 +401,28 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(late.subject).toMatch(/^FIX: Auto-Dispatch Audit/);
     expect(sent).toHaveLength(1);
   });
+
+  test('split same-house query scopes to same property instead of flagging multi-property customers', async () => {
+    const rawSqls = [];
+    const fakeConn = (table) => {
+      if (table === 'auto_dispatch_runs') {
+        const q = {
+          whereIn: () => q,
+          where: () => q,
+          orderBy: async () => [],
+        };
+        return q;
+      }
+      throw new Error(`unexpected table ${table}`);
+    };
+    fakeConn.raw = async (sql) => {
+      rawSqls.push(sql);
+      return { rows: [] };
+    };
+
+    await nightlyAuditEmail._private.loadNightAuditData(fakeConn, new Date('2026-12-06T09:25:00Z'));
+    const splitSql = rawSqls.find((s) => s.includes('EXTRACT(EPOCH FROM'));
+    expect(splitSql).toBeTruthy();
+    expect(splitSql).toMatch(/a\.property_id\s*=\s*b\.property_id/);
+  });
 });

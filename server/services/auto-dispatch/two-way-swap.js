@@ -41,6 +41,7 @@ const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
 const southDayKept = require('./south-day-kept');
 const { isBounceBackDate } = require('./bounce-guard');
+const { checkHardDateBounds, hasSameHousePartner } = require('./placement-guards');
 const { scoreAppointmentPlacement } = require('./scoring');
 const routeModel = require('./route-model');
 const { physicalStops, routeCost, routeOrderCovers } = routeModel;
@@ -80,6 +81,8 @@ function isEnabled(config) {
 
 function isEligibleEntry(service, evalResult, ctx) {
   if (!service || !evalResult || evalResult.kind !== 'no_change' || evalResult.conflict) return false;
+  if (evalResult.pairProtected === true) return false;
+  if (evalResult.current && (evalResult.current.same_tech_co_visit === true || evalResult.current.nearby_multi_property === true)) return false;
   if (service.visit_id != null || !service.technician_id || !service.scheduled_date || !service.window_start) return false;
   if (!resolveGeo(service)) return false;
   return Boolean(ctx && ctx.tierWindow && ctx.tierMeta && ctx.tierMeta.mode === 'flex');
@@ -125,6 +128,7 @@ function passesPreferenceChecks(service, prefs, targetDate, targetSlot) {
 
 function passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run }) {
   if (!flexTier.flexWindowAdmits(ctx.tierWindow, origDate, targetDate)) return false;
+  if (!checkHardDateBounds(service, targetDate).ok) return false;
   const nowDate = ctx.nowDate || (run && run.nowDate) || new Date();
   if (flexTier.destinationFrozen(service, targetDate, targetSlot.start_time, nowDate, true)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, targetDate)) return false;
@@ -219,6 +223,7 @@ function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, s
 
   const otherD1 = (stopsD1 || []).filter((s) => String(s.id) !== String(a.id));
   const otherD2 = (stopsD2 || []).filter((s) => String(s.id) !== String(b.id));
+  if (hasSameHousePartner(a, otherD1) || hasSameHousePartner(b, otherD2)) return null;
   if (overlapsOtherStops(slotBOnD1, otherD1) || overlapsOtherStops(slotAOnD2, otherD2)) return null;
 
   const geoA = resolveGeo(a);
