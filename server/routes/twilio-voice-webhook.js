@@ -969,7 +969,10 @@ async function stampPreconnectScreen(callSid, value) {
 // WAVES_VOICEMAIL_GREETING=recorded restores the asset (WAVES_VOICEMAIL_URL);
 // re-record it at ~8s to keep the brand voice AND the short wait.
 const DEFAULT_VOICEMAIL_ASSET = 'https://jet-wolverine-3713.twil.io/assets/waves-voicemail.mp3';
-const VOICEMAIL_SHORT_BODY = "We're with another customer right now. After the tone, leave your name, number, and a quick message, and we'll call you right back.";
+// Owner 2026-12-06: 21 words (~8s) asking for name, street address, and need
+// (no false "with another customer" after hours; no quote promise to termite,
+// WDO, or commercial callers; spoke lines keep their own brand name).
+const VOICEMAIL_SHORT_BODY = "Leave your name, street address, and what you need. We'll get right back to you.";
 const VOICEMAIL_SHORT_GREETING = `Thanks for calling Waves Pest Control. ${VOICEMAIL_SHORT_BODY}`;
 function voicemailGreetingMode() {
   return String(process.env.WAVES_VOICEMAIL_GREETING || 'short').trim().toLowerCase() === 'recorded' ? 'recorded' : 'short';

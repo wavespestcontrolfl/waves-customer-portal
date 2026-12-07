@@ -353,7 +353,7 @@ describe('appendVoicemailRecording spoke-site brand isolation (owner 2026-11-20/
       const twiml = new twilio.twiml.VoiceResponse();
       appendVoicemailRecording(twiml, { numberConfig: cfg });
       const xml = twiml.toString();
-      expect(xml).toContain(`Thanks for calling ${e.spokenName}. We're with another customer right now.`);
+      expect(xml).toContain(`Thanks for calling ${e.spokenName}. Leave your name, street address, and what you need. We'll get right back to you.`);
       expect(xml).not.toContain('Waves Pest Control');
       expect(xml).not.toContain('<Play>');
       if (e.domain !== 'waveslawncare.com') expect(xml).not.toContain('Waves');
@@ -386,8 +386,10 @@ describe('appendVoicemailRecording spoke-site brand isolation (owner 2026-11-20/
       TWILIO_NUMBERS.findByNumber('+19414910407'),
     ]) {
       expect(voicemailShortGreeting(cfg)).toBe(
-        "Thanks for calling Waves Pest Control. We're with another customer right now. After the tone, leave your name, number, and a quick message, and we'll call you right back.",
+        "Thanks for calling Waves Pest Control. Leave your name, street address, and what you need. We'll get right back to you.",
       );
+      expect(voicemailShortGreeting(cfg).split(/\s+/).length).toBeLessThanOrEqual(22);
+      expect(voicemailShortGreeting(cfg)).not.toMatch(/with another customer|quote/i);
       const twiml = new twilio.twiml.VoiceResponse();
       appendVoicemailRecording(twiml, { numberConfig: cfg });
       expect(twiml.toString()).toContain('Thanks for calling Waves Pest Control.');
