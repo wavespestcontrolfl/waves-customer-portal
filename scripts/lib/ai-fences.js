@@ -97,12 +97,22 @@ function findEsmInternals(n) {
   return (n.specifiers || []).find((s) => (s.exported?.name || staticStr(s.exported)) === '_internals') || null;
 }
 
-function findExportInternalsHit(n) {
+function collectExportedIds(ast) {
+  const ids = new Set();
+  walk(ast, (n) => {
+    if (n.type === 'AssignmentExpression' && isExportsRef(n.left) && n.right?.type === 'Identifier') ids.add(n.right.name);
+    else if (n.type === 'ExportDefaultDeclaration' && n.declaration?.type === 'Identifier') ids.add(n.declaration.name);
+  });
+  return ids;
+}
+
+function findExportInternalsHit(n, exportedIds) {
+  const isTarget = (node) => isExportsRef(node) || (node?.type === 'Identifier' && exportedIds.has(node.name));
   if (n.type === 'AssignmentExpression') {
-    if (isMember(n.left) && isExportsRef(n.left.object) && memberProp(n.left) === '_internals') return n.left;
+    if (isMember(n.left) && isTarget(n.left.object) && memberProp(n.left) === '_internals') return n.left;
     return isExportsRef(n.left) ? objInternals(n.right) : null;
   }
-  if (isCall(n) && isMember(n.callee) && n.callee.object?.name === 'Object' && memberProp(n.callee) === 'assign' && isExportsRef(n.arguments?.[0])) {
+  if (isCall(n) && isMember(n.callee) && n.callee.object?.name === 'Object' && memberProp(n.callee) === 'assign' && isTarget(n.arguments?.[0])) {
     return n.arguments.slice(1).map(objInternals).find(Boolean) || null;
   }
   return n.type === 'ExportNamedDeclaration' ? findEsmInternals(n) : null;
@@ -113,10 +123,11 @@ function checkInternalsExportInSource(file, src, preAst = undefined) {
   const lines = src.split('\n');
   const ast = resolveAst(file, src, preAst);
   if (!ast) return [{ line: 1, excerpt: excerptAt(lines, 1) }];
+  const exportedIds = collectExportedIds(ast);
   const hits = [];
   const seen = new Set();
   walk(ast, (n) => {
-    const hit = findExportInternalsHit(n);
+    const hit = findExportInternalsHit(n, exportedIds);
     const line = hit?.loc?.start?.line || 0;
     if (line && !seen.has(line)) { seen.add(line); hits.push({ line, excerpt: excerptAt(lines, line) }); }
   });
@@ -182,12 +193,13 @@ function evaluateGodFileGrowth(entries, getBaseLines, opts = {}) {
   return { violations, acceptedHits };
 }
 
-function reportAiFenceViolations(relPath, src, baseline) {
+function reportAiFenceViolations(relPath, src, baseline, scannedCounts = null) {
   let violations = 0;
   let ast;
   const getAst = () => (ast === undefined ? (ast = parseCodeAst(src, relPath)) : ast);
   if (relPath.startsWith('server/') && relPath !== 'server/utils/scheduled-cron.js') {
     const cronHits = checkCronSchedulesInSource(relPath, src, getAst);
+    if (scannedCounts && cronHits.length) scannedCounts.cronSchedules[relPath] = cronHits.length;
     const cronCap = baseline.cronSchedules[relPath] || 0;
     if (cronHits.length > cronCap) {
       violations += 1;
@@ -195,6 +207,7 @@ function reportAiFenceViolations(relPath, src, baseline) {
     }
   }
   const intHits = checkInternalsExportInSource(relPath, src, getAst);
+  if (scannedCounts && intHits.length) scannedCounts.internalsExports[relPath] = intHits.length;
   const intCap = baseline.internalsExports[relPath] || 0;
   if (intHits.length > intCap) {
     violations += 1;
@@ -203,9 +216,23 @@ function reportAiFenceViolations(relPath, src, baseline) {
   return violations;
 }
 
+function reportStaleAiFenceBaseline(baseline, scannedCounts) {
+  let violations = 0;
+  for (const [section, rule] of [['cronSchedules', 'no-new-cron-schedule'], ['internalsExports', 'no-new-internals-export']]) {
+    for (const [file, cap] of Object.entries(baseline[section] || {})) {
+      const actual = scannedCounts[section][file] || 0;
+      if (actual < cap) {
+        violations += 1;
+        console.error(`${AI_FENCE_BASELINE_REL}  [${rule}-stale-cap]\n    ${section}[${file}]: scanned ${actual} < baseline ${cap}\n    Lower or remove this cap in ${AI_FENCE_BASELINE_REL} so retired slots cannot be silently reused.\n`);
+      }
+    }
+  }
+  return violations;
+}
+
 module.exports = {
   AI_FENCE_BASELINE_REL, AI_FENCE_BASELINE_PATH, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP,
   parseCodeAst, checkCronSchedulesInSource, checkInternalsExportInSource, loadAiFenceBaseline,
-  reportAiFenceViolations, checkAiFenceBaselineGrowth, isProdCodePath, countLines, parseNumstatZ,
-  parseAcceptedGodFiles, evaluateGodFileGrowth,
+  reportAiFenceViolations, reportStaleAiFenceBaseline, checkAiFenceBaselineGrowth, isProdCodePath,
+  countLines, parseNumstatZ, parseAcceptedGodFiles, evaluateGodFileGrowth,
 };

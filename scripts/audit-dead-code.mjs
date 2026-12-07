@@ -165,7 +165,12 @@ function buildGraph(rootDir, codeFiles, relSet, viteAliases) {
         if (hit) out.add(hit);
       }
     }
-    for (const d of extractDynamicDirs(rel, txt)) dynamicDirs.add(d);
+    for (const d of extractDynamicDirs(rel, txt)) {
+      dynamicDirs.add(d);
+      for (const target of relSet) {
+        if (target.startsWith(`${d}/`) && !isTestFile(target)) out.add(target);
+      }
+    }
 
     edges.set(rel, out);
     for (const target of out) {
@@ -176,21 +181,17 @@ function buildGraph(rootDir, codeFiles, relSet, viteAliases) {
   return { edges, revEdges, dynamicDirs, texts };
 }
 
-function collectRuntimeRoots(rootDir, relSet, dynamicDirs, liveOnly = false) {
+function collectRuntimeRoots(rootDir, relSet, liveOnly = false) {
   const roots = new Set([
     'server/index.js',
     'server/instrument.js',
     'server/knexfile.js',
+    'server/scripts/run-seo-pipeline-worker.js',
     'client/src/main.jsx',
     'client/src/App.jsx',
     'client/vite.config.js',
     'client/src/tech-capture-preview-entry.jsx',
   ]);
-  for (const rel of relSet) {
-    for (const d of dynamicDirs) {
-      if (rel.startsWith(`${d}/`)) roots.add(rel);
-    }
-  }
   if (liveOnly) return roots;
   const pkgPath = path.join(rootDir, 'package.json');
   if (fs.existsSync(pkgPath)) {
@@ -303,17 +304,18 @@ export function auditDeadCode(rootDir, opts = {}) {
   const codeFiles = allFiles.filter((f) => CODE_EXTS.includes(path.extname(f)));
   const viteAliases = loadViteAliases(rootDir);
   const { edges, revEdges, dynamicDirs, texts } = buildGraph(rootDir, codeFiles, relSet, viteAliases);
-  const liveRoots = collectRuntimeRoots(rootDir, relSet, dynamicDirs, true);
+  const liveRoots = collectRuntimeRoots(rootDir, relSet, true);
   const liveReached = bfsReachable(liveRoots, edges, relSet);
-  const roots = opts.liveOnly ? liveRoots : collectRuntimeRoots(rootDir, relSet, dynamicDirs, false);
-  const reached = opts.liveOnly ? liveReached : bfsReachable(roots, edges, relSet);
+  const allRoots = collectRuntimeRoots(rootDir, relSet, false);
+  const allReached = bfsReachable(allRoots, edges, relSet);
+  const scopeReached = opts.liveOnly ? liveReached : allReached;
 
   const scopes = {
-    server_services: classifyPrefix('server/services/', relSet, reached, liveReached, revEdges, texts),
-    server_routes: classifyPrefix('server/routes/', relSet, reached, liveReached, revEdges, texts),
-    server_utils: classifyPrefix('server/utils/', relSet, reached, liveReached, revEdges, texts),
-    client_pages: classifyPrefix('client/src/pages/', relSet, reached, liveReached, revEdges, texts),
-    client_components: classifyPrefix('client/src/components/', relSet, reached, liveReached, revEdges, texts),
+    server_services: classifyPrefix('server/services/', relSet, allReached, liveReached, revEdges, texts),
+    server_routes: classifyPrefix('server/routes/', relSet, allReached, liveReached, revEdges, texts),
+    server_utils: classifyPrefix('server/utils/', relSet, allReached, liveReached, revEdges, texts),
+    client_pages: classifyPrefix('client/src/pages/', relSet, allReached, liveReached, revEdges, texts),
+    client_components: classifyPrefix('client/src/components/', relSet, allReached, liveReached, revEdges, texts),
   };
 
   return {
@@ -321,8 +323,8 @@ export function auditDeadCode(rootDir, opts = {}) {
     live_only: Boolean(opts.liveOnly),
     dynamic_loader_dirs: [...dynamicDirs].sort(),
     scopes,
-    duplicate_exports: findDuplicateExports(relSet, reached, texts),
-    legacy_modules: findLegacyModules(relSet, reached, texts),
+    duplicate_exports: findDuplicateExports(relSet, scopeReached, texts),
+    legacy_modules: findLegacyModules(relSet, scopeReached, texts),
   };
 }
 
@@ -332,7 +334,7 @@ function formatSummary(report) {
     lines.push(`${name}: total=${s.total} live_reached=${s.live_reached} reached=${s.reached} script_only=${s.script_only.length} zero_callers=${s.zero_callers.length} test_only=${s.test_only.length}`);
     for (const z of s.zero_callers.slice(0, 10)) lines.push(`  [ZERO] ${z.lines}L ${z.file}`);
     for (const t of s.test_only.slice(0, 10)) lines.push(`  [TEST-ONLY] ${t.lines}L ${t.file} (${t.test_callers.map((x) => path.basename(x)).join(', ')})`);
-    for (const sc of s.script_only.slice(0, 5)) lines.push(`  [SCRIPT-ONLY] ${sc.lines}L ${sc.file}`);
+    for (const sc of s.script_only.slice(0, report.live_only ? 20 : 5)) lines.push(`  [SCRIPT-ONLY] ${sc.lines}L ${sc.file}`);
   }
   lines.push('', `Duplicate exported symbols (top ${Math.min(10, report.duplicate_exports.length)}):`);
   for (const d of report.duplicate_exports.slice(0, 10)) {

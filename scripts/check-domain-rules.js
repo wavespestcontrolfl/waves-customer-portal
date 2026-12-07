@@ -123,6 +123,7 @@ const {
   checkInternalsExportInSource,
   loadAiFenceBaseline,
   reportAiFenceViolations,
+  reportStaleAiFenceBaseline,
 } = require('./lib/ai-fences');
 
 // =========================================================================
@@ -753,6 +754,7 @@ function main() {
   );
 
   const aiFenceBaseline = loadAiFenceBaseline();
+  const aiFenceScanned = { cronSchedules: {}, internalsExports: {} };
   let violations = 0;
   for (const file of files) {
     const relPath = rel(file);
@@ -763,8 +765,9 @@ function main() {
       console.error(`    ${hit.excerpt}`);
       console.error(`    ${hit.message}\n`);
     }
-    violations += reportAiFenceViolations(relPath, src, aiFenceBaseline);
+    violations += reportAiFenceViolations(relPath, src, aiFenceBaseline, aiFenceScanned);
   }
+  violations += reportStaleAiFenceBaseline(aiFenceBaseline, aiFenceScanned);
 
   // Rules 13–16 — test hygiene & anti-gaming guards (owner 2026-12-04).
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);
@@ -811,5 +814,6 @@ module.exports = {
   checkCronSchedulesInSource,
   checkInternalsExportInSource,
   reportAiFenceViolations,
+  reportStaleAiFenceBaseline,
   moduleExistsOnDisk,
 };

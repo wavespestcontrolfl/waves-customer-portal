@@ -6,6 +6,7 @@ const {
   AI_FENCE_BASELINE_REL,
   checkCronSchedulesInSource,
   checkInternalsExportInSource,
+  reportStaleAiFenceBaseline,
   checkAiFenceBaselineGrowth,
   isProdCodePath,
   parseNumstatZ,
@@ -50,6 +51,20 @@ describe('scripts/lib/ai-fences', () => {
       expect(checkInternalsExportInSource('server/services/d.js', 'Object.assign(module.exports, { _internals: { helper } });')).toHaveLength(1);
       expect(checkInternalsExportInSource('server/services/e.ts', 'export const _internals: Record<string, unknown> = {};')).toHaveLength(1);
       expect(checkInternalsExportInSource('client/src/lib/f.ts', 'const x = 1; export { x as _internals };')).toHaveLength(1);
+      expect(checkInternalsExportInSource('server/routes/r.js', 'const router = {}; router._internals = { h }; module.exports = router;')).toHaveLength(1);
+      expect(checkInternalsExportInSource('server/routes/r2.js', 'const router = {}; Object.assign(router, { _internals: { h } }); module.exports = router;')).toHaveLength(1);
+      expect(checkInternalsExportInSource('client/src/lib/g.ts', 'const api = {}; api._internals = { h }; export default api;')).toHaveLength(1);
+    });
+
+    test('flags stale baseline caps when schedules or _internals exports are removed', () => {
+      const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const baseline = { cronSchedules: { 'server/services/scheduler.js': 5, 'server/services/gone.js': 1 }, internalsExports: { 'server/routes/r.js': 1 } };
+        const scanned = { cronSchedules: { 'server/services/scheduler.js': 4 }, internalsExports: { 'server/routes/r.js': 1 } };
+        expect(reportStaleAiFenceBaseline(baseline, scanned)).toBe(2);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     test('ignores local non-exported _internals variables', () => {
