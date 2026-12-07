@@ -896,7 +896,8 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     expect(parseDisplayAddress('123 Main St, Florida, NY 10921')).toMatchObject({ city: 'Florida', state: 'NY', zip: '10921' });
     expect(parseDisplayAddress('123 Main St, New York, NY 10001')).toMatchObject({ city: 'New York', state: 'NY', zip: '10001' });
     expect(parseDisplayAddress('1260 Example St, Parrish, Florida 34219')).toMatchObject({ city: 'Parrish', state: 'FL', zip: '34219' });
-    expect(samePremiseDisplay('1260 Example St, Parrish, Florida 34219, USA', '1260 Example St, Parrish, FL 34219', { requireLocality: true })).toBe(true);
+    expect(parseDisplayAddress('1260 Example St, Parrish, FL 34219, U.S.A.')).toMatchObject({ city: 'Parrish', state: 'FL', zip: '34219' });
+    expect(samePremiseDisplay('1260 Example St, Parrish, Florida 34219, U.S.A.', '1260 Example St, Parrish, FL 34219', { requireLocality: true })).toBe(true);
     expect(settled).toEqual({ checked: 1, closed: 1 });
     expect(settleEstimateState.created_at).toBeUndefined();
     expect(closedUpdates[0].resolution.binds[0]).toBe('All listed unquoted calls were quoted or closed');

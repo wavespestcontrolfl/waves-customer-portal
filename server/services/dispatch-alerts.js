@@ -553,42 +553,30 @@ async function autoResolveUnassignedAlertsForJob({ jobId, resolvedBy, trx } = {}
   }
 }
 
-function isRescheduledToFuture({ newDate, newWindowEnd, now = new Date() } = {}) {
+function isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now = new Date() } = {}) {
   const { dateOnlyString } = require('../utils/date-only');
   const { etDateString, parseETDateTime } = require('../utils/datetime-et');
   const targetDay = dateOnlyString(newDate);
   if (!targetDay) return false;
   const todayET = etDateString(now);
   if (targetDay > todayET) return true;
-  if (targetDay < todayET || !newWindowEnd) return false;
-  const endHm = String(newWindowEnd).trim().slice(0, 5);
-  if (!/^\d{2}:\d{2}$/.test(endHm)) return false;
-  const endAt = parseETDateTime(`${targetDay}T${endHm}`);
-  return endAt instanceof Date && !Number.isNaN(endAt.getTime()) && endAt.getTime() > now.getTime();
+  const cutoff = newWindowEnd || newWindowStart;
+  if (targetDay < todayET || !cutoff) return false;
+  const cutoffHm = String(cutoff).trim().slice(0, 5);
+  if (!/^\d{2}:\d{2}$/.test(cutoffHm)) return false;
+  const cutoffAt = parseETDateTime(`${targetDay}T${cutoffHm}`);
+  return cutoffAt instanceof Date && !Number.isNaN(cutoffAt.getTime()) && cutoffAt.getTime() > now.getTime();
 }
 
-/**
- * Resolve open overdue-family alerts (tech_late + unassigned_overdue) and close
- * their linked dispatch-alert:<id> bells when a visit is rescheduled to a future
- * date or a future window today (owner ruling 2026-12-06).
- *
- * Uses auto: true so a fresh overdue alert can still be raised if the visit
- * slips on its new scheduled window. Writes dispatch_alerts + notifications only.
- */
-async function autoResolveOverdueAlertsForReschedule({ jobId, newDate, newWindowEnd, resolvedBy, trx, now = new Date() } = {}) {
-  if (!jobId || !isRescheduledToFuture({ newDate, newWindowEnd, now })) {
-    return { resolved: 0 };
-  }
-  const t = trx || db;
-  const openAlerts = await t('dispatch_alerts')
-    .whereIn('type', OVERDUE_ALERT_TYPES)
-    .where({ job_id: jobId })
-    .whereNull('resolved_at')
-    .select('id');
+// Resolve open overdue-family alerts (tech_late + unassigned_overdue) with auto: true when a visit
+// moves to a future date or future window today (owner ruling 2026-12-06).
+async function autoResolveOverdueAlertsForReschedule({ jobId, newDate, newWindowStart, newWindowEnd, resolvedBy, trx, now = new Date() } = {}) {
+  if (!jobId || !isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now })) return { resolved: 0 };
+  const openAlerts = await (trx || db)('dispatch_alerts')
+    .whereIn('type', OVERDUE_ALERT_TYPES).where({ job_id: jobId }).whereNull('resolved_at').select('id');
   let resolved = 0;
   for (const { id } of openAlerts) {
-    const row = await resolveAlert({ id, resolvedBy, trx, auto: true });
-    if (row) resolved += 1;
+    if (await resolveAlert({ id, resolvedBy, trx, auto: true })) resolved += 1;
   }
   return { resolved };
 }
@@ -597,12 +585,7 @@ async function autoResolveOverdueAlertsForReschedules({ moves = [], resolvedBy, 
   let resolved = 0;
   for (const move of moves) {
     const out = await autoResolveOverdueAlertsForReschedule({
-      jobId: move?.id,
-      newDate: move?.after?.scheduled_date,
-      newWindowEnd: move?.after?.window_end,
-      resolvedBy,
-      trx,
-      now,
+      jobId: move?.id, newDate: move?.after?.scheduled_date, newWindowStart: move?.after?.window_start, newWindowEnd: move?.after?.window_end, resolvedBy, trx, now,
     });
     resolved += out.resolved;
   }

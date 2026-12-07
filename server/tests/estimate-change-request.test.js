@@ -179,7 +179,7 @@ describe('createEstimateOfficeRequest', () => {
     expect(bellBody).not.toContain(EST_UUID);
     expect(opts.metadata.buttons).toEqual({
       kind: 'call_back',
-      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: CUST_UUID } })],
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: CUST_UUID, estimateId: EST_UUID } })],
     });
   });
 
@@ -507,7 +507,7 @@ describe('the phone page on the estimate page asks', () => {
     const notifyOpts = NotificationService.notifyAdmin.mock.calls[0][3];
     expect(notifyOpts.metadata.buttons).toMatchObject({
       kind: 'call_back',
-      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: custId } })],
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: custId, estimateId: estId } })],
     });
   });
 

@@ -98,17 +98,11 @@ const streetKeyNameWordsFolded = (key) => {
     .join(' ');
 };
 const US_STATE_CODES = Object.freeze({
-  alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA',
-  colorado: 'CO', connecticut: 'CT', delaware: 'DE', 'district of columbia': 'DC',
-  florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL',
-  indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY', louisiana: 'LA',
-  maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN',
-  mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV',
-  'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY',
-  'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK', oregon: 'OR',
-  pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC', 'south dakota': 'SD',
-  tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT', virginia: 'VA',
-  washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY',
+  alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA', colorado: 'CO', connecticut: 'CT', delaware: 'DE', 'district of columbia': 'DC', florida: 'FL',
+  georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY', louisiana: 'LA', maine: 'ME',
+  maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN', mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV', 'new hampshire': 'NH',
+  'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK', oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI',
+  'south carolina': 'SC', 'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT', virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY',
 });
 
 function normalizeStateCode(value) {
@@ -120,6 +114,7 @@ function normalizeStateCode(value) {
 }
 
 const COUNTRY_ONLY_SEGMENT = /^(?:us|usa|united states(?: of america)?)$/i;
+const isCountryOnlySegment = (part) => COUNTRY_ONLY_SEGMENT.test(String(part || '').replace(/\./g, '').replace(/\s+/g, ' ').trim());
 
 function parseStateZipSegment(part) {
   const cleaned = String(part || '').trim();
@@ -239,7 +234,7 @@ function parseDisplayAddress(text) {
   const source = unitFirst ? unitFirst.rest : String(text || '');
   const parts = source.split(',').map((part) => part.trim()).filter(Boolean);
   const streetLine = parts[0] || '';
-  const tailParts = parts.slice(1).filter((part) => !COUNTRY_ONLY_SEGMENT.test(part));
+  const tailParts = parts.slice(1).filter((part) => !isCountryOnlySegment(part));
   // Parse state and ZIP from the right before reading city so cities named after
   // states ("Florida, NY 10921") never steal the state slot, while bare ZIP/state
   // tails ("1260 Example St, 34219") still never become the city.

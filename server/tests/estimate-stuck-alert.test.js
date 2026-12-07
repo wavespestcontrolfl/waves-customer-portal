@@ -680,6 +680,12 @@ describe('closeSettledStuckAlerts', () => {
       );
       expect(closedKeys).toHaveLength(1);
       expect(closedKeys[0].binds).toEqual([`portal-unfinished-checkout:${EST}`]);
+
+      // A dismissed same-day standing stuck row (done_at set) must NOT close the checkout reminder.
+      closedKeys.length = 0;
+      episodes.raiseAdminAlertWithReopen.mockResolvedValueOnce({ id: 'bell-1', deduped: true, done_at: '2026-12-06T12:00:00Z' });
+      await stuck.noteStillDeciding(REQ, EST, 'person');
+      expect(closedKeys).toHaveLength(0);
     } finally {
       delete db.transaction;
     }

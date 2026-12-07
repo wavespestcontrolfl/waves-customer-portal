@@ -97,6 +97,9 @@ function callButtons({ close, ...ids } = {}) {
   const closeButton = close ? alertButtons().closeNoteButtons(close).items[0] : null;
   if (!record) return closeButton ? { kind: 'close_note', items: [closeButton] } : null;
   const args = { [record[0]]: String(ids[record[0]]) };
+  if (record[0] === 'customerId' && UUID_RE.test(String(ids.estimateId || ''))) {
+    args.estimateId = String(ids.estimateId);
+  }
   return { kind: 'call_back', items: [{ id: 'call', label: 'Call', prompt: CALL_PROMPT, args }, ...(closeButton ? [closeButton] : [])] };
 }
 
@@ -109,8 +112,12 @@ function callButtonField(ids = {}) {
 // The body the linked page's Call button posts, from the record as it stands now; null when there is no number to
 // call.
 async function callBody(args = {}) {
-  const record = namedRecord(args);
-  return record ? record[2](args[record[0]]) : null;
+  for (const [key, re, load] of RECORDS) {
+    if (!re.test(String(args?.[key] || ''))) continue;
+    const body = await load(args[key]);
+    if (body) return body;
+  }
+  return null;
 }
 
 // What the call step answered, as a tap's result. 200 + success: the owner's phone is ringing. 409: the step's own

@@ -3155,7 +3155,7 @@ class SmartRebooker {
           serviceId, resolution: 'rebooked', resolvedBy: initiatedBy, trx,
         });
         await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
-          jobId: serviceId, newDate: targetSlot.date, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, trx,
+          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, trx,
         });
       }
     });

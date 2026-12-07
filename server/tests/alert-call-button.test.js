@@ -232,4 +232,17 @@ describe('pushCallAction: the Call on the Waves Admin push', () => {
     expect(await pushCallAction('not-a-uuid')).toBeNull();
     expect(await pushCallAction(null)).toBeNull();
   });
+
+  test('customerId + estimateId fallback dials estimate phone when linked customer has no callable phone', async () => {
+    const CUST_NO_PHONE = '00000000-0000-4000-8000-0000000000c9';
+    const EST_WITH_PHONE = '00000000-0000-4000-8000-0000000000e9';
+    const built = callButtons({ customerId: CUST_NO_PHONE, estimateId: EST_WITH_PHONE });
+    expect(built.items[0].args).toEqual({ customerId: CUST_NO_PHONE, estimateId: EST_WITH_PHONE });
+    mockTables.customers = [{ id: CUST_NO_PHONE, phone: null, deleted_at: null }];
+    mockTables.estimates = [{ id: EST_WITH_PHONE, customer_id: CUST_NO_PHONE, customer_phone: '941-555-0188', archived_at: null }];
+    expect(await require('../services/alert-call-button')._private.callBody(built.items[0].args)).toEqual({
+      to: '+19415550188',
+      customerIdHint: CUST_NO_PHONE,
+    });
+  });
 });

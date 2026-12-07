@@ -201,7 +201,7 @@ async function raiseStuckCoordinated(estimate, composed, opts, now) {
         ...callOpts, link: composed.link, metadata: { ...composed.metadata, ...opts.metadata },
       })
       : await raiseAdminAlert(STUCK_CATEGORY, composed.spec, callOpts);
-    if (trx && result && !result.suppressed) {
+    if (trx && result && !result.suppressed && result.done_at == null) {
       await closeSupersededCheckoutBell(trx, estimate.id, now);
     }
     return result;
