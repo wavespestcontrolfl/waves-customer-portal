@@ -141,6 +141,8 @@ maybeDescribe('admin alert quiet policy (live Postgres)', () => {
     const email = await bell({ category: 'inbound_email' });
     const newLead = await bell({ category: 'new_lead' });
     const quoteLead = await bell({ category: 'lead', metadata: { estimator_engine: true, quote_promised: true } });
+    const customerQuoteForm = await bell({ category: 'lead', metadata: { dedupeKey: 'customer-quote-form:fixture-1', source: 'customer_quote_form' } });
+    const repeatQuoteForm = await bell({ category: 'lead', metadata: { dedupeKey: 'lead-repeat-form:fixture-2', source: 'lead_repeat_form' } });
     const bidDeskLead = await bell({ category: 'lead', metadata: { dedupeKey: 'bid-desk:new:fixture-1' } });
     const predeployUnpriced = await bell({ category: 'alert', metadata: { dedupeKey: 'unpriced-series:fixture-1' } });
     const other = await bell({ category: 'schedule' });
@@ -149,6 +151,8 @@ maybeDescribe('admin alert quiet policy (live Postgres)', () => {
     expect((await get(email.id)).done_at).toBeNull();
     expect((await get(newLead.id)).done_at).toBeNull();
     expect((await get(quoteLead.id)).done_at).toBeNull();
+    expect((await get(customerQuoteForm.id)).done_at).toBeNull();
+    expect((await get(repeatQuoteForm.id)).done_at).toBeNull();
     expect((await get(predeployUnpriced.id)).done_at).toBeNull();
     expect((await get(bidDeskLead.id)).done_by).toBe('quiet-72h');
     expect((await get(other.id)).done_by).toBe('quiet-72h');

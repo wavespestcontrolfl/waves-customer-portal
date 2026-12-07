@@ -93,6 +93,14 @@ const positiveMs = (value) => {
   const ms = typeof value === 'string' ? Date.parse(value) : Number(value);
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 };
+const priorLatest = (base) => {
+  const latestMs = positiveMs(base.latestInboundAtMs);
+  const recvMs = positiveMs(base.receivedAtMs);
+  if (latestMs >= recvMs && base.latestInboundSid) return { ms: latestMs, sid: String(base.latestInboundSid) };
+  return { ms: Math.max(latestMs, recvMs), sid: String(base.twilioSid || '') };
+};
+const isNewerInbound = (ms, sid, prior) => ms > prior.ms
+  || (ms === prior.ms && String(sid || '') > prior.sid);
 const threadRefresh = (MessageSid, receivedAtMs, { isReaction = false } = {}) => (existing, base, existingMeta = null) => {
   const count = Math.max(1, Math.floor(Number(base.textCount)) || 1);
   if (base.twilioSid === MessageSid) return { payload: { textCount: count } };
@@ -101,7 +109,8 @@ const threadRefresh = (MessageSid, receivedAtMs, { isReaction = false } = {}) =>
   const { isSmsReaction } = require('./sms-intent');
   const standingIsReaction = Boolean(base.isReaction || isSmsReaction(base.message || existing.body));
   const incomingMs = positiveMs(receivedAtMs);
-  const priorLatestMs = Math.max(positiveMs(base.latestInboundAtMs), positiveMs(base.receivedAtMs));
+  const prior = priorLatest(base);
+  const incomingIsNewer = isNewerInbound(incomingMs, MessageSid, prior);
   // Real customer texts always take precedence over loud tapback reactions
   // regardless of webhook arrival or processing order. Keep the newest inbound
   // SID and observedAt independently of which message supplies the preview.
@@ -110,14 +119,14 @@ const threadRefresh = (MessageSid, receivedAtMs, { isReaction = false } = {}) =>
     : isOlderMessage(receivedAtMs, MessageSid, base);
   const payload = { textCount: count + 1 };
   if (keepContent) {
-    const metadata = incomingMs > priorLatestMs
+    const metadata = incomingMs > prior.ms
       ? { metadata: { observedAt: new Date(Math.max(incomingMs, positiveMs(existingMeta?.observedAt))).toISOString() } }
       : {};
-    if (incomingMs >= priorLatestMs) Object.assign(payload, { latestInboundSid: MessageSid, latestInboundAtMs: incomingMs });
+    if (incomingIsNewer) Object.assign(payload, { latestInboundSid: MessageSid, latestInboundAtMs: incomingMs });
     return { payload, keepContent: true, ...metadata };
   }
-  if (priorLatestMs > incomingMs) {
-    Object.assign(payload, { latestInboundSid: base.latestInboundSid || base.twilioSid, latestInboundAtMs: priorLatestMs });
+  if (!incomingIsNewer && prior.sid) {
+    Object.assign(payload, { latestInboundSid: prior.sid, latestInboundAtMs: prior.ms });
   }
   return { payload, keepContent: false };
 };

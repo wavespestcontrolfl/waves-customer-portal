@@ -326,6 +326,20 @@ describe('known-sender thread bell', () => {
     expect(await lastCall()[2].refreshPayload(textPlusNewerReaction, textPlusNewerReaction.metadata.payload)).toEqual({
       payload: { textCount: 3, latestInboundSid: 'SM-react-9', latestInboundAtMs: futureMs }, keepContent: false,
     });
+    // Same-millisecond tie-breaker: SID ordering keeps latestInboundSid consistent with isOlderMessage.
+    await delivery.ringSmsReplyBell({
+      customer, From: input.From, MessageSid: 'SM-aaa',
+      message: 'Questioned "Are you coming?"', isReaction: true,
+    });
+    const tieMs = lastCall()[1].receivedAtMs;
+    const sameMsHigherSid = rowAt({}, { twilioSid: 'SM-zzz', textCount: 1, receivedAtMs: tieMs });
+    expect(await lastCall()[2].refreshPayload(sameMsHigherSid, sameMsHigherSid.metadata.payload)).toEqual({
+      payload: { textCount: 2 }, keepContent: true,
+    });
+    const sameMsLowerSid = rowAt({}, { twilioSid: 'SM-000', textCount: 1, receivedAtMs: tieMs });
+    expect(await lastCall()[2].refreshPayload(sameMsLowerSid, sameMsLowerSid.metadata.payload)).toEqual({
+      payload: { textCount: 2, latestInboundSid: 'SM-aaa', latestInboundAtMs: tieMs }, keepContent: true,
+    });
   });
 
   test('formatLoudReactionPreview rewrites emoji-led tapbacks into plain English and leaves prose alone', () => {

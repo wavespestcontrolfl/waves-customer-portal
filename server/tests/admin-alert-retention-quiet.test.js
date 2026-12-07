@@ -146,6 +146,8 @@ describe('what a pass judges', () => {
     expect(retention.KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES).toEqual(['unpriced-series:']);
     expect(retention.KEEP_OPEN_QUOTE_LEAD_SQL).toContain("COALESCE(metadata->>'estimator_engine', '') = 'true'");
     expect(retention.KEEP_OPEN_QUOTE_LEAD_SQL).toContain("COALESCE(metadata->>'quote_promised', '') = 'true'");
+    expect(retention.KEEP_OPEN_QUOTE_LEAD_SQL).toContain("'customer_quote_form'");
+    expect(retention.KEEP_OPEN_QUOTE_LEAD_SQL).toContain("'lead_repeat_form'");
   });
 
   test('protects pre-deploy unpriced-series alert rows and quote-related lead bells, while unrelated lead alerts still expire at 72h', () => {
@@ -153,6 +155,8 @@ describe('what a pass judges', () => {
       { ...row('predeploy-unpriced', { dedupeKey: 'unpriced-series:series-1' }), category: 'alert' },
       { ...row('quote-asked', { estimator_engine: true, smsThreadKey: 'sms:9415550101' }), category: 'lead' },
       { ...row('quote-promised', { quote_promised: true, callSid: 'CA000000000000000000000000000001' }), category: 'lead' },
+      { ...row('customer-quote-form', { dedupeKey: 'customer-quote-form:cust-1', source: 'customer_quote_form' }), category: 'lead' },
+      { ...row('lead-repeat-form', { dedupeKey: 'lead-repeat-form:cust-2', source: 'lead_repeat_form' }), category: 'lead' },
       { ...row('bid-desk', { dedupeKey: 'bid-desk:new:bid-1' }), category: 'lead' },
     ]);
     expect(due).toEqual(['bid-desk']);

@@ -130,11 +130,18 @@ const isKeptMoneyDedupeKey = (meta) => KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
   .some((prefix) => String(meta?.dedupeKey || '').startsWith(prefix));
 const KEPT_MONEY_DEDUPE_SQL = KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
   .map(() => "starts_with(COALESCE(metadata->>'dedupeKey', ''), ?)").join(' OR ');
-// Unworked quote-asked / quote-promised estimator bells (category 'lead') stay open past 72 quiet
+// Unworked quote-asked / quote-promised / quote-form bells (category 'lead') stay open past 72 quiet
 // hours without exempting unrelated 'lead' alerts such as Bid Desk addenda (owner ruling 2026-12-06).
-const KEEP_OPEN_QUOTE_LEAD_SQL = "(COALESCE(category, '') = 'lead' AND (COALESCE(metadata->>'estimator_engine', '') = 'true' OR COALESCE(metadata->>'quote_promised', '') = 'true'))";
+const KEEP_OPEN_QUOTE_LEAD_SOURCES = ['customer_quote_form', 'lead_repeat_form'];
+const KEEP_OPEN_QUOTE_LEAD_SQL = "(COALESCE(category, '') = 'lead' AND ("
+  + "COALESCE(metadata->>'estimator_engine', '') = 'true'"
+  + " OR COALESCE(metadata->>'quote_promised', '') = 'true'"
+  + " OR COALESCE(metadata->>'source', '') IN ('customer_quote_form', 'lead_repeat_form')"
+  + '))';
 const isKeptOpenQuoteLead = (row, meta) => row.category === 'lead'
-  && (meta?.estimator_engine === true || meta?.quote_promised === true);
+  && (meta?.estimator_engine === true
+    || meta?.quote_promised === true
+    || KEEP_OPEN_QUOTE_LEAD_SOURCES.includes(meta?.source));
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.
 const DONE_BY = { age30: RETENTION_BY, fyi7: RETENTION_BY, quiet72: QUIET_BY };
 const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
