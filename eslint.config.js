@@ -23,9 +23,14 @@ const react = require('eslint-plugin-react');
 // test setup and __fixtures__ modules are exempt: a describe() body with
 // many cases or a fixture builder is not a decision tree, and the counter
 // would just teach people to split suites.
+// Tightened 2026-12-06 (owner "fence now"): new/rewritten/worsened functions
+// block at complexity > 15, max-depth > 3, or max-lines-per-function > 80 via
+// check-changed-complexity.js, while partial edits to legacy functions keep
+// the 20 / 4 block floor so urgent 1-line fixes are never deadlocked.
 const QUALITY_WARN = {
-  complexity: ['warn', { max: 20 }],
-  'max-depth': ['warn', 4],
+  complexity: ['warn', { max: 15 }],
+  'max-depth': ['warn', 3],
+  'max-lines-per-function': ['warn', { max: 80, skipBlankLines: true, skipComments: true, IIFEs: true }],
 };
 
 const ERRORS_ONLY = {
@@ -79,7 +84,7 @@ module.exports = [
       sourceType: 'commonjs',
       globals: { ...globals.node, ...globals.jest },
     },
-    rules: { ...ERRORS_ONLY, complexity: 'off', 'max-depth': 'off' },
+    rules: { ...ERRORS_ONLY, complexity: 'off', 'max-depth': 'off', 'max-lines-per-function': 'off' },
   },
   // Client — ESM + JSX in the browser. eslint-plugin-react is loaded ONLY
   // for jsx-uses-vars/jsx-uses-react so components referenced from JSX
@@ -224,6 +229,7 @@ module.exports = [
       ...ERRORS_ONLY,
       complexity: 'off',
       'max-depth': 'off',
+      'max-lines-per-function': 'off',
       'react/jsx-uses-vars': 'error',
       'react/jsx-uses-react': 'error',
     },

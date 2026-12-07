@@ -8,7 +8,8 @@
  */
 
 const LINTABLE = /\.(?:js|jsx|cjs|mjs)$/;
-const QUALITY_RULES = new Set(['complexity', 'max-depth']);
+const QUALITY_RULES = new Set(['complexity', 'max-depth', 'max-lines-per-function']);
+const LEGACY_BLOCK_FLOOR = { complexity: 20, 'max-depth': 4 };
 
 const HINT = 'remove decisions; do not move them into a one-use helper';
 const WARN_NOTE = 'Codex flags a rewritten function still over 20; lower it if this diff rewrites it';
@@ -124,6 +125,22 @@ function parseComplexityMessage(message) {
 function parseDepthMessage(message) {
   const m = /nested too deeply \((\d+)\)\. Maximum allowed is (\d+)/.exec(message || '');
   return m ? { score: Number(m[1]), max: Number(m[2]) } : { score: null, max: null };
+}
+
+/** "Function 'foo' has too many lines (95). Maximum allowed is 80." -> { name, score, max } */
+function parseLinesMessage(message) {
+  const m = /^(.*?) has too many lines \((\d+)\)\. Maximum allowed is (\d+)\./.exec(message || '');
+  if (!m) return { name: null, score: null, max: null };
+  const quoted = /'([^']*)'/.exec(m[1]);
+  return { name: quoted ? quoted[1] : null, score: Number(m[2]), max: Number(m[3]) };
+}
+
+/** Legacy partial edits with a verified base score still block above 20/4; ambiguous or worsened items always block. */
+function exceedsLegacyBlockFloor(v) {
+  if (!v) return false;
+  if (typeof v.base !== 'number' || (v.score || 0) > v.base) return true;
+  const floor = LEGACY_BLOCK_FLOOR[v.rule];
+  return typeof floor === 'number' && (v.score || 0) > floor;
 }
 
 /**
@@ -254,6 +271,17 @@ function depthItem(file, msg, fn) {
   };
 }
 
+function linesItem(file, msg, fn) {
+  const parsed = parseLinesMessage(msg.message);
+  const startLine = fn ? fn.startLine : msg.line;
+  return {
+    file, line: startLine, rule: 'max-lines-per-function', key: fn ? fn.key : '(module)', anon: !!fn && !fn.name, dup: !!fn && !!fn.dup,
+    score: parsed.score, max: parsed.max,
+    name: parsed.name || (fn && fn.name) || '(anonymous function)',
+    startLine, endLine: fn ? fn.endLine : (msg.endLine || msg.line),
+  };
+}
+
 function flaggedItems(file, messages, fns) {
   keyFunctions(fns);
   const out = [];
@@ -262,6 +290,7 @@ function flaggedItems(file, messages, fns) {
     if (!QUALITY_RULES.has(msg.ruleId)) continue;
     const fn = findFunctionForMessage(fns, msg.line, (msg.column || 1) - 1);
     if (msg.ruleId === 'complexity') { out.push(complexityItem(file, msg, fn)); continue; }
+    if (msg.ruleId === 'max-lines-per-function') { out.push(linesItem(file, msg, fn)); continue; }
     const item = depthItem(file, msg, fn);
     const groupKey = fn ? item.key : `${item.key}@${msg.line}`;
     const prev = depth.get(groupKey);
@@ -340,6 +369,9 @@ function formatViolation(v) {
   if (v.rule === 'complexity') {
     return `${where}  ${v.name}  complexity ${v.score} (max ${v.max})${tail}`;
   }
+  if (v.rule === 'max-lines-per-function') {
+    return `${where}  ${v.name}  ${v.score} lines (max ${v.max})${tail}`;
+  }
   return `${where}  blocks nested ${v.score} deep (max ${v.max})${tail}`;
 }
 
@@ -374,6 +406,8 @@ module.exports = {
   findFunctionForMessage,
   parseComplexityMessage,
   parseDepthMessage,
+  parseLinesMessage,
+  exceedsLegacyBlockFloor,
   keyFunctions,
   duplicateKeys,
   assertParsed,
