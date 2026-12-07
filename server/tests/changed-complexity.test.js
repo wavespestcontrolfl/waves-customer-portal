@@ -539,4 +539,17 @@ describe('tightened AI fences: max-lines-per-function and 15/3/80 new vs 20/4 le
       spy.mockRestore();
     }
   });
+
+  test('eslint config enforces max-lines-per-function on IIFEs', () => {
+    const { execFileSync } = require('child_process');
+    const repoRoot = path.join(__dirname, '../..');
+    const body = Array.from({ length: 85 }, (_, i) => `  const v${i} = ${i};`).join('\n');
+    const raw = execFileSync(
+      process.execPath,
+      [path.join(repoRoot, 'node_modules/eslint/bin/eslint.js'), '--stdin', '--stdin-filename', 'server/services/sample-iife.js', '--format', 'json'],
+      { cwd: repoRoot, input: `(function boot() {\n${body}\n  return v0;\n})();\n`, encoding: 'utf8' },
+    );
+    const [res] = JSON.parse(raw);
+    expect(res.messages.some((m) => m.ruleId === 'max-lines-per-function')).toBe(true);
+  });
 });

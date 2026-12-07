@@ -44,6 +44,18 @@ describe('scripts/lib/ai-fences', () => {
       `)).toHaveLength(3);
     });
 
+    test('detects injected cron parameter schedule calls without module import', () => {
+      expect(checkCronSchedulesInSource('server/services/injected.js', `
+        function scheduleRecovery(cron) {
+          return cron.schedule('*/10 * * * *', () => {});
+        }
+        function startDestructured({ cron }) {
+          return cron.schedule('0 4 * * *', () => {});
+        }
+        module.exports = { scheduleRecovery, startDestructured };
+      `)).toHaveLength(2);
+    });
+
     test('ignores shadowed local parameter/variable names when schedule is imported at top level', () => {
       expect(checkCronSchedulesInSource('server/services/shadow.js', `
         const { schedule } = require('../utils/scheduled-cron');
@@ -87,10 +99,12 @@ describe('scripts/lib/ai-fences', () => {
       }
     });
 
-    test('ignores local non-exported _internals variables', () => {
+    test('ignores local non-exported _internals variables and shadowed parameter names matching exported bindings', () => {
       expect(checkInternalsExportInSource('server/services/ok.js', `
         const _internals = { helper: () => 1 };
-        module.exports = { publicApi: () => _internals.helper() };
+        const api = { publicApi: () => _internals.helper() };
+        function mutateLocal(api) { api._internals = { localOnly: true }; }
+        module.exports = api;
       `)).toEqual([]);
     });
   });

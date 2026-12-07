@@ -19,6 +19,7 @@ const DEFAULT_GOD_FILE_NET_CAP = 75;
 const PROD_CODE_PATH_RX = /^(?:server|client\/src|shared|packages)\/.*\.[cm]?[jt]sx?$/;
 const NON_PROD_CODE_PATH_RX = /(?:^|\/)(?:tests?|__tests__|fixtures?|__fixtures__|__mocks__|contract-tests|migrations|seeds|generated|__generated__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const CRON_MODULE_RX = /(?:^|\/)(?:scheduled-cron(?:\.[cm]?[jt]s)?|node-cron(?:\/.*)?)$/;
+const CRON_PARAM_RX = /cron/i;
 const CRON_METHODS = new Set(['schedule', 'scheduleInterval']);
 const SCOPE_TYPES = new Set(['Program', 'BlockStatement', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'CatchClause', 'ForStatement', 'ForInStatement', 'ForOfStatement']);
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'tokens', 'comments', 'extra', 'leadingComments', 'trailingComments', 'innerComments']);
@@ -30,26 +31,17 @@ const staticStr = (n) => (n?.type === 'StringLiteral' ? n.value : (n?.type === '
 const keyName = (n) => (!n ? null : (!n.computed && n.key?.type === 'Identifier' ? n.key.name : staticStr(n.key)));
 const memberProp = (n) => (!isMember(n) ? null : (!n.computed && n.property?.type === 'Identifier' ? n.property.name : (n.computed ? staticStr(n.property) : null)));
 
-function walk(node, visit) {
-  if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) { node.forEach((c) => walk(c, visit)); return; }
-  if (node.type && visit(node) === false) return;
-  for (const k of Object.keys(node)) {
-    if (!SKIP_KEYS.has(k) && node[k] && typeof node[k] === 'object') walk(node[k], visit);
-  }
-}
-
 const isCronReq = (n) => isCall(n) && n.callee?.type === 'Identifier' && n.callee.name === 'require' && CRON_MODULE_RX.test(staticStr(n.arguments?.[0]) || '');
 const scopeKind = (name, scopes) => { for (let i = scopes.length - 1; i >= 0; i -= 1) if (scopes[i].has(name)) return scopes[i].get(name); return null; };
 const isScopedCronNs = (n, scopes) => Boolean(n && (isCronReq(n) || (n.type === 'Identifier' && scopeKind(n.name, scopes) === 'ns')));
 
-function bindPat(pat, kind, map) {
+function bindPat(pat, kind, map, cronParam = false) {
   if (!pat) return;
-  if (pat.type === 'Identifier') map.set(pat.name, kind);
-  else if (pat.type === 'AssignmentPattern') bindPat(pat.left, kind, map);
-  else if (pat.type === 'RestElement') bindPat(pat.argument, kind, map);
-  else if (pat.type === 'ArrayPattern') (pat.elements || []).forEach((e) => bindPat(e, kind, map));
-  else if (pat.type === 'ObjectPattern') (pat.properties || []).forEach((p) => bindPat(p.type === 'RestElement' ? p.argument : p.value, kind, map));
+  if (pat.type === 'Identifier') map.set(pat.name, cronParam && CRON_PARAM_RX.test(pat.name) ? 'ns' : kind);
+  else if (pat.type === 'AssignmentPattern') bindPat(pat.left, kind, map, cronParam);
+  else if (pat.type === 'RestElement') bindPat(pat.argument, kind, map, cronParam);
+  else if (pat.type === 'ArrayPattern') (pat.elements || []).forEach((e) => bindPat(e, kind, map, cronParam));
+  else if (pat.type === 'ObjectPattern') (pat.properties || []).forEach((p) => bindPat(p.type === 'RestElement' ? p.argument : p.value, kind, map, cronParam));
 }
 
 function bindImport(node, map) {
@@ -87,10 +79,10 @@ function bindStmt(s, map, stack) {
   else if ((s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id?.type === 'Identifier') map.set(s.id.name, 'local');
 }
 
-function buildScopeMap(node, parentScopes) {
+function buildScopeMap(node, parentScopes, cronParams = false) {
   const map = new Map();
   if (node.id?.type === 'Identifier') map.set(node.id.name, 'local');
-  (node.params || []).forEach((p) => bindPat(p, 'local', map));
+  (node.params || []).forEach((p) => bindPat(p, 'local', map, cronParams));
   if (node.type === 'CatchClause') bindPat(node.param, 'local', map);
   const stack = [...parentScopes, map];
   const stmts = Array.isArray(node.body) ? node.body : [];
@@ -100,14 +92,14 @@ function buildScopeMap(node, parentScopes) {
   return map;
 }
 
-function walkScoped(node, visit, scopes) {
+function walkScoped(node, visit, scopes, cronParams = false) {
   if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) { node.forEach((c) => walkScoped(c, visit, scopes)); return; }
+  if (Array.isArray(node)) { node.forEach((c) => walkScoped(c, visit, scopes, cronParams)); return; }
   const pushed = Boolean(node.type && SCOPE_TYPES.has(node.type));
-  if (pushed) scopes.push(buildScopeMap(node, scopes));
+  if (pushed) scopes.push(buildScopeMap(node, scopes, cronParams));
   if (!node.type || visit(node, scopes) !== false) {
     for (const k of Object.keys(node)) {
-      if (!SKIP_KEYS.has(k) && node[k] && typeof node[k] === 'object') walkScoped(node[k], visit, scopes);
+      if (!SKIP_KEYS.has(k) && node[k] && typeof node[k] === 'object') walkScoped(node[k], visit, scopes, cronParams);
     }
   }
   if (pushed) scopes.pop();
@@ -118,11 +110,15 @@ const resolveAst = (file, src, pre) => (typeof pre === 'function' ? pre() : (pre
 function isScopedCronCall(n, scopes) {
   if (!isCall(n)) return false;
   if (n.callee?.type === 'Identifier' && scopeKind(n.callee.name, scopes) === 'fn') return true;
-  return isMember(n.callee) && CRON_METHODS.has(memberProp(n.callee)) && isScopedCronNs(n.callee.object, scopes);
+  if (!isMember(n.callee)) return false;
+  const prop = memberProp(n.callee);
+  if (prop === 'scheduleInterval') return true;
+  return CRON_METHODS.has(prop) && isScopedCronNs(n.callee.object, scopes);
 }
 
 function checkCronSchedulesInSource(file, src, preAst = undefined) {
-  if (!/\bschedule(?:Interval)?\b|['"`]schedule(?:Interval)?['"`]/.test(src) || (!src.includes('scheduled-cron') && !src.includes('node-cron'))) return [];
+  if (!/\bschedule(?:Interval)?\b|['"`]schedule(?:Interval)?['"`]/.test(src)) return [];
+  if (!/scheduled-cron|node-cron|\b\w*cron\w*\b|scheduleInterval/i.test(src)) return [];
   const lines = src.split('\n');
   const ast = resolveAst(file, src, preAst);
   if (!ast) return [{ line: 1, excerpt: excerptAt(lines, 1) }];
@@ -131,7 +127,7 @@ function checkCronSchedulesInSource(file, src, preAst = undefined) {
     if (!isScopedCronCall(n, scopes)) return;
     const line = n.loc?.start?.line || 1;
     hits.push({ line, excerpt: excerptAt(lines, line) });
-  }, []);
+  }, [], true);
   return hits;
 }
 
@@ -148,30 +144,31 @@ function findEsmInternals(n) {
 
 function collectExportedIds(ast) {
   const ids = new Set();
-  walk(ast, (n) => {
+  walkScoped(ast, (n) => {
     if (n.type === 'AssignmentExpression' && isExportsRef(n.left) && n.right?.type === 'Identifier') ids.add(n.right.name);
     else if (n.type === 'ExportDefaultDeclaration' && n.declaration?.type === 'Identifier') ids.add(n.declaration.name);
-  });
+  }, []);
   return ids;
 }
 
-const isExportTarget = (n, ids) => isExportsRef(n) || (n?.type === 'Identifier' && ids.has(n.name));
+const isTopLevelExportId = (n, ids, scopes) => Boolean(n?.type === 'Identifier' && ids.has(n.name) && scopes.slice(1).every((m) => !m.has(n.name)));
+const isExportTarget = (n, ids, scopes) => isExportsRef(n) || isTopLevelExportId(n, ids, scopes);
 
-function findAssignInternals(n, ids) {
-  if (isMember(n.left) && isExportTarget(n.left.object, ids) && memberProp(n.left) === '_internals') return n.left;
+function findAssignInternals(n, ids, scopes) {
+  if (isMember(n.left) && isExportTarget(n.left.object, ids, scopes) && memberProp(n.left) === '_internals') return n.left;
   return isExportsRef(n.left) ? objInternals(n.right) : null;
 }
 
-function findObjectAssignInternals(n, ids) {
+function findObjectAssignInternals(n, ids, scopes) {
   const ok = isMember(n.callee) && n.callee.object?.name === 'Object'
-    && memberProp(n.callee) === 'assign' && isExportTarget(n.arguments?.[0], ids);
+    && memberProp(n.callee) === 'assign' && isExportTarget(n.arguments?.[0], ids, scopes);
   return ok ? n.arguments.slice(1).map(objInternals).find(Boolean) || null : null;
 }
 
-function findExportInternalsHit(n, exportedIds) {
-  if (n.type === 'AssignmentExpression') return findAssignInternals(n, exportedIds);
-  if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && exportedIds.has(n.id.name)) return objInternals(n.init);
-  if (isCall(n)) return findObjectAssignInternals(n, exportedIds);
+function findExportInternalsHit(n, ids, scopes) {
+  if (n.type === 'AssignmentExpression') return findAssignInternals(n, ids, scopes);
+  if (n.type === 'VariableDeclarator' && scopes.length === 1 && n.id?.type === 'Identifier' && ids.has(n.id.name)) return objInternals(n.init);
+  if (isCall(n)) return findObjectAssignInternals(n, ids, scopes);
   if (n.type === 'ExportDefaultDeclaration') return objInternals(n.declaration);
   return n.type === 'ExportNamedDeclaration' ? findEsmInternals(n) : null;
 }
@@ -184,11 +181,11 @@ function checkInternalsExportInSource(file, src, preAst = undefined) {
   const exportedIds = collectExportedIds(ast);
   const hits = [];
   const seen = new Set();
-  walk(ast, (n) => {
-    const hit = findExportInternalsHit(n, exportedIds);
+  walkScoped(ast, (n, scopes) => {
+    const hit = findExportInternalsHit(n, exportedIds, scopes);
     const line = hit?.loc?.start?.line || 0;
     if (line && !seen.has(line)) { seen.add(line); hits.push({ line, excerpt: excerptAt(lines, line) }); }
-  });
+  }, []);
   return hits;
 }
 

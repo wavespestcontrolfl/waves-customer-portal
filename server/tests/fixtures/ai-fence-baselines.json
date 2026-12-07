@@ -5,6 +5,7 @@
     "server/services/analytics/ga4-crons.js": 1,
     "server/services/bouncie-mileage-crons.js": 3,
     "server/services/equipment-crons.js": 2,
+    "server/services/lawn-visit-delivery.js": 1,
     "server/services/scheduler.js": 400,
     "server/services/time-tracking-crons.js": 5
   },

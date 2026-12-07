@@ -30,7 +30,7 @@ const react = require('eslint-plugin-react');
 const QUALITY_WARN = {
   complexity: ['warn', { max: 15 }],
   'max-depth': ['warn', 3],
-  'max-lines-per-function': ['warn', { max: 80, skipBlankLines: true, skipComments: true }],
+  'max-lines-per-function': ['warn', { max: 80, skipBlankLines: true, skipComments: true, IIFEs: true }],
 };
 
 const ERRORS_ONLY = {
