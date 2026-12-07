@@ -347,5 +347,12 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
     expect(callExtractionBlocksSend({ ...cleanCall, call_outcome: 'voicemail' })).toBe('voicemail_spoken_address_manual_review');
     expect(callExtractionBlocksSend({ ...cleanCall, ai_extraction: { is_voicemail: true } })).toBe('voicemail_spoken_address_manual_review');
     expect(callExtractionBlocksSend({ ...cleanCall, ai_extraction_enriched: { meta: { is_voicemail: true } } })).toBe('voicemail_spoken_address_manual_review');
+    // Answered conference call that timed out to hold-voicemail is NOT a pure voicemail
+    expect(callExtractionBlocksSend({
+      ...cleanCall,
+      answered_by: 'voicemail',
+      call_outcome: 'voicemail',
+      metadata: { conference_path: { hold: { voicemail_at: '2026-12-06T15:00:00Z' } } },
+    })).toBeNull();
   });
 });

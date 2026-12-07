@@ -259,6 +259,17 @@ function callEstimateAutoSendEligibility(estimate = {}, options = {}) {
   return reason ? { eligible: false, reason } : { eligible: true, reason: null };
 }
 
+function isPureVoicemailCall(callRow, v1, v2) {
+  const meta = parseJsonObject(callRow.metadata);
+  if (meta.conference_path?.hold?.voicemail_at) return false;
+  return Boolean(
+    callRow.answered_by === 'voicemail'
+    || callRow.call_outcome === 'voicemail'
+    || v1.is_voicemail === true
+    || v2.meta?.is_voicemail === true,
+  );
+}
+
 function callExtractionBlocksSend(callRow) {
   if (!callRow) return 'call_missing';
   if (['spam_discarded', 'wrong_number_closed'].includes(String(callRow.disposition || ''))) {
@@ -276,10 +287,9 @@ function callExtractionBlocksSend(callRow) {
   const v2 = parseJsonObject(callRow.ai_extraction_enriched);
   // Spoken voicemail addresses transcribe noisily — never auto-email an
   // unreviewed estimate built from a voicemail recording (owner 2026-12-06).
-  if (callRow.answered_by === 'voicemail'
-    || callRow.call_outcome === 'voicemail'
-    || v1.is_voicemail === true
-    || v2.meta?.is_voicemail === true) {
+  // Answered conference calls sent to hold-voicemail already spoke with staff
+  // (matches voicemailChannelFor in call-recording-processor.js).
+  if (isPureVoicemailCall(callRow, v1, v2)) {
     return 'voicemail_spoken_address_manual_review';
   }
   const extractions = [v1, v2];

@@ -4006,7 +4006,7 @@ function resolveCallAdditionalProperties(extracted = {}, v2Extraction = null) {
 // the pipeline even when an appointment was also booked, and fires the
 // quote-promised admin notification. quote_requested is informational (stored
 // on the lead) and never changes routing on its own.
-const VOICEMAIL_DRAFT_STREET_RE = /^\s*\d{1,6}\s+[A-Za-z]/;
+const VOICEMAIL_DRAFT_STREET_RE = /^\s*\d{1,6}\s+(?=.*[A-Za-z])[A-Za-z0-9]/;
 
 function voicemailAddressDraftOn() {
   try {
