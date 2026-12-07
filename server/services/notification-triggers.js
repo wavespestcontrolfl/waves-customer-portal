@@ -1674,7 +1674,8 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
   if (!bellRowId) return null;
   if (keptBellSid && payload?.twilioSid && keptBellSid !== payload.twilioSid) return null;
   const callBtn = require('./alert-call-button');
-  const expectedSmsSid = payload?.twilioSid || null;
+  const rawSid = String(payload?.twilioSid || '');
+  const expectedSmsSid = /^(?:SM|MM)[0-9a-f]{32}$/i.test(rawSid) ? rawSid : null;
   const lookup = expectedSmsSid ? callBtn.pushCallAction(bellRowId, { expectedSmsSid }) : callBtn.pushCallAction(bellRowId);
   return lookup.catch((e) => {
     logger.warn(`[notification-triggers] push call action skipped: ${e.message}`);

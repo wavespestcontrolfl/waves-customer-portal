@@ -646,20 +646,33 @@ const timelineOf = (anchor, bellAt, trigger, fields) => ({
 });
 const unreadable = (anchor, bellAt) => timelineOf(anchor, bellAt, 'unreadable', { unreadable: true });
 
+async function resolveSmsAlertTexts(r, alert, payload) {
+  const displayedSid = linkParam(alert.link, 'message') || payload.twilioSid || null;
+  const sid = payload.latestInboundSid || displayedSid;
+  const text = sid ? await resolveInboundText(r, String(sid)) : null;
+  if (sid && !text) return { sid, missing: true };
+  const displayedText = displayedSid && displayedSid !== sid
+    ? await resolveInboundText(r, String(displayedSid))
+    : text;
+  return { sid, text, displayedText, missing: Boolean(displayedSid && !displayedText) };
+}
+
 async function smsTimeline(r, alert, bellAt) {
   const meta = parseMeta(alert.metadata);
   const payload = parseMeta(meta.payload);
-  const sid = payload.latestInboundSid || linkParam(alert.link, 'message') || payload.twilioSid || null;
   const key = String(meta.dedupeKey || '');
   const threadCustomer = uuidOrNull(key.startsWith('sms-thread:') ? key.slice('sms-thread:'.length) : (payload.threadId || linkParam(alert.link, 'thread')));
-  const text = sid ? await resolveInboundText(r, String(sid)) : null;
-  const customerId = threadCustomer || text?.customerId || null;
-  const anchor = text?.at || bellAt;
+  const { sid, text, displayedText, missing } = await resolveSmsAlertTexts(r, alert, payload);
+  const base = text || {};
+  const shown = displayedText || {};
+  const anchor = base.at || bellAt;
   // The bell names a text that does not resolve (gone, or a recruiting message): fail closed. Never fall back to the latest inbound text.
-  if (sid && !text) return unreadable(anchor, bellAt);
-  if (!customerId && !text?.phone) return unreadable(anchor, bellAt);
-  const contact = await trustedContact(r, customerId, text?.phone, anchor);
-  const { ctx, reply } = await smsContext(r, anchor, contact, text);
+  if (missing) return unreadable(anchor, bellAt);
+  const customerId = threadCustomer || base.customerId || shown.customerId || null;
+  const phone = shown.phone || base.phone || null;
+  if (!customerId && !phone) return unreadable(anchor, bellAt);
+  const contact = await trustedContact(r, customerId, phone, anchor);
+  const { ctx, reply } = await smsContext(r, shown.at || anchor, contact, displayedText);
   const events = await eventsAfter(r, anchor, contact, { replyTo: null });
   return timelineOf(anchor, bellAt, `sms:${sid || 'none'}`, { customerKnown: !!customerId, ctx, events, reply });
 }

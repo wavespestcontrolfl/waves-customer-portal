@@ -153,7 +153,7 @@ async function pushCallAction(rowId, { expectedSmsSid = null } = {}) {
   const items = meta?.buttons?.kind === 'call_back' && Array.isArray(meta.buttons.items) ? meta.buttons.items : [];
   const callItem = items.find((item) => item?.id === 'call');
   if (!row?.version || !callItem) return null;
-  if (expectedSmsSid && callItem.args?.smsSid && callItem.args.smsSid !== expectedSmsSid) return null;
+  if (expectedSmsSid && callItem.args?.smsSid !== expectedSmsSid) return null;
   return { callAction: `${rowId}.${row.version}`, apnsCategory: PUSH_CATEGORY };
 }
 
