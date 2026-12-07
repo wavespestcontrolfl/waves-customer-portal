@@ -432,32 +432,23 @@ function buildInformationalSections(data) {
   return { manualOverlaps, protectedHolds };
 }
 
-function summarizeAuditCounts(issues) {
-  return {
-    issueCount: issues.length,
-    highCount: issues.filter((i) => i.severity === 'high').length,
-  };
-}
-
-function formatSubjectSavings({ netMin, estDollars, measuredCount, totalCount }) {
-  if (totalCount === 0) return `~${netMin} min (~$${estDollars}) saved`;
-  if (measuredCount === 0) return 'drive savings unmeasured';
-  if (measuredCount < totalCount) return `~${netMin} min (~$${estDollars}) saved (${measuredCount}/${totalCount} measured)`;
-  return `~${netMin} min (~$${estDollars}) saved`;
-}
-
-function formatSummarySavings({ netMin, estDollars, measuredCount, totalCount }) {
-  if (totalCount === 0) return `~${netMin} min (~$${estDollars})`;
-  if (measuredCount === 0) return `n/a (${totalCount} unmeasured)`;
-  if (measuredCount < totalCount) return `~${netMin} min (~$${estDollars}; ${measuredCount}/${totalCount} measured)`;
-  return `~${netMin} min (~$${estDollars})`;
+function formatSavings({ netMin, estDollars, measuredCount, totalCount }, forSubject) {
+  const base = `~${netMin} min (~$${estDollars})`;
+  if (totalCount === 0) return forSubject ? `${base} saved` : base;
+  if (measuredCount === 0) return forSubject ? 'drive savings unmeasured' : `n/a (${totalCount} unmeasured)`;
+  if (measuredCount < totalCount) {
+    return forSubject
+      ? `${base} saved (${measuredCount}/${totalCount} measured)`
+      : `~${netMin} min (~$${estDollars}; ${measuredCount}/${totalCount} measured)`;
+  }
+  return forSubject ? `${base} saved` : base;
 }
 
 function formatAuditSubject({ todayEt, issueCount, highCount, moveCount, netMin, estDollars, measuredCount, totalCount }) {
   const pluralIssues = `${issueCount} issue${issueCount === 1 ? '' : 's'}`;
   const pluralMoves = `${moveCount} move${moveCount === 1 ? '' : 's'}`;
   if (highCount > 0) return `FIX: Auto-Dispatch Audit (${todayEt}) — ${pluralIssues}, ${pluralMoves}`;
-  const savings = formatSubjectSavings({ netMin, estDollars, measuredCount, totalCount });
+  const savings = formatSavings({ netMin, estDollars, measuredCount, totalCount }, true);
   if (issueCount > 0) return `Auto-Dispatch Audit (${todayEt}) — ${pluralIssues}, ${pluralMoves}, ${savings}`;
   return `Auto-Dispatch Audit (${todayEt}) — ${pluralMoves}, ${savings}`;
 }
@@ -468,7 +459,7 @@ function formatSummaryLine(data, { moveCount, netMin, estDollars, measuredCount,
     ? Math.round((new Date(data.run.completed_at) - new Date(data.run.started_at)) / 1000)
     : null;
   const durTag = durationSec != null ? ` (${durationSec}s)` : '';
-  const savings = formatSummarySavings({ netMin, estDollars, measuredCount, totalCount });
+  const savings = formatSavings({ netMin, estDollars, measuredCount, totalCount }, false);
   return `Run status: ${data.run.status}${durTag} · Evaluated: ${data.run.total_evaluated || 0} · Skipped: ${data.run.total_skipped || 0} · Moved: ${moveCount} · Failed: ${data.run.total_failed || 0} · Net drive saved: ${savings}.`;
 }
 
@@ -517,39 +508,24 @@ function renderAuditHtml({ summaryLine, issues, issueCount, manualOverlaps, prot
 
 function composeNightlyAuditEmail(data) {
   const issues = buildIssuesList(data);
-  const { issueCount, highCount } = summarizeAuditCounts(issues);
+  const issueCount = issues.length;
+  const highCount = issues.filter((i) => i.severity === 'high').length;
   const { manualOverlaps, protectedHolds } = buildInformationalSections(data);
   const moves = data.moves || [];
   const { netMin, measuredCount, totalCount } = summarizeDriveSavings(moves);
   const estDollars = Math.round(netMin * DRIVE_DOLLARS_PER_MIN);
   const moveCount = moves.length;
-
-  const subject = formatAuditSubject({
-    todayEt: data.todayEt, issueCount, highCount, moveCount, netMin, estDollars, measuredCount, totalCount,
-  });
-  const summaryLine = formatSummaryLine(data, {
-    moveCount, netMin, estDollars, measuredCount, totalCount,
-  });
+  const subject = formatAuditSubject({ todayEt: data.todayEt, issueCount, highCount, moveCount, netMin, estDollars, measuredCount, totalCount });
+  const summaryLine = formatSummaryLine(data, { moveCount, netMin, estDollars, measuredCount, totalCount });
   const moveLines = moves.map((m) => (
     `${customerLabel(m)} (${m.service_type || 'Visit'}): ${fmtDate(m.old_scheduled_date)} ${fmtTime(m.old_window_start)} → ${fmtDate(m.new_scheduled_date)} ${fmtTime(m.new_window_start)} (${formatMoveDetail(m)}).`
   ));
   const ownerSection = renderOwnerExceptionSection(data.ownerBrief, adminPortalUrl());
-  const sections = {
-    summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, ownerSection,
-  };
+  const sections = { summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, ownerSection };
   return {
-    subject,
-    text: renderAuditText(sections),
-    html: renderAuditHtml(sections),
-    issues,
-    issueCount,
-    highCount,
-    manualOverlaps,
-    protectedHolds,
-    moveCount,
-    measuredMoveCount: measuredCount,
-    netMin,
-    estDollars,
+    subject, text: renderAuditText(sections), html: renderAuditHtml(sections),
+    issues, issueCount, highCount, manualOverlaps, protectedHolds, moveCount,
+    measuredMoveCount: measuredCount, netMin, estDollars,
   };
 }
 
@@ -662,7 +638,6 @@ module.exports = {
     composeNightlyAuditEmail,
     buildIssuesList,
     buildInformationalSections,
-    summarizeAuditCounts,
     isTodayOrLockedOverlap,
     formatMoveDetail,
     driveSavedMinutes,

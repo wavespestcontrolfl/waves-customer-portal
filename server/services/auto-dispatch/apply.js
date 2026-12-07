@@ -418,6 +418,7 @@ async function assertRainTermNoSameHousePartner(trx, row, best, destination, ref
       .whereNot('id', fullRow.id)
       .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES)), 'scheduled_services')
       .orderBy('id', 'asc')
+      .forShare()
       .select(...CO_VISIT_STOP_COLUMNS);
     const custById = await loadCustomersById(trx, [fullRow.customer_id]);
     customer = custById.get(String(fullRow.customer_id));

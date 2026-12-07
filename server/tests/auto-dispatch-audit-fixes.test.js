@@ -536,6 +536,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
   test('apply.assertRainTermNoSameHousePartner blocks cross-tech same-house split under lock and fails closed', async () => {
     const { assertRainTermNoSameHousePartner } = require('../services/auto-dispatch/apply');
     const refuse = (id, why) => Object.assign(new Error(`${id}: ${why}`), { statusCode: 409, code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD' });
+    let forShareCalls = 0;
     const makeTrx = (siblingRows, throwOnRead = false) => (table) => {
       if (throwOnRead) throw new Error('trx read failed');
       if (table === 'customers') {
@@ -550,6 +551,10 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
         whereNot: () => q,
         whereNull: () => q,
         orderBy: () => q,
+        forShare: () => {
+          forShareCalls += 1;
+          return q;
+        },
         select: async () => siblingRows,
       };
       return q;
@@ -560,11 +565,12 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     };
     const best = { date: '2026-12-11', start_time: '08:00', technician_id: 'tech-1' };
 
-    // Cross-tech same-house sibling added before commit -> refused (409)
+    // Cross-tech same-house sibling added before commit -> refused (409) under FOR SHARE lock
     await expect(assertRainTermNoSameHousePartner(
       makeTrx([{ id: 'svc-2', customer_id: 'cust-1', property_id: 'prop-A', technician_id: 'tech-2', status: 'confirmed', held_at: null, lat: 27.45, lng: -82.40 }]),
       row, best, { date: '2026-12-11' }, refuse,
     )).rejects.toMatchObject({ statusCode: 409, code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD' });
+    expect(forShareCalls).toBe(1);
 
     // Multi-property customer at different property -> allowed
     await expect(assertRainTermNoSameHousePartner(
