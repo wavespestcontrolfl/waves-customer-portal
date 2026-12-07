@@ -523,16 +523,20 @@ describe('tightened AI fences: max-lines-per-function and 15/3/80 new vs 20/4 le
       const legacyLong = { file: 'a.js', line: 30, rule: 'max-lines-per-function', name: 'oldFn', score: 110, max: 80, base: 110, key: 'oldFn#1' };
       const legacy25 = { file: 'a.js', line: 40, rule: 'complexity', name: 'hugeFn', score: 25, max: 15, base: 30, key: 'hugeFn#1' };
       const newLong = { file: 'b.js', line: 1, rule: 'max-lines-per-function', name: 'newFn', score: 85, max: 80, base: null, key: 'newFn#1' };
+      const ambiguousAnonLong = { file: 'a.js', line: 50, rule: 'max-lines-per-function', name: '(anonymous function)', score: 81, max: 80, base: null, key: '<anon>#1' };
 
       expect(exceedsLegacyBlockFloor(legacy17)).toBe(false);
       expect(exceedsLegacyBlockFloor(legacyDepth4)).toBe(false);
       expect(exceedsLegacyBlockFloor(legacyLong)).toBe(false);
       expect(exceedsLegacyBlockFloor(legacy25)).toBe(true);
+      expect(exceedsLegacyBlockFloor(ambiguousAnonLong)).toBe(true);
 
-      // Partial edits within legacy 20/4 ceiling do not block
+      // Partial edits within legacy 20/4 ceiling with a verified base score do not block
       expect(report([], [legacy17, legacyDepth4, legacyLong], 1, false, { block: true })).toBe(0);
       // Partial edit still over legacy 20 floor blocks
       expect(report([], [legacy25], 1, false, { block: true })).toBe(1);
+      // Ambiguous anonymous callback without a verified base score blocks under --block
+      expect(report([], [ambiguousAnonLong], 1, false, { block: true })).toBe(1);
       // New function over 80 lines blocks
       expect(report([newLong], [], 1, false, { block: true })).toBe(1);
     } finally {

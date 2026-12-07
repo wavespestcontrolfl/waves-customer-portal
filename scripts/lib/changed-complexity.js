@@ -135,9 +135,10 @@ function parseLinesMessage(message) {
   return { name: quoted ? quoted[1] : null, score: Number(m[2]), max: Number(m[3]) };
 }
 
-/** Legacy partial edits still block above 20/4; newly tighter 15/3/80 rules block only NEW/WORSE. */
+/** Legacy partial edits with a verified base score still block above 20/4; ambiguous or worsened items always block. */
 function exceedsLegacyBlockFloor(v) {
   if (!v) return false;
+  if (typeof v.base !== 'number' || (v.score || 0) > v.base) return true;
   const floor = LEGACY_BLOCK_FLOOR[v.rule];
   return typeof floor === 'number' && (v.score || 0) > floor;
 }

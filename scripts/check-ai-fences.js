@@ -1,10 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-/**
- * Pre-push AI code fences (owner 2026-12-06 "fence now"):
- *   1. God-file growth cap (>75 net lines on >=1,000-line prod files).
- *   2. Shrink-only guard on `server/tests/fixtures/ai-fence-baselines.json`.
- */
+// Pre-push AI code fences: god-file growth cap + shrink-only baseline (owner 2026-12-06).
 const { execFileSync } = require('child_process');
 const {
   AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP,
@@ -34,11 +30,13 @@ function checkBaselineDiff(cwd, mergeBase, headRef, env) {
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 
 function resolveBaselineRefs(cwd, remoteSha, mergeBase, env) {
-  const refs = [];
-  if (mergeBase) refs.push(mergeBase);
-  const hasRemote = Boolean(remoteSha && remoteSha !== ZERO_SHA && remoteSha !== mergeBase && gitProbe(cwd, ['cat-file', '-e', `${remoteSha}^{commit}`], env) !== null);
-  if (hasRemote) refs.push(remoteSha);
-  return refs;
+  const refs = mergeBase ? [mergeBase] : [];
+  const errors = [];
+  if (remoteSha && remoteSha !== ZERO_SHA && remoteSha !== mergeBase) {
+    if (gitProbe(cwd, ['cat-file', '-e', `${remoteSha}^{commit}`], env) !== null) refs.push(remoteSha);
+    else errors.push(`cannot resolve remote tip ${remoteSha.slice(0, 9)} — run git fetch`);
+  }
+  return { refs, errors };
 }
 
 function checkGodFileDiff(cwd, mergeBase, headRef, opts, env) {
@@ -53,13 +51,16 @@ function checkGodFileDiff(cwd, mergeBase, headRef, opts, env) {
 
 function runAiFenceChecks(opts) {
   const cwd = opts.cwd || process.cwd();
-  const env = opts.env;
-  const headRef = opts.headRef || 'HEAD';
-  const mergeBase = (gitProbe(cwd, ['merge-base', opts.baseRef || 'origin/main', headRef], env) || '').trim();
-  const baselineRefs = resolveBaselineRefs(cwd, opts.remoteSha, mergeBase, env);
-  if (!mergeBase && baselineRefs.length === 0) return { ok: true, skipped: true, godViolations: [], godAccepted: [], baselineErrors: [] };
+  const { env, headRef = 'HEAD', baseRef = 'origin/main', skipGodFile } = opts;
+  const mergeBase = (gitProbe(cwd, ['merge-base', baseRef, headRef], env) || '').trim();
+  const { refs: baselineRefs, errors: remoteErrors } = resolveBaselineRefs(cwd, opts.remoteSha, mergeBase, env);
+  const baseErrors = !skipGodFile && !mergeBase ? [`cannot resolve merge-base against ${baseRef} for god-file growth check — run git fetch origin`] : [];
+  if (skipGodFile && !mergeBase && baselineRefs.length === 0 && remoteErrors.length === 0) {
+    return { ok: true, skipped: true, godViolations: [], godAccepted: [], baselineErrors: [] };
+  }
   const { violations: godViolations, acceptedHits: godAccepted } = checkGodFileDiff(cwd, mergeBase, headRef, opts, env);
-  const baselineErrors = opts.baselineAccepted ? [] : [...new Set(baselineRefs.flatMap((ref) => checkBaselineDiff(cwd, ref, headRef, env)))];
+  const diffErrors = opts.baselineAccepted ? [] : [...remoteErrors, ...baselineRefs.flatMap((ref) => checkBaselineDiff(cwd, ref, headRef, env))];
+  const baselineErrors = [...new Set([...baseErrors, ...diffErrors])];
   return { ok: godViolations.length === 0 && baselineErrors.length === 0, skipped: false, godViolations, godAccepted, baselineErrors };
 }
 

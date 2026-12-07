@@ -1,15 +1,8 @@
 'use strict';
-/**
- * Pure AST & diff helpers for Waves AI code fences (owner 2026-12-06 "fence now"):
- *   - Rule 17 (`no-new-cron-schedule`, shrink-only baseline)
- *   - Rule 18 (`no-new-internals-export`, shrink-only baseline)
- *   - God-file growth cap (>75 net lines on >=1,000-LOC prod files)
- *   - Shrink-only protection for `server/tests/fixtures/ai-fence-baselines.json`
- */
+// Pure AST & diff helpers for Waves AI code fences (Rules 17-18, god-file cap, shrink-only baseline).
 const fs = require('fs');
 const path = require('path');
 const { parseTestAst: parseCodeAst } = require('./test-guards');
-
 const ROOT = path.resolve(__dirname, '../..');
 const AI_FENCE_BASELINE_REL = 'server/tests/fixtures/ai-fence-baselines.json';
 const AI_FENCE_BASELINE_PATH = path.join(ROOT, AI_FENCE_BASELINE_REL);
@@ -21,7 +14,7 @@ const NON_PROD_CODE_PATH_RX = /(?:^|\/)(?:tests?|__tests__|fixtures?|__fixtures_
 const CRON_MODULE_RX = /(?:^|\/)(?:scheduled-cron(?:\.[cm]?[jt]s)?|node-cron(?:\/.*)?)$/;
 const CRON_PARAM_RX = /cron/i;
 const CRON_METHODS = new Set(['schedule', 'scheduleInterval']);
-const SCOPE_TYPES = new Set(['Program', 'BlockStatement', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'CatchClause', 'ForStatement', 'ForInStatement', 'ForOfStatement']);
+const SCOPE_TYPES = new Set(['Program', 'BlockStatement', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassMethod', 'ObjectMethod', 'ClassPrivateMethod', 'CatchClause', 'ForStatement', 'ForInStatement', 'ForOfStatement']);
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'tokens', 'comments', 'extra', 'leadingComments', 'trailingComments', 'innerComments']);
 
 const isMember = (n) => Boolean(n && (n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression'));
@@ -121,7 +114,7 @@ function checkCronSchedulesInSource(file, src, preAst = undefined) {
   if (!/scheduled-cron|node-cron|\b\w*cron\w*\b|scheduleInterval/i.test(src)) return [];
   const lines = src.split('\n');
   const ast = resolveAst(file, src, preAst);
-  if (!ast) return [{ line: 1, excerpt: excerptAt(lines, 1) }];
+  if (!ast) return [{ line: 1, excerpt: excerptAt(lines, 1), parseError: true }];
   const hits = [];
   walkScoped(ast, (n, scopes) => {
     if (!isScopedCronCall(n, scopes)) return;
@@ -177,7 +170,7 @@ function checkInternalsExportInSource(file, src, preAst = undefined) {
   if (!src.includes('_internals')) return [];
   const lines = src.split('\n');
   const ast = resolveAst(file, src, preAst);
-  if (!ast) return [{ line: 1, excerpt: excerptAt(lines, 1) }];
+  if (!ast) return [{ line: 1, excerpt: excerptAt(lines, 1), parseError: true }];
   const exportedIds = collectExportedIds(ast);
   const hits = [];
   const seen = new Set();
@@ -248,26 +241,30 @@ function evaluateGodFileGrowth(entries, getBaseLines, opts = {}) {
   return { violations, acceptedHits };
 }
 
+function checkFenceHits(relPath, hits, cap, rule, limitMsg) {
+  const parseErr = hits.some((h) => h.parseError);
+  if (!parseErr && hits.length <= cap) return 0;
+  const msg = parseErr ? 'Failed to parse file; fix syntax so AI code fences can verify it.' : limitMsg;
+  console.error(`${relPath}:${hits[0].line}  [${rule}]\n    ${hits[0].excerpt}\n    ${msg}\n`);
+  return 1;
+}
+
 function reportAiFenceViolations(relPath, src, baseline, scannedCounts = null) {
   let violations = 0;
   let ast;
   const getAst = () => (ast === undefined ? (ast = parseCodeAst(src, relPath)) : ast);
   if (relPath.startsWith('server/') && relPath !== 'server/utils/scheduled-cron.js') {
-    const cronHits = checkCronSchedulesInSource(relPath, src, getAst);
-    if (scannedCounts && cronHits.length) scannedCounts.cronSchedules[relPath] = cronHits.length;
-    const cronCap = baseline.cronSchedules[relPath] || 0;
-    if (cronHits.length > cronCap) {
-      violations += 1;
-      console.error(`${relPath}:${cronHits[0].line}  [no-new-cron-schedule]\n    ${cronHits[0].excerpt}\n    Found ${cronHits.length} cron schedule(s) (baseline cap ${cronCap}). Reuse an existing job/event path instead (owner 2026-12-06).\n`);
-    }
+    const hits = checkCronSchedulesInSource(relPath, src, getAst);
+    const cap = baseline.cronSchedules[relPath] || 0;
+    const count = hits.some((h) => h.parseError) ? cap : hits.length;
+    if (scannedCounts && count) scannedCounts.cronSchedules[relPath] = count;
+    violations += checkFenceHits(relPath, hits, cap, 'no-new-cron-schedule', `Found ${hits.length} cron schedule(s) (baseline cap ${cap}). Reuse an existing job/event path instead (owner 2026-12-06).`);
   }
   const intHits = checkInternalsExportInSource(relPath, src, getAst);
-  if (scannedCounts && intHits.length) scannedCounts.internalsExports[relPath] = intHits.length;
   const intCap = baseline.internalsExports[relPath] || 0;
-  if (intHits.length > intCap) {
-    violations += 1;
-    console.error(`${relPath}:${intHits[0].line}  [no-new-internals-export]\n    ${intHits[0].excerpt}\n    Found ${intHits.length} _internals export(s) (baseline cap ${intCap}). Test public module contracts instead (owner 2026-12-06).\n`);
-  }
+  const intCount = intHits.some((h) => h.parseError) ? intCap : intHits.length;
+  if (scannedCounts && intCount) scannedCounts.internalsExports[relPath] = intCount;
+  violations += checkFenceHits(relPath, intHits, intCap, 'no-new-internals-export', `Found ${intHits.length} _internals export(s) (baseline cap ${intCap}). Test public module contracts instead (owner 2026-12-06).`);
   return violations;
 }
 

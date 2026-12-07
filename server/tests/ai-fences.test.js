@@ -6,6 +6,7 @@ const {
   AI_FENCE_BASELINE_REL,
   checkCronSchedulesInSource,
   checkInternalsExportInSource,
+  reportAiFenceViolations,
   reportStaleAiFenceBaseline,
   checkAiFenceBaselineGrowth,
   isProdCodePath,
@@ -44,7 +45,7 @@ describe('scripts/lib/ai-fences', () => {
       `)).toHaveLength(3);
     });
 
-    test('detects injected cron parameter schedule calls without module import', () => {
+    test('detects injected cron parameter schedule calls in functions, class methods, and object methods', () => {
       expect(checkCronSchedulesInSource('server/services/injected.js', `
         function scheduleRecovery(cron) {
           return cron.schedule('*/10 * * * *', () => {});
@@ -52,8 +53,25 @@ describe('scripts/lib/ai-fences', () => {
         function startDestructured({ cron }) {
           return cron.schedule('0 4 * * *', () => {});
         }
-        module.exports = { scheduleRecovery, startDestructured };
-      `)).toHaveLength(2);
+        class Runner {
+          boot(cron) { return cron.schedule('0 5 * * *', () => {}); }
+        }
+        const obj = {
+          init(cron) { return cron.schedule('0 6 * * *', () => {}); },
+        };
+        module.exports = { scheduleRecovery, startDestructured, Runner, obj };
+      `)).toHaveLength(4);
+    });
+
+    test('fails closed on parse errors even when baseline cap is >= 1', () => {
+      const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const baseline = { cronSchedules: { 'server/services/broken.js': 1 }, internalsExports: { 'server/services/broken.js': 1 } };
+        const badSrc = 'const cron = require("../utils/scheduled-cron"); cron.schedule( ; const _internals = {';
+        expect(reportAiFenceViolations('server/services/broken.js', badSrc, baseline)).toBe(2);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     test('ignores shadowed local parameter/variable names when schedule is imported at top level', () => {
@@ -237,6 +255,13 @@ describe('scripts/lib/ai-fences', () => {
       const followUpRes = runAiFenceChecks({ cwd: tmp, env: cleanEnv(), baseRef: 'main', headRef: 'HEAD', remoteSha: shrunkSha });
       expect(followUpRes.ok).toBe(false);
       expect(followUpRes.baselineErrors).toHaveLength(1);
+
+      // Missing merge-base fails closed on branch pushes even when remoteSha resolves or baselineAccepted is set
+      const missingBaseRes = runAiFenceChecks({
+        cwd: tmp, env: cleanEnv(), baseRef: 'refs/remotes/origin/nonexistent', headRef: 'HEAD', remoteSha: shrunkSha, baselineAccepted: true,
+      });
+      expect(missingBaseRes.ok).toBe(false);
+      expect(missingBaseRes.baselineErrors[0]).toMatch(/cannot resolve merge-base/);
     });
   });
 });
