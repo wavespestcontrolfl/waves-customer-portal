@@ -138,7 +138,9 @@ const TEST_SCAN_DIRS = [
   path.join(ROOT, 'server/tests'),
   path.join(ROOT, 'client/src'),
 ];
-const SCAN_FILES = [];
+const SCAN_FILES = [
+  path.join(ROOT, 'server/scripts/run-seo-pipeline-worker.js'),
+];
 const EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx']);
 const EXCLUDE_PATTERNS = [
   /\.test\.[jt]sx?$/,

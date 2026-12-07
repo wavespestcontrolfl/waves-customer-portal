@@ -577,11 +577,9 @@ elif command -v node >/dev/null 2>&1 && [ -f scripts/check-ai-fences.js ] && git
     af_ref="${GUARD_REMOTE_REFS[$i]:-}"
     af_remote="${GUARD_REMOTE_SHAS[$i]:-}"
     af_args=(--base "$SPLIT_CAP_BASE" --head "$af_sha")
+    [ -n "$af_remote" ] && af_args+=(--remote "$af_remote")
     case "$af_ref" in
-      main|refs/heads/main)
-        af_args+=(--skip-god-file)
-        [ -n "$af_remote" ] && af_args+=(--remote "$af_remote")
-        ;;
+      main|refs/heads/main) af_args+=(--skip-god-file) ;;
       ""|refs/heads/*) ;;
       *) continue ;;
     esac

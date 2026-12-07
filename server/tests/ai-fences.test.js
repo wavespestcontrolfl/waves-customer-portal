@@ -36,11 +36,21 @@ describe('scripts/lib/ai-fences', () => {
 
       expect(checkCronSchedulesInSource('server/services/d.js', `
         const cron = require('../utils/scheduled-cron');
-        const { schedule } = cron;
+        const { schedule, scheduleInterval } = cron;
         const runCron = cron.schedule;
         schedule('0 5 * * *', () => {});
+        scheduleInterval(60000, () => {});
         runCron('0 6 * * *', () => {});
-      `)).toHaveLength(2);
+      `)).toHaveLength(3);
+    });
+
+    test('ignores shadowed local parameter/variable names when schedule is imported at top level', () => {
+      expect(checkCronSchedulesInSource('server/services/shadow.js', `
+        const { schedule } = require('../utils/scheduled-cron');
+        function helper(schedule) { return schedule('not-a-cron'); }
+        const other = () => { const schedule = () => 1; return schedule(); };
+        module.exports = { helper, other, ref: schedule };
+      `)).toEqual([]);
     });
 
     test('ignores unrelated .schedule() calls in files that do not import scheduled-cron or node-cron', () => {
@@ -204,6 +214,15 @@ describe('scripts/lib/ai-fences', () => {
 
       const okRes = runAiFenceChecks({ cwd: tmp, env: cleanEnv(), baseRef: 'main', headRef: 'HEAD' });
       expect(okRes.ok).toBe(true);
+
+      // Follow-up branch push that restores a previously-shrunk cap (1 -> 2, still <= main's 2) blocks against remoteSha
+      const shrunkSha = git(['rev-parse', 'HEAD']).trim();
+      write(AI_FENCE_BASELINE_REL, JSON.stringify({ cronSchedules: { 'server/services/scheduler.js': 2 }, internalsExports: {} }) + '\n');
+      git(['add', '.']);
+      git(['commit', '--no-verify', '-m', 're-inflate-cap']);
+      const followUpRes = runAiFenceChecks({ cwd: tmp, env: cleanEnv(), baseRef: 'main', headRef: 'HEAD', remoteSha: shrunkSha });
+      expect(followUpRes.ok).toBe(false);
+      expect(followUpRes.baselineErrors).toHaveLength(1);
     });
   });
 });

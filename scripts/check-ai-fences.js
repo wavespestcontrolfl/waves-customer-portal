@@ -33,9 +33,12 @@ function checkBaselineDiff(cwd, mergeBase, headRef, env) {
 
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 
-function resolveBaselineBase(cwd, remoteSha, mergeBase, env) {
-  const hasRemote = Boolean(remoteSha && remoteSha !== ZERO_SHA && gitProbe(cwd, ['cat-file', '-e', `${remoteSha}^{commit}`], env) !== null);
-  return hasRemote ? remoteSha : mergeBase;
+function resolveBaselineRefs(cwd, remoteSha, mergeBase, env) {
+  const refs = [];
+  if (mergeBase) refs.push(mergeBase);
+  const hasRemote = Boolean(remoteSha && remoteSha !== ZERO_SHA && remoteSha !== mergeBase && gitProbe(cwd, ['cat-file', '-e', `${remoteSha}^{commit}`], env) !== null);
+  if (hasRemote) refs.push(remoteSha);
+  return refs;
 }
 
 function checkGodFileDiff(cwd, mergeBase, headRef, opts, env) {
@@ -53,10 +56,10 @@ function runAiFenceChecks(opts) {
   const env = opts.env;
   const headRef = opts.headRef || 'HEAD';
   const mergeBase = (gitProbe(cwd, ['merge-base', opts.baseRef || 'origin/main', headRef], env) || '').trim();
-  const baselineBase = resolveBaselineBase(cwd, opts.remoteSha, mergeBase, env);
-  if (!mergeBase && !baselineBase) return { ok: true, skipped: true, godViolations: [], godAccepted: [], baselineErrors: [] };
+  const baselineRefs = resolveBaselineRefs(cwd, opts.remoteSha, mergeBase, env);
+  if (!mergeBase && baselineRefs.length === 0) return { ok: true, skipped: true, godViolations: [], godAccepted: [], baselineErrors: [] };
   const { violations: godViolations, acceptedHits: godAccepted } = checkGodFileDiff(cwd, mergeBase, headRef, opts, env);
-  const baselineErrors = (opts.baselineAccepted || !baselineBase) ? [] : checkBaselineDiff(cwd, baselineBase, headRef, env);
+  const baselineErrors = opts.baselineAccepted ? [] : [...new Set(baselineRefs.flatMap((ref) => checkBaselineDiff(cwd, ref, headRef, env)))];
   return { ok: godViolations.length === 0 && baselineErrors.length === 0, skipped: false, godViolations, godAccepted, baselineErrors };
 }
 

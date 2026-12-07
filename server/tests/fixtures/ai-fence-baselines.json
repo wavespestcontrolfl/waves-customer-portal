@@ -1,7 +1,7 @@
 {
   "_meta": "Shrink-only baseline for Rules 17-18 (owner 2026-12-06 fence now). Caps must match scanned count and may only decrease or be removed.",
   "cronSchedules": {
-    "server/index.js": 5,
+    "server/index.js": 15,
     "server/services/analytics/ga4-crons.js": 1,
     "server/services/bouncie-mileage-crons.js": 3,
     "server/services/equipment-crons.js": 2,
