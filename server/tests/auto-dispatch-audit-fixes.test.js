@@ -489,11 +489,85 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     });
 
     expect(composed.netMin).toBe(51);
+    expect(composed.measuredMoveCount).toBe(2);
+    expect(composed.subject).toContain('~51 min (~$43) saved (2/4 measured)');
+    expect(composed.text).toContain('Net drive saved: ~51 min (~$43; 2/4 measured).');
     expect(composed.text).toContain('(rain move off wet 2026-12-10).');
     expect(composed.text).toContain('(saves 52 road min).');
     expect(composed.text).toContain('(untimed visit placed; adds 1 est min).');
     expect(composed.text).toContain('(no drive figure).');
     expect(composed.text).not.toContain('saves 0 est min');
+
+    // Run with ONLY unmeasured rain moves reports unmeasured instead of fake ~0 min saved
+    const unmeasuredOnly = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-07',
+      run: { status: 'completed', total_evaluated: 40, total_skipped: 5, total_failed: 0 },
+      moves: [
+        {
+          first_name: 'Sample', last_name: 'RainOnly', city: 'ZoneNorth',
+          service_type: 'Every 6 Weeks Lawn Care Service',
+          reason_code: 'RAIN_TERM_MOVED',
+          old_scheduled_date: '2026-12-10', old_window_start: '11:00:00',
+          new_scheduled_date: '2026-12-11', new_window_start: '08:00:00',
+          route_metrics_snapshot: {},
+          constraints_checked: { rain_term: { wet_date: '2026-12-10', dry_date: '2026-12-11' } },
+        },
+      ],
+      failures: [],
+      proofreaderHolds: [],
+      unexpectedSms: [],
+      overlaps: [],
+      splitVisits: [],
+    });
+    expect(unmeasuredOnly.measuredMoveCount).toBe(0);
+    expect(unmeasuredOnly.subject).toBe('Auto-Dispatch Audit (2026-12-07) — 1 move, drive savings unmeasured');
+    expect(unmeasuredOnly.text).toContain('Net drive saved: n/a (1 unmeasured).');
+    expect(unmeasuredOnly.text).not.toContain('~0 min');
+  });
+
+  test('apply.assertRainTermNoSameHousePartner blocks cross-tech same-house split under lock and fails closed', async () => {
+    const { assertRainTermNoSameHousePartner } = require('../services/auto-dispatch/apply');
+    const refuse = (id, why) => Object.assign(new Error(`${id}: ${why}`), { statusCode: 409, code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD' });
+    const makeTrx = (siblingRows, throwOnRead = false) => (table) => {
+      if (throwOnRead) throw new Error('trx read failed');
+      if (table === 'customers') {
+        const c = { where: () => c, first: async () => ({ id: 'cust-1', latitude: 27.45, longitude: -82.40 }) };
+        return c;
+      }
+      const q = {
+        where: (arg) => {
+          if (typeof arg === 'function') arg({ whereNull: () => ({ orWhereNotIn: () => {}, orWhere: () => {} }) });
+          return q;
+        },
+        whereNot: () => q,
+        whereNull: () => q,
+        orderBy: () => q,
+        select: async () => siblingRows,
+      };
+      return q;
+    };
+    const row = {
+      id: 'svc-1', customer_id: 'cust-1', property_id: 'prop-A', scheduled_date: '2026-12-10',
+      technician_id: 'tech-1', lat: 27.45, lng: -82.40, status: 'pending',
+    };
+    const best = { date: '2026-12-11', start_time: '08:00', technician_id: 'tech-1' };
+
+    // Cross-tech same-house sibling added before commit -> refused (409)
+    await expect(assertRainTermNoSameHousePartner(
+      makeTrx([{ id: 'svc-2', customer_id: 'cust-1', property_id: 'prop-A', technician_id: 'tech-2', status: 'confirmed', held_at: null, lat: 27.45, lng: -82.40 }]),
+      row, best, { date: '2026-12-11' }, refuse,
+    )).rejects.toMatchObject({ statusCode: 409, code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD' });
+
+    // Multi-property customer at different property -> allowed
+    await expect(assertRainTermNoSameHousePartner(
+      makeTrx([{ id: 'svc-3', customer_id: 'cust-1', property_id: 'prop-B', technician_id: 'tech-2', status: 'confirmed', held_at: null, lat: 27.30, lng: -82.50 }]),
+      row, best, { date: '2026-12-11' }, refuse,
+    )).resolves.toBeUndefined();
+
+    // Unreadable DB under lock -> fails closed (409 refusal)
+    await expect(assertRainTermNoSameHousePartner(
+      makeTrx([], true), row, best, { date: '2026-12-11' }, refuse,
+    )).rejects.toMatchObject({ statusCode: 409, code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD' });
   });
 
   test('aligns subject and body issue counts, demotes today/both-locked overlaps, and separates PROOFREADER_HOLD', async () => {

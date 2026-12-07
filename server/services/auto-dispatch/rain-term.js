@@ -555,6 +555,8 @@ async function searchVerdict({
   };
 }
 
+const PAIRED_KEEP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
+
 async function judge(args, state, lead) {
   const { service } = args;
   const date = toDateStr(service.scheduled_date);
@@ -566,11 +568,12 @@ async function judge(args, state, lead) {
   base.current.score = round2(wet * trustFor(lead));
   if (state.partial.has(`${area}|${date}`)) base.current.partial_forecast = true;
   if (wet * trustFor(lead) < WET_SCORE) return { row: { ...base, reason: REASONS.DRY }, bestSlot: null, candidateSlots: [], use73h: false };
+  if (PAIRED_KEEP_REASONS.has(args.evalResult && args.evalResult.reason_code)) {
+    return { row: { ...base, reason: REASONS.GROUPED }, bestSlot: null, candidateSlots: [], use73h: false };
+  }
   if (!(await isOutdoor(service))) return { row: { ...base, reason: REASONS.INDOOR }, bestSlot: null, candidateSlots: [], use73h: false };
   return searchVerdict(args, state, base, area, await movesWithOthers(service, args.run && args.run.nowDate));
 }
-
-const PAIRED_KEEP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
 
 function queueLiveCandidate(state, args, row, bestSlot, { candidateSlots = [], use73h = false } = {}) {
   const eligible = use73h ? row.would_move_73h : row.would_move;

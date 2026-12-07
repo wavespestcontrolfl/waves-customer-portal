@@ -1066,11 +1066,16 @@ describe('live mode (true)', () => {
     expect(evErr.audit.constraints.rain_term.reason).toBe('grouped_unverified');
     expect(rainTerm.hasLiveCandidate(state, errSvc)).toBe(false);
 
-    // 4. Pass-1 paired keep reasons never queue into liveCandidates even with no DB rows
+    // 4. Pass-1 paired keep reasons short-circuit before slot search, record grouped_unverified, and never queue
     mockSameDayRows([]);
+    candidateSlots.findValidCandidateSlots.mockClear();
+    const searchesBefore = state.searches;
     const keptSvc = visit({ id: 'v-kept-1', customer_id: 'cust-2', property_id: 'prop-C', visit_id: null });
     const evKept = { ...freshEval(), reason_code: 'NEARBY_MULTI_PROPERTY_PAIR_KEPT' };
     await rainTerm.note(state, { service: keptSvc, prefs: {}, ctx: {}, guard: flexGuard(keptSvc), evalResult: evKept, run });
+    expect(evKept.audit.constraints.rain_term).toMatchObject({ reason: 'grouped_unverified', would_move: false });
+    expect(candidateSlots.findValidCandidateSlots).not.toHaveBeenCalled();
+    expect(state.searches).toBe(searchesBefore);
     expect(rainTerm.hasLiveCandidate(state, keptSvc)).toBe(false);
     db.mockReset();
   });

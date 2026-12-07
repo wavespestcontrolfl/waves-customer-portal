@@ -97,19 +97,27 @@ function driveSavedMinutes(row) {
   return { minutes: null, source: null, pairKey: null };
 }
 
-function sumNetDriveMinutes(moves) {
+function summarizeDriveSavings(moves = []) {
   const seenPairs = new Set();
-  let total = 0;
+  let netMin = 0;
+  let measuredCount = 0;
+  let totalCount = 0;
   for (const m of moves) {
     const saved = driveSavedMinutes(m);
-    if (saved.minutes == null) continue;
     if (saved.pairKey) {
       if (seenPairs.has(saved.pairKey)) continue;
       seenPairs.add(saved.pairKey);
     }
-    total += saved.minutes;
+    totalCount += 1;
+    if (saved.minutes == null) continue;
+    measuredCount += 1;
+    netMin += saved.minutes;
   }
-  return total;
+  return { netMin, measuredCount, totalCount };
+}
+
+function sumNetDriveMinutes(moves) {
+  return summarizeDriveSavings(moves).netMin;
 }
 
 function formatMoveDetail(m) {
@@ -431,21 +439,37 @@ function summarizeAuditCounts(issues) {
   };
 }
 
-function formatAuditSubject({ todayEt, issueCount, highCount, moveCount, netMin, estDollars }) {
+function formatSubjectSavings({ netMin, estDollars, measuredCount, totalCount }) {
+  if (totalCount === 0) return `~${netMin} min (~$${estDollars}) saved`;
+  if (measuredCount === 0) return 'drive savings unmeasured';
+  if (measuredCount < totalCount) return `~${netMin} min (~$${estDollars}) saved (${measuredCount}/${totalCount} measured)`;
+  return `~${netMin} min (~$${estDollars}) saved`;
+}
+
+function formatSummarySavings({ netMin, estDollars, measuredCount, totalCount }) {
+  if (totalCount === 0) return `~${netMin} min (~$${estDollars})`;
+  if (measuredCount === 0) return `n/a (${totalCount} unmeasured)`;
+  if (measuredCount < totalCount) return `~${netMin} min (~$${estDollars}; ${measuredCount}/${totalCount} measured)`;
+  return `~${netMin} min (~$${estDollars})`;
+}
+
+function formatAuditSubject({ todayEt, issueCount, highCount, moveCount, netMin, estDollars, measuredCount, totalCount }) {
   const pluralIssues = `${issueCount} issue${issueCount === 1 ? '' : 's'}`;
   const pluralMoves = `${moveCount} move${moveCount === 1 ? '' : 's'}`;
   if (highCount > 0) return `FIX: Auto-Dispatch Audit (${todayEt}) — ${pluralIssues}, ${pluralMoves}`;
-  if (issueCount > 0) return `Auto-Dispatch Audit (${todayEt}) — ${pluralIssues}, ${pluralMoves}, ~${netMin} min (~$${estDollars}) saved`;
-  return `Auto-Dispatch Audit (${todayEt}) — ${pluralMoves}, ~${netMin} min (~$${estDollars}) saved`;
+  const savings = formatSubjectSavings({ netMin, estDollars, measuredCount, totalCount });
+  if (issueCount > 0) return `Auto-Dispatch Audit (${todayEt}) — ${pluralIssues}, ${pluralMoves}, ${savings}`;
+  return `Auto-Dispatch Audit (${todayEt}) — ${pluralMoves}, ${savings}`;
 }
 
-function formatSummaryLine(data, { moveCount, netMin, estDollars }) {
+function formatSummaryLine(data, { moveCount, netMin, estDollars, measuredCount, totalCount }) {
   if (!data.run) return `No auto-dispatch run found for ${data.todayEt}.`;
   const durationSec = data.run.started_at && data.run.completed_at
     ? Math.round((new Date(data.run.completed_at) - new Date(data.run.started_at)) / 1000)
     : null;
   const durTag = durationSec != null ? ` (${durationSec}s)` : '';
-  return `Run status: ${data.run.status}${durTag} · Evaluated: ${data.run.total_evaluated || 0} · Skipped: ${data.run.total_skipped || 0} · Moved: ${moveCount} · Failed: ${data.run.total_failed || 0} · Net drive saved: ~${netMin} min (~$${estDollars}).`;
+  const savings = formatSummarySavings({ netMin, estDollars, measuredCount, totalCount });
+  return `Run status: ${data.run.status}${durTag} · Evaluated: ${data.run.total_evaluated || 0} · Skipped: ${data.run.total_skipped || 0} · Moved: ${moveCount} · Failed: ${data.run.total_failed || 0} · Net drive saved: ${savings}.`;
 }
 
 function renderAuditText({ summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, ownerSection }) {
@@ -496,14 +520,16 @@ function composeNightlyAuditEmail(data) {
   const { issueCount, highCount } = summarizeAuditCounts(issues);
   const { manualOverlaps, protectedHolds } = buildInformationalSections(data);
   const moves = data.moves || [];
-  const netMin = sumNetDriveMinutes(moves);
+  const { netMin, measuredCount, totalCount } = summarizeDriveSavings(moves);
   const estDollars = Math.round(netMin * DRIVE_DOLLARS_PER_MIN);
   const moveCount = moves.length;
 
   const subject = formatAuditSubject({
-    todayEt: data.todayEt, issueCount, highCount, moveCount, netMin, estDollars,
+    todayEt: data.todayEt, issueCount, highCount, moveCount, netMin, estDollars, measuredCount, totalCount,
   });
-  const summaryLine = formatSummaryLine(data, { moveCount, netMin, estDollars });
+  const summaryLine = formatSummaryLine(data, {
+    moveCount, netMin, estDollars, measuredCount, totalCount,
+  });
   const moveLines = moves.map((m) => (
     `${customerLabel(m)} (${m.service_type || 'Visit'}): ${fmtDate(m.old_scheduled_date)} ${fmtTime(m.old_window_start)} → ${fmtDate(m.new_scheduled_date)} ${fmtTime(m.new_window_start)} (${formatMoveDetail(m)}).`
   ));
@@ -521,6 +547,7 @@ function composeNightlyAuditEmail(data) {
     manualOverlaps,
     protectedHolds,
     moveCount,
+    measuredMoveCount: measuredCount,
     netMin,
     estDollars,
   };
@@ -639,6 +666,7 @@ module.exports = {
     isTodayOrLockedOverlap,
     formatMoveDetail,
     driveSavedMinutes,
+    summarizeDriveSavings,
     sumNetDriveMinutes,
     isApprovedSharedOverlap,
     loadNightAuditData,
