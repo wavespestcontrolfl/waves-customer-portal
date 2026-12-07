@@ -1001,9 +1001,132 @@ describe('live mode (true)', () => {
       expect(helpers.applyMove).toHaveBeenCalledTimes(1);
       expect(helpers.applyMove.mock.calls[0][0].use73h).toBe(true);
       expect(helpers.applyMove.mock.calls[0][1].date).toBe('2026-11-30');
+      expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+        reason_code: 'RAIN_TERM_MOVED',
+        constraints: expect.objectContaining({
+          rain_term: expect.objectContaining({ wet_date: '2026-11-29', dry_date: '2026-11-30' }),
+        }),
+      }));
+      expect(helpers.logDecision.mock.calls[0][1].routeMetrics).toBeUndefined();
     } finally {
       delete process.env.GATE_AUTO_DISPATCH_RAIN_TERM_73H;
     }
+  });
+
+  test('never queues ungrouped same-house co-visits (even cross-tech) while keeping different-property visits movable', async () => {
+    const { state } = await liveStateWith();
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+
+    const mockSameDayRows = (rows) => {
+      db.mockImplementation(() => {
+        const chain = {
+          where: (arg) => {
+            if (typeof arg === 'function') arg({ whereNull: () => ({ orWhereNotIn: () => {}, orWhere: () => {} }) });
+            return chain;
+          },
+          whereNot: () => chain,
+          whereNull: () => chain,
+          select: async () => rows,
+        };
+        return chain;
+      });
+    };
+
+    // 1. Ungrouped same-house sibling on same date (even assigned to another tech) -> grouped_unverified, not queued
+    mockSameDayRows([{
+      id: 'v-sib-house', customer_id: 'cust-1', property_id: 'prop-A', status: 'pending', held_at: null,
+      lat: 27.45, lng: -82.40, technician_id: 't2',
+    }]);
+    const coVisit = visit({
+      id: 'v-co-1', customer_id: 'cust-1', property_id: 'prop-A', visit_id: null, lat: 27.45, lng: -82.40,
+    });
+    const evCo = freshEval();
+    await rainTerm.note(state, { service: coVisit, prefs: {}, ctx: {}, guard: flexGuard(coVisit), evalResult: evCo, run });
+    expect(evCo.audit.constraints.rain_term).toMatchObject({ reason: 'grouped_unverified', would_move: false });
+    expect(rainTerm.hasLiveCandidate(state, coVisit)).toBe(false);
+
+    // 2. Multi-property customer with sibling at a DIFFERENT property on same date -> still eligible
+    mockSameDayRows([{
+      id: 'v-other-prop', customer_id: 'cust-1', property_id: 'prop-B', status: 'pending',
+      lat: 27.30, lng: -82.50,
+    }]);
+    const multiProp = visit({
+      id: 'v-multi-1', customer_id: 'cust-1', property_id: 'prop-A', visit_id: null, lat: 27.45, lng: -82.40,
+    });
+    const evMulti = freshEval();
+    await rainTerm.note(state, { service: multiProp, prefs: {}, ctx: {}, guard: flexGuard(multiProp), evalResult: evMulti, run });
+    expect(evMulti.audit.constraints.rain_term).toMatchObject({ reason: 'drier_date_found', would_move: true });
+    expect(rainTerm.hasLiveCandidate(state, multiProp)).toBe(true);
+
+    // 2b. Legacy primary-address sibling lacking property_id and visit coords uses customer coords
+    // so a moving visit at a distinct stamped property stays movable instead of false-positive grouping.
+    mockSameDayRows([{
+      id: 'v-legacy-primary', customer_id: 'cust-1', property_id: null, status: 'pending',
+      lat: null, lng: null, service_address_line1: null,
+    }]);
+    const stampedSecondProp = visit({
+      id: 'v-second-prop', customer_id: 'cust-1', property_id: null, visit_id: null,
+      lat: 27.30, lng: -82.50, service_address_line1: '900 Second St',
+      customer_address_line1: '100 Primary St', customer_latitude: 27.45, customer_longitude: -82.40,
+    });
+    const evLegacy = freshEval();
+    await rainTerm.note(state, { service: stampedSecondProp, prefs: {}, ctx: {}, guard: flexGuard(stampedSecondProp), evalResult: evLegacy, run });
+    expect(evLegacy.audit.constraints.rain_term).toMatchObject({ reason: 'drier_date_found', would_move: true });
+    expect(rainTerm.hasLiveCandidate(state, stampedSecondProp)).toBe(true);
+
+    // 2c. GATE_VISIT_HOLD=off honors excludeHeld (no whereNull('held_at') filter; held_at omitted from select)
+    const prevHoldGate = process.env.GATE_VISIT_HOLD;
+    process.env.GATE_VISIT_HOLD = 'false';
+    const seenWhereNull = [];
+    const seenSelects = [];
+    try {
+      db.mockImplementation(() => {
+        const chain = {
+          where: (arg) => {
+            if (typeof arg === 'function') arg({ whereNull: () => ({ orWhereNotIn: () => {}, orWhere: () => {} }) });
+            return chain;
+          },
+          whereNot: () => chain,
+          whereNull: (col) => { seenWhereNull.push(col); return chain; },
+          select: async (...cols) => {
+            seenSelects.push(cols);
+            return [{ id: 'v-unheld-gate-off', customer_id: 'cust-1', property_id: 'prop-A', status: 'pending', lat: 27.45, lng: -82.40 }];
+          },
+        };
+        return chain;
+      });
+      const gateOffSvc = visit({ id: 'v-hold-off', customer_id: 'cust-1', property_id: 'prop-A', visit_id: null, lat: 27.45, lng: -82.40 });
+      const evHoldOff = freshEval();
+      await rainTerm.note(state, { service: gateOffSvc, prefs: {}, ctx: {}, guard: flexGuard(gateOffSvc), evalResult: evHoldOff, run });
+      expect(seenWhereNull).not.toContain('scheduled_services.held_at');
+      expect(seenWhereNull).not.toContain('held_at');
+      expect(seenSelects[0]).not.toContain('held_at');
+      expect(evHoldOff.audit.constraints.rain_term).toMatchObject({ reason: 'grouped_unverified', would_move: false });
+    } finally {
+      if (prevHoldGate === undefined) delete process.env.GATE_VISIT_HOLD;
+      else process.env.GATE_VISIT_HOLD = prevHoldGate;
+    }
+
+    // 3. DB read error on same-house check -> fails closed (never queued)
+    db.mockImplementation(() => { throw new Error('db read timeout'); });
+    const errSvc = visit({ id: 'v-err-1', customer_id: 'cust-1', property_id: 'prop-A', visit_id: null });
+    const evErr = freshEval();
+    await rainTerm.note(state, { service: errSvc, prefs: {}, ctx: {}, guard: flexGuard(errSvc), evalResult: evErr, run });
+    expect(evErr.audit.constraints.rain_term.reason).toBe('grouped_unverified');
+    expect(rainTerm.hasLiveCandidate(state, errSvc)).toBe(false);
+
+    // 4. Pass-1 paired keep reasons short-circuit before slot search, record grouped_unverified, and never queue
+    mockSameDayRows([]);
+    candidateSlots.findValidCandidateSlots.mockClear();
+    const searchesBefore = state.searches;
+    const keptSvc = visit({ id: 'v-kept-1', customer_id: 'cust-2', property_id: 'prop-C', visit_id: null });
+    const evKept = { ...freshEval(), reason_code: 'NEARBY_MULTI_PROPERTY_PAIR_KEPT' };
+    await rainTerm.note(state, { service: keptSvc, prefs: {}, ctx: {}, guard: flexGuard(keptSvc), evalResult: evKept, run });
+    expect(evKept.audit.constraints.rain_term).toMatchObject({ reason: 'grouped_unverified', would_move: false });
+    expect(candidateSlots.findValidCandidateSlots).not.toHaveBeenCalled();
+    expect(state.searches).toBe(searchesBefore);
+    expect(rainTerm.hasLiveCandidate(state, keptSvc)).toBe(false);
+    db.mockReset();
   });
 });
 

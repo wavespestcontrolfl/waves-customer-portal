@@ -310,21 +310,63 @@ function drierOptions(candidates, {
     || String(a.slot.start_time).localeCompare(String(b.slot.start_time)));
 }
 
-// Whether other live rows move with this visit (its shared stop). A shadow never runs the
-// grouped-move guard (apply.js previewGroupMove): that guard writes, and it does not read
-// sibling occupancy. A grouped visit's slot is recorded unverified instead. Read-only; an
-// unreadable group reads as grouped (fail closed).
-async function movesWithOthers(service) {
-  if (!service.visit_id) return false;
+function enrichSiblingGeo(row, service) {
+  return {
+    ...row,
+    customer_address_line1: service.customer_address_line1 ?? null,
+    customer_address_line2: service.customer_address_line2 ?? null,
+    customer_city: service.customer_city ?? null,
+    customer_state: service.customer_state ?? null,
+    customer_zip: service.customer_zip ?? null,
+    customer_latitude: service.customer_latitude ?? null,
+    customer_longitude: service.customer_longitude ?? null,
+  };
+}
+
+// Whether another active visit sits at the same house on the same date (ungrouped co-visit).
+// Checked across all technicians so single-visit rain moves never attempt to split a house
+// across two days. Uses excludeHeld (omitting held_at) so GATE_VISIT_HOLD=off matches apply,
+// keeps customer-linked rows regardless of stale reservation_expires_at, and enriches legacy
+// siblings with customer coords. Read-only; fails closed (true) on error.
+async function hasSameHouseDatePartner(service) {
+  const dateStr = toDateStr(service && service.scheduled_date);
+  if (!service || service.customer_id == null || !dateStr) return false;
   try {
     const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
-    const other = await db('scheduled_services').where({ visit_id: service.visit_id }).whereNot('id', service.id)
-      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES))
-      .first('id');
-    return !!other;
+    const { hasSameHousePartner } = require('./placement-guards');
+    const { excludeHeld } = require('../visit-hold');
+    const rows = await excludeHeld(db('scheduled_services')
+      .where({ customer_id: service.customer_id, scheduled_date: dateStr })
+      .whereNot('id', service.id)
+      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES)), 'scheduled_services')
+      .select(
+        'id', 'customer_id', 'property_id', 'status', 'lat', 'lng',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+      );
+    const siblings = (rows || []).map((r) => enrichSiblingGeo(r, service));
+    return hasSameHousePartner(service, siblings);
   } catch {
     return true;
   }
+}
+
+// Whether other live rows move with this visit (its shared stop) or share the same house on
+// the same date (ungrouped co-visit). A shadow never runs the grouped-move guard (apply.js
+// previewGroupMove): that guard writes, and it does not read sibling occupancy. A grouped or
+// same-house co-visit's slot is recorded unverified instead. Read-only; fails closed.
+async function movesWithOthers(service) {
+  if (service.visit_id) {
+    try {
+      const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
+      const other = await db('scheduled_services').where({ visit_id: service.visit_id }).whereNot('id', service.id)
+        .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES))
+        .first('id');
+      if (other) return true;
+    } catch {
+      return true;
+    }
+  }
+  return hasSameHouseDatePartner(service);
 }
 
 // Audit fields only are rounded; every comparison and sort above reads full-precision values.
@@ -528,6 +570,8 @@ async function searchVerdict({
   };
 }
 
+const PAIRED_KEEP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
+
 async function judge(args, state, lead) {
   const { service } = args;
   const date = toDateStr(service.scheduled_date);
@@ -539,6 +583,9 @@ async function judge(args, state, lead) {
   base.current.score = round2(wet * trustFor(lead));
   if (state.partial.has(`${area}|${date}`)) base.current.partial_forecast = true;
   if (wet * trustFor(lead) < WET_SCORE) return { row: { ...base, reason: REASONS.DRY }, bestSlot: null, candidateSlots: [], use73h: false };
+  if (PAIRED_KEEP_REASONS.has(args.evalResult && args.evalResult.reason_code)) {
+    return { row: { ...base, reason: REASONS.GROUPED }, bestSlot: null, candidateSlots: [], use73h: false };
+  }
   if (!(await isOutdoor(service))) return { row: { ...base, reason: REASONS.INDOOR }, bestSlot: null, candidateSlots: [], use73h: false };
   return searchVerdict(args, state, base, area, await movesWithOthers(service));
 }
@@ -547,6 +594,7 @@ function queueLiveCandidate(state, args, row, bestSlot, { candidateSlots = [], u
   const eligible = use73h ? row.would_move_73h : row.would_move;
   if (state.mode !== MODE_LIVE || !bestSlot || !eligible) return;
   if (args.evalResult.kind !== 'no_change' || args.evalResult.conflict) return;
+  if (PAIRED_KEEP_REASONS.has(args.evalResult.reason_code)) return;
   state.liveCandidates.set(String(args.service.id), {
     service: args.service,
     prefs: args.prefs,
@@ -757,7 +805,9 @@ async function logLiveApplied(entry, state, run, helpers, result, checked) {
     },
     newPlacement: rainPlacementFor(entry.service, entry.bestSlot, result.post_status || entry.service.status),
     prefsSnapshot: entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot,
-    constraints: rainConstraints(entry, { applied: true, apply_status: 'applied' }, checked),
+    constraints: rainConstraints(entry, {
+      applied: true, apply_status: 'applied', wet_date: fromDate, dry_date: toDate,
+    }, checked),
     appliedBy: 'auto_dispatch',
   });
 }
@@ -900,5 +950,5 @@ async function finish(state, run) {
 
 module.exports = {
   start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf,
-  _test: { drierOptions, dayReading }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, REASONS,
+  _test: { drierOptions, dayReading, hasSameHouseDatePartner }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, REASONS,
 };

@@ -32,7 +32,7 @@ const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { assertScoredStartPoints } = require('./start-point-fence');
 const { techChangeBlocked } = require('./keep-tech');
 const reminderOff = require('./reminder-off');
-const { checkHardDateBounds } = require('./placement-guards');
+const { checkHardDateBounds, hasSameHousePartner } = require('./placement-guards');
 
 // GATE_AUTO_DISPATCH_SHARED_MODEL (owner-approved 2026-09-26, dispatch
 // backlog item 3): total placements tried per visit, including the first —
@@ -400,6 +400,43 @@ async function assertRainTermOutdoor(trx, row, refuse) {
   }
 }
 
+// GATE_AUTO_DISPATCH_RAIN_TERM='true': recheck same-house partners across ALL
+// technicians inside the move transaction so a concurrent cross-tech booking at
+// the same house before commit cannot be split across two days. Fails closed.
+async function assertRainTermNoSameHousePartner(trx, row, best, destination, refuse) {
+  if (!destination || !best) return;
+  let fullRow;
+  let rows;
+  let customer;
+  try {
+    fullRow = await loadRowForCoVisitGuard(trx, row);
+    const sourceDate = fullRow ? toDateStr(fullRow.scheduled_date) : null;
+    if (!fullRow || fullRow.customer_id == null || !sourceDate || sourceDate === toDateStr(best.date)) return;
+    const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
+    rows = await require('../visit-hold').excludeHeld(trx('scheduled_services')
+      .where({ customer_id: fullRow.customer_id, scheduled_date: sourceDate })
+      .whereNot('id', fullRow.id)
+      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES)), 'scheduled_services')
+      .orderBy('id', 'asc')
+      .forShare()
+      .select(...CO_VISIT_STOP_COLUMNS);
+    const custById = await loadCustomersById(trx, [fullRow.customer_id]);
+    customer = custById.get(String(fullRow.customer_id));
+  } catch {
+    throw refuse(row && row.id, 'same-house source check is unreadable for rain term (no move, fail closed)');
+  }
+  const moving = withCustomerGeoFields(fullRow, customer);
+  const siblings = (rows || []).map((r) => withCustomerGeoFields(r, customer));
+  if (hasSameHousePartner(moving, siblings)) {
+    throw refuse(fullRow.id, 'now shares a same-house visit on its current day');
+  }
+}
+
+async function assertRainTermEligible(trx, row, best, destination, refuse) {
+  await assertRainTermOutdoor(trx, row, refuse);
+  await assertRainTermNoSameHousePartner(trx, row, best, destination, refuse);
+}
+
 const CO_VISIT_STOP_COLUMNS = [
   'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id',
   'scheduled_services.visit_id', 'scheduled_services.technician_id', 'scheduled_services.status',
@@ -688,7 +725,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     await fenceCustomerCommsForMove(trx, row, refuse);
     // GATE_AUTO_DISPATCH_PROOFREADER: what the approval stood on still stands.
     await require('./proofreader/nightly').assertStillApproved(trx, service, config, refuse, row);
-    if (config.rainTermOutdoorCheck === true) await assertRainTermOutdoor(trx, row, refuse);
+    if (config.rainTermOutdoorCheck === true) await assertRainTermEligible(trx, row, best, destination, refuse);
     await assertLockedPreferencesUnchanged(trx, row, config, refuse);
     await checkFlexOwnBounds(trx, row, best, config.guardMode, refuse, destination, true, {
       rainTerm73hFloor: config.rainTerm73hFloor === true,
@@ -1340,6 +1377,7 @@ function buildSingleMoveSpec(service, best, fresh, config) {
   };
   options.seriesPolicy = 'single';
   options.keepStatus = true;
+  if (config.rainTermOutdoorCheck === true) options.lockSourceDate = true;
   applyPlaceInRouteOptions(options, service, best, config);
   return { newWindow, options, techChanged };
 }
@@ -1726,6 +1764,7 @@ module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
 module.exports.assertNearbyMultiPropertyPartnerActive = assertNearbyMultiPropertyPartnerActive;
 module.exports.assertAnyDestinationPartnerActive = assertAnyDestinationPartnerActive;
 module.exports.assertDoesNotBreakSourceCoVisit = assertDoesNotBreakSourceCoVisit;
+module.exports.assertRainTermNoSameHousePartner = assertRainTermNoSameHousePartner;
 // Own lines: full-day repack atomic writer reuses the single-move spec and post-commit finalizer.
 module.exports.buildSingleMoveSpec = buildSingleMoveSpec;
 module.exports.finalizeCommittedSingleMove = finalizeCommittedSingleMove;
