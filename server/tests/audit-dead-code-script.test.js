@@ -68,4 +68,19 @@ describe('scripts/audit-dead-code.mjs', () => {
       },
     ]);
   });
+
+  test('resolves declared dynamic registry targets without masking unregistered siblings and marks wildcard loaders dynamic_uncertain', () => {
+    writeFile(tmp, 'server/index.js', "require('./services/reg/registry');\nrequire('./services/wild/loader');\n");
+    writeFile(tmp, 'server/services/reg/registry.js', "const MODS = ['registered-tool'];\nmodule.exports = MODS.map((m) => require(`./${m}`));\n");
+    writeFile(tmp, 'server/services/reg/registered-tool.js', 'module.exports = { ok: true };\n');
+    writeFile(tmp, 'server/services/reg/unregistered-dead.js', 'module.exports = { dead: true };\n');
+    writeFile(tmp, 'server/services/wild/loader.js', "module.exports = (k) => require(`./adapters/${k}`);\n");
+    writeFile(tmp, 'server/services/wild/adapters/vendor-a.js', 'module.exports = { vendor: true };\n');
+
+    const raw = execFileSync(process.execPath, [SCRIPT, '--json', '--root', tmp], { encoding: 'utf8' });
+    const svc = JSON.parse(raw).scopes.server_services;
+    expect(svc.live_reached).toBe(3); // registry, registered-tool, wild/loader
+    expect(svc.zero_callers.map((x) => x.file)).toEqual(['server/services/reg/unregistered-dead.js']);
+    expect(svc.dynamic_uncertain.map((x) => x.file)).toEqual(['server/services/wild/adapters/vendor-a.js']);
+  });
 });

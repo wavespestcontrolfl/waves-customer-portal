@@ -39,10 +39,12 @@ describe('scripts/lib/ai-fences', () => {
         const cron = require('../utils/scheduled-cron');
         const { schedule, scheduleInterval } = cron;
         const runCron = cron.schedule;
+        const aliasSchedule = schedule;
         schedule('0 5 * * *', () => {});
         scheduleInterval(60000, () => {});
         runCron('0 6 * * *', () => {});
-      `)).toHaveLength(3);
+        aliasSchedule('0 7 * * *', () => {});
+      `)).toHaveLength(4);
     });
 
     test('detects injected cron parameter schedule calls in functions, class methods, and object methods', () => {
@@ -83,10 +85,11 @@ describe('scripts/lib/ai-fences', () => {
       `)).toEqual([]);
     });
 
-    test('ignores unrelated .schedule() calls in files that do not import scheduled-cron or node-cron', () => {
+    test('ignores unrelated .schedule() and .scheduleInterval() calls in files without a cron receiver', () => {
       expect(checkCronSchedulesInSource('server/services/ok.js', `
-        const planner = { schedule: () => true };
+        const planner = { schedule: () => true, scheduleInterval: () => true };
         planner.schedule('2026-12-07');
+        planner.scheduleInterval(1000);
       `)).toEqual([]);
     });
   });

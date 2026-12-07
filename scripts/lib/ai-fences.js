@@ -8,7 +8,6 @@ const AI_FENCE_BASELINE_REL = 'server/tests/fixtures/ai-fence-baselines.json';
 const AI_FENCE_BASELINE_PATH = path.join(ROOT, AI_FENCE_BASELINE_REL);
 const DEFAULT_GOD_FILE_MIN_LINES = 1000;
 const DEFAULT_GOD_FILE_NET_CAP = 75;
-
 const PROD_CODE_PATH_RX = /^(?:server|client\/src|shared|packages)\/.*\.[cm]?[jt]sx?$/;
 const NON_PROD_CODE_PATH_RX = /(?:^|\/)(?:tests?|__tests__|fixtures?|__fixtures__|__mocks__|contract-tests|migrations|seeds|generated|__generated__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const CRON_MODULE_RX = /(?:^|\/)(?:scheduled-cron(?:\.[cm]?[jt]s)?|node-cron(?:\/.*)?)$/;
@@ -16,18 +15,15 @@ const CRON_PARAM_RX = /cron/i;
 const CRON_METHODS = new Set(['schedule', 'scheduleInterval']);
 const SCOPE_TYPES = new Set(['Program', 'BlockStatement', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassMethod', 'ObjectMethod', 'ClassPrivateMethod', 'CatchClause', 'ForStatement', 'ForInStatement', 'ForOfStatement']);
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'tokens', 'comments', 'extra', 'leadingComments', 'trailingComments', 'innerComments']);
-
 const isMember = (n) => Boolean(n && (n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression'));
 const isCall = (n) => Boolean(n && (n.type === 'CallExpression' || n.type === 'OptionalCallExpression'));
 const excerptAt = (lines, line) => (lines[(line || 1) - 1] || '').trim().slice(0, 120);
 const staticStr = (n) => (n?.type === 'StringLiteral' ? n.value : (n?.type === 'TemplateLiteral' && n.expressions.length === 0 ? n.quasis.map((q) => q.value.cooked ?? q.value.raw).join('') : null));
 const keyName = (n) => (!n ? null : (!n.computed && n.key?.type === 'Identifier' ? n.key.name : staticStr(n.key)));
 const memberProp = (n) => (!isMember(n) ? null : (!n.computed && n.property?.type === 'Identifier' ? n.property.name : (n.computed ? staticStr(n.property) : null)));
-
 const isCronReq = (n) => isCall(n) && n.callee?.type === 'Identifier' && n.callee.name === 'require' && CRON_MODULE_RX.test(staticStr(n.arguments?.[0]) || '');
 const scopeKind = (name, scopes) => { for (let i = scopes.length - 1; i >= 0; i -= 1) if (scopes[i].has(name)) return scopes[i].get(name); return null; };
 const isScopedCronNs = (n, scopes) => Boolean(n && (isCronReq(n) || (n.type === 'Identifier' && scopeKind(n.name, scopes) === 'ns')));
-
 function bindPat(pat, kind, map, cronParam = false) {
   if (!pat) return;
   if (pat.type === 'Identifier') map.set(pat.name, cronParam && CRON_PARAM_RX.test(pat.name) ? 'ns' : kind);
@@ -36,7 +32,6 @@ function bindPat(pat, kind, map, cronParam = false) {
   else if (pat.type === 'ArrayPattern') (pat.elements || []).forEach((e) => bindPat(e, kind, map, cronParam));
   else if (pat.type === 'ObjectPattern') (pat.properties || []).forEach((p) => bindPat(p.type === 'RestElement' ? p.argument : p.value, kind, map, cronParam));
 }
-
 function bindImport(node, map) {
   const isCron = CRON_MODULE_RX.test(staticStr(node.source) || '');
   for (const s of node.specifiers || []) {
@@ -45,15 +40,12 @@ function bindImport(node, map) {
     map.set(s.local.name, s.type === 'ImportSpecifier' ? (CRON_METHODS.has(imp) ? 'fn' : 'local') : 'ns');
   }
 }
-
 function bindCronObjectPat(pat, map) {
   for (const p of pat.properties || []) {
-    if (p.type === 'ObjectProperty' && p.value?.type === 'Identifier') {
-      map.set(p.value.name, CRON_METHODS.has(keyName(p)) ? 'fn' : 'local');
-    } else bindPat(p.type === 'RestElement' ? p.argument : p.value, 'local', map);
+    if (p.type === 'ObjectProperty' && p.value?.type === 'Identifier') map.set(p.value.name, CRON_METHODS.has(keyName(p)) ? 'fn' : 'local');
+    else bindPat(p.type === 'RestElement' ? p.argument : p.value, 'local', map);
   }
 }
-
 function bindOneDeclarator(d, map, stack) {
   const init = d.init;
   if (isScopedCronNs(init, stack)) {
@@ -62,16 +54,15 @@ function bindOneDeclarator(d, map, stack) {
     else bindPat(d.id, 'local', map);
     return;
   }
-  const isPropFn = isMember(init) && CRON_METHODS.has(memberProp(init)) && isScopedCronNs(init.object, stack);
-  bindPat(d.id, isPropFn && d.id?.type === 'Identifier' ? 'fn' : 'local', map);
+  const isFn = (init?.type === 'Identifier' && scopeKind(init.name, stack) === 'fn')
+    || (isMember(init) && CRON_METHODS.has(memberProp(init)) && isScopedCronNs(init.object, stack));
+  bindPat(d.id, isFn && d.id?.type === 'Identifier' ? 'fn' : 'local', map);
 }
-
 function bindStmt(s, map, stack) {
   if (s.type === 'ImportDeclaration') bindImport(s, map);
   else if (s.type === 'VariableDeclaration') (s.declarations || []).forEach((d) => bindOneDeclarator(d, map, stack));
   else if ((s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id?.type === 'Identifier') map.set(s.id.name, 'local');
 }
-
 function buildScopeMap(node, parentScopes, cronParams = false) {
   const map = new Map();
   if (node.id?.type === 'Identifier') map.set(node.id.name, 'local');
@@ -84,7 +75,6 @@ function buildScopeMap(node, parentScopes, cronParams = false) {
   if (node.left?.type === 'VariableDeclaration') bindStmt(node.left, map, stack);
   return map;
 }
-
 function walkScoped(node, visit, scopes, cronParams = false) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) { node.forEach((c) => walkScoped(c, visit, scopes, cronParams)); return; }
@@ -97,21 +87,15 @@ function walkScoped(node, visit, scopes, cronParams = false) {
   }
   if (pushed) scopes.pop();
 }
-
 const resolveAst = (file, src, pre) => (typeof pre === 'function' ? pre() : (pre === undefined ? parseCodeAst(src, file) : pre));
-
 function isScopedCronCall(n, scopes) {
   if (!isCall(n)) return false;
   if (n.callee?.type === 'Identifier' && scopeKind(n.callee.name, scopes) === 'fn') return true;
-  if (!isMember(n.callee)) return false;
-  const prop = memberProp(n.callee);
-  if (prop === 'scheduleInterval') return true;
-  return CRON_METHODS.has(prop) && isScopedCronNs(n.callee.object, scopes);
+  return isMember(n.callee) && CRON_METHODS.has(memberProp(n.callee)) && isScopedCronNs(n.callee.object, scopes);
 }
-
 function checkCronSchedulesInSource(file, src, preAst = undefined) {
   if (!/\bschedule(?:Interval)?\b|['"`]schedule(?:Interval)?['"`]/.test(src)) return [];
-  if (!/scheduled-cron|node-cron|\b\w*cron\w*\b|scheduleInterval/i.test(src)) return [];
+  if (!/scheduled-cron|node-cron|\b\w*cron\w*\b/i.test(src)) return [];
   const lines = src.split('\n');
   const ast = resolveAst(file, src, preAst);
   if (!ast) return [{ line: 1, excerpt: excerptAt(lines, 1), parseError: true }];
@@ -126,7 +110,6 @@ function checkCronSchedulesInSource(file, src, preAst = undefined) {
 
 const isExportsRef = (n) => Boolean(n && ((n.type === 'Identifier' && n.name === 'exports') || (isMember(n) && n.object?.type === 'Identifier' && n.object.name === 'module' && memberProp(n) === 'exports')));
 const objInternals = (n) => (n?.type === 'ObjectExpression' ? (n.properties || []).find((p) => (p.type === 'ObjectProperty' || p.type === 'ObjectMethod') && keyName(p) === '_internals') || null : null);
-
 function findEsmInternals(n) {
   if (n.declaration?.type === 'VariableDeclaration') {
     const d = (n.declaration.declarations || []).find((x) => x.id?.type === 'Identifier' && x.id.name === '_internals');
@@ -134,7 +117,6 @@ function findEsmInternals(n) {
   } else if (n.declaration?.id?.name === '_internals') return n.declaration;
   return (n.specifiers || []).find((s) => (s.exported?.name || staticStr(s.exported)) === '_internals') || null;
 }
-
 function collectExportedIds(ast) {
   const ids = new Set();
   walkScoped(ast, (n) => {
@@ -143,21 +125,17 @@ function collectExportedIds(ast) {
   }, []);
   return ids;
 }
-
 const isTopLevelExportId = (n, ids, scopes) => Boolean(n?.type === 'Identifier' && ids.has(n.name) && scopes.slice(1).every((m) => !m.has(n.name)));
 const isExportTarget = (n, ids, scopes) => isExportsRef(n) || isTopLevelExportId(n, ids, scopes);
-
 function findAssignInternals(n, ids, scopes) {
   if (isMember(n.left) && isExportTarget(n.left.object, ids, scopes) && memberProp(n.left) === '_internals') return n.left;
   return isExportsRef(n.left) ? objInternals(n.right) : null;
 }
-
 function findObjectAssignInternals(n, ids, scopes) {
   const ok = isMember(n.callee) && n.callee.object?.name === 'Object'
     && memberProp(n.callee) === 'assign' && isExportTarget(n.arguments?.[0], ids, scopes);
   return ok ? n.arguments.slice(1).map(objInternals).find(Boolean) || null : null;
 }
-
 function findExportInternalsHit(n, ids, scopes) {
   if (n.type === 'AssignmentExpression') return findAssignInternals(n, ids, scopes);
   if (n.type === 'VariableDeclarator' && scopes.length === 1 && n.id?.type === 'Identifier' && ids.has(n.id.name)) return objInternals(n.init);
@@ -165,7 +143,6 @@ function findExportInternalsHit(n, ids, scopes) {
   if (n.type === 'ExportDefaultDeclaration') return objInternals(n.declaration);
   return n.type === 'ExportNamedDeclaration' ? findEsmInternals(n) : null;
 }
-
 function checkInternalsExportInSource(file, src, preAst = undefined) {
   if (!src.includes('_internals')) return [];
   const lines = src.split('\n');
@@ -187,7 +164,6 @@ function loadAiFenceBaseline(filePath = AI_FENCE_BASELINE_PATH) {
   const p = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   return { cronSchedules: p.cronSchedules || {}, internalsExports: p.internalsExports || {} };
 }
-
 function checkAiFenceBaselineGrowth(baseData, headData) {
   const out = [];
   for (const section of ['cronSchedules', 'internalsExports']) {
@@ -200,10 +176,8 @@ function checkAiFenceBaselineGrowth(baseData, headData) {
   }
   return out;
 }
-
 const isProdCodePath = (rel) => PROD_CODE_PATH_RX.test(rel) && !NON_PROD_CODE_PATH_RX.test(rel);
 const countLines = (text) => (!text ? 0 : (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n').filter((_, i, a) => !(a.length === 1 && a[0] === '')).length);
-
 function parseNumstatZ(raw) {
   if (!raw) return [];
   const tokens = raw.split('\0');
@@ -220,9 +194,7 @@ function parseNumstatZ(raw) {
   }
   return out;
 }
-
 const parseAcceptedGodFiles = (raw) => new Set(String(raw || '').split(',').map((p) => p.trim().split(':')[0].trim().replace(/^\.\//, '')).filter(Boolean));
-
 function evaluateGodFileGrowth(entries, getBaseLines, opts = {}) {
   const minLines = opts.minLines ?? DEFAULT_GOD_FILE_MIN_LINES;
   const maxNetGrowth = opts.maxNetGrowth ?? DEFAULT_GOD_FILE_NET_CAP;
@@ -240,7 +212,6 @@ function evaluateGodFileGrowth(entries, getBaseLines, opts = {}) {
   }
   return { violations, acceptedHits };
 }
-
 function checkFenceHits(relPath, hits, cap, rule, limitMsg) {
   const parseErr = hits.some((h) => h.parseError);
   if (!parseErr && hits.length <= cap) return 0;
@@ -248,7 +219,6 @@ function checkFenceHits(relPath, hits, cap, rule, limitMsg) {
   console.error(`${relPath}:${hits[0].line}  [${rule}]\n    ${hits[0].excerpt}\n    ${msg}\n`);
   return 1;
 }
-
 function reportAiFenceViolations(relPath, src, baseline, scannedCounts = null) {
   let violations = 0;
   let ast;
@@ -267,7 +237,6 @@ function reportAiFenceViolations(relPath, src, baseline, scannedCounts = null) {
   violations += checkFenceHits(relPath, intHits, intCap, 'no-new-internals-export', `Found ${intHits.length} _internals export(s) (baseline cap ${intCap}). Test public module contracts instead (owner 2026-12-06).`);
   return violations;
 }
-
 function reportStaleAiFenceBaseline(baseline, scannedCounts) {
   let violations = 0;
   for (const [section, rule] of [['cronSchedules', 'no-new-cron-schedule'], ['internalsExports', 'no-new-internals-export']]) {
@@ -281,10 +250,4 @@ function reportStaleAiFenceBaseline(baseline, scannedCounts) {
   }
   return violations;
 }
-
-module.exports = {
-  AI_FENCE_BASELINE_REL, AI_FENCE_BASELINE_PATH, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP,
-  parseCodeAst, checkCronSchedulesInSource, checkInternalsExportInSource, loadAiFenceBaseline,
-  reportAiFenceViolations, reportStaleAiFenceBaseline, checkAiFenceBaselineGrowth, isProdCodePath,
-  countLines, parseNumstatZ, parseAcceptedGodFiles, evaluateGodFileGrowth,
-};
+module.exports = { AI_FENCE_BASELINE_REL, AI_FENCE_BASELINE_PATH, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, parseCodeAst, checkCronSchedulesInSource, checkInternalsExportInSource, loadAiFenceBaseline, reportAiFenceViolations, reportStaleAiFenceBaseline, checkAiFenceBaselineGrowth, isProdCodePath, countLines, parseNumstatZ, parseAcceptedGodFiles, evaluateGodFileGrowth };

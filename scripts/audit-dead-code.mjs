@@ -126,21 +126,29 @@ function extractPathJoinTargets(rel, txt, relSet) {
   return targets;
 }
 
-function extractDynamicDirs(rel, txt) {
-  const dirs = [];
-  if (isTestFile(rel)) return dirs;
+function extractDynamicEdges(rel, txt, relSet) {
+  const resolved = new Set();
+  const wildcardDirs = [];
+  if (isTestFile(rel)) return { resolved, wildcardDirs };
   for (const tm of txt.matchAll(/\b(?:require|import)\s*\(\s*`([^`$]+)\$\{/g)) {
     const prefix = tm[1];
-    if (prefix.startsWith('.')) {
-      const base = prefix.endsWith('/') ? prefix : path.dirname(prefix);
-      dirs.push(path.normalize(path.join(path.dirname(rel), base)).replace(/\/$/, ''));
+    if (!prefix.startsWith('.')) continue;
+    const base = prefix.endsWith('/') ? prefix : path.dirname(prefix);
+    const dir = path.normalize(path.join(path.dirname(rel), base)).replace(/\/$/, '');
+    const explicit = [];
+    for (const sm of txt.matchAll(/['"]([A-Za-z0-9_./-]+)['"]/g)) {
+      const hit = resolveCandidate(path.normalize(path.join(dir, sm[1])), relSet);
+      if (hit && hit !== rel && !isTestFile(hit)) explicit.push(hit);
     }
+    if (explicit.length) explicit.forEach((h) => resolved.add(h));
+    else wildcardDirs.push(dir);
   }
-  return dirs;
+  return { resolved, wildcardDirs };
 }
 
 function buildGraph(rootDir, codeFiles, relSet, viteAliases) {
   const edges = new Map();
+  const wildcardEdges = new Map();
   const revEdges = new Map();
   const dynamicDirs = new Set();
   const texts = new Map();
@@ -165,20 +173,24 @@ function buildGraph(rootDir, codeFiles, relSet, viteAliases) {
         if (hit) out.add(hit);
       }
     }
-    for (const d of extractDynamicDirs(rel, txt)) {
+    const { resolved: dynResolved, wildcardDirs } = extractDynamicEdges(rel, txt, relSet);
+    for (const hit of dynResolved) out.add(hit);
+    const wildOut = new Set(out);
+    for (const d of wildcardDirs) {
       dynamicDirs.add(d);
       for (const target of relSet) {
-        if (target.startsWith(`${d}/`) && !isTestFile(target)) out.add(target);
+        if (target.startsWith(`${d}/`) && !isTestFile(target)) wildOut.add(target);
       }
     }
 
     edges.set(rel, out);
+    wildcardEdges.set(rel, wildOut);
     for (const target of out) {
       if (!revEdges.has(target)) revEdges.set(target, new Set());
       revEdges.get(target).add(rel);
     }
   }
-  return { edges, revEdges, dynamicDirs, texts };
+  return { edges, wildcardEdges, revEdges, dynamicDirs, texts };
 }
 
 function collectRuntimeRoots(rootDir, relSet, liveOnly = false) {
@@ -230,10 +242,11 @@ function bfsReachable(roots, edges, relSet) {
   return visited;
 }
 
-function classifyPrefix(prefix, relSet, reached, liveReached, revEdges, texts) {
+function classifyPrefix(prefix, relSet, reached, confirmedLive, liveReached, revEdges, texts) {
   const zeroCallers = [];
   const testOnly = [];
   const scriptOnly = [];
+  const dynamicUncertain = [];
   let total = 0;
   let reachedCount = 0;
   let liveReachedCount = 0;
@@ -242,9 +255,14 @@ function classifyPrefix(prefix, relSet, reached, liveReached, revEdges, texts) {
     if (!rel.startsWith(prefix) || !CODE_EXTS.includes(path.extname(rel)) || isTestFile(rel)) continue;
     total++;
     const lines = (texts.get(rel) || '').split('\n').length;
-    if (liveReached.has(rel)) {
+    if (confirmedLive.has(rel)) {
       liveReachedCount++;
       reachedCount++;
+      continue;
+    }
+    if (liveReached.has(rel)) {
+      reachedCount++;
+      dynamicUncertain.push({ file: rel, lines });
       continue;
     }
     if (reached.has(rel)) {
@@ -260,7 +278,8 @@ function classifyPrefix(prefix, relSet, reached, liveReached, revEdges, texts) {
   zeroCallers.sort((a, b) => b.lines - a.lines);
   testOnly.sort((a, b) => b.lines - a.lines);
   scriptOnly.sort((a, b) => b.lines - a.lines);
-  return { total, reached: reachedCount, live_reached: liveReachedCount, script_only: scriptOnly, zero_callers: zeroCallers, test_only: testOnly };
+  dynamicUncertain.sort((a, b) => b.lines - a.lines);
+  return { total, reached: reachedCount, live_reached: liveReachedCount, dynamic_uncertain: dynamicUncertain, script_only: scriptOnly, zero_callers: zeroCallers, test_only: testOnly };
 }
 
 function findDuplicateExports(relSet, reached, texts) {
@@ -303,19 +322,20 @@ export function auditDeadCode(rootDir, opts = {}) {
   const relSet = new Set(allFiles.map((f) => path.relative(rootDir, f)));
   const codeFiles = allFiles.filter((f) => CODE_EXTS.includes(path.extname(f)));
   const viteAliases = loadViteAliases(rootDir);
-  const { edges, revEdges, dynamicDirs, texts } = buildGraph(rootDir, codeFiles, relSet, viteAliases);
+  const { edges, wildcardEdges, revEdges, dynamicDirs, texts } = buildGraph(rootDir, codeFiles, relSet, viteAliases);
   const liveRoots = collectRuntimeRoots(rootDir, relSet, true);
-  const liveReached = bfsReachable(liveRoots, edges, relSet);
+  const confirmedLive = bfsReachable(liveRoots, edges, relSet);
+  const liveReached = bfsReachable(liveRoots, wildcardEdges, relSet);
   const allRoots = collectRuntimeRoots(rootDir, relSet, false);
-  const allReached = bfsReachable(allRoots, edges, relSet);
+  const allReached = bfsReachable(allRoots, wildcardEdges, relSet);
   const scopeReached = opts.liveOnly ? liveReached : allReached;
 
   const scopes = {
-    server_services: classifyPrefix('server/services/', relSet, allReached, liveReached, revEdges, texts),
-    server_routes: classifyPrefix('server/routes/', relSet, allReached, liveReached, revEdges, texts),
-    server_utils: classifyPrefix('server/utils/', relSet, allReached, liveReached, revEdges, texts),
-    client_pages: classifyPrefix('client/src/pages/', relSet, allReached, liveReached, revEdges, texts),
-    client_components: classifyPrefix('client/src/components/', relSet, allReached, liveReached, revEdges, texts),
+    server_services: classifyPrefix('server/services/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
+    server_routes: classifyPrefix('server/routes/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
+    server_utils: classifyPrefix('server/utils/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
+    client_pages: classifyPrefix('client/src/pages/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
+    client_components: classifyPrefix('client/src/components/', relSet, allReached, confirmedLive, liveReached, revEdges, texts),
   };
 
   return {
