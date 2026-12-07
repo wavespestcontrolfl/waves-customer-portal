@@ -33,6 +33,14 @@ describe('scripts/lib/ai-fences', () => {
         schedule('0 6 * * 1', () => {});
         require('../utils/scheduled-cron').schedule('0 7 * * 1', () => {});
       `)).toHaveLength(2);
+
+      expect(checkCronSchedulesInSource('server/services/d.js', `
+        const cron = require('../utils/scheduled-cron');
+        const { schedule } = cron;
+        const runCron = cron.schedule;
+        schedule('0 5 * * *', () => {});
+        runCron('0 6 * * *', () => {});
+      `)).toHaveLength(2);
     });
 
     test('ignores unrelated .schedule() calls in files that do not import scheduled-cron or node-cron', () => {
@@ -54,6 +62,8 @@ describe('scripts/lib/ai-fences', () => {
       expect(checkInternalsExportInSource('server/routes/r.js', 'const router = {}; router._internals = { h }; module.exports = router;')).toHaveLength(1);
       expect(checkInternalsExportInSource('server/routes/r2.js', 'const router = {}; Object.assign(router, { _internals: { h } }); module.exports = router;')).toHaveLength(1);
       expect(checkInternalsExportInSource('client/src/lib/g.ts', 'const api = {}; api._internals = { h }; export default api;')).toHaveLength(1);
+      expect(checkInternalsExportInSource('server/services/h.js', 'const api = { _internals: { h } }; module.exports = api;')).toHaveLength(1);
+      expect(checkInternalsExportInSource('client/src/lib/i.ts', 'export default { _internals: { h } };')).toHaveLength(1);
     });
 
     test('flags stale baseline caps when schedules or _internals exports are removed', () => {
@@ -167,6 +177,13 @@ describe('scripts/lib/ai-fences', () => {
       expect(failRes.ok).toBe(false);
       expect(failRes.godViolations).toHaveLength(1);
       expect(failRes.baselineErrors).toHaveLength(1);
+
+      // Direct-to-main mode skips god-file growth cap but still enforces shrink-only baseline against remoteSha
+      const mainSha = git(['rev-parse', 'main']).trim();
+      const mainRes = runAiFenceChecks({ cwd: tmp, env: cleanEnv(), baseRef: 'main', headRef: 'HEAD', remoteSha: mainSha, skipGodFile: true });
+      expect(mainRes.ok).toBe(false);
+      expect(mainRes.godViolations).toEqual([]);
+      expect(mainRes.baselineErrors).toHaveLength(1);
 
       const overrideRes = runAiFenceChecks({
         cwd: tmp,

@@ -47,16 +47,23 @@ function recordCronImport(node, ns, fns) {
   }
 }
 
+const isCronSource = (n, ns) => Boolean(n && (isCronReq(n) || (n.type === 'Identifier' && ns.has(n.name))));
+
+function recordCronDestructure(idNode, fns) {
+  for (const p of idNode.properties || []) {
+    if (p.type === 'ObjectProperty' && keyName(p) === 'schedule' && p.value?.type === 'Identifier') fns.add(p.value.name);
+  }
+}
+
 function recordCronVar(node, ns, fns) {
   if (!node.init) return;
-  if (isCronReq(node.init)) {
+  if (isCronSource(node.init, ns)) {
     if (node.id?.type === 'Identifier') ns.add(node.id.name);
-    else if (node.id?.type === 'ObjectPattern') {
-      (node.id.properties || []).forEach((p) => { if (p.type === 'ObjectProperty' && keyName(p) === 'schedule' && p.value?.type === 'Identifier') fns.add(p.value.name); });
-    }
+    else if (node.id?.type === 'ObjectPattern') recordCronDestructure(node.id, fns);
     return;
   }
-  if (isMember(node.init) && isCronReq(node.init.object) && memberProp(node.init) === 'schedule' && node.id?.type === 'Identifier') fns.add(node.id.name);
+  const isScheduleProp = isMember(node.init) && isCronSource(node.init.object, ns) && memberProp(node.init) === 'schedule';
+  if (isScheduleProp && node.id?.type === 'Identifier') fns.add(node.id.name);
 }
 
 const resolveAst = (file, src, pre) => (typeof pre === 'function' ? pre() : (pre === undefined ? parseCodeAst(src, file) : pre));
@@ -106,15 +113,24 @@ function collectExportedIds(ast) {
   return ids;
 }
 
+const isExportTarget = (n, ids) => isExportsRef(n) || (n?.type === 'Identifier' && ids.has(n.name));
+
+function findAssignInternals(n, ids) {
+  if (isMember(n.left) && isExportTarget(n.left.object, ids) && memberProp(n.left) === '_internals') return n.left;
+  return isExportsRef(n.left) ? objInternals(n.right) : null;
+}
+
+function findObjectAssignInternals(n, ids) {
+  const ok = isMember(n.callee) && n.callee.object?.name === 'Object'
+    && memberProp(n.callee) === 'assign' && isExportTarget(n.arguments?.[0], ids);
+  return ok ? n.arguments.slice(1).map(objInternals).find(Boolean) || null : null;
+}
+
 function findExportInternalsHit(n, exportedIds) {
-  const isTarget = (node) => isExportsRef(node) || (node?.type === 'Identifier' && exportedIds.has(node.name));
-  if (n.type === 'AssignmentExpression') {
-    if (isMember(n.left) && isTarget(n.left.object) && memberProp(n.left) === '_internals') return n.left;
-    return isExportsRef(n.left) ? objInternals(n.right) : null;
-  }
-  if (isCall(n) && isMember(n.callee) && n.callee.object?.name === 'Object' && memberProp(n.callee) === 'assign' && isTarget(n.arguments?.[0])) {
-    return n.arguments.slice(1).map(objInternals).find(Boolean) || null;
-  }
+  if (n.type === 'AssignmentExpression') return findAssignInternals(n, exportedIds);
+  if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && exportedIds.has(n.id.name)) return objInternals(n.init);
+  if (isCall(n)) return findObjectAssignInternals(n, exportedIds);
+  if (n.type === 'ExportDefaultDeclaration') return objInternals(n.declaration);
   return n.type === 'ExportNamedDeclaration' ? findEsmInternals(n) : null;
 }
 

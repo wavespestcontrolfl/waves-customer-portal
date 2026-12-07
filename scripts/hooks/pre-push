@@ -566,7 +566,8 @@ fi
 
 # ── AI code fences: god-file growth cap & shrink-only baseline (owner 2026-12-06) ──
 # Blocks non-main branch pushes adding >75 net non-test lines to any prod file
-# already >=1,000 lines at origin/main, or increasing ai-fence-baselines.json.
+# already >=1,000 lines at origin/main, and blocks ANY push (including direct
+# pushes to main) from increasing ai-fence-baselines.json.
 if [ "${SKIP_AI_FENCES:-0}" = "1" ]; then
   echo "[ai-fences] SKIP_AI_FENCES=1 set — skipping AI code fences." >&2
 elif command -v node >/dev/null 2>&1 && [ -f scripts/check-ai-fences.js ] && git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
@@ -574,14 +575,20 @@ elif command -v node >/dev/null 2>&1 && [ -f scripts/check-ai-fences.js ] && git
   for i in "${!GUARD_SHAS[@]}"; do
     af_sha="${GUARD_SHAS[$i]}"
     af_ref="${GUARD_REMOTE_REFS[$i]:-}"
+    af_remote="${GUARD_REMOTE_SHAS[$i]:-}"
+    af_args=(--base "$SPLIT_CAP_BASE" --head "$af_sha")
     case "$af_ref" in
-      main|refs/heads/main) continue ;;
+      main|refs/heads/main)
+        af_args+=(--skip-god-file)
+        [ -n "$af_remote" ] && af_args+=(--remote "$af_remote")
+        ;;
       ""|refs/heads/*) ;;
       *) continue ;;
     esac
-    case "$AF_SEEN" in *" $af_sha "*) continue ;; esac
-    AF_SEEN="$AF_SEEN$af_sha "
-    node scripts/check-ai-fences.js --base "$SPLIT_CAP_BASE" --head "$af_sha" >&2
+    af_key="$af_sha:$af_ref:$af_remote"
+    case "$AF_SEEN" in *" $af_key "*) continue ;; esac
+    AF_SEEN="$AF_SEEN$af_key "
+    node scripts/check-ai-fences.js "${af_args[@]}" >&2
     af_rc=$?
     if [ "$af_rc" -ne 0 ]; then
       exit 1

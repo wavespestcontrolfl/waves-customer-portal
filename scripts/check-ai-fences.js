@@ -31,24 +31,38 @@ function checkBaselineDiff(cwd, mergeBase, headRef, env) {
     .map((r) => `${r.section}[${r.file}]: ${r.headVal} > ${r.baseVal} (${r.reason})`);
 }
 
-function runAiFenceChecks(opts) {
-  const cwd = opts.cwd || process.cwd();
-  const env = opts.env;
-  const mergeBase = (gitProbe(cwd, ['merge-base', opts.baseRef || 'origin/main', opts.headRef || 'HEAD'], env) || '').trim();
-  if (!mergeBase) return { ok: true, skipped: true, godViolations: [], godAccepted: [], baselineErrors: [] };
-  const entries = parseNumstatZ(gitStrict(cwd, ['diff', '--numstat', '-z', '-M', '--diff-filter=AMR', mergeBase, opts.headRef || 'HEAD'], env));
-  const { violations: godViolations, acceptedHits: godAccepted } = evaluateGodFileGrowth(entries, (p) => countLines(gitBlob(cwd, mergeBase, p, env)), {
+const ZERO_SHA = '0000000000000000000000000000000000000000';
+
+function resolveBaselineBase(cwd, remoteSha, mergeBase, env) {
+  const hasRemote = Boolean(remoteSha && remoteSha !== ZERO_SHA && gitProbe(cwd, ['cat-file', '-e', `${remoteSha}^{commit}`], env) !== null);
+  return hasRemote ? remoteSha : mergeBase;
+}
+
+function checkGodFileDiff(cwd, mergeBase, headRef, opts, env) {
+  if (opts.skipGodFile || !mergeBase) return { violations: [], acceptedHits: [] };
+  const entries = parseNumstatZ(gitStrict(cwd, ['diff', '--numstat', '-z', '-M', '--diff-filter=AMR', mergeBase, headRef], env));
+  return evaluateGodFileGrowth(entries, (p) => countLines(gitBlob(cwd, mergeBase, p, env)), {
     minLines: opts.minLines ?? DEFAULT_GOD_FILE_MIN_LINES,
     maxNetGrowth: opts.maxNetGrowth ?? DEFAULT_GOD_FILE_NET_CAP,
     acceptedRaw: opts.godAcceptedRaw || '',
   });
-  const baselineErrors = opts.baselineAccepted ? [] : checkBaselineDiff(cwd, mergeBase, opts.headRef || 'HEAD', env);
+}
+
+function runAiFenceChecks(opts) {
+  const cwd = opts.cwd || process.cwd();
+  const env = opts.env;
+  const headRef = opts.headRef || 'HEAD';
+  const mergeBase = (gitProbe(cwd, ['merge-base', opts.baseRef || 'origin/main', headRef], env) || '').trim();
+  const baselineBase = resolveBaselineBase(cwd, opts.remoteSha, mergeBase, env);
+  if (!mergeBase && !baselineBase) return { ok: true, skipped: true, godViolations: [], godAccepted: [], baselineErrors: [] };
+  const { violations: godViolations, acceptedHits: godAccepted } = checkGodFileDiff(cwd, mergeBase, headRef, opts, env);
+  const baselineErrors = (opts.baselineAccepted || !baselineBase) ? [] : checkBaselineDiff(cwd, baselineBase, headRef, env);
   return { ok: godViolations.length === 0 && baselineErrors.length === 0, skipped: false, godViolations, godAccepted, baselineErrors };
 }
 
 function parseArgs(argv) {
   const opts = {
-    baseRef: 'origin/main', headRef: 'HEAD',
+    baseRef: 'origin/main', headRef: 'HEAD', remoteSha: '', skipGodFile: false,
     minLines: Number(process.env.GOD_FILE_MIN_LINES || DEFAULT_GOD_FILE_MIN_LINES),
     maxNetGrowth: Number(process.env.GOD_FILE_NET_CAP || DEFAULT_GOD_FILE_NET_CAP),
     godAcceptedRaw: process.env.GOD_FILE_ACCEPTED || '',
@@ -57,6 +71,8 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--base') opts.baseRef = argv[++i];
     else if (argv[i] === '--head') opts.headRef = argv[++i];
+    else if (argv[i] === '--remote') opts.remoteSha = argv[++i];
+    else if (argv[i] === '--skip-god-file') opts.skipGodFile = true;
   }
   return opts;
 }
