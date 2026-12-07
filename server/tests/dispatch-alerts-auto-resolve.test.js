@@ -27,7 +27,8 @@ const dispatchAlerts = require('../services/dispatch-alerts');
 // no_show_detector-sourced — a harmless passthrough chain here.
 function fakeTrx({ openAlertIds = [], updateReturns = [] } = {}) {
   const selectForOpenAlerts = jest.fn().mockResolvedValue(openAlertIds.map((id) => ({ id })));
-  const openAlertsChain = { whereIn: () => openAlertsChain, where: () => openAlertsChain, whereNull: () => openAlertsChain, select: selectForOpenAlerts };
+  const whereRaw = jest.fn(() => openAlertsChain);
+  const openAlertsChain = { whereIn: () => openAlertsChain, where: () => openAlertsChain, whereNull: () => openAlertsChain, whereRaw, select: selectForOpenAlerts };
 
   const returning = jest.fn();
   updateReturns.forEach((rows) => returning.mockResolvedValueOnce(rows));
@@ -47,7 +48,7 @@ function fakeTrx({ openAlertIds = [], updateReturns = [] } = {}) {
   });
   trx.fn = { now: jest.fn(() => 'NOW()') };
   trx.raw = jest.fn((sql, bindings) => ({ __raw: sql, bindings }));
-  return { trx, where, whereNull, update, returning, selectForOpenAlerts };
+  return { trx, where, whereNull, whereRaw, update, returning, selectForOpenAlerts };
 }
 
 beforeEach(() => {
@@ -135,14 +136,15 @@ describe('autoResolveUnassignedAlertsForJob (a visit gains a technician)', () =>
 describe('autoResolveOverdueAlertsForReschedule (visit moved to a future date or window)', () => {
   const NOW = new Date('2026-12-04T19:00:00Z'); // 2:00 PM ET on Dec 4
 
-  test('resolves open tech_late / unassigned_overdue alerts with auto: true when rescheduled to a future day', async () => {
-    const row = { id: 'alert-late-1', type: 'tech_late', payload: { source: 'no_show_detector', tracking_key: 'k' }, resolved_at: 'NOW()' };
-    const { trx, update } = fakeTrx({ openAlertIds: ['alert-late-1'], updateReturns: [[row]] });
+  test('resolves open schedule-based tech_late / unassigned_overdue alerts with auto: true when rescheduled to a future day, excluding promise-based no_show_detector rows', async () => {
+    const row = { id: 'alert-late-1', type: 'tech_late', payload: { source: 'tech_late_detector' }, resolved_at: 'NOW()' };
+    const { trx, update, whereRaw } = fakeTrx({ openAlertIds: ['alert-late-1'], updateReturns: [[row]] });
 
     const res = await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
       jobId: 'visit-1', newDate: '2026-12-11', newWindowEnd: '12:00', resolvedBy: 'admin-1', trx, now: NOW,
     });
     expect(res).toEqual({ resolved: 1 });
+    expect(whereRaw).toHaveBeenCalledWith("COALESCE(payload->>'source', '') <> 'no_show_detector'");
     expect(update.mock.calls[0][0].payload).toEqual(expect.objectContaining({
       __raw: expect.stringContaining("jsonb_build_object('superseded_at'"),
     }));

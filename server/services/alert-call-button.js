@@ -82,10 +82,12 @@ const RECORDS = [
   ['estimateId', UUID_RE, async (id) => {
     const est = await db('estimates').where({ id }).whereNull('archived_at').first('customer_phone', 'customer_id');
     if (!est) return null;
-    const body = hintedBody(est.customer_phone, est.customer_id);
-    if (body || !est.customer_id) return body;
-    const customer = await db('customers').where({ id: est.customer_id }).whereNull('deleted_at').first('id', 'phone');
-    return customer ? hintedBody(customer.phone, customer.id) : null;
+    if (est.customer_id) {
+      const customer = await db('customers').where({ id: est.customer_id }).whereNull('deleted_at').first('id', 'phone');
+      if (!customer) return null;
+      return hintedBody(est.customer_phone, customer.id) || hintedBody(customer.phone, customer.id);
+    }
+    return hintedBody(est.customer_phone, null);
   }],
 ];
 const namedRecord = (ids) => RECORDS.find(([key, re]) => re.test(String(ids?.[key] || '')));

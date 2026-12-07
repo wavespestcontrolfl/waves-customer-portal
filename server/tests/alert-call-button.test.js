@@ -244,5 +244,8 @@ describe('pushCallAction: the Call on the Waves Admin push', () => {
       to: '+19415550188',
       customerIdHint: CUST_NO_PHONE,
     });
+    // Deleted linked customer must NOT be dialed via the estimate phone fallback.
+    mockTables.customers = [{ id: CUST_NO_PHONE, phone: '941-555-0188', deleted_at: new Date() }];
+    expect(await require('../services/alert-call-button')._private.callBody(built.items[0].args)).toBeNull();
   });
 });

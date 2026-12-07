@@ -653,12 +653,20 @@ describe('closeSettledStuckAlerts', () => {
     const closedKeys = [];
     const trx = jest.fn((table) => {
       let whereRawBinds = null;
+      let usedOpenToCloser = false;
       const q = {
-        where: jest.fn(() => q),
+        where: jest.fn((arg) => {
+          if (typeof arg === 'function') {
+            arg({
+              whereNull: () => ({ orWhereRaw: (sql) => { if (/done_by/.test(sql)) usedOpenToCloser = true; } }),
+            });
+          }
+          return q;
+        }),
         whereNull: jest.fn(() => q),
         whereRaw: jest.fn((_sql, binds) => { whereRawBinds = binds; return q; }),
         update: jest.fn(async (patch) => {
-          if (table === 'notifications') closedKeys.push({ binds: whereRawBinds, patch });
+          if (table === 'notifications') closedKeys.push({ binds: whereRawBinds, patch, usedOpenToCloser });
           return 1;
         }),
       };
@@ -680,6 +688,7 @@ describe('closeSettledStuckAlerts', () => {
       );
       expect(closedKeys).toHaveLength(1);
       expect(closedKeys[0].binds).toEqual([`portal-unfinished-checkout:${EST}`]);
+      expect(closedKeys[0].usedOpenToCloser).toBe(true);
 
       // A dismissed same-day standing stuck row (done_at set) must NOT close the checkout reminder.
       closedKeys.length = 0;

@@ -568,12 +568,15 @@ function isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now = ne
   return cutoffAt instanceof Date && !Number.isNaN(cutoffAt.getTime()) && cutoffAt.getTime() > now.getTime();
 }
 
-// Resolve open overdue-family alerts (tech_late + unassigned_overdue) with auto: true when a visit
-// moves to a future date or future window today (owner ruling 2026-12-06).
+// Resolve open schedule-based overdue alerts (tech_late + unassigned_overdue) with auto: true when a
+// visit moves to a future date or future window today (owner ruling 2026-12-06). Promise-based
+// no_show_detector alerts stay owned by the detector until a replacement/withdrawn promise lands.
 async function autoResolveOverdueAlertsForReschedule({ jobId, newDate, newWindowStart, newWindowEnd, resolvedBy, trx, now = new Date() } = {}) {
   if (!jobId || !isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now })) return { resolved: 0 };
   const openAlerts = await (trx || db)('dispatch_alerts')
-    .whereIn('type', OVERDUE_ALERT_TYPES).where({ job_id: jobId }).whereNull('resolved_at').select('id');
+    .whereIn('type', OVERDUE_ALERT_TYPES).where({ job_id: jobId }).whereNull('resolved_at')
+    .whereRaw("COALESCE(payload->>'source', '') <> 'no_show_detector'")
+    .select('id');
   let resolved = 0;
   for (const { id } of openAlerts) {
     if (await resolveAlert({ id, resolvedBy, trx, auto: true })) resolved += 1;

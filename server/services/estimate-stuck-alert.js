@@ -179,18 +179,19 @@ async function categorySilenced() {
 const ESTIMATE_BOOKING_BELL_LOCK = (estimateId) => `estimate-booking-bell:${estimateId}`;
 
 async function closeSupersededCheckoutBell(trx, estimateId, now) {
-  const NotificationService = require('./notification-service');
-  await trx('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereNull('done_at')
-    .whereRaw("metadata->>'dedupeKey' = ?", [`portal-unfinished-checkout:${estimateId}`])
-    .update(NotificationService._private.doneColumns({
-      by: STUCK_CATEGORY,
-      resolution: 'Superseded by estimate booking alert',
-      at: now,
-      keepExisting: true,
-      conn: trx,
-    }));
+  const { openToCloser, doneColumns } = require('./notification-service')._private;
+  await openToCloser(
+    trx('notifications')
+      .where({ recipient_type: 'admin' })
+      .whereRaw("metadata->>'dedupeKey' = ?", [`portal-unfinished-checkout:${estimateId}`]),
+    STUCK_CATEGORY,
+  ).update(doneColumns({
+    by: STUCK_CATEGORY,
+    resolution: 'Superseded by estimate booking alert',
+    at: now,
+    keepExisting: true,
+    conn: trx,
+  }));
 }
 
 async function raiseStuckCoordinated(estimate, composed, opts, now) {
