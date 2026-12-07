@@ -248,20 +248,16 @@ async function hasOpenStuckBell(trx, estimateId) {
 async function raiseBell(item, conn = db) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const { action, why } = composeWords(item);
-  const write = async (trx = null) => {
-    if (trx && await hasOpenStuckBell(trx, item.estimateId)) return null;
+  return conn.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [ESTIMATE_BOOKING_BELL_LOCK(item.estimateId)]);
+    if (await hasOpenStuckBell(trx, item.estimateId)) return null;
     const result = await raiseAdminAlert('alert', {
       area: 'Customers', action, why, severity: 'needs-you', link: linkFor(item), subject: subjectFor(item),
       doneWhen: 'customer_answered', who: 'person',
       ...require('./alert-call-button').callButtonField({ customerId: item.customerId, ...(item.phone ? { estimateId: item.estimateId } : {}) }),
-    }, { bell: true, dedupeKey: item.key, metadata: bellMetadata(item), ...(trx ? { trx } : {}) });
+    }, { bell: true, dedupeKey: item.key, metadata: bellMetadata(item), trx });
     if (!result?.id || result.suppressed) return null;
     return { id: result.id, isNew: result.deduped === false, why, action };
-  };
-  if (typeof conn?.transaction !== 'function') return write(null);
-  return conn.transaction(async (trx) => {
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [ESTIMATE_BOOKING_BELL_LOCK(item.estimateId)]);
-    return write(trx);
   });
 }
 

@@ -48,6 +48,7 @@ function fakeTrx({ openAlertIds = [], updateReturns = [] } = {}) {
   });
   trx.fn = { now: jest.fn(() => 'NOW()') };
   trx.raw = jest.fn((sql, bindings) => ({ __raw: sql, bindings }));
+  trx.transaction = jest.fn(async (fn) => fn(trx));
   return { trx, where, whereNull, whereRaw, update, returning, selectForOpenAlerts };
 }
 

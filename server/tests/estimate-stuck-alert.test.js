@@ -53,7 +53,11 @@ let tables;
 function chain(table) {
   const wheres = [];
   const q = {
-    where: jest.fn((w) => { wheres.push(w); return q; }),
+    where: jest.fn((w) => {
+      if (typeof w === 'function') w({ whereNull: () => ({ orWhereRaw: () => q }) });
+      else wheres.push(w);
+      return q;
+    }),
     whereIn: jest.fn(() => q),
     whereNull: jest.fn(() => q),
     whereRaw: jest.fn((sql, binds) => { wheres.push({ raw: sql, binds }); return q; }),
@@ -61,6 +65,7 @@ function chain(table) {
     limit: jest.fn(() => q),
     select: jest.fn(async () => (tables[table]?.select ? tables[table].select(wheres) : [])),
     first: jest.fn(async () => (tables[table]?.first ? tables[table].first(wheres) : undefined)),
+    update: jest.fn(async () => 0),
   };
   return q;
 }
@@ -76,6 +81,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   tables = { estimates: estimateRow(OPEN_ROW) };
   db.mockImplementation((table) => chain(table));
+  db.raw = jest.fn(async () => {});
+  db.transaction = jest.fn(async (fn) => fn(db));
   alertEpisodesLive.mockReturnValue(true);
   shouldRecord.mockReturnValue(true);
   bellPolicy.isBellPolicyEnabled.mockReturnValue(true);

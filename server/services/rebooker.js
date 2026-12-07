@@ -5214,13 +5214,12 @@ class SmartRebooker {
       // re-assigned (same date and window) keeps its flagged row.
       const notClosedOut = require('./not-closed-out');
       const slotOf = (r) => ({ date: r && r.scheduled_date, start: r && r.window_start, end: r && r.window_end });
-      const changedMoves = moveRows.filter((r) => notClosedOut.slotChanged(slotOf(r.before), slotOf(r.after)));
       await notClosedOut.resolveForServices({
-        serviceIds: changedMoves.map((r) => r.id),
+        serviceIds: moveRows.filter((r) => notClosedOut.slotChanged(slotOf(r.before), slotOf(r.after))).map((r) => r.id),
         resolution: 'rebooked', resolvedBy: initiatedBy, trx,
       });
       await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedules({
-        moves: changedMoves, resolvedBy: options.actorId, trx,
+        moves: moveRows, resolvedBy: options.actorId, trx,
       });
       const vacatedDays = new Map();
       for (const r of moveRows) {

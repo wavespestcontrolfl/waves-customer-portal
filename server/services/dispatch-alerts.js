@@ -212,9 +212,7 @@ function emitAlert(row) {
 }
 
 async function clearTrackingBells(t, rows) {
-  const ids = rows
-    .filter((row) => row?.payload?.source === 'no_show_detector' || OVERDUE_ALERT_TYPES.includes(row?.type))
-    .map((row) => String(row.id));
+  const ids = rows.filter((row) => row?.payload?.source === 'no_show_detector').map((row) => String(row.id));
   if (ids.length) await require('./notification-service')._private.openToCloser(t('notifications').whereIn(t.raw("metadata->>'dispatch_alert_id'"), ids), 'dispatch')
     .update(require('./notification-service')._private.doneColumns({ by: 'dispatch', resolution: 'The dispatch alert was resolved', keepExisting: true, conn: t }));
 }
@@ -577,24 +575,34 @@ function isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now = ne
 }
 
 // Resolve open schedule-based overdue alerts (tech_late + unassigned_overdue) with auto: true when a
-// visit moves to a future date or future window today (owner ruling 2026-12-06). Promise-based
-// no_show_detector alerts stay owned by the detector until a replacement/withdrawn promise lands.
+// visit moves to a future date or future window today (owner ruling 2026-12-06). Runs inside a savepoint
+// (same pattern as not-closed-out.js) so a missing table or DB error never aborts the caller's move.
 async function autoResolveOverdueAlertsForReschedule({ jobId, newDate, newWindowStart, newWindowEnd, resolvedBy, trx, now = new Date() } = {}) {
   if (!jobId || !isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now })) return { resolved: 0 };
-  const openAlerts = await (trx || db)('dispatch_alerts')
-    .whereIn('type', OVERDUE_ALERT_TYPES).where({ job_id: jobId }).whereNull('resolved_at')
-    .whereRaw("COALESCE(payload->>'source', '') <> 'no_show_detector'")
-    .select('id');
-  let resolved = 0;
-  for (const { id } of openAlerts) {
-    if (await resolveAlert({ id, resolvedBy, trx, auto: true })) resolved += 1;
+  try {
+    let resolved = 0;
+    await (trx || db).transaction(async (sp) => {
+      const openAlerts = await sp('dispatch_alerts')
+        .whereIn('type', OVERDUE_ALERT_TYPES).where({ job_id: jobId }).whereNull('resolved_at')
+        .whereRaw("COALESCE(payload->>'source', '') <> 'no_show_detector'")
+        .select('id');
+      for (const { id } of openAlerts) {
+        if (await resolveAlert({ id, resolvedBy, trx: sp, auto: true })) resolved += 1;
+      }
+    });
+    return { resolved };
+  } catch (err) {
+    logger.warn(`[dispatch-alerts] reschedule overdue auto-resolve skipped for ${jobId}: ${err.message}`);
+    return { resolved: 0 };
   }
-  return { resolved };
 }
 
 async function autoResolveOverdueAlertsForReschedules({ moves = [], resolvedBy, trx, now = new Date() } = {}) {
+  const { slotChanged } = require('./not-closed-out');
+  const slotOf = (r) => ({ date: r?.scheduled_date, start: r?.window_start, end: r?.window_end });
   let resolved = 0;
   for (const move of moves) {
+    if (move?.before && !slotChanged(slotOf(move.before), slotOf(move.after))) continue;
     const out = await autoResolveOverdueAlertsForReschedule({
       jobId: move?.id, newDate: move?.after?.scheduled_date, newWindowStart: move?.after?.window_start, newWindowEnd: move?.after?.window_end, resolvedBy, trx, now,
     });

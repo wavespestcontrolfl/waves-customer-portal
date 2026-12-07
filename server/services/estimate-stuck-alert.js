@@ -187,22 +187,18 @@ async function closeSupersededCheckoutBell(trx, estimateId, now) {
 }
 
 async function raiseStuckCoordinated(estimate, composed, opts, now) {
-  const write = async (trx = null) => {
-    const callOpts = trx ? { ...opts, trx } : opts;
+  return db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [ESTIMATE_BOOKING_BELL_LOCK(estimate.id)]);
+    const callOpts = { ...opts, trx };
     const result = alertEpisodesLive()
       ? await episodes.raiseAdminAlertWithReopen(STUCK_CATEGORY, composed.headline, composed.why, {
         ...callOpts, link: composed.link, metadata: { ...composed.metadata, ...opts.metadata },
       })
       : await raiseAdminAlert(STUCK_CATEGORY, composed.spec, callOpts);
-    if (trx && result && !result.suppressed && result.done_at == null) {
+    if (result && !result.suppressed && result.done_at == null) {
       await closeSupersededCheckoutBell(trx, estimate.id, now);
     }
     return result;
-  };
-  if (typeof db.transaction !== 'function') return write(null);
-  return db.transaction(async (trx) => {
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [ESTIMATE_BOOKING_BELL_LOCK(estimate.id)]);
-    return write(trx);
   });
 }
 
