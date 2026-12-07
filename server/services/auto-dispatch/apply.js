@@ -1378,6 +1378,7 @@ function buildSingleMoveSpec(service, best, fresh, config) {
   };
   options.seriesPolicy = 'single';
   options.keepStatus = true;
+  if (config.rainTermOutdoorCheck === true) options.lockSourceDate = true;
   applyPlaceInRouteOptions(options, service, best, config);
   return { newWindow, options, techChanged };
 }

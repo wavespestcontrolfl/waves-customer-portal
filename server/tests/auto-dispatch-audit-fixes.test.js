@@ -570,6 +570,41 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     )).rejects.toMatchObject({ statusCode: 409, code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD' });
   });
 
+  test('rain-term move spec enables lockSourceDate and opposing moves acquire occupancy locks in identical canonical date order', async () => {
+    const { buildSingleMoveSpec } = require('../services/auto-dispatch/apply');
+    const { acquireOccupancyLocks } = require('../services/scheduling/occupancy');
+    const svc = {
+      id: 'svc-rain-1', status: 'pending', scheduled_date: '2026-12-10',
+      window_start: '11:00:00', window_end: '12:00:00', technician_id: 'tech-1',
+    };
+    const best = { date: '2026-12-11', start_time: '08:00', end_time: '09:00', technician_id: 'tech-1' };
+
+    const rainSpec = buildSingleMoveSpec(svc, best, svc, { rainTermOutdoorCheck: true });
+    const driveSpec = buildSingleMoveSpec(svc, best, svc, { rainTermOutdoorCheck: false });
+    expect(rainSpec.options.lockSourceDate).toBe(true);
+    expect(driveSpec.options.lockSourceDate).toBeUndefined();
+
+    // Two opposing transactions (Dec 10 -> Dec 11 vs Dec 11 -> Dec 10) must acquire date
+    // advisory locks in the exact same ascending order so they serialize without deadlocking.
+    const recordOrder = async (dates) => {
+      const order = [];
+      const fakeTrx = {
+        raw: async (_sql, bindings) => {
+          order.push(bindings[1]);
+          return { rows: [] };
+        },
+      };
+      await acquireOccupancyLocks(fakeTrx, dates);
+      return order;
+    };
+    const [txAOrder, txBOrder] = await Promise.all([
+      recordOrder(['2026-12-10', '2026-12-11']),
+      recordOrder(['2026-12-11', '2026-12-10']),
+    ]);
+    expect(txAOrder).toEqual(['occupancy:2026-12-10', 'occupancy:2026-12-11']);
+    expect(txBOrder).toEqual(['occupancy:2026-12-10', 'occupancy:2026-12-11']);
+  });
+
   test('aligns subject and body issue counts, demotes today/both-locked overlaps, and separates PROOFREADER_HOLD', async () => {
     const overlapToday = {
       scheduled_date: '2026-12-07', tech: 'TechA',

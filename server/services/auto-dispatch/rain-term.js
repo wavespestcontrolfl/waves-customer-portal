@@ -310,26 +310,41 @@ function drierOptions(candidates, {
     || String(a.slot.start_time).localeCompare(String(b.slot.start_time)));
 }
 
+function enrichSiblingGeo(row, service) {
+  return {
+    ...row,
+    customer_address_line1: service.customer_address_line1 ?? null,
+    customer_address_line2: service.customer_address_line2 ?? null,
+    customer_city: service.customer_city ?? null,
+    customer_state: service.customer_state ?? null,
+    customer_zip: service.customer_zip ?? null,
+    customer_latitude: service.customer_latitude ?? null,
+    customer_longitude: service.customer_longitude ?? null,
+  };
+}
+
 // Whether another active visit sits at the same house on the same date (ungrouped co-visit).
 // Checked across all technicians so single-visit rain moves never attempt to split a house
-// across two days. Read-only; fails closed (true) if the read throws.
+// across two days. Uses excludeHeld (omitting held_at) so GATE_VISIT_HOLD=off matches apply,
+// and enriches legacy siblings with customer coords. Read-only; fails closed (true) on error.
 async function hasSameHouseDatePartner(service, nowDate = new Date()) {
   const dateStr = toDateStr(service && service.scheduled_date);
   if (!service || service.customer_id == null || !dateStr) return false;
   try {
     const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
     const { hasSameHousePartner } = require('./placement-guards');
-    const rows = await db('scheduled_services')
+    const { excludeHeld } = require('../visit-hold');
+    const rows = await excludeHeld(db('scheduled_services')
       .where({ customer_id: service.customer_id, scheduled_date: dateStr })
       .whereNot('id', service.id)
-      .whereNull('held_at')
       .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES))
-      .where((q) => q.whereNull('reservation_expires_at').orWhere('reservation_expires_at', '>', nowDate))
+      .where((q) => q.whereNull('reservation_expires_at').orWhere('reservation_expires_at', '>', nowDate)), 'scheduled_services')
       .select(
-        'id', 'customer_id', 'property_id', 'status', 'held_at', 'lat', 'lng',
+        'id', 'customer_id', 'property_id', 'status', 'lat', 'lng',
         'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
       );
-    return hasSameHousePartner(service, rows);
+    const siblings = (rows || []).map((r) => enrichSiblingGeo(r, service));
+    return hasSameHousePartner(service, siblings);
   } catch {
     return true;
   }

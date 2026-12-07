@@ -1047,7 +1047,7 @@ describe('live mode (true)', () => {
 
     // 2. Multi-property customer with sibling at a DIFFERENT property on same date -> still eligible
     mockSameDayRows([{
-      id: 'v-other-prop', customer_id: 'cust-1', property_id: 'prop-B', status: 'pending', held_at: null,
+      id: 'v-other-prop', customer_id: 'cust-1', property_id: 'prop-B', status: 'pending',
       lat: 27.30, lng: -82.50,
     }]);
     const multiProp = visit({
@@ -1057,6 +1057,55 @@ describe('live mode (true)', () => {
     await rainTerm.note(state, { service: multiProp, prefs: {}, ctx: {}, guard: flexGuard(multiProp), evalResult: evMulti, run });
     expect(evMulti.audit.constraints.rain_term).toMatchObject({ reason: 'drier_date_found', would_move: true });
     expect(rainTerm.hasLiveCandidate(state, multiProp)).toBe(true);
+
+    // 2b. Legacy primary-address sibling lacking property_id and visit coords uses customer coords
+    // so a moving visit at a distinct stamped property stays movable instead of false-positive grouping.
+    mockSameDayRows([{
+      id: 'v-legacy-primary', customer_id: 'cust-1', property_id: null, status: 'pending',
+      lat: null, lng: null, service_address_line1: null,
+    }]);
+    const stampedSecondProp = visit({
+      id: 'v-second-prop', customer_id: 'cust-1', property_id: null, visit_id: null,
+      lat: 27.30, lng: -82.50, service_address_line1: '900 Second St',
+      customer_address_line1: '100 Primary St', customer_latitude: 27.45, customer_longitude: -82.40,
+    });
+    const evLegacy = freshEval();
+    await rainTerm.note(state, { service: stampedSecondProp, prefs: {}, ctx: {}, guard: flexGuard(stampedSecondProp), evalResult: evLegacy, run });
+    expect(evLegacy.audit.constraints.rain_term).toMatchObject({ reason: 'drier_date_found', would_move: true });
+    expect(rainTerm.hasLiveCandidate(state, stampedSecondProp)).toBe(true);
+
+    // 2c. GATE_VISIT_HOLD=off honors excludeHeld (no whereNull('held_at') filter; held_at omitted from select)
+    const prevHoldGate = process.env.GATE_VISIT_HOLD;
+    process.env.GATE_VISIT_HOLD = 'false';
+    const seenWhereNull = [];
+    const seenSelects = [];
+    try {
+      db.mockImplementation(() => {
+        const chain = {
+          where: (arg) => {
+            if (typeof arg === 'function') arg({ whereNull: () => ({ orWhereNotIn: () => {}, orWhere: () => {} }) });
+            return chain;
+          },
+          whereNot: () => chain,
+          whereNull: (col) => { seenWhereNull.push(col); return chain; },
+          select: async (...cols) => {
+            seenSelects.push(cols);
+            return [{ id: 'v-unheld-gate-off', customer_id: 'cust-1', property_id: 'prop-A', status: 'pending', lat: 27.45, lng: -82.40 }];
+          },
+        };
+        return chain;
+      });
+      const gateOffSvc = visit({ id: 'v-hold-off', customer_id: 'cust-1', property_id: 'prop-A', visit_id: null, lat: 27.45, lng: -82.40 });
+      const evHoldOff = freshEval();
+      await rainTerm.note(state, { service: gateOffSvc, prefs: {}, ctx: {}, guard: flexGuard(gateOffSvc), evalResult: evHoldOff, run });
+      expect(seenWhereNull).not.toContain('scheduled_services.held_at');
+      expect(seenWhereNull).not.toContain('held_at');
+      expect(seenSelects[0]).not.toContain('held_at');
+      expect(evHoldOff.audit.constraints.rain_term).toMatchObject({ reason: 'grouped_unverified', would_move: false });
+    } finally {
+      if (prevHoldGate === undefined) delete process.env.GATE_VISIT_HOLD;
+      else process.env.GATE_VISIT_HOLD = prevHoldGate;
+    }
 
     // 3. DB read error on same-house check -> fails closed (never queued)
     db.mockImplementation(() => { throw new Error('db read timeout'); });

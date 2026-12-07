@@ -87,6 +87,17 @@ const { clearTechCurrentJob } = require('./tech-status');
 const { shiftCallFollowUpsForParentMove, planCallFollowUpShift } = require('./call-booking-catalog');
 const { findConflictingVisits, acquireOccupancyLock, acquireOccupancyLocks, techScopedConfirmActive } = require('./scheduling/occupancy');
 const { lockTechDays } = require('./scheduling/tech-day-lock');
+
+// Single-move occupancy lock: default locks only the destination date; when
+// options.lockSourceDate is set (e.g. rain-term cross-tech same-house guard),
+// acquire both source and destination date locks in canonical sorted order so
+// concurrent bookings on the source day serialize cleanly with zero deadlock.
+async function acquireMoveOccupancyLocks(trx, options, originalDate, newDateStr) {
+  if (options && options.lockSourceDate === true) {
+    return acquireOccupancyLocks(trx, [dateOnly(originalDate), newDateStr]);
+  }
+  return acquireOccupancyLock(trx, newDateStr);
+}
 const { resolveStopCoords } = require('./scheduling/travel-gap');
 const { arrivalWindowRoutingEnabled, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, placeMovedVisit } = require('./scheduling/arrival-route');
 const { clearLoneSourceDayRouteOrder } = require('./scheduling/lone-route-order');
@@ -2675,7 +2686,7 @@ class SmartRebooker {
         // single path, the series path, and the zone-null confirm all acquire
         // date-occupancy -> tech in one order (no deadlock inversion). See the
         // ORDERING CONTRACT in scheduling/occupancy.js.
-        await acquireOccupancyLock(trx, newDateStr);
+        await acquireMoveOccupancyLocks(trx, options, originalDate, newDateStr);
         // Fence both the kept route and unassigned capacity against U↔T
         // assignment changes. The helper dedupes a techless target.
         await lockTechDays(trx, [
