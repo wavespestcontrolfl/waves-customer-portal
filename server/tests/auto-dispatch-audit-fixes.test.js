@@ -429,5 +429,145 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(splitSql).toMatch(/mid\.property_id\s*<>\s*b\.property_id/);
     expect(splitSql).toMatch(/ABS\(a\.lat::float\s*-\s*mid\.lat::float\)\s*>=\s*1e-5/);
     expect(splitSql).toMatch(/ABS\(b\.lat::float\s*-\s*mid\.lat::float\)\s*>=\s*1e-5/);
+    const overlapSql = rawSqls.find((s) => s.includes('a.customer_id <> b.customer_id'));
+    expect(overlapSql).toMatch(/a\.auto_dispatch_locked\s+AS\s+locked_a/);
+    expect(overlapSql).toMatch(/b\.auto_dispatch_locked\s+AS\s+locked_b/);
+  });
+
+  test('renders rain moves and missing drive metrics without null-to-zero coercion', () => {
+    expect(nightlyAuditEmail._private.driveSavedMinutes({ route_metrics_snapshot: {} })).toEqual({
+      minutes: null, source: null, pairKey: null,
+    });
+    expect(nightlyAuditEmail._private.driveSavedMinutes({
+      scheduled_service_id: 'a',
+      constraints_checked: { two_way_swap: { partner_id: 'b', road_saving_minutes: null, net_saving_minutes: null } },
+    })).toEqual({ minutes: null, source: null, pairKey: 'swap:a:b' });
+
+    const composed = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-07',
+      run: { status: 'completed', total_evaluated: 109, total_skipped: 32, total_failed: 0 },
+      moves: [
+        {
+          first_name: 'Sample', last_name: 'RainA', city: 'ZoneNorth',
+          service_type: 'Every 6 Weeks Lawn Care Service',
+          reason_code: 'RAIN_TERM_MOVED',
+          old_scheduled_date: '2026-12-10', old_window_start: '11:00:00',
+          new_scheduled_date: '2026-12-11', new_window_start: '08:00:00',
+          route_metrics_snapshot: {},
+          constraints_checked: { rain_term: { wet_date: '2026-12-10', dry_date: '2026-12-11' } },
+        },
+        {
+          first_name: 'Sample', last_name: 'DriveB', city: 'ZoneNorth',
+          service_type: 'Every 6 Weeks Lawn Care Service',
+          reason_code: 'CHANGE_APPLIED',
+          old_scheduled_date: '2027-01-06', old_window_start: '08:00:00',
+          new_scheduled_date: '2027-01-04', new_window_start: '11:00:00',
+          route_metrics_snapshot: { road: { saving_minutes: 52 } },
+        },
+        {
+          first_name: 'Sample', last_name: 'UntimedC', city: 'ZoneEast',
+          service_type: 'Every 6 Weeks Lawn Care Service',
+          reason_code: 'CHANGE_APPLIED',
+          old_scheduled_date: '2027-01-06', old_window_start: null,
+          new_scheduled_date: '2027-01-06', new_window_start: '12:00:00',
+          route_metrics_snapshot: { drive_saving_minutes: -1 },
+        },
+        {
+          first_name: 'Sample', last_name: 'NoMetricD', city: 'ZoneWest',
+          service_type: 'Quarterly Pest Control Service',
+          reason_code: 'CHANGE_APPLIED',
+          old_scheduled_date: '2027-01-05', old_window_start: '09:00:00',
+          new_scheduled_date: '2027-01-05', new_window_start: '10:00:00',
+          route_metrics_snapshot: {},
+        },
+      ],
+      failures: [],
+      proofreaderHolds: [],
+      unexpectedSms: [],
+      overlaps: [],
+      splitVisits: [],
+    });
+
+    expect(composed.netMin).toBe(51);
+    expect(composed.text).toContain('(rain move off wet 2026-12-10).');
+    expect(composed.text).toContain('(saves 52 road min).');
+    expect(composed.text).toContain('(untimed visit placed; adds 1 est min).');
+    expect(composed.text).toContain('(no drive figure).');
+    expect(composed.text).not.toContain('saves 0 est min');
+  });
+
+  test('aligns subject and body issue counts, demotes today/both-locked overlaps, and separates PROOFREADER_HOLD', async () => {
+    const overlapToday = {
+      scheduled_date: '2026-12-07', tech: 'TechA',
+      cust_a: 'Sample One', start_a: '10:00:00', locked_a: false,
+      cust_b: 'Sample Two', start_b: '10:00:00', locked_b: false,
+    };
+    const overlapBothLocked = {
+      scheduled_date: '2026-12-12', tech: 'TechA',
+      cust_a: 'Sample Three', start_a: '14:00:00', locked_a: true,
+      cust_b: 'Sample Four', start_b: '14:00:00', locked_b: true,
+    };
+    const overlapFutureActionable = {
+      scheduled_date: '2026-12-10', tech: 'TechA',
+      cust_a: 'Sample Five', start_a: '09:00:00', locked_a: false,
+      cust_b: 'Sample Six', start_b: '09:00:00', locked_b: true,
+    };
+    const ruleHold = {
+      first_name: 'Sample', last_name: 'RuleHold', city: 'ZoneA',
+      old_scheduled_date: '2026-12-10', reason_code: 'PROOFREADER_HOLD',
+      constraints_checked: { proofreader: { why: 'quoted_statement' } },
+    };
+    const unsureHold = {
+      first_name: 'Sample', last_name: 'UnsureHold', city: 'ZoneB',
+      old_scheduled_date: '2026-12-11', reason_code: 'PROOFREADER_UNSURE',
+      constraints_checked: { proofreader: { why: 'record_unreadable' } },
+    };
+
+    const composed = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-07',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 10, total_failed: 0 },
+      moves: [],
+      failures: [],
+      proofreaderHolds: [ruleHold, unsureHold],
+      unexpectedSms: [],
+      overlaps: [overlapToday, overlapBothLocked, overlapFutureActionable],
+      splitVisits: [],
+    });
+
+    expect(composed.issueCount).toBe(2);
+    expect(composed.highCount).toBe(1);
+    expect(composed.subject).toBe('FIX: Auto-Dispatch Audit (2026-12-07) — 2 issues, 0 moves');
+    expect(composed.text).toContain('Bugs & Issues (2):');
+    expect(composed.text).toContain('Today / Staff-Locked Overlaps — Needs Person (2):');
+    expect(composed.text).toContain('(today — needs person)');
+    expect(composed.text).toContain('(staff-locked — needs person)');
+    expect(composed.text).toContain('Protected / Held by Proofreader (1):');
+    expect(composed.text).toContain('Proofreader held (rule) Sample RuleHold');
+    expect(composed.text).toContain('[LOW] Proofreader held (unsure) Sample UnsureHold');
+    expect(composed.text).toContain('[HIGH] Same-tech overlap on 2026-12-10');
+
+    // When only today/both-locked overlaps and PROOFREADER_HOLD exist: no FIX: subject and no admin alert
+    const alerts = [];
+    const quiet = await nightlyAuditEmail.runAutoDispatchAuditEmail({
+      nowDate: new Date('2026-12-07T09:25:00Z'),
+      alreadySentToday: async () => false,
+      loadData: async () => ({
+        todayEt: '2026-12-07',
+        run: { status: 'completed', total_evaluated: 50, total_skipped: 10, total_failed: 0 },
+        moves: [],
+        failures: [],
+        proofreaderHolds: [ruleHold],
+        unexpectedSms: [],
+        overlaps: [overlapToday, overlapBothLocked],
+        splitVisits: [],
+      }),
+      sendgrid: { isConfigured: () => true, sendOne: async () => {} },
+      raiseAdminAlert: async (...args) => { alerts.push(args); },
+      stampSentToday: async () => {},
+    });
+    expect(quiet.issueCount).toBe(0);
+    expect(quiet.highCount).toBe(0);
+    expect(quiet.subject).not.toMatch(/^FIX:/);
+    expect(alerts).toHaveLength(0);
   });
 });

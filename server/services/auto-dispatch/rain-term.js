@@ -310,21 +310,48 @@ function drierOptions(candidates, {
     || String(a.slot.start_time).localeCompare(String(b.slot.start_time)));
 }
 
-// Whether other live rows move with this visit (its shared stop). A shadow never runs the
-// grouped-move guard (apply.js previewGroupMove): that guard writes, and it does not read
-// sibling occupancy. A grouped visit's slot is recorded unverified instead. Read-only; an
-// unreadable group reads as grouped (fail closed).
-async function movesWithOthers(service) {
-  if (!service.visit_id) return false;
+// Whether another active visit sits at the same house on the same date (ungrouped co-visit).
+// Checked across all technicians so single-visit rain moves never attempt to split a house
+// across two days. Read-only; fails closed (true) if the read throws.
+async function hasSameHouseDatePartner(service, nowDate = new Date()) {
+  const dateStr = toDateStr(service && service.scheduled_date);
+  if (!service || service.customer_id == null || !dateStr) return false;
   try {
     const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
-    const other = await db('scheduled_services').where({ visit_id: service.visit_id }).whereNot('id', service.id)
+    const { hasSameHousePartner } = require('./placement-guards');
+    const rows = await db('scheduled_services')
+      .where({ customer_id: service.customer_id, scheduled_date: dateStr })
+      .whereNot('id', service.id)
+      .whereNull('held_at')
       .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES))
-      .first('id');
-    return !!other;
+      .where((q) => q.whereNull('reservation_expires_at').orWhere('reservation_expires_at', '>', nowDate))
+      .select(
+        'id', 'customer_id', 'property_id', 'status', 'held_at', 'lat', 'lng',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+      );
+    return hasSameHousePartner(service, rows);
   } catch {
     return true;
   }
+}
+
+// Whether other live rows move with this visit (its shared stop) or share the same house on
+// the same date (ungrouped co-visit). A shadow never runs the grouped-move guard (apply.js
+// previewGroupMove): that guard writes, and it does not read sibling occupancy. A grouped or
+// same-house co-visit's slot is recorded unverified instead. Read-only; fails closed.
+async function movesWithOthers(service, nowDate = new Date()) {
+  if (service.visit_id) {
+    try {
+      const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
+      const other = await db('scheduled_services').where({ visit_id: service.visit_id }).whereNot('id', service.id)
+        .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES))
+        .first('id');
+      if (other) return true;
+    } catch {
+      return true;
+    }
+  }
+  return hasSameHouseDatePartner(service, nowDate);
 }
 
 // Audit fields only are rounded; every comparison and sort above reads full-precision values.
@@ -540,13 +567,16 @@ async function judge(args, state, lead) {
   if (state.partial.has(`${area}|${date}`)) base.current.partial_forecast = true;
   if (wet * trustFor(lead) < WET_SCORE) return { row: { ...base, reason: REASONS.DRY }, bestSlot: null, candidateSlots: [], use73h: false };
   if (!(await isOutdoor(service))) return { row: { ...base, reason: REASONS.INDOOR }, bestSlot: null, candidateSlots: [], use73h: false };
-  return searchVerdict(args, state, base, area, await movesWithOthers(service));
+  return searchVerdict(args, state, base, area, await movesWithOthers(service, args.run && args.run.nowDate));
 }
+
+const PAIRED_KEEP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
 
 function queueLiveCandidate(state, args, row, bestSlot, { candidateSlots = [], use73h = false } = {}) {
   const eligible = use73h ? row.would_move_73h : row.would_move;
   if (state.mode !== MODE_LIVE || !bestSlot || !eligible) return;
   if (args.evalResult.kind !== 'no_change' || args.evalResult.conflict) return;
+  if (PAIRED_KEEP_REASONS.has(args.evalResult.reason_code)) return;
   state.liveCandidates.set(String(args.service.id), {
     service: args.service,
     prefs: args.prefs,
@@ -757,7 +787,9 @@ async function logLiveApplied(entry, state, run, helpers, result, checked) {
     },
     newPlacement: rainPlacementFor(entry.service, entry.bestSlot, result.post_status || entry.service.status),
     prefsSnapshot: entry.evalResult.audit && entry.evalResult.audit.prefsSnapshot,
-    constraints: rainConstraints(entry, { applied: true, apply_status: 'applied' }, checked),
+    constraints: rainConstraints(entry, {
+      applied: true, apply_status: 'applied', wet_date: fromDate, dry_date: toDate,
+    }, checked),
     appliedBy: 'auto_dispatch',
   });
 }
@@ -900,5 +932,5 @@ async function finish(state, run) {
 
 module.exports = {
   start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf,
-  _test: { drierOptions, dayReading }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, REASONS,
+  _test: { drierOptions, dayReading, hasSameHouseDatePartner }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, REASONS,
 };

@@ -1001,9 +1001,78 @@ describe('live mode (true)', () => {
       expect(helpers.applyMove).toHaveBeenCalledTimes(1);
       expect(helpers.applyMove.mock.calls[0][0].use73h).toBe(true);
       expect(helpers.applyMove.mock.calls[0][1].date).toBe('2026-11-30');
+      expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+        reason_code: 'RAIN_TERM_MOVED',
+        constraints: expect.objectContaining({
+          rain_term: expect.objectContaining({ wet_date: '2026-11-29', dry_date: '2026-11-30' }),
+        }),
+      }));
+      expect(helpers.logDecision.mock.calls[0][1].routeMetrics).toBeUndefined();
     } finally {
       delete process.env.GATE_AUTO_DISPATCH_RAIN_TERM_73H;
     }
+  });
+
+  test('never queues ungrouped same-house co-visits (even cross-tech) while keeping different-property visits movable', async () => {
+    const { state } = await liveStateWith();
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
+
+    const mockSameDayRows = (rows) => {
+      db.mockImplementation(() => {
+        const chain = {
+          where: (arg) => {
+            if (typeof arg === 'function') arg({ whereNull: () => ({ orWhereNotIn: () => {}, orWhere: () => {} }) });
+            return chain;
+          },
+          whereNot: () => chain,
+          whereNull: () => chain,
+          select: async () => rows,
+        };
+        return chain;
+      });
+    };
+
+    // 1. Ungrouped same-house sibling on same date (even assigned to another tech) -> grouped_unverified, not queued
+    mockSameDayRows([{
+      id: 'v-sib-house', customer_id: 'cust-1', property_id: 'prop-A', status: 'pending', held_at: null,
+      lat: 27.45, lng: -82.40, technician_id: 't2',
+    }]);
+    const coVisit = visit({
+      id: 'v-co-1', customer_id: 'cust-1', property_id: 'prop-A', visit_id: null, lat: 27.45, lng: -82.40,
+    });
+    const evCo = freshEval();
+    await rainTerm.note(state, { service: coVisit, prefs: {}, ctx: {}, guard: flexGuard(coVisit), evalResult: evCo, run });
+    expect(evCo.audit.constraints.rain_term).toMatchObject({ reason: 'grouped_unverified', would_move: false });
+    expect(rainTerm.hasLiveCandidate(state, coVisit)).toBe(false);
+
+    // 2. Multi-property customer with sibling at a DIFFERENT property on same date -> still eligible
+    mockSameDayRows([{
+      id: 'v-other-prop', customer_id: 'cust-1', property_id: 'prop-B', status: 'pending', held_at: null,
+      lat: 27.30, lng: -82.50,
+    }]);
+    const multiProp = visit({
+      id: 'v-multi-1', customer_id: 'cust-1', property_id: 'prop-A', visit_id: null, lat: 27.45, lng: -82.40,
+    });
+    const evMulti = freshEval();
+    await rainTerm.note(state, { service: multiProp, prefs: {}, ctx: {}, guard: flexGuard(multiProp), evalResult: evMulti, run });
+    expect(evMulti.audit.constraints.rain_term).toMatchObject({ reason: 'drier_date_found', would_move: true });
+    expect(rainTerm.hasLiveCandidate(state, multiProp)).toBe(true);
+
+    // 3. DB read error on same-house check -> fails closed (never queued)
+    db.mockImplementation(() => { throw new Error('db read timeout'); });
+    const errSvc = visit({ id: 'v-err-1', customer_id: 'cust-1', property_id: 'prop-A', visit_id: null });
+    const evErr = freshEval();
+    await rainTerm.note(state, { service: errSvc, prefs: {}, ctx: {}, guard: flexGuard(errSvc), evalResult: evErr, run });
+    expect(evErr.audit.constraints.rain_term.reason).toBe('grouped_unverified');
+    expect(rainTerm.hasLiveCandidate(state, errSvc)).toBe(false);
+
+    // 4. Pass-1 paired keep reasons never queue into liveCandidates even with no DB rows
+    mockSameDayRows([]);
+    const keptSvc = visit({ id: 'v-kept-1', customer_id: 'cust-2', property_id: 'prop-C', visit_id: null });
+    const evKept = { ...freshEval(), reason_code: 'NEARBY_MULTI_PROPERTY_PAIR_KEPT' };
+    await rainTerm.note(state, { service: keptSvc, prefs: {}, ctx: {}, guard: flexGuard(keptSvc), evalResult: evKept, run });
+    expect(rainTerm.hasLiveCandidate(state, keptSvc)).toBe(false);
+    db.mockReset();
   });
 });
 
