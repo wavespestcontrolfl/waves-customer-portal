@@ -34,17 +34,11 @@ const ADMIN_SHARED_CODE_MAP = Object.freeze({
   debit_not_authorized: 'Bank rejected ACH debit as unauthorized.', processing_error: 'Payment processor error; retry the charge.',
 });
 
-function cleanCode(value) {
-  return String(value || '').trim().toLowerCase();
-}
-
-function lookupReason(map, key) {
-  return key && Object.hasOwn(map, key) ? map[key] : null;
-}
-
-function formatUnknown(prefix, code) {
-  return `${prefix} (${code.replace(/_/g, ' ')}).`;
-}
+const ADMIN_NON_CARD_CODE_MAP = Object.freeze({ ...ADMIN_STRIPE_REASON_MAP, ...ADMIN_SHARED_CODE_MAP });
+const cleanCode = (value) => String(value || '').trim().toLowerCase();
+const stripeField = (err, field) => cleanCode((err && err[field]) || (err && err.raw && err.raw[field]));
+const lookupReason = (map, key) => (key && Object.hasOwn(map, key) ? map[key] : null);
+const formatUnknown = (prefix, code) => `${prefix} (${code.replace(/_/g, ' ')}).`;
 
 function inferPaymentMethodType(err, paymentIntent) {
   const direct = cleanCode(err?.payment_method?.type || err?.payment_method_type);
@@ -53,10 +47,9 @@ function inferPaymentMethodType(err, paymentIntent) {
   return Array.isArray(types) && types.length === 1 ? cleanCode(types[0]) : '';
 }
 
-function adminStripeFailureReason(err, paymentIntent = null) {
-  const raw = err?.raw;
-  const declineCode = cleanCode(err?.decline_code || raw?.decline_code);
-  const code = cleanCode(err?.code || raw?.code);
+function adminStripeFailureReason(err, paymentIntent) {
+  const declineCode = stripeField(err, 'decline_code');
+  const code = stripeField(err, 'code');
   const pmType = inferPaymentMethodType(err, paymentIntent);
   if (pmType === 'us_bank_account') {
     const key = declineCode || code;
@@ -66,11 +59,9 @@ function adminStripeFailureReason(err, paymentIntent = null) {
   if (declineCode) {
     return lookupReason(ADMIN_STRIPE_REASON_MAP, declineCode) || formatUnknown('Card declined', declineCode);
   }
-  if (code) {
-    const shared = pmType !== 'card' ? lookupReason(ADMIN_SHARED_CODE_MAP, code) : null;
-    return shared || lookupReason(ADMIN_STRIPE_REASON_MAP, code) || formatUnknown('Payment declined', code);
-  }
-  return 'Payment could not be completed.';
+  if (!code) return 'Payment could not be completed.';
+  const map = pmType === 'card' ? ADMIN_STRIPE_REASON_MAP : ADMIN_NON_CARD_CODE_MAP;
+  return lookupReason(map, code) || formatUnknown('Payment declined', code);
 }
 
 module.exports = { adminStripeFailureReason, ADMIN_STRIPE_REASON_MAP, ADMIN_ACH_REASON_MAP };

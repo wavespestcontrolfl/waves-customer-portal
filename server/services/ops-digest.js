@@ -105,26 +105,17 @@ function isActivityOnlyDigest({ summary = null, detail = null, newCount } = {}) 
   return false;
 }
 
-function digestRowFields({ subject, text = null, html = null, headline = null, summary = null, audience = null, newCount } = {}) {
+function digestRowFields({ subject, text, html, headline, summary, audience, newCount } = {}) {
   const kind = deriveKind(subject);
   const resolvedAudience = audience || defaultAudienceFor(kind);
   const title = headline ? truncateAtWord(String(headline), MAX_HEADLINE_CHARS) : fallbackHeadline(subject);
   const body = summary ? String(summary) : null;
   const detail = String(text || htmlToText(html) || '');
-  const activityOnly = resolvedAudience !== 'owner'
-    || isActivityOnlyDigest({ summary: body, detail, title, newCount });
-  return {
-    title,
-    body,
-    detail,
-    kind,
-    audience: resolvedAudience,
-    feed: activityOnly ? 'activity' : null,
-    activityOnly,
-    ownerQuietMeta: resolvedAudience === 'owner'
-      ? { quiet: activityOnly, ...(activityOnly ? { forcedActivityOnly: true } : {}) }
-      : {},
-  };
+  const activityOnly = resolvedAudience !== 'owner' || isActivityOnlyDigest({ summary: body, detail, newCount });
+  const ownerQuietMeta = resolvedAudience !== 'owner'
+    ? {}
+    : (activityOnly ? { quiet: true, forcedActivityOnly: true } : { quiet: false });
+  return { title, body, detail, kind, audience: resolvedAudience, feed: activityOnly ? 'activity' : null, activityOnly, ownerQuietMeta };
 }
 
 // Ring-only-on-change (admin-alerts-ring scope, owner ruling 2026-09-28,

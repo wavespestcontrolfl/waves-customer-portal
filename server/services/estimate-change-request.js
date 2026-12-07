@@ -114,28 +114,33 @@ function isSoftExitEligible(estimate) {
 }
 
 function formatOfficeRequestCopy({ estimate, customer, callback, topicKeys, cleanNote }) {
-  const estimateLabel = String(estimate.estimate_slug || estimate.estimate_number || '').trim() || null;
-  const customerName = [customer?.first_name, customer?.last_name].filter(Boolean).join(' ').trim()
-    || String(estimate.customer_name || '').trim();
+  const estimateLabel = String(estimate.estimate_slug || estimate.estimate_number || '').trim();
+  const { first_name: first, last_name: last } = customer || {};
+  const customerName = [first, last].filter(Boolean).join(' ').trim() || String(estimate.customer_name || '').trim();
   const estimatePhrase = estimateLabel ? `estimate ${estimateLabel}` : 'their estimate';
-  const topicLabels = topicKeys.map((k) => CHANGE_REQUEST_TOPICS[k]);
-  const prefix = callback ? 'Call requested' : 'Change request';
-  const subject = customerName
-    ? `${prefix} ${callback ? 'by' : 'from'} ${customerName}${estimateLabel ? ` (${estimateLabel})` : ''}`
-    : (estimateLabel ? `${prefix} on estimate #${estimateLabel}` : `${prefix} on estimate`);
   const whoLabel = customerName || 'Customer';
-  const description = callback
-    ? `${whoLabel} requested a phone call about ${estimatePhrase}. Call the contact linked to this estimate; no booking or price change was requested.`
-    : [
+  const [prefix, prep] = callback ? ['Call requested', 'by'] : ['Change request', 'from'];
+  const fallbackSubject = estimateLabel ? `${prefix} on estimate #${estimateLabel}` : `${prefix} on estimate`;
+  const subject = customerName ? `${prefix} ${prep} ${customerName}${estimateLabel ? ` (${estimateLabel})` : ''}` : fallbackSubject;
+  if (callback) {
+    return {
+      subject,
+      description: `${whoLabel} requested a phone call about ${estimatePhrase}. Call the contact linked to this estimate; no booking or price change was requested.`,
+      buttons: require('./alert-call-button').callButtons({ customerId: customer.id, estimateId: estimate.id }),
+    };
+  }
+  const topicLabels = topicKeys.map((k) => CHANGE_REQUEST_TOPICS[k]);
+  const aboutLine = topicLabels.length ? `About: ${topicLabels.join('; ')}.` : null;
+  return {
+    subject,
+    description: [
       `${whoLabel} asked for a change to ${estimatePhrase} before deciding.`,
-      topicLabels.length ? `About: ${topicLabels.join('; ')}.` : null,
+      aboutLine,
       `Customer note: ${cleanNote}`,
       'Send a revised estimate; the sent estimate stays as-is until then and still expires on its normal date.',
-    ].filter(Boolean).join(' ');
-  const buttons = callback
-    ? require('./alert-call-button').callButtons({ customerId: customer.id, estimateId: estimate.id })
-    : null;
-  return { subject, description, buttons };
+    ].filter(Boolean).join(' '),
+    buttons: null,
+  };
 }
 
 function notFound() {

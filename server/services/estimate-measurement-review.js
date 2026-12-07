@@ -369,22 +369,22 @@ const NOTIFY_LEASE_MS = 10 * 60 * 1000;
 function dedupedOutcome(existingRow, estimateId, nowMs = Date.now()) {
   let revision = null;
   try {
-    revision = typeof existingRow.pricing_revision === 'string'
-      ? JSON.parse(existingRow.pricing_revision)
-      : (existingRow.pricing_revision || null);
+    const rawRev = existingRow.pricing_revision;
+    revision = typeof rawRev === 'string' ? JSON.parse(rawRev) : rawRev;
   } catch { revision = null; }
-  if (revision?.notifiedAt) return { success: true, deduped: true };
+  if (!revision) revision = {};
+  if (revision.notifiedAt) return { success: true, deduped: true };
   // A FRESH lease means another sender is mid-flight — don't double-arm. A
   // stale lease means that sender died between claim and send (codex #3376
   // P1: a permanent claim would lose the workflow's only handoff forever);
   // the lease expiring re-arms delivery on the next customer retry.
-  const leaseAt = Date.parse(revision?.notifyLeaseAt || '') || 0;
+  const leaseAt = Date.parse(revision.notifyLeaseAt) || 0;
   if (leaseAt && nowMs - leaseAt < NOTIFY_LEASE_MS) return { success: true, deduped: true };
   const isCallback = existingRow.requested_service === 'estimate_callback_request'
-    || revision?.type === 'estimate_callback_request';
-  const buttons = isCallback
-    ? require('./alert-call-button').callButtons({ customerId: existingRow.customer_id, estimateId })
-    : null;
+    || revision.type === 'estimate_callback_request';
+  const buttonField = isCallback
+    ? require('./alert-call-button').callButtonField({ customerId: existingRow.customer_id, estimateId })
+    : {};
   return {
     success: true,
     deduped: true,
@@ -394,7 +394,7 @@ function dedupedOutcome(existingRow, estimateId, nowMs = Date.now()) {
       customerId: existingRow.customer_id,
       estimateId,
       requestId: existingRow.id,
-      ...(buttons ? { buttons } : {}),
+      ...buttonField,
     },
   };
 }

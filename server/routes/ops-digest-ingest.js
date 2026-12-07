@@ -304,10 +304,21 @@ function validateMetadata(raw) {
 }
 
 function ingestRingOptions({ resolvedAudience, count, newCount, itemKeys, itemSetHash, forceActivityOnly }) {
-  if (resolvedAudience !== 'owner') return {};
+  const countMeta = {
+    ...(Number.isFinite(count) ? { count } : {}),
+    ...(Number.isFinite(newCount) ? { newCount } : {}),
+  };
+  const ownerQuietMeta = (quiet) => (resolvedAudience === 'owner'
+    ? { feed: quiet ? 'activity' : null, quiet, ...(forceActivityOnly ? { forcedActivityOnly: true } : {}) }
+    : { feed: 'activity' });
+  if (resolvedAudience !== 'owner') return { ringOpt: {}, countMeta, ownerQuietMeta };
   return {
-    ringOnRefresh: ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, forceActivityOnly }),
-    ...(forceActivityOnly ? { forceActivityFeed: true } : {}),
+    ringOpt: {
+      ringOnRefresh: ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, forceActivityOnly }),
+      ...(forceActivityOnly ? { forceActivityFeed: true } : {}),
+    },
+    countMeta,
+    ownerQuietMeta,
   };
 }
 
@@ -351,7 +362,7 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
   const itemSetHash = itemSetHashFor(itemIds);
   const itemKeysMeta = itemKeysMetaFor(itemIds, itemKeys, itemSetHash);
   const forceActivityOnly = isActivityOnlyDigest({ summary: bellBody, detail: text, newCount: resolvedNewCount });
-  const ringOnRefreshOpt = ingestRingOptions({
+  const { ringOpt: ringOnRefreshOpt, countMeta, ownerQuietMeta } = ingestRingOptions({
     resolvedAudience, count: resolvedCount, newCount: resolvedNewCount, itemKeys, itemSetHash, forceActivityOnly,
   });
   let outcome = null;
@@ -405,8 +416,7 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
           source: SOURCE,
           observedAt: effectiveObservedAt,
           alertClass,
-          ...(Number.isFinite(resolvedCount) ? { count: resolvedCount } : {}),
-          ...(Number.isFinite(resolvedNewCount) ? { newCount: resolvedNewCount } : {}),
+          ...countMeta,
           ...itemKeysMeta,
           // Written LAST and unconditionally: a check whose kind flips
           // between runs under the SAME dedupeKey must have notifyAdmin's
@@ -418,8 +428,7 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
           // can never shadow this either way. `quiet` is the same kind of
           // ring-decision output (see ops-digest.js's deliverOpsDigest for
           // why a refresh that doesn't ring drops both from its merge).
-          feed: resolvedAudience === 'owner' ? (quiet ? 'activity' : null) : 'activity',
-          ...(resolvedAudience === 'owner' ? { quiet, ...(forceActivityOnly ? { forcedActivityOnly: true } : {}) } : {}),
+          ...ownerQuietMeta(quiet),
           // Age baseline (admin-alerts-ring-v2 follow-up): findPriorRungRow's
           // 7-day window reads metadata.rungAt, not created_at. This only
           // takes effect on the FRESH-insert path (notifyAdmin's create()
