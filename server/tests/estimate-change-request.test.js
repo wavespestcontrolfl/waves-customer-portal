@@ -490,6 +490,27 @@ describe('the phone page on the estimate page asks', () => {
     expect(pushes()).toHaveLength(0);
   });
 
+  test('a retried callback submission after lease expiry keeps its Call button', async () => {
+    const custId = '11111111-1111-4111-8111-111111111111';
+    const estId = '22222222-2222-4222-8222-222222222222';
+    const estimate = { ...ESTIMATE_ROW, id: estId, customer_id: custId };
+    const dupeRow = {
+      id: 'req-cb-1',
+      requested_service: 'estimate_callback_request',
+      subject: 'Call requested by Pat Synthetic (EST-2026-1380)',
+      description: 'Pat Synthetic requested a phone call about estimate EST-2026-1380.',
+      customer_id: custId,
+      pricing_revision: { type: 'estimate_callback_request', notifyLeaseAt: '2026-11-01T00:00:00Z' },
+    };
+    await createEstimateOfficeRequest({ kind: 'callback', estimateToken: 'tok-1', database: mockDb({ estimate, dupeRow }), viewabilityCheck: viewable });
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    const notifyOpts = NotificationService.notifyAdmin.mock.calls[0][3];
+    expect(notifyOpts.metadata.buttons).toMatchObject({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: custId } })],
+    });
+  });
+
   test('a push that throws costs the request nothing', async () => {
     triggerNotification.mockRejectedValueOnce(new Error('push down'));
     await expect(createEstimateOfficeRequest({ estimateToken: 'tok-1', topics: ['price'], note: 'Lower it', database: mockDb(), viewabilityCheck: viewable }))

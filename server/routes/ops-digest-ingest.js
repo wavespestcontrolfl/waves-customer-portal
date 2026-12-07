@@ -303,6 +303,14 @@ function validateMetadata(raw) {
   return { value };
 }
 
+function ingestRingOptions({ resolvedAudience, count, newCount, itemKeys, itemSetHash, forceActivityOnly }) {
+  if (resolvedAudience !== 'owner') return {};
+  return {
+    ringOnRefresh: ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, forceActivityOnly }),
+    ...(forceActivityOnly ? { forceActivityFeed: true } : {}),
+  };
+}
+
 router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
   // Read at CALL time (both gates), same as the in-process senders: with
   // the lane off the caller keeps emailing — nothing is dropped silently.
@@ -343,9 +351,9 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
   const itemSetHash = itemSetHashFor(itemIds);
   const itemKeysMeta = itemKeysMetaFor(itemIds, itemKeys, itemSetHash);
   const forceActivityOnly = isActivityOnlyDigest({ summary: bellBody, detail: text, newCount: resolvedNewCount });
-  const ringOnRefreshOpt = resolvedAudience === 'owner'
-    ? { ringOnRefresh: ringOnRefreshFrom({ count: resolvedCount, newCount: resolvedNewCount, itemKeys, itemSetHash, forceActivityOnly }) }
-    : {};
+  const ringOnRefreshOpt = ingestRingOptions({
+    resolvedAudience, count: resolvedCount, newCount: resolvedNewCount, itemKeys, itemSetHash, forceActivityOnly,
+  });
   let outcome = null;
   try {
     // ONE transaction under the dedupe's advisory lock — the same lock

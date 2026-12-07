@@ -441,8 +441,8 @@ async function resolveRingOnRefresh(ringOnRefresh, existing, existingMeta) {
 //     (a FIX<->ACT flip under the SAME dedupeKey, gbp-sync-health). `feed`
 //     is left exactly as this emission composed it ('activity', its own
 //     value) — never forced.
-function mergeRefreshMetadata(existingMeta, metadata, shouldRing) {
-  const merged = mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing);
+function mergeRefreshMetadata(existingMeta, metadata, shouldRing, opts = {}) {
+  const merged = mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing, opts);
   if (!metadata.claudeQueue) {
     if (!existingMeta.claudeQueue) return merged;
     // The standing row was routed to Claude's queue, and this emission is not (a reminder that became an owner
@@ -468,7 +468,7 @@ function mergeRefreshMetadata(existingMeta, metadata, shouldRing) {
     : rest;
 }
 
-function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing) {
+function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing, { forceActivityFeed = false } = {}) {
   if (shouldRing) {
     // A ringing refresh clears the done fields (below), so a relevance
     // retirement stamp on the row is stale: dropped, or the sweep would never
@@ -493,7 +493,9 @@ function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing) {
   const { rungAt: _incomingRungAt, ...metadataNoRungAt } = metadata;
   const audienceFlipped = Object.prototype.hasOwnProperty.call(metadataNoRungAt, 'audience')
     && (existingMeta.audience ?? null) !== (metadataNoRungAt.audience ?? null);
-  if (audienceFlipped) return { ...existingMeta, ...metadataNoRungAt };
+  if (audienceFlipped || (forceActivityFeed && metadataNoRungAt.feed === 'activity')) {
+    return { ...existingMeta, ...metadataNoRungAt };
+  }
   const { feed: _feed, quiet: _quiet, ...rest } = metadataNoRungAt;
   return { ...existingMeta, ...rest };
 }
@@ -562,7 +564,7 @@ const entersBellFromActivity = (existingMeta, useMeta) => Boolean(useMeta.claude
 // write would otherwise take the new content onto a closed row and leave no open bell; with no row written it
 // returns null and the caller inserts a fresh one, as it does when no standing row exists.
 async function refreshStandingRow(trx, ctx) {
-  const { adjusted, ringOnRefresh, bumpOnRefresh, refreshOnlyOpen } = ctx;
+  const { adjusted, ringOnRefresh, bumpOnRefresh, refreshOnlyOpen, forceActivityFeed } = ctx;
   const row = refreshOnlyOpen ? await lockOpenStandingRow(trx, ctx.existing, ctx.emissionMeta) : ctx;
   if (!row) return null;
   const { existing, existingMeta, useMeta } = row;
@@ -574,16 +576,23 @@ async function refreshStandingRow(trx, ctx) {
   // Likewise a row that leaves Claude's queue for the bell is news to the owner: it rings back in,
   // unless the emission itself asked for a quiet refresh.
   const leftClaudeQueue = Boolean(existingMeta.claudeQueue) && !useMeta.claudeQueue;
-  const shouldRing = adjusted?.quiet ? false : (enteredOwner || leftClaudeQueue || entersBellFromActivity(existingMeta, useMeta) || await resolveRingOnRefresh(ringOnRefresh, existing, existingMeta));
-  const mergedMetadata = mergeRefreshMetadata(existingMeta, useMeta, shouldRing);
+  const shouldRing = (adjusted?.quiet || forceActivityFeed) ? false : (enteredOwner || leftClaudeQueue || entersBellFromActivity(existingMeta, useMeta) || await resolveRingOnRefresh(ringOnRefresh, existing, existingMeta));
+  const mergedMetadata = mergeRefreshMetadata(existingMeta, useMeta, shouldRing, { forceActivityFeed: Boolean(forceActivityFeed) });
   const bump = shouldRing && bumpOnRefresh;
-  const refreshed = { title: nextTitle, body: nextBody, ...(detailChanged || sameText ? { detail: nextDetail } : {}), link: nextLink,
-    metadata: trx.raw(KEEP_DB_HOLD_SQL, [JSON.stringify(mergedMetadata), shouldRing]), ...(shouldRing ? { read_at: null, ...DONE_CLEARED } : {}) };
+  const refreshed = {
+    title: nextTitle, body: nextBody, ...(detailChanged || sameText ? { detail: nextDetail } : {}), link: nextLink,
+    metadata: trx.raw(KEEP_DB_HOLD_SQL, [JSON.stringify(mergedMetadata), shouldRing]),
+    ...(shouldRing ? { read_at: null, ...DONE_CLEARED } : {}),
+  };
+  let returnedCreatedAt = existing.created_at;
+  if (bump) {
+    refreshed.created_at = trx.fn.now();
+    returnedCreatedAt = new Date();
+  }
   const target = trx('notifications').where({ id: existing.id });
-  const written = await (refreshOnlyOpen ? target.whereNull('done_at') : target)
-    .update(bump ? { ...refreshed, created_at: trx.fn.now() } : refreshed);
+  const written = await (refreshOnlyOpen ? target.whereNull('done_at') : target).update(refreshed);
   if (refreshOnlyOpen && !written) return null;
-  return { notification: { ...existing, ...refreshed, ...(bump ? { created_at: new Date() } : {}), metadata: mergedMetadata }, deduped: true, refreshed: true, rung: shouldRing };
+  return { notification: { ...existing, ...refreshed, created_at: returnedCreatedAt, metadata: mergedMetadata }, deduped: true, refreshed: true, rung: shouldRing };
 }
 
 const NotificationService = {
@@ -768,7 +777,7 @@ const NotificationService = {
     // moves the row's created_at to now, so a standing row that keeps getting
     // newer news (one row per customer thread: "3 texts") rises to the top of
     // the newest-first bell instead of staying where its first text put it.
-    const { dedupeKey, dedupeWindowMs, dedupeOpenOnly = false, dedupeVersion, refreshOnDedupe = false, refreshQuietClosed, refreshOnlyOpen, bumpOnRefresh = false, standingRefresh = null, ringOnRefresh = null, ringGate = null, trx: callerTrx = null, relayFailureCall = null, ...createOpts } = opts;
+    const { dedupeKey, dedupeWindowMs, dedupeOpenOnly = false, dedupeVersion, refreshOnDedupe = false, refreshQuietClosed, refreshOnlyOpen, bumpOnRefresh = false, standingRefresh = null, ringOnRefresh = null, ringGate = null, forceActivityFeed, trx: callerTrx = null, relayFailureCall = null, ...createOpts } = opts;
     if (!dedupeKey) {
       return createPlainAdmin(this, { category, title, body, createOpts, ringGate, callerTrx });
     }
@@ -855,7 +864,7 @@ const NotificationService = {
             && JSON.stringify(existingMeta[k] ?? null) !== JSON.stringify(useMeta[k] ?? null));
           if (refreshOnDedupe && standingRowChanged(existing, { versionChanged, nextTitle, nextBody: sameText ? existing.body : nextBody, nextLink, detailChanged, routingChanged, ringMetadataChanged, refreshQuietClosed })) {
             const refreshedStanding = await refreshStandingRow(trx, {
-              existing, existingMeta, useMeta, emissionMeta, adjusted, ringOnRefresh, bumpOnRefresh, refreshOnlyOpen,
+              existing, existingMeta, useMeta, emissionMeta, adjusted, ringOnRefresh, bumpOnRefresh, refreshOnlyOpen, forceActivityFeed,
               nextTitle, nextBody, nextDetail, nextLink, detailChanged, sameText,
             });
             if (refreshedStanding) return refreshedStanding;

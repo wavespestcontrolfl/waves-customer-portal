@@ -335,7 +335,7 @@ describe('payment_failed durable notification enqueue', () => {
     triggerNotification.mockImplementation(() => new Promise(() => {}));
     await handlePaymentIntentFailed(achBouncePI(), 'evt_queued');
     expect(enqueuePaymentFailureNotification).toHaveBeenCalledWith(
-      achBouncePI(), 'Card declined for insufficient funds.', 'evt_queued');
+      achBouncePI(), 'Bank account had insufficient funds (ACH returned).', 'evt_queued');
     expect(triggerNotification).not.toHaveBeenCalled();
   });
 
@@ -397,13 +397,24 @@ describe('payment_failed durable notification enqueue', () => {
     expect(adminStripeFailureReason(declineErr)).toContain('do not honor');
     expect(adminStripeFailureReason({ code: 'card_declined', decline_code: 'insufficient_funds' })).toBe('Card declined for insufficient funds.');
     expect(adminStripeFailureReason({ code: 'card_declined', decline_code: 'custom_bank_code' })).toBe('Card declined (custom bank code).');
+    expect(adminStripeFailureReason({ code: 'insufficient_funds', payment_method: { type: 'us_bank_account' } }))
+      .toBe('Bank account had insufficient funds (ACH returned).');
+    expect(adminStripeFailureReason({ code: 'insufficient_funds' })).toBe('Payment declined for insufficient funds.');
     // Customer-facing helper stays untouched.
     expect(actualStripe.friendlyStripeError(declineErr)).toBe('Your card was declined. Please try another payment method.');
 
-    const pi = achBouncePI({ last_payment_error: declineErr });
-    await handlePaymentIntentFailed(pi, 'evt_decline_reason');
+    const achPi = achBouncePI();
+    await handlePaymentIntentFailed(achPi, 'evt_ach_reason');
     expect(enqueuePaymentFailureNotification).toHaveBeenCalledWith(
-      pi,
+      achPi,
+      'Bank account had insufficient funds (ACH returned).',
+      'evt_ach_reason',
+    );
+
+    const cardPi = achBouncePI({ last_payment_error: declineErr });
+    await handlePaymentIntentFailed(cardPi, 'evt_decline_reason');
+    expect(enqueuePaymentFailureNotification).toHaveBeenCalledWith(
+      cardPi,
       expect.stringContaining('do not honor'),
       'evt_decline_reason',
     );

@@ -427,11 +427,12 @@ function ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, ringOnFirst
 // gated by the CURRENT emission's audience, never a cached one. Pulled out
 // to keep deliverOpsDigest's own complexity down.
 function ringOptionsFor({ dedupeKey, dedupeWindowMs, refreshOnDedupe, resolvedAudience, activityOnly = false, alertClass, key, count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity, ringAfterQuietClose }) {
-  const ownerAudience = resolvedAudience === 'owner' && !activityOnly;
+  const ownerAudience = resolvedAudience === 'owner';
+  const forceActivityFeed = ownerAudience && activityOnly;
   // A FRESH insert — keyed or not — is compared with the prior ring of its
   // class: a sender that rotates its dedupeKey (agent-gap-digest, by ET
   // week) would otherwise ring every new key even with nothing added.
-  const ringGate = ownerAudience
+  const ringGate = ownerAudience && !activityOnly
     ? { ringGate: (conn) => decideRingForNewRow(conn, { alertClass, source: null, key, count, newCount, itemKeys, itemSetHash }) }
     : {};
   if (dedupeKey) {
@@ -443,7 +444,8 @@ function ringOptionsFor({ dedupeKey, dedupeWindowMs, refreshOnDedupe, resolvedAu
         refreshOnDedupe: true,
         // A recovered row moves to the top of the newest-first bell (bumpOnRefresh), so a reopen is seen.
         ...(ringAfterQuietClose ? { refreshQuietClosed: true, bumpOnRefresh: true } : {}),
-        ...(ownerAudience ? { ringOnRefresh: ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity, ringAfterQuietClose }) } : {}),
+        ...(ownerAudience ? { ringOnRefresh: ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity, ringAfterQuietClose, forceActivityOnly: activityOnly }) } : {}),
+        ...(forceActivityFeed ? { forceActivityFeed: true } : {}),
       } : {}),
     };
   }

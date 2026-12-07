@@ -647,4 +647,41 @@ describe('closeSettledStuckAlerts', () => {
       expect.objectContaining({ now: NOW, resolution: 'Estimate extended' }),
     );
   });
+
+  test('raiseStuck coordinates on estimate-booking-bell advisory lock and closes open portal-unfinished-checkout bell', async () => {
+    const lockCalls = [];
+    const closedKeys = [];
+    const trx = jest.fn((table) => {
+      let whereRawBinds = null;
+      const q = {
+        where: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereRaw: jest.fn((_sql, binds) => { whereRawBinds = binds; return q; }),
+        update: jest.fn(async (patch) => {
+          if (table === 'notifications') closedKeys.push({ binds: whereRawBinds, patch });
+          return 1;
+        }),
+      };
+      return q;
+    });
+    trx.raw = jest.fn(async (sql, binds) => { lockCalls.push({ sql, binds }); });
+    db.transaction = jest.fn(async (fn) => fn(trx));
+    try {
+      await stuck.noteStillDeciding(REQ, EST, 'person');
+      expect(lockCalls).toContainEqual({
+        sql: 'SELECT pg_advisory_xact_lock(hashtext(?))',
+        binds: [`estimate-booking-bell:${EST}`],
+      });
+      expect(episodes.raiseAdminAlertWithReopen).toHaveBeenCalledWith(
+        'estimate_stuck',
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({ trx }),
+      );
+      expect(closedKeys).toHaveLength(1);
+      expect(closedKeys[0].binds).toEqual([`portal-unfinished-checkout:${EST}`]);
+    } finally {
+      delete db.transaction;
+    }
+  });
 });

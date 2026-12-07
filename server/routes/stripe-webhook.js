@@ -3092,7 +3092,7 @@ async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = 
   // diagnostics; only the bell body uses the friendly version.
   const { adminStripeFailureReason } = require('../utils/stripe-admin-reason');
   const adminFailureReason = paymentIntent.last_payment_error
-    ? adminStripeFailureReason(paymentIntent.last_payment_error)
+    ? adminStripeFailureReason(paymentIntent.last_payment_error, paymentIntent)
     : 'Payment could not be completed.';
 
   logger.warn(`[stripe-webhook] PaymentIntent failed: ${piId} — ${failureMessage}`);

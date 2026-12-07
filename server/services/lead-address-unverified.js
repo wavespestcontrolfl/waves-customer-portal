@@ -215,6 +215,21 @@ function flagCoversAddress(flag, address) {
 // pre-push audit P1 on r24).
 const UNIT_SEGMENT = /^(?:#|(?:apt|apartment|unit|ste|suite|bldg|building|lot|rm|room|fl|floor|spc|space)\b)/i;
 const isUnitSegment = (part) => UNIT_SEGMENT.test(part) && !parseStateZipSegment(part);
+function parseLocalityTail(tailParts) {
+  const localityParts = tailParts.filter((part) => !isUnitSegment(part));
+  let state = null;
+  let zip = '';
+  let cut = localityParts.length;
+  while (cut > 0) {
+    const parsed = parseStateZipSegment(localityParts[cut - 1]);
+    if (!parsed || (parsed.state && state) || (parsed.zip && zip)) break;
+    if (parsed.state) state = parsed.state;
+    if (parsed.zip) zip = parsed.zip;
+    cut -= 1;
+  }
+  return { city: localityParts.slice(0, cut)[0] || '', state, zip };
+}
+
 function parseDisplayAddress(text) {
   // The repository's unit-first forms ("Apt 4, 123 Main St, …", "Unit 204
   // 123 Main St") are normalized first, or the unit reads as the street
@@ -225,13 +240,10 @@ function parseDisplayAddress(text) {
   const parts = source.split(',').map((part) => part.trim()).filter(Boolean);
   const streetLine = parts[0] || '';
   const tailParts = parts.slice(1).filter((part) => !COUNTRY_ONLY_SEGMENT.test(part));
-  // …never a bare ZIP / ZIP+4 or state segment ("1260 Example St, 34219",
-  // "1260 Example St, Parrish, Florida 34219"): the staff-correction fan-out
-  // writes this city into lead and customer records (pre-push audit P1 after r42).
-  const city = tailParts.find((part) => !isUnitSegment(part) && !parseStateZipSegment(part)) || '';
-  const parsedTails = tailParts.map(parseStateZipSegment).filter(Boolean);
-  const state = parsedTails.find((t) => t.state)?.state || null;
-  const zip = parsedTails.find((t) => t.zip)?.zip || '';
+  // Parse state and ZIP from the right before reading city so cities named after
+  // states ("Florida, NY 10921") never steal the state slot, while bare ZIP/state
+  // tails ("1260 Example St, 34219") still never become the city.
+  const { city, state, zip } = parseLocalityTail(tailParts);
   // The complete corrected door for record fan-out: the street line with
   // any inline unit peeled, plus the unit from either the line or its own
   // comma segment (codex #4667 r14 P1).

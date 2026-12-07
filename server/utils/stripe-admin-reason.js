@@ -33,18 +33,63 @@ const ADMIN_STRIPE_REASON_MAP = Object.freeze({
   card_declined: 'Card was declined by the issuer.',
 });
 
-function adminStripeFailureReason(err) {
-  const declineCode = String(err?.decline_code || err?.raw?.decline_code || '').trim().toLowerCase();
-  const code = String(err?.code || err?.raw?.code || '').trim().toLowerCase();
+const ADMIN_ACH_REASON_MAP = Object.freeze({
+  insufficient_funds: 'Bank account had insufficient funds (ACH returned).',
+  payment_method_bank_transfer_insufficient_funds: 'Bank account had insufficient funds (ACH returned).',
+  account_closed: 'Bank account is closed.',
+  no_account: 'Bank account could not be found.',
+  invalid_account: 'Bank account is closed or invalid.',
+  debit_not_authorized: 'Bank rejected ACH debit as unauthorized.',
+  generic_decline: 'Bank declined the ACH debit.',
+  processing_error: 'Bank processing error on ACH debit; retry the payment.',
+});
+
+const ADMIN_SHARED_CODE_MAP = Object.freeze({
+  insufficient_funds: 'Payment declined for insufficient funds.',
+  invalid_account: 'Card or bank account is closed or invalid.',
+  account_closed: 'Bank account is closed.',
+  no_account: 'Bank account could not be found.',
+  debit_not_authorized: 'Bank rejected ACH debit as unauthorized.',
+  processing_error: 'Payment processor error; retry the charge.',
+});
+
+function cleanCode(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function lookupReason(map, key) {
+  return key && Object.hasOwn(map, key) ? map[key] : null;
+}
+
+function formatUnknown(prefix, code) {
+  return `${prefix} (${code.replace(/_/g, ' ')}).`;
+}
+
+function inferPaymentMethodType(err, paymentIntent) {
+  const direct = cleanCode(err?.payment_method?.type || err?.payment_method_type);
+  if (direct) return direct;
+  const types = paymentIntent?.payment_method_types;
+  return Array.isArray(types) && types.length === 1 ? cleanCode(types[0]) : '';
+}
+
+function adminStripeFailureReason(err, paymentIntent = null) {
+  const raw = err?.raw;
+  const declineCode = cleanCode(err?.decline_code || raw?.decline_code);
+  const code = cleanCode(err?.code || raw?.code);
+  const pmType = inferPaymentMethodType(err, paymentIntent);
+  if (pmType === 'us_bank_account') {
+    const key = declineCode || code;
+    if (!key) return 'Bank could not complete the ACH debit.';
+    return lookupReason(ADMIN_ACH_REASON_MAP, key) || formatUnknown('Bank declined ACH debit', key);
+  }
   if (declineCode) {
-    if (Object.hasOwn(ADMIN_STRIPE_REASON_MAP, declineCode)) return ADMIN_STRIPE_REASON_MAP[declineCode];
-    return `Card declined (${declineCode.replace(/_/g, ' ')}).`;
+    return lookupReason(ADMIN_STRIPE_REASON_MAP, declineCode) || formatUnknown('Card declined', declineCode);
   }
   if (code) {
-    if (Object.hasOwn(ADMIN_STRIPE_REASON_MAP, code)) return ADMIN_STRIPE_REASON_MAP[code];
-    return `Payment declined (${code.replace(/_/g, ' ')}).`;
+    const shared = pmType !== 'card' ? lookupReason(ADMIN_SHARED_CODE_MAP, code) : null;
+    return shared || lookupReason(ADMIN_STRIPE_REASON_MAP, code) || formatUnknown('Payment declined', code);
   }
   return 'Payment could not be completed.';
 }
 
-module.exports = { adminStripeFailureReason, ADMIN_STRIPE_REASON_MAP };
+module.exports = { adminStripeFailureReason, ADMIN_STRIPE_REASON_MAP, ADMIN_ACH_REASON_MAP };

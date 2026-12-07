@@ -380,6 +380,11 @@ function dedupedOutcome(existingRow, estimateId, nowMs = Date.now()) {
   // the lease expiring re-arms delivery on the next customer retry.
   const leaseAt = Date.parse(revision?.notifyLeaseAt || '') || 0;
   if (leaseAt && nowMs - leaseAt < NOTIFY_LEASE_MS) return { success: true, deduped: true };
+  const isCallback = existingRow.requested_service === 'estimate_callback_request'
+    || revision?.type === 'estimate_callback_request';
+  const buttons = isCallback
+    ? require('./alert-call-button').callButtons({ customerId: existingRow.customer_id, estimateId })
+    : null;
   return {
     success: true,
     deduped: true,
@@ -389,6 +394,7 @@ function dedupedOutcome(existingRow, estimateId, nowMs = Date.now()) {
       customerId: existingRow.customer_id,
       estimateId,
       requestId: existingRow.id,
+      ...(buttons ? { buttons } : {}),
     },
   };
 }

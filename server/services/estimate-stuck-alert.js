@@ -176,6 +176,43 @@ async function categorySilenced() {
   return bellPolicy.isBellPolicyEnabled() && !(await bellPolicy.bellAllowed({ category: STUCK_CATEGORY }));
 }
 
+const ESTIMATE_BOOKING_BELL_LOCK = (estimateId) => `estimate-booking-bell:${estimateId}`;
+
+async function closeSupersededCheckoutBell(trx, estimateId, now) {
+  const NotificationService = require('./notification-service');
+  await trx('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' = ?", [`portal-unfinished-checkout:${estimateId}`])
+    .update(NotificationService._private.doneColumns({
+      by: STUCK_CATEGORY,
+      resolution: 'Superseded by estimate booking alert',
+      at: now,
+      keepExisting: true,
+      conn: trx,
+    }));
+}
+
+async function raiseStuckCoordinated(estimate, composed, opts, now) {
+  const write = async (trx = null) => {
+    const callOpts = trx ? { ...opts, trx } : opts;
+    const result = alertEpisodesLive()
+      ? await episodes.raiseAdminAlertWithReopen(STUCK_CATEGORY, composed.headline, composed.why, {
+        ...callOpts, link: composed.link, metadata: { ...composed.metadata, ...opts.metadata },
+      })
+      : await raiseAdminAlert(STUCK_CATEGORY, composed.spec, callOpts);
+    if (trx && result && !result.suppressed) {
+      await closeSupersededCheckoutBell(trx, estimate.id, now);
+    }
+    return result;
+  };
+  if (typeof db.transaction !== 'function') return write(null);
+  return db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [ESTIMATE_BOOKING_BELL_LOCK(estimate.id)]);
+    return write(trx);
+  });
+}
+
 // Raise, or refresh, the estimate's one bell. `whyFor(row)` words the reason from the estimate read here.
 async function raiseStuck(estimateId, kind, whyFor, { now = new Date(), decidingReason = null } = {}) {
   const estimate = await openEstimate(estimateId, { unsentToo: kind === 'deciding' });
@@ -206,11 +243,7 @@ async function raiseStuck(estimateId, kind, whyFor, { now = new Date(), deciding
       ...(kind === 'deciding' ? { decidingDay: day } : {}), ...(asksForCall ? { decidingCallDay: day } : {}),
     },
   };
-  const result = alertEpisodesLive()
-    ? await episodes.raiseAdminAlertWithReopen(STUCK_CATEGORY, composed.headline, composed.why, {
-      ...opts, link: composed.link, metadata: { ...composed.metadata, ...opts.metadata },
-    })
-    : await raiseAdminAlert(STUCK_CATEGORY, composed.spec, opts);
+  const result = await raiseStuckCoordinated(estimate, composed, opts, now);
   if (!result || result.suppressed) return { raised: false, reason: result ? 'suppressed' : 'notify_failed' };
   logger.info(`[estimate-stuck] ${kind} alert for estimate ${estimate.id}${result.deduped ? ' (standing row)' : ''}`);
   return { raised: true, reason: result.deduped ? 'refreshed' : 'sent' };

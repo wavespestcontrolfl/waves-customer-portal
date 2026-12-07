@@ -235,31 +235,53 @@ function subjectFor(item) {
   return item.customerId ? { type: 'customer', id: item.customerId } : { type: 'estimate', id: item.sourceId };
 }
 
+// Shared advisory lock between portal-unfinished-checkout and estimate_stuck bells for the same estimate.
+const ESTIMATE_BOOKING_BELL_LOCK = (estimateId) => `estimate-booking-bell:${estimateId}`;
+
+async function hasOpenStuckBell(trx, estimateId) {
+  const row = await trx('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' = ?", [`estimate_stuck:${estimateId}`])
+    .first('id');
+  return Boolean(row);
+}
+
 // Raise the one bell. Returns { id, isNew } or null when nothing was written. The default dedupe finds a row
-// with this key, open or done, so a drop-off never rings twice.
-async function raiseBell(item) {
+// with this key, open or done, so a drop-off never rings twice. Serialized with estimate-stuck-alert.js under
+// the same per-estimate advisory lock so neither race order can leave two open booking bells for one estimate.
+async function raiseBell(item, conn = db) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const { action, why } = composeWords(item);
-  const result = await raiseAdminAlert('alert', {
-    area: 'Customers',
-    action,
-    why,
-    severity: 'needs-you',
-    link: linkFor(item),
-    subject: subjectFor(item),
-    doneWhen: 'customer_answered',
-    who: 'person',
-    ...require('./alert-call-button').callButtonField({
-      customerId: item.customerId,
-      ...(item.phone ? { estimateId: item.estimateId } : {}),
-    }),
-  }, {
-    bell: true,
-    dedupeKey: item.key,
-    metadata: bellMetadata(item),
+  const write = async (trx = null) => {
+    if (trx && await hasOpenStuckBell(trx, item.estimateId)) return null;
+    const result = await raiseAdminAlert('alert', {
+      area: 'Customers',
+      action,
+      why,
+      severity: 'needs-you',
+      link: linkFor(item),
+      subject: subjectFor(item),
+      doneWhen: 'customer_answered',
+      who: 'person',
+      ...require('./alert-call-button').callButtonField({
+        customerId: item.customerId,
+        ...(item.phone ? { estimateId: item.estimateId } : {}),
+      }),
+    }, {
+      bell: true,
+      dedupeKey: item.key,
+      metadata: bellMetadata(item),
+      ...(trx ? { trx } : {}),
+    });
+    if (!result?.id || result.suppressed) return null;
+    return { id: result.id, isNew: result.deduped === false, why, action };
+  };
+  if (typeof conn?.transaction !== 'function') return write(null);
+  return conn.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [ESTIMATE_BOOKING_BELL_LOCK(item.estimateId)]);
+    return write(trx);
   });
-  if (!result?.id || result.suppressed) return null;
-  return { id: result.id, isNew: result.deduped === false, why, action };
 }
 
 // A new bell also pages the admin phones, once (a dedupe never pages). This waits for the
@@ -282,11 +304,11 @@ async function pushNewBell(item) {
   }
 }
 
-async function raiseAll(items) {
+async function raiseAll(items, conn = db) {
   let raised = 0;
   for (const item of items) {
     try {
-      const done = await raiseBell(item);
+      const done = await raiseBell(item, conn);
       if (done?.isNew) {
         raised += 1;
         await pushNewBell(item);
@@ -308,7 +330,7 @@ async function runPortalUnfinishedBookings({ now = new Date(), conn = db, pageSi
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const { items, next } = await findDropOffPage(now, { conn, cursor, pageSize });
       found += items.length;
-      if (items.length) raised += await raiseAll(await withoutPersonContact(items, conn));
+      if (items.length) raised += await raiseAll(await withoutPersonContact(items, conn), conn);
       if (!next) break;
       if (page === MAX_PAGES - 1) logger.warn(`[portal-unfinished-bookings] stopped after ${MAX_PAGES} pages; the next sweep reads the rest`);
       cursor = next;
@@ -329,5 +351,6 @@ module.exports = {
   findDropOffPage,
   withoutPersonContact,
   composeWords,
+  raiseBell,
   runPortalUnfinishedBookings,
 };

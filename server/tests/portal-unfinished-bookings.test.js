@@ -45,4 +45,35 @@ describe('unfinished-booking bell words', () => {
     await mod.findDropOffPage(new Date('2026-12-06T12:00:00Z'), { conn: fakeConn });
     expect(whereRawCalls.some((sql) => /estimate_stuck:/.test(sql) && /done_at IS NULL/.test(sql))).toBe(true);
   });
+
+  test('raiseBell re-checks open estimate_stuck bell under shared advisory lock and skips duplicate checkout bell', async () => {
+    const lockCalls = [];
+    const trx = jest.fn(() => {
+      const q = {
+        where: () => q,
+        whereNull: () => q,
+        whereRaw: () => q,
+        first: async () => ({ id: 'existing-stuck-bell' }),
+      };
+      return q;
+    });
+    trx.raw = jest.fn(async (sql, binds) => { lockCalls.push({ sql, binds }); });
+    const fakeConn = { transaction: jest.fn(async (fn) => fn(trx)) };
+    const res = await mod.raiseBell({
+      key: 'portal-unfinished-checkout:est-42',
+      source: mod.SOURCE_ESTIMATE_CARD,
+      sourceId: 'est-42',
+      estimateId: 'est-42',
+      dropOffAt: new Date('2026-12-06T12:00:00Z'),
+      customerId: null,
+      name: 'Pat Synthetic',
+      phone: '9415550101',
+      service: 'Pest Control',
+    }, fakeConn);
+    expect(res).toBeNull();
+    expect(lockCalls).toContainEqual({
+      sql: 'SELECT pg_advisory_xact_lock(hashtext(?))',
+      binds: ['estimate-booking-bell:est-42'],
+    });
+  });
 });
