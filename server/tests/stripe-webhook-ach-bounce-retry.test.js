@@ -335,7 +335,7 @@ describe('payment_failed durable notification enqueue', () => {
     triggerNotification.mockImplementation(() => new Promise(() => {}));
     await handlePaymentIntentFailed(achBouncePI(), 'evt_queued');
     expect(enqueuePaymentFailureNotification).toHaveBeenCalledWith(
-      achBouncePI(), 'Payment could not be completed.', 'evt_queued');
+      achBouncePI(), 'Card declined for insufficient funds.', 'evt_queued');
     expect(triggerNotification).not.toHaveBeenCalled();
   });
 
@@ -388,5 +388,24 @@ describe('payment_failed durable notification enqueue', () => {
     }));
     await handlePaymentIntentFailed(cardFailure, 'evt_card_no_time');
     expect(lifecycleEmail.sendPaymentFailed).toHaveBeenLastCalledWith(expect.objectContaining({ failedAt: null }));
+  });
+
+  test('enqueues plain-English admin decline reason without altering customer-facing friendlyStripeError', async () => {
+    const { adminStripeFailureReason } = require('../utils/stripe-admin-reason');
+    const actualStripe = jest.requireActual('../services/stripe');
+    const declineErr = { code: 'card_declined', decline_code: 'do_not_honor', message: 'Your card was declined.' };
+    expect(adminStripeFailureReason(declineErr)).toContain('do not honor');
+    expect(adminStripeFailureReason({ code: 'card_declined', decline_code: 'insufficient_funds' })).toBe('Card declined for insufficient funds.');
+    expect(adminStripeFailureReason({ code: 'card_declined', decline_code: 'custom_bank_code' })).toBe('Card declined (custom bank code).');
+    // Customer-facing helper stays untouched.
+    expect(actualStripe.friendlyStripeError(declineErr)).toBe('Your card was declined. Please try another payment method.');
+
+    const pi = achBouncePI({ last_payment_error: declineErr });
+    await handlePaymentIntentFailed(pi, 'evt_decline_reason');
+    expect(enqueuePaymentFailureNotification).toHaveBeenCalledWith(
+      pi,
+      expect.stringContaining('do not honor'),
+      'evt_decline_reason',
+    );
   });
 });

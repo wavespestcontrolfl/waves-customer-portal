@@ -97,7 +97,45 @@ const streetKeyNameWordsFolded = (key) => {
     })
     .join(' ');
 };
+const US_STATE_CODES = Object.freeze({
+  alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA',
+  colorado: 'CO', connecticut: 'CT', delaware: 'DE', 'district of columbia': 'DC',
+  florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL',
+  indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY', louisiana: 'LA',
+  maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN',
+  mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV',
+  'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY',
+  'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK', oregon: 'OR',
+  pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC', 'south dakota': 'SD',
+  tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT', virginia: 'VA',
+  washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY',
+});
+
+function normalizeStateCode(value) {
+  const cleaned = String(value || '').replace(/\./g, '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+  if (/^[a-z]{2}$/i.test(cleaned)) return cleaned.toUpperCase();
+  const key = cleaned.toLowerCase();
+  return Object.hasOwn(US_STATE_CODES, key) ? US_STATE_CODES[key] : null;
+}
+
+const COUNTRY_ONLY_SEGMENT = /^(?:us|usa|united states(?: of america)?)$/i;
+
+function parseStateZipSegment(part) {
+  const cleaned = String(part || '').trim();
+  if (!cleaned) return null;
+  if (/^\d{5}(?:-\d{4})?$/.test(cleaned)) return { state: null, zip: zip5(cleaned) };
+  const withZip = /^(.+?)\s*(\d{5}(?:-\d{4})?)$/.exec(cleaned);
+  if (withZip) {
+    const state = normalizeStateCode(withZip[1]);
+    if (state) return { state, zip: zip5(withZip[2]) };
+  }
+  const bareState = normalizeStateCode(cleaned);
+  return bareState ? { state: bareState, zip: '' } : null;
+}
+
 const cityKey = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+const stateKey = (v) => normalizeStateCode(v) || String(v || '').trim().toUpperCase();
 
 // Same premise: same street line and, where both sides carry one, the same
 // ZIP and the same city — the public route accepts a ZIP-less address, and
@@ -110,9 +148,8 @@ function sameLocality(a, b) {
   const ca = cityKey(a?.city);
   const cb = cityKey(b?.city);
   if (ca && cb && ca !== cb) return false;
-  // State too — the route accepts an explicit state (codex r4 P2).
-  const sa = String(a?.state || '').trim().toUpperCase();
-  const sb = String(b?.state || '').trim().toUpperCase();
+  const sa = stateKey(a?.state);
+  const sb = stateKey(b?.state);
   return !sa || !sb || sa === sb;
 }
 
@@ -177,11 +214,7 @@ function flagCoversAddress(flag, address) {
 // '#' has no word boundary of its own ("# 4" is a unit segment too —
 // pre-push audit P1 on r24).
 const UNIT_SEGMENT = /^(?:#|(?:apt|apartment|unit|ste|suite|bldg|building|lot|rm|room|fl|floor|spc|space)\b)/i;
-const STATE_ZIP_SEGMENT = /^[a-z]{2}\s*\d{5}(?:-\d{4})?$/i;
-// A ZIP-less submission ends in a BARE state segment (", FL") — a region,
-// never the floor designator (codex #4667 r26 P1).
-const STATE_ONLY_SEGMENT = /^[a-z]{2}$/i;
-const isUnitSegment = (part) => UNIT_SEGMENT.test(part) && !STATE_ZIP_SEGMENT.test(part) && !STATE_ONLY_SEGMENT.test(part);
+const isUnitSegment = (part) => UNIT_SEGMENT.test(part) && !parseStateZipSegment(part);
 function parseDisplayAddress(text) {
   // The repository's unit-first forms ("Apt 4, 123 Main St, …", "Unit 204
   // 123 Main St") are normalized first, or the unit reads as the street
@@ -191,14 +224,14 @@ function parseDisplayAddress(text) {
   const source = unitFirst ? unitFirst.rest : String(text || '');
   const parts = source.split(',').map((part) => part.trim()).filter(Boolean);
   const streetLine = parts[0] || '';
-  // …never a bare ZIP / ZIP+4 segment ("1260 Example St, 34219"): the
-  // staff-correction fan-out writes this city into lead and customer
-  // records (pre-push audit P1 after r42).
-  const ZIP_ONLY_SEGMENT = /^\d{5}(?:-\d{4})?$/;
-  const city = parts.slice(1).find((part) => !isUnitSegment(part) && !STATE_ZIP_SEGMENT.test(part) && !STATE_ONLY_SEGMENT.test(part) && !ZIP_ONLY_SEGMENT.test(part)) || '';
-  const tail = parts.slice(1).find((part) => STATE_ZIP_SEGMENT.test(part) || /^\d{5}(?:-\d{4})?$/.test(part)) || '';
-  const stateOnly = parts.slice(1).find((part) => STATE_ONLY_SEGMENT.test(part)) || '';
-  const state = (tail.match(/^([a-z]{2})\s*\d{5}/i) || [null, stateOnly || null])[1];
+  const tailParts = parts.slice(1).filter((part) => !COUNTRY_ONLY_SEGMENT.test(part));
+  // …never a bare ZIP / ZIP+4 or state segment ("1260 Example St, 34219",
+  // "1260 Example St, Parrish, Florida 34219"): the staff-correction fan-out
+  // writes this city into lead and customer records (pre-push audit P1 after r42).
+  const city = tailParts.find((part) => !isUnitSegment(part) && !parseStateZipSegment(part)) || '';
+  const parsedTails = tailParts.map(parseStateZipSegment).filter(Boolean);
+  const state = parsedTails.find((t) => t.state)?.state || null;
+  const zip = parsedTails.find((t) => t.zip)?.zip || '';
   // The complete corrected door for record fan-out: the street line with
   // any inline unit peeled, plus the unit from either the line or its own
   // comma segment (codex #4667 r14 P1).
@@ -209,10 +242,10 @@ function parseDisplayAddress(text) {
   // EVERY unit segment is kept, in order ("Bldg 2, Apt 4" is one door,
   // not the building alone) — a truncated unit would fan out to the lead
   // and customer records (pre-push audit P1 on r24).
-  const unitSegments = parts.slice(1).filter(isUnitSegment);
+  const unitSegments = tailParts.filter(isUnitSegment);
   const line1 = String(split.street || streetLine).trim();
   const unit = [unitFirst?.unit, split.unit, ...unitSegments].map((part) => String(part || '').trim()).filter(Boolean).join(' ') || null;
-  return { streetLine, line1, unit, street: streetKeyNoUnit(streetLine), city, state: state ? state.toUpperCase() : null, zip: zip5(tail) };
+  return { streetLine, line1, unit, street: streetKeyNoUnit(streetLine), city, state, zip };
 }
 
 function samePremiseDisplay(a, b, { requireLocality = false } = {}) {

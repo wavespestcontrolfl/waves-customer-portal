@@ -151,21 +151,51 @@ describe('createEstimateOfficeRequest', () => {
     expect(opts.metadata).toMatchObject({ estimateId: 'est-1', requestId: 'req-1' });
   });
 
-  test('a website callback records a call request with its own dedupe key, not a revision', async () => {
-    const database = mockDb();
+  test('a website callback records a call request with customer name, slug, and a Call button', async () => {
+    const CUST_UUID = '33333333-3333-4333-8333-333333333333';
+    const EST_UUID = '44444444-4444-4444-8444-444444444444';
+    const { resolveEstimateCustomer } = require('../services/estimate-add-service-request');
+    resolveEstimateCustomer.mockResolvedValueOnce({ id: CUST_UUID, first_name: 'Pat', last_name: 'Sample' });
+    const database = mockDb({
+      estimate: { id: EST_UUID, token: 'secret-token-should-never-appear', status: 'viewed', estimate_slug: 'EST-2026-1380', customer_id: CUST_UUID },
+    });
     await createEstimateOfficeRequest({
-      estimateToken: 'tok-1', kind: 'callback', note: 'Ignore this supplied text',
+      estimateToken: 'secret-token-should-never-appear', kind: 'callback', note: 'Ignore this supplied text',
       database, viewabilityCheck: viewable,
     });
     expect(database.inserts).toHaveLength(1);
     expect(database.inserts[0]).toMatchObject({
       requested_service: 'estimate_callback_request', category: 'contact_request',
-      subject: 'Call requested on estimate #EST-2026-0099',
+      subject: 'Call requested by Pat Sample (EST-2026-1380)',
     });
-    expect(database.inserts[0].description).toContain('Customer requested a phone call');
+    expect(database.inserts[0].description).toContain('Pat Sample requested a phone call about estimate EST-2026-1380');
+    expect(database.inserts[0].description).not.toContain(EST_UUID);
+    expect(database.inserts[0].description).not.toContain('secret-token-should-never-appear');
     expect(database.inserts[0].description).not.toContain('Send a revised');
     expect(database.inserts[0].pricing_revision).not.toContain('Ignore this');
     expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    const [, bellTitle, bellBody, opts] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(bellTitle).toBe('Call requested by Pat Sample (EST-2026-1380)');
+    expect(bellBody).not.toContain(EST_UUID);
+    expect(opts.metadata.buttons).toEqual({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: CUST_UUID } })],
+    });
+  });
+
+  test('missing estimate_slug never exposes raw UUID or secret token in callback or change request copy', async () => {
+    const EST_UUID = '55555555-5555-4555-8555-555555555555';
+    const database = mockDb({
+      estimate: { id: EST_UUID, token: 'tok-secret-999', status: 'viewed', estimate_slug: null, customer_id: 'cust-1' },
+    });
+    await createEstimateOfficeRequest({
+      estimateToken: 'tok-secret-999', kind: 'callback', database, viewabilityCheck: viewable,
+    });
+    const [, bellTitle, bellBody] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(bellTitle).toBe('Call requested by Pat');
+    expect(bellTitle).not.toContain(EST_UUID);
+    expect(bellBody).not.toContain(EST_UUID);
+    expect(bellBody).not.toContain('tok-secret-999');
   });
 
   test('a second open request dedupes to the existing delivered row (no insert, no second bell)', async () => {

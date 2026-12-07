@@ -68,6 +68,15 @@ const KEY_TAKEN_SQL = (prefix, idColumn) => `EXISTS (
   WHERE n.recipient_type = 'admin' AND n.metadata->>'dedupeKey' = '${prefix}' || ${idColumn}::text
 )`;
 
+// An open estimate_stuck bell already asks the office to call about the same estimate
+// (owner ruling 2026-12-06): do not double-ring with portal-unfinished-checkout.
+const OPEN_STUCK_BELL_SQL = (idColumn) => `EXISTS (
+  SELECT 1 FROM notifications n
+  WHERE n.recipient_type = 'admin'
+    AND n.done_at IS NULL
+    AND n.metadata->>'dedupeKey' = 'estimate_stuck:' || ${idColumn}::text
+)`;
+
 // A live visit (a booking someone made that is to run or ran, never one the system generated) created for the
 // customer after the drop-off: the customer booked another way.
 function visitBookedAfter(query, customerColumn, boundarySql) {
@@ -100,7 +109,8 @@ function estimateCardQuery(conn, now, { cursor = null, pageSize = PAGE_SIZE } = 
     .whereNull('e.archived_at')
     .whereRaw("COALESCE(e.status, '') NOT IN ('accepted', 'declined')")
     .whereRaw(OFFICE_ESTIMATE_SQL)
-    .whereRaw(`NOT ${KEY_TAKEN_SQL(CHECKOUT_KEY_PREFIX, 'e.id')}`);
+    .whereRaw(`NOT ${KEY_TAKEN_SQL(CHECKOUT_KEY_PREFIX, 'e.id')}`)
+    .whereRaw(`NOT ${OPEN_STUCK_BELL_SQL('e.id')}`);
   return afterCursor(visitBookedAfter(query, 'e.customer_id', 'ce.last_at'), 'ce.last_at', 'e.id', cursor)
     .orderBy([{ column: 'ce.last_at', order: 'desc' }, { column: 'e.id', order: 'desc' }])
     .limit(pageSize)
@@ -239,6 +249,10 @@ async function raiseBell(item) {
     subject: subjectFor(item),
     doneWhen: 'customer_answered',
     who: 'person',
+    ...require('./alert-call-button').callButtonField({
+      customerId: item.customerId,
+      ...(item.phone ? { estimateId: item.estimateId } : {}),
+    }),
   }, {
     bell: true,
     dedupeKey: item.key,

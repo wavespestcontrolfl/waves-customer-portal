@@ -6999,6 +6999,7 @@ function friendlyStripeError(err) {
 
 module.exports = StripeService;
 module.exports.friendlyStripeError = friendlyStripeError;
+module.exports.adminStripeFailureReason = require('../utils/stripe-admin-reason').adminStripeFailureReason;
 module.exports.isAmbiguousStripeChargeError = isAmbiguousStripeChargeError;
 module.exports.assertNoInvoiceChargeReconciliationPending = assertNoInvoiceChargeReconciliationPending;
 module.exports.claimInvoiceSavedCardCharge = claimInvoiceSavedCardCharge;

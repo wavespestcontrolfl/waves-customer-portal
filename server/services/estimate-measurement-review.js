@@ -205,7 +205,7 @@ async function createEstimateMeasurementReview({
 // contract is implemented once.
 const MEASUREMENT_REVIEW_KIND = { category: 'estimate_measurement_review', tag: 'estimate-measurement-review', lock: 'measurement-review-notify' };
 
-async function sendOfficeNotification(database, { subject, description, customerId, estimateId, requestId }, kind = MEASUREMENT_REVIEW_KIND) {
+async function sendOfficeNotification(database, { subject, description, customerId, estimateId, requestId, buttons }, kind = MEASUREMENT_REVIEW_KIND) {
   const attempt = () => NotificationService.notifyAdmin(
     kind.category,
     subject,
@@ -214,7 +214,7 @@ async function sendOfficeNotification(database, { subject, description, customer
       // Deep-link to the Customer 360 PANEL (codex #3376: the standalone
       // requests page is gone; note the ?customerId=<id> panel form).
       link: `/admin/customers?customerId=${customerId}`,
-      metadata: { estimateId, requestId, customerId },
+      metadata: { estimateId, requestId, customerId, ...(buttons ? { buttons } : {}) },
       // A kind that is direct customer communication rings by DEFAULT — a
       // saved owner override for the category still wins (bellDefault sits
       // below the override in the policy; bell:true would not).

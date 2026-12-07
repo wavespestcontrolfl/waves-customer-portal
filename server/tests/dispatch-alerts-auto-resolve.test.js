@@ -131,3 +131,40 @@ describe('autoResolveUnassignedAlertsForJob (a visit gains a technician)', () =>
     }));
   });
 });
+
+describe('autoResolveOverdueAlertsForReschedule (visit moved to a future date or window)', () => {
+  const NOW = new Date('2026-12-04T19:00:00Z'); // 2:00 PM ET on Dec 4
+
+  test('resolves open tech_late / unassigned_overdue alerts with auto: true when rescheduled to a future day', async () => {
+    const row = { id: 'alert-late-1', type: 'tech_late', payload: { source: 'no_show_detector', tracking_key: 'k' }, resolved_at: 'NOW()' };
+    const { trx, update } = fakeTrx({ openAlertIds: ['alert-late-1'], updateReturns: [[row]] });
+
+    const res = await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
+      jobId: 'visit-1', newDate: '2026-12-11', newWindowEnd: '12:00', resolvedBy: 'admin-1', trx, now: NOW,
+    });
+    expect(res).toEqual({ resolved: 1 });
+    expect(update.mock.calls[0][0].payload).toEqual(expect.objectContaining({
+      __raw: expect.stringContaining("jsonb_build_object('superseded_at'"),
+    }));
+  });
+
+  test('resolves when rescheduled to a later future window today, and leaves alerts open for past dates or elapsed windows', async () => {
+    const row = { id: 'alert-late-2', type: 'tech_late', payload: { source: 'no_show_detector' }, resolved_at: 'NOW()' };
+    const futureSameDay = fakeTrx({ openAlertIds: ['alert-late-2'], updateReturns: [[row]] });
+    expect(await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
+      jobId: 'visit-1', newDate: '2026-12-04', newWindowEnd: '16:00', trx: futureSameDay.trx, now: NOW,
+    })).toEqual({ resolved: 1 });
+
+    const pastWindow = fakeTrx({ openAlertIds: ['alert-late-3'] });
+    expect(await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
+      jobId: 'visit-1', newDate: '2026-12-04', newWindowEnd: '12:00', trx: pastWindow.trx, now: NOW,
+    })).toEqual({ resolved: 0 });
+    expect(pastWindow.trx).not.toHaveBeenCalled();
+
+    const pastDay = fakeTrx({ openAlertIds: ['alert-late-4'] });
+    expect(await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
+      jobId: 'visit-1', newDate: '2026-12-03', newWindowEnd: '16:00', trx: pastDay.trx, now: NOW,
+    })).toEqual({ resolved: 0 });
+    expect(pastDay.trx).not.toHaveBeenCalled();
+  });
+});

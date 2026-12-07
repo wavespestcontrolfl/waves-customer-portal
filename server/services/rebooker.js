@@ -3149,12 +3149,13 @@ class SmartRebooker {
       // best-effort inside the helper; never blocks the move. Only when the slot
       // changed: a technician-only move at the same date and window is not a rebooking.
       const notClosedOut = require('./not-closed-out');
-      if (notClosedOut.slotChanged(
-        { date: originalDate, start: service.window_start, end: service.window_end },
-        { date: newDate, start: win.start || service.window_start, end: win.start ? win.end : service.window_end },
-      )) {
+      const targetSlot = { date: newDate, start: win.start || service.window_start, end: win.start ? win.end : service.window_end };
+      if (notClosedOut.slotChanged({ date: originalDate, start: service.window_start, end: service.window_end }, targetSlot)) {
         await notClosedOut.resolveForService({
           serviceId, resolution: 'rebooked', resolvedBy: initiatedBy, trx,
+        });
+        await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
+          jobId: serviceId, newDate: targetSlot.date, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, trx,
         });
       }
     });
@@ -5213,9 +5214,13 @@ class SmartRebooker {
       // re-assigned (same date and window) keeps its flagged row.
       const notClosedOut = require('./not-closed-out');
       const slotOf = (r) => ({ date: r && r.scheduled_date, start: r && r.window_start, end: r && r.window_end });
+      const changedMoves = moveRows.filter((r) => notClosedOut.slotChanged(slotOf(r.before), slotOf(r.after)));
       await notClosedOut.resolveForServices({
-        serviceIds: moveRows.filter((r) => notClosedOut.slotChanged(slotOf(r.before), slotOf(r.after))).map((r) => r.id),
+        serviceIds: changedMoves.map((r) => r.id),
         resolution: 'rebooked', resolvedBy: initiatedBy, trx,
+      });
+      await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedules({
+        moves: changedMoves, resolvedBy: options.actorId, trx,
       });
       const vacatedDays = new Map();
       for (const r of moveRows) {

@@ -161,6 +161,17 @@ describe('a Call tap: the linked page\'s own Call step, the row left open', () =
     expect(placeCallFromAlert).not.toHaveBeenCalled();
   });
 
+  test('an estimate with no linked customer dials the estimate customer_phone verified on tap, skipping archived rows', async () => {
+    const EST_ID = '55555555-5555-4555-8555-555555555555';
+    mockTables.estimates = [{ id: EST_ID, customer_phone: '(941) 555-0144', customer_id: null, archived_at: null }];
+    await tap({ estimateId: EST_ID });
+    expect(placeCallFromAlert).toHaveBeenCalledWith({ body: { to: '+19415550144' }, technicianId: 't-admin' });
+    placeCallFromAlert.mockClear();
+    mockTables.estimates[0].archived_at = new Date();
+    expect(await tap({ estimateId: EST_ID })).toMatchObject({ ok: false, code: 'no_number' });
+    expect(placeCallFromAlert).not.toHaveBeenCalled();
+  });
+
   test('nothing to dial refuses before the call step: no call, a deleted customer, no usable number', async () => {
     const refused = { ok: false, code: 'no_number', message: 'No number to call. Open the alert to act on it.' };
     expect(await tap({ callLogId: '00000000-0000-4000-8000-0000000000ff' })).toEqual(refused);

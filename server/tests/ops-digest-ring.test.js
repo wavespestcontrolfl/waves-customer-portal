@@ -478,3 +478,40 @@ describe('decideRingForNewRow / ringOnRefreshFrom: itemKeys wired through to the
     expect(gate({}, { count: 5, itemKeys: ['call-9'] })).toBe(false);
   });
 });
+
+describe('shared empty / "0 new" unchanged digest guard', () => {
+  const { isActivityOnlyDigest, digestRowFields } = require('../services/ops-digest');
+  const { routeFor } = require('../config/ops-alert-routes');
+
+  test('routes empty digests and explicit "0 new" unchanged summaries to Activity-only while keeping real new findings on Main Bell', () => {
+    expect(isActivityOnlyDigest({ summary: null, detail: '' })).toBe(true);
+    expect(isActivityOnlyDigest({ summary: '5 parked drafts (0 new since last check)', detail: 'details', newCount: 0 })).toBe(true);
+    expect(isActivityOnlyDigest({ summary: '5 parked drafts (2 new since last check)', detail: 'details', newCount: 2 })).toBe(false);
+    expect(isActivityOnlyDigest({ summary: null, detail: 'visit overlap details', newCount: null })).toBe(false);
+
+    const sundayZeroNew = digestRowFields({
+      subject: 'ACT: 5 parked content drafts',
+      headline: 'Content — 5 parked drafts',
+      summary: '5 parked drafts (0 new since last check)',
+      text: 'Full list',
+      newCount: 0,
+    });
+    expect(sundayZeroNew).toMatchObject({ audience: 'owner', feed: 'activity', activityOnly: true });
+
+    const withNew = digestRowFields({
+      subject: 'ACT: 5 parked content drafts',
+      headline: 'Content — 5 parked drafts',
+      summary: '5 parked drafts (1 new since last check)',
+      text: 'Full list',
+      newCount: 1,
+    });
+    expect(withNew).toMatchObject({ audience: 'owner', feed: null, activityOnly: false });
+  });
+
+  test('e26-estimate-lifecycle routes to engineering (Activity-only)', () => {
+    expect(routeFor('e26-estimate-lifecycle:stale-drafts', 'ACT')).toMatchObject({
+      area: 'Estimate lifecycle',
+      audience: 'engineering',
+    });
+  });
+});

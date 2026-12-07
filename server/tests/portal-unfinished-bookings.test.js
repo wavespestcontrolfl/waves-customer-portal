@@ -23,4 +23,26 @@ describe('unfinished-booking bell words', () => {
     expect(why).toBe('A visitor opened the card step on a Quarterly Pest Control estimate and did not finish');
     expect(action).toBe('Call a visitor: booking not finished');
   });
+
+  test('checkout drop-off query excludes estimates that already have an open estimate_stuck bell', async () => {
+    const whereRawCalls = [];
+    const chain = {
+      groupBy: () => chain,
+      havingRaw: () => chain,
+      select: () => chain,
+      as: () => 'ce',
+      join: () => chain,
+      whereNull: () => chain,
+      whereRaw: (sql) => { whereRawCalls.push(sql); return chain; },
+      whereNotExists: () => chain,
+      orderBy: () => chain,
+      limit: () => chain,
+      then: (resolve) => Promise.resolve([]).then(resolve),
+    };
+    const fakeConn = jest.fn(() => chain);
+    fakeConn.from = jest.fn(() => chain);
+    fakeConn.raw = jest.fn((sql) => sql);
+    await mod.findDropOffPage(new Date('2026-12-06T12:00:00Z'), { conn: fakeConn });
+    expect(whereRawCalls.some((sql) => /estimate_stuck:/.test(sql) && /done_at IS NULL/.test(sql))).toBe(true);
+  });
 });

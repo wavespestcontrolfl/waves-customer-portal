@@ -411,6 +411,16 @@ describe('what never raises', () => {
     });
   });
 
+  test('attaches an estimateId Call button when customer_id is null but customer_phone is saved on the estimate', async () => {
+    tables.estimates = estimateRow({ ...OPEN_ROW, customer_id: null, customer_phone: '(941) 555-0100' });
+    await stuck.noteSlotListFailed(REQ, OPEN_ROW, new Error('boom'));
+    expect(raised()).toHaveLength(1);
+    expect(raised()[0].opts.metadata.buttons).toEqual({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { estimateId: EST } })],
+    });
+  });
+
   test('the refusals the page recovers from: refreshed terms, a busy retry, a taken time, a no-booking reload, cards, not found, the rate limit', async () => {
     const routine = [...stuck._private.ROUTINE_ACCEPT_CODES];
     expect(routine).toEqual(expect.arrayContaining([
