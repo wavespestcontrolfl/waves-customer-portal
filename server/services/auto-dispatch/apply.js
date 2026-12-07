@@ -413,12 +413,10 @@ async function assertRainTermNoSameHousePartner(trx, row, best, destination, ref
     const sourceDate = fullRow ? toDateStr(fullRow.scheduled_date) : null;
     if (!fullRow || fullRow.customer_id == null || !sourceDate || sourceDate === toDateStr(best.date)) return;
     const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
-    const nowDate = new Date();
     rows = await require('../visit-hold').excludeHeld(trx('scheduled_services')
       .where({ customer_id: fullRow.customer_id, scheduled_date: sourceDate })
       .whereNot('id', fullRow.id)
-      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES))
-      .where((q) => q.whereNull('reservation_expires_at').orWhere('reservation_expires_at', '>', nowDate)), 'scheduled_services')
+      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES)), 'scheduled_services')
       .orderBy('id', 'asc')
       .select(...CO_VISIT_STOP_COLUMNS);
     const custById = await loadCustomersById(trx, [fullRow.customer_id]);

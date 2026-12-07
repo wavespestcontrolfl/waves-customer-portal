@@ -326,8 +326,9 @@ function enrichSiblingGeo(row, service) {
 // Whether another active visit sits at the same house on the same date (ungrouped co-visit).
 // Checked across all technicians so single-visit rain moves never attempt to split a house
 // across two days. Uses excludeHeld (omitting held_at) so GATE_VISIT_HOLD=off matches apply,
-// and enriches legacy siblings with customer coords. Read-only; fails closed (true) on error.
-async function hasSameHouseDatePartner(service, nowDate = new Date()) {
+// keeps customer-linked rows regardless of stale reservation_expires_at, and enriches legacy
+// siblings with customer coords. Read-only; fails closed (true) on error.
+async function hasSameHouseDatePartner(service) {
   const dateStr = toDateStr(service && service.scheduled_date);
   if (!service || service.customer_id == null || !dateStr) return false;
   try {
@@ -337,8 +338,7 @@ async function hasSameHouseDatePartner(service, nowDate = new Date()) {
     const rows = await excludeHeld(db('scheduled_services')
       .where({ customer_id: service.customer_id, scheduled_date: dateStr })
       .whereNot('id', service.id)
-      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES))
-      .where((q) => q.whereNull('reservation_expires_at').orWhere('reservation_expires_at', '>', nowDate)), 'scheduled_services')
+      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ROW_STATUSES)), 'scheduled_services')
       .select(
         'id', 'customer_id', 'property_id', 'status', 'lat', 'lng',
         'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
@@ -354,7 +354,7 @@ async function hasSameHouseDatePartner(service, nowDate = new Date()) {
 // the same date (ungrouped co-visit). A shadow never runs the grouped-move guard (apply.js
 // previewGroupMove): that guard writes, and it does not read sibling occupancy. A grouped or
 // same-house co-visit's slot is recorded unverified instead. Read-only; fails closed.
-async function movesWithOthers(service, nowDate = new Date()) {
+async function movesWithOthers(service) {
   if (service.visit_id) {
     try {
       const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
@@ -366,7 +366,7 @@ async function movesWithOthers(service, nowDate = new Date()) {
       return true;
     }
   }
-  return hasSameHouseDatePartner(service, nowDate);
+  return hasSameHouseDatePartner(service);
 }
 
 // Audit fields only are rounded; every comparison and sort above reads full-precision values.
@@ -587,7 +587,7 @@ async function judge(args, state, lead) {
     return { row: { ...base, reason: REASONS.GROUPED }, bestSlot: null, candidateSlots: [], use73h: false };
   }
   if (!(await isOutdoor(service))) return { row: { ...base, reason: REASONS.INDOOR }, bestSlot: null, candidateSlots: [], use73h: false };
-  return searchVerdict(args, state, base, area, await movesWithOthers(service, args.run && args.run.nowDate));
+  return searchVerdict(args, state, base, area, await movesWithOthers(service));
 }
 
 function queueLiveCandidate(state, args, row, bestSlot, { candidateSlots = [], use73h = false } = {}) {

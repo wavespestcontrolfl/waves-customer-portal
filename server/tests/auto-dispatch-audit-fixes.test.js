@@ -328,6 +328,14 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       { scheduled_service_id: 'y', constraints_checked: { two_stop_pair_clear: { partner_service_id: 'x', pair_drive_saving_minutes: 31 } } },
     ]);
     expect(pairClearTotal).toBe(31);
+    expect(nightlyAuditEmail._private.driveSavedMinutes({
+      scheduled_service_id: 'x',
+      constraints_checked: { two_stop_pair_clear: { partner_service_id: 'y', pair_drive_saving_minutes: 20, road_source: 'estimate' } },
+    }).source).toBe('est');
+    expect(nightlyAuditEmail._private.driveSavedMinutes({
+      scheduled_service_id: 'x',
+      constraints_checked: { two_stop_pair_clear: { partner_service_id: 'y', pair_drive_saving_minutes: 20, road_source: 'google' } },
+    }).source).toBe('road');
   });
 
   test('does not suppress 2-hour overlapping jobs or >2 stops in the same hour as approved shared windows', () => {

@@ -75,7 +75,7 @@ function pairMoveMeta(row) {
   if (clear && clear.partner_service_id) {
     const min = finiteNum(clear.pair_drive_saving_minutes);
     const key = [String(row.scheduled_service_id || ''), String(clear.partner_service_id)].sort().join(':');
-    const source = min == null ? null : (clear.road_source ? 'road' : 'est');
+    const source = min == null ? null : (clear.road_source === 'google' ? 'road' : 'est');
     return { key: `clear:${key}`, minutes: min, source };
   }
   return null;
