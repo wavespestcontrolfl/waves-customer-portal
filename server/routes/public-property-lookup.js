@@ -60,6 +60,7 @@ const PRIVACY_HEADERS = {
 };
 
 function buildTokenAttachPatch(args) {
+  const { wizardHeardAbout } = args;
   const patch = {
     first_name: args.firstName,
     last_name: args.lastName,
@@ -68,7 +69,7 @@ function buildTokenAttachPatch(args) {
     address: args.lookupAddress,
     city: args.normalizedAddress.city || zipToCity(args.normalizedAddress.zip) || null,
     zip: args.normalizedAddress.zip || null,
-    ...heardAboutFillIfEmpty(db, args.wizardHeardAbout),
+    ...heardAboutFillIfEmpty(db, wizardHeardAbout),
     status: db.raw("CASE WHEN status = 'unresponsive' THEN 'new' ELSE status END"),
     extracted_data: db.raw(CALL_ATTACH_EXTRACTED_SQL, [JSON.stringify(args.startedStage)]),
     updated_at: new Date(),

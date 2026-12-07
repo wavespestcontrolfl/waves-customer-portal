@@ -4009,12 +4009,7 @@ function resolveCallAdditionalProperties(extracted = {}, v2Extraction = null) {
 const VOICEMAIL_DRAFT_STREET_RE = /^\s*\d{1,6}\s+(?=.*[A-Za-z])[A-Za-z0-9]/;
 
 function voicemailAddressDraftOn() {
-  try {
-    const fg = require('../config/feature-gates');
-    return typeof fg.voicemailAddressDraftLive === 'function' ? fg.voicemailAddressDraftLive() : false;
-  } catch {
-    return false;
-  }
+  return require('../config/feature-gates').voicemailAddressDraftLive();
 }
 
 function hasVoicemailDraftInputs(extracted, v2Extraction) {
