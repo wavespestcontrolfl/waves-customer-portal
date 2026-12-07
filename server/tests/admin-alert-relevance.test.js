@@ -2607,6 +2607,28 @@ describe('customer-contact classes', () => {
           detail: null,
         });
       });
+
+      test('sms_reply passes both latestInboundSid and displayed twilioSid (extraSids) to contact witnesses', async () => {
+        const smsRow = note({
+          category: 'inbound_sms',
+          link: `/admin/communications?thread=${CUST}&message=SM-displayed`,
+          metadata: {
+            triggerKey: 'sms_reply',
+            dedupeKey: `sms-thread:${CUST}`,
+            payload: { threadId: CUST, twilioSid: 'SM-displayed', latestInboundSid: 'SM-react-latest' },
+          },
+        });
+        mockLoadContactBundles.mockClear();
+        await loadSubjects([smsRow]);
+        expect(mockLoadContactBundles).toHaveBeenCalledWith(
+          [expect.objectContaining({
+            id: smsRow.id,
+            kind: 'sms',
+            refs: { sid: 'SM-react-latest', extraSids: ['SM-displayed'], customerId: CUST },
+          })],
+          expect.any(Object),
+        );
+      });
     });
   });
 });

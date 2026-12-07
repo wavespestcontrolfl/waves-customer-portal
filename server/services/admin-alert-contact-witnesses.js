@@ -149,7 +149,9 @@ async function resolveTexts(conn, sids) {
 const SUBJECT_OF = {
   sms: ({ refs }, { texts }) => {
     const text = refs.sid ? texts.get(String(refs.sid)) : null;
-    return text && text.at ? { anchor: text.at, customerId: text.customerId, phones: text.phones } : null;
+    if (!text || !text.at) return null;
+    const extraPhones = (refs.extraSids || []).flatMap((s) => texts.get(String(s))?.phones || []);
+    return { anchor: text.at, customerId: text.customerId, phones: [...text.phones, ...extraPhones] };
   },
   voice: ({ refs }, { calls }) => {
     const call = refs.callLogId ? calls.get(String(refs.callLogId)) : null;
@@ -452,7 +454,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
 
   const byIds = async (table, ids, columns) => new Map((ids.length ? await conn(table).whereIn('id', ids).select(...columns) : []).map((r) => [String(r.id), r]));
   const lookups = {
-    texts: await resolveTexts(conn, unique(items.filter((i) => i.kind === 'sms').map((i) => i.refs.sid))),
+    texts: await resolveTexts(conn, unique(items.filter((i) => i.kind === 'sms').flatMap((i) => [i.refs.sid, ...(i.refs.extraSids || [])]))),
     calls: await byIds('call_log', unique(items.filter((i) => i.kind === 'voice').map((i) => i.refs.callLogId)), ['id', 'created_at', 'customer_id', 'from_phone', 'direction', 'metadata', 'duration_seconds', 'recording_duration_seconds']),
     emails: await byIds('emails', unique(items.filter((i) => i.kind === 'email').map((i) => i.refs.emailId)), ['id', 'gmail_thread_id', 'received_at', 'customer_id']),
   };

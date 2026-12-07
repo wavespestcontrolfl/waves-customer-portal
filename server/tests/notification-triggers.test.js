@@ -1003,6 +1003,28 @@ describe('triggerNotification bell outcome', () => {
       spy.mockClear();
       await triggerNotification('customer_missed_call', { name: 'Test Caller', callLogId: 'call-1' }, { pushOnly: true });
       expect(spy).not.toHaveBeenCalled();
+
+      // Standing refresh preserved an earlier message's content/buttons on the bell row -> omit push Call action
+      // so tapping Call on an incoming reaction push cannot dial a different number on the same account.
+      spy.mockClear();
+      NotificationService.notifyAdmin.mockImplementationOnce(async (_cat, _t, _b, opts) => {
+        await opts.standingRefresh(
+          { id: ROW, body: 'Earlier question', link: '/admin/communications?thread=cust-1&message=SM-older' },
+          { payload: { twilioSid: 'SM-older', fromName: 'Pat Example', textCount: 1 } },
+        );
+        return { id: ROW, refreshed: true, rung: false };
+      });
+      PushService.sendToAdminUsers.mockClear();
+      await triggerNotification('sms_reply', {
+        twilioSid: 'SM-react', fromName: 'Pat Example', threadId: 'cust-1', message: 'Questioned "Earlier question"',
+      }, {
+        dedupeKey: 'sms-thread:cust-1',
+        refreshOnDedupe: true,
+        refreshPayload: () => ({ payload: { textCount: 2, latestInboundSid: 'SM-react' }, keepContent: true }),
+      });
+      expect(spy).not.toHaveBeenCalled();
+      const reactToUser = PushService.sendToAdminUsers.mock.calls[0][1];
+      expect(reactToUser('admin-1')).not.toHaveProperty('callAction');
     } finally {
       spy.mockRestore();
     }
