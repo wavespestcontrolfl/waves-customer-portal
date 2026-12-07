@@ -172,6 +172,23 @@ describe('a Call tap: the linked page\'s own Call step, the row left open', () =
     expect(placeCallFromAlert).not.toHaveBeenCalled();
   });
 
+  test('customerId + estimateId fallback dials estimate phone when linked customer has no callable phone', async () => {
+    const CUST_NO_PHONE = '00000000-0000-4000-8000-0000000000c9';
+    const EST_WITH_PHONE = '00000000-0000-4000-8000-0000000000e9';
+    const built = callButtons({ customerId: CUST_NO_PHONE, estimateId: EST_WITH_PHONE });
+    expect(built.items[0].args).toEqual({ customerId: CUST_NO_PHONE, estimateId: EST_WITH_PHONE });
+    mockTables.customers = [{ id: CUST_NO_PHONE, phone: null, deleted_at: null }];
+    mockTables.estimates = [{ id: EST_WITH_PHONE, customer_id: CUST_NO_PHONE, customer_phone: '941-555-0188', archived_at: null }];
+    expect(await require('../services/alert-call-button')._private.callBody(built.items[0].args)).toEqual({
+      to: '+19415550188',
+      customerIdHint: CUST_NO_PHONE,
+    });
+    // Deleted linked customer must NOT be dialed via the estimate phone fallback even when estimate.customer_id is null.
+    mockTables.customers = [{ id: CUST_NO_PHONE, phone: '941-555-0188', deleted_at: new Date() }];
+    mockTables.estimates = [{ id: EST_WITH_PHONE, customer_id: null, customer_phone: '941-555-0188', archived_at: null }];
+    expect(await require('../services/alert-call-button')._private.callBody(built.items[0].args)).toBeNull();
+  });
+
   test('nothing to dial refuses before the call step: no call, a deleted customer, no usable number', async () => {
     const refused = { ok: false, code: 'no_number', message: 'No number to call. Open the alert to act on it.' };
     expect(await tap({ callLogId: '00000000-0000-4000-8000-0000000000ff' })).toEqual(refused);
@@ -233,20 +250,18 @@ describe('pushCallAction: the Call on the Waves Admin push', () => {
     expect(await pushCallAction(null)).toBeNull();
   });
 
-  test('customerId + estimateId fallback dials estimate phone when linked customer has no callable phone', async () => {
-    const CUST_NO_PHONE = '00000000-0000-4000-8000-0000000000c9';
-    const EST_WITH_PHONE = '00000000-0000-4000-8000-0000000000e9';
-    const built = callButtons({ customerId: CUST_NO_PHONE, estimateId: EST_WITH_PHONE });
-    expect(built.items[0].args).toEqual({ customerId: CUST_NO_PHONE, estimateId: EST_WITH_PHONE });
-    mockTables.customers = [{ id: CUST_NO_PHONE, phone: null, deleted_at: null }];
-    mockTables.estimates = [{ id: EST_WITH_PHONE, customer_id: CUST_NO_PHONE, customer_phone: '941-555-0188', archived_at: null }];
-    expect(await require('../services/alert-call-button')._private.callBody(built.items[0].args)).toEqual({
-      to: '+19415550188',
-      customerIdHint: CUST_NO_PHONE,
+  test('pushCallAction rejects mismatched expectedSmsSid when another sender refreshed the bell row', async () => {
+    const SMS_ROW = CALL_ROW({
+      metadata: { buttons: { kind: 'call_back', items: [call({ smsSid: 'SM11111111111111111111111111111111' })] } },
     });
-    // Deleted linked customer must NOT be dialed via the estimate phone fallback even when estimate.customer_id is null.
-    mockTables.customers = [{ id: CUST_NO_PHONE, phone: '941-555-0188', deleted_at: new Date() }];
-    mockTables.estimates = [{ id: EST_WITH_PHONE, customer_id: null, customer_phone: '941-555-0188', archived_at: null }];
-    expect(await require('../services/alert-call-button')._private.callBody(built.items[0].args)).toBeNull();
+    mockTables.notifications = [SMS_ROW];
+    expect(await pushCallAction(ROW_ID, { expectedSmsSid: 'SM11111111111111111111111111111111' }))
+      .toEqual({ callAction: `${ROW_ID}.${ROW_VERSION}`, apnsCategory: 'WAVES_CALL' });
+    expect(await pushCallAction(ROW_ID, { expectedSmsSid: 'SM22222222222222222222222222222222' })).toBeNull();
+    // Customer-only Call button (no smsSid) must also be rejected when expectedSmsSid is supplied.
+    mockTables.notifications = [CALL_ROW({
+      metadata: { buttons: { kind: 'call_back', items: [call({ customerId: '00000000-0000-4000-8000-0000000000c1' })] } },
+    })];
+    expect(await pushCallAction(ROW_ID, { expectedSmsSid: 'SM11111111111111111111111111111111' })).toBeNull();
   });
 });

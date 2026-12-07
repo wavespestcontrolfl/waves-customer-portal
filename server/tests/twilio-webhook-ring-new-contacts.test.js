@@ -2,7 +2,7 @@
 // Google profile line rings the one-row-per-sender new_lead bell, and the quiet Activity row is skipped only when the
 // ring landed. Real webhook control flow; synthetic persistence and inert delivery seams (as in
 // twilio-webhook-tracking-no-shell.test.js).
-const mockState = { sms: [], sequence: 0, read: false, pending: 0 };
+const mockState = { sms: [], sequence: 0, read: false, pending: 0, customer: null };
 function mockDb(table) {
   const filters = [];
   const q = { rows: [] };
@@ -14,7 +14,7 @@ function mockDb(table) {
   q.whereNot = (key, value) => { filters.push((r) => r[key] !== value); return q; };
   q.whereIn = (key, values) => { filters.push((r) => values.includes(r[key])); return q; };
   q.whereRaw = (sql) => { if (sql.includes('sms_reply_alerted')) filters.push((r) => JSON.parse(r.metadata || '{}').sms_reply_alerted === true); return q; };
-  for (const method of ['whereNull', 'orderBy', 'limit', 'select']) q[method] = () => q;
+  for (const method of ['whereNull', 'orderBy', 'limit', 'select', 'andWhere']) q[method] = () => q;
   const matches = () => mockState.sms.filter((r) => filters.every((f) => f(r)));
   q.insert = (row) => {
     const stored = { id: `synthetic-${++mockState.sequence}`, created_at: new Date(Date.now() + mockState.sequence), ...row };
@@ -29,9 +29,10 @@ function mockDb(table) {
     return matches().length;
   };
   q.first = async () => table === 'messages' ? { is_read: mockState.read }
-    : table === 'sms_log' ? matches()[0] || null : null;
+    : table === 'customers' ? mockState.customer
+      : table === 'sms_log' ? matches()[0] || null : null;
   q.returning = async () => q.rows;
-  q.then = (resolve, reject) => Promise.resolve(q.rows).then(resolve, reject);
+  q.then = (resolve, reject) => Promise.resolve(table === 'customers' && mockState.customer ? [mockState.customer] : q.rows).then(resolve, reject);
   q.catch = (reject) => Promise.resolve(q.rows).catch(reject);
   return q;
 }
@@ -58,6 +59,7 @@ jest.mock('../services/notification-triggers', () => ({ triggerNotification: jes
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn(async () => ({ sent: true })) }));
 jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => ({})) }));
 jest.mock('../services/admin-alert-names', () => ({ nameOnFileForPhone: jest.fn(async () => null) }));
+jest.mock('../services/customer-intelligence/event-rescore', () => ({ rescoreOnInboundMessage: jest.fn(async () => ({})) }));
 
 const { EventEmitter } = require('node:events');
 const { triggerNotification } = require('../services/notification-triggers');
@@ -68,6 +70,8 @@ const handler = require('../routes/twilio-webhook').stack.find((l) => l.route?.p
 const sender = '+12025550101';
 const parrish = numbers.locations.parrish.number;
 const sarasotaGbp = numbers.gbpTracking.sarasota.number;
+const googleAdsPest = numbers.paidTracking.googleAdsPest.number;
+const facebookAdsPest = numbers.paidTracking.facebookAdsPest.number;
 
 async function receive(body, to, from = sender) {
   const sid = `SM-synthetic-${mockState.sequence + 1}`;
@@ -88,11 +92,12 @@ async function receive(body, to, from = sender) {
   return sid;
 }
 const leadRings = () => triggerNotification.mock.calls.filter(([key]) => key === 'new_lead');
+const smsReplyRings = () => triggerNotification.mock.calls.filter(([key]) => key === 'sms_reply');
 const quietRows = () => recordOwnerAlert.mock.calls.filter(([kind]) => kind === 'inbound-text');
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockState.sms = []; mockState.sequence = 0; mockState.read = false;
+  mockState.sms = []; mockState.sequence = 0; mockState.read = false; mockState.customer = null;
   sendCustomerMessage.mockResolvedValue({ sent: true });
   triggerNotification.mockResolvedValue({ bellWritten: true, push: { sent: 1 } });
 });
@@ -100,6 +105,8 @@ beforeEach(() => {
 test.each([
   ['a location line', parrish, 'the Parrish (Pest) line'],
   ['a Google profile line', sarasotaGbp, 'the Sarasota Google profile line'],
+  ['a Google Ads tracking line', googleAdsPest, 'the Google Ads — Pest line'],
+  ['a Facebook Ads tracking line', facebookAdsPest, 'the Facebook Ads — Pest line'],
 ])('an unknown sender on %s rings the one-row-per-sender bell and writes no quiet row', async (_name, to, source) => {
   const first = await receive('Do you treat for ants?', to);
   expect(mockState.sms[0].customer_id).toBeNull();
@@ -107,11 +114,13 @@ test.each([
   expect(leadRings()[0][1]).toMatchObject({ twilioSid: first, source, message: 'Do you treat for ants?', textCount: 1 });
   expect(leadRings()[0][2]).toMatchObject({ dedupeKey: expect.stringMatching(/^sms-tracking-thread:[0-9a-f]{32}$/), refreshOnDedupe: true, bumpOnRefresh: true });
   expect(quietRows()).toHaveLength(0);
+  expect(sendCustomerMessage).not.toHaveBeenCalled();
   // A second text from the same number keys the same row (refresh and push again), still no quiet row.
   await receive('Also spiders.', to);
   expect(leadRings()).toHaveLength(2);
   expect(leadRings()[1][2].dedupeKey).toBe(leadRings()[0][2].dedupeKey);
   expect(quietRows()).toHaveLength(0);
+  expect(sendCustomerMessage).not.toHaveBeenCalled();
 });
 
 test('a ring that did not land, or threw, leaves the quiet row as the fallback', async () => {
@@ -135,4 +144,54 @@ test('a courtesy closer after our text neither rings nor writes a quiet row', as
 test('a tech line is not rung (the tech-line text keeps its own path)', async () => {
   await receive('Running late?', numbers.fieldTech[0].number);
   expect(leadRings()).toHaveLength(0);
+});
+
+test.each([
+  ['Google Ads tracking line', googleAdsPest],
+  ['Facebook Ads tracking line', facebookAdsPest],
+])('a known customer texting a %s rings sms_reply with no customer auto-reply', async (_name, to) => {
+  mockState.customer = { id: 'cust-paid-1', first_name: 'Pat', last_name: 'Sample', phone: sender };
+  await receive('Can we move Friday to Monday?', to);
+  expect(smsReplyRings()).toHaveLength(1);
+  expect(smsReplyRings()[0][1]).toMatchObject({
+    threadId: 'cust-paid-1',
+    fromName: 'Pat Sample',
+    message: 'Can we move Friday to Monday?',
+  });
+  expect(quietRows()).toHaveLength(0);
+  expect(sendCustomerMessage).not.toHaveBeenCalled();
+});
+
+test('a known customer sending a loud emoji reaction on a paid-ad line rings sms_reply with isReaction and readable preview', async () => {
+  mockState.customer = { id: 'cust-paid-2', first_name: 'Casey', last_name: 'Sample', phone: sender };
+  await receive('\u200b\u2753\u200b to \u201cDoes 9am work?\u201d', googleAdsPest);
+  expect(smsReplyRings()).toHaveLength(1);
+  expect(smsReplyRings()[0][1]).toMatchObject({
+    threadId: 'cust-paid-2',
+    isReaction: true,
+    message: 'Questioned \u201cDoes 9am work?\u201d',
+  });
+  expect(quietRows()).toHaveLength(0);
+  expect(sendCustomerMessage).not.toHaveBeenCalled();
+});
+
+test('the toll-free AI assistant line stays silent even for a known customer', async () => {
+  mockState.customer = { id: 'cust-ai-1', first_name: 'Jordan', last_name: 'Sample', phone: sender };
+  await receive('Checking on tomorrow', numbers.tollFree.number);
+  expect(smsReplyRings()).toHaveLength(0);
+  expect(leadRings()).toHaveLength(0);
+});
+
+test('the staff-only tech voice line does not ring inbound bells even for a known customer', async () => {
+  const prevTechVoice = process.env.TECH_VOICE_NUMBER;
+  process.env.TECH_VOICE_NUMBER = '+19415550199';
+  mockState.customer = { id: 'cust-tv-1', first_name: 'Morgan', last_name: 'Sample', phone: sender };
+  try {
+    await receive('Hello?', '+19415550199');
+    expect(smsReplyRings()).toHaveLength(0);
+    expect(leadRings()).toHaveLength(0);
+  } finally {
+    if (prevTechVoice === undefined) delete process.env.TECH_VOICE_NUMBER;
+    else process.env.TECH_VOICE_NUMBER = prevTechVoice;
+  }
 });

@@ -169,7 +169,7 @@ const buttonHandler = {
 // The Call action on the Waves Admin push for a bell row this emission wrote: its id and the version the bell
 // serves now, so the app's Call runs that row's button on the row the push showed. Null when the row is done
 // or gone, or it carries no Call button. The app shows the action for PUSH_CATEGORY only.
-async function pushCallAction(rowId) {
+async function pushCallAction(rowId, { expectedSmsSid = null } = {}) {
   if (!UUID_RE.test(String(rowId || ''))) return null;
   const { NOTIFICATION_VERSION_SQL } = require('./notification-service')._private;
   const row = await db('notifications').where({ id: rowId, recipient_type: 'admin' }).whereNull('done_at')
@@ -177,7 +177,9 @@ async function pushCallAction(rowId) {
   let meta = row?.metadata;
   if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = null; } }
   const items = meta?.buttons?.kind === 'call_back' && Array.isArray(meta.buttons.items) ? meta.buttons.items : [];
-  if (!row?.version || !items.some((item) => item?.id === 'call')) return null;
+  const callItem = items.find((item) => item?.id === 'call');
+  if (!row?.version || !callItem) return null;
+  if (expectedSmsSid && callItem.args?.smsSid !== expectedSmsSid) return null;
   return { callAction: `${rowId}.${row.version}`, apnsCategory: PUSH_CATEGORY };
 }
 

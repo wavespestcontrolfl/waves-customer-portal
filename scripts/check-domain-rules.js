@@ -92,8 +92,15 @@
  *      test behavior instead of reading production source via `readFileSync`
  *      and slicing it with `indexOf`/`lastIndexOf`/`slice`/`substring`.
  *
- * Scope: runtime server/ + client/src for rules 1–4 and 9–12; server/tests/
- * and client/src/ `*.test.*` for rules 13–16.
+ *  17. no-new-cron-schedule — shrink-only baseline (`server/tests/fixtures/ai-fence-baselines.json`,
+ *      owner 2026-12-06 "fence now"); no new `cron.schedule()` polling loops
+ *      without owner sign-off.
+ *
+ *  18. no-new-internals-export — shrink-only baseline (`server/tests/fixtures/ai-fence-baselines.json`);
+ *      no new files exporting `_internals` (test public module contracts instead).
+ *
+ * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
+ * 17–18; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -111,6 +118,13 @@ const {
   loadBaseline: loadTestGuardBaseline,
   reportTestGuardViolations,
 } = require('./lib/test-guards');
+const {
+  checkCronSchedulesInSource,
+  checkInternalsExportInSource,
+  loadAiFenceBaseline,
+  reportAiFenceViolations,
+  reportStaleAiFenceBaseline,
+} = require('./lib/ai-fences');
 
 // =========================================================================
 // What to scan
@@ -124,10 +138,12 @@ const TEST_SCAN_DIRS = [
   path.join(ROOT, 'server/tests'),
   path.join(ROOT, 'client/src'),
 ];
-const SCAN_FILES = [];
-const EXTENSIONS = new Set(['.js', '.jsx']);
+const SCAN_FILES = [
+  path.join(ROOT, 'server/scripts/run-seo-pipeline-worker.js'),
+];
+const EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx']);
 const EXCLUDE_PATTERNS = [
-  /\.test\.jsx?$/,
+  /\.test\.[jt]sx?$/,
   /__mocks__/,
   /node_modules/,
   // Non-runtime server subtrees: assertions pin model IDs, migrations and
@@ -739,6 +755,8 @@ function main() {
     SCAN_FILES.filter((f) => fs.existsSync(f)),
   );
 
+  const aiFenceBaseline = loadAiFenceBaseline();
+  const aiFenceScanned = { cronSchedules: {}, internalsExports: {} };
   let violations = 0;
   for (const file of files) {
     const relPath = rel(file);
@@ -749,7 +767,9 @@ function main() {
       console.error(`    ${hit.excerpt}`);
       console.error(`    ${hit.message}\n`);
     }
+    violations += reportAiFenceViolations(relPath, src, aiFenceBaseline, aiFenceScanned);
   }
+  violations += reportStaleAiFenceBaseline(aiFenceBaseline, aiFenceScanned);
 
   // Rules 13–16 — test hygiene & anti-gaming guards (owner 2026-12-04).
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);
@@ -793,5 +813,9 @@ module.exports = {
   checkMutedTestsInSource,
   checkFeatureGatesMockInSource,
   checkSourceCharSliceInSource,
+  checkCronSchedulesInSource,
+  checkInternalsExportInSource,
+  reportAiFenceViolations,
+  reportStaleAiFenceBaseline,
   moduleExistsOnDisk,
 };

@@ -1080,11 +1080,10 @@ router.post('/sms', async (req, res) => {
         // customers on any customer-facing number, legacy owner forward when
         // the bell didn't land — then stop: no reschedule/lead/estimator
         // automation ever sees a tapback (codex r2/r3).
-        const notifyTypes = ['location', 'gbp_tracking', 'domain_tracking', 'van_tracking', 'tech_line'];
         let landed = false;
-        if (customer && notifyTypes.includes(numberConfig.type)) {
+        if (customer && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
           try {
-            const stats = await ringSmsReplyBell({ customer, From, MessageSid, message: Body });
+            const stats = await ringSmsReplyBell({ customer, From, MessageSid, message: Body, isReaction: true });
             landed = Boolean(stats && !stats.error && (stats.suppressed || stats.bellWritten || Number(stats.push?.sent || 0) > 0));
           } catch (e) {
             if (e.alreadyRead) landed = true;
@@ -2183,8 +2182,6 @@ function bellLanded(stats) {
   return Boolean(stats && !stats.error && (stats.suppressed || stats.bellWritten || Number(stats.push?.sent || 0) > 0));
 }
 
-const KNOWN_INBOUND_NOTIFY_TYPES = new Set(['location', 'gbp_tracking', 'tech_line', 'domain_tracking', 'van_tracking']);
-
 function shouldSendFallbackInboundAlert({
   customer, hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender, knownInboundNotified, repeatUnknownSender, From, To,
 }) {
@@ -2232,7 +2229,7 @@ async function ringInboundNotifications(ctx) {
       customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
       To, From, MessageSid, message: Body, mediaCount,
     });
-    if (customer && ringable && KNOWN_INBOUND_NOTIFY_TYPES.has(lineType)) {
+    if (customer && ringable && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
       knownInboundNotified = await ringKnownCustomerBell({
         customer, From, MessageSid, Body, mediaCount, leadPreference,
       });

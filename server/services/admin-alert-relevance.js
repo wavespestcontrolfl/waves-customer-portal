@@ -344,13 +344,14 @@ function contactRefs(kind, row, data, cls) {
   if (kind === 'sms') {
     const key = String(refs.meta.dedupeKey || '');
     const customerId = key.startsWith(SMS_THREAD_PREFIX) ? uuidOrNull(key.slice(SMS_THREAD_PREFIX.length)) : uuidOrNull(first(payload.threadId, params.get('thread')));
-    const sid = first(params.get('message'), payload.twilioSid);
+    const displayedSid = first(params.get('message'), payload.twilioSid);
+    const sid = first(payload.latestInboundSid, displayedSid);
     // An unknown sender's sms_reply bell (no customer on file) is not judged. A tracking-line text row (new_lead, the
     // tracking_text class) names the text it shows, so that text anchors it and its sender's number is the
     // subject (the witnesses resolve the number from the text).
     // A text from a sender with no customer on file: only the classes that name one judge it (UNKNOWN_SENDER_REFS).
     if (!customerId) return UNKNOWN_SENDER_REFS[cls.key]?.(sid);
-    return { sid, customerId };
+    return { sid, ...(displayedSid && displayedSid !== sid ? { extraSids: [displayedSid] } : {}), customerId };
   }
   if (kind === 'voice') return { callLogId: uuidOrNull(payload.callLogId), customerId: uuidOrNull(payload.customerId), phone: payload.phone };
   if (kind === 'email') {

@@ -63,6 +63,7 @@ Three interfaces:
 21. **New or changed admin notifications follow `docs/admin-notifications.md`.** Use `raiseAdminAlert` / `composeAdminAlert` (`admin-alert-compose.js`), never raw `notifyAdmin(` (`admin-alert-raw-callsite-ratchet.test.js`).
 22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree.
 23. **Spending money needs the owner's yes, every time** (per global rules — unit price, $/day, $/mo, free option; never propose or enable Twilio RCS).
+24. **Non-Matt feature freeze & AI code fences (owner 2026-12-06 "fence now"):** Hold new non-Matt-launch feature sprawl until Tech #2 (Matt) is live and booked. Keep new/rewritten functions under complexity `15`, nesting `3`, and `80` lines (`check-changed-complexity.js`), do not grow `>=1,000`-LOC prod files by `>75` net lines (`check-ai-fences.js`), and do not add new polling crons or `_internals` exports (`check:domain-rules` shrink-only `server/tests/fixtures/ai-fence-baselines.json`).
 
 ## Admin UI & Design Systems
 

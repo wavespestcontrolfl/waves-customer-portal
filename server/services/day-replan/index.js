@@ -70,7 +70,8 @@ const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferenc
 const { windowByKey } = require('../auto-dispatch/dry-time');
 const RouteOptimizer = require('../route-optimizer');
 const { planDay, DEFAULT_OPTIONS } = require('./planner');
-const { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict } = require('./app-sim');
+const { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict, planSequence } = require('./app-sim');
+const { movedRowsSplitSameHouse } = require('../auto-dispatch/placement-guards');
 const {
   openTime, planSims, packVerdict, hourChanges, lockedGaps, replayRecentBookings, recentGroups, serviceBlocks,
 } = require('./close-gaps');
@@ -789,14 +790,32 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
     departureMin: env.departureMin, marginMin: DEFAULT_OPTIONS.marginMin,
     ...(env.returnByMin != null ? { returnByMin: env.returnByMin } : {}),
   });
-  const verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin);
+  let verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin);
+  const plannedMoves = result.best
+    ? expandGroupChanges(
+      rowGroups,
+      stops
+        .map((s) => ({ id: s.id, fromMin: s.slotStartMin, toMin: result.best.slots[s.id] }))
+        .filter((c) => c.toMin != null && c.toMin !== c.fromMin),
+    )
+    : [];
+  const sameHouseSplit = Boolean(
+    result.best && movedRowsSplitSameHouse(
+      rows,
+      planSequence(rowGroups, result.best.order, result.best.slots),
+      plannedMoves.map((c) => c.id),
+    ),
+  );
+  if (sameHouseSplit && verdict.accepted) {
+    verdict = { accepted: false, reason: 'same_house_split', savedMin: verdict.savedMin };
+  }
   const members = new Map(rowGroups.map((g) => [String(g[0].id), g.map((r) => r.id)]));
   const finalResult = {
     ...result,
     changes: expandGroupChanges(rowGroups, result.changes),
     grandfathered: result.grandfathered.flatMap((id) => members.get(String(id)) || [id]),
   };
-  return { rowGroups, stops, staleReasons, check, verdict, result: finalResult, plannerResult: result };
+  return { rowGroups, stops, staleReasons, check, verdict, sameHouseSplit, result: finalResult, plannerResult: result };
 }
 
 /** Expand leader-keyed planner changes to every row in each moved co-visit group. */
@@ -861,6 +880,9 @@ function packProposal(env, plan, { rows, techId }) {
   const altSims = simsOf(env, alt);
   const fig = openTime(altSims.planned, bounds);
   let verdict = packVerdict({ now: nowFig, packed: fig, kept: keptWithBlocks(alt, altSims), driveRuleAccepts: false });
+  if (verdict.wouldAccept && alt.sameHouseSplit) {
+    verdict = { wouldAccept: false, reason: 'same_house_split', gainMin: verdict.gainMin, endSavedMin: verdict.endSavedMin };
+  }
   const { current, planned } = alt.check;
   if (verdict.wouldAccept && !(current && planned && planned.driveMin <= current.driveMin && planned.endMin <= current.endMin)) {
     verdict = { wouldAccept: false, reason: 'app_sim_rejects', gainMin: verdict.gainMin, endSavedMin: verdict.endSavedMin };

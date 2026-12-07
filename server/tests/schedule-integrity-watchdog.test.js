@@ -727,7 +727,8 @@ describe('alert episodes (ALERT_EPISODES)', () => {
     expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(2); // via the delegating wrapper mock
     expect(episodeHelpers.raiseAdminAlertWithReopen).toHaveBeenCalledTimes(2);
     const [category, , , unpricedOpts] = episodeHelpers.raiseAdminAlertWithReopen.mock.calls[0];
-    expect(category).toBe('alert');
+    expect(category).toBe('billing');
+    expect(episodeHelpers.raiseAdminAlertWithReopen.mock.calls[1][0]).toBe('alert');
     // No version (a standing row is never re-versioned, so nothing re-rings on deploy); a QUIET
     // content refresh keeps a standing bell's text current without ringing it.
     expect(unpricedOpts).toEqual({
@@ -1057,6 +1058,8 @@ describe('alert episodes (ALERT_EPISODES)', () => {
     expect(episodeHelpers.closeAdminAlertKeys).not.toHaveBeenCalled();
     expect(db).not.toHaveBeenCalledWith('notifications');
     expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(2);
+    expect(NotificationService.notifyAdmin.mock.calls[0][0]).toBe('billing');
+    expect(NotificationService.notifyAdmin.mock.calls[1][0]).toBe('alert');
     expect(NotificationService.notifyAdmin.mock.calls[0][3]).toEqual({
       link: '/admin/dispatch', bell: true, dedupeKey: 'unpriced-series:ss-parent-1',
       metadata: expect.objectContaining({ dedupeKey: 'unpriced-series:ss-parent-1' }),

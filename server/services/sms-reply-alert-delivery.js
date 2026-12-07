@@ -89,12 +89,75 @@ const isOlderMessage = (ms, sid, base) => {
   if (!Number.isFinite(other)) return false;
   return ms < other || (ms === other && String(sid) < String(base.twilioSid || ''));
 };
-const threadRefresh = (MessageSid, receivedAtMs) => (existing, base) => {
+const positiveMs = (value) => {
+  const ms = typeof value === 'string' ? Date.parse(value) : Number(value);
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+};
+const priorLatest = (base) => {
+  const latestMs = positiveMs(base.latestInboundAtMs);
+  const recvMs = positiveMs(base.receivedAtMs);
+  if (latestMs >= recvMs && base.latestInboundSid) return { ms: latestMs, sid: String(base.latestInboundSid) };
+  return { ms: Math.max(latestMs, recvMs), sid: String(base.twilioSid || '') };
+};
+const isNewerInbound = (ms, sid, prior) => ms > prior.ms
+  || (ms === prior.ms && String(sid || '') > prior.sid);
+const threadRefresh = (MessageSid, receivedAtMs, { isReaction = false } = {}) => (existing, base, existingMeta = null) => {
   const count = Math.max(1, Math.floor(Number(base.textCount)) || 1);
   if (base.twilioSid === MessageSid) return { payload: { textCount: count } };
+  if (base.latestInboundSid === MessageSid) return { payload: { textCount: count }, keepContent: true };
   if (existing.read_at || existing.done_at) return { payload: { textCount: 1 } };
-  return { payload: { textCount: count + 1 }, keepContent: isOlderMessage(receivedAtMs, MessageSid, base) };
+  const { isSmsReaction } = require('./sms-intent');
+  const standingIsReaction = Boolean(base.isReaction || isSmsReaction(base.message || existing.body));
+  const incomingMs = positiveMs(receivedAtMs);
+  const prior = priorLatest(base);
+  const incomingIsNewer = isNewerInbound(incomingMs, MessageSid, prior);
+  // Real customer texts always take precedence over loud tapback reactions
+  // regardless of webhook arrival or processing order. Keep the newest inbound
+  // SID and observedAt independently of which message supplies the preview.
+  const keepContent = isReaction !== standingIsReaction
+    ? Boolean(isReaction)
+    : isOlderMessage(receivedAtMs, MessageSid, base);
+  const payload = { textCount: count + 1 };
+  if (keepContent) {
+    const metadata = incomingMs > prior.ms
+      ? { metadata: { observedAt: new Date(Math.max(incomingMs, positiveMs(existingMeta?.observedAt))).toISOString() } }
+      : {};
+    if (incomingIsNewer) Object.assign(payload, { latestInboundSid: MessageSid, latestInboundAtMs: incomingMs });
+    return { payload, keepContent: true, ...metadata };
+  }
+  if (!incomingIsNewer && prior.sid) {
+    Object.assign(payload, { latestInboundSid: prior.sid, latestInboundAtMs: prior.ms });
+  }
+  return { payload, keepContent: false };
 };
+
+function reactionLeadWord(emojiToken) {
+  if (/[\u2753\u2754]/.test(emojiToken)) return 'Questioned';
+  if (/\u{1F44E}/u.test(emojiToken)) return 'Disliked';
+  if (/\u{1F44D}/u.test(emojiToken)) return 'Liked';
+  if (/[\u2764\u2665\u{1F9E1}\u{1F49B}\u{1F49A}\u{1F499}\u{1F49C}]/u.test(emojiToken)) return 'Loved';
+  if (/[\u{1F602}\u{1F923}\u{1F606}]/u.test(emojiToken)) return 'Laughed at';
+  if (/[\u2757\u203C\u26A0\u{1F6A8}]/u.test(emojiToken)) return 'Flagged';
+  return 'Reacted to';
+}
+
+// Match the same emoji + zero-width padding grammar as sms-intent.js so reactions like
+// `❓\u200bto “Still coming?”` or `Reacted ❓ to “...”` keep their meaning after stripEmoji.
+const REACTION_EMOJI_SEQ_RE = '(?:\\p{Extended_Pictographic}|\\p{Emoji_Modifier}|\\u200d|\\ufe0f|\\p{Regional_Indicator}|[0-9#*]\\ufe0f?\\u20e3|[\\u{E0020}-\\u{E007F}])+';
+const REACTION_PAD_RE = '[\\s\\u200b\\u200c\\ufeff]';
+const REACTION_TARGET_RE = '(?:[\\u201c"][\\s\\S]+[\\u201d"]|an?\\s+(?:image|photo|video|audio message|attachment|message))';
+const EMOJI_REACTION_PREVIEW_RE = new RegExp(`^${REACTION_PAD_RE}*(?:reacted\\s+)?(${REACTION_EMOJI_SEQ_RE})${REACTION_PAD_RE}*to\\s+(${REACTION_TARGET_RE})$`, 'iu');
+
+// Rewrite emoji-led loud tapbacks (Android `<emoji> to “...”` and iOS `Reacted <emoji> to “...”`)
+// into plain English before stripEmoji strips the leading emoji into a bare `"to “...”"` fragment.
+function formatLoudReactionPreview(body) {
+  const raw = String(body || '');
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 4000) return raw;
+  const match = EMOJI_REACTION_PREVIEW_RE.exec(trimmed);
+  if (!match) return raw;
+  return `${reactionLeadWord(match[1])} ${match[2]}`;
+}
 
 // When the text reached us: the unified message row's own time, else now.
 async function receivedAtMs(MessageSid) {
@@ -144,7 +207,9 @@ async function ringTrackingLineTextBell({ From, MessageSid, source, message }) {
 // inbound-text), so 32 such texts from 16 numbers in 30 days never reached the owner's phone.
 // Not rung: the AI assistant line (it answers strangers by design), a tech line, the internal alert line, a staff
 // sender, a reaction, a courtesy closer, a text a spam screen judged a sales pitch, a text with no words and no photo.
-const OFFICE_LINE_TYPES = new Set(['location', 'gbp_tracking']);
+// Website and van-wrap tracking lines ring directly via ringTrackingLineTextBell
+// earlier in POST /sms, so ringUnknownOfficeText skips them to avoid double-ringing.
+const DIRECT_TRACKING_LINE_TYPES = new Set(['domain_tracking', 'van_tracking']);
 
 // The line in plain words for the bell title ("New text from the Parrish (Pest) line").
 function officeLineWords(numberConfig) {
@@ -152,15 +217,20 @@ function officeLineWords(numberConfig) {
   return `the ${numberConfig.label || 'office'} line`;
 }
 
-// Who is not rung: a known customer, a staff sender, a reaction, a courtesy closer, a text with no words and no photo,
-// and any line but a location or Google profile line (not the AI line, a tech line or the internal alert line). A text
-// the spam screen silenced never gets here (the route returns first); one it judged but did not silence (a failed
-// verdict write, a spam tag undone in flight) was let through on purpose and rings like any other.
+// Default-ring unknown senders on every customer-facing office, GBP, or paid-ad line
+// (owner rulings 2026-11-04 "ring new" + 2026-12-06 default-ring minus exclusions).
+// Not rung here: known customers (covered by ringSmsReplyBell), staff senders, reactions,
+// courtesy closers, the AI assistant line, tech lines, internal/unassigned lines,
+// domain/van tracking lines (already rung via ringTrackingLineTextBell), and empty texts.
 function isRingableUnknownText({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, message, mediaCount }) {
   if (customer || staffSender || smsReaction || courtesyOnly || isAiNumber) return false;
-  if (!(message || mediaCount) || !OFFICE_LINE_TYPES.has(numberConfig?.type)) return false;
+  if (!(message || mediaCount) || DIRECT_TRACKING_LINE_TYPES.has(numberConfig?.type)) return false;
   const TWILIO_NUMBERS = require('../config/twilio-numbers');
-  return !TWILIO_NUMBERS.isTechLine(To) && TWILIO_NUMBERS.internalAlertLine?.()?.number !== To;
+  return TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To) && !TWILIO_NUMBERS.isTechLine(To);
+}
+
+function isBellDelivered(stats) {
+  return Boolean(stats && !stats.error && (stats.bellWritten || Number(stats.push?.sent || 0) > 0));
 }
 
 // True when the ring landed (a bell row written or refreshed, or a push sent): the caller then skips the quiet row.
@@ -170,14 +240,14 @@ async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0
   try {
     if (!isRingableUnknownText({ ...rest, message, mediaCount })) return false;
     const stats = await ringTrackingLineTextBell({ From, MessageSid, source: officeLineWords(rest.numberConfig), message });
-    return Boolean(stats && !stats.error && (stats.bellWritten || Number(stats.push?.sent || 0) > 0));
+    return isBellDelivered(stats);
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office text ring failed', { code: err?.code || err?.name || 'error' });
     return false;
   }
 }
 
-async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead, leadPreference }) {
+async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead, leadPreference, isReaction }) {
   if (!customer && typeof afterRead !== 'function') throw new Error('Unknown SMS delivery requires read reconciliation');
   const { triggerNotification } = require('./notification-triggers');
   const unifiedStillUnread = () => db('messages').where({ channel: 'sms', twilio_sid: MessageSid }).first('is_read')
@@ -185,22 +255,31 @@ async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead
   if (!(await unifiedStillUnread())) throw Object.assign(new Error('thread already read'), { alreadyRead: true });
   // A committed bell is delivery evidence even if its legacy receipt failed.
   // Keep identity outside the mutable payload: reads can retarget that payload.
-  const dedupeKey = customer ? threadBellKey(customer.id) : `sms-reply:${MessageSid}`;
-  const arrivedAtMs = customer ? await receivedAtMs(MessageSid) : null;
-  const existingBell = !customer && await db('notifications')
-    .where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]).first('id', 'created_at');
-  const stats = existingBell ? { bellWritten: true, push: null, deduped: true } : await triggerNotification('sms_reply', {
-    fromName: customer ? `${customer.first_name} ${customer.last_name}` : null,
-    fromPhone: From,
-    message,
-    threadId: customer?.id || null,
-    twilioSid: MessageSid,
-    ...(customer ? { textCount: 1, receivedAtMs: arrivedAtMs } : {}),
-    // Only the text that carried a lead's bare CALL / TEXT; undefined is dropped.
-    leadPreference,
-  }, { beforePush: unifiedStillUnread, dedupeKey, ...(customer ? { refreshOnDedupe: true, bumpOnRefresh: true, refreshPayload: threadRefresh(MessageSid, arrivedAtMs) } : {}) });
+  let dedupeKey = `sms-reply:${MessageSid}`;
+  let existingBell = null;
+  const payload = { fromName: null, fromPhone: From, message, threadId: null, twilioSid: MessageSid, leadPreference };
+  if (isReaction) {
+    payload.message = formatLoudReactionPreview(message);
+    payload.isReaction = true;
+  }
+  const triggerOpts = { beforePush: unifiedStillUnread, dedupeKey };
+  if (customer) {
+    dedupeKey = threadBellKey(customer.id);
+    const arrivedAtMs = await receivedAtMs(MessageSid);
+    Object.assign(payload, { fromName: `${customer.first_name} ${customer.last_name}`, threadId: customer.id, textCount: 1, receivedAtMs: arrivedAtMs });
+    Object.assign(triggerOpts, {
+      dedupeKey, refreshOnDedupe: true, bumpOnRefresh: true,
+      refreshPayload: threadRefresh(MessageSid, arrivedAtMs, { isReaction: Boolean(isReaction) }),
+    });
+  } else {
+    existingBell = await db('notifications')
+      .where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]).first('id', 'created_at');
+  }
+  const stats = existingBell
+    ? { bellWritten: true, push: null, deduped: true }
+    : await triggerNotification('sms_reply', payload, triggerOpts);
   let receiptWritten = false;
-  if (!customer && stats && !stats.error && (stats.bellWritten || Number(stats.push?.sent || 0) > 0)) {
+  if (!customer && isBellDelivered(stats)) {
     stats.deliveredAt = existingBell?.created_at || new Date();
     const writeReceipt = () => db('sms_log').where({ direction: 'inbound', twilio_sid: MessageSid }).update({
       metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ sms_reply_alerted: true })]),
@@ -217,11 +296,9 @@ async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead
   if (stats && typeof stats === 'object') stats.receiptWritten = receiptWritten;
   try {
     if (!(await unifiedStillUnread())) {
-      if (customer) {
-        await require('./notification-service').markInboundSmsReadAdmin({ customerId: customer.id, twilioSid: MessageSid });
-      } else {
-        await afterRead({ From, MessageSid });
-      }
+      await (customer
+        ? require('./notification-service').markInboundSmsReadAdmin({ customerId: customer.id, twilioSid: MessageSid })
+        : afterRead({ From, MessageSid }));
     }
   } catch (e) { logger.warn('[notifications] sms_reply post-check failed', { code: e.code || 'unknown' }); }
   return stats;
@@ -312,4 +389,4 @@ async function dispatchUnknownSenderAlert({ From, MessageSid, message, recovery 
   return delivered || suppressed || alreadyRead;
 }
 
-module.exports = { ringSmsReplyBell, ringTrackingLineTextBell, ringUnknownOfficeText,dispatchUnknownSenderAlert, claimUnknownSenderAlertWindow, confirmUnknownSenderAlertWindow, releaseUnknownSenderAlertClaim };
+module.exports = { ringSmsReplyBell, ringTrackingLineTextBell, ringUnknownOfficeText, dispatchUnknownSenderAlert, claimUnknownSenderAlertWindow, confirmUnknownSenderAlertWindow, releaseUnknownSenderAlertClaim, formatLoudReactionPreview };

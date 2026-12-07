@@ -5,6 +5,9 @@ const {
   checkMutedTestsInSource,
   checkFeatureGatesMockInSource,
   checkSourceCharSliceInSource,
+  checkCronSchedulesInSource,
+  checkInternalsExportInSource,
+  reportAiFenceViolations,
 } = require('../../scripts/check-domain-rules');
 
 const REPO_ROOT = path.join(__dirname, '../..');
@@ -176,6 +179,33 @@ describe('check-domain-rules promoted AST gates', () => {
       expect(checkMutedTestsInSource(sampleTestPath, "test.only('x', () => {});")).toHaveLength(1);
       expect(checkFeatureGatesMockInSource(sampleTestPath, "jest.mock('../config/feature-gates', () => ({}));")).toHaveLength(1);
       expect(checkSourceCharSliceInSource(sampleTestPath, "const s = fs.readFileSync(p, 'utf8'); s.slice(0, 50);")).toHaveLength(1);
+    });
+  });
+
+  describe('TypeScript scanning & AI fence rules (rules 17–18)', () => {
+    test('scans .ts/.tsx files for runtime domain rules', () => {
+      expect(ruleIds('server/services/typed-job.ts', `import cron from 'node-cron'; export const x: number = 1;`)).toEqual([
+        'no-direct-node-cron',
+      ]);
+      expect(ruleIds('client/src/pages/Typed.tsx', `export const Page = (): JSX.Element => <h1>Waves Lawn &amp; Pest</h1>;`)).toEqual([
+        'retired-company-name',
+      ]);
+    });
+
+    test('blocks new cron.schedule calls and _internals exports above baseline', () => {
+      const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const emptyBase = { cronSchedules: {}, internalsExports: {} };
+        const cronSrc = "const cron = require('../utils/scheduled-cron'); cron.schedule('0 8 * * *', () => {});";
+        const intSrc = 'module.exports = { ok: 1, _internals: { secret: 2 } };';
+        expect(checkCronSchedulesInSource('server/services/new.js', cronSrc)).toHaveLength(1);
+        expect(checkInternalsExportInSource('server/services/new.js', intSrc)).toHaveLength(1);
+        expect(reportAiFenceViolations('server/services/new.js', cronSrc, emptyBase)).toBe(1);
+        expect(reportAiFenceViolations('server/services/new.js', intSrc, emptyBase)).toBe(1);
+        expect(reportAiFenceViolations('server/services/new.js', cronSrc, { cronSchedules: { 'server/services/new.js': 1 }, internalsExports: {} })).toBe(0);
+      } finally {
+        spy.mockRestore();
+      }
     });
   });
 });

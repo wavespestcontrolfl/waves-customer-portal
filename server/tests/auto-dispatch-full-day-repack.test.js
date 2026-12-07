@@ -815,3 +815,152 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
     }
   });
 });
+
+describe('full-day repack lawn-round bounds and same-house split guard', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('rejects destination dates that cross a lawn_rounds_9 round boundary (Dec 24 -> Dec 26)', async () => {
+    const saved = process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+    process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = 'shadow';
+    try {
+      const dayReplan = require('../services/day-replan/index');
+      const techStartPoint = require('../services/scheduling/tech-start-point');
+      const departureTime = require('../services/scheduling/departure-time');
+      const techEligibility = require('../services/technician-eligibility');
+      const blackoutDates = require('../services/scheduling/blackout-dates');
+
+      jest.spyOn(techStartPoint, 'loadTechStartPoints').mockResolvedValue(new Map([['t1', { lat: 27.35, lng: -82.53 }]]));
+      jest.spyOn(departureTime, 'dayDepartureMinutes').mockResolvedValue(7 * 60 + 30);
+      jest.spyOn(techEligibility, 'loadTechShifts').mockResolvedValue(() => null);
+      jest.spyOn(techEligibility, 'absentTechDays').mockResolvedValue(new Set());
+      jest.spyOn(blackoutDates, 'isBlackoutDate').mockResolvedValue(false);
+
+      const mkRow = (id, date, hour, lat, lng, custId, extra = {}) => ({
+        id, customer_id: custId, property_id: `prop-${custId}`, technician_id: 't1', visit_id: null,
+        scheduled_date: date, window_start: `${String(hour).padStart(2, '0')}:00:00`, window_end: `${String(hour + 1).padStart(2, '0')}:00:00`,
+        estimated_duration_minutes: 45, service_type: 'Every 6 Weeks Lawn Care Service', status: 'pending',
+        is_recurring: true, recurring_parent_id: `p-${id}`, lat, lng, service_address_line1: `${id} Way`,
+        updated_at: '2026-12-01T00:00:00Z', ...extra,
+      });
+      const vMove = mkRow('v_r9', '2026-12-24', 9, 27.60, -82.53, 'c_move', { recurring_pattern: 'lawn_rounds_9' });
+      const origSouth = mkRow('o1', '2026-12-24', 8, 27.10, -82.53, 'c_o1');
+      const destN1 = mkRow('d1', '2026-12-26', 8, 27.61, -82.53, 'c_d1');
+      const destN2 = mkRow('d2', '2026-12-26', 9, 27.62, -82.53, 'c_d2');
+
+      const mkCtx = (dateStr, rows) => ({
+        dateStr, now: new Date('2026-12-01T09:10:00Z'), allRows: rows, visitCounts: new Map(),
+        customerCounts: new Map(rows.map((r) => [r.customer_id, 1])), sent24: new Set(), reminder24hOff: new Set(),
+        told: new Set(), dayTold: new Set(), toldStart: new Map(), toldCap: new Map(), personPlaced: new Set(),
+        toldLock: true, unifiedNightLocks: true,
+      });
+      jest.spyOn(dayReplan._internals, 'loadDayContext').mockImplementation(async (_conn, dateStr) => {
+        if (dateStr === '2026-12-24') return mkCtx(dateStr, [origSouth, vMove]);
+        if (dateStr === '2026-12-26') return mkCtx(dateStr, [destN1, destN2]);
+        return null;
+      });
+      jest.spyOn(dayReplan._internals, 'loadBlocks').mockResolvedValue([]);
+      jest.spyOn(dayReplan._internals, 'loadPrefWithSource').mockResolvedValue({ pref: null, source: null });
+
+      const run = {
+        runId: 'run-r9-1', nowDate: new Date('2026-12-01T09:10:00Z'), today: '2026-12-01',
+        lookaheadEnd: '2027-01-05', lockBoundary: '2026-12-04',
+        config: { guardMode: 'flex', mode: 'apply', roadCheckEnabled: false, maxChangesPerRun: 10, dayRules: false },
+        totals: { changed: 0, failed: 0 }, roadTravel: null, claimedPairIds: new Set(), quarantinedIds: new Set(),
+        repackEligible: new Map([['v_r9', {
+          service: vMove, prefs: {},
+          ctx: { nowDate: new Date('2026-12-01T09:10:00Z'), tierWindow: { dateFrom: '2026-12-20', dateTo: '2026-12-29', floor: '2026-12-06' }, tierMeta: { mode: 'flex' }, recentLeftDates: new Set() },
+          evalResult: { kind: 'no_change', audit: {} }, noChange: { reason_code: 'NO_IMPROVEMENT', reason_description: 'none' },
+        }]]),
+      };
+
+      const res = await runFullDayRepackPass(run, {});
+      expect(res.candidates).toBe(0);
+      expect(res.shadowMoves).toHaveLength(0);
+    } finally {
+      if (saved === undefined) delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+      else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = saved;
+    }
+  });
+
+  test('rejects repack when shifting a destination neighbor leaves a same-house pair split with another stop in between', async () => {
+    const saved = process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+    process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = 'shadow';
+    try {
+      const dayReplan = require('../services/day-replan/index');
+      const techStartPoint = require('../services/scheduling/tech-start-point');
+      const departureTime = require('../services/scheduling/departure-time');
+      const techEligibility = require('../services/technician-eligibility');
+      const blackoutDates = require('../services/scheduling/blackout-dates');
+
+      jest.spyOn(techStartPoint, 'loadTechStartPoints').mockResolvedValue(new Map([['t1', { lat: 27.49, lng: -82.57 }]]));
+      jest.spyOn(departureTime, 'dayDepartureMinutes').mockResolvedValue(7 * 60 + 30);
+      jest.spyOn(techEligibility, 'loadTechShifts').mockResolvedValue(() => null);
+      jest.spyOn(techEligibility, 'absentTechDays').mockResolvedValue(new Set());
+      jest.spyOn(blackoutDates, 'isBlackoutDate').mockResolvedValue(false);
+
+      const mkRow = (id, date, hour, lat, lng, custId, propId, extra = {}) => ({
+        id, customer_id: custId, property_id: propId, technician_id: 't1', visit_id: null,
+        scheduled_date: date, window_start: `${String(hour).padStart(2, '0')}:00:00`, window_end: `${String(hour + 1).padStart(2, '0')}:00:00`,
+        estimated_duration_minutes: 60, service_type: 'Quarterly Pest Control Service', status: 'pending',
+        is_recurring: true, recurring_parent_id: `p-${id}`, lat, lng, service_address_line1: `${propId} St`,
+        updated_at: '2026-12-01T00:00:00Z', ...extra,
+      });
+      // Candidate sits south on Dec 22, belongs north on Dec 17 at 08:00
+      const vMove = mkRow('v_cand', '2026-12-22', 9, 27.57, -82.45, 'c_move', 'p_move');
+      const origOther = mkRow('o1', '2026-12-22', 8, 27.15, -82.45, 'c_o1', 'p_o1');
+      // Dest day Dec 17 mirrors the real Dec 5 split: same-house pair (c_dup/p_dup) at 08:00 & 13:00
+      // with fixed stops at 09, 10, 12, 14, 15, 16 (so 11:00 is the only open slot, leaving d_fix_12 between them)
+      const dDupA = mkRow('d_dup_a', '2026-12-17', 8, 27.42, -82.49, 'c_dup', 'p_dup');
+      const dFix9 = mkRow('d_fix_9', '2026-12-17', 9, 27.60, -82.45, 'c_f9', 'p_f9', { auto_dispatch_locked: true });
+      const dFix10 = mkRow('d_fix_10', '2026-12-17', 10, 27.49, -82.40, 'c_f10', 'p_f10', { auto_dispatch_locked: true });
+      const dFix12 = mkRow('d_fix_12', '2026-12-17', 12, 27.48, -82.61, 'c_f12', 'p_f12', { auto_dispatch_locked: true });
+      const dDupB = mkRow('d_dup_b', '2026-12-17', 13, 27.42, -82.49, 'c_dup', 'p_dup', { auto_dispatch_locked: true });
+      const dFix14 = mkRow('d_fix_14', '2026-12-17', 14, 27.42, -82.48, 'c_f14', 'p_f14', { auto_dispatch_locked: true });
+      const dFix15 = mkRow('d_fix_15', '2026-12-17', 15, 27.42, -82.47, 'c_f15', 'p_f15', { auto_dispatch_locked: true });
+      const dFix16 = mkRow('d_fix_16', '2026-12-17', 16, 27.42, -82.46, 'c_f16', 'p_f16', { auto_dispatch_locked: true });
+
+      const mkCtx = (dateStr, rows) => ({
+        dateStr, now: new Date('2026-12-01T09:10:00Z'), allRows: rows, visitCounts: new Map(),
+        customerCounts: new Map(rows.map((r) => [r.customer_id, rows.filter((x) => x.customer_id === r.customer_id).length])),
+        sent24: new Set(), reminder24hOff: new Set(), told: new Set(), dayTold: new Set(),
+        toldStart: new Map(), toldCap: new Map(), personPlaced: new Set(), toldLock: true, unifiedNightLocks: true,
+      });
+      let destRows = [dDupA, dFix9, dFix10, dFix12, dDupB, dFix14, dFix15, dFix16];
+      jest.spyOn(dayReplan._internals, 'loadDayContext').mockImplementation(async (_conn, dateStr) => {
+        if (dateStr === '2026-12-22') return mkCtx(dateStr, [origOther, vMove]);
+        if (dateStr === '2026-12-17') return mkCtx(dateStr, destRows);
+        return null;
+      });
+      jest.spyOn(dayReplan._internals, 'loadBlocks').mockResolvedValue([]);
+      jest.spyOn(dayReplan._internals, 'loadPrefWithSource').mockResolvedValue({ pref: null, source: null });
+
+      const run = {
+        runId: 'run-split-1', nowDate: new Date('2026-12-01T09:10:00Z'), today: '2026-12-01',
+        lookaheadEnd: '2026-12-25', lockBoundary: '2026-12-04',
+        config: { guardMode: 'flex', mode: 'apply', roadCheckEnabled: false, maxChangesPerRun: 10, dayRules: false },
+        totals: { changed: 0, failed: 0 }, roadTravel: null, claimedPairIds: new Set(), quarantinedIds: new Set(),
+        repackEligible: new Map([['v_cand', {
+          service: vMove, prefs: {},
+          ctx: { nowDate: new Date('2026-12-01T09:10:00Z'), tierWindow: { dateFrom: '2026-12-17', dateTo: '2026-12-24', floor: '2026-12-06' }, tierMeta: { mode: 'flex' }, recentLeftDates: new Set() },
+          evalResult: { kind: 'no_change', audit: {} }, noChange: { reason_code: 'NO_IMPROVEMENT', reason_description: 'none' },
+        }]]),
+      };
+
+      // Shifting d_dup_a from 08:00 -> 11:00 leaves d_fix_12 between d_dup_a and d_dup_b -> must reject
+      const blocked = await runFullDayRepackPass(run, {});
+      expect(blocked.candidates).toBe(0);
+      expect(blocked.shadowMoves).toHaveLength(0);
+
+      // When 14:00 is open, repack can move d_dup_a adjacent to d_dup_b (reuniting them) -> allowed
+      destRows = [dDupA, dFix9, dFix10, dFix12, dDupB];
+      const reunited = await runFullDayRepackPass(run, {});
+      expect(reunited.candidates).toBe(1);
+      expect(reunited.shadowMoves).toHaveLength(1);
+    } finally {
+      if (saved === undefined) delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+      else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = saved;
+    }
+  });
+});
