@@ -150,8 +150,13 @@ const SUBJECT_OF = {
   sms: ({ refs }, { texts }) => {
     const text = refs.sid ? texts.get(String(refs.sid)) : null;
     if (!text || !text.at) return null;
-    const extraPhones = (refs.extraSids || []).flatMap((s) => texts.get(String(s))?.phones || []);
-    return { anchor: text.at, customerId: text.customerId, phones: [...text.phones, ...extraPhones] };
+    const extras = (refs.extraSids || []).map((s) => texts.get(String(s))).filter(Boolean);
+    const extraPhones = extras.flatMap((t) => t.phones || []);
+    const pendingAt = extras.reduce(
+      (earliest, t) => (t.at && t.at.getTime() < earliest.getTime() ? t.at : earliest),
+      text.at,
+    );
+    return { anchor: text.at, pendingAt, customerId: text.customerId, phones: [...text.phones, ...extraPhones] };
   },
   voice: ({ refs }, { calls }) => {
     const call = refs.callLogId ? calls.get(String(refs.callLogId)) : null;
@@ -181,7 +186,7 @@ function identify(item, lookups) {
   const anchor = found.anchor || item.bellAt;
   const peers = new Set(found.phones.map((p) => phoneIdentityKey(p)).filter(Boolean));
   if (!anchor || (!customerId && !peers.size)) return null;
-  return { item, customerId, peers, anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
+  return { item, customerId, peers, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
 }
 
 // How far back a text or call row ties a customer to a phone when judging whether
@@ -479,7 +484,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   const smsIdents = idents.filter((i) => i.item.kind === 'sms');
   if (smsIdents.length) {
     const { loadPendingSmsConversations } = require('./sms-pending-conversations');
-    const sinceSms = new Date(Math.min(...smsIdents.map((i) => i.anchor.getTime())) - 1000);
+    const sinceSms = new Date(Math.min(...smsIdents.map((i) => (i.pendingAt || i.anchor).getTime())) - 1000);
     const pending = await loadPendingSmsConversations({ includeLegacyOnly: true, since: sinceSms.toISOString() });
     pendingPeers = new Set(pending.map((row) => row.peer));
   }

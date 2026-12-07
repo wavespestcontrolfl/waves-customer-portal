@@ -649,7 +649,7 @@ const unreadable = (anchor, bellAt) => timelineOf(anchor, bellAt, 'unreadable', 
 async function smsTimeline(r, alert, bellAt) {
   const meta = parseMeta(alert.metadata);
   const payload = parseMeta(meta.payload);
-  const sid = linkParam(alert.link, 'message') || payload.twilioSid || null;
+  const sid = payload.latestInboundSid || linkParam(alert.link, 'message') || payload.twilioSid || null;
   const key = String(meta.dedupeKey || '');
   const threadCustomer = uuidOrNull(key.startsWith('sms-thread:') ? key.slice('sms-thread:'.length) : (payload.threadId || linkParam(alert.link, 'thread')));
   const text = sid ? await resolveInboundText(r, String(sid)) : null;

@@ -1673,7 +1673,10 @@ const optionalFeedMeta = (feed) => (feed ? { feed } : {});
 async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
   if (!bellRowId) return null;
   if (keptBellSid && payload?.twilioSid && keptBellSid !== payload.twilioSid) return null;
-  return require('./alert-call-button').pushCallAction(bellRowId).catch((e) => {
+  const callBtn = require('./alert-call-button');
+  const expectedSmsSid = payload?.twilioSid || null;
+  const lookup = expectedSmsSid ? callBtn.pushCallAction(bellRowId, { expectedSmsSid }) : callBtn.pushCallAction(bellRowId);
+  return lookup.catch((e) => {
     logger.warn(`[notification-triggers] push call action skipped: ${e.message}`);
     return null;
   });
