@@ -150,12 +150,14 @@ const SUBJECT_OF = {
   sms: ({ refs }, { texts }) => {
     const text = refs.sid ? texts.get(String(refs.sid)) : null;
     if (!text || !text.at) return null;
-    const extras = (refs.extraSids || []).map((s) => texts.get(String(s))).filter(Boolean);
+    const extras = [];
+    for (const s of refs.extraSids || []) {
+      const extra = texts.get(String(s));
+      if (!extra || !extra.at) return null;
+      extras.push(extra);
+    }
     const extraPhones = extras.flatMap((t) => t.phones || []);
-    const pendingAt = extras.reduce(
-      (earliest, t) => (t.at && t.at.getTime() < earliest.getTime() ? t.at : earliest),
-      text.at,
-    );
+    const pendingAt = extras.reduce((earliest, t) => (t.at.getTime() < earliest.getTime() ? t.at : earliest), text.at);
     return { anchor: text.at, pendingAt, customerId: text.customerId, phones: [...text.phones, ...extraPhones] };
   },
   voice: ({ refs }, { calls }) => {

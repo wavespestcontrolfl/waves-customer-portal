@@ -654,7 +654,10 @@ async function resolveSmsAlertTexts(r, alert, payload) {
   const displayedText = displayedSid && displayedSid !== sid
     ? await resolveInboundText(r, String(displayedSid))
     : text;
-  return { sid, text, displayedText, missing: Boolean(displayedSid && !displayedText) };
+  const laterLine = text && text !== displayedText && typeof text.body === 'string'
+    ? smsEvent({ direction: 'inbound', created_at: text.at, message_body: text.body }, false).line
+    : null;
+  return { sid, text, displayedText, laterLine, missing: Boolean(displayedSid && !displayedText) };
 }
 
 async function smsTimeline(r, alert, bellAt) {
@@ -662,7 +665,7 @@ async function smsTimeline(r, alert, bellAt) {
   const payload = parseMeta(meta.payload);
   const key = String(meta.dedupeKey || '');
   const threadCustomer = uuidOrNull(key.startsWith('sms-thread:') ? key.slice('sms-thread:'.length) : (payload.threadId || linkParam(alert.link, 'thread')));
-  const { sid, text, displayedText, missing } = await resolveSmsAlertTexts(r, alert, payload);
+  const { sid, text, displayedText, laterLine, missing } = await resolveSmsAlertTexts(r, alert, payload);
   const base = text || {};
   const shown = displayedText || {};
   const anchor = base.at || bellAt;
@@ -673,6 +676,7 @@ async function smsTimeline(r, alert, bellAt) {
   if (!customerId && !phone) return unreadable(anchor, bellAt);
   const contact = await trustedContact(r, customerId, phone, anchor);
   const { ctx, reply } = await smsContext(r, shown.at || anchor, contact, displayedText);
+  if (laterLine) ctx.push(laterLine);
   const events = await eventsAfter(r, anchor, contact, { replyTo: null });
   return timelineOf(anchor, bellAt, `sms:${sid || 'none'}`, { customerKnown: !!customerId, ctx, events, reply });
 }
