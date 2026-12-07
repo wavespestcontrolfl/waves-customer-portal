@@ -3149,12 +3149,13 @@ class SmartRebooker {
       // best-effort inside the helper; never blocks the move. Only when the slot
       // changed: a technician-only move at the same date and window is not a rebooking.
       const notClosedOut = require('./not-closed-out');
-      if (notClosedOut.slotChanged(
-        { date: originalDate, start: service.window_start, end: service.window_end },
-        { date: newDate, start: win.start || service.window_start, end: win.start ? win.end : service.window_end },
-      )) {
+      const targetSlot = { date: newDate, start: win.start || service.window_start, end: win.start ? win.end : service.window_end };
+      if (notClosedOut.slotChanged({ date: originalDate, start: service.window_start, end: service.window_end }, targetSlot)) {
         await notClosedOut.resolveForService({
           serviceId, resolution: 'rebooked', resolvedBy: initiatedBy, trx,
+        });
+        await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedule({
+          jobId: serviceId, newDate: targetSlot.date, newWindowStart: targetSlot.start, newWindowEnd: targetSlot.end, resolvedBy: options.actorId, trx,
         });
       }
     });
@@ -5216,6 +5217,9 @@ class SmartRebooker {
       await notClosedOut.resolveForServices({
         serviceIds: moveRows.filter((r) => notClosedOut.slotChanged(slotOf(r.before), slotOf(r.after))).map((r) => r.id),
         resolution: 'rebooked', resolvedBy: initiatedBy, trx,
+      });
+      await require('./dispatch-alerts').autoResolveOverdueAlertsForReschedules({
+        moves: moveRows, resolvedBy: options.actorId, trx,
       });
       const vacatedDays = new Map();
       for (const r of moveRows) {

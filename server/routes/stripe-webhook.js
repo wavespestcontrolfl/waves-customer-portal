@@ -3090,9 +3090,9 @@ async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = 
   // unreadable in a notification banner. We keep the raw text in
   // payments.failure_reason / ach_failure_log.failure_reason for
   // diagnostics; only the bell body uses the friendly version.
-  const { friendlyStripeError } = require('../services/stripe');
-  const friendlyFailure = paymentIntent.last_payment_error
-    ? friendlyStripeError(paymentIntent.last_payment_error)
+  const { adminStripeFailureReason } = require('../utils/stripe-admin-reason');
+  const adminFailureReason = paymentIntent.last_payment_error
+    ? adminStripeFailureReason(paymentIntent.last_payment_error, paymentIntent)
     : 'Payment could not be completed.';
 
   logger.warn(`[stripe-webhook] PaymentIntent failed: ${piId} — ${failureMessage}`);
@@ -3353,7 +3353,7 @@ async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = 
   // worker owns bell/push delivery and retries; slow providers never hold
   // up the webhook or the independent customer-email path above.
   await require('../services/payment-failure-notifications')
-    .enqueuePaymentFailureNotification(paymentIntent, friendlyFailure, eventId);
+    .enqueuePaymentFailureNotification(paymentIntent, adminFailureReason, eventId);
 }
 
 /**

@@ -53,7 +53,11 @@ let tables;
 function chain(table) {
   const wheres = [];
   const q = {
-    where: jest.fn((w) => { wheres.push(w); return q; }),
+    where: jest.fn((w) => {
+      if (typeof w === 'function') w({ whereNull: () => ({ orWhereRaw: () => q }) });
+      else wheres.push(w);
+      return q;
+    }),
     whereIn: jest.fn(() => q),
     whereNull: jest.fn(() => q),
     whereRaw: jest.fn((sql, binds) => { wheres.push({ raw: sql, binds }); return q; }),
@@ -61,6 +65,7 @@ function chain(table) {
     limit: jest.fn(() => q),
     select: jest.fn(async () => (tables[table]?.select ? tables[table].select(wheres) : [])),
     first: jest.fn(async () => (tables[table]?.first ? tables[table].first(wheres) : undefined)),
+    update: jest.fn(async () => 0),
   };
   return q;
 }
@@ -76,6 +81,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   tables = { estimates: estimateRow(OPEN_ROW) };
   db.mockImplementation((table) => chain(table));
+  db.raw = jest.fn(async () => {});
+  db.transaction = jest.fn(async (fn) => fn(db));
   alertEpisodesLive.mockReturnValue(true);
   shouldRecord.mockReturnValue(true);
   bellPolicy.isBellPolicyEnabled.mockReturnValue(true);
@@ -411,6 +418,16 @@ describe('what never raises', () => {
     });
   });
 
+  test('attaches an estimateId Call button when customer_id is null but customer_phone is saved on the estimate', async () => {
+    tables.estimates = estimateRow({ ...OPEN_ROW, customer_id: null, customer_phone: '(941) 555-0100' });
+    await stuck.noteSlotListFailed(REQ, OPEN_ROW, new Error('boom'));
+    expect(raised()).toHaveLength(1);
+    expect(raised()[0].opts.metadata.buttons).toEqual({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { estimateId: EST } })],
+    });
+  });
+
   test('the refusals the page recovers from: refreshed terms, a busy retry, a taken time, a no-booking reload, cards, not found, the rate limit', async () => {
     const routine = [...stuck._private.ROUTINE_ACCEPT_CODES];
     expect(routine).toEqual(expect.arrayContaining([
@@ -636,5 +653,57 @@ describe('closeSettledStuckAlerts', () => {
       'estimate extended',
       expect.objectContaining({ now: NOW, resolution: 'Estimate extended' }),
     );
+  });
+
+  test('raiseStuck coordinates on estimate-booking-bell advisory lock and closes open portal-unfinished-checkout bell', async () => {
+    const lockCalls = [];
+    const closedKeys = [];
+    const trx = jest.fn((table) => {
+      let whereRawBinds = null;
+      let usedOpenToCloser = false;
+      const q = {
+        where: jest.fn((arg) => {
+          if (typeof arg === 'function') {
+            arg({
+              whereNull: () => ({ orWhereRaw: (sql) => { if (/done_by/.test(sql)) usedOpenToCloser = true; } }),
+            });
+          }
+          return q;
+        }),
+        whereNull: jest.fn(() => q),
+        whereRaw: jest.fn((_sql, binds) => { whereRawBinds = binds; return q; }),
+        update: jest.fn(async (patch) => {
+          if (table === 'notifications') closedKeys.push({ binds: whereRawBinds, patch, usedOpenToCloser });
+          return 1;
+        }),
+      };
+      return q;
+    });
+    trx.raw = jest.fn(async (sql, binds) => { lockCalls.push({ sql, binds }); });
+    db.transaction = jest.fn(async (fn) => fn(trx));
+    try {
+      await stuck.noteStillDeciding(REQ, EST, 'person');
+      expect(lockCalls).toContainEqual({
+        sql: 'SELECT pg_advisory_xact_lock(hashtext(?))',
+        binds: [`estimate-booking-bell:${EST}`],
+      });
+      expect(episodes.raiseAdminAlertWithReopen).toHaveBeenCalledWith(
+        'estimate_stuck',
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({ trx }),
+      );
+      expect(closedKeys).toHaveLength(1);
+      expect(closedKeys[0].binds).toEqual([`portal-unfinished-checkout:${EST}`]);
+      expect(closedKeys[0].usedOpenToCloser).toBe(true);
+
+      // A dismissed same-day standing stuck row (done_at set) must NOT close the checkout reminder.
+      closedKeys.length = 0;
+      episodes.raiseAdminAlertWithReopen.mockResolvedValueOnce({ id: 'bell-1', deduped: true, done_at: '2026-12-06T12:00:00Z' });
+      await stuck.noteStillDeciding(REQ, EST, 'person');
+      expect(closedKeys).toHaveLength(0);
+    } finally {
+      delete db.transaction;
+    }
   });
 });

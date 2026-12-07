@@ -12710,6 +12710,9 @@ router.post('/bulk-action', requireAdmin, async (req, res, next) => {
                   previous: { date: prevDate, windowStart: svc.window_start, windowEnd: svc.window_end },
                   snapshot: { date: bulkTargetDate, windowStart: nextStartRaw || null, windowEnd: nextEndRaw || null },
                 } : null;
+                await require('../services/dispatch-alerts').autoResolveOverdueAlertsForReschedule({
+                  jobId: id, newDate: bulkTargetDate, newWindowStart: nextStartRaw, newWindowEnd: nextEndRaw, resolvedBy: req.technicianId, trx,
+                });
               }
               // Rebooker-parity side effects of the live → confirmed flip.
               // ONLY the job_status_history audit row belongs on the trx (it

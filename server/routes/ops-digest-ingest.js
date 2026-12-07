@@ -45,7 +45,7 @@ const { noStore } = require('../middleware/no-store');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const {
   inAppEnabled, resolveOpsDigest, readCleanWatermark, CATEGORY, truncateAtWord, alertClassFor,
-  decideRingForNewRow, ringOnRefreshFrom, normalizeItemKeys, itemSetHashFor, itemKeysMetaFor,
+  decideRingForNewRow, ringOnRefreshFrom, normalizeItemKeys, itemSetHashFor, itemKeysMetaFor, isActivityOnlyDigest,
 } = require('../services/ops-digest');
 const { ACTIVITY_LINK, routeFor } = require('../config/ops-alert-routes');
 
@@ -282,7 +282,7 @@ function validateLink(raw) {
 // render as cleared), re-key it, or spoof its source; the route sets these
 // after the caller's fields and the fall-off path is the only writer of
 // the resolved* stamps.
-const RESERVED_METADATA_KEYS = ['opsKey', 'subject', 'kind', 'audience', 'feed', 'source', 'dedupeKey', 'dedupeVersion', 'resolved', 'resolvedAt', 'resolvedBy', 'observedAt', 'alertClass', 'count', 'newCount', 'quiet', 'rungAt', 'itemKeys', 'itemSetHash'];
+const RESERVED_METADATA_KEYS = ['opsKey', 'subject', 'kind', 'audience', 'feed', 'source', 'dedupeKey', 'dedupeVersion', 'resolved', 'resolvedAt', 'resolvedBy', 'observedAt', 'alertClass', 'count', 'newCount', 'quiet', 'rungAt', 'itemKeys', 'itemSetHash', 'forcedActivityOnly'];
 
 // Observation time of a finding / clean run: the caller's ISO timestamp when
 // valid and not in the future, else now. Ordering resolves against ingests
@@ -301,6 +301,25 @@ function validateMetadata(raw) {
   const value = { ...raw };
   for (const k of RESERVED_METADATA_KEYS) delete value[k];
   return { value };
+}
+
+function ingestRingOptions({ resolvedAudience, count, newCount, itemKeys, itemSetHash, forceActivityOnly }) {
+  const countMeta = {
+    ...(Number.isFinite(count) ? { count } : {}),
+    ...(Number.isFinite(newCount) ? { newCount } : {}),
+  };
+  const ownerQuietMeta = (quiet) => (resolvedAudience === 'owner'
+    ? { feed: quiet ? 'activity' : null, quiet, ...(forceActivityOnly ? { forcedActivityOnly: true } : {}) }
+    : { feed: 'activity' });
+  if (resolvedAudience !== 'owner') return { ringOpt: {}, countMeta, ownerQuietMeta };
+  return {
+    ringOpt: {
+      ringOnRefresh: ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, forceActivityOnly }),
+      ...(forceActivityOnly ? { forceActivityFeed: true } : {}),
+    },
+    countMeta,
+    ownerQuietMeta,
+  };
 }
 
 router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
@@ -342,6 +361,10 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
   const itemKeys = normalizeItemKeys(itemIds);
   const itemSetHash = itemSetHashFor(itemIds);
   const itemKeysMeta = itemKeysMetaFor(itemIds, itemKeys, itemSetHash);
+  const forceActivityOnly = isActivityOnlyDigest({ summary: bellBody, detail: text, newCount: resolvedNewCount });
+  const { ringOpt: ringOnRefreshOpt, countMeta, ownerQuietMeta } = ingestRingOptions({
+    resolvedAudience, count: resolvedCount, newCount: resolvedNewCount, itemKeys, itemSetHash, forceActivityOnly,
+  });
   let outcome = null;
   try {
     // ONE transaction under the dedupe's advisory lock — the same lock
@@ -367,34 +390,20 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
       const effectiveObservedAt = laterOf(standing, observedAt);
       // Ring-only-on-change (owner audience only), decided under the SAME
       // lock/transaction taken above — see ops-digest.js's own comment for
-      // the full rationale. This covers the FRESH-insert case only (no
-      // standing row yet for this dedupeKey); a REFRESH of an existing row
-      // is decided by ringOnRefresh below, against that row's own content.
+      // the full rationale. Also enforces the shared empty / "0 new" rule.
       const quiet = resolvedAudience === 'owner'
-        ? !(await decideRingForNewRow(trx, {
+        ? (forceActivityOnly || !(await decideRingForNewRow(trx, {
           alertClass, source: SOURCE, key: null, opsKey: key, count: resolvedCount, newCount: resolvedNewCount, itemKeys, itemSetHash,
-        }))
+        })))
         : false;
-      // A later run's recurrence changes dedupeVersion and refreshes the
-      // standing row. A repeat of the same observation remains deduped.
-      // The full report goes to `detail` — the bell shows only the short
-      // title + optional one-line summary; `body` (`text`) is never stored
-      // on the row any more (admin-alerts-brevity scope, owner 2026-09-28).
       const row = await NotificationService.notifyAdmin(CATEGORY, title, bellBody, {
         link: resolvedLink,
-        // bell: true is the GATE_ADMIN_BELL_POLICY persist tag, not a ring: with
-        // the policy on, `false` would suppress the ROW (no Activity entry, and
-        // the email fallback fires). Bell visibility is `metadata.feed` below —
-        // an Activity-only row never reaches the bell list/count, and admin
-        // notifyAdmin rows never push.
         bell: true,
         detail: text,
         dedupeKey,
         dedupeWindowMs: DEDUPE_WINDOW_MS,
         refreshOnDedupe: true,
-        // Owner rows only: an engineering/fyi refresh keeps notifyAdmin's
-        // default (any content change re-surfaces it), same as in-process.
-        ...(resolvedAudience === 'owner' ? { ringOnRefresh: ringOnRefreshFrom({ count: resolvedCount, newCount: resolvedNewCount, itemKeys, itemSetHash }) } : {}),
+        ...ringOnRefreshOpt,
         // Without a caller timestamp, identical content has no new event
         // identity. Let content changes refresh; retries keep their read state.
         dedupeVersion: req.body.observedAt == null ? undefined : effectiveObservedAt,
@@ -407,8 +416,7 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
           source: SOURCE,
           observedAt: effectiveObservedAt,
           alertClass,
-          ...(Number.isFinite(resolvedCount) ? { count: resolvedCount } : {}),
-          ...(Number.isFinite(resolvedNewCount) ? { newCount: resolvedNewCount } : {}),
+          ...countMeta,
           ...itemKeysMeta,
           // Written LAST and unconditionally: a check whose kind flips
           // between runs under the SAME dedupeKey must have notifyAdmin's
@@ -420,8 +428,7 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
           // can never shadow this either way. `quiet` is the same kind of
           // ring-decision output (see ops-digest.js's deliverOpsDigest for
           // why a refresh that doesn't ring drops both from its merge).
-          feed: resolvedAudience === 'owner' ? (quiet ? 'activity' : null) : 'activity',
-          ...(resolvedAudience === 'owner' ? { quiet } : {}),
+          ...ownerQuietMeta(quiet),
           // Age baseline (admin-alerts-ring-v2 follow-up): findPriorRungRow's
           // 7-day window reads metadata.rungAt, not created_at. This only
           // takes effect on the FRESH-insert path (notifyAdmin's create()

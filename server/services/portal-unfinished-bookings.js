@@ -68,6 +68,15 @@ const KEY_TAKEN_SQL = (prefix, idColumn) => `EXISTS (
   WHERE n.recipient_type = 'admin' AND n.metadata->>'dedupeKey' = '${prefix}' || ${idColumn}::text
 )`;
 
+// An open estimate_stuck bell already asks the office to call about the same estimate
+// (owner ruling 2026-12-06): do not double-ring with portal-unfinished-checkout.
+const OPEN_STUCK_BELL_SQL = (idColumn) => `EXISTS (
+  SELECT 1 FROM notifications n
+  WHERE n.recipient_type = 'admin'
+    AND n.done_at IS NULL
+    AND n.metadata->>'dedupeKey' = 'estimate_stuck:' || ${idColumn}::text
+)`;
+
 // A live visit (a booking someone made that is to run or ran, never one the system generated) created for the
 // customer after the drop-off: the customer booked another way.
 function visitBookedAfter(query, customerColumn, boundarySql) {
@@ -100,7 +109,8 @@ function estimateCardQuery(conn, now, { cursor = null, pageSize = PAGE_SIZE } = 
     .whereNull('e.archived_at')
     .whereRaw("COALESCE(e.status, '') NOT IN ('accepted', 'declined')")
     .whereRaw(OFFICE_ESTIMATE_SQL)
-    .whereRaw(`NOT ${KEY_TAKEN_SQL(CHECKOUT_KEY_PREFIX, 'e.id')}`);
+    .whereRaw(`NOT ${KEY_TAKEN_SQL(CHECKOUT_KEY_PREFIX, 'e.id')}`)
+    .whereRaw(`NOT ${OPEN_STUCK_BELL_SQL('e.id')}`);
   return afterCursor(visitBookedAfter(query, 'e.customer_id', 'ce.last_at'), 'ce.last_at', 'e.id', cursor)
     .orderBy([{ column: 'ce.last_at', order: 'desc' }, { column: 'e.id', order: 'desc' }])
     .limit(pageSize)
@@ -225,27 +235,30 @@ function subjectFor(item) {
   return item.customerId ? { type: 'customer', id: item.customerId } : { type: 'estimate', id: item.sourceId };
 }
 
-// Raise the one bell. Returns { id, isNew } or null when nothing was written. The default dedupe finds a row
-// with this key, open or done, so a drop-off never rings twice.
-async function raiseBell(item) {
+// Shared advisory lock between portal-unfinished-checkout and estimate_stuck bells for the same estimate.
+const ESTIMATE_BOOKING_BELL_LOCK = (estimateId) => `estimate-booking-bell:${estimateId}`;
+
+async function hasOpenStuckBell(trx, estimateId) {
+  const row = await trx('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' = ?", [`estimate_stuck:${estimateId}`]).first('id');
+  return Boolean(row);
+}
+
+// Serialized with estimate-stuck-alert.js on the per-estimate lock so neither race leaves two open booking bells.
+async function raiseBell(item, conn = db) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const { action, why } = composeWords(item);
-  const result = await raiseAdminAlert('alert', {
-    area: 'Customers',
-    action,
-    why,
-    severity: 'needs-you',
-    link: linkFor(item),
-    subject: subjectFor(item),
-    doneWhen: 'customer_answered',
-    who: 'person',
-  }, {
-    bell: true,
-    dedupeKey: item.key,
-    metadata: bellMetadata(item),
+  return conn.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [ESTIMATE_BOOKING_BELL_LOCK(item.estimateId)]);
+    if (await hasOpenStuckBell(trx, item.estimateId)) return null;
+    const result = await raiseAdminAlert('alert', {
+      area: 'Customers', action, why, severity: 'needs-you', link: linkFor(item), subject: subjectFor(item),
+      doneWhen: 'customer_answered', who: 'person',
+      ...require('./alert-call-button').callButtonField({ customerId: item.customerId, ...(item.phone ? { estimateId: item.estimateId } : {}) }),
+    }, { bell: true, dedupeKey: item.key, metadata: bellMetadata(item), trx });
+    if (!result?.id || result.suppressed) return null;
+    return { id: result.id, isNew: result.deduped === false, why, action };
   });
-  if (!result?.id || result.suppressed) return null;
-  return { id: result.id, isNew: result.deduped === false, why, action };
 }
 
 // A new bell also pages the admin phones, once (a dedupe never pages). This waits for the
@@ -268,11 +281,11 @@ async function pushNewBell(item) {
   }
 }
 
-async function raiseAll(items) {
+async function raiseAll(items, conn = db) {
   let raised = 0;
   for (const item of items) {
     try {
-      const done = await raiseBell(item);
+      const done = await raiseBell(item, conn);
       if (done?.isNew) {
         raised += 1;
         await pushNewBell(item);
@@ -294,7 +307,7 @@ async function runPortalUnfinishedBookings({ now = new Date(), conn = db, pageSi
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const { items, next } = await findDropOffPage(now, { conn, cursor, pageSize });
       found += items.length;
-      if (items.length) raised += await raiseAll(await withoutPersonContact(items, conn));
+      if (items.length) raised += await raiseAll(await withoutPersonContact(items, conn), conn);
       if (!next) break;
       if (page === MAX_PAGES - 1) logger.warn(`[portal-unfinished-bookings] stopped after ${MAX_PAGES} pages; the next sweep reads the rest`);
       cursor = next;
@@ -315,5 +328,6 @@ module.exports = {
   findDropOffPage,
   withoutPersonContact,
   composeWords,
+  raiseBell,
   runPortalUnfinishedBookings,
 };

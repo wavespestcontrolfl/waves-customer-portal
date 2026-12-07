@@ -146,7 +146,10 @@ function stuckSpec(estimate, kind, name, why) {
     subject: { type: 'estimate', id: String(estimate.id) },
     doneWhen: 'estimate_booked_or_closed',
     who: 'person',
-    ...require('./alert-call-button').callButtonField({ customerId: estimate.customer_id }),
+    ...require('./alert-call-button').callButtonField({
+      customerId: estimate.customer_id,
+      ...(String(estimate.customer_phone || '').trim() ? { estimateId: estimate.id } : {}),
+    }),
   };
 }
 
@@ -171,6 +174,32 @@ function composeStuck(estimate, kind, why) {
 async function categorySilenced() {
   const bellPolicy = require('./notification-bell-policy');
   return bellPolicy.isBellPolicyEnabled() && !(await bellPolicy.bellAllowed({ category: STUCK_CATEGORY }));
+}
+
+const ESTIMATE_BOOKING_BELL_LOCK = (estimateId) => `estimate-booking-bell:${estimateId}`;
+
+async function closeSupersededCheckoutBell(trx, estimateId, now) {
+  const { openToCloser, doneColumns } = require('./notification-service')._private;
+  await openToCloser(
+    trx('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [`portal-unfinished-checkout:${estimateId}`]),
+    STUCK_CATEGORY,
+  ).update(doneColumns({ by: STUCK_CATEGORY, resolution: 'Superseded by estimate booking alert', at: now, keepExisting: true, conn: trx }));
+}
+
+async function raiseStuckCoordinated(estimate, composed, opts, now) {
+  return db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [ESTIMATE_BOOKING_BELL_LOCK(estimate.id)]);
+    const callOpts = { ...opts, trx };
+    const result = alertEpisodesLive()
+      ? await episodes.raiseAdminAlertWithReopen(STUCK_CATEGORY, composed.headline, composed.why, {
+        ...callOpts, link: composed.link, metadata: { ...composed.metadata, ...opts.metadata },
+      })
+      : await raiseAdminAlert(STUCK_CATEGORY, composed.spec, callOpts);
+    if (result && !result.suppressed && result.done_at == null) {
+      await closeSupersededCheckoutBell(trx, estimate.id, now);
+    }
+    return result;
+  });
 }
 
 // Raise, or refresh, the estimate's one bell. `whyFor(row)` words the reason from the estimate read here.
@@ -203,11 +232,7 @@ async function raiseStuck(estimateId, kind, whyFor, { now = new Date(), deciding
       ...(kind === 'deciding' ? { decidingDay: day } : {}), ...(asksForCall ? { decidingCallDay: day } : {}),
     },
   };
-  const result = alertEpisodesLive()
-    ? await episodes.raiseAdminAlertWithReopen(STUCK_CATEGORY, composed.headline, composed.why, {
-      ...opts, link: composed.link, metadata: { ...composed.metadata, ...opts.metadata },
-    })
-    : await raiseAdminAlert(STUCK_CATEGORY, composed.spec, opts);
+  const result = await raiseStuckCoordinated(estimate, composed, opts, now);
   if (!result || result.suppressed) return { raised: false, reason: result ? 'suppressed' : 'notify_failed' };
   logger.info(`[estimate-stuck] ${kind} alert for estimate ${estimate.id}${result.deduped ? ' (standing row)' : ''}`);
   return { raised: true, reason: result.deduped ? 'refreshed' : 'sent' };

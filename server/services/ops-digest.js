@@ -93,17 +93,29 @@ function fallbackHeadline(subject) {
 // from here, so a direct rewrite of a standing digest can't drift from the
 // seam (codex r2 P1 on #5236). Subjects carry aggregated text (customer
 // names, bucket lists); the full subject stays in metadata, never the title.
-function digestRowFields({ subject, text = null, html = null, headline = null, summary = null, audience = null }) {
+// Shared writer rule (owner ruling 2026-12-06): keep empty digests (no summary
+// and no detail) and explicit "0 new" unchanged summary digests off the Main
+// Bell (Activity-only) across both deliverOpsDigest and ops-digest-ingest.
+const UNCHANGED_ZERO_NEW_RE = /\b0\s+new\b/i;
+function isActivityOnlyDigest({ summary = null, detail = null, newCount } = {}) {
+  const hasSummary = String(summary || '').trim().length > 0;
+  const hasDetail = String(detail || '').trim().length > 0;
+  if (!hasSummary && !hasDetail) return true;
+  if (newCount === 0 && UNCHANGED_ZERO_NEW_RE.test(String(summary || ''))) return true;
+  return false;
+}
+
+function digestRowFields({ subject, text, html, headline, summary, audience, newCount } = {}) {
   const kind = deriveKind(subject);
   const resolvedAudience = audience || defaultAudienceFor(kind);
-  return {
-    title: headline ? truncateAtWord(String(headline), MAX_HEADLINE_CHARS) : fallbackHeadline(subject),
-    body: summary ? String(summary) : null,
-    detail: String(text || htmlToText(html) || ''),
-    kind,
-    audience: resolvedAudience,
-    feed: resolvedAudience === 'owner' ? null : 'activity',
-  };
+  const title = headline ? truncateAtWord(String(headline), MAX_HEADLINE_CHARS) : fallbackHeadline(subject);
+  const body = summary ? String(summary) : null;
+  const detail = String(text || htmlToText(html) || '');
+  const activityOnly = resolvedAudience !== 'owner' || isActivityOnlyDigest({ summary: body, detail, newCount });
+  const ownerQuietMeta = resolvedAudience !== 'owner'
+    ? {}
+    : (activityOnly ? { quiet: true, forcedActivityOnly: true } : { quiet: false });
+  return { title, body, detail, kind, audience: resolvedAudience, feed: activityOnly ? 'activity' : null, activityOnly, ownerQuietMeta };
 }
 
 // Ring-only-on-change (admin-alerts-ring scope, owner ruling 2026-09-28,
@@ -382,17 +394,19 @@ async function decideRingForNewRow(conn, { alertClass, source, key, opsKey = nul
 // standing row (done_by 'quiet-72h') while the sender's list still stands. A
 // refresh of an identical list never rings, so without this the row stays
 // done and the list is invisible. A close by a person is left alone.
-function ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity = false, ringAfterQuietClose = false }) {
+function ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity = false, ringAfterQuietClose = false, forceActivityOnly = false }) {
   return (existingRow, existingMeta) => {
-    if (existingMeta?.resolved === true) return true;
+    if (forceActivityOnly) return false;
+    const meta = existingMeta || {};
+    if (meta.forcedActivityOnly === true || meta.resolved === true) return true;
     if (ringAfterQuietClose && existingRow && notificationService()._private.closedByQuietPolicy(existingRow)) return true;
     // (A shrinking list still never rings, even on first identity.)
-    if (ringOnFirstIdentity && itemSetHash && !existingMeta?.itemSetHash && !Array.isArray(existingMeta?.itemKeys)
-      && !(metaCount(existingMeta) !== null && Number(count) < metaCount(existingMeta))) return true;
+    if (ringOnFirstIdentity && itemSetHash && !meta.itemSetHash && !Array.isArray(meta.itemKeys)
+      && !(metaCount(meta) !== null && Number(count) < metaCount(meta))) return true;
     return ringDecision({
-      newCount, count, priorCount: metaCount(existingMeta),
-      itemKeys, priorItemKeys: Array.isArray(existingMeta?.itemKeys) ? existingMeta.itemKeys : undefined,
-      itemSetHash, priorItemSetHash: existingMeta?.itemSetHash || undefined,
+      newCount, count, priorCount: metaCount(meta),
+      itemKeys, priorItemKeys: Array.isArray(meta.itemKeys) ? meta.itemKeys : undefined,
+      itemSetHash, priorItemSetHash: meta.itemSetHash || undefined,
     });
   };
 }
@@ -407,12 +421,13 @@ function ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, ringOnFirst
 // sender whose kind flips between runs (gbp-sync-health FIX<->ACT) is always
 // gated by the CURRENT emission's audience, never a cached one. Pulled out
 // to keep deliverOpsDigest's own complexity down.
-function ringOptionsFor({ dedupeKey, dedupeWindowMs, refreshOnDedupe, resolvedAudience, alertClass, key, count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity, ringAfterQuietClose }) {
+function ringOptionsFor({ dedupeKey, dedupeWindowMs, refreshOnDedupe, resolvedAudience, activityOnly = false, alertClass, key, count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity, ringAfterQuietClose }) {
   const ownerAudience = resolvedAudience === 'owner';
+  const forceActivityFeed = ownerAudience && activityOnly;
   // A FRESH insert — keyed or not — is compared with the prior ring of its
   // class: a sender that rotates its dedupeKey (agent-gap-digest, by ET
   // week) would otherwise ring every new key even with nothing added.
-  const ringGate = ownerAudience
+  const ringGate = ownerAudience && !activityOnly
     ? { ringGate: (conn) => decideRingForNewRow(conn, { alertClass, source: null, key, count, newCount, itemKeys, itemSetHash }) }
     : {};
   if (dedupeKey) {
@@ -424,7 +439,8 @@ function ringOptionsFor({ dedupeKey, dedupeWindowMs, refreshOnDedupe, resolvedAu
         refreshOnDedupe: true,
         // A recovered row moves to the top of the newest-first bell (bumpOnRefresh), so a reopen is seen.
         ...(ringAfterQuietClose ? { refreshQuietClosed: true, bumpOnRefresh: true } : {}),
-        ...(ownerAudience ? { ringOnRefresh: ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity, ringAfterQuietClose }) } : {}),
+        ...(ownerAudience ? { ringOnRefresh: ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity, ringAfterQuietClose, forceActivityOnly: activityOnly }) } : {}),
+        ...(forceActivityFeed ? { forceActivityFeed: true } : {}),
       } : {}),
     };
   }
@@ -547,7 +563,7 @@ async function deliverOpsDigest({ key, subject, text, html, link = null, metadat
     const result = await sendEmail();
     return emailOutcome(result);
   }
-  const fields = digestRowFields({ subject, text, html, headline, summary, audience });
+  const fields = digestRowFields({ subject, text, html, headline, summary, audience, newCount });
   // In-process senders' own `key` IS the alert class (one class per sender).
   const alertClass = alertClassFor(key, null);
   const countMeta = Number.isFinite(Number(count)) ? { count: Number(count) } : {};
@@ -587,7 +603,7 @@ async function deliverOpsDigest({ key, subject, text, html, link = null, metadat
       // Optional dedupe (2026-09-11 email shutoff): a daily digest that
       // reports the same standing list must hold ONE row, refreshed when
       // the list changes, not one unread row per morning.
-      ...ringOptionsFor({ dedupeKey, dedupeWindowMs, refreshOnDedupe, resolvedAudience: fields.audience, alertClass, key, count, newCount, itemKeys: normalizedItemKeys, itemSetHash, ringOnFirstIdentity, ringAfterQuietClose }),
+      ...ringOptionsFor({ dedupeKey, dedupeWindowMs, refreshOnDedupe, resolvedAudience: fields.audience, activityOnly: fields.activityOnly, alertClass, key, count, newCount, itemKeys: normalizedItemKeys, itemSetHash, ringOnFirstIdentity, ringAfterQuietClose }),
       metadata: {
         opsKey: key,
         subject,
@@ -604,24 +620,8 @@ async function deliverOpsDigest({ key, subject, text, html, link = null, metadat
         // through the `audience` param, which feeds all three consistently).
         kind: fields.kind,
         audience: fields.audience,
-        // Written LAST and unconditionally (never spread-omitted): a sender
-        // whose kind flips between runs under the SAME dedupeKey (gbp-sync-
-        // health's FIX <-> ACT) must have notifyAdmin's refresh
-        // `{...existingMeta, ...metadata}` merge actually overwrite a stale
-        // `feed: 'activity'` with `feed: null` when it becomes owner-audience
-        // again — an omitted key would leave the old value standing and the
-        // row would never reach the bell (notification-service.js's
-        // excludeActivityOnlyFromBell). A sender's own `...metadata` above
-        // can never shadow this. `quiet` defaults to false (this call rings)
-        // — notifyAdmin's `ringGate` rewrites both keys to true/'activity'
-        // when the ring-only-on-change test says otherwise; a refresh with
-        // no `ringOnRefresh` ring drops both keys from ITS merge instead, so
-        // an already-quiet-or-rung standing row keeps its own visibility.
-        // Owner-audience only (ringOptionsFor never gates a non-owner row):
-        // an engineering/fyi row gets no `quiet` key and `fields.feed` is
-        // already 'activity' unconditionally.
         feed: fields.feed,
-        ...(fields.audience === 'owner' ? { quiet: false } : {}),
+        ...fields.ownerQuietMeta,
       },
     });
   } catch (err) {
@@ -818,7 +818,7 @@ async function resolveOpsDigest({ key, source, resolvedBy = 'ops-crons', lockKey
 
 module.exports = {
   MAX_ITEM_KEYS, deliverOpsDigest, resolveOpsDigest, supersedeOlderDigests, readCleanWatermark, cleanWatermarkKey, inAppEnabled, htmlToText, CATEGORY,
-  deriveKind, defaultAudienceFor, fallbackHeadline, truncateAtWord, digestRowFields,
+  deriveKind, defaultAudienceFor, fallbackHeadline, truncateAtWord, digestRowFields, isActivityOnlyDigest,
   alertClassFor, ringDecision, findPriorRungRow, decideRingForNewRow, ringOnRefreshFrom, setKeyFor,
   normalizeItemKeys, hasNewItemKeys, fullSetItemKeys, itemSetHashFor, itemKeysMetaFor,
 };
