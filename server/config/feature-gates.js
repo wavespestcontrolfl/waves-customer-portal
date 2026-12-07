@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_VOICEMAIL_ADDRESS_DRAFT=true (owner 2026-12-06 "ok go", ~$0.50-$1.50/mo / ~$0.02-$0.05/day at ~5-10 extra drafts/mo, dark by default: when enabled alongside GATE_ESTIMATOR_ENGINE=true, workable new-lead voicemails carrying a street-numbered address [legacy address_line1 or V2 property.service_address.street_line_1] and concrete service intent trigger estimator drafting without requiring quote_requested=true; spoken voicemail drafts stay strictly manual-review in call-estimate-auto-send.js and never auto-email. Read at call time via voicemailAddressDraftLive(), strict 'true'. Off = requires quote_requested/quote_promised as before. Kill = unset.)
  *   GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE=<ISO-8601 UTC/offset> (owner 2026-12-04 "ok go", ask 41, $0/mo, dark by default: forward-only cutoff for estimate follow-up guard fixes — applies ONLY to estimates whose immutable first delivery timestamp [firstDeliveryEvidenceMs] >= cutoff [missing/invalid fails closed to legacy behavior]: [1] completed/past free Waves Assessments [lawn_inspection / "Waves Assessment"] no longer count as conversions in customerConvertedSince/phoneConvertedSince while upcoming assessments still pause follow-ups and paid WDOs still convert; [2] reply-pause window [GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE] anchors to immutable first delivery time instead of created_at [amending Nov 21 mechanism; never uses mutable sent_at]. Kill = unset.)
  *   GATE_SMS_30007_LINK_FALLBACK=true (owner 2026-12-04 "Yes (build resend):", ~$0.55/mo Twilio SMS approved, dark by default [off]. Modes: off | shadow | true. When an outbound tech_en_route SMS carrying a portal link fails with Twilio 30007 [carrier filter], atomically resends ONCE without the link via sendCustomerMessage if sent <=10 min ago, visit is still en_route with no arrival/completion, and phone/prefs still match. Kill = unset or off.)
  *   GATE_LEAD_TEXT_FORM_AWARE_REPLY=true (owner 2026-12-04 "build it", $0/mo extra SMS / ~$0.16/mo AI reply suggestions, dark by default: when a website quote lead replies TEXT within 14 days of a form carrying one of the 7 allowlisted service labels, acknowledges the requested service in plain English [<=160 GSM-7 chars] and asks for extra details instead of re-asking which service they want; for leads with a street address, advances intake to estimate_drafted so diagnostic replies land directly in the normal Inbox. Off = sends the existing "What service(s) are you interested in?" question and keeps awaiting_service. Kill = unset.)
@@ -1810,6 +1811,14 @@ const gates = {
   // diagnostic reply lands in the normal Inbox. Off unless exactly 'true'.
   // See services/lead-call-text-followup.js.
   leadTextFormAwareReply: process.env.GATE_LEAD_TEXT_FORM_AWARE_REPLY === 'true',
+
+  // Voicemail Address Auto-Draft (owner 2026-12-06 "ok go", DARK by default):
+  // workable new-lead voicemails with a street-numbered address + concrete
+  // service trigger estimator drafting without quote_requested=true (~5-10
+  // extra drafts/mo, ~$0.50-$1.50/mo, ~$0.02-$0.05/day; spoken addresses stay
+  // manual-review in call-estimate-auto-send.js). Read via
+  // voicemailAddressDraftLive(); kill = unset.
+  get voicemailAddressDraft() { return voicemailAddressDraftLive(); },
 
   // SMS prompt auto-promote (owner rulings 2026-09-27 and 2026-10-24): the texting drafter's
   // prompt improves with no human approval step. A pathology proposal becomes ONE candidate
@@ -9261,3 +9270,15 @@ function estimateFollowupGuardsSinceDate(env = process.env) {
 }
 // GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE reader, on its own line so gate PRs never conflict.
 module.exports.estimateFollowupGuardsSinceDate = estimateFollowupGuardsSinceDate;
+
+// GATE_VOICEMAIL_ADDRESS_DRAFT read at CALL time (owner 2026-12-06 "ok go", DARK by default).
+// Strict 'true'. When enabled alongside GATE_ESTIMATOR_ENGINE=true, workable new-lead
+// voicemails carrying a street-numbered address and concrete service intent trigger
+// estimator drafting without requiring quote_requested=true. Spoken voicemail drafts stay
+// manual-review (never auto-emailed). Estimated spend: ~$0.05-$0.15/draft (~5-10 extra
+// drafts/mo = ~$0.50-$1.50/mo, ~$0.02-$0.05/day). Kill = unset.
+function voicemailAddressDraftLive(env = process.env) {
+  return String(env.GATE_VOICEMAIL_ADDRESS_DRAFT || '').trim().toLowerCase() === 'true';
+}
+// GATE_VOICEMAIL_ADDRESS_DRAFT reader, on its own line so gate PRs never conflict.
+module.exports.voicemailAddressDraftLive = voicemailAddressDraftLive;

@@ -4006,6 +4006,36 @@ function resolveCallAdditionalProperties(extracted = {}, v2Extraction = null) {
 // the pipeline even when an appointment was also booked, and fires the
 // quote-promised admin notification. quote_requested is informational (stored
 // on the lead) and never changes routing on its own.
+const VOICEMAIL_DRAFT_STREET_RE = /^\s*\d{1,6}\s+(?=.*[A-Za-z])[A-Za-z0-9]/;
+
+function voicemailAddressDraftOn() {
+  return require('../config/feature-gates').voicemailAddressDraftLive();
+}
+
+function hasVoicemailDraftInputs(extracted, v2Extraction) {
+  const legacyStreet = String((extracted && extracted.address_line1) || '').trim();
+  const v2Street = String((v2Extraction && v2Extraction.property && v2Extraction.property.service_address && v2Extraction.property.service_address.street_line_1) || '').trim();
+  if (!VOICEMAIL_DRAFT_STREET_RE.test(legacyStreet) && !VOICEMAIL_DRAFT_STREET_RE.test(v2Street)) return false;
+  const v2Svc = v2Extraction && v2Extraction.service_request && v2Extraction.service_request.primary_service_category;
+  return Boolean(concreteServiceText(extracted && extracted.matched_service)
+    || concreteServiceText(extracted && extracted.requested_service)
+    || concreteServiceText(v2Svc));
+}
+
+// Owner ruling 2026-12-06 (GATE_VOICEMAIL_ADDRESS_DRAFT, dark by default): a
+// workable new-lead voicemail that already includes a street-numbered address
+// and concrete service intent gets an estimator draft without requiring the
+// caller to say "quote" (spoken-address drafts stay strictly manual-review in
+// call-estimate-auto-send.js).
+function shouldTriggerEstimatorForCall(opts) {
+  if (!opts || !opts.estimatorOn || opts.agreedPriceSuppressesDraft) return false;
+  if (opts.extracted && opts.extracted.is_spam) return false;
+  if (opts.callQuotePromised || opts.callQuoteRequested) return true;
+  if (opts.voicemailAddressDraftOn !== true) return false;
+  if (opts.voicemailLeadPath !== true || opts.doNotContact === true) return false;
+  return hasVoicemailDraftInputs(opts.extracted, opts.v2Extraction);
+}
+
 function resolveCallQuoteSignals(extracted = {}, v2Extraction = null) {
   const svc = v2Extraction?.service_request || {};
   return {
@@ -20254,9 +20284,7 @@ const CallRecordingProcessor = {
       extracted,
       v2Extraction: v2CanonicalExtraction,
     });
-    if (estimatorEngineOn() && !extracted.is_spam
-      && (callQuotePromised || callQuoteRequested)
-      && !agreedPriceSuppressesDraft) {
+    if (shouldTriggerEstimatorForCall({ estimatorOn: estimatorEngineOn(), voicemailAddressDraftOn: voicemailAddressDraftOn(), extracted, v2Extraction: v2CanonicalExtraction, callQuotePromised, callQuoteRequested, agreedPriceSuppressesDraft, voicemailLeadPath, doNotContact: v2DoNotContact })) {
       // Fire-and-forget: the DEEP composer + property pipeline can take
       // minutes, and the scheduling/confirmation work below must not wait on
       // a drafting pass. The engine's own dedupe guards make re-entry safe
@@ -27700,6 +27728,7 @@ CallRecordingProcessor._test = {
   snapshotStampedLeadStates,
   resolveCallAdditionalProperties,
   resolveCallQuoteSignals,
+  shouldTriggerEstimatorForCall,
   bookingPreDraftAssessmentDrafted,
   pushCallToRetryLaneAfterQuarantineFailure,
   retirePriceAgreedEstimatorBell,

@@ -259,6 +259,17 @@ function callEstimateAutoSendEligibility(estimate = {}, options = {}) {
   return reason ? { eligible: false, reason } : { eligible: true, reason: null };
 }
 
+function isPureVoicemailCall(callRow, v1, v2) {
+  const meta = parseJsonObject(callRow.metadata);
+  if (meta.conference_path?.hold?.voicemail_at) return false;
+  return Boolean(
+    callRow.answered_by === 'voicemail'
+    || callRow.call_outcome === 'voicemail'
+    || v1.is_voicemail === true
+    || v2.meta?.is_voicemail === true,
+  );
+}
+
 function callExtractionBlocksSend(callRow) {
   if (!callRow) return 'call_missing';
   if (['spam_discarded', 'wrong_number_closed'].includes(String(callRow.disposition || ''))) {
@@ -274,6 +285,13 @@ function callExtractionBlocksSend(callRow) {
   // bypass a recorded do-not-contact veto).
   const v1 = parseJsonObject(callRow.ai_extraction);
   const v2 = parseJsonObject(callRow.ai_extraction_enriched);
+  // Spoken voicemail addresses transcribe noisily — never auto-email an
+  // unreviewed estimate built from a voicemail recording (owner 2026-12-06).
+  // Answered conference calls sent to hold-voicemail already spoke with staff
+  // (matches voicemailChannelFor in call-recording-processor.js).
+  if (isPureVoicemailCall(callRow, v1, v2)) {
+    return 'voicemail_spoken_address_manual_review';
+  }
   const extractions = [v1, v2];
   if (extractions.some((x) => x.consent?.do_not_contact_request === true || x.do_not_contact_request === true)) {
     return 'do_not_contact_requested';
@@ -417,7 +435,7 @@ async function verifyCallPromiseAndCompetingInTx(trx, estimate, now) {
   if (typeof callQuery.forShare === 'function') callQuery.forShare();
   const callRow = await callQuery.first(
     'id', 'created_at', 'direction', 'from_phone', 'to_phone', 'twilio_call_sid', 'metadata',
-    'answered_by', 'recording_url', 'transcription_provider',
+    'answered_by', 'call_outcome', 'recording_url', 'transcription_provider',
     'customer_id', 'disposition', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status',
   );
   const callBlock = callExtractionBlocksSend(callRow);

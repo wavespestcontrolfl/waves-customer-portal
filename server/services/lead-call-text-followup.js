@@ -145,7 +145,43 @@ async function newestLead(customerId) {
     .where({ customer_id: customerId })
     .whereNull('deleted_at')
     .orderBy('created_at', 'desc')
-    .first('id', 'lead_type', 'service_interest', 'estimate_id', 'created_at');
+    .first('id', 'lead_type', 'service_interest', 'estimate_id', 'created_at', 'extracted_data');
+}
+
+function parseExtractedData(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(String(raw));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// Website quote forms normally mint a `form_submission` lead, EXCEPT when a
+// voicemail lead attached via prefill/phone match (lead-webhook.js preserves
+// `lead_type: 'voicemail'` for attribution and stamps durable
+// `form_submitted_at` + `form_service_interest` into extracted_data so later
+// wizard stages overwriting `stage` do not erase the submitted service).
+function formAwareSubmissionContext(lead) {
+  if (!lead) return null;
+  if (lead.lead_type === 'form_submission') {
+    return { serviceLabel: lead.service_interest, submittedAt: lead.created_at };
+  }
+  if (lead.lead_type === 'voicemail') {
+    const extracted = parseExtractedData(lead.extracted_data);
+    const hasFormAttachment = Boolean(extracted?.form_submitted_at) || extracted?.stage === 'lead_webhook_received';
+    if (hasFormAttachment && extracted.existing_customer_attach !== true) {
+      return {
+        serviceLabel: extracted.form_service_interest
+          || (extracted.stage === 'lead_webhook_received' ? extracted.service_interest : null)
+          || null,
+        submittedAt: extracted.form_submitted_at || lead.created_at,
+      };
+    }
+  }
+  return null;
 }
 
 async function hasNewerFormSubmission({ customerId, digits, leadCreatedAt, now }) {
@@ -172,19 +208,21 @@ async function hasNewerFormSubmission({ customerId, digits, leadCreatedAt, now }
 }
 
 function formAwareTextBody({ customer, lead, now = new Date() }) {
-  if (!customer || !lead || !lead.service_interest || !lead.created_at) return null;
+  if (!customer || !lead) return null;
   // Current/former customer quote forms do not create a new lead row, so the
   // newest lead row could belong to an older inquiry. Fail closed.
   if (CUSTOMER_OR_FORMER_STAGES.includes(customer.pipeline_stage)) return null;
-  // Only echo explicit website form submissions (never null/call/manual leads).
-  if (lead.lead_type !== 'form_submission') return null;
+  // Only echo explicit website form submissions (including voicemail leads that
+  // received an attached website form submission — never bare call/manual leads).
+  const formCtx = formAwareSubmissionContext(lead);
+  if (!formCtx || !formCtx.serviceLabel || !formCtx.submittedAt) return null;
   // Never close an open address ask or accept city-only address_line1 values.
   if (customer.lead_intake_status === 'awaiting_address') return null;
   if (!STREET_NUMBER_RE.test(String(customer.address_line1 || ''))) return null;
-  const leadAt = new Date(lead.created_at);
+  const leadAt = new Date(formCtx.submittedAt);
   if (Number.isNaN(leadAt.getTime())) return null;
   if (now.getTime() - leadAt.getTime() > FORM_AWARE_MAX_LEAD_AGE_MS) return null;
-  const key = String(lead.service_interest).trim().replace(/\s+/g, ' ');
+  const key = String(formCtx.serviceLabel).trim().replace(/\s+/g, ' ');
   if (!Object.prototype.hasOwnProperty.call(FORM_SERVICE_PHRASES, key)) return null;
   return `Great, we can handle it by text! We have your request for ${FORM_SERVICE_PHRASES[key]}. Anything specific you're seeing or want us to know?`;
 }
@@ -294,7 +332,9 @@ async function resolveTextReplyBody({ customer, lead, digits, now }) {
     if (!isEnabled('leadTextFormAwareReply')) return null;
     const candidate = formAwareTextBody({ customer, lead, now });
     if (!candidate) return null;
-    if (await hasNewerFormSubmission({ customerId: customer.id, digits, leadCreatedAt: lead.created_at, now })) return null;
+    const formCtx = formAwareSubmissionContext(lead);
+    const anchorAt = formCtx?.submittedAt || lead.created_at;
+    if (await hasNewerFormSubmission({ customerId: customer.id, digits, leadCreatedAt: anchorAt, now })) return null;
     return candidate;
   } catch (err) {
     logger.warn(`[lead-call-text-followup] form-aware lookup failed for customer ${customer?.id} (${errCode(err)})`);
@@ -519,7 +559,7 @@ module.exports = {
   TEXT_REPLY_BODY,
   NIGHT_CALL_BODY,
   FORM_SERVICE_PHRASES,
-  _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody },
+  _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody, formAwareSubmissionContext },
   // For lead-callback-scheduler.js (part 2b): the same send and bell rules.
   _shared: { sendFollowup, raiseLeadBell },
 };

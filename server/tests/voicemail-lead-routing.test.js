@@ -1124,3 +1124,68 @@ describe('deriveStampLinkAuthority — authority from the selecting arm, never b
     })).toBe('email');
   });
 });
+
+describe('shouldTriggerEstimatorForCall voicemail street-address trigger (owner 2026-12-06)', () => {
+  const { shouldTriggerEstimatorForCall } = CallRecordingProcessor._test;
+
+  test('triggers drafting when GATE_VOICEMAIL_ADDRESS_DRAFT is on and voicemail carries a street address (legacy or V2 service_address) even if quote_requested is false', () => {
+    expect(shouldTriggerEstimatorForCall({
+      estimatorOn: true,
+      voicemailAddressDraftOn: true,
+      extracted: { requested_service: 'pest control', address_line1: '123 Palm Ave' },
+      callQuotePromised: false,
+      callQuoteRequested: false,
+      agreedPriceSuppressesDraft: false,
+      voicemailLeadPath: true,
+      doNotContact: false,
+    })).toBe(true);
+
+    // City-only legacy address_line1 must NOT mask a valid V2 property.service_address.street_line_1
+    expect(shouldTriggerEstimatorForCall({
+      estimatorOn: true,
+      voicemailAddressDraftOn: true,
+      extracted: { matched_service: 'Lawn Care', address_line1: 'Bradenton' },
+      v2Extraction: { property: { service_address: { street_line_1: '405 Oak Way' } } },
+      callQuotePromised: false,
+      callQuoteRequested: false,
+      agreedPriceSuppressesDraft: false,
+      voicemailLeadPath: true,
+      doNotContact: false,
+    })).toBe(true);
+
+    // Numbered Florida streets (e.g. "5155 115th Cir E", "123 75th Street") must match
+    expect(shouldTriggerEstimatorForCall({
+      estimatorOn: true,
+      voicemailAddressDraftOn: true,
+      extracted: { requested_service: 'pest control', address_line1: '5155 115th Cir E' },
+      callQuotePromised: false,
+      callQuoteRequested: false,
+      agreedPriceSuppressesDraft: false,
+      voicemailLeadPath: true,
+      doNotContact: false,
+    })).toBe(true);
+  });
+
+  test('refuses voicemail auto-drafting when gate is off, address is missing/city-only, service is placeholder, DNC, spam, agreed price, or existing customer', () => {
+    const base = {
+      estimatorOn: true,
+      voicemailAddressDraftOn: true,
+      extracted: { requested_service: 'pest control', address_line1: '123 Palm Ave' },
+      callQuotePromised: false,
+      callQuoteRequested: false,
+      agreedPriceSuppressesDraft: false,
+      voicemailLeadPath: true,
+      doNotContact: false,
+    };
+    expect(shouldTriggerEstimatorForCall({ ...base, voicemailAddressDraftOn: false })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({ ...base, estimatorOn: false })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({ ...base, extracted: { requested_service: 'pest control', address_line1: '' } })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({ ...base, extracted: { requested_service: 'pest control', address_line1: 'Bradenton' } })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({ ...base, extracted: { requested_service: 'pest control', address_line1: '123 456' } })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({ ...base, extracted: { requested_service: 'other', address_line1: '123 Palm Ave' } })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({ ...base, doNotContact: true })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({ ...base, voicemailLeadPath: false })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({ ...base, agreedPriceSuppressesDraft: true })).toBe(false);
+    expect(shouldTriggerEstimatorForCall({ ...base, extracted: { ...base.extracted, is_spam: true } })).toBe(false);
+  });
+});
