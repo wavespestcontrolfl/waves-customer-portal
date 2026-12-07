@@ -221,4 +221,19 @@ describe('pushCallAction: the Call on the Waves Admin push', () => {
     expect(await pushCallAction('not-a-uuid')).toBeNull();
     expect(await pushCallAction(null)).toBeNull();
   });
+
+  test('pushCallAction rejects mismatched expectedSmsSid when another sender refreshed the bell row', async () => {
+    const SMS_ROW = CALL_ROW({
+      metadata: { buttons: { kind: 'call_back', items: [call({ smsSid: 'SM11111111111111111111111111111111' })] } },
+    });
+    mockTables.notifications = [SMS_ROW];
+    expect(await pushCallAction(ROW_ID, { expectedSmsSid: 'SM11111111111111111111111111111111' }))
+      .toEqual({ callAction: `${ROW_ID}.${ROW_VERSION}`, apnsCategory: 'WAVES_CALL' });
+    expect(await pushCallAction(ROW_ID, { expectedSmsSid: 'SM22222222222222222222222222222222' })).toBeNull();
+    // Customer-only Call button (no smsSid) must also be rejected when expectedSmsSid is supplied.
+    mockTables.notifications = [CALL_ROW({
+      metadata: { buttons: { kind: 'call_back', items: [call({ customerId: '00000000-0000-4000-8000-0000000000c1' })] } },
+    })];
+    expect(await pushCallAction(ROW_ID, { expectedSmsSid: 'SM11111111111111111111111111111111' })).toBeNull();
+  });
 });

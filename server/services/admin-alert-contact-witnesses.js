@@ -149,7 +149,16 @@ async function resolveTexts(conn, sids) {
 const SUBJECT_OF = {
   sms: ({ refs }, { texts }) => {
     const text = refs.sid ? texts.get(String(refs.sid)) : null;
-    return text && text.at ? { anchor: text.at, customerId: text.customerId, phones: text.phones } : null;
+    if (!text || !text.at) return null;
+    const extras = [];
+    for (const s of refs.extraSids || []) {
+      const extra = texts.get(String(s));
+      if (!extra || !extra.at) return null;
+      extras.push(extra);
+    }
+    const extraPhones = extras.flatMap((t) => t.phones || []);
+    const pendingAt = extras.reduce((earliest, t) => (t.at.getTime() < earliest.getTime() ? t.at : earliest), text.at);
+    return { anchor: text.at, pendingAt, customerId: text.customerId, phones: [...text.phones, ...extraPhones] };
   },
   voice: ({ refs }, { calls }) => {
     const call = refs.callLogId ? calls.get(String(refs.callLogId)) : null;
@@ -179,7 +188,7 @@ function identify(item, lookups) {
   const anchor = found.anchor || item.bellAt;
   const peers = new Set(found.phones.map((p) => phoneIdentityKey(p)).filter(Boolean));
   if (!anchor || (!customerId && !peers.size)) return null;
-  return { item, customerId, peers, anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
+  return { item, customerId, peers, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
 }
 
 // How far back a text or call row ties a customer to a phone when judging whether
@@ -452,7 +461,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
 
   const byIds = async (table, ids, columns) => new Map((ids.length ? await conn(table).whereIn('id', ids).select(...columns) : []).map((r) => [String(r.id), r]));
   const lookups = {
-    texts: await resolveTexts(conn, unique(items.filter((i) => i.kind === 'sms').map((i) => i.refs.sid))),
+    texts: await resolveTexts(conn, unique(items.filter((i) => i.kind === 'sms').flatMap((i) => [i.refs.sid, ...(i.refs.extraSids || [])]))),
     calls: await byIds('call_log', unique(items.filter((i) => i.kind === 'voice').map((i) => i.refs.callLogId)), ['id', 'created_at', 'customer_id', 'from_phone', 'direction', 'metadata', 'duration_seconds', 'recording_duration_seconds']),
     emails: await byIds('emails', unique(items.filter((i) => i.kind === 'email').map((i) => i.refs.emailId)), ['id', 'gmail_thread_id', 'received_at', 'customer_id']),
   };
@@ -477,7 +486,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   const smsIdents = idents.filter((i) => i.item.kind === 'sms');
   if (smsIdents.length) {
     const { loadPendingSmsConversations } = require('./sms-pending-conversations');
-    const sinceSms = new Date(Math.min(...smsIdents.map((i) => i.anchor.getTime())) - 1000);
+    const sinceSms = new Date(Math.min(...smsIdents.map((i) => (i.pendingAt || i.anchor).getTime())) - 1000);
     const pending = await loadPendingSmsConversations({ includeLegacyOnly: true, since: sinceSms.toISOString() });
     pendingPeers = new Set(pending.map((row) => row.peer));
   }

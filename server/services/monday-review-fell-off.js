@@ -27,7 +27,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { QUIET_BY, QUIET_HOURS, AGE_DAYS, KEEP_OPEN_CONTACT_CATEGORIES, lastActivityMs } = require('./admin-alert-retention');
+const { QUIET_BY, QUIET_HOURS, AGE_DAYS, KEEP_OPEN_CONTACT_CATEGORIES, KEEP_OPEN_QUOTE_LEAD_SQL, lastActivityMs } = require('./admin-alert-retention');
 const { cutAtWord } = require('./admin-alert-compose');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -150,7 +150,7 @@ async function loadStaleOpenContacts({ now = new Date(), database = db, limit = 
   const rows = await database('notifications')
     .where({ recipient_type: 'admin' })
     .whereNull('done_at')
-    .whereIn('category', KEEP_OPEN_CONTACT_CATEGORIES)
+    .where((q) => q.whereIn('category', KEEP_OPEN_CONTACT_CATEGORIES).orWhereRaw(KEEP_OPEN_QUOTE_LEAD_SQL))
     .where('created_at', '<', quietCutoff)
     .whereRaw("COALESCE(metadata->>'feed', '') <> 'activity'")
     .whereRaw("COALESCE(metadata->>'claudeQueue', '') = ''")

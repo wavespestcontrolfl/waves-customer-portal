@@ -1667,6 +1667,22 @@ async function writeRescuedFault({ trigger, triggerKey, payload, bellMetadata, w
 
 const optionalFeedMeta = (feed) => (feed ? { feed } : {});
 
+// When a standing refresh kept an earlier message's content/buttons on the bell row (e.g. a loud
+// reaction preserving an earlier text from another number on the same account), omit the push Call
+// action so tapping Call on the push cannot dial a different sender than the push preview.
+async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
+  if (!bellRowId) return null;
+  if (keptBellSid && payload?.twilioSid && keptBellSid !== payload.twilioSid) return null;
+  const callBtn = require('./alert-call-button');
+  const rawSid = String(payload?.twilioSid || '');
+  const expectedSmsSid = /^(?:SM|MM)[0-9a-f]{32}$/i.test(rawSid) ? rawSid : null;
+  const lookup = expectedSmsSid ? callBtn.pushCallAction(bellRowId, { expectedSmsSid }) : callBtn.pushCallAction(bellRowId);
+  return lookup.catch((e) => {
+    logger.warn(`[notification-triggers] push call action skipped: ${e.message}`);
+    return null;
+  });
+}
+
 async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false, feed } = {}) {
   try {
     const trigger = TRIGGER_REGISTRY[triggerKey];
@@ -1834,6 +1850,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       ...(trigger.ownerOnly ? { ownerOnly: true } : {}),
       ...optionalFeedMeta(feed),
     };
+    let keptBellSid = null;
     const writeBell = (metadata) => NotificationService.notifyAdmin(
       trigger.category,
       built.title,
@@ -1852,15 +1869,23 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         ...(dedupeKey && refreshOnDedupe && typeof refreshPayload === 'function' ? {
           standingRefresh: async (existing, existingMeta) => {
             const base = existingMeta?.payload || {};
-            const r = await refreshPayload(existing, base);
+            const r = await refreshPayload(existing, base, existingMeta);
             if (!r) return null;
             if (r.keepContent) {
               const kept = { ...base, ...r.payload };
+              keptBellSid = kept.twilioSid || null;
               const rebuilt = sanitizeBuiltNotification(trigger.build(kept), trigger);
               // The row keeps the buttons of the text it still shows, rebuilt from its own payload like its title: an
               // older emission's own buttons (a late CALL text's Call) must not land on it. Always set, because
               // notifyAdmin merges this over the older emission's metadata.
-              return { title: rebuilt.title, body: existing.body, link: existing.link, detail: existing.detail ?? undefined, metadata: { payload: kept, buttons: rebuilt.alert?.buttons ?? null }, quiet: true };
+              return {
+                title: rebuilt.title,
+                body: existing.body,
+                link: existing.link,
+                detail: existing.detail ?? undefined,
+                metadata: { ...r.metadata, payload: kept, buttons: rebuilt.alert?.buttons ?? null },
+                quiet: true,
+              };
             }
             const merged = { ...payload, ...r.payload };
             const rebuilt = sanitizeBuiltNotification(trigger.build(merged), trigger);
@@ -2058,12 +2083,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           : null;
         // The Call action on the Waves Admin push (alert-call-button.js): the row this emission wrote, when it
         // carries a Call button, for admin-role recipients only (the bell runs buttons for admins only).
-        const pushCall = bellRowId
-          ? await require('./alert-call-button').pushCallAction(bellRowId).catch((e) => {
-            logger.warn(`[notification-triggers] push call action skipped: ${e.message}`);
-            return null;
-          })
-          : null;
+        const pushCall = await resolvePushCallAction(bellRowId, keptBellSid, payload);
         const adminRoleIds = new Set(activeAdmins.filter((u) => u.role === 'admin').map((u) => u.id));
         const techCopy = technicianCopy(triggerKey, payload);
         stats.push = await PushService.sendToAdminUsers(

@@ -296,6 +296,7 @@ describe('class rules', () => {
 
   test.each([
     ['unpriced-series:', 'alert', { series_root_id: PARENT }],
+    ['unpriced-series:', 'billing', { series_root_id: PARENT }],
     ['prepay-coverage:', 'alert', {}],
     ['accepted-schedule:', 'alert', { estimate_id: EST }],
     ['first_application_sibling_divergence:', 'billing', { alertKind: 'diverged', invoiceId: INV, stampedInvoiceId: INV }],
@@ -2605,6 +2606,28 @@ describe('customer-contact classes', () => {
           title: 'Visit placement alert resolved',
           detail: null,
         });
+      });
+
+      test('sms_reply passes both latestInboundSid and displayed twilioSid (extraSids) to contact witnesses', async () => {
+        const smsRow = note({
+          category: 'inbound_sms',
+          link: `/admin/communications?thread=${CUST}&message=SM-displayed`,
+          metadata: {
+            triggerKey: 'sms_reply',
+            dedupeKey: `sms-thread:${CUST}`,
+            payload: { threadId: CUST, twilioSid: 'SM-displayed', latestInboundSid: 'SM-react-latest' },
+          },
+        });
+        mockLoadContactBundles.mockClear();
+        await loadSubjects([smsRow]);
+        expect(mockLoadContactBundles).toHaveBeenCalledWith(
+          [expect.objectContaining({
+            id: smsRow.id,
+            kind: 'sms',
+            refs: { sid: 'SM-react-latest', extraSids: ['SM-displayed'], customerId: CUST },
+          })],
+          expect.any(Object),
+        );
       });
     });
   });
