@@ -126,21 +126,29 @@ function extractPathJoinTargets(rel, txt, relSet) {
   return targets;
 }
 
+function findFiniteRegistryStrings(txt, varName) {
+  const loopRx = new RegExp(`(?:for\\s*\\([^)]*\\b${varName}\\b[^)]*\\bof\\s+|\\b([A-Za-z_$][\\w$]*)\\s*\\.(?:map|forEach)\\s*\\(\\s*\\(?\\s*(?:\\[\\s*)?${varName}\\b)([A-Za-z_$][\\w$]*)?`);
+  const lm = loopRx.exec(txt);
+  const arrName = lm && (lm[1] || lm[2]);
+  if (!arrName) return null;
+  const decl = new RegExp(`\\b(?:const|let|var)\\s+${arrName}\\s*=\\s*\\[([\\s\\S]*?)\\n\\s*\\]`).exec(txt)
+    || new RegExp(`\\b(?:const|let|var)\\s+${arrName}\\s*=\\s*\\[([^\\]]*)\\]`).exec(txt);
+  return decl ? [...decl[1].matchAll(/['"]([A-Za-z0-9_./-]+)['"]/g)].map((m) => m[1]) : null;
+}
+
 function extractDynamicEdges(rel, txt, relSet) {
   const resolved = new Set();
   const wildcardDirs = [];
   if (isTestFile(rel)) return { resolved, wildcardDirs };
-  for (const tm of txt.matchAll(/\b(?:require|import)\s*\(\s*`([^`$]+)\$\{/g)) {
+  for (const tm of txt.matchAll(/\b(?:require|import)\s*\(\s*`([^`$]+)\$\{([^}]+)\}/g)) {
     const prefix = tm[1];
     if (!prefix.startsWith('.')) continue;
     const base = prefix.endsWith('/') ? prefix : path.dirname(prefix);
     const dir = path.normalize(path.join(path.dirname(rel), base)).replace(/\/$/, '');
-    const explicit = [];
-    for (const sm of txt.matchAll(/['"]([A-Za-z0-9_./-]+)['"]/g)) {
-      const hit = resolveCandidate(path.normalize(path.join(dir, sm[1])), relSet);
-      if (hit && hit !== rel && !isTestFile(hit)) explicit.push(hit);
-    }
-    if (explicit.length) explicit.forEach((h) => resolved.add(h));
+    const expr = tm[2].trim();
+    const names = /^[A-Za-z_$][\w$]*$/.test(expr) ? findFiniteRegistryStrings(txt, expr) : null;
+    const explicit = (names || []).map((s) => resolveCandidate(path.normalize(path.join(dir, s)), relSet)).filter((h) => h && h !== rel && !isTestFile(h));
+    if (names && explicit.length) explicit.forEach((h) => resolved.add(h));
     else wildcardDirs.push(dir);
   }
   return { resolved, wildcardDirs };

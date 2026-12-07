@@ -59,6 +59,7 @@ function bindOneDeclarator(d, map, stack) {
   bindPat(d.id, isFn && d.id?.type === 'Identifier' ? 'fn' : 'local', map);
 }
 function bindStmt(s, map, stack) {
+  if (s.type === 'ExportNamedDeclaration' && s.declaration) { bindStmt(s.declaration, map, stack); return; }
   if (s.type === 'ImportDeclaration') bindImport(s, map);
   else if (s.type === 'VariableDeclaration') (s.declarations || []).forEach((d) => bindOneDeclarator(d, map, stack));
   else if ((s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id?.type === 'Identifier') map.set(s.id.name, 'local');
@@ -108,7 +109,8 @@ function checkCronSchedulesInSource(file, src, preAst = undefined) {
   return hits;
 }
 
-const isExportsRef = (n) => Boolean(n && ((n.type === 'Identifier' && n.name === 'exports') || (isMember(n) && n.object?.type === 'Identifier' && n.object.name === 'module' && memberProp(n) === 'exports')));
+const isFreeId = (name, scopes) => !scopes || scopes.every((m) => !m.has(name));
+const isExportsRef = (n, scopes) => Boolean(n && ((n.type === 'Identifier' && n.name === 'exports' && isFreeId('exports', scopes)) || (isMember(n) && n.object?.type === 'Identifier' && n.object.name === 'module' && isFreeId('module', scopes) && memberProp(n) === 'exports')));
 const objInternals = (n) => (n?.type === 'ObjectExpression' ? (n.properties || []).find((p) => (p.type === 'ObjectProperty' || p.type === 'ObjectMethod') && keyName(p) === '_internals') || null : null);
 function findEsmInternals(n) {
   if (n.declaration?.type === 'VariableDeclaration') {
@@ -119,17 +121,17 @@ function findEsmInternals(n) {
 }
 function collectExportedIds(ast) {
   const ids = new Set();
-  walkScoped(ast, (n) => {
-    if (n.type === 'AssignmentExpression' && isExportsRef(n.left) && n.right?.type === 'Identifier') ids.add(n.right.name);
+  walkScoped(ast, (n, scopes) => {
+    if (n.type === 'AssignmentExpression' && isExportsRef(n.left, scopes) && n.right?.type === 'Identifier') ids.add(n.right.name);
     else if (n.type === 'ExportDefaultDeclaration' && n.declaration?.type === 'Identifier') ids.add(n.declaration.name);
   }, []);
   return ids;
 }
 const isTopLevelExportId = (n, ids, scopes) => Boolean(n?.type === 'Identifier' && ids.has(n.name) && scopes.slice(1).every((m) => !m.has(n.name)));
-const isExportTarget = (n, ids, scopes) => isExportsRef(n) || isTopLevelExportId(n, ids, scopes);
+const isExportTarget = (n, ids, scopes) => isExportsRef(n, scopes) || isTopLevelExportId(n, ids, scopes);
 function findAssignInternals(n, ids, scopes) {
   if (isMember(n.left) && isExportTarget(n.left.object, ids, scopes) && memberProp(n.left) === '_internals') return n.left;
-  return isExportsRef(n.left) ? objInternals(n.right) : null;
+  return isExportsRef(n.left, scopes) ? objInternals(n.right) : null;
 }
 function findObjectAssignInternals(n, ids, scopes) {
   const ok = isMember(n.callee) && n.callee.object?.name === 'Object'

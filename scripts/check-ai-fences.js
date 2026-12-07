@@ -10,8 +10,10 @@ const gitProbe = (cwd, args, env) => { try { return gitStrict(cwd, args, env); }
 const gitBlob = (cwd, ref, rel, env) => (ref && rel ? gitProbe(cwd, ['show', `${ref}:${rel}`], env) : null);
 const parseJson = (text) => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
 function checkBaselineDiff(cwd, mergeBase, headRef, env) {
-  const raw = gitProbe(cwd, ['diff', '--name-status', '--diff-filter=AMDRTC', mergeBase, headRef, '--', AI_FENCE_BASELINE_REL], env);
-  if (!raw || !raw.trim()) return [];
+  let raw;
+  try { raw = gitStrict(cwd, ['diff', '--name-status', '--diff-filter=AMDRTC', mergeBase, headRef, '--', AI_FENCE_BASELINE_REL], env); }
+  catch (err) { return [`cannot compare ${AI_FENCE_BASELINE_REL} against ${mergeBase.slice(0, 9)}: ${err.message}`]; }
+  if (!raw.trim()) return [];
   if (raw.trim().split('\n').some((l) => l.startsWith('D\t') || l.startsWith('R'))) return [`${AI_FENCE_BASELINE_REL} cannot be deleted or renamed without AI_FENCE_BASELINE_ACCEPTED`];
   const baseRaw = gitBlob(cwd, mergeBase, AI_FENCE_BASELINE_REL, env);
   if (baseRaw === null) return [];

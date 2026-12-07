@@ -25,9 +25,10 @@ describe('scripts/lib/ai-fences', () => {
       `)).toHaveLength(2);
 
       expect(checkCronSchedulesInSource('server/services/b.ts', `
-        import { schedule } from '../utils/scheduled-cron';
-        const run = (n: number): void => { schedule('*/5 * * * *', () => n); };
-      `)).toHaveLength(1);
+        import cron, { schedule } from '../utils/scheduled-cron';
+        export const exportedSchedule = cron.schedule;
+        const run = (n: number): void => { schedule('*/5 * * * *', () => n); exportedSchedule('0 2 * * *', () => n); };
+      `)).toHaveLength(2);
 
       expect(checkCronSchedulesInSource('server/services/c.js', `
         const { schedule } = require('../utils/scheduled-cron');
@@ -120,11 +121,15 @@ describe('scripts/lib/ai-fences', () => {
       }
     });
 
-    test('ignores local non-exported _internals variables and shadowed parameter names matching exported bindings', () => {
+    test('ignores local non-exported _internals variables and shadowed parameter names matching exported bindings, exports, or module', () => {
       expect(checkInternalsExportInSource('server/services/ok.js', `
         const _internals = { helper: () => 1 };
         const api = { publicApi: () => _internals.helper() };
-        function mutateLocal(api) { api._internals = { localOnly: true }; }
+        function mutateLocal(api, exports, module) {
+          api._internals = { localOnly: true };
+          exports._internals = { localOnly: true };
+          module.exports = { _internals: { localOnly: true } };
+        }
         module.exports = api;
       `)).toEqual([]);
     });

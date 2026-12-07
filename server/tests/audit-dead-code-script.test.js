@@ -74,13 +74,17 @@ describe('scripts/audit-dead-code.mjs', () => {
     writeFile(tmp, 'server/services/reg/registry.js', "const MODS = ['registered-tool'];\nmodule.exports = MODS.map((m) => require(`./${m}`));\n");
     writeFile(tmp, 'server/services/reg/registered-tool.js', 'module.exports = { ok: true };\n');
     writeFile(tmp, 'server/services/reg/unregistered-dead.js', 'module.exports = { dead: true };\n');
-    writeFile(tmp, 'server/services/wild/loader.js', "module.exports = (k) => require(`./adapters/${k}`);\n");
+    writeFile(tmp, 'server/services/wild/loader.js', "const DEFAULT_KEY = 'vendor-a';\nmodule.exports = (k) => require(`./adapters/${k || DEFAULT_KEY}`);\n");
     writeFile(tmp, 'server/services/wild/adapters/vendor-a.js', 'module.exports = { vendor: true };\n');
+    writeFile(tmp, 'server/services/wild/adapters/vendor-b.js', 'module.exports = { vendor: true };\n');
 
     const raw = execFileSync(process.execPath, [SCRIPT, '--json', '--root', tmp], { encoding: 'utf8' });
     const svc = JSON.parse(raw).scopes.server_services;
     expect(svc.live_reached).toBe(3); // registry, registered-tool, wild/loader
     expect(svc.zero_callers.map((x) => x.file)).toEqual(['server/services/reg/unregistered-dead.js']);
-    expect(svc.dynamic_uncertain.map((x) => x.file)).toEqual(['server/services/wild/adapters/vendor-a.js']);
+    expect(svc.dynamic_uncertain.map((x) => x.file).sort()).toEqual([
+      'server/services/wild/adapters/vendor-a.js',
+      'server/services/wild/adapters/vendor-b.js',
+    ]);
   });
 });
