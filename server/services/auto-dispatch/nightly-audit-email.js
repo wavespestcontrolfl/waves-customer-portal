@@ -101,19 +101,17 @@ function summarizeDriveSavings(moves = []) {
   const seenPairs = new Set();
   let netMin = 0;
   let measuredCount = 0;
-  let totalCount = 0;
   for (const m of moves) {
     const saved = driveSavedMinutes(m);
+    if (saved.minutes == null) continue;
+    measuredCount += 1;
     if (saved.pairKey) {
       if (seenPairs.has(saved.pairKey)) continue;
       seenPairs.add(saved.pairKey);
     }
-    totalCount += 1;
-    if (saved.minutes == null) continue;
-    measuredCount += 1;
     netMin += saved.minutes;
   }
-  return { netMin, measuredCount, totalCount };
+  return { netMin, measuredCount, totalCount: moves.length };
 }
 
 function sumNetDriveMinutes(moves) {
@@ -357,9 +355,7 @@ async function loadNightAuditData(conn, nowDate) {
 }
 
 function isTodayOrLockedOverlap(o, todayEt) {
-  const onToday = Boolean(todayEt && fmtDate(o.scheduled_date) === todayEt);
-  const bothLocked = o.locked_a === true && o.locked_b === true;
-  return onToday || bothLocked;
+  return Boolean(todayEt && fmtDate(o.scheduled_date) === todayEt) || (o.locked_a === true && o.locked_b === true);
 }
 
 function overlapLineText(o, tag = null) {
@@ -369,34 +365,27 @@ function overlapLineText(o, tag = null) {
 
 function runStatusIssues(data) {
   if (!data.run) return [{ severity: 'high', text: `No auto-dispatch run recorded for ${data.todayEt}.` }];
-  if (data.run.status !== 'completed') {
-    return [{ severity: 'high', text: `Run finished with status "${data.run.status}" (${data.run.total_failed || 0} failed).` }];
-  }
-  return [];
+  return data.run.status !== 'completed'
+    ? [{ severity: 'high', text: `Run finished with status "${data.run.status}" (${data.run.total_failed || 0} failed).` }]
+    : [];
 }
 
-function buildFailureIssues(failures = []) {
-  return failures.map((f) => ({
-    severity: 'high',
-    text: `Move failed for ${customerLabel(f)} (${fmtDate(f.old_scheduled_date)} → ${fmtDate(f.new_scheduled_date)}): ${f.error_message || f.reason_description || 'unknown error'}`,
+const buildFailureIssues = (failures = []) => failures.map((f) => ({
+  severity: 'high',
+  text: `Move failed for ${customerLabel(f)} (${fmtDate(f.old_scheduled_date)} → ${fmtDate(f.new_scheduled_date)}): ${f.error_message || f.reason_description || 'unknown error'}`,
+}));
+
+const buildSplitIssues = (splitVisits = []) => splitVisits.map((sp) => ({
+  severity: 'medium',
+  text: `Split same-house visits on ${fmtDate(sp.scheduled_date)} (${sp.tech || 'Tech'}): ${sp.customer}${sp.city ? ` (${sp.city})` : ''} at ${fmtTime(sp.start_a)} and ${fmtTime(sp.start_b)} with another stop in between.`,
+}));
+
+const buildUnsureHoldIssues = (holds = []) => holds
+  .filter((h) => h.reason_code !== 'PROOFREADER_HOLD')
+  .map((h) => ({
+    severity: 'low',
+    text: `Proofreader held (unsure) ${customerLabel(h)} (${fmtDate(h.old_scheduled_date)}): ${h.constraints_checked?.proofreader?.why || h.reason_description || 'record incomplete'}.`,
   }));
-}
-
-function buildSplitIssues(splitVisits = []) {
-  return splitVisits.map((sp) => ({
-    severity: 'medium',
-    text: `Split same-house visits on ${fmtDate(sp.scheduled_date)} (${sp.tech || 'Tech'}): ${sp.customer}${sp.city ? ` (${sp.city})` : ''} at ${fmtTime(sp.start_a)} and ${fmtTime(sp.start_b)} with another stop in between.`,
-  }));
-}
-
-function buildUnsureHoldIssues(holds = []) {
-  return holds
-    .filter((h) => h.reason_code !== 'PROOFREADER_HOLD')
-    .map((h) => ({
-      severity: 'low',
-      text: `Proofreader held (unsure) ${customerLabel(h)} (${fmtDate(h.old_scheduled_date)}): ${h.constraints_checked?.proofreader?.why || h.reason_description || 'record incomplete'}.`,
-    }));
-}
 
 function buildIssuesList(data) {
   const smsIssues = (data.unexpectedSms || []).map((s) => ({
@@ -407,28 +396,18 @@ function buildIssuesList(data) {
     .filter((o) => !isTodayOrLockedOverlap(o, data.todayEt))
     .map((o) => ({ severity: 'high', text: overlapLineText(o) }));
   return [
-    ...runStatusIssues(data),
-    ...buildFailureIssues(data.failures),
-    ...smsIssues,
-    ...overlapIssues,
-    ...buildSplitIssues(data.splitVisits),
-    ...buildUnsureHoldIssues(data.proofreaderHolds),
+    ...runStatusIssues(data), ...buildFailureIssues(data.failures), ...smsIssues,
+    ...overlapIssues, ...buildSplitIssues(data.splitVisits), ...buildUnsureHoldIssues(data.proofreaderHolds),
   ];
 }
 
 function buildInformationalSections(data) {
   const manualOverlaps = (data.overlaps || [])
     .filter((o) => isTodayOrLockedOverlap(o, data.todayEt))
-    .map((o) => {
-      const onToday = Boolean(data.todayEt && fmtDate(o.scheduled_date) === data.todayEt);
-      return overlapLineText(o, onToday ? 'today — needs person' : 'staff-locked — needs person');
-    });
+    .map((o) => overlapLineText(o, (data.todayEt && fmtDate(o.scheduled_date) === data.todayEt) ? 'today — needs person' : 'staff-locked — needs person'));
   const protectedHolds = (data.proofreaderHolds || [])
     .filter((h) => h.reason_code === 'PROOFREADER_HOLD')
-    .map((h) => {
-      const why = h.constraints_checked?.proofreader?.why || h.reason_description || 'customer promise protected';
-      return `Proofreader held (rule) ${customerLabel(h)} (${fmtDate(h.old_scheduled_date)}): ${why}.`;
-    });
+    .map((h) => `Proofreader held (rule) ${customerLabel(h)} (${fmtDate(h.old_scheduled_date)}): ${h.constraints_checked?.proofreader?.why || h.reason_description || 'customer promise protected'}.`);
   return { manualOverlaps, protectedHolds };
 }
 

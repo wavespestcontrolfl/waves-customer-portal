@@ -435,12 +435,14 @@ describe('ORDERING CONTRACT — rung 1 is first at every writer', () => {
     const helperIdx = src.indexOf('async function acquireMoveOccupancyLocks(');
     expect(helperIdx).toBeGreaterThan(-1);
     const helperBody = src.slice(helperIdx, src.indexOf('\n}', helperIdx) + 2);
-    expect(helperBody).toContain('acquireOccupancyLocks(trx, [dateOnly(originalDate), newDateStr])');
+    expect(helperBody).toContain('acquireOccupancyLocks(trx, [srcDate, newDateStr])');
     expect(helperBody).toContain('acquireOccupancyLock(trx, newDateStr)');
-    const singleIdx = src.indexOf('await acquireMoveOccupancyLocks(trx, options, originalDate, newDateStr);');
+    const singleIdx = src.indexOf('await acquireMoveOccupancyLocks(trx, options, originalDate, newDateStr,');
+    const windowGateIdx = src.indexOf('if (updates.window_start && occupancyGateEnd)', singleIdx);
     const singleTechIdx = src.indexOf('await lockTechDays(trx, [', singleIdx);
     expect(singleIdx).toBeGreaterThan(-1);
-    expect(singleTechIdx).toBeGreaterThan(singleIdx);
+    expect(windowGateIdx).toBeGreaterThan(singleIdx);
+    expect(singleTechIdx).toBeGreaterThan(windowGateIdx);
     const singleFence = src.slice(singleTechIdx, src.indexOf(']);', singleTechIdx));
     expect(singleFence).toContain('{ techId: keptTechId, date: newDateStr }');
     expect(singleFence).toContain('{ techId: null, date: newDateStr }');

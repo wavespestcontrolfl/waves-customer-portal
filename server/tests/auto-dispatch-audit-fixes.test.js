@@ -531,6 +531,39 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(unmeasuredOnly.subject).toBe('Auto-Dispatch Audit (2026-12-07) — 1 move, drive savings unmeasured');
     expect(unmeasuredOnly.text).toContain('Net drive saved: n/a (1 unmeasured).');
     expect(unmeasuredOnly.text).not.toContain('~0 min');
+
+    // A measured two-way swap (2 moves) + 1 unmeasured rain move => 3 moves total, 2/3 measured, pair minutes summed once.
+    const swapPlusRain = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-07',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 10, total_failed: 0 },
+      moves: [
+        {
+          scheduled_service_id: 'swap-a', first_name: 'Swap', last_name: 'One', service_type: 'Pest',
+          old_scheduled_date: '2026-12-10', old_window_start: '09:00:00',
+          new_scheduled_date: '2026-12-11', new_window_start: '09:00:00',
+          constraints_checked: { two_way_swap: { partner_id: 'swap-b', road_saving_minutes: 25 } },
+        },
+        {
+          scheduled_service_id: 'swap-b', first_name: 'Swap', last_name: 'Two', service_type: 'Pest',
+          old_scheduled_date: '2026-12-11', old_window_start: '09:00:00',
+          new_scheduled_date: '2026-12-10', new_window_start: '09:00:00',
+          constraints_checked: { two_way_swap: { partner_id: 'swap-a', road_saving_minutes: 25 } },
+        },
+        {
+          scheduled_service_id: 'rain-c', reason_code: 'RAIN_TERM_MOVED',
+          first_name: 'Rain', last_name: 'Three', service_type: 'Lawn',
+          old_scheduled_date: '2026-12-10', old_window_start: '11:00:00',
+          new_scheduled_date: '2026-12-12', new_window_start: '08:00:00',
+          route_metrics_snapshot: {}, constraints_checked: { rain_term: { wet_date: '2026-12-10' } },
+        },
+      ],
+      failures: [], proofreaderHolds: [], unexpectedSms: [], overlaps: [], splitVisits: [],
+    });
+    expect(swapPlusRain.netMin).toBe(25);
+    expect(swapPlusRain.moveCount).toBe(3);
+    expect(swapPlusRain.measuredMoveCount).toBe(2);
+    expect(swapPlusRain.subject).toBe('Auto-Dispatch Audit (2026-12-07) — 3 moves, ~25 min (~$21) saved (2/3 measured)');
+    expect(swapPlusRain.text).toContain('Net drive saved: ~25 min (~$21; 2/3 measured).');
   });
 
   test('apply.assertRainTermNoSameHousePartner blocks cross-tech same-house split under lock and fails closed', async () => {
