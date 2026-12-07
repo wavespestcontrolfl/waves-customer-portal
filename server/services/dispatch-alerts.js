@@ -553,6 +553,15 @@ async function autoResolveUnassignedAlertsForJob({ jobId, resolvedBy, trx } = {}
   }
 }
 
+const CUSTOMER_ARRIVAL_WINDOW_MS = 120 * 60 * 1000;
+
+function parseEtClockMs(targetDay, value, parseETDateTime) {
+  const hm = String(value || '').trim().slice(0, 5);
+  if (!/^\d{2}:\d{2}$/.test(hm)) return null;
+  const d = parseETDateTime(`${targetDay}T${hm}`);
+  return d instanceof Date && !Number.isNaN(d.getTime()) ? d.getTime() : null;
+}
+
 function isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now = new Date() } = {}) {
   const { dateOnlyString } = require('../utils/date-only');
   const { etDateString, parseETDateTime } = require('../utils/datetime-et');
@@ -560,12 +569,11 @@ function isRescheduledToFuture({ newDate, newWindowStart, newWindowEnd, now = ne
   if (!targetDay) return false;
   const todayET = etDateString(now);
   if (targetDay > todayET) return true;
-  const cutoff = newWindowEnd || newWindowStart;
-  if (targetDay < todayET || !cutoff) return false;
-  const cutoffHm = String(cutoff).trim().slice(0, 5);
-  if (!/^\d{2}:\d{2}$/.test(cutoffHm)) return false;
-  const cutoffAt = parseETDateTime(`${targetDay}T${cutoffHm}`);
-  return cutoffAt instanceof Date && !Number.isNaN(cutoffAt.getTime()) && cutoffAt.getTime() > now.getTime();
+  if (targetDay < todayET) return false;
+  const startMs = parseEtClockMs(targetDay, newWindowStart, parseETDateTime);
+  const endMs = parseEtClockMs(targetDay, newWindowEnd, parseETDateTime);
+  const dueMs = Math.max(startMs != null ? startMs + CUSTOMER_ARRIVAL_WINDOW_MS : -Infinity, endMs ?? -Infinity);
+  return Number.isFinite(dueMs) && dueMs > now.getTime();
 }
 
 // Resolve open schedule-based overdue alerts (tech_late + unassigned_overdue) with auto: true when a

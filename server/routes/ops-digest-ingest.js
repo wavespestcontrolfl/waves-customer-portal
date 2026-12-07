@@ -419,7 +419,7 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
           // ring-decision output (see ops-digest.js's deliverOpsDigest for
           // why a refresh that doesn't ring drops both from its merge).
           feed: resolvedAudience === 'owner' ? (quiet ? 'activity' : null) : 'activity',
-          ...(resolvedAudience === 'owner' ? { quiet } : {}),
+          ...(resolvedAudience === 'owner' ? { quiet, ...(forceActivityOnly ? { forcedActivityOnly: true } : {}) } : {}),
           // Age baseline (admin-alerts-ring-v2 follow-up): findPriorRungRow's
           // 7-day window reads metadata.rungAt, not created_at. This only
           // takes effect on the FRESH-insert path (notifyAdmin's create()

@@ -239,41 +239,22 @@ function subjectFor(item) {
 const ESTIMATE_BOOKING_BELL_LOCK = (estimateId) => `estimate-booking-bell:${estimateId}`;
 
 async function hasOpenStuckBell(trx, estimateId) {
-  const row = await trx('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereNull('done_at')
-    .whereRaw("metadata->>'dedupeKey' = ?", [`estimate_stuck:${estimateId}`])
-    .first('id');
+  const row = await trx('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' = ?", [`estimate_stuck:${estimateId}`]).first('id');
   return Boolean(row);
 }
 
-// Raise the one bell. Returns { id, isNew } or null when nothing was written. The default dedupe finds a row
-// with this key, open or done, so a drop-off never rings twice. Serialized with estimate-stuck-alert.js under
-// the same per-estimate advisory lock so neither race order can leave two open booking bells for one estimate.
+// Serialized with estimate-stuck-alert.js on the per-estimate lock so neither race leaves two open booking bells.
 async function raiseBell(item, conn = db) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const { action, why } = composeWords(item);
   const write = async (trx = null) => {
     if (trx && await hasOpenStuckBell(trx, item.estimateId)) return null;
     const result = await raiseAdminAlert('alert', {
-      area: 'Customers',
-      action,
-      why,
-      severity: 'needs-you',
-      link: linkFor(item),
-      subject: subjectFor(item),
-      doneWhen: 'customer_answered',
-      who: 'person',
-      ...require('./alert-call-button').callButtonField({
-        customerId: item.customerId,
-        ...(item.phone ? { estimateId: item.estimateId } : {}),
-      }),
-    }, {
-      bell: true,
-      dedupeKey: item.key,
-      metadata: bellMetadata(item),
-      ...(trx ? { trx } : {}),
-    });
+      area: 'Customers', action, why, severity: 'needs-you', link: linkFor(item), subject: subjectFor(item),
+      doneWhen: 'customer_answered', who: 'person',
+      ...require('./alert-call-button').callButtonField({ customerId: item.customerId, ...(item.phone ? { estimateId: item.estimateId } : {}) }),
+    }, { bell: true, dedupeKey: item.key, metadata: bellMetadata(item), ...(trx ? { trx } : {}) });
     if (!result?.id || result.suppressed) return null;
     return { id: result.id, isNew: result.deduped === false, why, action };
   };

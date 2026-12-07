@@ -157,10 +157,14 @@ describe('autoResolveOverdueAlertsForReschedule (visit moved to a future date or
       jobId: 'visit-1', newDate: '2026-12-04', newWindowEnd: '16:00', trx: futureSameDay.trx, now: NOW,
     })).toEqual({ resolved: 1 });
 
-    // Start-only future window today (newWindowEnd null) also clears overdue alerts.
+    // Start-only future window today (newWindowEnd null) and 2-hour customer arrival window (13:00-13:30 -> due 15:00 > 14:00) clear alerts.
     const futureStartOnly = fakeTrx({ openAlertIds: ['alert-late-2b'], updateReturns: [[row]] });
     expect(await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
       jobId: 'visit-1', newDate: '2026-12-04', newWindowStart: '16:00', newWindowEnd: null, trx: futureStartOnly.trx, now: NOW,
+    })).toEqual({ resolved: 1 });
+    const arrivalWindow = fakeTrx({ openAlertIds: ['alert-late-2c'], updateReturns: [[row]] });
+    expect(await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
+      jobId: 'visit-1', newDate: '2026-12-04', newWindowStart: '13:00', newWindowEnd: '13:30', trx: arrivalWindow.trx, now: NOW,
     })).toEqual({ resolved: 1 });
 
     const pastWindow = fakeTrx({ openAlertIds: ['alert-late-3'] });

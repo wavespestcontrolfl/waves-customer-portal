@@ -121,6 +121,9 @@ function digestRowFields({ subject, text = null, html = null, headline = null, s
     audience: resolvedAudience,
     feed: activityOnly ? 'activity' : null,
     activityOnly,
+    ownerQuietMeta: resolvedAudience === 'owner'
+      ? { quiet: activityOnly, ...(activityOnly ? { forcedActivityOnly: true } : {}) }
+      : {},
   };
 }
 
@@ -403,15 +406,16 @@ async function decideRingForNewRow(conn, { alertClass, source, key, opsKey = nul
 function ringOnRefreshFrom({ count, newCount, itemKeys, itemSetHash, ringOnFirstIdentity = false, ringAfterQuietClose = false, forceActivityOnly = false }) {
   return (existingRow, existingMeta) => {
     if (forceActivityOnly) return false;
-    if (existingMeta?.resolved === true) return true;
+    const meta = existingMeta || {};
+    if (meta.forcedActivityOnly === true || meta.resolved === true) return true;
     if (ringAfterQuietClose && existingRow && notificationService()._private.closedByQuietPolicy(existingRow)) return true;
     // (A shrinking list still never rings, even on first identity.)
-    if (ringOnFirstIdentity && itemSetHash && !existingMeta?.itemSetHash && !Array.isArray(existingMeta?.itemKeys)
-      && !(metaCount(existingMeta) !== null && Number(count) < metaCount(existingMeta))) return true;
+    if (ringOnFirstIdentity && itemSetHash && !meta.itemSetHash && !Array.isArray(meta.itemKeys)
+      && !(metaCount(meta) !== null && Number(count) < metaCount(meta))) return true;
     return ringDecision({
-      newCount, count, priorCount: metaCount(existingMeta),
-      itemKeys, priorItemKeys: Array.isArray(existingMeta?.itemKeys) ? existingMeta.itemKeys : undefined,
-      itemSetHash, priorItemSetHash: existingMeta?.itemSetHash || undefined,
+      newCount, count, priorCount: metaCount(meta),
+      itemKeys, priorItemKeys: Array.isArray(meta.itemKeys) ? meta.itemKeys : undefined,
+      itemSetHash, priorItemSetHash: meta.itemSetHash || undefined,
     });
   };
 }
@@ -626,7 +630,7 @@ async function deliverOpsDigest({ key, subject, text, html, link = null, metadat
         kind: fields.kind,
         audience: fields.audience,
         feed: fields.feed,
-        ...(fields.audience === 'owner' ? { quiet: fields.activityOnly } : {}),
+        ...fields.ownerQuietMeta,
       },
     });
   } catch (err) {

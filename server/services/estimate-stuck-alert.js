@@ -181,17 +181,9 @@ const ESTIMATE_BOOKING_BELL_LOCK = (estimateId) => `estimate-booking-bell:${esti
 async function closeSupersededCheckoutBell(trx, estimateId, now) {
   const { openToCloser, doneColumns } = require('./notification-service')._private;
   await openToCloser(
-    trx('notifications')
-      .where({ recipient_type: 'admin' })
-      .whereRaw("metadata->>'dedupeKey' = ?", [`portal-unfinished-checkout:${estimateId}`]),
+    trx('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [`portal-unfinished-checkout:${estimateId}`]),
     STUCK_CATEGORY,
-  ).update(doneColumns({
-    by: STUCK_CATEGORY,
-    resolution: 'Superseded by estimate booking alert',
-    at: now,
-    keepExisting: true,
-    conn: trx,
-  }));
+  ).update(doneColumns({ by: STUCK_CATEGORY, resolution: 'Superseded by estimate booking alert', at: now, keepExisting: true, conn: trx }));
 }
 
 async function raiseStuckCoordinated(estimate, composed, opts, now) {

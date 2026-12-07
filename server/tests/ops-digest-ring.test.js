@@ -557,5 +557,15 @@ describe('shared empty / "0 new" unchanged digest guard', () => {
     // Without forceActivityFeed, a normal quiet repeat preserves the visible bell feed.
     const keptVisible = actualNotifications._private.mergeRefreshMetadata(existingVisible, incomingZeroNew, false);
     expect(keptVisible).toMatchObject({ audience: 'owner', feed: null, quiet: false, newCount: 0 });
+    // First populated update after a forced Activity-only digest rings the owner bell and clears forcedActivityOnly.
+    const populatedGate = ringOnRefreshFrom({ count: undefined, newCount: undefined });
+    expect(populatedGate({}, { audience: 'owner', feed: 'activity', quiet: true, forcedActivityOnly: true })).toBe(true);
+    const surfaced = actualNotifications._private.mergeRefreshMetadata(
+      { audience: 'owner', feed: 'activity', quiet: true, forcedActivityOnly: true },
+      { audience: 'owner', feed: null, quiet: false },
+      true,
+    );
+    expect(surfaced.feed).toBeNull();
+    expect(surfaced.forcedActivityOnly).toBeUndefined();
   });
 });

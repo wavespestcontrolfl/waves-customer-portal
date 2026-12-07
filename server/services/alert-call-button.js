@@ -60,6 +60,21 @@ const hintedBody = (phone, customerId) => {
   return to ? { to, ...(customerId ? { customerIdHint: customerId } : {}) } : null;
 };
 
+async function loadActiveCustomer(id) {
+  return db('customers').where({ id }).whereNull('deleted_at').first('id', 'phone');
+}
+
+async function loadEstimateCallBody(id, fallbackCustomerId = null) {
+  const est = await db('estimates').where({ id }).whereNull('archived_at').first('customer_phone', 'customer_id');
+  if (!est) return null;
+  if (est.customer_id) {
+    const customer = await loadActiveCustomer(est.customer_id);
+    if (!customer) return null;
+    return hintedBody(est.customer_phone, customer.id) || hintedBody(customer.phone, customer.id);
+  }
+  return hintedBody(est.customer_phone, fallbackCustomerId);
+}
+
 // The records a row can name, in the order a row names one, each with the body its linked page's Call button
 // posts, read as the record stands now: a call (the Call Log's "Call back"; by its Twilio id for a row raised during
 // the call), a lead (the Leads page's Call Now: the lead's number, its customer as the hint), a customer (their
@@ -72,23 +87,14 @@ const RECORDS = [
     return lead ? hintedBody(lead.phone, lead.customer_id) : null;
   }],
   ['customerId', UUID_RE, async (id) => {
-    const customer = await db('customers').where({ id }).whereNull('deleted_at').first('id', 'phone');
+    const customer = await loadActiveCustomer(id);
     return customer ? hintedBody(customer.phone, customer.id) : null;
   }],
   ['smsSid', SMS_SID_RE, async (sid) => {
     const text = await db('sms_log').where({ twilio_sid: sid, direction: 'inbound' }).first('from_phone', 'customer_id');
     return text ? hintedBody(text.from_phone, text.customer_id) : null;
   }],
-  ['estimateId', UUID_RE, async (id) => {
-    const est = await db('estimates').where({ id }).whereNull('archived_at').first('customer_phone', 'customer_id');
-    if (!est) return null;
-    if (est.customer_id) {
-      const customer = await db('customers').where({ id: est.customer_id }).whereNull('deleted_at').first('id', 'phone');
-      if (!customer) return null;
-      return hintedBody(est.customer_phone, customer.id) || hintedBody(customer.phone, customer.id);
-    }
-    return hintedBody(est.customer_phone, null);
-  }],
+  ['estimateId', UUID_RE, (id) => loadEstimateCallBody(id)],
 ];
 const namedRecord = (ids) => RECORDS.find(([key, re]) => re.test(String(ids?.[key] || '')));
 
@@ -114,12 +120,15 @@ function callButtonField(ids = {}) {
 // The body the linked page's Call button posts, from the record as it stands now; null when there is no number to
 // call.
 async function callBody(args = {}) {
-  for (const [key, re, load] of RECORDS) {
-    if (!re.test(String(args?.[key] || ''))) continue;
-    const body = await load(args[key]);
-    if (body) return body;
+  if (UUID_RE.test(String(args?.customerId || ''))) {
+    const customer = await loadActiveCustomer(args.customerId);
+    if (!customer) return null;
+    const direct = hintedBody(customer.phone, customer.id);
+    if (direct) return direct;
+    return UUID_RE.test(String(args?.estimateId || '')) ? loadEstimateCallBody(args.estimateId, customer.id) : null;
   }
-  return null;
+  const record = namedRecord(args);
+  return record ? record[2](args[record[0]]) : null;
 }
 
 // What the call step answered, as a tap's result. 200 + success: the owner's phone is ringing. 409: the step's own
