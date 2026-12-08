@@ -2246,6 +2246,7 @@ async function ringInboundNotifications(ctx) {
     })) {
       await recordInboundTextAlert({ customer, From, MessageSid, Body, mediaCount });
     }
+    require('../services/sms-rich-lead-drafter').maybeScheduleRichLeadDraft(ctx);
   } catch (e) {
     logger.error(`[twilio-webhook] inbound notifications failed: ${e.code || e.name || 'error'}`);
   }
