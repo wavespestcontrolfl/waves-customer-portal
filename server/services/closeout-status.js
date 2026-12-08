@@ -172,13 +172,13 @@ async function loadSkippedReportShortCodes(knex, inputs, unavailable) {
   if (!tokenRecord?.id) return;
   const tokenNotes = parseJsonObjectSafe(tokenRecord.structured_notes);
   if (tokenNotes.completionSmsStatus !== 'sent' || !emailDeliverySkippedNoRecipient(inputs, tokenRecord, tokenNotes)) return;
-  const body = String(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '');
-  if (hasDirectReportLink(body, tokenRecord.report_view_token)) return;
+  const body = String(tokenNotes.sentSmsBody || '');
+  if (!body || hasDirectReportLink(body, tokenRecord.report_view_token)) return;
   const candidateCodes = extractPortalShortCodes(body);
   if (!candidateCodes.length) return;
   const scProbe = await probe('short_codes (service_report)', unavailable, async () => {
     try {
-      return await knex('short_codes').whereIn('code', candidateCodes).select('code', 'target_url');
+      return await knex('short_codes').whereIn('code', candidateCodes).select('code', 'target_url', 'expires_at');
     } catch (err) {
       throw new Error(err?.code ? `short_codes query failed (${err.code})` : 'short_codes query failed');
     }

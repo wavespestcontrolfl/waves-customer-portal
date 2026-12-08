@@ -407,6 +407,12 @@ describe('closeout-status: report + report delivery', () => {
       smsType: 'service_report_v1_with_invoice',
     });
 
+    // Deferred replay with draft completionSmsBody only (sentSmsBody missing) stays unknown
+    expect(withSmsReport({
+      sentSmsBody: null,
+      completionSmsBody: `Report: https://portal.wavespestcontrol.com/report/${token}`,
+      completionSmsDeferredDeliveredAt: '2026-08-30T18:06:00Z',
+    }).facts.reportDelivery).toMatchObject({ state: 'unknown', reason: 'deferred_sms_body_unavailable' });
     // Deferred send with missing sentSmsChannel stays unknown (never assumes SMS over push)
     expect(withSmsReport({
       sentSmsChannel: null,
@@ -452,6 +458,19 @@ describe('closeout-status: report + report delivery', () => {
     expect(withSmsReport({
       sentSmsBody: `Report: https://evil.example/report/${token}`,
     }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: https://evil.example?next=https://portal.wavespestcontrol.com/report/${token}`,
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+    }, {
+      reportShortCodes: [{ code: shortCode, target_url: `https://portal.wavespestcontrol.com/report/${token}`, expires_at: '2026-08-30T18:00:00Z' }],
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+    }, {
+      reportShortCodes: [{ code: shortCode, target_url: `https://portal.wavespestcontrol.com/report/${token}`, expires_at: '2026-09-30T18:06:00Z' }],
+    }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
     expect(withSmsReport({
       sentSmsBody: `Report: https://portal.wavespestcontrol.com/report/${token}/missing`,
     }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });

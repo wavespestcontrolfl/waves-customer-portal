@@ -4,7 +4,7 @@ const { shortLinkBaseUrl } = require('./short-url');
 const { publicPortalUrl } = require('../utils/portal-url');
 
 const SENT_REPORT_CHANNELS = new Set(['sms', 'mms']);
-const URL_IN_TEXT_RE = /(?:[a-z][a-z0-9+.-]*:\/\/)?([a-z0-9.-]+(?::\d+)?)(\/[^\s<>"')]*)/gi;
+const URL_IN_TEXT_RE = /(?:^|[\s<>"'(])((?:[a-z][a-z0-9+.-]*:\/\/)?[a-z0-9.-]+(?::\d+)?[/?][^\s<>"')]*)/gi;
 const SHORT_CODE_PATH_RE = /^\/l\/([A-Za-z0-9_-]+)$/;
 
 function configuredPortalHosts() {
@@ -23,7 +23,7 @@ function parsePortalUrls(text, hosts) {
   if (!text || !hosts.size) return [];
   const out = [];
   for (const m of String(text).matchAll(URL_IN_TEXT_RE)) {
-    const raw = m[0].replace(/[.,;!?]+$/, '');
+    const raw = m[1].replace(/[.,;!?]+$/, '');
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && !/^https:\/\//i.test(raw)) continue;
     try {
       const u = new URL(/^https:\/\//i.test(raw) ? raw : `https://${raw}`);
@@ -45,21 +45,25 @@ function extractShortCodeFromUrl(u) {
   return m ? m[1] : null;
 }
 
-function shortTargetMatchesReport(targetUrl, token, hosts) {
-  const s = String(targetUrl || '').trim();
+function shortTargetMatchesReport(sc, token, hosts, sentAtMs) {
+  const s = String(sc?.target_url || '').trim();
   if (!s || !token || (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) && !/^https:\/\//i.test(s))) return false;
+  if (sc?.expires_at) {
+    const expMs = Date.parse(sc.expires_at);
+    if (!Number.isFinite(sentAtMs) || (Number.isFinite(expMs) && expMs <= sentAtMs)) return false;
+  }
   try {
     const u = new URL(/^https:\/\//i.test(s) ? s : `https://${s}`);
     return hosts.has(u.host.toLowerCase()) && isDirectReportPathname(u.pathname, token);
   } catch { return false; }
 }
 
-function bodyContainsReportLink(urls, token, reportShortCodes, hosts) {
+function bodyContainsReportLink(urls, token, reportShortCodes, hosts, sentAtMs) {
   if (!token || !urls.length) return false;
   if (urls.some((u) => isDirectReportPathname(u.pathname, token))) return true;
   const rows = Array.isArray(reportShortCodes) ? reportShortCodes : [];
   const validCodes = new Set(
-    rows.filter((sc) => sc?.code && shortTargetMatchesReport(sc.target_url, token, hosts)).map((sc) => sc.code),
+    rows.filter((sc) => sc?.code && shortTargetMatchesReport(sc, token, hosts, sentAtMs)).map((sc) => sc.code),
   );
   return urls.some((u) => validCodes.has(extractShortCodeFromUrl(u)));
 }
@@ -90,10 +94,6 @@ function doneFallback(n, ch) {
  * Determine whether a skipped email report delivery was satisfied by a sent
  * SMS/MMS completion message carrying this record's exact portal report URL.
  */
-function sentBodyText(tokenNotes) {
-  return String(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '');
-}
-
 function evaluateSmsReportFallback({
   tokenRecord, tokenNotes = {}, skipReason, reportShortCodes, reportShortCodesLookupFailed,
 }) {
@@ -101,13 +101,15 @@ function evaluateSmsReportFallback({
   if (skipReason !== 'delivery_skipped_no_recipient'
     || tokenNotes.completionSmsStatus !== 'sent'
     || tokenNotes.completionSmsDeliveryUnverifiedAt
-    || (ch && !SENT_REPORT_CHANNELS.has(ch))) {
-    return null;
+    || (ch && !SENT_REPORT_CHANNELS.has(ch))) return null;
+  if (!tokenNotes.sentSmsBody) {
+    return tokenNotes.completionSmsDeferredDeliveredAt ? { state: 'unknown', reason: 'deferred_sms_body_unavailable' } : null;
   }
   const hosts = configuredPortalHosts();
-  const urls = parsePortalUrls(sentBodyText(tokenNotes), hosts);
+  const urls = parsePortalUrls(tokenNotes.sentSmsBody, hosts);
   const token = String(tokenRecord?.report_view_token || '').trim();
-  if (bodyContainsReportLink(urls, token, reportShortCodes, hosts)) {
+  const sentAtMs = Date.parse(tokenNotes.completionSmsDeferredDeliveredAt || tokenNotes.sentSmsAt || '');
+  if (bodyContainsReportLink(urls, token, reportShortCodes, hosts, sentAtMs)) {
     return ch ? doneFallback(tokenNotes, ch) : { state: 'unknown', reason: 'completion_channel_unknown' };
   }
   return reportShortCodesLookupFailed && urls.some(extractShortCodeFromUrl)
