@@ -113,7 +113,11 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate("I'll call you when I'm outside your house Thursday at 2 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("I will call you at 2 PM when I arrive on Thursday.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("Our office closes at 5 but we'll be there Thursday at 2 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('Our office closes at 5 PM and your technician will arrive Thursday at 2 PM.', '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("We'll arrive Thursday at 2 PM and call you at noon.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
+    // Immediate arrival ("on my way") locks the send date ONLY, not next week's visit
+    expect(manualSmsPromisesTimeForDate("I'm on my way and will be there at 2 PM.", '2026-12-07', '2026-12-07T17:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate("I'm on my way and will be there at 2 PM.", '2026-12-14', '2026-12-07T17:00:00Z')).toBe(false);
     expect(manualSmsPromisesTimeForDate("Your visit is Thursday; I'll call you back at 2 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(false);
     expect(EXCLUDED_SMS_STATUSES).toEqual(expect.arrayContaining(['canceled', 'cancelled']));
   });
@@ -233,8 +237,13 @@ describe('2. Shared suppressed_by_sibling 24h-reminder helper (same-bucket deliv
     };
     const sameSvc = { ...targetSvc, id: 'svc-owner', status: 'confirmed' };
 
-    // Orphan (no owner row)
+    // Orphan (no owner row) on timed sibling fails closed
     expect((await loadSentReminder24hIds(makeConn({ owners: [] }), ['svc-sub'])).has('svc-sub')).toBe(true);
+    // Windowless pre-closed placeholder (windows_preclosed=true, suppressed_by_sibling=true, reminder_24h_sent=true, no owner) stays eligible (NOT frozen)
+    expect((await loadSentReminder24hIds(
+      makeConn({ firstRows: [{ ...placeholder, windows_preclosed: true }], owners: [] }),
+      ['svc-sub'],
+    )).has('svc-sub')).toBe(false);
     // Cancelled reminder owner
     expect((await loadSentReminder24hIds(
       makeConn({ owners: [{ ...baseOwner, cancelled: true }], services: [targetSvc, sameSvc] }),

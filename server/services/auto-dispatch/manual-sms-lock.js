@@ -39,8 +39,9 @@ const APPT_CONTEXT_RE = new RegExp(`\\b(?:appointment|appt|visit|service|arrival
 const CALLBACK_RE = /\b(?:call(?:ing)?\s+(?:you\s+)?back|call\s+you|give\s+you\s+a\s+call|phone\s+call|ring\s+you)\b/i;
 const TIME_ATOM = '(?:noon|midday|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?)';
 const CALL_AT_TIME_RE = new RegExp(`\\b(?:call(?:ing)?(?:\\s+you)?(?:\\s+back)?|give\\s+you\\s+a\\s+call|phone\\s+call|ring\\s+you)\\s+(?:(?:today|tomorrow|this|next|${WEEKDAY_PATTERN})\\s+)*(?:at|around|by|before|after|between)\\s+${TIME_ATOM}(?:\\s*(?:and|to|-|–)\\s*${TIME_ATOM})?`, 'gi');
-const OFFICE_HOURS_RE = /\b(?:office|phone\s+lines?|phones?)\s+(?:open|opens|close|closes|are\s+open|are\s+closed|hours?)\b|\boffice\s+hours\b/i;
+const OFFICE_HOURS_RE = new RegExp(`\\b(?:our\\s+)?(?:office|phone\\s+lines?|phones?)\\s+(?:open|opens|close|closes|are\\s+open|are\\s+closed|hours?)\\b(?:[^.!?;\\n]*?${TIME_ATOM}(?:\\s*(?:and|to|-|–)\\s*${TIME_ATOM})?)?|\\boffice\\s+hours\\b`, 'gi');
 const NON_VISIT_ACTION_RE = /\b(?:water(?:ing)?|irrigat(?:e|ion|ing)|mow(?:ing)?|sprinklers?|keep\s+(?:pets?|kids?)\s+(?:in|inside|off)|(?:email(?:ing)?|send(?:ing)?)\s+(?:you\s+)?(?:the|an?|your)\s+(?:estimate|quote|invoice|receipt|link|report))\b/i;
+const IMMEDIATE_ARRIVAL_RE = /\b(?:on\s+(?:the|my|our)\s+way|head(?:ed|ing)\s+(?:over|your\s+way)|pulling\s+up|just\s+left|en\s+route)\b/i;
 const VISIT_ARRIVAL_RE = /\b(?:appointment|appt|visit|service|arrival|arrive|tech(?:nician)?|treat(?:ment)?|spray|window|on\s+(?:the|my|our)\s+way|head(?:ed|ing)\s+(?:over|your\s+way)|stop\s+by|come\s+by|(?:can|will|'ll)\s+come|be\s+there|see\s+you|outside|pulling\s+up|on[- ]?site|get(?:ting)?\s+there|at\s+(?:the|your)\s+(?:house|home|property|gate|door))\b/i;
 const MONTH_DAY_RE = new RegExp(`\\b(${MONTH_PATTERN})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'gi');
 const SLASH_DATE_RE = /\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/g;
@@ -54,9 +55,10 @@ function stripNonArrivalClauses(body) {
   if (typeof body !== 'string') return '';
   return body
     .split(/(?<=[.!?;\n])\s+|\n+|(?:,\s*|\s+)(?:but|however)\s+|,\s+(?:and|so)\s+/i)
-    .map((c) => c.replace(CALL_AT_TIME_RE, (m, off, s) => (/^\s+when\b/i.test(s.slice(off + m.length)) ? m : ' ')))
-    .filter((c) => !OFFICE_HOURS_RE.test(c)
-      && !((CALLBACK_RE.test(c) || NON_VISIT_ACTION_RE.test(c)) && !VISIT_ARRIVAL_RE.test(c)))
+    .map((c) => c
+      .replace(CALL_AT_TIME_RE, (m, off, s) => (/^\s+when\b/i.test(s.slice(off + m.length)) ? m : ' '))
+      .replace(OFFICE_HOURS_RE, ' '))
+    .filter((c) => !((CALLBACK_RE.test(c) || NON_VISIT_ACTION_RE.test(c)) && !VISIT_ARRIVAL_RE.test(c)))
     .join(' ')
     .trim();
 }
@@ -131,7 +133,10 @@ function relativeDayMatches(body, dateStr, sentEt, allowUnqualified) {
   if (/\btomorrow\b/i.test(cleaned)) relOffsets.push(1);
   if (hasDayAfter) relOffsets.push(2);
   const weekdays = resolveWeekdayDates(cleaned, sentEt);
-  if (!relOffsets.length && !weekdays.length) return allowUnqualified && VISIT_ARRIVAL_RE.test(body);
+  if (!relOffsets.length && !weekdays.length) {
+    if (!allowUnqualified || !VISIT_ARRIVAL_RE.test(body)) return false;
+    return IMMEDIATE_ARRIVAL_RE.test(body) ? (!sentEt || dateStr === sentEt) : true;
+  }
   if (relOffsets.some((off) => !sentEt || dateStr === addDateOnlyDays(sentEt, off))) return true;
   const targetDow = etWeekday(dateStr);
   return weekdays.some((w) => (w.date ? w.date === dateStr : w.dow === targetDow));

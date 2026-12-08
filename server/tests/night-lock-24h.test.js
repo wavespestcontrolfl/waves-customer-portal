@@ -149,6 +149,13 @@ describe('loadReminderFreeze with { lock24h: true } (the night passes)', () => {
     // Orphan placeholder with reminder_24h_sent=true and no deliverable owner fails closed (frozen)
     const orphan = reminderDb({ rows: [placeholder], owners: [], services: [svcSub] });
     expect((await loadReminderFreeze(orphan, ['s2'], NOW, undefined, lock)).frozen.has('s2')).toBe(true);
+    // Windowless pre-closed placeholder (windows_preclosed=true, no owner) stays eligible (NOT frozen)
+    const windowless = reminderDb({
+      rows: [{ ...placeholder, windows_preclosed: true }],
+      owners: [],
+      services: [svcSub],
+    });
+    expect((await loadReminderFreeze(windowless, ['s2'], NOW, undefined, lock)).frozen.has('s2')).toBe(false);
   });
 
   test('an explicit band (the flex tier\'s 25 h) is honored with the option', async () => {

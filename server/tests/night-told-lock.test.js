@@ -89,7 +89,7 @@ describe('loadReminderFreeze with { lock24h: true, toldLock: true }', () => {
     const without = reminderDb({ rows: [row()] });
     await loadReminderFreeze(without, ['s1'], NOW, undefined, { lock24h: true });
     expect(withTold.log.selects[0]).toEqual(without.log.selects[0]);
-    expect(without.log.selects[0]).toEqual(['scheduled_service_id', 'customer_id', 'appointment_time', 'reminder_24h_sent', 'suppressed_by_sibling']);
+    expect(without.log.selects[0]).toEqual(['scheduled_service_id', 'customer_id', 'appointment_time', 'reminder_24h_sent', 'suppressed_by_sibling', 'windows_preclosed']);
   });
 
   test('a told visit with no reminder row at all is frozen (the promise read does not need one)', async () => {
