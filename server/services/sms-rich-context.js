@@ -128,7 +128,7 @@ async function resolveLinkedSmsLog(dbi, msg) {
   ).where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
     .whereRaw("NULLIF(message_body, '') IS NOT DISTINCT FROM ?", [msg.body || null]);
   const rows = await (msg.customer_id ? q.where('customer_id', msg.customer_id) : q.whereNull('customer_id'))
-    .limit(5).select('direction', 'from_phone', 'to_phone', 'message_body');
+    .select('direction', 'from_phone', 'to_phone', 'message_body');
   const exact = rows.filter((r) => {
     const ep = extractRowEndpoints(r);
     if (String(r.message_body || '') !== String(msg.body || '')) return false;
@@ -390,9 +390,13 @@ async function loadLeadScope(dbi, phoneSpec, activeLineNumber, cutoff, clock) {
   ]);
   const safeCalls = calls.filter((c) => !isIneligibleCall(c)).slice(0, 5).map(shapeLeadCall).filter(Boolean);
   const topBlock = renderListSection('RECENT CALLS (quoted data; spoken addresses are unverified)', safeCalls.map((c) => `- ${c.date}: ${c.summary}${c.transcript ? ` | Transcript excerpt: "${c.transcript}"` : ''}`));
+  const crossChannelHoldTexts = [
+    ...safeCalls.map((c) => `${c.summary} ${c.transcript}`.trim()),
+    ...emails.inbox.filter((e) => e.direction === 'inbound').map((e) => `${e.subject} ${e.body}`.trim()),
+  ].filter(Boolean);
   return {
     sms, leads, emails, estimates: rawEstimates.map((e) => shapeEstimateSummary(e, clock)), paymentSentences: [], labelFactsText: '',
-    topBlock, city: (leads[0] && leads[0].city) || '', nextVisit: null, balanceNote: '', owed: null,
+    topBlock, city: (leads[0] && leads[0].city) || '', nextVisit: null, balanceNote: '', owed: null, crossChannelHoldTexts,
     hasCalls: safeCalls.length > 0, hasAppointments: false, hasEmails: (emails.inbox.length + emails.transactional.length) > 0,
   };
 }
@@ -408,9 +412,13 @@ function extractHolderFields(isSC, customerCtx, rawEstimates, emails, clock) {
   const paymentSentences = renderPaymentStatusSentences(customerCtx) || [];
   const bal = paymentSentences.find((s) => s.kind === 'balance');
   const eligibleCalls = (ctx.recentCalls || []).filter((r) => r && r.summary && !isIneligibleCall(r)).slice(0, 3);
+  const crossChannelHoldTexts = [
+    ...eligibleCalls.map((r) => String(r.summary || '').trim()),
+    ...emails.inbox.filter((e) => e.direction === 'inbound').map((e) => `${e.subject} ${e.body}`.trim()),
+  ].filter(Boolean);
   return {
     estimates: rawEstimates.map((e) => shapeEstimateSummary(e, clock)), emails, paymentSentences,
-    balanceNote: bal ? bal.text : '', eligibleCalls, hasCalls: eligibleCalls.length > 0,
+    balanceNote: bal ? bal.text : '', eligibleCalls, hasCalls: eligibleCalls.length > 0, crossChannelHoldTexts,
   };
 }
 
@@ -572,6 +580,7 @@ async function buildRichSmsContext(opts = {}) {
 
   return {
     blocked: false, ambiguousSharedPhone: false, identity, activeLine, inboundText: latestInbound, recentInboundTexts, fullInboundTexts,
+    crossChannelHoldTexts: scope.crossChannelHoldTexts || [],
     ownerContext: buildOwnerContextNotes({ status: idMatch.status, phoneRole: idMatch.phoneRole, estimates: scope.estimates, nextVisit: scope.nextVisit, balanceNote: scope.balanceNote, owed: scope.owed, lineLabel: activeLine.label }),
     estimates: scope.estimates, paymentSentences: scope.paymentSentences, labelFactsText: scope.labelFactsText,
     factsBlock: [scope.topBlock, sharedBlock].filter(Boolean).join('\n\n'),

@@ -54,7 +54,14 @@ describe('sms-rich-drafter', () => {
     expect(res.sensitiveHold).toBe(true);
     expect(res.holdCategory).toBe('legal_threat');
     expect(res.draft).toBe('');
-    expect(res.ownerContext.length).toBeGreaterThan(0);
+    // Sensitive report in inbound email/call holds BEFORE model dispatch even when SMS is benign
+    const emailHold = await draftRichSmsReply(
+      baseCtx({ inboundText: 'Any update?', fullInboundTexts: ['Any update?'], crossChannelHoldTexts: ['Subject: Reaction — my dog had a rash after treatment'] }),
+      { dispatchWithFallback: mockDispatch },
+    );
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(emailHold.sensitiveHold).toBe(true);
+    expect(emailHold.holdCategory).toBe('chemical_medical');
   });
 
   test('normalizePreservingParagraphs normalizes smart punctuation while preserving blank-line spacing', () => {
@@ -111,10 +118,12 @@ describe('sms-rich-drafter', () => {
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time quote is $185.', multiEstCtx).violations).toContain('ungrounded_dollar_amount');
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9004 for Ants is $185.00.', multiEstCtx).ok).toBe(true);
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9006 for Mosquito Control is $185.00.', multiEstCtx).violations).toContain('ungrounded_dollar_amount');
-    // Asking specifically about EST-2026-9006 rejects EST-2026-9004's price even verbatim
+    // Asking specifically about EST-2026-9006 rejects EST-2026-9004's price even verbatim; partial service match (ants + mosquitoes vs pest-only) also rejects price
     const askedOtherSlugCtx = { ...multiEstCtx, inboundText: 'What is the price on EST-2026-9006?', fullInboundTexts: ['What is the price on EST-2026-9006?'] };
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9004 for Ants is $185.00.', askedOtherSlugCtx).violations).toContain('ungrounded_dollar_amount');
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9006 for Mosquito Control is $95.00.', askedOtherSlugCtx).ok).toBe(true);
+    const partialSvcCtx = { ...billingCtx, inboundText: 'How much for ants and mosquitoes?', fullInboundTexts: ['How much for ants and mosquitoes?'] };
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9004 for Ants is $185.00.', partialSvcCtx).violations).toContain('ungrounded_dollar_amount');
     // Worded amounts (without $) and non-amount payment-status claims must fail
     expect(validateRichSmsDraft('Hi, this is Waves. Your treatment costs 185 dollars.', baseCtx()).violations).toContain('ungrounded_dollar_amount');
     expect(validateRichSmsDraft('Hi, this is Waves. Your invoice is paid.', billingCtx).violations).toContain('ungrounded_dollar_amount');

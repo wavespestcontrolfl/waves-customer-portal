@@ -50,35 +50,17 @@ const SERVICE_KEYWORDS = Object.freeze({
 function detectSensitiveHold(inboundText) {
   const text = String(inboundText || '').trim();
   if (!text) return null;
-  for (const rule of SENSITIVE_HOLD_RULES) {
-    if (rule.re.test(text)) return { category: rule.category, reason: rule.reason };
-  }
-  return null;
+  const hit = SENSITIVE_HOLD_RULES.find((r) => r.re.test(text));
+  return hit ? { category: hit.category, reason: hit.reason } : null;
 }
 
-function normalizePreservingParagraphs(raw) {
-  return normalizeGsmPunctuation(String(raw || ''))
-    .replace(/\r\n?/g, '\n')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-function extractMentionedServices(text) {
-  const found = new Set();
-  for (const [key, re] of Object.entries(SERVICE_KEYWORDS)) {
-    if (re.test(String(text || ''))) found.add(key);
-  }
-  return found;
-}
+const normalizePreservingParagraphs = (raw) => normalizeGsmPunctuation(String(raw || '')).replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+const extractMentionedServices = (text) => new Set(Object.entries(SERVICE_KEYWORDS).filter(([, re]) => re.test(String(text || ''))).map(([k]) => k));
+const estimateCoveredServices = (est) => extractMentionedServices(((est && est.services) || []).join(' '));
 
 function hasForeignPhone(text, activeLineNumber) {
   const ownKey = phoneIdentityKey(String(activeLineNumber || ''));
-  for (const match of String(text || '').matchAll(PHONE_RE)) {
-    const key = phoneIdentityKey(match[0]);
-    if (key && key !== ownKey) return true;
-  }
-  return false;
+  return [...String(text || '').matchAll(PHONE_RE)].some((m) => { const k = phoneIdentityKey(m[0]); return Boolean(k && k !== ownKey); });
 }
 
 function filterAskedOnetimeEstimates(estimates, inboundText, mismatchWarning) {
@@ -88,7 +70,7 @@ function filterAskedOnetimeEstimates(estimates, inboundText, mismatchWarning) {
   const priced = (estimates || []).filter((e) => e && e.priceAllowed && Number(e.onetimeTotal) > 0);
   if (askedSlugs.length) return priced.filter((e) => e.slug && askedSlugs.includes(String(e.slug).toUpperCase()));
   if (askedServices.size) {
-    const matched = priced.filter((e) => [...askedServices].some((s) => estimateCoveredServices(e).has(s)));
+    const matched = priced.filter((e) => [...askedServices].every((s) => estimateCoveredServices(e).has(s)));
     return matched.length === 1 ? matched : [];
   }
   return priced.length === 1 && !mismatchWarning ? priced : [];
@@ -132,12 +114,10 @@ function validateRichSmsDraft(rawDraft, ctx, opts = {}) {
   return { ok: violations.length === 0, text, violations, seg };
 }
 
-function estimateCoveredServices(est) {
-  return extractMentionedServices(((est && est.services) || []).join(' '));
-}
-
-function detectEstimateServiceMismatch(extractedServices, estimates) {
-  const target = (estimates || []).find((e) => e.status === 'draft' || e.status === 'sent' || e.status === 'viewed');
+function detectEstimateServiceMismatch(extractedServices, estimates, inboundText = '') {
+  const open = (estimates || []).filter((e) => e.status === 'draft' || e.status === 'sent' || e.status === 'viewed');
+  const slugs = [...new Set([...String(inboundText || '').matchAll(/\bEST-\d{4}-\d+\b/gi)].map((m) => m[0].toUpperCase()))];
+  const target = (slugs.length && open.find((e) => e.slug && slugs.includes(String(e.slug).toUpperCase()))) || open[0];
   if (!target || !Array.isArray(extractedServices) || !extractedServices.length) return null;
   const covered = estimateCoveredServices(target);
   if (!covered.size) return null;
@@ -189,7 +169,7 @@ function parseDraftResponse(res) {
 async function draftRichSmsReply(ctx, deps) {
   const ownerContext = ctx.ownerContext || [];
   const sourcesUsed = ctx.sourcesUsed || [];
-  const hold = detectSensitiveHold(resolveFullInboundForGuards(ctx).join('\n'));
+  const hold = detectSensitiveHold([...resolveFullInboundForGuards(ctx), ...(ctx.crossChannelHoldTexts || [])].join('\n'));
   if (hold) return { ok: true, rich: true, draft: '', ownerContext, sensitiveHold: true, holdCategory: hold.category, holdReason: hold.reason, mismatchWarning: null, extractedServices: [], segments: 0, encoding: 'GSM_7', sourcesUsed };
   const dispatch = (deps && deps.dispatchWithFallback) || dispatchWithFallback;
   const promptTail = ctx.inboundText ? `LATEST INBOUND MESSAGE TO ANSWER:\n"""\n${ctx.inboundText}\n"""` : 'No specific inbound message — write a brief, friendly check-in.';
@@ -200,7 +180,7 @@ async function draftRichSmsReply(ctx, deps) {
   if (err) return { ok: false, error: err, ownerContext, sourcesUsed };
   const currentInbound = (ctx && ctx.inboundText) || resolveFullInboundForGuards(ctx)[0] || '';
   const requestedServices = [...new Set([...parsed.extractedServices, ...extractMentionedServices(currentInbound)])];
-  const mismatchWarning = detectEstimateServiceMismatch(requestedServices, ctx.estimates || []);
+  const mismatchWarning = detectEstimateServiceMismatch(requestedServices, ctx.estimates || [], currentInbound);
   const check = validateRichSmsDraft(parsed.draft, ctx, { mismatchWarning });
   if (!check.ok) return { ok: false, error: 'Draft held by safety checks — write this reply manually.', violations: check.violations, ownerContext, mismatchWarning, sourcesUsed };
   return { ok: true, rich: true, draft: check.text, ownerContext, sensitiveHold: false, holdCategory: null, holdReason: null, mismatchWarning, extractedServices: parsed.extractedServices, segments: check.seg.segmentCount, encoding: check.seg.encoding, sourcesUsed };

@@ -41,14 +41,13 @@ function isEligibleInboundMessage(m) {
 
 function findTargetInboundForDraft({ customer, customerMessages, messages, toNumber, fromNumber, replyContext, phoneKey, smsThreadKey }) {
   const pool = customer ? customerMessages : messages;
-  const replyId = String(replyContext?.messageType || "").toLowerCase().startsWith("job_") ? null : replyContext?.messageId;
-  const selected = replyId ? pool.find((m) => m.id === replyId && isEligibleInboundMessage(m)) : null;
-  if (selected) return selected;
   const targetKey = smsThreadKey(customer ? customer.phone : toNumber);
   const lineKey = fromNumber ? phoneKey(fromNumber) : "";
-  return pool.find((m) => isEligibleInboundMessage(m) && (!customer || m.channel === "sms")
+  const matchesTarget = (m) => isEligibleInboundMessage(m) && (!customer || m.channel === "sms")
     && smsThreadKey(customer ? m.contactPhone : m.from) === targetKey
-    && (!lineKey || phoneKey(m.ourEndpointId || m.to || m.businessNumber || "") === lineKey));
+    && (!lineKey || phoneKey(m.ourEndpointId || m.to || m.businessNumber || "") === lineKey);
+  const replyId = String(replyContext?.messageType || "").toLowerCase().startsWith("job_") ? null : replyContext?.messageId;
+  return (replyId && pool.find((m) => m.id === replyId && matchesTarget(m))) || pool.find(matchesTarget);
 }
 
 export function buildAiDraftPayload(opts) {

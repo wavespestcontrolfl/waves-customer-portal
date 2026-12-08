@@ -2495,7 +2495,11 @@ export function SmsTab({
       if (reqId !== aiDraftReqIdRef.current || aiDraftTargetRef.current !== requestTargetKey) return;
       const meta = extractAiDraftMeta(d);
       if (meta) setAiDraftMeta(meta);
-      if (d.draft) {
+      if (d.sensitiveHold && lastAiDraftRef.current?.body) {
+        const origin = lastAiDraftRef.current; lastAiDraftRef.current = null;
+        persistAiDraftMeta(aiDraftOwnerId, origin.recipientKey, null);
+        setDraftForRecipient(origin.recipientKey, (s) => (s.msgBody === origin.body ? { msgBody: "" } : {}));
+      } else if (d.draft) {
         const nextDraft = d.rich ? d.draft : d.draft.slice(0, 160);
         setMsgBody((current) => {
           if (current !== requestBody) return current;
