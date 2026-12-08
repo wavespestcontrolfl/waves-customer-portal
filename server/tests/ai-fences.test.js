@@ -281,8 +281,8 @@ describe('scripts/lib/ai-fences', () => {
       const gatesBlock = yml.slice(gatesIdx);
       expect(gatesBlock).toContain('node scripts/check-ai-fences.js --base "origin/${BASE_REF}" --head HEAD');
       expect(gatesBlock).toContain('node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file');
-      expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block');
-      expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --block');
+      expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --strict');
+      expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --strict');
       expect(gatesBlock).toContain('git fetch --no-tags origin "$BEFORE_SHA"');
     });
   });

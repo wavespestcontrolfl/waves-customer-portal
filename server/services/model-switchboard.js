@@ -181,6 +181,7 @@ const ROUTE_SELECTOR = {
 const POLICY_SELECTOR = {
   report: { primary: 'OPENAI_REPORT_WRITER', fallback: 'FLAGSHIP' },
   customerCopy: { primary: 'FLAGSHIP', fallback: 'OPENAI_BALANCED' },
+  smsRichDraft: { primary: 'SMS_SONNET', fallback: 'OPENAI_BALANCED' },
   contentDraft: { primary: 'WORKHORSE', fallback: 'OPENAI_BALANCED' },
   highStakes: { primary: 'FLAGSHIP', fallback: 'OPENAI_REPORT_WRITER' },
   routineAnswer: { primary: 'ROUTINE', fallback: 'OPENAI_REPORT_WRITER' },
@@ -517,6 +518,7 @@ const LANES = [
   L('sms_tone', 'SMS tone rewrite', 'routes/admin-communications.js', 'voice', R('smsToneRewrite'), P('customerCopy', 'fallback'), { inbound: true }),
   L('sms_translation', 'SMS test answers in the customer\'s language', 'sms-translation.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true, note: 'GATE_SMS_ANY_LANGUAGE_TRIAL only; never sends' }),
   L('sms_suggest', 'SMS draft suggestion (comms panel)', 'routes/admin-communications.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true }),
+  L('sms_rich_ai_draft', 'SMS rich cross-channel AI Draft (composer)', 'sms-rich-drafter.js', 'voice', P('smsRichDraft', 'primary'), P('smsRichDraft', 'fallback'), { inbound: true, note: 'GATE_SMS_RICH_AI_DRAFT only; never sends' }),
   L('estimate_followup', 'Estimate-conversion follow-up SMS', 'estimate-conversion-agent.js, sms-shadow-drafter.js', 'voice', R('smsDraftDefault'), P('highStakes', 'fallback'), { inbound: true, note: 'delegates to the SMS drafter' }),
   // Health probes: one tiny billed call per SMS draft route at boot and every
   // six hours (scheduler.js). No fallback by design — the canary exists to
