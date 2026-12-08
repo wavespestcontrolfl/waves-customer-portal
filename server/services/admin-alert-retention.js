@@ -142,6 +142,16 @@ const isKeptOpenQuoteLead = (row, meta) => row.category === 'lead'
   && (meta?.estimator_engine === true
     || meta?.quote_promised === true
     || KEEP_OPEN_QUOTE_LEAD_SOURCES.includes(meta?.source));
+// Accepted-but-unbooked estimate bells and active schedule overlap bells stay open past 72 quiet
+// hours until a visit is booked, the overlap clears, or the 30-day age30 ceiling (owner ruling 2026-12-07).
+const KEEP_OPEN_ACCEPTED_UNBOOKED_SQL = "(COALESCE(category, '') = 'estimate' AND COALESCE(metadata->>'doneWhen', '') = 'visit_booked')";
+const isKeptAcceptedUnbooked = (row, meta) => row.category === 'estimate' && meta?.doneWhen === 'visit_booked';
+const KEEP_OPEN_ACTIVE_OVERLAP_SQL = "(COALESCE(category, '') = 'schedule_conflict'"
+  + " OR (COALESCE(category, '') = 'schedule' AND jsonb_typeof(metadata->'conflicting_visit_ids') = 'array' AND jsonb_array_length(metadata->'conflicting_visit_ids') > 0)"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'same-start-visits:'))";
+const isKeptActiveOverlap = (row, meta) => row.category === 'schedule_conflict'
+  || (row.category === 'schedule' && Array.isArray(meta?.conflicting_visit_ids) && meta.conflicting_visit_ids.length > 0)
+  || String(meta?.dedupeKey || '').startsWith('same-start-visits:');
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.
 const DONE_BY = { age30: RETENTION_BY, fyi7: RETENTION_BY, quiet72: QUIET_BY };
 const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
@@ -682,7 +692,9 @@ const quietNarrow = (cutoff) => (query) => query.where('created_at', '<', cutoff
   .whereRaw("metadata->'sentToClaude' IS NULL")
   .whereRaw("NOT (COALESCE(category, '') = ANY(?::text[]))", [[...KEEP_UNTIL_SETTLED_CATEGORIES, ...KEEP_OPEN_CONTACT_CATEGORIES]])
   .whereRaw(`NOT (${KEPT_MONEY_DEDUPE_SQL})`, KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES)
-  .whereRaw(`NOT ${KEEP_OPEN_QUOTE_LEAD_SQL}`);
+  .whereRaw(`NOT ${KEEP_OPEN_QUOTE_LEAD_SQL}`)
+  .whereRaw(`NOT ${KEEP_OPEN_ACCEPTED_UNBOOKED_SQL}`)
+  .whereRaw(`NOT ${KEEP_OPEN_ACTIVE_OVERLAP_SQL}`);
 
 // Judge one page: tally the summary and return the rows to close. A row with a recent sign of life is kept for now,
 // a row of a periodic emitter is held.
@@ -691,7 +703,12 @@ function planQuietPage(rows, now, summary) {
   const due = [];
   for (const row of rows) {
     const meta = parseMeta(row.metadata);
-    if (isKeptMoneyDedupeKey(meta) || isKeptOpenQuoteLead(row, meta)) continue;
+    if (
+      isKeptMoneyDedupeKey(meta)
+      || isKeptOpenQuoteLead(row, meta)
+      || isKeptAcceptedUnbooked(row, meta)
+      || isKeptActiveOverlap(row, meta)
+    ) continue;
     if (nowMs - lastActivityMs(row, meta, nowMs) <= QUIET_HOURS * HOUR_MS) summary.kept.refreshed += 1;
     else if (ringRiskFor(row)?.kind === 'periodic') summary.held.periodic += 1;
     else due.push(row);
@@ -813,8 +830,12 @@ module.exports = {
   KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES,
   KEEP_OPEN_CONTACT_CATEGORIES,
   KEEP_OPEN_QUOTE_LEAD_SQL,
+  KEEP_OPEN_ACCEPTED_UNBOOKED_SQL,
+  KEEP_OPEN_ACTIVE_OVERLAP_SQL,
   isKeptMoneyRow,
   isKeptOpenQuoteLead,
+  isKeptAcceptedUnbooked,
+  isKeptActiveOverlap,
   QUIET_HOURS,
   QUIET_RESOLUTION,
   QUIET_BY,

@@ -261,7 +261,7 @@ function resolveRefs(row, data) {
   return { refs, visit, lead, estimate, customer };
 }
 
-const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false });
+const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false });
 
 function canonicalPhoneKey(raw) {
   const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
@@ -969,6 +969,7 @@ async function loadSubjects(rows, conn = db) {
     keepLatestPerCustomer(data.leadQuotes, quotes, 'sent_at');
   }
   await loadLeadPhoneQuotes(rows, data, conn);
+  await require('./admin-alert-schedule-relevance').loadScheduleRelevanceData(rows, data, conn, refsFromRow);
   return data;
 }
 
@@ -1018,6 +1019,10 @@ function subjectFor(row, data, todayET) {
     noteVisitDoneAt: data.noteVisits.get(String(row.id)) || null,
     // A bounced-email alert's address and its owner's live record (those alerts only).
     bounce: bounceSubject(resolved.refs.meta, data),
+    // Accepted-unbooked estimate and schedule-overlap live records (admin-alert-schedule-relevance.js).
+    acceptedVisitBooked: data.acceptedVisitBooked,
+    overlapVisits: data.overlapVisits,
+    overlapLoaded: data.overlapLoaded,
   };
 }
 
@@ -1523,6 +1528,18 @@ const CLASSES = [
   },
   { // auto-dispatch/needs-person-notice.js — one bell per visit and conflict date
     key: 'auto_dispatch_needs_person', categories: ['schedule_conflict'], prefix: 'auto-dispatch-needs-person:', rule: needsPersonConflictSettled, onRetired: retireNeedsPersonNoticeTitle, rearm: false,
+  },
+  { // call-recording-processor.js — phone-booked schedule overlap alert (owner ruling 2026-12-07).
+    key: 'call_booking_overlap', categories: ['schedule'],
+    match: (meta) => require('./admin-alert-schedule-relevance').isCallBookingOverlapBell(meta),
+    rule: (s) => require('./admin-alert-schedule-relevance').callBookingOverlapSettled(s),
+    narrow: (cq) => cq.whereRaw("jsonb_typeof(metadata->'conflicting_visit_ids') = 'array' AND jsonb_array_length(metadata->'conflicting_visit_ids') > 0"),
+  },
+  { // estimate-public.js — accepted estimate waiting on office scheduling (owner ruling 2026-12-07).
+    key: 'accepted_estimate_visit_booked', categories: ['estimate'], doneWhen: 'visit_booked',
+    match: (meta) => require('./admin-alert-schedule-relevance').isAcceptedVisitBookedBell(meta),
+    rule: (s) => require('./admin-alert-schedule-relevance').acceptedVisitBookedSettled(s),
+    narrow: (cq) => cq.whereRaw("COALESCE(metadata->>'source', '') <> 'estimate_first_visit_request'"),
   },
   { // notification-triggers.js new_lead — the intake bell, one event per
     // submission, no dedupe key. A direct notifyAdmin('new_lead') (a repeat
