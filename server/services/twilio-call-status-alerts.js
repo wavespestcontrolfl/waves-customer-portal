@@ -7,6 +7,7 @@ const CANARY_WINDOW_MS = 30 * 60 * 1000;
 const CANARY_PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 const CANARY_THRESHOLD = 3;
 const CANARY_MAX_RECENT = 200;
+const CANARY_MAX_PENDING = 20;
 
 function maskPhone(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -50,7 +51,7 @@ function resolveEventMs(body, nowMs) {
   return Number.isFinite(parsed) && parsed <= nowMs ? parsed : nowMs;
 }
 
-function parsePendingBurst(raw) {
+function parsePendingEntry(raw) {
   if (!raw || typeof raw !== 'object') return null;
   if (typeof raw.burstKey !== 'string' || !raw.burstKey) return null;
   if (!Number.isFinite(raw.count) || !Number.isFinite(raw.createdAtMs)) return null;
@@ -60,20 +61,31 @@ function parsePendingBurst(raw) {
 function parseCanaryState(raw) {
   try {
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (!parsed || typeof parsed !== 'object') return { activeBurstKey: null, pendingBurst: null, recent: [] };
+    if (!parsed || typeof parsed !== 'object') return { activeBurstKey: null, pendingBursts: [], recent: [] };
     const recent = Array.isArray(parsed.recent)
       ? parsed.recent.filter((e) => e && typeof e.sid === 'string' && e.sid && Number.isFinite(e.atMs))
       : [];
+    const rawPending = Array.isArray(parsed.pendingBursts)
+      ? parsed.pendingBursts
+      : (parsed.pendingBurst ? [parsed.pendingBurst] : []);
+    const pendingBursts = rawPending.map(parsePendingEntry).filter(Boolean);
     const activeBurstKey = typeof parsed.activeBurstKey === 'string' && parsed.activeBurstKey ? parsed.activeBurstKey : null;
-    return { activeBurstKey, pendingBurst: parsePendingBurst(parsed.pendingBurst), recent };
+    return { activeBurstKey, pendingBursts, recent };
   } catch {
-    return { activeBurstKey: null, pendingBurst: null, recent: [] };
+    return { activeBurstKey: null, pendingBursts: [], recent: [] };
   }
 }
 
-function activePendingBurst(pendingBurst, nowMs) {
-  if (!pendingBurst) return null;
-  return (nowMs - pendingBurst.createdAtMs) <= CANARY_PENDING_TTL_MS ? pendingBurst : null;
+function prunePendingBursts(pendingBursts, nowMs) {
+  return (pendingBursts || [])
+    .filter((b) => (nowMs - b.createdAtMs) <= CANARY_PENDING_TTL_MS)
+    .slice(-CANARY_MAX_PENDING);
+}
+
+function upsertPendingBurst(pendingBursts, entry) {
+  const idx = pendingBursts.findIndex((b) => b.burstKey === entry.burstKey);
+  if (idx === -1) return [...pendingBursts, entry].slice(-CANARY_MAX_PENDING);
+  return pendingBursts.map((b, i) => (i === idx ? { ...b, count: entry.count } : b));
 }
 
 function upsertCanaryState(trx, nextState, nowMs) {
@@ -89,29 +101,33 @@ function upsertCanaryState(trx, nextState, nowMs) {
     .merge(['value', 'updated_at']);
 }
 
-// Advances persisted rolling 30m state using event time (not just arrival time).
-// Excludes delayed callbacks older than 30m, rearms before adding a new CallSid
-// whenever surviving calls dropped below 3, keeps activeBurstKey stable across
-// sustained storms (>200 calls) and restarts, and records pendingBurst until
-// alert delivery is confirmed.
+// Advances persisted rolling 30m state using event time (not arrival time).
+// Keeps the 200 newest calls by event time, excludes callbacks older than 30m,
+// rearms before adding a new CallSid whenever surviving calls dropped below 3,
+// and retains every undelivered pending burst by key until delivery settles.
 function advanceCanaryState(priorState, callSid, eventMs, nowMs) {
   const cutoff = nowMs - CANARY_WINDOW_MS;
   const surviving = priorState.recent.filter((e) => e.atMs >= cutoff);
-  const priorPending = activePendingBurst(priorState.pendingBurst, nowMs);
+  const livePending = prunePendingBursts(priorState.pendingBursts, nowMs);
   if (eventMs < cutoff || surviving.some((e) => e.sid === callSid)) {
     const stillActive = surviving.length >= CANARY_THRESHOLD;
     const activeBurstKey = stillActive ? (priorState.activeBurstKey || surviving[surviving.length - 1].sid) : null;
-    const nextState = { activeBurstKey, pendingBurst: priorPending, recent: surviving };
-    return { nextState, count: surviving.length, pendingBurst: priorPending };
+    const nextState = { activeBurstKey, pendingBursts: livePending, recent: surviving };
+    return { nextState, count: surviving.length, pendingBursts: livePending };
   }
   const hadActiveBurst = surviving.length >= CANARY_THRESHOLD && Boolean(priorState.activeBurstKey);
-  const recent = [...surviving, { sid: callSid, atMs: eventMs }].slice(-CANARY_MAX_RECENT);
+  const recent = [...surviving, { sid: callSid, atMs: eventMs }]
+    .sort((a, b) => a.atMs - b.atMs)
+    .slice(-CANARY_MAX_RECENT);
   const tripped = recent.length >= CANARY_THRESHOLD;
   const activeBurstKey = tripped ? (hadActiveBurst ? priorState.activeBurstKey : callSid) : null;
-  const pendingBurst = tripped && !hadActiveBurst
-    ? { burstKey: activeBurstKey, count: recent.length, createdAtMs: nowMs }
-    : (priorPending && hadActiveBurst ? { ...priorPending, count: recent.length } : priorPending);
-  return { nextState: { activeBurstKey, pendingBurst, recent }, count: recent.length, pendingBurst };
+  let pendingBursts = livePending;
+  if (tripped && !hadActiveBurst) {
+    pendingBursts = upsertPendingBurst(livePending, { burstKey: activeBurstKey, count: recent.length, createdAtMs: nowMs });
+  } else if (tripped && hadActiveBurst && livePending.some((b) => b.burstKey === activeBurstKey)) {
+    pendingBursts = upsertPendingBurst(livePending, { burstKey: activeBurstKey, count: recent.length, createdAtMs: nowMs });
+  }
+  return { nextState: { activeBurstKey, pendingBursts, recent }, count: recent.length, pendingBursts };
 }
 
 function buildBurstAlertPayload(pendingBurst) {
@@ -138,27 +154,29 @@ function isBurstDeliverySettled(result) {
     || result.policySilenced === true || Number(result.push?.sent || 0) > 0;
 }
 
-async function clearPendingBurstIfMatches(burstKey, nowMs) {
+async function clearSettledBursts(settledKeys, nowMs) {
+  const keySet = new Set(settledKeys);
   await db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [CANARY_SETTINGS_KEY]);
     const row = await trx('system_settings').where({ key: CANARY_SETTINGS_KEY }).first('value');
     const state = parseCanaryState(row?.value);
-    if (!state.pendingBurst || state.pendingBurst.burstKey !== burstKey) return;
-    await upsertCanaryState(trx, { ...state, pendingBurst: null }, nowMs);
+    const remaining = prunePendingBursts(state.pendingBursts, nowMs).filter((b) => !keySet.has(b.burstKey));
+    await upsertCanaryState(trx, { ...state, pendingBursts: remaining }, nowMs);
   });
 }
 
-async function deliverPendingBurst(pendingBurst, nowMs) {
-  if (!pendingBurst) return { delivered: false };
-  try {
-    const result = await alertTwilioFailure(buildBurstAlertPayload(pendingBurst));
-    if (!isBurstDeliverySettled(result)) return { delivered: false };
-    await clearPendingBurstIfMatches(pendingBurst.burstKey, nowMs);
-    return { delivered: true };
-  } catch (err) {
-    logger.warn(`[twilio-alerts] inbound no-answer burst delivery failed (will retry): ${err.message}`);
-    return { delivered: false };
+async function deliverPendingBursts(pendingBursts, nowMs) {
+  const settled = [];
+  for (const burst of pendingBursts) {
+    try {
+      const result = await alertTwilioFailure(buildBurstAlertPayload(burst));
+      if (isBurstDeliverySettled(result)) settled.push(burst.burstKey);
+    } catch (err) {
+      logger.warn(`[twilio-alerts] inbound no-answer burst delivery failed (will retry): ${err.message}`);
+    }
   }
+  if (settled.length > 0) await clearSettledBursts(settled, nowMs);
+  return { delivered: settled.length };
 }
 
 async function recordInboundNoAnswerCanary(callSid, eventMs, nowMs) {
@@ -174,20 +192,19 @@ async function recordInboundNoAnswerCanary(callSid, eventMs, nowMs) {
 async function flushPendingInboundNoAnswerBurst(nowMs = Date.now()) {
   const row = await db('system_settings').where({ key: CANARY_SETTINGS_KEY }).first('value');
   const state = parseCanaryState(row?.value);
-  if (!state.pendingBurst) return { flushed: false };
-  const pending = activePendingBurst(state.pendingBurst, nowMs);
-  if (!pending) {
-    await clearPendingBurstIfMatches(state.pendingBurst.burstKey, nowMs);
-    return { flushed: false, expired: true };
-  }
-  const outcome = await deliverPendingBurst(pending, nowMs);
-  return { flushed: outcome.delivered };
+  if (state.pendingBursts.length === 0) return { flushed: 0 };
+  const live = prunePendingBursts(state.pendingBursts, nowMs);
+  if (live.length < state.pendingBursts.length) await clearSettledBursts([], nowMs);
+  if (live.length === 0) return { flushed: 0, expired: true };
+  const { delivered } = await deliverPendingBursts(live, nowMs);
+  return { flushed: delivered };
 }
 
 // Clean zero-duration inbound no-answer callbacks (no error, SIP absent/487) are
 // pre-answer hang-ups, not outages (owner ruling 2026-12-07; missed-call-bell
-// still watches the saved call_log row). A 3-in-30m burst still trips an
-// aggregate routing bell via persisted canary state + periodic flush retry.
+// still watches the saved call_log row). A 3-in-30m burst persists a pending
+// aggregate routing bell and dispatches it asynchronously so /call-status never
+// blocks on a dedupe lease; the 7-minute watchdog retries any unfinished entry.
 async function maybeNotifyCallStatusFailure(body, { isOutbound, isInternal, leadCallReplyRing, notify }) {
   const fields = body || {};
   const { CallSid, CallStatus, From, To, ErrorCode, ErrorMessage } = fields;
@@ -210,11 +227,13 @@ async function maybeNotifyCallStatusFailure(body, { isOutbound, isInternal, lead
     notify(payload);
     return;
   }
-  if (!canary.pendingBurst) {
+  if (canary.pendingBursts.length === 0) {
     logger.info(`[twilio-alerts] suppressed zero-duration inbound no-answer sid=${maskSid(CallSid)} to=${maskPhone(To)} (${canary.count}/${CANARY_THRESHOLD} in 30m)`);
     return;
   }
-  await deliverPendingBurst(canary.pendingBurst, nowMs);
+  void deliverPendingBursts(canary.pendingBursts, nowMs).catch((err) => {
+    logger.warn(`[twilio-alerts] async inbound no-answer burst flush failed: ${err.message}`);
+  });
 }
 
 module.exports = { maybeNotifyCallStatusFailure, flushPendingInboundNoAnswerBurst };

@@ -52,9 +52,16 @@ function mockRes() {
   return res;
 }
 
-async function flushAlerts() {
+async function flushAlerts(waitForClear = false) {
   const pending = alertSpy.mock.results.map((r) => r.value).filter(Boolean);
   await Promise.allSettled(pending);
+  if (!waitForClear) return;
+  for (let i = 0; i < 20; i += 1) {
+    const row = await mockConn('system_settings').where({ key: CANARY_SETTINGS_KEY }).first('value');
+    const parsed = row?.value ? JSON.parse(row.value) : null;
+    if (!parsed || !Array.isArray(parsed.pendingBursts) || parsed.pendingBursts.length === 0) break;
+    await new Promise((r) => setTimeout(r, 15));
+  }
 }
 
 jest.setTimeout(30000);
@@ -146,7 +153,7 @@ jest.setTimeout(30000);
 
     // Third clean call trips one aggregate caller-free burst bell.
     await postStatus('CA_b1_3');
-    await flushAlerts();
+    await flushAlerts(true);
     expect(triggerNotification).toHaveBeenCalledTimes(1);
     const firstPayload = triggerNotification.mock.calls[0][1];
     expect(firstPayload.customerId).toBeNull();
@@ -162,7 +169,7 @@ jest.setTimeout(30000);
     const now = Date.now();
     await seedCanaryState({
       activeBurstKey: 'CA_b1_3',
-      pendingBurst: null,
+      pendingBursts: [],
       recent: [
         { sid: 'CA_b1_1', atMs: now - 31 * 60 * 1000 },
         { sid: 'CA_b1_2', atMs: now - 10 * 60 * 1000 },
@@ -170,7 +177,7 @@ jest.setTimeout(30000);
       ],
     });
     await postStatus('CA_b2_1');
-    await flushAlerts();
+    await flushAlerts(true);
     expect(triggerNotification).toHaveBeenCalledTimes(2);
     expect(triggerNotification.mock.calls[1][1].dedupeKey).not.toBe(firstPayload.dedupeKey);
   });
@@ -179,29 +186,29 @@ jest.setTimeout(30000);
     const now = Date.now();
     await seedCanaryState({
       activeBurstKey: null,
-      pendingBurst: null,
+      pendingBursts: [],
       recent: [
         { sid: 'CA_rec_1', atMs: now - 5 * 60 * 1000 },
         { sid: 'CA_rec_2', atMs: now - 3 * 60 * 1000 },
       ],
     });
 
-    // Threshold dispatch fails -> twilio_alert_dedupe releases its claim and pendingBurst persists.
+    // Threshold dispatch fails -> twilio_alert_dedupe releases its claim and pendingBursts persists.
     triggerNotification.mockRejectedValueOnce(new Error('transient notification outage'));
     await postStatus('CA_rec_3');
     await flushAlerts();
     expect(triggerNotification).toHaveBeenCalledTimes(1);
 
-    // Periodic flush recovers delivery with no fourth callback and clears pendingBurst.
+    // Periodic flush recovers delivery with no fourth callback and clears pendingBursts.
     triggerNotification.mockResolvedValueOnce({ bellWritten: true });
     const flushed = await flushPendingInboundNoAnswerBurst();
-    expect(flushed).toEqual({ flushed: true });
+    expect(flushed).toEqual({ flushed: 1 });
     expect(triggerNotification).toHaveBeenCalledTimes(2);
     expect(triggerNotification.mock.calls[0][1].dedupeKey).toBe(triggerNotification.mock.calls[1][1].dedupeKey);
 
     // Subsequent flush is a no-op.
     const second = await flushPendingInboundNoAnswerBurst();
-    expect(second).toEqual({ flushed: false });
+    expect(second).toEqual({ flushed: 0 });
     expect(triggerNotification).toHaveBeenCalledTimes(2);
   });
 });

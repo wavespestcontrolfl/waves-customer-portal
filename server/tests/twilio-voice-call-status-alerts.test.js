@@ -42,6 +42,10 @@ function mockRes() {
   return res;
 }
 
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+}
+
 function setupCallStatusDb({ rowOverrides = {}, initialCanaryState = null, canaryError = null } = {}) {
   const state = { value: initialCanaryState ? JSON.stringify(initialCanaryState) : null };
   const row = {
@@ -116,6 +120,7 @@ describe('POST /call-status Twilio failure alert filter', () => {
     const res = mockRes();
 
     await callStatusHandler({ body: baseInboundNoAnswer() }, res);
+    await flushMicrotasks();
 
     expect(res.sendStatus).toHaveBeenCalledWith(200);
     expect(update).toHaveBeenCalledWith(expect.objectContaining({
@@ -139,21 +144,28 @@ describe('POST /call-status Twilio failure alert filter', () => {
     }
 
     await callStatusHandler({ body }, mockRes());
+    await flushMicrotasks();
 
     expect(alertTwilioFailure).not.toHaveBeenCalled();
   });
 
-  test('fires an aggregate caller-free routing alert once per sustained burst (>200 calls) across hour boundaries', async () => {
+  test('acknowledges /call-status 200 without blocking on alertTwilioFailure and fires one aggregate alert per sustained burst (>200 calls)', async () => {
     setupCallStatusDb();
 
     jest.setSystemTime(Date.parse('2026-12-08T10:55:00.000Z'));
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA1' }) }, mockRes());
     jest.setSystemTime(Date.parse('2026-12-08T10:57:00.000Z'));
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA2' }) }, mockRes());
+    await flushMicrotasks();
     expect(alertTwilioFailure).not.toHaveBeenCalled();
 
+    // Even if alertTwilioFailure is blocked on a slow dedupe lease, /call-status answers 200 right away.
+    let releaseAlert;
+    alertTwilioFailure.mockImplementationOnce(() => new Promise((resolve) => { releaseAlert = resolve; }));
     jest.setSystemTime(Date.parse('2026-12-08T10:59:00.000Z'));
-    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA3' }) }, mockRes());
+    const res = mockRes();
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA3' }) }, res);
+    expect(res.sendStatus).toHaveBeenCalledWith(200);
     expect(alertTwilioFailure).toHaveBeenCalledTimes(1);
     expect(alertTwilioFailure).toHaveBeenCalledWith(expect.objectContaining({
       channel: 'voice',
@@ -167,48 +179,62 @@ describe('POST /call-status Twilio failure alert filter', () => {
       errorMessage: '3 zero-duration inbound no-answer calls in 30m — check carrier or routing',
       dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA3',
     }));
+    releaseAlert({ bellWritten: true });
+    await flushMicrotasks();
 
-    // Sustained storm of 205 more calls crossing the hour boundary keeps burst settled (no extra bells).
+    // Sustained storm of 205 more calls (plus a late callback near expiry) keeps the 200 newest by atMs
+    // and never rearms or double-alerts during the ongoing burst.
     alertTwilioFailure.mockClear();
     for (let i = 4; i <= 208; i += 1) {
       jest.setSystemTime(Date.parse('2026-12-08T11:00:00.000Z') + i * 1000);
       await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: `CA${i}` }) }, mockRes());
     }
+    await callStatusHandler({
+      body: baseInboundNoAnswer({ CallSid: 'CA_late_near_expiry', Timestamp: 'Tue, 08 Dec 2026 10:35:00 +0000' }),
+    }, mockRes());
+    await flushMicrotasks();
     expect(alertTwilioFailure).not.toHaveBeenCalled();
   });
 
-  test('persists pendingBurst when threshold dispatch fails and delivers it via periodic flush without replaying callbacks', async () => {
+  test('retains undelivered pending bursts across a second rearmed burst and delivers both via periodic flush', async () => {
     setupCallStatusDb();
 
+    // Burst 1 at 10:00..10:02 fails initial delivery -> stays pending.
+    alertTwilioFailure.mockRejectedValueOnce(new Error('transient notification outage'));
     jest.setSystemTime(Date.parse('2026-12-08T10:00:00.000Z'));
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA1' }) }, mockRes());
     jest.setSystemTime(Date.parse('2026-12-08T10:01:00.000Z'));
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA2' }) }, mockRes());
-
-    // First dispatch on CA3 fails -> webhook still returns 200, pendingBurst stays persisted.
-    alertTwilioFailure.mockRejectedValueOnce(new Error('transient notification outage'));
     jest.setSystemTime(Date.parse('2026-12-08T10:02:00.000Z'));
-    const res = mockRes();
-    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA3' }) }, res);
-    expect(res.sendStatus).toHaveBeenCalledWith(200);
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA3' }) }, mockRes());
+    await flushMicrotasks();
     expect(alertTwilioFailure).toHaveBeenCalledTimes(1);
 
-    // Periodic cron flush recovers delivery 7 minutes later with zero extra webhooks.
+    // Burst 2 at 10:43..10:45 also fails initial delivery -> BOTH CA3 and CA6 remain pending.
     alertTwilioFailure.mockClear();
-    alertTwilioFailure.mockResolvedValueOnce({ bellWritten: true });
-    const flushed = await flushPendingInboundNoAnswerBurst(Date.parse('2026-12-08T10:09:00.000Z'));
-    expect(flushed).toEqual({ flushed: true });
-    expect(alertTwilioFailure).toHaveBeenCalledTimes(1);
-    expect(alertTwilioFailure).toHaveBeenCalledWith(expect.objectContaining({
-      from: null,
-      to: null,
-      dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA3',
-    }));
+    alertTwilioFailure.mockRejectedValue(new Error('still failing'));
+    jest.setSystemTime(Date.parse('2026-12-08T10:43:00.000Z'));
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA4' }) }, mockRes());
+    jest.setSystemTime(Date.parse('2026-12-08T10:44:00.000Z'));
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA5' }) }, mockRes());
+    jest.setSystemTime(Date.parse('2026-12-08T10:45:00.000Z'));
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA6' }) }, mockRes());
+    await flushMicrotasks();
 
-    // Next flush sees pendingBurst cleared -> no duplicate dispatch.
+    // Periodic flush recovers BOTH undelivered bursts without any extra webhook.
     alertTwilioFailure.mockClear();
-    const secondFlush = await flushPendingInboundNoAnswerBurst(Date.parse('2026-12-08T10:16:00.000Z'));
-    expect(secondFlush).toEqual({ flushed: false });
+    alertTwilioFailure.mockResolvedValue({ bellWritten: true });
+    const flushed = await flushPendingInboundNoAnswerBurst(Date.parse('2026-12-08T10:52:00.000Z'));
+    expect(flushed).toEqual({ flushed: 2 });
+    expect(alertTwilioFailure.mock.calls.map((c) => c[0].dedupeKey)).toEqual([
+      'twilio:voice:inbound:no-answer-burst:CA3',
+      'twilio:voice:inbound:no-answer-burst:CA6',
+    ]);
+
+    // Subsequent flush is a no-op.
+    alertTwilioFailure.mockClear();
+    const second = await flushPendingInboundNoAnswerBurst(Date.parse('2026-12-08T10:59:00.000Z'));
+    expect(second).toEqual({ flushed: 0 });
     expect(alertTwilioFailure).not.toHaveBeenCalled();
   });
 
@@ -216,10 +242,10 @@ describe('POST /call-status Twilio failure alert filter', () => {
     setupCallStatusDb();
     jest.setSystemTime(Date.parse('2026-12-08T14:00:00.000Z'));
 
-    // Three delayed callbacks arrive together at 14:00, but their event Timestamps are hours earlier.
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA_d1', Timestamp: 'Tue, 08 Dec 2026 10:00:00 +0000' }) }, mockRes());
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA_d2', Timestamp: 'Tue, 08 Dec 2026 11:30:00 +0000' }) }, mockRes());
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA_d3', Timestamp: 'Tue, 08 Dec 2026 13:00:00 +0000' }) }, mockRes());
+    await flushMicrotasks();
 
     expect(alertTwilioFailure).not.toHaveBeenCalled();
   });
@@ -233,6 +259,7 @@ describe('POST /call-status Twilio failure alert filter', () => {
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA2' }) }, mockRes());
     jest.setSystemTime(Date.parse('2026-12-08T10:25:00.000Z'));
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA3' }) }, mockRes());
+    await flushMicrotasks();
     expect(alertTwilioFailure).toHaveBeenCalledWith(expect.objectContaining({
       dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA3',
     }));
@@ -240,6 +267,7 @@ describe('POST /call-status Twilio failure alert filter', () => {
     alertTwilioFailure.mockClear();
     jest.setSystemTime(Date.parse('2026-12-08T10:31:00.000Z'));
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA4' }) }, mockRes());
+    await flushMicrotasks();
     expect(alertTwilioFailure).toHaveBeenCalledTimes(1);
     expect(alertTwilioFailure).toHaveBeenCalledWith(expect.objectContaining({
       dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA4',
@@ -251,10 +279,12 @@ describe('POST /call-status Twilio failure alert filter', () => {
 
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA_err1', ErrorCode: '13224' }) }, mockRes());
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA_err2', ErrorCode: '13224' }) }, mockRes());
+    await flushMicrotasks();
     expect(alertTwilioFailure).toHaveBeenCalledTimes(2);
 
     alertTwilioFailure.mockClear();
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA_clean1' }) }, mockRes());
+    await flushMicrotasks();
     expect(alertTwilioFailure).not.toHaveBeenCalled();
   });
 
@@ -262,6 +292,7 @@ describe('POST /call-status Twilio failure alert filter', () => {
     setupCallStatusDb({ canaryError: new Error('db connection timeout') });
 
     await callStatusHandler({ body: baseInboundNoAnswer() }, mockRes());
+    await flushMicrotasks();
 
     expect(alertTwilioFailure).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('inbound no-answer burst check failed'));
@@ -293,6 +324,7 @@ describe('POST /call-status Twilio failure alert filter', () => {
     }
 
     await callStatusHandler({ body }, mockRes());
+    await flushMicrotasks();
 
     expect(alertTwilioFailure).toHaveBeenCalledTimes(1);
   });
@@ -302,12 +334,14 @@ describe('POST /call-status Twilio failure alert filter', () => {
     await callStatusHandler({
       body: baseInboundNoAnswer({ Direction: 'outbound-api', CallStatus: 'no-answer', ErrorCode: '30001' }),
     }, mockRes());
+    await flushMicrotasks();
     expect(alertTwilioFailure).not.toHaveBeenCalled();
 
     setupCallStatusDb();
     await callStatusHandler({
       body: baseInboundNoAnswer({ CallStatus: 'failed', To: '+19415550199' }),
     }, mockRes());
+    await flushMicrotasks();
     expect(alertTwilioFailure).not.toHaveBeenCalled();
   });
 });
