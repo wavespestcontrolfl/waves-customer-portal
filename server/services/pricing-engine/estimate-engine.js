@@ -1969,7 +1969,7 @@ function generateEstimate(input) {
     estimatedTurfSf: input.estimatedTurfSf,
     turfSource: input.turfSource,
     countyTurfPriorSf: input.countyTurfPriorSf,
-    countyTurfCeilingSf: input.countyTurfCeilingSf,
+    countyTurfCeilingSf: input.countyTurfCeilingSf, pixelTurfStripSf: input.pixelTurfStripSf,
     turfCappedToParcel: input.turfCappedToParcel,
     imperviousSurfacePercent: input.imperviousSurfacePercent,
     imperviosSurfacePercent: input.imperviosSurfacePercent,

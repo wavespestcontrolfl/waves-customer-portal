@@ -12,9 +12,13 @@ const {
   runManateePixelTurfShadow,
   scheduleManateePixelTurfShadow,
   maybeScheduleManateePixelTurfShadow,
+  applyLiveManateePixelTurf,
+  reapplyStoredManateePixelTurf,
 } = require('../services/property-lookup/manatee-pixel-turf');
 const model = require('../services/property-lookup/manatee-turf-model.json');
-const { manateePixelTurfShadowLive } = require('../config/feature-gates');
+const { calculatePropertyProfile } = require('../services/pricing-engine/property-calculator');
+const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+const { manateePixelTurfShadowLive, manateePixelTurfLive } = require('../config/feature-gates');
 
 // Synthetic 100 ft x 100 ft Manatee parcel (non-customer public benchmark coord near Parrish)
 const SAMPLE_POLYGON = {
@@ -280,7 +284,10 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
         return { ok: true, json: async () => ({ error: { code: 500, message: 'GIS error' } }) };
       }
       const m = String(url).match(/size=(\d+)%2C(\d+)/);
-      const buf = await sharp({ create: { width: Number(m[1]), height: Number(m[2]), channels: 4, background: { r: 80, g: 120, b: 60, alpha: 0.7 } } }).tiff().toBuffer();
+      const w = Number(m[1]);
+      const h = Number(m[2]);
+      const raw4 = Buffer.alloc(w * h * 4, 120);
+      const buf = await sharp(raw4, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
       return { ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
     });
 
@@ -318,5 +325,157 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
       parcel: { county: 'Manatee', polygon: [[[-82.42, 27.58], null, [-82.41, 27.58], [-82.42, 27.58]]] },
       enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018 },
     }).reason).toBe('missing_polygon');
+  });
+
+  test('GATE_MANATEE_PIXEL_TURF_LIVE is strictly false by default and only true on exact "true"', () => {
+    expect(manateePixelTurfLive({})).toBe(false);
+    expect(manateePixelTurfLive({ GATE_MANATEE_PIXEL_TURF_LIVE: 'false' })).toBe(false);
+    expect(manateePixelTurfLive({ GATE_MANATEE_PIXEL_TURF_LIVE: '1' })).toBe(false);
+    expect(manateePixelTurfLive({ GATE_MANATEE_PIXEL_TURF_LIVE: 'true' })).toBe(true);
+  });
+
+  test('applyLiveManateePixelTurf applies strip-in total when gated on and respects precedence/sanity guards', async () => {
+    const prev = process.env.GATE_MANATEE_PIXEL_TURF_LIVE;
+    const makeFetch = () => jest.fn(async (url) => {
+      if (String(url).includes('manateepao.gov')) {
+        return { ok: true, json: async () => ({ features: [] }) };
+      }
+      const m = String(url).match(/size=(\d+)%2C(\d+)/);
+      const w = Number(m[1]);
+      const h = Number(m[2]);
+      const raw4 = Buffer.alloc(w * h * 4, 120);
+      const buf = await sharp(raw4, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+      return { ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+    });
+
+    try {
+      delete process.env.GATE_MANATEE_PIXEL_TURF_LIVE;
+      const offResult = {
+        propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 13000, turfSource: 'vision' },
+      };
+      expect(await applyLiveManateePixelTurf(offResult, { fetchImpl: makeFetch() })).toBe(false);
+      expect(offResult.enriched.estimatedTurfSf).toBe(13000);
+
+      process.env.GATE_MANATEE_PIXEL_TURF_LIVE = 'true';
+      const liveResult = {
+        propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 13000, turfSource: 'vision', countyTurfCeilingSf: 9500 },
+      };
+      const applied = await applyLiveManateePixelTurf(liveResult, {
+        fetchImpl: makeFetch(),
+        workerRunner: async () => ({ inLotSf: 7700, stripSf: 500, totalSf: 8200 }),
+      });
+      expect(applied).toBe(true);
+      expect(liveResult.enriched.estimatedTurfSf).toBe(8200);
+      expect(liveResult.enriched.turfSource).toBe('vision');
+      expect(liveResult.enriched.turfMethod).toBe('manatee_aerial_pixel');
+      expect(liveResult.enriched.pixelTurf.inLotSf).toBe(7700);
+      expect(liveResult.enriched.pixelTurf.stripSf).toBe(500);
+      expect(liveResult.enriched.countyTurfCeilingSf).toBe(10000); // 9500 in-lot ceiling + 500 accepted curb strip
+      expect(liveResult.propertyRecord._pixelTurf.totalSf).toBe(8200);
+
+      // Cache-hit parity: reapplyStoredManateePixelTurf restores pixel turf onto rebuilt enriched
+      const cachedHit = {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurf: liveResult.propertyRecord._pixelTurf,
+        },
+        enriched: {
+          isCommercial: false,
+          propertyType: 'Single Family',
+          yearBuilt: 2018,
+          estimatedTurfSf: 13000,
+          turfSource: 'vision',
+          countyTurfCeilingSf: 9500,
+        },
+      };
+      expect(reapplyStoredManateePixelTurf(cachedHit)).toBe(true);
+      expect(cachedHit.enriched.estimatedTurfSf).toBe(8200);
+      expect(cachedHit.enriched.countyTurfCeilingSf).toBe(10000);
+
+      // Refuses cached _pixelTurf when verified override changed property to Condo / unitScopedLookup
+      const condoOverrideHit = {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurf: liveResult.propertyRecord._pixelTurf,
+        },
+        enriched: {
+          isCommercial: false,
+          propertyType: 'Condo',
+          unitScopedLookup: true,
+          yearBuilt: 2018,
+          estimatedTurfSf: 0,
+          turfSource: 'none',
+        },
+      };
+      expect(reapplyStoredManateePixelTurf(condoOverrideHit)).toBe(false);
+      expect(condoOverrideHit.enriched.estimatedTurfSf).toBe(0);
+
+      // Pricing-engine integration: curb-strip allowance prevents in-lot heuristic from clamping valid strip
+      const calcProfile = calculatePropertyProfile({
+        lotSqFt: 8000,
+        homeSqFt: 2000,
+        stories: 1,
+        estimatedTurfSf: 6100,
+        turfSource: 'vision',
+        countyTurfCeilingSf: 6200, // 5200 in-lot + 1000 accepted curb strip
+        pixelTurfStripSf: 1000,
+      });
+      expect(calcProfile.lawnSqFt).toBe(6100);
+      expect(calcProfile.turfBasis).toBe('estimatedTurfSf');
+
+      // End-to-end generateEstimate preserves 6,100 sq ft (in-lot + curb strip) without clamping
+      const est = generateEstimate({
+        category: 'RESIDENTIAL',
+        lotSqFt: 8000,
+        homeSqFt: 2000,
+        stories: 1,
+        estimatedTurfSf: 6100,
+        turfSource: 'vision',
+        countyTurfCeilingSf: 6200,
+        pixelTurfStripSf: 1000,
+        services: { lawn: { tier: 'enhanced', track: 'st_augustine' } },
+      });
+      const lawnLine = (est.lineItems || []).find((l) => l.service === 'lawn_care');
+      expect(lawnLine).toBeTruthy();
+      expect(lawnLine.lawnSqFt).toBe(6100);
+
+      // Honors countyTurfCeilingSf === 0 (rejects any positive in-lot turf)
+      const zeroCeilingResult = {
+        propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 0, turfSource: 'vision', countyTurfCeilingSf: 0 },
+      };
+      expect(await applyLiveManateePixelTurf(zeroCeilingResult, {
+        fetchImpl: makeFetch(),
+        workerRunner: async () => ({ inLotSf: 500, stripSf: 100, totalSf: 600 }),
+      })).toBe(false);
+      expect(zeroCeilingResult.enriched.estimatedTurfSf).toBe(0);
+
+      // Never overwrites hand/tech measuredTurfSf
+      const measuredResult = {
+        propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 13000, measuredTurfSf: 6800, turfSource: 'vision' },
+      };
+      expect(await applyLiveManateePixelTurf(measuredResult, {
+        fetchImpl: makeFetch(),
+        workerRunner: async () => ({ inLotSf: 7700, stripSf: 500, totalSf: 8200 }),
+      })).toBe(false);
+      expect(measuredResult.enriched.estimatedTurfSf).toBe(13000);
+
+      // Rejects pixelInLotSf > countyTurfCeilingSf * 1.15
+      const ceilingResult = {
+        propertyRecord: { _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates } },
+        enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 8000, turfSource: 'vision', countyTurfCeilingSf: 6000 },
+      };
+      expect(await applyLiveManateePixelTurf(ceilingResult, {
+        fetchImpl: makeFetch(),
+        workerRunner: async () => ({ inLotSf: 7500, stripSf: 500, totalSf: 8000 }),
+      })).toBe(false);
+      expect(ceilingResult.enriched.estimatedTurfSf).toBe(8000);
+    } finally {
+      if (prev === undefined) delete process.env.GATE_MANATEE_PIXEL_TURF_LIVE;
+      else process.env.GATE_MANATEE_PIXEL_TURF_LIVE = prev;
+    }
   });
 });

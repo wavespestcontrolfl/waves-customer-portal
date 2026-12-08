@@ -119,9 +119,9 @@ function ringBounds(ring) {
   return { minx, miny, maxx, maxy };
 }
 
-async function fetchBodyWithTimeout(url, fetchImpl, readBody) {
+async function fetchBodyWithTimeout(url, fetchImpl, readBody, timeoutMs = FETCH_TIMEOUT_MS) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetchImpl(url, {
       headers: { 'User-Agent': GENERIC_UA },
@@ -134,7 +134,7 @@ async function fetchBodyWithTimeout(url, fetchImpl, readBody) {
   }
 }
 
-async function fetchAerialBands({ bbox, w, h }, fetchImpl) {
+async function fetchAerialBands({ bbox, w, h }, fetchImpl, timeoutMs = FETCH_TIMEOUT_MS) {
   const params = new URLSearchParams({
     bbox: `${bbox.minx},${bbox.miny},${bbox.maxx},${bbox.maxy}`,
     bboxSR: '2237',
@@ -147,7 +147,7 @@ async function fetchAerialBands({ bbox, w, h }, fetchImpl) {
     interpolation: 'RSP_BilinearInterpolation',
     f: 'image',
   });
-  const tiffBuf = await fetchBodyWithTimeout(`${AERIAL_URL}?${params}`, fetchImpl, (r) => r.arrayBuffer());
+  const tiffBuf = await fetchBodyWithTimeout(`${AERIAL_URL}?${params}`, fetchImpl, (r) => r.arrayBuffer(), timeoutMs);
   const raw = await sharp(Buffer.from(tiffBuf)).raw().toBuffer({ resolveWithObject: true });
   if (raw.info.width !== w || raw.info.height !== h || raw.info.channels < 4) {
     throw new Error('aerial_dimension_mismatch');
@@ -177,7 +177,7 @@ function isBlankImagery(rgb, nir) {
   return rgbNonZero === 0 || nirNonZero === 0;
 }
 
-async function fetchNeighborResidentialRings(bbox, fetchImpl) {
+async function fetchNeighborResidentialRings(bbox, fetchImpl, timeoutMs = FETCH_TIMEOUT_MS) {
   const qs = new URLSearchParams({
     geometry: `${bbox.minx},${bbox.miny},${bbox.maxx},${bbox.maxy}`,
     geometryType: 'esriGeometryEnvelope',
@@ -187,7 +187,7 @@ async function fetchNeighborResidentialRings(bbox, fetchImpl) {
     outSR: '2237',
     f: 'geojson',
   });
-  const data = await fetchBodyWithTimeout(`${PAO_QUERY_URL}?${qs}`, fetchImpl, (r) => r.json());
+  const data = await fetchBodyWithTimeout(`${PAO_QUERY_URL}?${qs}`, fetchImpl, (r) => r.json(), timeoutMs);
   if (!data || data.error || !Array.isArray(data.features)) {
     throw new Error('neighbor_arcgis_error');
   }
@@ -203,7 +203,7 @@ async function fetchNeighborResidentialRings(bbox, fetchImpl) {
   return rings;
 }
 
-function runWorker(payload) {
+function runWorker(payload, timeoutMs = WORKER_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(WORKER_PATH, { workerData: payload });
     let settled = false;
@@ -212,7 +212,7 @@ function runWorker(payload) {
       settled = true;
       worker.terminate().catch(() => {});
       reject(new Error('worker_timeout'));
-    }, WORKER_TIMEOUT_MS);
+    }, timeoutMs);
     worker.once('message', (msg) => {
       if (settled) return;
       settled = true;
@@ -311,6 +311,7 @@ async function runManateePixelTurfShadow({
   enriched,
   fetchImpl = global.fetch,
   workerRunner = runWorker,
+  timeoutMs = FETCH_TIMEOUT_MS,
 }) {
   const t0 = Date.now();
   const elig = checkEligibility({ parcel, enriched });
@@ -319,21 +320,22 @@ async function runManateePixelTurfShadow({
   const spec = computePaddedRasterSpec(elig.ringSp);
   if (!spec) return buildFallbackPayload('image_too_large', enriched, Date.now() - t0);
 
-  let aerial;
-  let neighborRingsSp;
-  try {
-    [aerial, neighborRingsSp] = await Promise.all([
-      fetchAerialBands(spec, fetchImpl),
-      fetchNeighborResidentialRings(spec.bbox, fetchImpl),
-    ]);
-  } catch (err) {
-    return buildFallbackPayload(`fetch_failed:${err?.message || 'unknown'}`, enriched, Date.now() - t0);
+  const fetchSettled = await Promise.allSettled([
+    fetchAerialBands(spec, fetchImpl, timeoutMs),
+    fetchNeighborResidentialRings(spec.bbox, fetchImpl, timeoutMs),
+  ]);
+  const failed = fetchSettled.find((s) => s.status === 'rejected');
+  if (failed) {
+    return buildFallbackPayload(`fetch_failed:${failed.reason?.message || 'unknown'}`, enriched, Date.now() - t0);
   }
+  const aerial = fetchSettled[0].value;
+  const neighborRingsSp = fetchSettled[1].value;
 
   if (isBlankImagery(aerial.rgb, aerial.nir)) {
     return buildFallbackPayload('blank_imagery', enriched, Date.now() - t0);
   }
 
+  const remainingMs = Math.max(500, timeoutMs - (Date.now() - t0));
   const toPx = ([x, y]) => [(x - spec.bbox.minx) / PIX_FT, (spec.bbox.maxy - y) / PIX_FT];
   const rgbBuf = aerial.rgb.buffer.slice(aerial.rgb.byteOffset, aerial.rgb.byteOffset + aerial.rgb.byteLength);
   const nirBuf = aerial.nir.buffer.slice(aerial.nir.byteOffset, aerial.nir.byteOffset + aerial.nir.byteLength);
@@ -347,7 +349,7 @@ async function runManateePixelTurfShadow({
       lotRingPx: elig.ringSp.map(toPx),
       neighborHouseRingsPx: neighborRingsSp.map((ring) => ring.map(toPx)),
       pixFt: PIX_FT,
-    });
+    }, remainingMs);
     return buildOkShadowPayload({ measured, elig, enriched, elapsedMs: Date.now() - t0 });
   } catch (err) {
     return buildFallbackPayload(`worker_failed:${err?.message || 'unknown'}`, enriched, Date.now() - t0);
@@ -380,6 +382,7 @@ function scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShado
 function maybeScheduleManateePixelTurfShadow(address, lookupResult, attachShadow, attemptId) {
   try {
     if (!address || !lookupResult?.propertyRecord || lookupResult?.meta?.cache === 'hit') return false;
+    if (lookupResult.propertyRecord._pixelTurf) return false;
     if (!featureGates.manateePixelTurfShadowLive()) return false;
     const parcel = lookupResult.propertyRecord._parcel;
     const enriched = lookupResult.enriched;
@@ -390,11 +393,158 @@ function maybeScheduleManateePixelTurfShadow(address, lookupResult, attachShadow
   }
 }
 
+const LIVE_TIMEOUT_MS = 4500;
+const LIVE_MIN_TURF_SQFT = 300;
+const LIVE_CEILING_SLACK = 1.15;
+
+function canApplyLivePixelTurf(lookupResult) {
+  if (!lookupResult?.enriched || !lookupResult?.propertyRecord?._parcel) return false;
+  if (lookupResult?.meta?.cache === 'hit') return false;
+  if (lookupResult.enriched.measuredTurfSf != null) return false;
+  if (lookupResult.enriched.turfObservation === 'unobservable') return false;
+  return checkEligibility({
+    parcel: lookupResult.propertyRecord._parcel,
+    enriched: lookupResult.enriched,
+  }).ok;
+}
+
+function passesLiveSanityGuards(shadow, enriched) {
+  if (!shadow || shadow.status !== 'ok') return false;
+  if (!Number.isFinite(shadow.pixelTotalSf) || shadow.pixelTotalSf < LIVE_MIN_TURF_SQFT) return false;
+  const ceiling = finiteNonNegOrNull(enriched?.countyTurfCeilingSf);
+  if (ceiling !== null && shadow.pixelInLotSf > ceiling * LIVE_CEILING_SLACK) {
+    return false;
+  }
+  return true;
+}
+
+function applyPixelTurfToEnriched(enriched, pixelTurf) {
+  enriched.estimatedTurfSf = pixelTurf.totalSf;
+  enriched.turfSource = 'vision';
+  enriched.turfMethod = 'manatee_aerial_pixel';
+  enriched.turfCappedToParcel = false;
+  enriched.pixelTurf = pixelTurf;
+  // In-lot area already passed the county in-lot ceiling check; include accepted curb strip
+  // in the ceiling so downstream computeTurfArea never clamps valid curb-strip turf.
+  const ceiling = finiteNonNegOrNull(enriched.countyTurfCeilingSf);
+  if (ceiling !== null && pixelTurf.stripSf > 0) {
+    enriched.countyTurfCeilingSf = Math.round(ceiling + pixelTurf.stripSf);
+  }
+}
+
+/**
+ * Re-applies persisted propertyRecord._pixelTurf on cache hits while GATE_MANATEE_PIXEL_TURF_LIVE is on,
+ * keeping fresh lookups and public-quote cache reads consistent. Never throws.
+ */
+function reapplyStoredManateePixelTurf(lookupResult) {
+  try {
+    if (!featureGates.manateePixelTurfLive()) return false;
+    const stored = lookupResult?.propertyRecord?._pixelTurf;
+    const enriched = lookupResult?.enriched;
+    if (!stored || !enriched || enriched.measuredTurfSf != null || enriched.turfObservation === 'unobservable') {
+      return false;
+    }
+    if (!checkEligibility({ parcel: lookupResult.propertyRecord._parcel, enriched }).ok) {
+      return false;
+    }
+    if (!passesLiveSanityGuards({ status: 'ok', pixelInLotSf: stored.inLotSf, pixelTotalSf: stored.totalSf }, enriched)) {
+      return false;
+    }
+    applyPixelTurfToEnriched(enriched, stored);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Live Manatee pixel-turf application (PR 2, gated behind GATE_MANATEE_PIXEL_TURF_LIVE).
+ * Shares the concurrency=1 worker slot, enforces deadline cancellation, persists _pixelTurf
+ * on propertyRecord for cache-hit parity, and applies in-lot + curb strip (strip in ruling).
+ */
+async function applyLiveManateePixelTurf(lookupResult, { timeoutMs = LIVE_TIMEOUT_MS, fetchImpl, workerRunner } = {}) {
+  try {
+    if (!featureGates.manateePixelTurfLive()) return false;
+    if (!canApplyLivePixelTurf(lookupResult) || activeWorkers >= 1) return false;
+    activeWorkers++;
+    let shadow;
+    try {
+      shadow = await runManateePixelTurfShadow({
+        parcel: lookupResult.propertyRecord._parcel,
+        enriched: lookupResult.enriched,
+        fetchImpl,
+        workerRunner,
+        timeoutMs,
+      });
+    } finally {
+      activeWorkers = Math.max(0, activeWorkers - 1);
+    }
+    if (!passesLiveSanityGuards(shadow, lookupResult.enriched)) return false;
+    const pixelTurf = {
+      version: shadow.version,
+      inLotSf: shadow.pixelInLotSf,
+      stripSf: shadow.pixelStripSf,
+      totalSf: shadow.pixelTotalSf,
+      lotSqFt: shadow.lotSqFt,
+      lookupLotSqFt: finiteNonNegOrNull(lookupResult.enriched.lotSqFt),
+      aiTurfSf: shadow.aiTurfSf,
+      elapsedMs: shadow.elapsedMs,
+    };
+    lookupResult.propertyRecord._pixelTurf = pixelTurf;
+    applyPixelTurfToEnriched(lookupResult.enriched, pixelTurf);
+    return true;
+  } catch (err) {
+    logger.warn('[manatee-pixel-turf] live apply fell back to AI', { message: err?.message || 'unknown' });
+    return false;
+  }
+}
+
+/**
+ * Shared parcel-bound pixel-turf resolver for both admin (translateV2CallToV1Input)
+ * and public-quote (/calculate) paths. Invalidates parcel-bound pixel turf whenever
+ * the requested lot differs from the lookup's measured lot.
+ */
+function isPixelTurfLotStale(profile, lotSqFt) {
+  if (profile?.turfMethod !== 'manatee_aerial_pixel') return false;
+  const origLot = Number(profile.pixelTurf?.lookupLotSqFt || profile.lotSqFt);
+  return origLot > 0 && Math.abs(Number(lotSqFt) - origLot) > 1;
+}
+
+function resolvePixelTurfFieldsForEngine(profile, lotSqFt) {
+  if (isPixelTurfLotStale(profile, lotSqFt)) {
+    return { estimatedTurfSf: undefined, turfSource: null, pixelTurfStripSf: undefined };
+  }
+  const strip = profile?.turfMethod === 'manatee_aerial_pixel' && Number(profile.pixelTurf?.stripSf) > 0
+    ? Number(profile.pixelTurf.stripSf)
+    : undefined;
+  return {
+    estimatedTurfSf: profile?.estimatedTurfSf,
+    turfSource: profile?.turfSource || null,
+    pixelTurfStripSf: strip,
+  };
+}
+
+function applyTrustedTurfToPublicEngineInput(engineInput, trustedTurf, lot, condoScopeLotFlag, num) {
+  const parcelCapStale = isPixelTurfLotStale(trustedTurf, lot)
+    || (trustedTurf.turfCappedToParcel === true && Number(trustedTurf.lotSqFt) > 0 && Math.abs(Number(lot) - Number(trustedTurf.lotSqFt)) > 1);
+  if (parcelCapStale || condoScopeLotFlag) return;
+  const resolved = resolvePixelTurfFieldsForEngine(trustedTurf, lot);
+  engineInput.estimatedTurfSf = num(resolved.estimatedTurfSf);
+  if (resolved.turfSource) engineInput.turfSource = resolved.turfSource;
+  if (trustedTurf.turfCappedToParcel === true) engineInput.turfCappedToParcel = true;
+  if (resolved.pixelTurfStripSf) engineInput.pixelTurfStripSf = resolved.pixelTurfStripSf;
+}
+
 module.exports = {
   checkEligibility,
   runManateePixelTurfShadow,
   scheduleManateePixelTurfShadow,
   maybeScheduleManateePixelTurfShadow,
+  applyLiveManateePixelTurf,
+  reapplyStoredManateePixelTurf,
+  isPixelTurfLotStale,
+  resolvePixelTurfFieldsForEngine,
+  applyTrustedTurfToPublicEngineInput,
   _private: {
     extractSingleRingWgs84,
     isResidentialNeighbor,
