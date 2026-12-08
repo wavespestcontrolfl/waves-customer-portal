@@ -18,7 +18,7 @@ function isTwilioCallerIdRefusal(err) {
 }
 
 function configuredInternalLine() {
-  const line = typeof TWILIO_NUMBERS.internalAlertLine === 'function' ? TWILIO_NUMBERS.internalAlertLine() : null;
+  const line = TWILIO_NUMBERS.internalAlertLine();
   return line?.number && isValidNanpNumber(line.number) ? line.number : null;
 }
 
@@ -35,7 +35,7 @@ function configuredInternalLine() {
  * caller fails open to its pre-existing gate-off behavior instead of dropping calls).
  */
 function staffForwardInternalCallerId({ silent = false } = {}) {
-  if (typeof featureGates.staffForwardInternalCallerIdLive !== 'function' || !featureGates.staffForwardInternalCallerIdLive()) {
+  if (!featureGates.staffForwardInternalCallerIdLive()) {
     return null;
   }
   const number = configuredInternalLine();

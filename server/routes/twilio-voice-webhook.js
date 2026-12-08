@@ -1419,11 +1419,16 @@ function appendAgentHandoff(twiml, config, opts = {}) {
   return true;
 }
 
-const {
-  rejectInternalForwardCallback,
-  skipInternalForwardCallbackStatus,
-  rejectedInternalForwardSids,
-} = createInternalForwardGuards({ db, VoiceResponse, sayVoice: SAY_VOICE, maskSid });
+const internalForwardGuards = createInternalForwardGuards({ db, VoiceResponse, sayVoice: SAY_VOICE, maskSid });
+const { rejectedInternalForwardSids } = internalForwardGuards;
+
+function rejectInternalForwardCallback(req, res, next) {
+  return internalForwardGuards.rejectInternalForwardCallback(req, res, next);
+}
+
+function skipInternalForwardCallbackStatus(req, res, next) {
+  return internalForwardGuards.skipInternalForwardCallbackStatus(req, res, next);
+}
 
 router.use('/voice', rejectInternalForwardCallback);
 
