@@ -295,7 +295,7 @@ it("the IMMEDIATE composer send carries replyToMessageId (the answered inbox row
   expect(scheduledPayload).toMatch(/replyToMessageId: carriedReplyToMessageId,/);
   // both Text back entry points feed that context, now tagged with the
   // recipient (phone) and customer it was minted for.
-  expect(src).toMatch(/onReply\(contactPhone, ourNumber, m\.customerId, \{ messageId: m\.id, messageType: m\.messageType \}\)/);
+  expect(src).toMatch(/onReply\(contactPhone, ourNumber, m\.customerId, \{ messageId: m\.id, messageType: m\.messageType(?:, createdAt: m\.createdAt \|\| null)? \}\)/);
   expect(src).toMatch(/onReply\(contactPhone, thread\.ourNumber, thread\.customerId, latestInboundContext\(thread\.messages\)\)/);
   expect(src).toContain("selectSmsRecipient(contactPhone, ourNumber, customerId, replyTo)");
   expect(src).toContain("selectSmsRecipient(phone, from, customerId, replyTo)");

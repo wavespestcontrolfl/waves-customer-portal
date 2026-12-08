@@ -1778,12 +1778,10 @@ async function sendSmsHandler(req, res, next) {
       reviewedBy: req.technicianId || 'Admin',
       note: 'Staff sent their own reply from the SMS inbox.',
     });
-
     // Accepted evidence stays linked until every known decision has durably
     // settled. Recovery can finish any partial bookkeeping from this row.
     if (realProviderSend && linkedDecisionSettlementComplete) await clearManualReservation();
-
-    res.json(reviewEmailOutcome ? { ...result, reviewEmail: reviewEmailOutcome } : result);
+    await require('../services/sms-inbox-triage').maybeClearInboxAfterRouteSend(req, { realProviderSend, likeTarget, barPins, to, customerId, sendStartedAt, isTechnician: isTechnicianRequest(req), logger }); res.json(reviewEmailOutcome ? { ...result, reviewEmail: reviewEmailOutcome } : result);
   } catch (err) {
     const catchProviderOutcome = err?.providerOutcome;
     const ambiguousProviderOutcome = autoSendExecutor.isAmbiguousProviderOutcome(catchProviderOutcome);
@@ -2431,8 +2429,7 @@ router.get('/log', async (req, res, next) => {
         'messages.id', 'messages.conversation_id', 'messages.direction', 'messages.body',
         'messages.delivery_status as status', 'messages.message_type',
         'messages.created_at', 'messages.media', 'messages.metadata', 'messages.is_read', 'messages.read_at', 'messages.twilio_sid',
-        'conversations.customer_id', 'conversations.our_endpoint_id',
-        'conversations.contact_phone',
+        'conversations.customer_id', 'conversations.our_endpoint_id', 'conversations.contact_phone', 'conversations.metadata as conv_metadata', 'conversations.inbox_handled_at', 'conversations.inbox_handled_by', 'conversations.inbox_pinned_at',
         'customers.first_name', 'customers.last_name', 'customers.phone as customer_phone'
       )
       .select(
@@ -2556,8 +2553,7 @@ router.get('/log', async (req, res, next) => {
       }
     }
 
-    // Every filter applied, before paging: the anchor row is read through it.
-    const filtered = anchorSid ? query.clone() : null;
+    const filtered = query.clone();
     query = query.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc');
 
     const requestedPage = parsePositiveInt(page) || 1;
@@ -2568,14 +2564,10 @@ router.get('/log', async (req, res, next) => {
       .offset((requestedPage - 1) * effectiveLimit);
     const hasMore = rowsPlusOne.length > effectiveLimit;
     const pageRows = hasMore ? rowsPlusOne.slice(0, effectiveLimit) : rowsPlusOne;
-    // The anchored message is older than a full newest-first page: add it (same
-    // projection and scoping) rather than page around it. hasMore / nextPage
-    // still describe the ordinary pages; a later page repeats the row harmlessly
-    // (clients merge by id).
     const anchorRow = anchorSid && requestedPage === 1 && !pageRows.some((r) => r.twilio_sid === anchorSid)
-      ? await filtered.where('messages.twilio_sid', anchorSid).first()
+      ? await filtered.clone().where('messages.twilio_sid', anchorSid).first()
       : null;
-    const rawRows = anchorRow ? [...pageRows, anchorRow] : pageRows;
+    const rawRows = await require('../services/sms-inbox-triage').appendPage1NeedsReplyRows({ filtered, pageRows, anchorRow, requestedPage, filters: { searchTerm, needsResponse, contactFilter, direction, messageType, customerId }, isTechnician: isTechnicianRequest(req), excludePhones: ADMIN_PHONES, logger });
     const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenBillingMessage(r)) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
@@ -2634,6 +2626,7 @@ router.get('/log', async (req, res, next) => {
         responseReplyToMessageId: m.response_reply_to_message_id || null,
         responseCreatedAt: m.response_created_at || m.created_at,
         customerId: recipientCustomerId, customerName,
+        ...require('../services/sms-inbox-triage').triageFieldsForMessage(m, contactKey),
         // The row's linked customer even when the contact is one of their
         // service-contact numbers (customerId above is the REPLY recipient and
         // stays null then). Call actions send it as a soft customerIdHint,
@@ -2802,6 +2795,9 @@ router.post('/messages/read', async (req, res, next) => {
     res.json({ success: true, updated, notificationsCleared });
   } catch (err) { next(err); }
 });
+
+// POST /api/admin/communications/conversations/triage — office-only 1-tap Done, Keep on top (pin), or unpin
+router.post('/conversations/triage', requireAdmin, require('../services/sms-inbox-triage').handleConversationTriagePost);
 
 const READ_BEFORE_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/;
 
