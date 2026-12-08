@@ -486,6 +486,7 @@ async function applyLiveManateePixelTurf(lookupResult, { timeoutMs = LIVE_TIMEOU
       stripSf: shadow.pixelStripSf,
       totalSf: shadow.pixelTotalSf,
       lotSqFt: shadow.lotSqFt,
+      lookupLotSqFt: finiteNonNegOrNull(lookupResult.enriched.lotSqFt),
       aiTurfSf: shadow.aiTurfSf,
       elapsedMs: shadow.elapsedMs,
     };
@@ -505,7 +506,7 @@ async function applyLiveManateePixelTurf(lookupResult, { timeoutMs = LIVE_TIMEOU
  */
 function isPixelTurfLotStale(profile, lotSqFt) {
   if (profile?.turfMethod !== 'manatee_aerial_pixel') return false;
-  const origLot = Number(profile.pixelTurf?.lotSqFt || profile.lotSqFt);
+  const origLot = Number(profile.pixelTurf?.lookupLotSqFt || profile.lotSqFt);
   return origLot > 0 && Math.abs(Number(lotSqFt) - origLot) > 1;
 }
 
