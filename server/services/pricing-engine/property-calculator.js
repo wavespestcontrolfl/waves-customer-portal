@@ -581,6 +581,12 @@ function mosquitoYardTouchingWater(property = {}) {
   return Boolean(f.nearWater);
 }
 
+function computeHeuristicMaxTurfSf(input, footprint, hardscape) {
+  const inLot = Math.max(0, Math.round((Number(input.lotSqFt) || 0) - footprint - hardscape));
+  const curbStrip = toPositiveNumber(input.pixelTurfStripSf) || 0;
+  return inLot + curbStrip;
+}
+
 function calculatePropertyProfile(input) {
   const explicitFootprint = toPositiveNumber(input.footprintSqFt ?? input.footprint);
   // footprintUnknown = an association aggregate with unknown stories — the
@@ -613,11 +619,7 @@ function calculatePropertyProfile(input) {
   const bedRatio = explicitBedArea !== null && input.lotSqFt > 0 ? explicitBedArea / input.lotSqFt : 0;
   const features = { ...normalizedFeatures, bedRatio };
   const legacyLawnEstimate = estimateLawnSqFt(input.lotSqFt, footprint, hardscape, features);
-  // Accepted street curb strip (outside parcel line) raises the in-lot heuristic cap
-  // only when the lookup validated the in-lot pixel count against the parcel ceiling.
-  const curbStripAllowance = toPositiveNumber(input.pixelTurfStripSf) || 0;
-  const heuristicMaxTurfSf = Math.max(0, Math.round((Number(input.lotSqFt) || 0) - footprint - hardscape))
-    + curbStripAllowance;
+  const heuristicMaxTurfSf = computeHeuristicMaxTurfSf(input, footprint, hardscape);
   const hasHeuristicMaxTurfSf = toPositiveNumber(input.lotSqFt) > 0;
   // TRUSTED county-facts turf ceiling (lot − building − assessed hardscape,
   // county-sourced dims only — the lookup nulls it when the facts are too

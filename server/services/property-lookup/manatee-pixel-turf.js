@@ -498,6 +498,42 @@ async function applyLiveManateePixelTurf(lookupResult, { timeoutMs = LIVE_TIMEOU
   }
 }
 
+/**
+ * Shared parcel-bound pixel-turf resolver for both admin (translateV2CallToV1Input)
+ * and public-quote (/calculate) paths. Invalidates parcel-bound pixel turf whenever
+ * the requested lot differs from the lookup's measured lot.
+ */
+function isPixelTurfLotStale(profile, lotSqFt) {
+  if (profile?.turfMethod !== 'manatee_aerial_pixel') return false;
+  const origLot = Number(profile.pixelTurf?.lotSqFt || profile.lotSqFt);
+  return origLot > 0 && Math.abs(Number(lotSqFt) - origLot) > 1;
+}
+
+function resolvePixelTurfFieldsForEngine(profile, lotSqFt) {
+  if (isPixelTurfLotStale(profile, lotSqFt)) {
+    return { estimatedTurfSf: undefined, turfSource: null, pixelTurfStripSf: undefined };
+  }
+  const strip = profile?.turfMethod === 'manatee_aerial_pixel' && Number(profile.pixelTurf?.stripSf) > 0
+    ? Number(profile.pixelTurf.stripSf)
+    : undefined;
+  return {
+    estimatedTurfSf: profile?.estimatedTurfSf,
+    turfSource: profile?.turfSource || null,
+    pixelTurfStripSf: strip,
+  };
+}
+
+function applyTrustedTurfToPublicEngineInput(engineInput, trustedTurf, lot, condoScopeLotFlag, num) {
+  const parcelCapStale = isPixelTurfLotStale(trustedTurf, lot)
+    || (trustedTurf.turfCappedToParcel === true && Number(trustedTurf.lotSqFt) > 0 && Math.abs(Number(lot) - Number(trustedTurf.lotSqFt)) > 1);
+  if (parcelCapStale || condoScopeLotFlag) return;
+  const resolved = resolvePixelTurfFieldsForEngine(trustedTurf, lot);
+  engineInput.estimatedTurfSf = num(resolved.estimatedTurfSf);
+  if (resolved.turfSource) engineInput.turfSource = resolved.turfSource;
+  if (trustedTurf.turfCappedToParcel === true) engineInput.turfCappedToParcel = true;
+  if (resolved.pixelTurfStripSf) engineInput.pixelTurfStripSf = resolved.pixelTurfStripSf;
+}
+
 module.exports = {
   checkEligibility,
   runManateePixelTurfShadow,
@@ -505,6 +541,9 @@ module.exports = {
   maybeScheduleManateePixelTurfShadow,
   applyLiveManateePixelTurf,
   reapplyStoredManateePixelTurf,
+  isPixelTurfLotStale,
+  resolvePixelTurfFieldsForEngine,
+  applyTrustedTurfToPublicEngineInput,
   _private: {
     extractSingleRingWgs84,
     isResidentialNeighbor,
