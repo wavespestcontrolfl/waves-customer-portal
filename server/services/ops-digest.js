@@ -105,13 +105,22 @@ function isActivityOnlyDigest({ summary = null, detail = null, newCount } = {}) 
   return false;
 }
 
+function deriveDigestBodyPreview(detail) {
+  const firstLine = String(detail || '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[•\-*\u2022]+\s*/, '').trim())
+    .find(Boolean);
+  return firstLine ? truncateAtWord(firstLine, 140) : null;
+}
+
 function digestRowFields({ subject, text, html, headline, summary, audience, newCount } = {}) {
   const kind = deriveKind(subject);
   const resolvedAudience = audience || defaultAudienceFor(kind);
   const title = headline ? truncateAtWord(String(headline), MAX_HEADLINE_CHARS) : fallbackHeadline(subject);
-  const body = summary ? String(summary) : null;
+  const rawBody = summary ? String(summary) : null;
   const detail = String(text || htmlToText(html) || '');
-  const activityOnly = resolvedAudience !== 'owner' || isActivityOnlyDigest({ summary: body, detail, newCount });
+  const activityOnly = resolvedAudience !== 'owner' || isActivityOnlyDigest({ summary: rawBody, detail, newCount });
+  const body = rawBody || (!activityOnly ? deriveDigestBodyPreview(detail) : null);
   const ownerQuietMeta = resolvedAudience !== 'owner'
     ? {}
     : (activityOnly ? { quiet: true, forcedActivityOnly: true } : { quiet: false });

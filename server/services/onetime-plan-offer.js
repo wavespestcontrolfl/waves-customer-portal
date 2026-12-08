@@ -682,6 +682,43 @@ async function recentSentRecurringEstimate(database, { customerId, jobId, now })
     && planOfferOf(row.estimate_data)?.jobId !== String(jobId));
 }
 
+const TERMITE_QUOTE_RE = /\b(termite|bora[-\s]?care|termidor|sentricon|wdo)\b/i;
+const RECENT_TERMITE_ESTIMATE_DAYS = 30;
+const ACCEPTED_TERMITE_HOLD_DAYS = 60;
+
+function isTermiteEstimateRow(row) {
+  if (!row) return false;
+  if (TERMITE_QUOTE_RE.test(String(row.service_interest || ''))) return true;
+  const data = typeof row.estimate_data === 'string'
+    ? (() => { try { return JSON.parse(row.estimate_data); } catch { return null; } })()
+    : row.estimate_data;
+  if (!data || typeof data !== 'object') return false;
+  const items = Array.isArray(data.items) ? data.items : (Array.isArray(data.lineItems) ? data.lineItems : []);
+  return items.some((it) => TERMITE_QUOTE_RE.test(`${it?.name || ''} ${it?.service || ''} ${it?.serviceKey || ''}`));
+}
+
+// Hold cross-sell plan offers when the customer has an accepted or recently
+// active/expired Termite quote so Lawn manual-quote bells never contradict an
+// active Termite courtship (owner ruling 2026-12-07).
+async function recentOrAcceptedTermiteEstimate(database, { customerId, jobId, now }) {
+  const recentCutoff = new Date(now.getTime() - RECENT_TERMITE_ESTIMATE_DAYS * 24 * 60 * 60 * 1000);
+  const acceptedCutoff = new Date(now.getTime() - ACCEPTED_TERMITE_HOLD_DAYS * 24 * 60 * 60 * 1000);
+  const rows = await database('estimates')
+    .where({ customer_id: customerId })
+    .whereNull('archived_at')
+    .whereIn('status', ['accepted', 'sent', 'viewed', 'expired'])
+    .where((q) => q
+      .where((acc) => acc.where('status', 'accepted').where((w) => w.whereNull('accepted_at').orWhere('accepted_at', '>=', acceptedCutoff)))
+      .orWhere((recent) => recent.whereIn('status', ['sent', 'viewed', 'expired']).whereNotNull('sent_at').where('sent_at', '>=', recentCutoff)))
+    .select('id', 'status', 'service_interest', 'estimate_data');
+  return (rows || []).some((row) => isTermiteEstimateRow(row) && planOfferOf(row.estimate_data)?.jobId !== String(jobId));
+}
+
+async function noActiveOrRecentTermiteQuote({ job, now, deps }) {
+  return (await recentOrAcceptedTermiteEstimate(deps.db, { customerId: job.customer_id, jobId: job.id, now }))
+    ? 'active_termite_estimate' : null;
+}
+
 async function noRecentRecurringEstimate({ job, now, deps }) {
   return (await recentSentRecurringEstimate(deps.db, { customerId: job.customer_id, jobId: job.id, now }))
     ? 'recent_recurring_estimate' : null;
@@ -697,6 +734,7 @@ async function heldByOpenEstimate(database, { customerId, jobId, now }) {
   const { liveEstimateStatuses, repricePendingAbsentSql } = defaultDeps();
   return (await openEstimateBesidesOffer(database, { customerId, jobId, now }, { liveEstimateStatuses, repricePendingAbsentSql }))
     || (await recentSentRecurringEstimate(database, { customerId, jobId, now }))
+    || (await recentOrAcceptedTermiteEstimate(database, { customerId, jobId, now }))
     || offerEnded(database, { customerId, jobId });
 }
 
@@ -777,7 +815,7 @@ async function offerNotEnded({ job, deps }) {
 
 const SEND_RULES = [
   anotherVisit, customerReachable, notOptedOut, notOfferedBefore, jobPaid, paysAfterVisit, autoPayAllowed, reviewAskClear,
-  noComplaint, offerNotEnded, noLiveEstimate, noRecentRecurringEstimate, emailAllowed,
+  noComplaint, offerNotEnded, noLiveEstimate, noRecentRecurringEstimate, noActiveOrRecentTermiteQuote, emailAllowed,
 ];
 
 const PRICER_HOLDS = Object.freeze(['has_plan', 'commercial', 'not_live']);
@@ -1749,5 +1787,6 @@ module.exports = {
   TEMPLATE_VARIABLES,
   _test: {
     defaultDeps, offerPayload, sampleKey, offerKey, reminderKey, officeItemKey, PRICE_SETTINGS_ALERT_KEY, REMINDER_WINDOW,
+    isTermiteEstimateRow, recentOrAcceptedTermiteEstimate,
   },
 };

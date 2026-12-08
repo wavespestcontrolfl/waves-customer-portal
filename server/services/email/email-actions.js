@@ -528,9 +528,35 @@ function regulatoryAlertActionFor(result) {
   return null;
 }
 
+// Municipal supplier-diversity / procurement outreach invites (e.g. osd@stpete.org
+// "City of St. Petersburg Outreach Event") are business-networking flyers, not
+// regulatory compliance/enforcement notices (owner ruling 2026-12-07). Never
+// suppresses real FDACS, EPA, DEP, IRS, FL DOR, licensing, tax, or legal notices.
+const REAL_REGULATORY_GUARD_RE = /\b(fdacs|epa|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|violation|citation|enforcement|compliance|audit|inspection|penalty|fine|subpoena|cease\s+and\s+desist|revocation|suspension|licens\w*|renewal|tax|filing|complaint|notice\s+of)\b/i;
+const MUNICIPAL_PROCUREMENT_OUTREACH_RE = /(\bosd@stpete\.org\b|office\s+of\s+supplier\s+diversity|supplier\s+diversity|procurement\s+outreach|vendor\s+(outreach|fair|workshop|expo)|business\s+outreach\s+event|city\s+of\s+[a-z.\s]{2,40}\s+outreach\s+event)/i;
+
+function isMunicipalProcurementOutreach(email, classification = {}) {
+  const combined = [
+    email?.from_address,
+    email?.from_name,
+    email?.subject,
+    classification?.summary,
+  ].filter(Boolean).join(' ');
+  if (!combined || REAL_REGULATORY_GUARD_RE.test(combined)) return false;
+  return MUNICIPAL_PROCUREMENT_OUTREACH_RE.test(combined);
+}
+
 async function handleRegulatoryEmail(email, classification = {}, { database = db } = {}) {
   if (!email?.id) return;
   if (email.auto_action === REGULATORY_ALERTED || email.auto_action === REGULATORY_ALERT_SUPPRESSED) return;
+  if (isMunicipalProcurementOutreach(email, classification)) {
+    await database('emails').where({ id: email.id }).update({
+      auto_action: REGULATORY_ALERT_SUPPRESSED,
+      updated_at: new Date(),
+    });
+    logger.info(`[email-actions] Regulatory alert suppressed (municipal procurement outreach) for email ${email.id}`);
+    return;
+  }
   const { triggerNotification } = require('../notification-triggers');
   let result;
   try {
@@ -2556,6 +2582,7 @@ async function handleVendorComm(email) {
 module.exports = {
   executeAutoAction,
   sweepPendingRegulatoryAlerts,
+  isMunicipalProcurementOutreach,
   // Exported for unit testing the operational-sender guard
   shouldSkipAutoAction,
   // Exported for unit testing the lead-creation guards
