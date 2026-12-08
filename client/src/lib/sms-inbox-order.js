@@ -5,6 +5,8 @@
 //   - Respects 1-tap "Keep on top" (`inboxPinnedAt`).
 //   - Caps at 14 days / ship floor so old thank-yous never flood Day 1.
 
+import { unansweredSmsReply } from "../utils/sms-delivery";
+
 export const INBOX_NEEDS_REPLY_WINDOW_DAYS = 14;
 export const INBOX_NEEDS_REPLY_SINCE = "2026-12-08T00:00:00Z";
 
@@ -65,6 +67,25 @@ export function isThreadPinned(thread) {
   return handledMs == null || pinnedMs > handledMs;
 }
 
+function unansweredInboundInfo(thread) {
+  if (!thread || !Array.isArray(thread.messages)) return { ms: null, conversationId: null };
+  const pending = unansweredSmsReply(thread.messages);
+  if (pending?.messageId) {
+    const matched = thread.messages.find((m) => m && m.id === pending.messageId);
+    const ms = parseMs(matched?.createdAt);
+    if (ms != null) return { ms, conversationId: matched.conversationId || null };
+  }
+  return { ms: latestActionableInboundMs(thread), conversationId: null };
+}
+
+function handledMsForThread(thread, conversationId) {
+  const byConv = thread?._triageByConv;
+  if (conversationId && byConv && Object.prototype.hasOwnProperty.call(byConv, conversationId)) {
+    return parseMs(byConv[conversationId]?.handledAt);
+  }
+  return parseMs(thread?.inboxHandledAt);
+}
+
 export function isThreadNeedsReply(thread, { nowMs = Date.now(), since = INBOX_NEEDS_REPLY_SINCE } = {}) {
   if (!thread || thread.spamTagged) return false;
   if (isThreadPinned(thread)) return true;
@@ -72,40 +93,64 @@ export function isThreadNeedsReply(thread, { nowMs = Date.now(), since = INBOX_N
   // reactions, and human replies all retire older unread questions).
   if (!thread.unanswered) return false;
 
-  const latestInMs = latestActionableInboundMs(thread);
-  if (latestInMs == null) return false;
+  const { ms: targetMs, conversationId } = unansweredInboundInfo(thread);
+  if (targetMs == null) return false;
 
-  const handledMs = parseMs(thread.inboxHandledAt);
-  if (handledMs != null && latestInMs <= handledMs) return false;
+  const handledMs = handledMsForThread(thread, conversationId);
+  if (handledMs != null && targetMs <= handledMs) return false;
 
-  return latestInMs >= effectiveCutoffMs(nowMs, since);
+  return targetMs >= effectiveCutoffMs(nowMs, since);
 }
 
 function buildNeedsReplyRow(t, nowMs) {
-  const latestInMs = latestActionableInboundMs(t);
+  const { ms: targetMs } = unansweredInboundInfo(t);
   const pinnedMs = parseMs(t.inboxPinnedAt);
   const lastMs = parseMs(t.lastTimestamp);
-  const waitAnchorMs = latestInMs ?? pinnedMs ?? lastMs;
+  const waitAnchorMs = targetMs ?? pinnedMs ?? lastMs;
   return {
     ...t,
     needsReply: true,
     isPinned: isThreadPinned(t),
     waitLabel: formatWaitTime(waitAnchorMs, nowMs),
-    _needsReplySortMs: Math.max(latestInMs ?? 0, pinnedMs ?? 0, lastMs ?? 0),
+    _needsReplySortMs: Math.max(targetMs ?? 0, pinnedMs ?? 0, lastMs ?? 0),
   };
 }
 
 export function applyMessageTriageFields(thread, m) {
   if (!m) return;
-  // Messages are processed oldest-to-newest; the newest refreshed snapshot
-  // carries the conversation's authoritative triage state (including cleared null pins).
-  if (Object.prototype.hasOwnProperty.call(m, "inboxHandledAt")) {
-    thread.inboxHandledAt = m.inboxHandledAt || null;
-    thread.inboxHandledBy = m.inboxHandledBy || null;
+  const hasHandled = Object.prototype.hasOwnProperty.call(m, "inboxHandledAt");
+  const hasPinned = Object.prototype.hasOwnProperty.call(m, "inboxPinnedAt");
+  if (!hasHandled && !hasPinned) return;
+
+  // Track latest authoritative triage snapshot per conversation so a null pin
+  // in conversation B never overwrites an active pin in conversation A.
+  if (!thread._triageByConv) thread._triageByConv = {};
+  const convKey = m.conversationId || "__default__";
+  const prev = thread._triageByConv[convKey] || { handledAt: null, handledBy: null, pinnedAt: null };
+  thread._triageByConv[convKey] = {
+    handledAt: hasHandled ? (m.inboxHandledAt || null) : prev.handledAt,
+    handledBy: hasHandled ? (m.inboxHandledBy || null) : prev.handledBy,
+    pinnedAt: hasPinned ? (m.inboxPinnedAt || null) : prev.pinnedAt,
+  };
+
+  // Aggregate across distinct conversations belonging to this phone thread.
+  let bestPinned = null;
+  let bestHandled = null;
+  let bestHandledBy = null;
+  for (const entry of Object.values(thread._triageByConv)) {
+    const pMs = parseMs(entry.pinnedAt);
+    const hMs = parseMs(entry.handledAt);
+    if (pMs != null && (hMs == null || pMs > hMs)) {
+      if (bestPinned == null || pMs > parseMs(bestPinned)) bestPinned = entry.pinnedAt;
+    }
+    if (hMs != null && (bestHandled == null || hMs > parseMs(bestHandled))) {
+      bestHandled = entry.handledAt;
+      bestHandledBy = entry.handledBy || null;
+    }
   }
-  if (Object.prototype.hasOwnProperty.call(m, "inboxPinnedAt")) {
-    thread.inboxPinnedAt = m.inboxPinnedAt || null;
-  }
+  thread.inboxPinnedAt = bestPinned;
+  thread.inboxHandledAt = bestHandled;
+  thread.inboxHandledBy = bestHandledBy;
 }
 
 function messagePeerKey(m) {
