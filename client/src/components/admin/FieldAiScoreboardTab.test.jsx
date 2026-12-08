@@ -42,7 +42,7 @@ describe('FieldAiScoreboardTab', () => {
           json: async () => ({
             totalActiveLawns: 44,
             unconfirmedCount: 1,
-            lawns: [{ customerId: 'cust-1', customerName: 'Alex Sample', address: '100 Example Ln, Sample City', currentGrass: 'st_augustine', grassSource: 'default', latestPhotoUrl: null }],
+            lawns: [{ customerId: 'cust-1', customerName: 'Alex Sample', address: '100 Example Ln, Sample City', currentGrass: 'st_augustine', grassSource: 'default', confirmedAsOf: '2026-12-01T12:00:00.000Z', latestPhotoUrl: null }],
           }),
         };
       }
@@ -60,7 +60,10 @@ describe('FieldAiScoreboardTab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Zoysia' }));
     await waitFor(() => expect(screen.getByText(/All active recurring lawns have owner-confirmed grass types/i)).toBeInTheDocument());
-    expect(fetchMock).toHaveBeenCalledWith('/api/admin/field-ai/confirm-grass/cust-1', expect.objectContaining({ method: 'POST' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/field-ai/confirm-grass/cust-1', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ grassType: 'zoysia', confirmedAsOf: '2026-12-01T12:00:00.000Z' }),
+    }));
   });
 
   it('loads signed flag photo card when flagPhoto query param is present', async () => {
@@ -68,7 +71,7 @@ describe('FieldAiScoreboardTab', () => {
     window.history.replaceState({}, '', `/admin/compliance?tab=field-ai&flagPhoto=${flagId}`);
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       if (url === `/api/admin/field-ai/flag-photo/${flagId}`) {
-        return { ok: true, json: async () => ({ ok: true, flagId, label: 'Unpaid recheck', note: 'Corner thinning', serviceId: 'svc-1', url: 'https://signed.example/flag.jpg' }) };
+        return { ok: true, json: async () => ({ ok: true, flagId, label: 'Unpaid recheck', note: 'Corner thinning', serviceId: 'svc-1', serviceDate: '2027-01-14', url: 'https://signed.example/flag.jpg' }) };
       }
       if (url === '/api/admin/field-ai/scoreboard') {
         return { ok: true, json: async () => ({ asOfDate: '2027-01-15', closeUp: {}, mattEveningSpotCheck: { active: false, stops: [] } }) };
@@ -77,6 +80,6 @@ describe('FieldAiScoreboardTab', () => {
     });
     render(<FieldAiScoreboardTab token="tok-admin" />);
     await waitFor(() => expect(screen.getByText(/Field flag photo · Unpaid recheck/i)).toBeInTheDocument());
-    expect(screen.getByRole('link', { name: /Open flagged visit/i })).toHaveAttribute('href', '/admin/schedule?appointment=svc-1');
+    expect(screen.getByRole('link', { name: /Open flagged visit/i })).toHaveAttribute('href', '/admin/schedule?date=2027-01-14&appointment=svc-1');
   });
 });

@@ -112,6 +112,7 @@ function sanitizeCaptureExif(raw) {
   const numericFields = [
     ['exposureTime', 0.00001, 60, false], ['fNumber', 0.7, 64, false], ['iso', 10, 204800, true],
     ['exposureBias', -10, 10, false], ['focalLength', 1, 2000, false], ['orientation', 1, 8, true],
+    ['digitalZoom', 0.5, 20, false], ['focalLength35mm', 10, 500, true],
   ];
   for (const [key, lo, hi, round] of numericFields) {
     const num = boundedNumber(raw[key], lo, hi, round);

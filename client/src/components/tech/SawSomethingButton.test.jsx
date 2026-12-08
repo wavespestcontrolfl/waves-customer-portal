@@ -20,9 +20,11 @@ describe('SawSomethingButton', () => {
     cleanup();
   });
 
-  it('disables Send while dictation is pending', () => {
+  it('renders dialog above the completion sheet overlay (z-index > 1000) and disables Send while dictation is pending', () => {
     render(<SawSomethingButton service={{ id: '33333333-3333-4333-8333-333333333333' }} />);
     fireEvent.click(screen.getByRole('button', { name: /Saw something/i }));
+    const dialog = screen.getByRole('dialog');
+    expect(Number(dialog.style.zIndex)).toBeGreaterThan(1000);
     expect(screen.getByRole('button', { name: /Send to office/i })).not.toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: /Start Mic/i }));
     expect(screen.getByRole('button', { name: /Send to office/i })).toBeDisabled();

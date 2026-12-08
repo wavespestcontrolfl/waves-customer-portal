@@ -12,6 +12,13 @@ const GRASS_LABELS = Object.fromEntries(GRASS_CHOICES.map((g) => [g.key, g.label
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const authHeaders = (token) => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
 
+function scheduleVisitHref(serviceId, serviceDate) {
+  const params = new URLSearchParams();
+  if (serviceDate) params.set('date', serviceDate);
+  params.set('appointment', serviceId);
+  return `/admin/schedule?${params.toString()}`;
+}
+
 function FlagPhotoCard({ photo, onClose }) {
   if (!photo) return null;
   return (
@@ -25,7 +32,7 @@ function FlagPhotoCard({ photo, onClose }) {
         <div className="space-y-2 text-sm">
           {photo.note && <p className="text-ink-primary">{photo.note}</p>}
           {photo.serviceId && (
-            <a className="font-medium text-zinc-900 underline" href={`/admin/schedule?appointment=${encodeURIComponent(photo.serviceId)}`}>Open flagged visit</a>
+            <a className="font-medium text-zinc-900 underline" href={scheduleVisitHref(photo.serviceId, photo.serviceDate)}>Open flagged visit</a>
           )}
         </div>
       </CardBody>
@@ -46,14 +53,15 @@ function ScoreTile({ label, value, detail, warn = false }) {
 }
 
 function ScoreboardGrid({ board }) {
-  const { ratePct = 0, usableVisits = 0, totalVisits = 0, targetPct = 70 } = board.closeUp || {};
+  const { ratePct = 0, usableVisits = 0, unmeasuredVisits = 0, totalVisits = 0, targetPct = 70 } = board.closeUp || {};
   const {
     freeLawnCallbacks90d = 0, treeShrubLogged90d = 0, treeShrubTotal90d = 0,
     mattPaidStopsThisWeek = 0, mattTargetStopsPerWeek = 48, techFlags7d = 0,
   } = board;
+  const closeUpDetail = `${usableVisits} of ${totalVisits} lawn stops verified${unmeasuredVisits > 0 ? ` (${unmeasuredVisits} no zoom EXIF)` : ''} · target ≥${targetPct}%`;
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <ScoreTile label="Usable close-ups (30d)" value={`${ratePct}%`} detail={`${usableVisits} of ${totalVisits} lawn stops · target ≥${targetPct}%`} warn={totalVisits > 0 && ratePct < targetPct} />
+      <ScoreTile label="Usable close-ups (30d)" value={`${ratePct}%`} detail={closeUpDetail} warn={totalVisits > 0 && ratePct < targetPct} />
       <ScoreTile label="Free lawn callbacks (90d)" value={freeLawnCallbacks90d} detail="Judged by real callbacks first" warn={freeLawnCallbacks90d >= 6} />
       <ScoreTile label="Tree & Shrub logged (90d)" value={`${treeShrubLogged90d} / ${treeShrubTotal90d}`} detail="Completed stops with products logged" />
       <ScoreTile label="Tech paid stops (this wk)" value={`${mattPaidStopsThisWeek} / ${mattTargetStopsPerWeek}`} detail={`${techFlags7d} field flags sent in last 7d`} />
@@ -80,7 +88,7 @@ function EveningSpotCheckCard({ check, asOfDate }) {
                   <p className="text-sm font-medium text-ink-primary">{s.customerName} · {s.serviceType}</p>
                   <p className="text-sm text-ink-secondary">{s.techName} · {s.reasons.join(' · ')}</p>
                 </div>
-                <a className="text-sm font-medium text-zinc-900 underline" href={`/admin/schedule?appointment=${encodeURIComponent(s.serviceId)}`}>Review stop</a>
+                <a className="text-sm font-medium text-zinc-900 underline" href={scheduleVisitHref(s.serviceId, asOfDate)}>Review stop</a>
               </div>
             ))}
           </div>
@@ -116,7 +124,7 @@ function GrassLockCard({ grass, savingId, onConfirm, onRefresh }) {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {GRASS_CHOICES.map((g) => (
-                    <Button key={g.key} type="button" variant={lawn.currentGrass === g.key ? 'primary' : 'secondary'} disabled={savingId === lawn.customerId} onClick={() => onConfirm(lawn.customerId, g.key)}>{g.label}</Button>
+                    <Button key={g.key} type="button" variant={lawn.currentGrass === g.key ? 'primary' : 'secondary'} disabled={savingId === lawn.customerId} onClick={() => onConfirm(lawn.customerId, g.key, lawn.confirmedAsOf ?? null)}>{g.label}</Button>
                   ))}
                 </div>
               </div>
@@ -160,12 +168,18 @@ export default function FieldAiScoreboardTab({ token }) {
       .catch(() => {});
   }, [token]);
 
-  const confirmGrass = async (customerId, grassType) => {
+  const confirmGrass = async (customerId, grassType, confirmedAsOf = null) => {
     setSavingId(customerId); setError('');
     try {
       const res = await fetch(`/api/admin/field-ai/confirm-grass/${customerId}`, {
-        method: 'POST', headers: authHeaders(token), body: JSON.stringify({ grassType }),
+        method: 'POST', headers: authHeaders(token), body: JSON.stringify({ grassType, confirmedAsOf }),
       });
+      if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || 'Customer address changed; reloading list.');
+        await load();
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setGrass((prev) => prev ? { ...prev, unconfirmedCount: Math.max(0, prev.unconfirmedCount - 1), lawns: prev.lawns.filter((l) => l.customerId !== customerId) } : prev);
     } catch (err) { setError(err?.message || 'Could not save grass type.'); } finally { setSavingId(null); }

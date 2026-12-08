@@ -80,7 +80,7 @@ export default function SawSomethingButton({ service, disabled = false, classNam
       <Button type="button" variant="ghost" className={`tech-visit-action ${className}`.trim()} disabled={disabled} onClick={openModal}>
         <Camera className="h-3.5 w-3.5 mr-1 inline" aria-hidden="true" />Saw something
       </Button>
-      <Dialog open={open} onClose={() => !saving && setOpen(false)} size="sm">
+      <Dialog open={open} onClose={() => !saving && setOpen(false)} size="sm" layer={1100}>
         <DialogHeader onClose={() => !saving && setOpen(false)}><DialogTitle>Saw something on site</DialogTitle></DialogHeader>
         <DialogBody className="space-y-3">
           {sent ? <ActionFeedback>Sent to office for review. No customer text or charge was sent.</ActionFeedback> : (

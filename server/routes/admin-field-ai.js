@@ -31,8 +31,13 @@ router.post('/confirm-grass/:customerId', requireAdmin, async (req, res, next) =
   try {
     const customerId = String(req.params.customerId || '').trim();
     if (!UUID_RE.test(customerId)) return res.status(400).json({ error: 'Invalid customerId' });
-    const grassType = String(req.body?.grassType || '').trim().toLowerCase();
-    const saved = await confirmLawnGrassType({ customerId, grassType, actorId: req.adminUser?.id || req.technicianId });
+    const body = req.body || {};
+    const grassType = String(body.grassType || '').trim().toLowerCase();
+    const hasConfirmedAsOf = Object.hasOwn(body, 'confirmedAsOf') || Object.hasOwn(body, 'confirmed_as_of');
+    const confirmedAsOf = body.confirmedAsOf ?? body.confirmed_as_of ?? null;
+    const saved = await confirmLawnGrassType({
+      customerId, grassType, actorId: req.adminUser?.id || req.technicianId, confirmedAsOf, hasConfirmedAsOf,
+    });
     return res.json({ ok: true, ...saved });
   } catch (err) {
     return err.statusCode ? res.status(err.statusCode).json({ error: err.message }) : next(err);
@@ -62,7 +67,7 @@ async function loadAuthorizedVisit(req, serviceId) {
   const visit = await db('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
     .where('ss.id', serviceId)
-    .first('ss.id', 'ss.customer_id', 'ss.technician_id', 'ss.service_type', 'c.first_name', 'c.last_name');
+    .first('ss.id', 'ss.customer_id', 'ss.technician_id', 'ss.service_type', 'ss.scheduled_date', 'c.first_name', 'c.last_name');
   if (!visit) return { error: 'Visit not found', status: 404 };
   if (req.techRole === 'technician' && String(visit.technician_id || '') !== String(req.technicianId || '')) {
     return { error: 'You can only flag issues on your own assigned visits', status: 403 };
@@ -91,21 +96,36 @@ function alertCopy({ spec, actorName, custName, note, hasPhoto }) {
   return { action, why, text: `${spec.label} flagged by ${actorName}${atPart}${notePart}${photoPart}` };
 }
 
+function visitScheduleLink(visitId, serviceDate) {
+  if (!visitId) return '/admin/schedule';
+  const params = new URLSearchParams();
+  if (serviceDate) params.set('date', serviceDate);
+  params.set('appointment', visitId);
+  return `/admin/schedule?${params.toString()}`;
+}
+
+function formatServiceDate(raw) {
+  if (!raw) return null;
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw.toISOString().slice(0, 10);
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(raw));
+  return m ? m[1] : null;
+}
+
 function buildAlertPayload({ tag, spec, visit, techName, techId, note, flagId, photoS3Key }) {
   const custName = visit ? safeAlertPart([visit.first_name, visit.last_name].filter(Boolean).join(' '), 30) : '';
   const actorName = safeAlertPart(techName, 30) || 'Technician';
   const visitId = visit ? visit.id : null;
+  const serviceDate = visit ? formatServiceDate(visit.scheduled_date) : null;
   const photoViewPath = photoS3Key ? `/admin/compliance?tab=field-ai&flagPhoto=${encodeURIComponent(flagId)}` : null;
-  const visitLink = visitId ? `/admin/schedule?appointment=${encodeURIComponent(visitId)}` : '/admin/schedule';
   const copy = alertCopy({ spec, actorName, custName, note, hasPhoto: Boolean(photoViewPath) });
   return {
     ...copy,
-    link: photoViewPath || visitLink,
+    link: photoViewPath || visitScheduleLink(visitId, serviceDate),
     subject: visitId ? { type: 'visit', id: visitId } : { type: 'check', id: flagId },
     dedupeKey: `owner-alert:tech-saw-something:${flagId}`, itemKeys: [flagId],
     metadata: {
-      tag, label: spec.label, needsOwnerApproval: spec.needsOwnerApproval,
-      serviceId: visitId, customerId: visit ? visit.customer_id : null,
+      flagId, tag, label: spec.label, needsOwnerApproval: spec.needsOwnerApproval,
+      serviceId: visitId, serviceDate, customerId: visit ? visit.customer_id : null,
       technicianId: techId, photoS3Key, photoViewPath, note: note || null,
     },
   };
@@ -132,7 +152,11 @@ async function handleSawSomething(req, res, next) {
     await recordAuditEvent({
       action: 'tech_saw_something_flagged', actor_type: actor.isTech ? 'technician' : 'admin',
       actor_id: actor.id, resource_type: visitId ? 'scheduled_service' : 'field_flag',
-      resource_id: visitId || flagId, metadata: { flagId, tag, needsOwnerApproval: spec.needsOwnerApproval, serviceId: visitId, note: note || null, photoS3Key, hasPhoto: Boolean(photoS3Key) },
+      resource_id: visitId || flagId,
+      metadata: {
+        flagId, tag, needsOwnerApproval: spec.needsOwnerApproval,
+        serviceId: visitId, serviceDate: payload.metadata.serviceDate, note: note || null, photoS3Key, hasPhoto: Boolean(photoS3Key),
+      },
     }).catch(() => {});
 
     return res.status(201).json({ ok: true, flagId, tag, label: spec.label, needsOwnerApproval: spec.needsOwnerApproval, hasPhoto: Boolean(photoS3Key), photoViewPath: payload.metadata.photoViewPath });

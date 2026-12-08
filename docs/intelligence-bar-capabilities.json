@@ -43748,7 +43748,7 @@
       "module": "FieldAiScoreboardTab.jsx",
       "ui": {
         "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
-        "line": 144,
+        "line": 152,
         "handler": "FieldAiScoreboardTab"
       },
       "operation": {
@@ -43796,7 +43796,7 @@
       "module": "FieldAiScoreboardTab.jsx",
       "ui": {
         "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
-        "line": 166,
+        "line": 174,
         "handler": "confirmGrass"
       },
       "operation": {
@@ -43805,7 +43805,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "-UhgruIXxrLLcV0qJZcKBhm6rrkYPDMFMemejxTw2IU",
+      "reviewedFingerprint": "G6hqc58WYhRElu4whHiqYUUBH6Qja74n06Siuq1vNMw",
       "evidence": [
         "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
         "server/tests/field-ai-wave1.test.js"
@@ -43820,7 +43820,7 @@
       "module": "FieldAiScoreboardTab.jsx",
       "ui": {
         "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
-        "line": 157,
+        "line": 165,
         "handler": "FieldAiScoreboardTab"
       },
       "operation": {
@@ -43844,7 +43844,7 @@
       "module": "FieldAiScoreboardTab.jsx",
       "ui": {
         "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
-        "line": 143,
+        "line": 151,
         "handler": "FieldAiScoreboardTab"
       },
       "operation": {

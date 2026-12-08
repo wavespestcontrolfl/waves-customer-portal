@@ -59,17 +59,30 @@ function parseMetaObject(raw) {
   try { return JSON.parse(raw) || {}; } catch { return {}; }
 }
 
-async function resolveFlagPhotoViewUrl(flagId, dbh = db) {
-  const row = await dbh('audit_log')
+async function findFlagPhotoMeta(flagId, dbh) {
+  const notifRow = await dbh('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'ownerAlert' = 'tech-saw-something'")
+    .whereRaw("metadata->>'flagId' = ?", [flagId])
+    .first('metadata');
+  if (notifRow?.metadata) return parseMetaObject(notifRow.metadata);
+  const auditRow = await dbh('audit_log')
     .where({ action: 'tech_saw_something_flagged' })
     .whereRaw("metadata->>'flagId' = ?", [flagId])
     .first('metadata');
-  const meta = parseMetaObject(row?.metadata);
+  return parseMetaObject(auditRow?.metadata);
+}
+
+async function resolveFlagPhotoViewUrl(flagId, dbh = db) {
+  const meta = await findFlagPhotoMeta(flagId, dbh);
   const s3Key = String(meta.photoS3Key || '').trim();
   if (!s3Key.startsWith(`service-photos/field-flags/${flagId}.`)) return null;
   const url = await PhotoService.getViewUrl(s3Key, 300);
   const spec = SAW_SOMETHING_TAGS[meta.tag];
-  return { flagId, url, tag: meta.tag || null, label: spec ? spec.label : 'Field flag', note: meta.note || null, serviceId: meta.serviceId || null };
+  return {
+    flagId, url, tag: meta.tag || null, label: spec ? spec.label : 'Field flag',
+    note: meta.note || null, serviceId: meta.serviceId || null, serviceDate: meta.serviceDate || null,
+  };
 }
 
 function needsGrassConfirmation(row) {
@@ -107,17 +120,35 @@ async function listUnconfirmedGrassLawns(dbh = db) {
     address: [r.address_line1, r.city].filter(Boolean).join(', '),
     currentGrass: r.grass_type || null,
     grassSource: r.grass_type_source || 'default',
+    confirmedAsOf: r.irrigation_home_changed_at ? new Date(r.irrigation_home_changed_at).toISOString() : null,
     latestVisitDate: r.latest_visit_date ? String(r.latest_visit_date).slice(0, 10) : null,
     latestPhotoUrl: r.latest_s3_key ? await PhotoService.getViewUrl(r.latest_s3_key, 3600).catch(() => null) : null,
   })));
   return { totalActiveLawns: rows.length, unconfirmedCount: lawns.length, lawns };
 }
 
-async function confirmLawnGrassType({ customerId, grassType, actorId, dbh = db }) {
+const stampMs = (v) => {
+  if (!v) return null;
+  const ms = new Date(v).getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
+
+function isFreshHomeStamp({ currentStampMs, hasConfirmedAsOf, confirmedAsOf }) {
+  if (currentStampMs == null) return true;
+  const renderedMs = stampMs(confirmedAsOf);
+  return hasConfirmedAsOf && renderedMs === currentStampMs;
+}
+
+async function confirmLawnGrassType({ customerId, grassType, actorId, confirmedAsOf = null, hasConfirmedAsOf = false, dbh = db }) {
   if (!CONFIRMED_GRASS_TYPES.includes(grassType)) throw Object.assign(new Error(`grassType must be one of: ${CONFIRMED_GRASS_TYPES.join(', ')}`), { statusCode: 400 });
   const saved = await withTurfProfileFence(dbh, customerId, async (trx) => {
     const live = await trx('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
     if (!live) return null;
+    const prefsRow = await trx('property_preferences').where({ customer_id: customerId }).first('irrigation_home_changed_at');
+    const currentStampMs = stampMs(prefsRow?.irrigation_home_changed_at);
+    if (!isFreshHomeStamp({ currentStampMs, hasConfirmedAsOf, confirmedAsOf })) {
+      throw Object.assign(new Error('Customer address changed since this list loaded. Refresh and confirm the new lawn.'), { statusCode: 409 });
+    }
     await trx('customer_turf_profiles')
       .insert({ customer_id: customerId, grass_type: grassType, grass_type_source: GRASS_SOURCE.STAFF, active: true })
       .onConflict('customer_id')
@@ -138,20 +169,31 @@ async function loadCloseUpStats(asOfDay, dbh) {
     SELECT COUNT(DISTINCT ss.id)::int AS total_visits,
            COUNT(DISTINCT ss.id) FILTER (
              WHERE p.zone = ANY(?) AND p.quality_gate_passed = true
-               AND (CASE WHEN COALESCE(p.capture_exif->>'digitalZoom', '') ~ ?
-                         THEN (p.capture_exif->>'digitalZoom')::numeric ELSE 1 END) <= 1.5
-           )::int AS usable_visits
+               AND (
+                 (COALESCE(p.capture_exif->>'digitalZoom', '') ~ ? AND (p.capture_exif->>'digitalZoom')::numeric <= 1.5
+                   AND (COALESCE(p.capture_exif->>'focalLength35mm', '') = ''
+                     OR (p.capture_exif->>'focalLength35mm' ~ ? AND (p.capture_exif->>'focalLength35mm')::numeric < 48)))
+                 OR (COALESCE(p.capture_exif->>'digitalZoom', '') = ''
+                   AND COALESCE(p.capture_exif->>'focalLength35mm', '') ~ ? AND (p.capture_exif->>'focalLength35mm')::numeric < 48)
+               )
+           )::int AS usable_visits,
+           COUNT(DISTINCT ss.id) FILTER (
+             WHERE p.zone = ANY(?) AND p.quality_gate_passed = true
+               AND COALESCE(p.capture_exif->>'digitalZoom', '') = ''
+               AND COALESCE(p.capture_exif->>'focalLength35mm', '') = ''
+           )::int AS unmeasured_visits
     FROM scheduled_services ss
     LEFT JOIN service_records sr ON sr.scheduled_service_id = ss.id
     LEFT JOIN lawn_assessments la ON (la.service_id = ss.id OR (sr.id IS NOT NULL AND la.service_record_id = sr.id))
     LEFT JOIN lawn_assessment_photos p ON p.assessment_id = la.id
     WHERE ss.status = 'completed' AND ss.service_type ILIKE '%lawn%'
       AND ss.scheduled_date >= (?::date - INTERVAL '30 days') AND ss.scheduled_date <= ?::date
-  `, [CLOSEUP_ZONES, NUMERIC_RE_SQL, asOfDay, asOfDay]);
+  `, [CLOSEUP_ZONES, NUMERIC_RE_SQL, NUMERIC_RE_SQL, NUMERIC_RE_SQL, CLOSEUP_ZONES, asOfDay, asOfDay]);
   const row = res.rows?.[0] || {};
   const total = Number(row.total_visits) || 0;
   const usable = Number(row.usable_visits) || 0;
-  return { usableVisits: usable, totalVisits: total, ratePct: total ? Math.round((usable / total) * 100) : 0, targetPct: 70 };
+  const unmeasured = Number(row.unmeasured_visits) || 0;
+  return { usableVisits: usable, unmeasuredVisits: unmeasured, totalVisits: total, ratePct: total ? Math.round((usable / total) * 100) : 0, targetPct: 70 };
 }
 
 async function loadCallbackAndTsStats(asOfDay, dbh) {

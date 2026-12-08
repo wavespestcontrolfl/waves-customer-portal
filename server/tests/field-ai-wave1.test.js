@@ -7,7 +7,7 @@ mockDb.raw = jest.fn();
 
 const mockPutPhotoBuffer = jest.fn(async (key) => key);
 const mockGetViewUrl = jest.fn(async (key) => `https://signed.example/${key}`);
-const mockRecordOwnerAlert = jest.fn(async () => ({ ok: true, id: 'alert-1' }));
+const mockRecordOwnerAlert = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'alert-1' }));
 const mockRecordAuditEvent = jest.fn(async () => ({}));
 const mockConfirmIrrigationFields = jest.fn(async () => ({}));
 const mockWithTurfProfileFence = jest.fn(async (_dbh, _cid, fn) => fn(mockTrx));
@@ -68,10 +68,14 @@ const TECH_B_ID = '55555555-5555-4555-8555-555555555555';
 const FLAG_ID = '66666666-6666-4666-8666-666666666666';
 const TINY_JPEG_DATA_URL = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1]).toString('base64')}`;
 
-function setupVisitQuery(visitRow) {
+function setupVisitQuery(visitRow, { notifRow = null, auditRow = null } = {}) {
   mockDb.mockImplementation((table) => {
+    if (table === 'notifications') {
+      const chain = { where: () => chain, whereRaw: () => chain, first: async () => notifRow };
+      return chain;
+    }
     if (table === 'audit_log') {
-      return { where: () => ({ whereRaw: () => ({ first: async () => ({ metadata: { flagId: FLAG_ID, photoS3Key: `service-photos/field-flags/${FLAG_ID}.jpg` } }) }) }) };
+      return { where: () => ({ whereRaw: () => ({ first: async () => auditRow }) }) };
     }
     return { leftJoin: () => ({ where: () => ({ first: async () => visitRow }) }) };
   });
@@ -84,10 +88,13 @@ beforeEach(() => {
   const mergeMock = jest.fn(async () => []);
   const onConflictMock = jest.fn(() => ({ merge: mergeMock }));
   const insertMock = jest.fn(() => ({ onConflict: onConflictMock }));
+  let prefsHomeChangedAt = null;
   mockTrx = jest.fn((table) => {
     if (table === 'customers') return { where: () => ({ whereNull: () => ({ first: async () => ({ id: CUST_ID }) }) }) };
+    if (table === 'property_preferences') return { where: () => ({ first: async () => ({ irrigation_home_changed_at: prefsHomeChangedAt }) }) };
     return { insert: insertMock };
   });
+  mockTrx._setHomeChangedAt = (val) => { prefsHomeChangedAt = val; };
   mockTrx._insertMock = insertMock;
   mockTrx._mergeMock = mergeMock;
 });
@@ -109,10 +116,19 @@ describe('Wave 1 Field AI — Grass-Type Confirmation & Unconfirmed List', () =>
     expect(out.lawns[0].latestPhotoUrl).toBe('https://signed.example/lawn/1.jpg');
   });
 
-  test('confirmLawnGrassType reactivates inactive profiles, sets staff source, confirms irrigation, and audits', async () => {
-    const res = await confirmLawnGrassType({ customerId: CUST_ID, grassType: 'zoysia', actorId: 'admin-1', dbh: mockDb });
+  test('confirmLawnGrassType reactivates inactive profiles, checks confirmedAsOf freshness, sets staff source, confirms irrigation, and audits', async () => {
+    mockTrx._setHomeChangedAt('2026-12-01T12:00:00.000Z');
+    await expect(confirmLawnGrassType({
+      customerId: CUST_ID, grassType: 'zoysia', actorId: 'admin-1', confirmedAsOf: null, hasConfirmedAsOf: true, dbh: mockDb,
+    })).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockTrx._insertMock).not.toHaveBeenCalled();
+
+    const res = await confirmLawnGrassType({
+      customerId: CUST_ID, grassType: 'zoysia', actorId: 'admin-1',
+      confirmedAsOf: '2026-12-01T12:00:00.000Z', hasConfirmedAsOf: true, dbh: mockDb,
+    });
     expect(res).toEqual({ customerId: CUST_ID, grassType: 'zoysia', grassSource: 'staff' });
-    expect(mockWithTurfProfileFence).toHaveBeenCalledTimes(1);
+    expect(mockWithTurfProfileFence).toHaveBeenCalledTimes(2);
     expect(mockTrx._mergeMock).toHaveBeenCalledWith(expect.objectContaining({ grass_type: 'zoysia', grass_type_source: 'staff', active: true }));
     expect(mockConfirmIrrigationFields).toHaveBeenCalledWith(mockTrx, CUST_ID, ['turf_grass']);
     expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: 'field_ai.grass_type_confirmed' }));
@@ -137,15 +153,23 @@ describe('Wave 1 Field AI — Saw Something Photo Flag Guardrails', () => {
     expect(mockRecordOwnerAlert).not.toHaveBeenCalled();
   });
 
-  test('technician CAN flag own visit with valid /admin/ alert link & JSON flag-photo endpoint; unpaid recheck requires owner approval; never sends SMS', async () => {
+  test('technician CAN flag own visit with valid /admin/ dated link & durable notifications photo lookup even if audit_log is empty; never sends SMS', async () => {
     mockAuth = { techRole: 'technician', technicianId: TECH_A_ID, technician: { name: 'Field Tech' } };
-    setupVisitQuery({ id: VISIT_ID, customer_id: CUST_ID, technician_id: TECH_A_ID, first_name: 'Alex', last_name: 'Sample' });
+    setupVisitQuery(
+      { id: VISIT_ID, customer_id: CUST_ID, technician_id: TECH_A_ID, scheduled_date: '2027-01-14', first_name: 'Alex', last_name: 'Sample' },
+      { notifRow: { metadata: { flagId: FLAG_ID, tag: 'recheck', serviceId: VISIT_ID, serviceDate: '2027-01-14', photoS3Key: `service-photos/field-flags/${FLAG_ID}.jpg` } }, auditRow: null },
+    );
+    const noPhotoRes = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'shrubs', note: 'Palms yellowing' });
+    expect(noPhotoRes.status).toBe(201);
+    expect(mockRecordOwnerAlert.mock.calls[0][1].link).toBe(`/admin/schedule?date=2027-01-14&appointment=${VISIT_ID}`);
+
     const res = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'recheck', note: 'Corner thinning', photoDataUrl: TINY_JPEG_DATA_URL });
     expect(res.status).toBe(201);
     expect(res.body.needsOwnerApproval).toBe(true);
     expect(res.body.photoViewPath).toMatch(/^\/admin\/compliance\?tab=field-ai&flagPhoto=/);
-    const alertPayload = mockRecordOwnerAlert.mock.calls[0][1];
+    const alertPayload = mockRecordOwnerAlert.mock.calls[1][1];
     expect(alertPayload.why).toContain('needs owner approval');
+    expect(alertPayload.metadata.serviceDate).toBe('2027-01-14');
     const kindSpec = OWNER_ALERT_KINDS['tech-saw-something'];
     expect(() => composeAdminAlert({
       area: kindSpec.area, severity: kindSpec.severity, doneWhen: kindSpec.doneWhen, who: 'person',
@@ -153,11 +177,13 @@ describe('Wave 1 Field AI — Saw Something Photo Flag Guardrails', () => {
     })).not.toThrow();
     expect(mockSendSMS).not.toHaveBeenCalled();
 
-    // Admin can fetch signed flag photo JSON via Bearer-authenticated endpoint
+    // Admin fetches signed flag photo from durable notifications row even when audit_log is empty
     mockAuth = { techRole: 'admin', technicianId: '11111111-1111-4111-8111-111111111111', adminUser: { id: 'admin-1', name: 'Owner' } };
     const viewRes = await fetch(`${baseUrl}/api/admin/field-ai/flag-photo/${FLAG_ID}`);
     expect(viewRes.status).toBe(200);
-    expect(await viewRes.json()).toMatchObject({ ok: true, flagId: FLAG_ID, url: `https://signed.example/service-photos/field-flags/${FLAG_ID}.jpg` });
+    expect(await viewRes.json()).toMatchObject({
+      ok: true, flagId: FLAG_ID, serviceDate: '2027-01-14', url: `https://signed.example/service-photos/field-flags/${FLAG_ID}.jpg`,
+    });
   });
 });
 
