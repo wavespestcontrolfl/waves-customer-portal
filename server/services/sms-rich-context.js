@@ -34,7 +34,7 @@ const HUB_DOMAIN_RE = /(^|\.)wavespestcontrol\.com$/i;
 const RECRUITING_TEXT_RE = /\b(?:job\s+application|job_applicant|interview|applicant|resume|hiring|indeed|career)\b/i;
 const MISSED_CALL_RE = /^(?:missed|no[-_ ]?answer|voicemail)$/i;
 const HOLDER_PHONE_COLS = ['phone', 'secondary_phone'];
-const ESTIMATE_COLS = ['id', 'token', 'customer_id', 'customer_phone', 'estimate_slug', 'status', 'address', 'service_interest', 'estimate_data', 'monthly_total', 'onetime_total', 'expires_at', 'created_at', 'pricing_authority', 'price_locked_at', 'estimate_group_id'];
+const ESTIMATE_COLS = ['id', 'token', 'customer_id', 'customer_phone', 'estimate_slug', 'status', 'address', 'service_interest', 'estimate_data', 'monthly_total', 'onetime_total', 'expires_at', 'archived_at', 'created_at', 'pricing_authority', 'price_locked_at', 'estimate_group_id'];
 const CUSTOMER_SAFE_COLS = [
   'id', 'account_id', 'first_name', 'last_name', 'email', 'city', 'state', 'zip', 'address_line1', 'waveguard_tier', 'active',
   'billing_mode', 'monthly_rate', 'autopay_enabled', 'autopay_payment_method_id', 'autopay_paused_until', 'next_charge_date',
@@ -244,26 +244,34 @@ function extractEstimateServiceNames(est) {
   return [...names].filter(Boolean);
 }
 
-function estimateLinkableNow(est) {
+async function estimateLinkableNow(dbi, est, now) {
   if (!est || !est.token) return false;
   const { isEstimateCustomerViewable } = require('../routes/estimate-public');
-  const { gatedSendAuthorityPredicateApplies, rowPassesGatedSendAuthority } = require('./pricing-authority-gate');
-  if (!isEstimateCustomerViewable(est)) return false;
-  return !gatedSendAuthorityPredicateApplies() || rowPassesGatedSendAuthority(est);
+  const { estimateDeliverableUnderGate } = require('./pricing-authority-gate');
+  if (!isEstimateCustomerViewable(est, now)) return false;
+  try { return Boolean(await withBudget(estimateDeliverableUnderGate(dbi, est), 400, false)); } catch { return false; }
 }
 
-function shapeEstimateSummary(est, now) {
+function resolveEstimateStatus(est, now) {
   const raw = String(est.status || '').toLowerCase();
   const expired = raw === 'expired' || Boolean(est.expires_at && new Date(est.expires_at) < (now || new Date()));
-  const status = expired && raw !== 'accepted' ? 'expired' : raw;
+  return expired && raw !== 'accepted' ? 'expired' : raw;
+}
+
+function shapeEstimateSummary(est, now, linkable) {
+  const status = resolveEstimateStatus(est, now);
   const priceAllowed = OPEN_EST_STATUSES.has(status);
   const onetime = Number(est.onetime_total);
   return {
     id: est.id, slug: est.estimate_slug || null, status, address: redactUntrustedText(est.address || '', 120) || null,
     services: extractEstimateServiceNames(est), createdAt: est.created_at || null, priceAllowed,
-    linkable: priceAllowed && estimateLinkableNow(est),
+    linkable: priceAllowed && Boolean(linkable),
     onetimeTotal: priceAllowed && !(Number(est.monthly_total) > 0) && onetime > 0 ? onetime : null,
   };
+}
+
+async function shapeEstimatesWithLinkability(dbi, rows, now) {
+  return Promise.all((rows || []).map(async (e) => shapeEstimateSummary(e, now, await estimateLinkableNow(dbi, e, now))));
 }
 
 function extractEmailRawBody(r) {
@@ -466,7 +474,7 @@ async function loadLeadScope(dbi, phoneSpec, activeLineNumber, cutoff, clock) {
       .where(function byPhoneOrLead() {
         this.whereRaw(exactPhoneSql('customer_phone', phoneSpec.variants.length, phoneSpec.isIntl), phoneSpec.variants);
         if (linkedEstIds.length) this.orWhereIn('id', linkedEstIds);
-        if (leadIds.length) this.orWhereRaw(`estimate_data ->> 'lead_id' IN (${leadIds.map(() => '?').join(',')})`, leadIds);
+        if (leadIds.length) this.orWhereRaw(`COALESCE(estimate_data ->> 'lead_id', estimate_data ->> 'leadId', estimate_data -> 'estimatorEngine' ->> 'leadId') IN (${leadIds.map(() => '?').join(',')})`, leadIds);
       }).orderBy('created_at', 'desc').limit(3).select(...ESTIMATE_COLS)),
     loadVerifiedEmails(dbi, { customerId: null, leadIds, contactEmails, cutoff }),
     leadHasAnyActiveEstimate(dbi, primaryLead, clock),
@@ -478,10 +486,13 @@ async function loadLeadScope(dbi, phoneSpec, activeLineNumber, cutoff, clock) {
     ...eligibleLeadCalls.map((c) => ContextAggregator.redactAccessCodes(`${c.call_summary || ''} ${c.transcription || ''}`.trim())),
     ...(emails.rawInboundHoldTexts || []),
   ].filter(Boolean);
-  const disputedEstIds = await loadCompetingLeadEstimateIds(dbi, primaryLead, rawEstimates);
-  const shapedEstimates = rawEstimates.map((e) => ({
-    ...shapeEstimateSummary(e, clock),
-    ownedByPrimaryLead: isLeadEstimateExplicitlyOwned(e, primaryLead, disputedEstIds, phoneSpec),
+  const [disputedEstIds, baseEstimates] = await Promise.all([
+    loadCompetingLeadEstimateIds(dbi, primaryLead, rawEstimates),
+    shapeEstimatesWithLinkability(dbi, rawEstimates, clock),
+  ]);
+  const shapedEstimates = baseEstimates.map((s, idx) => ({
+    ...s,
+    ownedByPrimaryLead: isLeadEstimateExplicitlyOwned(rawEstimates[idx], primaryLead, disputedEstIds, phoneSpec),
   }));
   return {
     sms, leads, emails, estimates: shapedEstimates, paymentSentences: [], labelFactsText: '',
@@ -497,7 +508,7 @@ const loadHolderOnly = (dbi, customer, cutoff) => Promise.all([
   loadVerifiedEmails(dbi, { customerId: customer.id, leadIds: [], contactEmails: customer.email ? [customer.email] : [], cutoff }),
 ]);
 
-function extractHolderFields(isSC, customerCtx, rawEstimates, emails, clock) {
+function extractHolderFields(isSC, customerCtx, shapedEstimates, emails) {
   if (isSC) return { estimates: [], emails: { inbox: [], transactional: [] }, paymentSentences: [], balanceNote: '', eligibleCalls: [], hasCalls: false };
   const ctx = customerCtx || {};
   const paymentSentences = renderPaymentStatusSentences(customerCtx) || [];
@@ -508,7 +519,7 @@ function extractHolderFields(isSC, customerCtx, rawEstimates, emails, clock) {
     ...(emails.rawInboundHoldTexts || []),
   ].filter(Boolean);
   return {
-    estimates: rawEstimates.map((e) => shapeEstimateSummary(e, clock)), emails, paymentSentences,
+    estimates: shapedEstimates, emails, paymentSentences,
     balanceNote: bal ? bal.text : '', eligibleCalls, hasCalls: eligibleCalls.length > 0, crossChannelHoldTexts,
   };
 }
@@ -523,36 +534,38 @@ function scopeLabelFactsForThread(labelFacts, rawQueryText, sms, clock) {
   return scoped ? labelFactsLib.renderLabelFactsSection(scoped) : '';
 }
 
-async function loadCustomerReserviceEligibility(customer, phoneMatchesPrimary, dbi) {
-  if (!phoneMatchesPrimary || !customer?.id) return false;
+async function loadAccountCustomerIds(customer, phoneMatchesPrimary, dbi) {
+  if (!phoneMatchesPrimary || !customer?.id) return [];
+  const { customerIdsForAccount } = require('../routes/admin-communications');
+  try {
+    const ids = await customerIdsForAccount(customer.account_id || customer.id, dbi);
+    return [customer.id, ...(ids || []).filter((id) => id && id !== customer.id).sort()];
+  } catch { return []; }
+}
+async function loadCustomerReserviceEligibility(phoneMatchesPrimary, accountIds, dbi) {
+  if (!phoneMatchesPrimary || !accountIds.length) return false;
   const { reserviceSelfServeEnabled, loadEligibleReserviceLanesStrict } = require('./reservice-scheduler');
   if (!reserviceSelfServeEnabled()) return false;
-  // Mirror admin-communications.js customerIdsForAccount exactly (no row cap,
-  // includes root row whose account_id is NULL and all siblings under it).
-  const accountKey = customer.account_id || customer.id;
-  let siblings = [];
-  try {
-    siblings = await dbi('customers')
-      .whereNull('deleted_at')
-      .where(function byAccountKey() { this.where({ account_id: accountKey }).orWhere({ id: accountKey }); })
-      .select('id');
-  } catch {
-    return false;
-  }
-  const extras = (siblings || []).map((s) => s.id).filter((id) => id && id !== customer.id).sort();
-  const ids = [customer.id, ...extras];
-  for (const id of ids) {
+  for (const id of accountIds) {
     const lanes = await withBudget(loadEligibleReserviceLanesStrict(id, dbi), 400, null);
     if (lanes === null) return false;
     if (Array.isArray(lanes) && lanes.length > 0) return true;
   }
   return false;
 }
+async function loadCustomerRescheduleEligibility(phoneMatchesPrimary, accountIds, dbi, clock) {
+  if (!phoneMatchesPrimary || !accountIds.length) return false;
+  const { soonestUpcomingVisit } = require('../routes/admin-communications');
+  try {
+    const svc = await withBudget(soonestUpcomingVisit(accountIds, { dbi, now: clock }), 400, null);
+    return Boolean(svc && svc.id);
+  } catch { return false; }
+}
 
 const multiPropServiceContactScope = (sms) => ({
   sms, leads: [], estimates: [], emails: { inbox: [], transactional: [] }, paymentSentences: [], labelFactsText: '',
   topBlock: MULTI_PROP_SC_NOTE, city: '', nextVisit: null, balanceNote: '', owed: null,
-  primaryLeadId: null, hasRecentCompletedVisit: false, canOfferReservice: false,
+  primaryLeadId: null, hasReschedulableVisit: false, hasRecentCompletedVisit: false, canOfferReservice: false,
   phoneMatchesCustomerPhone: false, multiPropertyServiceContact: true,
   hasCalls: false, hasAppointments: false, hasEmails: false,
 });
@@ -563,33 +576,33 @@ function resolveLatestInboundText(sms, rawQueryText) {
   return lastIn ? lastIn.fullText : '';
 }
 
-const NON_RESCHEDULABLE_VISIT_STATUSES = new Set(['en_route', 'in_progress', 'arrived', 'completed', 'cancelled', 'canceled']);
-const hasReschedulableUpcoming = (list) => (list || []).some((v) => !NON_RESCHEDULABLE_VISIT_STATUSES.has(String((v && v.status) || '').toLowerCase()));
-
 async function loadCustomerScope(dbi, customer, phoneRole, phoneSpec, activeLineNumber, rawQueryText, cutoff, clock) {
   const isSC = phoneRole === 'service_contact';
   const phoneMatchesCustomerPhone = Boolean(!isSC && phoneIdentityKey(String(customer.phone || '')) === phoneSpec.identityKey);
-  const [customerCtx, sms, [rawEstimates, rawEmails], properties] = await Promise.all([
+  const [customerCtx, sms, [rawEstimates, rawEmails], properties, accountIds] = await Promise.all([
     ContextAggregator.getContextForCustomer(customer, { includeLiveEta: false, includeVisitLoops: true, includeSmsStaffFacts: true, includeRouteStatus: true }),
     loadThreadSms(dbi, phoneSpec, activeLineNumber, cutoff),
     isSC ? [[], { inbox: [], transactional: [] }] : loadHolderOnly(dbi, customer, cutoff),
     safeRows(dbi('customer_properties').where({ customer_id: customer.id, active: true }).select('id', 'label', 'address_line1', 'city', 'zip', 'is_primary').limit(5)),
+    loadAccountCustomerIds(customer, phoneMatchesCustomerPhone, dbi),
   ]);
   if (isSC && properties.length !== 1) return multiPropServiceContactScope(sms);
   const fullInbound = resolveLatestInboundText(sms, rawQueryText);
-  const [labelFacts, openTimes, canOfferReservice] = await Promise.all([
+  const [labelFacts, openTimes, canOfferReservice, hasReschedulableVisit, shapedEstimates] = await Promise.all([
     withBudget(labelFactsLib.readLastVisitLabelFacts({ customerId: customer.id, conn: dbi, inbound: fullInbound }), 800, null),
     loadCustomerOpenTimes(customer, fullInbound, dbi),
-    loadCustomerReserviceEligibility(customer, phoneMatchesCustomerPhone, dbi),
+    loadCustomerReserviceEligibility(phoneMatchesCustomerPhone, accountIds, dbi),
+    loadCustomerRescheduleEligibility(phoneMatchesCustomerPhone, accountIds, dbi, clock),
+    shapeEstimatesWithLinkability(dbi, isSC ? [] : rawEstimates, clock),
   ]);
-  const holder = extractHolderFields(isSC, customerCtx, rawEstimates, rawEmails, clock);
+  const holder = extractHolderFields(isSC, customerCtx, shapedEstimates, rawEmails);
   const labelFactsText = scopeLabelFactsForThread(labelFacts, rawQueryText, sms, clock);
   const { upcomingServices = [], serviceHistory = [], visitLoops } = customerCtx || {};
   const weOwe = (visitLoops && visitLoops.weOwe) || [];
   return {
     sms, leads: [], ...holder, labelFactsText,
     topBlock: renderCustomerFactsBlock({ customerCtx, properties, paymentSentences: holder.paymentSentences, labelFactsText, openTimes, isServiceContact: isSC, eligibleCalls: holder.eligibleCalls }),
-    city: customer.city || '', nextVisit: upcomingServices[0] || null, hasReschedulableVisit: hasReschedulableUpcoming(upcomingServices), owed: weOwe[0] || null,
+    city: customer.city || '', nextVisit: upcomingServices[0] || null, hasReschedulableVisit: Boolean(hasReschedulableVisit), owed: weOwe[0] || null,
     primaryLeadId: null, hasRecentCompletedVisit: serviceHistory.length > 0, canOfferReservice: Boolean(canOfferReservice),
     phoneMatchesCustomerPhone, multiPropertyServiceContact: false,
     hasAppointments: (upcomingServices.length + serviceHistory.length) > 0, hasEmails: (holder.emails.inbox.length + holder.emails.transactional.length) > 0,

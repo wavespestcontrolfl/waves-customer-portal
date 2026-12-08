@@ -3215,14 +3215,14 @@ function isElapsedSameDayVisit(svc, now = new Date()) {
 // 'rescheduled' placeholders (a same-day pending/confirmed row past its
 // window is a MISSED visit the rebook page serves); the appointment link
 // skips whatever its page renders as 'past' (GH Codex #3844 r10 P1).
-async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confirmed', 'rescheduled'], skip = isElapsedSameDayReschedulePlaceholder } = {}) {
+async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confirmed', 'rescheduled'], skip = isElapsedSameDayReschedulePlaceholder, dbi = db, now = new Date() } = {}) {
   const PAGE = 25;
   let svc = null;
   for (let offset = 0; ; offset += PAGE) {
-    const candidates = await db('scheduled_services')
+    const candidates = await dbi('scheduled_services')
       .whereIn('customer_id', customerIds)
       .whereIn('status', statuses)
-      .where('scheduled_date', '>=', etDateString())
+      .where('scheduled_date', '>=', etDateString(now))
       .where((qb) => qb
         .whereNull('source_action')
         .orWhereNotIn('source_action', DISPATCH_OWNED_PENDING_SOURCE_ACTIONS)
@@ -3246,7 +3246,7 @@ async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confi
       // street-level address hold the office has not cleared: no link to it (the SQL filter above
       // only drops the still-pending shape).
       if (isUnreviewedDispatchOwned(c)) continue;
-      if (!(await skip(c))) { svc = c; break; }
+      if (!(await skip(c, now))) { svc = c; break; }
     }
     if (svc || candidates.length < PAGE) break;
   }
@@ -3257,8 +3257,8 @@ async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confi
 // account_id = id, and rows created by webhook/call paths can carry NULL
 // until the lazy login-time adoption (backfill 20260721000000) — callers
 // pass the effective key (account_id || id).
-async function customerIdsForAccount(accountKey) {
-  const rows = await db('customers')
+async function customerIdsForAccount(accountKey, dbi = db) {
+  const rows = await dbi('customers')
     .whereNull('deleted_at')
     .where((qb) => qb.where({ account_id: accountKey }).orWhere({ id: accountKey }))
     .select('id');
@@ -5214,3 +5214,5 @@ router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
 router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };
+module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
+module.exports.customerIdsForAccount = customerIdsForAccount;

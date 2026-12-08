@@ -67,7 +67,7 @@ function hasForeignPhone(text, activeLineNumber) {
 
 function filterAskedOnetimeEstimates(estimates, inboundText, mismatchWarning) {
   const raw = String(inboundText || '');
-  const askedSlugs = [...new Set([...raw.matchAll(/\bEST-\d{4}-\d+\b/gi)].map((m) => m[0].toUpperCase()))];
+  const askedSlugs = [...new Set([...raw.matchAll(/\bEST-(?:\d{4}-\d+|[A-Z0-9]{6,12})\b/gi)].map((m) => m[0].toUpperCase()))];
   const askedServices = extractMentionedServices(raw);
   const priced = (estimates || []).filter((e) => e && e.priceAllowed && Number(e.onetimeTotal) > 0);
   if (askedSlugs.length) return priced.filter((e) => e.slug && askedSlugs.includes(String(e.slug).toUpperCase()));
