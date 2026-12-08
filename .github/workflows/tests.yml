@@ -1265,3 +1265,21 @@ jobs:
           else
             echo "No JS/JSX changes to lint."
           fi
+      - name: AI code fences (god-file cap and shrink-only baseline)
+        # Mirrors scripts/hooks/pre-push so --no-verify pushes cannot bypass
+        # the god-file growth cap or shrink-only baseline. Documented PR-body
+        # overrides (GOD_FILE_ACCEPTED=... / AI_FENCE_BASELINE_ACCEPTED=...) are
+        # read safely via PR_BODY env (never interpolated into shell).
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-ai-fences.js --base "origin/${BASE_REF}" --head HEAD
+      - name: Changed-function complexity gate
+        # Mirrors scripts/hooks/pre-push --block so --no-verify pushes cannot
+        # bypass the 15/3/80 (new) or 20/4 (legacy) complexity fences.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block

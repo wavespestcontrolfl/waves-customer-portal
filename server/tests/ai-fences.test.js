@@ -11,9 +11,10 @@ const {
   checkAiFenceBaselineGrowth,
   isProdCodePath,
   parseNumstatZ,
+  extractPrBodyOverride,
   evaluateGodFileGrowth,
 } = require('../../scripts/lib/ai-fences');
-const { runAiFenceChecks } = require('../../scripts/check-ai-fences');
+const { runAiFenceChecks, parseArgs } = require('../../scripts/check-ai-fences');
 
 describe('scripts/lib/ai-fences', () => {
   describe('checkCronSchedulesInSource (Rule 17)', () => {
@@ -270,6 +271,43 @@ describe('scripts/lib/ai-fences', () => {
       });
       expect(missingBaseRes.ok).toBe(false);
       expect(missingBaseRes.baselineErrors[0]).toMatch(/cannot resolve merge-base/);
+    });
+  });
+
+  describe('extractPrBodyOverride & CI gates wiring', () => {
+    test('extracts line-anchored overrides from PR body, skips fenced code blocks, and respects env precedence', () => {
+      const body = [
+        'Summary of hotfix.',
+        '```bash',
+        'GOD_FILE_ACCEPTED=server/routes/ignored-example.js:example',
+        '```',
+        '- `GOD_FILE_ACCEPTED="server/routes/big.js:launch hotfix"`',
+        'COMPLEXITY_ACCEPTED=server/routes/a.js:fnA',
+        '- COMPLEXITY_ACCEPTED=server/routes/b.js:fnB',
+        'AI_FENCE_BASELINE_ACCEPTED=',
+      ].join('\n');
+
+      expect(extractPrBodyOverride(body, 'GOD_FILE_ACCEPTED')).toBe('server/routes/big.js:launch hotfix');
+      expect(extractPrBodyOverride(body, 'COMPLEXITY_ACCEPTED')).toBe('server/routes/a.js:fnA,server/routes/b.js:fnB');
+      expect(extractPrBodyOverride(body, 'AI_FENCE_BASELINE_ACCEPTED')).toBe('');
+
+      const fromBody = parseArgs([], { PR_BODY: body });
+      expect(fromBody.godAcceptedRaw).toBe('server/routes/big.js:launch hotfix');
+      expect(fromBody.baselineAccepted).toBe(false);
+
+      const envWins = parseArgs([], { PR_BODY: body, GOD_FILE_ACCEPTED: 'server/routes/env.js:direct', AI_FENCE_BASELINE_ACCEPTED: 'approved' });
+      expect(envWins.godAcceptedRaw).toBe('server/routes/env.js:direct');
+      expect(envWins.baselineAccepted).toBe(true);
+    });
+
+    test('tests.yml gates job runs both AI code fences and changed-function complexity gate on PRs', () => {
+      const yml = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/tests.yml'), 'utf8');
+      const gatesIdx = yml.indexOf('\n  gates:\n');
+      expect(gatesIdx).toBeGreaterThan(-1);
+      const gatesBlock = yml.slice(gatesIdx);
+      expect(gatesBlock).toContain('node scripts/check-ai-fences.js --base "origin/${BASE_REF}" --head HEAD');
+      expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block');
+      expect(gatesBlock).toContain('PR_BODY: ${{ github.event.pull_request.body }}');
     });
   });
 });

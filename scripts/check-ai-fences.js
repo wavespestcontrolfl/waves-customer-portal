@@ -2,7 +2,7 @@
 'use strict';
 // Pre-push AI code fences: god-file growth cap + shrink-only baseline (owner 2026-12-06).
 const { execFileSync } = require('child_process');
-const { AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, countLines, parseNumstatZ, evaluateGodFileGrowth, checkAiFenceBaselineGrowth } = require('./lib/ai-fences');
+const { AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, countLines, parseNumstatZ, extractPrBodyOverride, evaluateGodFileGrowth, checkAiFenceBaselineGrowth } = require('./lib/ai-fences');
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 const gitStrict = (cwd, args, env) => execFileSync('git', args, { cwd, ...GIT_OPTS, ...(env ? { env } : {}) });
@@ -55,13 +55,14 @@ function runAiFenceChecks(opts) {
   return { ok: godViolations.length === 0 && baselineErrors.length === 0, skipped: false, godViolations, godAccepted, baselineErrors };
 }
 
-function parseArgs(argv) {
+function parseArgs(argv, env = process.env) {
+  const prBody = env.PR_BODY || '';
   const opts = {
     baseRef: 'origin/main', headRef: 'HEAD', remoteSha: '', skipGodFile: false,
-    minLines: Number(process.env.GOD_FILE_MIN_LINES || DEFAULT_GOD_FILE_MIN_LINES),
-    maxNetGrowth: Number(process.env.GOD_FILE_NET_CAP || DEFAULT_GOD_FILE_NET_CAP),
-    godAcceptedRaw: process.env.GOD_FILE_ACCEPTED || '',
-    baselineAccepted: Boolean(process.env.AI_FENCE_BASELINE_ACCEPTED),
+    minLines: Number(env.GOD_FILE_MIN_LINES || DEFAULT_GOD_FILE_MIN_LINES),
+    maxNetGrowth: Number(env.GOD_FILE_NET_CAP || DEFAULT_GOD_FILE_NET_CAP),
+    godAcceptedRaw: env.GOD_FILE_ACCEPTED || extractPrBodyOverride(prBody, 'GOD_FILE_ACCEPTED'),
+    baselineAccepted: Boolean(env.AI_FENCE_BASELINE_ACCEPTED || extractPrBodyOverride(prBody, 'AI_FENCE_BASELINE_ACCEPTED')),
   };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--base') opts.baseRef = argv[++i];

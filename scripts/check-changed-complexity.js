@@ -43,11 +43,18 @@ const {
   baseScoreMap, duplicateKeys, assertParsed, classifyViolations, countAnonymous, formatViolation,
   parseAcceptedList, isAcceptedViolation, exceedsLegacyBlockFloor,
 } = require('./lib/changed-complexity');
+const { extractPrBodyOverride } = require('./lib/ai-fences');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-function parseArgs(argv) {
-  const opts = { base: 'origin/main', head: 'HEAD', strict: false, block: false };
+function parseArgs(argv, env = process.env) {
+  const opts = {
+    base: 'origin/main',
+    head: 'HEAD',
+    strict: false,
+    block: false,
+    acceptedRaw: env.COMPLEXITY_ACCEPTED || extractPrBodyOverride(env.PR_BODY, 'COMPLEXITY_ACCEPTED'),
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--base') opts.base = argv[++i];
@@ -175,7 +182,7 @@ async function main() {
 
   return report(fails, warns, linted, opts.strict, {
     block: opts.block,
-    acceptedRaw: process.env.COMPLEXITY_ACCEPTED || '',
+    acceptedRaw: opts.acceptedRaw,
   });
 }
 
