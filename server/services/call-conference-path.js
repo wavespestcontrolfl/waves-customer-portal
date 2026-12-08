@@ -173,6 +173,10 @@ async function claimStart(callSid, { legCount, ringTimeoutSec }) {
   return { claim: row ? 'ended' : 'no_row', state: null };
 }
 
+function isHttp4xx(err) {
+  return err?.status >= 400 && err?.status < 500;
+}
+
 async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wavesLine, callToken }) {
   const api = client();
   const internalCallerId = staffForwardInternalCallerId();
@@ -202,7 +206,7 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
       if (!call && usePassthrough) {
         call = await api.calls.create({ ...params, from: callerFrom, callToken }).catch((err) => {
           // Only an API refusal falls back; a network error may have placed the call already.
-          if (!(err?.status >= 400 && err?.status < 500)) throw err;
+          if (!isHttp4xx(err)) throw err;
           logger.warn(`[conference] caller-ID passthrough refused for leg ${index} (${errorCode(err)}); ringing from the Waves line`);
           return null;
         });
@@ -219,10 +223,12 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
       }
       return call.sid;
     } catch (err) {
-      const ambiguous = Boolean(internalCallerId) && !(err?.status >= 400 && err?.status < 500);
-      if (ambiguous) hasAmbiguous = true;
       logger.error(`[conference] staff leg ${index} not placed for ${masked(callSid)} (${errorCode(err)})`);
-      if (!ambiguous) await stampLeg(callSid, index, { status: 'failed' }).catch(() => {});
+      if (internalCallerId && !isHttp4xx(err)) {
+        hasAmbiguous = true;
+      } else {
+        await stampLeg(callSid, index, { status: 'failed' }).catch(() => {});
+      }
       return null;
     }
   }));
