@@ -180,17 +180,24 @@ async function buildPayBalanceLink(customerIds) {
   };
 }
 
+const { findLatestOpenEstimateForLead, verifyEstimateDeliverable, checkLeadEstimateLinks } = require('./composer-lead-estimate-link');
+
 // The newest OPEN, customer-viewable, pricing-gate-deliverable estimate on
 // the account — resolved WITHOUT minting anything, so a caller can decide
 // whether the link will actually be sent before a permanent short_codes row
-// exists (GH codex #3814 r1 P2). Answers { estimate } or { estimate: null,
-// reason }; buildLatestEstimateLink below is resolve + mint.
-async function findLatestOpenEstimate(customerIds) {
+// exists (GH codex #3814 r1 P2). When `estimateId` is pinned (e.g. from a
+// draft action chip), validate ONLY that estimate and refuse if ineligible.
+async function findLatestOpenEstimate(customerIds, { estimateId = null } = {}) {
   const { isEstimateCustomerViewable } = require('../routes/estimate-public');
-  // Viewability (expiry, linkage-invalidation) is a predicate the query can't
-  // express, and a filter applied AFTER a limit lets newer hidden rows mask an
-  // older estimate the customer can still open (the relay-money.js trap).
-  // Page through until a viewable row is found or the candidates run out.
+  if (estimateId) {
+    const row = await db('estimates')
+      .where({ id: estimateId }).whereIn('customer_id', customerIds)
+      .whereIn('status', OPEN_ESTIMATE_STATUSES).whereNull('archived_at').first();
+    if (!row?.token || !isEstimateCustomerViewable(row)) {
+      return { estimate: null, reason: 'That estimate is no longer open or eligible for this account' };
+    }
+    return verifyEstimateDeliverable(row, 'That estimate has no engine-verified price — re-save it from the estimate tool before linking it');
+  }
   const PAGE = 15;
   let estimate = null;
   for (let offset = 0; ; offset += PAGE) {
@@ -198,10 +205,6 @@ async function findLatestOpenEstimate(customerIds) {
       .whereIn('customer_id', customerIds)
       .whereIn('status', OPEN_ESTIMATE_STATUSES)
       .whereNull('archived_at')
-      // NEWEST open estimate, by creation — viewing activity must not rank:
-      // an old estimate the customer opened yesterday would outrank the
-      // revised one created today, sending stale pricing. A newer estimate
-      // supersedes its siblings regardless of who has looked at what.
       .orderBy('created_at', 'desc')
       .offset(offset)
       .limit(PAGE);
@@ -211,18 +214,7 @@ async function findLatestOpenEstimate(customerIds) {
   if (!estimate?.token) {
     return { estimate: null, reason: 'No open estimate on this account' };
   }
-  // Engine-authoritative pricing gate (#3750, GH codex P1 r22): the composer
-  // link is a customer send like any other. While the gate is on, the newest
-  // open estimate must pass the shared group-aware verdict — an unverified
-  // one yields NO link (never an older estimate's stale pricing) and tells
-  // the operator to re-save it through the engine first.
-  {
-    const { estimateDeliverableUnderGate } = require('./pricing-authority-gate');
-    if (!(await estimateDeliverableUnderGate(db, estimate))) {
-      return { estimate: null, reason: 'The latest open estimate has no engine-verified price — re-save it from the estimate tool before linking it' };
-    }
-  }
-  return { estimate };
+  return verifyEstimateDeliverable(estimate, 'The latest open estimate has no engine-verified price — re-save it from the estimate tool before linking it');
 }
 
 // Mint the customer-facing short link for an estimate findLatestOpenEstimate
@@ -300,8 +292,14 @@ async function appendEstimateAcceptLine(body, estimate, { scheduledServiceId = n
   }
 }
 
-async function buildLatestEstimateLink(customerIds, { purpose = 'composer_insert' } = {}) {
-  const found = await findLatestOpenEstimate(customerIds);
+async function buildLatestEstimateLink(customerIds, { purpose = 'composer_insert', estimateId = null } = {}) {
+  const found = await findLatestOpenEstimate(customerIds, { estimateId });
+  if (!found.estimate) return { url: null, line: '', reason: found.reason };
+  return mintEstimateLink(found.estimate, { purpose });
+}
+
+async function buildLeadEstimateLink(lead, last10, { purpose = 'composer_insert', estimateId = null, rawPhone = null } = {}) {
+  const found = await findLatestOpenEstimateForLead(lead, last10, { estimateId, rawPhone });
   if (!found.estimate) return { url: null, line: '', reason: found.reason };
   return mintEstimateLink(found.estimate, { purpose });
 }
@@ -2278,6 +2276,17 @@ async function linkOwnersInBody(body, conn = db) {
   return { owners, unresolved };
 }
 
+function buildBearerCheckResult(bags, consultationLeadIds) {
+  const out = { ok: true };
+  for (const [key, list] of Object.entries(bags)) {
+    if (list.length) out[key] = list;
+  }
+  if (consultationLeadIds && consultationLeadIds.length === 1) {
+    out.consultationLeadId = consultationLeadIds[0];
+  }
+  return out;
+}
+
 async function bearerLinkSendCheck(body, toLast10, {
   trustedCustomerId, usDestination = true, contractId = null, expectedLeadId = null,
 } = {}) {
@@ -2295,57 +2304,26 @@ async function bearerLinkSendCheck(body, toLast10, {
     contractId,
     expectedLeadId,
   };
-  const cards = [];
-  const contracts = [];
-  const statements = [];
-  const preps = [];
-  const projectReports = [];
-  const moves = [];
+  const bags = { cards: [], contracts: [], statements: [], preps: [], projectReports: [], moves: [] };
   const checks = [
-    () => checkContractLinks(ctx, contracts),
-    () => checkPrepLinks(ctx, preps),
-    () => checkStatementLinks(ctx, statements),
-    () => checkAccountBoundLinks(ctx, projectReports),
-    () => checkMovingLinks(ctx, moves),
-    () => checkCardLinks(ctx, cards),
-    // Pre-push Codex P1: consultation is lead-bound, not account-bound —
-    // checked by destination phone alone (ctx.toLast10), independent of
-    // ctx.trustedCustomerId, so this same check works unmodified from the
-    // lead-only /admin/leads/:id/send-sms route too (see that route).
+    () => checkContractLinks(ctx, bags.contracts),
+    () => checkPrepLinks(ctx, bags.preps),
+    () => checkStatementLinks(ctx, bags.statements),
+    () => checkAccountBoundLinks(ctx, bags.projectReports),
+    () => checkMovingLinks(ctx, bags.moves),
+    () => checkCardLinks(ctx, bags.cards),
     () => checkConsultationLinkSend(body, ctx.toLast10, ctx, ctx.expectedLeadId),
+    () => checkLeadEstimateLinks(ctx, { canonicalPortalToken, linkRuns, refuseSend }),
   ];
   for (const check of checks) {
     const refusal = await check();
     if (refusal) return refusal;
   }
   if (ctx.bearers && !ctx.usDestination) return refuseSend(NON_US_REFUSAL);
-  // One text, one consultation lead (Codex #4709 r20 P2): links for two
-  // leads would leave neither auditable and compete in one message.
   if ((ctx.consultationLeadIds?.length || 0) > 1) {
     return refuseSend('This text has consultation links for more than one lead — keep just one and send again.');
   }
-  const out = {
-    ok: true,
-    ...(cards.length ? { cards } : {}),
-    ...(contracts.length ? { contracts } : {}),
-    ...(statements.length ? { statements } : {}),
-    ...(preps.length ? { preps } : {}),
-    ...(projectReports.length ? { projectReports } : {}),
-    ...(moves.length ? { moves } : {}),
-    // The one lead a validated consultation link belongs to (Codex #4709
-    // r13 P2) — so a pasted link still gets its lead outreach bookkeeping.
-    ...(ctx.consultationLeadIds?.length === 1 ? { consultationLeadId: ctx.consultationLeadIds[0] } : {}),
-  };
-  // Owner rule for EVERY bearer send (GH Codex #3844 r7 + r9 P1s): the text
-  // goes to a phone that may be a customer's, and /sms applies that
-  // customer's consent policy only when it trusts a customer id — with none
-  // (a pasted URL, a direct /sms call, a same-account pair sharing the
-  // number) the send would fall to the unverified-lead policy, whose exact-
-  // phone consent read can miss a differently formatted number and deliver
-  // past a row's sms_enabled=false. Exactly one live row on the number
-  // rides back as `customerId` for /sms to adopt as the trusted customer;
-  // several refuse (never an arbitrary pick — the insert route 409s the
-  // same); none is a non-customer number (a payer's AP phone) and stays a lead.
+  const out = buildBearerCheckResult(bags, ctx.consultationLeadIds);
   if (ctx.bearers && !ctx.trustedCustomerId) {
     const rows = await liveCustomersOnNumber(ctx.toLast10);
     if (rows.length > 1) {
@@ -3322,6 +3300,8 @@ module.exports = {
   buildPayBalanceLink,
   buildLatestEstimateLink,
   findLatestOpenEstimate,
+  findLatestOpenEstimateForLead,
+  buildLeadEstimateLink,
   mintEstimateLink,
   resolveConfirmationEstimate,
   appendEstimateAcceptLine,
