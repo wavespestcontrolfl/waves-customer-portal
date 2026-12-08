@@ -3092,6 +3092,114 @@ describe('suggested from this lawn', () => {
       await suggested();
       expect(standing().getByText('Arena 50 WDG, spot treatment')).toBeTruthy();
     });
+
+    test('checking "Live chinch bug nymphs confirmed" in Apr-Oct sends confirmedChinchNymphs=1 to context and guide refreshes and surfaces Suprado', async () => {
+      const P_SUPRADO = '00000000-0000-4000-8000-000000000099';
+      const SUPRADO_ITEM = { ...ARENA_ITEM, productId: P_SUPRADO, name: 'Suprado Insecticide' };
+      const SUPRADO_NOTE = 'Arena and Atticus yearly limits reached; Suprado is used in its place.';
+      const cappedChinch = { item: null, note: BOTH_NOTE, rungIds: [...RUNGS, P_SUPRADO] };
+      const supradoChinch = { item: SUPRADO_ITEM, note: SUPRADO_NOTE, rungIds: [...RUNGS, P_SUPRADO] };
+      const baseCtx = guideContext({}, cappedChinch);
+      const confirmedCtx = guideContext({}, supradoChinch);
+      const baseReq = makeRequest({ ctx: baseCtx });
+      const req = vi.fn((path, opts) => {
+        if (path.includes('/lawn-fast/context') && path.includes('confirmedChinchNymphs=1')) {
+          requests.push({ path, method: opts?.method || 'GET' });
+          return Promise.resolve(confirmedCtx);
+        }
+        if (path.includes('/lawn-fast/treatment-guide')) {
+          requests.push({ path, method: opts?.method || 'GET' });
+          const chinch = path.includes('confirmedChinchNymphs=1') ? supradoChinch : cappedChinch;
+          return Promise.resolve({ enabled: true, v: 1, assessmentId: 'assessment-1', cards: [], weedMix: WEED_MIX, chinch });
+        }
+        return baseReq(path, opts);
+      });
+      await openSheet({ request: req, props: { catalog: [...GUIDE_CATALOG, { id: P_SUPRADO, name: 'Suprado Insecticide', category: 'insecticide', rate_unit: 'fl oz' }] } });
+      await analyze();
+      await suggested();
+      expect(standing().getByText(BOTH_NOTE)).toBeTruthy();
+      expect(requests.some((r) => r.path.includes('confirmedChinchNymphs=1'))).toBe(false);
+
+      fireEvent.click(standing().getByLabelText('Live chinch bug nymphs confirmed'));
+      await waitFor(() => expect(standing().getByText(`Suprado Insecticide, spot treatment · ${SUPRADO_NOTE}`)).toBeTruthy());
+      expect(requests.some((r) => r.path.includes('/lawn-fast/context') && r.path.includes('confirmedChinchNymphs=1'))).toBe(true);
+      expect(requests.some((r) => r.path.includes('/lawn-fast/treatment-guide') && r.path.includes('confirmedChinchNymphs=1'))).toBe(true);
+    });
+
+    test('unchecking nymph confirmation immediately withdraws Suprado while pending and does not retain it on failed refresh', async () => {
+      const P_SUPRADO = '00000000-0000-4000-8000-000000000099';
+      const SUPRADO_ITEM = { ...ARENA_ITEM, productId: P_SUPRADO, name: 'Suprado Insecticide' };
+      const SUPRADO_NOTE = 'Arena and Atticus yearly limits reached; Suprado is used in its place.';
+      const cappedChinch = { item: null, note: BOTH_NOTE, rungIds: [...RUNGS, P_SUPRADO] };
+      const supradoChinch = { item: SUPRADO_ITEM, note: SUPRADO_NOTE, rungIds: [...RUNGS, P_SUPRADO] };
+      const supradoCard = { kind: 'chinch', title: 'Chinch bugs', finding: 'Damage seen', check: 'Check the edge', actionLabel: 'Add Suprado', dismissLabel: 'Nothing found', productIds: [P_SUPRADO], items: [SUPRADO_ITEM] };
+      const baseCtx = guideContext({}, cappedChinch);
+      const confirmedCtx = guideContext({}, supradoChinch);
+      const baseReq = makeRequest({ ctx: baseCtx });
+      let rejectUnconfirmedGuide = null;
+      let rejectUnconfirmedCtx = null;
+      let unchecking = false;
+      const req = vi.fn((path, opts) => {
+        if (path.includes('/lawn-fast/context')) {
+          requests.push({ path, method: opts?.method || 'GET' });
+          if (path.includes('confirmedChinchNymphs=1')) return Promise.resolve(confirmedCtx);
+          if (unchecking) return new Promise((_, reject) => { rejectUnconfirmedCtx = reject; });
+          return Promise.resolve(baseCtx);
+        }
+        if (path.includes('/lawn-fast/treatment-guide')) {
+          requests.push({ path, method: opts?.method || 'GET' });
+          if (path.includes('confirmedChinchNymphs=1')) {
+            return Promise.resolve({ enabled: true, v: 1, assessmentId: 'assessment-1', cards: [supradoCard], weedMix: WEED_MIX, chinch: supradoChinch });
+          }
+          if (unchecking) return new Promise((_, reject) => { rejectUnconfirmedGuide = reject; });
+          return Promise.resolve({ enabled: true, v: 1, assessmentId: 'assessment-1', cards: [], weedMix: WEED_MIX, chinch: cappedChinch });
+        }
+        return baseReq(path, opts);
+      });
+      await openSheet({ request: req, props: { catalog: [...GUIDE_CATALOG, { id: P_SUPRADO, name: 'Suprado Insecticide', category: 'insecticide', rate_unit: 'fl oz' }] } });
+      await analyze();
+      await suggested();
+      expect(standing().getByText(BOTH_NOTE)).toBeTruthy();
+
+      fireEvent.click(standing().getByLabelText('Live chinch bug nymphs confirmed'));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Add Suprado' })).toBeTruthy());
+
+      // Trigger a place-limit refusal so refreshKey > 0 before withdrawing nymph confirmation.
+      const guidesBeforeRefusal = requests.filter((r) => r.path.includes('/lawn-fast/treatment-guide')).length;
+      completeErrors.push(Object.assign(new Error('Limit reached'), {
+        status: 400,
+        code: 'lawn_place_limit',
+        details: { productId: P_SUPRADO, place: 'front_lawn', error: 'Limit reached' },
+      }));
+      await waitFor(() => expect(completeButton().disabled).toBe(false));
+      await submit();
+      await waitFor(() => expect(requests.filter((r) => r.path.includes('/lawn-fast/treatment-guide')).length).toBeGreaterThan(guidesBeforeRefusal));
+      expect(screen.getByRole('button', { name: 'Add Suprado' })).toBeTruthy();
+
+      // Uncheck while both refresh requests stay pending: Suprado must disappear immediately.
+      unchecking = true;
+      fireEvent.click(screen.getByLabelText('Live chinch bug nymphs confirmed'));
+      expect(screen.queryByRole('button', { name: 'Add Suprado' })).toBeNull();
+      expect(standing().queryByRole('button', { name: 'Add chinch bug treatment' })).toBeNull();
+
+      // Even after a place-limit refresh (refreshKey > 0), failing both unconfirmed refresh requests must not retain Suprado.
+      rejectUnconfirmedGuide(new Error('network down'));
+      rejectUnconfirmedCtx(new Error('network down'));
+      await waitFor(() => expect(standing().getByText(BOTH_NOTE)).toBeTruthy());
+      expect(screen.queryByRole('button', { name: 'Add Suprado' })).toBeNull();
+      expect(standing().queryByRole('button', { name: 'Add chinch bug treatment' })).toBeNull();
+    });
+
+    test('outside Apr-Oct (January), the "Live chinch bug nymphs confirmed" checkbox is not shown', async () => {
+      const janCtx = guideContext({
+        plannedProducts: { source: 'plan', items: [PLANNED[0]], addOns: ADD_ONS, month: 1, weedMix: WEED_MIX, guidedProductIds: [P_ART, P_ACE, P_DISP], chinch: { item: ARENA_ITEM, note: null, rungIds: RUNGS } },
+      });
+      answer([], WEED_MIX, { chinch: { item: ARENA_ITEM, note: null, rungIds: RUNGS } });
+      await open(janCtx);
+      await analyze();
+      await suggested();
+      expect(screen.queryByLabelText('Live chinch bug nymphs confirmed')).toBeNull();
+    });
   });
 
   test('a visit whose plan is not eligible (no add-ons, no chinch offer) shows no standing entry, before or after Confirm', async () => {

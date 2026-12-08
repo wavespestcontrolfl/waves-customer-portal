@@ -8,6 +8,7 @@
 // - quickAmountsForUnit: unit-appropriate 1-tap preset amounts (zero keypad typing)
 import React, { useEffect, useRef, useState } from 'react';
 import { formatETDateOnly } from '../../lib/timezone';
+import { wrapUpComposerSummary, wrapUpExpandLabel } from '../../lib/visit-followup-composer';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import FastCompleteWrapUp from './FastCompleteWrapUp';
 import { Chip } from './FastCompleteParts';
@@ -496,11 +497,12 @@ export function CollapsibleWrapUp({ wrapUp, enabled = true }) {
   }, [alertOpen]);
   if (!wrapUp?.enabled) return null;
   if (!enabled) return <FastCompleteWrapUp wrapUp={wrapUp} />;
-  const { choice, nextVisit, willReview } = wrapUp.view;
+  const { choice, nextVisit, willReview, composerMeta } = wrapUp.view;
   const nextDate = nextVisit?.date ? formatETDateOnly(nextVisit.date, { month: 'short', day: 'numeric' }) : '';
   const summary = [
     choice.sendSms ? 'SMS ON' : 'SMS OFF',
     willReview ? 'Review ON' : 'Review OFF',
+    ...wrapUpComposerSummary(wrapUp.view),
     nextDate ? `Next: ${nextDate}` : '',
   ].filter(Boolean).join(' · ');
 
@@ -524,7 +526,7 @@ export function CollapsibleWrapUp({ wrapUp, enabled = true }) {
         <span className="tech-visit-muted">{summary}</span>
       </div>
       <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded="false" onClick={() => setOpen(true)}>
-        Edit wrap-up
+        {wrapUpExpandLabel(composerMeta)}
       </Button>
     </section>
   );

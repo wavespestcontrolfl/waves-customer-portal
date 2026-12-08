@@ -592,12 +592,18 @@ async function loadWeedMix({ addOns, svc, plan, knex, readFailures }) {
 // month's own add-on when the plan holds the product, else built from the program's staged row
 // (an off-plan product the sheet records like any catalog product the technician adds), and only
 // while the plan is eligible for the visit (the same rule the add-ons are built behind).
-async function loadChinch({ loaded, sheet, svc, knex, readFailures }) {
+// Explicit structured confirmation for this visit only (never regex-inferred from prose notes,
+// which can contain negated or historical mentions like "no chinch nymphs found").
+function confirmedChinchNymphsFrom({ confirmedChinchNymphs } = {}) {
+  return confirmedChinchNymphs === true;
+}
+
+async function loadChinch({ loaded, sheet, svc, knex, readFailures, confirmedChinchNymphs }) {
   // Only where the plan offers anything for this visit: an ineligible plan (no program applies, the
   // profile does not match the property, the protocol is not the visit's) offers no chinch product.
   if (!featureGates.lawnTreatmentGuideLive() || !loaded.eligible) return {};
   try {
-    const chinch = await chinchOffer({ svc, structured: loaded.plan?.protocol?.structured, sheetAddOns: sheet.addOns, knex, places: await limitPlaces(svc, knex) });
+    const chinch = await chinchOffer({ svc, structured: loaded.plan?.protocol?.structured, sheetAddOns: sheet.addOns, knex, places: await limitPlaces(svc, knex), confirmedChinchNymphs });
     return chinch ? { chinch } : {};
   } catch (err) {
     logger.warn(`[lawn-fast] chinch product unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
@@ -681,9 +687,9 @@ async function troubleTypeIdsFor(svc, knex = db) {
   };
 }
 
-async function chinchOffer({ svc, structured, sheetAddOns, knex, places = null }) {
+async function chinchOffer({ svc, structured, sheetAddOns, knex, places = null, confirmedChinchNymphs }) {
   const guide = require('./lawn-treatment-guide');
-  const found = await guide.resolveChinch({ svc, structured, knex, places });
+  const found = await guide.resolveChinch({ svc, structured, knex, places, confirmedChinchNymphs: confirmedChinchNymphs === true });
   if (!found) return null;
   // One item per product, however many places offer it.
   const items = new Map();
@@ -896,7 +902,7 @@ async function sheetPlanned({ plan, items, addOns }, knex) {
  * than a loaded plan: the tech adds what they applied. Nothing here blocks
  * opening the sheet.
  */
-async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoScout) {
+async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoScout, confirmedChinchNymphs) {
   const empty = (unavailable = null) => ({ source: null, items: [], addOns: [], unavailable });
   if (visitType === 'unknown') return empty('billing_mode_lookup_failed');
   // buildPlanForService keys the program off the CUSTOMER (tier / billing mode),
@@ -908,7 +914,7 @@ async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoSc
     if (!loaded) return empty();
     const sheet = await sheetPlanned(loaded, knex);
     const weed = await loadWeedMix({ addOns: loaded.addOns, svc, plan: loaded.plan, knex, readFailures });
-    const chinch = await loadChinch({ loaded, sheet, svc, knex, readFailures });
+    const chinch = await loadChinch({ loaded, sheet, svc, knex, readFailures, confirmedChinchNymphs });
     const holds = await fungicideHolds({ svc, knex });
     const guided = readFailures.has('treatment_guide') ? {} : guidedProductIds(loaded, sheet, holds);
     const heldContext = await group11HeldContext({ loaded, sheet, svc, knex, holds });
@@ -1070,7 +1076,7 @@ async function fullFormOutcome(knex, svc, reason) {
   return mixOffered ? { reason: 'bermuda_removal', needsFullForm: BERMUDA_FULL_FORM_REASON } : null;
 }
 
-async function buildLawnFastContext(serviceId, { knex = db, technicianId = null, productIds, sodAware, tetrinoScout } = {}) {
+async function buildLawnFastContext(serviceId, { knex = db, technicianId = null, productIds, sodAware, tetrinoScout, confirmedChinchNymphs } = {}) {
   const base = await resolveLawnFastEligibility(serviceId, knex);
   if (!base.ok) return { ok: false, reason: base.reason };
   const { svc, profile, reason, visitType, readFailures } = base;
@@ -1085,7 +1091,8 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
   const { assessmentRow, assessmentReadFailed, assessmentUnusable } = await loadAssessmentState(svc, knex, readFailures);
   const photos = assessmentRow ? await loadAssessmentPhotos(assessmentRow.id, knex, readFailures) : null;
   const typed = !!profile.findingsType;
-  const { unavailable: plannedProductsUnavailable, troubleSeed, ...plannedProducts } = await loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoScout);
+  const chinchNymphs = confirmedChinchNymphsFrom({ confirmedChinchNymphs, tetrinoScout, assessment: assessmentRow });
+  const { unavailable: plannedProductsUnavailable, troubleSeed, ...plannedProducts } = await loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoScout, chinchNymphs);
   const turfHeightCapture = typed ? false : await loadTurfHeightCapture(technicianId, knex, readFailures);
   const reCheck = await loadReCheckNote(svc, knex);
   // The visit's new-sod holds, for a sod-aware sheet only (lawn-sod-sheet.js: `sodContextParts`).
@@ -1264,7 +1271,7 @@ async function fungicideHolds({ svc, knex }) {
  * not_found, not_eligible, not_confirmed, not_usable. A plan or limit read that fails throws (a 500:
  * the sheet then shows no cards and works as before).
  */
-async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, productIds = null }) {
+async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, productIds = null, confirmedChinchNymphs }) {
   if (!featureGates.lawnTreatmentGuideLive()) return { ok: false, reason: 'disabled' };
   if (!isUuid(assessmentId)) return { ok: false, reason: 'invalid_assessment' };
   const base = await resolveLawnFastEligibility(serviceId, knex);
@@ -1295,9 +1302,10 @@ async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, pro
   if (readFailures.has('weed_mix')) throw new Error('weed mix unavailable');
   const candidates = loaded.addOns.map((raw, i) => ({ raw, item: sheet.addOns[i] }));
   const { takeAllMapped, successiveHeld } = await fungicideHolds({ svc, knex });
+  const chinchNymphs = confirmedChinchNymphsFrom({ confirmedChinchNymphs, assessment });
   const [offers, chinch] = await Promise.all([
     guide.addOnOffers({ candidates, rows, svc, knex, places: await limitPlaces(svc, knex), takeAllMapped, successiveHeld }),
-    loaded.eligible ? chinchOffer({ svc, structured, sheetAddOns: sheet.addOns, knex, places: await limitPlaces(svc, knex) }) : null,
+    loaded.eligible ? chinchOffer({ svc, structured, sheetAddOns: sheet.addOns, knex, places: await limitPlaces(svc, knex), confirmedChinchNymphs: chinchNymphs }) : null,
   ]);
   // A read that throws fails the request (the sheet then follows the context's decisions); only a
   // missing run row, which a legacy assessment legitimately has, reads as no run.
@@ -1617,6 +1625,8 @@ module.exports = {
   buildLawnFastContext,
   buildLawnFastWateringPreview,
   buildLawnTreatmentGuide,
+  confirmedChinchNymphsFrom,
+  chinchOffer,
   prepareLawnRecommendations,
   takeAllMappedOn,
   group11PassOver,

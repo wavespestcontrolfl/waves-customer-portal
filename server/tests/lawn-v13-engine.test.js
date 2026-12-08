@@ -319,7 +319,8 @@ const F10_22 = decemberMigration.NEW_NAME;
 const F44_0_0 = aprilPolymerMigration.NEW_NAME;
 // The house bifenthrin since owner ruling 2026-11-18 (migration 20261119010000 links the staged Talak rows to it); Talak stays a catalog row.
 const HOUSE_BIFENTHRIN = 'LESCO Crosscheck Plus';
-const CATALOG_NAMES = [...Object.values(migration.NAMES), BLINDSIDE, DIMENSION_18, STONEWALL_18, F10_22, F44_0_0, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, HOUSE_BIFENTHRIN];
+const fungicidePestsMigration = require('../models/migrations/20261208130000_lawn_v13_fungicide_and_2026_pests');
+const CATALOG_NAMES = [...Object.values(migration.NAMES), BLINDSIDE, DIMENSION_18, STONEWALL_18, F10_22, F44_0_0, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, HOUSE_BIFENTHRIN, fungicidePestsMigration.NAMES.SUPRADO];
 const DECOYS = ['Dylox 420 SL T&O Insecticide', 'LESCO 24-2-11 with PolyPlus OPTI', 'Talstar P', 'Prodiamine 65 WDG', 'Acelepryn Xtra', 'Celsius WG Herbicide Pack', 'Velista Pro Kit', 'Three-Way Herbicide'];
 function buildCatalog(price) {
   // price(name) -> { cost_per_unit, needs_pricing }
@@ -1058,7 +1059,7 @@ describe('chinch count line and sugarcane mosaic virus line (owner 2026-10-22)',
 });
 
 describe('nematode lab note (owner 2026-11-01, YouTube lawn-problems read, change 3)', () => {
-  const NEMATODE = 'Plant-parasitic nematodes: when a lawn keeps thinning, with short, stubby roots and no chinch bugs, and its soil test (above) found nothing to act on, the office sends one soil-and-root sample to the UF/IFAS Nematode Assay Lab at Waves\' own cost, taken the way the lab\'s turf form says. One sample per lawn, once. Nothing is sold for nematodes (UF/IFAS: home lawns have no reliable nematode control). Lab reports are not sent to customers unless the owner says so.';
+  const NEMATODE = "Plant-parasitic nematodes: when a lawn keeps thinning, with short, stubby roots and no chinch bugs, and its soil test (above) found nothing to act on, the office sends one soil-and-root sample to the UF/IFAS Nematode Assay Lab at Waves' own cost, taken the way the lab's turf form says. One sample per lawn, once. After UF/IFAS Nematode Assay Lab confirms damaging counts, Indemnify (fluopyram; sting and root-knot) or Nimitz Pro G (fluensulfone; sting and lance) are UF/IFAS-confirmed lab-gated options quoted separately by the office; never sell or apply nematicides without a lab assay. Lab reports are not sent to customers unless the owner says so.";
 
   test.each(V13_GRASSES)('%s: one nematode note, right after the soil-test note it waits on', (grass) => {
     const notes = v13[grass].notes;

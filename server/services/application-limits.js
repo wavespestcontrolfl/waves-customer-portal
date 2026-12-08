@@ -100,6 +100,14 @@ function assertRollingIsCountOnly(entries) {
 }
 assertRollingIsCountOnly(V13_COUNT_CAPS);
 
+function v13AmountWindow(limit, ctx, windowFor) {
+  if (limit.year_window === ROLLING_365) {
+    const win = windowFor(etCalendarDayOf(ctx.proposedDate), ROLLING_365);
+    return { start: win.start, phrase: 'applications in the last 365 days' };
+  }
+  return { start: ctx.yearStart, phrase: "this year's applications" };
+}
+
 const pct = (share) => Math.round(share * 1000) / 10;
 const capUnitOf = (limitUnit) => String(limitUnit || '').split('/')[0].trim();
 // A recorded rate is per 1,000 sq ft in its own unit; ONLY that basis converts here
@@ -543,7 +551,7 @@ class ApplicationLimitChecker {
   // unless the product's v13 cap entry says `yearWindow: 'rolling365'` (see ROLLING_365). Gate off: the calendar year.
   async countWindow(database, product, day) {
     const entry = await v13CapEntryFor(database, product.id, product.name);
-    return this.windowFor(etCalendarDayOf(day), entry && entry.yearWindow);
+    return this.windowFor(etCalendarDayOf(day), entry && (entry.yearWindow || entry.annualAmount?.yearWindow));
   }
 
   // The same window for a reader that has a product NAME and no product row (the portal's Celsius count): the cap entry of that name
@@ -639,10 +647,11 @@ class ApplicationLimitChecker {
   // at the cap row's fallback rate), plus the application being planned. Per 1,000 sq ft of the treated
   // area, as the shared active-ingredient cap reads it: a spot is its recorded rate, not scaled to its area.
   async evaluateV13AmountCap(limit, product, ctx, database = db) {
+    const win = v13AmountWindow(limit, ctx, (d, w) => this.windowFor(d, w));
     const query = amountHistoryProducts(database('property_application_history as pah')
       .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
       .where('pah.customer_id', ctx.customerId), database, product, limit)
-      .where('pah.application_date', '>=', ctx.yearStart)
+      .where('pah.application_date', '>=', win.start)
       .where('pah.application_date', '<=', etCalendarDayOf(ctx.proposedDate))
       .whereNull('pah.retracted_at')
       .select('pah.application_rate', 'pah.rate_unit', 'pah.quantity_applied', 'pah.quantity_unit', 'pah.area_treated_sqft',
@@ -673,7 +682,7 @@ class ApplicationLimitChecker {
     const adds = rowShare ? rowShare.share : (dose != null ? dose / cap : ((ctx.proposed || ctx.proposal) ? Number(limit.fallback_rate) / cap : 0));
     const total = used + adds;
     const detail = estimated ? ` (${estimated} earlier application${estimated === 1 ? '' : 's'} sized at the standard rate)` : '';
-    const label = `${product.name}: this year's applications on the lawn total ${pct(used)}% of the yearly label amount (${limit.limit_value} ${capUnitOf(limit.limit_unit)} per 1,000 sq ft)`;
+    const label = `${product.name}: ${win.phrase} on the lawn total ${pct(used)}% of the yearly label amount (${limit.limit_value} ${capUnitOf(limit.limit_unit)} per 1,000 sq ft)`;
     const withThis = adds ? `; this application brings it to ${pct(total)}%` : '';
     if (used >= 1 - 1e-9 || total > 1 + 1e-9) {
       return { violated: true, message: `${label}${withThis} — ${used >= 1 - 1e-9 ? 'LIMIT REACHED' : 'THIS APPLICATION WOULD EXCEED IT'}${detail}.`, current: pct(used), max: 100, amountUsed };
@@ -904,10 +913,37 @@ class ApplicationLimitChecker {
     return { type: 'annual_max_apps', message: `${product.name}: ${used}/${max} other applications in ${year} — LIMIT REACHED.`, current: used, max };
   }
 
-  // The yearly amount: every other application of the product in the calendar year of the date (before and
-  // after it) plus this visit's own recorded ones must fit the cap. A visit with no ledger rows of its own
-  // adds nothing (only the others filling the cap is flagged), as the count audit does.
+  async auditRollingAmount(database, customerId, product, day, limit, opts = {}) {
+    const start = shiftDay(day, 1 - ROLLING_DAYS);
+    const end = shiftDay(day, ROLLING_DAYS - 1);
+    const rangeRows = (query) => amountHistoryProducts(query.where({ 'pah.customer_id': customerId }), database, product, limit).whereNull('pah.retracted_at')
+      .where('pah.application_date', '>=', start).where('pah.application_date', '<=', end)
+      .select('pah.application_date', 'pah.application_rate', 'pah.rate_unit', 'pah.quantity_applied', 'pah.quantity_unit', 'pah.area_treated_sqft', 'pah.property_id', 'pah.service_record_id',
+        'pc.default_rate_per_1000', 'pc.rate_unit as catalog_rate_unit');
+    const base = () => database('property_application_history as pah').leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id');
+    const others = await scopeHistoryToTreatment(rangeRows(base()), database, opts, 'pah');
+    const own = opts.excludeScheduledServiceId
+      ? await scopeHistoryToTreatment(rangeRows(base()), database, { propertyId: opts.propertyId, place: opts.place }, 'pah')
+        .whereIn('pah.service_record_id', database('service_records').where({ scheduled_service_id: opts.excludeScheduledServiceId }).select('id'))
+      : [];
+    let worstUsed = 0;
+    let worstTotal = 0;
+    for (const set of windowsAround(dated(others), day)) {
+      const slice = set.map((item) => item.row);
+      const { share: used } = await this.lawnAmountShare(database, slice, limit, { propertyId: opts.propertyId });
+      const { share: total } = await this.lawnAmountShare(database, [...slice, ...own], limit, { propertyId: opts.propertyId });
+      if (used > worstUsed) worstUsed = used;
+      if (total > worstTotal) worstTotal = total;
+    }
+    if (worstTotal <= 1 + 1e-9 && worstUsed < 1 - 1e-9) return null;
+    return { type: 'annual_max_rate', message: `${product.name}: ${pct(worstTotal)}% of the yearly label amount within 365 days of ${day} — LIMIT EXCEEDED.`, current: pct(worstTotal), max: 100 };
+  }
+
+  // The yearly amount: every other application of the product in the calendar year of the date (or any rolling 365-day
+  // window containing the date when limit.year_window === 'rolling365') plus this visit's own recorded ones must fit
+  // the cap. A visit with no ledger rows of its own adds nothing (only the others filling the cap is flagged).
   async auditAmount(database, customerId, product, day, limit, opts = {}) {
+    if (limit.year_window === ROLLING_365) return this.auditRollingAmount(database, customerId, product, day, limit, opts);
     const year = day.slice(0, 4);
     const yearRows = (query) => amountHistoryProducts(query.where({ 'pah.customer_id': customerId }), database, product, limit).whereNull('pah.retracted_at')
       .where('pah.application_date', '>=', `${year}-01-01`).where('pah.application_date', '<=', `${year}-12-31`)

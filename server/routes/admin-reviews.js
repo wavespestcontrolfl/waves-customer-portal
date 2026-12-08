@@ -171,6 +171,7 @@ router.get('/send-time-preview', adminAuthenticate, requireTechOrAdmin, technici
     if (require('../config/feature-gates').reviewLateCloseAskLive() && serviceId) {
       visitKeys.lateCloseAskKept = await require('../services/review-visit-day').lateCloseAskKeptForVisit(serviceId);
     }
+    Object.assign(visitKeys, await require('../services/post-visit-followup').previewComposerContext({ serviceId, isAdmin: !isTechnicianRequest(req) }));
     res.json({
       ...visitKeys,
       at: at.toISOString(),

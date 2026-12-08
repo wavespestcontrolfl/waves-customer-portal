@@ -392,6 +392,7 @@ describe('the month bullets cover every v13 line', () => {
       };
       expect(categoryOf('LESCO 44-0-0')).toBe('Fertilizer and nutrition');
       expect(categoryOf('Headway Fungicide')).toBe('Disease control');
+      expect(categoryOf('Suprado Insecticide')).toBe('Insect control');
       expect(categoryOf('Advion Insect Granule')).toBe('Insect control');
       expect(categoryOf('Topchoice Granular Insecticide')).toBe('Insect control');
     });

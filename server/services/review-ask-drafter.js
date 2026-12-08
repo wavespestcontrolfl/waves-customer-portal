@@ -2085,10 +2085,11 @@ function safeDay0Topic({ serviceType = null, observations = [] } = {}) {
   for (const raw of Array.isArray(observations) ? observations : []) {
     const text = String(raw || "").trim();
     if (!text || DAY0_OBS_NEGATED_RE.test(text) || /\btermite\b/i.test(text)) continue;
+    let remaining = text;
     for (const [re, phrase] of DAY0_OBS_PEST_TOPICS) {
-      if (re.test(text)) {
+      if (re.test(remaining)) {
         found.add(phrase);
-        break;
+        remaining = remaining.replace(new RegExp(re.source, "gi"), " ");
       }
     }
   }

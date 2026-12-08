@@ -14,13 +14,14 @@ const everything = (grass) => JSON.stringify(v13[grass]);
 const lines = (text) => String(text || '').split('\n').filter(Boolean);
 
 describe('recipe text', () => {
-  test.each(TRACKS)('%s: Dismiss is retired and the jug note replaces it', (grass) => {
+  test.each(TRACKS)('%s: Dismiss 64 oz is active March through November as pure Group 14 rotation for ALS-resistant kyllinga', (grass) => {
     const track = v13[grass];
-    for (const v of track.visits) expect({ month: v.month, dismiss: /dismiss/i.test(v.primary + v.secondary + v.notes) }).toEqual({ month: v.month, dismiss: false });
-    // The 24-hour hold rides on the jug note (owner 2026-10-09: every post-emergent herbicide holds 24 hours).
-    const note = 'Dismiss: use up the jug on green kyllinga under 85°F, no rain or irrigation for 24 hours after (owner 2026-10-09: every post-emergent herbicide holds 24 hours); do not reorder.';
-    expect(track.safety_rules).toContain(note);
-    expect(track.notes.some((line) => line.endsWith(note))).toBe(true);
+    const activeMonths = new Set(['Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov']);
+    for (const v of track.visits) expect({ month: v.month, dismiss: /Dismiss 64 oz/i.test(v.secondary) }).toEqual({ month: v.month, dismiss: activeMonths.has(v.month) });
+    // The 24-hour hold rides on the Dismiss note (owner 2026-10-09: every post-emergent herbicide holds 24 hours; 2026-12-07 reversed do-not-reorder).
+    expect(track.safety_rules.some((line) => line.startsWith('Dismiss 64 oz (sulfentrazone, pure Group 14):') && line.includes('24 hours'))).toBe(true);
+    expect(track.notes.some((line) => line.includes('Dismiss 64 oz (sulfentrazone, pure Group 14;') && line.includes('ALS-resistant green kyllinga'))).toBe(true);
+    expect(everything(grass)).not.toMatch(/do not reorder/i);
     expect(everything(grass)).not.toMatch(/November to March/);
   });
 

@@ -546,6 +546,7 @@ jobs:
             tests/lawn-v13-fire-ant-granule-followup.db.test.js \
             tests/lawn-v13-fire-ant-granule-guard.db.test.js \
             tests/lawn-v13-fire-ant-granule.db.test.js \
+            tests/lawn-v13-fungicide-and-2026-pests.db.test.js \
             tests/lawn-v13-matrix-adds-fixes.db.test.js \
             tests/lawn-v13-matrix-adds-round2.db.test.js \
             tests/lawn-v13-matrix-adds-round3.db.test.js \

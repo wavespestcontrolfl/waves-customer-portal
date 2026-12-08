@@ -24681,7 +24681,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1933,
+        "line": 2303,
         "handler": "handleSend"
       },
       "operation": {
@@ -24690,7 +24690,7 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "e4kbXuteGZnR3yRQMuFnf6Va81tcpsvkfnbq4_2RWYg",
+      "reviewedFingerprint": "wDQkgpBnNRAt2gxknWURJGbL6I2OxwzupFfqe-Kqh0g",
       "tools": [
         "approve_agent_review_draft",
         "revise_agent_review_draft"
@@ -43721,6 +43721,26 @@
       "exception": {
         "review": "PR #9297 (2026-12-04): admin-only ScheduleBlockModal GET/POST/DELETE /api/admin/schedule/blocks for mid-day staff time blocks and phone push/bell reminders.",
         "reason": "Dedicated Admin -> Schedule modal for staff personal time blocks and phone push alerts; Intelligence Bar write-tool exposure is intentionally out of scope for this PR."
+      }
+    },
+    {
+      "id": "a182703b9707bff8dd5bb40d",
+      "module": "SmsInboxTriageControls.jsx",
+      "ui": {
+        "file": "client/src/components/admin/SmsInboxTriageControls.jsx",
+        "line": 130,
+        "handler": "useSmsInboxTriage"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/communications/conversations/triage",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "5bBZndfqRh9AGxEcetFrM7oqOyw2JlVCCKzR94MUv9g",
+      "exception": {
+        "review": "SMS Inbox Needs-Reply & auto-clear on reply (owner 2026-12-07); sms-inbox-triage.test.js + sms-inbox-order.test.js",
+        "reason": "Inbox 1-tap Done and Keep on top buttons (POST /admin/communications/conversations/triage): updates staff inbox triage state and read markers only; no customer contact. No Intelligence Bar parity is claimed."
       }
     }
   ],

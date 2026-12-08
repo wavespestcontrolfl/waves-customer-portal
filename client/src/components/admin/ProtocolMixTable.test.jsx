@@ -75,5 +75,8 @@ describe("ProtocolMixTable approved generic display", () => {
       rest: " — caterpillars, recheck in 7 days",
     });
     expect(splitProtocolStepProduct("Walk the lawn and scout for insects")).toBeNull();
+    // Apr/Oct Headway backpack Take-All steps must never render "(or AzProp Select)" (EPA 89442-41 handheld cap).
+    expect(splitProtocolStepProduct("Headway Fungicide — mapped take-all areas, second spring application, 3 fl oz per 1,000 sq ft in 5 gal of water, 30 days after the first application (UF FAWN / GreenCast 2-inch soil temp 80 to 86 F)")).toBeNull();
+    expect(splitProtocolStepProduct("Headway Fungicide — mapped take-all areas, second fall application, 3 fl oz per 1,000 sq ft in 5 gal of water, 30 days after the first application (UF FAWN / GreenCast 2-inch soil temp 80 to 86 F)")).toBeNull();
   });
 });
