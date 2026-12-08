@@ -84,19 +84,24 @@ describe('sms-rich-drafter', () => {
       estimates: [{ id: 'e2', slug: 'EST-2026-9004', status: 'sent', services: ['Ants'], priceAllowed: true, onetimeTotal: 185 }],
     });
     expect(validateRichSmsDraft('Your next treatment costs $130.00.', billingCtx).violations).toContain('ungrounded_dollar_amount');
-    // Verbatim canonical billing sentence IS allowed
+    // Verbatim canonical billing sentence IS allowed (and off-target invoice copy is rejected)
     expect(validateRichSmsDraft('Hi, this is Waves. Your account balance is $130.00.', billingCtx).ok).toBe(true);
-    // Applicable sent one-time quote price IS allowed
-    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.', billingCtx).ok).toBe(true);
-    // Cent precision: $185 quote MUST reject $185.99; $185.50 quote accepts $185.50 and rejects $185
+    const offTargetCtx = baseCtx({
+      inboundText: 'Did invoice WPC-100 get paid?',
+      fullInboundTexts: ['Did invoice WPC-100 get paid?'],
+      paymentSentences: [{ kind: 'invoice_paid', text: 'Invoice WPC-200 for $130.00 is paid.' }],
+    });
+    expect(validateRichSmsDraft('Hi, this is Waves. Invoice WPC-200 for $130.00 is paid.', offTargetCtx).violations).toContain('ungrounded_dollar_amount');
+    // Verbatim canonical one-time estimate sentence IS allowed; altered billing terms, wrong cents, wrong slug, or free-form pricing FAIL
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9004 for Ants is $185.00.', billingCtx).ok).toBe(true);
+    expect(validateRichSmsDraft('Hi, this is Waves. Your pest quote is $185 per week.', billingCtx).violations).toContain('ungrounded_dollar_amount');
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.99.', billingCtx).violations).toContain('ungrounded_dollar_amount');
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time mosquito quote is $185.00.', billingCtx).violations).toContain('ungrounded_dollar_amount');
     const centsCtx = baseCtx({
       estimates: [{ id: 'e3', slug: 'EST-2026-9005', status: 'sent', services: ['Ants'], priceAllowed: true, onetimeTotal: 185.5 }],
     });
-    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.50.', centsCtx).ok).toBe(true);
-    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.', centsCtx).violations).toContain('ungrounded_dollar_amount');
-    // Service binding: pest quote CANNOT authorize a mosquito quote price or an ambiguous multi-estimate quote
-    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time mosquito quote is $185.', billingCtx).violations).toContain('ungrounded_dollar_amount');
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9005 for Ants is $185.50.', centsCtx).ok).toBe(true);
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9005 for Ants is $185.00.', centsCtx).violations).toContain('ungrounded_dollar_amount');
     const multiEstCtx = baseCtx({
       estimates: [
         { id: 'e2', slug: 'EST-2026-9004', status: 'sent', services: ['Ants'], priceAllowed: true, onetimeTotal: 185 },
@@ -104,9 +109,8 @@ describe('sms-rich-drafter', () => {
       ],
     });
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time quote is $185.', multiEstCtx).violations).toContain('ungrounded_dollar_amount');
-    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.', multiEstCtx).ok).toBe(true);
-    // Explicit slug binds FIRST: EST-2026-9006 is $95, so naming it with $185 must fail
-    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time quote EST-2026-9006 is $185.', multiEstCtx).violations).toContain('ungrounded_dollar_amount');
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9004 for Ants is $185.00.', multiEstCtx).ok).toBe(true);
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9006 for Mosquito Control is $185.00.', multiEstCtx).violations).toContain('ungrounded_dollar_amount');
     // Worded amounts (without $) and non-amount payment-status claims must fail
     expect(validateRichSmsDraft('Hi, this is Waves. Your treatment costs 185 dollars.', baseCtx()).violations).toContain('ungrounded_dollar_amount');
     expect(validateRichSmsDraft('Hi, this is Waves. Your invoice is paid.', billingCtx).violations).toContain('ungrounded_dollar_amount');

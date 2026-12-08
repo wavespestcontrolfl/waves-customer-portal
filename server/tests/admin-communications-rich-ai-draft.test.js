@@ -19,7 +19,10 @@ jest.mock('../models/db', () => {
   return fn;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
-jest.mock('../services/sms-rich-context', () => ({ buildRichSmsContext: (...a) => mockBuildRichSmsContext(...a) }));
+jest.mock('../services/sms-rich-context', () => ({
+  buildRichSmsContext: (...a) => mockBuildRichSmsContext(...a),
+  renderCanonicalOnetimeEstimateSentence: jest.fn(() => null),
+}));
 jest.mock('../services/sms-shadow-drafter', () => ({ hasBannedCustomerCopy: jest.fn(() => false) }));
 jest.mock('../services/sms-label-facts', () => ({ askedLabelKinds: jest.fn(() => []) }));
 jest.mock('../services/llm/call', () => ({ dispatchWithFallback: (...a) => mockDispatchWithFallback(...a) }));

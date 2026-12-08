@@ -42,7 +42,7 @@ export function isSameDraftTarget(latest, reqCtx, smsThreadKey) {
 
 export function useResetAiDraftOnTargetChange(
   { toNumber, selectedCustomerId, fromNumber, smsThreadKey, phoneKey },
-  { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setMsgBody },
+  { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setDraftForRecipient },
 ) {
   const prevKeyRef = useRef("");
   const targetKey = `${selectedCustomerId || ""}|${smsThreadKey(toNumber)}|${phoneKey(fromNumber)}`;
@@ -51,14 +51,14 @@ export function useResetAiDraftOnTargetChange(
       setAiDraftMeta(null);
       setAiDrafting(false);
       aiDraftReqIdRef.current += 1;
-      if (lastAiDraftRef?.current) {
-        const applied = lastAiDraftRef.current;
-        lastAiDraftRef.current = "";
-        setMsgBody((current) => (current === applied ? "" : current));
+      const origin = lastAiDraftRef?.current;
+      if (origin?.body) {
+        lastAiDraftRef.current = null;
+        setDraftForRecipient(origin.recipientKey, (saved) => (saved.msgBody === origin.body ? { msgBody: "" } : {}));
       }
     }
     prevKeyRef.current = targetKey;
-  }, [targetKey, setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setMsgBody]);
+  }, [targetKey, setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setDraftForRecipient]);
 }
 
 export function extractAiDraftMeta(d) {

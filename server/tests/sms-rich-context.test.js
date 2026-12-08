@@ -387,4 +387,27 @@ describe('sms-rich-context', () => {
     const spoke = await buildRichSmsContext({ phone: '+19415550142', fromNumber: '+19412838194', db: mockDb });
     expect(spoke).toMatchObject({ blocked: true, code: 'SPOKE_LINE_HELD' });
   });
+
+  test('ambiguous shared phone loads line-scoped inbound history for hold checks while withholding account facts', async () => {
+    let smsCall = 0;
+    const mockDb = jest.fn((table) => {
+      if (table === 'sms_log') {
+        smsCall += 1;
+        return smsCall === 1
+          ? makeChain([{ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19412975749' }])
+          : makeChain([{ id: 's-hold', direction: 'inbound', message_body: 'My dog had a rash after treatment', created_at: '2026-12-08T01:25:00Z' }]);
+      }
+      if (table === 'customers') {
+        return makeChain([
+          { id: 'c1', first_name: 'Alice', last_name: 'One', phone: '+19415550142', active: true },
+          { id: 'c2', first_name: 'Bob', last_name: 'Two', phone: '+19415550142', active: true },
+        ]);
+      }
+      return makeChain([]);
+    });
+    const ctx = await buildRichSmsContext({ phone: '+19415550142', lastMessage: '', db: mockDb });
+    expect(ctx.ambiguousSharedPhone).toBe(true);
+    expect(ctx.fullInboundTexts).toContain('My dog had a rash after treatment');
+    expect(ctx.factsBlock).toContain('Multiple customers share this phone');
+  });
 });

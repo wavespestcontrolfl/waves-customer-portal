@@ -228,7 +228,7 @@ it("clears aiDrafting and ignores stale AI Draft response when switching custome
   expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument();
 });
 
-it("clears unedited AI draft and warnings on line switch, while preserving staff edits", async () => {
+it("clears unedited AI draft on line or recipient switch without erasing edits or another customer's draft", async () => {
   responses["/admin/communications/ai-draft"] = {
     rich: true,
     draft: "Draft on line A",
@@ -236,7 +236,10 @@ it("clears unedited AI draft and warnings on line switch, while preserving staff
     mismatchWarning: "Quote mismatch warning",
     segments: 1,
   };
-  render(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />, { wrapper: MemoryRouter });
+  const customerB = { id: "customer-b", phone: "+19415550177" };
+  const view = render(<SmsTab active customer={customerB} customerMessages={[]} onSent={vi.fn()} />, { wrapper: MemoryRouter });
+  fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Draft on line A" } });
+  view.rerender(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />);
   const field = screen.getByRole("textbox", { name: "Text message" });
   const sendFrom = screen.getByRole("combobox", { name: "Send from" });
   fireEvent.change(sendFrom, { target: { value: "+19412975749" } });
@@ -247,13 +250,20 @@ it("clears unedited AI draft and warnings on line switch, while preserving staff
   fireEvent.change(sendFrom, { target: { value: "+19414910407" } });
   await waitFor(() => expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument());
   expect(field).toHaveValue("");
+  // Switching away to customer B clears customer A's unedited AI draft while keeping customer B's saved text intact
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  expect(await screen.findByTestId("ai-draft-meta")).toBeInTheDocument();
+  view.rerender(<SmsTab active customer={customerB} customerMessages={[]} onSent={vi.fn()} />);
+  expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Draft on line A");
+  view.rerender(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />);
+  expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("");
   // Staff edit after AI Draft survives line switch while stale warnings clear
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
   expect(await screen.findByTestId("ai-draft-meta")).toBeInTheDocument();
-  fireEvent.change(field, { target: { value: "Staff custom edit" } });
-  fireEvent.change(sendFrom, { target: { value: "+19412975749" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Staff custom edit" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Send from" }), { target: { value: "+19412975749" } });
   await waitFor(() => expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument());
-  expect(field).toHaveValue("Staff custom edit");
+  expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Staff custom edit");
 });
 
 it("rewrites against only the selected phone and business line and accepts dictated text", async () => {

@@ -452,9 +452,18 @@ function buildOwnerContextNotes({ status, phoneRole, estimates, nextVisit, balan
   return notes;
 }
 
+function renderCanonicalOnetimeEstimateSentence(e) {
+  if (!e || !e.priceAllowed || !(Number(e.onetimeTotal) > 0)) return null;
+  const slugPart = e.slug ? ` ${e.slug}` : '';
+  const svcPart = Array.isArray(e.services) && e.services.length ? ` for ${e.services.join(', ')}` : '';
+  return `Your one-time estimate${slugPart}${svcPart} is $${Number(e.onetimeTotal).toFixed(2)}.`;
+}
+
 function formatEstimateLine(e) {
   let note = ' (historical — do NOT quote prices)';
-  if (e.priceAllowed) note = e.onetimeTotal ? ` ($${e.onetimeTotal} one-time)` : ' (sent/viewed — quote prices only from BILLING sentences or send the quote link)';
+  const canonical = renderCanonicalOnetimeEstimateSentence(e);
+  if (canonical) note = ` (quote ONLY by copying verbatim: "${canonical}")`;
+  else if (e.priceAllowed) note = ' (sent/viewed — quote prices only from BILLING sentences or send the quote link)';
   else if (e.status === 'draft') note = ' (DRAFT — do NOT state any dollar price)';
   else if (e.status === 'expired') note = ' (EXPIRED — do NOT quote prices or send old link)';
   return `- ${e.slug || 'estimate'} [${e.status}] services=[${e.services.join(', ') || 'unspecified'}]${note}`;
@@ -492,6 +501,14 @@ function buildFullInboundTexts(rawQueryText, recentInboundRows) {
   return newest;
 }
 
+function summarizeInboundSms(sms, queryText, rawQueryText) {
+  const recentInboundRows = sms.filter((m) => m.direction === 'inbound').slice(-3);
+  const recentInboundTexts = recentInboundRows.map((m) => m.body);
+  const fullInboundTexts = buildFullInboundTexts(rawQueryText, recentInboundRows);
+  const latestInbound = queryText || recentInboundTexts[recentInboundTexts.length - 1] || '';
+  return { recentInboundTexts, fullInboundTexts, latestInbound };
+}
+
 async function buildRichSmsContext(opts = {}) {
   const { phone, customerId, lastMessage, messageId, fromNumber, db: dbi = db, now } = opts;
   const clock = now || new Date();
@@ -507,10 +524,12 @@ async function buildRichSmsContext(opts = {}) {
   const calendar = buildEtCalendar(clock);
   const rawQueryText = ContextAggregator.redactAccessCodes(String(lastMessage ?? '')).trim();
   const queryText = redactUntrustedText(lastMessage, 400);
+  const cutoff = new Date(clock.getTime() - LEAD_LOOKBACK_DAYS * 86400000);
   if (idMatch.status === 'ambiguous_shared_phone') {
+    const sms = await loadThreadSms(dbi, phoneSpec, activeLine.number, cutoff);
+    const { recentInboundTexts, fullInboundTexts, latestInbound } = summarizeInboundSms(sms, queryText, rawQueryText);
     return {
-      blocked: false, ambiguousSharedPhone: true, identity, activeLine, inboundText: queryText, recentInboundTexts: [],
-      fullInboundTexts: [rawQueryText].filter(Boolean),
+      blocked: false, ambiguousSharedPhone: true, identity, activeLine, inboundText: latestInbound, recentInboundTexts, fullInboundTexts,
       ownerContext: buildOwnerContextNotes({ status: idMatch.status, estimates: [] }),
       estimates: [], paymentSentences: [], labelFactsText: '',
       factsBlock: `ET CALENDAR (next 7 days): ${calendar}\n\nNOTE: Multiple customers share this phone. Do not state any account-specific billing, schedule, or visit details.\n\n${renderCompanyFactsSection().trim()}`,
@@ -518,14 +537,10 @@ async function buildRichSmsContext(opts = {}) {
     };
   }
 
-  const cutoff = new Date(clock.getTime() - LEAD_LOOKBACK_DAYS * 86400000);
   const scope = idMatch.status === 'customer'
     ? await loadCustomerScope(dbi, idMatch.customer, idMatch.phoneRole, phoneSpec, activeLine.number, rawQueryText, cutoff, clock)
     : await loadLeadScope(dbi, phoneSpec, activeLine.number, cutoff, clock);
-  const recentInboundRows = scope.sms.filter((m) => m.direction === 'inbound').slice(-3);
-  const recentInboundTexts = recentInboundRows.map((m) => m.body);
-  const fullInboundTexts = buildFullInboundTexts(rawQueryText, recentInboundRows);
-  const latestInbound = queryText || recentInboundTexts[recentInboundTexts.length - 1] || '';
+  const { recentInboundTexts, fullInboundTexts, latestInbound } = summarizeInboundSms(scope.sms, queryText, rawQueryText);
   const knowledge = latestInbound
     ? await withBudget(searchCustomerSafeKnowledge({ query: latestInbound, locationHint: scope.city, db: dbi }), KNOWLEDGE_TIMEOUT_MS, { block: '' })
     : { block: '' };
@@ -545,4 +560,7 @@ async function buildRichSmsContext(opts = {}) {
   };
 }
 
-module.exports = { buildRichSmsContext, classifyActiveLine, redactUntrustedText, buildEtCalendar, shapeEstimateSummary, extractEstimateServiceNames };
+module.exports = {
+  buildRichSmsContext, classifyActiveLine, redactUntrustedText, buildEtCalendar,
+  shapeEstimateSummary, extractEstimateServiceNames, renderCanonicalOnetimeEstimateSentence,
+};

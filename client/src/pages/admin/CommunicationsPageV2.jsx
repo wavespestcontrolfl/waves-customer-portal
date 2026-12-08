@@ -1284,6 +1284,7 @@ export function SmsTab({
   // Carries the recipient (normalized phone) and customerId it was minted
   // for; a divergence between them and the live compose target invalidates
   // it (Codex #4623 P1) rather than riding along onto a different send.
+  const smsDraftRecipientKey = customer ? JSON.stringify([customer.id, smsThreadKey(toNumber)]) : toNumber.trim() ? smsThreadKey(toNumber) : "";
   const {
     selectedCustomerId, setSelectedCustomerId, fromNumber, setFromNumber, threadLock, setThreadLock,
     msgBody, setMsgBody, attachments, setAttachments,
@@ -1296,7 +1297,7 @@ export function SmsTab({
     ownerId: smsOutletContext?.user?.id,
     // A fixed customer-profile composer cannot inherit another record's
     // identity from the phone-only inbox (contacts can share a phone).
-    recipientKey: customer ? JSON.stringify([customer.id, smsThreadKey(toNumber)]) : toNumber.trim() ? smsThreadKey(toNumber) : "",
+    recipientKey: smsDraftRecipientKey,
     initialDraft: customer ? { selectedCustomerId: customer.id } : previousSenderRef.current ? { fromNumber: previousSenderRef.current } : undefined,
   });
   previousSenderRef.current = fromNumber;
@@ -1314,9 +1315,9 @@ export function SmsTab({
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiDraftMeta, setAiDraftMeta] = useState(null);
   const aiDraftReqIdRef = useRef(0);
-  const lastAiDraftRef = useRef("");
-  useEffect(() => { if (sendResult?.ok) { setAiDraftMeta(null); lastAiDraftRef.current = ""; } }, [sendResult]);
-  useResetAiDraftOnTargetChange({ toNumber, selectedCustomerId, fromNumber, smsThreadKey, phoneKey }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setMsgBody });
+  const lastAiDraftRef = useRef(null);
+  useEffect(() => { if (sendResult?.ok) { setAiDraftMeta(null); lastAiDraftRef.current = null; } }, [sendResult]);
+  useResetAiDraftOnTargetChange({ toNumber, selectedCustomerId, fromNumber, smsThreadKey, phoneKey }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setDraftForRecipient });
   const [insertingResched, setInsertingResched] = useState(false);
   // The last inserted reschedule link and the recipient it was minted for:
   // { url, recipientKey, customerId }. The bearer link must not outlive its
@@ -2480,6 +2481,7 @@ export function SmsTab({
     if (!toNumber.trim()) { alert("Enter a To number first"); return; }
     const requestBody = msgBody;
     const requestContext = { ...rewriteContextRef.current };
+    const requestDraftRecipientKey = smsDraftRecipientKey;
     const reqId = ++aiDraftReqIdRef.current;
     setAiDrafting(true);
     setAiDraftMeta(null);
@@ -2493,7 +2495,7 @@ export function SmsTab({
         const nextDraft = d.rich ? d.draft : d.draft.slice(0, 160);
         setMsgBody((current) => {
           if (current !== requestBody) return current;
-          lastAiDraftRef.current = nextDraft;
+          lastAiDraftRef.current = { body: nextDraft, recipientKey: requestDraftRecipientKey };
           return nextDraft;
         });
       }

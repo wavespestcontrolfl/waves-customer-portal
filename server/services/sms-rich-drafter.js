@@ -12,6 +12,7 @@ const { phoneIdentityKey } = require('../utils/phone');
 const { hasBannedCustomerCopy } = require('./sms-shadow-drafter');
 const paymentContract = require('./payment-status-contract');
 const labelFactsLib = require('./sms-label-facts');
+const { renderCanonicalOnetimeEstimateSentence } = require('./sms-rich-context');
 
 const MAX_DRAFT_SEGMENTS = 6;
 const ALLOWED_SERVICE_ENUM = Object.freeze(['pest', 'lawn', 'tree_shrub', 'mosquito', 'termite', 'rodent', 'bed_bug', 'flea', 'wdo', 'roach']);
@@ -32,10 +33,6 @@ const STATIC_RULES = Object.freeze([
   ['card_number', /\b(?:\d[ -]*?){13,19}\b/],
 ]);
 const PHONE_RE = /(?:\+?1[-.\s]?)?(?:\(\d{3}\)[-.\s]?|\d{3}[-.\s]?)\d{3}[-.\s]?\d{4}\b/g;
-const AMOUNT_RE = /(?:\$\s*|\bUSD\s*)(\d[\d,]*(?:\.\d+)?)\b|\b(\d[\d,]*(?:\.\d+)?)\s*(?:dollars?|bucks?|usd)\b/gi;
-const ESTIMATE_SLUG_RE = /\bEST-\d{4}-\d+\b/gi;
-const ONETIME_QUOTE_HINT_RE = /\b(?:one[-\s]?time|quote|estimate)\b/i;
-const RECURRING_OR_BILLING_RE = /\b(?:per\s+month|monthly|\/mo\b|balance|owed|paid|invoice)\b/i;
 
 const SERVICE_KEYWORDS = Object.freeze({
   pest: /\b(?:pest|ants?|spiders?|silverfish|bugs?|perimeter)\b/i,
@@ -67,47 +64,12 @@ function normalizePreservingParagraphs(raw) {
     .trim();
 }
 
-function parseDollarCents(token) {
-  const cleaned = String(token || '').replace(/[$,\s]/g, '');
-  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
-  const [whole, frac = ''] = cleaned.split('.');
-  return Number(whole) * 100 + Number(frac.padEnd(2, '0'));
-}
-
 function extractMentionedServices(text) {
   const found = new Set();
   for (const [key, re] of Object.entries(SERVICE_KEYWORDS)) {
     if (re.test(String(text || ''))) found.add(key);
   }
   return found;
-}
-
-function pricedEstimateEntries(ctx) {
-  return ((ctx && ctx.estimates) || [])
-    .filter((e) => e.priceAllowed && Number(e.onetimeTotal) > 0)
-    .map((e) => ({
-      cents: Math.round(Number(e.onetimeTotal) * 100),
-      slug: String(e.slug || '').toUpperCase(),
-      services: estimateCoveredServices(e),
-    }));
-}
-
-function isEstimatePriceBound(cents, namedSlugs, clauseServices, priced, mismatchWarning) {
-  if (cents === null) return false;
-  let candidates = priced;
-  if (namedSlugs.length) {
-    if (namedSlugs.some((s) => !priced.some((p) => p.slug === s))) return false;
-    candidates = priced.filter((p) => namedSlugs.includes(p.slug));
-  }
-  const byPrice = candidates.filter((p) => p.cents === cents);
-  if (!byPrice.length) return false;
-  if (clauseServices.size > 0) {
-    const coversAll = (p) => [...clauseServices].every((s) => p.services.has(s));
-    if (!byPrice.some(coversAll)) return false;
-    const conflicting = candidates.some((p) => p.cents !== cents && coversAll(p));
-    return !conflicting || namedSlugs.length > 0;
-  }
-  return namedSlugs.length > 0 || (priced.length === 1 && !mismatchWarning);
 }
 
 function hasForeignPhone(text, activeLineNumber) {
@@ -123,19 +85,17 @@ function hasUngroundedMoneyOrBilling(text, ctx, mismatchWarning = null) {
   const paymentTexts = ((ctx && ctx.paymentSentences) || []).map((s) => (typeof s === 'string' ? s : s && s.text)).filter(Boolean);
   const fullInbound = resolveFullInboundForGuards(ctx);
   const inboundText = fullInbound[0] || (ctx && ctx.inboundText) || null;
-  const residual = paymentContract.withoutCopies(text, paymentTexts);
-  if (paymentContract.assertsPaymentStatus(residual, { inboundText, scopeTexts: fullInbound })) return true;
-  if (!paymentContract.remainderHasMoney(residual, inboundText)) return false;
-  const priced = pricedEstimateEntries(ctx);
-  for (const clause of residual.split(/(?:\n+|(?<=[.!?])\s+)/)) {
-    if (!paymentContract.remainderHasMoney(clause, inboundText)) continue;
-    const amounts = [...clause.matchAll(AMOUNT_RE)].map((m) => parseDollarCents(m[1] || m[2]));
-    if (!amounts.length || !ONETIME_QUOTE_HINT_RE.test(clause) || RECURRING_OR_BILLING_RE.test(clause)) return true;
-    const namedSlugs = [...new Set([...clause.matchAll(ESTIMATE_SLUG_RE)].map((m) => m[0].toUpperCase()))];
-    const clauseServices = extractMentionedServices(clause);
-    if (!amounts.every((c) => isEstimatePriceBound(c, namedSlugs, clauseServices, priced, mismatchWarning))) return true;
-  }
-  return false;
+  const copiedPayment = paymentContract.copiedSentences(text, paymentTexts);
+  if (paymentContract.copiesOffTarget(copiedPayment, inboundText)) return true;
+  const afterPayment = paymentContract.withoutCopies(text, copiedPayment);
+  if (paymentContract.estimateTermsCopyNotAlone(copiedPayment, afterPayment)) return true;
+  const onetimeTexts = ((ctx && ctx.estimates) || [])
+    .filter((e) => !mismatchWarning || (Array.isArray(e.services) && e.services.length > 0))
+    .map(renderCanonicalOnetimeEstimateSentence)
+    .filter(Boolean);
+  const residual = paymentContract.withoutCopies(afterPayment, onetimeTexts);
+  return paymentContract.assertsPaymentStatus(residual, { inboundText, scopeTexts: fullInbound })
+    || paymentContract.remainderHasMoney(residual, inboundText);
 }
 
 function resolveFullInboundForGuards(ctx) {
@@ -188,7 +148,7 @@ function buildSystemPrompt() {
     '- Zero emojis. Zero em dashes. Use plain straight keyboard punctuation (\' " -).',
     '- Formatting: use 1-2 short paragraphs for quick existing-customer answers, or 2-4 clean short paragraphs separated by a blank line for new leads and multi-part questions. Stay under 850 characters.',
     '- Ground EVERY account fact in the FACTS block. Never invent prices, dates, appointment windows, or promises.',
-    '- NEVER quote prices from a DRAFT estimate. Only copy verbatim sentences from BILLING or sent/viewed one-time estimates when asked.',
+    '- NEVER quote prices from a DRAFT estimate. To state any dollar amount or payment status, copy a sentence word for word from BILLING or from an estimate verbatim quote line.',
     '- NEVER include any URL, website domain, or phone number in the draft.',
     '- Compliance: never call any treatment "safe" or "pet-safe" or "EPA-approved", and never state fixed drying/re-entry minutes or hours unless copying a LABEL FACTS sentence word for word. When asked about pets with no LABEL FACTS, only "safe once dry" with the technician confirming timing is permitted.',
     '- Spoken call-transcript addresses are unverified; never state one as confirmed fact.',
