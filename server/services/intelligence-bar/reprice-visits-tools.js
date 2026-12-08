@@ -55,6 +55,7 @@ const OPEN_STATUSES = new Set(['pending', 'confirmed']);
 // Not upcoming visits at all — left out of the card without a line.
 const GONE_STATUSES = new Set(['cancelled', 'canceled', 'skipped', 'no_show', 'rescheduled']);
 const IN_PROGRESS_STATUSES = new Set(['en_route', 'on_site', 'in_progress']);
+const LIVE_TRACK_STATES = new Set(['scheduled', 'en_route', 'on_property']);
 // Every stored discount field the Schedule price edit clears on a visit with no
 // add-on lines (admin-schedule.js computeSingleServiceEstimatedPricePlan and
 // clearAppointmentDiscountCatalogFields): any one of them set means the card
@@ -78,8 +79,8 @@ const NO_MESSAGE = 'No customer message is sent.';
 
 const REPRICE_FUTURE_VISITS_TOOL = {
   name: 'reprice_future_visits',
-  description: `Change the per-visit price of ONE customer's upcoming visits for ONE service (e.g. "she is Gold now, make her future pest visits $49"). The first call returns a PREVIEW and changes nothing: each visit that changes (date, service, old price → new price), each visit left alone and why, and that no customer message is sent. The operator approves on the confirmation card. Each visit is then saved exactly as the Schedule screen's Edit appointment price edit saves it.
-Never changes a visit that is completed, in progress, invoiced, prepaid, covered by an annual prepay term, a free re-service or $0 visit, a visit with add-on lines, a plan's first (template) visit, or one holding money — those are listed on the card as left alone. At most ${MAX_VISITS} visits per card: pass through_date to split a longer schedule.
+  description: `Change the per-visit price of ONE customer's upcoming visits for ONE service (e.g. "she is Gold now, make her future pest visits $49") or one single on-site / in-progress visit before completion (pass appointment_id). The first call returns a PREVIEW and changes nothing: each visit that changes (date, service, old price → new price), each visit left alone and why, and that no customer message is sent. The operator approves on the confirmation card. Each visit is then saved exactly as the Schedule screen's Edit appointment price edit saves it.
+Without appointment_id, in-progress (en-route or on-site) visits are left alone. Never changes a visit that is completed, already completing, invoiced, prepaid, covered by an annual prepay term, a free re-service or $0 visit, a visit with add-on lines, a plan's first (template) visit, or one holding money — those are listed on the card as left alone. At most ${MAX_VISITS} visits per card: pass through_date to split a longer schedule.
 Optional inputs narrow the card to one unit of a multi-unit customer, a date range, or one visit (appointment_id).
 Refused for a customer with an annual prepay term (the bar can't reprice those from here yet). Refused for a customer billed by monthly membership: dues cover those visits and the price is the monthly rate — use update_customer / rate_service for that instead.
 new_price is the new price of each visit in dollars (the full visit price after any discount). A percentage is not accepted: ask the operator for the dollar price. Changing a WaveGuard tier never reprices visits by itself — use this tool when the operator wants the visits repriced.
@@ -92,7 +93,7 @@ Admin-only.`,
       new_price: { type: 'number', description: 'The new price of EACH visit in dollars, above 0' },
       property_id: { type: 'string', format: 'uuid', description: 'Optional saved property id: only visits booked for this property change' },
       from_date: { type: 'string', format: 'date', description: 'Optional first visit date to include (YYYY-MM-DD); default today' },
-      appointment_id: { type: 'string', format: 'uuid', description: 'Optional: change only this one upcoming visit (its id from get_schedule_view)' },
+      appointment_id: { type: 'string', format: 'uuid', description: 'Optional: change only this one visit (its id from get_schedule_view); also allows repricing one en-route or on-site in-progress visit before completion' },
       through_date: { type: 'string', format: 'date', description: 'Optional last visit date to include (YYYY-MM-DD)' },
     },
     required: ['customer_id', 'service', 'new_price'],
@@ -332,15 +333,35 @@ async function committedMoney(rows, newPrice) {
   return findBillingCoveredVisits(db, rows.map((r) => ({ ...r, _proposedPrice: newPrice })), { liveInvoice: true });
 }
 
-// Not upcoming work: done, under way, or a tracker that moved on while the
-// status still reads confirmed.
-function workStateReason(row) {
+async function activeCompletionVisits(ids) {
+  if (!ids.length) return new Set();
+  const { findActiveCompletionVisits } = require('../staged-service-completion');
+  return findActiveCompletionVisits(db, ids);
+}
+
+// Not upcoming work: done, under way (allowed only when appointment_id targets
+// one live visit before completion), or a tracker that moved past live states.
+function workStateReason(row, { allowInProgress = false } = {}) {
   const status = String(row.status || '').toLowerCase();
   if (status === 'completed') return 'completed';
-  if (IN_PROGRESS_STATUSES.has(status)) return 'in progress (technician on the way or on site)';
-  if (!OPEN_STATUSES.has(status)) return `status is ${status || 'unknown'}`;
+  if (!allowInProgress && IN_PROGRESS_STATUSES.has(status)) return 'in progress (technician on the way or on site)';
+  if (!OPEN_STATUSES.has(status) && !(allowInProgress && IN_PROGRESS_STATUSES.has(status))) {
+    return `status is ${status || 'unknown'}`;
+  }
   const track = row.track_state == null ? 'scheduled' : String(row.track_state);
+  if (allowInProgress) {
+    return LIVE_TRACK_STATES.has(track) ? null : `the visit tracker shows ${track.replace(/_/g, ' ')}`;
+  }
   return track === 'scheduled' ? null : `the visit tracker shows ${track.replace(/_/g, ' ')}`;
+}
+
+function inProgressLabel(row) {
+  const status = String(row.status || '').toLowerCase();
+  const track = row.track_state == null ? '' : String(row.track_state).toLowerCase();
+  if (status === 'on_site' || track === 'on_property') return 'technician on site';
+  if (status === 'en_route' || track === 'en_route') return 'technician en route';
+  if (status === 'in_progress') return 'in progress';
+  return null;
 }
 
 // Money already committed on the visit at its current price.
@@ -356,8 +377,10 @@ const CANNOT_REPRICE = "the bar can't reprice from here";
 
 // Why a visit is left alone, from its own row and the linked records — null
 // when it can be repriced.
-function exclusionReason(row, { invoice, hasAddons }) {
-  const reason = workStateReason(row) || committedReason(row, invoice);
+function exclusionReason(row, { invoice, hasAddons, hasActiveCompletion = false, allowInProgress = false }) {
+  const reason = workStateReason(row, { allowInProgress })
+    || (hasActiveCompletion ? 'completion already submitted or in progress (check the visit on Dispatch or wait for it to finish)' : null)
+    || committedReason(row, invoice);
   if (reason) return reason;
   if (row.is_callback) return 'a free re-service visit';
   // A series' template visit: the Schedule edit carries its price into the
@@ -446,14 +469,8 @@ function scopeKey(property, from, through) {
   return { property_id: property ? String(property.id) : null, from: from || null, through: through || null };
 }
 
-async function buildPlan(input) {
-  if (!ibRepriceVisitsLive()) {
-    return { error: 'Repricing future visits from the bar is turned off (GATE_IB_REPRICE_VISITS). Nothing was changed.', code: 'gate_off' };
-  }
-  const parsed = parseInput(input);
-  if (parsed.error) return { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) };
-  const { service, newPrice, from, through, propertyId, visitId } = parsed;
-  const customer = await loadCustomer(input.customer_id);
+async function resolveEligibleCustomer(customerId) {
+  const customer = await loadCustomer(customerId);
   if (!customer) return { error: 'Customer not found. Nothing was changed.' };
   const customerName = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'This customer';
   const lane = resolveBillingLane(customer);
@@ -469,18 +486,46 @@ async function buildPlan(input) {
   if (await hasRefreshablePrepayTerm(customer.id)) {
     return { error: `${customerName} has an annual prepay term, and the bar can't change visit prices for those from here yet. Nothing was changed.`, code: 'annual_prepay_customer' };
   }
+  return { customer, customerName, lane };
+}
+
+function visitLine(row, familyLabel, visitId) {
+  return {
+    id: String(row.id),
+    date: dateOnly(row.scheduled_date),
+    service: row.service_type || familyLabel,
+    // Every visit with a booked address or saved property names it, so the
+    // operator always sees where each changed visit is.
+    ...(row.service_address_line1 || row.property_id ? { at: visitPlace(row) } : {}),
+    // A one-visit card names the visit itself: two same-day visits at one
+    // place can otherwise read the same.
+    ...(visitId ? { ref: `visit ${String(row.id)}${row.window_start ? `, ${String(row.window_start).slice(0, 5)}` : ''}` } : {}),
+  };
+}
+
+async function buildPlan(input) {
+  if (!ibRepriceVisitsLive()) {
+    return { error: 'Repricing future visits from the bar is turned off (GATE_IB_REPRICE_VISITS). Nothing was changed.', code: 'gate_off' };
+  }
+  const parsed = parseInput(input);
+  if (parsed.error) return { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) };
+  const { service, newPrice, from, through, propertyId, visitId } = parsed;
+  const resolved = await resolveEligibleCustomer(input.customer_id);
+  if (resolved.error) return resolved;
+  const { customer, customerName, lane } = resolved;
   const picked = await pickScopedFamily({ customer, customerName, service, propertyId, visitId, from, through });
   if (picked.error) return picked;
   const { family, property } = picked;
   const ids = family.rows.map((r) => String(r.id));
-  const [invoices, addons] = await Promise.all([linkedInvoices(ids), visitsWithAddons(ids)]);
+  const [invoices, addons, activeCompletions] = await Promise.all([linkedInvoices(ids), visitsWithAddons(ids), activeCompletionVisits(ids)]);
+  const allowInProgress = Boolean(visitId);
 
   const excluded = [];
   const unchanged = [];
   let candidates = [];
   for (const row of family.rows) {
     const reason = unstampedReason(row, property)
-      || exclusionReason(row, { invoice: invoices.get(String(row.id)), hasAddons: addons.has(String(row.id)) });
+      || exclusionReason(row, { invoice: invoices.get(String(row.id)), hasAddons: addons.has(String(row.id)), hasActiveCompletion: activeCompletions.has(String(row.id)), allowInProgress });
     if (reason) excluded.push({ row, reason });
     else if (cents(row.estimated_price) === Math.round(newPrice * 100)) unchanged.push(row);
     else candidates.push(row);
@@ -492,17 +537,8 @@ async function buildPlan(input) {
     return !reason;
   });
 
-  const line = (row) => ({
-    id: String(row.id), date: dateOnly(row.scheduled_date), service: row.service_type || family.label,
-    // Every visit with a booked address or saved property names it, so the
-    // operator always sees where each changed visit is.
-    ...(row.service_address_line1 || row.property_id ? { at: visitPlace(row) } : {}),
-    // A one-visit card names the visit itself: two same-day visits at one
-    // place can otherwise read the same.
-    ...(visitId ? { ref: `visit ${String(row.id)}${row.window_start ? `, ${String(row.window_start).slice(0, 5)}` : ''}` } : {}),
-  });
-  const excludedOut = excluded.map(({ row, reason }) => ({ ...line(row), reason }));
-  const unchangedOut = unchanged.map((row) => ({ ...line(row), price: money(newPrice) }));
+  const excludedOut = excluded.map(({ row, reason }) => ({ ...visitLine(row, family.label, visitId), reason }));
+  const unchangedOut = unchanged.map((row) => ({ ...visitLine(row, family.label, visitId), price: money(newPrice) }));
   if (!candidates.length) {
     const declined = allExcludedRefusal({ label: family.label, customerName, newPrice, excluded, excludedOut, unchangedOut });
     if (declined) return declined;
@@ -529,9 +565,10 @@ async function buildPlan(input) {
     ...propertyFields(property),
     new_price: money(newPrice),
     visits: candidates.map((row) => ({
-      ...line(row),
+      ...visitLine(row, family.label, visitId),
       old_price: priceText(row.estimated_price),
       new_price: money(newPrice),
+      ...(inProgressLabel(row) ? { in_progress_note: inProgressLabel(row) } : {}),
       ...(hasStoredDiscount(row) ? { discount_note: 'its discount stamp is replaced: the new price is the full visit price' } : {}),
     })),
     left_alone: excludedOut,
@@ -541,6 +578,7 @@ async function buildPlan(input) {
     customer_message: NO_MESSAGE,
     _version: pinsVersion(pins, { customer_id: String(customer.id), new_price: Math.round(newPrice * 100), family: family.tag, lane: lane.mode, refreshable_prepay_term: false, ...scopeKey(property, from, through), visit_id: visitId || null }),
     _lane: lane.mode,
+    _allow_in_progress: allowInProgress,
     _pins: pins,
     _new_price: newPrice,
   };
@@ -561,11 +599,14 @@ function cardLines(preview) {
   if (preview.property_label) lines.push({ kind: 'operational', text: `Only visits booked for ${preview.property_label}. The customer's other properties keep their prices.` });
   const at = (v) => `${v.at ? ` at ${v.at}` : ''}${v.ref ? ` (${v.ref})` : ''}`;
   const entries = [
-    ...(preview.visits || []).map((v) => ({ id: v.id, kind: 'billing', text: `Visit ${weekdayDate(v.date)} · ${v.service}${at(v)}: ${v.old_price} → ${v.new_price}${v.discount_note ? ` (${v.discount_note})` : ''}` })),
+    ...(preview.visits || []).map((v) => ({ id: v.id, kind: 'billing', text: `Visit ${weekdayDate(v.date)} · ${v.service}${at(v)}${v.in_progress_note ? ` [${v.in_progress_note}]` : ''}: ${v.old_price} → ${v.new_price}${v.discount_note ? ` (${v.discount_note})` : ''}` })),
     ...(preview.left_alone || []).map((v) => ({ id: v.id, kind: 'operational', text: `Left alone: ${weekdayDate(v.date)} · ${v.service}${at(v)} — ${v.reason}` })),
     ...(preview.already_at_price || []).map((v) => ({ id: v.id, kind: 'operational', text: `Already ${v.price}: ${weekdayDate(v.date)} · ${v.service}${at(v)}` })),
   ];
   lines.push(...distinctLines(entries));
+  if ((preview.visits || []).some((v) => v.in_progress_note)) {
+    lines.push({ kind: 'operational', text: 'This visit is currently in progress: the new price applies when the technician completes it. If completion starts or finishes before you confirm, this card refuses and changes nothing.' });
+  }
   lines.push({ kind: 'operational', text: `Each visit is saved the way the Schedule screen saves a price edit. Only the listed visits change; visits the plan adds later are not repriced by this card.` });
   lines.push({ kind: 'operational', text: NO_MESSAGE });
   return lines;
@@ -642,25 +683,30 @@ async function verifiedPlan(input) {
 // eligibility, still with no invoice or add-on line. Only the row version may
 // differ from the card (an earlier save's post-commit effects); the version
 // read here is the one the save's row lock must still find. Null on any drift.
-async function stillAsApproved(pin) {
+async function stillAsApproved(pin, { allowInProgress = false } = {}) {
   const row = await readRow(pin.id);
   if (!row) return null;
   const now = visitPin(row);
   if (!sameShownState(pin, now)) return null;
-  const [invoices, addons, customer] = await Promise.all([
-    linkedInvoices([pin.id]), visitsWithAddons([pin.id]), loadCustomer(pin.customer_id),
+  const [invoices, addons, customer, activeCompletions] = await Promise.all([
+    linkedInvoices([pin.id]), visitsWithAddons([pin.id]), loadCustomer(pin.customer_id), activeCompletionVisits([pin.id]),
   ]);
   // The customer must still bill per visit: a switch to monthly membership
   // during the batch stops it (dues cover those visits).
   if (!customer || resolveBillingLane(customer).mode === 'monthly_membership') return null;
   if (await hasRefreshablePrepayTerm(pin.customer_id)) return null;
-  return exclusionReason(row, { invoice: invoices.get(pin.id), hasAddons: addons.has(pin.id) }) ? null : now;
+  return exclusionReason(row, {
+    invoice: invoices.get(pin.id),
+    hasAddons: addons.has(pin.id),
+    hasActiveCompletion: activeCompletions.has(pin.id),
+    allowInProgress,
+  }) ? null : now;
 }
 
 // One visit's save: 'changed', a refusal (`failure`), or an unknown outcome.
 async function saveOne(plan, i, actionContext) {
   const visit = plan.visits[i];
-  const now = await stillAsApproved(plan._pins[i]);
+  const now = await stillAsApproved(plan._pins[i], { allowInProgress: plan._allow_in_progress === true });
   if (!now) {
     return { failure: { id: visit.id, date: visit.date, error: 'this visit changed after the card was shown.', code: 'preview_changed' } };
   }

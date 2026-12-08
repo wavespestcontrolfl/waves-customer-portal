@@ -694,3 +694,144 @@ describe('one property, one visit', () => {
     expect(a._version).not.toBe(b._version);
   });
 });
+
+// Gap #30 (2026-12-08): change price on a single on-site / in-progress visit via appointment_id.
+describe('single in-progress visit (gap #30)', () => {
+  const VISIT_ID = '00000000-0000-0000-0000-0000000000f1';
+
+  beforeEach(() => {
+    tables.staged_service_completions = [];
+    tables.service_completion_attempts = [];
+    tables.scheduled_services = [
+      visit(VISIT_ID, '2099-03-01', { status: 'on_site', track_state: 'on_property', estimated_price: '75.00', primary_line_price: '75.00' }),
+    ];
+  });
+
+  test('appointment_id allows repricing one on_site visit today and confirms via updateVisitDetails', async () => {
+    const input = ask({ appointment_id: VISIT_ID, new_price: 60 });
+    const card = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+    expect(card.preview).toBe(true);
+    expect(card.visits).toHaveLength(1);
+    expect(card.visits[0]).toMatchObject({ id: VISIT_ID, old_price: '$75.00', new_price: '$60.00', in_progress_note: 'technician on site' });
+    const lines = cardLines(card);
+    expect(lines[0].text).toContain('[technician on site]: $75.00 → $60.00');
+    expect(lines.some((l) => l.kind === 'operational' && /currently in progress/i.test(l.text))).toBe(true);
+    expect(lines[lines.length - 1].text).toBe('No customer message is sent.');
+    const contract = buildContract({ toolName: 'reprice_future_visits', params: input, displayParams: {}, preview: card });
+    expect(contract.effects.map((e) => e.label)).toContain('This visit is currently in progress: the new price applies when the technician completes it. If completion starts or finishes before you confirm, this card refuses and changes nothing.');
+    const res = await confirm(input, card._version);
+    expect(res.success).toBe(true);
+    expect(Schedule.updateVisitDetails).toHaveBeenCalledWith(expect.objectContaining({
+      id: VISIT_ID,
+      body: { estimatedPrice: 60, expectedTotal: 60 },
+      approvedVisitVersion: `${VISIT_ID}:v1`,
+    }));
+  });
+
+  test.each([
+    ['en_route', 'en_route', 'technician en route'],
+    ['in_progress', 'scheduled', 'in progress'],
+    ['confirmed', 'on_property', 'technician on site'],
+  ])('appointment_id allows status=%s track_state=%s with label %s', async (status, trackState, expectedLabel) => {
+    tables.scheduled_services = [
+      visit(VISIT_ID, '2099-03-01', { status, track_state: trackState, estimated_price: '75.00' }),
+    ];
+    const card = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+    expect(card.preview).toBe(true);
+    expect(card.visits[0].in_progress_note).toBe(expectedLabel);
+  });
+
+  test('bulk reprice without appointment_id still excludes on_site, en_route, in_progress, and on_property visits', async () => {
+    tables.scheduled_services = [
+      visit('v-open', '2099-03-10', { status: 'confirmed', track_state: 'scheduled' }),
+      visit('v-onsite', '2099-03-01', { status: 'on_site', track_state: 'on_property' }),
+      visit('v-enroute', '2099-03-01', { status: 'en_route', track_state: 'en_route' }),
+      visit('v-prog', '2099-03-01', { status: 'in_progress' }),
+      visit('v-track', '2099-03-01', { status: 'confirmed', track_state: 'on_property' }),
+    ];
+    const card = await preview({ new_price: 49 });
+    expect(card.visits.map((v) => v.id)).toEqual(['v-open']);
+    expect(card.left_alone.map((v) => v.id).sort()).toEqual(['v-enroute', 'v-onsite', 'v-prog', 'v-track']);
+  });
+
+  test('completed, complete track_state, unknown track_state, and unknown status stay refused even with appointment_id', async () => {
+    for (const patch of [
+      { status: 'completed', track_state: 'complete' },
+      { status: 'on_site', track_state: 'complete' },
+      { status: 'on_site', track_state: 'unknown_state' },
+      { status: 'departed', track_state: 'scheduled' },
+    ]) {
+      tables.scheduled_services = [visit(VISIT_ID, '2099-03-01', patch)];
+      const res = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+      expect(res.preview).toBeUndefined();
+      expect(res.code).toBe('nothing_to_reprice');
+    }
+  });
+
+  test('active staged completion or completion attempt blocks preview and aborts confirm', async () => {
+    tables.staged_service_completions = [{ scheduled_service_id: VISIT_ID, status: 'pending' }];
+    const blockedStaged = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+    expect(blockedStaged.code).toBe('nothing_to_reprice');
+    expect(blockedStaged.left_alone[0].reason).toMatch(/completion already submitted or in progress/);
+
+    tables.staged_service_completions = [];
+    tables.service_completion_attempts = [{ service_id: VISIT_ID, status: 'side_effects_running' }];
+    const blockedAttempt = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+    expect(blockedAttempt.code).toBe('nothing_to_reprice');
+    expect(blockedAttempt.left_alone[0].reason).toMatch(/completion already submitted or in progress/);
+
+    // Cancelled / failed rows do not block, and an active row arriving between preview and confirm aborts confirm.
+    tables.staged_service_completions = [{ scheduled_service_id: VISIT_ID, status: 'cancelled' }];
+    tables.service_completion_attempts = [{ service_id: VISIT_ID, status: 'failed' }];
+    const input = ask({ appointment_id: VISIT_ID, new_price: 60 });
+    const card = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+    expect(card.preview).toBe(true);
+
+    tables.staged_service_completions = [{ scheduled_service_id: VISIT_ID, status: 'committing' }];
+    const raceRes = await confirm(input, card._version);
+    expect(raceRes.preview_changed).toBe(true);
+    expect(Schedule.updateVisitDetails).not.toHaveBeenCalled();
+  });
+
+  test('en_route to on_site transition between preview and confirm refuses as preview_changed', async () => {
+    tables.scheduled_services = [visit(VISIT_ID, '2099-03-01', { status: 'en_route', track_state: 'en_route' })];
+    const input = ask({ appointment_id: VISIT_ID, new_price: 60 });
+    const card = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+    tables.scheduled_services[0].status = 'on_site';
+    tables.scheduled_services[0].track_state = 'on_property';
+    const res = await confirm(input, card._version);
+    expect(res.preview_changed).toBe(true);
+    expect(Schedule.updateVisitDetails).not.toHaveBeenCalled();
+  });
+
+  test('money and template guards still refuse an on_site visit with appointment_id', async () => {
+    tables.invoices = [{ scheduled_service_id: VISIT_ID, invoice_number: 'WPC-2099-0009', status: 'draft' }];
+    expect((await preview({ appointment_id: VISIT_ID, new_price: 60 })).code).toBe('nothing_to_reprice');
+
+    tables.invoices = [];
+    tables.scheduled_services = [visit(VISIT_ID, '2099-03-01', { status: 'on_site', estimated_price: '0.00' })];
+    expect((await preview({ appointment_id: VISIT_ID, new_price: 60 })).code).toBe('reprice_excluded_unsupported');
+
+    tables.scheduled_services = [visit(VISIT_ID, '2099-03-01', { status: 'on_site', is_recurring: true, recurring_parent_id: null })];
+    expect((await preview({ appointment_id: VISIT_ID, new_price: 60 })).code).toBe('reprice_excluded_unsupported');
+  });
+
+  test('discover_capabilities ranks reprice_future_visits #1 for gap #30 on-site reprice queries', () => {
+    const prevPlatform = process.env.GATE_IB_PLATFORM;
+    process.env.GATE_IB_PLATFORM = 'true';
+    try {
+      const registry = require('../services/intelligence-bar/action-registry');
+      const scope = { role: 'admin', context: 'dispatch', fullAccess: true };
+      for (const query of ['change price on an on-site in-progress visit', 'change price on site visit', 'change visit price']) {
+        const ids = registry.discover({ query, domain: 'schedule' }, scope).result.capabilities.map((c) => c.id);
+        expect(ids[0]).toBe('reprice_future_visits');
+      }
+      const invIds = registry.discover({ query: 'invoice the completed visit at a set amount', domain: 'schedule' }, scope)
+        .result.capabilities.map((c) => c.id);
+      expect(invIds).toContain('create_invoice');
+    } finally {
+      if (prevPlatform === undefined) delete process.env.GATE_IB_PLATFORM;
+      else process.env.GATE_IB_PLATFORM = prevPlatform;
+    }
+  });
+});
