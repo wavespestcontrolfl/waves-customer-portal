@@ -86,18 +86,20 @@ function isTomorrowEt(dateStr, sentEt) {
   return !sentEt || dateStr === etDateString(addETDays(parseETDateTime(`${sentEt}T12:00`), 1));
 }
 
-function relativeDayMatches(body, dateStr, sentEt, { allowUnqualified = true, ignoreWeekdays = null } = {}) {
-  const diff = sentEt ? diffDateOnlyDays(sentEt, dateStr) : null;
-  if (diff != null && (diff < 0 || diff > RELATIVE_PROMISE_HORIZON_DAYS)) return false;
-  const hasToday = /\btoday\b/i.test(body);
-  const hasTomorrow = /\btomorrow\b/i.test(body);
-  const weekdays = extractWeekdays(body, ignoreWeekdays);
-  if (!hasToday && !hasTomorrow && !weekdays.length) return allowUnqualified;
-  if (hasToday && (!sentEt || dateStr === sentEt)) return true;
-  if (hasTomorrow && isTomorrowEt(dateStr, sentEt)) return true;
-  if (!weekdays.length) return false;
-  const targetDow = etWeekday(dateStr);
-  return targetDow == null || weekdays.includes(targetDow);
+function relativeDayMatches(body, dateStr, sentEt, opts) {
+  if (sentEt) {
+    const diff = diffDateOnlyDays(sentEt, dateStr);
+    if (diff < 0 || diff > RELATIVE_PROMISE_HORIZON_DAYS) return false;
+  }
+  const tokens = [/\btoday\b/i.test(body), /\btomorrow\b/i.test(body)];
+  const weekdays = extractWeekdays(body, opts && opts.ignoreWeekdays);
+  if (!tokens[0] && !tokens[1] && !weekdays.length) return opts ? opts.allowUnqualified : true;
+  const targetMatches = [
+    tokens[0] && (!sentEt || dateStr === sentEt),
+    tokens[1] && isTomorrowEt(dateStr, sentEt),
+    weekdays.length > 0 && weekdays.includes(etWeekday(dateStr)),
+  ];
+  return targetMatches.some(Boolean);
 }
 
 function manualSmsPromisesTimeForDate(messageBody, dateStr, sentAt) {
