@@ -32,6 +32,8 @@ const logger = require('./logger');
 const { openMeteoForecastUrl } = require('./open-meteo-endpoint');
 const { createOpenMeteoRetry, withOpenMeteoRetry, retryableStatus } = require('./open-meteo-retry');
 const EmailTemplateLibrary = require('./email-template-library');
+const { contactEmailDeclines } = require('./contact-notification-prefs');
+const { deliverOptedInContactEmails, reconcileMissingContactCopies } = require('./irrigation-email-contacts');
 const { buildIrrigationAdvice } = require('./service-report/irrigation-advice');
 const { decideWeekPlan, renderWeekPlanEmail, persistWeekPlan, markWeekPlanSent, hasSentWeekPlan, discardUnsentWeekPlan, weekPlanDeliveryState, planCategory, renewWeekPlanClaimWithRetry, loadPriorWeekPlan, loadCurrentWeekPlan, planBindsToService, samePolicy } = require('./irrigation-week-plan');
 
@@ -202,6 +204,7 @@ async function loadSetupAskHistory({ customerId, weekEnding, conn = db }) {
       .whereIn('template_key', SETUP_ASK_TEMPLATES)
       .whereNotNull('sent_at')
       .whereNot('trigger_event_id', `irrigation.weekly:${customerId}:${weekEnding}`)
+      .whereRaw("COALESCE(trigger_event_id, '') NOT LIKE '%:contact:%'")
       .count({ count: '*' })
       .max({ lastAskAt: 'sent_at' })
       .first();
@@ -252,6 +255,7 @@ async function loadMowingAskHistory({ customerId, weekEnding, conn = db }) {
       .whereIn('template_key', WEEKLY_TEMPLATES)
       .whereNotNull('sent_at')
       .whereNot('trigger_event_id', `irrigation.weekly:${customerId}:${weekEnding}`)
+      .whereRaw("COALESCE(trigger_event_id, '') NOT LIKE '%:contact:%'")
       .whereRaw("COALESCE(payload_snapshot->>'mowing_ask', '') <> ''")
       .count({ count: '*' })
       .max({ lastAskAt: 'sent_at' })
@@ -1303,6 +1307,13 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
       'c.id',
       'c.first_name',
       'c.email',
+      'c.irrigation_email_contacts',
+      'c.service_contact_name',
+      'c.service_contact_email',
+      'c.service_contact2_name',
+      'c.service_contact2_email',
+      'c.service_contact3_name',
+      'c.service_contact3_email',
       'np.email_enabled',
       'c.latitude',
       'c.longitude',
@@ -1538,6 +1549,31 @@ async function weekEmailAlreadyDelivered(customerId, weekEnding) {
   return true;
 }
 
+function mergeContactCounts(summary, counts) {
+  for (const key of Object.keys(summary.contacts)) summary.contacts[key] += counts[key] || 0;
+}
+
+function makeAttemptBudget(summary, maxSendAttempts) {
+  return {
+    canTake: () => summary.attempted < maxSendAttempts,
+    take: () => { summary.attempted += 1; },
+    refund: () => { summary.attempted -= 1; },
+  };
+}
+
+async function deliverContactCopies({ result, customer, decision, weekEnding, planWindowOpen, tick, summary, maxSendAttempts }) {
+  const shared = { customer, weekEnding, planWindowOpen, tick, attemptBudget: makeAttemptBudget(summary, maxSendAttempts), replayWeekPlanForCustomer, sendTemplate: EmailTemplateLibrary.sendTemplate, contactEmailDeclines, suppressionGroup: SUPPRESSION_GROUP, db, logger };
+  if (result?.deduped) return mergeContactCounts(summary, await reconcileMissingContactCopies(shared));
+  if (result?.sent) return mergeContactCounts(summary, await deliverOptedInContactEmails({ ...shared, decision }));
+  return null;
+}
+
+async function reconcileAlreadySentPrimaryContacts({ canEmail, customer, weekEnding, planWindowOpen, tick, summary, maxSendAttempts }) {
+  if (!canEmail) return;
+  const counts = await reconcileMissingContactCopies({ customer, weekEnding, planWindowOpen, tick, attemptBudget: makeAttemptBudget(summary, maxSendAttempts), replayWeekPlanForCustomer, sendTemplate: EmailTemplateLibrary.sendTemplate, contactEmailDeclines, suppressionGroup: SUPPRESSION_GROUP, db, logger });
+  mergeContactCounts(summary, counts);
+}
+
 /**
  * The Monday sweep. Gated: with GATE_IRRIGATION_WEEKLY_EMAIL off it only
  * shadow-logs the candidate count (no weather fetches, no sends) so the
@@ -1591,7 +1627,7 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
     skipped: { rain_unknown: 0, unknown: 0, missing_email: 0, capped: 0, no_longer_eligible: 0, home_moved_mid_sweep: 0 },
     failed: 0,
     // GATE_IRRIGATION_WEEK_PLAN outcomes (all zero while the gate is off).
-    plan: { hold: 0, run: 0, conditional: 0, unavailable: 0, claimed_elsewhere: 0, late_retry: 0, claim_error: 0, window_closed: 0, home_moved: 0 },
+    plan: { hold: 0, run: 0, conditional: 0, unavailable: 0, claimed_elsewhere: 0, late_retry: 0, claim_error: 0, window_closed: 0, home_moved: 0 }, contacts: { sent: 0, deduped: 0, blocked: 0, declined: 0, aborted: 0, capped: 0, failed: 0 },
   };
   // Plan mode only inside the plan week's MONDAY MORNING window (the cron
   // runs ~7 a.m. ET; PLAN_WINDOW_END_HOUR_ET closes it): a retry later on
@@ -1885,31 +1921,17 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
         }
       }
 
-      if (result.deduped) {
-        summary.deduped += 1;
-      } else if (result.sent) {
+      if (result.deduped) summary.deduped += 1;
+      else if (result.sent) {
         summary.sent += 1;
         sentCustomerIds.add(String(customer.id));
-        await logEmailAttempt({
-          customerId: customer.id,
-          templateKey: decision.templateKey,
-          status: 'sent',
-          providerMessageId: result.message?.provider_message_id || null,
-          sentAt: result.message?.sent_at || null,
-          weekEnding,
-        });
-      } else if (result.blocked) {
-        summary.blocked += 1;
-      } else {
+        await logEmailAttempt({ customerId: customer.id, templateKey: decision.templateKey, status: 'sent', providerMessageId: result.message?.provider_message_id || null, sentAt: result.message?.sent_at || null, weekEnding });
+      } else if (result.blocked) summary.blocked += 1;
+      else {
         summary.failed += 1;
-        await logEmailAttempt({
-          customerId: customer.id,
-          templateKey: decision.templateKey,
-          status: 'failed',
-          failureReason: sanitizeFailureReason({ message: result.reason || result.message?.error_message || 'email_not_sent' }),
-          weekEnding,
-        });
+        await logEmailAttempt({ customerId: customer.id, templateKey: decision.templateKey, status: 'failed', failureReason: sanitizeFailureReason({ message: result.reason || result.message?.error_message || 'email_not_sent' }), weekEnding });
       }
+      await deliverContactCopies({ result, customer, decision, weekEnding, planWindowOpen, tick, summary, maxSendAttempts });
     } catch (err) {
       await recordFailure(err, customer, snapshotArgs);
     }
@@ -1964,7 +1986,11 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
       }
 
       const saved = appPublication ? await loadCurrentWeekPlan(customer.id, { now: planAsOf, strict: true }) : null;
-      if (saved?.sentAt) { summary.deduped += 1; continue; }
+      if (saved?.sentAt) {
+        summary.deduped += 1;
+        await reconcileAlreadySentPrimaryContacts({ canEmail, customer, weekEnding, planWindowOpen, tick, summary, maxSendAttempts });
+        continue;
+      }
       // Publication freezes this week's weather and decision. Even a later
       // email attempt consumes those inputs, after validating current settings.
       if (saved && (!weekPlanEnabled || !replayWeekPlanForCustomer(saved, customer))) {
@@ -1973,6 +1999,7 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
       }
       if (skipDeliveredBeforeFetch && !saved && await weekEmailAlreadyDelivered(customer.id, weekEnding)) {
         summary.deduped += 1;
+        await reconcileAlreadySentPrimaryContacts({ canEmail, customer, weekEnding, planWindowOpen, tick, summary, maxSendAttempts });
         continue;
       }
       const frozen = saved?.decisionInputs;

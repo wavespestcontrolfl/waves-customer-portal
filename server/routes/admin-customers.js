@@ -1347,6 +1347,12 @@ async function latestHealthScoreForCustomer(customerId) {
     });
 }
 
+const {
+  normalizeIrrigationEmailContacts,
+  optedInIrrigationContactRecipients,
+  validateOptedInContactsForSave,
+} = require('../services/irrigation-email-contacts');
+
 // PUT /:id fields whose change emits a `customer.update_sensitive` audit
 // event (contact identity, address, money/lane, and the payer/occupant
 // classification — contact_role is as operationally significant as the
@@ -1361,6 +1367,7 @@ const SENSITIVE_CUSTOMER_FIELDS = Object.freeze([
   'payer_id', 'billing_mode', 'contact_role',
   // Routes every inbound text from a shared phone (codex #6268 r1).
   'sms_primary_for_shared_phone',
+  'irrigation_email_contacts',
 ]);
 
 function isValidStage(stage) {
@@ -4140,7 +4147,7 @@ router.get('/:id', async (req, res, next) => {
         serviceContact2Email: c.service_contact2_email,
         serviceContact3Name: c.service_contact3_name,
         serviceContact3Phone: c.service_contact3_phone,
-        serviceContact3Email: c.service_contact3_email,
+        serviceContact3Email: c.service_contact3_email, ...(req.techRole === 'technician' ? {} : { irrigationEmailContacts: optedInIrrigationContactRecipients(c).map((r) => r.email) }),
         address: { line1: c.address_line1, line2: c.address_line2, city: c.city, state: c.state, zip: c.zip },
         property: { type: c.property_type, lawnType: c.lawn_type, sqft: c.property_sqft, lotSqft: c.lot_sqft, palmCount: c.palm_count },
         tier: c.waveguard_tier, monthlyRate: parseFloat(c.monthly_rate || 0),
@@ -4613,6 +4620,26 @@ function reconcileLockedStageChurnStamps(updates, before, lockedBefore, body, ch
   applyStageChurnStamps(updates, lockedBefore, body, churnReasonCode);
   if (updates.pipeline_stage === 'churned') delete updates.active;
 }
+
+// PUT /api/admin/customers/:id/irrigation-email-contacts
+router.put('/:id/irrigation-email-contacts', requireAdmin, async (req, res, next) => {
+  try {
+    const result = await db.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(req.params.id)]);
+      const customer = await trx('customers').where({ id: req.params.id }).whereNull('deleted_at').forUpdate().first();
+      if (!customer) return { status: 404, body: { error: 'Customer not found' } };
+      const checked = await validateOptedInContactsForSave(trx, customer, req.body?.irrigationEmailContacts);
+      if (!checked.ok) return { status: 400, body: { error: checked.error } };
+      const beforeEmails = normalizeIrrigationEmailContacts(customer.irrigation_email_contacts);
+      if (JSON.stringify(beforeEmails) !== JSON.stringify(checked.emails)) {
+        await trx('customers').where({ id: customer.id }).update({ irrigation_email_contacts: JSON.stringify(checked.emails), updated_at: trx.fn.now() });
+        await auditCustomerMutation(req, 'customer.update_sensitive', customer.id, { fields: ['irrigation_email_contacts'], sensitiveFieldsChanged: ['irrigation_email_contacts'] }, true, trx);
+      }
+      return { status: 200, body: { irrigationEmailContacts: checked.emails } };
+    });
+    res.status(result.status).json(result.body);
+  } catch (err) { next(err); }
+});
 
 // PUT /api/admin/customers/:id
 // Named so the Intelligence Bar's set_customer_bill_to card (setCustomerBillToFromBar, below) runs this very handler.
