@@ -4105,20 +4105,19 @@ async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, 
 // this parameter existed — including every EDIT-route caller of this
 // function, which never passes it.
 const ADDON_INT_COL_MAP = [
+  ['estimated_duration_minutes', 'estimatedDuration'],
   ['recurring_interval_days', 'recurringIntervalDays'],
   ['recurring_nth', 'recurringNth'],
   ['recurring_weekday', 'recurringWeekday'],
 ];
 
 function assignAddonScheduleCols(addonData, addon, addonCols, addonServiceKey) {
-  const dur = addon.estimatedDuration;
-  if (addonCols.estimated_duration_minutes && dur != null && dur !== '' && !isNaN(parseInt(dur, 10))) {
-    addonData.estimated_duration_minutes = parseInt(dur, 10);
-  }
   const storedPattern = defaultAddonRecurringPattern(addonServiceKey, addon.recurringPattern);
   if (addonCols.recurring_pattern && storedPattern) addonData.recurring_pattern = storedPattern;
   for (const [col, prop] of ADDON_INT_COL_MAP) {
-    if (addonCols[col] && addon[prop] != null && addon[prop] !== '') addonData[col] = parseInt(addon[prop], 10);
+    if (!addonCols[col]) continue;
+    const num = parseInt(addon[prop], 10);
+    if (addon[prop] !== '' && addon[prop] != null && !Number.isNaN(num)) addonData[col] = num;
   }
   if (addonCols.skip_weekends && addon.skipWeekends !== undefined) addonData.skip_weekends = !!addon.skipWeekends;
   if (addonCols.weekend_shift && addon.weekendShift) addonData.weekend_shift = addon.weekendShift === 'back' ? 'back' : 'forward';
@@ -4138,6 +4137,12 @@ function assignAddonDiscountCols(addonData, discount, addonCols, restack) {
   }
 }
 
+function assignAddonIdentityCols(addonData, addon, addonCols, addonServiceKey) {
+  if (addonCols.base_price && addon.base != null) addonData.base_price = addon.base;
+  if (addonCols.service_key_snapshot) addonData.service_key_snapshot = addonServiceKey;
+  if (addonCols.service_category_snapshot) addonData.service_category_snapshot = addon.serviceCategory || addon.service_category_snapshot || null;
+}
+
 async function insertScheduledServiceAddons(trx, scheduledServiceId, addonLines, addonCols, restackedAddonDollars = null) {
   if (!Array.isArray(addonLines) || addonLines.length === 0) return;
   for (let addonIdx = 0; addonIdx < addonLines.length; addonIdx++) {
@@ -4149,12 +4154,9 @@ async function insertScheduledServiceAddons(trx, scheduledServiceId, addonLines,
       service_name: addon.serviceName,
       estimated_price: addon.price != null ? addon.price : null,
     };
-    if (addonCols.base_price && addon.base != null) addonData.base_price = addon.base;
-    if (addonCols.service_key_snapshot) addonData.service_key_snapshot = addonServiceKey;
-    if (addonCols.service_category_snapshot) addonData.service_category_snapshot = addon.serviceCategory || addon.service_category_snapshot || null;
+    assignAddonIdentityCols(addonData, addon, addonCols, addonServiceKey);
     assignAddonScheduleCols(addonData, addon, addonCols, addonServiceKey);
-    const restack = restackedAddonDollars ? restackedAddonDollars[addonIdx] : null;
-    assignAddonDiscountCols(addonData, addon.discount, addonCols, restack);
+    assignAddonDiscountCols(addonData, addon.discount, addonCols, restackedAddonDollars ? restackedAddonDollars[addonIdx] : null);
     await trx('scheduled_service_addons').insert(addonData);
   }
 }
