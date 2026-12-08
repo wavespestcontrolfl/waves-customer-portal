@@ -104,6 +104,8 @@ function sanitizeTakenAt(rawVal) {
   return ms >= Date.UTC(2015, 0, 1) && ms <= Date.now() + 86400000 ? new Date(ms).toISOString() : null;
 }
 
+const EXIF_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function sanitizeCaptureExif(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out = {};
@@ -122,6 +124,9 @@ function sanitizeCaptureExif(raw) {
   const model = cleanAscii(raw.model);
   if (make) out.make = make;
   if (model) out.model = model;
+  if (typeof raw.troubleAreaId === 'string' && EXIF_UUID_RE.test(raw.troubleAreaId.trim())) {
+    out.troubleAreaId = raw.troubleAreaId.trim().toLowerCase();
+  }
   if (!Object.keys(out).length) return null;
   out.source = raw.source === 'jpeg_exif' ? 'jpeg_exif' : 'client_exif';
   return out;

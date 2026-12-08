@@ -142,6 +142,13 @@ export function parseJpegExifBuffer(buffer) {
   }
 }
 
+export function isCurbZoomSuspected(exif) {
+  if (!exif || typeof exif !== 'object') return false;
+  const zoom = Number(exif.digitalZoom);
+  const eq35 = Number(exif.focalLength35mm);
+  return (Number.isFinite(zoom) && zoom > 1.5) || (Number.isFinite(eq35) && eq35 >= 48);
+}
+
 export async function extractPhotoExif(file) {
   try {
     if (!file || typeof file.slice !== 'function') return null;
