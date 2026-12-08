@@ -361,6 +361,8 @@ const EVIDENCE_BACKFILL_KEYS = {
   // enforced by the reader (commercialSuiteSizeStampIsFresh), and the
   // newest sourced resolution is always the one to keep.
   _commercialSuiteSize: 'TRUE',
+  // Shadow-only Manatee 2025 RGB+NIR pixel-turf measurement (PR 1, never changes price).
+  _pixelTurfShadow: "NOT (property_record \\? '_pixelTurfShadow')",
 };
 
 // The profile as it may be stored. Google's Places policies allow storing a
@@ -425,6 +427,10 @@ async function attachAddressAuditToCachedLookup(address, addressAudit) {
 
 async function attachCommercialSuiteSizeToCachedLookup(address, stamp) {
   return attachEvidenceToCachedLookup(address, '_commercialSuiteSize', stamp);
+}
+
+async function attachPixelTurfShadowToCachedLookup(address, shadow) {
+  return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow);
 }
 
 // ── Attempt lifecycle (owner ruling 2026-08-11) ─────────────────
@@ -738,6 +744,7 @@ module.exports = {
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
+  attachPixelTurfShadowToCachedLookup,
   saveLookup,
   enrichedSnapshotForStorage,
   markLookupAttempt,
