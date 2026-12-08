@@ -108,22 +108,30 @@ export function applyMessageTriageFields(thread, m) {
   }
 }
 
+function messagePeerKey(m) {
+  const raw = m?.direction === "outbound" ? m?.to : m?.from;
+  const digits = String(raw || "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
 // When refreshed rows arrive for a conversation, propagate their authoritative
-// triage snapshot (including cleared null pins) onto retained older rows.
+// triage snapshot (including cleared null pins) onto retained older rows of the
+// SAME canonical peer (never across different contacts sharing a conversation).
 export function reconcileIncomingTriageFields(merged, incoming) {
-  const latestByConv = new Map();
+  const latestByKey = new Map();
   for (const m of incoming || []) {
     if (!m?.conversationId) continue;
     if (!Object.prototype.hasOwnProperty.call(m, "inboxPinnedAt") && !Object.prototype.hasOwnProperty.call(m, "inboxHandledAt")) continue;
-    latestByConv.set(m.conversationId, {
+    const key = `${m.conversationId}|${messagePeerKey(m)}`;
+    latestByKey.set(key, {
       inboxHandledAt: m.inboxHandledAt || null,
       inboxHandledBy: m.inboxHandledBy || null,
       inboxPinnedAt: m.inboxPinnedAt || null,
     });
   }
-  if (!latestByConv.size) return merged;
+  if (!latestByKey.size) return merged;
   return merged.map((m) => {
-    const patch = m?.conversationId ? latestByConv.get(m.conversationId) : null;
+    const patch = m?.conversationId ? latestByKey.get(`${m.conversationId}|${messagePeerKey(m)}`) : null;
     return patch ? { ...m, ...patch } : m;
   });
 }

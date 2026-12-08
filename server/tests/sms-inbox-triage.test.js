@@ -20,7 +20,9 @@ function makeMockDb({ updateSink = [], convRows = [], pinnedIds = [] } = {}) {
       leftJoin: jest.fn(() => chain),
       join: jest.fn(() => chain),
       distinct: jest.fn(() => chain),
-      select: jest.fn(async () => convRows),
+      select: jest.fn(async () => (table === 'conversations'
+        ? pinnedIds.map((id) => ({ id, inbox_pinned_at: '2026-12-09T10:00:00Z', inbox_handled_at: null, metadata: null }))
+        : convRows)),
       pluck: jest.fn(async () => (table === 'conversations' ? pinnedIds : [])),
       update: jest.fn(async (patch) => {
         updateSink.push({ table, patch });

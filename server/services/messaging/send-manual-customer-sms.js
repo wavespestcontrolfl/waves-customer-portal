@@ -168,10 +168,13 @@ const DRAFT_AND_BAR_CLEAR_SOURCES = new Set([
 
 async function maybeClearInboxAfterManualSend(input, result, sendStartedAt) {
   if (deliveryState(result) !== 'accepted') return result;
-  if (!DRAFT_AND_BAR_CLEAR_SOURCES.has(String(input?.entryPoint || ''))) return result;
+  if (input?.purpose !== 'conversational') return result;
+  const ep = String(input?.entryPoint || '');
+  if (!DRAFT_AND_BAR_CLEAR_SOURCES.has(ep)) return result;
+  if ((ep === 'admin_draft_approve' || ep === 'admin_draft_revise') && !input.metadata?.replyToCreatedAt) return result;
   await require('../sms-inbox-triage').maybeClearAfterHumanSend({
     realProviderSend: true,
-    source: input.entryPoint,
+    source: ep,
     phone: input.to || null,
     replyToCreatedAt: input.metadata?.replyToCreatedAt || null,
     sendStartedAt,

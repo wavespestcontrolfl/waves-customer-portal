@@ -218,7 +218,6 @@ async function updatePeerTriageMetadata(db, convIds, peerKey, action, boundary, 
       inbox_peer_triage: { ...(meta.inbox_peer_triage || {}), [peerKey]: nextEntry },
     };
     const patch = { metadata: JSON.stringify(nextMeta), updated_at: now };
-    if (action === 'pin') patch.inbox_pinned_at = now;
     await db('conversations').where({ id: row.id }).update(patch);
   }
 }
@@ -337,10 +336,15 @@ async function loadNeedsReplyTargets({
 
   let pinnedQuery = db('conversations')
     .where('channel', 'sms')
-    .whereNotNull('inbox_pinned_at')
-    .where((b) => b.whereNull('inbox_handled_at').orWhereRaw('inbox_pinned_at > inbox_handled_at'));
+    .where((b) => {
+      b.where((c) => c.whereNotNull('inbox_pinned_at').where((d) => d.whereNull('inbox_handled_at').orWhereRaw('inbox_pinned_at > inbox_handled_at')))
+        .orWhereRaw("jsonb_typeof(metadata->'inbox_peer_triage') = 'object'");
+    });
   if (customerId) pinnedQuery = pinnedQuery.where('customer_id', customerId);
-  const pinnedConvIds = await pinnedQuery.pluck('id');
+  const pinnedRows = await pinnedQuery.select('id', 'inbox_pinned_at', 'inbox_handled_at', 'metadata');
+  const pinnedConvIds = pinnedRows
+    .filter((r) => hasActivePinOnConversation(r))
+    .map((r) => r.id);
   for (const id of pinnedConvIds) activeIds.add(id);
 
   return {
@@ -353,6 +357,15 @@ async function loadNeedsReplyTargets({
 async function loadNeedsReplyConversationIds(opts = {}) {
   const { conversationIds } = await loadNeedsReplyTargets(opts);
   return conversationIds;
+}
+
+function hasActivePinOnConversation(row) {
+  if (row.inbox_pinned_at && (!row.inbox_handled_at || new Date(row.inbox_pinned_at) > new Date(row.inbox_handled_at))) {
+    return true;
+  }
+  const peerMap = parseMeta(row.metadata).inbox_peer_triage;
+  if (!peerMap || typeof peerMap !== 'object') return false;
+  return Object.values(peerMap).some((e) => e?.pinnedAt && (!e.handledAt || new Date(e.pinnedAt) > new Date(e.handledAt)));
 }
 
 function triageFieldsForMessage(row, peerKey = '') {
