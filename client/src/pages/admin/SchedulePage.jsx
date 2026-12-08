@@ -2,6 +2,12 @@ import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentC
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
+import { CompletionReviewTimingSlot, useVisitFollowUpComposerState } from "../../components/tech/VisitFollowUpComposer";
+import {
+  composerHasCustomReviewDays, composerMetaFrom, composerReplacesReviewTiming,
+  composerSubmitPrecheck, composerSubmitReviewFields, restoreComposerTimingDraft,
+  visitComposerDraftPayload, visitComposerHasDraft,
+} from "../../lib/visit-followup-composer";
 import { TreatmentAddonsSection, treatmentAddonsFromService, useTreatmentAddonsCheck } from "../../components/tech/TreatmentAddonsCheck";
 import { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } from '@legacy-visit-money-submission';
 import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
@@ -12736,6 +12742,8 @@ export function CompletionPanel({
   // Server preview of the "Automatic" send time + whether cadence mode owns
   // the ask (separate text) or the legacy path bundles it.
   const [reviewSendPreview, setReviewSendPreview] = useState(null);
+  const [visitComposerMeta, setVisitComposerMeta] = useState(null);
+  const visitComposer = useVisitFollowUpComposerState();
   const [oneTimeRecapOnly, setOneTimeRecapOnly] = useState(false);
   // Backdated closeout ("backfill") of a past-dated visit: the server records
   // the completion to the visit's scheduled day, sends NO customer messages
@@ -12752,6 +12760,13 @@ export function CompletionPanel({
     try { return JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role === "admin"; }
     catch { return false; }
   })();
+  const composerOwnsReviewTiming = composerReplacesReviewTiming(panelIsAdmin ? visitComposerMeta : null);
+  useEffect(() => {
+    if (composerOwnsReviewTiming && (reviewTiming !== REVIEW_TIMING_DEFAULT || reviewCustomAt)) {
+      setReviewTiming(REVIEW_TIMING_DEFAULT);
+      setReviewCustomAt("");
+    }
+  }, [composerOwnsReviewTiming, reviewTiming, reviewCustomAt]);
   const backfillScheduledDate = String(
     service.scheduledDate || service.scheduled_date || service.date || "",
   ).split("T")[0];
@@ -14636,6 +14651,7 @@ export function CompletionPanel({
           if (data) {
             setReviewAlreadyReviewed(alreadyReviewedFrom(data));
             setReviewFirstAskReasons(firstAskReasonsFrom(data));
+            setVisitComposerMeta(composerMetaFrom(data));
           }
           // A failed read never keeps the late-close ask: fewer texts.
           setReviewLateCloseAskKept(lateCloseAskKeptFrom(data));
@@ -14652,6 +14668,7 @@ export function CompletionPanel({
       if (data) {
         setReviewAlreadyReviewed(alreadyReviewedFrom(data));
         setReviewFirstAskReasons(firstAskReasonsFrom(data));
+        setVisitComposerMeta(composerMetaFrom(data));
       }
       if (cancelled) return;
       // Only the active request sets it, and a failed read clears it (null reads false).
@@ -15668,6 +15685,7 @@ export function CompletionPanel({
       oneTimeRecapOnly ||
       reviewTiming !== REVIEW_TIMING_DEFAULT ||
       reviewCustomAt.trim() ||
+      visitComposerHasDraft(visitComposer) ||
       JSON.stringify(treeShrubCloseout) !== JSON.stringify(defaultTreeShrubCloseout()) ||
       Object.keys(findingsValues).length ||
       typedActivityScore != null ||
@@ -15757,6 +15775,7 @@ export function CompletionPanel({
         clientPestRatingTouched: clientPestRatingSetByTechRef.current,
         reviewTiming,
         reviewCustomAt,
+        ...visitComposerDraftPayload(visitComposer),
         oneTimeRecapOnly,
         // The inspection-credit opt-out survives the detour too — a cleared
         // box restoring to the default-ON state would promise a credit the
@@ -15904,6 +15923,9 @@ export function CompletionPanel({
     clientPestRatingDefault,
     reviewTiming,
     reviewCustomAt,
+    visitComposer.reviewCustomNote,
+    visitComposer.reviewDelayDays,
+    visitComposer.followups,
     oneTimeRecapOnly,
     offerInspectionCredit,
     backfillCloseout,
@@ -16083,8 +16105,7 @@ export function CompletionPanel({
     } else if (draftRating != null && firstVisitGateRef.current !== false) {
       setClientPestRating(draftRating);
     }
-    setReviewTiming(normalizeReviewTiming(savedDraft.reviewTiming));
-    setReviewCustomAt(savedDraft.reviewCustomAt || "");
+    restoreComposerTimingDraft(savedDraft, { composerOwnsReviewTiming, defaultTiming: REVIEW_TIMING_DEFAULT, normalizeReviewTiming, setReviewTiming, setReviewCustomAt, visitComposer });
     // Bed bug hides the recap-only control (typed-era billing parity) — a
     // pre-migration draft must not restore the flag into invisible state
     // where the server's recap_only_not_allowed 409 becomes unclearable
@@ -18731,7 +18752,8 @@ export function CompletionPanel({
         return;
       }
     }
-    if (!sideEffectsCommittedRef.current && !oneTimeRecapOnly && willReview && (reviewTiming === "auto" || !schedulerStateKnown || lateCloseShown)) {
+    const activeComposerMeta = panelIsAdmin ? visitComposerMeta : null;
+    if (!sideEffectsCommittedRef.current && !oneTimeRecapOnly && !composerHasCustomReviewDays(activeComposerMeta, visitComposer.reviewDelayDays) && willReview && (reviewTiming === "auto" || !schedulerStateKnown || lateCloseShown)) {
       if (previewRecheckRef.current) return;
       previewRecheckRef.current = true;
       let fresh;
@@ -18775,18 +18797,11 @@ export function CompletionPanel({
     // custom review time mid-poll must not strand the poll behind this
     // alert with the button stuck on submitting (codex P2 #3187 r7). All
     // other gates are pure over form state the poll never changes.
-    if (
-      !sideEffectsCommittedRef.current &&
-      !oneTimeRecapOnly &&
-      willReview &&
-      reviewTiming === "custom"
-    ) {
-      const reviewTimeProblem = customReviewTimeProblem(reviewCustomAt);
-      if (reviewTimeProblem) {
-        alert(reviewTimeProblem);
-        return;
-      }
-    }
+    const reviewTimeProblem = composerSubmitPrecheck({
+      sideEffectsCommitted: sideEffectsCommittedRef.current, panelIsAdmin, composerMeta: visitComposerMeta,
+      willReview, oneTimeRecapOnly, backfillQuietCloseout, visitComposer, reviewTiming, reviewCustomAt, customReviewTimeProblem,
+    });
+    if (reviewTimeProblem) { alert(reviewTimeProblem); return; }
     // An incomplete visit skips the ordinary row checks, but a submitted add-on row still needs its actuals (the server refuses it).
     // The feed could not say whether this visit carries add-on treatments: a completed visit is not submitted blind.
     if (service?.areaAddOnsLookupFailed === true && !isIncompleteVisit) {
@@ -18971,11 +18986,10 @@ export function CompletionPanel({
           : (isInspectionVisit ? offerInspectionCredit : true),
         requestReview: oneTimeRecapOnly ? !reviewSuppressionReason : willReview,
         ...reviewOptOutFields({ firstAsk: reviewFirstAsk, willReview, reviewOptOutReason }),
-        reviewTiming: oneTimeRecapOnly ? "now" : reviewTiming,
-        reviewDelayMinutes: selectedReviewDelayMinutes,
-        reviewScheduledFor: oneTimeRecapOnly
-          ? null
-          : selectedReviewScheduledFor,
+        ...composerSubmitReviewFields({
+          composerMeta: visitComposerMeta, panelIsAdmin, willReview, oneTimeRecapOnly, backfillQuietCloseout,
+          visitComposer, reviewTiming, selectedReviewDelayMinutes, selectedReviewScheduledFor, defaultTiming: REVIEW_TIMING_DEFAULT,
+        }),
         // Backfill: never the auto-elapsed (it spans the stale gap) — only
         // what the operator typed, or nothing. Live: an admin-typed number
         // overrides the running timer. See completionTimeOnSiteBody.
@@ -22478,40 +22492,14 @@ export function CompletionPanel({
                   {reviewBoxText}
                 </span>{" "}
               </label>{" "}
-              {willReview && !oneTimeRecapOnly && (
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-                    gap: 8,
-                    margin: "0 0 8px 30px",
-                  }}
-                >
-                  <select
-                    value={reviewTiming}
-                    onChange={(e) => setReviewTiming(e.target.value)}
-                    style={mInput}
-                  >
-                    {REVIEW_TIMING_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>{o.label}</option>
-                    ))}
-                  </select>
-                  {reviewTiming === "custom" ? (
-                    <input
-                      type="datetime-local"
-                      value={reviewCustomAt}
-                      max={`${etDateString(new Date(Date.now() + MAX_REVIEW_DELAY_MS))}T23:59`}
-                      onChange={(e) => setReviewCustomAt(e.target.value)}
-                      style={mInput}
-                    />
-                  ) : (
-                    <div />
-                  )}
-                  <div style={{ gridColumn: "1 / -1", fontFamily: font, fontSize: 14, color: M.ink3 }}>
-                    {reviewTimingHintText}
-                  </div>
-                </div>
-              )}
+              <CompletionReviewTimingSlot
+                willReview={willReview} oneTimeRecapOnly={oneTimeRecapOnly} panelIsAdmin={panelIsAdmin}
+                composerMeta={visitComposerMeta} composerState={visitComposer} backfillQuietCloseout={backfillQuietCloseout}
+                reviewTiming={reviewTiming} setReviewTiming={setReviewTiming} reviewCustomAt={reviewCustomAt} setReviewCustomAt={setReviewCustomAt}
+                reviewTimingOptions={REVIEW_TIMING_OPTIONS} reviewTimingHintText={reviewTimingHintText} isMobile={isMobile}
+                inputStyle={mInput} hintStyle={{ gridColumn: "1 / -1", fontFamily: font, fontSize: 14, color: M.ink3 }}
+                margin="0 0 8px 30px" maxCustomAt={`${etDateString(new Date(Date.now() + MAX_REVIEW_DELAY_MS))}T23:59`}
+              />
             </Field>
             {/* Next visit */}
             {nextVisit && (
@@ -24799,39 +24787,14 @@ export function CompletionPanel({
             />{" "}
             <span>{reviewBoxText}</span>{" "}
           </label>
-          {willReview && !oneTimeRecapOnly && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-                gap: 8,
-                margin: "-4px 0 12px 30px",
-              }}
-            >
-              <select
-                value={reviewTiming}
-                onChange={(e) => setReviewTiming(e.target.value)}
-                style={inputStyle}
-              >
-                {REVIEW_TIMING_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
-              {reviewTiming === "custom" ? (
-                <input
-                  type="datetime-local"
-                  value={reviewCustomAt}
-                  onChange={(e) => setReviewCustomAt(e.target.value)}
-                  style={inputStyle}
-                />
-              ) : (
-                <div />
-              )}
-              <div style={{ gridColumn: "1 / -1", fontSize: 14, color: D.muted }}>
-                {reviewTimingHintText}
-              </div>
-            </div>
-          )}
+          <CompletionReviewTimingSlot
+            willReview={willReview} oneTimeRecapOnly={oneTimeRecapOnly} panelIsAdmin={panelIsAdmin}
+            composerMeta={visitComposerMeta} composerState={visitComposer} backfillQuietCloseout={backfillQuietCloseout}
+            reviewTiming={reviewTiming} setReviewTiming={setReviewTiming} reviewCustomAt={reviewCustomAt} setReviewCustomAt={setReviewCustomAt}
+            reviewTimingOptions={REVIEW_TIMING_OPTIONS} reviewTimingHintText={reviewTimingHintText} isMobile={isMobile}
+            inputStyle={inputStyle} hintStyle={{ gridColumn: "1 / -1", fontSize: 14, color: D.muted }}
+            margin="-4px 0 12px 30px"
+          />
           {/* Next Visit Prompt */}
           {nextVisit && (
             <div
