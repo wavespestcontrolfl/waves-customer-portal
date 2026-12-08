@@ -137,8 +137,11 @@ async function resolveMessageAnchorRow(dbi, messageId) {
     const blockedLinked = await dbi('sms_log').where({ twilio_sid: msg.twilio_sid, direction: msg.direction }).first('id');
     if (blockedLinked) return null;
   }
-  const metaLine = msg.metadata && typeof msg.metadata === 'object' ? msg.metadata.sms_our_endpoint_id : null;
-  return { ourLine: metaLine || msg.our_endpoint_id || null, external: msg.contact_phone || msg.customer_phone || null };
+  const meta = msg.metadata && typeof msg.metadata === 'object' ? msg.metadata : {};
+  return {
+    ourLine: meta.sms_our_endpoint_id || msg.our_endpoint_id || null,
+    external: meta.sms_contact_phone || msg.contact_phone || msg.customer_phone || null,
+  };
 }
 
 function enforceSelectedLineMatch(classified, fromNumber) {
@@ -156,6 +159,7 @@ async function resolveThreadLine(dbi, phoneSpec, messageId = null, fromNumber = 
     if (phoneIdentityKey(String(anchor.external || '')) !== phoneSpec.identityKey) {
       return { eligible: false, code: 'MESSAGE_PHONE_MISMATCH', reason: 'Target SMS message does not match this phone.' };
     }
+    if (!anchor.ourLine) return { eligible: false, code: 'LINE_UNKNOWN', reason: 'Target SMS message has no verified sending line.' };
     return enforceSelectedLineMatch(classifyActiveLine(anchor.ourLine), fromNumber);
   }
   const rows = await excludeUnresolvedSendReservations(dbi('sms_log').where(byExactPhonePair(phoneSpec)))
@@ -164,7 +168,9 @@ async function resolveThreadLine(dbi, phoneSpec, messageId = null, fromNumber = 
   if (!rows.length) return classifyActiveLine(fromNumber || null);
   const distinctKeys = new Set(rows.map((r) => phoneIdentityKey(String(extractRowEndpoints(r).ourLine || ''))).filter(Boolean));
   if (distinctKeys.size > 1) return { eligible: false, code: 'LINE_AMBIGUOUS', reason: 'Multiple Waves lines exist on this phone — pass messageId to pick the target thread.' };
-  return enforceSelectedLineMatch(classifyActiveLine(extractRowEndpoints(rows[0]).ourLine), fromNumber);
+  const threadLine = extractRowEndpoints(rows[0]).ourLine;
+  if (!threadLine) return { eligible: false, code: 'LINE_UNKNOWN', reason: 'Conversation thread has no verified sending line.' };
+  return enforceSelectedLineMatch(classifyActiveLine(threadLine), fromNumber);
 }
 
 const customerMatchesKey = (cust, key) => KNOWN_CALLER_PHONE_COLS.some((c) => phoneIdentityKey(String(cust[c] || '')) === key);

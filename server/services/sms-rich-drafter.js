@@ -10,6 +10,7 @@ const { normalizeGsmPunctuation } = require('./messaging/gsm-normalize');
 const { countSegments } = require('./messaging/segment-counter');
 const { phoneIdentityKey } = require('../utils/phone');
 const { hasBannedCustomerCopy } = require('./sms-shadow-drafter');
+const paymentContract = require('./payment-status-contract');
 const labelFactsLib = require('./sms-label-facts');
 
 const MAX_DRAFT_SEGMENTS = 6;
@@ -31,7 +32,8 @@ const STATIC_RULES = Object.freeze([
   ['card_number', /\b(?:\d[ -]*?){13,19}\b/],
 ]);
 const PHONE_RE = /(?:\+?1[-.\s]?)?(?:\(\d{3}\)[-.\s]?|\d{3}[-.\s]?)\d{3}[-.\s]?\d{4}\b/g;
-const DOLLAR_RE = /\$\s?\d[\d,]*(?:\.\d+)?/g;
+const AMOUNT_RE = /(?:\$\s*|\bUSD\s*)(\d[\d,]*(?:\.\d+)?)\b|\b(\d[\d,]*(?:\.\d+)?)\s*(?:dollars?|bucks?|usd)\b/gi;
+const ESTIMATE_SLUG_RE = /\bEST-\d{4}-\d+\b/gi;
 const ONETIME_QUOTE_HINT_RE = /\b(?:one[-\s]?time|quote|estimate)\b/i;
 const RECURRING_OR_BILLING_RE = /\b(?:per\s+month|monthly|\/mo\b|balance|owed|paid|invoice)\b/i;
 
@@ -90,19 +92,22 @@ function pricedEstimateEntries(ctx) {
     }));
 }
 
-function isEstimatePriceBound(cents, clauseUpper, clauseServices, priced, mismatchWarning) {
+function isEstimatePriceBound(cents, namedSlugs, clauseServices, priced, mismatchWarning) {
   if (cents === null) return false;
-  const byPrice = priced.filter((p) => p.cents === cents);
+  let candidates = priced;
+  if (namedSlugs.length) {
+    if (namedSlugs.some((s) => !priced.some((p) => p.slug === s))) return false;
+    candidates = priced.filter((p) => namedSlugs.includes(p.slug));
+  }
+  const byPrice = candidates.filter((p) => p.cents === cents);
   if (!byPrice.length) return false;
-  const bySlug = byPrice.filter((p) => p.slug && clauseUpper.includes(p.slug));
-  const candidates = bySlug.length ? bySlug : byPrice;
   if (clauseServices.size > 0) {
     const coversAll = (p) => [...clauseServices].every((s) => p.services.has(s));
-    if (!candidates.some(coversAll)) return false;
-    const conflicting = priced.some((p) => p.cents !== cents && coversAll(p));
-    return !conflicting || bySlug.length > 0;
+    if (!byPrice.some(coversAll)) return false;
+    const conflicting = candidates.some((p) => p.cents !== cents && coversAll(p));
+    return !conflicting || namedSlugs.length > 0;
   }
-  return bySlug.length > 0 || (priced.length === 1 && !mismatchWarning);
+  return namedSlugs.length > 0 || (priced.length === 1 && !mismatchWarning);
 }
 
 function hasForeignPhone(text, activeLineNumber) {
@@ -114,26 +119,21 @@ function hasForeignPhone(text, activeLineNumber) {
   return false;
 }
 
-function hasUngroundedDollar(text, ctx, mismatchWarning = null) {
-  // Strip verbatim canonical billing sentences first; any remaining dollar amount
-  // cannot repurpose a balance/invoice figure into a different claim.
-  let residual = text;
-  for (const s of (ctx && ctx.paymentSentences) || []) {
-    const line = normalizePreservingParagraphs(typeof s === 'string' ? s : (s && s.text));
-    if (line) residual = residual.split(line).join(' ');
-  }
-  if (!DOLLAR_RE.test(residual)) return false;
-  DOLLAR_RE.lastIndex = 0;
+function hasUngroundedMoneyOrBilling(text, ctx, mismatchWarning = null) {
+  const paymentTexts = ((ctx && ctx.paymentSentences) || []).map((s) => (typeof s === 'string' ? s : s && s.text)).filter(Boolean);
+  const fullInbound = resolveFullInboundForGuards(ctx);
+  const inboundText = fullInbound[0] || (ctx && ctx.inboundText) || null;
+  const residual = paymentContract.withoutCopies(text, paymentTexts);
+  if (paymentContract.assertsPaymentStatus(residual, { inboundText, scopeTexts: fullInbound })) return true;
+  if (!paymentContract.remainderHasMoney(residual, inboundText)) return false;
   const priced = pricedEstimateEntries(ctx);
   for (const clause of residual.split(/(?:\n+|(?<=[.!?])\s+)/)) {
-    const dollars = [...clause.matchAll(DOLLAR_RE)].map((m) => parseDollarCents(m[0]));
-    if (!dollars.length) continue;
-    if (!ONETIME_QUOTE_HINT_RE.test(clause) || RECURRING_OR_BILLING_RE.test(clause)) return true;
-    const clauseUpper = clause.toUpperCase();
+    if (!paymentContract.remainderHasMoney(clause, inboundText)) continue;
+    const amounts = [...clause.matchAll(AMOUNT_RE)].map((m) => parseDollarCents(m[1] || m[2]));
+    if (!amounts.length || !ONETIME_QUOTE_HINT_RE.test(clause) || RECURRING_OR_BILLING_RE.test(clause)) return true;
+    const namedSlugs = [...new Set([...clause.matchAll(ESTIMATE_SLUG_RE)].map((m) => m[0].toUpperCase()))];
     const clauseServices = extractMentionedServices(clause);
-    if (!dollars.every((cents) => isEstimatePriceBound(cents, clauseUpper, clauseServices, priced, mismatchWarning))) {
-      return true;
-    }
+    if (!amounts.every((c) => isEstimatePriceBound(c, namedSlugs, clauseServices, priced, mismatchWarning))) return true;
   }
   return false;
 }
@@ -152,7 +152,7 @@ function validateRichSmsDraft(rawDraft, ctx, opts = {}) {
   for (const [code, re] of STATIC_RULES) { if (re.test(text)) violations.push(code); }
   const ownLine = ctx && ctx.activeLine ? ctx.activeLine.number : '';
   if (hasForeignPhone(text, ownLine)) violations.push('foreign_phone');
-  if (hasUngroundedDollar(text, ctx, opts.mismatchWarning || null)) violations.push('ungrounded_dollar_amount');
+  if (hasUngroundedMoneyOrBilling(text, ctx, opts.mismatchWarning || null)) violations.push('ungrounded_dollar_amount');
   const fullInbound = resolveFullInboundForGuards(ctx);
   const asked = labelFactsLib.askedLabelKinds(fullInbound.length ? fullInbound : '');
   if (hasBannedCustomerCopy(text, { labelFactsText: (ctx && ctx.labelFactsText) || '', rainTimeGuard: true, asked })) {
@@ -239,7 +239,8 @@ async function draftRichSmsReply(ctx, deps) {
   const { parsed, err } = parseDraftResponse(res);
   if (err) return { ok: false, error: err, ownerContext, sourcesUsed };
 
-  const mismatchWarning = detectEstimateServiceMismatch(parsed.extractedServices, ctx.estimates || []);
+  const requestedServices = [...new Set([...parsed.extractedServices, ...extractMentionedServices(resolveFullInboundForGuards(ctx).join('\n'))])];
+  const mismatchWarning = detectEstimateServiceMismatch(requestedServices, ctx.estimates || []);
   const check = validateRichSmsDraft(parsed.draft, ctx, { mismatchWarning });
   if (!check.ok) {
     return {

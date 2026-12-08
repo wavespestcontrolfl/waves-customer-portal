@@ -228,7 +228,7 @@ it("clears aiDrafting and ignores stale AI Draft response when switching custome
   expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument();
 });
 
-it("clears AI draft warnings when switching the sending line on the same recipient", async () => {
+it("clears unedited AI draft and warnings on line switch, while preserving staff edits", async () => {
   responses["/admin/communications/ai-draft"] = {
     rich: true,
     draft: "Draft on line A",
@@ -237,12 +237,23 @@ it("clears AI draft warnings when switching the sending line on the same recipie
     segments: 1,
   };
   render(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />, { wrapper: MemoryRouter });
+  const field = screen.getByRole("textbox", { name: "Text message" });
   const sendFrom = screen.getByRole("combobox", { name: "Send from" });
   fireEvent.change(sendFrom, { target: { value: "+19412975749" } });
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
   expect(await screen.findByTestId("ai-draft-meta")).toHaveTextContent("Quote mismatch warning");
+  expect(field).toHaveValue("Draft on line A");
+  // Switching lines clears unedited AI draft + warnings
   fireEvent.change(sendFrom, { target: { value: "+19414910407" } });
   await waitFor(() => expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument());
+  expect(field).toHaveValue("");
+  // Staff edit after AI Draft survives line switch while stale warnings clear
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  expect(await screen.findByTestId("ai-draft-meta")).toBeInTheDocument();
+  fireEvent.change(field, { target: { value: "Staff custom edit" } });
+  fireEvent.change(sendFrom, { target: { value: "+19412975749" } });
+  await waitFor(() => expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument());
+  expect(field).toHaveValue("Staff custom edit");
 });
 
 it("rewrites against only the selected phone and business line and accepts dictated text", async () => {

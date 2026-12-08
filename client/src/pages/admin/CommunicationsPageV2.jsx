@@ -1314,8 +1314,9 @@ export function SmsTab({
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiDraftMeta, setAiDraftMeta] = useState(null);
   const aiDraftReqIdRef = useRef(0);
-  useEffect(() => { if (sendResult?.ok) setAiDraftMeta(null); }, [sendResult]);
-  useResetAiDraftOnTargetChange({ toNumber, selectedCustomerId, fromNumber, smsThreadKey, phoneKey }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef });
+  const lastAiDraftRef = useRef("");
+  useEffect(() => { if (sendResult?.ok) { setAiDraftMeta(null); lastAiDraftRef.current = ""; } }, [sendResult]);
+  useResetAiDraftOnTargetChange({ toNumber, selectedCustomerId, fromNumber, smsThreadKey, phoneKey }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setMsgBody });
   const [insertingResched, setInsertingResched] = useState(false);
   // The last inserted reschedule link and the recipient it was minted for:
   // { url, recipientKey, customerId }. The bearer link must not outlive its
@@ -2490,7 +2491,11 @@ export function SmsTab({
       if (meta) setAiDraftMeta(meta);
       if (d.draft) {
         const nextDraft = d.rich ? d.draft : d.draft.slice(0, 160);
-        setMsgBody((current) => (current === requestBody ? nextDraft : current));
+        setMsgBody((current) => {
+          if (current !== requestBody) return current;
+          lastAiDraftRef.current = nextDraft;
+          return nextDraft;
+        });
       }
     } catch (e) {
       if (reqId === aiDraftReqIdRef.current) alert("AI draft failed: " + e.message);

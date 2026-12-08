@@ -356,6 +356,24 @@ describe('sms-rich-context', () => {
     smsCall = 0;
     const mismatch = await buildRichSmsContext({ phone: '+19415550142', messageId: 'msg-uuid-1', fromNumber: '+19412975749', db: mockDb });
     expect(mismatch).toMatchObject({ blocked: true, code: 'LINE_MISMATCH' });
+
+    // Unlinked message uses metadata.sms_contact_phone and refuses missing endpoint (LINE_UNKNOWN)
+    const fallbackDb = jest.fn((table) => {
+      if (table === 'messages') {
+        return makeChain([{
+          id: 'msg-uuid-2', direction: 'inbound', twilio_sid: null,
+          metadata: { sms_contact_phone: '+19415550142', sms_our_endpoint_id: '+19414910407' },
+          our_endpoint_id: null, contact_phone: '+19415550199', customer_phone: '+19415550199',
+        }]);
+      }
+      return makeChain([]);
+    });
+    expect((await buildRichSmsContext({ phone: '+19415550142', messageId: 'msg-uuid-2', db: fallbackDb })).blocked).toBe(false);
+
+    const noEndpointDb = jest.fn((table) => (table === 'messages'
+      ? makeChain([{ id: 'msg-uuid-3', direction: 'inbound', twilio_sid: null, metadata: { sms_contact_phone: '+19415550142' }, our_endpoint_id: null, contact_phone: '+19415550142', customer_phone: null }])
+      : makeChain([])));
+    expect(await buildRichSmsContext({ phone: '+19415550142', messageId: 'msg-uuid-3', db: noEndpointDb })).toMatchObject({ blocked: true, code: 'LINE_UNKNOWN' });
   });
 
   test('first-contact draft with no sms_log history classifies eligible location fromNumber and blocks spoke fromNumber', async () => {

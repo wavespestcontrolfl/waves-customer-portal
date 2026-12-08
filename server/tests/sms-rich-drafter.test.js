@@ -105,6 +105,11 @@ describe('sms-rich-drafter', () => {
     });
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time quote is $185.', multiEstCtx).violations).toContain('ungrounded_dollar_amount');
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.', multiEstCtx).ok).toBe(true);
+    // Explicit slug binds FIRST: EST-2026-9006 is $95, so naming it with $185 must fail
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time quote EST-2026-9006 is $185.', multiEstCtx).violations).toContain('ungrounded_dollar_amount');
+    // Worded amounts (without $) and non-amount payment-status claims must fail
+    expect(validateRichSmsDraft('Hi, this is Waves. Your treatment costs 185 dollars.', baseCtx()).violations).toContain('ungrounded_dollar_amount');
+    expect(validateRichSmsDraft('Hi, this is Waves. Your invoice is paid.', billingCtx).violations).toContain('ungrounded_dollar_amount');
     // Full untruncated newest-first inbound messages MUST be passed to askedLabelKinds
     const labelFactsLib = require('../services/sms-label-facts');
     labelFactsLib.askedLabelKinds.mockClear();
@@ -130,13 +135,12 @@ describe('sms-rich-drafter', () => {
     expect(res.draft).toBeUndefined();
   });
 
-  test('draftRichSmsReply returns clean spaced draft, segments, and mismatchWarning on valid JSON', async () => {
+  test('draftRichSmsReply returns clean spaced draft, segments, and mismatchWarning even when model omits extractedServices', async () => {
     const draftBody = 'Hi, this is Waves. Congrats on the new place!\n\nWe cover ants inside and outside.\n\nWhat is the address?';
-    const mockDispatch = jest.fn(async () => ({
-      ok: true,
-      text: JSON.stringify({ draft: draftBody, extractedServices: ['pest', 'mosquito'] }),
-    }));
-    const res = await draftRichSmsReply(baseCtx(), { dispatchWithFallback: mockDispatch });
+    const res = await draftRichSmsReply(
+      baseCtx({ inboundText: 'We need ants and mosquitoes treated', fullInboundTexts: ['We need ants and mosquitoes treated'] }),
+      { dispatchWithFallback: jest.fn(async () => ({ ok: true, text: JSON.stringify({ draft: draftBody, extractedServices: [] }) })) },
+    );
     expect(res.ok).toBe(true);
     expect(res.sensitiveHold).toBe(false);
     expect(res.draft.split('\n\n')).toHaveLength(3);
