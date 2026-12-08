@@ -52,13 +52,7 @@
 //   missing signature verification or path that creates customers
 //   from arbitrary inbound numbers without rate-limiting.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
-import AiDraftMetaPanel, {
-  buildAiDraftPayload,
-  buildAiDraftTargetKey,
-  extractAiDraftMeta,
-  persistAiDraftMeta,
-  useResetAiDraftOnTargetChange,
-} from "./AiDraftMetaPanel";
+import AiDraftMetaPanel, { useRichAiDraft } from "./AiDraftMetaPanel";
 import {
   describeMatchedRecipient,
   fetchRecipientMatches,
@@ -1285,6 +1279,7 @@ export function SmsTab({
   // Carries the recipient (normalized phone) and customerId it was minted
   // for; a divergence between them and the live compose target invalidates
   // it (Codex #4623 P1) rather than riding along onto a different send.
+  const smsDraftOwnerId = smsOutletContext?.user?.id;
   const smsDraftRecipientKey = customer ? JSON.stringify([customer.id, smsThreadKey(toNumber)]) : toNumber.trim() ? smsThreadKey(toNumber) : "";
   const {
     selectedCustomerId, setSelectedCustomerId, fromNumber, setFromNumber, threadLock, setThreadLock,
@@ -1295,7 +1290,7 @@ export function SmsTab({
     replyContext, setReplyContext, sendTiming, setSendTiming, sendCustomAt, setSendCustomAt,
     clearDraft, setDraftForRecipient, recoveryWarning, draftRevision,
   } = useSmsDraft({
-    ownerId: smsOutletContext?.user?.id,
+    ownerId: smsDraftOwnerId,
     // A fixed customer-profile composer cannot inherit another record's
     // identity from the phone-only inbox (contacts can share a phone).
     recipientKey: smsDraftRecipientKey,
@@ -1313,15 +1308,11 @@ export function SmsTab({
   // delivered-marking and suppress an ask the customer actually received.
   const sendInFlightRef = useRef(false);
   const [sendResult, setSendResult] = useState(null);
-  const [aiDrafting, setAiDrafting] = useState(false);
-  const [aiDraftMeta, setAiDraftMeta] = useState(null);
-  const aiDraftReqIdRef = useRef(0);
-  const lastAiDraftRef = useRef(null);
-  const aiDraftTargetKey = buildAiDraftTargetKey({ toNumber, selectedCustomerId, fromNumber, replyContext, smsThreadKey, phoneKey });
-  const aiDraftTargetRef = useRef(aiDraftTargetKey);
-  aiDraftTargetRef.current = aiDraftTargetKey;
-  const aiDraftOwnerId = smsOutletContext?.user?.id;
-  useResetAiDraftOnTargetChange({ ownerId: aiDraftOwnerId, draftRecipientKey: smsDraftRecipientKey, targetKey: aiDraftTargetKey, msgBody }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setDraftForRecipient });
+  const { aiDrafting, aiDraftMeta, runAiDraft } = useRichAiDraft({
+    ownerId: smsDraftOwnerId, draftRecipientKey: smsDraftRecipientKey, customer, customerMessages, messages,
+    toNumber, fromNumber, selectedCustomerId, replyContext, msgBody, setMsgBody, setDraftForRecipient, phoneKey, smsThreadKey,
+  });
+  const handleAiDraft = () => runAiDraft((payload) => adminFetch("/admin/communications/ai-draft", { method: "POST", body: JSON.stringify(payload) }));
   const [insertingResched, setInsertingResched] = useState(false);
   // The last inserted reschedule link and the recipient it was minted for:
   // { url, recipientKey, customerId }. The bearer link must not outlive its
@@ -1911,7 +1902,6 @@ export function SmsTab({
       setSelectedAgentDraft(null);
       setTranslationAssist(null);
       setThreadAssist(EMPTY_THREAD_ASSIST);
-      setAiDraftMeta(null);
       return;
     }
 
@@ -2479,40 +2469,6 @@ export function SmsTab({
       if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
       return next;
     });
-  };
-
-  const handleAiDraft = async () => {
-    if (!toNumber.trim()) { alert("Enter a To number first"); return; }
-    const requestBody = msgBody;
-    const requestTargetKey = aiDraftTargetRef.current;
-    const requestDraftRecipientKey = smsDraftRecipientKey;
-    const reqId = ++aiDraftReqIdRef.current;
-    setAiDrafting(true);
-    setAiDraftMeta(null);
-    try {
-      const payload = buildAiDraftPayload({ customer, customerMessages, messages, toNumber, fromNumber, selectedCustomerId, replyContext, phoneKey, smsThreadKey });
-      const d = await adminFetch("/admin/communications/ai-draft", { method: "POST", body: JSON.stringify(payload) });
-      if (reqId !== aiDraftReqIdRef.current || aiDraftTargetRef.current !== requestTargetKey) return;
-      const meta = extractAiDraftMeta(d);
-      if (meta) setAiDraftMeta(meta);
-      if (d.sensitiveHold && lastAiDraftRef.current?.body) {
-        const origin = lastAiDraftRef.current; lastAiDraftRef.current = null;
-        persistAiDraftMeta(aiDraftOwnerId, origin.recipientKey, null);
-        setDraftForRecipient(origin.recipientKey, (s) => (s.msgBody === origin.body ? { msgBody: "" } : {}));
-      } else if (d.draft) {
-        const nextDraft = d.rich ? d.draft : d.draft.slice(0, 160);
-        setMsgBody((current) => {
-          if (current !== requestBody) return current;
-          lastAiDraftRef.current = { body: nextDraft, recipientKey: requestDraftRecipientKey };
-          persistAiDraftMeta(aiDraftOwnerId, requestDraftRecipientKey, { meta, body: nextDraft, targetKey: requestTargetKey });
-          return nextDraft;
-        });
-      }
-    } catch (e) {
-      if (reqId === aiDraftReqIdRef.current) alert("AI draft failed: " + e.message);
-    } finally {
-      if (reqId === aiDraftReqIdRef.current) setAiDrafting(false);
-    }
   };
 
   // Insert the recipient's self-serve reschedule link (their next upcoming

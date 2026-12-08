@@ -262,6 +262,7 @@ describe('sms-rich-context', () => {
         return makeChain([
           { id: 'em-bad', from_address: 'stranger@other.com', to_address: 'contact@wavespestcontrol.com', subject: 'Third-party leak', body_text: 'Should be excluded', label_ids: [], received_at: '2026-12-08T01:25:00Z' },
           { id: 'em-ok', from_address: 'Lead <lead@example.com>', to_address: 'contact@wavespestcontrol.com', subject: 'New home question', body_text: 'Closing Wed at 10 AM', label_ids: [], received_at: '2026-12-08T01:20:00Z' },
+          { id: 'em-hold', from_address: 'Lead <lead@example.com>', to_address: 'contact@wavespestcontrol.com', subject: 'Follow up', body_text: 'You said it was pet-safe but my dog got a rash', label_ids: [], received_at: '2026-12-08T01:15:00Z' },
         ]);
       }
       if (table === 'email_messages') {
@@ -279,6 +280,8 @@ describe('sms-rich-context', () => {
     expect(ctx.factsBlock).not.toContain('Other person quote');
     expect(ctx.factsBlock).toContain('Your Waves Estimate');
     expect(ctx.factsBlock).toContain('Closing Wed at 10 AM');
+    expect(ctx.factsBlock).not.toContain('pet-safe');
+    expect(ctx.crossChannelHoldTexts.join(' ')).toContain('my dog got a rash');
     expect(ctx.factsBlock).not.toContain('Neutral summary');
     expect(ctx.factsBlock).toContain('EST-2026-9001 [draft] services=[Pest Control] (DRAFT — do NOT state any dollar price)');
     expect(ctx.factsBlock).toContain('EST-2026-9002 [accepted] services=[Lawn Care] (historical — do NOT quote prices)');

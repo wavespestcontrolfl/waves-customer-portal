@@ -10,6 +10,7 @@ const { normalizeGsmPunctuation } = require('./messaging/gsm-normalize');
 const { countSegments } = require('./messaging/segment-counter');
 const { phoneIdentityKey } = require('../utils/phone');
 const { hasBannedCustomerCopy } = require('./sms-shadow-drafter');
+const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const paymentContract = require('./payment-status-contract');
 const labelFactsLib = require('./sms-label-facts');
 const { renderCanonicalOnetimeEstimateSentence } = require('./sms-rich-context');
@@ -96,21 +97,22 @@ function resolveFullInboundForGuards(ctx) {
   return [ctx && ctx.inboundText, ...((ctx && ctx.recentInboundTexts) || []).slice().reverse()].filter(Boolean);
 }
 
-function validateRichSmsDraft(rawDraft, ctx, opts = {}) {
+function hasComplianceCopyViolation(text, ctx) {
+  const fullInbound = resolveFullInboundForGuards(ctx);
+  const asked = labelFactsLib.askedLabelKinds(fullInbound.length ? fullInbound : '');
+  return hasBannedCustomerCopy(text, { labelFactsText: (ctx && ctx.labelFactsText) || '', rainTimeGuard: true, asked })
+    || customerCopyViolations(text).length > 0;
+}
+
+function validateRichSmsDraft(rawDraft, ctx = {}, opts = {}) {
   const text = normalizePreservingParagraphs(rawDraft);
   if (!text) return { ok: false, text: '', violations: ['empty_draft'], seg: { segmentCount: 0, encoding: 'GSM_7' } };
   const seg = countSegments(text);
-  const violations = [];
+  const violations = STATIC_RULES.filter(([, re]) => re.test(text)).map(([code]) => code);
   if (seg.segmentCount > MAX_DRAFT_SEGMENTS) violations.push('too_long');
-  for (const [code, re] of STATIC_RULES) { if (re.test(text)) violations.push(code); }
-  const ownLine = ctx && ctx.activeLine ? ctx.activeLine.number : '';
-  if (hasForeignPhone(text, ownLine)) violations.push('foreign_phone');
+  if (hasForeignPhone(text, ctx.activeLine?.number || '')) violations.push('foreign_phone');
   if (hasUngroundedMoneyOrBilling(text, ctx, opts.mismatchWarning || null)) violations.push('ungrounded_dollar_amount');
-  const fullInbound = resolveFullInboundForGuards(ctx);
-  const asked = labelFactsLib.askedLabelKinds(fullInbound.length ? fullInbound : '');
-  if (hasBannedCustomerCopy(text, { labelFactsText: (ctx && ctx.labelFactsText) || '', rainTimeGuard: true, asked })) {
-    violations.push('banned_compliance_copy');
-  }
+  if (hasComplianceCopyViolation(text, ctx)) violations.push('banned_compliance_copy');
   return { ok: violations.length === 0, text, violations, seg };
 }
 
@@ -199,7 +201,8 @@ async function handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, 
 
 async function maybeHandleRichAiDraft(req, res, next, { isTechnician }) {
   try {
-    if (!require('../config/feature-gates').smsRichAiDraftLive()) return next();
+    const gates = require('../config/feature-gates');
+    if (typeof gates.smsRichAiDraftLive !== 'function' || !gates.smsRichAiDraftLive()) return next();
     const { customerPhone, lastMessage } = req.body || {};
     if (!customerPhone) return res.status(400).json({ error: 'customerPhone required' });
     return await handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, isTechnician });

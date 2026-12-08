@@ -202,17 +202,26 @@ it("uses this conversation for AI draft and preserves edits made while the draft
   expect(screen.getByTestId("ai-draft-meta")).toHaveTextContent("2 SMS segments");
 });
 
-it("shows sensitive-hold notice and leaves composer empty when AI Draft holds a thread", async () => {
+it("shows sensitive-hold notice, clears prior unedited AI draft, and keeps hold notice visible", async () => {
+  responses["/admin/communications/ai-draft"] = {
+    rich: true,
+    draft: "Previous unedited draft",
+    ownerContext: ["Line: Main"],
+    segments: 1,
+  };
+  const { field } = setup();
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  await waitFor(() => expect(field).toHaveValue("Previous unedited draft"));
   responses["/admin/communications/ai-draft"] = {
     draft: "",
     sensitiveHold: true,
     holdReason: "Legal or regulatory concern detected — handle personally.",
     ownerContext: ["Open balance: $130.00."],
   };
-  const { field } = setup();
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
   expect(await screen.findByText(/Held for personal reply: Legal or regulatory concern detected/)).toBeInTheDocument();
-  expect(field).toHaveValue("");
+  await waitFor(() => expect(field).toHaveValue(""));
+  expect(screen.getByText(/Held for personal reply: Legal or regulatory concern detected/)).toBeInTheDocument();
 });
 
 it("clears aiDrafting and ignores stale AI Draft response when switching customer mid-request", async () => {

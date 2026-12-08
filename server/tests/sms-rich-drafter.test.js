@@ -81,6 +81,8 @@ describe('sms-rich-drafter', () => {
     expect(validateRichSmsDraft('Book at example.com today', ctx).violations).toContain('contains_url');
     expect(validateRichSmsDraft('Call us at (941) 318-7612', ctx).violations).toContain('foreign_phone');
     expect(validateRichSmsDraft('Our spray is pet-safe and dries in 30 minutes.', ctx).violations).toContain('banned_compliance_copy');
+    // Full customerCopyViolations rejects prohibited treatment terms ("poison", "infestation") and access-code text
+    expect(validateRichSmsDraft('We use poison to treat the infestation.', ctx).violations).toContain('banned_compliance_copy');
     // UCS-2 character pushes 450 chars to 7 segments (>6 ceiling) even though <918 chars
     expect(validateRichSmsDraft(`${'a'.repeat(450)}★`, ctx).violations).toContain('too_long');
     // Draft-status estimate price ($37) MUST be rejected

@@ -252,10 +252,14 @@ function shapeEstimateSummary(est, now) {
   };
 }
 
+function extractEmailRawBody(r) {
+  if (String(r.body_text || '').trim()) return extractTopReplyText(r.body_text);
+  if (String(r.body_html || '').trim()) return extractTopReplyText(htmlReplyToText(r.body_html));
+  return String(r.snippet || '');
+}
+
 function formatInboxEmail(r) {
-  const raw = String(r.body_text || '').trim()
-    ? extractTopReplyText(r.body_text)
-    : (String(r.body_html || '').trim() ? extractTopReplyText(htmlReplyToText(r.body_html)) : String(r.snippet || ''));
+  const raw = extractEmailRawBody(r);
   const labels = Array.isArray(r.label_ids) ? r.label_ids : [];
   return { id: r.id, direction: labels.includes('SENT') ? 'outbound' : 'inbound', at: r.received_at, subject: screenUntrustedLine(r.subject || '', 120), body: screenUntrustedLine(raw, 450) };
 }
@@ -275,7 +279,7 @@ function verifiedEmailScope(customerWhere, leadIds) {
 
 async function loadVerifiedEmails(dbi, { customerId, leadIds = [], contactEmails = [], cutoff }) {
   const emailSet = new Set(contactEmails.flatMap(extractEmailAddrs));
-  if ((!customerId && !leadIds.length) || !emailSet.size) return { inbox: [], transactional: [] };
+  if ((!customerId && !leadIds.length) || !emailSet.size) return { inbox: [], transactional: [], rawInboundHoldTexts: [] };
   const [inboxRows, txRows] = await Promise.all([
     safeRows(dbi('emails').where(verifiedEmailScope(customerId ? { customer_id: customerId } : null, leadIds))
       .whereNull('quarantined_at').where('received_at', '>=', cutoff)
@@ -289,9 +293,14 @@ async function loadVerifiedEmails(dbi, { customerId, leadIds = [], contactEmails
       .orderBy('created_at', 'desc').limit(8)
       .select('id', 'template_key', 'recipient_email_snapshot', 'subject_snapshot', 'status', 'sent_at', 'delivered_at', 'bounced_at', 'opened_at', 'created_at')),
   ]);
-  const inbox = inboxRows
+  const verifiedInboxRows = inboxRows
     .filter((r) => emailParticipantVerified(r, emailSet) && !RECRUITING_TEXT_RE.test(`${r.subject || ''} ${r.classification || ''}`))
-    .slice(0, 5).map(formatInboxEmail).filter((r) => r.subject || r.body);
+    .slice(0, 5);
+  const rawInboundHoldTexts = verifiedInboxRows
+    .filter((r) => !(Array.isArray(r.label_ids) && r.label_ids.includes('SENT')))
+    .map((r) => ContextAggregator.redactAccessCodes(`${r.subject || ''} ${extractEmailRawBody(r)}`.trim()))
+    .filter(Boolean);
+  const inbox = verifiedInboxRows.map(formatInboxEmail).filter((r) => r.subject || r.body);
   const transactional = txRows
     .filter((r) => extractEmailAddrs(r.recipient_email_snapshot).some((a) => emailSet.has(a)))
     .slice(0, 5).map((r) => ({
@@ -299,7 +308,7 @@ async function loadVerifiedEmails(dbi, { customerId, leadIds = [], contactEmails
       status: (r.bounced_at || r.status === 'bounced') ? 'bounced' : (r.opened_at ? 'opened' : (r.status || 'sent')),
       at: r.sent_at || r.delivered_at || r.created_at,
     }));
-  return { inbox, transactional };
+  return { inbox, transactional, rawInboundHoldTexts };
 }
 
 async function loadThreadSms(dbi, phoneSpec, activeLineNumber, cutoff) {
@@ -392,7 +401,7 @@ async function loadLeadScope(dbi, phoneSpec, activeLineNumber, cutoff, clock) {
   const topBlock = renderListSection('RECENT CALLS (quoted data; spoken addresses are unverified)', safeCalls.map((c) => `- ${c.date}: ${c.summary}${c.transcript ? ` | Transcript excerpt: "${c.transcript}"` : ''}`));
   const crossChannelHoldTexts = [
     ...safeCalls.map((c) => `${c.summary} ${c.transcript}`.trim()),
-    ...emails.inbox.filter((e) => e.direction === 'inbound').map((e) => `${e.subject} ${e.body}`.trim()),
+    ...(emails.rawInboundHoldTexts || []),
   ].filter(Boolean);
   return {
     sms, leads, emails, estimates: rawEstimates.map((e) => shapeEstimateSummary(e, clock)), paymentSentences: [], labelFactsText: '',
@@ -414,7 +423,7 @@ function extractHolderFields(isSC, customerCtx, rawEstimates, emails, clock) {
   const eligibleCalls = (ctx.recentCalls || []).filter((r) => r && r.summary && !isIneligibleCall(r)).slice(0, 3);
   const crossChannelHoldTexts = [
     ...eligibleCalls.map((r) => String(r.summary || '').trim()),
-    ...emails.inbox.filter((e) => e.direction === 'inbound').map((e) => `${e.subject} ${e.body}`.trim()),
+    ...(emails.rawInboundHoldTexts || []),
   ].filter(Boolean);
   return {
     estimates: rawEstimates.map((e) => shapeEstimateSummary(e, clock)), emails, paymentSentences,
