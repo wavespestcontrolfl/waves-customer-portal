@@ -171,7 +171,7 @@ it("uses this conversation for AI draft and preserves edits made while the draft
   responses["/admin/communications/ai-draft"] = () => new Promise((resolve) => { resolveDraft = resolve; });
   const { field } = setup();
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  expect(bodyOf("/admin/communications/ai-draft")).toEqual({ customerPhone: customer.phone, lastMessage: "Please close the side gate." });
+  expect(bodyOf("/admin/communications/ai-draft")).toEqual({ customerPhone: customer.phone, lastMessage: "Please close the side gate.", rich: true, customerId: customer.id, fromNumber: line });
   fireEvent.change(field, { target: { value: "Staff edit" } });
   await act(async () => { resolveDraft({ draft: "Generated answer" }); });
   expect(field).toHaveValue("Staff edit");
@@ -394,4 +394,85 @@ it("notes a greeting name that differs from the record and fixes it on tap witho
   expect(field).toHaveValue("Hi Sarah, the gate is fixed.");
   fireEvent.click(screen.getByRole("button", { name: "Change to Sara" }));
   expect(field).toHaveValue("Hi Sara, the gate is fixed.");
+});
+
+it("renders rich AI draft meta, multi-paragraph copy beyond 160 chars, and clickable suggested action chips with pinned IDs", async () => {
+  const longRichDraft = "Hi, this is Waves. Congrats on the new home in Sarasota!\n\nOur first general pest visit covers inside and outside, and we can check termite and mosquito options while we are out.";
+  responses["/admin/communications/ai-draft"] = {
+    rich: true,
+    draft: longRichDraft,
+    ownerContext: ["Line: Sarasota", "Open quote EST-2026-9001 (sent) on file."],
+    mismatchWarning: "Customer asked about mosquito. Quote EST-2026-9001 covers pest only — review before sending.",
+    segments: 2,
+    suggestedActions: [
+      { kind: "insert_estimate_link", type: "composer_link", linkKind: "estimate", label: "Insert EST-2026-9001 link", estimateId: "est-9001", leadId: "lead-42" },
+      { kind: "insert_reschedule_link", type: "composer_link", linkKind: "reschedule", label: "Insert reschedule link" },
+      { kind: "review_estimate", type: "navigate", label: "Review EST-2026-9002", href: "/admin/estimates?estimateId=est-9002" },
+      { kind: "bad_nav", type: "navigate", label: "Unsafe Link", href: "javascript:alert(1)" },
+    ],
+  };
+  responses["/admin/communications/customer-link"] = {
+    url: "wavespestcontrol.com/l/est9001",
+    line: "View your estimate: wavespestcontrol.com/l/est9001",
+    estimateLeadId: "lead-42",
+  };
+  responses["/admin/communications/reschedule-link"] = {
+    url: "wavespestcontrol.com/l/rs1",
+    line: "Reschedule online: wavespestcontrol.com/l/rs1",
+    firstName: "Jane",
+    appointment: { id: "appt-1", scheduledDate: "2026-12-10", serviceType: "Quarterly Pest", status: "confirmed" },
+  };
+  const { field } = setup();
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  await waitFor(() => expect(field).toHaveValue(longRichDraft));
+  const panel = screen.getByTestId("ai-draft-meta");
+  expect(panel).toHaveTextContent("Owner context (not sent):");
+  expect(panel).toHaveTextContent("Line: Sarasota");
+  expect(panel).toHaveTextContent("Customer asked about mosquito");
+  expect(panel).toHaveTextContent("2 SMS segments");
+
+  // Safe navigate link renders; unsafe javascript: href is blocked
+  const reviewLink = screen.getByRole("link", { name: "Review EST-2026-9002" });
+  expect(reviewLink).toHaveAttribute("href", "/admin/estimates?estimateId=est-9002");
+  expect(screen.queryByText("Unsafe Link")).not.toBeInTheDocument();
+
+  // Clicking estimate action chip posts pinned estimateId + leadId and appends link
+  fireEvent.click(screen.getByRole("button", { name: "Insert EST-2026-9001 link" }));
+  await waitFor(() => expect(field.value).toContain("wavespestcontrol.com/l/est9001"));
+  expect(bodyOf("/admin/communications/customer-link")).toMatchObject({
+    phone: customer.phone,
+    customerId: customer.id,
+    kind: "estimate",
+    estimateId: "est-9001",
+    leadId: "lead-42",
+  });
+
+  // Clicking reschedule action chip calls /reschedule-link and appends link
+  fireEvent.click(screen.getByRole("button", { name: "Insert reschedule link" }));
+  await waitFor(() => expect(field.value).toContain("wavespestcontrol.com/l/rs1"));
+});
+
+it("shows sensitive-hold notice, clears prior unedited AI draft, and keeps hold notice + safe action chips visible", async () => {
+  responses["/admin/communications/ai-draft"] = {
+    rich: true,
+    draft: "Previous unedited draft",
+    ownerContext: ["Line: Main"],
+    segments: 1,
+  };
+  const { field } = setup();
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  await waitFor(() => expect(field).toHaveValue("Previous unedited draft"));
+  responses["/admin/communications/ai-draft"] = {
+    draft: "",
+    sensitiveHold: true,
+    holdReason: "Legal or regulatory concern detected — handle personally.",
+    ownerContext: ["Open balance: $130.00."],
+    suggestedActions: [
+      { kind: "review_estimate", type: "navigate", label: "Review EST-2026-9001", href: "/admin/estimates?estimateId=est-9001" },
+    ],
+  };
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  expect(await screen.findByText(/Held for personal reply: Legal or regulatory concern detected/)).toBeInTheDocument();
+  await waitFor(() => expect(field).toHaveValue(""));
+  expect(screen.getByRole("link", { name: "Review EST-2026-9001" })).toBeInTheDocument();
 });

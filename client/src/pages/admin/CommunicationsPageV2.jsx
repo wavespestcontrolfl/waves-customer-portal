@@ -52,6 +52,12 @@
 //   missing signature verification or path that creates customers
 //   from arbitrary inbound numbers without rate-limiting.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import AiDraftMetaPanel, {
+  AgentDraftRichExtras,
+  buildCustomerLinkRequestBody,
+  dispatchSuggestedAction,
+  useRichAiDraft,
+} from "./AiDraftMetaPanel";
 import {
   describeMatchedRecipient,
   fetchRecipientMatches,
@@ -1293,6 +1299,8 @@ export function SmsTab({
   // Carries the recipient (normalized phone) and customerId it was minted
   // for; a divergence between them and the live compose target invalidates
   // it (Codex #4623 P1) rather than riding along onto a different send.
+  const smsDraftOwnerId = smsOutletContext?.user?.id;
+  const smsDraftRecipientKey = customer ? JSON.stringify([customer.id, smsThreadKey(toNumber)]) : toNumber.trim() ? smsThreadKey(toNumber) : "";
   const {
     selectedCustomerId, setSelectedCustomerId, fromNumber, setFromNumber, threadLock, setThreadLock,
     msgBody, setMsgBody, attachments, setAttachments,
@@ -1302,10 +1310,10 @@ export function SmsTab({
     replyContext, setReplyContext, sendTiming, setSendTiming, sendCustomAt, setSendCustomAt,
     clearDraft, setDraftForRecipient, recoveryWarning, draftRevision,
   } = useSmsDraft({
-    ownerId: smsOutletContext?.user?.id,
+    ownerId: smsDraftOwnerId,
     // A fixed customer-profile composer cannot inherit another record's
     // identity from the phone-only inbox (contacts can share a phone).
-    recipientKey: customer ? JSON.stringify([customer.id, smsThreadKey(toNumber)]) : toNumber.trim() ? smsThreadKey(toNumber) : "",
+    recipientKey: smsDraftRecipientKey,
     initialDraft: customer ? { selectedCustomerId: customer.id } : previousSenderRef.current ? { fromNumber: previousSenderRef.current } : undefined,
   });
   previousSenderRef.current = fromNumber;
@@ -1320,7 +1328,12 @@ export function SmsTab({
   // delivered-marking and suppress an ask the customer actually received.
   const sendInFlightRef = useRef(false);
   const [sendResult, setSendResult] = useState(null);
-  const [aiDrafting, setAiDrafting] = useState(false);
+  const { aiDrafting, aiDraftMeta, runAiDraft } = useRichAiDraft({
+    ownerId: smsDraftOwnerId, draftRecipientKey: smsDraftRecipientKey, customer, customerMessages, messages,
+    toNumber, fromNumber, selectedCustomerId, replyContext, isTechnician: smsIsTechnicianRole,
+    msgBody, setMsgBody, setDraftForRecipient, phoneKey, smsThreadKey,
+  });
+  const handleAiDraft = () => runAiDraft((payload) => adminFetch("/admin/communications/ai-draft", { method: "POST", body: JSON.stringify(payload) }));
   const [insertingResched, setInsertingResched] = useState(false);
   // The last inserted reschedule link and the recipient it was minted for:
   // { url, recipientKey, customerId }. The bearer link must not outlive its
@@ -2479,42 +2492,6 @@ export function SmsTab({
     });
   };
 
-  const handleAiDraft = async () => {
-    if (!toNumber.trim()) {
-      alert("Enter a To number first");
-      return;
-    }
-    const requestBody = msgBody;
-    const requestContext = { ...rewriteContextRef.current };
-    setAiDrafting(true);
-    try {
-      const lastMsg = customer ? customerMessages.find((message) => message.channel === "sms" && message.direction === "inbound" && phoneKey(message.contactPhone) === phoneKey(customer.phone)) : messages.find(
-        (m) =>
-          m.direction === "inbound" &&
-          (m.from === toNumber.trim() ||
-            m.from?.includes(toNumber.trim().replace(/\D/g, "").slice(-10))),
-      );
-      const d = await adminFetch("/admin/communications/ai-draft", {
-        method: "POST",
-        body: JSON.stringify({
-          customerPhone: toNumber.trim(),
-          lastMessage: lastMsg?.body || "",
-        }),
-      });
-      if (d.draft) setMsgBody((current) => {
-        const latest = rewriteContextRef.current;
-        const sameRecipient = phoneKey(latest.toNumber) === phoneKey(requestContext.toNumber)
-          && latest.selectedCustomerId === requestContext.selectedCustomerId
-          && latest.fromNumber === requestContext.fromNumber;
-        return sameRecipient && current === requestBody ? d.draft.slice(0, 160) : current;
-      });
-    } catch (e) {
-      alert("AI draft failed: " + e.message);
-    } finally {
-      setAiDrafting(false);
-    }
-  };
-
   // Insert the recipient's self-serve reschedule link (their next upcoming
   // visit's tokened /reschedule page) into the message body. The server
   // resolves WHICH visit; feedback lands in the sendResult line under the
@@ -3007,7 +2984,7 @@ export function SmsTab({
     setSendResult({ ok: true, text: (CUSTOMER_LINK_NOTES[kind] || (() => "Link added."))({ ...d, channel }) });
   };
 
-  const handleInsertCustomerLink = async (kind, channel = null) => {
+  const handleInsertCustomerLink = async (kind, channel = null, extra = null) => {
     const requestRecipient = toNumber.trim();
     if (!requestRecipient || insertingCustomerLink) return;
     const requestRecipientKey = smsThreadKey(requestRecipient);
@@ -3032,12 +3009,13 @@ export function SmsTab({
       // as the reschedule/re-service lookups.
       const d = await adminFetch("/admin/communications/customer-link", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(buildCustomerLinkRequestBody({
           phone: requestRecipient,
-          customerId: requestCustomerId || undefined,
+          customerId: requestCustomerId,
           kind,
-          channel: channel || undefined,
-        }),
+          channel,
+          extra,
+        })),
       });
       if (contextChanged()) {
         // The mint landed after the operator moved on — just drop it. The
@@ -3549,6 +3527,13 @@ export function SmsTab({
     );
   }
 
+  const linkBusy = sending || insertingResched || insertingReservice || !!insertingCustomerLink;
+  const runSuggestedAction = (action) => dispatchSuggestedAction(action, {
+    insertCustomerLink: handleInsertCustomerLink,
+    insertRescheduleLink: handleInsertRescheduleLink,
+    insertReserviceLink: handleInsertReserviceLink,
+  });
+
   return (
     <div>
       {customer && feedbackEnabled && customerHistoryError && (
@@ -3934,6 +3919,11 @@ export function SmsTab({
                 </span>
               </div>
             )}
+            <AgentDraftRichExtras
+              draft={agentDraft}
+              busy={linkBusy}
+              onRunAction={runSuggestedAction}
+            />
             {agentDraft?.inboundMessage && (
               <div className="mt-2 pt-2 border-t border-hairline border-zinc-200 text-ui-label md:text-ui-caption text-ink-tertiary line-clamp-2">
                 Trigger: {agentDraft.inboundMessage}
@@ -3941,6 +3931,12 @@ export function SmsTab({
             )}
           </div>
         )}
+        <AiDraftMetaPanel
+          meta={aiDraftMeta}
+          msgBody={msgBody}
+          busy={linkBusy}
+          onRunAction={runSuggestedAction}
+        />
         <div>
           <Field label="Message">
           <Textarea
@@ -4007,12 +4003,7 @@ export function SmsTab({
                 event.currentTarget.focus({ preventScroll: true });
                 openLinkSheet();
               }}
-              disabled={
-                insertingResched ||
-                insertingReservice ||
-                insertingMoving ||
-                !!insertingCustomerLink || sending
-              }
+              disabled={linkBusy || insertingMoving}
               title="Quick Links — insert a link or send a prep guide"
               aria-label="Quick Links"
               className="sms-writing-tool ui-icon-action"
