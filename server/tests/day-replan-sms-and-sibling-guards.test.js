@@ -1,0 +1,209 @@
+'use strict';
+
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const {
+  manualSmsPromisesTimeForDate,
+  loadManualSmsTimePromiseIds,
+  EXCLUDED_SMS_STATUSES,
+} = require('../services/auto-dispatch/manual-sms-lock');
+const { loadSentReminder24hIds } = require('../services/auto-dispatch/route-tiers');
+const { _internals: applyInternals } = require('../services/day-replan/apply');
+
+describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
+  test('matches explicit dates, bare appointment ranges, and independent relative dates', () => {
+    const msg = 'Hi Alex, we moved your pest visit to Thursday, December 10, between 12:00 PM and 2:00 PM.';
+    expect(manualSmsPromisesTimeForDate(msg, '2026-12-10', '2026-12-02T13:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate(msg, '2026-12-11', '2026-12-02T13:00:00Z')).toBe(false);
+
+    // Same-date weekday ("Thursday, Dec 17") must NOT bleed onto another Thursday (Dec 10)
+    const abbr = 'We can treat inside and out on Thursday, Dec 17, between 2 and 4 PM.';
+    expect(manualSmsPromisesTimeForDate(abbr, '2026-12-17', '2026-11-17T22:25:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate(abbr, '2026-12-10', '2026-11-17T22:25:00Z')).toBe(false);
+    expect(manualSmsPromisesTimeForDate(abbr, '2026-12-08', '2026-11-17T22:25:00Z')).toBe(false);
+
+    // Independent weekday move ("Dec 10 moving to Friday at 2 PM") protects BOTH Dec 10 and Fri Dec 11
+    const moveToFri = 'Your Dec 10 visit is moving to Friday at 2 PM.';
+    expect(manualSmsPromisesTimeForDate(moveToFri, '2026-12-10', '2026-12-08T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate(moveToFri, '2026-12-11', '2026-12-08T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate(moveToFri, '2026-12-12', '2026-12-08T15:00:00Z')).toBe(false);
+
+    // Bare appointment range without AM/PM ("Thursday 9-11") locks Thu Dec 10
+    expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
+
+    const slash = 'We moved the property to Mon 12/7 (4-6 PM arrival).';
+    expect(manualSmsPromisesTimeForDate(slash, '2026-12-07', '2026-12-05T14:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate(slash, '2026-12-11', '2026-12-05T14:00:00Z')).toBe(false);
+
+    const ordinal = 'Hey Jordan, does 9 AM work for you on the 17th?';
+    expect(manualSmsPromisesTimeForDate(ordinal, '2026-12-17', '2026-12-03T21:13:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate(ordinal, '2026-12-18', '2026-12-03T21:13:00Z')).toBe(false);
+  });
+
+  test('resolves today/tomorrow in America/New_York and evaluates every date cue in the message', () => {
+    const lateEveningUtc = '2026-12-09T03:00:00Z'; // 2026-12-08 22:00 ET
+    expect(manualSmsPromisesTimeForDate('See you tomorrow between 9 and 11 AM.', '2026-12-09', lateEveningUtc)).toBe(true);
+    expect(manualSmsPromisesTimeForDate('See you tomorrow between 9 and 11 AM.', '2026-12-10', lateEveningUtc)).toBe(false);
+
+    // Greeting "today" must not mask a weekday promise later in the sentence
+    expect(manualSmsPromisesTimeForDate("Thanks for calling today. We'll arrive Thursday at 2 PM.", '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate("Thanks for calling today. We'll arrive Thursday at 2 PM.", '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
+    expect(manualSmsPromisesTimeForDate('We can come Thursday around 2.', '2026-12-24', '2026-12-07T15:00:00Z')).toBe(false);
+  });
+
+  test('unit guard ignores distances, durations, greetings, and non-time chat', () => {
+    const cases = [
+      'Hold off on watering after 2 days if possible.',
+      'Hit the turf with herbicide, lay off the water for 48 hrs.',
+      'Spreader broadcast variation of 8 to 12 feet and 5 to 6 foot intervals.',
+      'That still gives it 2 to 3 days before your Friday watering.',
+      'Good morning! Sending that estimate later this afternoon.',
+      'Great, thank you!',
+      '👍',
+    ];
+    for (const body of cases) {
+      expect(manualSmsPromisesTimeForDate(body, '2026-12-10', '2026-12-07T14:00:00Z')).toBe(false);
+    }
+  });
+
+  test('loadManualSmsTimePromiseIds batches by customer, excludes failed/rain_out_pick, and fails CLOSED on DB error', async () => {
+    const captured = { whereNotIn: [], whereRaw: [], selectCount: 0 };
+    const makeConn = (rows, fail = false) => () => {
+      const q = {
+        whereIn: () => q,
+        where: () => q,
+        whereNotIn: (col, vals) => { captured.whereNotIn.push([col, vals]); return q; },
+        whereNotNull: () => q,
+        whereRaw: (sql) => { captured.whereRaw.push(sql); return q; },
+        select: async () => {
+          captured.selectCount += 1;
+          if (fail) throw new Error('sms_log unavailable');
+          return rows;
+        },
+      };
+      return q;
+    };
+
+    const visits = [
+      { id: 'v1', customer_id: 'c1' },
+      { id: 'v2', customer_id: 'c2' },
+    ];
+    const locked = await loadManualSmsTimePromiseIds(
+      makeConn([
+        { customer_id: 'c1', message_body: 'We moved your visit to Thursday, December 10, between 12:00 PM and 2:00 PM.', created_at: '2026-12-02T13:00:00Z' },
+        { customer_id: 'c2', message_body: 'Thanks!', created_at: '2026-12-05T13:00:00Z' },
+      ]),
+      visits,
+      '2026-12-10',
+      new Date('2026-12-08T09:40:00Z'),
+    );
+    expect([...locked]).toEqual(['v1']);
+    expect(captured.selectCount).toBe(1);
+    expect(captured.whereNotIn).toContainEqual(['status', EXCLUDED_SMS_STATUSES]);
+    expect(captured.whereRaw.some((s) => s.includes("rain_out_pick%"))).toBe(true);
+    expect(captured.whereRaw.some((s) => s.includes('human_authored'))).toBe(true);
+
+    const closed = await loadManualSmsTimePromiseIds(makeConn([], true), visits, '2026-12-10', new Date('2026-12-08T09:40:00Z'));
+    expect([...closed].sort()).toEqual(['v1', 'v2']);
+  });
+});
+
+describe('2. Shared suppressed_by_sibling 24h-reminder helper (same-bucket deliverable owner)', () => {
+  const slot = '2026-12-10T13:00:00.000Z';
+  const placeholder = {
+    scheduled_service_id: 'svc-sub', customer_id: 'cust-co', appointment_time: slot,
+    reminder_24h_sent: true, suppressed_by_sibling: true,
+  };
+  const targetSvc = {
+    id: 'svc-sub', status: 'pending', technician_id: 'tech-1', property_id: 'prop-A',
+    service_address_line1: '100 Main St', service_address_line2: null, service_address_zip: '34219',
+  };
+
+  const makeConn = ({ firstRows = [placeholder], owners = [], services = [targetSvc] }) => {
+    let arCalls = 0;
+    return (table) => {
+      const q = {
+        whereIn: () => q,
+        where: () => q,
+        select: async () => {
+          if (table === 'scheduled_services') return services;
+          arCalls += 1;
+          return arCalls === 1 ? firstRows : owners;
+        },
+      };
+      return q;
+    };
+  };
+
+  test('unfreezes when active same-bucket owner has not sent, freezes when owner sent', async () => {
+    const ownerSvc = { ...targetSvc, id: 'svc-owner', status: 'confirmed' };
+    const unsentOwner = {
+      scheduled_service_id: 'svc-owner', customer_id: 'cust-co', appointment_time: slot,
+      reminder_24h_sent: false, cancelled: false, windows_preclosed: false,
+    };
+    const unsent = await loadSentReminder24hIds(
+      makeConn({ owners: [unsentOwner], services: [targetSvc, ownerSvc] }),
+      ['svc-sub'],
+    );
+    expect(unsent.has('svc-sub')).toBe(false);
+
+    const sent = await loadSentReminder24hIds(
+      makeConn({ owners: [{ ...unsentOwner, reminder_24h_sent: true }], services: [targetSvc, ownerSvc] }),
+      ['svc-sub'],
+    );
+    expect(sent.has('svc-sub')).toBe(true);
+  });
+
+  test('fails closed on orphan, cancelled owner, different property, different tech, or terminal owner service', async () => {
+    const baseOwner = {
+      scheduled_service_id: 'svc-owner', customer_id: 'cust-co', appointment_time: slot,
+      reminder_24h_sent: false, cancelled: false, windows_preclosed: false,
+    };
+    const sameSvc = { ...targetSvc, id: 'svc-owner', status: 'confirmed' };
+
+    // Orphan (no owner row)
+    expect((await loadSentReminder24hIds(makeConn({ owners: [] }), ['svc-sub'])).has('svc-sub')).toBe(true);
+    // Cancelled reminder owner
+    expect((await loadSentReminder24hIds(
+      makeConn({ owners: [{ ...baseOwner, cancelled: true }], services: [targetSvc, sameSvc] }),
+      ['svc-sub'],
+    )).has('svc-sub')).toBe(true);
+    // Different property_id at same customer + time
+    expect((await loadSentReminder24hIds(
+      makeConn({ owners: [baseOwner], services: [targetSvc, { ...sameSvc, property_id: 'prop-B' }] }),
+      ['svc-sub'],
+    )).has('svc-sub')).toBe(true);
+    // Different technician_id at same customer + time
+    expect((await loadSentReminder24hIds(
+      makeConn({ owners: [baseOwner], services: [targetSvc, { ...sameSvc, technician_id: 'tech-2' }] }),
+      ['svc-sub'],
+    )).has('svc-sub')).toBe(true);
+    // Owner linked to a terminal/cancelled service
+    expect((await loadSentReminder24hIds(
+      makeConn({ owners: [baseOwner], services: [targetSvc, { ...sameSvc, status: 'cancelled' }] }),
+      ['svc-sub'],
+    )).has('svc-sub')).toBe(true);
+  });
+
+  test('preloadRecheckSets batches reminder + manual-SMS reads once per apply transaction', async () => {
+    const loadReminder24hSent = jest.fn(async () => new Set());
+    const loadManualSmsTimePromiseIds = jest.fn(async () => new Set(['m2']));
+    const trx = (table) => ({
+      whereIn: () => ({
+        select: async () => (table === 'scheduled_services'
+          ? [{ id: 'm1', customer_id: 'c1' }, { id: 'm2', customer_id: 'c2' }, { id: 'm3', customer_id: 'c3' }]
+          : []),
+      }),
+    });
+    const pre = await applyInternals.preloadRecheckSets(
+      trx,
+      { loadReminder24hSent, loadManualSmsTimePromiseIds, now: () => new Date('2026-12-08T09:40:00Z') },
+      { moveIds: ['m1', 'm2', 'm3'], dateStr: '2026-12-10' },
+    );
+    expect(loadReminder24hSent).toHaveBeenCalledTimes(1);
+    expect(loadManualSmsTimePromiseIds).toHaveBeenCalledTimes(1);
+    expect(pre.manualSmsLocked.has('m2')).toBe(true);
+  });
+});

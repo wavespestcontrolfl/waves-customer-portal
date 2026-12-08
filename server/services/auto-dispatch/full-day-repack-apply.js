@@ -192,12 +192,16 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
   const destRows = await verifyLockedRepackDays(trx, deps, { service: entry.service, techId, origDate, destDate, plan });
 
   const neighborMoves = plan.neighborMoves || [];
+  const preloaded = neighborMoves.length > 0 && typeof dayReplanApply._internals.preloadRecheckSets === 'function'
+    ? await dayReplanApply._internals.preloadRecheckSets(trx, deps, { moveIds: neighborMoves.map((m) => m.id), dateStr: destDate })
+    : {};
   for (const move of neighborMoves) {
     await dayReplanApply._internals.recheckVisit(trx, deps, {
       id: move.id,
       dateStr: destDate,
       toStart: move.toStart,
       allowSameTechSameCustomer: true,
+      ...preloaded,
     });
   }
   await recheckNeighborTimePrefs(trx, deps, { destRows, neighborMoves });

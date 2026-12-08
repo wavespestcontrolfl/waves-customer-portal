@@ -72,6 +72,8 @@ const RouteOptimizer = require('../route-optimizer');
 const { planDay, DEFAULT_OPTIONS } = require('./planner');
 const { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict, planSequence } = require('./app-sim');
 const { movedRowsSplitSameHouse } = require('../auto-dispatch/placement-guards');
+const { loadSentReminder24hIds } = require('../auto-dispatch/route-tiers');
+const { loadManualSmsTimePromiseIds } = require('../auto-dispatch/manual-sms-lock');
 const {
   openTime, planSims, packVerdict, hourChanges, lockedGaps, replayRecentBookings, recentGroups, serviceBlocks,
 } = require('./close-gaps');
@@ -174,13 +176,9 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
   return annotateRowRamps(conn, rows);
 }
 
-/** Ids whose 24-hour reminder is recorded as sent. Throws when the read fails (the caller skips the day). */
+/** Ids whose 24-hour reminder actually went out (resolving suppressed co-visit placeholders via their active owner row). */
 async function loadReminder24hSent(conn, ids) {
-  if (!ids.length) return new Set();
-  const rows = await conn('appointment_reminders')
-    .whereIn('scheduled_service_id', ids)
-    .select('scheduled_service_id', 'reminder_24h_sent');
-  return new Set(rows.filter((r) => r.reminder_24h_sent === true).map((r) => r.scheduled_service_id));
+  return loadSentReminder24hIds(conn, ids);
 }
 
 /**
@@ -298,7 +296,8 @@ async function loadDayContext(conn, dateStr, now, makeRoomWriteProof = false) {
   if (!rows || rows.length === 0) return null;
   const sent24 = await loadReminder24hSent(conn, rows.map((r) => r.id));
   const reminder24hOff = await loadReminder24hOffIds(conn, rows);
-  const ctx = { dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'), sent24, reminder24hOff };
+  const manualSmsLocked = await loadManualSmsTimePromiseIds(conn, rows, dateStr, now);
+  const ctx = { dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'), sent24, reminder24hOff, manualSmsLocked };
   const facts = await loadToldLevels(conn, rows, now, dateStr);
   // askRecorded: this context carries the set-time facts (the app records whether the customer asked for the time).
   const ask = { askRecorded: true, setTime: await loadSetTime(conn, rows, now) };
@@ -407,8 +406,16 @@ function hasOtherTechSameCustomer(row, ctx) {
     && (other.technician_id == null ? null : String(other.technician_id)) !== tech);
 }
 
+function reminderOrPromiseLockReason(row, ctx) {
+  if (!startsMoreThanLockAway(row, ctx.dateStr, ctx.now)) return 'within_24h';
+  if (ctx.sent24.has(row.id)) return 'reminder_24h_sent';
+  if (ctx.reminder24hOff?.has(row.id)) return 'reminder_24h_off';
+  if (ctx.manualSmsLocked?.has(row.id)) return 'manual_sms_time_promise';
+  return ctx.toldLock === true ? toldLockReason(row, ctx) : null;
+}
+
 function fixedReason(row, ctx) {
-  const { dateStr, now, visitCounts, customerCounts, sent24 } = ctx;
+  const { visitCounts, customerCounts } = ctx;
   if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
   if (row.reservation_expires_at) return 'hold';
   if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
@@ -421,13 +428,7 @@ function fixedReason(row, ctx) {
   } else if (row.customer_id != null && customerCounts && customerCounts.get(row.customer_id) > 1) {
     return 'same_customer';
   }
-  if (!startsMoreThanLockAway(row, dateStr, now)) return 'within_24h';
-  if (sent24.has(row.id)) return 'reminder_24h_sent';
-  // The 24-hour reminder carries the new hour; when it will not go out, nothing tells the customer. A context without
-  // this fact (a caller that never loaded it) skips the check.
-  if (ctx.reminder24hOff && ctx.reminder24hOff.has(row.id)) return 'reminder_24h_off';
-  // A context without the told-lock facts (booking-make-room's quick screen) skips these reasons.
-  return ctx.toldLock === true ? toldLockReason(row, ctx) : null;
+  return reminderOrPromiseLockReason(row, ctx);
 }
 
 /** Hours a row's booked window covers (window_start up to window_end, else start + estimate, else 60 min), at least one. */
@@ -1367,8 +1368,10 @@ function applyDeps() {
   const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
   return {
     fixedReason,
-    // The move transaction re-reads whether the visit's 24-hour reminder will go out (apply.js recheckVisit).
+    // The move transaction re-reads whether the visit's 24-hour reminder went out or will go out (apply.js recheckVisit).
+    loadReminder24hSent,
     loadReminder24hOffIds,
+    loadManualSmsTimePromiseIds,
     loadPromiseFacts: (conn, ids, now) => require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now),
     toldFactsOf,
     // Whether the visit's time is now a set time (apply.js toldLockFacts).
