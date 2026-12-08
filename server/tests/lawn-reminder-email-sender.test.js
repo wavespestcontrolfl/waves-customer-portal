@@ -47,6 +47,7 @@ function mockDb({ lawnVisitThrows = false } = {}) {
     }
     if (table === 'property_preferences') return { where: () => ({ first: async () => prefs }) };
     if (table === 'customer_turf_profiles') return { where: () => ({ first: async () => ({ county: 'Manatee' }) }) };
+    if (table === 'service_contact_notification_prefs') return { where: () => ({ select: async () => [] }) };
     throw new Error(`unexpected db table ${table}`);
   });
 }

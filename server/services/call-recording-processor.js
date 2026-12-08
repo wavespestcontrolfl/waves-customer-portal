@@ -24657,7 +24657,7 @@ const CallRecordingProcessor = {
                   if (!(await claimStillOwned())) return false;
                   // A confirmation addressed to one of the account's on-location
                   // CONTACTS' numbers follows that contact's own choices (contact
-                  // login, GATE_CONTACT_LOGIN): texts or appointment updates off
+                  // login): texts or appointment updates off
                   // holds it, exactly as the fan-out below is narrowed (codex
                   // #6363 r9 P2). Decided by the number's slot on the row, not
                   // by whether the recipient was redirected: with no account
@@ -24790,7 +24790,7 @@ const CallRecordingProcessor = {
                       }
                       const fanLast10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
                       const { filterRecipientsByOptin } = require('./recipient-optin');
-                      // …then the contact's own choices (contact login, GATE_CONTACT_LOGIN) narrow further.
+                      // …then the contact's own choices (contact login) narrow further.
                       const extraContacts = !v2SmsConsentExplicit ? [] : (await filterRecipientsByOptin(
                         getAppointmentContacts(freshCustomer || {}, prefsRow), customerId
                       ).then((optedIn) => require('./contact-notification-prefs')

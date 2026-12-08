@@ -114,9 +114,7 @@ beforeEach(() => {
   Resub.resubscribeStatus.mockReset().mockResolvedValue({ state: 'paused', maskedEmail: 'p***@example.com' });
   Resub.requestResubscribeEmail.mockReset().mockResolvedValue({ state: 'sent', maskedEmail: 'p***@example.com', sentAt: '2026-11-04T12:00:00.000Z' });
   mockSession.current = { customer: tables.customers[0], customerId: 'cust-1', accountId: 'cust-1', contactSession: null };
-  process.env.GATE_CONTACT_LOGIN = 'true';
 });
-afterEach(() => { delete process.env.GATE_CONTACT_LOGIN; });
 
 async function call(method, path, body) {
   const res = await fetch(`${baseUrl}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });

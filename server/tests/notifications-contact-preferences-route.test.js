@@ -1,6 +1,6 @@
 'use strict';
 
-// Contact session (GATE_CONTACT_LOGIN): GET/PUT /api/notifications/
+// Contact session: GET/PUT /api/notifications/
 // contact-preferences — the on-location contact's OWN choices, overlaid on
 // the account's (a purpose the holder turned off reads off and locked), a
 // consent rail for turning texts on, and the in-app attestation standing in
@@ -115,9 +115,7 @@ beforeEach(() => {
   installDb();
   onRecipientConfirmed.mockClear();
   mockSession.current = { customer: tables.customers[0], customerId: 'cust-1', accountId: 'cust-1', contactSession: SAM };
-  process.env.GATE_CONTACT_LOGIN = 'true';
 });
-afterEach(() => { delete process.env.GATE_CONTACT_LOGIN; });
 
 async function call(method, path, body) {
   const res = await fetch(`${baseUrl}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -408,7 +406,7 @@ describe('holder contact save prunes a removed contact\'s choices', () => {
     expect(tables.service_contact_notification_prefs.map((r) => r.phone_key)).toEqual(['9415550303']);
   });
 
-  // GATE_CONTACT_LOGIN_HOLDER_ONLY: the signed-in holder's save is the only writer of
+  // The signed-in holder's save is the only writer of
   // the per-phone login attestation (service_preferences.login_attested_phone_keys).
   test('a consented list save records exactly the saved phones as login-attested, keeping other preferences and preserving unconsented holds for kept phones while pruning removed ones; an emptied list drops it', async () => {
     tables.customers[0].service_preferences = JSON.stringify({

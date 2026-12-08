@@ -196,17 +196,11 @@ describe('visitForTrackToken: who a recipient link opens', () => {
     expect(callVetoesForNumber).toHaveBeenCalledTimes(1);
   });
 
-  test('the choices row is read whatever GATE_CONTACT_LOGIN says (a saved decline binds this feature with that gate off)', async () => {
-    const gate = process.env.GATE_CONTACT_LOGIN;
-    delete process.env.GATE_CONTACT_LOGIN;
-    try {
-      seed();
-      getContactPrefRow.mockResolvedValue({ tech_en_route: false });
-      expect(await VisitRecipient.visitForTrackToken(TOKEN)).toBeNull();
-      expect(getContactPrefRow).toHaveBeenCalledWith('cust-1', '+19415550002', expect.objectContaining({ failClosed: true }));
-    } finally {
-      if (gate !== undefined) process.env.GATE_CONTACT_LOGIN = gate;
-    }
+  test('the choices row is read and a saved decline binds this feature', async () => {
+    seed();
+    getContactPrefRow.mockResolvedValue({ tech_en_route: false });
+    expect(await VisitRecipient.visitForTrackToken(TOKEN)).toBeNull();
+    expect(getContactPrefRow).toHaveBeenCalledWith('cust-1', '+19415550002', expect.objectContaining({ failClosed: true }));
   });
 
   test('a PARKED row that reads en route (customer pick set, no placed window) is out BEFORE any permission read', async () => {

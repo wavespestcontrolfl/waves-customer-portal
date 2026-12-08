@@ -144,7 +144,6 @@ describe('flipStatus', () => {
       'GATE_STAFF_GOOGLE_SIGNIN',
       'GATE_TECH_LOGIN_PRIVACY',
       'GATE_TECH_STAFF_GUARDS',
-      'GATE_CONTACT_LOGIN_HOLDER_ONLY',
       'GATE_CRON_JOBS',
     ];
     for (const name of core) {

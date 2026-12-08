@@ -28,7 +28,7 @@ const { celsiusApplicationsThisYear } = require('../services/celsius-application
 const applicationLimits = require('../services/application-limits');
 const { completionSummarySentence } = require('../services/service-report/technician-report-copy');
 const { appPropertyScopeEnabled, resolveSessionScope, resolvedScopePayload } = require('../services/account-properties');
-// Contact session (GATE_CONTACT_LOGIN): a contact the report rule withholds
+// Contact session: a contact the report rule withholds
 // from (a tenant, an occupant on a managed account) reads the visit list and
 // detail without report artifacts — the same verdict /api/documents applies.
 const {

@@ -5119,7 +5119,7 @@ const customerUpdateHandler = async (req, res, next) => {
           // removed phone's own notification choices and portal sessions go
           // with it, a kept phone that lost its email loses its email-only
           // choices; a holder-phone change ends the family of a number the
-          // holder now owns. Contact login, GATE_CONTACT_LOGIN.
+          // holder now owns. Contact login.
           if (contactIdentityEdited(updates, lockedBefore)) {
             const slotsAfter = require('../services/customer-contact').getServiceContactSlots(lockedAfter)
               .filter((slot) => slot.phone || slot.email).map((slot) => ({ phone: slot.phone, email: slot.email }));
@@ -5508,8 +5508,8 @@ router.put('/:id/notification-prefs', requireAdmin, async (req, res, next) => {
 });
 
 // =========================================================================
-// On-location contacts' OWN notification choices (contact login,
-// GATE_CONTACT_LOGIN; service_contact_notification_prefs). Customer 360 reads
+// On-location contacts' OWN notification choices (contact login;
+// service_contact_notification_prefs). Customer 360 reads
 // every slot with its effective choices and may narrow them (turn a purpose
 // off, pick a delivery) exactly as the contact can in the app. The
 // contact's consent attestation is theirs alone: staff never stamp it, and —
@@ -5564,7 +5564,7 @@ async function contactNotificationChoices(customerId) {
         smsOptin: key ? optinByKey.get(key) || 'none' : 'none',
       };
     });
-  return { contacts, live: ContactPrefs.contactPrefsLive() };
+  return { contacts };
 }
 
 router.get('/:id/contact-notification-prefs', async (req, res, next) => {

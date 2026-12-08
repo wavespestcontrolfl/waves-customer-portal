@@ -460,9 +460,8 @@ async function declinedByRecipient({ customerId, phoneKey, phoneE164, purpose, c
   // A stop on the customer's list (the account holder in the app, or staff) is sticky and covers EVERY visit row of the
   // number on this customer: list copies and a call's "just this visit" grant alike. Nothing is deleted.
   if (await stoppedOnList(customerId, phoneKey, conn)) return true;
-  // The person's own saved choices row: a direct read (code-only errors, no write), whatever GATE_CONTACT_LOGIN says. That gate
-  // only governs whether the contact pages and the holder's senders use the table; a decline saved there is a decline for this
-  // feature too. contactPhoneDeclinesText is not used (it skips with the gate off and logs err.message). failClosed: a missing
+  // The person's own saved choices row: a direct read (code-only errors, no write).
+  // contactPhoneDeclinesText is not used (it logs err.message). failClosed: a missing
   // or unreadable choices table THROWS (a send is held and retried, the link answers an error) instead of reading as "no choices".
   const prefs = require('./contact-notification-prefs');
   if (!prefs.contactAllows(await prefs.getContactPrefRow(customerId, phoneE164, { dbh: conn, failClosed: true }), KINDS_BY_PURPOSE[purpose]?.prefsColumn ?? null, 'sms')) return true;
@@ -1092,9 +1091,8 @@ async function listReminderContacts(customerId, { conn = db } = {}) {
     .select('id', 'phone_key', 'phone_e164', 'first_name', 'last_name', 'created_at');
   if (!rows.length) return [];
   const customer = await conn('customers').where({ id: customerId }).first();
-  const { contactLoginLive } = require('../config/feature-gates');
   const { getServiceContactSlots, phoneKeyOf, unconsentedSlotPhoneKeys, contactSlotMayLogIn } = require('./customer-contact');
-  const loginLive = contactLoginLive() && !!customer && customer.active === true && !customer.deleted_at;
+  const loginLive = !!customer && customer.active === true && !customer.deleted_at;
   // Numbers waiting on their own YES reply: the holder's save keeps that hold, so it cannot give sign-in.
   const held = unconsentedSlotPhoneKeys(customer || {});
   const tenantKeys = await tenantPhoneKeys(customerId, { conn });

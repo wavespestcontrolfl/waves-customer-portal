@@ -19,6 +19,11 @@ jest.mock('../models/db', () => {
   return mockDb;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+// The contact's own choices (contact-notification-prefs) have their own suite: no stored choices here.
+jest.mock('../services/contact-notification-prefs', () => ({
+  ...jest.requireActual('../services/contact-notification-prefs'),
+  filterContactsByOwnPrefs: jest.fn(async (contacts) => contacts),
+}));
 jest.mock('../services/retry-collectibility', () => ({
   ...jest.requireActual('../services/retry-collectibility'),
   loadRetryContext: jest.fn(() => ({ lookupWarnings: [] })),

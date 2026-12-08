@@ -1,7 +1,7 @@
 // customers.service_preferences.login_attested_phone_keys is written only by the
 // account holder's portal save. Every other writer of the slot phone columns must
-// drop a removed phone from it, and re-adding the number must not bring it back
-// (GATE_CONTACT_LOGIN_HOLDER_ONLY). Runs against the owned synthetic CI/QA database.
+// drop a removed phone from it, and re-adding the number must not bring it back.
+// Runs against the owned synthetic CI/QA database.
 const { randomUUID } = require('node:crypto');
 
 const SKIP = !process.env.DATABASE_URL;

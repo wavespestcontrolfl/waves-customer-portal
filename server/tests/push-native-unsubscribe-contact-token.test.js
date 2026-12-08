@@ -1,7 +1,7 @@
 'use strict';
 
-// POST /api/push/native-unsubscribe for a contact session (GATE_CONTACT_LOGIN,
-// codex #6363 r5 security P2): a contact may release only the device it
+// POST /api/push/native-unsubscribe for a contact session
+// (codex #6363 r5 security P2): a contact may release only the device it
 // presents. The token-less form deactivates every one of the profile's
 // native devices — the holder's — so a contact gets 400 and nothing is
 // written; the holder keeps both forms.

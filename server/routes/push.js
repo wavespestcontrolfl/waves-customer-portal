@@ -57,7 +57,7 @@ router.post('/native-subscribe', async (req, res, next) => {
       device_token: token,
       device_info: safeDeviceInfo.slice(0, 100),
       active: true,
-      // Whose device this is (contact login, GATE_CONTACT_LOGIN): the
+      // Whose device this is (contact login): the
       // contact's phone key, or NULL for the account holder. Re-stamped on
       // every registration (and in the merge below) so a device changing
       // hands between a contact and the holder never keeps the old stamp.
@@ -138,7 +138,7 @@ router.post('/native-subscribe', async (req, res, next) => {
 router.post('/native-unsubscribe', async (req, res, next) => {
   try {
     const { token } = req.body || {};
-    // A contact session (GATE_CONTACT_LOGIN) may release only the device it
+    // A contact session may release only the device it
     // presents: the token-less "deactivate all of my devices" form belongs to
     // the account holder, whose devices those are (codex #6363 r5 P2).
     if (req.contactSession && (!token || typeof token !== 'string')) {

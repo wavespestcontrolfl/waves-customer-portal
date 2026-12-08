@@ -38,6 +38,7 @@ function mockDb() {
     if (table === 'customer_interactions') return { insert: async (row) => { interactions.push(row); return [1]; } };
     if (table === 'appointment_reminders') return { where: () => ({ first: async () => null }) };
     if (table === 'scheduled_services') return { where: () => ({ first: async () => ({ scheduled_date: '2026-11-15', window_start: '09:00' }), leftJoin: () => ({ first: async () => ({ tech_name: 'Sam' }) }) }) };
+    if (table === 'service_contact_notification_prefs') return { where: () => ({ select: async () => [] }) };
     throw new Error(`unexpected db table ${table}`);
   });
 }

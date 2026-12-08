@@ -5319,7 +5319,7 @@ function PropertyScopeSelect({ id, properties, currentId, onSelect, switchingId,
   );
 }
 
-// Contact session (GATE_CONTACT_LOGIN): the on-location contact's OWN
+// Contact session: the on-location contact's OWN
 // notification choices (GET/PUT /notifications/contact-preferences) in place
 // of the holder's Reminder Settings + contacts cards. Choices only narrow: a
 // purpose the account holder turned off reads off and locked. Turning texts
@@ -5743,7 +5743,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   // property-preference control writes through blocked routes, so those
   // sections are hidden rather than shown broken.
   const cancelledAccount = customer?.cancelled === true;
-  // Contact session (GATE_CONTACT_LOGIN): the schedule READS stay; Confirm,
+  // Contact session: the schedule READS stay; Confirm,
   // Reschedule and requests are the holder's (owner 2026-10-20: view only),
   // and the holder's preference + contact cards are replaced by the
   // contact's own notification card (ContactNotificationCard).
@@ -15999,7 +15999,7 @@ function TermiteBondCard({ bonds, compact, card, sectionTitle, primaryButton, se
 }
 
 function DocumentsTab({ customer, onSwitchTab }) {
-  // Contact session (GATE_CONTACT_LOGIN): the server lists service reports
+  // Contact session: the server lists service reports
   // only. The termite-bond read and every share action are the holder's
   // (their routes answer 403), so neither is attempted or offered.
   const contactSession = customer?.actor?.kind === 'contact';
@@ -18189,7 +18189,7 @@ const MORE_TABS = [
 // state + restart), visit history, billing (pay what is owed), documents.
 // Everything else needs an active plan and its reads are not widened.
 const CANCELLED_TABS = ['plan', 'visits', 'billing', 'documents'];
-// Contact session (GATE_CONTACT_LOGIN): an on-location contact signed in with
+// Contact session: an on-location contact signed in with
 // their own number sees the schedule, visit history, tracking and service
 // reports — nothing billing, plan, referral or property related (those routes
 // answer 403 ACCOUNT_HOLDER_ONLY). Visits is home.
@@ -19127,7 +19127,7 @@ export default function PortalPage() {
   // the read-only allowance — the shell narrows to CANCELLED_TABS, shows the
   // cancelled banner, and hides every action that creates work.
   const cancelledAccount = customer?.cancelled === true;
-  // Contact session (GATE_CONTACT_LOGIN): /auth/me reports actor.kind
+  // Contact session: /auth/me reports actor.kind
   // 'contact' — the shell narrows to CONTACT_TABS and hides every action
   // that creates work or reads the holder's billing (same mechanics as the
   // cancelled narrowing; the cancelled branch wins when both apply).

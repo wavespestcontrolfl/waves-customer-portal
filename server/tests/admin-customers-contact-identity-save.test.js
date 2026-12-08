@@ -1,6 +1,6 @@
 /**
- * PUT /admin/customers/:id — contact-family reconciliation (contact login,
- * GATE_CONTACT_LOGIN). A save that rewrites a contact slot OR the holder's own
+ * PUT /admin/customers/:id — contact-family reconciliation (contact login).
+ * A save that rewrites a contact slot OR the holder's own
  * number re-judges the row's contact notification choices and refresh
  * families in the same transaction, after the customers UPDATE (the revoker
  * reads the committed holder phone through the transaction). A holder-phone

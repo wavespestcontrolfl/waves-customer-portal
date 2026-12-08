@@ -2111,7 +2111,7 @@ async function contactSlotStillAuthorized(meta, label) {
     const { getAppointmentContacts } = require('../customer-contact');
     const { filterRecipientsByOptin } = require('../recipient-optin');
     const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
-    // The contact's own choices (contact login, GATE_CONTACT_LOGIN) are
+    // The contact's own choices (contact login) are
     // re-read at replay too, for the purpose this row carries.
     const replayColumn = require('./policy').PURPOSE_POLICY[String(meta.replay_purpose || '')]?.prefsColumn || null;
     const stillAuthorized = (await require('../contact-notification-prefs').filterContactsByOwnPrefs(

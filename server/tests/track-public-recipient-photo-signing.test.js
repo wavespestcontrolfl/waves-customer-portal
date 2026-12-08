@@ -23,7 +23,7 @@ jest.mock('../services/photos', () => ({ getViewUrl: jest.fn(), CUSTOMER_DWELL_T
 jest.mock('../services/customer-page-views', () => ({ recordPageView: jest.fn(), logViewFailure: jest.fn() }));
 jest.mock('../services/tracking-vehicle-location', () => ({ resolveFreshTechPosition: jest.fn(async () => null) }));
 jest.mock('../services/disclaimed-number-holds', () => ({ disclaimedNumberHeldForVisit: jest.fn(async () => false), disclaimedNumberHeld: jest.fn(async () => false) }));
-jest.mock('../services/contact-notification-prefs', () => ({ contactPrefsLive: jest.fn(() => true), getContactPrefRow: jest.fn(async () => null), contactAllows: jest.fn(() => true) }));
+jest.mock('../services/contact-notification-prefs', () => ({ getContactPrefRow: jest.fn(async () => null), contactAllows: jest.fn(() => true) }));
 jest.mock('../services/messaging/auto-text-holds', () => ({ callVetoesForNumber: jest.fn(async () => ({ doNotContact: false, smsDeclined: false })) }));
 // The signer is the one S3 piece faked: the real helper calls it and handles its failure.
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn() }));

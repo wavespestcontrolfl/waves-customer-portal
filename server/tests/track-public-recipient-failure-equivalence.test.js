@@ -36,7 +36,7 @@ jest.mock('../services/disclaimed-number-holds', () => ({
   disclaimedNumberHeld: jest.fn(async () => false),
 }));
 jest.mock('../services/contact-notification-prefs', () => ({
-  contactPrefsLive: jest.fn(() => true), getContactPrefRow: jest.fn(async () => null), contactAllows: jest.fn(() => true),
+  getContactPrefRow: jest.fn(async () => null), contactAllows: jest.fn(() => true),
 }));
 jest.mock('../services/messaging/auto-text-holds', () => ({ callVetoesForNumber: jest.fn(async () => ({ doNotContact: false, smsDeclined: false })) }));
 

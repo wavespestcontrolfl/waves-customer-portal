@@ -1,6 +1,6 @@
 'use strict';
 
-// Contact session (GATE_CONTACT_LOGIN) response projections (codex #6363 r2
+// Contact session response projections (codex #6363 r2
 // P2 ×2): a contact's /api/schedule payloads carry no action bearer, and a
 // contact the report rule withholds from reads /api/services without report
 // artifacts — the same verdict /api/documents already applied.

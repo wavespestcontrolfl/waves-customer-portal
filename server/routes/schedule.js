@@ -92,7 +92,7 @@ const {
 } = require('../services/call-booking-source-actions');
 const { awaitingCustomerPick, AWAITING_PICK_REFUSAL } = require('../services/scheduling/self-serve-notice');
 const { hasCancellableWork } = require('../services/cancellation-eligibility');
-// Contact session (GATE_CONTACT_LOGIN): a contact is view-only, so its
+// Contact session: a contact is view-only, so its
 // schedule payloads carry no action bearer (reschedule / calendar tokens,
 // the re-service page, the overlay handoff).
 const { contactSchedulePayload, contactNextPayload, sessionRecordScope } = require('../services/contact-session-projection');
@@ -222,7 +222,7 @@ router.get('/', async (req, res, next) => {
     const { value, error } = listQuerySchema.validate(req.query, { stripUnknown: true });
     if (error) return res.status(400).json({ error: error.details[0].message });
     const { days } = value;
-    // A CONTACT session (GATE_CONTACT_LOGIN) never takes the allProperties
+    // A CONTACT session never takes the allProperties
     // escape hatch: that plan-coverage payload returns before the contact
     // projection below and carries the holder's plan and cancellable-work
     // facts (codex #6363 r14 P2). The flag reads as unset for a contact.

@@ -1,4 +1,4 @@
-// Contact devices (contact login, GATE_CONTACT_LOGIN): a push_subscriptions
+// Contact devices (contact login): a push_subscriptions
 // row stamped with contact_phone_key is an on-location contact's phone. The
 // sender (sendToCustomer) excludes it from every push except the appointment
 // and report purposes contactPushPurpose names, and then only while the key
@@ -17,8 +17,6 @@ jest.mock('../services/account-properties', () => ({
 }));
 jest.mock('../config/feature-gates', () => ({
   gateEnvValue: jest.fn(() => false),
-  contactLoginLive: () => process.env.GATE_CONTACT_LOGIN === 'true',
-  contactLoginHolderOnlyLive: () => process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY === 'true',
 }));
 
 const db = require('../models/db');
@@ -28,7 +26,7 @@ const Push = require('../services/push-notifications');
 const HOLDER_ID = 'cust-1';
 const CONTACT_KEY = '9415550202';
 const CUSTOMER = { id: HOLDER_ID, account_id: null, is_primary_profile: true, active: true, deleted_at: null, phone: '+19415550101',
-  contact_role: null, service_contacts_consent_at: '2026-10-01T00:00:00Z', service_preferences: null,
+  contact_role: null, service_contacts_consent_at: '2026-10-01T00:00:00Z', service_preferences: JSON.stringify({ login_attested_phone_keys: [CONTACT_KEY] }),
   service_contact_name: 'Sam', service_contact_phone: '+19415550202', service_contact_email: null, service_contact_role: null,
   service_contact2_name: null, service_contact2_phone: null, service_contact2_email: null, service_contact2_role: null,
   service_contact3_name: null, service_contact3_phone: null, service_contact3_email: null, service_contact3_role: null };
@@ -52,7 +50,6 @@ function subsQuery() {
 }
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.GATE_CONTACT_LOGIN = 'true';
   subs = [HOLDER_DEVICE, CONTACT_DEVICE];
   prefRows = [];
   prefsFail = false;
@@ -65,7 +62,6 @@ beforeEach(() => {
     throw new Error(`Unexpected table ${table}`);
   });
 });
-afterEach(() => { delete process.env.GATE_CONTACT_LOGIN; });
 // apns.send(token, ...) — the device token is the first argument.
 const sentTokens = () => apns.send.mock.calls.map((c) => c[0]);
 
@@ -139,12 +135,6 @@ describe('sendToCustomer — contact devices', () => {
 
   test('fails closed: an unreadable choices table drops the contact device and keeps the holder\'s', async () => {
     prefsFail = true;
-    await send('tech_en_route');
-    expect(sentTokens()).toEqual(['tok-h']);
-  });
-
-  test('gate off: contact devices are excluded from everything', async () => {
-    delete process.env.GATE_CONTACT_LOGIN;
     await send('tech_en_route');
     expect(sentTokens()).toEqual(['tok-h']);
   });

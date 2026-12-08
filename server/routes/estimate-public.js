@@ -16576,8 +16576,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     }
     // The accept texts go to the ESTIMATE's phone, which may be an
     // on-location contact's (the tenant who requested it under the
-    // landlord's row). That contact's own text choices (contact login,
-    // GATE_CONTACT_LOGIN) hold them as every other seam does (codex #6363
+    // landlord's row). That contact's own text choices (contact login) hold them as every other seam does (codex #6363
     // r10 P2): the master switch for the booking link, the appointment-
     // confirmation choice for the confirmation. The holder's own number
     // never declines.

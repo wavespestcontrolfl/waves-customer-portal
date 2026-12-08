@@ -27,12 +27,11 @@ async function summarySmsRecipient(customer, opts) {
     .some((slot) => slot.phone && key(slot.phone) === key(recipient.phone) && slotWithheldFromReports(customer, slot))) {
     return { ...primary, role: 'primary' };
   }
-  // The contact's own choice (contact login, GATE_CONTACT_LOGIN): a slot-1
+  // The contact's own choice (contact login): a slot-1
   // contact who turned service reports off is skipped for the holder.
   if (recipient?.role === 'service_contact') {
     const ContactPrefs = require('./contact-notification-prefs');
-    if (ContactPrefs.contactPrefsLive()
-      && !ContactPrefs.contactAllows(await ContactPrefs.getContactPrefRow(customer.id, recipient.phone, opts), 'service_completed', 'sms')) {
+    if (!ContactPrefs.contactAllows(await ContactPrefs.getContactPrefRow(customer.id, recipient.phone, opts), 'service_completed', 'sms')) {
       return { ...primary, role: 'primary' };
     }
   }
@@ -747,7 +746,7 @@ async function summaryEmailSuppressed(email, database = db) {
 // summaryRetryAuthorized) must never acquire a second pool connection.
 async function summaryEmailRecipients(customer, prefs, database = db) {
   if (prefs?.email_enabled === false || prefs?.service_completed === false) return [];
-  // The contact's own choices (contact login, GATE_CONTACT_LOGIN) narrow further.
+  // The contact's own choices (contact login) narrow further.
   return require('./contact-notification-prefs')
     .filterReportEmailRecipientsByContactPrefs(getServiceReportEmailRecipients(customer, prefs), customer, { dbh: database });
 }

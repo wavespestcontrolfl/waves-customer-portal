@@ -106,6 +106,16 @@ describe('service report email recipient delivery', () => {
           service_report_notify_primary: true,
         });
       }
+      if (table === 'service_contact_notification_prefs') return { where: () => ({ select: async () => [] }) }; // no per-contact choices stored
+      // The live customers row the send-time contact recheck reads: the same contact slot the record carries.
+      if (table === 'customers') {
+        return query({
+          id: 'customer-1',
+          service_contact_name: 'Tenant Contact',
+          service_contact_email: 'tenant@example.com',
+          service_contact_phone: '9415550101',
+        });
+      }
       if (table === 'email_messages') {
         const chain = {
           criteria: null,

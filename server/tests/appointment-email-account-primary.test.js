@@ -28,6 +28,7 @@ function mockDb({ propertyRow, primaryRow, prefs = null }) {
       return qb;
     }
     if (table === 'notification_prefs') return { where: () => ({ first: async () => prefs }) };
+    if (table === 'service_contact_notification_prefs') return { where: () => ({ select: async () => [] }) }; // no per-contact choices stored
     if (table === 'customer_interactions') return { insert: async () => [1] };
     if (table === 'appointment_reminders') return { where: () => ({ first: async () => null }) };
     if (table === 'scheduled_services') return { where: () => ({ first: async () => ({ scheduled_date: '2026-06-22', window_start: '10:00' }) }) };

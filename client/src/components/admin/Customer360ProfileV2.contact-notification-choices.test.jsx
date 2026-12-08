@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Customer 360 → Contacts & Recipients → on-location contacts' OWN
- * notification choices (contact login, GATE_CONTACT_LOGIN). Staff see each
+ * notification choices (contact login). Staff see each
  * contact's effective choices (the holder's account-wide off is locked and
  * labelled), can narrow one through PUT /api/admin/customers/:id/
  * contact-notification-prefs/:slot, and are told when a contact has not yet
@@ -47,7 +47,6 @@ const accountOff = { appointmentConfirmation: false, serviceReminder72h: true, s
 
 function choices(samOverrides = {}) {
   return {
-    live: true,
     contacts: [
       { slot: 1, name: 'Sam Spouse', phone: '+19415550202', email: 'sam@example.com', contactRole: null, preferences: prefs(), accountOff, hasOwnChoices: false, emailAvailable: true, reportsWithheld: false, consentAttestedAt: null, smsOptin: 'pending', ...samOverrides },
       { slot: 2, name: 'Terry Tenant', phone: '+19415550303', email: '', contactRole: 'tenant', preferences: prefs(), accountOff, hasOwnChoices: true, emailAvailable: false, reportsWithheld: true, consentAttestedAt: '2026-10-20T00:00:00Z', smsOptin: 'confirmed' },
@@ -132,18 +131,17 @@ describe('Customer 360 → contacts\' own notification choices', () => {
     expect(within(panel).getByRole('switch', { name: 'Text messages for Sam Spouse' })).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('a contact without an email gets no Email delivery option; the gate-off note shows when the server says so', async () => {
+  it('a contact without an email gets no Email delivery option', async () => {
     const fetchMock = stubFetch();
     fetchMock.mockImplementation((url) => {
       const path = String(url).split('?')[0];
-      if (path.endsWith('/contact-notification-prefs')) return response({ ...choices(), live: false });
+      if (path.endsWith('/contact-notification-prefs')) return response(choices());
       if (path.endsWith('/admin/payers')) return response({ payers: [] });
       if (path.endsWith('/timeline')) return response({ timeline: [] });
       if (path.endsWith('/admin/customers/customer-a')) return response(customerDetail());
       return response({});
     });
     const panel = await openPanel();
-    expect(within(panel).getByText(/stored but not applied/)).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole('button', { name: 'Edit notification choices for Terry Tenant' }));
     const select = within(panel).getByRole('combobox', { name: 'Delivery for On the way (Terry Tenant)' });
     expect([...select.options].map((o) => o.value)).toEqual(['both', 'sms']);

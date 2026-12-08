@@ -113,7 +113,7 @@ async function activeCustomerByPhone(phone) {
   return rows.find((row) => sessionCustomerAdmitted(row)) || null;
 }
 
-// Contact login (GATE_CONTACT_LOGIN): the ACTIVE customer row that lists this
+// Contact login: the ACTIVE customer row that lists this
 // number as an on-location contact. Strict active=true — no cancelled
 // allowance. When several rows list the same person, the primary profile
 // wins, then the oldest, deterministically (owner 2026-10-20: no chooser).
@@ -177,7 +177,6 @@ async function contactPropertiesForSession(req) {
 async function resolveLoginIdentity(phone) {
   const holder = await holderLoginIdentity(phone);
   if (holder) return holder;
-  if (!require('../config/feature-gates').contactLoginLive()) return null;
   return contactCustomerByPhone(phone);
 }
 
@@ -198,7 +197,7 @@ function actorPayload(contact) {
   return { kind: 'contact', slot: contact.slot, name: contact.name || '', phone: contact.phone, email: contact.email || '' };
 }
 
-// The signed-in identity. For a CONTACT session (GATE_CONTACT_LOGIN) that is
+// The signed-in identity. For a CONTACT session that is
 // the contact's own name, phone and email — never the account holder's
 // (codex round 1 on #6363: the login response carried the holder's identity
 // to the contact's device), and no plan tier either: the contact UI mounts
@@ -597,7 +596,7 @@ router.post('/logout', refreshLimiter, async (req, res, next) => {
 router.get('/me', authenticate, async (req, res, next) => {
   try {
   const customer = req.customer;
-  // Contact session (GATE_CONTACT_LOGIN): the contact's own identity on the
+  // Contact session: the contact's own identity on the
   // property they are a contact for. No referral code, credits, prepay,
   // rate, or the holder's own phone/email — nothing the Billing / Refer
   // tabs would render — and no holder notification prefs (the contact's
@@ -768,7 +767,7 @@ router.post('/select-property', authenticate, async (req, res, next) => {
 
     if (!target) return res.status(404).json({ error: 'Property not found' });
 
-    // Contact session (GATE_CONTACT_LOGIN): the switch target must list this
+    // Contact session: the switch target must list this
     // number as a contact; the new family is minted for the target's own
     // account with the same contact claim (a saved-property selection is
     // never a contact's).

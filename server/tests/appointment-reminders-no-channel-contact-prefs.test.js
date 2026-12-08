@@ -3,7 +3,7 @@
 // alertNoReachableChannel's false-positive guard (hasTextReachableApptRecipient):
 // a delivered text in the last 60 days proves a recipient text-reachable only
 // while that recipient can still be texted. A contact who switched their own
-// texts off (contact login, GATE_CONTACT_LOGIN) no longer counts, so the
+// texts off (contact login) no longer counts, so the
 // office alert fires instead of being suppressed by last month's delivery
 // (codex #6363 r3 P2).
 

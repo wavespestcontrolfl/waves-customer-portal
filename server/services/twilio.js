@@ -2084,7 +2084,7 @@ const fallbackProvenanceStamp = (opts) => ({
     const { getPrimaryContact } = require("./customer-contact");
     const enRouteUnfiltered = getAppointmentContacts(customer, prefs);
     let contacts = await filterRecipientsByOptin(enRouteUnfiltered, customer.id);
-    // The contact's own choices (contact login, GATE_CONTACT_LOGIN) narrow further.
+    // The contact's own choices (contact login) narrow further.
     contacts = await require("./contact-notification-prefs").filterContactsByOwnPrefs(contacts, customer.id, "tech_en_route", { channel: "sms" });
     // Hold emptied a NON-empty list: fall back to the primary account
     // holder (their own consent is validated at send time) — an email-less
@@ -2396,7 +2396,7 @@ const fallbackProvenanceStamp = (opts) => ({
     const { filterRecipientsByOptin } = require("./recipient-optin");
     const unfilteredContacts = getAppointmentContacts(customer, prefs);
     const optedInContacts = await filterRecipientsByOptin(unfilteredContacts, customer.id);
-    // The contact's own choices (contact login, GATE_CONTACT_LOGIN) narrow
+    // The contact's own choices (contact login) narrow
     // further. A list THIS filter empties is a standing preference, not the
     // transient opt-in hold: heldAllSms below keys off the opt-in filter
     // alone, so an opted-out contact reads as handled, never retried

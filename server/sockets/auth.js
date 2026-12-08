@@ -234,7 +234,7 @@ async function socketAuth(socket, next) {
     return next();
   }
 
-  // Contact session (GATE_CONTACT_LOGIN): no live channel. A contact's JWT
+  // Contact session: no live channel. A contact's JWT
   // carries the holder's customerId, and customer:<id> delivers job ids,
   // statuses, ETAs and technician identity with no per-socket revalidation
   // when the holder removes the contact — so the room is the holder's only

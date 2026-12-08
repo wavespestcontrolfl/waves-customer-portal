@@ -2,7 +2,7 @@
 
 const db = require('../models/db');
 
-// Contact session (GATE_CONTACT_LOGIN) response projections: what an
+// Contact session response projections: what an
 // on-location contact's OWN session may read off the account holder's row,
 // applied by the routes CONTACT_SESSION_ROUTES admits (middleware/auth.js).
 //

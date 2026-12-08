@@ -108,6 +108,7 @@ describe('no-show email charge line for a held fee', () => {
         return { where: () => ({ select: () => ({ first: async () => ({ id: 'c1', first_name: 'Pat', email: 'pat@example.com', phone: '+19415551234' }) }) }) };
       }
       if (table === 'notification_prefs') return { where: () => ({ first: async () => null }) };
+      if (table === 'service_contact_notification_prefs') return { where: () => ({ select: async () => [] }) }; // no per-contact choices stored
       if (table === 'customer_interactions') return { insert: async () => [1] };
       throw new Error(`unexpected db table ${table}`);
     });

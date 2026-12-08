@@ -13,6 +13,7 @@ jest.mock('../models/db', () => {
   const chain = () => {
     const q = {};
     ['where', 'whereRaw', 'whereNotNull', 'whereIn', 'orderBy', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+    q.then = (resolve) => resolve([]); // the contact-choices read: none stored
     q.first = jest.fn(async () => null);
     q.insert = jest.fn(async (row) => { inserts.push(row); });
     return q;
@@ -219,6 +220,7 @@ describe('safeSendAppointment partial fan-out across the send-window boundary', 
     const tableAware = (table) => {
       const q = {};
       ['where', 'whereRaw', 'whereNotNull', 'whereIn', 'orderBy', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+      q.then = (resolve) => resolve([]); // the contact-choices read: none stored
       q.first = jest.fn(async () => (table === 'scheduled_services'
         ? { scheduled_date: '2026-08-12', window_start: '09:00:00' }
         : null));
@@ -250,6 +252,7 @@ describe('safeSendAppointment partial fan-out across the send-window boundary', 
     db.mockImplementation(() => {
       const q = {};
       ['where', 'whereRaw', 'whereNotNull', 'whereIn', 'orderBy', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+      q.then = (resolve) => resolve([]); // the contact-choices read: none stored
       q.first = jest.fn(async () => null);
       q.insert = jest.fn(async (row) => { db._inserts.push(row); });
       return q;
@@ -265,6 +268,7 @@ describe('safeSendAppointment partial fan-out across the send-window boundary', 
     db.mockImplementation(() => {
       const q = {};
       ['where', 'whereRaw', 'whereNotNull', 'whereIn', 'orderBy', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+      q.then = (resolve) => resolve([]); // the contact-choices read: none stored
       q.first = jest.fn(async () => null);
       q.insert = failingInsert;
       return q;
@@ -290,6 +294,7 @@ describe('safeSendAppointment partial fan-out across the send-window boundary', 
     db.mockImplementation(() => {
       const q = {};
       ['where', 'whereRaw', 'whereNotNull', 'whereIn', 'orderBy', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+      q.then = (resolve) => resolve([]); // the contact-choices read: none stored
       q.first = jest.fn(async () => null);
       q.insert = jest.fn(async (row) => { db._inserts.push(row); });
       return q;
