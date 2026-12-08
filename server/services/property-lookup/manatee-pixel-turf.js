@@ -485,6 +485,7 @@ async function applyLiveManateePixelTurf(lookupResult, { timeoutMs = LIVE_TIMEOU
       inLotSf: shadow.pixelInLotSf,
       stripSf: shadow.pixelStripSf,
       totalSf: shadow.pixelTotalSf,
+      lotSqFt: shadow.lotSqFt,
       aiTurfSf: shadow.aiTurfSf,
       elapsedMs: shadow.elapsedMs,
     };

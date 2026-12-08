@@ -6313,12 +6313,16 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     ...(p.turfObservation === 'unobservable' && confirmedOutdoorAreaSf(p) > 0
       ? { mosquitoTreatableSqFt: confirmedOutdoorAreaSf(p) }
       : {}),
-    estimatedTurfSf: p.estimatedTurfSf,
+    estimatedTurfSf: (p.turfMethod === 'manatee_aerial_pixel' && Number(p.pixelTurf?.lotSqFt) > 0 && Math.abs(Number(lotSqFt) - Number(p.pixelTurf.lotSqFt)) > 1)
+      ? undefined
+      : p.estimatedTurfSf,
     // Turf provenance — a county-prior seed or a parcel-clamped vision number
     // must stay distinguishable from a real satellite measurement all the way
     // into the engine, so computeTurfArea can grade it (LOW + field-verify)
     // instead of treating every estimatedTurfSf as vision-measured.
-    turfSource: p.turfSource || null,
+    turfSource: (p.turfMethod === 'manatee_aerial_pixel' && Number(p.pixelTurf?.lotSqFt) > 0 && Math.abs(Number(lotSqFt) - Number(p.pixelTurf.lotSqFt)) > 1)
+      ? null
+      : (p.turfSource || null),
     countyTurfPriorSf: p.countyTurfPriorSf ?? null,
     // The ceiling is only forwarded when the request's dimensions still match
     // the county dimensions it was computed from (codex #3224 P1): both
@@ -6331,7 +6335,9 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     countyTurfCeilingSf: countyCeilingStillValid(p, { homeSqFt, lotSqFt, stories })
       ? p.countyTurfCeilingSf
       : null,
-    pixelTurfStripSf: p.turfMethod === 'manatee_aerial_pixel' && Number(p.pixelTurf?.stripSf) > 0
+    pixelTurfStripSf: p.turfMethod === 'manatee_aerial_pixel'
+      && !(Number(p.pixelTurf?.lotSqFt) > 0 && Math.abs(Number(lotSqFt) - Number(p.pixelTurf.lotSqFt)) > 1)
+      && Number(p.pixelTurf?.stripSf) > 0
       ? Number(p.pixelTurf.stripSf)
       : undefined,
     turfCappedToParcel: p.turfCappedToParcel === true,
