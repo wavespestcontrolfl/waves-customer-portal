@@ -35,45 +35,48 @@ export function buildAiDraftTargetKey({ toNumber, selectedCustomerId, fromNumber
   return `${selectedCustomerId || ""}|${smsThreadKey(toNumber)}|${phoneKey(fromNumber)}|${replyContext?.messageId || ""}`;
 }
 
-function findLatestInboundForDraft({ customer, customerMessages, messages, toNumber, fromNumber, phoneKey, smsThreadKey }) {
+function isEligibleInboundMessage(m) {
+  return m && m.direction === "inbound" && !String(m.messageType || m.message_type || "").toLowerCase().startsWith("job_");
+}
+
+function findTargetInboundForDraft({ customer, customerMessages, messages, toNumber, fromNumber, replyContext, phoneKey, smsThreadKey }) {
+  const pool = customer ? customerMessages : messages;
+  const replyId = String(replyContext?.messageType || "").toLowerCase().startsWith("job_") ? null : replyContext?.messageId;
+  const selected = replyId ? pool.find((m) => m.id === replyId && isEligibleInboundMessage(m)) : null;
+  if (selected) return selected;
   const targetKey = smsThreadKey(customer ? customer.phone : toNumber);
   const lineKey = fromNumber ? phoneKey(fromNumber) : "";
-  const pool = customer ? customerMessages : messages;
-  return pool.find((m) => m.direction === "inbound" && (!customer || m.channel === "sms")
+  return pool.find((m) => isEligibleInboundMessage(m) && (!customer || m.channel === "sms")
     && smsThreadKey(customer ? m.contactPhone : m.from) === targetKey
     && (!lineKey || phoneKey(m.ourEndpointId || m.to || m.businessNumber || "") === lineKey));
 }
 
 export function buildAiDraftPayload(opts) {
-  const { customer, customerMessages, messages, toNumber, fromNumber, selectedCustomerId, replyContext, phoneKey, smsThreadKey = phoneKey } = opts;
+  const { customer, toNumber, fromNumber, selectedCustomerId, phoneKey, smsThreadKey = phoneKey } = opts;
   const trimmed = toNumber.trim();
-  const replyId = replyContext?.messageId;
-  const pool = customer ? customerMessages : messages;
-  const lastMsg = (replyId && pool.find((m) => m.id === replyId)) || findLatestInboundForDraft({ ...opts, toNumber: trimmed, smsThreadKey });
+  const lastMsg = findTargetInboundForDraft({ ...opts, toNumber: trimmed, smsThreadKey });
   const payload = { customerPhone: trimmed, lastMessage: lastMsg?.body || "" };
-  const extras = { customerId: customer?.id || selectedCustomerId, messageId: replyId || lastMsg?.id, fromNumber };
+  const extras = { customerId: customer?.id || selectedCustomerId, messageId: lastMsg?.id, fromNumber };
   for (const [k, v] of Object.entries(extras)) { if (v) payload[k] = v; }
   return payload;
 }
 
-export function useResetAiDraftOnTargetChange(
-  { ownerId, draftRecipientKey, targetKey, msgBody },
-  { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setDraftForRecipient },
-) {
+export function useResetAiDraftOnTargetChange({ ownerId, draftRecipientKey, targetKey, msgBody }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setDraftForRecipient }) {
   const prevKeyRef = useRef("");
+  const prevBodyRef = useRef(msgBody);
   useEffect(() => {
-    if (prevKeyRef.current && prevKeyRef.current !== targetKey) {
-      setAiDraftMeta(null);
-      setAiDrafting(false);
-      aiDraftReqIdRef.current += 1;
+    const targetChanged = Boolean(prevKeyRef.current && prevKeyRef.current !== targetKey);
+    if (targetChanged) {
+      setAiDraftMeta(null); setAiDrafting(false); aiDraftReqIdRef.current += 1;
       const origin = lastAiDraftRef?.current;
       if (origin?.body) {
-        lastAiDraftRef.current = null;
-        persistAiDraftMeta(ownerId, origin.recipientKey, null);
+        lastAiDraftRef.current = null; persistAiDraftMeta(ownerId, origin.recipientKey, null);
         setDraftForRecipient(origin.recipientKey, (saved) => (saved.msgBody === origin.body ? { msgBody: "" } : {}));
       }
+    } else if (prevBodyRef.current && !msgBody) {
+      setAiDraftMeta(null); lastAiDraftRef.current = null; persistAiDraftMeta(ownerId, draftRecipientKey, null);
     }
-    prevKeyRef.current = targetKey;
+    prevKeyRef.current = targetKey; prevBodyRef.current = msgBody;
     const saved = readAiDraftMeta(ownerId, draftRecipientKey);
     if (!saved?.body) return;
     if (saved.targetKey === targetKey && msgBody === saved.body) {

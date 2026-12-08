@@ -1321,7 +1321,6 @@ export function SmsTab({
   const aiDraftTargetRef = useRef(aiDraftTargetKey);
   aiDraftTargetRef.current = aiDraftTargetKey;
   const aiDraftOwnerId = smsOutletContext?.user?.id;
-  useEffect(() => { if (sendResult?.ok) { setAiDraftMeta(null); lastAiDraftRef.current = null; persistAiDraftMeta(aiDraftOwnerId, smsDraftRecipientKey, null); } }, [sendResult, aiDraftOwnerId, smsDraftRecipientKey]);
   useResetAiDraftOnTargetChange({ ownerId: aiDraftOwnerId, draftRecipientKey: smsDraftRecipientKey, targetKey: aiDraftTargetKey, msgBody }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setDraftForRecipient });
   const [insertingResched, setInsertingResched] = useState(false);
   // The last inserted reschedule link and the recipient it was minted for:

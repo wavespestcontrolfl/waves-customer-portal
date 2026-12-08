@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SmsTab } from "./CommunicationsPageV2";
+import { buildAiDraftPayload } from "./AiDraftMetaPanel";
 import { reloadHoldNames } from "../../lib/reloadHolds";
 
 const speech = vi.hoisted(() => ({ callback: null, toggle: vi.fn() }));
@@ -280,6 +281,24 @@ it("clears unedited AI draft on line or recipient switch without erasing edits o
   fireEvent.change(screen.getByRole("combobox", { name: "Send from" }), { target: { value: "+19412975749" } });
   await waitFor(() => expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument());
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Staff custom edit");
+});
+
+it("never leaks outbound or job_* recruiting messages into buildAiDraftPayload even when selected via replyContext", () => {
+  const payload = buildAiDraftPayload({
+    customer: null,
+    customerMessages: [],
+    messages: [
+      { id: "m-job", direction: "outbound", messageType: "job_interview_invite", from: line, to: customer.phone, body: "Interview link https://secret" },
+      { id: "m-ok", direction: "inbound", messageType: "general", from: customer.phone, to: line, body: "Need ant spray" },
+    ],
+    toNumber: customer.phone,
+    fromNumber: line,
+    selectedCustomerId: null,
+    replyContext: { messageId: "m-job", messageType: "job_interview_invite" },
+    phoneKey: (v) => String(v || "").replace(/\D/g, "").slice(-10),
+  });
+  expect(payload.lastMessage).toBe("Need ant spray");
+  expect(payload.messageId).toBe("m-ok");
 });
 
 it("rewrites against only the selected phone and business line and accepts dictated text", async () => {

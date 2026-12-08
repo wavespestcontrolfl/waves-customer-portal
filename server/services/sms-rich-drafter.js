@@ -85,13 +85,13 @@ function filterAskedOnetimeEstimates(estimates, inboundText, mismatchWarning) {
   const raw = String(inboundText || '');
   const askedSlugs = [...new Set([...raw.matchAll(/\bEST-\d{4}-\d+\b/gi)].map((m) => m[0].toUpperCase()))];
   const askedServices = extractMentionedServices(raw);
-  return (estimates || []).filter((e) => {
-    if (!e || !e.priceAllowed || !(Number(e.onetimeTotal) > 0)) return false;
-    if (askedSlugs.length) return e.slug && askedSlugs.includes(String(e.slug).toUpperCase());
-    const covered = estimateCoveredServices(e);
-    if (askedServices.size) return [...askedServices].some((s) => covered.has(s));
-    return !mismatchWarning || covered.size > 0;
-  });
+  const priced = (estimates || []).filter((e) => e && e.priceAllowed && Number(e.onetimeTotal) > 0);
+  if (askedSlugs.length) return priced.filter((e) => e.slug && askedSlugs.includes(String(e.slug).toUpperCase()));
+  if (askedServices.size) {
+    const matched = priced.filter((e) => [...askedServices].some((s) => estimateCoveredServices(e).has(s)));
+    return matched.length === 1 ? matched : [];
+  }
+  return priced.length === 1 && !mismatchWarning ? priced : [];
 }
 
 function hasUngroundedMoneyOrBilling(text, ctx, mismatchWarning = null) {
@@ -198,7 +198,8 @@ async function draftRichSmsReply(ctx, deps) {
   });
   const { parsed, err } = parseDraftResponse(res);
   if (err) return { ok: false, error: err, ownerContext, sourcesUsed };
-  const requestedServices = [...new Set([...parsed.extractedServices, ...extractMentionedServices(resolveFullInboundForGuards(ctx).join('\n'))])];
+  const currentInbound = (ctx && ctx.inboundText) || resolveFullInboundForGuards(ctx)[0] || '';
+  const requestedServices = [...new Set([...parsed.extractedServices, ...extractMentionedServices(currentInbound)])];
   const mismatchWarning = detectEstimateServiceMismatch(requestedServices, ctx.estimates || []);
   const check = validateRichSmsDraft(parsed.draft, ctx, { mismatchWarning });
   if (!check.ok) return { ok: false, error: 'Draft held by safety checks — write this reply manually.', violations: check.violations, ownerContext, mismatchWarning, sourcesUsed };

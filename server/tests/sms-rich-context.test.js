@@ -347,7 +347,7 @@ describe('sms-rich-context', () => {
       if (table === 'messages') {
         return makeChain([{
           id: 'msg-null-sid', direction: 'inbound', twilio_sid: null, created_at: '2026-12-08T01:00:00Z',
-          body: 'Earlier note', metadata: {}, customer_id: 'c1', our_endpoint_id: '+19412975749', contact_phone: null, customer_phone: '+19415550199',
+          body: 'Earlier note', metadata: {}, customer_id: 'c1', our_endpoint_id: '+19414910407', contact_phone: null, customer_phone: '+19415550199',
         }]);
       }
       return makeChain([]);

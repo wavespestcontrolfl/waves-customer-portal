@@ -120,12 +120,21 @@ async function resolveLinkedSmsLog(dbi, msg) {
     return blocked ? { status: 'blocked' } : { status: 'none' };
   }
   if (!msg.created_at) return { status: 'none' };
+  const meta = (msg.metadata && typeof msg.metadata === 'object') ? msg.metadata : {};
+  const endpointKey = phoneIdentityKey(String(meta.sms_our_endpoint_id || msg.our_endpoint_id || ''));
+  const peerKey = phoneIdentityKey(String(msg.contact_phone || ''));
   const q = excludeUnresolvedSendReservations(
     dbi('sms_log').whereNull('twilio_sid').where({ direction: msg.direction, created_at: msg.created_at }),
-  ).where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'");
-  const rows = await (msg.customer_id ? q.where('customer_id', msg.customer_id) : q)
-    .limit(2).select('direction', 'from_phone', 'to_phone', 'message_body');
-  const exact = rows.filter((r) => String(r.message_body || '') === String(msg.body || ''));
+  ).where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
+    .whereRaw("NULLIF(message_body, '') IS NOT DISTINCT FROM ?", [msg.body || null]);
+  const rows = await (msg.customer_id ? q.where('customer_id', msg.customer_id) : q.whereNull('customer_id'))
+    .limit(5).select('direction', 'from_phone', 'to_phone', 'message_body');
+  const exact = rows.filter((r) => {
+    const ep = extractRowEndpoints(r);
+    if (String(r.message_body || '') !== String(msg.body || '')) return false;
+    if (endpointKey && phoneIdentityKey(String(ep.ourLine || '')) !== endpointKey) return false;
+    return Boolean(msg.customer_id) || !peerKey || phoneIdentityKey(String(ep.external || '')) === peerKey;
+  });
   return exact.length === 1 ? { status: 'ok', endpoints: extractRowEndpoints(exact[0]) } : { status: 'none' };
 }
 
