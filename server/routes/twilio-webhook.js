@@ -2209,6 +2209,10 @@ async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCo
   }
 }
 
+function scheduleRichLeadDraftIfEnabled(ctx) {
+  if (process.env.GATE_SMS_RICH_LEAD_DRAFTS === 'true') require('../services/sms-rich-lead-drafter').maybeScheduleRichLeadDraft(ctx);
+}
+
 // Single shared post-ack inbound notification path used by the main POST /sms
 // flow, lead_intake consumed exits, and mail_home_text_to_book consumed exits:
 // unknown-sender office bell, known-customer sms_reply thread bell/push,
@@ -2246,7 +2250,7 @@ async function ringInboundNotifications(ctx) {
     })) {
       await recordInboundTextAlert({ customer, From, MessageSid, Body, mediaCount });
     }
-    require('../services/sms-rich-lead-drafter').maybeScheduleRichLeadDraft(ctx);
+    scheduleRichLeadDraftIfEnabled(ctx);
   } catch (e) {
     logger.error(`[twilio-webhook] inbound notifications failed: ${e.code || e.name || 'error'}`);
   }

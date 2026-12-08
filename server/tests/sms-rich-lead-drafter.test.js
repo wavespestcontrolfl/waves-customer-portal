@@ -277,12 +277,12 @@ describe('sms-rich-lead-drafter', () => {
     const qOff = makeChain([]);
     delete process.env.GATE_SMS_RICH_LEAD_DRAFTS;
     excludeGatedRichLeadDrafts(qOff, 'ad');
-    expect(qOff.whereNot).toHaveBeenCalledWith('ad.workflow', WORKFLOW);
+    expect(qOff.whereRaw).toHaveBeenCalledWith('ad.workflow <> ?', [WORKFLOW]);
 
     process.env.GATE_SMS_RICH_LEAD_DRAFTS = 'true';
     const qOn = makeChain([]);
     excludeGatedRichLeadDrafts(qOn, 'ad');
-    expect(qOn.whereNot).not.toHaveBeenCalled();
+    expect(qOn.whereRaw).not.toHaveBeenCalled();
 
     const row = { id: 'dec-2', workflow: WORKFLOW, input_snapshot: JSON.stringify({ phone_key: '9415550142' }) };
     const convertedDb = jest.fn(() => makeChain({ id: 'cust-1' }));
@@ -295,5 +295,61 @@ describe('sms-rich-lead-drafter', () => {
     ];
     expect(suppressOverlappingEstimateClarify(pending, { workflow: WORKFLOW }).map((d) => d.id)).toEqual(['md-2']);
     expect(suppressOverlappingEstimateClarify(pending, { workflow: 'sms_inbound_suggest' }).map((d) => d.id)).toEqual(['md-1', 'md-2']);
+  });
+
+  test('withholds dollar-bearing lead drafts and surfaces mismatchWarning into comms_lint for Agent Review card', async () => {
+    const updates = [];
+    let smsCall = 0;
+    const makeTrx = () => {
+      const fn = jest.fn((t) => {
+        if (t === 'customers') return makeChain(null);
+        if (t === 'sms_log') {
+          smsCall += 1;
+          return (smsCall % 3 === 1) ? makeChain({ id: 's-price', created_at: '2026-12-08T01:00:00Z' }) : makeChain(null);
+        }
+        if (t === 'agent_decisions' || t === 'agent_decisions as ad') {
+          const ch = makeChain([]);
+          ch.first = jest.fn(async () => null);
+          ch.insert = jest.fn(() => ({ returning: jest.fn(async () => [{ id: 'dec-p' }]) }));
+          ch.update = jest.fn((u) => { updates.push(u); return Promise.resolve(1); });
+          return ch;
+        }
+        return makeChain([]);
+      });
+      fn.raw = jest.fn(async () => ({}));
+      return fn;
+    };
+    const trx = makeTrx();
+    const mockDb = Object.assign(jest.fn((t) => trx(t)), { transaction: jest.fn(async (cb) => cb(trx)) });
+    const leadCtx = {
+      blocked: false, ambiguousSharedPhone: false, identity: { status: 'lead' }, primaryLeadId: null,
+      activeLine: { number: '+19414910407', label: 'Sarasota' }, inboundText: 'How much is it?', ownerContext: [],
+    };
+    const priced = await runRichLeadDraftForInbound({
+      from: '+19415550142', to: '+19414910407', smsLogId: 's-price', body: 'How much?', db: mockDb,
+      deps: {
+        buildRichSmsContext: jest.fn(async () => leadCtx),
+        draftRichSmsReply: jest.fn(async () => ({ ok: true, draft: 'Your one-time estimate is $250.00.', model: 'mock-sms-model' })),
+      },
+    });
+    expect(priced).toEqual({ published: false, reason: 'draft_held' });
+    expect(updates.some((u) => u.status === 'withheld')).toBe(true);
+
+    updates.length = 0;
+    const mismatchRes = await runRichLeadDraftForInbound({
+      from: '+19415550142', to: '+19414910407', smsLogId: 's-mis', body: 'Add mosquitoes too', db: mockDb,
+      deps: {
+        buildRichSmsContext: jest.fn(async () => leadCtx),
+        draftRichSmsReply: jest.fn(async () => ({
+          ok: true, draft: 'Hi, this is Waves. We can check mosquito pricing for you too.',
+          mismatchWarning: 'Asked about mosquito; open quote covers pest only.', model: 'mock-sms-model',
+        })),
+      },
+    });
+    expect(mismatchRes).toEqual({ published: true, decisionId: 'dec-p' });
+    const pub = updates.find((u) => u.status === 'pending_review');
+    expect(JSON.parse(pub.input_snapshot).comms_lint).toEqual([
+      { rule: 'service_mismatch', reason: 'Asked about mosquito; open quote covers pest only.' },
+    ]);
   });
 });

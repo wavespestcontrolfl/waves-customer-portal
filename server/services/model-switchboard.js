@@ -519,7 +519,7 @@ const LANES = [
   L('sms_translation', 'SMS test answers in the customer\'s language', 'sms-translation.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true, note: 'GATE_SMS_ANY_LANGUAGE_TRIAL only; never sends' }),
   L('sms_suggest', 'SMS draft suggestion (comms panel)', 'routes/admin-communications.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true }),
   L('sms_rich_ai_draft', 'SMS rich cross-channel AI Draft (composer)', 'sms-rich-drafter.js', 'voice', P('smsRichDraft', 'primary'), P('smsRichDraft', 'fallback'), { inbound: true, note: 'GATE_SMS_RICH_AI_DRAFT only; never sends' }),
-  L('sms_rich_lead_draft', 'SMS rich inbound new-lead auto-draft (suggest only)', 'sms-rich-lead-drafter.js', 'voice', P('smsRichDraft', 'primary'), P('smsRichDraft', 'fallback'), { inbound: true, note: 'GATE_SMS_RICH_LEAD_DRAFTS only; never sends; 25/day + 3/phone/day cap' }),
+  L('sms_rich_lead_draft', 'SMS rich inbound new-lead auto-draft (suggest only)', 'sms-rich-lead-drafter.js, sms-rich-drafter.js', 'voice', P('smsRichDraft', 'primary'), P('smsRichDraft', 'fallback'), { inbound: true, note: 'GATE_SMS_RICH_LEAD_DRAFTS only; never sends; 25/day + 3/phone/day cap' }),
   L('estimate_followup', 'Estimate-conversion follow-up SMS', 'estimate-conversion-agent.js, sms-shadow-drafter.js', 'voice', R('smsDraftDefault'), P('highStakes', 'fallback'), { inbound: true, note: 'delegates to the SMS drafter' }),
   // Health probes: one tiny billed call per SMS draft route at boot and every
   // six hours (scheduler.js). No fallback by design — the canary exists to
