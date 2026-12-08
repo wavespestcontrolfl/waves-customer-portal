@@ -50,6 +50,8 @@ const OWNER_ALERT_KINDS = Object.freeze({
   // Field Tech Hub (owner 2026-11-28): 1-tap Emergency SOS rings the office bell; field tips stay quiet FYI.
   'tech-sos': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'incident_resolved' }),
   'tech-field-tip': Object.freeze({ area: 'Schedule', severity: 'fyi', doneWhen: 'tip_reviewed' }),
+  // Wave 1 all-services "Saw something" photo flag (owner 2026-12-08 "okdo your picks").
+  'tech-saw-something': Object.freeze({ area: 'Estimates', severity: 'needs-you', doneWhen: 'lead_reviewed' }),
   'content-pr-stuck': Object.freeze({ area: 'Content', severity: 'needs-you', doneWhen: 'pr_resolved' }),
   'content-visibility': Object.freeze({ area: 'Content', severity: 'needs-you', doneWhen: 'page_fixed' }),
   'content-engine-error': Object.freeze({ area: 'Content', severity: 'needs-you', doneWhen: 'error_resolved' }),
@@ -63,7 +65,7 @@ const OWNER_ALERT_KINDS = Object.freeze({
 // 08-28 ruling rings (a low satisfaction rating, a web lead whose own new-lead bell failed, a promotion tap).
 // Every other kind is quiet.
 const RINGING_KINDS = new Set([
-  'charge-unrecorded', 'charge-will-repeat', 'autopay-outcome-unknown', 'low-rating', 'web-lead', 'promotion-interest', 'tech-sos',
+  'charge-unrecorded', 'charge-will-repeat', 'autopay-outcome-unknown', 'low-rating', 'web-lead', 'promotion-interest', 'tech-sos', 'tech-saw-something',
 ]);
 
 // deliverOpsDigest falls back to email when the in-app row cannot be written. These alerts never had an

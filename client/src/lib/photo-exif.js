@@ -107,6 +107,8 @@ function extractExifFields(ifd0, exif) {
     [exif[0x8827], 'iso', 0],
     [exif[0x9204], 'exposureBias', 2],
     [exif[0x920a], 'focalLength', 2],
+    [exif[0xa404], 'digitalZoom', 2],
+    [exif[0xa405], 'focalLength35mm', 0],
     [ifd0[0x0112], 'orientation', 0],
   ];
   for (const [val, key, decimals] of numericTags) {
