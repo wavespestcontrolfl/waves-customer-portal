@@ -59,6 +59,11 @@ const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
 const { isAreaAddOnCatalogKey } = require('../services/pricing-engine/constants');
+const {
+  PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
+  ONE_TIME_ADDON_SERVICE_KEYS, isOneTimeOnlyAddonKey, defaultAddonRecurringPattern,
+  parseTemplateOverrides, overlayRecurringTemplateOverrides,
+} = require('../services/recurring-template-overrides');
 const NON_CHEMICAL_LAWN_SERVICE_KEYS = new Set(require('../../shared/non-chemical-lawn-keys.json'));
 
 // An area add-on (GATE_AREA_ADDONS) is generic one-time work, and non-chemical
@@ -4099,62 +4104,70 @@ async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, 
 // insert, which needs no restack) leaves every addon row exactly as before
 // this parameter existed — including every EDIT-route caller of this
 // function, which never passes it.
+const ADDON_INT_COL_MAP = [
+  ['estimated_duration_minutes', 'estimatedDuration'],
+  ['recurring_interval_days', 'recurringIntervalDays'],
+  ['recurring_nth', 'recurringNth'],
+  ['recurring_weekday', 'recurringWeekday'],
+];
+
+function assignAddonScheduleCols(addonData, addon, addonCols, addonServiceKey) {
+  const storedPattern = defaultAddonRecurringPattern(addonServiceKey, addon.recurringPattern);
+  if (addonCols.recurring_pattern && storedPattern) addonData.recurring_pattern = storedPattern;
+  for (const [col, prop] of ADDON_INT_COL_MAP) {
+    if (!addonCols[col]) continue;
+    const num = parseInt(addon[prop], 10);
+    if (addon[prop] !== '' && addon[prop] != null && !Number.isNaN(num)) addonData[col] = num;
+  }
+  if (addonCols.skip_weekends && addon.skipWeekends !== undefined) addonData.skip_weekends = !!addon.skipWeekends;
+  if (addonCols.weekend_shift && addon.weekendShift) addonData.weekend_shift = addon.weekendShift === 'back' ? 'back' : 'forward';
+}
+
+function assignAddonDiscountCols(addonData, discount, addonCols, restack) {
+  if (discount) {
+    if (addonCols.discount_id && discount.discountId) addonData.discount_id = discount.discountId;
+    if (addonCols.discount_name && discount.discountName) addonData.discount_name = String(discount.discountName).slice(0, 200);
+    if (addonCols.discount_type && discount.discountType) addonData.discount_type = String(discount.discountType).slice(0, 30);
+    if (addonCols.discount_amount && discount.discountAmount != null) addonData.discount_amount = Number(discount.discountAmount);
+    if (addonCols.discount_dollars && discount.discountDollars != null) addonData.discount_dollars = Number(discount.discountDollars);
+  }
+  if (restack) {
+    if (addonCols.discount_dollars) addonData.discount_dollars = restack.discountDollars;
+    if (addonCols.estimated_price) addonData.estimated_price = restack.netPrice;
+  }
+}
+
+function assignAddonIdentityCols(addonData, addon, addonCols, addonServiceKey) {
+  if (addonCols.base_price && addon.base != null) addonData.base_price = addon.base;
+  if (addonCols.service_key_snapshot) addonData.service_key_snapshot = addonServiceKey;
+  if (addonCols.service_category_snapshot) addonData.service_category_snapshot = addon.serviceCategory || addon.service_category_snapshot || null;
+}
+
 async function insertScheduledServiceAddons(trx, scheduledServiceId, addonLines, addonCols, restackedAddonDollars = null) {
   if (!Array.isArray(addonLines) || addonLines.length === 0) return;
   for (let addonIdx = 0; addonIdx < addonLines.length; addonIdx++) {
     const addon = addonLines[addonIdx];
+    const addonServiceKey = addon.serviceKey || addon.service_key_snapshot || null;
     const addonData = {
       scheduled_service_id: scheduledServiceId,
       service_id: addon.serviceId || null,
       service_name: addon.serviceName,
       estimated_price: addon.price != null ? addon.price : null,
     };
-    if (addonCols.base_price && addon.base != null) addonData.base_price = addon.base;
-    if (addonCols.service_key_snapshot) addonData.service_key_snapshot = addon.serviceKey || addon.service_key_snapshot || null;
-    if (addonCols.service_category_snapshot) addonData.service_category_snapshot = addon.serviceCategory || addon.service_category_snapshot || null;
-    if (addonCols.estimated_duration_minutes && addon.estimatedDuration != null && addon.estimatedDuration !== '' && !isNaN(parseInt(addon.estimatedDuration, 10))) {
-      addonData.estimated_duration_minutes = parseInt(addon.estimatedDuration, 10);
-    }
-    if (addonCols.recurring_pattern && addon.recurringPattern) addonData.recurring_pattern = addon.recurringPattern;
-    if (addonCols.recurring_interval_days && addon.recurringIntervalDays != null && addon.recurringIntervalDays !== '') addonData.recurring_interval_days = parseInt(addon.recurringIntervalDays, 10);
-    if (addonCols.recurring_nth && addon.recurringNth != null && addon.recurringNth !== '') addonData.recurring_nth = parseInt(addon.recurringNth, 10);
-    if (addonCols.recurring_weekday && addon.recurringWeekday != null && addon.recurringWeekday !== '') addonData.recurring_weekday = parseInt(addon.recurringWeekday, 10);
-    if (addonCols.skip_weekends && addon.skipWeekends !== undefined) addonData.skip_weekends = !!addon.skipWeekends;
-    if (addonCols.weekend_shift && addon.weekendShift) addonData.weekend_shift = addon.weekendShift === 'back' ? 'back' : 'forward';
-    const discount = addon.discount;
-    if (discount && addonCols.discount_id && discount.discountId) addonData.discount_id = discount.discountId;
-    if (discount && addonCols.discount_name && discount.discountName) addonData.discount_name = String(discount.discountName).slice(0, 200);
-    if (discount && addonCols.discount_type && discount.discountType) addonData.discount_type = String(discount.discountType).slice(0, 30);
-    if (discount && addonCols.discount_amount && discount.discountAmount != null) addonData.discount_amount = Number(discount.discountAmount);
-    if (discount && addonCols.discount_dollars && discount.discountDollars != null) addonData.discount_dollars = Number(discount.discountDollars);
-    const restack = restackedAddonDollars ? restackedAddonDollars[addonIdx] : null;
-    if (restack) {
-      if (addonCols.discount_dollars) addonData.discount_dollars = restack.discountDollars;
-      if (addonCols.estimated_price) addonData.estimated_price = restack.netPrice;
-    }
+    assignAddonIdentityCols(addonData, addon, addonCols, addonServiceKey);
+    assignAddonScheduleCols(addonData, addon, addonCols, addonServiceKey);
+    assignAddonDiscountCols(addonData, addon.discount, addonCols, restackedAddonDollars ? restackedAddonDollars[addonIdx] : null);
     await trx('scheduled_service_addons').insert(addonData);
   }
 }
 
 // Service keys that are ALWAYS a one-time line regardless of what their
-// `recurring_pattern` column actually holds. waveguard_membership is the
-// $99 one-time WaveGuard signup fee (owner-confirmed) — its add-on rows
-// were created with recurring_pattern NULL, which this function otherwise
-// reads as "due on every occurrence", so the nightly top-up
-// (GATE_RECURRING_SERIES_TOPUP) and completion auto-extend both copied the
-// fee onto later visits of the series instead of only the one it was sold
-// on (2026-09-25: six new visits across five customers). The live rows
-// were hand-repaired (recurring_pattern set to 'one_time'), but
-// any row that still has NULL — a stale row, a future one-off insert bug,
-// a restore — must stay safe, so the check lives here rather than at each
-// of the many call sites below.
-const ONE_TIME_ADDON_SERVICE_KEYS = new Set(['waveguard_membership']);
-// An area add-on treatment (area_addon_<key>) is one application, sold and limited from one estimate: it is due only on the visit it
-// was sold on, whatever its stored `recurring_pattern` holds (a staff-built line leaves it NULL, which would ride the parent cadence).
-// A misting refill (mosquito_misting_refill) is one refill application, due once on the visit it was added to: a staff-built line leaves its
-// recurring_pattern NULL, which would copy the charge onto every later monthly visit of the plan series (misting PR 2a).
-const isOneTimeOnlyAddonKey = (serviceKey) => ONE_TIME_ADDON_SERVICE_KEYS.has(serviceKey) || isAreaAddOnCatalogKey(serviceKey)
-  || serviceKey === 'mosquito_misting_refill';
+// `recurring_pattern` column actually holds live in recurring-template-overrides.js
+// (ONE_TIME_ADDON_SERVICE_KEYS / isOneTimeOnlyAddonKey): waveguard_membership,
+// waveguard_initial_setup, termite_installation_setup, rodent_bait_setup,
+// area_addon_* and mosquito_misting_refill. Leaving recurring_pattern NULL on
+// staff-booked lines must never let child spawning, nightly top-up, or
+// auto-extend copy a one-time setup fee onto later recurring visits.
 
 // `blackoutDates` must be the same layers the visit-date generator used:
 // a visit nudged off a closure (Oct 15 → Oct 16) still owes the add-ons due
@@ -5817,8 +5830,7 @@ async function resolveSeriesCreateInvoiceOnComplete(conn, parentId, parent) {
 // below are the whole contract: nothing outside them is ever propagated or
 // overlaid, so a corrupted jsonb value can't rewrite dates, status, or
 // ownership on spawned rows.
-const { PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
-  parseTemplateOverrides, overlayRecurringTemplateOverrides } = require('../services/recurring-template-overrides');
+// Allowlists imported at top from ../services/recurring-template-overrides.
 
 function normalizePriceServiceScope(scope) {
   return scope === 'following' ? 'following' : 'this_only';

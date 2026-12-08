@@ -517,8 +517,10 @@ describe('audit 7: several sold installs bill once each; a refill is due once', 
       }
       expect(lineDueOnRecurringDate(storedBait, BASE, dates[0])).toBe(true);
       const src = read('routes/admin-schedule.js');
+      const overridesSrc = read('services/recurring-template-overrides.js');
       expect((src.match(/filterAddonLinesForDate\(parentAddons/g) || []).length).toBeGreaterThanOrEqual(3);
-      expect(src).toContain("|| serviceKey === 'mosquito_misting_refill';");
+      expect(src).toContain("require('../services/recurring-template-overrides')");
+      expect(overridesSrc).toContain("|| serviceKey === 'mosquito_misting_refill';");
     });
   });
 });
