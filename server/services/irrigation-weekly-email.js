@@ -32,6 +32,8 @@ const logger = require('./logger');
 const { openMeteoForecastUrl } = require('./open-meteo-endpoint');
 const { createOpenMeteoRetry, withOpenMeteoRetry, retryableStatus } = require('./open-meteo-retry');
 const EmailTemplateLibrary = require('./email-template-library');
+const { contactEmailDeclines } = require('./contact-notification-prefs');
+const { optedInIrrigationContactRecipients, reconcileMissingContactCopies } = require('./irrigation-email-contacts');
 const { buildIrrigationAdvice } = require('./service-report/irrigation-advice');
 const { decideWeekPlan, renderWeekPlanEmail, persistWeekPlan, markWeekPlanSent, hasSentWeekPlan, discardUnsentWeekPlan, weekPlanDeliveryState, planCategory, renewWeekPlanClaimWithRetry, loadPriorWeekPlan, loadCurrentWeekPlan, planBindsToService, samePolicy } = require('./irrigation-week-plan');
 
@@ -202,6 +204,7 @@ async function loadSetupAskHistory({ customerId, weekEnding, conn = db }) {
       .whereIn('template_key', SETUP_ASK_TEMPLATES)
       .whereNotNull('sent_at')
       .whereNot('trigger_event_id', `irrigation.weekly:${customerId}:${weekEnding}`)
+      .whereRaw("COALESCE(trigger_event_id, '') NOT LIKE '%:contact:%'")
       .count({ count: '*' })
       .max({ lastAskAt: 'sent_at' })
       .first();
@@ -252,6 +255,7 @@ async function loadMowingAskHistory({ customerId, weekEnding, conn = db }) {
       .whereIn('template_key', WEEKLY_TEMPLATES)
       .whereNotNull('sent_at')
       .whereNot('trigger_event_id', `irrigation.weekly:${customerId}:${weekEnding}`)
+      .whereRaw("COALESCE(trigger_event_id, '') NOT LIKE '%:contact:%'")
       .whereRaw("COALESCE(payload_snapshot->>'mowing_ask', '') <> ''")
       .count({ count: '*' })
       .max({ lastAskAt: 'sent_at' })
@@ -1303,6 +1307,13 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
       'c.id',
       'c.first_name',
       'c.email',
+      'c.irrigation_email_contacts',
+      'c.service_contact_name',
+      'c.service_contact_email',
+      'c.service_contact2_name',
+      'c.service_contact2_email',
+      'c.service_contact3_name',
+      'c.service_contact3_email',
       'np.email_enabled',
       'c.latitude',
       'c.longitude',
@@ -2413,8 +2424,31 @@ async function findUnstampedRecurringLawnMembers({ now = new Date() } = {}) {
   return gaps;
 }
 
+async function runWeeklyIrrigationEmailSweepWithContacts(opts = {}) {
+  const summary = await runWeeklyIrrigationEmailSweep(opts);
+  if (summary?.shadow || !isEnabled('irrigationWeeklyEmail')) return summary;
+  const startedAt = opts.now || new Date();
+  const tick = typeof opts.clock === 'function' ? opts.clock : () => (opts.now || new Date());
+  const maxSendAttempts = opts.maxSendAttempts ?? MAX_SEND_ATTEMPTS_PER_RUN;
+  const only = Array.isArray(opts.customerIds) ? new Set(opts.customerIds.map(String)) : null;
+  const planWindowOpen = (at) => { const { dayOfWeek, hour } = etParts(at); return dayOfWeek === 1 && hour < PLAN_WINDOW_END_HOUR_ET; };
+  const attemptBudget = { canTake: () => summary.attempted < maxSendAttempts, take: () => { summary.attempted += 1; }, refund: () => { summary.attempted -= 1; } };
+  const contacts = { sent: 0, deduped: 0, blocked: 0, declined: 0, aborted: 0, capped: 0, failed: 0 };
+  const eligible = (await findEligibleCustomers({ now: startedAt, includeApp: false }))
+    .filter((c) => (!only || only.has(String(c.id))) && optedInIrrigationContactRecipients(c).length > 0);
+  for (const customer of eligible) {
+    const counts = await reconcileMissingContactCopies({
+      customer, weekEnding: summary.weekEnding, planWindowOpen, tick, attemptBudget, replayWeekPlanForCustomer,
+      weekPlanGateEnabled: isEnabled('irrigationWeekPlan'),
+      sendTemplate: EmailTemplateLibrary.sendTemplate, contactEmailDeclines, suppressionGroup: SUPPRESSION_GROUP, db, logger,
+    });
+    for (const k of Object.keys(contacts)) contacts[k] += counts[k] || 0;
+  }
+  return { ...summary, contacts };
+}
+
 module.exports = {
-  runWeeklyIrrigationEmailSweep,
+  runWeeklyIrrigationEmailSweep: runWeeklyIrrigationEmailSweepWithContacts,
   buildWeeklyEmailDecision,
   weeklyInputsForCustomer,
   replayWeekPlanForCustomer,
