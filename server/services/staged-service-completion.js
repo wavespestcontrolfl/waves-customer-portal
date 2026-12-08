@@ -408,9 +408,11 @@ async function runStageInsideTransaction({ trx, scheduledServiceId, actor, servi
   if (typeof trx.raw === 'function') {
     await require('./visit-groups').lockStopForRow(trx, scheduledServiceId);
   }
-  const svc = await trx('scheduled_services')
-    .where({ id: scheduledServiceId })
-    .first('id', 'status', 'technician_id', 'service_type');
+  // Serialize against concurrent admin price edits (updateVisitDetails takes
+  // lockStopForRow -> scheduled_services FOR UPDATE in the same lock order).
+  const svcQuery = trx('scheduled_services').where({ id: scheduledServiceId });
+  if (typeof svcQuery.forUpdate === 'function') svcQuery.forUpdate();
+  const svc = await svcQuery.first('id', 'status', 'technician_id', 'service_type');
   if (!svc) {
     return { status: 404, body: { error: 'Service not found', code: 'not_found' } };
   }
@@ -1103,15 +1105,52 @@ async function sweepDueStagedCompletions({
   }
 }
 
+const ACTIVE_STAGED_STATUSES = ['pending', 'committing'];
+const ACTIVE_ATTEMPT_STATUSES = ['pending', 'side_effects_pending', 'side_effects_running', 'succeeded'];
+
+async function findActiveCompletionVisits(conn, serviceIds) {
+  const ids = [...new Set((serviceIds || []).filter(Boolean).map(String))];
+  if (!ids.length) return new Set();
+  const safeSelect = async (query) => {
+    try {
+      return await query;
+    } catch (err) {
+      if (err?.code === '42P01') return [];
+      throw err;
+    }
+  };
+  const [staged, attempts] = await Promise.all([
+    safeSelect(
+      conn(TABLE)
+        .whereIn('scheduled_service_id', ids)
+        .whereIn('status', ACTIVE_STAGED_STATUSES)
+        .select('scheduled_service_id'),
+    ),
+    safeSelect(
+      conn('service_completion_attempts')
+        .whereIn('service_id', ids)
+        .whereIn('status', ACTIVE_ATTEMPT_STATUSES)
+        .select('service_id'),
+    ),
+  ]);
+  return new Set([
+    ...staged.map((r) => String(r.scheduled_service_id)),
+    ...attempts.map((r) => String(r.service_id)),
+  ]);
+}
+
 module.exports = {
   TABLE,
   UNDO_HOLD_SECONDS,
   PREVIEW_GUARD_DAYS,
   STALE_COMMITTING_MS,
+  ACTIVE_STAGED_STATUSES,
+  ACTIVE_ATTEMPT_STATUSES,
   isUndoSendGateLive,
   isTechnicianInPreviewGuard,
   hasAnyStagedRow,
   findActiveHoldForService,
+  findActiveCompletionVisits,
   findCancelledStageByKey,
   verifyCommittingStageLease,
   serializeStagedRow,

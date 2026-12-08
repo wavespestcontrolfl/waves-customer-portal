@@ -19427,11 +19427,16 @@ async function assertApprovedRepriceState(trx, id, approved) {
     : null;
   const [addons] = await trx('scheduled_service_addons').where({ scheduled_service_id: id }).count('* as count');
   const { refreshableTermsForCustomer } = require('../services/annual-prepay-renewals');
-  const terms = customer ? await refreshableTermsForCustomer(customer.id, trx) : [];
+  const { findActiveCompletionVisits } = require('../services/staged-service-completion');
+  const [terms, activeCompletions] = await Promise.all([
+    customer ? refreshableTermsForCustomer(customer.id, trx) : Promise.resolve([]),
+    findActiveCompletionVisits(trx, [id]),
+  ]);
   const drifted = !customer
     || Number(addons?.count || 0) !== Number(approved.addonCount)
     || resolveBillingLane(customer).mode !== approved.billingLane
-    || terms.length > 0 !== (approved.refreshablePrepayTerm === true);
+    || terms.length > 0 !== (approved.refreshablePrepayTerm === true)
+    || activeCompletions.has(String(id));
   if (drifted) {
     throw Object.assign(new Error('This appointment changed while saving — reload and save again.'), {
       statusCode: 409, isOperational: true, code: 'VISIT_CHANGED_RETRY', reason: 'REPRICE_APPROVAL_DRIFT',

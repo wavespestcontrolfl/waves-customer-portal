@@ -952,4 +952,36 @@ describe('stage -> cancel -> flush -> sweep unit lifecycle', () => {
     expect(competing.status).toBe(409);
     expect(competing.body.code).toBe('service_already_completed');
   });
+
+  test('stageServiceCompletion locks the scheduled_services row FOR UPDATE inside its transaction', async () => {
+    const forUpdateMock = jest.fn();
+    const lockCheckKnex = (table) => {
+      if (table === 'scheduled_services') {
+        const q = {
+          where: () => q,
+          forUpdate: () => { forUpdateMock(); return q; },
+          first: async () => ({ id: VALID_SVC_ID, status: 'on_site', technician_id: 'tech-1', service_type: 'Pest' }),
+        };
+        return q;
+      }
+      const q = {
+        where: () => q,
+        whereIn: () => q,
+        orderBy: () => q,
+        first: async () => null,
+        insert: () => ({ returning: async () => [{ id: VALID_STAGE_ID, scheduled_service_id: VALID_SVC_ID, service_line: 'pest', status: 'pending', idempotency_key: 'k-lock', captured_completed_at: new Date(), send_after: new Date(), payload_json: '{}' }] }),
+      };
+      return q;
+    };
+    const res = await stagedService.stageServiceCompletion({
+      knex: lockCheckKnex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Done' },
+      idempotencyKey: 'k-lock',
+    });
+    expect(res.status).toBe(201);
+    expect(forUpdateMock).toHaveBeenCalledTimes(1);
+  });
 });

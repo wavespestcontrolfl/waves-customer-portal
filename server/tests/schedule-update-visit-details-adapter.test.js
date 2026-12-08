@@ -86,13 +86,15 @@ describe('assertApprovedRepriceState: the related state rechecked inside the sav
   const { assertApprovedRepriceState } = require('../routes/admin-schedule');
   const Renewals = require('../services/annual-prepay-renewals');
   const approved = { addonCount: 0, billingLane: 'per_visit', refreshablePrepayTerm: false };
-  function fakeTrx({ addons = 0, customer = { id: 'cust-1', billing_mode: 'per_visit' }, term = null } = {}) {
+  function fakeTrx({ addons = 0, customer = { id: 'cust-1', billing_mode: 'per_visit' }, term = null, staged = [], attempts = [] } = {}) {
     jest.spyOn(Renewals, 'refreshableTermsForCustomer').mockResolvedValue(term ? [term] : []);
     return (table) => {
-      const q = { where() { return q; } };
+      const q = { where() { return q; }, whereIn() { return q; } };
       if (table === 'scheduled_services') q.first = async () => ({ customer_id: 'cust-1' });
       if (table === 'customers') q.first = async () => customer;
       if (table === 'scheduled_service_addons') q.count = async () => [{ count: String(addons) }];
+      if (table === 'staged_service_completions') q.select = async () => staged;
+      if (table === 'service_completion_attempts') q.select = async () => attempts;
       return q;
     };
   }
@@ -106,6 +108,8 @@ describe('assertApprovedRepriceState: the related state rechecked inside the sav
     ['an add-on line was added', { addons: 1 }],
     ['the customer moved to monthly membership', { customer: { id: 'cust-1', billing_mode: 'monthly_membership', monthly_rate: '89.00' } }],
     ['a term the save would refresh appeared (active, prepay invoice voided)', { term: { id: 'term-1', status: 'active', prepay_invoice_id: 'inv-void' } }],
+    ['a staged completion is pending or committing', { staged: [{ scheduled_service_id: 'visit-1' }] }],
+    ['a completion attempt is active', { attempts: [{ service_id: 'visit-1' }] }],
   ])('%s: refuses 409 before any write', async (_label, state) => {
     await expect(assertApprovedRepriceState(fakeTrx(state), 'visit-1', approved))
       .rejects.toMatchObject({ statusCode: 409, code: 'VISIT_CHANGED_RETRY', reason: 'REPRICE_APPROVAL_DRIFT' });
