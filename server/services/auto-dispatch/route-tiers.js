@@ -346,14 +346,20 @@ function ownerCanDeliver(owner, svcById, visitHold) {
 
 async function addSuppressedSent24h(conn, suppressed, sent) {
   const visitHold = require('../visit-hold');
+  const targetSlots = new Set(suppressed.map((r) => reminderSlotKey(r)).filter(Boolean));
   const customerIds = [...new Set(suppressed.map((r) => r.customer_id).filter((id) => id != null))];
-  const owners = customerIds.length
-    ? await conn('appointment_reminders').whereIn('customer_id', customerIds).where('suppressed_by_sibling', false)
+  const apptTimes = [...new Set(suppressed.map((r) => r.appointment_time).filter(Boolean))];
+  const rawOwners = customerIds.length && apptTimes.length
+    ? await conn('appointment_reminders')
+      .whereIn('customer_id', customerIds)
+      .whereIn('appointment_time', apptTimes)
+      .where('suppressed_by_sibling', false)
       .select('scheduled_service_id', 'customer_id', 'appointment_time', 'reminder_24h_sent', 'cancelled', 'windows_preclosed')
     : [];
+  const owners = (rawOwners || []).filter((o) => targetSlots.has(reminderSlotKey(o)));
   const svcIds = [...new Set([
     ...suppressed.map((r) => r.scheduled_service_id),
-    ...(owners || []).map((o) => o.scheduled_service_id),
+    ...owners.map((o) => o.scheduled_service_id),
   ].filter((id) => id != null))];
   const svcRows = svcIds.length
     ? await conn('scheduled_services').whereIn('id', svcIds)
@@ -361,9 +367,8 @@ async function addSuppressedSent24h(conn, suppressed, sent) {
     : [];
   const svcById = new Map((svcRows || []).map((s) => [String(s.id), s]));
   const ownersBySlot = new Map();
-  for (const o of owners || []) {
+  for (const o of owners) {
     const key = reminderSlotKey(o);
-    if (!key) continue;
     if (!ownersBySlot.has(key)) ownersBySlot.set(key, []);
     ownersBySlot.get(key).push(o);
   }

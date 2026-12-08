@@ -33,9 +33,12 @@ const BETWEEN_RANGE_RE = new RegExp(`\\bbetween\\s+(?:1[0-2]|0?[1-9])(?::[0-5]\\
 const HYPHEN_RANGE_RE = /\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:-|–|to)\s*(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b/i;
 const BARE_RANGE_RE = new RegExp(`\\b(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*(?:-|–|to)\\s*(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?${UNIT_GUARD}\\b`, 'i');
 const COLON_TIME_RE = new RegExp(`\\b(?:1[0-2]|0?[1-9]):[0-5]\\d${UNIT_GUARD}\\b`, 'i');
+const NOON_RE = /\b(?:noon|midday)\b/i;
 const PREP_CLOCK_RE = new RegExp(`\\b(?:at|around|by|before|after)\\s+(?:noon|midday|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?${UNIT_GUARD})\\b`, 'i');
 const APPT_CONTEXT_RE = new RegExp(`\\b(?:appointment|appt|visit|service|arrival|arrive|window|schedule|scheduled|reschedule|rescheduled|move|moved|moving|between|today|tomorrow|${WEEKDAY_PATTERN}|${MONTH_PATTERN})\\b`, 'i');
 const CALLBACK_RE = /\b(?:call(?:ing)?\s+(?:you\s+)?back|call\s+you|give\s+you\s+a\s+call|phone\s+call|ring\s+you)\b/i;
+const CALL_AT_TIME_RE = new RegExp(`\\b(?:call(?:ing)?(?:\\s+you)?(?:\\s+back)?|give\\s+you\\s+a\\s+call|phone\\s+call|ring\\s+you)\\s+(?:(?:today|tomorrow|this|next|${WEEKDAY_PATTERN})\\s+)*(?:at|around|by|before|after|between)\\s+(?:noon|midday|\\d)`, 'i');
+const OFFICE_HOURS_RE = /\b(?:office|phone\s+lines?|phones?)\s+(?:open|opens|close|closes|are\s+open|are\s+closed|hours?)\b|\boffice\s+hours\b/i;
 const VISIT_ARRIVAL_RE = /\b(?:appointment|appt|visit|service|arrival|arrive|tech(?:nician)?|treat(?:ment)?|spray|window|on\s+(?:the|my|our)\s+way|head(?:ed|ing)\s+(?:over|your\s+way)|stop\s+by|come\s+by|(?:can|will|'ll)\s+come|be\s+there|see\s+you|outside|pulling\s+up|on[- ]?site|get(?:ting)?\s+there|at\s+(?:the|your)\s+(?:house|home|property|gate|door))\b/i;
 const MONTH_DAY_RE = new RegExp(`\\b(${MONTH_PATTERN})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'gi');
 const SLASH_DATE_RE = /\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/g;
@@ -45,11 +48,13 @@ const ORDINAL_DAY_RE = new RegExp(`\\b(?:(?:on|for|in)\\s+the|(?:${WEEKDAY_PATTE
 const DATE_LABELED_WEEKDAY_RE = new RegExp(`\\b(?:(?:this|next)\\s+)?(?:${WEEKDAY_PATTERN}),?\\s+(?=(?:${MONTH_PATTERN})\\.?\\s+\\d{1,2}|\\d{1,2}\\/\\d{1,2}|(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)\\b)`, 'gi');
 const QUALIFIED_WEEKDAY_RE = new RegExp(`\\b(?:(this|next)\\s+)?(${WEEKDAY_PATTERN})\\b`, 'gi');
 
-function stripCallbackOnlyClauses(body) {
+function stripNonArrivalClauses(body) {
   if (typeof body !== 'string') return '';
   return body
     .split(/(?<=[.!?;\n])\s+|\n+|,\s+(?:and|but|so)\s+/i)
-    .filter((clause) => !(CALLBACK_RE.test(clause) && !VISIT_ARRIVAL_RE.test(clause)))
+    .filter((clause) => !OFFICE_HOURS_RE.test(clause)
+      && !CALL_AT_TIME_RE.test(clause)
+      && !(CALLBACK_RE.test(clause) && !VISIT_ARRIVAL_RE.test(clause)))
     .join(' ')
     .trim();
 }
@@ -57,7 +62,7 @@ function stripCallbackOnlyClauses(body) {
 function mentionsClockTime(body) {
   if (typeof body !== 'string') return false;
   if (AM_PM_TIME_RE.test(body) || BETWEEN_RANGE_RE.test(body) || HYPHEN_RANGE_RE.test(body) || PREP_CLOCK_RE.test(body)) return true;
-  return (BARE_RANGE_RE.test(body) || COLON_TIME_RE.test(body))
+  return (BARE_RANGE_RE.test(body) || COLON_TIME_RE.test(body) || NOON_RE.test(body))
     && (APPT_CONTEXT_RE.test(body) || VISIT_ARRIVAL_RE.test(body) || SLASH_DATE_TEST_RE.test(body));
 }
 
@@ -136,7 +141,7 @@ function relativeDayMatches(body, dateStr, sentEt, allowUnqualified) {
 
 function manualSmsPromisesTimeForDate(messageBody, dateStr, sentAt) {
   if (!validDateOnly(dateStr)) return false;
-  const body = stripCallbackOnlyClauses(messageBody);
+  const body = stripNonArrivalClauses(messageBody);
   if (!mentionsClockTime(body)) return false;
   const [, mm, dd] = dateStr.split('-').map(Number);
   const sentDate = sentAt ? new Date(sentAt) : null;

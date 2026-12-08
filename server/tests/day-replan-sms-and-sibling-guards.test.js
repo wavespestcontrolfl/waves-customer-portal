@@ -52,6 +52,8 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate('See you 12/10 from 9 to 11.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9:30.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9:30.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
+    expect(manualSmsPromisesTimeForDate('See you Thursday noon.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('See you Thursday noon.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
 
     // Weekday + ordinal ("Thursday the 17th") resolves as one date: locks Dec 17, NOT Dec 10
     expect(manualSmsPromisesTimeForDate('See you Thursday the 17th at 9 AM.', '2026-12-17', '2026-12-07T15:00:00Z')).toBe(true);
@@ -93,7 +95,9 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
       'That still gives it 2 to 3 days before your Friday watering.',
       'I will call you back at 2 PM.',
       'I will give you a call around 3 PM to go over billing.',
+      'We will call you at 2 PM about your Thursday appointment.',
       'Our office closes at 5 PM.',
+      'Our office closes Thursday at 5 PM.',
       'Good morning! Sending that estimate later this afternoon.',
       'Great, thank you!',
       '👍',
@@ -168,15 +172,20 @@ describe('2. Shared suppressed_by_sibling 24h-reminder helper (same-bucket deliv
     service_address_line1: '100 Main St', service_address_line2: null, service_address_zip: '34219',
   };
 
-  const makeConn = ({ firstRows = [placeholder], owners = [], services = [targetSvc] }) => {
+  const makeConn = ({ firstRows = [placeholder], owners = [], services = [targetSvc], log = null }) => {
     let arCalls = 0;
     return (table) => {
+      const whereIns = [];
       const q = {
-        whereIn: () => q,
+        whereIn: (col, vals) => { whereIns.push([col, vals]); return q; },
         where: () => q,
         select: async () => {
-          if (table === 'scheduled_services') return services;
+          if (table === 'scheduled_services') {
+            if (log) log.svcWhereIn.push(...whereIns);
+            return services;
+          }
           arCalls += 1;
+          if (arCalls > 1 && log) log.ownerWhereIn.push(...whereIns);
           return arCalls === 1 ? firstRows : owners;
         },
       };
@@ -184,17 +193,24 @@ describe('2. Shared suppressed_by_sibling 24h-reminder helper (same-bucket deliv
     };
   };
 
-  test('unfreezes when active same-bucket owner has not sent, freezes when owner sent', async () => {
+  test('unfreezes when active same-bucket owner has not sent, freezes when owner sent, and scopes owner+service queries to the requested slot', async () => {
     const ownerSvc = { ...targetSvc, id: 'svc-owner', status: 'confirmed' };
     const unsentOwner = {
       scheduled_service_id: 'svc-owner', customer_id: 'cust-co', appointment_time: slot,
       reminder_24h_sent: false, cancelled: false, windows_preclosed: false,
     };
+    const historicalOwner = {
+      scheduled_service_id: 'svc-old', customer_id: 'cust-co', appointment_time: '2026-01-10T13:00:00.000Z',
+      reminder_24h_sent: true, cancelled: false, windows_preclosed: false,
+    };
+    const log = { ownerWhereIn: [], svcWhereIn: [] };
     const unsent = await loadSentReminder24hIds(
-      makeConn({ owners: [unsentOwner], services: [targetSvc, ownerSvc] }),
+      makeConn({ owners: [unsentOwner, historicalOwner], services: [targetSvc, ownerSvc], log }),
       ['svc-sub'],
     );
     expect(unsent.has('svc-sub')).toBe(false);
+    expect(log.ownerWhereIn).toContainEqual(['appointment_time', [slot]]);
+    expect(log.svcWhereIn[0][1]).not.toContain('svc-old');
 
     const sent = await loadSentReminder24hIds(
       makeConn({ owners: [{ ...unsentOwner, reminder_24h_sent: true }], services: [targetSvc, ownerSvc] }),
