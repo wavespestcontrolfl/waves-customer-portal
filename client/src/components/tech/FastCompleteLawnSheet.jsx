@@ -517,30 +517,31 @@ const GUIDE_KINDS = ['weeds', 'fungus', 'chinch', 'caterpillars', 'dry_spots'];
 const cardPlaceEntries = (card) => (card.byPlace && typeof card.byPlace === 'object' ? Object.entries(card.byPlace).filter(([, entry]) => Array.isArray(entry?.items) && entry.items.length) : []);
 const cardAllIds = (card) => [...card.productIds, ...cardPlaceEntries(card).flatMap(([, entry]) => entry.items.map((item) => item.productId))];
 const guideCardOk = (card) => !!card && GUIDE_KINDS.includes(card.kind) && typeof card.title === 'string' && Array.isArray(card.productIds) && Array.isArray(card.items);
+const guideMatches = (state, assessmentId, planKey, nymphs) => state.for === assessmentId && state.plan === planKey && state.nymphs === nymphs;
 // `planKey` counts the plan re-reads the sheet rebuilt from (the rooted tick): an answer read for an earlier plan is never kept.
 function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 0, planKey = 0, idsRef = null }) {
   const { confirmed: confirmedChinchNymphs } = useContext(ChinchNymphsContext);
-  const [state, setState] = useState({ for: null, status: 'idle', guide: null });
+  const [state, setState] = useState({ for: null, status: 'idle', guide: null, nymphs: false });
   useEffect(() => {
     // No confirmed assessment (a retake, or the guide is off): an answer held for an earlier one is dropped, so it can never come back.
-    if (!enabled || !assessmentId) { setState((prev) => (prev.for === null ? prev : { for: null, status: 'idle', guide: null })); return undefined; }
+    if (!enabled || !assessmentId) { setState((prev) => (prev.for === null ? prev : { for: null, status: 'idle', guide: null, nymphs: false })); return undefined; }
     let active = true;
-    // A failed read keeps the answer the sheet has ONLY while that answer belongs to this same confirmed assessment; for a new one
-    // it is a failed read like any other (the sheet then follows the context's opening values).
-    const failed = () => setState((prev) => (refreshKey && prev.for === assessmentId && prev.status === 'answered' && prev.plan === planKey ? prev : { for: assessmentId, status: 'failed', guide: null, plan: planKey }));
+    // A failed read keeps the answer the sheet has ONLY while that answer belongs to this same confirmed assessment, plan, and nymph confirmation;
+    // for a new one it is a failed read like any other (the sheet then follows the context's opening values).
+    const failed = () => setState((prev) => (refreshKey && prev.status === 'answered' && guideMatches(prev, assessmentId, planKey, confirmedChinchNymphs) ? prev : { for: assessmentId, status: 'failed', guide: null, plan: planKey, nymphs: confirmedChinchNymphs }));
     request(`${base}/lawn-fast/treatment-guide?assessmentId=${encodeURIComponent(assessmentId)}${searchedIdsQuery(refreshKey, idsRef, '&')}${chinchNymphsQuery(confirmedChinchNymphs)}`)
       .then((data) => {
         if (!active) return;
         if (data?.v === 1 && Array.isArray(data.cards)) {
-          setState({ for: assessmentId, status: 'answered', plan: planKey, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
+          setState({ for: assessmentId, status: 'answered', plan: planKey, nymphs: confirmedChinchNymphs, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
         } else failed();
       })
       .catch(() => { if (active) failed(); });
     return () => { active = false; };
   }, [base, request, enabled, assessmentId, refreshKey, planKey, confirmedChinchNymphs]);
   if (!enabled || !assessmentId) return { guide: null, status: 'idle' };
-  // An answer for an earlier plan is not shown while the new read is on its way: the guide is pending until it settles.
-  return state.for === assessmentId && state.plan === planKey ? { guide: state.guide, status: state.status } : { guide: null, status: 'pending' };
+  // An answer for an earlier plan or nymph confirmation is not shown while the new read is on its way: the guide is pending until it settles.
+  return guideMatches(state, assessmentId, planKey, confirmedChinchNymphs) ? { guide: state.guide, status: state.status } : { guide: null, status: 'pending' };
 }
 
 // GATE_LAWN_REC_PREPARE (the context's `recPrepare`; report speed plan step 4, owner 2026-11-19): once the sheet can be
@@ -1769,6 +1770,11 @@ function pruneAmountRefusals(refused, doses) {
 // (the sheet is never reset): its troubleAreas, weed mix and chinch decision replace the opening ones where it carries them, and
 // `tick` makes the treatment guide read again. A read that fails changes nothing. `slot` is the ref the submit's error handler calls.
 // `planKey` counts the plan re-reads the sheet rebuilt from (the rooted tick): what a refresh read for an earlier plan is not laid over a newer one.
+const freshValuesFor = (fresh, planKey, nymphs) => {
+  if (fresh?.planKey !== planKey || !fresh.values) return {};
+  return Object.fromEntries(Object.entries(fresh.values).filter(([key, value]) => value && (key !== 'chinch' || fresh.nymphs === nymphs)));
+};
+
 function usePlaceRefresh({ base, request, ctx, planKey = 0, slot, idsRef, dosesRef }) {
   const [tick, setTick] = useState(0);
   const [fresh, setFresh] = useState(null);
@@ -1782,10 +1788,15 @@ function usePlaceRefresh({ base, request, ctx, planKey = 0, slot, idsRef, dosesR
   const [moved, setMoved] = useState([]);
   const lastDoses = useRef(null);
   const prevNymphs = useRef(false);
+  const readSeq = useRef(0);
   const readContext = useCallback((nymphsFlag) => {
+    const seq = ++readSeq.current;
     const ids = searchedIdsQuery(1, idsRef, '?');
     return request(`${base}/lawn-fast/context${ids}${ids ? '&' : '?'}${SOD_AWARE}${chinchNymphsQuery(nymphsFlag)}`)
-      .then((data) => setFresh({ planKey, values: { troubleAreas: troubleAreasOf(data), weedMix: weedMixOf(data), chinch: chinchOf(data) } }))
+      .then((data) => {
+        if (seq !== readSeq.current) return;
+        setFresh({ planKey, nymphs: nymphsFlag, values: { troubleAreas: troubleAreasOf(data), weedMix: weedMixOf(data), chinch: chinchOf(data) } });
+      })
       .catch(() => {});
   }, [base, request, planKey, idsRef]);
   useEffect(() => {
@@ -1804,7 +1815,7 @@ function usePlaceRefresh({ base, request, ctx, planKey = 0, slot, idsRef, dosesR
     readContext(confirmedChinchNymphs);
   }, [confirmedChinchNymphs, readContext]);
   slot.current = refresh;
-  const placeCtx = useMemo(() => ({ ...ctx, ...Object.fromEntries(Object.entries((fresh?.planKey === planKey && fresh.values) || {}).filter(([, value]) => value)) }), [ctx, fresh, planKey]);
+  const placeCtx = useMemo(() => ({ ...ctx, ...freshValuesFor(fresh, planKey, confirmedChinchNymphs) }), [ctx, fresh, planKey, confirmedChinchNymphs]);
   // Drops the amount refusals whose row's dose is not the dose it was refused at; never touches a count or interval refusal.
   const pruneRefused = useCallback((doses) => {
     const before = lastDoses.current;
