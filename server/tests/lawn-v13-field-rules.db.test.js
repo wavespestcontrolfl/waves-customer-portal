@@ -134,7 +134,13 @@ describeDb('v13 field rules through PostgreSQL', () => {
   });
 
   describe('the plan in June', () => {
-    beforeAll(async () => { await migration.up(knex); });
+    beforeAll(async () => {
+      await migration.up(knex);
+      // June's 2026 pest defenses (20261208130000) restore Dismiss 64 oz (present in this fixture's catalog):
+      // stage it on Bermuda's June window after migration.up so this test isolates North Port's hold.
+      const june = await knex('lawn_protocol_windows').where({ lawn_protocol_id: protocols.bermuda.id, month: 6 }).first();
+      await productRow(june, DISMISS, { application_mode: 'spot', default_in_plan: false, gates: JSON.stringify({ trigger: 'kyllinga_sedge_under_85f' }), sort_order: 16 });
+    });
 
     async function plannedJune(city) {
       const f = await fixture(knex);

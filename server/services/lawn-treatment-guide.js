@@ -404,9 +404,9 @@ function scheduledMonthOf(scheduledDate) {
   if (!scheduledDate) return null;
   try {
     const { etCalendarDayOf } = require('../utils/datetime-et');
-    const day = etCalendarDayOf(scheduledDate);
-    const match = typeof day === 'string' ? /^\d{4}-(\d{2})-\d{2}$/.exec(day) : null;
-    return match ? Number(match[1]) : null;
+    const { dateOnlyString } = require('../utils/date-only');
+    const day = dateOnlyString(etCalendarDayOf(scheduledDate));
+    return day ? Number(day.slice(5, 7)) : null;
   } catch {
     return null;
   }

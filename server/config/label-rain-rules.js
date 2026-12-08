@@ -157,8 +157,10 @@ const LABEL_RAIN_RULES = Object.freeze({
   },
   '53883-480': {
     product: 'Suprado Insecticide',
-    label: 'Suprado_Insecticide_Label_2022.pdf',
-    waterIn: { page: 5, quote: 'Low volume applications (2 gallons per 1,000 ft2) must be watered in immediately with 0.25" - 0.5" of irrigation to move the active ingredient into the thatch and soil unless directed otherwise below for a specific pest.' },
+    label: '053883-00480-20230908.pdf',
+    duringRain: { page: 5, quote: 'DO NOT make applications during rain.' },
+    waterIn: { page: 9, quote: 'Low volume applications (2 gallons per 1,000 ft2) must be watered in immediately with 0.25" - 0.5" of irrigation to move the active ingredient into the thatch and soil unless directed otherwise below for a specific pest.' },
+    wind: { mph: 15, page: 5, quote: 'DO NOT apply when wind speeds exceed 15 mph at the application site.' },
   },
   // Turf sub-label (label pages 57 to 79); the crop sub-label's ground-boom line says 10 mph.
   '91234-74': { product: 'Artavia 2 SC', label: '091234-00074-20260701.pdf', wind: { mph: 15, page: 62, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },

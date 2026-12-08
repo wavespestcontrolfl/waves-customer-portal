@@ -30,7 +30,7 @@ describe('Fix 5: soil-temp disease triggers, Headway backpack compliance, and EP
     expect(notes).not.toMatch(/Headway Fungicide \(or AzProp Select\)/);
   });
 
-  test('label-rain-rules carries verified EPA 89442-41 (10 mph ground boom, p.6; waterIn p.9) and EPA 53883-480 (immediate waterIn p.5)', () => {
+  test('label-rain-rules carries verified EPA 89442-41 (10 mph ground boom, p.6; waterIn p.9) and EPA 53883-480 (duringRain/wind p.5, waterIn p.9)', () => {
     expect(LABEL_RAIN_RULES['89442-41']).toMatchObject({
       product: 'AzProp Select Fungicide',
       label: '089442-00041-20251110.pdf',
@@ -39,8 +39,10 @@ describe('Fix 5: soil-temp disease triggers, Headway backpack compliance, and EP
     });
     expect(LABEL_RAIN_RULES['53883-480']).toMatchObject({
       product: 'Suprado Insecticide',
-      label: 'Suprado_Insecticide_Label_2022.pdf',
-      waterIn: { page: 5 },
+      label: '053883-00480-20230908.pdf',
+      duringRain: { page: 5 },
+      wind: { mph: 15, page: 5 },
+      waterIn: { page: 9 },
     });
     expect(LABEL_RAIN_RULES['53883-480'].waterIn.quote).toMatch(/watered in immediately with 0\.25" - 0\.5"/);
   });

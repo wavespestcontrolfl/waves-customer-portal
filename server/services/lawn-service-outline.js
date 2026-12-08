@@ -1110,8 +1110,9 @@ async function loadV13ProductList(db, trackKey, rule) {
     .map((product) => {
       const row = byName.get(product.name);
       const ingredient = activeIngredientText(row);
-      // A name's own trailing bracket ("Artavia 2 SC (Azoxy)") gives way to the ingredient's.
-      const name = row?.display_name || product.name;
+      // A name's own trailing bracket ("Artavia 2 SC (Azoxy)") gives way to the ingredient's, and
+      // catalog container pack sizes ("Dismiss 64 oz") stay off the customer-facing product list.
+      const name = (row?.display_name || product.name).replace(/\s+\d+(?:\.\d+)?\s*(?:fl\s*oz|oz|lb|gal|qt|pt)$/i, '');
       const label = ingredient ? name.replace(/\s*\([^)]*\)$/, '') : name;
       return { step: product.step, text: ingredient ? `${label} (${ingredient})` : label };
     });
