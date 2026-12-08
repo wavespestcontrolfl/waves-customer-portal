@@ -43737,7 +43737,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "nX_VVKKrFslHwf82F220WfmW9U1ObX1jfG4uUbjhLFA",
+      "reviewedFingerprint": "5bBZndfqRh9AGxEcetFrM7oqOyw2JlVCCKzR94MUv9g",
       "exception": {
         "review": "SMS Inbox Needs-Reply & auto-clear on reply (owner 2026-12-07); sms-inbox-triage.test.js + sms-inbox-order.test.js",
         "reason": "Inbox 1-tap Done and Keep on top buttons (POST /admin/communications/conversations/triage): updates staff inbox triage state and read markers only; no customer contact. No Intelligence Bar parity is claimed."

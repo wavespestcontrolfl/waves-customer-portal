@@ -129,10 +129,18 @@ export function useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, s
       const readBeforeMs = readBefore ? Date.parse(readBefore) : null;
       const res = await adminFetch("/admin/communications/conversations/triage", {
         method: "POST",
-        body: JSON.stringify({ conversationIds, messageIds, action, readBefore }),
+        body: JSON.stringify({
+          conversationIds,
+          messageIds,
+          contactPhone: thread.contactPhone || undefined,
+          action,
+          readBefore,
+        }),
       });
-      const convSet = new Set(conversationIds);
-      setMessages((prev) => prev.map((m) => (convSet.has(m.conversationId) ? patchMessageForTriage(m, action, res, readBeforeMs) : m)));
+      setMessages((prev) => prev.map((m) => {
+        const peerPhone = m.direction === "outbound" ? m.to : m.from;
+        return smsThreadKey(peerPhone) === key ? patchMessageForTriage(m, action, res, readBeforeMs) : m;
+      }));
       if (action === "done") notifyUnreadChanged();
     } catch (err) {
       setListReadError(err?.message || "Could not update conversation.");

@@ -160,12 +160,16 @@ async function clearThreadAfterHumanReply(opts = {}) {
 
   // Only clear pins that already existed when the send started so a concurrent
   // "Keep on top" tap during provider dispatch is preserved.
+  const peerKey = phone ? phoneIdentityKey(phone) : '';
   if (target.conversationIds.length) {
     await db('conversations')
       .whereIn('id', target.conversationIds)
       .whereNotNull('inbox_pinned_at')
       .where('inbox_pinned_at', '<=', started)
       .update({ inbox_pinned_at: null, updated_at: new Date() });
+    if (peerKey) {
+      await clearPeerPinBefore(db, target.conversationIds, peerKey, started);
+    }
   }
 
   return {
@@ -175,6 +179,48 @@ async function clearThreadAfterHumanReply(opts = {}) {
     updated: readRes?.updated || 0,
     notificationsCleared: readRes?.notificationsCleared || 0,
   };
+}
+
+function parseMeta(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  try { return JSON.parse(raw || '{}') || {}; } catch { return {}; }
+}
+
+async function clearPeerPinBefore(db, convIds, peerKey, started) {
+  const rows = await db('conversations').whereIn('id', convIds).select('id', 'metadata');
+  for (const row of rows) {
+    const meta = parseMeta(row.metadata);
+    const entry = meta.inbox_peer_triage?.[peerKey];
+    if (!entry?.pinnedAt || new Date(entry.pinnedAt) > started) continue;
+    const nextMeta = {
+      ...meta,
+      inbox_peer_triage: { ...meta.inbox_peer_triage, [peerKey]: { ...entry, pinnedAt: null } },
+    };
+    await db('conversations').where({ id: row.id }).update({ metadata: JSON.stringify(nextMeta), updated_at: new Date() });
+  }
+}
+
+async function updatePeerTriageMetadata(db, convIds, peerKey, action, boundary, now, actorId) {
+  const rows = await db('conversations').whereIn('id', convIds).where('channel', 'sms').select('id', 'metadata');
+  for (const row of rows) {
+    const meta = parseMeta(row.metadata);
+    const existing = meta.inbox_peer_triage?.[peerKey] || {};
+    let nextEntry;
+    if (action === 'done') {
+      nextEntry = { handledAt: boundary.toISOString(), handledBy: actorId, pinnedAt: null };
+    } else if (action === 'pin') {
+      nextEntry = { ...existing, pinnedAt: now.toISOString(), handledAt: null };
+    } else {
+      nextEntry = { ...existing, pinnedAt: null };
+    }
+    const nextMeta = {
+      ...meta,
+      inbox_peer_triage: { ...(meta.inbox_peer_triage || {}), [peerKey]: nextEntry },
+    };
+    const patch = { metadata: JSON.stringify(nextMeta), updated_at: now };
+    if (action === 'pin') patch.inbox_pinned_at = now;
+    await db('conversations').where({ id: row.id }).update(patch);
+  }
 }
 
 function buildTriagePatch(action, handledBoundary, now, actorId) {
@@ -189,14 +235,15 @@ function buildTriagePatch(action, handledBoundary, now, actorId) {
 
 /**
  * Apply 1-tap Done, Keep on top (pin), or unpin on one or more SMS conversations.
- * Done stamps the screen boundary (never server `now` ahead of the screen) so a
- * text arriving mid-click stays newer than `inbox_handled_at` and reopens the pile.
+ * When `contactPhone` is supplied, triage state and unloaded inbound reads are
+ * scoped strictly to that canonical peer (preventing cross-contact bleed on
+ * shared-conversation customer accounts and covering unloaded pages on Done).
  */
 async function setConversationInboxTriage(opts = {}) {
   const {
-    conversationIds, messageIds, action, readBefore, adminUserId, role, db, markInboundSmsRead,
+    conversationIds, messageIds, contactPhone, action, readBefore, adminUserId, role, db, markInboundSmsRead,
   } = {
-    conversationIds: [], messageIds: [], readBefore: null, adminUserId: null, role: 'admin',
+    conversationIds: [], messageIds: [], contactPhone: null, readBefore: null, adminUserId: null, role: 'admin',
     db: defaultDb, markInboundSmsRead: defaultMarkInboundSmsRead,
     ...opts,
   };
@@ -205,6 +252,7 @@ async function setConversationInboxTriage(opts = {}) {
   const ids = [...new Set((conversationIds || []).map(normalizeUuid).filter(Boolean))];
   if (!ids.length) throw badRequest('At least one valid conversationId is required');
   const msgIds = [...new Set((messageIds || []).map(normalizeUuid).filter(Boolean))];
+  const peerKey = contactPhone ? phoneIdentityKey(contactPhone) : '';
 
   const now = new Date();
   const actorId = normalizeUuid(adminUserId);
@@ -212,15 +260,32 @@ async function setConversationInboxTriage(opts = {}) {
 
   // Run the retryable read update BEFORE persisting Done so a read failure
   // never leaves the thread hidden from Needs reply while still unread.
-  const readScope = msgIds.length
-    ? { messageIds: msgIds, adminUserId: actorId, role }
-    : { conversationIds: ids, readBefore: boundary, adminUserId: actorId, role };
-  const readRes = action === 'done' ? await markInboundSmsRead(readScope) : { updated: 0, notificationsCleared: 0 };
+  let readRes = { updated: 0, notificationsCleared: 0 };
+  if (action === 'done') {
+    if (peerKey) {
+      // Resolve ALL unread inbound IDs for this peer up to boundary (including unloaded pages).
+      const peerTargets = await resolvePeerInboundTargets(db, {
+        conversationIds: ids, phone: contactPhone, readBefore: boundary,
+      });
+      const allMsgIds = [...new Set([...msgIds, ...peerTargets.messageIds])];
+      if (allMsgIds.length) {
+        readRes = await markInboundSmsRead({ messageIds: allMsgIds, adminUserId: actorId, role });
+      }
+    } else if (msgIds.length) {
+      readRes = await markInboundSmsRead({ messageIds: msgIds, adminUserId: actorId, role });
+    } else {
+      readRes = await markInboundSmsRead({ conversationIds: ids, readBefore: boundary, adminUserId: actorId, role });
+    }
+  }
 
-  await db('conversations')
-    .whereIn('id', ids)
-    .where('channel', 'sms')
-    .update(buildTriagePatch(action, boundary, now, actorId));
+  if (peerKey) {
+    await updatePeerTriageMetadata(db, ids, peerKey, action, boundary, now, actorId);
+  } else {
+    await db('conversations')
+      .whereIn('id', ids)
+      .where('channel', 'sms')
+      .update(buildTriagePatch(action, boundary, now, actorId));
+  }
 
   return {
     action,
@@ -233,8 +298,11 @@ async function setConversationInboxTriage(opts = {}) {
   };
 }
 
-function isRowReopenedAfterHandled(row) {
-  const handledAt = row.inbox_handled_at ? new Date(row.inbox_handled_at) : null;
+function isRowReopenedAfterHandled(row, peerKey = '') {
+  const meta = parseMeta(row.metadata);
+  const peerEntry = peerKey && meta.inbox_peer_triage?.[peerKey];
+  const handledIso = peerEntry ? peerEntry.handledAt : row.inbox_handled_at;
+  const handledAt = handledIso ? new Date(handledIso) : null;
   if (!handledAt) return true;
   const inboundAt = row.inbound_at ? new Date(row.inbound_at) : null;
   return Boolean(inboundAt && inboundAt > handledAt);
@@ -255,14 +323,15 @@ async function loadNeedsReplyTargets({
   const pending = await loadPendingSmsConversations({ excludePhones, customerId, since: cutoff.toISOString() });
   const pendingMsgIds = pending.filter((r) => r.source === 'canonical' && r.id).map((r) => r.id);
 
+  const pendingPeerByMsgId = new Map(pending.map((r) => [String(r.id), r.peer || '']));
   const pendingConvRows = pendingMsgIds.length
     ? await db('messages as m')
       .join('conversations as c', 'c.id', 'm.conversation_id')
       .whereIn('m.id', pendingMsgIds)
-      .select('c.id', 'm.id as message_id', 'm.created_at as inbound_at', 'c.inbox_handled_at')
+      .select('c.id', 'm.id as message_id', 'm.created_at as inbound_at', 'c.inbox_handled_at', 'c.metadata')
     : [];
 
-  const activePending = pendingConvRows.filter(isRowReopenedAfterHandled);
+  const activePending = pendingConvRows.filter((r) => isRowReopenedAfterHandled(r, pendingPeerByMsgId.get(String(r.message_id)) || ''));
   const activeIds = new Set(activePending.map((r) => r.id));
   const pendingMessageIds = activePending.map((r) => r.message_id).filter(Boolean);
 
@@ -286,7 +355,16 @@ async function loadNeedsReplyConversationIds(opts = {}) {
   return conversationIds;
 }
 
-function triageFieldsForMessage(row) {
+function triageFieldsForMessage(row, peerKey = '') {
+  const meta = parseMeta(row.conv_metadata);
+  const peerEntry = peerKey && meta.inbox_peer_triage?.[peerKey];
+  if (peerEntry) {
+    return {
+      inboxHandledAt: peerEntry.handledAt || null,
+      inboxHandledBy: peerEntry.handledBy || null,
+      inboxPinnedAt: peerEntry.pinnedAt || null,
+    };
+  }
   return {
     inboxHandledAt: row.inbox_handled_at || null,
     inboxHandledBy: row.inbox_handled_by || null,

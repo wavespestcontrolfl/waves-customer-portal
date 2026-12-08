@@ -2451,7 +2451,7 @@ router.get('/log', async (req, res, next) => {
         'messages.delivery_status as status', 'messages.message_type',
         'messages.created_at', 'messages.media', 'messages.metadata', 'messages.is_read', 'messages.read_at', 'messages.twilio_sid',
         'conversations.customer_id', 'conversations.our_endpoint_id',
-        'conversations.contact_phone',
+        'conversations.contact_phone', 'conversations.metadata as conv_metadata',
         'conversations.inbox_handled_at', 'conversations.inbox_handled_by', 'conversations.inbox_pinned_at',
         'customers.first_name', 'customers.last_name', 'customers.phone as customer_phone'
       )
@@ -2655,7 +2655,7 @@ router.get('/log', async (req, res, next) => {
         responseReplyToMessageId: m.response_reply_to_message_id || null,
         responseCreatedAt: m.response_created_at || m.created_at,
         customerId: recipientCustomerId, customerName,
-        ...require('../services/sms-inbox-triage').triageFieldsForMessage(m),
+        ...require('../services/sms-inbox-triage').triageFieldsForMessage(m, contactKey),
         // The row's linked customer even when the contact is one of their
         // service-contact numbers (customerId above is the REPLY recipient and
         // stays null then). Call actions send it as a soft customerIdHint,
@@ -2835,6 +2835,7 @@ router.post('/conversations/triage', requireAdmin, async (req, res, next) => {
       ? req.body.messageIds.filter((id) => typeof id === 'string' && id.trim())
       : [];
     const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
+    const contactPhone = typeof req.body?.contactPhone === 'string' ? req.body.contactPhone.trim() : null;
     const readBefore = req.body?.readBefore ? new Date(req.body.readBefore) : null;
     if (!conversationIds.length) return res.status(400).json({ error: 'conversationIds required' });
     if (messageIds.length) {
@@ -2848,6 +2849,7 @@ router.post('/conversations/triage', requireAdmin, async (req, res, next) => {
     const result = await setConversationInboxTriage({
       conversationIds,
       messageIds,
+      contactPhone,
       action,
       readBefore: readBefore && !Number.isNaN(readBefore.getTime()) ? readBefore : null,
       adminUserId: req.technicianId || null,

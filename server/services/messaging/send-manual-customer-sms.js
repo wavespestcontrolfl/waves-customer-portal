@@ -159,7 +159,31 @@ async function dispatchReserved(input, {
  * reserveHumanReply serializes against the shared autonomous claim under the
  * thread lock and persists recovery linkage before provider entry.
  */
+const DRAFT_AND_BAR_CLEAR_SOURCES = new Set([
+  'admin_draft_approve',
+  'admin_draft_revise',
+  'admin_dashboard_ops_inbox_reply',
+  'intelligence_bar_comms_send_sms',
+]);
+
+async function maybeClearInboxAfterManualSend(input, result, sendStartedAt) {
+  if (deliveryState(result) !== 'accepted') return result;
+  if (!DRAFT_AND_BAR_CLEAR_SOURCES.has(String(input?.entryPoint || ''))) return result;
+  await require('../sms-inbox-triage').maybeClearAfterHumanSend({
+    realProviderSend: true,
+    source: input.entryPoint,
+    phone: input.to || null,
+    replyToCreatedAt: input.metadata?.replyToCreatedAt || null,
+    sendStartedAt,
+    adminUserId: input.metadata?.adminUserId || null,
+    role: 'admin',
+    logger,
+  });
+  return result;
+}
+
 async function sendManualCustomerSms(input) {
+  const sendStartedAt = new Date();
   const gratitudeLifecycle = isEnabled('smsGratitudeReplies')
     || require('../sms-gratitude-context').gratitudeClaimsPossible();
   // The unanswered-text lane interlocks staff REPLIES only. A campaign or
@@ -169,7 +193,10 @@ async function sendManualCustomerSms(input) {
   // sends still take the provider-handoff reservation the claim respects.
   const unansweredReplyLifecycle = input?.purpose === 'conversational'
     && require('../sms-unanswered-reply').unansweredClaimsPossible();
-  if (!gratitudeLifecycle && !unansweredReplyLifecycle) return sendCustomerMessage(input);
+  if (!gratitudeLifecycle && !unansweredReplyLifecycle) {
+    const res = await sendCustomerMessage(input);
+    return maybeClearInboxAfterManualSend(input, res, sendStartedAt);
+  }
 
   const reviewedBy = input.metadata?.adminUserId || null;
   // Canonical send metadata historically also carries symbolic provenance
@@ -206,9 +233,10 @@ async function sendManualCustomerSms(input) {
       'Could not reserve this conversation for delivery. Try again in a moment.',
     );
   }
-  return dispatchReserved(input, {
+  const res = await dispatchReserved(input, {
     fromNumber, reply, reviewedBy, providerHandoffReservation,
   });
+  return maybeClearInboxAfterManualSend(input, res, sendStartedAt);
 }
 
 module.exports = {
