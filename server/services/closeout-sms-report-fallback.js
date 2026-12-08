@@ -68,6 +68,17 @@ function extractPortalShortCodes(body) {
   return [...new Set(urls.map(extractShortCodeFromUrl).filter(Boolean))];
 }
 
+function doneFallback(n, ch) {
+  const smsType = n.sentSmsType ?? n.completionSmsType ?? null;
+  return {
+    state: 'done',
+    reason: 'delivery_sent_via_sms',
+    channel: ch,
+    smsType: smsType == null ? null : String(smsType),
+    sentAtRaw: n.completionSmsDeferredDeliveredAt || n.sentSmsAt || null,
+  };
+}
+
 /**
  * Determine whether a skipped email report delivery was satisfied by a sent
  * SMS/MMS completion message carrying this record's exact portal report URL.
@@ -75,28 +86,18 @@ function extractPortalShortCodes(body) {
 function evaluateSmsReportFallback({
   tokenRecord, tokenNotes = {}, skipReason, reportShortCodes, reportShortCodesLookupFailed,
 }) {
-  if (skipReason !== 'delivery_skipped_no_recipient') return null;
   const ch = String(tokenNotes.sentSmsChannel ?? 'sms').toLowerCase();
-  if (tokenNotes.completionSmsStatus !== 'sent' || tokenNotes.completionSmsDeliveryUnverifiedAt || !SENT_REPORT_CHANNELS.has(ch)) {
+  const confirmed = tokenNotes.completionSmsStatus === 'sent' && !tokenNotes.completionSmsDeliveryUnverifiedAt;
+  if (skipReason !== 'delivery_skipped_no_recipient' || !confirmed || !SENT_REPORT_CHANNELS.has(ch)) {
     return null;
   }
   const hosts = configuredPortalHosts();
   const urls = parsePortalUrls(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '', hosts);
   const token = String(tokenRecord?.report_view_token || '').trim();
-  if (bodyContainsReportLink(urls, token, reportShortCodes, hosts)) {
-    const smsType = tokenNotes.sentSmsType ?? tokenNotes.completionSmsType ?? null;
-    return {
-      state: 'done',
-      reason: 'delivery_sent_via_sms',
-      channel: ch,
-      smsType: smsType == null ? null : String(smsType),
-      sentAtRaw: tokenNotes.completionSmsDeferredDeliveredAt || tokenNotes.sentSmsAt || null,
-    };
-  }
-  if (reportShortCodesLookupFailed && urls.some(extractShortCodeFromUrl)) {
-    return { state: 'unknown', reason: 'report_short_codes_lookup_failed' };
-  }
-  return null;
+  if (bodyContainsReportLink(urls, token, reportShortCodes, hosts)) return doneFallback(tokenNotes, ch);
+  return reportShortCodesLookupFailed && urls.some(extractShortCodeFromUrl)
+    ? { state: 'unknown', reason: 'report_short_codes_lookup_failed' }
+    : null;
 }
 
 module.exports = {
