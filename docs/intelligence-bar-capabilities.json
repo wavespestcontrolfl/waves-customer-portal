@@ -43742,6 +43742,26 @@
         "review": "SMS Inbox Needs-Reply & auto-clear on reply (owner 2026-12-07); sms-inbox-triage.test.js + sms-inbox-order.test.js",
         "reason": "Inbox 1-tap Done and Keep on top buttons (POST /admin/communications/conversations/triage): updates staff inbox triage state and read markers only; no customer contact. No Intelligence Bar parity is claimed."
       }
+    },
+    {
+      "id": "895fc4dfef59aa5e5afddd77",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/TechIrrigationCaptureCard.jsx",
+        "line": 56,
+        "handler": "handleSave"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/lawn-assessment/irrigation-capture",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "_XL03jyJ60vs2uAuITPY701V3gFi5T3o4UuoYabkehg",
+      "exception": {
+        "review": "PR #9350 (2026-12-08): optional 10-second tech sprinkler-settings capture card inside FastCompleteLawnSheet (POST /api/admin/lawn-assessment/irrigation-capture); tech-irrigation-capture.test.js + FastCompleteLawnSheet.test.jsx",
+        "reason": "Field technician mobile visit-completion card for recording minutes/zone and head type at the customer primary home; Intelligence Bar parity is intentionally out of scope."
+      }
     }
   ],
   "backend": {
