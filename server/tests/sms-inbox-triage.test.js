@@ -25,7 +25,7 @@ function makeMockDb({ updateSink = [], convRows = [], pinnedIds = [] } = {}) {
       select: jest.fn(async () => (table === 'conversations'
         ? pinnedIds.map((id) => ({ id, inbox_pinned_at: '2026-12-09T10:00:00Z', inbox_handled_at: null, metadata: null }))
         : convRows)),
-      pluck: jest.fn(async () => (table === 'conversations' ? pinnedIds : [])),
+      pluck: jest.fn(async () => (table.startsWith('conversations') ? pinnedIds : [])),
       update: jest.fn(async (patch) => {
         updateSink.push({ table, patch });
         return 1;
@@ -227,5 +227,27 @@ describe('sms-inbox-triage', () => {
 
     expect(ids).toEqual(expect.arrayContaining([CONV_A, CONV_B]));
     expect(effectiveNeedsReplyCutoff(new Date('2026-12-09T12:00:00Z')).toISOString()).toBe('2026-12-08T00:00:00.000Z');
+  });
+
+  test('human reply to outbound-only pinned thread resolves and clears pin without inbound history', async () => {
+    const updates = [];
+    const db = makeMockDb({ updateSink: updates, convRows: [], pinnedIds: [CONV_A] });
+    const markInboundSmsRead = jest.fn();
+
+    const res = await clearThreadAfterHumanReply({
+      source: 'admin_communications_manual_sms',
+      phone: '+19415550177',
+      sendStartedAt: new Date('2026-12-09T14:00:00.000Z'),
+      adminUserId: ACTOR_ID,
+      role: 'admin',
+      db,
+      markInboundSmsRead,
+    });
+
+    expect(res.cleared).toBe(true);
+    expect(res.conversationIds).toEqual([CONV_A]);
+    expect(markInboundSmsRead).not.toHaveBeenCalled();
+    expect(updates.some((u) => u.table === 'conversations' && u.patch.inbox_pinned_at === null)).toBe(true);
+    expect(db.raw).toHaveBeenCalledWith(expect.stringContaining('jsonb_set'), ['9415550177']);
   });
 });

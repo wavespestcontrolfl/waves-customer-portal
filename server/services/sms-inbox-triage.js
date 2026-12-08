@@ -18,6 +18,7 @@ const { markInboundSmsRead: defaultMarkInboundSmsRead } = require('./inbound-sms
 const { loadPendingSmsConversations: defaultLoadPendingSmsConversations } = require('./sms-pending-conversations');
 const { phoneIdentityKey } = require('../utils/phone');
 const {
+  phoneIdentitySql,
   canonicalSmsLegacyLinkSql,
   canonicalSmsAddressProjectionSql,
 } = require('./sms-response-policy');
@@ -118,6 +119,31 @@ async function resolvePeerInboundTargets(db, {
   return { messageIds, conversationIds: convIds };
 }
 
+async function resolvePinnedConversationIdsForPeer(db, peerKey, started) {
+  if (!peerKey) return [];
+  const contactKeySql = phoneIdentitySql('c.contact_phone');
+  const customerKeySql = phoneIdentitySql('cu.phone');
+  const rows = await db('conversations as c')
+    .leftJoin('customers as cu', 'cu.id', 'c.customer_id')
+    .where('c.channel', 'sms')
+    .where((b) => {
+      b.where((peer) => {
+        peer.whereRaw("jsonb_typeof(c.metadata->'inbox_peer_triage'->?) = 'object'", [peerKey])
+          .whereRaw("NULLIF(c.metadata->'inbox_peer_triage'->?->>'pinnedAt', '') IS NOT NULL", [peerKey])
+          .whereRaw("(c.metadata->'inbox_peer_triage'->?->>'pinnedAt')::timestamptz <= ?", [peerKey, started]);
+      }).orWhere((conv) => {
+        conv.whereNotNull('c.inbox_pinned_at')
+          .where('c.inbox_pinned_at', '<=', started)
+          .where((match) => {
+            match.whereRaw(`${contactKeySql} = ?`, [peerKey])
+              .orWhereRaw(`${customerKeySql} = ?`, [peerKey]);
+          });
+      });
+    })
+    .pluck('c.id');
+  return (rows || []).filter(Boolean);
+}
+
 /**
  * Mark prior inbound messages read and unpin after a confirmed human SMS send.
  * Strictly gated by HUMAN_CLEAR_SOURCES so automated reminders/crons never clear.
@@ -137,12 +163,18 @@ async function clearThreadAfterHumanReply(opts = {}) {
     return { cleared: false, reason: 'non_human_source', updated: 0, notificationsCleared: 0 };
   }
 
+  const isTech = isTechnician === true || role === 'technician';
   const started = parseBoundaryDate(sendStartedAt, new Date());
   const readBefore = inclusiveScreenBoundary(replyToCreatedAt, started);
   const target = await resolvePeerInboundTargets(db, {
-    conversationIds, phone, readBefore, isTechnician: isTechnician === true || role === 'technician',
+    conversationIds, phone, readBefore, isTechnician: isTech,
   });
-  if (!target.messageIds.length && !target.conversationIds.length) {
+  const peerKey = phone ? phoneIdentityKey(phone) : '';
+  const pinnedConvIds = (!isTech && peerKey)
+    ? await resolvePinnedConversationIdsForPeer(db, peerKey, started)
+    : [];
+  const targetConvIds = [...new Set([...target.conversationIds, ...pinnedConvIds])];
+  if (!target.messageIds.length && !targetConvIds.length) {
     return { cleared: false, reason: 'no_conversation', updated: 0, notificationsCleared: 0 };
   }
 
@@ -152,29 +184,28 @@ async function clearThreadAfterHumanReply(opts = {}) {
     if (target.messageIds.length) {
       readRes = await markInboundSmsRead({ messageIds: target.messageIds, adminUserId: actorId, role });
     }
-  } else if (target.conversationIds.length) {
+  } else if (targetConvIds.length) {
     readRes = await markInboundSmsRead({
-      conversationIds: target.conversationIds, readBefore, adminUserId: actorId, role,
+      conversationIds: targetConvIds, readBefore, adminUserId: actorId, role,
     });
   }
 
   // Only clear pins that already existed when the send started so a concurrent
   // "Keep on top" tap during provider dispatch is preserved.
-  const peerKey = phone ? phoneIdentityKey(phone) : '';
-  if (target.conversationIds.length) {
+  if (targetConvIds.length) {
     await db('conversations')
-      .whereIn('id', target.conversationIds)
+      .whereIn('id', targetConvIds)
       .whereNotNull('inbox_pinned_at')
       .where('inbox_pinned_at', '<=', started)
       .update({ inbox_pinned_at: null, updated_at: new Date() });
     if (peerKey) {
-      await clearPeerPinBefore(db, target.conversationIds, peerKey, started);
+      await clearPeerPinBefore(db, targetConvIds, peerKey, started);
     }
   }
 
   return {
     cleared: true,
-    conversationIds: target.conversationIds,
+    conversationIds: targetConvIds,
     readBefore: readBefore.toISOString(),
     updated: readRes?.updated || 0,
     notificationsCleared: readRes?.notificationsCleared || 0,

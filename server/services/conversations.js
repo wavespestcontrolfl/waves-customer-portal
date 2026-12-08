@@ -12,6 +12,7 @@
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { storedStatusRule } = require('./sms-delivery-status-order');
+const { phoneIdentityKey } = require('../utils/phone');
 
 function canAdvanceDeliveryStatus(current, incoming) {
   if (!incoming) return false;
@@ -70,6 +71,69 @@ async function findUnknownPhoneThreadWith(conn, { channel, ourEndpointId, contac
   return query.first();
 }
 
+function parseConversationMetadata(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  try { return JSON.parse(raw || '{}') || {}; } catch { return {}; }
+}
+
+function extractPeerTriageEntry(thread, peerKey) {
+  if (!thread) return null;
+  const meta = parseConversationMetadata(thread.metadata);
+  const peer = peerKey && meta.inbox_peer_triage?.[peerKey];
+  if (peer && (peer.handledAt || peer.pinnedAt)) {
+    return {
+      handledAt: peer.handledAt || null,
+      handledBy: peer.handledBy || null,
+      pinnedAt: peer.pinnedAt || null,
+    };
+  }
+  if (thread.inbox_handled_at || thread.inbox_pinned_at) {
+    return {
+      handledAt: thread.inbox_handled_at ? new Date(thread.inbox_handled_at).toISOString() : null,
+      handledBy: thread.inbox_handled_by || null,
+      pinnedAt: thread.inbox_pinned_at ? new Date(thread.inbox_pinned_at).toISOString() : null,
+    };
+  }
+  return null;
+}
+
+function newerIso(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  return new Date(a) >= new Date(b) ? a : b;
+}
+
+function mergePeerTriageEntries(dst, src) {
+  if (!dst) return src;
+  const srcHandledNewer = Boolean(src.handledAt && (!dst.handledAt || new Date(src.handledAt) >= new Date(dst.handledAt)));
+  const handledAt = srcHandledNewer ? src.handledAt : dst.handledAt;
+  const handledBy = srcHandledNewer ? src.handledBy : dst.handledBy;
+  const rawPinnedAt = newerIso(dst.pinnedAt, src.pinnedAt);
+  const pinnedAt = (rawPinnedAt && (!handledAt || new Date(rawPinnedAt) > new Date(handledAt)))
+    ? rawPinnedAt
+    : null;
+  return { handledAt: handledAt || null, handledBy: handledBy || null, pinnedAt };
+}
+
+async function transferUnknownThreadInboxTriage(conn, unknownThread, targetThread, contactPhone) {
+  const peerKey = phoneIdentityKey(contactPhone || unknownThread?.contact_phone);
+  if (!peerKey) return null;
+  const src = extractPeerTriageEntry(unknownThread, peerKey);
+  if (!src) return null;
+  const dst = extractPeerTriageEntry(targetThread, peerKey);
+  const merged = mergePeerTriageEntries(dst, src);
+  await conn('conversations')
+    .where({ id: targetThread.id })
+    .update({
+      metadata: conn.raw(
+        "jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{inbox_peer_triage}', COALESCE(metadata->'inbox_peer_triage', '{}'::jsonb), true), ARRAY['inbox_peer_triage', ?::text], ?::jsonb, true)",
+        [peerKey, JSON.stringify(merged)],
+      ),
+      updated_at: new Date(),
+    });
+  return peerKey;
+}
+
 async function promoteUnknownPhoneThreadWith(conn, {
   customerId,
   channel,
@@ -87,17 +151,28 @@ async function promoteUnknownPhoneThreadWith(conn, {
       .where({ conversation_id: unknownThread.id })
       .update({ conversation_id: targetThread.id, updated_at: new Date() });
 
+    const transferredPeerKey = await transferUnknownThreadInboxTriage(conn, unknownThread, targetThread, contactPhone);
+
+    const closePatch = {
+      status: 'closed',
+      unknown_contact: false,
+      contact_phone: null,
+      contact_email: null,
+      contact_label: null,
+      updated_at: new Date(),
+    };
+    if (transferredPeerKey) {
+      closePatch.inbox_pinned_at = null;
+      closePatch.metadata = conn.raw(
+        "COALESCE(metadata, '{}'::jsonb) #- ARRAY['inbox_peer_triage', ?::text]",
+        [transferredPeerKey],
+      );
+    }
+
     await conn('conversations')
       .where({ id: unknownThread.id })
       .whereNull('customer_id')
-      .update({
-        status: 'closed',
-        unknown_contact: false,
-        contact_phone: null,
-        contact_email: null,
-        contact_label: null,
-        updated_at: new Date(),
-      });
+      .update(closePatch);
     await refreshConversationStats(conn, targetThread.id);
     return targetThread;
   }
