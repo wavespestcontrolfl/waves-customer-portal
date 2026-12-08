@@ -27,10 +27,11 @@ const DEFAULT_DEBOUNCE_MS = 90_000;
 const DEFAULT_DAILY_CAP = 25;
 const DEFAULT_PHONE_DAILY_CAP = 3;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LIVE_OUTBOUND_STATUSES = ['sent', 'delivered', 'read', 'scheduled', 'sending'];
-
 const pendingTimers = new Map();
 
+function isEligibleLeadLine(lineNumber) {
+  return Boolean(lineNumber) && !TWILIO_NUMBERS.isTechLine(lineNumber) && classifyActiveLine(lineNumber).eligible === true;
+}
 function readPositiveInt(envVal, fallback, min, max) {
   const n = Number(envVal);
   return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.floor(n))) : fallback;
@@ -49,8 +50,8 @@ function etDayStartUtc(now = new Date()) {
   const day = etDateString(now);
   return parseETDateTime(`${day}T00:00`) || new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 }
-async function isLeadPhoneOptedOut(rawPhone) {
-  const state = await loadSuppressionState({ to: rawPhone }, {});
+async function isLeadPhoneOptedOut(rawPhone, dbi = db) {
+  const state = await loadSuppressionState({ to: rawPhone }, {}, dbi);
   if (state.suppressionLoaded !== true) return true;
   return !(await checkSuppression({ channel: 'sms', to: rawPhone }, null, state)).ok;
 }
@@ -80,14 +81,16 @@ async function readFreshAnchor(dbi, { smsLogId, fromPhone }) {
     .whereRaw(exactPhoneSql('from_phone', variants.length, isIntl), variants)
     .where('created_at', '>', anchor.created_at).whereNot('id', smsLogId).first('id');
   if (newerIn) return null;
-  const humanOut = await dbi('sms_log').where({ direction: 'outbound' }).whereIn('status', LIVE_OUTBOUND_STATUSES)
+  const { HUMAN_REPLY_TYPES, SENT_STATUSES } = require('./sms-suggest-mode');
+  const humanOut = await dbi('sms_log').where({ direction: 'outbound' })
+    .whereIn('message_type', HUMAN_REPLY_TYPES)
+    .whereIn('status', [...SENT_STATUSES, 'queued', 'scheduled', 'sending'])
     .whereRaw(exactPhoneSql('to_phone', variants.length, isIntl), variants)
     .where('created_at', '>', anchor.created_at).first('id');
   return humanOut ? null : anchor;
 }
 
-// Supersedes ONLY pending lead drafts whose inbound anchor is <= cutoff (or strictly
-// older when strict=true) so a slow/failed older run never retires a newer published card.
+// Supersedes pending lead drafts whose inbound anchor is <= cutoff (or strictly older when strict=true).
 async function supersedeOlderPendingLeadDrafts(trx, { phoneKey, anchorCreatedAt = null, strict = false, excludeDecisionId = null, note }) {
   const pending = await trx('agent_decisions as ad')
     .leftJoin('sms_log as s', 'ad.sms_log_id', 's.id')
@@ -102,33 +105,24 @@ async function supersedeOlderPendingLeadDrafts(trx, { phoneKey, anchorCreatedAt 
     return strict ? rowMs < cutoffMs : rowMs <= cutoffMs;
   });
   if (!targets.length) return 0;
-  return trx('agent_decisions')
-    .whereIn('id', targets.map((r) => r.id))
-    .where({ status: 'pending_review' })
+  return trx('agent_decisions').whereIn('id', targets.map((r) => r.id)).where({ status: 'pending_review' })
     .update({ status: 'superseded', correction_note: note, updated_at: new Date() });
 }
-
 function isInboundEligibleForRichLeadDraft(ctx) {
   if (!featureGates.smsRichLeadDraftsLive()) return false;
   if (!ctx || ctx.customer || ctx.staffSender || ctx.smsReaction || ctx.courtesyOnly || ctx.isAiNumber) return false;
-  if (!String(ctx.Body || '').trim() || !ctx.smsLogEntry?.id) return false;
-  if (!phoneIdentityKey(ctx.From)) return false;
-  return classifyActiveLine(ctx.To).eligible === true;
+  if (!String(ctx.Body || '').trim() || !ctx.smsLogEntry?.id || !phoneIdentityKey(ctx.From)) return false;
+  return isEligibleLeadLine(ctx.To);
 }
-
 function buildReasoningSummary(result) {
   const parts = [];
   if (result.mismatchWarning) parts.push(result.mismatchWarning);
   for (const note of (result.ownerContext || []).slice(0, 3)) parts.push(note);
   return parts.join(' | ').slice(0, 300) || 'Rich cross-channel lead draft ready for review.';
 }
-
 function buildSnapshotJson({ phoneKey, ctx, result, leadUuid }) {
   return JSON.stringify({
-    phone_key: phoneKey,
-    from_number: ctx.activeLine.number,
-    line_label: ctx.activeLine.label,
-    lead_id: leadUuid,
+    phone_key: phoneKey, from_number: ctx.activeLine.number, line_label: ctx.activeLine.label, lead_id: leadUuid,
     sources_used: result ? (result.sourcesUsed || []) : [],
     owner_context: result ? (result.ownerContext || []) : (ctx.ownerContext || []),
     mismatch_warning: result ? (result.mismatchWarning || null) : null,
@@ -136,18 +130,15 @@ function buildSnapshotJson({ phoneKey, ctx, result, leadUuid }) {
     sms: { body: ctx.inboundText || '' },
   });
 }
-
 async function checkLeadEligibilityGuards({ from, to, dbi, deps }) {
   if (!featureGates.smsRichLeadDraftsLive()) return 'gate_off';
-  if (!classifyActiveLine(to).eligible) return 'line_ineligible';
+  if (!isEligibleLeadLine(to)) return 'line_ineligible';
   const optOutCheck = deps.isOptedOut || isLeadPhoneOptedOut;
   const recruitingCheck = deps.isRecruitingPhone || isRecruitingPhone;
   try {
-    if (await optOutCheck(from)) return 'opted_out';
+    if (await optOutCheck(from, dbi)) return 'opted_out';
     if (await recruitingCheck(from, dbi)) return 'recruiting';
-  } catch {
-    return 'guard_error';
-  }
+  } catch { return 'guard_error'; }
   return null;
 }
 
@@ -186,10 +177,8 @@ async function reserveLeadDraftAttempt({ dbi, from, smsLogId, phoneKey, ctx, clo
 function isPublishableLeadDraftResult(result) {
   return Boolean(result && !result.sensitiveHold && result.ok && result.draft);
 }
-
 async function withholdReservedLeadDraft(trx, { decisionId, phoneKey, anchorCreatedAt, note }) {
-  await trx('agent_decisions')
-    .where({ id: decisionId, status: 'drafting' })
+  await trx('agent_decisions').where({ id: decisionId, status: 'drafting' })
     .update({ status: 'withheld', correction_note: note, updated_at: new Date() });
   await supersedeOlderPendingLeadDrafts(trx, { phoneKey, anchorCreatedAt, strict: false, excludeDecisionId: decisionId, note });
 }
@@ -226,7 +215,6 @@ async function finalizeLeadDraftAttempt({ dbi, decisionId, anchorCreatedAt, lead
 function isEligibleLeadContext(ctx) {
   return Boolean(ctx && !ctx.blocked && !ctx.ambiguousSharedPhone && ctx.identity && ctx.identity.status === 'lead');
 }
-
 function invokeLeadDrafter(ctx, deps) {
   const draftFn = deps.draftRichSmsReply || draftRichSmsReply;
   const opts = { laneId: 'sms_rich_lead_draft' };
@@ -261,8 +249,12 @@ function maybeScheduleRichLeadDraft(ctx, deps = {}) {
   const phoneKey = phoneIdentityKey(ctx.From);
   const lineKey = phoneIdentityKey(ctx.To) || 'main';
   const timerKey = `${phoneKey}|${lineKey}`;
+  const incomingMs = ctx.smsLogEntry.created_at ? new Date(ctx.smsLogEntry.created_at).getTime() : Date.now();
   const prev = pendingTimers.get(timerKey);
-  if (prev) clearTimeout(prev);
+  if (prev) {
+    if (Number.isFinite(incomingMs) && Number.isFinite(prev.createdAtMs) && incomingMs < prev.createdAtMs) return false;
+    clearTimeout(prev.handle);
+  }
   const debounceMs = readPositiveInt(process.env.SMS_RICH_LEAD_DEBOUNCE_MS, DEFAULT_DEBOUNCE_MS, 0, 300_000);
   const payload = { from: ctx.From, to: ctx.To, smsLogId: ctx.smsLogEntry.id, body: String(ctx.Body || ''), deps };
   const handle = setTimeout(() => {
@@ -272,56 +264,51 @@ function maybeScheduleRichLeadDraft(ctx, deps = {}) {
     });
   }, debounceMs);
   if (handle.unref) handle.unref();
-  pendingTimers.set(timerKey, handle);
+  pendingTimers.set(timerKey, { handle, createdAtMs: Number.isFinite(incomingMs) ? incomingMs : Date.now() });
   return true;
 }
 
 function clearPendingLeadDraftTimers() {
-  for (const handle of pendingTimers.values()) clearTimeout(handle);
+  for (const entry of pendingTimers.values()) clearTimeout(entry.handle);
   pendingTimers.clear();
 }
-
 function excludeGatedRichLeadDrafts(query, alias = 'ad', forceExclude = false) {
   if (!forceExclude && featureGates.smsRichLeadDraftsLive()) return query;
   if (!/^[a-z_][a-z0-9_]*$/i.test(alias)) throw new Error('excludeGatedRichLeadDrafts: bad alias');
   return query.whereNot(`${alias}.workflow`, WORKFLOW);
 }
-
 async function resolveOutboundSenderForCheck(fromNumber, resolveSender) {
   if (fromNumber) return fromNumber;
-  if (resolveSender) return resolveSender(null);
-  return TWILIO_NUMBERS.getOutboundNumber();
+  return resolveSender ? resolveSender(null) : TWILIO_NUMBERS.getOutboundNumber();
 }
-
 function extractAnchorEndpoints(row) {
   const snap = parseSnapshot(row && row.input_snapshot);
-  const leadPhone = (row && (row.sms_from_phone || row.from_phone)) || snap.phone_key || '';
-  const anchorLine = (row && (row.sms_to_phone || row.to_phone)) || snap.from_number || '';
-  return { leadPhone, anchorLine };
+  return {
+    leadPhone: (row && (row.sms_from_phone || row.from_phone)) || snap.phone_key || '',
+    anchorLine: (row && (row.sms_to_phone || row.to_phone)) || snap.from_number || '',
+  };
 }
-
 function anchorMatchesRecipient(to, leadPhone, anchorLine) {
   const toKey = phoneIdentityKey(to);
   const anchorKey = phoneIdentityKey(leadPhone);
-  return Boolean(toKey && anchorKey && toKey === anchorKey && classifyActiveLine(anchorLine).eligible);
+  return Boolean(toKey && anchorKey && toKey === anchorKey && isEligibleLeadLine(anchorLine));
 }
-
-async function senderAndOptOutPass(to, anchorLine, fromNumber, resolveSender, deps) {
+async function senderAndOptOutPass(to, anchorLine, fromNumber, resolveSender, dbi, deps) {
   const optOutCheck = (deps && deps.isOptedOut) || isLeadPhoneOptedOut;
+  const recruitingCheck = (deps && deps.isRecruitingPhone) || isRecruitingPhone;
   try {
     const actualFrom = await resolveOutboundSenderForCheck(fromNumber, resolveSender);
     if (phoneIdentityKey(actualFrom || '') !== phoneIdentityKey(anchorLine)) return false;
-    return !(await optOutCheck(to));
-  } catch {
-    return false;
-  }
+    if (await optOutCheck(to, dbi)) return false;
+    return !(await recruitingCheck(to, dbi));
+  } catch { return false; }
 }
 
 async function verifyLeadDecisionForSend({ decision, to, trustedCustomerId, fromNumber = null, resolveSender = null, dbi = db, deps = {} }) {
   if (!featureGates.smsRichLeadDraftsLive() || !decision || trustedCustomerId || decision.customer_id != null) return false;
   const { leadPhone, anchorLine } = extractAnchorEndpoints(decision);
   if (!anchorMatchesRecipient(to, leadPhone, anchorLine)) return false;
-  if (!(await senderAndOptOutPass(to, anchorLine, fromNumber, resolveSender, deps))) return false;
+  if (!(await senderAndOptOutPass(to, anchorLine, fromNumber, resolveSender, dbi, deps))) return false;
   if (await hasActiveCustomerForPhone(dbi, to)) {
     await supersedeStaleDecision({ decisionId: decision.id, note: 'Lead converted to customer — rich lead draft superseded.', dbi });
     return false;
@@ -337,18 +324,24 @@ async function queuedSmsMatchesAnchor(dbi, queuedSmsLogId, leadPhone, anchorLine
     && phoneIdentityKey(queued.from_phone || '') === phoneIdentityKey(anchorLine);
 }
 
+async function leadContactBlockedAtFire(leadPhone, dbi, deps) {
+  const optOutCheck = (deps && deps.isOptedOut) || isLeadPhoneOptedOut;
+  const recruitingCheck = (deps && deps.isRecruitingPhone) || isRecruitingPhone;
+  if (await optOutCheck(leadPhone, dbi)) return true;
+  if (await recruitingCheck(leadPhone, dbi)) return true;
+  return hasActiveCustomerForPhone(dbi, leadPhone);
+}
+
 // Fire-time revalidation for scheduled SMS backed by a rich lead draft: blocks
-// and retires if the gate rolled back, the lead converted, the phone opted out,
+// and retires if the gate rolled back, anchor vanished, lead converted/recruiting/opted-out,
 // or the queued row's sender/recipient no longer matches the anchor thread.
 async function isRichLeadDecisionUnusableAtFire({ row, queuedSmsLogId = null, dbi = db, deps = {} }) {
   if (!row || row.workflow !== WORKFLOW) return false;
-  if (!featureGates.smsRichLeadDraftsLive()) return true;
+  if (!featureGates.smsRichLeadDraftsLive() || !row.sms_log_id || !row.inbound_at) return true;
   const { leadPhone, anchorLine } = extractAnchorEndpoints(row);
-  if (!phoneIdentityKey(leadPhone) || !classifyActiveLine(anchorLine).eligible) return true;
-  const optOutCheck = deps.isOptedOut || isLeadPhoneOptedOut;
+  if (!phoneIdentityKey(leadPhone) || !isEligibleLeadLine(anchorLine)) return true;
   try {
-    if (await optOutCheck(leadPhone)) return true;
-    if (await hasActiveCustomerForPhone(dbi, leadPhone)) return true;
+    if (await leadContactBlockedAtFire(leadPhone, dbi, deps)) return true;
     return !(await queuedSmsMatchesAnchor(dbi, queuedSmsLogId, leadPhone, anchorLine));
   } catch {
     return true;
@@ -408,18 +401,9 @@ async function resolveVisibleAgentDraft({ row, phone, customerId, pendingDrafts,
 }
 
 module.exports = {
-  WORKFLOW,
-  etDayStartUtc,
-  isLeadPhoneOptedOut,
-  isInboundEligibleForRichLeadDraft,
-  maybeScheduleRichLeadDraft,
-  runRichLeadDraftForInbound,
-  clearPendingLeadDraftTimers,
-  excludeGatedRichLeadDrafts,
-  verifyLeadDecisionForSend,
-  isRichLeadDecisionUnusableAtFire,
-  filterConvertedLeadDraft,
-  suppressOverlappingEstimateClarify,
-  resolveVisibleAgentDraft,
+  WORKFLOW, etDayStartUtc, isLeadPhoneOptedOut, isInboundEligibleForRichLeadDraft,
+  maybeScheduleRichLeadDraft, runRichLeadDraftForInbound, clearPendingLeadDraftTimers,
+  excludeGatedRichLeadDrafts, verifyLeadDecisionForSend, isRichLeadDecisionUnusableAtFire,
+  filterConvertedLeadDraft, suppressOverlappingEstimateClarify, resolveVisibleAgentDraft,
   hasActiveCustomerForPhone,
 };

@@ -13,6 +13,8 @@ jest.mock('../utils/recruiting-thread-scope', () => ({
 jest.mock('../services/sms-suggest-mode', () => ({
   lockSuggestThread: jest.fn(async () => {}),
   supersedeStaleDecision: jest.fn(async () => 1),
+  HUMAN_REPLY_TYPES: ['manual', 'sms_reply', 'outbound'],
+  SENT_STATUSES: ['sent', 'delivered', 'read'],
 }));
 
 const { loadSuppressionState, checkSuppression } = require('../services/messaging/validators/suppression');
@@ -99,13 +101,13 @@ describe('sms-rich-lead-drafter', () => {
     expect(isInboundEligibleForRichLeadDraft(base)).toBe(false);
   });
 
-  test('maybeScheduleRichLeadDraft collapses rapid bursts into a single debounced timer', () => {
+  test('maybeScheduleRichLeadDraft collapses rapid bursts and refuses out-of-order older callbacks', () => {
     jest.useFakeTimers();
     process.env.SMS_RICH_LEAD_DEBOUNCE_MS = '5000';
-    const ctx1 = { customer: null, From: '+19415550142', To: '+19414910407', Body: 'Hi', smsLogEntry: { id: '11111111-1111-4111-8111-111111111111' } };
-    const ctx2 = { customer: null, From: '+19415550142', To: '+19414910407', Body: 'Ants in kitchen', smsLogEntry: { id: '22222222-2222-4222-8222-222222222222' } };
-    expect(maybeScheduleRichLeadDraft(ctx1)).toBe(true);
-    expect(maybeScheduleRichLeadDraft(ctx2)).toBe(true);
+    const newer = { customer: null, From: '+19415550142', To: '+19414910407', Body: 'Ants in kitchen', smsLogEntry: { id: '22222222-2222-4222-8222-222222222222', created_at: '2026-12-08T01:00:05Z' } };
+    const older = { customer: null, From: '+19415550142', To: '+19414910407', Body: 'Hi', smsLogEntry: { id: '11111111-1111-4111-8111-111111111111', created_at: '2026-12-08T01:00:01Z' } };
+    expect(maybeScheduleRichLeadDraft(newer)).toBe(true);
+    expect(maybeScheduleRichLeadDraft(older)).toBe(false); // out-of-order older callback MUST NOT replace newer timer
     expect(jest.getTimerCount()).toBe(1);
     clearPendingLeadDraftTimers();
     jest.useRealTimers();
@@ -234,8 +236,10 @@ describe('sms-rich-lead-drafter', () => {
     // International phone sharing last 10 digits MUST fail closed
     expect(await verifyLeadDecisionForSend({ decision, to: '+529415550142', fromNumber: '+19414910407', trustedCustomerId: null, dbi: noCustDb })).toBe(false);
 
-    // Opted-out phone MUST fail closed
+    // Opted-out or recruiting phone MUST fail closed
     checkSuppression.mockResolvedValueOnce({ ok: false });
+    expect(await verifyLeadDecisionForSend({ decision, to: '+19415550142', fromNumber: '+19414910407', trustedCustomerId: null, dbi: noCustDb })).toBe(false);
+    isRecruitingPhone.mockResolvedValueOnce(true);
     expect(await verifyLeadDecisionForSend({ decision, to: '+19415550142', fromNumber: '+19414910407', trustedCustomerId: null, dbi: noCustDb })).toBe(false);
 
     // Lead converted to active customer -> fail closed AND supersede stale decision
@@ -248,10 +252,13 @@ describe('sms-rich-lead-drafter', () => {
     expect(await verifyLeadDecisionForSend({ decision, to: '+19415550142', fromNumber: '+19414910407', trustedCustomerId: null, dbi: noCustDb })).toBe(false);
   });
 
-  test('isRichLeadDecisionUnusableAtFire blocks queued sends on rollback, conversion, or sender mismatch', async () => {
-    const row = { workflow: WORKFLOW, from_phone: '+19415550142', to_phone: '+19414910407', input_snapshot: JSON.stringify({ phone_key: '9415550142', from_number: '+19414910407' }) };
+  test('isRichLeadDecisionUnusableAtFire blocks queued sends on rollback, deleted anchor, conversion, recruiting, or sender mismatch', async () => {
+    const row = { workflow: WORKFLOW, sms_log_id: 's1', inbound_at: '2026-12-08T01:00:00Z', from_phone: '+19415550142', to_phone: '+19414910407', input_snapshot: JSON.stringify({ phone_key: '9415550142', from_number: '+19414910407' }) };
     const cleanDb = jest.fn((t) => (t === 'sms_log' ? makeChain({ from_phone: '+19414910407', to_phone: '+19415550142' }) : makeChain(null)));
     expect(await isRichLeadDecisionUnusableAtFire({ row, queuedSmsLogId: 'sched-1', dbi: cleanDb })).toBe(false);
+
+    // Deleted inbound anchor (sms_log_id null) -> unusable
+    expect(await isRichLeadDecisionUnusableAtFire({ row: { ...row, sms_log_id: null, inbound_at: null }, queuedSmsLogId: 'sched-1', dbi: cleanDb })).toBe(true);
 
     // Sender line changed on queued row -> unusable
     const wrongLineDb = jest.fn((t) => (t === 'sms_log' ? makeChain({ from_phone: '+19412975749', to_phone: '+19415550142' }) : makeChain(null)));
