@@ -45,10 +45,12 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate('See you Thursday at 2 PM.', '2026-12-10', '2026-12-10T13:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('See you Thursday at 2 PM.', '2026-12-17', '2026-12-10T13:00:00Z')).toBe(false);
 
-    // Bare appointment range without AM/PM ("Thursday 9-11") and "in the morning" both lock Thu Dec 10
+    // Bare appointment range without AM/PM ("Thursday 9-11"), "in the morning", and standalone H:MM ("Thursday 9:30") all lock Thu Dec 10
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
     expect(manualSmsPromisesTimeForDate('Your appointment is Dec 10 from 9-11 in the morning.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9:30.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9:30.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
 
     // Weekday + ordinal ("Thursday the 17th") resolves as one date: locks Dec 17, NOT Dec 10
     expect(manualSmsPromisesTimeForDate('See you Thursday the 17th at 9 AM.', '2026-12-17', '2026-12-07T15:00:00Z')).toBe(true);
@@ -93,11 +95,13 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     for (const body of cases) {
       expect(manualSmsPromisesTimeForDate(body, '2026-12-10', '2026-12-07T14:00:00Z')).toBe(false);
     }
-    // Call-ahead tied to an arrival still protects the visit
+    // Call-ahead tied to an arrival or separate arrival sentence still protects the visit
     expect(manualSmsPromisesTimeForDate("We'll call you before arrival Thursday between 1 and 3 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate("We'll be at your house Thursday at 2 PM. I'll call you when I'm outside.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate("Your visit is Thursday; I'll call you back at 2 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(false);
   });
 
-  test('loadManualSmsTimePromiseIds includes scheduled staff texts (resolving relative dates off scheduled_for), excludes failed/rain_out_pick, and fails CLOSED on DB error', async () => {
+  test('loadManualSmsTimePromiseIds resolves scheduled_for across scheduled/sending/sent rows, excludes failed/rain_out_pick, and fails CLOSED on DB error', async () => {
     const captured = { whereNotIn: [], whereRaw: [], selectCount: 0 };
     const makeConn = (rows, fail = false) => () => {
       const q = {
@@ -119,18 +123,20 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
       { id: 'v1', customer_id: 'c1' },
       { id: 'v2', customer_id: 'c2' },
       { id: 'v3', customer_id: 'c3' },
+      { id: 'v4', customer_id: 'c4' },
     ];
     const locked = await loadManualSmsTimePromiseIds(
       makeConn([
         { customer_id: 'c1', status: 'delivered', message_body: 'We moved your visit to Thursday, December 10, between 12:00 PM and 2:00 PM.', created_at: '2026-12-02T13:00:00Z', scheduled_for: null },
         { customer_id: 'c2', status: 'delivered', message_body: 'Thanks!', created_at: '2026-12-05T13:00:00Z', scheduled_for: null },
         { customer_id: 'c3', status: 'scheduled', message_body: 'See you tomorrow between 9 and 11 AM.', created_at: '2026-12-07T20:00:00Z', scheduled_for: '2026-12-09T13:00:00Z' },
+        { customer_id: 'c4', status: 'sending', message_body: 'See you tomorrow between 9 and 11 AM.', created_at: '2026-12-07T20:00:00Z', scheduled_for: '2026-12-09T13:00:00Z' },
       ]),
       visits,
       '2026-12-10',
       new Date('2026-12-08T09:40:00Z'),
     );
-    expect([...locked].sort()).toEqual(['v1', 'v3']);
+    expect([...locked].sort()).toEqual(['v1', 'v3', 'v4']);
     expect(captured.selectCount).toBe(1);
     expect(captured.whereNotIn).toContainEqual(['status', EXCLUDED_SMS_STATUSES]);
     expect(EXCLUDED_SMS_STATUSES).not.toContain('scheduled');
@@ -138,7 +144,7 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(captured.whereRaw.some((s) => s.includes('human_authored'))).toBe(true);
 
     const closed = await loadManualSmsTimePromiseIds(makeConn([], true), visits, '2026-12-10', new Date('2026-12-08T09:40:00Z'));
-    expect([...closed].sort()).toEqual(['v1', 'v2', 'v3']);
+    expect([...closed].sort()).toEqual(['v1', 'v2', 'v3', 'v4']);
   });
 });
 

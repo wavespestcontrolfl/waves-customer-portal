@@ -32,6 +32,7 @@ const AM_PM_TIME_RE = /\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)
 const BETWEEN_RANGE_RE = new RegExp(`\\bbetween\\s+(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?\\s*(?:and|to|-|–)\\s*(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?${UNIT_GUARD}\\b`, 'i');
 const HYPHEN_RANGE_RE = /\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:-|–|to)\s*(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b/i;
 const BARE_RANGE_RE = new RegExp(`\\b(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*(?:-|–|to)\\s*(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?${UNIT_GUARD}\\b`, 'i');
+const COLON_TIME_RE = new RegExp(`\\b(?:1[0-2]|0?[1-9]):[0-5]\\d${UNIT_GUARD}\\b`, 'i');
 const PREP_CLOCK_RE = new RegExp(`\\b(?:at|around|by|before|after)\\s+(?:noon|midday|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?${UNIT_GUARD})\\b`, 'i');
 const APPT_CONTEXT_RE = new RegExp(`\\b(?:appointment|appt|visit|service|arrival|arrive|window|schedule|scheduled|reschedule|rescheduled|move|moved|moving|between|today|tomorrow|${WEEKDAY_PATTERN}|${MONTH_PATTERN})\\b`, 'i');
 const CALLBACK_RE = /\b(?:call(?:ing)?\s+(?:you\s+)?back|call\s+you|give\s+you\s+a\s+call|phone\s+call|ring\s+you)\b/i;
@@ -42,10 +43,19 @@ const ORDINAL_DAY_RE = new RegExp(`\\b(?:(?:on|for|in)\\s+the|(?:${WEEKDAY_PATTE
 const DATE_LABELED_WEEKDAY_RE = new RegExp(`\\b(?:(?:this|next)\\s+)?(?:${WEEKDAY_PATTERN}),?\\s+(?=(?:${MONTH_PATTERN})\\.?\\s+\\d{1,2}|\\d{1,2}\\/\\d{1,2}|(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)\\b)`, 'gi');
 const QUALIFIED_WEEKDAY_RE = new RegExp(`\\b(?:(this|next)\\s+)?(${WEEKDAY_PATTERN})\\b`, 'gi');
 
+function stripCallbackOnlyClauses(body) {
+  if (typeof body !== 'string') return '';
+  return body
+    .split(/(?<=[.!?;\n])\s+|\n+|,\s+(?:and|but|so)\s+/i)
+    .filter((clause) => !(CALLBACK_RE.test(clause) && !VISIT_ARRIVAL_RE.test(clause)))
+    .join(' ')
+    .trim();
+}
+
 function mentionsClockTime(body) {
   if (typeof body !== 'string') return false;
   if (AM_PM_TIME_RE.test(body) || BETWEEN_RANGE_RE.test(body) || HYPHEN_RANGE_RE.test(body) || PREP_CLOCK_RE.test(body)) return true;
-  return BARE_RANGE_RE.test(body) && APPT_CONTEXT_RE.test(body);
+  return (BARE_RANGE_RE.test(body) || COLON_TIME_RE.test(body)) && APPT_CONTEXT_RE.test(body);
 }
 
 function extractExplicitDates(body) {
@@ -119,16 +129,17 @@ function relativeDayMatches(body, dateStr, sentEt, allowUnqualified) {
 }
 
 function manualSmsPromisesTimeForDate(messageBody, dateStr, sentAt) {
-  if (!validDateOnly(dateStr) || !mentionsClockTime(messageBody)) return false;
-  if (CALLBACK_RE.test(messageBody) && !VISIT_ARRIVAL_RE.test(messageBody)) return false;
+  if (!validDateOnly(dateStr)) return false;
+  const body = stripCallbackOnlyClauses(messageBody);
+  if (!mentionsClockTime(body)) return false;
   const [, mm, dd] = dateStr.split('-').map(Number);
   const sentDate = sentAt ? new Date(sentAt) : null;
   const sentEt = sentDate && !Number.isNaN(sentDate.getTime()) ? etDateString(sentDate) : null;
-  const explicit = extractExplicitDates(messageBody);
+  const explicit = extractExplicitDates(body);
   if (explicit.some((d) => d.month === mm && d.day === dd)) return true;
-  const ordinals = [...messageBody.matchAll(ORDINAL_DAY_RE)].map((m) => Number(m[1])).filter((d) => d >= 1 && d <= 31);
+  const ordinals = [...body.matchAll(ORDINAL_DAY_RE)].map((m) => Number(m[1])).filter((d) => d >= 1 && d <= 31);
   if (ordinals.includes(dd) && ordinalMatchesDate(dd, dateStr, sentEt)) return true;
-  return relativeDayMatches(messageBody, dateStr, sentEt, explicit.length === 0 && ordinals.length === 0);
+  return relativeDayMatches(body, dateStr, sentEt, explicit.length === 0 && ordinals.length === 0);
 }
 
 async function loadManualSmsTimePromiseIds(conn, rows, dateStr, now = new Date()) {
@@ -143,14 +154,14 @@ async function loadManualSmsTimePromiseIds(conn, rows, dateStr, now = new Date()
       .whereIn('customer_id', customerIds)
       .where('direction', 'outbound')
       .whereNotIn('status', EXCLUDED_SMS_STATUSES)
-      .where('created_at', '>=', cutoff)
+      .whereRaw('COALESCE(sms_log.scheduled_for, sms_log.created_at) >= ?', [cutoff])
       .whereNotNull('message_body')
       .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'rain_out_pick%'")
       .whereRaw(operatorReplySql('sms_log'))
       .select('customer_id', 'message_body', 'status', 'created_at', 'scheduled_for');
     const lockedCustomers = new Set();
     for (const t of texts || []) {
-      const refAt = t.status === 'scheduled' && t.scheduled_for ? t.scheduled_for : t.created_at;
+      const refAt = t.scheduled_for || t.created_at;
       if (manualSmsPromisesTimeForDate(t.message_body, dateStr, refAt)) lockedCustomers.add(String(t.customer_id));
     }
     return new Set(list.filter((r) => r.customer_id != null && lockedCustomers.has(String(r.customer_id))).map((r) => r.id));
