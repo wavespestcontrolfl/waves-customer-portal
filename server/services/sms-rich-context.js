@@ -109,25 +109,62 @@ function extractRowEndpoints(row) {
   return { ourLine: isIn ? row.to_phone : row.from_phone, external: isIn ? row.from_phone : row.to_phone };
 }
 
-async function resolveThreadLine(dbi, phoneSpec, messageId = null) {
-  if (messageId) {
-    const row = await excludeUnresolvedSendReservations(dbi('sms_log').where({ id: messageId }))
-      .where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
+async function resolveMessageAnchorRow(dbi, messageId) {
+  const direct = await excludeUnresolvedSendReservations(dbi('sms_log').where({ id: messageId }))
+    .where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
+    .first('direction', 'from_phone', 'to_phone');
+  if (direct) return extractRowEndpoints(direct);
+
+  const msg = await dbi('messages')
+    .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
+    .leftJoin('customers', 'conversations.customer_id', 'customers.id')
+    .where({ 'messages.id': messageId, 'messages.channel': 'sms' })
+    .whereRaw("COALESCE(messages.message_type, '') NOT LIKE 'job\\_%'")
+    .where(function deliveredMessage() {
+      this.where('messages.direction', 'inbound').orWhereIn('messages.delivery_status', ['sent', 'delivered', 'read']);
+    })
+    .first(
+      'messages.direction', 'messages.twilio_sid', 'messages.metadata',
+      'conversations.our_endpoint_id', 'conversations.contact_phone', 'customers.phone as customer_phone',
+    );
+  if (!msg) return null;
+  if (msg.twilio_sid) {
+    const linked = await excludeUnresolvedSendReservations(
+      dbi('sms_log').where({ twilio_sid: msg.twilio_sid, direction: msg.direction }),
+    ).where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
       .first('direction', 'from_phone', 'to_phone');
-    if (!row) return { eligible: false, code: 'MESSAGE_NOT_FOUND', reason: 'Target SMS message was not found.' };
-    const { ourLine, external } = extractRowEndpoints(row);
-    if (phoneIdentityKey(String(external || '')) !== phoneSpec.identityKey) {
+    if (linked) return extractRowEndpoints(linked);
+    const blockedLinked = await dbi('sms_log').where({ twilio_sid: msg.twilio_sid, direction: msg.direction }).first('id');
+    if (blockedLinked) return null;
+  }
+  const metaLine = msg.metadata && typeof msg.metadata === 'object' ? msg.metadata.sms_our_endpoint_id : null;
+  return { ourLine: metaLine || msg.our_endpoint_id || null, external: msg.contact_phone || msg.customer_phone || null };
+}
+
+function enforceSelectedLineMatch(classified, fromNumber) {
+  if (!classified.eligible || !fromNumber) return classified;
+  if (phoneIdentityKey(String(fromNumber)) !== phoneIdentityKey(String(classified.number || ''))) {
+    return { eligible: false, code: 'LINE_MISMATCH', reason: 'Selected sending line does not match this conversation thread.' };
+  }
+  return classified;
+}
+
+async function resolveThreadLine(dbi, phoneSpec, messageId = null, fromNumber = null) {
+  if (messageId) {
+    const anchor = await resolveMessageAnchorRow(dbi, messageId);
+    if (!anchor) return { eligible: false, code: 'MESSAGE_NOT_FOUND', reason: 'Target SMS message was not found.' };
+    if (phoneIdentityKey(String(anchor.external || '')) !== phoneSpec.identityKey) {
       return { eligible: false, code: 'MESSAGE_PHONE_MISMATCH', reason: 'Target SMS message does not match this phone.' };
     }
-    return classifyActiveLine(ourLine);
+    return enforceSelectedLineMatch(classifyActiveLine(anchor.ourLine), fromNumber);
   }
   const rows = await excludeUnresolvedSendReservations(dbi('sms_log').where(byExactPhonePair(phoneSpec)))
     .where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
     .orderBy('created_at', 'desc').limit(10).select('direction', 'from_phone', 'to_phone');
-  if (!rows.length) return classifyActiveLine(null);
+  if (!rows.length) return classifyActiveLine(fromNumber || null);
   const distinctKeys = new Set(rows.map((r) => phoneIdentityKey(String(extractRowEndpoints(r).ourLine || ''))).filter(Boolean));
   if (distinctKeys.size > 1) return { eligible: false, code: 'LINE_AMBIGUOUS', reason: 'Multiple Waves lines exist on this phone — pass messageId to pick the target thread.' };
-  return classifyActiveLine(extractRowEndpoints(rows[0]).ourLine);
+  return enforceSelectedLineMatch(classifyActiveLine(extractRowEndpoints(rows[0]).ourLine), fromNumber);
 }
 
 const customerMatchesKey = (cust, key) => KNOWN_CALLER_PHONE_COLS.some((c) => phoneIdentityKey(String(cust[c] || '')) === key);
@@ -443,13 +480,19 @@ async function preflightPhoneGuard(rawPhone, dbi) {
   return { phoneSpec: { variants, identityKey, isIntl: identityKey.startsWith('+') } };
 }
 
+function buildFullInboundTexts(rawQueryText, recentInboundRows) {
+  const newest = recentInboundRows.slice().reverse().map((m) => m.fullText).filter(Boolean);
+  if (rawQueryText && rawQueryText !== newest[0]) newest.unshift(rawQueryText);
+  return newest;
+}
+
 async function buildRichSmsContext(opts = {}) {
-  const { phone, customerId, lastMessage, messageId, db: dbi = db, now } = opts;
+  const { phone, customerId, lastMessage, messageId, fromNumber, db: dbi = db, now } = opts;
   const clock = now || new Date();
   const pre = await preflightPhoneGuard(String(phone ?? '').trim(), dbi);
   if (pre.blocked) return pre.blocked;
   const { phoneSpec } = pre;
-  const activeLine = await resolveThreadLine(dbi, phoneSpec, messageId);
+  const activeLine = await resolveThreadLine(dbi, phoneSpec, messageId, fromNumber);
   if (!activeLine.eligible) return { blocked: true, code: activeLine.code, reason: activeLine.reason };
 
   const idMatch = await resolveThreadIdentity(dbi, phoneSpec, customerId);
@@ -475,7 +518,7 @@ async function buildRichSmsContext(opts = {}) {
     : await loadLeadScope(dbi, phoneSpec, activeLine.number, cutoff, clock);
   const recentInboundRows = scope.sms.filter((m) => m.direction === 'inbound').slice(-3);
   const recentInboundTexts = recentInboundRows.map((m) => m.body);
-  const fullInboundTexts = [rawQueryText, ...recentInboundRows.map((m) => m.fullText)].filter(Boolean);
+  const fullInboundTexts = buildFullInboundTexts(rawQueryText, recentInboundRows);
   const latestInbound = queryText || recentInboundTexts[recentInboundTexts.length - 1] || '';
   const knowledge = latestInbound
     ? await withBudget(searchCustomerSafeKnowledge({ query: latestInbound, locationHint: scope.city, db: dbi }), KNOWLEDGE_TIMEOUT_MS, { block: '' })

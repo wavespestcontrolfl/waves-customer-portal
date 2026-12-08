@@ -228,6 +228,23 @@ it("clears aiDrafting and ignores stale AI Draft response when switching custome
   expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument();
 });
 
+it("clears AI draft warnings when switching the sending line on the same recipient", async () => {
+  responses["/admin/communications/ai-draft"] = {
+    rich: true,
+    draft: "Draft on line A",
+    ownerContext: ["Line A note"],
+    mismatchWarning: "Quote mismatch warning",
+    segments: 1,
+  };
+  render(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />, { wrapper: MemoryRouter });
+  const sendFrom = screen.getByRole("combobox", { name: "Send from" });
+  fireEvent.change(sendFrom, { target: { value: "+19412975749" } });
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  expect(await screen.findByTestId("ai-draft-meta")).toHaveTextContent("Quote mismatch warning");
+  fireEvent.change(sendFrom, { target: { value: "+19414910407" } });
+  await waitFor(() => expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument());
+});
+
 it("rewrites against only the selected phone and business line and accepts dictated text", async () => {
   responses["/admin/communications/rewrite-sms"] = { body: "We will close the gate after service." };
   const { field } = setup();

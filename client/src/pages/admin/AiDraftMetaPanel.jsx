@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 
 // Compact read-only metadata bar shown above the SMS textarea after AI Draft
 // runs. Displays sensitive holds, estimate service-mismatch warnings, staff-only
@@ -38,6 +38,22 @@ export function isSameDraftTarget(latest, reqCtx, smsThreadKey) {
   return smsThreadKey(latest.toNumber) === smsThreadKey(reqCtx.toNumber)
     && latest.selectedCustomerId === reqCtx.selectedCustomerId
     && latest.fromNumber === reqCtx.fromNumber;
+}
+
+export function useResetAiDraftOnTargetChange(
+  { toNumber, selectedCustomerId, fromNumber, smsThreadKey, phoneKey },
+  { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef },
+) {
+  const prevKeyRef = useRef("");
+  const targetKey = `${selectedCustomerId || ""}|${smsThreadKey(toNumber)}|${phoneKey(fromNumber)}`;
+  useEffect(() => {
+    if (prevKeyRef.current && prevKeyRef.current !== targetKey) {
+      setAiDraftMeta(null);
+      setAiDrafting(false);
+      aiDraftReqIdRef.current += 1;
+    }
+    prevKeyRef.current = targetKey;
+  }, [targetKey, setAiDraftMeta, setAiDrafting, aiDraftReqIdRef]);
 }
 
 export function extractAiDraftMeta(d) {

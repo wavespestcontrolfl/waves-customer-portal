@@ -1,19 +1,8 @@
 'use strict';
 
-/**
- * Rich cross-channel SMS drafter (MODEL_SMS_SONNET via MODELS.TEXT_POLICIES.smsRichDraft).
- *
- * Security & compliance invariants:
- *   1. Hardcoded 4-category sensitive hold (#9237) runs on FULL untruncated inbound text
- *      BEFORE any model call.
- *   2. Model returns ONLY { draft, extractedServices } — ownerContext and mismatch
- *      warnings are computed deterministically in code.
- *   3. Post-validator fails closed on brand violations, trailing signatures, emojis,
- *      URLs or bare domains, foreign phone numbers, placeholders, card patterns, banned
- *      compliance copy, >6 encoded SMS segments, and any dollar amount not grounded in a
- *      verbatim canonical billing sentence or an applicable sent/viewed one-time estimate.
- *   4. Preserves blank-line paragraph spacing (\n\n) through GSM-7 normalization.
- */
+// Rich cross-channel SMS drafter (MODEL_SMS_SONNET via MODELS.TEXT_POLICIES.smsRichDraft).
+// Runs hardcoded 4-category sensitive holds on untruncated inbound text before any model call,
+// returns structured { draft, extractedServices }, and fails closed on safety/pricing violations.
 
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
@@ -24,66 +13,40 @@ const { hasBannedCustomerCopy } = require('./sms-shadow-drafter');
 const labelFactsLib = require('./sms-label-facts');
 
 const MAX_DRAFT_SEGMENTS = 6;
-const MAX_DRAFT_CHARS = 918;
-const ALLOWED_SERVICE_ENUM = Object.freeze([
-  'pest', 'lawn', 'tree_shrub', 'mosquito', 'termite', 'rodent', 'bed_bug', 'flea', 'wdo', 'roach',
-]);
+const ALLOWED_SERVICE_ENUM = Object.freeze(['pest', 'lawn', 'tree_shrub', 'mosquito', 'termite', 'rodent', 'bed_bug', 'flea', 'wdo', 'roach']);
 
 const SENSITIVE_HOLD_RULES = Object.freeze([
-  {
-    category: 'legal_threat',
-    reason: 'Legal or regulatory concern detected — handle personally.',
-    re: /\b(?:lawyer|attorney|lawsuit|sue\s+you|suing|small\s+claims|better\s+business\s+bureau|\bbbb\b|fdacs|state\s+inspector|department\s+of\s+agriculture|chargeback|dispute\s+(?:the\s+)?charge)\b/i,
-  },
-  {
-    category: 'chemical_medical',
-    reason: 'Health, reaction, or exposure report detected — handle personally.',
-    re: /\b(?:rash|hives|foaming|breathing|chest\s+pain|nausea|vomiting|dizzy|headache|sick\s+after|allergic\s+reaction|hospital|urgent\s+care|poison\s+control|vet\s+visit|took\s+(?:him|her|them|my\s+dog|our\s+dog)\s+to\s+the\s+vet|chemical\s+burn|inhaled|ingested|ate\s+the\s+(?:bait|poison|granules))\b/i,
-  },
-  {
-    category: 'billing_dispute',
-    reason: 'Billing or overcharge dispute detected — handle personally.',
-    re: /\b(?:overcharg\w*|unauthorized\s+charge|charged\s+me\s+twice|double\s+charged|fraud\w*|scam\w*|demand\s+a\s+refund|refuse\s+to\s+pay|disputing\s+this\s+bill)\b/i,
-  },
-  {
-    category: 'complaints',
-    reason: 'Complaint or property-damage claim detected — handle personally.',
-    re: /\b(?:killed\s+my\s+(?:grass|lawn|plants?|trees?|shrubs?)|ruined\s+my\s+(?:lawn|yard|plants?|floor)|damaged\s+my|tested\s+the\s+(?:ground|soil|dirt)|chemicals?\s+(?:in\s+the\s+soil|killed)|horrible\s+service|worst\s+company|never\s+coming\s+back|rip\s*off)\b/i,
-  },
+  { category: 'legal_threat', reason: 'Legal or regulatory concern detected — handle personally.', re: /\b(?:lawyer|attorney|lawsuit|sue\s+you|suing|small\s+claims|better\s+business\s+bureau|\bbbb\b|fdacs|state\s+inspector|department\s+of\s+agriculture|chargeback|dispute\s+(?:the\s+)?charge)\b/i },
+  { category: 'chemical_medical', reason: 'Health, reaction, or exposure report detected — handle personally.', re: /\b(?:rash|hives|foaming|breathing|chest\s+pain|nausea|vomiting|dizzy|headache|sick\s+after|allergic\s+reaction|hospital|urgent\s+care|poison\s+control|vet\s+visit|took\s+(?:him|her|them|my\s+dog|our\s+dog)\s+to\s+the\s+vet|chemical\s+burn|inhaled|ingested|ate\s+the\s+(?:bait|poison|granules))\b/i },
+  { category: 'billing_dispute', reason: 'Billing or overcharge dispute detected — handle personally.', re: /\b(?:overcharg\w*|unauthorized\s+charge|charged\s+me\s+twice|double\s+charged|fraud\w*|scam\w*|demand\s+a\s+refund|refuse\s+to\s+pay|disputing\s+this\s+bill)\b/i },
+  { category: 'complaints', reason: 'Complaint or property-damage claim detected — handle personally.', re: /\b(?:killed\s+my\s+(?:grass|lawn|plants?|trees?|shrubs?)|ruined\s+my\s+(?:lawn|yard|plants?|floor)|damaged\s+my|tested\s+the\s+(?:ground|soil|dirt)|chemicals?\s+(?:in\s+the\s+soil|killed)|horrible\s+service|worst\s+company|never\s+coming\s+back|rip\s*off)\b/i },
 ]);
 
-const BRAND_VIOLATION_RE = /\bwaves\s+(?:pest\s+control|lawn\s*(?:&|and)\s*pest)\b/i;
-const TRAILING_SIG_RE = /(?:^|\n)\s*(?:[-–—]\s*(?:adam|virginia|waves|the\s+waves\s+team)|(?:best|thanks|sincerely|regards),?\s*\n?\s*(?:adam|virginia|waves))\s*$/i;
-const EMOJI_RE = /\p{Extended_Pictographic}/u;
-const URL_RE = /(?:https?:\/\/|www\.|(?<![@\w])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|net|org|io|co|us|gov|edu|app|ly|me|link|info|biz|ai|dev|page|site|gl)\b)/i;
+const STATIC_RULES = Object.freeze([
+  ['brand_full_name', /\bwaves\s+(?:pest\s+control|lawn\s*(?:&|and)\s*pest)\b/i],
+  ['trailing_signature', /(?:^|\n)\s*(?:[-–—]\s*(?:adam|virginia|waves|the\s+waves\s+team)|(?:best|thanks|sincerely|regards),?\s*\n?\s*(?:adam|virginia|waves))\s*$/i],
+  ['emoji', /\p{Extended_Pictographic}/u],
+  ['contains_url', /(?:https?:\/\/|www\.|(?<![@\w])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|net|org|io|co|us|gov|edu|app|ly|me|link|info|biz|ai|dev|page|site|gl)\b)/i],
+  ['placeholder', /\[(?:name|customer|address|city|date|time|price|amount|link|phone|service)[^\]]*\]|\{\{?[^}]+\}?\}/i],
+  ['card_number', /\b(?:\d[ -]*?){13,19}\b/],
+]);
 const PHONE_RE = /(?:\+?1[-.\s]?)?(?:\(\d{3}\)[-.\s]?|\d{3}[-.\s]?)\d{3}[-.\s]?\d{4}\b/g;
-const PLACEHOLDER_RE = /\[(?:name|customer|address|city|date|time|price|amount|link|phone|service)[^\]]*\]|\{\{?[^}]+\}?\}/i;
-const DOLLAR_RE = /\$\s?\d[\d,]*(?:\.\d{1,2})?/g;
-const CARD_RE = /\b(?:\d[ -]*?){13,19}\b/;
+const DOLLAR_RE = /\$\s?\d[\d,]*(?:\.\d+)?/g;
 const ONETIME_QUOTE_HINT_RE = /\b(?:one[-\s]?time|quote|estimate)\b/i;
 const RECURRING_OR_BILLING_RE = /\b(?:per\s+month|monthly|\/mo\b|balance|owed|paid|invoice)\b/i;
 
 const SERVICE_KEYWORDS = Object.freeze({
-  pest: /\b(?:pest|ant|spider|silverfish|bug|perimeter)\b/i,
-  lawn: /\b(?:lawn|turf|fertiliz|weed|chinch)\b/i,
-  tree_shrub: /\b(?:tree|shrub|ornamental|palm)\b/i,
-  mosquito: /\b(?:mosquito|misting)\b/i,
-  termite: /\b(?:termite|bora[-\s]?care|bait\s+station|trench)\b/i,
-  rodent: /\b(?:rodent|rat|mice|mouse|trap)\b/i,
-  bed_bug: /\b(?:bed\s*bug)\b/i,
-  flea: /\b(?:flea|tick)\b/i,
+  pest: /\b(?:pest|ants?|spiders?|silverfish|bugs?|perimeter)\b/i,
+  lawn: /\b(?:lawns?|turf|fertiliz\w*|weeds?|chinch)\b/i,
+  tree_shrub: /\b(?:trees?|shrubs?|ornamentals?|palms?)\b/i,
+  mosquito: /\b(?:mosquito(?:es|s)?|misting)\b/i,
+  termite: /\b(?:termites?|bora[-\s]?care|bait\s+stations?|trench(?:ing)?)\b/i,
+  rodent: /\b(?:rodents?|rats?|mice|mouse|traps?)\b/i,
+  bed_bug: /\b(?:bed\s*bugs?)\b/i,
+  flea: /\b(?:fleas?|ticks?)\b/i,
   wdo: /\b(?:wdo|wood[- ]destroying)\b/i,
-  roach: /\b(?:roach|cockroach|palmetto)\b/i,
+  roach: /\b(?:roach(?:es)?|cockroach(?:es)?|palmetto)\b/i,
 });
-
-const STATIC_RULES = Object.freeze([
-  ['brand_full_name', BRAND_VIOLATION_RE],
-  ['trailing_signature', TRAILING_SIG_RE],
-  ['emoji', EMOJI_RE],
-  ['contains_url', URL_RE],
-  ['placeholder', PLACEHOLDER_RE],
-  ['card_number', CARD_RE],
-]);
 
 function detectSensitiveHold(inboundText) {
   const text = String(inboundText || '').trim();
@@ -102,15 +65,44 @@ function normalizePreservingParagraphs(raw) {
     .trim();
 }
 
-function allowedOnetimeTokens(ctx) {
-  const tokens = new Set();
-  for (const e of (ctx && ctx.estimates) || []) {
-    const num = e.priceAllowed ? Number(e.onetimeTotal) : 0;
-    if (!(num > 0)) continue;
-    tokens.add(`$${num}`);
-    tokens.add(`$${num.toFixed(2)}`);
+function parseDollarCents(token) {
+  const cleaned = String(token || '').replace(/[$,\s]/g, '');
+  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
+  const [whole, frac = ''] = cleaned.split('.');
+  return Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+}
+
+function extractMentionedServices(text) {
+  const found = new Set();
+  for (const [key, re] of Object.entries(SERVICE_KEYWORDS)) {
+    if (re.test(String(text || ''))) found.add(key);
   }
-  return tokens;
+  return found;
+}
+
+function pricedEstimateEntries(ctx) {
+  return ((ctx && ctx.estimates) || [])
+    .filter((e) => e.priceAllowed && Number(e.onetimeTotal) > 0)
+    .map((e) => ({
+      cents: Math.round(Number(e.onetimeTotal) * 100),
+      slug: String(e.slug || '').toUpperCase(),
+      services: estimateCoveredServices(e),
+    }));
+}
+
+function isEstimatePriceBound(cents, clauseUpper, clauseServices, priced, mismatchWarning) {
+  if (cents === null) return false;
+  const byPrice = priced.filter((p) => p.cents === cents);
+  if (!byPrice.length) return false;
+  const bySlug = byPrice.filter((p) => p.slug && clauseUpper.includes(p.slug));
+  const candidates = bySlug.length ? bySlug : byPrice;
+  if (clauseServices.size > 0) {
+    const coversAll = (p) => [...clauseServices].every((s) => p.services.has(s));
+    if (!candidates.some(coversAll)) return false;
+    const conflicting = priced.some((p) => p.cents !== cents && coversAll(p));
+    return !conflicting || bySlug.length > 0;
+  }
+  return bySlug.length > 0 || (priced.length === 1 && !mismatchWarning);
 }
 
 function hasForeignPhone(text, activeLineNumber) {
@@ -122,7 +114,7 @@ function hasForeignPhone(text, activeLineNumber) {
   return false;
 }
 
-function hasUngroundedDollar(text, ctx) {
+function hasUngroundedDollar(text, ctx, mismatchWarning = null) {
   // Strip verbatim canonical billing sentences first; any remaining dollar amount
   // cannot repurpose a balance/invoice figure into a different claim.
   let residual = text;
@@ -132,18 +124,26 @@ function hasUngroundedDollar(text, ctx) {
   }
   if (!DOLLAR_RE.test(residual)) return false;
   DOLLAR_RE.lastIndex = 0;
-  const onetimeTokens = allowedOnetimeTokens(ctx);
-  for (const clause of residual.split(/[\n.!?]+/)) {
-    const dollars = [...clause.matchAll(DOLLAR_RE)].map((m) => m[0].replace(/\s+/g, ''));
+  const priced = pricedEstimateEntries(ctx);
+  for (const clause of residual.split(/(?:\n+|(?<=[.!?])\s+)/)) {
+    const dollars = [...clause.matchAll(DOLLAR_RE)].map((m) => parseDollarCents(m[0]));
     if (!dollars.length) continue;
-    const validOnetime = ONETIME_QUOTE_HINT_RE.test(clause) && !RECURRING_OR_BILLING_RE.test(clause)
-      && dollars.every((d) => onetimeTokens.has(d));
-    if (!validOnetime) return true;
+    if (!ONETIME_QUOTE_HINT_RE.test(clause) || RECURRING_OR_BILLING_RE.test(clause)) return true;
+    const clauseUpper = clause.toUpperCase();
+    const clauseServices = extractMentionedServices(clause);
+    if (!dollars.every((cents) => isEstimatePriceBound(cents, clauseUpper, clauseServices, priced, mismatchWarning))) {
+      return true;
+    }
   }
   return false;
 }
 
-function validateRichSmsDraft(rawDraft, ctx) {
+function resolveFullInboundForGuards(ctx) {
+  if (Array.isArray(ctx && ctx.fullInboundTexts) && ctx.fullInboundTexts.length) return ctx.fullInboundTexts;
+  return [ctx && ctx.inboundText, ...((ctx && ctx.recentInboundTexts) || []).slice().reverse()].filter(Boolean);
+}
+
+function validateRichSmsDraft(rawDraft, ctx, opts = {}) {
   const text = normalizePreservingParagraphs(rawDraft);
   if (!text) return { ok: false, text: '', violations: ['empty_draft'], seg: { segmentCount: 0, encoding: 'GSM_7' } };
   const seg = countSegments(text);
@@ -152,8 +152,9 @@ function validateRichSmsDraft(rawDraft, ctx) {
   for (const [code, re] of STATIC_RULES) { if (re.test(text)) violations.push(code); }
   const ownLine = ctx && ctx.activeLine ? ctx.activeLine.number : '';
   if (hasForeignPhone(text, ownLine)) violations.push('foreign_phone');
-  if (hasUngroundedDollar(text, ctx)) violations.push('ungrounded_dollar_amount');
-  const asked = labelFactsLib.askedLabelKinds((ctx && ctx.inboundText) || '');
+  if (hasUngroundedDollar(text, ctx, opts.mismatchWarning || null)) violations.push('ungrounded_dollar_amount');
+  const fullInbound = resolveFullInboundForGuards(ctx);
+  const asked = labelFactsLib.askedLabelKinds(fullInbound.length ? fullInbound : '');
   if (hasBannedCustomerCopy(text, { labelFactsText: (ctx && ctx.labelFactsText) || '', rainTimeGuard: true, asked })) {
     violations.push('banned_compliance_copy');
   }
@@ -161,12 +162,7 @@ function validateRichSmsDraft(rawDraft, ctx) {
 }
 
 function estimateCoveredServices(est) {
-  const joined = ((est && est.services) || []).join(' ');
-  const covered = new Set();
-  for (const [key, re] of Object.entries(SERVICE_KEYWORDS)) {
-    if (re.test(joined)) covered.add(key);
-  }
-  return covered;
+  return extractMentionedServices(((est && est.services) || []).join(' '));
 }
 
 function detectEstimateServiceMismatch(extractedServices, estimates) {
@@ -224,10 +220,7 @@ function parseDraftResponse(res) {
 async function draftRichSmsReply(ctx, deps) {
   const ownerContext = ctx.ownerContext || [];
   const sourcesUsed = ctx.sourcesUsed || [];
-  const holdSources = Array.isArray(ctx.fullInboundTexts) && ctx.fullInboundTexts.length
-    ? ctx.fullInboundTexts
-    : [ctx.inboundText, ...(ctx.recentInboundTexts || [])];
-  const hold = detectSensitiveHold(holdSources.filter(Boolean).join('\n'));
+  const hold = detectSensitiveHold(resolveFullInboundForGuards(ctx).join('\n'));
   if (hold) {
     return {
       ok: true, rich: true, draft: '', ownerContext, sensitiveHold: true, holdCategory: hold.category,
@@ -247,7 +240,7 @@ async function draftRichSmsReply(ctx, deps) {
   if (err) return { ok: false, error: err, ownerContext, sourcesUsed };
 
   const mismatchWarning = detectEstimateServiceMismatch(parsed.extractedServices, ctx.estimates || []);
-  const check = validateRichSmsDraft(parsed.draft, ctx);
+  const check = validateRichSmsDraft(parsed.draft, ctx, { mismatchWarning });
   if (!check.ok) {
     return {
       ok: false, error: 'Draft held by safety checks — write this reply manually.',
@@ -269,12 +262,10 @@ async function handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, 
     phone: customerPhone,
     customerId: body.customerId || null,
     messageId: body.messageId || null,
+    fromNumber: body.fromNumber || null,
     lastMessage,
   });
   if (ctx.blocked) return res.status(ctx.code === 'INVALID_PHONE' ? 400 : 403).json({ error: ctx.reason, code: ctx.code });
-  if (body.fromNumber && ctx.activeLine && phoneIdentityKey(String(body.fromNumber)) !== phoneIdentityKey(String(ctx.activeLine.number || ''))) {
-    return res.status(403).json({ error: 'Selected sending line does not match this conversation thread.', code: 'LINE_MISMATCH' });
-  }
   const result = await draftRichSmsReply(ctx);
   if (!result.ok) {
     return res.status(result.violations ? 422 : 503).json({
@@ -300,14 +291,7 @@ async function maybeHandleRichAiDraft(req, res, next, { isTechnician }) {
 }
 
 module.exports = {
-  draftRichSmsReply,
-  handleRichAiDraftRequest,
-  maybeHandleRichAiDraft,
-  detectSensitiveHold,
-  validateRichSmsDraft,
-  detectEstimateServiceMismatch,
-  normalizePreservingParagraphs,
-  ALLOWED_SERVICE_ENUM,
-  MAX_DRAFT_SEGMENTS,
-  MAX_DRAFT_CHARS,
+  draftRichSmsReply, handleRichAiDraftRequest, maybeHandleRichAiDraft, detectSensitiveHold,
+  validateRichSmsDraft, detectEstimateServiceMismatch, normalizePreservingParagraphs,
+  ALLOWED_SERVICE_ENUM, MAX_DRAFT_SEGMENTS,
 };

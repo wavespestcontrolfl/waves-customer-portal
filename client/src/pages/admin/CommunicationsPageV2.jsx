@@ -52,7 +52,12 @@
 //   missing signature verification or path that creates customers
 //   from arbitrary inbound numbers without rate-limiting.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
-import AiDraftMetaPanel, { buildAiDraftPayload, extractAiDraftMeta, isSameDraftTarget } from "./AiDraftMetaPanel";
+import AiDraftMetaPanel, {
+  buildAiDraftPayload,
+  extractAiDraftMeta,
+  isSameDraftTarget,
+  useResetAiDraftOnTargetChange,
+} from "./AiDraftMetaPanel";
 import {
   describeMatchedRecipient,
   fetchRecipientMatches,
@@ -1310,6 +1315,7 @@ export function SmsTab({
   const [aiDraftMeta, setAiDraftMeta] = useState(null);
   const aiDraftReqIdRef = useRef(0);
   useEffect(() => { if (sendResult?.ok) setAiDraftMeta(null); }, [sendResult]);
+  useResetAiDraftOnTargetChange({ toNumber, selectedCustomerId, fromNumber, smsThreadKey, phoneKey }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef });
   const [insertingResched, setInsertingResched] = useState(false);
   // The last inserted reschedule link and the recipient it was minted for:
   // { url, recipientKey, customerId }. The bearer link must not outlive its
@@ -1910,9 +1916,6 @@ export function SmsTab({
     if (translationRecipientRef.current !== assistRecipient) {
       setTranslationAssist(null);
       setThreadAssist(EMPTY_THREAD_ASSIST);
-      setAiDraftMeta(null);
-      setAiDrafting(false);
-      aiDraftReqIdRef.current += 1;
     }
     translationRecipientRef.current = assistRecipient;
     let cancelled = false;

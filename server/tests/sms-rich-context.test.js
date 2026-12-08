@@ -36,7 +36,7 @@ const {
 function makeChain(result) {
   const q = {};
   const methods = [
-    'where', 'whereNull', 'whereNotNull', 'whereIn', 'whereRaw', 'andWhere', 'orWhere', 'orWhereRaw',
+    'leftJoin', 'where', 'whereNull', 'whereNotNull', 'whereIn', 'whereRaw', 'andWhere', 'orWhere', 'orWhereRaw',
     'orWhereIn', 'orWhereNull', 'orWhereNotNull', 'orWhereNotIn', 'whereNot', 'orderBy', 'limit', 'select', 'modify',
   ];
   for (const m of methods) {
@@ -328,5 +328,45 @@ describe('sms-rich-context', () => {
     expect(ctx.fullInboundTexts).toContain(longInbound);
     expect(labelFactsLib.renderLabelFactsSection).not.toHaveBeenCalled();
     spyCtx.mockRestore();
+  });
+
+  test('resolves composer messages.id to linked sms_log row (distinct IDs) and verifies phone + fromNumber', async () => {
+    let smsCall = 0;
+    const mockDb = jest.fn((table) => {
+      if (table === 'sms_log') {
+        smsCall += 1;
+        if (smsCall === 1) return makeChain([]); // not found by sms_log.id === messages.id
+        if (smsCall === 2) return makeChain([{ id: 'sl-uuid-9', direction: 'inbound', from_phone: '+19415550142', to_phone: '+19414910407' }]);
+        return makeChain([{ id: 'sl-uuid-9', direction: 'inbound', message_body: 'Ants in kitchen', created_at: '2026-12-08T01:30:00Z' }]);
+      }
+      if (table === 'messages') {
+        return makeChain([{
+          id: 'msg-uuid-1', direction: 'inbound', twilio_sid: 'SM123456', metadata: {},
+          our_endpoint_id: '+19414910407', contact_phone: '+19415550142', customer_phone: null,
+        }]);
+      }
+      return makeChain([]);
+    });
+
+    const ctx = await buildRichSmsContext({ phone: '+19415550142', messageId: 'msg-uuid-1', fromNumber: '+19414910407', db: mockDb });
+    expect(ctx.blocked).toBe(false);
+    expect(ctx.activeLine.number).toBe('+19414910407');
+
+    // Mismatched fromNumber on established thread is refused
+    smsCall = 0;
+    const mismatch = await buildRichSmsContext({ phone: '+19415550142', messageId: 'msg-uuid-1', fromNumber: '+19412975749', db: mockDb });
+    expect(mismatch).toMatchObject({ blocked: true, code: 'LINE_MISMATCH' });
+  });
+
+  test('first-contact draft with no sms_log history classifies eligible location fromNumber and blocks spoke fromNumber', async () => {
+    const mockDb = jest.fn(() => makeChain([]));
+    const ok = await buildRichSmsContext({ phone: '+19415550142', fromNumber: '+19414910407', db: mockDb });
+    expect(ok.blocked).toBe(false);
+    expect(ok.activeLine.number).toBe('+19414910407');
+
+    const unknown = await buildRichSmsContext({ phone: '+19415550142', fromNumber: '+19415009999', db: mockDb });
+    expect(unknown).toMatchObject({ blocked: true, code: 'LINE_NOT_ELIGIBLE' });
+    const spoke = await buildRichSmsContext({ phone: '+19415550142', fromNumber: '+19412838194', db: mockDb });
+    expect(spoke).toMatchObject({ blocked: true, code: 'SPOKE_LINE_HELD' });
   });
 });

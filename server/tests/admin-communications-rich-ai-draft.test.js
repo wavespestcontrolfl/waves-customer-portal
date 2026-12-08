@@ -105,15 +105,17 @@ describe('POST /api/admin/communications/ai-draft rich mode & legacy brand fix',
     expect(mockDispatchWithFallback).not.toHaveBeenCalled();
   });
 
-  test('gate ON refuses mismatched selected fromNumber with 403 LINE_MISMATCH', async () => {
+  test('gate ON forwards fromNumber to buildRichSmsContext and refuses LINE_MISMATCH with 403', async () => {
     process.env.GATE_SMS_RICH_AI_DRAFT = 'true';
     mockBuildRichSmsContext.mockResolvedValueOnce({
-      blocked: false,
-      activeLine: { number: '+19414910407', label: 'GBP — Sarasota', brand: 'Waves' },
+      blocked: true,
+      code: 'LINE_MISMATCH',
+      reason: 'Selected sending line does not match this conversation thread.',
     });
     const res = await postDraft('admin', { customerPhone: '+19415550142', fromNumber: '+19412975749', lastMessage: 'Hi' });
     expect(res.status).toBe(403);
     expect(res.json.code).toBe('LINE_MISMATCH');
+    expect(mockBuildRichSmsContext).toHaveBeenCalledWith(expect.objectContaining({ fromNumber: '+19412975749' }));
     expect(mockDispatchWithFallback).not.toHaveBeenCalled();
   });
 

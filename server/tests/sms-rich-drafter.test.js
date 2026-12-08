@@ -87,7 +87,30 @@ describe('sms-rich-drafter', () => {
     // Verbatim canonical billing sentence IS allowed
     expect(validateRichSmsDraft('Hi, this is Waves. Your account balance is $130.00.', billingCtx).ok).toBe(true);
     // Applicable sent one-time quote price IS allowed
-    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time quote is $185.', billingCtx).ok).toBe(true);
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.', billingCtx).ok).toBe(true);
+    // Cent precision: $185 quote MUST reject $185.99; $185.50 quote accepts $185.50 and rejects $185
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.99.', billingCtx).violations).toContain('ungrounded_dollar_amount');
+    const centsCtx = baseCtx({
+      estimates: [{ id: 'e3', slug: 'EST-2026-9005', status: 'sent', services: ['Ants'], priceAllowed: true, onetimeTotal: 185.5 }],
+    });
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.50.', centsCtx).ok).toBe(true);
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.', centsCtx).violations).toContain('ungrounded_dollar_amount');
+    // Service binding: pest quote CANNOT authorize a mosquito quote price or an ambiguous multi-estimate quote
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time mosquito quote is $185.', billingCtx).violations).toContain('ungrounded_dollar_amount');
+    const multiEstCtx = baseCtx({
+      estimates: [
+        { id: 'e2', slug: 'EST-2026-9004', status: 'sent', services: ['Ants'], priceAllowed: true, onetimeTotal: 185 },
+        { id: 'e4', slug: 'EST-2026-9006', status: 'sent', services: ['Mosquito Control'], priceAllowed: true, onetimeTotal: 95 },
+      ],
+    });
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time quote is $185.', multiEstCtx).violations).toContain('ungrounded_dollar_amount');
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time pest quote is $185.', multiEstCtx).ok).toBe(true);
+    // Full untruncated newest-first inbound messages MUST be passed to askedLabelKinds
+    const labelFactsLib = require('../services/sms-label-facts');
+    labelFactsLib.askedLabelKinds.mockClear();
+    const longPetMsg = `${'Checking on treatment. '.repeat(25)}When can my dog go back outside?`;
+    validateRichSmsDraft('Hi, this is Waves. Happy to help.', baseCtx({ inboundText: longPetMsg.slice(0, 400), fullInboundTexts: [longPetMsg, 'Earlier note'] }));
+    expect(labelFactsLib.askedLabelKinds).toHaveBeenCalledWith([longPetMsg, 'Earlier note']);
   });
 
   test('detectEstimateServiceMismatch flags when customer asks for mosquito but draft quote covers pest only', () => {
