@@ -1,8 +1,8 @@
 const mockRunSweep = jest.fn();
 const mockLoadContactBundles = jest.fn();
 const mockFollowUpDueAt = jest.fn();
-const mockRefsFromRow = jest.fn();
 const mockBellEventAt = jest.fn();
+const mockBookedVisitsByCustomer = jest.fn();
 
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -18,8 +18,8 @@ jest.mock('../services/followup-sla-watcher', () => ({
   followUpDueAt: (...args) => mockFollowUpDueAt(...args),
 }));
 jest.mock('../services/admin-alert-relevance', () => ({
-  refsFromRow: (...args) => mockRefsFromRow(...args),
   bellEventAt: (...args) => mockBellEventAt(...args),
+  bookedVisitsByCustomer: (...args) => mockBookedVisitsByCustomer(...args),
   parseMeta: (m) => (typeof m === 'string' ? JSON.parse(m || '{}') : (m || {})),
 }));
 
@@ -39,63 +39,87 @@ describe('voicemail-callback-reminder', () => {
     expect(out).toEqual({ skipped: true, reason: 'quiet_hours' });
     expect(mockRunSweep).not.toHaveBeenCalled();
 
-    // 7:59 AM EST (2026-12-08T12:59:00Z)
     expect(reminder.__private.inSendHours(new Date('2026-12-08T12:59:00Z'))).toBe(false);
-    // 8:00 AM EST (2026-12-08T13:00:00Z)
     expect(reminder.__private.inSendHours(new Date('2026-12-08T13:00:00Z'))).toBe(true);
-    // 7:59 PM EST (2026-12-09T00:59:00Z)
     expect(reminder.__private.inSendHours(new Date('2026-12-09T00:59:00Z'))).toBe(true);
-    // 8:00 PM EST (2026-12-09T01:00:00Z)
     expect(reminder.__private.inSendHours(new Date('2026-12-09T01:00:00Z'))).toBe(false);
   });
 
-  test('dueItems filters by 24h window, 1-business-hour SLA, and caller reference', () => {
+  test('dueItems reads real voicemail metadata.payload refs and filters by 24h window + 1h SLA', () => {
     const now = new Date('2026-12-08T16:00:00Z'); // 11:00 AM EST
-    const dueRow = { id: 'n-due', metadata: { callLogId: '00000000-0000-4000-8000-000000000001' } };
-    const freshRow = { id: 'n-fresh', metadata: { callLogId: '00000000-0000-4000-8000-000000000002' } };
-    const oldRow = { id: 'n-old', metadata: { callLogId: '00000000-0000-4000-8000-000000000003' } };
-    const noRefRow = { id: 'n-noref', metadata: {} };
+    const dueRow = {
+      id: 'n-due',
+      metadata: {
+        triggerKey: 'customer_voicemail_callback',
+        payload: {
+          callLogId: '00000000-0000-4000-8000-000000000001',
+          customerId: '00000000-0000-4000-8000-0000000000c1',
+          phone: '+15005550006',
+        },
+      },
+    };
+    const freshRow = {
+      id: 'n-fresh',
+      metadata: { payload: { callLogId: '00000000-0000-4000-8000-000000000002', phone: '+15005550007' } },
+    };
+    const oldRow = {
+      id: 'n-old',
+      metadata: { payload: { callLogId: '00000000-0000-4000-8000-000000000003', phone: '+15005550008' } },
+    };
+    const noRefRow = { id: 'n-noref', metadata: { triggerKey: 'customer_voicemail_callback', payload: {} } };
 
     mockBellEventAt.mockImplementation((row) => {
-      if (row.id === 'n-due') return new Date('2026-12-08T14:30:00Z'); // 9:30 AM EST
-      if (row.id === 'n-fresh') return new Date('2026-12-08T15:30:00Z'); // 10:30 AM EST
-      if (row.id === 'n-old') return new Date('2026-12-07T14:00:00Z'); // >24h old
+      if (row.id === 'n-due') return new Date('2026-12-08T14:30:00Z');
+      if (row.id === 'n-fresh') return new Date('2026-12-08T15:30:00Z');
+      if (row.id === 'n-old') return new Date('2026-12-07T14:00:00Z');
       return new Date('2026-12-08T14:00:00Z');
     });
     mockFollowUpDueAt.mockImplementation((askedAt) => new Date(askedAt.getTime() + 60 * 60 * 1000));
-    mockRefsFromRow.mockImplementation((row) => {
-      if (row.id === 'n-noref') return {};
-      return { callLogId: row.metadata.callLogId, customerId: '00000000-0000-4000-8000-0000000000c1' };
-    });
 
     const due = reminder.__private.dueItems([dueRow, freshRow, oldRow, noRefRow], now);
     expect(due.map((d) => d.row.id)).toEqual(['n-due']);
     expect(due[0].customerId).toBe('00000000-0000-4000-8000-0000000000c1');
+    expect(due[0].refs).toEqual({
+      callLogId: '00000000-0000-4000-8000-000000000001',
+      customerId: '00000000-0000-4000-8000-0000000000c1',
+      phone: '+15005550006',
+    });
   });
 
-  test('stillWaiting skips callers reached by callback, text, email, inbound answer, or visit', async () => {
+  test('stillWaiting passes bookedVisits and suppresses callers reached by voice, SMS, visit, or Gmail reply', async () => {
     const anchor = new Date('2026-12-08T14:30:00Z');
     const after = new Date('2026-12-08T14:45:00Z');
     const before = new Date('2026-12-08T14:00:00Z');
     const items = [
-      { row: { id: 'n-wait' }, askedAt: anchor, refs: { phone: '+15005550006' } },
-      { row: { id: 'n-cb' }, askedAt: anchor, refs: { phone: '+15005550007' } },
-      { row: { id: 'n-sms' }, askedAt: anchor, refs: { phone: '+15005550008' } },
-      { row: { id: 'n-visit' }, askedAt: anchor, refs: { customerId: 'cust-1' } },
-      { row: { id: 'n-missing' }, askedAt: anchor, refs: { phone: '+15005550009' } },
+      { row: { id: 'n-wait' }, askedAt: anchor, customerId: '00000000-0000-4000-8000-0000000000c1', refs: { customerId: '00000000-0000-4000-8000-0000000000c1', phone: '+15005550006' } },
+      { row: { id: 'n-email' }, askedAt: anchor, customerId: '00000000-0000-4000-8000-0000000000c2', refs: { customerId: '00000000-0000-4000-8000-0000000000c2', phone: '+15005550007' } },
+      { row: { id: 'n-cb' }, askedAt: anchor, customerId: null, refs: { phone: '+15005550008' } },
+      { row: { id: 'n-visit' }, askedAt: anchor, customerId: '00000000-0000-4000-8000-0000000000c3', refs: { customerId: '00000000-0000-4000-8000-0000000000c3' } },
+      { row: { id: 'n-missing' }, askedAt: anchor, customerId: null, refs: { phone: '+15005550009' } },
     ];
-    mockLoadContactBundles.mockResolvedValue(new Map([
-      ['n-wait', { anchor, backAt: before, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
-      ['n-cb', { anchor, backAt: after }],
-      ['n-sms', { anchor, textAt: after }],
-      ['n-visit', { anchor, visitRanAt: after }],
-    ]));
+    mockLoadContactBundles
+      .mockResolvedValueOnce(new Map([
+        ['n-wait', { anchor, backAt: before, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
+        ['n-email', { anchor, backAt: null, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
+        ['n-cb', { anchor, backAt: after }],
+        ['n-visit', { anchor, visitRanAt: after }],
+      ]))
+      .mockResolvedValueOnce(new Map([
+        ['n-wait', { anchor, replyAt: before }],
+        ['n-email', { anchor, replyAt: after }],
+      ]));
 
     const waiting = await reminder.__private.stillWaiting(items);
     expect(waiting.map((i) => i.row.id)).toEqual(['n-wait']);
-    expect(mockLoadContactBundles).toHaveBeenCalledWith(
+    expect(mockLoadContactBundles).toHaveBeenNthCalledWith(
+      1,
       expect.arrayContaining([expect.objectContaining({ id: 'n-wait', kind: 'voice' })]),
-      expect.any(Object),
+      expect.objectContaining({ bookedVisits: expect.any(Function) }),
+    );
+    expect(mockLoadContactBundles).toHaveBeenNthCalledWith(
+      2,
+      expect.arrayContaining([expect.objectContaining({ id: 'n-email', kind: 'customer' })]),
+      expect.objectContaining({ bookedVisits: expect.any(Function) }),
     );
   });
 

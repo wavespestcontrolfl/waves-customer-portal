@@ -335,6 +335,7 @@ describe('customer_voicemail_callback trigger registry entry', () => {
     const makeBuilder = (result) => {
       const b = {
         where: jest.fn(() => b),
+        whereNot: jest.fn(() => b),
         whereRaw: jest.fn(() => b),
         whereNotNull: jest.fn(() => b),
         orWhere: jest.fn(() => b),
@@ -350,7 +351,8 @@ describe('customer_voicemail_callback trigger registry entry', () => {
     const calls = [
       makeBuilder({ last_at: null }),
       makeBuilder({ last_at: null }),
-      makeBuilder({ cnt: '2' }),
+      makeBuilder({ last_at: null }),
+      makeBuilder({ cnt: '1' }),
     ];
     let idx = 0;
     const fakeConn = jest.fn(() => calls[idx++]);
@@ -361,6 +363,7 @@ describe('customer_voicemail_callback trigger registry entry', () => {
       callCreatedAt: new Date('2026-12-08T15:00:00Z'),
     }, fakeConn);
     expect(count).toBe(2);
+    expect(calls[3].whereNot).toHaveBeenCalledWith('id', '00000000-0000-4000-8000-0000000000a2');
   });
 
   test('push tag is unique per call so one caller cannot hide another', () => {
