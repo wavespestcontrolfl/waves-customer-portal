@@ -53,6 +53,10 @@ function extractExplicitDates(body) {
   return out;
 }
 
+function isTomorrowMatch(dateStr, sentEt) {
+  return !sentEt || dateStr === etDateString(addETDays(parseETDateTime(`${sentEt}T12:00`), 1));
+}
+
 function relativeDayMatches(body, dateStr, sentEt) {
   const diff = sentEt ? diffDateOnlyDays(sentEt, dateStr) : null;
   if (diff != null && (diff < 0 || diff > RELATIVE_PROMISE_HORIZON_DAYS)) return false;
@@ -61,16 +65,10 @@ function relativeDayMatches(body, dateStr, sentEt) {
   const weekdays = [...body.matchAll(WEEKDAY_RE)].map((m) => WEEKDAY_INDEX[m[1].toLowerCase()]).filter((w) => w != null);
   if (!hasToday && !hasTomorrow && weekdays.length === 0) return true;
   if (hasToday && (!sentEt || dateStr === sentEt)) return true;
-  if (hasTomorrow) {
-    if (!sentEt) return true;
-    const tomorrowEt = etDateString(addETDays(parseETDateTime(`${sentEt}T12:00`), 1));
-    if (dateStr === tomorrowEt) return true;
-  }
-  if (weekdays.length > 0) {
-    const noon = parseETDateTime(`${dateStr}T12:00`);
-    return Number.isNaN(noon.getTime()) || weekdays.includes(noon.getUTCDay());
-  }
-  return false;
+  if (hasTomorrow && isTomorrowMatch(dateStr, sentEt)) return true;
+  if (!weekdays.length) return false;
+  const noon = parseETDateTime(`${dateStr}T12:00`);
+  return Number.isNaN(noon.getTime()) || weekdays.includes(noon.getUTCDay());
 }
 
 function manualSmsPromisesTimeForDate(messageBody, dateStr, sentAt) {
