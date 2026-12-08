@@ -50,7 +50,6 @@ const {
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
-  attachPixelTurfShadowToCachedLookup,
   applyVerifiedOverrides,
   getCachedLookup,
   getVerifiedOverrides,
@@ -60,7 +59,6 @@ const {
   saveVerifiedOverride,
   addressKey: cacheAddressKey,
 } = require('../services/property-lookup/lookup-cache');
-const { maybeScheduleManateePixelTurfShadow } = require('../services/property-lookup/manatee-pixel-turf');
 const {
   unitScopeGuardrailsEnabled,
   hasPrimaryStreetNumber,
@@ -368,9 +366,7 @@ async function performPropertyLookup(address, options = {}) {
   const attemptId = crypto.randomUUID();
   const run = (async () => {
     try {
-      const lookupResult = await performPropertyLookupCore(address, options, attemptId);
-      maybeScheduleManateePixelTurfShadow(options, address, lookupResult, attachPixelTurfShadowToCachedLookup, attemptId);
-      return lookupResult;
+      return await performPropertyLookupCore(address, options, attemptId);
     } catch (err) {
       if (options.persist !== false) {
         await stampLookupAttempt(address, 'error', String(err?.message || err).slice(0, 200), attemptId);

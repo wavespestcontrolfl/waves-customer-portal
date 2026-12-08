@@ -294,20 +294,22 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
     expect(priorRes.aiTurfSource).toBe('county_prior');
   });
 
-  test('maybeScheduleManateePixelTurfShadow skips cacheOnly, null results, and already-completed current version', () => {
+  test('maybeScheduleManateePixelTurfShadow skips null results, cache hits, and malformed vertices safely', () => {
     const attach = jest.fn();
-    expect(maybeScheduleManateePixelTurfShadow({ cacheOnly: true }, '100 Test Way', { propertyRecord: {} }, attach)).toBe(false);
-    expect(maybeScheduleManateePixelTurfShadow({}, '100 Test Way', null, attach)).toBe(false);
+    expect(maybeScheduleManateePixelTurfShadow('100 Test Way', null, attach)).toBe(false);
     expect(maybeScheduleManateePixelTurfShadow(
-      {},
       '100 Test Way',
-      { propertyRecord: {}, meta: { cached: true } },
+      { propertyRecord: {}, meta: { cache: 'hit' } },
       attach,
     )).toBe(false);
-    // Multi-ring polygon rejected cleanly; countyTurfCeilingSf=0 preserved
+    // Multi-ring polygon and malformed vertex rejected cleanly without throwing
     expect(checkEligibility({
       parcel: { county: 'Manatee', polygon: [SAMPLE_POLYGON.coordinates[0], SAMPLE_POLYGON.coordinates[0]] },
       enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018 },
     }).reason).toBe('unsupported_multi_ring_polygon');
+    expect(checkEligibility({
+      parcel: { county: 'Manatee', polygon: [[[-82.42, 27.58], null, [-82.41, 27.58], [-82.42, 27.58]]] },
+      enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018 },
+    }).reason).toBe('missing_polygon');
   });
 });

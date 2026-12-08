@@ -624,6 +624,14 @@ async function saveLookup(address, result, attemptId) {
     // Upsert preserves verified_overrides — they are deliberately absent
     // from the merge payload.
     await db('property_lookups').insert(payload).onConflict('address_hash').merge(payload);
+    // Shadow-only Manatee pixel-turf measurement runs ONLY after a fresh upsert succeeds
+    // with the exact payload_attempt_id written above (0 ms added lookup latency; dark by default).
+    require('./manatee-pixel-turf').maybeScheduleManateePixelTurfShadow(
+      address,
+      result,
+      attachPixelTurfShadowToCachedLookup,
+      payload.payload_attempt_id,
+    );
     logger.info('[lookup-cache] saved lookup', {
       county: payload.county,
       hasParcel: Boolean(record._parcel),

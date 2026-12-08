@@ -53,9 +53,21 @@ function extractSingleRingWgs84(polygon) {
   return { ring: isCoordPair(rings[0]?.[0]) ? rings[0] : null, multi: false };
 }
 
-function extractOuterRingWgs84(polygon) {
-  const { ring } = extractSingleRingWgs84(polygon);
-  return ring;
+function extractAllPolygonRings(geom) {
+  if (!geom || typeof geom !== 'object') return null;
+  if (geom.type === 'Polygon' && Array.isArray(geom.coordinates)) return geom.coordinates;
+  if (geom.type === 'MultiPolygon' && Array.isArray(geom.coordinates)) {
+    return geom.coordinates.flat();
+  }
+  return null;
+}
+
+function isResidentialNeighbor(props) {
+  const desc = String(props?.CUR_MAN_LUC_DESC || '');
+  if (desc.includes('Common') || props?.PAR_COMAREA_FLAG === 'Y') return false;
+  if (desc.includes('Residential') || /Duplex|Villa|Townhome|Condo|Mobile Home/i.test(desc)) return true;
+  const dor = String(props?.CUR_DOR_LUC_CODE || '').trim();
+  return /^0[0-9]/.test(dor);
 }
 
 function isSingleFamilyResidential(enriched) {
@@ -82,7 +94,7 @@ function checkEligibility({ parcel, enriched }) {
   if (!sfr.ok) return sfr;
   const { ring: ringWgs84, multi } = extractSingleRingWgs84(parcel.polygon);
   if (multi) return { ok: false, reason: 'unsupported_multi_ring_polygon' };
-  if (!ringWgs84 || ringWgs84.length < 4) {
+  if (!ringWgs84 || ringWgs84.length < 4 || !ringWgs84.every(isCoordPair)) {
     return { ok: false, reason: 'missing_polygon' };
   }
   const ringSp = ringWgs84.map(([lng, lat]) => wgs84ToFloridaWestFeet(lng, lat));
@@ -165,7 +177,7 @@ async function fetchNeighborResidentialRings(bbox, fetchImpl) {
     geometryType: 'esriGeometryEnvelope',
     inSR: '2237',
     spatialRel: 'esriSpatialRelIntersects',
-    outFields: 'PARID,CUR_MAN_LUC_DESC,PAR_COMAREA_FLAG',
+    outFields: 'PARID,CUR_DOR_LUC_CODE,CUR_MAN_LUC_DESC,PAR_COMAREA_FLAG',
     outSR: '2237',
     f: 'geojson',
   });
@@ -175,11 +187,12 @@ async function fetchNeighborResidentialRings(bbox, fetchImpl) {
   }
   const rings = [];
   for (const f of data.features) {
-    const desc = String(f?.properties?.CUR_MAN_LUC_DESC || '');
-    const isCommon = desc.includes('Common') || f?.properties?.PAR_COMAREA_FLAG === 'Y';
-    if (!desc.includes('Residential') || isCommon) continue;
-    const ring = extractOuterRingWgs84(f.geometry);
-    if (ring && ring.length >= 4) rings.push(ring);
+    if (!isResidentialNeighbor(f?.properties)) continue;
+    const polyRings = extractAllPolygonRings(f.geometry);
+    if (!polyRings || polyRings.length === 0) throw new Error('neighbor_unsupported_geometry');
+    for (const r of polyRings) {
+      if (Array.isArray(r) && r.length >= 4 && r.every(isCoordPair)) rings.push(r);
+    }
   }
   return rings;
 }
@@ -358,15 +371,18 @@ function scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShado
   return true;
 }
 
-function maybeScheduleManateePixelTurfShadow(options, address, lookupResult, attachShadow, attemptId) {
-  if (options?.persist === false || options?.cacheOnly === true) return false;
-  if (!lookupResult?.propertyRecord || lookupResult?.meta?.cached === true) return false;
-  if (typeof featureGates.manateePixelTurfShadowLive !== 'function') return false;
-  if (!featureGates.manateePixelTurfShadowLive()) return false;
-  const parcel = lookupResult.propertyRecord._parcel;
-  const enriched = lookupResult.enriched;
-  if (!checkEligibility({ parcel, enriched }).ok) return false;
-  return scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShadow, attemptId });
+function maybeScheduleManateePixelTurfShadow(address, lookupResult, attachShadow, attemptId) {
+  try {
+    if (!address || !lookupResult?.propertyRecord || lookupResult?.meta?.cache === 'hit') return false;
+    if (typeof featureGates.manateePixelTurfShadowLive !== 'function') return false;
+    if (!featureGates.manateePixelTurfShadowLive()) return false;
+    const parcel = lookupResult.propertyRecord._parcel;
+    const enriched = lookupResult.enriched;
+    if (!checkEligibility({ parcel, enriched }).ok) return false;
+    return scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShadow, attemptId });
+  } catch {
+    return false;
+  }
 }
 
 module.exports = {
@@ -375,7 +391,8 @@ module.exports = {
   scheduleManateePixelTurfShadow,
   maybeScheduleManateePixelTurfShadow,
   _private: {
-    extractOuterRingWgs84,
+    extractSingleRingWgs84,
+    isResidentialNeighbor,
     isBlankImagery,
     pctDelta,
     getActiveWorkers: () => activeWorkers,
