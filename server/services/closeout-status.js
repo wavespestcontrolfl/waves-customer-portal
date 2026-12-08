@@ -63,7 +63,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { resolveCloseoutRequirementsForJobs, frozenCloseoutRequirements } = require('./service-closeout-requirements');
-const { extractPortalShortCodes, evaluateSmsReportFallback } = require('./closeout-sms-report-fallback');
+const { hasDirectReportLink, extractPortalShortCodes, evaluateSmsReportFallback } = require('./closeout-sms-report-fallback');
 const { completionStatusForService } = require('./completion-attempts');
 const {
   completionNewestLiveInvoiceLookup,
@@ -172,9 +172,17 @@ async function loadSkippedReportShortCodes(knex, inputs, unavailable) {
   if (!tokenRecord?.id) return;
   const tokenNotes = parseJsonObjectSafe(tokenRecord.structured_notes);
   if (tokenNotes.completionSmsStatus !== 'sent' || !emailDeliverySkippedNoRecipient(inputs, tokenRecord, tokenNotes)) return;
-  const candidateCodes = extractPortalShortCodes(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '');
+  const body = String(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '');
+  if (hasDirectReportLink(body, tokenRecord.report_view_token)) return;
+  const candidateCodes = extractPortalShortCodes(body);
   if (!candidateCodes.length) return;
-  const scProbe = await probe('short_codes (service_report)', unavailable, () => knex('short_codes').whereIn('code', candidateCodes).select('code', 'target_url'));
+  const scProbe = await probe('short_codes (service_report)', unavailable, async () => {
+    try {
+      return await knex('short_codes').whereIn('code', candidateCodes).select('code', 'target_url');
+    } catch (err) {
+      throw new Error(err?.code ? `short_codes query failed (${err.code})` : 'short_codes query failed');
+    }
+  });
   inputs.reportShortCodes = scProbe.error ? null : (Array.isArray(scProbe.value) ? scProbe.value : []);
   inputs.reportShortCodesLookupFailed = Boolean(scProbe.error);
 }

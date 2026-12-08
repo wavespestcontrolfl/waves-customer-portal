@@ -391,6 +391,7 @@ describe('closeout-status: report + report delivery', () => {
         ...closedOutInputs().record,
         structured_notes: {
           completionSmsStatus: 'sent',
+          sentSmsChannel: 'sms',
           sentSmsType: 'service_report_v1_with_invoice',
           sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
           sentSmsAt: '2026-08-30T18:06:00Z',
@@ -405,6 +406,43 @@ describe('closeout-status: report + report delivery', () => {
       channel: 'sms',
       smsType: 'service_report_v1_with_invoice',
     });
+
+    // Deferred send with missing sentSmsChannel stays unknown (never assumes SMS over push)
+    expect(withSmsReport({
+      sentSmsChannel: null,
+      completionSmsDeferredDeliveredAt: '2026-08-30T18:06:00Z',
+    }).facts.reportDelivery).toMatchObject({ state: 'unknown', reason: 'completion_channel_unknown' });
+    expect(withSmsReport({
+      sentSmsChannel: 'push',
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+
+    // CLIENT_URL-only env still recognizes short-url default host portal.wavespestcontrol.com
+    const prevEnv = {
+      SHORTLINK_BASE_URL: process.env.SHORTLINK_BASE_URL,
+      PUBLIC_PORTAL_URL: process.env.PUBLIC_PORTAL_URL,
+      PORTAL_URL: process.env.PORTAL_URL,
+      CLIENT_URL: process.env.CLIENT_URL,
+      PORTAL_DOMAIN: process.env.PORTAL_DOMAIN,
+    };
+    delete process.env.SHORTLINK_BASE_URL;
+    delete process.env.PUBLIC_PORTAL_URL;
+    delete process.env.PORTAL_URL;
+    delete process.env.PORTAL_DOMAIN;
+    process.env.CLIENT_URL = 'https://railway-internal.up.railway.app';
+    try {
+      expect(withSmsReport({
+        sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+      }).facts.reportDelivery).toMatchObject({
+        state: 'done',
+        reason: 'delivery_sent_via_sms',
+        channel: 'sms',
+      });
+    } finally {
+      Object.entries(prevEnv).forEach(([k, v]) => {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      });
+    }
 
     // Negative guards: must remain failed when text omits this record's report link, uses wrong host/path, or SMS did not confirm
     expect(withSmsReport({
@@ -1444,6 +1482,48 @@ describe('closeout-status: loader against a fake knex', () => {
       state: 'failed',
       reason: 'delivery_skipped_no_recipient',
     });
+  });
+
+  test('direct report URL + shortened invoice URL skips short_codes lookup cleanly; failing short_codes lookup scrubs bearer codes from unavailable', async () => {
+    const token = 'b'.repeat(32);
+    const directTables = healthyTables();
+    directTables.service_records = [{
+      ...recordRow,
+      report_view_token: token,
+      structured_notes: {
+        completionSmsStatus: 'sent',
+        sentSmsChannel: 'sms',
+        sentSmsBody: `Report: https://portal.wavespestcontrol.com/report/${token} Pay: https://portal.wavespestcontrol.com/l/inv1234`,
+        sentSmsAt: '2026-08-30T18:06:00Z',
+      },
+    }];
+    directTables.service_report_deliveries = [{
+      service_record_id: REC, channel: 'email', status: 'skipped', attempts: 1, max_attempts: 5, last_error: 'No service report recipient email',
+    }];
+    directTables.short_codes = new Error('should not be queried');
+    const directResult = await getCloseoutStatus(SVC, { knex: makeFakeKnex(directTables), now: NOW });
+    expect(directResult.unavailable).toEqual([]);
+    expect(directResult.facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
+
+    const shortTables = healthyTables();
+    shortTables.service_records = [{
+      ...recordRow,
+      report_view_token: token,
+      structured_notes: {
+        completionSmsStatus: 'sent',
+        sentSmsChannel: 'sms',
+        sentSmsBody: 'Report: portal.wavespestcontrol.com/l/secretcode123',
+        sentSmsAt: '2026-08-30T18:06:00Z',
+      },
+    }];
+    shortTables.service_report_deliveries = [{
+      service_record_id: REC, channel: 'email', status: 'skipped', attempts: 1, max_attempts: 5, last_error: 'No service report recipient email',
+    }];
+    shortTables.short_codes = Object.assign(new Error('select * from short_codes where code in (\'secretcode123\') failed'), { code: '42P01' });
+    const shortResult = await getCloseoutStatus(SVC, { knex: makeFakeKnex(shortTables), now: NOW });
+    expect(shortResult.unavailable).toEqual([{ lookup: 'short_codes (service_report)', error: 'short_codes query failed (42P01)' }]);
+    expect(JSON.stringify(shortResult.unavailable)).not.toContain('secretcode123');
+    expect(shortResult.facts.reportDelivery).toMatchObject({ state: 'unknown', reason: 'report_short_codes_lookup_failed' });
   });
 
   test('visit status that moves mid-read RESTARTS the load — all probes see the new row, no contradiction (GH r3 + codex r16)', async () => {

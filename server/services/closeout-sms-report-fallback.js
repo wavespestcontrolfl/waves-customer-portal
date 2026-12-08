@@ -1,5 +1,6 @@
 'use strict';
 
+const { shortLinkBaseUrl } = require('./short-url');
 const { publicPortalUrl } = require('../utils/portal-url');
 
 const SENT_REPORT_CHANNELS = new Set(['sms', 'mms']);
@@ -8,7 +9,7 @@ const SHORT_CODE_PATH_RE = /^\/l\/([A-Za-z0-9_-]+)$/;
 
 function configuredPortalHosts() {
   const hosts = new Set();
-  for (const raw of [process.env.SHORTLINK_BASE_URL, publicPortalUrl()]) {
+  for (const raw of [shortLinkBaseUrl(), publicPortalUrl()]) {
     if (!raw) continue;
     try {
       const s = String(raw).trim();
@@ -63,6 +64,12 @@ function bodyContainsReportLink(urls, token, reportShortCodes, hosts) {
   return urls.some((u) => validCodes.has(extractShortCodeFromUrl(u)));
 }
 
+function hasDirectReportLink(body, token) {
+  const cleanToken = String(token || '').trim();
+  if (!body || !cleanToken) return false;
+  return parsePortalUrls(body, configuredPortalHosts()).some((u) => isDirectReportPathname(u.pathname, cleanToken));
+}
+
 function extractPortalShortCodes(body) {
   const urls = parsePortalUrls(body, configuredPortalHosts());
   return [...new Set(urls.map(extractShortCodeFromUrl).filter(Boolean))];
@@ -83,24 +90,33 @@ function doneFallback(n, ch) {
  * Determine whether a skipped email report delivery was satisfied by a sent
  * SMS/MMS completion message carrying this record's exact portal report URL.
  */
+function sentBodyText(tokenNotes) {
+  return String(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '');
+}
+
 function evaluateSmsReportFallback({
   tokenRecord, tokenNotes = {}, skipReason, reportShortCodes, reportShortCodesLookupFailed,
 }) {
-  const ch = String(tokenNotes.sentSmsChannel ?? 'sms').toLowerCase();
-  const confirmed = tokenNotes.completionSmsStatus === 'sent' && !tokenNotes.completionSmsDeliveryUnverifiedAt;
-  if (skipReason !== 'delivery_skipped_no_recipient' || !confirmed || !SENT_REPORT_CHANNELS.has(ch)) {
+  const ch = String(tokenNotes.sentSmsChannel || '').trim().toLowerCase();
+  if (skipReason !== 'delivery_skipped_no_recipient'
+    || tokenNotes.completionSmsStatus !== 'sent'
+    || tokenNotes.completionSmsDeliveryUnverifiedAt
+    || (ch && !SENT_REPORT_CHANNELS.has(ch))) {
     return null;
   }
   const hosts = configuredPortalHosts();
-  const urls = parsePortalUrls(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '', hosts);
+  const urls = parsePortalUrls(sentBodyText(tokenNotes), hosts);
   const token = String(tokenRecord?.report_view_token || '').trim();
-  if (bodyContainsReportLink(urls, token, reportShortCodes, hosts)) return doneFallback(tokenNotes, ch);
+  if (bodyContainsReportLink(urls, token, reportShortCodes, hosts)) {
+    return ch ? doneFallback(tokenNotes, ch) : { state: 'unknown', reason: 'completion_channel_unknown' };
+  }
   return reportShortCodesLookupFailed && urls.some(extractShortCodeFromUrl)
     ? { state: 'unknown', reason: 'report_short_codes_lookup_failed' }
     : null;
 }
 
 module.exports = {
+  hasDirectReportLink,
   extractPortalShortCodes,
   evaluateSmsReportFallback,
 };
