@@ -164,6 +164,7 @@ export function RouteReminderRow({ reminder, busy = false, onStatusChange, showG
               {label}
             </span>
             <span className="text-14 text-zinc-500">No close-out</span>
+            {mobile && reminder.assignedToName && <span className="text-14 text-zinc-600">For {reminder.assignedToName}</span>}
           </div>
           <p className="mt-0.5 text-[15px] font-medium text-zinc-900">{reminder.title}</p>
           <ReminderAddressLine address={reminder.address} mobile={mobile} />

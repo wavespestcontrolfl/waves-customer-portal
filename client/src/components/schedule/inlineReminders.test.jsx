@@ -3,7 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { interleaveWithReminders, selectInlineReminders } from './inlineReminders';
+import { computeTechInlineReminders, interleaveWithReminders, selectInlineReminders } from './inlineReminders';
 import CalendarRemindersStrip from './CalendarRemindersStrip';
 import RouteListDay from './RouteListDay';
 import MobileDispatchList from './MobileDispatchList';
@@ -158,7 +158,7 @@ describe('Inline reminder rendering across schedule views', () => {
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
   });
 
-  it('renders timed drive-by inline in MobileDispatchList day view', () => {
+  it('renders timed drive-by inline in MobileDispatchList day view with assignee name', () => {
     const onStatus = vi.fn();
     render(
       <MobileDispatchList
@@ -172,6 +172,7 @@ describe('Inline reminder rendering across schedule views', () => {
     );
     expect(screen.getByTestId('inline-reminder-row')).toBeInTheDocument();
     expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
+    expect(screen.getByText('For Alex Field')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Done/i }));
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
   });
@@ -218,5 +219,38 @@ describe('Inline reminder rendering across schedule views', () => {
     expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Done/i }));
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
+  });
+
+  it('orders TechFieldHome inline reminders by plannedArrivalMin and keeps reminders in strip when route cannot render', () => {
+    const rem0930 = { ...REMINDER_TIMED, id: 'rem-930', reminderTime: '09:30', title: '930 Drive-by', sortMinutes: 570, placement: 'time' };
+    const stops = [
+      { key: 's1', primary: { id: 'svc-1', customerName: 'Booked Nine Planned Late', address: '101 Oak St, Bradenton, FL 34211', windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: 590, status: 'confirmed' }, services: [{ id: 'svc-1', windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: 590, status: 'confirmed' }] },
+    ];
+    const { container } = render(
+      <TechFieldHome
+        section="today"
+        stops={stops}
+        inlineReminders={[rem0930]}
+        nextStop={stops[0]}
+        loading={false}
+        error={null}
+        onRetry={() => {}}
+        onOpen={() => {}}
+        busy={false}
+        tools={[]}
+      />,
+    );
+    const routeText = container.querySelector('.tf-route')?.textContent || '';
+    expect(routeText.indexOf('930 Drive-by')).toBeLessThan(routeText.indexOf('Booked Nine Planned Late'));
+
+    const fallback = computeTechInlineReminders({
+      active: [REMINDER_TIMED],
+      date: '2026-12-09',
+      stops: [],
+      staff: { id: 'tech-1' },
+      error: 'Schedule unavailable',
+    });
+    expect(fallback.inline).toEqual([]);
+    expect(fallback.inlineIds.size).toBe(0);
   });
 });

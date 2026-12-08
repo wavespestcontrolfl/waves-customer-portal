@@ -2,7 +2,7 @@ import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, 
 import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
 import { directionsHref } from '../../lib/directionsHref';
 import { formatETTime } from '../../lib/timezone';
-import { interleaveWithReminders, parseReminderMinutes } from '../../components/schedule/inlineReminders';
+import { interleaveWithReminders, techStopMinutes } from '../../components/schedule/inlineReminders';
 import { TechRouteReminderCard } from '../../components/schedule/InlineReminderCard';
 
 // Today's tool gaps (/api/tech/truck-check `gaps`) by the
@@ -109,9 +109,7 @@ function StillOpen({ stops, onOpen, disabled }) {
 }
 
 function stopSortMinutes(stop) {
-  const win = stopWindow(stop);
-  const raw = win?.windowStart || stop?.primary?.windowStart || stop?.primary?.window_start;
-  return parseReminderMinutes(typeof raw === 'string' ? raw.slice(0, 5) : null);
+  return techStopMinutes(stop, stopWindow(stop));
 }
 
 function RouteColumn({ loading, error, stops, inlineReminders = [], onReminderStatusChange = null, reminderBusyId = null, nextStop, completed, onOpen, busy, toolGaps }) {

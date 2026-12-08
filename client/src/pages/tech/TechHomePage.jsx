@@ -1194,7 +1194,7 @@ export default function TechHomePage({ section = 'today' }) {
     ...(socialPostEnabled ? [{ label: 'Social Post', description: 'Prepare field photos for a post', icon: 'social', onClick: () => navigate(`${base}/social-post${visitSearch}`) }] : []),
   ];
   const todayET = etDateString();
-  const techInlineReminders = computeTechInlineReminders({ active: remindersState.active, date: todayET, stops, staff });
+  const techInlineReminders = computeTechInlineReminders({ active: remindersState.active, date: todayET, stops, staff, loading, error: scheduleError });
   return (
     <div style={{ margin: '0 auto' }}>
       <TechNoticeFeed
