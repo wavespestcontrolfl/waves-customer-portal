@@ -71,7 +71,7 @@ Coding: read `CLAUDE.md`, load only relevant skills. Audits: read rules as evide
 ## Implementation defaults
 
 - **Simplest coherent implementation.** No speculative config, single-call wrappers, one-implementation interfaces, or future-proofing layers (P2).
-- **Changed-function complexity gate.** `eslint.config.js:26` (`QUALITY_WARN`) warns on `complexity` > 20 / `max-depth` > 4 (never add `--max-warnings` to lint-staged). Pre-push `scripts/check-changed-complexity.js --block` blocks pushes when any touched function (including anonymous callbacks or lowered legacy functions) stays over the limit, unless overridden via `COMPLEXITY_ACCEPTED=<file:fn>` named in the PR body.
+- **Changed-function complexity gate.** `eslint.config.js:26` (`QUALITY_WARN`) warns on `complexity` > 20 / `max-depth` > 4 (never add `--max-warnings` to lint-staged). Local pre-push runs `scripts/check-changed-complexity.js --block` (overridable via `COMPLEXITY_ACCEPTED=<file:fn>` named in the PR body); CI runs `--strict` so new or worsened complexity/nesting/length blocks while edits keeping pre-existing legacy functions at or below base pass (owner 2026-12-07).
 - **No internal compat shims.** Migrate internal callers in same PR; no deprecated wrappers/aliases/dual paths (P2). Keep external consumers working (native apps, tokens, astro forms, webhooks, DB rows — breaking = P0).
 - **Use existing dependencies.** No new `package.json` dependency without owner approval; note new entries in PR body (P1).
 - **Extend the existing mechanism.** Extend existing status writers, cron sweeps, approval paths, rate limiters, dedupe stamps, date utils, or service-area predicates (duplicate = P1 unless justified; P0 for P0 domains like Stripe webhook).
