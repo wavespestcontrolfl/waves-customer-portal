@@ -75,6 +75,7 @@ import {
   applyMessageTriageFields,
   latestInboundCreatedAt,
   partitionAndSortSmsThreads,
+  reconcileIncomingTriageFields,
 } from "../../lib/sms-inbox-order";
 import {
   SmsTriageActionButton,
@@ -479,8 +480,9 @@ export function mergeRefreshedLogPages(pages, loadedPageCount) {
 }
 
 function mergeSmsMessages(existing, incoming) {
-  return [...new Map([...existing, ...incoming].map((message) => [message.id, message])).values()]
+  const merged = [...new Map([...existing, ...incoming].map((message) => [message.id, message])).values()]
     .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+  return reconcileIncomingTriageFields(merged, incoming);
 }
 
 function smsMessageThreadKey(message) {

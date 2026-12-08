@@ -65,15 +65,12 @@ export function isThreadPinned(thread) {
   return handledMs == null || pinnedMs > handledMs;
 }
 
-function hasUnreadActionableInbound(thread) {
-  if (!thread || !Array.isArray(thread.messages)) return false;
-  return thread.messages.some((m) => isActionableInboundMessage(m) && !m.isRead);
-}
-
 export function isThreadNeedsReply(thread, { nowMs = Date.now(), since = INBOX_NEEDS_REPLY_SINCE } = {}) {
   if (!thread || thread.spamTagged) return false;
   if (isThreadPinned(thread)) return true;
-  if (!thread.unanswered && !hasUnreadActionableInbound(thread)) return false;
+  // Honor unansweredSmsReply closure semantics (STOP, courtesy-only closers,
+  // reactions, and human replies all retire older unread questions).
+  if (!thread.unanswered) return false;
 
   const latestInMs = latestActionableInboundMs(thread);
   if (latestInMs == null) return false;
@@ -99,17 +96,36 @@ function buildNeedsReplyRow(t, nowMs) {
 }
 
 export function applyMessageTriageFields(thread, m) {
-  const handledMs = parseMs(m?.inboxHandledAt);
-  const curHandledMs = parseMs(thread.inboxHandledAt);
-  if (handledMs != null && (curHandledMs == null || handledMs > curHandledMs)) {
-    thread.inboxHandledAt = m.inboxHandledAt;
+  if (!m) return;
+  // Messages are processed oldest-to-newest; the newest refreshed snapshot
+  // carries the conversation's authoritative triage state (including cleared null pins).
+  if (Object.prototype.hasOwnProperty.call(m, "inboxHandledAt")) {
+    thread.inboxHandledAt = m.inboxHandledAt || null;
     thread.inboxHandledBy = m.inboxHandledBy || null;
   }
-  const pinnedMs = parseMs(m?.inboxPinnedAt);
-  const curPinnedMs = parseMs(thread.inboxPinnedAt);
-  if (pinnedMs != null && (curPinnedMs == null || pinnedMs > curPinnedMs)) {
-    thread.inboxPinnedAt = m.inboxPinnedAt;
+  if (Object.prototype.hasOwnProperty.call(m, "inboxPinnedAt")) {
+    thread.inboxPinnedAt = m.inboxPinnedAt || null;
   }
+}
+
+// When refreshed rows arrive for a conversation, propagate their authoritative
+// triage snapshot (including cleared null pins) onto retained older rows.
+export function reconcileIncomingTriageFields(merged, incoming) {
+  const latestByConv = new Map();
+  for (const m of incoming || []) {
+    if (!m?.conversationId) continue;
+    if (!Object.prototype.hasOwnProperty.call(m, "inboxPinnedAt") && !Object.prototype.hasOwnProperty.call(m, "inboxHandledAt")) continue;
+    latestByConv.set(m.conversationId, {
+      inboxHandledAt: m.inboxHandledAt || null,
+      inboxHandledBy: m.inboxHandledBy || null,
+      inboxPinnedAt: m.inboxPinnedAt || null,
+    });
+  }
+  if (!latestByConv.size) return merged;
+  return merged.map((m) => {
+    const patch = m?.conversationId ? latestByConv.get(m.conversationId) : null;
+    return patch ? { ...m, ...patch } : m;
+  });
 }
 
 export function latestInboundCreatedAt(thread) {

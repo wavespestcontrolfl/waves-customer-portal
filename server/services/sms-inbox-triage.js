@@ -16,6 +16,11 @@
 const defaultDb = require('../models/db');
 const { markInboundSmsRead: defaultMarkInboundSmsRead } = require('./inbound-sms-read');
 const { loadPendingSmsConversations: defaultLoadPendingSmsConversations } = require('./sms-pending-conversations');
+const {
+  canonicalSmsLegacyLinkSql,
+  canonicalSmsAddressProjectionSql,
+  phoneIdentityKey,
+} = require('./sms-response-policy');
 
 const INBOX_NEEDS_REPLY_WINDOW_DAYS = 14;
 // Fresh ship-time floor so pre-launch thank-yous do not flood Day 1.
@@ -37,11 +42,6 @@ const HUMAN_CLEAR_SOURCES = new Set([
 
 function normalizeUuid(value) {
   return UUID_RE.test(String(value || '')) ? String(value) : null;
-}
-
-function normalizePhoneDigits10(phone) {
-  const digits = String(phone || '').replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-10) : '';
 }
 
 function parseBoundaryDate(value, fallback) {
@@ -78,39 +78,44 @@ function effectiveNeedsReplyCutoff(now = new Date()) {
   return fourteenDaysAgo > shipFloor ? fourteenDaysAgo : shipFloor;
 }
 
-async function resolveSmsConversationIdsForPeer(db, {
+async function resolvePeerInboundTargets(db, {
   conversationIds = [],
   phone = null,
-  customerId = null,
+  readBefore,
   isTechnician = false,
 } = {}) {
   // Office-only triage: technicians have restricted billing/thread visibility
   // and must never auto-clear office inbox state or unread bells.
-  if (isTechnician) return [];
+  if (isTechnician) return { messageIds: [], conversationIds: [] };
 
-  const explicit = [...new Set((conversationIds || []).map(normalizeUuid).filter(Boolean))];
-  if (explicit.length) return explicit;
+  const explicitConvIds = [...new Set((conversationIds || []).map(normalizeUuid).filter(Boolean))];
+  const peerKey = phone ? phoneIdentityKey(phone) : '';
+  if (!peerKey) {
+    return { messageIds: [], conversationIds: explicitConvIds };
+  }
 
-  const custId = normalizeUuid(customerId);
-  const digits10 = normalizePhoneDigits10(phone);
-  if (!digits10 && !custId) return [];
+  // Scope reads strictly to inbound messages whose immutable canonical peer
+  // address matches the recipient (handles multi-contact customers and
+  // secondary contact numbers without clearing unrelated contacts on the account).
+  const legacyLink = canonicalSmsLegacyLinkSql({ messageAlias: 'm', conversationAlias: 'c' });
+  const projection = canonicalSmsAddressProjectionSql({
+    messageAlias: 'm', conversationAlias: 'c', customerAlias: 'cu', legacyAlias: 'legacy',
+  });
+  const rows = await db('messages as m')
+    .join('conversations as c', 'c.id', 'm.conversation_id')
+    .leftJoin('customers as cu', 'cu.id', 'c.customer_id')
+    .joinRaw(`LEFT JOIN LATERAL (${legacyLink}) legacy ON true`)
+    .where({ 'm.channel': 'sms', 'm.direction': 'inbound' })
+    .where('m.created_at', '<=', readBefore)
+    .whereRaw(`${projection.peerSql} = ?`, [peerKey])
+    .select('m.id', 'm.conversation_id', 'm.is_read');
 
-  // Prefer exact phone peer matching when phone is known so replying to one
-  // contact never clears another service contact on the same customer account.
-  const rows = await db('conversations')
-    .leftJoin('customers', 'customers.id', 'conversations.customer_id')
-    .where('conversations.channel', 'sms')
-    .where((b) => {
-      if (digits10) {
-        b.orWhereRaw("right(regexp_replace(coalesce(conversations.contact_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits10]);
-        b.orWhereRaw("right(regexp_replace(coalesce(customers.phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits10]);
-      } else if (custId) {
-        b.orWhere('conversations.customer_id', custId);
-      }
-    })
-    .distinct('conversations.id')
-    .pluck('conversations.id');
-  return rows.filter(Boolean);
+  const messageIds = rows.filter((r) => !r.is_read).map((r) => r.id).filter(Boolean);
+  const convIds = [...new Set([
+    ...explicitConvIds,
+    ...rows.map((r) => r.conversation_id).filter(Boolean),
+  ])];
+  return { messageIds, conversationIds: convIds };
 }
 
 /**
@@ -119,10 +124,10 @@ async function resolveSmsConversationIdsForPeer(db, {
  */
 async function clearThreadAfterHumanReply(opts = {}) {
   const {
-    source, conversationIds, phone, customerId, replyToCreatedAt,
+    source, conversationIds, phone, replyToCreatedAt,
     sendStartedAt, adminUserId, role, isTechnician, db, markInboundSmsRead,
   } = {
-    conversationIds: [], phone: null, customerId: null, replyToCreatedAt: null,
+    conversationIds: [], phone: null, replyToCreatedAt: null,
     sendStartedAt: new Date(), adminUserId: null, role: 'admin', isTechnician: false,
     db: defaultDb, markInboundSmsRead: defaultMarkInboundSmsRead,
     ...opts,
@@ -132,33 +137,40 @@ async function clearThreadAfterHumanReply(opts = {}) {
     return { cleared: false, reason: 'non_human_source', updated: 0, notificationsCleared: 0 };
   }
 
-  const targetIds = await resolveSmsConversationIdsForPeer(db, {
-    conversationIds, phone, customerId, isTechnician: isTechnician === true || role === 'technician',
+  const started = parseBoundaryDate(sendStartedAt, new Date());
+  const readBefore = inclusiveScreenBoundary(replyToCreatedAt, started);
+  const target = await resolvePeerInboundTargets(db, {
+    conversationIds, phone, readBefore, isTechnician: isTechnician === true || role === 'technician',
   });
-  if (!targetIds.length) {
+  if (!target.messageIds.length && !target.conversationIds.length) {
     return { cleared: false, reason: 'no_conversation', updated: 0, notificationsCleared: 0 };
   }
 
-  const started = parseBoundaryDate(sendStartedAt, new Date());
-  const readBefore = inclusiveScreenBoundary(replyToCreatedAt, started);
-  const readRes = await markInboundSmsRead({
-    conversationIds: targetIds,
-    readBefore,
-    adminUserId: normalizeUuid(adminUserId),
-    role,
-  });
+  const actorId = normalizeUuid(adminUserId);
+  let readRes = { updated: 0, notificationsCleared: 0 };
+  if (phone) {
+    if (target.messageIds.length) {
+      readRes = await markInboundSmsRead({ messageIds: target.messageIds, adminUserId: actorId, role });
+    }
+  } else if (target.conversationIds.length) {
+    readRes = await markInboundSmsRead({
+      conversationIds: target.conversationIds, readBefore, adminUserId: actorId, role,
+    });
+  }
 
   // Only clear pins that already existed when the send started so a concurrent
   // "Keep on top" tap during provider dispatch is preserved.
-  await db('conversations')
-    .whereIn('id', targetIds)
-    .whereNotNull('inbox_pinned_at')
-    .where('inbox_pinned_at', '<=', started)
-    .update({ inbox_pinned_at: null, updated_at: new Date() });
+  if (target.conversationIds.length) {
+    await db('conversations')
+      .whereIn('id', target.conversationIds)
+      .whereNotNull('inbox_pinned_at')
+      .where('inbox_pinned_at', '<=', started)
+      .update({ inbox_pinned_at: null, updated_at: new Date() });
+  }
 
   return {
     cleared: true,
-    conversationIds: targetIds,
+    conversationIds: target.conversationIds,
     readBefore: readBefore.toISOString(),
     updated: readRes?.updated || 0,
     notificationsCleared: readRes?.notificationsCleared || 0,

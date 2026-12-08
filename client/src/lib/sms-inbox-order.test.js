@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyMessageTriageFields,
   formatWaitTime,
   isThreadNeedsReply,
   partitionAndSortSmsThreads,
+  reconcileIncomingTriageFields,
 } from "./sms-inbox-order";
 
 const NOW = Date.parse("2026-12-09T18:00:00Z");
@@ -102,6 +104,28 @@ describe("sms-inbox-order", () => {
     expect(isThreadNeedsReply(reactionOnly, { nowMs: NOW })).toBe(false);
     expect(isThreadNeedsReply(optOut, { nowMs: NOW })).toBe(false);
     expect(isThreadNeedsReply(preShipOld, { nowMs: NOW })).toBe(false);
+  });
+
+  it("does not promote an unread question closed by STOP or courtesy closer, and reconciles cleared pins", () => {
+    const stoppedUnread = makeThread({
+      unread: true,
+      unanswered: false,
+      messages: [
+        { direction: "inbound", messageType: "manual", createdAt: "2026-12-09T17:00:00Z", isRead: false },
+        { direction: "inbound", messageType: "opt_out", createdAt: "2026-12-09T17:10:00Z", isRead: false },
+      ],
+    });
+    expect(isThreadNeedsReply(stoppedUnread, { nowMs: NOW })).toBe(false);
+
+    const oldPinnedRow = { id: "m1", conversationId: "c1", inboxPinnedAt: "2026-12-09T15:00:00Z", inboxHandledAt: null };
+    const freshClearedRow = { id: "m2", conversationId: "c1", inboxPinnedAt: null, inboxHandledAt: null };
+    const reconciled = reconcileIncomingTriageFields([freshClearedRow, oldPinnedRow], [freshClearedRow]);
+    expect(reconciled.every((m) => m.inboxPinnedAt === null)).toBe(true);
+
+    const thread = { inboxPinnedAt: null, inboxHandledAt: null };
+    applyMessageTriageFields(thread, oldPinnedRow);
+    applyMessageTriageFields(thread, freshClearedRow);
+    expect(thread.inboxPinnedAt).toBeNull();
   });
 
   it("formats wait times cleanly", () => {
