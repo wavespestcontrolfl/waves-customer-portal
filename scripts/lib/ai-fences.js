@@ -197,14 +197,20 @@ function parseNumstatZ(raw) {
   return out;
 }
 const parseAcceptedGodFiles = (raw) => new Set(String(raw || '').split(',').map((p) => p.trim().split(':')[0].trim().replace(/^\.\//, '')).filter(Boolean));
-function extractPrBodyOverride(body, key) {
-  if (!body || !key) return '';
+function extractOverrideFromText(text, key) {
+  if (!text || !key) return '';
   const values = [];
-  let inFence = false;
-  const rx = new RegExp(`^\\s*(?:[-*]\\s+)?\`?${key}=([^\`\\r\\n]+)\`?\\s*$`);
-  for (const line of String(body).split(/\r?\n/)) {
-    if (/^\s*```/.test(line)) { inFence = !inFence; continue; }
-    if (inFence) continue;
+  let fenceChar = '';
+  let fenceLen = 0;
+  const rx = new RegExp(`^\\s*(?:[-*]\\s+)?\`?${key}\\s*[:=]\\s*([^\`\\r\\n]+)\`?\\s*$`);
+  for (const line of String(text).split(/\r?\n/)) {
+    if (fenceChar) {
+      const close = line.match(new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`));
+      if (close) { fenceChar = ''; fenceLen = 0; }
+      continue;
+    }
+    const open = line.match(/^\s*(`{3,}|~{3,})/);
+    if (open) { fenceChar = open[1][0]; fenceLen = open[1].length; continue; }
     const m = line.match(rx);
     if (!m) continue;
     const val = m[1].trim().replace(/^["']|["']$/g, '').trim();
@@ -267,4 +273,4 @@ function reportStaleAiFenceBaseline(baseline, scannedCounts) {
   }
   return violations;
 }
-module.exports = { AI_FENCE_BASELINE_REL, AI_FENCE_BASELINE_PATH, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, parseCodeAst, checkCronSchedulesInSource, checkInternalsExportInSource, loadAiFenceBaseline, reportAiFenceViolations, reportStaleAiFenceBaseline, checkAiFenceBaselineGrowth, isProdCodePath, countLines, parseNumstatZ, parseAcceptedGodFiles, extractPrBodyOverride, evaluateGodFileGrowth };
+module.exports = { AI_FENCE_BASELINE_REL, AI_FENCE_BASELINE_PATH, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, parseCodeAst, checkCronSchedulesInSource, checkInternalsExportInSource, loadAiFenceBaseline, reportAiFenceViolations, reportStaleAiFenceBaseline, checkAiFenceBaselineGrowth, isProdCodePath, countLines, parseNumstatZ, parseAcceptedGodFiles, extractOverrideFromText, evaluateGodFileGrowth };

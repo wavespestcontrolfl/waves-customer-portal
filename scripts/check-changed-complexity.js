@@ -43,7 +43,7 @@ const {
   baseScoreMap, duplicateKeys, assertParsed, classifyViolations, countAnonymous, formatViolation,
   parseAcceptedList, isAcceptedViolation, exceedsLegacyBlockFloor,
 } = require('./lib/changed-complexity');
-const { extractPrBodyOverride } = require('./lib/ai-fences');
+const { extractOverrideFromText } = require('./lib/ai-fences');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
@@ -53,7 +53,7 @@ function parseArgs(argv, env = process.env) {
     head: 'HEAD',
     strict: false,
     block: false,
-    acceptedRaw: env.COMPLEXITY_ACCEPTED || extractPrBodyOverride(env.PR_BODY, 'COMPLEXITY_ACCEPTED'),
+    acceptedRaw: env.COMPLEXITY_ACCEPTED || '',
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -71,6 +71,15 @@ function parseArgs(argv, env = process.env) {
 
 function git(args) {
   return execFileSync('git', args, { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function resolveAcceptedRaw(opts, mergeBase) {
+  if (opts.acceptedRaw) return opts.acceptedRaw;
+  try {
+    return extractOverrideFromText(git(['log', '--format=%B', `${mergeBase}..${opts.head}`]), 'COMPLEXITY_ACCEPTED');
+  } catch {
+    return '';
+  }
 }
 
 // Records every function's full span, name and owner, so a complexity message
@@ -182,7 +191,7 @@ async function main() {
 
   return report(fails, warns, linted, opts.strict, {
     block: opts.block,
-    acceptedRaw: opts.acceptedRaw,
+    acceptedRaw: resolveAcceptedRaw(opts, mergeBase),
   });
 }
 
