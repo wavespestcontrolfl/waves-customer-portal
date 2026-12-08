@@ -526,6 +526,7 @@ async function notifyOnHighIssues(composed, todayEt, raiseAlertFn) {
         link: '/admin/dispatch',
       },
       {
+        bell: true,
         detail: composed.text,
         dedupeKey: `auto-dispatch-audit-issues:${todayEt}`,
       },
@@ -624,5 +625,6 @@ module.exports = {
     sumNetDriveMinutes,
     isApprovedSharedOverlap,
     loadNightAuditData,
+    notifyOnHighIssues,
   },
 };
