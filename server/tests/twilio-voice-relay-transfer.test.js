@@ -9,7 +9,7 @@ jest.mock('../services/twilio-failure-alerts', () => ({ alertTwilioFailure: jest
 jest.mock('../services/conversations', () => ({ recordTouchpoint: jest.fn(), syncVoiceMessageForCall: jest.fn() }));
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/voice-agent/relay-server', () => ({ isRelayAttached: jest.fn(() => true) }));
-jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => true) }));
+jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => true), staffForwardInternalCallerIdLive: jest.fn(() => false) }));
 jest.mock('../services/call-recording-processor', () => ({ recoverRecordingForCall: jest.fn() }));
 jest.mock('../services/call-routing-config', () => ({ getCallRoutingConfig: jest.fn(async () => ({ agentEndpoint: '' })) }));
 jest.mock('../services/voice-route-decision', () => ({ decideVoiceRoute: jest.fn(() => ({ action: 'agent', reason: 'test' })) }));

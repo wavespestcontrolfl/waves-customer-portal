@@ -6,7 +6,7 @@
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../models/db', () => jest.fn());
-jest.mock('../config/feature-gates', () => ({ callConferencePathMode: jest.fn(() => 'off') }));
+jest.mock('../config/feature-gates', () => ({ callConferencePathMode: jest.fn(() => 'off'), staffForwardInternalCallerIdLive: jest.fn(() => false) }));
 jest.mock('../services/call-hold', () => ({ staffLeft: jest.fn(), endTransfer: jest.fn() }));
 
 const mockTw = { api: null };
