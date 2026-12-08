@@ -173,9 +173,11 @@ export function applyMessageTriageFields(thread, m) {
 }
 
 function messagePeerKey(m) {
-  const raw = m?.direction === "outbound" ? m?.to : m?.from;
-  const digits = String(raw || "").replace(/\D/g, "");
-  return digits.length >= 10 ? digits.slice(-10) : digits;
+  const raw = String((m?.direction === "outbound" ? m?.to : m?.from) || "").trim();
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return "";
+  const isNanp = /^1\d{10}$/.test(digits) || (!raw.startsWith("+") && digits.length === 10);
+  return isNanp ? digits.slice(-10) : `+${digits}`;
 }
 
 // When refreshed rows arrive for a conversation, propagate their authoritative
