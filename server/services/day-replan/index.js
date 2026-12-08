@@ -408,8 +408,16 @@ function hasOtherTechSameCustomer(row, ctx) {
     && (other.technician_id == null ? null : String(other.technician_id)) !== tech);
 }
 
+function reminderOrPromiseLockReason(row, ctx) {
+  if (!startsMoreThanLockAway(row, ctx.dateStr, ctx.now)) return 'within_24h';
+  if (ctx.sent24.has(row.id)) return 'reminder_24h_sent';
+  if (ctx.reminder24hOff?.has(row.id)) return 'reminder_24h_off';
+  if (ctx.manualSmsLocked?.has(row.id)) return 'manual_sms_time_promise';
+  return ctx.toldLock === true ? toldLockReason(row, ctx) : null;
+}
+
 function fixedReason(row, ctx) {
-  const { dateStr, now, visitCounts, customerCounts, sent24 } = ctx;
+  const { visitCounts, customerCounts } = ctx;
   if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
   if (row.reservation_expires_at) return 'hold';
   if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
@@ -422,15 +430,7 @@ function fixedReason(row, ctx) {
   } else if (row.customer_id != null && customerCounts && customerCounts.get(row.customer_id) > 1) {
     return 'same_customer';
   }
-  if (!startsMoreThanLockAway(row, dateStr, now)) return 'within_24h';
-  if (sent24.has(row.id)) return 'reminder_24h_sent';
-  // The 24-hour reminder carries the new hour; when it will not go out, nothing tells the customer. A context without
-  // this fact (a caller that never loaded it) skips the check.
-  if (ctx.reminder24hOff && ctx.reminder24hOff.has(row.id)) return 'reminder_24h_off';
-  // A staff-authored manual text promising a time on this date stays fixed ($0 deterministic guard).
-  if (ctx.manualSmsLocked && ctx.manualSmsLocked.has(row.id)) return 'manual_sms_time_promise';
-  // A context without the told-lock facts (booking-make-room's quick screen) skips these reasons.
-  return ctx.toldLock === true ? toldLockReason(row, ctx) : null;
+  return reminderOrPromiseLockReason(row, ctx);
 }
 
 /** Hours a row's booked window covers (window_start up to window_end, else start + estimate, else 60 min), at least one. */

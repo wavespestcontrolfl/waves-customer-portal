@@ -403,6 +403,12 @@ function betterPlan(ctx, candidate, best) {
 }
 
 /** Every order, depth first. A prefix is pruned when it is infeasible or already drives more than the best plan. */
+function searchDriveCap(ctx, best) {
+  if (ctx.overlapLimit != null) return ctx.overlapLimit;
+  if (ctx.packLimit != null) return ctx.packLimit;
+  return best ? best.driveMin : Infinity;
+}
+
 function exhaustiveSearch(ctx) {
   let best = null;
   let bestOverlaps = Infinity;
@@ -410,24 +416,22 @@ function exhaustiveSearch(ctx) {
   const order = [];
   const slots = new Array(ctx.n);
   const taken = new Array(ctx.n).fill(false);
+  const recordBest = (plan) => {
+    best = plan;
+    if (ctx.overlapLimit == null) return;
+    bestOverlaps = countIllegalOverlaps(ctx.stops, plan.slots, ctx.opts.maxPerHour);
+    bestChanged = changedCount(ctx, plan);
+  };
   const visit = (state, changedSoFar) => {
     if (order.length === ctx.n) {
       const plan = finish(ctx, state, order, slots);
-      if (plan && betterPlan(ctx, plan, best)) {
-        best = plan;
-        if (ctx.overlapLimit != null) {
-          bestOverlaps = countIllegalOverlaps(ctx.stops, plan.slots, ctx.opts.maxPerHour);
-          bestChanged = changedCount(ctx, plan);
-        }
-      }
+      if (plan && betterPlan(ctx, plan, best)) recordBest(plan);
       return;
     }
+    const cap = searchDriveCap(ctx, best);
     for (let idx = 0; idx < ctx.n; idx += 1) {
       if (taken[idx]) continue;
       const next = step(ctx, state, idx);
-      // Overlap/pack modes prune at their drive ceiling; overlap mode also prunes branches
-      // that already exceed the fewest-changed 0-overlap plan found so far.
-      const cap = ctx.overlapLimit != null ? ctx.overlapLimit : (ctx.packLimit != null ? ctx.packLimit : (best ? best.driveMin : Infinity));
       if (!next || next.drive > cap) continue;
       const nextChanged = changedSoFar + (next.slot !== ctx.stops[idx].slotStartMin ? 1 : 0);
       if (ctx.overlapLimit != null && bestOverlaps === 0 && nextChanged > bestChanged) continue;
@@ -632,34 +636,29 @@ function computeOverlapMaxEndMin(currentEndMin, { overlapClearMaxExtraEndMin, cl
   return returnByMin != null ? Math.min(bounded, returnByMin) : bounded;
 }
 
+function clearsOverlapWithinBounds({
+  current, planned, currentOverlaps, plannedOverlaps,
+  overlapClearAllowanceMin, overlapClearMaxExtraEndMin, closeMin, returnByMin,
+}) {
+  if (overlapClearAllowanceMin == null || currentOverlaps <= 0 || plannedOverlaps >= currentOverlaps) return false;
+  if (planned.driveMin > current.driveMin + overlapClearAllowanceMin) return false;
+  const maxEndMin = computeOverlapMaxEndMin(current.endMin, { overlapClearMaxExtraEndMin, closeMin, returnByMin });
+  return planned.endMin <= maxEndMin;
+}
+
 /**
  * Shared acceptance rule for both the pure planner and appSimCheck:
  * 1) Normal drive floor passes first (keeps existing 'accepted' reason whenever >= minSavingMin).
- * 2) When overlap-clear mode is active and current has illegal overlaps, accepts with
- *    'overlap_cleared' if the plan strictly reduces illegal overlaps within the extra-drive
- *    and end-time caps.
+ * 2) Otherwise accepts 'overlap_cleared' when overlap-clear mode strictly reduces illegal overlaps
+ *    within the extra-drive (+15 min) and end-time (+60 min, capped by close/return) bounds.
  */
-function evaluateVerdict({
-  current, planned, minSavingMin, currentOverlaps = 0, plannedOverlaps = 0,
-  overlapClearAllowanceMin = null, overlapClearMaxExtraEndMin = null, closeMin = null, returnByMin = null,
-}) {
+function evaluateVerdict(args) {
+  const { current, planned, minSavingMin } = args;
   if (!planned) return { accepted: false, reason: 'no_feasible_order' };
-  const savedMin = current.driveMin - planned.driveMin;
-  if (savedMin >= minSavingMin && planned.endMin <= current.endMin) {
+  if (current.driveMin - planned.driveMin >= minSavingMin && planned.endMin <= current.endMin) {
     return { accepted: true, reason: 'accepted' };
   }
-  const maxEndMin = overlapClearAllowanceMin != null
-    ? computeOverlapMaxEndMin(current.endMin, { overlapClearMaxExtraEndMin, closeMin, returnByMin })
-    : null;
-  if (
-    overlapClearAllowanceMin != null
-    && currentOverlaps > 0
-    && plannedOverlaps < currentOverlaps
-    && planned.driveMin <= current.driveMin + overlapClearAllowanceMin
-    && (maxEndMin == null || planned.endMin <= maxEndMin)
-  ) {
-    return { accepted: true, reason: 'overlap_cleared' };
-  }
+  if (clearsOverlapWithinBounds(args)) return { accepted: true, reason: 'overlap_cleared' };
   return { accepted: false, reason: 'saving_below_floor' };
 }
 

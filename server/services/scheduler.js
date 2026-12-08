@@ -822,6 +822,22 @@ function nightPassLockOptions() {
   return { recordHealth: false, waitForLockMs: NIGHT_PASS_LOCK_WAIT_MS };
 }
 
+async function triggerNightlyAuditEmail(isCatchUpTick) {
+  const { isEnabled } = require('../config/feature-gates');
+  if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
+  try {
+    await runExclusive('auto-dispatch-audit-email', async () => {
+      const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
+      const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+      if (res && (res.skipped === 'query_failed' || res.error === true)) {
+        throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+      }
+    });
+  } catch (err) {
+    logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -2353,21 +2369,6 @@ function initScheduledJobs() {
   // (services/day-replan/apply.js). Nested inside the 4:10 writer lock
   // so it never overlaps a night writer. Gate off: returns before any read.
   // =========================================================================
-  async function triggerNightlyAuditEmail(isCatchUpTick) {
-    if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
-    try {
-      await runExclusive('auto-dispatch-audit-email', async () => {
-        const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
-        const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
-        if (res && (res.skipped === 'query_failed' || res.error === true)) {
-          throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
-        }
-      });
-    } catch (err) {
-      logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
-    }
-  }
-
   cron.schedule('40 4 * * *', async () => {
     // Call-time read so a Railway var flip takes effect on the next tick.
     if (require('../config/feature-gates').dayReplanMode() === 'off') {

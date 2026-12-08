@@ -241,6 +241,19 @@ async function preloadRecheckSets(trx, deps, { moveIds, dateStr }) {
   return out;
 }
 
+async function resolveRecheckSent24(trx, deps, id, preloaded) {
+  if (preloaded) return preloaded;
+  if (typeof deps.loadReminder24hSent === 'function') return deps.loadReminder24hSent(trx, [id]);
+  const reminder = await trx('appointment_reminders').where({ scheduled_service_id: id }).first('reminder_24h_sent');
+  return new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []);
+}
+
+async function resolveRecheckManualSms(trx, deps, row, dateStr, preloaded) {
+  if (preloaded) return preloaded;
+  if (typeof deps.loadManualSmsTimePromiseIds === 'function') return deps.loadManualSmsTimePromiseIds(trx, [row], dateStr, deps.now());
+  return null;
+}
+
 /**
  * The visit, read inside its own move transaction, must still be movable under the rules the planner used.
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
@@ -264,17 +277,8 @@ async function recheckVisit(trx, deps, {
       .whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())').select('id', 'technician_id') : [];
   const otherTechSameCustomer = sameCustomerRows.some((other) => (other.technician_id == null ? null : String(other.technician_id))
     !== (row.technician_id == null ? null : String(row.technician_id)));
-  let sent24 = preloadedSent24;
-  if (!sent24) {
-    if (typeof deps.loadReminder24hSent === 'function') {
-      sent24 = await deps.loadReminder24hSent(trx, [id]);
-    } else {
-      const reminder = await trx('appointment_reminders').where({ scheduled_service_id: id }).first('reminder_24h_sent');
-      sent24 = new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []);
-    }
-  }
-  const manualSmsLocked = preloadedManualSms
-    || (typeof deps.loadManualSmsTimePromiseIds === 'function' ? await deps.loadManualSmsTimePromiseIds(trx, [row], dateStr, deps.now()) : null);
+  const sent24 = await resolveRecheckSent24(trx, deps, id, preloadedSent24);
+  const manualSmsLocked = await resolveRecheckManualSms(trx, deps, row, dateStr, preloadedManualSms);
   const ctx = {
     dateStr,
     now: deps.now(),
