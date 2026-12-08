@@ -8,7 +8,7 @@
 // - quickAmountsForUnit: unit-appropriate 1-tap preset amounts (zero keypad typing)
 import React, { useEffect, useRef, useState } from 'react';
 import { formatETDateOnly } from '../../lib/timezone';
-import { wrapUpComposerSummary } from '../../lib/visit-followup-composer';
+import { wrapUpComposerSummary, wrapUpExpandLabel } from '../../lib/visit-followup-composer';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import FastCompleteWrapUp from './FastCompleteWrapUp';
 import { Chip } from './FastCompleteParts';
@@ -526,7 +526,7 @@ export function CollapsibleWrapUp({ wrapUp, enabled = true }) {
         <span className="tech-visit-muted">{summary}</span>
       </div>
       <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded="false" onClick={() => setOpen(true)}>
-        {composerMeta?.enabled ? 'Follow-up & wrap-up' : 'Edit wrap-up'}
+        {wrapUpExpandLabel(composerMeta)}
       </Button>
     </section>
   );

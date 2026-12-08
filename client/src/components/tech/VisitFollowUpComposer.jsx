@@ -3,6 +3,7 @@ import {
   MAX_FOLLOWUP_DAYS,
   MAX_PENDING_FOLLOWUPS,
   checkComposerText,
+  composerReplacesReviewTiming,
   normalizeRestoredFollowups,
   parseDelayDaysInput,
   previewSendDayET,
@@ -230,5 +231,38 @@ export default function VisitFollowUpComposer({ meta, state, willReview, oneTime
         </div>
       )}
     </div>
+  );
+}
+
+export function CompletionReviewTimingSlot({
+  willReview, oneTimeRecapOnly, panelIsAdmin, composerMeta, composerState, backfillQuietCloseout,
+  reviewTiming, setReviewTiming, reviewCustomAt, setReviewCustomAt, reviewTimingOptions,
+  reviewTimingHintText, isMobile, inputStyle, hintStyle, margin, maxCustomAt,
+}) {
+  const showLegacy = willReview && !oneTimeRecapOnly && !composerReplacesReviewTiming(panelIsAdmin ? composerMeta : null);
+  return (
+    <>
+      {showLegacy && (
+        <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 8, margin }}>
+          <select value={reviewTiming} onChange={(e) => setReviewTiming(e.target.value)} style={inputStyle}>
+            {reviewTimingOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          {reviewTiming === 'custom' ? (
+            <input type="datetime-local" value={reviewCustomAt} max={maxCustomAt} onChange={(e) => setReviewCustomAt(e.target.value)} style={inputStyle} />
+          ) : <div />}
+          <div style={hintStyle}>{reviewTimingHintText}</div>
+        </div>
+      )}
+      {panelIsAdmin && (
+        <VisitFollowUpComposer
+          meta={composerMeta}
+          state={composerState}
+          willReview={willReview}
+          oneTimeRecapOnly={oneTimeRecapOnly}
+          allowFollowups={!backfillQuietCloseout}
+          reviewHint={reviewTimingHintText}
+        />
+      )}
+    </>
   );
 }

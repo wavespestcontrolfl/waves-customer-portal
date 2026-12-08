@@ -30,19 +30,18 @@ import {
   REENTRY_MAX,
   SPOT_FLAG_CHOICES,
   SPOT_FLAG_NOTE_MAX,
-  adjustedTimeProblem,
   customTimeProblem,
   exclusionQuoteHref,
   isVisit1RodentTrapping,
   previewRecheckWanted,
-  reviewTimeMissingProblem,
   wrapUpBilling,
+  wrapUpEarlyProblem,
   wrapUpFields,
 } from '../../lib/fast-complete-wrap-up';
 import { NEXT_VISIT_NOTE_MAX } from '../../lib/completion-next-visit-note';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
 import { useNextVisit, useReentrySteppers, useReviewPreview } from '../../hooks/useWrapUpReads';
-import { composerHasCustomReviewDays, composerReplacesReviewTiming, visitComposerProblem } from '../../lib/visit-followup-composer';
+import { composerReplacesReviewTiming } from '../../lib/visit-followup-composer';
 import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFollowUpComposer';
 import { TimeOnSite } from './FastCompleteParts';
 import { Button, Checkbox, Input, Select } from '../ui';
@@ -89,7 +88,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
   const askable = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: concern });
-  const review = useReviewPreview({ enabled, willReview: askable, firstAskOpen: !concern, serviceId: service?.id, serviceType: service?.serviceType, requestRef });
+  const review = useReviewPreview({ enabled, isAdmin, willReview: askable, firstAskOpen: !concern, serviceId: service?.id, serviceType: service?.serviceType, requestRef });
   const suppression = completionReviewSuppressionReason({ customerConcernInteraction: customerConcern, alreadyReviewed: !!review.alreadyReviewed });
   const willReview = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: suppression });
   // A first ask stays on: a late verdict turns the box back on unless the one reason was confirmed.
@@ -103,18 +102,16 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   };
   const hint = completionReviewHint({ willReview, effectiveSendSms: choice.sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, reviewAwaitsPayment: billing.reviewAwaitsPayment, customerPhone: service?.customerPhone }).text;
 
-  const composerMeta = isAdmin ? review.composerMeta : null;
-  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, followups: composer.followups };
+  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, followups: composer.followups };
   const latest = useRef(state);
   latest.current = state;
   useEffect(() => { setNotice(''); }, [choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.followups]);
 
-  // The submit-time guards of the full form, in its order: a problem is a words-only stop.
   const runCheck = async () => {
-    const early = adjustedTimeProblem(latest.current) || visitComposerProblem(latest.current) || reviewTimeMissingProblem(latest.current);
+    const early = wrapUpEarlyProblem(latest.current);
     if (early) return early;
     const schedulerStateKnown = typeof review.previewRef.current?.schedulerEnabled === 'boolean';
-    if (!composerHasCustomReviewDays(latest.current.composerMeta, latest.current.reviewDelayDays) && previewRecheckWanted({ ...latest.current, schedulerStateKnown })) {
+    if (previewRecheckWanted({ ...latest.current, schedulerStateKnown })) {
       const verdict = await review.recheck(latest.current.reviewTiming, { reportTextExpected: completionReportTextExpected({ effectiveSendSms: latest.current.sendSms, customerPhone: service?.customerPhone }) });
       if (verdict) return verdict.message;
     }
@@ -166,12 +163,9 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       // No pay-link row where the text carries no pay link.
       willInvoice: billing.willInvoice && !noPayLink,
       spotFlagEnabled: spotFlagOn,
-      composerMeta,
-      composer,
+      composerMeta: review.composerMeta, composer,
       payerBanner: billing.payerBanner,
-      visit1TrappingPrompt: isVisit1RodentTrapping(service)
-        ? { href: exclusionQuoteHref(service), isAdmin }
-        : null,
+      visit1TrappingPrompt: isVisit1RodentTrapping(service) ? { href: exclusionQuoteHref(service), isAdmin } : null,
     },
   };
 }

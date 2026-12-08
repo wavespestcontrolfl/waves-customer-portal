@@ -61,7 +61,7 @@ export function useNextVisit({ enabled, customerId, requestRef }) {
 // `firstAskOpen`: the box is a choice (no suppression), so a first-ask verdict can matter while it is off.
 // `alreadyReviewed` (GATE_REVIEW_ALREADY_REVIEWED): the server's read that the customer is marked as already
 // reviewed ({ reviewedOn } or null). Once it says so, no review goes out, so the poll stops as for a box off.
-export function useReviewPreview({ enabled, willReview, firstAskOpen = true, serviceId, serviceType, requestRef }) {
+export function useReviewPreview({ enabled, isAdmin = false, willReview, firstAskOpen = true, serviceId, serviceType, requestRef }) {
   const [preview, setPreview] = useState(null);
   // First review ask: the server's read that this customer was never asked. Kept when the
   // preview is cleared (box off), since the box still needs its label and its reason then.
@@ -122,5 +122,5 @@ export function useReviewPreview({ enabled, willReview, firstAskOpen = true, ser
     if (verdict?.dropShown) setPreview(null);
     return verdict;
   };
-  return { preview, previewRef, recheck, firstAsk, alreadyReviewed, optOutReasons, composerMeta };
+  return { preview, previewRef, recheck, firstAsk, alreadyReviewed, optOutReasons, composerMeta: isAdmin ? composerMeta : null };
 }

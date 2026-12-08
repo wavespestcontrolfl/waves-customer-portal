@@ -14,7 +14,7 @@ import {
 } from './completion-review-timing';
 import { completionInvoicePrediction } from './completion-invoice-prediction';
 import { nextVisitNoteFields } from './completion-next-visit-note';
-import { visitComposerBodyFields } from './visit-followup-composer';
+import { composerHasCustomReviewDays, visitComposerBodyFields, visitComposerProblem } from './visit-followup-composer';
 
 export const REENTRY_MAX = 1440;
 export const SPOT_FLAG_NOTE_MAX = 300;
@@ -130,10 +130,16 @@ export function customTimeProblem({ willReview, reviewTiming, reviewCustomAt }) 
   return willReview && reviewTiming === 'custom' ? customReviewTimeProblem(reviewCustomAt) : null;
 }
 
+export function wrapUpEarlyProblem(state) {
+  return adjustedTimeProblem(state) || visitComposerProblem(state) || reviewTimeMissingProblem(state);
+}
+
 // "Automatic" is a server decision bucketed by time of day, so it is read again at submit. Every
 // other timing is read again only while the scheduler's state is unknown, so a submit never
 // silently accepts an ask that may never send.
-export const previewRecheckWanted = ({ willReview, reviewTiming, schedulerStateKnown }) => willReview && (reviewTiming === REVIEW_TIMING_DEFAULT || !schedulerStateKnown);
+export const previewRecheckWanted = ({ willReview, reviewTiming, schedulerStateKnown, composerMeta, reviewDelayDays }) => (
+  willReview && !composerHasCustomReviewDays(composerMeta, reviewDelayDays) && (reviewTiming === REVIEW_TIMING_DEFAULT || !schedulerStateKnown)
+);
 
 const visitTrappingLabel = (s) => [
   s.serviceKey, s.service_key, s.completionProfile?.serviceKey, s.completionProfile?.findingsType,

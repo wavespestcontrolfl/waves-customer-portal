@@ -239,6 +239,38 @@ export function wrapUpComposerSummary(view) {
   return [noteAdded ? 'Note added' : '', fuCount > 0 ? `Follow-ups: ${fuCount}` : ''].filter(Boolean);
 }
 
+export function wrapUpExpandLabel(composerMeta) {
+  return composerMeta?.enabled ? 'Follow-up & wrap-up' : 'Edit wrap-up';
+}
+
+export function composerSubmitReviewFields({ composerMeta, panelIsAdmin, willReview, oneTimeRecapOnly, backfillQuietCloseout, visitComposer, reviewTiming, selectedReviewDelayMinutes, selectedReviewScheduledFor, defaultTiming = 'auto' }) {
+  const activeMeta = panelIsAdmin ? composerMeta : null;
+  const ownsTiming = composerReplacesReviewTiming(activeMeta);
+  return {
+    reviewTiming: oneTimeRecapOnly ? 'now' : (ownsTiming ? defaultTiming : reviewTiming),
+    reviewDelayMinutes: ownsTiming ? undefined : selectedReviewDelayMinutes,
+    reviewScheduledFor: oneTimeRecapOnly || ownsTiming ? null : selectedReviewScheduledFor,
+    ...visitComposerBodyFields({ composerMeta: activeMeta, willReview, oneTimeRecapOnly, allowFollowups: !backfillQuietCloseout, ...visitComposer }),
+  };
+}
+
+export function composerSubmitPrecheck({ sideEffectsCommitted, panelIsAdmin, composerMeta, willReview, oneTimeRecapOnly, backfillQuietCloseout, visitComposer, reviewTiming, reviewCustomAt, customReviewTimeProblem }) {
+  if (sideEffectsCommitted) return null;
+  const activeMeta = panelIsAdmin ? composerMeta : null;
+  const composerErr = visitComposerProblem({ composerMeta: activeMeta, willReview, oneTimeRecapOnly, allowFollowups: !backfillQuietCloseout, ...visitComposer });
+  if (composerErr) return composerErr;
+  if (!oneTimeRecapOnly && !composerReplacesReviewTiming(activeMeta) && willReview && reviewTiming === 'custom') {
+    return customReviewTimeProblem(reviewCustomAt);
+  }
+  return null;
+}
+
+export function restoreComposerTimingDraft(savedDraft, { composerOwnsReviewTiming, defaultTiming, normalizeReviewTiming, setReviewTiming, setReviewCustomAt, visitComposer }) {
+  setReviewTiming(composerOwnsReviewTiming ? defaultTiming : normalizeReviewTiming(savedDraft.reviewTiming));
+  setReviewCustomAt(composerOwnsReviewTiming ? '' : (savedDraft.reviewCustomAt || ''));
+  visitComposer.restore(savedDraft);
+}
+
 function validateFollowupRows({ rows, meta, delayedDay, now }) {
   const pending = meta.pendingFollowups || [];
   if (pending.length + rows.length > MAX_PENDING_FOLLOWUPS) {
