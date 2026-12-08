@@ -268,7 +268,9 @@ describe('sendMultiHourHoldSms', () => {
     expect(emailSuppressedFallback.sent).toBe(true);
   });
 
-  test('uses estimate_token_verified trust and transactional consent for customerless leads', async () => {
+  test('uses estimate_token_verified trust, estimate_followup purpose, and transactional consent for customerless leads', async () => {
+    const { PURPOSE_POLICY } = require('../services/messaging/policy');
+    const { validateRequiredIds, validateIdentityTrust } = require('../services/messaging/validators/identity');
     const sendCustomerMessage = jest.fn(async () => ({ sent: true }));
     const logger = makeLogger();
     await sendMultiHourHoldSms({
@@ -284,11 +286,16 @@ describe('sendMultiHourHoldSms', () => {
     });
     const call = sendCustomerMessage.mock.calls[0][0];
     expect(call.audience).toBe('lead');
+    expect(call.purpose).toBe('estimate_followup');
     expect(call.identityTrustLevel).toBe('estimate_token_verified');
     expect(call.consentBasis).toMatchObject({ status: 'transactional_allowed', source: 'estimate_token_acceptance' });
+    const policy = PURPOSE_POLICY[call.purpose];
+    expect(validateRequiredIds(call, policy)).toEqual({ ok: true });
+    expect(validateIdentityTrust(call, policy, null).ok).toBe(true);
   });
 
-  test('throws when sendCustomerMessage blocks or fails', async () => {
+  test('raises promised office alert before throwing when sole-channel SMS fails', async () => {
+    const raiseAdminAlert = jest.fn(async () => ({}));
     await expect(sendMultiHourHoldSms({
       estimate: { id: 'est-fixture-5' },
       customerId: 'cust-fixture-5',
@@ -299,8 +306,59 @@ describe('sendMultiHourHoldSms', () => {
       sendCustomerMessage: jest.fn(async () => ({ sent: false, blocked: true, code: 'OPTED_OUT' })),
       contactPhoneSmsTrust: jest.fn(async () => 'customer_verified'),
       logger: makeLogger(),
-      deps: makePrefsDeps('sms'),
+      deps: makePrefsDeps('sms', { raiseAdminAlert }),
     })).rejects.toThrow(/customer SMS blocked: OPTED_OUT/);
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(raiseAdminAlert.mock.calls[0][1]).toMatchObject({ promise: true, area: 'Estimates', doneWhen: 'visit_booked' });
+  });
+
+  test('rechecks authorization at providerBoundaryCheck and preserves queued status on uncertain timeout', async () => {
+    const logger = makeLogger();
+    const ledgerDb = makeEmailLedgerDb();
+    let allowCall = 0;
+    const sendOne = jest.fn(async ({ providerBoundaryCheck }) => {
+      if (providerBoundaryCheck) await providerBoundaryCheck({ database: ledgerDb });
+      return { messageId: 'sg-ok' };
+    });
+    const deps = makePrefsDeps('email', { recipients: ['revoked@example.test'], sendOne, db: ledgerDb });
+    deps.emailLib.activeSuppressionFor = jest.fn(async () => {
+      allowCall += 1;
+      return allowCall >= 2 ? { suppression_type: 'unsubscribe' } : null;
+    });
+    const revoked = await sendMultiHourHoldSms({
+      estimate: { id: 'est-revoke', customer_email: 'revoked@example.test' },
+      customerId: 'cust-revoke',
+      firstName: 'Pat',
+      serviceLabel: 'Termite Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger,
+      deps,
+    });
+    expect(revoked.sent).toBe(false);
+    expect([...ledgerDb.rows.values()][0].status).toBe('blocked');
+
+    // Uncertain timeout keeps ledger status='queued' so retries never double-send.
+    const timeoutDb = makeEmailLedgerDb();
+    const timeoutSendOne = jest.fn(async () => {
+      throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    });
+    const timedOut = await sendMultiHourHoldSms({
+      estimate: { id: 'est-timeout', customer_email: 'timeout@example.test' },
+      customerId: 'cust-timeout',
+      firstName: 'Sam',
+      serviceLabel: 'Termite Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger,
+      deps: makePrefsDeps('email', { recipients: ['timeout@example.test'], sendOne: timeoutSendOne, db: timeoutDb }),
+    });
+    expect(timedOut.sent).toBe(false);
+    expect([...timeoutDb.rows.values()][0].status).toBe('queued');
   });
 
   test('honors emailEnabled=false on phoneless customer, claims email_messages once, contains suppression errors PII-free, and uses raiseAdminAlert', async () => {
