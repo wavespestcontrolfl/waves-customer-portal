@@ -184,6 +184,11 @@ function buildSensitiveHoldResult(hold, ctx, currentInbound, targetEstimate) {
   };
 }
 
+function buildRichDraftDispatchPayload(deps, text) {
+  const lane = deps && deps.laneId ? { laneId: deps.laneId } : { laneId: 'sms_rich_ai_draft' };
+  return { ...lane, maxTokens: 500, jsonMode: true, system: buildSystemPrompt(), text };
+}
+
 async function draftRichSmsReply(ctx, deps) {
   const ownerContext = ctx.ownerContext || [];
   const sourcesUsed = ctx.sourcesUsed || [];
@@ -194,9 +199,7 @@ async function draftRichSmsReply(ctx, deps) {
   if (hold) return buildSensitiveHoldResult(hold, ctx, currentInbound, targetEstimate);
   const dispatch = (deps && deps.dispatchWithFallback) || dispatchWithFallback;
   const promptTail = ctx.inboundText ? `LATEST INBOUND MESSAGE TO ANSWER:\n"""\n${ctx.inboundText}\n"""` : 'No specific inbound message — write a brief, friendly check-in.';
-  const res = await dispatch(MODELS.TEXT_POLICIES.smsRichDraft, {
-    laneId: 'sms_rich_ai_draft', maxTokens: 500, jsonMode: true, system: buildSystemPrompt(), text: `${ctx.factsBlock}\n\n${promptTail}`,
-  });
+  const res = await dispatch(MODELS.TEXT_POLICIES.smsRichDraft, buildRichDraftDispatchPayload(deps, `${ctx.factsBlock}\n\n${promptTail}`));
   const { parsed, err } = parseDraftResponse(res);
   if (err) return { ok: false, error: err, ownerContext, sourcesUsed };
   const requestedServices = [...new Set([...parsed.extractedServices, ...extractMentionedServices(currentInbound)])];
@@ -204,7 +207,7 @@ async function draftRichSmsReply(ctx, deps) {
   const suggestedActions = buildSuggestedActions(ctx, { mismatchWarning, targetEstimate });
   const check = validateRichSmsDraft(parsed.draft, ctx, { mismatchWarning, targetEstimate });
   if (!check.ok) return { ok: false, error: 'Draft held by safety checks — write this reply manually.', violations: check.violations, ownerContext, mismatchWarning, suggestedActions, sourcesUsed };
-  return { ok: true, rich: true, draft: check.text, ownerContext, sensitiveHold: false, holdCategory: null, holdReason: null, mismatchWarning, suggestedActions, extractedServices: parsed.extractedServices, segments: check.seg.segmentCount, encoding: check.seg.encoding, sourcesUsed };
+  return { ok: true, rich: true, draft: check.text, ownerContext, sensitiveHold: false, holdCategory: null, holdReason: null, mismatchWarning, suggestedActions, extractedServices: parsed.extractedServices, segments: check.seg.segmentCount, encoding: check.seg.encoding, sourcesUsed, model: res.model || null };
 }
 
 async function handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, isTechnician }) {
