@@ -1268,10 +1268,10 @@ jobs:
       - name: AI code fences (god-file cap and shrink-only baseline)
         # Mirrors scripts/hooks/pre-push so --no-verify pushes cannot bypass
         # the god-file growth cap or shrink-only baseline. On direct pushes to
-        # main, checks baseline growth against github.event.before with
-        # --skip-god-file. Overrides live in immutable commit trailers
-        # (GOD_FILE_ACCEPTED=... / AI_FENCE_BASELINE_ACCEPTED=...) so editing
-        # a PR description cannot silently invalidate a green check.
+        # main, passes --remote "$BEFORE_SHA" alongside --base so baseline
+        # growth is checked against the actual previous tip even after a force
+        # push. Overrides live in immutable commit trailers so editing a PR
+        # description cannot silently invalidate a green check.
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
@@ -1280,13 +1280,19 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             node scripts/check-ai-fences.js --base "origin/${BASE_REF}" --head HEAD
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            node scripts/check-ai-fences.js --base "$BEFORE_SHA" --head HEAD --skip-god-file
+            node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file
           fi
       - name: Changed-function complexity gate
-        # Mirrors scripts/hooks/pre-push --block so --no-verify pushes cannot
-        # bypass the 15/3/80 (new) or 20/4 (legacy) complexity fences.
-        # Overrides live in immutable commit trailers (COMPLEXITY_ACCEPTED=...).
-        if: github.event_name == 'pull_request'
+        # Mirrors scripts/hooks/pre-push --block on both PRs and direct pushes
+        # to main so --no-verify pushes cannot bypass the 15/3/80 (new) or
+        # 20/4 (legacy) complexity fences. Overrides live in commit trailers.
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-        run: node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --block
+          fi

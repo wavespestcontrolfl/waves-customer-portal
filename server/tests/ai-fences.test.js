@@ -11,7 +11,7 @@ const {
   checkAiFenceBaselineGrowth,
   isProdCodePath,
   parseNumstatZ,
-  extractOverrideFromText,
+  extractCommitTrailerOverride,
   evaluateGodFileGrowth,
 } = require('../../scripts/lib/ai-fences');
 const { runAiFenceChecks } = require('../../scripts/check-ai-fences');
@@ -285,38 +285,49 @@ describe('scripts/lib/ai-fences', () => {
     });
   });
 
-  describe('extractOverrideFromText & CI gates wiring', () => {
-    test('extracts commit-trailer overrides while ignoring backtick, nested 4-backtick, and tilde fenced blocks', () => {
-      const text = [
-        'Summary of hotfix.',
-        '````markdown',
-        '```bash',
-        'GOD_FILE_ACCEPTED=server/routes/nested-example.js:example',
-        '```',
-        'GOD_FILE_ACCEPTED=server/routes/still-inside-4-ticks.js:example',
-        '````',
-        '~~~',
-        'COMPLEXITY_ACCEPTED=server/routes/tilde-example.js:fnIgnored',
-        '~~~',
-        '- `GOD_FILE_ACCEPTED: "server/routes/big.js:launch hotfix"`',
-        'COMPLEXITY_ACCEPTED=server/routes/a.js:fnA',
-        'COMPLEXITY_ACCEPTED: server/routes/b.js:fnB',
-        'AI_FENCE_BASELINE_ACCEPTED=',
+  describe('extractCommitTrailerOverride & CI gates wiring', () => {
+    test('reads overrides only from each commit trailing metadata block and ignores body prose, bullets, and indented examples', () => {
+      const commitWithProseOnly = [
+        'fix(fences): document override syntax',
+        '',
+        'AI_FENCE_BASELINE_ACCEPTED=must-not-fire-in-body',
+        '  GOD_FILE_ACCEPTED=server/routes/indented.js:ignored',
+        '- COMPLEXITY_ACCEPTED=server/routes/bullet.js:ignored',
+        '',
+        'Final paragraph is normal prose, not trailers.',
       ].join('\n');
 
-      expect(extractOverrideFromText(text, 'GOD_FILE_ACCEPTED')).toBe('server/routes/big.js:launch hotfix');
-      expect(extractOverrideFromText(text, 'COMPLEXITY_ACCEPTED')).toBe('server/routes/a.js:fnA,server/routes/b.js:fnB');
-      expect(extractOverrideFromText(text, 'AI_FENCE_BASELINE_ACCEPTED')).toBe('');
+      const commitWithTrailers = [
+        'hotfix(dispatch): patch launch edge case',
+        '',
+        'Body mentions AI_FENCE_BASELINE_ACCEPTED=ignored-in-body.',
+        '',
+        'GOD_FILE_ACCEPTED: "server/routes/big.js:launch hotfix"',
+        'COMPLEXITY_ACCEPTED=server/routes/a.js:fnA',
+        'Signed-off-by: Waves Bot <bot@waves.local>',
+      ].join('\n');
+
+      const secondCommitWithTrailer = [
+        'hotfix(dispatch): follow-up',
+        '',
+        'COMPLEXITY_ACCEPTED: server/routes/b.js:fnB',
+      ].join('\n');
+
+      const log = `${commitWithProseOnly}\0${commitWithTrailers}\0${secondCommitWithTrailer}\0`;
+      expect(extractCommitTrailerOverride(log, 'AI_FENCE_BASELINE_ACCEPTED')).toBe('');
+      expect(extractCommitTrailerOverride(log, 'GOD_FILE_ACCEPTED')).toBe('server/routes/big.js:launch hotfix');
+      expect(extractCommitTrailerOverride(log, 'COMPLEXITY_ACCEPTED')).toBe('server/routes/a.js:fnA,server/routes/b.js:fnB');
     });
 
-    test('tests.yml gates job runs AI code fences (PR + main push) and changed-function complexity gate', () => {
+    test('tests.yml gates job runs AI code fences and complexity gate on both PRs and direct pushes to main', () => {
       const yml = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/tests.yml'), 'utf8');
       const gatesIdx = yml.indexOf('\n  gates:\n');
       expect(gatesIdx).toBeGreaterThan(-1);
       const gatesBlock = yml.slice(gatesIdx);
       expect(gatesBlock).toContain('node scripts/check-ai-fences.js --base "origin/${BASE_REF}" --head HEAD');
-      expect(gatesBlock).toContain('node scripts/check-ai-fences.js --base "$BEFORE_SHA" --head HEAD --skip-god-file');
+      expect(gatesBlock).toContain('node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file');
       expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block');
+      expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --block');
     });
   });
 });

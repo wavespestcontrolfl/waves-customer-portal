@@ -43,7 +43,7 @@ const {
   baseScoreMap, duplicateKeys, assertParsed, classifyViolations, countAnonymous, formatViolation,
   parseAcceptedList, isAcceptedViolation, exceedsLegacyBlockFloor,
 } = require('./lib/changed-complexity');
-const { extractOverrideFromText } = require('./lib/ai-fences');
+const { extractCommitTrailerOverride } = require('./lib/ai-fences');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
@@ -76,7 +76,7 @@ function git(args) {
 function resolveAcceptedRaw(opts, mergeBase) {
   if (opts.acceptedRaw) return opts.acceptedRaw;
   try {
-    return extractOverrideFromText(git(['log', '--format=%B', `${mergeBase}..${opts.head}`]), 'COMPLEXITY_ACCEPTED');
+    return extractCommitTrailerOverride(git(['log', '--format=%B%x00', `${mergeBase}..${opts.head}`]), 'COMPLEXITY_ACCEPTED');
   } catch {
     return '';
   }

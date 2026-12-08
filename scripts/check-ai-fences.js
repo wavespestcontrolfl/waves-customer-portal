@@ -2,7 +2,7 @@
 'use strict';
 // Pre-push AI code fences: god-file growth cap + shrink-only baseline (owner 2026-12-06).
 const { execFileSync } = require('child_process');
-const { AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, countLines, parseNumstatZ, extractOverrideFromText, evaluateGodFileGrowth, checkAiFenceBaselineGrowth } = require('./lib/ai-fences');
+const { AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, countLines, parseNumstatZ, extractCommitTrailerOverride, evaluateGodFileGrowth, checkAiFenceBaselineGrowth } = require('./lib/ai-fences');
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 const gitStrict = (cwd, args, env) => execFileSync('git', args, { cwd, ...GIT_OPTS, ...(env ? { env } : {}) });
@@ -42,14 +42,14 @@ function checkGodFileDiff(cwd, mergeBase, headRef, opts, env) {
 
 function readCommitLog(cwd, baseRef, headRef, env) {
   if (!baseRef || !headRef) return '';
-  return gitProbe(cwd, ['log', '--format=%B', `${baseRef}..${headRef}`], env) || '';
+  return gitProbe(cwd, ['log', '--format=%B%x00', `${baseRef}..${headRef}`], env) || '';
 }
 
 function resolveOverrides(cwd, mergeBase, headRef, opts, env) {
   const log = readCommitLog(cwd, mergeBase, headRef, env);
   return {
-    godAcceptedRaw: opts.godAcceptedRaw || extractOverrideFromText(log, 'GOD_FILE_ACCEPTED'),
-    baselineAccepted: Boolean(opts.baselineAccepted || extractOverrideFromText(log, 'AI_FENCE_BASELINE_ACCEPTED')),
+    godAcceptedRaw: opts.godAcceptedRaw || extractCommitTrailerOverride(log, 'GOD_FILE_ACCEPTED'),
+    baselineAccepted: Boolean(opts.baselineAccepted || extractCommitTrailerOverride(log, 'AI_FENCE_BASELINE_ACCEPTED')),
   };
 }
 
