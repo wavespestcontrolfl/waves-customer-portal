@@ -77,7 +77,7 @@ describe('ceo-brief service and route', () => {
             { id: 10, visit_id: 'v1', customer_id: 'cust-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-11-30', estimated_price: 117 },
             { id: 11, visit_id: 'v1', customer_id: 'cust-1', service_type: 'Pest & Rodent Control', scheduled_date: '2026-11-30', estimated_price: 117 }, // same visit_id -> 1 stop
             { id: 12, visit_id: 'v2', customer_id: 'cust-2', service_type: 'Mosquito Barrier Treatment', scheduled_date: '2026-12-01', estimated_price: 99 },
-            { id: 13, visit_id: 'v3', customer_id: 'cust-3', service_type: 'Monthly Lawn Care Service', scheduled_date: '2026-12-02', estimated_price: 90 }, // excluded lawn
+            { id: 13, visit_id: 'v3', customer_id: 'cust-3', service_type: 'Monthly Lawn Care Service', scheduled_date: '2026-12-02', estimated_price: 90 }, // counted under all-services ruling
             { id: 14, visit_id: 'v4', customer_id: 'cust-4', service_type: 'Pest Control Re-Service', scheduled_date: '2026-12-02', estimated_price: 0 }, // excluded always free
             { id: 16, visit_id: 'v6', customer_id: 'cust-6', service_type: 'Waves Assessment', scheduled_date: '2026-12-02', estimated_price: 0 }, // excluded unpriced consultation
             { id: 15, visit_id: 'v5', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-03', estimated_price: 120 }, // excluded test
@@ -173,8 +173,8 @@ describe('ceo-brief service and route', () => {
     expect(notifSpy.whereNull).toContainEqual(['done_at']);
     expect(notifSpy.whereRaw).toContainEqual(["COALESCE(metadata->>'feed', '') <> 'activity'"]);
 
-    expect(brief.techNumber2.monThuPestStops).toBe(2);
-    expect(brief.techNumber2.gapToTarget).toBe(46);
+    expect(brief.techNumber2.monThuPestStops).toBe(3);
+    expect(brief.techNumber2.gapToTarget).toBe(45);
 
     const thankYou = brief.graduationScoreboard.find((g) => g.intent === 'THANK_YOU');
     const judgeBlocked = brief.graduationScoreboard.find((g) => g.intent === 'JUDGE_BLOCKED');

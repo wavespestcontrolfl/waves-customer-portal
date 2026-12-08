@@ -689,6 +689,8 @@ const ACCEPTED_TERMITE_HOLD_DAYS = 60;
 function isTermiteEstimateRow(row) {
   if (!row) return false;
   if (TERMITE_QUOTE_RE.test(String(row.service_interest || ''))) return true;
+  const { isTermiteTreatmentEstimate, isWdoInspectionEstimate } = require('./wdo-positive-finding-alert');
+  if (isTermiteTreatmentEstimate(row) || isWdoInspectionEstimate(row)) return true;
   const data = typeof row.estimate_data === 'string'
     ? (() => { try { return JSON.parse(row.estimate_data); } catch { return null; } })()
     : row.estimate_data;
@@ -709,8 +711,11 @@ async function recentOrAcceptedTermiteEstimate(database, { customerId, jobId, no
     .whereIn('status', ['accepted', 'sent', 'viewed', 'expired'])
     .where((q) => q
       .where((acc) => acc.where('status', 'accepted').where((w) => w.whereNull('accepted_at').orWhere('accepted_at', '>=', acceptedCutoff)))
-      .orWhere((recent) => recent.whereIn('status', ['sent', 'viewed', 'expired']).whereNotNull('sent_at').where('sent_at', '>=', recentCutoff)))
-    .select('id', 'status', 'service_interest', 'estimate_data');
+      .orWhere((recent) => recent.whereIn('status', ['sent', 'viewed', 'expired']).where((dt) => dt
+        .where('expires_at', '>=', recentCutoff)
+        .orWhere((noExp) => noExp.whereNull('expires_at').whereNotNull('sent_at').where('sent_at', '>=', recentCutoff))
+        .orWhere('sent_at', '>=', recentCutoff))))
+    .select('id', 'status', 'service_interest', 'estimate_data', 'pricing_authority');
   return (rows || []).some((row) => isTermiteEstimateRow(row) && planOfferOf(row.estimate_data)?.jobId !== String(jobId));
 }
 
@@ -1458,7 +1463,9 @@ async function closeOrRefreshOfficeItem(row, { today, now, deps, episodes }) {
     const quoted = await deps.db('estimates').where({ customer_id: meta.customerId })
       .where('created_at', '>', row.created_at).first('id');
     if (quoted) done = 'The customer has a new estimate';
-    else done = await officeItemWithdrawn(meta, { now, deps });
+    else if (await recentOrAcceptedTermiteEstimate(deps.db, { customerId: meta.customerId, jobId: meta.jobId, now })) {
+      done = 'The customer has an active or accepted termite estimate';
+    } else done = await officeItemWithdrawn(meta, { now, deps });
   }
   if (done) await episodes.closeAdminAlertKeys(deps.db, [meta.dedupeKey], 'plan_offer_quoted', { now, resolution: done });
   // An item that stays open shows the offer's current terms: a moved offer day rewrites its text and last day
@@ -1491,7 +1498,7 @@ const REMINDER_WINDOW = Object.freeze({ first: 21, last: 27 });
 const REMINDER_CATEGORY = 'onetime_plan_offer_reminder';
 const REMINDER_RULES = [
   anotherVisit, customerReachable, notOptedOut, jobPaid, paysAfterVisit, autoPayAllowed, reviewAskClear,
-  noComplaint, noLiveEstimate, emailAllowed,
+  noComplaint, noLiveEstimate, noActiveOrRecentTermiteQuote, emailAllowed,
 ];
 
 function reminderKey(jobId) {

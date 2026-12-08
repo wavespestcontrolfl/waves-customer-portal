@@ -532,8 +532,8 @@ function regulatoryAlertActionFor(result) {
 // "City of St. Petersburg Outreach Event") are business-networking flyers, not
 // regulatory compliance/enforcement notices (owner ruling 2026-12-07). Never
 // suppresses real FDACS, EPA, DEP, IRS, FL DOR, licensing, tax, or legal notices.
-const REAL_REGULATORY_GUARD_RE = /\b(fdacs|epa|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|violation|citation|enforcement|compliance|audit|inspection|penalty|fine|subpoena|cease\s+and\s+desist|revocation|suspension|licens\w*|renewal|tax|filing|complaint|notice\s+of)\b/i;
-const MUNICIPAL_PROCUREMENT_OUTREACH_RE = /(\bosd@stpete\.org\b|office\s+of\s+supplier\s+diversity|supplier\s+diversity|procurement\s+outreach|vendor\s+(outreach|fair|workshop|expo)|business\s+outreach\s+event|city\s+of\s+[a-z.\s]{2,40}\s+outreach\s+event)/i;
+const REAL_REGULATORY_GUARD_RE = /\b(fdacs|epa|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|violation|citation|enforcement|compliance|audit|inspection|penalty|fine|subpoena|cease\s+and\s+desist|revocation|revoked|suspension|suspended|licens\w*|renewal|tax|filing|complaint|notice\s+of)\b/i;
+const MUNICIPAL_PROCUREMENT_OUTREACH_RE = /(procurement\s+outreach|vendor\s+(outreach|fair|workshop|expo)|business\s+outreach\s+event|city\s+of\s+[a-z.\s]{2,40}\s+outreach\s+event|supplier\s+diversity[^.\n]{0,80}(outreach|event|workshop|fair|expo|invit\w*))/i;
 
 function isMunicipalProcurementOutreach(email, classification = {}) {
   const combined = [

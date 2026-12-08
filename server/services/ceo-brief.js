@@ -18,7 +18,6 @@ const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-
 const { applyAssignable } = require('./technician-eligibility');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
-const { classifyServiceCategory } = require('./auto-dispatch/service-category');
 const { THRESHOLDS } = require('./sms-graduation');
 const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
 const { MEMBERSHIP_TIER_SQL, isMembershipTier } = require('./billing-lane');
@@ -80,7 +79,7 @@ function isBillablePestStop(row) {
   if (!row || isInternalTestCustomerId(row.customer_id)) return false;
   if (isAlwaysFreeServiceType(row.service_type)) return false;
   if (isConsultationServiceType(row.service_type) && !(Number(row.estimated_price) > 0)) return false;
-  return classifyServiceCategory(row.service_type) !== 'lawn';
+  return true;
 }
 
 function countDistinctPestStops(rows) {

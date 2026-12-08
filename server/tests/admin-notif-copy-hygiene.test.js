@@ -99,6 +99,12 @@ describe('municipal procurement outreach suppression for regulatory alerts', () 
     }, { summary: 'Mandatory code enforcement inspection.' })).toBe(false);
 
     expect(isMunicipalProcurementOutreach({
+      from_address: 'osd@stpete.org',
+      from_name: 'Office of Supplier Diversity',
+      subject: 'Vendor registration revoked',
+    }, { summary: 'Your vendor registration has been revoked.' })).toBe(false);
+
+    expect(isMunicipalProcurementOutreach({
       from_address: 'notices@floridarevenue.com',
       from_name: 'Florida Department of Revenue',
       subject: 'Sales Tax Filing Reminder',
@@ -112,6 +118,10 @@ describe('onetime-plan-offer holds manual Lawn cross-sell when customer has an a
     expect(planOfferTest.isTermiteEstimateRow({
       service_interest: 'Home Protection',
       estimate_data: { items: [{ name: 'Bora-Care Pre-Treat' }] },
+    })).toBe(true);
+    expect(planOfferTest.isTermiteEstimateRow({
+      service_interest: 'Home Service',
+      estimate_data: { oneTimeServices: [{ name: 'Subterranean Termite Trenching', price: 1400 }] },
     })).toBe(true);
     expect(planOfferTest.isTermiteEstimateRow({ service_interest: 'Quarterly Pest Control', estimate_data: {} })).toBe(false);
     expect(planOfferTest.isTermiteEstimateRow({ id: 'e-plain' })).toBe(false);
