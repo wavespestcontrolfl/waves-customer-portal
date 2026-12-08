@@ -287,7 +287,7 @@ async function recheckVisit(trx, deps, {
     allowSameTechSameCustomer,
     otherTechSameCustomer: new Set(otherTechSameCustomer ? [id] : []),
     sent24,
-    ...(manualSmsLocked ? { manualSmsLocked } : {}),
+    manualSmsLocked,
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
     ...(await toldLockFacts(trx, deps, { row, id, dateStr })),
