@@ -3856,13 +3856,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     }
     // An oversized products array is refused before anything reads it (no claim, no writes).
     const visitComposerPlan = await require('./post-visit-followup').prepareForCompletion({
-      body: completionInput.body,
-      ignoreReviewFields: Boolean(reviewFirstAskLock?.forcedOn),
-      actor: completionInput.actor,
-      serviceId: completionInput.serviceId,
-      requestReview: requestReview !== false && visitOutcome === 'completed' && !oneTimeRecapOnly && (backfill !== true || lateClosePreRead === true),
-      allowFollowups: backfill !== true,
-      database: db,
+      body: completionInput.body, actor: completionInput.actor, serviceId: completionInput.serviceId, reviewFirstAskLock, requestReview, visitOutcome, oneTimeRecapOnly, backfill, lateClosePreRead, database: db,
     });
     const tooManyProducts = rawProductsTooManyPayload(products);
     if (tooManyProducts) return ({ status: 400, body: tooManyProducts });
@@ -8046,9 +8040,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
             reviewTiming: (!reviewFirstAskLock?.forcedOn && reviewTiming) || null,
             reviewDelayMinutes: completionReviewDelayMinutes == null ? null : completionReviewDelayMinutes,
             reviewScheduledFor: (!reviewFirstAskLock?.forcedOn && reviewScheduledFor) || null,
-            reviewCustomNote: visitComposerPlan.reviewCustomNote || undefined,
-            reviewDelayDays: visitComposerPlan.reviewDelayDays ?? undefined,
-            reviewSendAt: visitComposerPlan.reviewSendAt ? visitComposerPlan.reviewSendAt.toISOString() : undefined,
+            reviewCustomNote: visitComposerPlan.noteReviewCustomNote,
+            reviewDelayDays: visitComposerPlan.noteReviewDelayDays,
+            reviewSendAt: visitComposerPlan.noteReviewSendAt,
             // Who captured "Customer asked for the link", when, and where —
             // carried through the paid-invoice deferral (enrollForPaidInvoice).
             // Frozen off with requestReview: an incomplete / internal-only /
@@ -8058,20 +8052,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
             incompleteReason,
             customerConcernText: concernText || null,
             customerRecap: effectiveCustomerRecap || null,
-            timeOnSite: packetDurationAllocation
-              ? packetDurationAllocation.allocatedMinutes
-              : (effectiveTimeOnSite || null),
+            timeOnSite: packetDurationAllocation ? packetDurationAllocation.allocatedMinutes : (effectiveTimeOnSite || null),
             ...(packetDurationAllocation ? {
               visitDurationAllocation: {
-                version: 1,
-                packetId: packetContext.packetId || null,
-                source: packetDurationAllocation.source,
-                completedAtSource: packetDurationAllocation.completedAtSource,
-                visitStartedAt: packetDurationAllocation.startedAt,
-                visitCompletedAt: packetDurationAllocation.completedAt,
-                visitTotalMinutes: packetDurationAllocation.totalMinutes,
-                estimatedMinutes: packetDurationAllocation.estimatedMinutes,
-                allocatedMinutes: packetDurationAllocation.allocatedMinutes,
+                version: 1, packetId: packetContext.packetId || null, source: packetDurationAllocation.source,
+                completedAtSource: packetDurationAllocation.completedAtSource, visitStartedAt: packetDurationAllocation.startedAt,
+                visitCompletedAt: packetDurationAllocation.completedAt, visitTotalMinutes: packetDurationAllocation.totalMinutes,
+                estimatedMinutes: packetDurationAllocation.estimatedMinutes, allocatedMinutes: packetDurationAllocation.allocatedMinutes,
               },
             } : {}),
             ...(packetRecords && !isBackfillCompletion && packetContext.driveCostOwnerServiceId ? {
@@ -17103,22 +17090,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
       try {
         const ReviewService = require('../services/review-request');
         reviewEnrollment = await ReviewService.enrollPostService({
-          customerId: svc.customer_id,
-          serviceRecordId: record.id,
-          // GATE_REVIEW_ASK_AFTER_REPORT: what became of the report text (re-read
-          // from the record the delivery leg stamped); null = no anchor.
+          customerId: svc.customer_id, serviceRecordId: record.id,
           reportTextAnchor: await ReviewService.reportTextAnchorForRecord(record.id),
-          // Direct visit identity for plan resolution (codex #3235 r5 P1).
-          scheduledServiceId: svc.id || null,
-          serviceType: svc.service_type || null,
-          techName: svc.tech_name || null,
-          completedAt: new Date(),
-          triggeredBy: 'auto',
-          // Only an operator-SELECTED timing travels as an explicit delay —
-          // it wins in both modes (Codex P2, r2). Untouched selector =
-          // undefined = legacy 120-min default / cadence smart window.
-          delayMinutes: completionReviewDelayMinutes,
-          legacyDelayMinutes: ReviewService.LEGACY_REVIEW_DELAY_MINUTES,
+          scheduledServiceId: svc.id, serviceType: svc.service_type || null, techName: svc.tech_name || null,
+          completedAt: new Date(), triggeredBy: 'auto',
+          delayMinutes: completionReviewDelayMinutes, legacyDelayMinutes: ReviewService.LEGACY_REVIEW_DELAY_MINUTES,
           customerRequested: customerRequestedReview,
           ...require('./post-visit-followup').reviewEnrollOverrides(visitComposerPlan),
         });
@@ -17138,23 +17114,10 @@ async function completeScheduledService(completionInput, packetContext = null) {
         logger.error(`[dispatch] Review asked-at-visit marker for record ${record.id} not stored: ${markErr.message}`);
       });
     }
-    try {
-      const fuRes = await require('./post-visit-followup').enqueueForCompletedVisit({
-        skip: isIncompleteVisit || isInternalOnlyCompletion || isBackfillCompletion, plan: visitComposerPlan, svc, recordId: record.id, adminUserId: completionInput.actor?.technicianId || null,
-      });
-      if (fuRes?.skipped?.length) {
-        logger.warn(`[dispatch] Post-visit follow-up slots skipped on concurrent conflict for visit ${svc.id}: ${JSON.stringify(fuRes.skipped)}`);
-      }
-    } catch (fuErr) {
-      const errCode = fuErr?.code || fuErr?.name || 'db_error';
-      logger.error(`[dispatch] Post-visit follow-up enqueue failed for visit ${svc.id} (${errCode})`);
-      const released = await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, new Error(`visit_followup_enqueue_failed:${errCode}`));
-      return ({ status: 503, body: {
-        error: 'The visit is saved, but its scheduled follow-up text could not be queued yet — retry to finish queuing it.',
-        code: 'visit_followup_enqueue_failed',
-        ...(released ? {} : { retryAfterMs: CompletionAttempts.STALE_SIDE_EFFECTS_MS }),
-      } });
-    }
+    const followupFailure = await require('./post-visit-followup').enqueueForCompletedVisitOrRelease({
+      isIncompleteVisit, isInternalOnlyCompletion, isBackfillCompletion, plan: visitComposerPlan, svc, recordId: record.id, actor: completionInput.actor, completionAttempt, CompletionAttempts,
+    });
+    if (followupFailure) return followupFailure;
 
     // The first complete transition wakes any already-open customer
     // tracker. Re-emit once report/invoice/review artifacts are minted

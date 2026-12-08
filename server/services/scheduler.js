@@ -174,9 +174,6 @@ const CONTENT_REGISTRY_LIVE_STATUSES = ['matched', 'astro_only', 'astro_changed_
 const CONTENT_REGISTRY_LIVE_LIMIT = 300;
 
 const EXACT_SCHEDULED_PURPOSES = { job_owner_reply: 'applicant_reply', visit_summary: 'service_completion', post_visit_followup: 'post_visit_followup' };
-const scheduledReplayTrust = (msg, claimMeta) => (claimMeta?.recipient_role === 'service_contact'
-  ? 'service_contact_authorized'
-  : (msg.customer_id ? 'phone_matches_customer' : 'phone_provided_unverified'));
 
 function purposeForScheduledMessageType(messageType, { hasCustomer = true } = {}) {
   const type = String(messageType || '').toLowerCase();
@@ -7248,7 +7245,7 @@ function initScheduledJobs() {
             audience: claimMeta.audience === 'applicant' ? 'applicant' : (msg.customer_id ? 'customer' : 'lead'),
             purpose,
             customerId: msg.customer_id || undefined,
-            identityTrustLevel: scheduledReplayTrust(msg, claimMeta),
+            identityTrustLevel: msg.customer_id ? 'phone_matches_customer' : 'phone_provided_unverified',
             entryPoint: 'scheduled_sms_cron',
             withSmsHandoff: replayRegistry.deferredSmsHandoff(claimMeta.entry_point, replayHandoffMeta),
             // A queued invoice notice holds the same invoice lock as the
@@ -7420,7 +7417,7 @@ function initScheduledJobs() {
             );
           }
           return require('./messaging/deferred-replay-registry')
-            .dispatchDeferredReplay(claimMeta.entry_point, replayDispatchMeta, () => sendCustomerMessage(replayInput));
+            .dispatchDeferredReplay(claimMeta.entry_point, replayDispatchMeta, (overrides) => sendCustomerMessage({ ...replayInput, ...overrides }));
           };
           const smsResult = await dispatchScheduledSms(msg, claimMeta, sendReplay,
           purpose, SCHEDULED_SMS_MAX_ATTEMPTS, toPhone);

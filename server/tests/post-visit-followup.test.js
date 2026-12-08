@@ -503,5 +503,62 @@ describe('post-visit-followup composer (GATE_VISIT_FOLLOWUP_COMPOSER)', () => {
       delete process.env.GATE_VISIT_FOLLOWUP_COMPOSER;
       expect(resolveCustomReviewBodyAtSend({ seq, customer: { id: 'c1', first_name: 'Anita' }, techName: 'Adam' })).toBeNull();
     });
+
+    test('deferred dispatch forwards service_contact_authorized trust and listPending includes sending rows', async () => {
+      const defaultDispatch = jest.fn(async () => ({ sent: true, deliveryOutcome: 'accepted' }));
+      await deferredRegistry.dispatchDeferredReplay('post_visit_followup', { recipient_role: 'service_contact' }, defaultDispatch);
+      expect(defaultDispatch).toHaveBeenCalledWith({ identityTrustLevel: 'service_contact_authorized' });
+
+      defaultDispatch.mockClear();
+      await deferredRegistry.dispatchDeferredReplay('post_visit_followup', { recipient_role: 'primary' }, defaultDispatch);
+      expect(defaultDispatch).toHaveBeenCalledWith(undefined);
+
+      let checkedStatuses = null;
+      const conn = () => {
+        const chain = {
+          where() { return chain; },
+          whereIn(_col, vals) { checkedStatuses = vals; return chain; },
+          whereRaw() { return chain; },
+          orderBy() { return chain; },
+          select() { return Promise.resolve([]); },
+        };
+        return chain;
+      };
+      await postVisitFollowup.listPendingFollowupsForCustomer('cust-1', conn);
+      expect(checkedStatuses).toEqual(['scheduled', 'sending']);
+    });
+
+    test('prepareForCompletion rejects follow-up when customer has no phone and enqueue ignores mismatched customer', async () => {
+      const noPhoneDb = (table) => {
+        const chain = {
+          leftJoin() { return chain; },
+          where() { return chain; },
+          whereIn() { return chain; },
+          whereRaw() { return chain; },
+          orderBy() { return chain; },
+          select() { return Promise.resolve([]); },
+          first() {
+            if (table.startsWith('scheduled_services')) return Promise.resolve({ id: 'svc-1', customer_id: 'cust-1', scheduled_date: '2026-12-07', tech_name: 'Adam' });
+            if (table === 'customers') return Promise.resolve({ id: 'cust-1', first_name: 'Charles', phone: null });
+            return Promise.resolve(null);
+          },
+        };
+        return chain;
+      };
+      await expect(postVisitFollowup.prepareForCompletion({
+        body: { visitFollowups: [{ text: 'How are the mosquitoes looking?', delayDays: 7 }] },
+        actor: { techRole: 'admin', technicianId: 'admin-1' },
+        serviceId: 'svc-1',
+        database: noPhoneDb,
+      })).rejects.toMatchObject({ statusCode: 400, code: 'visit_followup_no_phone' });
+
+      const mismatchRes = await postVisitFollowup.enqueueForCompletedVisit({
+        skip: false,
+        plan: { preparedCustomerId: 'cust-1', recipientPhone: '+19415550100', followups: [{ slot: 1, delayDays: 7, middle: 'Check', body: 'Check', scheduledFor: new Date(), expiresAt: new Date() }] },
+        svc: { id: 'svc-1', customer_id: 'cust-2', cust_phone: '+19415550199' },
+        recordId: 'rec-1',
+      });
+      expect(mismatchRes).toEqual({ queued: 0, ids: [] });
+    });
   });
 });

@@ -654,8 +654,9 @@ const REGISTRY = {
 
   post_visit_followup: {
     recheck: (meta) => require('../post-visit-followup').recheckPostVisitFollowup(meta),
-    async dispatch(_meta, defaultDispatch) {
-      const res = await defaultDispatch();
+    async dispatch(meta, defaultDispatch) {
+      const overrides = meta?.recipient_role === 'service_contact' ? { identityTrustLevel: 'service_contact_authorized' } : undefined;
+      const res = await defaultDispatch(overrides);
       return res && res.deliveryOutcome === 'uncertain' ? { ...res, retryable: false } : res;
     },
     providerPreSendCheck: (meta) => async () => {

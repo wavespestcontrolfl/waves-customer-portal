@@ -3445,9 +3445,7 @@ async function serviceStatusHandler(req, res, next) {
       // inside a 9-application plan adds one back at the end of the series.
       // Only this single-visit branch — the 'following' / 'series' scope
       // above stops the plan. Gated, failure-isolated, post-commit.
-      await require('../services/recurring-series-cancel-reseed').runPostCancelSeriesReseed({
-        db, serviceId: svc.id, source: 'admin-dispatch-status-cancel',
-      });
+      await require('../services/recurring-series-cancel-reseed').runPostCancelSeriesReseed({ db, serviceId: svc.id, source: 'admin-dispatch-status-cancel' });
       await require('../services/post-visit-followup').cancelPendingFollowupsForVisit(svc.id, 'visit_cancelled');
     } else if (toStatus === 'skipped') {
       notifyTechOfSkippedVisit({ req, svc, transition, fromStatus });
@@ -3462,11 +3460,7 @@ async function serviceStatusHandler(req, res, next) {
       if (svc.technician_id) {
         try {
           const { clearTechCurrentJob } = require('../services/tech-status');
-          await clearTechCurrentJob({
-            tech_id: svc.technician_id,
-            current_job_id: svc.id,
-            status: 'idle',
-          });
+          await clearTechCurrentJob({ tech_id: svc.technician_id, current_job_id: svc.id, status: 'idle' });
         } catch (e) { logger.error(`[admin-dispatch] no-show tech_status clear failed: ${e.message}`); }
       }
 

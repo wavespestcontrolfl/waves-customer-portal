@@ -53,7 +53,10 @@ const BANNED_RULES = Object.freeze([
   [/\b(?:it'?s|this\s+is|i'?m|i\s+am|from)\s+adam\b|(?:^|[\s.!?,\n])[-–—~]\s*(?:adam|waves)\b/i, 'Do not sign the text or introduce Adam; Waves adds the opening automatically.'],
 ]);
 
-const EMPTY_PLAN = Object.freeze({ active: false, reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null, followups: [] });
+const EMPTY_PLAN = Object.freeze({
+  active: false, reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null, followups: [],
+  noteReviewCustomNote: undefined, noteReviewDelayDays: undefined, noteReviewSendAt: undefined,
+});
 const isGateOn = () => featureGates.visitFollowupComposerLive?.() === true;
 const isReviewSequencesOn = () => process.env.GATE_REVIEW_SEQUENCES === 'true';
 const digits10 = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
@@ -227,7 +230,9 @@ function validateVisitComposerPayload(opts = {}) {
 async function listPendingFollowupsForCustomer(customerId, conn = db) {
   if (!customerId) return [];
   const rows = await excludeUnresolvedSendReservations(
-    conn('sms_log').where({ customer_id: customerId, direction: 'outbound', message_type: FOLLOWUP_MESSAGE_TYPE, status: 'scheduled' }),
+    conn('sms_log')
+      .where({ customer_id: customerId, direction: 'outbound', message_type: FOLLOWUP_MESSAGE_TYPE })
+      .whereIn('status', ['scheduled', 'sending']),
   ).orderBy('scheduled_for', 'asc').select('id', 'message_body', 'scheduled_for', 'metadata');
   return rows.map((row) => {
     const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata || '{}') : (row.metadata || {});
@@ -365,7 +370,7 @@ async function recheckPostVisitFollowup(meta = {}, conn = db) {
     const replyStop = await checkRecentCustomerReplyOrFriction(meta.customer_id, meta.enqueued_at, meta.to_phone, conn);
     return replyStop ? { eligible: false, reason: replyStop } : { eligible: true };
   } catch (err) {
-    logger.warn(`[post-visit-followup] recheck failed for visit ${meta.scheduled_service_id}: ${err.message}`);
+    logger.warn(`[post-visit-followup] recheck failed for visit ${meta.scheduled_service_id} (${err?.code || err?.name || 'db_error'})`);
     return { eligible: false, retryable: true, reason: 'recheck_failed' };
   }
 }
@@ -405,8 +410,9 @@ async function resolveOnSiteSmsRecipient(customer, conn = db, opts = {}) {
 }
 
 async function resolveCustomReviewBodyForSend(opts = {}, conn = db) {
-  if (!isGateOn() || !opts.askContext || opts.channel !== 'sms' || opts.persistedBody || opts.noLinkSend || opts.sequenceStep !== 0) {
-    return null;
+  const fallback = opts.persistedBody || null;
+  if (!isGateOn() || !opts.askContext || opts.channel !== 'sms' || fallback || opts.noLinkSend || opts.sequenceStep !== 0) {
+    return fallback;
   }
   let priorBodies = [];
   if (opts.customer?.id) {
@@ -415,37 +421,64 @@ async function resolveCustomReviewBodyForSend(opts = {}, conn = db) {
     ).orderBy('created_at', 'desc').limit(3).select('message_body').catch(() => []);
     priorBodies = rows.map((r) => r.message_body).filter(Boolean);
   }
+  const techName = opts.voiceVisit ? opts.voiceTechName : opts.techName;
   return resolveCustomReviewBodyAtSend({
     seq: { ask_context: opts.askContext }, customer: opts.customer, contact: opts.contact,
-    techName: opts.techName || '', priorBodies,
-  });
+    techName: techName || '', priorBodies,
+  }) || fallback;
 }
 
 async function loadCompletionComposerContext(serviceId, database) {
-  if (!serviceId) return { visit: null, recipient: { phone: '', name: '', isAccountHolder: true }, pending: [], customerId: null };
+  if (!serviceId) return { visit: null, serviceDate: null, techName: '', recipient: { phone: '', name: '', isAccountHolder: true }, pending: [], customerId: null };
   const visit = await database('scheduled_services as s').leftJoin('technicians as t', 's.technician_id', 't.id')
     .where('s.id', serviceId).first('s.id', 's.customer_id', 's.scheduled_date', 't.name as tech_name');
   const customer = visit?.customer_id ? await database('customers').where({ id: visit.customer_id }).first() : null;
   const recipient = customer ? await resolveOnSiteSmsRecipient(customer, database) : { phone: '', name: '', isAccountHolder: true };
   const allPending = customer?.id ? await listPendingFollowupsForCustomer(customer.id, database) : [];
   const pending = allPending.filter((p) => String(p.scheduledServiceId || '') !== String(serviceId));
-  return { visit, recipient, pending, customerId: customer?.id || null };
+  return { visit, serviceDate: visit?.scheduled_date || null, techName: visit?.tech_name || '', recipient, pending, customerId: customer?.id || null };
+}
+
+function completionComposerFlags(opts) {
+  const ignoreReviewFields = opts.ignoreReviewFields != null ? Boolean(opts.ignoreReviewFields) : Boolean(opts.reviewFirstAskLock?.forcedOn);
+  const allowFollowups = opts.allowFollowups != null ? opts.allowFollowups !== false : opts.backfill !== true;
+  const reqReview = opts.visitOutcome != null
+    ? (opts.requestReview !== false && opts.visitOutcome === 'completed' && !opts.oneTimeRecapOnly && (opts.backfill !== true || opts.lateClosePreRead === true))
+    : Boolean(opts.requestReview);
+  return { ignoreReviewFields, allowFollowups, reqReview };
+}
+
+function attachCompletionPlanMeta(plan, ctx) {
+  return {
+    ...plan,
+    noteReviewCustomNote: plan.reviewCustomNote || undefined,
+    noteReviewDelayDays: plan.reviewDelayDays ?? undefined,
+    noteReviewSendAt: plan.reviewSendAt ? plan.reviewSendAt.toISOString() : undefined,
+    preparedCustomerId: ctx.customerId, recipientPhone: ctx.recipient.phone, recipientIsAccountHolder: ctx.recipient.isAccountHolder,
+  };
 }
 
 async function prepareForCompletion(opts = {}) {
   if (!isGateOn()) return { ...EMPTY_PLAN };
+  const { ignoreReviewFields, allowFollowups, reqReview } = completionComposerFlags(opts);
   const rawBody = opts.body || {};
-  const body = opts.ignoreReviewFields ? { ...rawBody, reviewCustomNote: undefined, reviewDelayDays: undefined } : rawBody;
+  const body = ignoreReviewFields ? { ...rawBody, reviewCustomNote: undefined, reviewDelayDays: undefined } : rawBody;
   if (!hasComposerInputs(body)) return { ...EMPTY_PLAN, active: true };
-  const database = opts.database || db;
-  const ctx = await loadCompletionComposerContext(opts.serviceId, database);
+  const ctx = await loadCompletionComposerContext(opts.serviceId, opts.database || db);
   const closing = require('./review-ask-drafter').__private.pickDay0Closing({ customerId: ctx.customerId });
   const plan = validateVisitComposerPayload({
-    body, actor: opts.actor, requestReview: Boolean(opts.requestReview), allowFollowups: opts.allowFollowups !== false,
-    serviceDate: ctx.visit?.scheduled_date || null, firstName: ctx.recipient.name,
-    techName: ctx.visit?.tech_name || opts.actor?.technician?.name || '', closing, pendingFollowups: ctx.pending,
+    body, actor: opts.actor, requestReview: reqReview, allowFollowups,
+    serviceDate: ctx.serviceDate, firstName: ctx.recipient.name,
+    techName: ctx.techName || opts.actor?.technician?.name || '', closing, pendingFollowups: ctx.pending,
   });
-  return { ...plan, recipientPhone: ctx.recipient.phone, recipientIsAccountHolder: ctx.recipient.isAccountHolder };
+  if (plan.followups.length > 0 && ctx.visit && !ctx.recipient.phone) {
+    throw operationalError('Cannot schedule a follow-up text because this customer has no phone number on file.', 400, 'visit_followup_no_phone');
+  }
+  return attachCompletionPlanMeta(plan, ctx);
+}
+
+function askContextInsertColumn(askContext) {
+  return askContext ? { ask_context: JSON.stringify(askContext) } : {};
 }
 
 function structuredNotesFields(plan) {
@@ -467,11 +500,17 @@ function reviewEnrollOverrides(src) {
 }
 
 function clearPlanReviewFields(plan) {
-  if (plan) Object.assign(plan, { reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null });
+  if (plan) {
+    Object.assign(plan, {
+      reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null,
+      noteReviewCustomNote: undefined, noteReviewDelayDays: undefined, noteReviewSendAt: undefined,
+    });
+  }
 }
 
 async function enqueueForCompletedVisit({ skip, plan, svc, recordId, adminUserId } = {}, conn = db) {
   if (skip || !plan?.followups?.length || !svc?.customer_id || !svc?.id) return { queued: 0, ids: [] };
+  if (plan.preparedCustomerId && String(plan.preparedCustomerId) !== String(svc.customer_id)) return { queued: 0, ids: [] };
   const phone = plan.recipientPhone || svc.cust_phone;
   if (!phone) return { queued: 0, ids: [] };
   return enqueueVisitFollowups({
@@ -479,6 +518,36 @@ async function enqueueForCompletedVisit({ skip, plan, svc, recordId, adminUserId
     recipientPhone: phone, recipientIsAccountHolder: plan.recipientIsAccountHolder !== false,
     fromPhone: require('../config/twilio-numbers').getOutboundNumber(), adminUserId, followups: plan.followups,
   }, conn);
+}
+
+async function followupEnqueueFailureResponse(fuErr, svcId, completionAttempt, CompletionAttempts) {
+  const errCode = fuErr?.code || fuErr?.name || 'db_error';
+  logger.error(`[dispatch] Post-visit follow-up enqueue failed for visit ${svcId} (${errCode})`);
+  const released = await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, new Error(`visit_followup_enqueue_failed:${errCode}`));
+  return {
+    status: 503,
+    body: {
+      error: 'The visit is saved, but its scheduled follow-up text could not be queued yet — retry to finish queuing it.',
+      code: 'visit_followup_enqueue_failed',
+      ...(released ? {} : { retryAfterMs: CompletionAttempts.STALE_SIDE_EFFECTS_MS }),
+    },
+  };
+}
+
+async function enqueueForCompletedVisitOrRelease(opts, conn = db) {
+  const { isIncompleteVisit, isInternalOnlyCompletion, isBackfillCompletion, plan, svc, recordId, actor, completionAttempt, CompletionAttempts } = opts;
+  try {
+    const fuRes = await enqueueForCompletedVisit({
+      skip: Boolean(isIncompleteVisit || isInternalOnlyCompletion || isBackfillCompletion),
+      plan, svc, recordId, adminUserId: actor?.technicianId || null,
+    }, conn);
+    if (fuRes?.skipped?.length) {
+      logger.warn(`[dispatch] Post-visit follow-up slots skipped on concurrent conflict for visit ${svc?.id}: ${JSON.stringify(fuRes.skipped)}`);
+    }
+    return null;
+  } catch (fuErr) {
+    return followupEnqueueFailureResponse(fuErr, svc?.id, completionAttempt, CompletionAttempts);
+  }
 }
 
 function packetComposerNotes(members = []) {
@@ -510,6 +579,6 @@ module.exports = {
   composerCopyViolations, nextValidSendDayET, computeDelayedSendAtET, validateVisitComposerPayload,
   listPendingFollowupsForCustomer, enqueueVisitFollowups, cancelPendingFollowupsForVisit,
   recheckPostVisitFollowup, resolveCustomReviewBodyAtSend, resolveCustomReviewBodyForSend,
-  prepareForCompletion, structuredNotesFields, reviewEnrollOverrides, packetComposerNotes,
-  clearPlanReviewFields, enqueueForCompletedVisit, previewComposerContext,
+  prepareForCompletion, structuredNotesFields, reviewEnrollOverrides, packetComposerNotes, askContextInsertColumn,
+  clearPlanReviewFields, enqueueForCompletedVisit, enqueueForCompletedVisitOrRelease, previewComposerContext,
 };
