@@ -63,6 +63,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { resolveCloseoutRequirementsForJobs, frozenCloseoutRequirements } = require('./service-closeout-requirements');
+const { extractPortalShortCodes, evaluateSmsReportFallback } = require('./closeout-sms-report-fallback');
 const { completionStatusForService } = require('./completion-attempts');
 const {
   completionNewestLiveInvoiceLookup,
@@ -149,59 +150,12 @@ function classifyDeliverySkip(reasonText) {
   return { state: 'unknown', reason: 'delivery_skipped_unclassified' };
 }
 
-const SENT_REPORT_CHANNELS = new Set(['sms', 'mms']);
-
-function urlSegmentPresent(body, segment) {
-  if (!body || !segment) return false;
-  let idx = body.indexOf(segment);
-  while (idx !== -1) {
-    if (!/[A-Za-z0-9_-]/.test(body[idx + segment.length] || '')) return true;
-    idx = body.indexOf(segment, idx + segment.length);
-  }
-  return false;
-}
-
-function shortCodeMatchesBody(sc, body, token) {
-  const code = typeof sc === 'string' ? sc : sc?.code;
-  const targetUrl = typeof sc === 'object' ? sc?.target_url : null;
-  if (!code || !urlSegmentPresent(body, `/l/${code}`)) return false;
-  return !token || !targetUrl || String(targetUrl).includes(`/report/${token}`);
-}
-
-function bodyContainsReportLink(body, token, reportShortCodes) {
-  if (!body) return false;
-  if (token) {
-    const encoded = encodeURIComponent(token);
-    if (urlSegmentPresent(body, `/report/${token}`)) return true;
-    if (encoded !== token && urlSegmentPresent(body, `/report/${encoded}`)) return true;
-  }
-  return Array.isArray(reportShortCodes) && reportShortCodes.some((sc) => shortCodeMatchesBody(sc, body, token));
-}
-
-// Phone-only customers have no email on file, so the email delivery queue skips; when the sent
-// SMS/MMS completion text carried this record's report URL, delivery succeeded via text.
-function reportSmsDonePayload(n, ch, evidence) {
-  const smsType = n.sentSmsType ?? n.completionSmsType ?? null;
-  return fact('done', 'delivery_sent_via_sms', {
-    ...evidence, channel: ch, smsType: smsType == null ? null : String(smsType),
-    sentAt: isoOrNull(n.completionSmsDeferredDeliveredAt || n.sentSmsAt),
-  });
-}
-
-function reportDeliveredViaSmsFallback({ tokenRecord, tokenNotes = {}, skip, evidence, reportShortCodes, reportShortCodesLookupFailed }) {
-  if (skip.reason !== 'delivery_skipped_no_recipient') return null;
-  const ch = String(tokenNotes.sentSmsChannel ?? 'sms').toLowerCase();
-  if (tokenNotes.completionSmsStatus !== 'sent' || tokenNotes.completionSmsDeliveryUnverifiedAt || !SENT_REPORT_CHANNELS.has(ch)) return null;
-  const body = String(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '');
-  const token = String(tokenRecord?.report_view_token || '').trim();
-  if (bodyContainsReportLink(body, token, reportShortCodes)) return reportSmsDonePayload(tokenNotes, ch, evidence);
-  return body && reportShortCodesLookupFailed ? fact('unknown', 'report_short_codes_lookup_failed', evidence) : null;
-}
-
 function reportDeliverySkipFact(reasonText, ctx) {
   const skip = classifyDeliverySkip(reasonText);
-  return reportDeliveredViaSmsFallback({ ...ctx, skip })
-    || fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), ...ctx.evidence });
+  const sms = evaluateSmsReportFallback({ ...ctx, skipReason: skip.reason });
+  if (sms?.state === 'done') return fact('done', sms.reason, { ...ctx.evidence, channel: sms.channel, smsType: sms.smsType, sentAt: isoOrNull(sms.sentAtRaw) });
+  if (sms?.state === 'unknown') return fact('unknown', sms.reason, ctx.evidence);
+  return fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), ...ctx.evidence });
 }
 
 function emailDeliverySkippedNoRecipient(inputs, tokenRecord, tokenNotes) {
@@ -218,7 +172,9 @@ async function loadSkippedReportShortCodes(knex, inputs, unavailable) {
   if (!tokenRecord?.id) return;
   const tokenNotes = parseJsonObjectSafe(tokenRecord.structured_notes);
   if (tokenNotes.completionSmsStatus !== 'sent' || !emailDeliverySkippedNoRecipient(inputs, tokenRecord, tokenNotes)) return;
-  const scProbe = await probe('short_codes (service_report)', unavailable, () => knex('short_codes').where({ kind: 'service_report', entity_type: 'service_records', entity_id: tokenRecord.id }).select('code', 'target_url'));
+  const candidateCodes = extractPortalShortCodes(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '');
+  if (!candidateCodes.length) return;
+  const scProbe = await probe('short_codes (service_report)', unavailable, () => knex('short_codes').whereIn('code', candidateCodes).select('code', 'target_url'));
   inputs.reportShortCodes = scProbe.error ? null : (Array.isArray(scProbe.value) ? scProbe.value : []);
   inputs.reportShortCodesLookupFailed = Boolean(scProbe.error);
 }
