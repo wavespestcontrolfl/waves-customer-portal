@@ -177,7 +177,7 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
       const m = String(url).match(/size=(\d+)%2C(\d+)/);
       const w = Number(m[1]);
       const h = Number(m[2]);
-      const buf = await sharp({ create: { width: w, height: h, channels: 3, background: { r: 80, g: 120, b: 60 } } }).png().toBuffer();
+      const buf = await sharp({ create: { width: w, height: h, channels: 4, background: { r: 80, g: 120, b: 60, alpha: 0.7 } } }).tiff().toBuffer();
       return { ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
     });
 
@@ -210,14 +210,21 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
       const m = String(url).match(/size=(\d+)%2C(\d+)/);
       const w = Number(m[1]);
       const h = Number(m[2]);
-      const buf = await sharp({ create: { width: w, height: h, channels: 3, background: bg } }).png().toBuffer();
+      const raw4 = Buffer.alloc(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        raw4[i * 4] = bg.r;
+        raw4[i * 4 + 1] = bg.g;
+        raw4[i * 4 + 2] = bg.b;
+        raw4[i * 4 + 3] = Math.round((bg.alpha ?? 0) * 255);
+      }
+      const buf = await sharp(raw4, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
       return { ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
     });
 
     const blankRes = await runManateePixelTurfShadow({
       parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON },
       enriched,
-      fetchImpl: makeFetch({ r: 0, g: 0, b: 0 }),
+      fetchImpl: makeFetch({ r: 0, g: 0, b: 0, alpha: 0 }),
     });
     expect(blankRes.status).toBe('fallback');
     expect(blankRes.fallbackReason).toBe('blank_imagery');
@@ -225,7 +232,7 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
     const okRes = await runManateePixelTurfShadow({
       parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON },
       enriched,
-      fetchImpl: makeFetch({ r: 80, g: 120, b: 60 }),
+      fetchImpl: makeFetch({ r: 80, g: 120, b: 60, alpha: 0.7 }),
       workerRunner: async () => ({ inLotSf: 7200, stripSf: 600, totalSf: 7800 }),
     });
     expect(okRes.status).toBe('ok');
@@ -273,7 +280,7 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
         return { ok: true, json: async () => ({ error: { code: 500, message: 'GIS error' } }) };
       }
       const m = String(url).match(/size=(\d+)%2C(\d+)/);
-      const buf = await sharp({ create: { width: Number(m[1]), height: Number(m[2]), channels: 3, background: { r: 80, g: 120, b: 60 } } }).png().toBuffer();
+      const buf = await sharp({ create: { width: Number(m[1]), height: Number(m[2]), channels: 4, background: { r: 80, g: 120, b: 60, alpha: 0.7 } } }).tiff().toBuffer();
       return { ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
     });
 

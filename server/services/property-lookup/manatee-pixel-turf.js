@@ -135,30 +135,35 @@ async function fetchBodyWithTimeout(url, fetchImpl, readBody) {
 }
 
 async function fetchAerialBands({ bbox, w, h }, fetchImpl) {
-  const baseParams = {
+  const params = new URLSearchParams({
     bbox: `${bbox.minx},${bbox.miny},${bbox.maxx},${bbox.maxy}`,
     bboxSR: '2237',
     imageSR: '2237',
     size: `${w},${h}`,
-    format: 'png',
+    format: 'tiff',
     pixelType: 'U8',
+    bandIds: '0,1,2,3',
     interpolation: 'RSP_BilinearInterpolation',
     f: 'image',
-  };
-  const rgbUrl = `${AERIAL_URL}?${new URLSearchParams({ ...baseParams, bandIds: '0,1,2' })}`;
-  const nirUrl = `${AERIAL_URL}?${new URLSearchParams({ ...baseParams, bandIds: '3,3,3' })}`;
-  const [rgbBuf, nirBuf] = await Promise.all([
-    fetchBodyWithTimeout(rgbUrl, fetchImpl, (r) => r.arrayBuffer()),
-    fetchBodyWithTimeout(nirUrl, fetchImpl, (r) => r.arrayBuffer()),
-  ]);
-  const [rgbRaw, nirRaw] = await Promise.all([
-    sharp(Buffer.from(rgbBuf)).removeAlpha().raw().toBuffer({ resolveWithObject: true }),
-    sharp(Buffer.from(nirBuf)).extractChannel(0).raw().toBuffer({ resolveWithObject: true }),
-  ]);
-  if (rgbRaw.info.width !== w || rgbRaw.info.height !== h || nirRaw.info.width !== w || nirRaw.info.height !== h) {
+  });
+  const tiffBuf = await fetchBodyWithTimeout(`${AERIAL_URL}?${params}`, fetchImpl, (r) => r.arrayBuffer());
+  const raw = await sharp(Buffer.from(tiffBuf)).raw().toBuffer({ resolveWithObject: true });
+  if (raw.info.width !== w || raw.info.height !== h || raw.info.channels < 4) {
     throw new Error('aerial_dimension_mismatch');
   }
-  return { rgb: rgbRaw.data, nir: nirRaw.data };
+  const n = w * h;
+  const ch = raw.info.channels;
+  const src = raw.data;
+  const rgb = new Uint8Array(n * 3);
+  const nir = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const off = i * ch;
+    rgb[i * 3] = src[off];
+    rgb[i * 3 + 1] = src[off + 1];
+    rgb[i * 3 + 2] = src[off + 2];
+    nir[i] = src[off + 3];
+  }
+  return { rgb, nir };
 }
 
 function isBlankImagery(rgb, nir) {
