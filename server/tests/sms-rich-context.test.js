@@ -444,4 +444,57 @@ describe('sms-rich-context', () => {
     expect(ctx.fullInboundTexts).toContain('My dog had a rash after treatment');
     expect(ctx.factsBlock).toContain('Multiple customers share this phone');
   });
+
+  test('checks ALL open leads independently of history cutoff (limit 2) and checks shared re-service eligibility predicate', async () => {
+    const leadChains = [];
+    let leadCall = 0;
+    const leadDb = jest.fn((table) => {
+      if (table === 'leads') {
+        leadCall += 1;
+        // Call 1 = 90-day cutoff list (1 recent lead); Call 2 = cutoff-independent open leads (2 open leads -> ambiguous!)
+        const chain = leadCall === 1
+          ? makeChain([{ id: 'l-new', status: 'new', converted_at: null, estimate_id: 'e1' }])
+          : makeChain([{ id: 'l-new', estimate_id: 'e1' }, { id: 'l-old-180d', estimate_id: null }]);
+        leadChains.push(chain);
+        return chain;
+      }
+      return makeChain([]);
+    });
+    const leadCtx = await buildRichSmsContext({ phone: '+19415550142', fromNumber: '+19412975749', db: leadDb });
+    expect(leadCtx.primaryLeadId).toBeNull();
+    expect(leadChains).toHaveLength(2);
+    // Second leads query MUST NOT apply created_at cutoff and MUST stop at limit(2)
+    expect(leadChains[1].where.mock.calls.some((c) => c[0] === 'created_at')).toBe(false);
+    expect(leadChains[1].limit).toHaveBeenCalledWith(2);
+
+    // Re-service eligibility uses reservice-scheduler shared predicate
+    const resched = require('../services/reservice-scheduler');
+    const spyEnabled = jest.spyOn(resched, 'reserviceSelfServeEnabled').mockReturnValue(true);
+    const spyLanes = jest.spyOn(resched, 'loadEligibleReserviceLanesStrict').mockResolvedValue(['pest']);
+    const spyCtx = jest.spyOn(ContextAggregator, 'getContextForCustomer').mockResolvedValue({
+      customer: { id: 'c1', name: 'Jane Doe', tier: 'Gold', city: 'Sarasota' },
+      upcomingServices: [],
+      serviceHistory: [{ type: 'One-Time Pest', date: '2026-11-01' }],
+      billing: { outstandingBalance: 0, openInvoices: [], recentPayments: [] },
+      recentCalls: [],
+      visitLoops: { weOwe: [] },
+    });
+    const custDb = jest.fn((table) => {
+      if (table === 'customers') return makeChain([{ id: 'c1', first_name: 'Jane', phone: '+19415550123', active: true }]);
+      return makeChain([]);
+    });
+    const eligibleCtx = await buildRichSmsContext({ phone: '+19415550123', fromNumber: '+19412975749', db: custDb });
+    expect(eligibleCtx.phoneMatchesCustomerPhone).toBe(true);
+    expect(eligibleCtx.canOfferReservice).toBe(true);
+    expect(spyLanes).toHaveBeenCalledWith('c1', custDb);
+
+    // One-time / ineligible recurring plan -> loadEligibleReserviceLanesStrict returns [] -> canOfferReservice=false
+    spyLanes.mockResolvedValueOnce([]);
+    const ineligibleCtx = await buildRichSmsContext({ phone: '+19415550123', fromNumber: '+19412975749', db: custDb });
+    expect(ineligibleCtx.canOfferReservice).toBe(false);
+
+    spyEnabled.mockRestore();
+    spyLanes.mockRestore();
+    spyCtx.mockRestore();
+  });
 });
