@@ -90,31 +90,42 @@ function doneFallback(n, ch) {
   };
 }
 
-/**
- * Determine whether a skipped email report delivery was satisfied by a sent
- * SMS/MMS completion message carrying this record's exact portal report URL.
- */
-function evaluateSmsReportFallback({
-  tokenRecord, tokenNotes = {}, skipReason, reportShortCodes, reportShortCodesLookupFailed,
+function resolveVerifiedReportLink({
+  tokenRecord, tokenNotes, ch, reportShortCodes, reportShortCodesLookupFailed,
 }) {
-  const ch = String(tokenNotes.sentSmsChannel || '').trim().toLowerCase();
-  if (skipReason !== 'delivery_skipped_no_recipient'
-    || tokenNotes.completionSmsStatus !== 'sent'
-    || tokenNotes.completionSmsDeliveryUnverifiedAt
-    || (ch && !SENT_REPORT_CHANNELS.has(ch))) return null;
-  if (!tokenNotes.sentSmsBody) {
-    return tokenNotes.completionSmsDeferredDeliveredAt ? { state: 'unknown', reason: 'deferred_sms_body_unavailable' } : null;
-  }
   const hosts = configuredPortalHosts();
   const urls = parsePortalUrls(tokenNotes.sentSmsBody, hosts);
-  const token = String(tokenRecord?.report_view_token || '').trim();
-  const sentAtMs = Date.parse(tokenNotes.completionSmsDeferredDeliveredAt || tokenNotes.sentSmsAt || '');
+  const rawToken = tokenRecord && tokenRecord.report_view_token ? tokenRecord.report_view_token : '';
+  const token = String(rawToken).trim();
+  const sentAtRaw = tokenNotes.completionSmsDeferredDeliveredAt || tokenNotes.sentSmsAt;
+  const sentAtMs = sentAtRaw ? Date.parse(sentAtRaw) : Number.NaN;
   if (bodyContainsReportLink(urls, token, reportShortCodes, hosts, sentAtMs)) {
     return ch ? doneFallback(tokenNotes, ch) : { state: 'unknown', reason: 'completion_channel_unknown' };
   }
   return reportShortCodesLookupFailed && urls.some(extractShortCodeFromUrl)
     ? { state: 'unknown', reason: 'report_short_codes_lookup_failed' }
     : null;
+}
+
+/**
+ * Determine whether a skipped email report delivery was satisfied by a sent
+ * SMS/MMS completion message carrying this record's exact portal report URL.
+ */
+function evaluateSmsReportFallback({
+  tokenRecord, tokenNotes, skipReason, reportShortCodes, reportShortCodesLookupFailed,
+}) {
+  const notes = tokenNotes || {};
+  const ch = String(notes.sentSmsChannel || '').trim().toLowerCase();
+  if (skipReason !== 'delivery_skipped_no_recipient'
+    || notes.completionSmsStatus !== 'sent'
+    || notes.completionSmsDeliveryUnverifiedAt) return null;
+  if (ch && !SENT_REPORT_CHANNELS.has(ch)) return null;
+  if (!notes.sentSmsBody) {
+    return notes.completionSmsDeferredDeliveredAt ? { state: 'unknown', reason: 'deferred_sms_body_unavailable' } : null;
+  }
+  return resolveVerifiedReportLink({
+    tokenRecord, tokenNotes: notes, ch, reportShortCodes, reportShortCodesLookupFailed,
+  });
 }
 
 module.exports = {
