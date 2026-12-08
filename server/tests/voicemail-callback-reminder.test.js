@@ -93,6 +93,7 @@ describe('voicemail-callback-reminder', () => {
     const items = [
       { row: { id: 'n-wait' }, askedAt: anchor, customerId: '00000000-0000-4000-8000-0000000000c1', refs: { customerId: '00000000-0000-4000-8000-0000000000c1', phone: '+15005550006' } },
       { row: { id: 'n-email' }, askedAt: anchor, customerId: '00000000-0000-4000-8000-0000000000c2', refs: { customerId: '00000000-0000-4000-8000-0000000000c2', phone: '+15005550007' } },
+      { row: { id: 'n-quote' }, askedAt: anchor, customerId: null, refs: { phone: '+15005550010' } },
       { row: { id: 'n-cb' }, askedAt: anchor, customerId: null, refs: { phone: '+15005550008' } },
       { row: { id: 'n-visit' }, askedAt: anchor, customerId: '00000000-0000-4000-8000-0000000000c3', refs: { customerId: '00000000-0000-4000-8000-0000000000c3' } },
       { row: { id: 'n-missing' }, askedAt: anchor, customerId: null, refs: { phone: '+15005550009' } },
@@ -101,6 +102,7 @@ describe('voicemail-callback-reminder', () => {
       .mockResolvedValueOnce(new Map([
         ['n-wait', { anchor, backAt: before, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
         ['n-email', { anchor, backAt: null, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
+        ['n-quote', { anchor, quote: true }],
         ['n-cb', { anchor, backAt: after }],
         ['n-visit', { anchor, visitRanAt: after }],
       ]))

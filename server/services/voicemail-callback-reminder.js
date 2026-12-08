@@ -73,7 +73,7 @@ function dueItems(rows, now) {
   return items;
 }
 
-const reached = (bundle, emailReplyAt = null) => [
+const reached = (bundle, emailReplyAt = null) => Boolean(bundle.quote) || [
   bundle.backAt,
   bundle.inAt,
   bundle.textAt,
@@ -149,6 +149,7 @@ async function latestOutreachTime(conn, windowStart, endAt, digits, cid) {
       .first(),
     conn('sms_log')
       .where({ direction: 'outbound' })
+      .whereRaw("COALESCE(twilio_sid, '') ~ '^(SM|MM)'")
       .whereRaw("COALESCE(status, '') NOT IN ('failed', 'undelivered', 'canceled')")
       .modify(excludeUnresolvedSendReservations)
       .where('created_at', '>=', windowStart)
@@ -159,7 +160,8 @@ async function latestOutreachTime(conn, windowStart, endAt, digits, cid) {
     conn('notifications')
       .where({ recipient_type: 'admin', category: 'voicemail_callback' })
       .whereNotNull('done_at')
-      .whereRaw("COALESCE(done_by, '') <> 'relevance'")
+      .whereRaw("COALESCE(done_resolution, '') = 'Called back'")
+      .whereRaw("COALESCE(done_by, '') NOT IN ('', 'relevance', 'quiet-72h', 'system')")
       .where('done_at', '>=', windowStart)
       .where('done_at', '<', endAt)
       .where((sub) => {
