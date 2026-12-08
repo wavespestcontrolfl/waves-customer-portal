@@ -410,6 +410,27 @@ async function dispatchPrepLinkSend(preps, dispatch, actorId, recheck) {
 // POST /api/admin/communications/sms — send an SMS from admin
 const { linkedVisitIdsFrom } = require('../services/street-level-hold');
 
+async function recordVerifiedLeadSmsOutreach(leadIds, { to, cleanBody, result, performedBy }) {
+  const uniqueIds = [...new Set((leadIds || []).filter(Boolean).map(String))];
+  if (!uniqueIds.length) return;
+  try {
+    const { isRealProviderSend } = require('../services/sms-auto-send');
+    if (!isRealProviderSend(result)) return;
+    const { isOpenLeadRow } = require('../services/lead-statuses');
+    const { recordLeadSmsOutreach } = require('../services/lead-outreach');
+    for (const leadId of uniqueIds) {
+      const boundLead = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'phone', 'status', 'converted_at');
+      if (boundLead && fullPhoneLast10(boundLead.phone) === fullPhoneLast10(to) && isOpenLeadRow(boundLead)) {
+        await recordLeadSmsOutreach({ leadId, message: cleanBody, performedBy: performedBy || 'Admin' });
+      } else {
+        logger.debug(`[admin-communications] lead outreach skipped — leadId ${leadId} does not bind to this destination`);
+      }
+    }
+  } catch (outreachErr) {
+    logger.warn(`[admin-communications] lead outreach audit failed: ${outreachErr.message}`);
+  }
+}
+
 async function sendSmsHandler(req, res, next) {
   // req.ibAgentPins is set only by sendSmsFromBar (never an HTTP field); see the adapter below.
   const barPins = req.ibAgentPins || null;
@@ -585,6 +606,7 @@ async function sendSmsHandler(req, res, next) {
     // check actually validated a consultation link for (Codex #4709 r17 P2)
     // — a leadId riding a text with no consultation link records nothing.
     let outreachLeadId = null;
+    let estimateOutreachLeadId = null;
     reviewRequestEmail = req.body.reviewRequestEmail === true;
     const cleanBody = typeof body === 'string' ? body.trim() : '';
     const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
@@ -1010,8 +1032,10 @@ async function sendSmsHandler(req, res, next) {
       });
       if (!bearerCheck.ok) return abortUnsent(409, bearerCheck.error);
       // The validated consultation lead (pasted link or composer insert)
-      // drives the outreach bookkeeping (Codex #4709 r13 + r17 P2).
+      // drives the consultation attempt tracking + outreach bookkeeping;
+      // validated lead-only estimate links also record lead outreach.
       outreachLeadId = bearerCheck.consultationLeadId || null;
+      estimateOutreachLeadId = bearerCheck.estimateLeadId || null;
       if (bearerCheck.statements) statementLinkIds = bearerCheck.statements;
       if (bearerCheck.preps) prepLinkSends = bearerCheck.preps;
       if (bearerCheck.moves) movingLinkMoveIds = bearerCheck.moves;
@@ -1709,37 +1733,9 @@ async function sendSmsHandler(req, res, next) {
     // — the SAME function, so the two routes can never drift (pre-push
     // Codex P1: this send is never rerouted there, only leadId rides
     // along). Fail-soft, same rule as the stamp above — the text already left.
-    if (outreachLeadId) {
-      try {
-        const { isRealProviderSend } = require('../services/sms-auto-send');
-        if (isRealProviderSend(result)) {
-          // outreachLeadId is the send check's validated lead; nothing
-          // yet confirms it's actually the lead THIS text went to (a
-          // changed recipient or a crafted request could otherwise mark an
-          // unrelated lead contacted with a false audit row — pre-push
-          // Codex P1). Re-bind it here with the SAME rule
-          // resolveConsultationLeadOnly (the /customer-link lead-only
-          // path) applies: the lead's own phone must match the
-          // destination's last ten digits, and the lead must still be
-          // open. A mismatch just skips recording — it never fails a send
-          // that already went out.
-          const { isOpenLeadRow } = require('../services/lead-statuses');
-          const boundLead = await db('leads').where({ id: outreachLeadId }).whereNull('deleted_at').first('id', 'phone', 'status', 'converted_at');
-          if (boundLead && fullPhoneLast10(boundLead.phone) === fullPhoneLast10(to) && isOpenLeadRow(boundLead)) {
-            const { recordLeadSmsOutreach } = require('../services/lead-outreach');
-            await recordLeadSmsOutreach({
-              leadId: outreachLeadId,
-              message: cleanBody,
-              performedBy: req.technician?.name || 'Admin',
-            });
-          } else {
-            logger.debug(`[admin-communications] lead outreach skipped — leadId ${outreachLeadId} does not bind to this destination`);
-          }
-        }
-      } catch (outreachErr) {
-        logger.warn(`[admin-communications] lead outreach audit failed: ${outreachErr.message}`);
-      }
-    }
+    await recordVerifiedLeadSmsOutreach([outreachLeadId, estimateOutreachLeadId], {
+      to, cleanBody, result, performedBy: req.technician?.name || 'Admin',
+    });
 
     let linkedDecisionSettlementComplete = true;
     if (verifiedAgentDecision && verifiedAgentDraft) {
@@ -3885,7 +3881,7 @@ function composerLinkBuilders(body = {}) {
   return {
     review_request: (ids, primaryId) => builders.buildReviewRequestLink(primaryId),
     pay_balance: (ids) => builders.buildPayBalanceLink(ids),
-    estimate: (ids) => builders.buildLatestEstimateLink(ids, { estimateId: body.estimateId || null }),
+    estimate: (ids) => (body.estimateId ? builders.buildLatestEstimateLink(ids, { estimateId: body.estimateId }) : builders.buildLatestEstimateLink(ids)),
     referral: (ids, primaryId) => builders.buildReferralLink(primaryId),
     // Lead consultation-booking link (lead-inspection-link-scope.md §4),
     // dark behind GATE_LEAD_INSPECTION_LINK. Per customer row like referral

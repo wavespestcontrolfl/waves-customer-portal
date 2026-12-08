@@ -145,6 +145,7 @@ async function verifySingleLeadEstimateAtSend(est, ctx, refuseSend) {
   if (ctx.expectedLeadId && String(lead.id) !== String(ctx.expectedLeadId)) {
     return refuseSend('This estimate link was made for a different lead — remove it and insert a fresh one.');
   }
+  ctx.leadEstimateLeadIds = [...new Set([...(ctx.leadEstimateLeadIds || []), String(lead.id)])];
   ctx.bearers += 1;
   return null;
 }
@@ -155,9 +156,9 @@ async function checkLeadEstimateLinks(ctx, { canonicalPortalToken, linkRuns, ref
     const token = canonicalPortalToken(run, ctx.hosts, ESTIMATE_PATH_RE, { anyScheme: true });
     if (!token || seen.has(token)) continue;
     seen.add(token);
-    const est = await db('estimates')
-      .where({ token })
-      .first('id', 'token', 'customer_id', 'customer_phone', 'status', 'archived_at', 'expires_at', 'estimate_data');
+    // Load the full estimate row so estimateDeliverableUnderGate receives
+    // pricing_authority, price_locked_at, estimate_group_id, and estimate_data.
+    const est = await db('estimates').where({ token }).first('*');
     if (!est || est.customer_id != null) continue;
     const refusal = await verifySingleLeadEstimateAtSend(est, ctx, refuseSend);
     if (refusal) return refusal;

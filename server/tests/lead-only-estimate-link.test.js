@@ -257,22 +257,38 @@ describe('lead-only open estimate links', () => {
     expect(multiLeadRes.status).toBe(409);
   });
 
-  test('bearerLinkSendCheck re-validates lead-only estimate links against the final recipient at send time', async () => {
+  test('bearerLinkSendCheck re-validates lead-only estimate links with pricing_authority columns and returns estimateLeadId', async () => {
     const leadId = '11111111-1111-4111-8111-111111111111';
     const estId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const token = 'tok_lead_est_9876543210';
     const body = `You can view your estimate here: portal.wavespestcontrol.com/estimate/${token}`;
-    const wireLeadEst = ({ lead = { id: leadId, phone: '+19415550142', status: 'contacted', converted_at: null, estimate_id: estId }, est = { id: estId, token, customer_id: null, customer_phone: null, status: 'sent', archived_at: null, expires_at: null, estimate_data: {} } } = {}) => {
+    let lastEstChain = null;
+    const wireLeadEst = ({
+      lead = { id: leadId, phone: '+19415550142', status: 'contacted', converted_at: null, estimate_id: estId },
+      est = { id: estId, token, customer_id: null, customer_phone: null, status: 'sent', archived_at: null, expires_at: null, pricing_authority: 'SERVER', price_locked_at: null, estimate_group_id: null, estimate_data: {} },
+    } = {}) => {
       mockDb.mockImplementation((table) => {
-        if (table === 'estimates') return makeChain(est);
+        if (table === 'estimates') { lastEstChain = makeChain(est); return lastEstChain; }
         if (table === 'leads') return makeChain(lead ? [lead] : []);
         if (table === 'customers') return makeChain([]);
         return makeChain([]);
       });
     };
 
+    // Loads full estimate row (including pricing_authority, price_locked_at, estimate_group_id)
+    // and passes real rowPassesGatedSendAuthority under GATE_SEND_REQUIRES_SERVER_PRICING=true.
+    const realGate = jest.requireActual('../services/pricing-authority-gate');
+    mockDeliverable.mockImplementationOnce(async (_conn, row) => realGate.rowPassesGatedSendAuthority(row));
     wireLeadEst();
-    expect(await bearerLinkSendCheck(body, '9415550142', { usDestination: true, expectedLeadId: leadId })).toEqual({ ok: true });
+    expect(await bearerLinkSendCheck(body, '9415550142', { usDestination: true, expectedLeadId: leadId })).toEqual({ ok: true, estimateLeadId: leadId });
+    expect(lastEstChain.first).toHaveBeenCalledWith('*');
+
+    // Unverified CLIENT_FALLBACK row fails real authority verdict at send time
+    mockDeliverable.mockImplementationOnce(async (_conn, row) => realGate.rowPassesGatedSendAuthority(row));
+    wireLeadEst({ est: { id: estId, token, customer_id: null, customer_phone: null, status: 'sent', archived_at: null, expires_at: null, pricing_authority: 'CLIENT_FALLBACK', estimate_data: {} } });
+    const unverified = await bearerLinkSendCheck(body, '9415550142', { usDestination: true });
+    expect(unverified.ok).toBe(false);
+    expect(unverified.error).toMatch(/engine-verified price/i);
 
     wireLeadEst();
     const wrongPhone = await bearerLinkSendCheck(body, '9415559999', { usDestination: true });

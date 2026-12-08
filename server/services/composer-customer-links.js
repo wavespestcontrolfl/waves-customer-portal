@@ -2276,15 +2276,29 @@ async function linkOwnersInBody(body, conn = db) {
   return { owners, unresolved };
 }
 
-function buildBearerCheckResult(bags, consultationLeadIds) {
+function buildBearerCheckResult(bags, ctx) {
   const out = { ok: true };
   for (const [key, list] of Object.entries(bags)) {
     if (list.length) out[key] = list;
   }
-  if (consultationLeadIds && consultationLeadIds.length === 1) {
-    out.consultationLeadId = consultationLeadIds[0];
+  if (ctx.consultationLeadIds && ctx.consultationLeadIds.length === 1) {
+    out.consultationLeadId = ctx.consultationLeadIds[0];
+  }
+  if (ctx.leadEstimateLeadIds && ctx.leadEstimateLeadIds.length === 1) {
+    out.estimateLeadId = ctx.leadEstimateLeadIds[0];
   }
   return out;
+}
+
+function bearerPostCheckRefusal(ctx) {
+  if (ctx.bearers && !ctx.usDestination) return refuseSend(NON_US_REFUSAL);
+  if ((ctx.consultationLeadIds?.length || 0) > 1) {
+    return refuseSend('This text has consultation links for more than one lead — keep just one and send again.');
+  }
+  if ((ctx.leadEstimateLeadIds?.length || 0) > 1) {
+    return refuseSend('This text has estimate links for more than one lead — keep just one and send again.');
+  }
+  return null;
 }
 
 async function bearerLinkSendCheck(body, toLast10, {
@@ -2319,11 +2333,9 @@ async function bearerLinkSendCheck(body, toLast10, {
     const refusal = await check();
     if (refusal) return refusal;
   }
-  if (ctx.bearers && !ctx.usDestination) return refuseSend(NON_US_REFUSAL);
-  if ((ctx.consultationLeadIds?.length || 0) > 1) {
-    return refuseSend('This text has consultation links for more than one lead — keep just one and send again.');
-  }
-  const out = buildBearerCheckResult(bags, ctx.consultationLeadIds);
+  const postRefusal = bearerPostCheckRefusal(ctx);
+  if (postRefusal) return postRefusal;
+  const out = buildBearerCheckResult(bags, ctx);
   if (ctx.bearers && !ctx.trustedCustomerId) {
     const rows = await liveCustomersOnNumber(ctx.toLast10);
     if (rows.length > 1) {
