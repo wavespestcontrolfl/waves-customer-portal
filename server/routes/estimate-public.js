@@ -16644,6 +16644,19 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 logger.info(`[estimate-accept] One-time booking SMS sent for estimate ${estimate.id} - ${primarySvc.label}`);
               }
             }
+          } else if (require('../services/estimate-multihour-sms').shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })) {
+            const { sendMultiHourHoldSms } = require('../services/estimate-multihour-sms');
+            await sendMultiHourHoldSms({
+              estimate,
+              customerId,
+              firstName,
+              serviceLabel: confirmedServiceLabel,
+              acceptSmsPhone,
+              contactDeclinesText,
+              sendCustomerMessage,
+              contactPhoneSmsTrust: require('../services/contact-notification-prefs').contactPhoneSmsTrust,
+              logger,
+            });
           } else {
             const scheduledDate = dateOnly(confirmedAppointmentRow?.scheduled_date);
             const serviceDate = scheduledDate

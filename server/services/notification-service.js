@@ -342,17 +342,30 @@ function cutAdminBody(body) {
 // MAX_ADMIN_TITLE_CHARS above) — only logged, so an offender can be found
 // without breaking a sender's own exact-title dedupe/refresh probe. Never logs
 // title/body text — they carry customer names — only the category.
+// Multi-line inbound customer texts would otherwise break at the first line
+// break ("Hi Waves…") or render jagged lines in the Bell list (owner ruling 2026-12-07).
+// Collapse whitespace for the preview while keeping the full multi-line text in detail.
+function collapseInboundSmsPreview(category, body, detail) {
+  if (category !== 'inbound_sms' || typeof body !== 'string' || !/[\r\n]/.test(body)) {
+    return { body, detail };
+  }
+  const nextDetail = detail && detail.includes(body) ? detail : [body, detail].filter(Boolean).join('\n\n');
+  const nextBody = body.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  return { body: nextBody, detail: nextDetail };
+}
+
 function applyAdminBrevityGuard({ category, title, body, detail }) {
-  let nextBody = body;
-  let nextDetail = detail || null;
+  const collapsed = collapseInboundSmsPreview(category, body, detail || null);
+  let nextBody = collapsed.body;
+  let nextDetail = collapsed.detail;
   let trimmed = false;
   if (typeof title === 'string' && title.length > MAX_ADMIN_TITLE_CHARS) {
     logger.info(`[notifications] admin title over ${MAX_ADMIN_TITLE_CHARS} chars (${category || 'notification'})`);
   }
-  if (typeof body === 'string' && body.length > MAX_ADMIN_BODY_CHARS) {
+  if (typeof nextBody === 'string' && nextBody.length > MAX_ADMIN_BODY_CHARS) {
     const allLive = bodyGuardAllLive();
     if (category === DIGEST_CATEGORY || allLive) {
-      nextBody = allLive ? cutAdminBody(body) : truncateAtWord(body, MAX_ADMIN_BODY_CHARS);
+      nextBody = allLive ? cutAdminBody(nextBody) : truncateAtWord(nextBody, MAX_ADMIN_BODY_CHARS);
       nextDetail = nextDetail && nextDetail.includes(body)
         ? nextDetail
         : [body, nextDetail].filter(Boolean).join('\n\n');

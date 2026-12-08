@@ -7523,6 +7523,7 @@ AppointmentReminders.visitPrefsRow = visitPrefsRow;
 // GATE_DAY_ONLY_PROMISE part B2: the move-notice senders (services/day-only-move-notice.js) ask whether the customer's
 // 24-hour reminder will really be sent before promising only the day.
 AppointmentReminders.getReminderPrefs = getReminderPrefs;
+AppointmentReminders.resolveConfirmationChannel = resolveConfirmationChannel;
 AppointmentReminders.reminder24hWillSend = reminder24hWillSend;
 // GATE_DAY_ONLY_PROMISE part E: the office's bulk read of the same answer (the phone-script hint).
 AppointmentReminders.loadReminder24hAnswers = loadReminder24hAnswers;
