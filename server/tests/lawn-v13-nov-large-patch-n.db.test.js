@@ -1,24 +1,23 @@
-// The November large patch cut (owner 2026-10-09) through the real plan engine and PostgreSQL (cloned schema): the v13 November
-// 24-0-11 bag is sized for 0.5 lb N when the lawn has an ACTIVE mapped fungus area, and the one reduced target reaches the plan item,
-// the completion defaults, the yearly-limit read and the note the technician sees. Synthetic data only. Skips without DATABASE_URL.
+// November v13 calendar (0.0 lb N Nutra-TECH hose, owner 2026-12-07) and large-patch trouble-area
+// evidence queries (loadActiveLargePatch) through PostgreSQL (cloned schema). Synthetic data only.
+// Skips without DATABASE_URL.
 const { createLawnHistoryDb, fixture } = require('./helpers/lawn-history-db');
 const { buildPlanForService } = require('../services/waveguard-plan-engine');
+const { loadActiveLargePatch } = require('../services/lawn-trouble-areas');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 
 const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(60000);
 const KEY = 'fixture_v13_lawn_nov';
+const NUTRA = 'LESCO Nutra-TECH T&O Micronutrient Package';
 const F24 = 'LESCO 24-0-11 with PolyPlus OPTI';
 const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_COMPLETION_DEFAULTS', 'GATE_LAWN_PROPERTY_HISTORY', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TREATMENT_GUIDE',
   'GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_SPOT_TARGET'];
-const NOTE = 'Active large patch mapped: nitrogen reduced to 0.5 lb N (2.1 lb per 1,000). Close the spreader over the patch and 6 ft around it.';
-// Ledger dates are anchored to the fixture visit's day, never to today (the evidence is read as of the visit, so a today-relative date would
-// fall after the visit from 11/10 on).
 const VISIT_DAY = '2026-11-10';
 const daysBeforeVisit = (days) => new Date(Date.parse(`${VISIT_DAY}T12:00:00Z`) - days * 86400000).toISOString().slice(0, 10);
 const LARGE = 'Large patch';
 
-describeDb('November large patch nitrogen through PostgreSQL', () => {
+describeDb('November zero-N plan and large patch evidence through PostgreSQL', () => {
   const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
   let owned;
   let knex;
@@ -42,15 +41,22 @@ describeDb('November large patch nitrogen through PostgreSQL', () => {
       'lawn_trouble_areas']) {
       await clone(table);
     }
-    const [bag] = await knex('products_catalog').insert({
+    const [nutra] = await knex('products_catalog').insert({
+      name: NUTRA, category: 'micronutrient', product_type: 'fertilizer', default_rate_per_1000: 6, rate_unit: 'fl oz', analysis_n: 0, analysis_p: 0, analysis_k: 0,
+      label_verified_at: new Date(), inventory_on_hand: 1000, inventory_unit: 'fl oz', active: true,
+    }).returning('*');
+    await knex('products_catalog').insert({
       name: F24, category: 'fertilizer', product_type: 'fertilizer', default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_p: 0, analysis_k: 11,
       label_verified_at: new Date(), inventory_on_hand: 1000, inventory_unit: 'lb', active: true,
-    }).returning('*');
+    });
     const [staged] = await knex('lawn_protocols').insert({ protocol_key: KEY, version: LAWN_V13_VERSION, name: 'Fixture v13', status: 'staged', grass_track: 'bermuda', region: 'swfl', effective_from: '2000-01-01' }).returning('*');
-    const [window] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: staged.id, month: 11, window_key: 'nov_v13_spreader_feeding', title: 'November', visit_type: 'granular_production_plus_spots' }).returning('*');
+    const [window] = await knex('lawn_protocol_windows').insert({
+      lawn_protocol_id: staged.id, month: 11, window_key: 'nov_v13_spreader_feeding', title: 'November', visit_type: 'hose_production_plus_spots',
+      production_mode: 'main_reel_plus_spot_backpack', default_carrier_gal_per_1000: 1,
+    }).returning('*');
     await knex('lawn_protocol_products').insert({
-      lawn_protocol_window_id: window.id, product_id: bag.id, product_name: F24, role: 'nutrition', application_mode: 'broadcast',
-      default_in_plan: true, rate_per_1000: null, rate_unit: 'lb_n', gates: JSON.stringify({ targetN: '0.75 lb N/1000', blackoutSensitive: true }),
+      lawn_protocol_window_id: window.id, product_id: nutra.id, product_name: NUTRA, role: 'micronutrient', application_mode: 'broadcast',
+      default_in_plan: true, rate_per_1000: 6, rate_unit: 'fl oz', carrier_gal_per_1000: 1, gates: JSON.stringify({ requiresZeroNP: true }),
     });
     const [equipment] = await knex('equipment_systems').insert({ name: 'Fixture rig', system_type: 'skid', tank_capacity_gal: 110, active: true }).returning('*');
     await knex('equipment_calibrations').insert({ equipment_system_id: equipment.id, carrier_gal_per_1000: 1, active: true });
@@ -59,9 +65,6 @@ describeDb('November large patch nitrogen through PostgreSQL', () => {
   beforeEach(async () => { setGates(); await knex('lawn_trouble_areas').del(); await knex('property_application_history').del(); });
   afterEach(() => { for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; } });
 
-  // A November visit at a fresh lawn, optionally with mapped areas ({ type, status, target, firstSeen, lastSeen, clearedAt }). `target` is the disease the newest fungicide
-  // spot application at the area's place recorded (property_application_history.target_pest); a fungus area with no `target` has no
-  // disease on record. `ledger` adds more application rows ({ place, target, daysAgo, date, category, retracted }).
   async function novemberVisit(areas = [], { ledger = [] } = {}) {
     const f = await fixture(knex);
     await knex('customers').where({ id: f.customerId }).update({ address_line1: f.property.address_line1, city: f.property.city, zip: f.property.zip, state: f.property.state, waveguard_tier: 'Silver' });
@@ -79,185 +82,94 @@ describeDb('November large patch nitrogen through PostgreSQL', () => {
         treated_place: row.place, target_pest: row.target, retracted_at: row.retracted ? new Date() : null,
       });
     }
-    return f.visit(0, { scheduled_date: '2026-11-10' });
+    const visit = await f.visit(0, { scheduled_date: VISIT_DAY });
+    return { visit, propertyId: f.property.id };
   }
   const plan = (visit) => buildPlanForService(visit.id, { db: knex, includeCompletionDefaults: true });
-  const bagOf = (list) => list.find((item) => item.product?.name === F24);
-  const limitsSpy = () => jest.spyOn(require('../services/application-limits'), 'checkLimits');
-  const limitedRate = (spy) => spy.mock.calls.find((call) => call[1] && call[4]?.proposed)?.[4].proposed.ratePer1000;
+  const hasLargePatch = async (areas, opts = {}) => {
+    const { propertyId } = await novemberVisit(areas, opts);
+    return (await loadActiveLargePatch(knex, propertyId, { asOf: VISIT_DAY })).length > 0;
+  };
 
-  test('active fungus, gate on: 2.083 lb per 1,000 (20.83 lb on 10,000 sq ft) in the plan item, the completion default and the limit read, with the note', async () => {
-    const spy = limitsSpy();
-    try {
-      const result = await plan(await novemberVisit([{ type: 'fungus', target: LARGE }]));
-      const item = bagOf(result.mixCalculator.items);
-      expect(item.mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.5, amountUnit: 'lb' });
-      expect(item.mix.ratePer1000).toBeCloseTo(2.0833, 3);
-      expect(item.mix.amount).toBeCloseTo(20.833, 2);
-      expect(item.gateNotes).toContainEqual({ key: 'activeFungusNitrogen', severity: 'note', text: NOTE });
-      // The recipe text staff read (item.raw, the visit) states the same cut, never the stale 3.1 lb / 0.75 lb N.
-      expect(item.raw).toBe('LESCO 24-0-11 with PolyPlus OPTI \u2014 2.1 lb per 1,000 sq ft (0.5 lb N), spreader, active patch mapped');
-      expect(item.product.name).toBe(F24);
-      expect(JSON.stringify(result.protocol)).not.toContain('3.1 lb per 1,000');
-      const defaulted = bagOf(result.completionDefaults.items);
-      expect(defaulted.mix.ratePer1000).toBeCloseTo(2.0833, 3);
-      expect(defaulted.mix.amount).toBeCloseTo(20.833, 2);
-      expect(defaulted.gateNotes).toContainEqual(expect.objectContaining({ key: 'activeFungusNitrogen', text: NOTE }));
-      expect(limitedRate(spy)).toBeCloseTo(2.0833, 3);
-      // 2.083 lb x 24% = 0.5 lb N per 1,000.
-      expect(item.mix.ratePer1000 * 0.24).toBeCloseTo(0.5, 3);
-    } finally { spy.mockRestore(); }
-  });
-
-  test.each([
-    ['no mapped area', []],
-    ['take-all only', [{ type: 'take_all' }]],
-    ['weeds and chinch only', [{ type: 'weeds' }, { type: 'chinch' }]],
-    ['a CLEARED fungus area', [{ type: 'fungus', status: 'cleared' }]],
-  ])('%s: the visit\'s 0.75 lb N (3.125 lb per 1,000), no note', async (_label, areas) => {
-    const spy = limitsSpy();
-    try {
-      const result = await plan(await novemberVisit(areas));
-      const item = bagOf(result.mixCalculator.items);
-      expect(item.mix.ratePer1000).toBeCloseTo(3.125, 3);
-      expect(item.mix.targetNPer1000).toBe(0.75);
-      expect(JSON.stringify(item.gateNotes)).not.toContain('activeFungusNitrogen');
-      expect(limitedRate(spy)).toBeCloseTo(3.125, 3);
-    } finally { spy.mockRestore(); }
-  });
-
-  // Owner 2026-10-23 (the December potassium PR): the November cut used the generic "fungus" area, which also stands for gray leaf spot,
-  // Pythium, dollar spot, fairy ring and rust. It now asks for the large patch evidence, like the December rule. Behavior change.
-  describe('only a LARGE PATCH lawn is cut (a "fungus" area also stands for the other diseases)', () => {
-    const rateOf = async (visit) => bagOf((await plan(visit)).mixCalculator.items).mix.ratePer1000;
-
-    test.each(['Gray leaf spot', 'Pythium root rot', 'Dollar spot', 'Fairy ring', 'Rust'])('a fungus area treated for %s: 0.75 lb N (3.125 lb), no cut', async (target) => {
-      const result = await plan(await novemberVisit([{ type: 'fungus', target }]));
-      expect(bagOf(result.mixCalculator.items).mix.ratePer1000).toBeCloseTo(3.125, 3);
-      expect(JSON.stringify(result)).not.toContain('activeFungusNitrogen');
-    });
-
-    test('a fungus area whose disease is not on record (no application, or no target on it): no cut (fails closed)', async () => {
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }]))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: '' }] }))).toBeCloseTo(3.125, 3);
-    });
-
-    test.each(['Large patch', 'Brown patch', 'Rhizoctonia'])('target %j: the cut applies (0.5 lb N)', async (target) => {
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', target }]))).toBeCloseTo(2.0833, 3);
-    });
-
-    test('a newer fungicide application with NO target outranks an older large patch one: no cut (the disease is unknown again)', async () => {
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: null, daysAgo: 0 }] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: '', daysAgo: 5 }] }))).toBeCloseTo(2.0833, 3);
-    });
-
-    test('the evidence is dated to the visit: a LATER large patch application does not cut an earlier visit; a LATER other-disease one does not hide the evidence that stood', async () => {
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: '2026-11-20' }] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: '2026-11-10' }] }))).toBeCloseTo(2.0833, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: 'Gray leaf spot', date: '2026-11-20' }] }))).toBeCloseTo(2.0833, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: null, date: '2026-11-20' }] }))).toBeCloseTo(2.0833, 3);
-    });
-
-    test('several fungicides at one place on the SAME day (one completion): large patch only when every one names it; a mix or a blank fails closed', async () => {
-      const day = daysBeforeVisit(3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: day }, { place: 'front', target: 'Dollar spot', date: day }] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: 'Gray leaf spot', date: day }, { place: 'front', target: LARGE, date: day }] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: day }, { place: 'front', target: null, date: day }] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: daysBeforeVisit(30) }, { place: 'front', target: LARGE, date: day }, { place: 'front', target: 'Rust', date: day }] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: day }, { place: 'front', target: 'Brown patch', date: day }] }))).toBeCloseTo(2.0833, 3);
-    });
-
-    test('the AREA is dated to the visit too: cleared after the visit still counts for it; cleared on or before it, first seen after it, or active again after it does not', async () => {
-      const lp = { place: 'front', target: LARGE, date: daysBeforeVisit(20) };
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', status: 'cleared', clearedAt: '2026-11-20T15:00:00Z' }], { ledger: [lp] }))).toBeCloseTo(2.0833, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', status: 'cleared', clearedAt: '2026-11-10T15:00:00Z' }], { ledger: [lp] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', status: 'cleared', clearedAt: '2026-11-05T15:00:00Z' }], { ledger: [lp] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', status: 'cleared' }], { ledger: [lp] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', firstSeen: '2026-11-20', lastSeen: '2026-11-20' }], { ledger: [lp] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', lastSeen: '2026-11-20' }], { ledger: [lp] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', firstSeen: '2026-11-05', lastSeen: '2026-11-10' }], { ledger: [lp] }))).toBeCloseTo(2.0833, 3);
-    });
-
-    test('the newest named target at the place decides; a retracted or non-fungicide row is not evidence', async () => {
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: 'Dollar spot', daysAgo: 0 }] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus', target: 'Dollar spot' }], { ledger: [{ place: 'front', target: LARGE, daysAgo: 0 }] }))).toBeCloseTo(2.0833, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, retracted: true }] }))).toBeCloseTo(3.125, 3);
-      expect(await rateOf(await novemberVisit([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, category: 'herbicide' }] }))).toBeCloseTo(3.125, 3);
-    });
-  });
-
-  describe('a November visit pinned to v13 after v13 is ARCHIVED (codex #6256 r2 P1)', () => {
-    const archive = async (status) => knex('lawn_protocols').where({ protocol_key: KEY, version: LAWN_V13_VERSION }).update({ status });
-    afterEach(() => archive('staged'));
-    const pinned = async (areas) => {
-      const visit = await novemberVisit(areas);
-      await knex('scheduled_services').where({ id: visit.id }).update({ lawn_protocol_key: KEY, lawn_protocol_version: LAWN_V13_VERSION, lawn_protocol_window_key: 'nov_v13_spreader_feeding' });
-      return visit;
-    };
-
-    test('active fungus: the planned items and the completion defaults survive, at the reduced rate', async () => {
-      await archive('archived');
-      const result = await plan(await pinned([{ type: 'fungus', target: LARGE }]));
-      expect(result.protocol.structured.status).toBe('archived');
-      expect(result.propertyGate.blocks.map((block) => block.code)).not.toContain('lawn_archived_recipe_unavailable');
-      const item = bagOf(result.mixCalculator.items);
-      expect(item.mix.ratePer1000).toBeCloseTo(2.0833, 3);
-      expect(bagOf(result.completionDefaults.items).mix.ratePer1000).toBeCloseTo(2.0833, 3);
-    });
-
-    test('no fungus: the archived check passes at the stored 0.75 lb N exactly as before', async () => {
-      await archive('archived');
-      const result = await plan(await pinned([]));
-      expect(result.propertyGate.blocks.map((block) => block.code)).not.toContain('lawn_archived_recipe_unavailable');
-      expect(bagOf(result.mixCalculator.items).mix.ratePer1000).toBeCloseTo(3.125, 3);
-    });
-
-    test('a target the row does not state and the cut does not explain is still rejected', async () => {
-      await archive('archived');
-      const stored = await knex('lawn_protocol_products as lpp').join('lawn_protocol_windows as w', 'w.id', 'lpp.lawn_protocol_window_id').where('w.window_key', 'nov_v13_spreader_feeding').select('lpp.id', 'lpp.gates');
-      await knex('lawn_protocol_products').where({ id: stored[0].id }).update({ gates: JSON.stringify({ targetN: '0.9 lb N/1000', blackoutSensitive: true }) });
-      try {
-        const result = await plan(await pinned([]));
-        expect(result.propertyGate.blocks.map((block) => block.code)).toContain('lawn_archived_recipe_unavailable');
-        expect(result.mixCalculator.items).toEqual([]);
-      } finally {
-        await knex('lawn_protocol_products').where({ id: stored[0].id }).update({ gates: stored[0].gates });
-      }
-    });
-  });
-
-  test('active fungus but the spot target capture is off, or the trouble-areas gate is off: the old plan, no fungus note anywhere', async () => {
-    const visit = await novemberVisit([{ type: 'fungus', target: LARGE }]);
-    setGates(GATES.filter((name) => name !== 'GATE_LAWN_SPOT_TARGET'));
-    const gateOff = await plan(visit);
-    setGates(GATES.filter((name) => name !== 'GATE_LAWN_TROUBLE_AREAS'));
-    const areasOff = await plan(visit);
-    for (const result of [gateOff, areasOff]) {
-      const item = bagOf(result.mixCalculator.items);
-      expect(item.mix.ratePer1000).toBeCloseTo(3.125, 3);
-      expect(item.raw).toBe('LESCO 24-0-11 with PolyPlus OPTI \u2014 3.1 lb per 1,000 sq ft (0.75 lb N), spreader');
+  test('November plans Nutra-TECH at 6 fl oz (0 lb N) with no 24-0-11 spreader bag, with or without mapped large patch', async () => {
+    for (const areas of [[], [{ type: 'fungus', target: LARGE }]]) {
+      const { visit } = await novemberVisit(areas);
+      const result = await plan(visit);
+      const nutra = result.mixCalculator.items.find((item) => item.product?.name === NUTRA);
+      expect(nutra.mix).toMatchObject({ rateSource: 'protocol_rate', ratePer1000: 6, amount: 60, amountUnit: 'fl oz' });
+      expect(result.mixCalculator.items.find((item) => item.product?.name === F24)).toBeUndefined();
+      expect(result.mixCalculator.nutrientProjection).toMatchObject({ nPer1000: 0, pPer1000: 0 });
+      expect(result.completionDefaults.items.map((item) => item.product.name)).toEqual([NUTRA]);
       expect(JSON.stringify(result)).not.toContain('activeFungusNitrogen');
     }
   });
 
-  test('inside a transaction (packet closeout) the plan reads the areas through a savepoint and still cuts', async () => {
-    const visit = await novemberVisit([{ type: 'fungus', target: LARGE }]);
-    const result = await knex.transaction((trx) => buildPlanForService(visit.id, { db: trx, includeCompletionDefaults: true }));
-    expect(bagOf(result.mixCalculator.items).mix.ratePer1000).toBeCloseTo(2.0833, 3);
+  describe('loadActiveLargePatch evidence rules (date-anchored trouble areas + fungicide ledger)', () => {
+    test.each([
+      ['no mapped area', []],
+      ['take-all only', [{ type: 'take_all' }]],
+      ['weeds and chinch only', [{ type: 'weeds' }, { type: 'chinch' }]],
+      ['a CLEARED fungus area', [{ type: 'fungus', status: 'cleared' }]],
+    ])('%s: no large patch evidence', async (_label, areas) => {
+      expect(await hasLargePatch(areas)).toBe(false);
+    });
+
+    test.each(['Gray leaf spot', 'Pythium root rot', 'Dollar spot', 'Fairy ring', 'Rust'])('a fungus area treated for %s: not large patch', async (target) => {
+      expect(await hasLargePatch([{ type: 'fungus', target }])).toBe(false);
+    });
+
+    test('a fungus area whose disease is not on record (no application, or blank target) fails closed', async () => {
+      expect(await hasLargePatch([{ type: 'fungus' }])).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: '' }] })).toBe(false);
+    });
+
+    test.each(['Large patch', 'Brown patch', 'Rhizoctonia'])('target %j: confirmed active large patch', async (target) => {
+      expect(await hasLargePatch([{ type: 'fungus', target }])).toBe(true);
+    });
+
+    test('a newer fungicide application with NO target outranks an older large patch one', async () => {
+      expect(await hasLargePatch([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: null, daysAgo: 0 }] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: '', daysAgo: 5 }] })).toBe(true);
+    });
+
+    test('the evidence is dated to the visit: later ledger rows do not retroactively change an earlier visit', async () => {
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: '2026-11-20' }] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: '2026-11-10' }] })).toBe(true);
+      expect(await hasLargePatch([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: 'Gray leaf spot', date: '2026-11-20' }] })).toBe(true);
+      expect(await hasLargePatch([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: null, date: '2026-11-20' }] })).toBe(true);
+    });
+
+    test('several fungicides at one place on the SAME day: large patch only when every one names it', async () => {
+      const day = daysBeforeVisit(3);
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: day }, { place: 'front', target: 'Dollar spot', date: day }] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: 'Gray leaf spot', date: day }, { place: 'front', target: LARGE, date: day }] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: day }, { place: 'front', target: null, date: day }] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: daysBeforeVisit(30) }, { place: 'front', target: LARGE, date: day }, { place: 'front', target: 'Rust', date: day }] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, date: day }, { place: 'front', target: 'Brown patch', date: day }] })).toBe(true);
+    });
+
+    test('the AREA is dated to the visit: cleared after still counts; cleared on/before or seen after does not', async () => {
+      const lp = { place: 'front', target: LARGE, date: daysBeforeVisit(20) };
+      expect(await hasLargePatch([{ type: 'fungus', status: 'cleared', clearedAt: '2026-11-20T15:00:00Z' }], { ledger: [lp] })).toBe(true);
+      expect(await hasLargePatch([{ type: 'fungus', status: 'cleared', clearedAt: '2026-11-10T15:00:00Z' }], { ledger: [lp] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus', status: 'cleared', clearedAt: '2026-11-05T15:00:00Z' }], { ledger: [lp] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus', status: 'cleared' }], { ledger: [lp] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus', firstSeen: '2026-11-20', lastSeen: '2026-11-20' }], { ledger: [lp] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus', lastSeen: '2026-11-20' }], { ledger: [lp] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus', firstSeen: '2026-11-05', lastSeen: '2026-11-10' }], { ledger: [lp] })).toBe(true);
+    });
+
+    test('the newest named target decides; retracted or non-fungicide rows are not evidence', async () => {
+      expect(await hasLargePatch([{ type: 'fungus', target: LARGE }], { ledger: [{ place: 'front', target: 'Dollar spot', daysAgo: 0 }] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus', target: 'Dollar spot' }], { ledger: [{ place: 'front', target: LARGE, daysAgo: 0 }] })).toBe(true);
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, retracted: true }] })).toBe(false);
+      expect(await hasLargePatch([{ type: 'fungus' }], { ledger: [{ place: 'front', target: LARGE, category: 'herbicide' }] })).toBe(false);
+    });
   });
 
-  // Codex #6256 r4 P1: the strict plan (completion defaults, the job card) never plans the normal target off a failed area read;
-  // the lenient plan (the Lawn plan panel, the forecast) keeps the normal target and still builds.
-  test('a failed trouble-area read: the strict plan throws, the lenient plan keeps the normal target and still builds', async () => {
-    const visit = await novemberVisit([{ type: 'fungus', target: LARGE }]);
-    const areas = require('../services/lawn-trouble-areas');
-    const spy = jest.spyOn(areas, 'loadActiveAsOf').mockRejectedValue(Object.assign(new Error('db down'), { code: 'ECONNRESET' }));
-    try {
-      await expect(plan(visit)).rejects.toThrow('db down');
-      await expect(buildPlanForService(visit.id, { db: knex, strict: true, completionDefaultsEnabled: false })).rejects.toThrow('db down');
-      const lenient = await buildPlanForService(visit.id, { db: knex, completionDefaultsEnabled: false });
-      expect(bagOf(lenient.mixCalculator.items).mix.ratePer1000).toBeCloseTo(3.125, 3);
-      expect(JSON.stringify(lenient)).not.toContain('activeFungusNitrogen');
-    } finally { spy.mockRestore(); }
+  test('inside a transaction the November plan still builds cleanly with Nutra-TECH 6 fl oz', async () => {
+    const { visit } = await novemberVisit([{ type: 'fungus', target: LARGE }]);
+    const result = await knex.transaction((trx) => buildPlanForService(visit.id, { db: trx, includeCompletionDefaults: true }));
+    expect(result.mixCalculator.items.find((item) => item.product?.name === NUTRA).mix.ratePer1000).toBe(6);
   });
 });

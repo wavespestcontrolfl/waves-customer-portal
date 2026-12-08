@@ -69,7 +69,9 @@ function summarizeExpectedResponse(window = {}, completionInput = {}) {
     return completionInput.expectedResponse;
   }
   const key = String(window.window_key || window.key || '');
-  if (key.includes('pre_m')) {
+  // jan_v13_pre_m_hose retains its historical window_key for completion attribution,
+  // but v13 retired the January pre-emergent (micronutrients + spot work only).
+  if (key.includes('pre_m') && key !== 'jan_v13_pre_m_hose') {
     return { window: 'Preventive barrier; water-in required within label window.', metric: 'weed_breakthrough' };
   }
   if (key.includes('insect') || key.includes('chinch')) {
@@ -650,4 +652,5 @@ module.exports = {
   missingRequiredTasks,
   normalizeCompletionForStructuredNotes,
   partitionSkippedProducts,
+  summarizeExpectedResponse,
 };

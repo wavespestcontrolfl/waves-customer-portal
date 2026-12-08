@@ -55,11 +55,11 @@ describe('the recipe file', () => {
     expect(lineFor(1, N.ART, track)[0]).toBe(`${N.ART} — active large patch, mapped areas`);
   });
 
-  test('no Nutra-TECH rate, North Port wording or N rate moved (spot checks against the pre-change text)', () => {
+  test('updated Nutra-TECH 6 fl oz rate, North Port Ord. 2023-14 wording, and N rates hold (owner 2026-12-07)', () => {
     const track = v13.st_augustine;
-    expect(visit(6).primary).toContain('12 fl oz per 1,000 sq ft (16 fl oz on pale turf)');
-    expect(track.notes.join('\n')).toContain('North Port: no Nutra-TECH on the June, August and September visits until the city confirms. The April Nutra-TECH pass stays.');
-    expect(visit(2).primary).toContain('3.1 lb per 1,000 sq ft (0.75 lb N)');
+    expect(visit(6).primary).toContain('6 fl oz per 1,000 sq ft, hose');
+    expect(track.notes.join('\n')).toContain('North Port: Ord. 2023-14 bans nitrogen and phosphorus on turf from April 1 through September 30.');
+    expect(visit(2).primary).toContain('2.1 lb per 1,000 sq ft (0.5 lb N)');
     expect(visit(10).primary).toContain('4.04 lb per 1,000 sq ft (0.73 lb N, 0.4 lb K2O)');
   });
 });
