@@ -90,11 +90,15 @@ function primeSimpleDb({ firstRow = { status: 'in-progress', metadata: { confere
       }),
       insert: jest.fn((row) => ({
         onConflict: jest.fn(() => ({
-          ignore: jest.fn(async () => {
-            if (table === 'inbound_webhook_events' && row?.twilio_sid && !webhookRows.has(row.twilio_sid)) {
-              webhookRows.set(row.twilio_sid, row.channel);
-            }
-            return [];
+          ignore: jest.fn(() => {
+            const run = async () => {
+              if (table === 'inbound_webhook_events' && row?.twilio_sid && !webhookRows.has(row.twilio_sid)) {
+                webhookRows.set(row.twilio_sid, row.channel);
+                return [{ twilio_sid: row.twilio_sid }];
+              }
+              return [];
+            };
+            return { returning: jest.fn(run), then: (ok, bad) => run().then(ok, bad) };
           }),
         })),
       })),
@@ -446,11 +450,12 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
     expect(voiceRes.body).not.toContain('<Dial');
     expect(webhookRows.get(SID)).toBe('voice_internal');
 
-    // Simulate server restart (empty in-memory map) AND gate rollback (gate OFF).
+    // Simulate server restart (empty in-memory map), gate rollback (gate OFF), AND number rotation.
     rejectedInternalForwardSids.clear();
     delete process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID;
+    process.env.INTERNAL_ALERT_CALLER_ID = '+19415550188';
 
-    // Redelivered /voice still rejects instead of ringing staff.
+    // Redelivered /voice still rejects instead of ringing staff (even when To is the rotated old internal number).
     const retryVoiceRes = makeRes();
     const retryVoiceNext = jest.fn();
     await rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', Direction: 'inbound', CallSid: SID } }, retryVoiceRes, retryVoiceNext);
@@ -465,6 +470,36 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
     expect(statusNext).not.toHaveBeenCalled();
     expect(statusRes.statusCode).toBe(200);
     expect(recordTouchpoint).not.toHaveBeenCalled();
+  });
+
+  test('concurrent voice claim winning the ledger prevents caching a rejection', async () => {
+    const webhookRows = new Map();
+    primeSimpleDb({ firstRow: { id: 'existing-row' }, webhookRows });
+    // Simulate a concurrent /voice delivery inserting 'voice' between lookup and insert.
+    let firstLookup = true;
+    const baseImpl = db.getMockImplementation();
+    db.mockImplementation((table) => {
+      const chain = baseImpl(table);
+      if (table === 'inbound_webhook_events') {
+        const origFirst = chain.first;
+        chain.first = jest.fn(async () => {
+          if (firstLookup) {
+            firstLookup = false;
+            webhookRows.set(SID, 'voice');
+            return null;
+          }
+          return origFirst();
+        });
+      }
+      return chain;
+    });
+    process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
+    process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
+
+    const voiceNext = jest.fn();
+    await rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: SID } }, makeRes(), voiceNext);
+    expect(voiceNext).toHaveBeenCalledTimes(1);
+    expect(rejectedInternalForwardSids.has(SID)).toBe(false);
   });
 
   test('gate flipped ON mid-call still settles /call-status for an existing call_log row, and skips if no row exists', async () => {

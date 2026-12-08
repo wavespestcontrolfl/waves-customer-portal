@@ -202,7 +202,7 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
       if (!call && usePassthrough) {
         call = await api.calls.create({ ...params, from: callerFrom, callToken }).catch((err) => {
           // Only an API refusal falls back; a network error may have placed the call already.
-          if (!(err?.status >= 400 && err?.status < 500) || err?.status === 429) throw err;
+          if (!(err?.status >= 400 && err?.status < 500)) throw err;
           logger.warn(`[conference] caller-ID passthrough refused for leg ${index} (${errorCode(err)}); ringing from the Waves line`);
           return null;
         });
@@ -219,10 +219,10 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
       }
       return call.sid;
     } catch (err) {
-      const status = err?.status;
-      if (!(status >= 400 && status < 500)) hasAmbiguous = true;
+      const ambiguous = Boolean(internalCallerId) && !(err?.status >= 400 && err?.status < 500);
+      if (ambiguous) hasAmbiguous = true;
       logger.error(`[conference] staff leg ${index} not placed for ${masked(callSid)} (${errorCode(err)})`);
-      await stampLeg(callSid, index, { status: 'failed' }).catch(() => {});
+      if (!ambiguous) await stampLeg(callSid, index, { status: 'failed' }).catch(() => {});
       return null;
     }
   }));

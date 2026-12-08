@@ -74,12 +74,36 @@ async function readInboundDecision(db, callSid) {
   return row?.channel || null;
 }
 
+async function claimInternalRejection(db, callSid) {
+  if (!callSid) return { channel: 'voice_internal', persisted: false };
+  try {
+    const inserted = await db('inbound_webhook_events')
+      .insert({ twilio_sid: String(callSid), channel: 'voice_internal' })
+      .onConflict('twilio_sid')
+      .ignore()
+      .returning('twilio_sid');
+    if (Array.isArray(inserted) && inserted.length > 0) return { channel: 'voice_internal', persisted: true };
+    const existing = await readInboundDecision(db, callSid);
+    return { channel: existing || 'voice_internal', persisted: Boolean(existing) };
+  } catch (err) {
+    logger.warn(`[voice] internal-line rejection ledger write failed (${String(err?.code || err?.name || 'error')})`);
+    return { channel: 'voice_internal', persisted: false };
+  }
+}
+
+function isInternalCallbackCandidate(to) {
+  const e164 = toE164(to);
+  if (!e164) return false;
+  if (e164 === configuredInternalLine()) return true;
+  return !TWILIO_NUMBERS.findByNumber(e164);
+}
+
 /**
  * Builds the /voice + /call-status self-callback guard middlewares for the
- * dedicated internal ring line. Keeps /voice untouched and persists each
- * rejected CallSid in inbound_webhook_events (channel 'voice_internal') so
- * redeliveries and delayed /call-status callbacks honor the original routing
- * decision even across restarts or mid-call gate flips.
+ * dedicated internal ring line. Keeps /voice untouched and atomically claims
+ * each rejected CallSid in inbound_webhook_events (channel 'voice_internal')
+ * so redeliveries and delayed /call-status callbacks honor the winning routing
+ * decision across restarts, gate rollbacks, and internal-number rotations.
  */
 function createInternalForwardGuards({ db, VoiceResponse, sayVoice, maskSid }) {
   const rejectedInternalForwardSids = new Map();
@@ -100,22 +124,17 @@ function createInternalForwardGuards({ db, VoiceResponse, sayVoice, maskSid }) {
     const body = req.body || {};
     const callSid = body.CallSid;
     if (wasRejectedInternalSid(rejectedInternalForwardSids, callSid)) return sendHangup(res, callSid);
-    const rawInternal = configuredInternalLine();
-    if (!rawInternal || toE164(body.To) !== rawInternal) return next();
+    if (!isInternalCallbackCandidate(body.To)) return next();
     const decision = await readInboundDecision(db, callSid);
     if (decision === 'voice_internal') {
       rememberRejectedInternalSid(rejectedInternalForwardSids, callSid);
       return sendHangup(res, callSid);
     }
-    if (decision === 'voice' || staffForwardInternalCallerId({ silent: true }) !== rawInternal) return next();
+    const activeInternal = staffForwardInternalCallerId({ silent: true });
+    if (decision === 'voice' || !activeInternal || toE164(body.To) !== activeInternal) return next();
+    const claim = await claimInternalRejection(db, callSid);
+    if (claim.channel === 'voice') return next();
     rememberRejectedInternalSid(rejectedInternalForwardSids, callSid);
-    if (callSid) {
-      await db('inbound_webhook_events')
-        .insert({ twilio_sid: String(callSid), channel: 'voice_internal' })
-        .onConflict('twilio_sid')
-        .ignore()
-        .catch(() => {});
-    }
     return sendHangup(res, callSid);
   }
 
@@ -128,14 +147,14 @@ function createInternalForwardGuards({ db, VoiceResponse, sayVoice, maskSid }) {
       logger.info(`[call-status] skipping status callback for rejected internal-line call (${maskSid(callSid)})`);
       return res.sendStatus(200);
     }
-    const rawInternal = configuredInternalLine();
-    if (!rawInternal || toE164(body.To) !== rawInternal) return next();
+    if (!isInternalCallbackCandidate(body.To)) return next();
     const decision = await readInboundDecision(db, callSid);
     if (decision === 'voice_internal') {
       logger.info(`[call-status] skipping status callback for persisted rejected internal-line call (${maskSid(callSid)})`);
       return res.sendStatus(200);
     }
-    if (decision === 'voice' || staffForwardInternalCallerId({ silent: true }) !== rawInternal) return next();
+    const activeInternal = staffForwardInternalCallerId({ silent: true });
+    if (decision === 'voice' || !activeInternal || toE164(body.To) !== activeInternal) return next();
     if (callSid) {
       const existing = await db('call_log').where('twilio_call_sid', callSid).first('id').catch(() => ({ _dbErr: true }));
       if (existing) return next();
