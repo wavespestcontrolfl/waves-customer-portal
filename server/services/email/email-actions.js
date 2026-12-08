@@ -528,9 +528,37 @@ function regulatoryAlertActionFor(result) {
   return null;
 }
 
+// Municipal supplier-diversity / procurement outreach invites (e.g. osd@stpete.org
+// "City of St. Petersburg Outreach Event") are business-networking flyers, not
+// regulatory compliance/enforcement notices (owner ruling 2026-12-07). Never
+// suppresses real FDACS, EPA, DEP, IRS, FL DOR, licensing, tax, or legal notices.
+const REAL_REGULATORY_GUARD_RE = /\b(fdacs|epa|dep|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|permit|hearing|violation|citation|enforcement|compliance|audit|inspection|penalty|fine|subpoena|cease\s+and\s+desist|revocation|revoked|suspension|suspended|licens\w*|renewal|tax|filing|complaint|notice\s+of)\b/i;
+const MUNICIPAL_OUTREACH_SENDER_RE = /(\bosd@stpete\.org\b|supplier\s+diversity|procurement|economic\s+development)/i;
+const MUNICIPAL_OUTREACH_INVITE_RE = /(outreach\s+event|vendor\s+(outreach|fair|workshop|expo)|business\s+outreach|invit\w*[^.\n]{0,60}(event|workshop|fair|expo))/i;
+
+function isMunicipalProcurementOutreach(email, classification = {}) {
+  const e = email || {};
+  if (e.has_attachments === true) return false;
+  const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
+  const content = [e.subject, classification.summary].filter(Boolean).join(' ');
+  const combinedBody = [String(e.body_text || '').trim(), String(e.body_html || '').replace(/<[^>]+>/g, ' ').trim()]
+    .filter(Boolean).join(' ');
+  if (!combinedBody) return false;
+  if (REAL_REGULATORY_GUARD_RE.test(`${sender} ${content} ${combinedBody}`)) return false;
+  return MUNICIPAL_OUTREACH_SENDER_RE.test(sender) && MUNICIPAL_OUTREACH_INVITE_RE.test(content);
+}
+
 async function handleRegulatoryEmail(email, classification = {}, { database = db } = {}) {
   if (!email?.id) return;
   if (email.auto_action === REGULATORY_ALERTED || email.auto_action === REGULATORY_ALERT_SUPPRESSED) return;
+  if (isMunicipalProcurementOutreach(email, classification)) {
+    await database('emails').where({ id: email.id }).update({
+      auto_action: REGULATORY_ALERT_SUPPRESSED,
+      updated_at: new Date(),
+    });
+    logger.info(`[email-actions] Regulatory alert suppressed (municipal procurement outreach) for email ${email.id}`);
+    return;
+  }
   const { triggerNotification } = require('../notification-triggers');
   let result;
   try {
@@ -581,7 +609,7 @@ async function sweepPendingRegulatoryAlerts({
     .where('updated_at', '>=', cutoff)
     .orderBy('updated_at', 'asc')
     .limit(limit)
-    .select('id', 'from_name', 'from_address', 'subject', 'auto_action', 'extracted_data');
+    .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'body_html', 'has_attachments', 'auto_action', 'extracted_data');
 
   let succeeded = 0;
   let failed = 0;
@@ -2556,6 +2584,7 @@ async function handleVendorComm(email) {
 module.exports = {
   executeAutoAction,
   sweepPendingRegulatoryAlerts,
+  isMunicipalProcurementOutreach,
   // Exported for unit testing the operational-sender guard
   shouldSkipAutoAction,
   // Exported for unit testing the lead-creation guards

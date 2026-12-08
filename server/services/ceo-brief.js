@@ -18,7 +18,6 @@ const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-
 const { applyAssignable } = require('./technician-eligibility');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
-const { classifyServiceCategory } = require('./auto-dispatch/service-category');
 const { THRESHOLDS } = require('./sms-graduation');
 const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
 const { MEMBERSHIP_TIER_SQL, isMembershipTier } = require('./billing-lane');
@@ -80,7 +79,7 @@ function isBillablePestStop(row) {
   if (!row || isInternalTestCustomerId(row.customer_id)) return false;
   if (isAlwaysFreeServiceType(row.service_type)) return false;
   if (isConsultationServiceType(row.service_type) && !(Number(row.estimated_price) > 0)) return false;
-  return classifyServiceCategory(row.service_type) !== 'lawn';
+  return true;
 }
 
 function countDistinctPestStops(rows) {
@@ -713,12 +712,12 @@ function buildDetailText(brief) {
   const { techNumber2: t2, yesterdayWins: y, graduationScoreboard: grad, exceptions, funnelMetrics, bellCount } = brief;
   const readyCount = grad.filter((g) => g.ready).length;
   const t2Line = t2.technicianId
-    ? `Tech #2 Mon-Thu pest: ${t2.monThuPestStops}/${t2.target} stops (${t2.gapToTarget} open, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`
-    : `Tech #2 Mon-Thu pest: seat ${t2.seatStatus || 'unassigned'} (0/${t2.target} stops, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`;
+    ? `Tech #2 Mon-Thu stops (all services): ${t2.monThuPestStops}/${t2.target} stops (${t2.gapToTarget} open, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`
+    : `Tech #2 Mon-Thu stops (all services): seat ${t2.seatStatus || 'unassigned'} (0/${t2.target} stops, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`;
   const lines = [
     t2Line,
     ...buildFunnelLines(funnelMetrics),
-    `Yesterday auto runs: ${y.totalSucceeded} succeeded, ${y.totalErrored} errored across ${y.workflows.length} lanes.`,
+    `Yesterday autonomous agent runs (excludes nightly Auto-Dispatch): ${y.totalSucceeded} succeeded, ${y.totalErrored} errored across ${y.workflows.length} lanes.`,
     ...(bellCount ? [`Yesterday phone bells: ${bellCount.total} (${bellCount.open} still open).`] : []),
     `Graduation scoreboard: ${readyCount}/${grad.length} intents meet readiness checks.`,
     `Open exceptions: ${exceptions.length}/${MAX_EXCEPTIONS}.`,
@@ -733,11 +732,11 @@ function formatBriefWhy(brief) {
   const t2 = brief.techNumber2;
   const y = brief.yesterdayWins;
   if (!t2.technicianId) {
-    return `Tech #2 seat is ${t2.seatStatus || 'unassigned'}; ${y.totalSucceeded} auto runs succeeded yesterday.`;
+    return `Tech #2 seat is ${t2.seatStatus || 'unassigned'}; ${y.totalSucceeded} autonomous agent runs succeeded yesterday.`;
   }
-  const line = `Tech #2 has ${t2.monThuPestStops} of ${t2.target} weekly pest stops and auto lanes closed ${y.totalSucceeded} runs yesterday.`;
+  const line = `Tech #2 has ${t2.monThuPestStops} of ${t2.target} weekly stops and ${y.totalSucceeded} autonomous agent runs succeeded yesterday.`;
   if (line.length <= 110) return line;
-  return `Tech #2 at ${t2.monThuPestStops}/${t2.target} pest stops; ${y.totalSucceeded} auto runs succeeded yesterday.`;
+  return `Tech #2 at ${t2.monThuPestStops}/${t2.target} stops; ${y.totalSucceeded} autonomous agent runs succeeded yesterday.`;
 }
 
 async function buildCeoBrief({ database = db, now = new Date() } = {}) {
@@ -813,6 +812,7 @@ module.exports = {
   monThuRangeForDate,
   pickTechNumber2,
   buildDetailText,
+  formatBriefWhy,
   buildFunnelLines,
   loadFunnelMetrics,
   buildCeoBrief,

@@ -1398,6 +1398,26 @@ function isResidentialVerificationHold(reason, manualQuoteLine) {
   const reasons = Array.isArray(manualQuoteLine?.manualReviewReasons) ? manualQuoteLine.manualReviewReasons : [];
   return OPEN_PARCEL_BASIS_REASONS.has(reason) || reasons.some((r) => OPEN_PARCEL_BASIS_REASONS.has(r));
 }
+// Plain-English labels for admin Bell notifications so internal snake_case
+// hold keys never surface in the owner's feed (owner ruling 2026-12-07).
+const RESIDENTIAL_VERIFICATION_LABELS = Object.freeze({
+  low_confidence_turf_requires_field_verification: 'needs yard size check',
+  lot_size_requires_verification: 'needs lot size check',
+  home_size_above_public_limit: 'home size above calculator limit',
+  flea_home_over_4000_sqft_review: 'home over 4,000 sq ft',
+  stories_estimated: 'story count needs check',
+  mosquito_treatable_area_unverified: 'needs outdoor area check',
+  unit_in_multi_unit_building: 'condo or multi-unit home',
+  unknown_grass_type_priced_st_augustine: 'grass type needs check',
+  lawn_v13_bahia_no_program: 'Bahia grass needs manual review',
+  open_parcel_basis_unconfirmed_footprint: 'needs home footprint check',
+  open_parcel_basis_footprint_over_half_lot: 'needs planting-bed area check',
+});
+function residentialVerificationLabel(reason) {
+  const key = String(reason || '').trim();
+  if (!key) return 'needs property check';
+  return RESIDENTIAL_VERIFICATION_LABELS[key] || key.replace(/_/g, ' ');
+}
 
 const PUBLIC_QUOTE_SERVICE_KEYS = [
   'pest', 'oneTimePest', 'lawn', 'mosquito', 'termite', 'rodentBait', 'treeShrub', 'palm',
@@ -4092,7 +4112,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             : quoteRequiredReason === 'mosquito_lot_above_2_acres'
               ? `${serviceInterest} · ${manualQuoteLine?.mosquitoLotAtRecordCap === true ? MOSQUITO_LOT_AT_RECORD_CAP_TEXT : 'Lot above 2 acres: set the mosquito price by hand'} · ${quoteFullAddress}`
             : isResidentialVerificationHold(quoteRequiredReason, manualQuoteLine)
-              ? `${serviceInterest} · needs property confirmation (${quoteRequiredReason}) · ${quoteFullAddress}`
+              ? `${serviceInterest} · needs property confirmation (${residentialVerificationLabel(quoteRequiredReason)}) · ${quoteFullAddress}`
               : `${serviceInterest} · commercial manual quote · ${quoteFullAddress}`)
           : isOneTimeOnly
             ? `${serviceInterest} · $${Math.round(oneTimeTotal)} one-time · ${quoteFullAddress}`
@@ -4997,6 +5017,7 @@ module.exports._internals = {
   quoteOnRequestEstimate,
   isPricedByTeamReason,
   isManualQuoteLine,
+  residentialVerificationLabel,
   buildExistingCustomerPublicQuoteUpdates,
   findExistingCustomerByContact,
   setupFeeQuoteBasisForEstimate,
