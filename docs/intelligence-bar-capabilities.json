@@ -24674,12 +24674,7 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "7BnEVKiB1qbPaTY1QGRR3Qf7epa0Jaf0rlj5wdCd6zs",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "M5DpYPyvhRE_tPMhLBBE1lCgdAhpGVYq5ucRAwzHZBA",
-      "exception": {
-        "review": "Rich cross-channel SMS AI Draft (owner 2026-12-07, dark GATE_SMS_RICH_AI_DRAFT): handleAiDraft forwards optional customerId and messageId for thread disambiguation and renders staff-only metadata in AiDraftMetaPanel. Covered by CommunicationsPageV2.customer-composer.test.jsx and admin-communications-rich-ai-draft.test.js.",
-        "reason": "Interactive SMS composer drafting helper that writes only to the local textarea and sends nothing to customers. Rich drafting stays behind dark GATE_SMS_RICH_AI_DRAFT ($0 delta while off). Intelligence Bar parity remains unsupported and unverified."
-      }
+      "status": "unmapped"
     },
     {
       "id": "9398b834fa602ade1263cfe0",

@@ -2,10 +2,9 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SmsTab } from "./CommunicationsPageV2";
-import { buildAiDraftPayload } from "./AiDraftMetaPanel";
 import { reloadHoldNames } from "../../lib/reloadHolds";
 
 const speech = vi.hoisted(() => ({ callback: null, toggle: vi.fn() }));
@@ -50,7 +49,7 @@ beforeEach(() => {
     static revokeObjectURL = vi.fn();
   });
 });
-afterEach(() => { cleanup(); sessionStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); compression.wait = null; window.history.replaceState({}, "", "/"); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); compression.wait = null; window.history.replaceState({}, "", "/"); });
 
 it("keeps inbox filters and log loading out of the Customer360 composer", () => {
   setup();
@@ -172,142 +171,13 @@ it("uses this conversation for AI draft and preserves edits made while the draft
   responses["/admin/communications/ai-draft"] = () => new Promise((resolve) => { resolveDraft = resolve; });
   const { field } = setup();
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  expect(bodyOf("/admin/communications/ai-draft")).toEqual(expect.objectContaining({
-    customerPhone: customer.phone,
-    customerId: customer.id,
-    lastMessage: "Please close the side gate.",
-  }));
+  expect(bodyOf("/admin/communications/ai-draft")).toEqual({ customerPhone: customer.phone, lastMessage: "Please close the side gate." });
   fireEvent.change(field, { target: { value: "Staff edit" } });
   await act(async () => { resolveDraft({ draft: "Generated answer" }); });
   expect(field).toHaveValue("Staff edit");
-  // Legacy (non-rich) draft keeps 160-char single-segment cap
-  fireEvent.change(field, { target: { value: "" } });
-  responses["/admin/communications/ai-draft"] = { draft: "A".repeat(220) };
+  responses["/admin/communications/ai-draft"] = { draft: "We will close the gate." };
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  await waitFor(() => expect(field).toHaveValue("A".repeat(160)));
-  // Rich (gate ON) draft preserves multi-paragraph >160 chars + metadata panel
-  fireEvent.change(field, { target: { value: "" } });
-  const longMultiPara = "Hi, this is Waves. Congrats on the new place!\n\nOur first general pest visit covers inside and outside perimeter, garage, lanai, and beds around the house.\n\nWhat is the street address so we can put a quote together?";
-  responses["/admin/communications/ai-draft"] = {
-    rich: true,
-    draft: longMultiPara,
-    ownerContext: ["Line: GBP — Sarasota", "Draft quote EST-2026-9001 on file"],
-    mismatchWarning: "Customer asked about mosquito. Quote EST-2026-9001 covers pest only.",
-    segments: 2,
-  };
-  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  await waitFor(() => expect(field).toHaveValue(longMultiPara));
-  expect(screen.getByTestId("ai-draft-meta")).toHaveTextContent("EST-2026-9001");
-  expect(screen.getByTestId("ai-draft-meta")).toHaveTextContent("mosquito");
-  expect(screen.getByTestId("ai-draft-meta")).toHaveTextContent("2 SMS segments");
-});
-
-it("shows sensitive-hold notice, clears prior unedited AI draft, and keeps hold notice visible", async () => {
-  responses["/admin/communications/ai-draft"] = {
-    rich: true,
-    draft: "Previous unedited draft",
-    ownerContext: ["Line: Main"],
-    segments: 1,
-  };
-  const { field } = setup();
-  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  await waitFor(() => expect(field).toHaveValue("Previous unedited draft"));
-  responses["/admin/communications/ai-draft"] = {
-    draft: "",
-    sensitiveHold: true,
-    holdReason: "Legal or regulatory concern detected — handle personally.",
-    ownerContext: ["Open balance: $130.00."],
-  };
-  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  expect(await screen.findByText(/Held for personal reply: Legal or regulatory concern detected/)).toBeInTheDocument();
-  await waitFor(() => expect(field).toHaveValue(""));
-  expect(screen.getByText(/Held for personal reply: Legal or regulatory concern detected/)).toBeInTheDocument();
-});
-
-it("clears aiDrafting and ignores stale AI Draft response when switching customer mid-request", async () => {
-  let resolveDraft;
-  responses["/admin/communications/ai-draft"] = () => new Promise((resolve) => { resolveDraft = resolve; });
-  const view = setup();
-  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  expect(screen.getByRole("button", { name: /Drafting/i })).toBeDisabled();
-  const nextCustomer = { id: "customer-b", phone: "+19415550177" };
-  view.rerender(<SmsTab active customer={nextCustomer} customerMessages={[]} onSent={view.onSent} />);
-  await waitFor(() => expect(screen.getByRole("button", { name: "AI Draft" })).not.toBeDisabled());
-  await act(async () => { resolveDraft({ rich: true, draft: "Stale customer-a draft", ownerContext: ["Stale"] }); });
-  expect(view.field).toHaveValue("");
-  expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument();
-});
-
-it("clears unedited AI draft on line or recipient switch without erasing edits or another customer's draft", async () => {
-  responses["/admin/communications/ai-draft"] = {
-    rich: true,
-    draft: "Draft on line A",
-    ownerContext: ["Line A note"],
-    mismatchWarning: "Quote mismatch warning",
-    segments: 1,
-  };
-  const customerB = { id: "customer-b", phone: "+19415550177" };
-  const view = render(<SmsTab active customer={customerB} customerMessages={[]} onSent={vi.fn()} />, { wrapper: MemoryRouter });
-  fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Draft on line A" } });
-  view.rerender(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />);
-  const field = screen.getByRole("textbox", { name: "Text message" });
-  const sendFrom = screen.getByRole("combobox", { name: "Send from" });
-  fireEvent.change(sendFrom, { target: { value: "+19412975749" } });
-  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  expect(await screen.findByTestId("ai-draft-meta")).toHaveTextContent("Quote mismatch warning");
-  expect(field).toHaveValue("Draft on line A");
-  // Switching lines clears unedited AI draft + warnings
-  fireEvent.change(sendFrom, { target: { value: "+19414910407" } });
-  await waitFor(() => expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument());
-  expect(field).toHaveValue("");
-  // Switching away to customer B clears customer A's unedited AI draft while keeping customer B's saved text intact
-  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  expect(await screen.findByTestId("ai-draft-meta")).toBeInTheDocument();
-  view.rerender(<SmsTab active customer={customerB} customerMessages={[]} onSent={vi.fn()} />);
-  expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Draft on line A");
-  view.rerender(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />);
-  expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("");
-  // Reloading preserves the mismatch warning for an unedited AI draft when signed-in owner drafts persist
-  const withOwner = (el) => (
-    <MemoryRouter>
-      <Routes>
-        <Route element={<Outlet context={{ user: { id: "owner-1", role: "admin" } }} />}>
-          <Route path="*" element={el} />
-        </Route>
-      </Routes>
-    </MemoryRouter>
-  );
-  view.unmount();
-  const signedIn = render(withOwner(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />));
-  fireEvent.change(screen.getByRole("combobox", { name: "Send from" }), { target: { value: "+19414910407" } });
-  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  expect(await screen.findByTestId("ai-draft-meta")).toHaveTextContent("Quote mismatch warning");
-  signedIn.unmount();
-  render(withOwner(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />));
-  expect(await screen.findByTestId("ai-draft-meta")).toHaveTextContent("Quote mismatch warning");
-  // Staff edit after AI Draft survives line switch while stale warnings clear
-  fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Staff custom edit" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Send from" }), { target: { value: "+19412975749" } });
-  await waitFor(() => expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument());
-  expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Staff custom edit");
-});
-
-it("never leaks outbound or job_* recruiting messages into buildAiDraftPayload even when selected via replyContext", () => {
-  const payload = buildAiDraftPayload({
-    customer: null,
-    customerMessages: [],
-    messages: [
-      { id: "m-job", direction: "outbound", messageType: "job_interview_invite", from: line, to: customer.phone, body: "Interview link https://secret" },
-      { id: "m-ok", direction: "inbound", messageType: "general", from: customer.phone, to: line, body: "Need ant spray" },
-    ],
-    toNumber: customer.phone,
-    fromNumber: line,
-    selectedCustomerId: null,
-    replyContext: { messageId: "m-job", messageType: "job_interview_invite" },
-    phoneKey: (v) => String(v || "").replace(/\D/g, "").slice(-10),
-  });
-  expect(payload.lastMessage).toBe("Need ant spray");
-  expect(payload.messageId).toBe("m-ok");
+  await waitFor(() => expect(field).toHaveValue("We will close the gate."));
 });
 
 it("rewrites against only the selected phone and business line and accepts dictated text", async () => {
