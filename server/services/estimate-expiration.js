@@ -16,7 +16,7 @@ const { excludePendingFirstBookings } = require('./estimate-conversion-guard');
 const { ESTIMATE_SEND_EXPIRY_DAYS } = require('./admin-estimate-persistence');
 const { EXPIRED_DISPOSITION_SQL } = require('./estimate-disposition');
 const { FIXED_BID_VALIDITY_ABSENT_SQL } = require('./proposal-bid');
-const { replyExtensionDeadline, shouldPauseEstimateExpiry } = require('./estimate-expiry-reply-guard');
+const { evaluateReplyExpiryPause, replyExtensionDeadline, shouldPauseEstimateExpiry } = require('./estimate-expiry-reply-guard');
 
 const REPLY_CHECK_COLUMNS = [
   'id', 'status', 'source', 'customer_id', 'customer_email', 'customer_phone',
@@ -49,7 +49,7 @@ function getThresholdDays() {
 // original expires_at) when a customer reply pauses explicit expiry, keeping
 // the customer's public link aligned with the staff Sent/Viewed view.
 async function applyReplyExpiryHold(trx, locked, now) {
-  const extendedUntil = replyExtensionDeadline(locked);
+  const extendedUntil = replyExtensionDeadline(locked, now);
   if (!extendedUntil || extendedUntil.getTime() <= now.getTime()) return false;
   const stamp = JSON.stringify({ replyExpiryHoldAt: now.toISOString() });
   const updated = await trx('estimates')
@@ -70,22 +70,20 @@ async function reconcileMidTransitionReply(locked, flipped, now, explicitExpiry)
   if (!flipped) return flipped;
   const priorStatus = String(locked.status || '').toLowerCase();
   if (!['sent', 'viewed'].includes(priorStatus)) return flipped;
-  const replied = await shouldPauseEstimateExpiry(db, locked, { explicitExpiry, now });
+  const { replied } = await evaluateReplyExpiryPause(db, locked, { explicitExpiry, now });
   if (!replied) return flipped;
   const restored = await db.transaction(async (trx) => {
+    const extendedUntil = replyExtensionDeadline(locked, now);
+    if (!extendedUntil || extendedUntil.getTime() <= now.getTime()) return false;
     const patch = {
       status: priorStatus,
+      expires_at: extendedUntil,
       updated_at: now,
       disposition: locked.disposition ?? null,
       disposition_source: locked.disposition_source ?? null,
       disposition_at: locked.disposition_at ?? null,
+      estimate_data: trx.raw("COALESCE(estimate_data, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ replyExpiryHoldAt: now.toISOString() })]),
     };
-    if (explicitExpiry) {
-      const extendedUntil = replyExtensionDeadline(locked);
-      if (!extendedUntil || extendedUntil.getTime() <= now.getTime()) return false;
-      patch.expires_at = extendedUntil;
-      patch.estimate_data = trx.raw("COALESCE(estimate_data, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ replyExpiryHoldAt: now.toISOString() })]);
-    }
     const rows = await trx('estimates')
       .where({ id: locked.id, status: 'expired', updated_at: now })
       .whereNull('archived_at')
@@ -142,8 +140,9 @@ async function flipOneCandidate(buildQuery, candidateId, columns, now, explicitE
       .forUpdate()
       .first(REPLY_CHECK_COLUMNS);
     if (!locked) return { locked: null, row: null, repliedSkipped: 0 };
-    if (await shouldPauseEstimateExpiry(trx, locked, { explicitExpiry, now })) {
-      if (explicitExpiry) await applyReplyExpiryHold(trx, locked, now);
+    const pauseCheck = await evaluateReplyExpiryPause(trx, locked, { explicitExpiry, now });
+    if (pauseCheck.pause) {
+      if (pauseCheck.replied) await applyReplyExpiryHold(trx, locked, now);
       return { locked, row: null, repliedSkipped: 1 };
     }
     const updated = await buildQuery(trx)

@@ -42,11 +42,12 @@ function replyAnchorDate(est) {
 
 function phoneMatchInfo(phone) {
   const stored = String(phone || '').trim();
-  if (!stored) return { forms: [], tenDigits: null };
-  const [full] = require('../utils/phone').phoneMatchDigits(stored);
+  if (!stored) return { forms: [], nanpTen: null, intlDigits: null };
+  const { phoneMatchDigits, nanpNationalDigits } = require('../utils/phone');
+  const [full] = phoneMatchDigits(stored);
+  const nanpTen = nanpNationalDigits(stored);
   const forms = [...new Set([stored, full ? `+${full}` : null].filter(Boolean))];
-  const tenDigits = full && full.length >= 10 ? full.slice(-10) : null;
-  return { forms, tenDigits };
+  return { forms, nanpTen, intlDigits: !nanpTen && full ? full : null };
 }
 
 function subjectMentionsSlug(subject, slug) {
@@ -87,21 +88,21 @@ async function hasReceivedEstimateDeposit(conn, estimateId) {
   return Boolean(row);
 }
 
-function replyExtensionDeadline(est) {
+function replyExtensionDeadline(est, now = new Date()) {
   const expMs = validMs(est?.expires_at);
-  if (expMs === null) return null;
-  return new Date(expMs + REPLY_GRACE_DAYS * DAY_MS);
+  const baseMs = expMs !== null ? expMs : now.getTime();
+  return new Date(baseMs + REPLY_GRACE_DAYS * DAY_MS);
 }
 
 function canExtendExplicitExpiry(est, now) {
   const data = parseEstimateData(est?.estimate_data);
   if (data.replyExpiryHoldAt) return false;
-  const extended = replyExtensionDeadline(est);
+  const extended = replyExtensionDeadline(est, now);
   return extended !== null && extended.getTime() > now.getTime();
 }
 
 async function hasInboundSmsReply(conn, est, cutoff) {
-  const { forms, tenDigits } = phoneMatchInfo(est.customer_phone);
+  const { forms, nanpTen, intlDigits } = phoneMatchInfo(est.customer_phone);
   if (!est.customer_id && !forms.length) return false;
   const row = await conn('messages')
     .join('conversations', 'messages.conversation_id', 'conversations.id')
@@ -112,8 +113,14 @@ async function hasInboundSmsReply(conn, est, cutoff) {
     .andWhere(function () {
       if (est.customer_id) this.where('conversations.customer_id', est.customer_id);
       for (const phone of forms) this.orWhere('conversations.contact_phone', phone);
-      if (tenDigits) {
-        this.orWhereRaw("RIGHT(regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [tenDigits]);
+      if (nanpTen) {
+        this.orWhereRaw(
+          "(COALESCE(conversations.contact_phone, '') NOT LIKE '+%' OR conversations.contact_phone LIKE '+1%') "
+            + "AND regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') IN (?, ?)",
+          [nanpTen, `1${nanpTen}`],
+        );
+      } else if (intlDigits) {
+        this.orWhereRaw("regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') = ?", [intlDigits]);
       }
     })
     .first('messages.id');
@@ -197,10 +204,10 @@ async function hasInboundEmailReply(conn, est, cutoff) {
   }
 }
 
-async function estimateHasInboundReply(conn, est, { explicitExpiry = false, now = new Date() } = {}) {
+async function estimateHasInboundReply(conn, est, { now = new Date() } = {}) {
   if (!['sent', 'viewed'].includes(String(est?.status || '').toLowerCase())) return false;
   if (await hasBindingOfferDeadline(conn, est)) return false;
-  if (explicitExpiry && !canExtendExplicitExpiry(est, now)) return false;
+  if (!canExtendExplicitExpiry(est, now)) return false;
   if (await hasReceivedEstimateDeposit(conn, est.id)) return false;
   const cutoff = replyAnchorDate(est);
   if (!cutoff) return false;
@@ -215,15 +222,20 @@ async function runIsolatedCheck(conn, fn) {
   return fn(conn);
 }
 
-async function shouldPauseEstimateExpiry(conn, est, opts = {}) {
-  if (!est?.id) return false;
+async function evaluateReplyExpiryPause(conn, est, opts = {}) {
+  if (!est?.id) return { pause: false, replied: false };
   try {
-    return await runIsolatedCheck(conn, (reader) => estimateHasInboundReply(reader, est, opts));
+    const replied = await runIsolatedCheck(conn, (reader) => estimateHasInboundReply(reader, est, opts));
+    return { pause: replied, replied };
   } catch (err) {
     const code = (err && (err.code || err.name)) || 'error';
     logger.warn(`[estimate-expiration] reply check failed for ${est.id} (${code})`);
-    return !opts.explicitExpiry;
+    return { pause: !opts.explicitExpiry, replied: false };
   }
+}
+
+async function shouldPauseEstimateExpiry(conn, est, opts = {}) {
+  return (await evaluateReplyExpiryPause(conn, est, opts)).pause;
 }
 
 module.exports = {
@@ -235,5 +247,6 @@ module.exports = {
   canExtendExplicitExpiry,
   hasBindingOfferDeadline,
   estimateHasInboundReply,
+  evaluateReplyExpiryPause,
   shouldPauseEstimateExpiry,
 };

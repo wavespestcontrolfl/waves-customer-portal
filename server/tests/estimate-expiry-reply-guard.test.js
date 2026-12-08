@@ -206,6 +206,49 @@ describe('shouldPauseEstimateExpiry', () => {
     expect(logger.warn.mock.calls[0][0]).not.toContain('example.test');
     expect(logger.warn.mock.calls[0][0]).not.toContain('941');
   });
+
+  test('bounds age-only (null expires_at) reply hold to 1x +7d and preserves international country codes in SMS matching', async () => {
+    const now = new Date('2026-12-07T15:00:00Z');
+    const ageOnlyEst = {
+      ...baseEst,
+      expires_at: null,
+      estimate_data: {},
+    };
+    const smsConn = makeGuardConn({ smsRow: { id: 'msg-age' } });
+    expect(await shouldPauseEstimateExpiry(smsConn, ageOnlyEst, { explicitExpiry: false, now })).toBe(true);
+    const heldOnce = {
+      ...ageOnlyEst,
+      estimate_data: { replyExpiryHoldAt: '2026-11-29T15:00:00Z' },
+    };
+    expect(await shouldPauseEstimateExpiry(smsConn, heldOnce, { explicitExpiry: false, now })).toBe(false);
+
+    // Inspect raw SQL phone predicate for NANP vs international numbers (no RIGHT(..., 10) cross-country collision).
+    const rawClauses = [];
+    const spyConn = jest.fn((table) => {
+      const q = {};
+      ['join', 'where', 'whereNull', 'whereNotNull', 'whereNot', 'whereIn', 'orWhere', 'whereRaw', 'orderBy', 'limit'].forEach((m) => {
+        q[m] = jest.fn((...args) => {
+          for (const a of args) if (typeof a === 'function') a.call(q, q);
+          return q;
+        });
+      });
+      q.andWhere = jest.fn((fn) => { if (typeof fn === 'function') fn.call(q, q); return q; });
+      q.orWhereRaw = jest.fn((sql, bindings) => { rawClauses.push({ table, sql, bindings }); return q; });
+      q.first = jest.fn(async () => (table === 'messages' ? { id: 'msg-1' } : null));
+      q.select = jest.fn(async () => []);
+      return q;
+    });
+    await shouldPauseEstimateExpiry(spyConn, { ...ageOnlyEst, customer_phone: '+442079460958', customer_id: null }, { now });
+    const intlClause = rawClauses.find((c) => c.table === 'messages');
+    expect(intlClause.sql).not.toMatch(/RIGHT\(/i);
+    expect(intlClause.bindings).toEqual(['442079460958']);
+
+    rawClauses.length = 0;
+    await shouldPauseEstimateExpiry(spyConn, { ...ageOnlyEst, customer_phone: '(941) 555-0199', customer_id: null }, { now });
+    const nanpClause = rawClauses.find((c) => c.table === 'messages');
+    expect(nanpClause.sql).toContain("NOT LIKE '+%' OR conversations.contact_phone LIKE '+1%'");
+    expect(nanpClause.bindings).toEqual(['9415550199', '19415550199']);
+  });
 });
 
 describe('runEstimateExpiration locks and rechecks each candidate inside a transaction', () => {
@@ -228,6 +271,7 @@ describe('runEstimateExpiration locks and rechecks each candidate inside a trans
       });
       q.where = jest.fn((col, val) => {
         if (col === 'id') targetId = val;
+        else if (col && typeof col === 'object' && col.id) targetId = col.id;
         return q;
       });
       q.forUpdate = jest.fn(() => {
@@ -257,13 +301,18 @@ describe('runEstimateExpiration locks and rechecks each candidate inside a trans
     jest.doMock('../services/estimate-deposits', () => ({ sweepTerminalEstimateDeposits: jest.fn(async () => undefined) }));
     jest.doMock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => undefined) }));
     jest.doMock('../services/estimate-expiry-reply-guard', () => ({
+      evaluateReplyExpiryPause: jest.fn(async (_trx, est) => ({
+        pause: est.id === 'est-replied',
+        replied: est.id === 'est-replied',
+      })),
       shouldPauseEstimateExpiry: jest.fn(async (_trx, est) => est.id === 'est-replied'),
+      replyExtensionDeadline: jest.fn((_est, now) => new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)),
     }));
 
     const { runEstimateExpiration } = require('../services/estimate-expiration');
     const out = await runEstimateExpiration();
     expect(out).toEqual({ aged: 1, dateExpired: 0 });
     expect(lockedIds).toEqual(['est-replied', 'est-silent']);
-    expect(updatedIds).toEqual(['est-silent']);
+    expect(updatedIds).toEqual(['est-replied', 'est-silent']);
   });
 });

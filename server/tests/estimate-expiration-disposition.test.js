@@ -14,7 +14,10 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/estimate-conversion-guard', () => ({ excludePendingFirstBookings: jest.fn((q) => q) }));
 jest.mock('../services/estimate-deposits', () => ({ sweepTerminalEstimateDeposits: jest.fn(async () => undefined) }));
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => undefined) }));
-jest.mock('../services/estimate-expiry-reply-guard', () => ({ shouldPauseEstimateExpiry: jest.fn(async () => false) }));
+jest.mock('../services/estimate-expiry-reply-guard', () => ({
+  evaluateReplyExpiryPause: jest.fn(async () => ({ pause: false, replied: false })),
+  shouldPauseEstimateExpiry: jest.fn(async () => false),
+}));
 
 const db = require('../models/db');
 const logger = require('../services/logger');
