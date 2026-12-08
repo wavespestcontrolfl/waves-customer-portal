@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const { getServiceContactSlots, firstNameFrom } = require('./customer-contact');
 const { IRRIGATION_WEEKLY_CONTACT_CATEGORY } = require('../constants/email-replay-exclusions');
 const { suppressionCoversEmail } = require('../utils/email-equivalence');
+const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
+const { samePolicy } = require('./irrigation-week-plan');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REDACT_EMAIL_RE = /[^\s@:<>()"']+@[^\s@:<>()"']+\.[^\s@:<>()"']+/g;
@@ -216,18 +218,21 @@ function parseJsonObject(raw) {
   return null;
 }
 
-async function loadValidPlanSnapshot(db, customer, weekEnding, replayWeekPlanForCustomer) {
+async function loadValidPlanSnapshot(db, customer, weekEnding, replayWeekPlanForCustomer, now) {
   const row = await db('irrigation_week_plans')
     .where({ customer_id: customer.id, week_ending: weekEnding })
     .whereNotNull('sent_at')
     .first('week_ending', 'plan_as_of', 'weather_inputs', 'restriction_policy', 'week_plan', 'sent_at');
   const decisionInputs = parseJsonObject(row?.weather_inputs);
   if (!row || !decisionInputs) return null;
+  const restriction = parseJsonObject(row.restriction_policy);
+  const livePolicy = currentRestrictionPolicy(now, { county: decisionInputs.county || restriction?.county || null, horizonEnd: decisionInputs.planWeekEnd || null });
+  if (!samePolicy(restriction, livePolicy)) return null;
   const snapshot = {
     weekEnding: row.week_ending,
     planAsOf: row.plan_as_of,
     decisionInputs,
-    restriction: parseJsonObject(row.restriction_policy),
+    restriction,
     plan: parseJsonObject(row.week_plan),
     sentAt: row.sent_at,
   };
@@ -249,7 +254,7 @@ async function reconcileMissingContactCopies({
     const payload = parseJsonObject(primary?.payload_snapshot);
     if (!primary?.template_key || !payload) return empty;
     const isPlan = primary.template_key === PLAN_TEMPLATE_KEY;
-    if (isPlan && !(await loadValidPlanSnapshot(db, customer, weekEnding, replayWeekPlanForCustomer))) return empty;
+    if (isPlan && !(await loadValidPlanSnapshot(db, customer, weekEnding, replayWeekPlanForCustomer, typeof tick === 'function' ? tick() : new Date()))) return empty;
     return await deliverOptedInContactEmails({
       customer,
       decision: { templateKey: primary.template_key, reason: 'reconciled_copy', weekPlan: isPlan, payload },

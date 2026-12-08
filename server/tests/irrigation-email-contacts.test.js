@@ -14,6 +14,7 @@ const {
   reconcileMissingContactCopies,
 } = require('../services/irrigation-email-contacts');
 const { IRRIGATION_WEEKLY_CONTACT_CATEGORY, staleStoredCopyReason } = require('../constants/email-replay-exclusions');
+const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 
 function makeLogger() {
   return { warn: jest.fn(), error: jest.fn(), info: jest.fn() };
@@ -258,7 +259,21 @@ describe('irrigation-email-contacts', () => {
     const customer = { ...baseCustomer, irrigation_email_contacts: ['sam.spouse@example.com'] };
     const sendTemplate = makeHandoffSender();
 
-    const planRow = { week_ending: '2026-12-13', plan_as_of: '2026-12-14T12:00:00Z', weather_inputs: { home: { addressLine1: '100 Main St' } }, restriction_policy: null, week_plan: { action: 'run' }, sent_at: '2026-12-14T12:00:05Z' };
+    const livePolicy = currentRestrictionPolicy(new Date('2026-12-14T12:05:00Z'), { county: 'Manatee', horizonEnd: '2026-12-20' });
+    const planRow = { week_ending: '2026-12-13', plan_as_of: '2026-12-14T12:00:00Z', weather_inputs: { county: 'Manatee', planWeekEnd: '2026-12-20', home: { addressLine1: '100 Main St' } }, restriction_policy: livePolicy, week_plan: { action: 'run' }, sent_at: '2026-12-14T12:00:05Z' };
+    const stalePolicyRow = { ...planRow, restriction_policy: { ...livePolicy, hoursNote: 'old hours' } };
+    const stalePolicy = await reconcileMissingContactCopies({
+      customer,
+      weekEnding: '2026-12-13',
+      planWindowOpen: () => true,
+      tick: () => new Date('2026-12-14T12:05:00Z'),
+      replayWeekPlanForCustomer: () => ({ shouldSend: true }),
+      sendTemplate,
+      contactEmailDeclines: jest.fn().mockResolvedValue(false),
+      db: makeQueueDb({ liveCustomer: customer, emailMessage: { template_key: PLAN_TEMPLATE_KEY, payload_snapshot: { first_name: 'Pat' }, sent_at: '2026-12-14T12:00:05Z' }, weekPlan: stalePolicyRow }),
+      logger: makeLogger(),
+    });
+    expect(stalePolicy.sent).toBe(0);
     const stalePlan = await reconcileMissingContactCopies({
       customer,
       weekEnding: '2026-12-13',
