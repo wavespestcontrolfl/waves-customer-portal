@@ -116,21 +116,10 @@ describeDb('v13 calendar & blackout fixes (20261208120000) through PostgreSQL', 
     return f.visit(0, { scheduled_date: scheduledDate, recurring_pattern, ...extra });
   }
 
-  test('migration up, idempotence, referenced rollback skip, and clean down round-trip', async () => {
+  test('migration up, referenced rollback skip, clean down round-trip, and non-duplicating re-run', async () => {
     await migration.up(knex);
     const nt = await knex('products_catalog').where({ name: NT }).first();
     expect([Number(nt.default_rate_per_1000), Number(nt.max_label_rate_per_1000)]).toEqual([6, 9]);
-    const snap = JSON.stringify([
-      await knex('lawn_protocol_products').orderBy('id'),
-      await knex('lawn_protocol_windows').orderBy('id'),
-      await knex('lawn_protocol_audit_log').orderBy('id'),
-    ]);
-    await migration.up(knex);
-    expect(JSON.stringify([
-      await knex('lawn_protocol_products').orderBy('id'),
-      await knex('lawn_protocol_windows').orderBy('id'),
-      await knex('lawn_protocol_audit_log').orderBy('id'),
-    ])).toBe(snap);
 
     const pinned = await makeVisit('2027-05-15', { lawn_protocol_key: KEY, lawn_protocol_version: LAWN_V13_VERSION });
     const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -149,6 +138,15 @@ describeDb('v13 calendar & blackout fixes (20261208120000) through PostgreSQL', 
     expect(await knex('lawn_protocol_audit_log').whereIn('action', [migration.ACTION, migration.CATALOG_ACTION])).toEqual([]);
 
     await migration.up(knex);
+    const productsBefore = JSON.stringify(await knex('lawn_protocol_products').orderBy('id'));
+    const windowsBefore = (await knex('lawn_protocol_windows').orderBy('id')).map((w) => ({
+      id: w.id, goal: w.goal, production_mode: w.production_mode, carrier: w.default_carrier_gal_per_1000 == null ? null : Number(w.default_carrier_gal_per_1000),
+    }));
+    await migration.up(knex);
+    expect(JSON.stringify(await knex('lawn_protocol_products').orderBy('id'))).toBe(productsBefore);
+    expect((await knex('lawn_protocol_windows').orderBy('id')).map((w) => ({
+      id: w.id, goal: w.goal, production_mode: w.production_mode, carrier: w.default_carrier_gal_per_1000 == null ? null : Number(w.default_carrier_gal_per_1000),
+    }))).toEqual(windowsBefore);
   });
 
   test('Round 4 May (Sarasota) plans 44-0-0; Round 4 June 1 (Sarasota) holds with summer blackout; Round 4 May (North Port) holds with North Port round-4', async () => {

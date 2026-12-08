@@ -2135,7 +2135,9 @@ function v13LineState(product, v13Rows, cappedIds = new Set(), gateContext = {},
   const row = bermudaRemoval.rowFor(v13Rows, product.id, item.bermudaStep === true);
   if (!row) return { row, state: 'unavailable' };
   if (v13NorthPortHold(row, gateContext.municipality)) return { row, state: 'held' };
-  if (gateContext.holdRoundsNitrogen && holdsRoundsNitrogen(item, product)) return { row, state: 'held', roundsNitrogen: gateContext.holdRoundsNitrogen };
+  if (gateContext.holdRoundsNitrogen && holdsRoundsNitrogen(item, product)) {
+    return { row, state: 'held', roundsNitrogen: roundsNitrogenReasonFor(gateContext.holdRoundsNitrogen, gateContext.municipality, gateContext.monthNumber, row) };
+  }
   if (cappedIds.has(String(product.id))) return { row, state: 'capped' };
   return { row, state: v13RowCalculates(row) ? 'calculate' : 'spot' };
 }
@@ -2168,6 +2170,11 @@ function roundsNitrogenHoldReason(routing, municipality) {
 function roundsNitrogenHold(routing, municipality) {
   return Boolean(roundsNitrogenHoldReason(routing, municipality));
 }
+function roundsNitrogenReasonFor(holdFlag, municipality, monthNumber, row) {
+  if (typeof holdFlag === 'string') return holdFlag;
+  if (!isNorthPort(municipality)) return SUMMER_ROUNDS_N_REASON;
+  return monthNumber === 5 || row?.gates?.northPortBlocked === true ? NORTH_PORT_ROUNDS_4_N_REASON : NORTH_PORT_ROUNDS_N_REASON;
+}
 
 // The rounds routing of a booked visit: its round's step month and variant, and the month its weed and spot rows come from (the real
 // date's, with the St. Augustine green-up exception). null for every visit that is not on a lawn_rounds_9 series. `service` needs
@@ -2182,12 +2189,15 @@ function roundRouting(service, trackKey = null) {
 // The matched items a North Port visit may not apply: not selected, so no default, no amount. `nitrogen` (a rounds round-3/4 visit
 // during a fertilizer ban) also holds the visit's nitrogen bag.
 function holdNorthPortProducts(items, v13Rows, municipality, { nitrogen = false } = {}) {
-  const nReason = typeof nitrogen === 'string' ? nitrogen : (isNorthPort(municipality) ? NORTH_PORT_ROUNDS_N_REASON : SUMMER_ROUNDS_N_REASON);
   return items.map((item) => {
-    if (item.product && v13NorthPortHold(bermudaRemoval.rowFor(v13Rows, item.product.id, item.bermudaStep === true), municipality)) {
+    const row = item.product ? bermudaRemoval.rowFor(v13Rows, item.product.id, item.bermudaStep === true) : null;
+    if (item.product && v13NorthPortHold(row, municipality)) {
       return { ...item, selected: false, selectionReason: NORTH_PORT_HOLD_REASON };
     }
-    return nitrogen && item.product && holdsRoundsNitrogen(item) ? { ...item, selected: false, selectionReason: nReason } : item;
+    if (nitrogen && item.product && holdsRoundsNitrogen(item)) {
+      return { ...item, selected: false, selectionReason: roundsNitrogenReasonFor(nitrogen, municipality, null, row) };
+    }
+    return item;
   });
 }
 
@@ -2656,7 +2666,7 @@ async function buildPlanForService(serviceId, options = {}) {
   resolvedItems = holdUnresolvedTurfHerbicides(resolvedItems, v13Rows, herbicideTurfHold);
   // A product the city bans for this visit's window is held back before anything is sized; the
   // bermuda step lines are then one selection: any selected selects all.
-  const holdRoundsNitrogen = roundsNitrogenHoldReason(rounds, resolvedOrdinanceCity);
+  const holdRoundsNitrogen = roundsNitrogenHold(rounds, resolvedOrdinanceCity);
   let candidateItems = roundsCatchUp.selectCatchUp(step.select(holdNorthPortProducts(resolvedItems, v13Rows, resolvedOrdinanceCity, { nitrogen: holdRoundsNitrogen })));
   let plannedCandidateItems = candidateItems.filter((item) => item.selected);
 
@@ -2692,7 +2702,7 @@ async function buildPlanForService(serviceId, options = {}) {
     monthNumber: MONTH_ABBR.indexOf(month) + 1 || null,
     // A rounds visit: the weed and spot rules (Dismiss, November to March) are judged by the real date, not the step month.
     ...(rounds ? { spotMonthNumber: rounds.spotMonth, realMonthNumber: rounds.realMonth } : {}),
-    ...(holdRoundsNitrogen ? { holdRoundsNitrogen } : {}),
+    ...(holdRoundsNitrogen ? { holdRoundsNitrogen: true } : {}),
     municipality: resolvedOrdinanceCity,
     productionMode: structuredProtocol?.window?.productionMode,
   };

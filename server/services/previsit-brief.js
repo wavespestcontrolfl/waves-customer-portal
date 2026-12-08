@@ -652,113 +652,110 @@ function projectTetrinoScoutFirst(entries, summary) {
 // guidance rather than a guessed St. Augustine window. The window's
 // products split base (default_in_plan) vs conditional (gated/optional,
 // each labeled with its trigger) mirroring the plan engine's
+async function resolveLawnGuidanceQuery(dbh, svc, grass, query, assignedWindowKey) {
+  if (!assignedWindowKey) {
+    if (!grass.trackKey) return 'unknown_grass_track';
+    query.grassTrack = grass.trackKey;
+    return null;
+  }
+  query.windowKey = assignedWindowKey;
+  if (!svc.lawn_protocol_key) {
+    if (!grass.trackKey) return 'unknown_grass_track';
+    query.grassTrack = grass.trackKey;
+    return null;
+  }
+  const protocolQuery = dbh('lawn_protocols').where({ protocol_key: svc.lawn_protocol_key });
+  if (svc.lawn_protocol_version) protocolQuery.where({ version: svc.lawn_protocol_version });
+  const protocolRow = await protocolQuery.orderBy('effective_from', 'desc').orderBy('created_at', 'desc').first('id');
+  if (!protocolRow?.id) return 'assigned_protocol_unresolved';
+  query.protocolId = protocolRow.id;
+  return null;
+}
+
+async function buildHeldLawnGuidance(dbh, svc, summary, rounds) {
+  const { v13NorthPortHold, loadVisitCity, v13HoldWarnings, roundsNitrogenHoldReason } = require('./waveguard-plan-engine');
+  const municipality = await loadVisitCity(dbh, svc);
+  const holdRoundsNitrogen = roundsNitrogenHoldReason(rounds, municipality);
+  const roundsNitrogenRow = (p) => Boolean(holdRoundsNitrogen) && p.defaultInPlan === true && Number(p.analysis?.n) > 0;
+  const heldRows = (summary.products || []).filter((p) => v13NorthPortHold(p, municipality) || roundsNitrogenRow(p));
+  const held = heldRows.map((p) => ({
+    name: cleanText(p.productName || p.protocolProductName, 120),
+    role: cleanText(p.role, 60),
+    hold: true,
+    message: cleanText(v13HoldWarnings([{
+      selectionReason: roundsNitrogenRow(p) && !v13NorthPortHold(p, municipality) ? holdRoundsNitrogen : 'north_port_product_window',
+      product: { id: p.productId, name: p.productName || p.protocolProductName },
+    }])[0].message, 300),
+  }));
+  return { heldRows, held };
+}
+
+async function applyLawnGuidanceLimits(svc, serviceDate, shaped) {
+  const LimitChecker = require('./application-limits');
+  for (const entry of shaped) {
+    if (!entry.fixed || !entry.productId) continue;
+    const limits = await LimitChecker.checkLimits(svc.customer_id, entry.productId, serviceDate, undefined, {
+      propertyId: svc.property_id || null, excludeScheduledServiceId: svc.id, service: svc,
+    });
+    const violations = [
+      ...(limits.blocks || []).map((v) => ({ severity: 'block', type: v.type || null, message: cleanText(v.message || v.description, 200) })),
+      ...(limits.warnings || []).map((v) => ({ severity: v.severity || 'warn', type: v.type || null, message: cleanText(v.message || v.description, 200) })),
+    ];
+    if (!violations.length) continue;
+    entry.fixed = false;
+    entry.gates = { ...entry.gates, applicationLimits: violations, trigger: entry.gates.trigger || violations[0].message || 'application limit' };
+  }
+}
+
+function shapeLawnGuidanceResult(summary, grass, assignedWindowKey, protocolGates, held, shaped) {
+  return {
+    source: 'lawn_protocol_window',
+    available: !!summary.window,
+    grassTrack: grass.trackKey || null,
+    assignedWindowKey,
+    protocol_gates: protocolGates,
+    window: summary.window ? {
+      key: summary.window.key,
+      month: summary.window.month,
+      title: summary.window.title,
+      visitType: summary.window.visitType,
+      goal: cleanText(summary.window.goal, 300),
+    } : null,
+    products: shaped.filter((p) => p.fixed).map((p) => p.shapedEntry),
+    held_products: held,
+    conditional_products: shaped.filter((p) => !p.fixed).map((p) => ({
+      ...p.shapedEntry, conditional: true, gates: p.gates, trigger: cleanText(p.gates.trigger, 120),
+    })),
+  };
+}
+
 // base/conditional split — conditional rows are never presented as fixed.
 async function loadLawnWindowGuidance(dbh, svc) {
   try {
     const { loadCustomerGrassContext } = require('./lawn-grass-context');
     const { getProtocolWindowContext, summarizeProtocolContext } = require('./lawn-protocol-operating-layer');
-    const { roundRouting, roundsNitrogenHoldReason } = require('./waveguard-plan-engine');
+    const { roundRouting } = require('./waveguard-plan-engine');
     const roundsCatchUp = require('./lawn-rounds-catchup');
-    // strict — an outage here read as unknown_grass_track would hash
-    // empty lawn guidance over a valid cached brief.
     const grass = await loadCustomerGrassContext(svc.customer_id, dbh, { strict: true });
-    // GATE_LAWN_V13: a bahia lawn has no program, so no window is shown for it, even when the
-    // visit was assigned a protocol (an assignment cannot give a bahia lawn another grass's guidance).
     if (grass.noProgram) return { ...NO_LAWN_GUIDANCE, reason: 'lawn_v13_bahia_no_program' };
     const scheduledDay = calendarDay(svc.scheduled_date);
     const serviceDate = scheduledDay ? parseETDateTime(`${scheduledDay}T12:00`) : new Date();
-
     const assignedWindowKey = svc.lawn_protocol_window_key || null;
-    // strict: a transient protocol/product query failure must throw, not
-    // read as "no guidance" — an emptied lawn block changes the grounding
-    // hash and would overwrite a valid cached brief (runSweep counts the
-    // visit failed and the prior brief survives).
     const query = { serviceDate, strict: true, planning: true };
-    // A visit on a 9x rounds series: the brief states the step of its ROUND (a pinned window still wins), with the weed and spot rows of
-    // the real date. null for every other visit, which reads the month of its date as before.
     const rounds = roundRouting(svc, grass.trackKey);
-    // A new customer's first rounds visit in round 3 with no pre-emergent this year also carries the spring pre-emergent catch-up (the plan's own
-    // decision, lawn-rounds-catchup.js; STRICT like every read here): its March Dimension 2EW row joins the window and is labelled below.
     const catchUp = await roundsCatchUp.catchUpWanted(dbh, svc, { strict: true });
     if (rounds) query.roundStep = roundsCatchUp.roundStepFields({ round: rounds.round, month: rounds.month }, catchUp);
-    if (assignedWindowKey) {
-      query.windowKey = assignedWindowKey;
-      // Resolve the assigned protocol row (key + version, newest match —
-      // mirrors dynamic-context.resolveAssignedProtocolId) so the window
-      // key is looked up on the protocol it was assigned FROM.
-      if (svc.lawn_protocol_key) {
-        const protocolQuery = dbh('lawn_protocols').where({ protocol_key: svc.lawn_protocol_key });
-        if (svc.lawn_protocol_version) protocolQuery.where({ version: svc.lawn_protocol_version });
-        // No .catch: a lookup OUTAGE must propagate — collapsing it into
-        // "unresolved" would store assigned_protocol_unresolved guidance
-        // over a valid cached brief.
-        const protocolRow = await protocolQuery
-          .orderBy('effective_from', 'desc')
-          .orderBy('created_at', 'desc')
-          .first('id');
-        if (protocolRow?.id) {
-          query.protocolId = protocolRow.id;
-        } else {
-          // Assigned protocol unresolvable — fail closed even when the
-          // grass track is known: resolving the assigned window key
-          // against the currently ACTIVE protocol can yield different
-          // products/rates than the version this visit was assigned from
-          // (lawn-protocol authority rule).
-          return { ...NO_LAWN_GUIDANCE, reason: 'assigned_protocol_unresolved' };
-        }
-      } else if (grass.trackKey) {
-        query.grassTrack = grass.trackKey;
-      } else {
-        return { ...NO_LAWN_GUIDANCE, reason: 'unknown_grass_track' };
-      }
-    } else {
-      // No assignment: month-of-service on the KNOWN track only — never
-      // default a missing track to st_augustine.
-      if (!grass.trackKey) {
-        return { ...NO_LAWN_GUIDANCE, reason: 'unknown_grass_track' };
-      }
-      query.grassTrack = grass.trackKey;
-    }
+    const unresolved = await resolveLawnGuidanceQuery(dbh, svc, grass, query, assignedWindowKey);
+    if (unresolved) return { ...NO_LAWN_GUIDANCE, reason: unresolved };
 
     const context = await getProtocolWindowContext(dbh, query);
     const summary = summarizeProtocolContext(context);
-    if (!summary) {
-      return { ...NO_LAWN_GUIDANCE, reason: 'no_active_protocol' };
-    }
-    // PROTOCOL-level gates (calibration requirements, ordinance blackouts,
-    // annual-rate ceilings) apply to the whole visit and cannot be
-    // evaluated here — fail closed: while any exist, NO product presents
-    // as fixed; everything ships as conditional with the protocol gates
-    // attached so the tech sees the constraint (never a blocked product
-    // as the fixed list).
+    if (!summary) return { ...NO_LAWN_GUIDANCE, reason: 'no_active_protocol' };
     const protocolGates = (summary.gates || []).map((g) => ({
-      key: g.key || null,
-      type: g.type || null,
-      severity: g.severity || null,
-      title: cleanText(g.title, 160),
-      ruleText: cleanText(g.ruleText, 300),
+      key: g.key || null, type: g.type || null, severity: g.severity || null,
+      title: cleanText(g.title, 160), ruleText: cleanText(g.ruleText, 300),
     }));
-    // A product the city holds back for this window (North Port Nutra-TECH, June to September) is NOT
-    // to be applied: it leaves the fixed and conditional lists (no dose) and ships as a hold with the
-    // plan's own warning text. The city resolves as the plan resolves it (stamped address, turf
-    // profile municipality, customer city); strict, like every read here.
-    const { v13NorthPortHold, loadVisitCity, v13HoldWarnings } = require('./waveguard-plan-engine');
-    const municipality = await loadVisitCity(dbh, svc);
-    // Round 3/4 of a 9x rounds visit during a fertilizer ban holds the nitrogen bag (the plan's own rule, roundsNitrogenHoldReason).
-    const holdRoundsNitrogen = roundsNitrogenHoldReason(rounds, municipality);
-    const roundsNitrogenRow = (p) => Boolean(holdRoundsNitrogen) && p.defaultInPlan === true && Number(p.analysis?.n) > 0;
-    const heldRows = (summary.products || []).filter((p) => v13NorthPortHold(p, municipality) || roundsNitrogenRow(p));
-    const held = heldRows.map((p) => ({
-      name: cleanText(p.productName || p.protocolProductName, 120),
-      role: cleanText(p.role, 60),
-      hold: true,
-      message: cleanText(v13HoldWarnings([{
-        selectionReason: roundsNitrogenRow(p) && !v13NorthPortHold(p, municipality) ? holdRoundsNitrogen : 'north_port_product_window',
-        product: { id: p.productId, name: p.productName || p.protocolProductName },
-      }])[0].message, 300),
-    }));
-    // A staged row that only a swap rule brings in (GATE_LAWN_DEC_LARGE_PATCH_K: the December 0-0-24, a non-default row) is not guidance
-    // until that rule's gate is live: with it off the brief lists exactly the products it listed before the row existed.
+    const { heldRows, held } = await buildHeldLawnGuidance(dbh, svc, summary, rounds);
     const { swapOnlyRule } = require('../config/lawn-v13-trouble-product-swaps');
     const swapGates = require('../config/feature-gates');
     const swapOnly = (p) => { const rule = swapOnlyRule(p); return !!rule && swapGates[rule.gate]?.() !== true; };
@@ -767,10 +764,6 @@ async function loadLawnWindowGuidance(dbh, svc) {
       .map((p) => ({
         shapedEntry: shapeWindowProduct(p),
         productId: p.productId || null,
-        // FIXED only when default-in-plan AND gate-free at BOTH layers —
-        // a default row with product gates (maxTempF, soil conditions,
-        // blackout sensitivity) or any protocol-wide gate is still
-        // conditional guidance.
         fixed: p.defaultInPlan === true && !hasProductGates(p) && protocolGates.length === 0,
         gates: (p.gates && typeof p.gates === 'object') ? p.gates : {},
       }))
@@ -781,70 +774,9 @@ async function loadLawnWindowGuidance(dbh, svc) {
     await projectNitrogenCut(dbh, svc, shaped, summary);
     await projectProductSwap(dbh, svc, shaped, summary);
     projectTetrinoScoutFirst(shaped, summary);
-
-    // Customer-specific application limits (annual max apps, cumulative
-    // rate, minimum interval, MOA rotation — application-limits.js, the
-    // SAME checker the completion path enforces): static gate absence is
-    // not eligibility. A would-be-fixed product at one of THIS
-    // customer's limits for the scheduled date demotes to conditional
-    // with the violations attached — the pocket reference must never
-    // direct a product the completion flow would flag as blocked or at
-    // its edge. Checker outages propagate (strict): a limit-blind fixed
-    // list must not hash over a valid cached brief.
-    const LimitChecker = require('./application-limits');
-    for (const entry of shaped) {
-      if (!entry.fixed || !entry.productId) continue;
-      // The treated property and this visit scope the history, as the plan engine scopes it:
-      // another property's applications, and this visit's own ledger rows, are not held against it.
-      const limits = await LimitChecker.checkLimits(svc.customer_id, entry.productId, serviceDate, undefined, {
-        propertyId: svc.property_id || null, excludeScheduledServiceId: svc.id, service: svc,
-      });
-      const violations = [
-        ...(limits.blocks || []).map((v) => ({ severity: 'block', type: v.type || null, message: cleanText(v.message || v.description, 200) })),
-        ...(limits.warnings || []).map((v) => ({ severity: v.severity || 'warn', type: v.type || null, message: cleanText(v.message || v.description, 200) })),
-      ];
-      if (violations.length) {
-        entry.fixed = false;
-        entry.gates = {
-          ...entry.gates,
-          applicationLimits: violations,
-          trigger: entry.gates.trigger || violations[0].message || 'application limit',
-        };
-      }
-    }
-    return {
-      source: 'lawn_protocol_window',
-      available: !!summary.window,
-      grassTrack: grass.trackKey || null,
-      assignedWindowKey,
-      protocol_gates: protocolGates,
-      window: summary.window ? {
-        key: summary.window.key,
-        month: summary.window.month,
-        title: summary.window.title,
-        visitType: summary.window.visitType,
-        goal: cleanText(summary.window.goal, 300),
-      } : null,
-      // Fixed guidance = default-in-plan, gate-free products only.
-      products: shaped.filter((p) => p.fixed).map((p) => p.shapedEntry),
-      // Held back by the visit's city: no dose, the plan's hold text.
-      held_products: held,
-      // Everything gated or optional, carrying the COMPLETE gate object
-      // (never just gates.trigger — premiumTier / soilPIndexBelow / maxTempF
-      // and the rest must survive) plus the trigger convenience field.
-      conditional_products: shaped.filter((p) => !p.fixed)
-        .map((p) => ({
-          ...p.shapedEntry,
-          conditional: true,
-          gates: p.gates,
-          trigger: cleanText(p.gates.trigger, 120),
-        })),
-    };
+    await applyLawnGuidanceLimits(svc, serviceDate, shaped);
+    return shapeLawnGuidanceResult(summary, grass, assignedWindowKey, protocolGates, held, shaped);
   } catch (err) {
-    // Propagate — the lookups run strict for exactly this reason: a
-    // transient failure converted to empty guidance would be hashed and
-    // stored over a valid cached brief. runSweep counts the visit failed
-    // and the prior brief survives.
     logger.warn(`[previsit-brief] lawn protocol window lookup failed: ${err.message}`);
     throw err;
   }

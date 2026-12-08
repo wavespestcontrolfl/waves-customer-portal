@@ -489,7 +489,7 @@ describe('8. Season 2027 note & pre-emergent/nitrogen budget (owner 2026-12-07 f
   const note = v13.st_augustine.notes.find((n) => n.startsWith('Season 2027'));
 
   test('the Season 2027 note keeps October Stonewall 0.37% 18-0-10 and zero-N Nov/Dec micronutrients', () => {
-    expect(note).toMatch(/^Season 2027 \(visits from 2027-10-01\): October stays LESCO Stonewall 0\.37% 18-0-10 at 4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.65 lb prodiamine per acre\); November and December stay zero-nitrogen micronutrient hose visits\.$/);
+    expect(note).toMatch(/^Season 2027 \(visits from 2027-10-01\): October stays LESCO Stonewall 0\.37% 18-0-10 at 4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.65 lb prodiamine per acre\); on new sod holding pre-emergent, swap to LESCO 24-0-11 with PolyPlus OPTI at 2\.5 lb per 1,000 sq ft \(0\.60 lb N\); November and December stay zero-nitrogen micronutrient hose visits\.$/);
   });
 
   test('the active visits: Jan Nutra-TECH (no Stonewall 4FL), Oct Stonewall 0.37% 18-0-10, Nov & Dec zero-N Nutra-TECH', () => {
