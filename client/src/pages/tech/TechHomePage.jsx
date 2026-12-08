@@ -52,6 +52,7 @@ import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
 import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
 import CalendarRemindersStrip from '../../components/schedule/CalendarRemindersStrip';
+import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
 import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
@@ -470,6 +471,7 @@ export default function TechHomePage({ section = 'today' }) {
   const [recapRecoveryStore] = useState(() => ({ failedDrafts: new Map(), latestAttempts: new Map(), inFlightAttempts: new Map(), discardedMedia: new Set(), refreshServices: new Set(), nextAttempt: 0 }));
   const [recapRecoveryRevision, setRecapRecoveryRevision] = useState(0);
   const [remindersRefreshKey, setRemindersRefreshKey] = useState(0);
+  const [remindersState, setRemindersState] = useState({ reminders: [], active: [], busyId: null, onStatusChange: null });
   const notifyRecapRecoveryChange = useCallback(() => setRecapRecoveryRevision((revision) => revision + 1), []);
   // Failed recap clips stay here while the visit sheet is closed: they hold
   // the reload of an out-of-date tab for as long as this page lives.
@@ -1191,6 +1193,8 @@ export default function TechHomePage({ section = 'today' }) {
     ...(currentRole === 'admin' ? [{ label: 'Field Estimator', description: 'Create an estimate in the office pipeline', icon: 'estimate', onClick: () => navigate(`${base}/estimate`) }] : []),
     ...(socialPostEnabled ? [{ label: 'Social Post', description: 'Prepare field photos for a post', icon: 'social', onClick: () => navigate(`${base}/social-post${visitSearch}`) }] : []),
   ];
+  const todayET = etDateString();
+  const techInlineReminders = computeTechInlineReminders({ active: remindersState.active, date: todayET, stops, staff, loading, error: scheduleError });
   return (
     <div style={{ margin: '0 auto' }}>
       <TechNoticeFeed
@@ -1221,19 +1225,16 @@ export default function TechHomePage({ section = 'today' }) {
         }}
       />
         <TechFieldHome
-          section={section} stops={stops} nextStop={fieldNextStop}
+          section={section} stops={stops} nextStop={fieldNextStop} inlineReminders={techInlineReminders.inline}
+          onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
           loading={loading} refreshing={refreshing} error={scheduleError} notice={[routeNotice, saved.readNotice].filter(Boolean).join(' ')} rainChance={rainChance}
-          onRetry={refreshRoute} onOpen={openFieldVisit} busy={navigationBusy}
-          tools={fieldTools}
-          followThrough={<TechFollowThroughCards />}
+          onRetry={refreshRoute} onOpen={openFieldVisit} busy={navigationBusy} tools={fieldTools} followThrough={<TechFollowThroughCards />}
           handoffCards={handoffs.length > 0 ? <HandoffCards cards={handoffs} onDismiss={(id) => setHandoffs((prev) => prev.filter((h) => h.id !== id))} /> : null}
           scheduleChanges={<TechScheduleChanges canOpenDispatch={techRole === 'admin'} onReady={setScheduleFeedReady} />}
-          reminders={<CalendarRemindersStrip date={etDateString()} role={techRole} staff={staff} refreshKey={remindersRefreshKey} request={sheetRequest} />}
-          backgroundHolds={backgroundHoldsStrip}
-          heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
+          reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} request={sheetRequest} />}
+          backgroundHolds={backgroundHoldsStrip} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<><TechTimeTrackingCard nextStop={fieldNextStop?.primary} /><TechMyHoursCard /></>}
-          truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />}
-          toolGaps={toolGapsOf(truckKit.data)}
+          truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}
           onboarding={<OnboardingCard available={documentsAvailable} base={base} visitSearch={visitSearch} />}
           timekeeping={<>
             <div className="tf-existing"><TimecardSignoffCard techName={techName} /></div>

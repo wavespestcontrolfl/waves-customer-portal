@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import { filterOutInlinedReminders } from "./inlineReminders";
 
 function formatTime12(hhmm) {
   if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return "";
@@ -585,6 +586,8 @@ export default function CalendarRemindersStrip({
   refreshKey = 0,
   allowCreate = true,
   hideWhenEmpty = false,
+  inlineIds,
+  onRemindersChange,
   request,
 }) {
   const effectiveAdmin = isAdmin || role === "admin";
@@ -697,27 +700,25 @@ export default function CalendarRemindersStrip({
       setBusyId(null);
     }
   };
+  const statusChangeRef = useRef(handleStatusChange);
+  statusChangeRef.current = handleStatusChange;
+  const stableStatusChange = useCallback((id, status) => statusChangeRef.current(id, status), []);
 
-  const { pending, active, completed } = useMemo(
-    () => partitionReminders(reminders, effectiveUserId, effectiveAdmin),
-    [reminders, effectiveUserId, effectiveAdmin]
-  );
+  const { pending, active, completed } = useMemo(() => partitionReminders(reminders, effectiveUserId, effectiveAdmin), [reminders, effectiveUserId, effectiveAdmin]);
 
-  if (hideWhenEmpty && !hasVisibleReminderContent({ pending, active, completed, showForm, error, loadError })) {
-    return null;
-  }
+  useEffect(() => {
+    if (onRemindersChange) onRemindersChange({ reminders, active, busyId, onStatusChange: stableStatusChange });
+  }, [onRemindersChange, reminders, active, busyId, stableStatusChange]);
+
+  const topActive = useMemo(() => filterOutInlinedReminders(active, inlineIds), [active, inlineIds]);
+
+  if (hideWhenEmpty && !hasVisibleReminderContent({ pending, active: topActive, completed, showForm, error, loadError })) return null;
 
   return (
-    <section
-      aria-label="Reminders and Drive-Bys"
-      className="mb-3 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5"
-    >
+    <section aria-label="Reminders and Drive-Bys" className="mb-3 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5">
       <RemindersStripHeader
-        pendingCount={pending.length}
-        activeCount={active.length}
-        allowCreate={allowCreate}
-        showForm={showForm}
-        onToggleForm={showForm ? () => setShowForm(false) : openForm}
+        pendingCount={pending.length} activeCount={topActive.length} allowCreate={allowCreate}
+        showForm={showForm} onToggleForm={showForm ? () => setShowForm(false) : openForm}
       />
 
       {!showForm && error && (
@@ -754,7 +755,7 @@ export default function CalendarRemindersStrip({
 
       <ReminderSectionList
         pending={pending}
-        active={active}
+        active={topActive}
         completed={completed}
         showCompleted={showCompleted}
         onToggleCompleted={() => setShowCompleted((prev) => !prev)}
