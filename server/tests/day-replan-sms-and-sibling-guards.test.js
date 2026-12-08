@@ -99,6 +99,7 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
       'Our office closes at 5 PM.',
       'Our office closes Thursday at 5 PM.',
       'Please start watering Thursday at 2 PM.',
+      'I can email the estimate Thursday at 2 PM.',
       'Good morning! Sending that estimate later this afternoon.',
       'Great, thank you!',
       '👍',
@@ -110,6 +111,8 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate("We'll call you before arrival Thursday between 1 and 3 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("We'll be at your house Thursday at 2 PM. I'll call you when I'm outside.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("I'll call you when I'm outside your house Thursday at 2 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate("I will call you at 2 PM when I arrive on Thursday.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate("Our office closes at 5 but we'll be there Thursday at 2 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("We'll arrive Thursday at 2 PM and call you at noon.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("Your visit is Thursday; I'll call you back at 2 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(false);
     expect(EXCLUDED_SMS_STATUSES).toEqual(expect.arrayContaining(['canceled', 'cancelled']));
