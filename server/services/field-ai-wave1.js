@@ -6,9 +6,10 @@
  */
 const db = require('../models/db');
 const PhotoService = require('./photos');
-const { GRASS_SOURCE } = require('./lawn-grass-context');
+const { GRASS_SOURCE, resolveTrackKey } = require('./lawn-grass-context');
 const { withTurfProfileFence } = require('./customer-pricing-ai');
 const { GRASS_CONFIRMED_FIELD, confirmIrrigationFields, grassConfirmedAfterMove } = require('./irrigation-schedule-confirmation');
+const { paidStopsForWindow } = require('./monthly-financial-snapshot');
 const { recordAuditEvent } = require('./audit-log');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -109,7 +110,13 @@ async function listUnconfirmedGrassLawns(dbh = db) {
     LEFT JOIN LATERAL (
       SELECT p.s3_key, la.service_date AS visit_date FROM lawn_assessments la
       JOIN lawn_assessment_photos p ON p.assessment_id = la.id
-      WHERE la.customer_id = c.id AND p.s3_key IS NOT NULL ORDER BY la.service_date DESC, p.created_at DESC LIMIT 1
+      WHERE la.customer_id = c.id AND p.s3_key IS NOT NULL
+        AND (pp.irrigation_home_changed_at IS NULL
+          OR la.service_date >= (pp.irrigation_home_changed_at AT TIME ZONE 'America/New_York')::date)
+        AND (la.property_id IS NULL OR EXISTS (
+          SELECT 1 FROM customer_properties cp WHERE cp.id = la.property_id AND cp.customer_id = c.id AND cp.is_primary = true
+        ))
+      ORDER BY la.service_date DESC, p.created_at DESC LIMIT 1
     ) lp ON true
     ORDER BY c.last_name ASC, c.first_name ASC
   `, [todayET]);
@@ -149,12 +156,13 @@ async function confirmLawnGrassType({ customerId, grassType, actorId, confirmedA
     if (!isFreshHomeStamp({ currentStampMs, hasConfirmedAsOf, confirmedAsOf })) {
       throw Object.assign(new Error('Customer address changed since this list loaded. Refresh and confirm the new lawn.'), { statusCode: 409 });
     }
+    const trackKey = resolveTrackKey(null, grassType);
     await trx('customer_turf_profiles')
-      .insert({ customer_id: customerId, grass_type: grassType, grass_type_source: GRASS_SOURCE.STAFF, active: true })
+      .insert({ customer_id: customerId, grass_type: grassType, track_key: trackKey, grass_type_source: GRASS_SOURCE.STAFF, active: true })
       .onConflict('customer_id')
-      .merge({ grass_type: grassType, grass_type_source: GRASS_SOURCE.STAFF, active: true, updated_at: new Date() });
+      .merge({ grass_type: grassType, track_key: trackKey, grass_type_source: GRASS_SOURCE.STAFF, active: true, updated_at: new Date() });
     await confirmIrrigationFields(trx, customerId, [GRASS_CONFIRMED_FIELD]);
-    return { customerId, grassType, grassSource: GRASS_SOURCE.STAFF };
+    return { customerId, grassType, trackKey, grassSource: GRASS_SOURCE.STAFF };
   });
   if (!saved) throw Object.assign(new Error('Customer not found'), { statusCode: 404 });
   await recordAuditEvent({
@@ -187,7 +195,7 @@ async function loadCloseUpStats(asOfDay, dbh) {
     LEFT JOIN lawn_assessments la ON (la.service_id = ss.id OR (sr.id IS NOT NULL AND la.service_record_id = sr.id))
     LEFT JOIN lawn_assessment_photos p ON p.assessment_id = la.id
     WHERE ss.status = 'completed' AND ss.service_type ILIKE '%lawn%'
-      AND ss.scheduled_date >= (?::date - INTERVAL '30 days') AND ss.scheduled_date <= ?::date
+      AND ss.scheduled_date >= (?::date - INTERVAL '29 days') AND ss.scheduled_date <= ?::date
   `, [CLOSEUP_ZONES, NUMERIC_RE_SQL, NUMERIC_RE_SQL, NUMERIC_RE_SQL, CLOSEUP_ZONES, asOfDay, asOfDay]);
   const row = res.rows?.[0] || {};
   const total = Number(row.total_visits) || 0;
@@ -202,7 +210,7 @@ async function loadCallbackAndTsStats(asOfDay, dbh) {
       SELECT COUNT(DISTINCT ss.id)::int AS cnt FROM scheduled_services ss
       LEFT JOIN service_records sr ON sr.scheduled_service_id = ss.id
       WHERE ss.status = 'completed' AND ss.service_type ILIKE '%lawn%'
-        AND ss.scheduled_date >= (?::date - INTERVAL '90 days') AND ss.scheduled_date <= ?::date
+        AND ss.scheduled_date >= (?::date - INTERVAL '89 days') AND ss.scheduled_date <= ?::date
         AND COALESCE(ss.estimated_price, 0) = 0
         AND (COALESCE(ss.is_callback, false) = true OR COALESCE(sr.is_callback, false) = true OR ss.service_type ILIKE '%re-service%')
     `, [asOfDay, asOfDay]),
@@ -213,8 +221,8 @@ async function loadCallbackAndTsStats(asOfDay, dbh) {
                WHERE sr.scheduled_service_id = ss.id
              ))::int AS logged_ts
       FROM scheduled_services ss
-      WHERE ss.scheduled_date >= (?::date - INTERVAL '90 days') AND ss.scheduled_date <= ?::date
-        AND ss.status IN ('completed', 'on_site') AND ss.service_type ILIKE '%tree%' AND ss.service_type ILIKE '%shrub%'
+      WHERE ss.scheduled_date >= (?::date - INTERVAL '89 days') AND ss.scheduled_date <= ?::date
+        AND ss.status = 'completed' AND ss.service_type ILIKE '%tree%' AND ss.service_type ILIKE '%shrub%'
     `, [asOfDay, asOfDay]),
   ]);
   const ts = tsRes.rows?.[0] || {};
@@ -223,24 +231,27 @@ async function loadCallbackAndTsStats(asOfDay, dbh) {
 
 async function resolveTargetTech(technicianId, dbh) {
   const res = technicianId
-    ? await dbh.raw(`SELECT id, name FROM technicians WHERE id = ? LIMIT 1`, [technicianId])
-    : await dbh.raw(`SELECT id, name FROM technicians WHERE LOWER(COALESCE(role, 'technician')) <> 'admin' AND COALESCE(employment_status, 'active') = 'active' ORDER BY created_at ASC LIMIT 1`);
+    ? await dbh.raw(`SELECT id, name FROM technicians WHERE id = ? AND LOWER(COALESCE(role, '')) = 'technician' LIMIT 1`, [technicianId])
+    : await dbh.raw(`SELECT id, name FROM technicians WHERE LOWER(COALESCE(role, '')) = 'technician' AND COALESCE(employment_status, 'active') = 'active' ORDER BY created_at ASC LIMIT 1`);
   return res.rows?.[0] || null;
+}
+
+function mondayOfWeek(ymd) {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  const diff = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - diff);
+  return d.toISOString().slice(0, 10);
 }
 
 async function loadMattStatsAndSpotCheck(asOfDay, technicianId, dbh) {
   const tech = await resolveTargetTech(technicianId, dbh);
-  const [paidRes, flagsRes, spotRes] = await Promise.all([
-    tech ? dbh.raw(`
-      SELECT COUNT(*)::int AS paid_stops FROM scheduled_services ss
-      WHERE ss.status = 'completed' AND ss.technician_id = ?
-        AND ss.scheduled_date >= DATE_TRUNC('week', ?::date) AND ss.scheduled_date <= ?::date
-        AND COALESCE(ss.estimated_price, 0) > 0
-    `, [tech.id, asOfDay, asOfDay]) : Promise.resolve({ rows: [{ paid_stops: 0 }] }),
+  const weekStart = mondayOfWeek(asOfDay);
+  const [paidStops, flagsRes, spotRes] = await Promise.all([
+    tech ? paidStopsForWindow(dbh, weekStart, asOfDay, { technicianId: tech.id }) : Promise.resolve(0),
     dbh.raw(`
       SELECT COUNT(*)::int AS cnt FROM audit_log
       WHERE action = 'tech_saw_something_flagged'
-        AND (created_at AT TIME ZONE 'America/New_York')::date >= (?::date - INTERVAL '7 days')
+        AND (created_at AT TIME ZONE 'America/New_York')::date >= (?::date - INTERVAL '6 days')
         AND (created_at AT TIME ZONE 'America/New_York')::date <= ?::date
     `, [asOfDay, asOfDay]),
     tech && asOfDay <= MATT_SPOT_CHECK_END_DATE ? dbh.raw(`
@@ -265,11 +276,11 @@ async function loadMattStatsAndSpotCheck(asOfDay, technicianId, dbh) {
   ]);
   const stops = (spotRes.rows || []).filter((r) => r.used_curative || r.missing_photos).map((r) => ({
     serviceId: r.service_id, customerName: r.customer_name || 'Customer', techName: tech?.name || 'Technician', serviceType: r.service_type,
-    reasons: [r.used_curative ? 'Curative fungicide or spot insecticide applied' : null, r.missing_photos ? 'Lawn photos skipped or missing' : null].filter(Boolean),
+    reasons: [r.used_curative ? 'Fungicide or spot insecticide applied' : null, r.missing_photos ? 'Lawn photos skipped or missing' : null].filter(Boolean),
   }));
   return {
     targetTechnician: tech ? { id: tech.id, name: tech.name } : null,
-    mattPaidStopsThisWeek: Number(paidRes.rows?.[0]?.paid_stops) || 0,
+    mattPaidStopsThisWeek: Number(paidStops) || 0,
     mattTargetStopsPerWeek: 48,
     techFlags7d: Number(flagsRes.rows?.[0]?.cnt) || 0,
     mattEveningSpotCheck: { active: asOfDay <= MATT_SPOT_CHECK_END_DATE, endsOn: MATT_SPOT_CHECK_END_DATE, asOfDate: asOfDay, stops },

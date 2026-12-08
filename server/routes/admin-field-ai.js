@@ -131,6 +131,12 @@ function buildAlertPayload({ tag, spec, visit, techName, techId, note, flagId, p
   };
 }
 
+function deriveFlagId({ clientFlagId, actorId, visitId }) {
+  if (!UUID_RE.test(String(clientFlagId || ''))) return crypto.randomUUID();
+  const hash = crypto.createHash('sha256').update(`${actorId || ''}:${visitId || ''}:${clientFlagId.toLowerCase()}`).digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
 async function handleSawSomething(req, res, next) {
   try {
     const body = req.body || {};
@@ -141,14 +147,13 @@ async function handleSawSomething(req, res, next) {
     if (error) return res.status(status).json({ error });
 
     const note = cleanText(body.note, 400);
-    const flagId = crypto.randomUUID();
-    const photoS3Key = await parseAndUploadFlagPhoto(flagId, body.photoDataUrl);
     const actor = actorInfo(req);
+    const visitId = visit ? visit.id : null;
+    const flagId = deriveFlagId({ clientFlagId: body.clientFlagId, actorId: actor.id, visitId });
+    const photoS3Key = await parseAndUploadFlagPhoto(flagId, body.photoDataUrl);
     const payload = buildAlertPayload({ tag, spec, visit, techName: actor.name, techId: actor.id, note, flagId, photoS3Key });
     const alertRes = await recordOwnerAlert('tech-saw-something', payload);
     if (!alertRes?.ok) return res.status(503).json({ error: 'Could not save office card right now.' });
-
-    const visitId = visit ? visit.id : null;
     await recordAuditEvent({
       action: 'tech_saw_something_flagged', actor_type: actor.isTech ? 'technician' : 'admin',
       actor_id: actor.id, resource_type: visitId ? 'scheduled_service' : 'field_flag',

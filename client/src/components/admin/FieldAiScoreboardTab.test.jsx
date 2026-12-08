@@ -28,6 +28,7 @@ describe('FieldAiScoreboardTab', () => {
             mattPaidStopsThisWeek: 34,
             mattTargetStopsPerWeek: 48,
             techFlags7d: 6,
+            targetTechnician: { id: 'tech-1', name: 'Field Tech' },
             mattEveningSpotCheck: {
               active: true,
               endsOn: '2027-02-03',

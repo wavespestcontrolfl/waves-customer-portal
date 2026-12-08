@@ -52,19 +52,29 @@ function ScoreTile({ label, value, detail, warn = false }) {
   );
 }
 
+function techStopTileProps(board) {
+  const tech = board.targetTechnician;
+  if (!tech) return { label: 'Tech paid stops (this wk)', value: 'Unavailable', detail: 'No active field technician configured' };
+  const paid = board.mattPaidStopsThisWeek ?? 0;
+  const target = board.mattTargetStopsPerWeek ?? 48;
+  const flags = board.techFlags7d ?? 0;
+  return { label: `${tech.name} paid stops (this wk)`, value: `${paid} / ${target}`, detail: `${flags} field flags sent in last 7d` };
+}
+
 function ScoreboardGrid({ board }) {
-  const { ratePct = 0, usableVisits = 0, unmeasuredVisits = 0, totalVisits = 0, targetPct = 70 } = board.closeUp || {};
-  const {
-    freeLawnCallbacks90d = 0, treeShrubLogged90d = 0, treeShrubTotal90d = 0,
-    mattPaidStopsThisWeek = 0, mattTargetStopsPerWeek = 48, techFlags7d = 0,
-  } = board;
-  const closeUpDetail = `${usableVisits} of ${totalVisits} lawn stops verified${unmeasuredVisits > 0 ? ` (${unmeasuredVisits} no zoom EXIF)` : ''} · target ≥${targetPct}%`;
+  const cu = board.closeUp || {};
+  const total = cu.totalVisits ?? 0;
+  const rate = cu.ratePct ?? 0;
+  const target = cu.targetPct ?? 70;
+  const unmeasured = cu.unmeasuredVisits > 0 ? ` (${cu.unmeasuredVisits} no zoom EXIF)` : '';
+  const callbacks = board.freeLawnCallbacks90d ?? 0;
+  const techTile = techStopTileProps(board);
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <ScoreTile label="Usable close-ups (30d)" value={`${ratePct}%`} detail={closeUpDetail} warn={totalVisits > 0 && ratePct < targetPct} />
-      <ScoreTile label="Free lawn callbacks (90d)" value={freeLawnCallbacks90d} detail="Judged by real callbacks first" warn={freeLawnCallbacks90d >= 6} />
-      <ScoreTile label="Tree & Shrub logged (90d)" value={`${treeShrubLogged90d} / ${treeShrubTotal90d}`} detail="Completed stops with products logged" />
-      <ScoreTile label="Tech paid stops (this wk)" value={`${mattPaidStopsThisWeek} / ${mattTargetStopsPerWeek}`} detail={`${techFlags7d} field flags sent in last 7d`} />
+      <ScoreTile label="Usable close-ups (30d)" value={`${rate}%`} detail={`${cu.usableVisits ?? 0} of ${total} lawn stops verified${unmeasured} · target ≥${target}%`} warn={total > 0 && rate < target} />
+      <ScoreTile label="Free lawn callbacks (90d)" value={callbacks} detail="Judged by real callbacks first" warn={callbacks >= 6} />
+      <ScoreTile label="Tree & Shrub logged (90d)" value={`${board.treeShrubLogged90d ?? 0} / ${board.treeShrubTotal90d ?? 0}`} detail="Completed stops with products logged" />
+      <ScoreTile label={techTile.label} value={techTile.value} detail={techTile.detail} />
     </div>
   );
 }

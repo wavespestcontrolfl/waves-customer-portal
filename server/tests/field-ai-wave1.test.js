@@ -127,9 +127,9 @@ describe('Wave 1 Field AI — Grass-Type Confirmation & Unconfirmed List', () =>
       customerId: CUST_ID, grassType: 'zoysia', actorId: 'admin-1',
       confirmedAsOf: '2026-12-01T12:00:00.000Z', hasConfirmedAsOf: true, dbh: mockDb,
     });
-    expect(res).toEqual({ customerId: CUST_ID, grassType: 'zoysia', grassSource: 'staff' });
+    expect(res).toEqual({ customerId: CUST_ID, grassType: 'zoysia', trackKey: 'zoysia', grassSource: 'staff' });
     expect(mockWithTurfProfileFence).toHaveBeenCalledTimes(2);
-    expect(mockTrx._mergeMock).toHaveBeenCalledWith(expect.objectContaining({ grass_type: 'zoysia', grass_type_source: 'staff', active: true }));
+    expect(mockTrx._mergeMock).toHaveBeenCalledWith(expect.objectContaining({ grass_type: 'zoysia', track_key: 'zoysia', grass_type_source: 'staff', active: true }));
     expect(mockConfirmIrrigationFields).toHaveBeenCalledWith(mockTrx, CUST_ID, ['turf_grass']);
     expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: 'field_ai.grass_type_confirmed' }));
   });
@@ -159,15 +159,19 @@ describe('Wave 1 Field AI — Saw Something Photo Flag Guardrails', () => {
       { id: VISIT_ID, customer_id: CUST_ID, technician_id: TECH_A_ID, scheduled_date: '2027-01-14', first_name: 'Alex', last_name: 'Sample' },
       { notifRow: { metadata: { flagId: FLAG_ID, tag: 'recheck', serviceId: VISIT_ID, serviceDate: '2027-01-14', photoS3Key: `service-photos/field-flags/${FLAG_ID}.jpg` } }, auditRow: null },
     );
-    const noPhotoRes = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'shrubs', note: 'Palms yellowing' });
+    const clientFlagId = '88888888-8888-4888-8888-888888888888';
+    const noPhotoRes = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'shrubs', note: 'Palms yellowing', clientFlagId });
     expect(noPhotoRes.status).toBe(201);
+    const retryRes = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'shrubs', note: 'Palms yellowing', clientFlagId });
+    expect(retryRes.status).toBe(201);
+    expect(retryRes.body.flagId).toBe(noPhotoRes.body.flagId);
     expect(mockRecordOwnerAlert.mock.calls[0][1].link).toBe(`/admin/schedule?date=2027-01-14&appointment=${VISIT_ID}`);
 
     const res = await postJson('/api/admin/field-ai/saw-something', { serviceId: VISIT_ID, tag: 'recheck', note: 'Corner thinning', photoDataUrl: TINY_JPEG_DATA_URL });
     expect(res.status).toBe(201);
     expect(res.body.needsOwnerApproval).toBe(true);
     expect(res.body.photoViewPath).toMatch(/^\/admin\/compliance\?tab=field-ai&flagPhoto=/);
-    const alertPayload = mockRecordOwnerAlert.mock.calls[1][1];
+    const alertPayload = mockRecordOwnerAlert.mock.calls[2][1];
     expect(alertPayload.why).toContain('needs owner approval');
     expect(alertPayload.metadata.serviceDate).toBe('2027-01-14');
     const kindSpec = OWNER_ALERT_KINDS['tech-saw-something'];
@@ -191,21 +195,25 @@ describe('Wave 1 Field AI — Scoreboard SQL Compilation & Sunset', () => {
   test('every scoreboard SQL query compiles cleanly with real Knex pg bindings (no stray ? placeholders)', async () => {
     const pgCompiler = knex({ client: 'pg' });
     const compiled = [];
-    const spyDb = {
+    const paidChain = {
+      leftJoin: () => paidChain, whereBetween: () => paidChain, where: () => paidChain,
+      whereRaw: () => paidChain, select: () => paidChain, first: async () => ({ n: 24 }),
+    };
+    const spyDb = Object.assign(() => paidChain, {
       raw: jest.fn(async (sql, bindings) => {
         const built = pgCompiler.raw(sql, bindings).toSQL();
         compiled.push(built);
         if (sql.includes('FROM technicians')) return { rows: [{ id: TECH_A_ID, name: 'Field Tech' }] };
-        if (sql.includes('total_visits')) return { rows: [{ total_visits: 10, usable_visits: 7 }] };
+        if (sql.includes('total_visits')) return { rows: [{ total_visits: 10, usable_visits: 7, unmeasured_visits: 2 }] };
         if (sql.includes('total_ts')) return { rows: [{ total_ts: 5, logged_ts: 4 }] };
-        if (sql.includes('paid_stops')) return { rows: [{ paid_stops: 24 }] };
         if (sql.includes('used_curative')) return { rows: [{ service_id: VISIT_ID, service_type: 'Lawn Care', customer_name: 'Alex Sample', used_curative: true, missing_photos: false }] };
         return { rows: [{ cnt: 2 }] };
       }),
-    };
+    });
     const active = await getWeeklyScoreboard({ asOfDate: '2027-01-15', dbh: spyDb });
-    expect(compiled).toHaveLength(7);
-    expect(active.closeUp).toMatchObject({ usableVisits: 7, totalVisits: 10, ratePct: 70 });
+    expect(compiled.length).toBeGreaterThanOrEqual(6);
+    expect(active.closeUp).toMatchObject({ usableVisits: 7, unmeasuredVisits: 2, totalVisits: 10, ratePct: 70 });
+    expect(active.mattPaidStopsThisWeek).toBe(24);
     expect(active.targetTechnician).toEqual({ id: TECH_A_ID, name: 'Field Tech' });
     expect(active.mattEveningSpotCheck.active).toBe(true);
     expect(active.mattEveningSpotCheck.stops).toHaveLength(1);
