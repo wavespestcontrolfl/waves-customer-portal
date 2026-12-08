@@ -236,7 +236,7 @@ describe('sms-rich-actions', () => {
       expect.objectContaining({ kind: 'insert_estimate_link', estimateId: 'e-mosq-old', label: 'Insert EST-2026-9001 link' }),
     ]);
 
-    // Unresolved explicit quote slug (expired/unloaded) MUST NOT fall back to active[0]
+    // Unresolved explicit quote slug (expired/unloaded, including legacy EST-A1B2C3D4 format) MUST NOT fall back to active[0]
     const unresolvedSlug = buildSuggestedActions(customerCtx({
       inboundText: 'Can you resend EST-2026-9999?',
       fullInboundTexts: ['Can you resend EST-2026-9999?'],
@@ -246,6 +246,24 @@ describe('sms-rich-actions', () => {
       estimates: [{ id: 'e-other', slug: 'EST-2026-9002', status: 'sent', priceAllowed: true, services: ['General Pest Control'] }],
     }));
     expect(unresolvedSlug).toEqual([]);
+    const legacySlug = buildSuggestedActions(customerCtx({
+      inboundText: 'Can you resend EST-A1B2C3D4?',
+      fullInboundTexts: ['Can you resend EST-A1B2C3D4?'],
+      paymentSentences: [],
+      hasUpcomingVisit: false,
+      canOfferReservice: false,
+      estimates: [{ id: 'e-other', slug: 'EST-2026-9002', status: 'sent', priceAllowed: true, services: ['General Pest Control'] }],
+    }));
+    expect(legacySlug).toEqual([]);
+
+    // Non-linkable sent estimate (e.g. missing token or held pricing authority) downgrades to review_estimate
+    const unverifiedEst = buildSuggestedActions(customerCtx({
+      paymentSentences: [],
+      hasUpcomingVisit: false,
+      canOfferReservice: false,
+      estimates: [{ id: 'e-held', slug: 'EST-2026-9005', status: 'sent', priceAllowed: true, linkable: false, services: ['General Pest Control'] }],
+    }));
+    expect(unverifiedEst).toEqual([expect.objectContaining({ kind: 'review_estimate', estimateId: 'e-held' })]);
 
     // Sensitive hold with open estimate MUST downgrade insert_estimate_link to review_estimate (and include mismatch warning)
     const heldComplaint = await draftRichSmsReply(

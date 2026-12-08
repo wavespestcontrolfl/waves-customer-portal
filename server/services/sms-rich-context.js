@@ -34,7 +34,7 @@ const HUB_DOMAIN_RE = /(^|\.)wavespestcontrol\.com$/i;
 const RECRUITING_TEXT_RE = /\b(?:job\s+application|job_applicant|interview|applicant|resume|hiring|indeed|career)\b/i;
 const MISSED_CALL_RE = /^(?:missed|no[-_ ]?answer|voicemail)$/i;
 const HOLDER_PHONE_COLS = ['phone', 'secondary_phone'];
-const ESTIMATE_COLS = ['id', 'customer_id', 'customer_phone', 'estimate_slug', 'status', 'address', 'service_interest', 'estimate_data', 'monthly_total', 'onetime_total', 'expires_at', 'created_at'];
+const ESTIMATE_COLS = ['id', 'token', 'customer_id', 'customer_phone', 'estimate_slug', 'status', 'address', 'service_interest', 'estimate_data', 'monthly_total', 'onetime_total', 'expires_at', 'created_at', 'pricing_authority', 'price_locked_at', 'estimate_group_id'];
 const CUSTOMER_SAFE_COLS = [
   'id', 'account_id', 'first_name', 'last_name', 'email', 'city', 'state', 'zip', 'address_line1', 'waveguard_tier', 'active',
   'billing_mode', 'monthly_rate', 'autopay_enabled', 'autopay_payment_method_id', 'autopay_paused_until', 'next_charge_date',
@@ -244,6 +244,14 @@ function extractEstimateServiceNames(est) {
   return [...names].filter(Boolean);
 }
 
+function estimateLinkableNow(est) {
+  if (!est || !est.token) return false;
+  const { isEstimateCustomerViewable } = require('../routes/estimate-public');
+  const { gatedSendAuthorityPredicateApplies, rowPassesGatedSendAuthority } = require('./pricing-authority-gate');
+  if (!isEstimateCustomerViewable(est)) return false;
+  return !gatedSendAuthorityPredicateApplies() || rowPassesGatedSendAuthority(est);
+}
+
 function shapeEstimateSummary(est, now) {
   const raw = String(est.status || '').toLowerCase();
   const expired = raw === 'expired' || Boolean(est.expires_at && new Date(est.expires_at) < (now || new Date()));
@@ -253,6 +261,7 @@ function shapeEstimateSummary(est, now) {
   return {
     id: est.id, slug: est.estimate_slug || null, status, address: redactUntrustedText(est.address || '', 120) || null,
     services: extractEstimateServiceNames(est), createdAt: est.created_at || null, priceAllowed,
+    linkable: priceAllowed && estimateLinkableNow(est),
     onetimeTotal: priceAllowed && !(Number(est.monthly_total) > 0) && onetime > 0 ? onetime : null,
   };
 }
@@ -554,6 +563,9 @@ function resolveLatestInboundText(sms, rawQueryText) {
   return lastIn ? lastIn.fullText : '';
 }
 
+const NON_RESCHEDULABLE_VISIT_STATUSES = new Set(['en_route', 'in_progress', 'arrived', 'completed', 'cancelled', 'canceled']);
+const hasReschedulableUpcoming = (list) => (list || []).some((v) => !NON_RESCHEDULABLE_VISIT_STATUSES.has(String((v && v.status) || '').toLowerCase()));
+
 async function loadCustomerScope(dbi, customer, phoneRole, phoneSpec, activeLineNumber, rawQueryText, cutoff, clock) {
   const isSC = phoneRole === 'service_contact';
   const phoneMatchesCustomerPhone = Boolean(!isSC && phoneIdentityKey(String(customer.phone || '')) === phoneSpec.identityKey);
@@ -577,7 +589,7 @@ async function loadCustomerScope(dbi, customer, phoneRole, phoneSpec, activeLine
   return {
     sms, leads: [], ...holder, labelFactsText,
     topBlock: renderCustomerFactsBlock({ customerCtx, properties, paymentSentences: holder.paymentSentences, labelFactsText, openTimes, isServiceContact: isSC, eligibleCalls: holder.eligibleCalls }),
-    city: customer.city || '', nextVisit: upcomingServices[0] || null, owed: weOwe[0] || null,
+    city: customer.city || '', nextVisit: upcomingServices[0] || null, hasReschedulableVisit: hasReschedulableUpcoming(upcomingServices), owed: weOwe[0] || null,
     primaryLeadId: null, hasRecentCompletedVisit: serviceHistory.length > 0, canOfferReservice: Boolean(canOfferReservice),
     phoneMatchesCustomerPhone, multiPropertyServiceContact: false,
     hasAppointments: (upcomingServices.length + serviceHistory.length) > 0, hasEmails: (holder.emails.inbox.length + holder.emails.transactional.length) > 0,
@@ -699,7 +711,7 @@ async function buildRichSmsContext(opts = {}) {
   return {
     blocked: false, ambiguousSharedPhone: false, identity, activeLine, inboundText: latestInbound, recentInboundTexts, fullInboundTexts,
     crossChannelHoldTexts: scope.crossChannelHoldTexts || [],
-    hasUpcomingVisit: Boolean(scope.nextVisit),
+    hasUpcomingVisit: Boolean(scope.hasReschedulableVisit),
     hasRecentCompletedVisit: Boolean(scope.hasRecentCompletedVisit),
     canOfferReservice: Boolean(scope.canOfferReservice),
     phoneMatchesCustomerPhone: Boolean(scope.phoneMatchesCustomerPhone),

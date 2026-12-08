@@ -34,7 +34,7 @@ function hasBillingDisputeEvidence(ctx) {
 // unambiguous active match — never fall back to a different quote.
 function resolveTargetEstimate(estimates, inboundText = '') {
   const active = (estimates || []).filter((e) => e && (e.status === 'draft' || e.priceAllowed === true || e.status === 'sent' || e.status === 'viewed'));
-  const slugs = [...new Set([...String(inboundText || '').matchAll(/\bEST-\d{4}-\d+\b/gi)].map((m) => m[0].toUpperCase()))];
+  const slugs = [...new Set([...String(inboundText || '').matchAll(/\bEST-(?:\d{4}-\d+|[A-Z0-9]{6,12})\b/gi)].map((m) => m[0].toUpperCase()))];
   if (slugs.length) {
     const matches = active.filter((e) => e.slug && slugs.includes(String(e.slug).toUpperCase()));
     return matches.length === 1 ? matches[0] : null;
@@ -61,6 +61,7 @@ function canAuthorizeCustomerPhoneLink(ctx) {
 }
 
 function canLinkOpenEstimate(ctx, openEst) {
+  if (openEst.linkable === false) return false;
   if (ctx?.identity?.status === 'lead') {
     return Boolean(ctx.primaryLeadId) && openEst.ownedByPrimaryLead === true;
   }
