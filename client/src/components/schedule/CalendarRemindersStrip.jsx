@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import { filterOutInlinedReminders } from "./inlineReminders";
 
 function formatTime12(hhmm) {
   if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return "";
@@ -585,6 +586,8 @@ export default function CalendarRemindersStrip({
   refreshKey = 0,
   allowCreate = true,
   hideWhenEmpty = false,
+  inlineIds,
+  onRemindersChange,
   request,
 }) {
   const effectiveAdmin = isAdmin || role === "admin";
@@ -681,31 +684,29 @@ export default function CalendarRemindersStrip({
     }
   };
 
-  const handleStatusChange = async (id, status) => {
+  const handleStatusChange = useCallback(async (id, status) => {
     if (!request) return;
     setBusyId(id);
     setError(null);
     try {
-      await request(`/admin/schedule/reminders/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status }),
-      });
+      await request(`/admin/schedule/reminders/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status }) });
       await loadReminders({ targetDate: activeDateRef.current });
     } catch (err) {
       setError(err?.message || "Could not update reminder.");
     } finally {
       setBusyId(null);
     }
-  };
+  }, [request, loadReminders]);
 
-  const { pending, active, completed } = useMemo(
-    () => partitionReminders(reminders, effectiveUserId, effectiveAdmin),
-    [reminders, effectiveUserId, effectiveAdmin]
-  );
+  const { pending, active, completed } = useMemo(() => partitionReminders(reminders, effectiveUserId, effectiveAdmin), [reminders, effectiveUserId, effectiveAdmin]);
 
-  if (hideWhenEmpty && !hasVisibleReminderContent({ pending, active, completed, showForm, error, loadError })) {
-    return null;
-  }
+  useEffect(() => {
+    if (onRemindersChange) onRemindersChange({ reminders, active, busyId, onStatusChange: handleStatusChange });
+  }, [onRemindersChange, reminders, active, busyId, handleStatusChange]);
+
+  const topActive = useMemo(() => filterOutInlinedReminders(active, inlineIds), [active, inlineIds]);
+
+  if (hideWhenEmpty && !hasVisibleReminderContent({ pending, active: topActive, completed, showForm, error, loadError })) return null;
 
   return (
     <section
@@ -714,7 +715,7 @@ export default function CalendarRemindersStrip({
     >
       <RemindersStripHeader
         pendingCount={pending.length}
-        activeCount={active.length}
+        activeCount={topActive.length}
         allowCreate={allowCreate}
         showForm={showForm}
         onToggleForm={showForm ? () => setShowForm(false) : openForm}
@@ -754,7 +755,7 @@ export default function CalendarRemindersStrip({
 
       <ReminderSectionList
         pending={pending}
-        active={active}
+        active={topActive}
         completed={completed}
         showCompleted={showCompleted}
         onToggleCompleted={() => setShowCompleted((prev) => !prev)}

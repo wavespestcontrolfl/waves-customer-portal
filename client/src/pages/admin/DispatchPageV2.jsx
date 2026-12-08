@@ -80,6 +80,7 @@ import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBa
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip from "../../components/schedule/CalendarRemindersStrip";
+import { computeDispatchInlineIds } from "../../components/schedule/inlineReminders";
 import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -460,6 +461,7 @@ export default function DispatchPageV2({
   }, [isControlled, isMobile, activeTab]);
   // Day view layout: Grid (time grid) or Route (stop list per technician).
   const [dayLayout, setDayLayout] = useDayLayout();
+  const [remindersState, setRemindersState] = useState({ reminders: [], active: [], busyId: null, onStatusChange: null });
   // Default desktop to Week (multi-day grid); phones still open on Day,
   // which is what techs and Virginia want when triaging in the field.
   const [viewMode, setViewMode] = useState(() => {
@@ -1429,6 +1431,7 @@ export default function DispatchPageV2({
   const services = dayServices;
   const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
+  const inlineReminderIds = computeDispatchInlineIds({ active: remindersState.active, date, isMobile, dayLayout, technicians, services });
   const zoneColors = safeData.zoneColors || {};
   const zoneLabels = safeData.zoneLabels || {};
 
@@ -2150,13 +2153,9 @@ export default function DispatchPageV2({
             })} />
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
           <CalendarRemindersStrip
-            date={date}
-            isAdmin={isAdminRole}
-            currentUserId={fastCompleteOperatorId}
-            request={adminFetch}
-            refreshKey={scheduleRefreshKey}
-            allowCreate={!isAdminRole}
-            hideWhenEmpty={isAdminRole}
+            date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
+            refreshKey={scheduleRefreshKey} allowCreate={!isAdminRole} hideWhenEmpty={isAdminRole}
+            inlineIds={inlineReminderIds} onRemindersChange={setRemindersState}
           />
           {/* Day view keeps the per-technician swimlane layout (TimeGridDay)
               so dispatchers can drag jobs between tech lanes and create a
@@ -2174,17 +2173,14 @@ export default function DispatchPageV2({
             </div>
             {dayLayout === "route" ? (
               <RouteListDay
-                services={services}
-                technicians={technicians}
-                owesCompletion={completionResumeMarked}
-                onEdit={editBoardVisit}
-                onViewCustomer={openCustomerSidebar}
+                date={date} services={services} technicians={technicians}
+                reminders={remindersState.active} onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
+                owesCompletion={completionResumeMarked} onEdit={editBoardVisit} onViewCustomer={openCustomerSidebar}
               />
             ) : (
             <TimeGridDay
-              date={date}
-              services={services}
-              technicians={technicians}
+              date={date} services={services} technicians={technicians}
+              reminders={remindersState.active} onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
               owesCompletion={completionResumeMarked}
               onEdit={editBoardVisit}
               onProtocol={(svc) => setProtocolService(svc)}
@@ -2221,9 +2217,8 @@ export default function DispatchPageV2({
                 setNewApptDefaults({ date: slotDate, windowStart, techId });
                 setShowNewAppt(true);
               } : undefined}
-              services={services}
-              technicians={technicians}
-              owesCompletion={completionResumeMarked}
+              services={services} technicians={technicians} owesCompletion={completionResumeMarked}
+              reminders={remindersState.active} onReminderStatusChange={remindersState.onStatusChange} reminderBusyId={remindersState.busyId}
               onRefresh={() => fetchSchedule(date)}
               onEdit={(svc) => {
                 if (shouldOpenMobileCompletion(svc)) {
