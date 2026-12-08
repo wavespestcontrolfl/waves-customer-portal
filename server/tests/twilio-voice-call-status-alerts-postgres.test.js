@@ -59,7 +59,7 @@ async function flushAlerts(waitForClear = false) {
   for (let i = 0; i < 20; i += 1) {
     const row = await mockConn('system_settings').where({ key: CANARY_SETTINGS_KEY }).first('value');
     const parsed = row?.value ? JSON.parse(row.value) : null;
-    if (!parsed || !Array.isArray(parsed.pendingBursts) || parsed.pendingBursts.length === 0) break;
+    if (!parsed || !parsed.pendingBurst) break;
     await new Promise((r) => setTimeout(r, 15));
   }
 }
@@ -169,7 +169,7 @@ jest.setTimeout(30000);
     const now = Date.now();
     await seedCanaryState({
       activeBurstKey: 'CA_b1_3',
-      pendingBursts: [],
+      pendingBurst: null,
       recent: [
         { sid: 'CA_b1_1', atMs: now - 31 * 60 * 1000 },
         { sid: 'CA_b1_2', atMs: now - 10 * 60 * 1000 },
@@ -186,29 +186,29 @@ jest.setTimeout(30000);
     const now = Date.now();
     await seedCanaryState({
       activeBurstKey: null,
-      pendingBursts: [],
+      pendingBurst: null,
       recent: [
         { sid: 'CA_rec_1', atMs: now - 5 * 60 * 1000 },
         { sid: 'CA_rec_2', atMs: now - 3 * 60 * 1000 },
       ],
     });
 
-    // Threshold dispatch fails -> twilio_alert_dedupe releases its claim and pendingBursts persists.
+    // Threshold dispatch fails -> twilio_alert_dedupe releases its claim and pendingBurst persists.
     triggerNotification.mockRejectedValueOnce(new Error('transient notification outage'));
     await postStatus('CA_rec_3');
     await flushAlerts();
     expect(triggerNotification).toHaveBeenCalledTimes(1);
 
-    // Periodic flush recovers delivery with no fourth callback and clears pendingBursts.
+    // Periodic flush recovers delivery with no fourth callback and clears pendingBurst.
     triggerNotification.mockResolvedValueOnce({ bellWritten: true });
     const flushed = await flushPendingInboundNoAnswerBurst();
-    expect(flushed).toEqual({ flushed: 1 });
+    expect(flushed).toEqual({ flushed: true });
     expect(triggerNotification).toHaveBeenCalledTimes(2);
     expect(triggerNotification.mock.calls[0][1].dedupeKey).toBe(triggerNotification.mock.calls[1][1].dedupeKey);
 
     // Subsequent flush is a no-op.
     const second = await flushPendingInboundNoAnswerBurst();
-    expect(second).toEqual({ flushed: 0 });
+    expect(second).toEqual({ flushed: false });
     expect(triggerNotification).toHaveBeenCalledTimes(2);
   });
 });
