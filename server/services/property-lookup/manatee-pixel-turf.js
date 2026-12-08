@@ -37,15 +37,25 @@ function isCoordPair(pt) {
   return Array.isArray(pt) && typeof pt[0] === 'number' && typeof pt[1] === 'number';
 }
 
+function ringsFromGeometry(polygon) {
+  if (!polygon || typeof polygon !== 'object') return null;
+  if (polygon.type === 'Polygon') return polygon.coordinates;
+  if (Array.isArray(polygon.rings)) return polygon.rings;
+  if (!Array.isArray(polygon)) return null;
+  return isCoordPair(polygon[0]) ? [polygon] : polygon;
+}
+
+function extractSingleRingWgs84(polygon) {
+  if (polygon?.type === 'MultiPolygon') return { ring: null, multi: true };
+  const rings = ringsFromGeometry(polygon);
+  if (!Array.isArray(rings) || rings.length === 0) return { ring: null, multi: false };
+  if (rings.length > 1) return { ring: null, multi: true };
+  return { ring: isCoordPair(rings[0]?.[0]) ? rings[0] : null, multi: false };
+}
+
 function extractOuterRingWgs84(polygon) {
-  let node = polygon;
-  if (node && !Array.isArray(node)) {
-    node = node.coordinates || node.rings || null;
-  }
-  while (Array.isArray(node) && Array.isArray(node[0]) && !isCoordPair(node[0])) {
-    node = node[0];
-  }
-  return Array.isArray(node) && isCoordPair(node[0]) ? node : null;
+  const { ring } = extractSingleRingWgs84(polygon);
+  return ring;
 }
 
 function isSingleFamilyResidential(enriched) {
@@ -70,7 +80,8 @@ function checkEligibility({ parcel, enriched }) {
   }
   const sfr = isSingleFamilyResidential(enriched);
   if (!sfr.ok) return sfr;
-  const ringWgs84 = extractOuterRingWgs84(parcel.polygon);
+  const { ring: ringWgs84, multi } = extractSingleRingWgs84(parcel.polygon);
+  if (multi) return { ok: false, reason: 'unsupported_multi_ring_polygon' };
   if (!ringWgs84 || ringWgs84.length < 4) {
     return { ok: false, reason: 'missing_polygon' };
   }
@@ -139,11 +150,13 @@ async function fetchAerialBands({ bbox, w, h }, fetchImpl) {
 }
 
 function isBlankImagery(rgb, nir) {
-  let nonZero = 0;
+  let rgbNonZero = 0;
+  let nirNonZero = 0;
   for (let i = 0; i < nir.length; i += 17) {
-    if (nir[i] > 0 || rgb[i * 3] > 0 || rgb[i * 3 + 1] > 0) nonZero++;
+    if (nir[i] > 0) nirNonZero++;
+    if (rgb[i * 3] > 0 || rgb[i * 3 + 1] > 0 || rgb[i * 3 + 2] > 0) rgbNonZero++;
   }
-  return nonZero === 0;
+  return rgbNonZero === 0 || nirNonZero === 0;
 }
 
 async function fetchNeighborResidentialRings(bbox, fetchImpl) {
@@ -207,13 +220,16 @@ function pctDelta(measured, baseline) {
   return Math.round(((measured - baseline) / baseline) * 1000) / 10;
 }
 
-function readVisionTurfBaseline(enriched) {
-  const src = String(enriched?.turfSource || '').trim().toLowerCase();
-  if (src !== 'vision') return null;
-  const raw = enriched?.estimatedTurfSf;
+function finiteNonNegOrNull(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function readVisionTurfBaseline(enriched) {
+  const src = String(enriched?.turfSource || '').trim().toLowerCase();
+  if (src !== 'vision') return null;
+  return finiteNonNegOrNull(enriched?.estimatedTurfSf);
 }
 
 function buildFallbackPayload(reason, enriched, elapsedMs) {
@@ -227,8 +243,8 @@ function buildFallbackPayload(reason, enriched, elapsedMs) {
     pixelInLotSf: null,
     pixelStripSf: null,
     pixelTotalSf: null,
-    lotSqFt: Number(enriched?.lotSqFt) || null,
-    countyTurfCeilingSf: Number(enriched?.countyTurfCeilingSf) || null,
+    lotSqFt: finiteNonNegOrNull(enriched?.lotSqFt),
+    countyTurfCeilingSf: finiteNonNegOrNull(enriched?.countyTurfCeilingSf),
     deltaInLotVsAiPct: null,
     deltaTotalVsAiPct: null,
     elapsedMs,
@@ -263,7 +279,7 @@ function buildOkShadowPayload({ measured, elig, enriched, elapsedMs }) {
     pixelStripSf: measured.stripSf,
     pixelTotalSf: measured.totalSf,
     lotSqFt: elig.lotAreaSf,
-    countyTurfCeilingSf: Number(enriched?.countyTurfCeilingSf) || null,
+    countyTurfCeilingSf: finiteNonNegOrNull(enriched?.countyTurfCeilingSf),
     deltaInLotVsAiPct: pctDelta(measured.inLotSf, aiTurfSf),
     deltaTotalVsAiPct: pctDelta(measured.totalSf, aiTurfSf),
     elapsedMs,
@@ -344,18 +360,13 @@ function scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShado
 
 function maybeScheduleManateePixelTurfShadow(options, address, lookupResult, attachShadow, attemptId) {
   if (options?.persist === false || options?.cacheOnly === true) return false;
-  if (!lookupResult?.propertyRecord) return false;
-  const existing = lookupResult.propertyRecord._pixelTurfShadow;
-  if (existing?.status === 'ok' && existing?.version === MODEL_VERSION) return false;
+  if (!lookupResult?.propertyRecord || lookupResult?.meta?.cached === true) return false;
   if (typeof featureGates.manateePixelTurfShadowLive !== 'function') return false;
   if (!featureGates.manateePixelTurfShadowLive()) return false;
-  return scheduleManateePixelTurfShadow({
-    address,
-    parcel: lookupResult.propertyRecord._parcel,
-    enriched: lookupResult.enriched,
-    attachShadow,
-    attemptId,
-  });
+  const parcel = lookupResult.propertyRecord._parcel;
+  const enriched = lookupResult.enriched;
+  if (!checkEligibility({ parcel, enriched }).ok) return false;
+  return scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShadow, attemptId });
 }
 
 module.exports = {

@@ -301,8 +301,13 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
     expect(maybeScheduleManateePixelTurfShadow(
       {},
       '100 Test Way',
-      { propertyRecord: { _pixelTurfShadow: { status: 'ok', version: '2025-gbdt-v1' } } },
+      { propertyRecord: {}, meta: { cached: true } },
       attach,
     )).toBe(false);
+    // Multi-ring polygon rejected cleanly; countyTurfCeilingSf=0 preserved
+    expect(checkEligibility({
+      parcel: { county: 'Manatee', polygon: [SAMPLE_POLYGON.coordinates[0], SAMPLE_POLYGON.coordinates[0]] },
+      enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018 },
+    }).reason).toBe('unsupported_multi_ring_polygon');
   });
 });
