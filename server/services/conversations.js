@@ -120,7 +120,10 @@ async function transferUnknownThreadInboxTriage(conn, unknownThread, targetThrea
   if (!peerKey) return null;
   const src = extractPeerTriageEntry(unknownThread, peerKey);
   if (!src) return null;
-  const dst = extractPeerTriageEntry(targetThread, peerKey);
+  const dstQuery = conn('conversations').where({ id: targetThread.id });
+  if (typeof dstQuery.forUpdate === 'function') dstQuery.forUpdate();
+  const lockedTarget = (await dstQuery.first()) || targetThread;
+  const dst = extractPeerTriageEntry(lockedTarget, peerKey);
   const merged = mergePeerTriageEntries(dst, src);
   await conn('conversations')
     .where({ id: targetThread.id })
