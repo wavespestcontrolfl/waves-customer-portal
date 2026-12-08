@@ -1775,13 +1775,11 @@ const ReviewService = {
         const isFollowUpChild = !visitDeclaredInitial && !!(svc.parent_service_id || svc.followup_source_service_id);
 
         if (liveChild) {
-          // Another treatment in this series is still on the books. An
-          // unlinked earlier line visit already carried the first ask
-          // (codex #3243 r3 P1) — a linked child alone doesn't make this
-          // the series opener.
+          // Owner ruling 2026-12-04: multi-treatment / two-visit jobs wait
+          // until after the final treatment (no Visit-1 review ask).
           return isFollowUpChild || trapPrior
             ? { skip: "multi_treatment_middle" }
-            : { plan: OUTREACH.MULTI_TREATMENT_FIRST_PLAN };
+            : { skip: "multi_treatment_wait_final" };
         }
         if (anyChild) {
           // Only COMPLETED children remain: the series moved past this visit
@@ -1893,7 +1891,7 @@ const ReviewService = {
           }
           return trapPrior
             ? { plan: OUTREACH.DEFAULT_SEQUENCE_PLAN, seriesFinal: true }
-            : { plan: OUTREACH.MULTI_TREATMENT_FIRST_PLAN };
+            : { skip: "multi_treatment_wait_final" };
         }
         if (TWO_TREATMENT_PACKAGE_KEYS.has(svc.service_key)) {
           // Named two-treatment package with no child linkage — position in
@@ -1920,7 +1918,7 @@ const ReviewService = {
             .first();
           return prior
             ? { plan: OUTREACH.DEFAULT_SEQUENCE_PLAN, seriesFinal: true }
-            : { plan: OUTREACH.MULTI_TREATMENT_FIRST_PLAN };
+            : { skip: "multi_treatment_wait_final" };
         }
         if (svc.is_recurring === true) {
           return { plan: OUTREACH.RECURRING_SEQUENCE_PLAN };
@@ -2001,6 +1999,10 @@ const ReviewService = {
     customerRequested = null,
     // What happened to the report text ({ status: 'sent'|'paid', at }).
     reportTextAnchor = null,
+    // GATE_VISIT_FOLLOWUP_COMPOSER: admin-authored custom review middle line + explicit Day+N send instant.
+    askContext = null,
+    firstTouchAtOverride = null,
+    customReviewDelayDays = null,
   }) {
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
@@ -2087,16 +2089,23 @@ const ReviewService = {
       // (afterReportDueAt): sent -> after its send, paid -> after payment. Any
       // other report (held for the morning, the App, failed, blocked, unknown)
       // keeps the smart window. Explicit timing above still wins.
-      const reportDueAt = !explicitTiming ? afterReportDueAt(reportTextAnchor) : null;
+      const rawOverride = firstTouchAtOverride && !Number.isNaN(new Date(firstTouchAtOverride).getTime())
+        ? new Date(firstTouchAtOverride) : null;
+      const overrideTouchAt = rawOverride ? new Date(Math.max(rawOverride.getTime(), Date.now())) : null;
+      const reportDueAt = !explicitTiming && !overrideTouchAt ? afterReportDueAt(reportTextAnchor) : null;
       const afterReport = reportDueAt !== null;
-      const firstTouchAt = explicitTiming
-        ? new Date(Date.now() + Math.max(0, explicitDelay) * 60000)
-        : afterReport
-          ? reportDueAt
-          : calculateReviewSendPlan(
-            completedAt ? new Date(completedAt) : new Date(),
-            svcType,
-          ).at;
+      const immediateComposerAsk = customReviewDelayDays === 0;
+      const firstTouchAt = overrideTouchAt
+        || (explicitTiming
+          ? new Date(Date.now() + Math.max(0, explicitDelay) * 60000)
+          : afterReport
+            ? reportDueAt
+            : immediateComposerAsk
+              ? new Date()
+              : calculateReviewSendPlan(
+                completedAt ? new Date(completedAt) : new Date(),
+                svcType,
+              ).at);
       const result = await this.startReviewSequence({
         customerId,
         serviceRecordId,
@@ -2108,8 +2117,9 @@ const ReviewService = {
         plan: resolved.plan,
         seriesFinal: resolved.seriesFinal === true,
         customerRequested: customerRequested || null,
+        askContext: askContext || null,
         decision: sequenceDecision({
-          reason: customerRequested ? "customer_requested" : explicitTiming ? "operator_timing" : afterReport ? "after_report" : "smart_window",
+          reason: customerRequested ? "customer_requested" : (overrideTouchAt || explicitTiming) ? "operator_timing" : afterReport ? "after_report" : "smart_window",
           plannedAt: firstTouchAt,
           nextEvalAt: firstTouchAt,
         }),
@@ -2307,6 +2317,7 @@ const ReviewService = {
         customerRequested: notes.customerRequestedReview && typeof notes.customerRequestedReview === "object"
           ? notes.customerRequestedReview
           : null,
+        ...require('./post-visit-followup').reviewEnrollOverrides(notes),
       });
       // Honest outcome (codex #3235 r11 P1): the paid webhook is one-shot,
       // so a swallowed plan_resolution_failed here would silently lose the
@@ -4904,6 +4915,7 @@ const ReviewService = {
     // skips click guard and 72h spacing while preserving consent/opt-out,
     // already-reviewed, and duplicate/unresolved send locks.
     staffComposer,
+    askContext = null,
   }) {
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
@@ -5219,6 +5231,11 @@ const ReviewService = {
     // follow-up, yearly_ask, or retry) so a cancel text never gets a review
     // link (owner 2026-12-04). Manual sends (sequenceId == null) stay exempt.
     const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
+
+    persistedBody = (await require("./post-visit-followup").resolveCustomReviewBodyForSend({
+      channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact,
+      techName: voiceVisit ? voiceTechName : techName,
+    })) || persistedBody;
 
     if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled && templateId !== "yearly_ask") {
       // Identity guard (Codex P1, r1): the SMS goes to the RESOLVED service
@@ -6553,6 +6570,7 @@ const ReviewService = {
     canonicalTemplate = false,
     strictChannel = false,
     staffComposer,
+    askContext = null,
   }) {
     const customer = customerArg
       || (customerId ? await db("customers").where({ id: customerId }).first() : null);
@@ -6852,7 +6870,7 @@ const ReviewService = {
 
 
   async startReviewSequence(options, captureRetries = 1) {
-    const { customerId, plan, startedBy, locationId, serviceType, techName, serviceRecordId, scheduledServiceId = null, firstTouchAt = null, seriesFinal = false, customerRequested = null, decision = null } = options;
+    const { customerId, plan, startedBy, locationId, serviceType, techName, serviceRecordId, scheduledServiceId = null, firstTouchAt = null, seriesFinal = false, customerRequested = null, askContext = null, decision = null } = options;
     const retryEnrollment = () => {
       // Re-run caps and visit dedupe too: the settled winner may have sent.
       // Persistent contention must fail visibly, never claim a lost capture.
@@ -7104,6 +7122,7 @@ const ReviewService = {
           started_by: startedBy || null,
           started_at: new Date(),
           customer_requested: customerRequested ? JSON.stringify(customerRequested) : null,
+          ...(askContext ? { ask_context: JSON.stringify(askContext) } : {}),
           decision: decision || sequenceDecision({
             reason: customerRequested ? "customer_requested" : firstTouchAt ? "operator_timing" : "immediate",
             plannedAt: firstTouchAt || new Date(),
@@ -7628,6 +7647,7 @@ const ReviewService = {
         triggeredBy: "sequence",
         manageRetryVia: "sequence",
         smsOnly: seq.started_by === "yearly",
+        askContext: seq.ask_context || null,
       });
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:

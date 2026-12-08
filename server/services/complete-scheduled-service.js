@@ -3855,6 +3855,15 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
     }
     // An oversized products array is refused before anything reads it (no claim, no writes).
+    const visitComposerPlan = await require('./post-visit-followup').prepareForCompletion({
+      body: completionInput.body,
+      ignoreReviewFields: Boolean(reviewFirstAskLock?.forcedOn),
+      actor: completionInput.actor,
+      serviceId: completionInput.serviceId,
+      requestReview: requestReview !== false && visitOutcome === 'completed' && !oneTimeRecapOnly && (backfill !== true || lateClosePreRead === true),
+      allowFollowups: backfill !== true,
+      database: db,
+    });
     const tooManyProducts = rawProductsTooManyPayload(products);
     if (tooManyProducts) return ({ status: 400, body: tooManyProducts });
     const productIdsAsSubmitted = canonicalizeProductLines(products);
@@ -7000,6 +7009,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       if (resumedStructuredNotes.reviewFirstAskLock?.forcedOn === true) {
         requestReview = true;
         completionReviewDelayMinutes = undefined;
+        require('./post-visit-followup').clearPlanReviewFields(visitComposerPlan);
       } else if (reviewFirstAskLock?.forcedOn) {
         // The committed record decides. It holds no kept-on marker (it was saved before the first-ask rule, or the customer
         // was asked since), so this run's preflight override is undone: the posted choice and the posted
@@ -8036,6 +8046,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
             reviewTiming: (!reviewFirstAskLock?.forcedOn && reviewTiming) || null,
             reviewDelayMinutes: completionReviewDelayMinutes == null ? null : completionReviewDelayMinutes,
             reviewScheduledFor: (!reviewFirstAskLock?.forcedOn && reviewScheduledFor) || null,
+            reviewCustomNote: visitComposerPlan.reviewCustomNote || undefined,
+            reviewDelayDays: visitComposerPlan.reviewDelayDays ?? undefined,
+            reviewSendAt: visitComposerPlan.reviewSendAt ? visitComposerPlan.reviewSendAt.toISOString() : undefined,
             // Who captured "Customer asked for the link", when, and where —
             // carried through the paid-invoice deferral (enrollForPaidInvoice).
             // Frozen off with requestReview: an incomplete / internal-only /
@@ -17107,6 +17120,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           delayMinutes: completionReviewDelayMinutes,
           legacyDelayMinutes: ReviewService.LEGACY_REVIEW_DELAY_MINUTES,
           customerRequested: customerRequestedReview,
+          ...require('./post-visit-followup').reviewEnrollOverrides(visitComposerPlan),
         });
       } catch (e) {
         logger.error(`[dispatch] Review request schedule failed: ${e.message}`);
@@ -17123,6 +17137,22 @@ async function completeScheduledService(completionInput, packetContext = null) {
       await mergeRecordNotesKeys(record.id, { reviewAskedAtVisit: true }).catch((markErr) => {
         logger.error(`[dispatch] Review asked-at-visit marker for record ${record.id} not stored: ${markErr.message}`);
       });
+    }
+    try {
+      const fuRes = await require('./post-visit-followup').enqueueForCompletedVisit({
+        skip: isIncompleteVisit || isInternalOnlyCompletion || isBackfillCompletion, plan: visitComposerPlan, svc, recordId: record.id, adminUserId: completionInput.actor?.technicianId || null,
+      });
+      if (fuRes?.skipped?.length) {
+        logger.warn(`[dispatch] Post-visit follow-up slots skipped on concurrent conflict for visit ${svc.id}: ${JSON.stringify(fuRes.skipped)}`);
+      }
+    } catch (fuErr) {
+      logger.error(`[dispatch] Post-visit follow-up enqueue failed for visit ${svc.id}: ${fuErr.message}`);
+      const released = await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, fuErr);
+      return ({ status: 503, body: {
+        error: 'The visit is saved, but its scheduled follow-up text could not be queued yet — retry to finish queuing it.',
+        code: 'visit_followup_enqueue_failed',
+        ...(released ? {} : { retryAfterMs: CompletionAttempts.STALE_SIDE_EFFECTS_MS }),
+      } });
     }
 
     // The first complete transition wakes any already-open customer

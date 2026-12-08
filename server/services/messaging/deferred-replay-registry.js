@@ -652,6 +652,19 @@ const REGISTRY = {
     durableFinalize: true,
   },
 
+  post_visit_followup: {
+    recheck: (meta) => require('../post-visit-followup').recheckPostVisitFollowup(meta),
+    async dispatch(_meta, defaultDispatch) {
+      const res = await defaultDispatch();
+      return res && res.deliveryOutcome === 'uncertain' ? { ...res, retryable: false } : res;
+    },
+    providerPreSendCheck: (meta) => async () => {
+      const verdict = await require('../post-visit-followup').recheckPostVisitFollowup(meta);
+      if (!verdict || verdict.eligible !== false) return { ok: true };
+      return { ok: false, retryable: verdict.retryable === true, code: 'POST_VISIT_FOLLOWUP_STALE', reason: verdict.reason || 'stale', ...(verdict.retryAt ? { nextAllowedAt: verdict.retryAt } : {}) };
+    },
+  },
+
   dispatch_completion_deferred: {
     async recheck(meta) {
       // Most completion replays carry no pay link at all (report-only,

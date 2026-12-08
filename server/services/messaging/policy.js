@@ -91,6 +91,7 @@ const MESSAGE_PURPOSES = [
   'tech_arrived',
   'service_completion',
   'lawn_watering_instruction',
+  'post_visit_followup',
   'billing',
   'payment_receipt',
   'payment_failure',
@@ -275,6 +276,17 @@ const PURPOSE_POLICY = {
   // and ids as service_completion so consent, STOP, suppression and the send
   // window behave exactly like the completion text it follows.
   lawn_watering_instruction: {
+    allowEmoji: false,
+    allowExactPrice: false,
+    maxSegments: 2,
+    requireConsent: 'transactional',
+    prefsColumn: 'service_completed',
+    minIdentityTrust: 'service_contact_authorized',
+    requireIds: ['customerId'],
+  },
+  // Independent post-visit follow-up text (owner 2026-12-07, GATE_VISIT_FOLLOWUP_COMPOSER):
+  // no review link, obeys 8 AM-8 PM send window, opt-out, and on-site service contact consent.
+  post_visit_followup: {
     allowEmoji: false,
     allowExactPrice: false,
     maxSegments: 2,

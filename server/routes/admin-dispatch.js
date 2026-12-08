@@ -2931,6 +2931,7 @@ async function serviceStatusHandler(req, res, next) {
         // reverse. Best-effort — never fail the idempotent success.
         try {
           await require('../services/invoice').voidOpenInvoicesForCancelledService(svc.id);
+          await require('../services/post-visit-followup').cancelPendingFollowupsForVisit(svc.id, 'visit_no_show');
         } catch (e) { logger.error(`[admin-dispatch] no-show replay money seam failed for ${svc.id}: ${e.message}`); }
         return res.json({ success: true, alreadyNoShow: true });
       }
@@ -3447,8 +3448,10 @@ async function serviceStatusHandler(req, res, next) {
       await require('../services/recurring-series-cancel-reseed').runPostCancelSeriesReseed({
         db, serviceId: svc.id, source: 'admin-dispatch-status-cancel',
       });
+      await require('../services/post-visit-followup').cancelPendingFollowupsForVisit(svc.id, 'visit_cancelled');
     } else if (toStatus === 'skipped') {
       notifyTechOfSkippedVisit({ req, svc, transition, fromStatus });
+      await require('../services/post-visit-followup').cancelPendingFollowupsForVisit(svc.id, 'visit_skipped');
     } else if (toStatus === 'no_show') {
       // Free the tech on the dispatch roster. A no-show marked after the
       // job already went en_route/on_site leaves tech_status.current_job_id
@@ -3477,6 +3480,7 @@ async function serviceStatusHandler(req, res, next) {
         // Inspection-credit reversal runs inside the void helper (after the
         // voids restore any applied credit) — shared hook, can't be forgotten.
         await InvoiceService.voidOpenInvoicesForCancelledService(svc.id);
+        await require('../services/post-visit-followup').cancelPendingFollowupsForVisit(svc.id, 'visit_no_show');
       } catch (e) { logger.error(`[admin-dispatch] no-show invoice void sweep failed: ${e.message}`); }
 
       // One-time card-on-file hold: a no-show triggers the flat fee against the

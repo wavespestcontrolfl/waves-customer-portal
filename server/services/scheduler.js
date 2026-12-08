@@ -173,18 +173,15 @@ const SCHEDULED_ESTIMATE_RETRY_DELAY_MS = 5 * 60 * 1000;
 const CONTENT_REGISTRY_LIVE_STATUSES = ['matched', 'astro_only', 'astro_changed_since_sync', 'db_changed_since_sync', 'conflict', 'db_published_missing_astro'];
 const CONTENT_REGISTRY_LIVE_LIMIT = 300;
 
+const EXACT_SCHEDULED_PURPOSES = { job_owner_reply: 'applicant_reply', visit_summary: 'service_completion', post_visit_followup: 'post_visit_followup' };
+const scheduledReplayTrust = (msg, claimMeta) => (claimMeta?.recipient_role === 'service_contact'
+  ? 'service_contact_authorized'
+  : (msg.customer_id ? 'phone_matches_customer' : 'phone_provided_unverified'));
+
 function purposeForScheduledMessageType(messageType, { hasCustomer = true } = {}) {
   const type = String(messageType || '').toLowerCase();
-  // Deposit receipts requeued from a quiet-hours hold must replay under the
-  // same policy the immediate send enforced: payment_receipt (prefs-gated)
-  // for customer-linked rows; lead rows have no customerId so they replay
-  // under the transactional-grade conversational policy with the forwarded
-  // consent basis — payment_receipt would hard-require a customerId.
-  // Recruiting texts held by the send window replay under their own
-  // applicant purpose (audience 'applicant' rides claimMeta.audience).
-  if (type === 'job_owner_reply') return 'applicant_reply';
+  if (EXACT_SCHEDULED_PURPOSES[type]) return EXACT_SCHEDULED_PURPOSES[type];
   if (type.startsWith('job_')) return type.slice('job_'.length);
-  if (type === 'visit_summary') return 'service_completion';
   if (type === 'deposit_receipt') return hasCustomer ? 'payment_receipt' : 'conversational';
   // Deferred completion texts (service_complete*, service_report_v1*) replay
   // under the appointment purpose the immediate dispatch send enforced.
@@ -7251,7 +7248,7 @@ function initScheduledJobs() {
             audience: claimMeta.audience === 'applicant' ? 'applicant' : (msg.customer_id ? 'customer' : 'lead'),
             purpose,
             customerId: msg.customer_id || undefined,
-            identityTrustLevel: msg.customer_id ? 'phone_matches_customer' : 'phone_provided_unverified',
+            identityTrustLevel: scheduledReplayTrust(msg, claimMeta),
             entryPoint: 'scheduled_sms_cron',
             withSmsHandoff: replayRegistry.deferredSmsHandoff(claimMeta.entry_point, replayHandoffMeta),
             // A queued invoice notice holds the same invoice lock as the
