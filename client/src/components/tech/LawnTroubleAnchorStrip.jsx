@@ -52,6 +52,14 @@ export function useLawnTroubleAnchor(ctx, send) {
   return { spots, activeId, setActiveId: setSelectedId, zoomWarn, request: wrappedRequest };
 }
 
+export function formatTroubleSpotLabel(spot) {
+  if (!spot || typeof spot !== 'object') return 'Known spot';
+  const place = String(spot.placeLabel || spot.place || '').trim();
+  const type = String(spot.typeLabel || spot.type || '').trim();
+  if (place && type) return `${place} — ${type}`;
+  return place || type || String(spot.label || '').trim() || 'Known spot';
+}
+
 export default function LawnTroubleAnchorStrip({ anchor }) {
   if (!anchor?.spots?.length && !anchor?.zoomWarn) return null;
   return (
@@ -62,7 +70,7 @@ export default function LawnTroubleAnchorStrip({ anchor }) {
           <div className="flex flex-wrap gap-1.5">
             {anchor.spots.map((spot) => (
               <Button key={spot.id} type="button" size="sm" variant={anchor.activeId === spot.id ? 'primary' : 'secondary'} onClick={() => anchor.setActiveId(spot.id)}>
-                {spot.label || spot.place || 'Known spot'}
+                {formatTroubleSpotLabel(spot)}
               </Button>
             ))}
             <Button type="button" size="sm" variant={anchor.activeId === null ? 'primary' : 'secondary'} onClick={() => anchor.setActiveId(null)}>

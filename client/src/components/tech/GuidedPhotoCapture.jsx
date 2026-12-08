@@ -77,7 +77,7 @@ async function processCapturedFile({ serviceId, file, activeSlot, priorTroubleSp
     : '';
   const troubleAreaId = activeSlot.isCloseUp ? priorTroubleSpot?.id || null : null;
   const enrichedExif = troubleAreaId ? { ...(exif || {}), troubleAreaId } : exif;
-  const next = saveGuidedPhoto(serviceId, {
+  const next = await saveGuidedPhoto(serviceId, {
     id: `${activeSlot.key}-${Date.now()}`, slot: activeSlot.key, data: prepared.data, name: prepared.name,
     capturedAt: prepared.capturedAt, exif: enrichedExif, troubleAreaId,
   }, visitIdentity);
@@ -109,14 +109,39 @@ function GuidedPhotoHeader({ count, nextExtraKey, disabled, onAddExtra }) {
   );
 }
 
+const EMPTY_STATE = { photos: [], skips: {}, identity: null };
+
+function useHydratedPhotoState(serviceId, visitIdentity, onRestorePhotos, onReset) {
+  const [state, setState] = useState(EMPTY_STATE);
+  const identityKey = identitySignature(visitIdentity);
+  const restoreRef = useRef(onRestorePhotos);
+  const identityRef = useRef(visitIdentity);
+  const resetRef = useRef(onReset);
+  restoreRef.current = onRestorePhotos;
+  identityRef.current = visitIdentity;
+  resetRef.current = onReset;
+
+  useEffect(() => {
+    let cancelled = false;
+    setState(EMPTY_STATE);
+    resetRef.current?.();
+    loadGuidedPhotoState(serviceId, identityRef.current).then((loaded) => {
+      if (cancelled) return;
+      setState(loaded);
+      if (loaded.photos.length) restoreRef.current?.(loaded.photos);
+    });
+    return () => { cancelled = true; };
+  }, [serviceId, identityKey]);
+
+  return [state, setState];
+}
+
 export default function GuidedPhotoCapture({
   serviceId, visitIdentity = null, mode = 'lawn', priorTroubleSpot = null, disabled = false,
   onChange, onCaptureFile, onCapturePrepared, onBusyChange, onRemoveSlot, onRestorePhotos, externalSlots = null,
 }) {
   const slots = CORE_SLOTS[mode] || CORE_SLOTS.lawn;
   const extraKeys = EXTRA_SLOTS[mode] || EXTRA_SLOTS.lawn;
-  const identityKey = identitySignature(visitIdentity);
-  const [state, setState] = useState(() => loadGuidedPhotoState(serviceId, visitIdentity));
   const [activeSlot, setActiveSlot] = useState(null);
   const [flashSpot, setFlashSpot] = useState(false);
   const [zoomWarn, setZoomWarn] = useState('');
@@ -124,18 +149,10 @@ export default function GuidedPhotoCapture({
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
   const timerRef = useRef(null);
-  const restoreRef = useRef(onRestorePhotos);
-  restoreRef.current = onRestorePhotos;
-  const identityRef = useRef(visitIdentity);
-  identityRef.current = visitIdentity;
-
-  useEffect(() => {
-    const loaded = loadGuidedPhotoState(serviceId, identityRef.current);
-    setState(loaded); setZoomWarn(''); setError(''); setFlashSpot(false);
-    clearTimeout(timerRef.current);
-    if (loaded.photos.length) restoreRef.current?.(loaded.photos);
-    return () => clearTimeout(timerRef.current);
-  }, [serviceId, identityKey]);
+  const [state, setState] = useHydratedPhotoState(serviceId, visitIdentity, onRestorePhotos, () => {
+    setZoomWarn(''); setError(''); setFlashSpot(false); clearTimeout(timerRef.current);
+  });
+  useEffect(() => () => clearTimeout(timerRef.current), []);
 
   const openCamera = (slot) => {
     clearTimeout(timerRef.current);
@@ -168,9 +185,13 @@ export default function GuidedPhotoCapture({
   const displayedPhotos = resolveDisplayedPhotos(externalSlots, state.photos);
   const bySlot = Object.fromEntries(displayedPhotos.map((p) => [p.slot, p]));
   const nextExtraKey = extraKeys.find((k) => !bySlot[k]) || null;
-  const removePhoto = (photo) => {
-    updateState(externalSlots ? removeGuidedSlot(serviceId, photo.slot, visitIdentity) : removeGuidedPhoto(serviceId, photo.id, visitIdentity));
+  const removePhoto = async (photo) => {
+    const next = await (externalSlots ? removeGuidedSlot(serviceId, photo.slot, visitIdentity) : removeGuidedPhoto(serviceId, photo.id, visitIdentity));
+    updateState(next);
     onRemoveSlot?.(photo.slot);
+  };
+  const skipSlot = async (slotKey, reason) => {
+    updateState(await recordGuidedSkip(serviceId, slotKey, reason, visitIdentity));
   };
   const lockControls = disabled || busy;
 
@@ -180,7 +201,7 @@ export default function GuidedPhotoCapture({
       <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" aria-label="Capture arrival photo" onChange={handleFile} />
       {flashSpot && <PriorSpotFlash spot={priorTroubleSpot} onContinue={() => { clearTimeout(timerRef.current); setFlashSpot(false); fileRef.current?.click(); }} onCancel={() => { clearTimeout(timerRef.current); setFlashSpot(false); }} />}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        {slots.map((slot) => <SlotButton key={slot.key} slot={slot} photo={bySlot[slot.key]} skipReason={state.skips[slot.key]} disabled={lockControls} onOpen={openCamera} onSkip={(k, r) => updateState(recordGuidedSkip(serviceId, k, r, visitIdentity))} />)}
+        {slots.map((slot) => <SlotButton key={slot.key} slot={slot} photo={bySlot[slot.key]} skipReason={state.skips[slot.key]} disabled={lockControls} onOpen={openCamera} onSkip={skipSlot} />)}
       </div>
       {zoomWarn && <ActionFeedback>{zoomWarn}</ActionFeedback>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}

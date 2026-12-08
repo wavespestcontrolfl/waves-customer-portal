@@ -772,7 +772,7 @@ function buildVisitPhotoIdentity(service, ctx, operatorId) {
 function GuidedQueueClearer({ serviceId, response }) {
   useEffect(() => {
     if (Number(response?.completionPhotoUpload?.failed) > 0) return;
-    clearGuidedPhotoQueue(serviceId);
+    clearGuidedPhotoQueue(serviceId).catch(() => {});
   }, [serviceId, response]);
   return null;
 }
@@ -1092,7 +1092,7 @@ function usePhotoSlots({ base, request, watchList = false }) {
       const prepared = await prepareCompletionPhoto(file);
       setPhoto(key, prepared);
       if (serviceId) {
-        try { saveGuidedPhoto(serviceId, { id: `${key}-${Date.now()}`, slot: key, data: prepared.data, name: prepared.name, capturedAt: prepared.capturedAt }, visitIdentity); } catch { /* slot state holds photo */ }
+        await saveGuidedPhoto(serviceId, { id: `${key}-${Date.now()}`, slot: key, data: prepared.data, name: prepared.name, capturedAt: prepared.capturedAt }, visitIdentity).catch(() => {});
       }
     } catch (err) {
       setErrors((prev) => ({ ...prev, [key]: err?.message || 'Could not prepare that photo.' }));
@@ -1131,7 +1131,7 @@ function usePhotoSlots({ base, request, watchList = false }) {
   }, []);
   const clearPhoto = useCallback((key) => {
     setPhoto(key, null);
-    if (serviceId) removeGuidedSlot(serviceId, key, visitIdentity);
+    if (serviceId) removeGuidedSlot(serviceId, key, visitIdentity).catch(() => {});
   }, [setPhoto, serviceId, visitIdentity]);
   return { serviceId, visitIdentity, slots, list, busy: busyKeys.size > 0, busyKeys, errors, preview, analysis, setPhoto, setSlotBusy, addPhoto, clearPhoto, analyze, toggleRejected };
 }

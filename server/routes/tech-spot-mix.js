@@ -184,7 +184,7 @@ async function loadAuthorizedVisit(req, serviceId) {
     .where({ id: serviceId })
     .first(
       'id', 'customer_id', 'property_id', 'technician_id', 'service_type', 'scheduled_date',
-      'service_address_line1', 'service_address_line2', 'service_city', 'service_zip', 'source_estimate_id',
+      'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip', 'source_estimate_id',
     );
   if (!visit) return { status: 404, error: 'Visit not found' };
   if (req.techRole === 'technician' && String(visit.technician_id || '') !== String(req.technicianId || '')) {

@@ -15,6 +15,7 @@ let mockEvalAuditRow = { id: 'audit-1' };
 let mockAssessment = null;
 let mockPhotos = [];
 let mockCatalog = [];
+let selectedVisitCols = [];
 const savedGate = process.env.GATE_FIELD_AI_SPOT_MIX;
 
 jest.mock('../models/db', () => mockDb);
@@ -93,6 +94,7 @@ beforeEach(() => {
   mockAssessment = { id: 'assess-1', observations: 'Scattered dollarweed in front turf.' };
   mockPhotos = [{ zone: 'trouble', quality_gate_passed: true, capture_exif: { digitalZoom: 1.0, focalLength35mm: 26 }, weed_coverage: 25, fungal_activity: 'none', observations: null }];
   mockCatalog = [{ id: 'prod-celsius', name: 'Celsius WG Herbicide' }];
+  selectedVisitCols = [];
   mockDb.mockImplementation((table) => {
     if (table === 'audit_log') {
       return {
@@ -102,7 +104,13 @@ beforeEach(() => {
         }),
       };
     }
-    if (table === 'scheduled_services') return { where: () => ({ first: async () => mockVisit }) };
+    if (table === 'scheduled_services') {
+      return {
+        where: () => ({
+          first: async (...cols) => { selectedVisitCols = cols; return mockVisit; },
+        }),
+      };
+    }
     if (table === 'customer_turf_profiles') return { where: () => ({ first: async () => mockTurfRow }) };
     if (table === 'property_preferences') return { where: () => ({ first: async () => mockPrefsRow }) };
     if (table === 'lawn_assessments as la') {
@@ -204,6 +212,9 @@ describe('Wave 1 PR 2 — Dark Server-Verified Route, Admin Shadow Verification 
     const evalRes = await postJson('/api/tech/spot-mix/evaluate', { serviceId: VISIT_ID });
     expect(evalRes.status).toBe(200);
     expect(evalRes.body).toMatchObject({ ok: true, enabled: true, mode: 'live', failClosed: false, baseFertilizerLocked: true, spotAdditions: [] });
+    expect(selectedVisitCols).toEqual(expect.arrayContaining(['service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip', 'source_estimate_id']));
+    expect(selectedVisitCols).not.toContain('service_city');
+    expect(selectedVisitCols).not.toContain('service_zip');
     expect(evalRes.body.advisories[0].key).toBe('celsius_wg');
     expect(mockCheckLimits).toHaveBeenCalledWith('c1', 'prod-celsius', expect.any(Date), mockDb, expect.objectContaining({
       propertyId: PROP_ID,

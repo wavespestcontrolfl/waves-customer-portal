@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
+import { IDBFactory } from 'fake-indexeddb';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import GuidedPhotoCapture from './GuidedPhotoCapture';
-import { stampTroubleAnchorOnPayload } from './LawnTroubleAnchorStrip';
+import LawnTroubleAnchorStrip, { formatTroubleSpotLabel, stampTroubleAnchorOnPayload } from './LawnTroubleAnchorStrip';
 import { isCurbZoomSuspected } from '../../lib/photo-exif';
 import { clearGuidedPhotoQueue, flushGuidedPhotoQueue, loadGuidedPhotoState, saveGuidedPhoto } from '../../lib/photo-local-queue';
 
@@ -16,14 +17,18 @@ vi.mock('../../lib/photo-exif', async () => {
   return { ...actual, extractPhotoExif: (...a) => mockExtractExif(...a) };
 });
 
-describe('Wave 1 PR 2 — EXIF Zoom Guard, On-Phone Queue, GuidedPhotoCapture & Lawn Anchor', () => {
+describe('Wave 1 PR 2 — EXIF Zoom Guard, IndexedDB Photo Queue, GuidedPhotoCapture & Lawn Anchor', () => {
+  let savedIdb;
   beforeEach(() => {
+    savedIdb = globalThis.indexedDB;
+    globalThis.indexedDB = new IDBFactory();
     localStorage.clear();
     vi.clearAllMocks();
     mockExtractExif.mockResolvedValue({ digitalZoom: 1, focalLength35mm: 26 });
   });
   afterEach(() => {
     cleanup();
+    globalThis.indexedDB = savedIdb;
   });
 
   it('detects curb digital zoom (>1.5x) and telephoto (>=48mm eq) while passing normal wide/macro shots', () => {
@@ -33,45 +38,72 @@ describe('Wave 1 PR 2 — EXIF Zoom Guard, On-Phone Queue, GuidedPhotoCapture & 
     expect(isCurbZoomSuspected(null)).toBe(false);
   });
 
-  it('throws on storage failure, replaces retakes by slot before cap, and enforces 5-photo cap explicitly', () => {
-    saveGuidedPhoto('svc-r', { id: 'a1', slot: 'front', data: 'data:1' });
-    saveGuidedPhoto('svc-r', { id: 'a2', slot: 'front', data: 'data:2' });
-    expect(loadGuidedPhotoState('svc-r').photos).toHaveLength(1);
-    expect(loadGuidedPhotoState('svc-r').photos[0].data).toBe('data:2');
+  it('stores up to 5 large photos in IndexedDB (never localStorage), replaces retakes by slot, caps at 5, and throws on IDB failure', async () => {
+    await saveGuidedPhoto('svc-r', { id: 'a1', slot: 'front', data: 'data:1' });
+    await saveGuidedPhoto('svc-r', { id: 'a2', slot: 'front', data: 'data:2' });
+    expect((await loadGuidedPhotoState('svc-r')).photos).toHaveLength(1);
+    expect((await loadGuidedPhotoState('svc-r')).photos[0].data).toBe('data:2');
 
-    ['back', 'trouble', 'extra_1', 'extra_2'].forEach((slot, i) => saveGuidedPhoto('svc-r', { id: `id-${i}`, slot, data: `d-${i}` }));
-    expect(() => saveGuidedPhoto('svc-r', { id: 'over', slot: 'extra_3', data: 'x' })).toThrow(/Maximum 5/);
+    // Five ~1.5 MiB base64 payloads (~7.5 MiB total, exceeding localStorage's ~5 MiB quota) save cleanly in IndexedDB
+    const largeData = `data:image/jpeg;base64,${'A'.repeat(1_500_000)}`;
+    for (const [i, slot] of ['front', 'back', 'trouble', 'extra_1', 'extra_2'].entries()) {
+      await saveGuidedPhoto('svc-r', { id: `big-${i}`, slot, data: largeData });
+    }
+    expect((await loadGuidedPhotoState('svc-r')).photos).toHaveLength(5);
+    expect(localStorage.length).toBe(0);
+    await expect(saveGuidedPhoto('svc-r', { id: 'over', slot: 'extra_3', data: 'x' })).rejects.toThrow(/Maximum 5/);
 
-    const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('QuotaExceededError'); });
-    expect(() => saveGuidedPhoto('svc-full', { id: 'p1', slot: 'front', data: 'x' })).toThrow(/storage full/i);
-    setSpy.mockRestore();
+    const openSpy = vi.spyOn(globalThis.indexedDB, 'open').mockImplementation(() => { throw new Error('QuotaExceededError'); });
+    try {
+      await expect(saveGuidedPhoto('svc-full', { id: 'p1', slot: 'front', data: 'x' })).rejects.toThrow(/storage full/i);
+    } finally {
+      openSpy.mockRestore();
+    }
 
-    clearGuidedPhotoQueue('svc-r');
-    expect(loadGuidedPhotoState('svc-r').photos).toEqual([]);
+    await clearGuidedPhotoQueue('svc-r');
+    expect((await loadGuidedPhotoState('svc-r')).photos).toEqual([]);
   });
 
   it('preserves local photos on weak-LTE upload failure and marks uploaded on retry', async () => {
-    saveGuidedPhoto('svc-q', { id: 'p1', slot: 'front', data: 'data:image/jpeg;base64,AAA' });
+    await saveGuidedPhoto('svc-q', { id: 'p1', slot: 'front', data: 'data:image/jpeg;base64,AAA' });
     await flushGuidedPhotoQueue('svc-q', async () => { throw new Error('offline'); });
-    expect(loadGuidedPhotoState('svc-q').photos[0].status).toBe('saved_local');
+    expect((await loadGuidedPhotoState('svc-q')).photos[0].status).toBe('saved_local');
     await flushGuidedPhotoQueue('svc-q', async () => true);
-    expect(loadGuidedPhotoState('svc-q').photos[0].status).toBe('uploaded');
+    expect((await loadGuidedPhotoState('svc-q')).photos[0].status).toBe('uploaded');
   });
 
-  it('does NOT restore queued photos when visit identity (customer/property/operator) changes', () => {
+  it('does NOT restore queued photos when visit identity (customer/property/operator) changes', async () => {
     const idA = { customerId: 'c1', propertyId: 'p1', operatorId: 'tech-1' };
     const idB = { customerId: 'c2', propertyId: 'p2', operatorId: 'tech-1' };
-    saveGuidedPhoto('svc-reassigned', { id: 'p1', slot: 'front_beds', data: 'data:image/jpeg;base64,AAA' }, idA);
-    expect(loadGuidedPhotoState('svc-reassigned', idA).photos).toHaveLength(1);
-    expect(loadGuidedPhotoState('svc-reassigned', idB).photos).toEqual([]);
+    await saveGuidedPhoto('svc-reassigned', { id: 'p1', slot: 'front_beds', data: 'data:image/jpeg;base64,AAA' }, idA);
+    expect((await loadGuidedPhotoState('svc-reassigned', idA)).photos).toHaveLength(1);
+    expect((await loadGuidedPhotoState('svc-reassigned', idB)).photos).toEqual([]);
+  });
+
+  it('distinguishes multiple trouble-area types at the same place in LawnTroubleAnchorStrip', () => {
+    const setActiveId = vi.fn();
+    const spots = [
+      { id: 'ta-weeds', place: 'front', placeLabel: 'Front yard', type: 'weeds', typeLabel: 'Weeds' },
+      { id: 'ta-fungus', place: 'front', placeLabel: 'Front yard', type: 'fungus', typeLabel: 'Fungus / disease' },
+    ];
+    expect(formatTroubleSpotLabel(spots[0])).toBe('Front yard — Weeds');
+    expect(formatTroubleSpotLabel(spots[1])).toBe('Front yard — Fungus / disease');
+
+    render(<LawnTroubleAnchorStrip anchor={{ spots, activeId: 'ta-weeds', setActiveId, zoomWarn: '' }} />);
+    const weedsBtn = screen.getByRole('button', { name: 'Front yard — Weeds' });
+    const fungusBtn = screen.getByRole('button', { name: 'Front yard — Fungus / disease' });
+    expect(weedsBtn).toBeInTheDocument();
+    expect(fungusBtn).toBeInTheDocument();
+    fireEvent.click(fungusBtn);
+    expect(setActiveId).toHaveBeenCalledWith('ta-fungus');
   });
 
   it('restores saved photos on mount, hides Add extra when both extra slots are filled, and stamps troubleAreaId on lawn assess payload', async () => {
-    saveGuidedPhoto('svc-ts', { id: 'e1', slot: 'whole_palm', data: 'data:image/jpeg;base64,AAA' });
-    saveGuidedPhoto('svc-ts', { id: 'e2', slot: 'oldest_fronds', data: 'data:image/jpeg;base64,BBB' });
+    await saveGuidedPhoto('svc-ts', { id: 'e1', slot: 'whole_palm', data: 'data:image/jpeg;base64,AAA' });
+    await saveGuidedPhoto('svc-ts', { id: 'e2', slot: 'oldest_fronds', data: 'data:image/jpeg;base64,BBB' });
     const onRestore = vi.fn();
     render(<GuidedPhotoCapture serviceId="svc-ts" mode="tree_shrub" onRestorePhotos={onRestore} />);
-    expect(onRestore).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ slot: 'whole_palm' })]));
+    await waitFor(() => expect(onRestore).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ slot: 'whole_palm' })])));
     expect(screen.queryByRole('button', { name: /Add extra/i })).not.toBeInTheDocument();
 
     const stampedRes = stampTroubleAnchorOnPayload(JSON.stringify({
@@ -98,7 +130,7 @@ describe('Wave 1 PR 2 — EXIF Zoom Guard, On-Phone Queue, GuidedPhotoCapture & 
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /Skip: No back access/i }));
-    expect(screen.getByText(/Skipped: No back access/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/Skipped: No back access/i)).toBeInTheDocument());
 
     mockExtractExif.mockResolvedValueOnce({ digitalZoom: 2.2, focalLength35mm: 52 });
     fireEvent.click(screen.getByRole('button', { name: /Worst spot \(12-in\)/i }));
@@ -113,7 +145,7 @@ describe('Wave 1 PR 2 — EXIF Zoom Guard, On-Phone Queue, GuidedPhotoCapture & 
     expect(onBusyChange).toHaveBeenLastCalledWith('trouble', false);
     expect(onCapturePrepared).toHaveBeenCalledWith('trouble', expect.objectContaining({ name: 'shot.jpg' }), expect.objectContaining({ troubleAreaId: '77777777-7777-4777-8777-777777777777' }));
     expect(screen.getByText(/Saved on phone/i)).toBeInTheDocument();
-    const saved = loadGuidedPhotoState('svc-1').photos[0];
+    const saved = (await loadGuidedPhotoState('svc-1')).photos[0];
     expect(saved.troubleAreaId).toBe('77777777-7777-4777-8777-777777777777');
     expect(saved.exif.troubleAreaId).toBe('77777777-7777-4777-8777-777777777777');
   });
