@@ -8,7 +8,7 @@ const { ringTargetForLine } = require('../services/tech-line');
 const conferencePath = require('../services/call-conference-path');
 const callHold = require('../services/call-hold');
 const holdScript = require('../services/call-hold-script');
-const { staffForwardInternalCallerId } = require('../services/staff-forward-caller-id');
+const { staffForwardInternalCallerId, createInternalForwardGuards } = require('../services/staff-forward-caller-id');
 const twilio = require('twilio');
 const VoiceResponse = twilio.twiml.VoiceResponse;
 const { alertTwilioFailure, isFailureStatus } = require('../services/twilio-failure-alerts');
@@ -1419,49 +1419,11 @@ function appendAgentHandoff(twiml, config, opts = {}) {
   return true;
 }
 
-const REJECTED_INTERNAL_SID_TTL_MS = 15 * 60 * 1000;
-const REJECTED_INTERNAL_SID_MAX = 500;
-const rejectedInternalForwardSids = new Map();
-
-function rememberRejectedInternalSid(callSid) {
-  if (!callSid) return;
-  const now = Date.now();
-  for (const [sid, exp] of rejectedInternalForwardSids) if (exp <= now) rejectedInternalForwardSids.delete(sid);
-  if (rejectedInternalForwardSids.size >= REJECTED_INTERNAL_SID_MAX) {
-    rejectedInternalForwardSids.delete(rejectedInternalForwardSids.keys().next().value);
-  }
-  rejectedInternalForwardSids.set(String(callSid), now + REJECTED_INTERNAL_SID_TTL_MS);
-}
-
-function wasRejectedInternalSid(callSid) {
-  if (!callSid) return false;
-  const exp = rejectedInternalForwardSids.get(String(callSid));
-  if (!exp) return false;
-  if (exp <= Date.now()) {
-    rejectedInternalForwardSids.delete(String(callSid));
-    return false;
-  }
-  return true;
-}
-
-// Self-callback guard for the dedicated internal ring line (GATE_STAFF_FORWARD_INTERNAL_CALLER_ID):
-// when staff tap the internal ring number in phone Recents, return a short informational hangup
-// instead of creating a call_log row and ringing staff phones in a loop. Records the CallSid so
-// /call-status honors the rejection even if the gate flips off before the status callback arrives.
-function rejectInternalForwardCallback(req, res, next) {
-  if (req.method !== 'POST') return next();
-  const internalForwardLine = staffForwardInternalCallerId({ silent: true });
-  if (!internalForwardLine || toE164(req.body?.To) !== internalForwardLine) return next();
-  rememberRejectedInternalSid(req.body?.CallSid);
-  logger.info(`[voice] inbound callback to internal forward line answered with hangup notice (${maskSid(req.body?.CallSid)})`);
-  const twiml = new VoiceResponse();
-  twiml.say(
-    { voice: SAY_VOICE },
-    'This line is for internal Waves Pest Control call routing only. Customers can reach us at 941-297-5749. Staff can return calls from the Waves Admin app.',
-  );
-  twiml.hangup();
-  return res.type('text/xml').send(twiml.toString());
-}
+const {
+  rejectInternalForwardCallback,
+  skipInternalForwardCallbackStatus,
+  rejectedInternalForwardSids,
+} = createInternalForwardGuards({ db, VoiceResponse, sayVoice: SAY_VOICE, maskSid });
 
 router.use('/voice', rejectInternalForwardCallback);
 
@@ -4655,31 +4617,6 @@ function settleTechVoiceStatus(req) {
   void require('../services/tech-voice-usage')
     .settleTechVoiceCall(db, { callSid: CallSid, callStatus: CallStatus, durationSeconds: CallDuration })
     .catch((err) => logger.warn(`[tech-voice] settle failed for ${maskSid(CallSid)} (${String(err?.code || err?.name || 'error')})`));
-}
-
-const OUTBOUND_CALL_DIRECTIONS = new Set(['outbound-api', 'outbound-dial']);
-
-// Companion to rejectInternalForwardCallback: preserves the inbound routing decision across
-// /call-status even if the gate flips mid-call. A CallSid rejected at /voice is always skipped;
-// after a restart, an unrejected CallSid to the internal line skips only if no call_log row
-// already exists (so calls admitted before the gate flipped on still settle cleanly).
-async function skipInternalForwardCallbackStatus(req, res, next) {
-  if (req.method !== 'POST') return next();
-  const body = req.body || {};
-  if (OUTBOUND_CALL_DIRECTIONS.has(body.Direction) || req.query?.callLogId) return next();
-  const callSid = body.CallSid || null;
-  if (wasRejectedInternalSid(callSid)) {
-    logger.info(`[call-status] skipping status callback for rejected internal-line call (${maskSid(callSid)})`);
-    return res.sendStatus(200);
-  }
-  const internalForwardLine = staffForwardInternalCallerId({ silent: true });
-  if (!internalForwardLine || toE164(body.To) !== internalForwardLine) return next();
-  if (callSid) {
-    const existing = await db('call_log').where('twilio_call_sid', callSid).first('id').catch(() => ({ _dbErr: true }));
-    if (existing) return next();
-  }
-  logger.info(`[call-status] skipping status callback for internal forward line (${maskSid(callSid)})`);
-  return res.sendStatus(200);
 }
 
 router.use('/call-status', skipInternalForwardCallbackStatus);
