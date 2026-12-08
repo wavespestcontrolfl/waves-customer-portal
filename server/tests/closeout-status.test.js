@@ -321,14 +321,25 @@ describe('closeout-status: report + report delivery', () => {
       .toMatchObject({ state: 'pending', reason: 'not_enqueued' });
   });
 
-  test('phone-only customer whose email delivery skipped for no recipient counts as done when completion SMS delivered the report link', () => {
+  test('phone-only customer whose email delivery skipped for no recipient counts as done only when sent SMS/MMS text carried this record report link', () => {
+    const token = 'a'.repeat(32);
+    const shortCode = 'report-abc1234567';
     const skippedDelivery = { channel: 'email', status: 'skipped', attempts: 1, max_attempts: 5, last_error: 'No service report recipient email' };
-    const withSmsReport = (notesOverride) => deriveCloseoutFacts(closedOutInputs({
+    const withSmsReport = (notesOverride, extraInputs = {}) => deriveCloseoutFacts(closedOutInputs({
       delivery: skippedDelivery,
+      reportShortCodes: [{ code: shortCode, target_url: `https://portal.wavespestcontrol.com/report/${token}` }],
       record: {
         ...closedOutInputs().record,
-        structured_notes: { completionSmsStatus: 'sent', sentSmsType: 'service_report_v1_with_invoice', sentSmsAt: '2026-08-30T18:06:00Z', ...notesOverride },
+        structured_notes: {
+          completionSmsStatus: 'sent',
+          sentSmsType: 'service_report_v1_with_invoice',
+          sentSmsChannel: 'sms',
+          sentSmsBody: `Report: https://portal.wavespestcontrol.com/report/${token}\nInvoice: https://portal.wavespestcontrol.com/l/wpc-2026-0001`,
+          sentSmsAt: '2026-08-30T18:06:00Z',
+          ...notesOverride,
+        },
       },
+      ...extraInputs,
     }));
 
     const out = withSmsReport({});
@@ -341,21 +352,47 @@ describe('closeout-status: report + report delivery', () => {
     });
     expect(summarizeCloseout(out.facts, out.contradictions).closedOut).toBe(true);
 
-    expect(withSmsReport({ sentSmsType: 'service_report_v1' }).facts.reportDelivery).toMatchObject({
+    // Shortened report URL matched via reportShortCodes
+    expect(withSmsReport({
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+    }).facts.reportDelivery).toMatchObject({
       state: 'done',
       reason: 'delivery_sent_via_sms',
       channel: 'sms',
-      smsType: 'service_report_v1',
+    });
+
+    // MMS preview-image delivery preserves channel='mms'
+    expect(withSmsReport({
+      sentSmsChannel: 'mms',
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+    }).facts.reportDelivery).toMatchObject({
+      state: 'done',
+      reason: 'delivery_sent_via_sms',
+      channel: 'mms',
+      smsType: 'service_report_v1_with_invoice',
+    });
+
+    // Editable service_complete template that includes the report link counts as done
+    expect(withSmsReport({
+      sentSmsType: 'service_complete',
+      sentSmsBody: `Done! Report: https://portal.wavespestcontrol.com/report/${token}`,
+    }).facts.reportDelivery).toMatchObject({
+      state: 'done',
+      reason: 'delivery_sent_via_sms',
+      channel: 'sms',
+      smsType: 'service_complete',
     });
 
     // Record-notes mirror fallback when delivery row is absent
     const notesMirror = deriveCloseoutFacts(closedOutInputs({
       delivery: null,
+      reportShortCodes: [{ code: shortCode, target_url: `https://portal.wavespestcontrol.com/report/${token}` }],
       record: {
         ...closedOutInputs().record,
         structured_notes: {
           completionSmsStatus: 'sent',
           sentSmsType: 'service_report_v1_with_invoice',
+          sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
           sentSmsAt: '2026-08-30T18:06:00Z',
           serviceReportV1EmailStatus: 'skipped',
           serviceReportV1EmailError: 'No service report recipient email',
@@ -369,9 +406,19 @@ describe('closeout-status: report + report delivery', () => {
       smsType: 'service_report_v1_with_invoice',
     });
 
-    // Negative guards: must remain failed when SMS did not carry or confirm report link delivery
-    expect(withSmsReport({ sentSmsType: 'service_complete_with_invoice' }).facts.reportDelivery)
-      .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    // Negative guards: must remain failed when text omits this record's report link or SMS did not confirm
+    expect(withSmsReport({
+      sentSmsType: 'service_report_v1_with_invoice',
+      sentSmsBody: 'Invoice: https://portal.wavespestcontrol.com/l/wpc-2026-0001',
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+    }, {
+      reportShortCodes: [{ code: shortCode, target_url: 'https://portal.wavespestcontrol.com/report/other-token' }],
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}xyz`,
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
     expect(withSmsReport({ completionSmsStatus: 'failed' }).facts.reportDelivery)
       .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
     expect(withSmsReport({ completionSmsStatus: 'deferred' }).facts.reportDelivery)
@@ -380,8 +427,14 @@ describe('closeout-status: report + report delivery', () => {
       .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
     expect(withSmsReport({ sentSmsChannel: 'email' }).facts.reportDelivery)
       .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
-    expect(withSmsReport({ sentSmsType: 'service_complete', completionSmsType: 'service_report_v1_with_invoice' }).facts.reportDelivery)
-      .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+
+    // Short-code lookup failure when full report URL is absent returns unknown rather than false fail
+    expect(withSmsReport({
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+    }, {
+      reportShortCodes: null,
+      reportShortCodesLookupFailed: true,
+    }).facts.reportDelivery).toMatchObject({ state: 'unknown', reason: 'report_short_codes_lookup_failed' });
   });
 
   test('delivery lookup failed → unknown; catalog says no report → not_required', () => {
@@ -1311,6 +1364,40 @@ describe('closeout-status: loader against a fake knex', () => {
     expect(result.facts.report).toMatchObject({ state: 'done', reason: 'project_report_published' });
     expect(result.facts.reportDelivery).toMatchObject({ state: 'done', reason: 'project_delivery_sent' });
     expect(result.facts.photos).toMatchObject({ state: 'done', actual: 2, source: 'project_photos' });
+  });
+
+  test('phone-only MMS completion carrying shortened report link resolves skipped email delivery to closedOut=true via short_codes lookup', async () => {
+    const tables = healthyTables();
+    const token = 'b'.repeat(32);
+    tables.service_records = [{
+      ...recordRow,
+      report_view_token: token,
+      structured_notes: {
+        completionSmsStatus: 'sent',
+        sentSmsChannel: 'mms',
+        sentSmsType: 'service_report_v1_with_invoice',
+        sentSmsBody: 'Report: portal.wavespestcontrol.com/l/report-mms1234567',
+        sentSmsAt: '2026-08-30T18:06:00Z',
+      },
+    }];
+    tables.service_report_deliveries = [{
+      service_record_id: REC, channel: 'email', status: 'skipped', attempts: 1, max_attempts: 5, last_error: 'No service report recipient email',
+    }];
+    tables.short_codes = [{
+      code: 'report-mms1234567',
+      kind: 'service_report',
+      entity_type: 'service_records',
+      entity_id: REC,
+      target_url: `https://portal.wavespestcontrol.com/report/${token}`,
+    }];
+    const result = await getCloseoutStatus(SVC, { knex: makeFakeKnex(tables), now: NOW });
+    expect(result.unavailable).toEqual([]);
+    expect(result.facts.reportDelivery).toMatchObject({
+      state: 'done',
+      reason: 'delivery_sent_via_sms',
+      channel: 'mms',
+    });
+    expect(result.summary.closedOut).toBe(true);
   });
 
   test('visit status that moves mid-read RESTARTS the load — all probes see the new row, no contradiction (GH r3 + codex r16)', async () => {

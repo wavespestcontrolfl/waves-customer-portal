@@ -149,33 +149,94 @@ function classifyDeliverySkip(reasonText) {
   return { state: 'unknown', reason: 'delivery_skipped_unclassified' };
 }
 
-const SERVICE_REPORT_SMS_TYPES = new Set(['service_report_v1', 'service_report_v1_with_invoice']);
+function urlSegmentPresent(body, segment) {
+  if (!body || !segment) return false;
+  let idx = body.indexOf(segment);
+  while (idx !== -1) {
+    const next = body[idx + segment.length] || '';
+    if (!/[A-Za-z0-9_-]/.test(next)) return true;
+    idx = body.indexOf(segment, idx + segment.length);
+  }
+  return false;
+}
+
+const SENT_REPORT_CHANNELS = new Set(['sms', 'mms']);
+
+function shortCodeMatchesBody(sc, body, token) {
+  const code = typeof sc === 'string' ? sc : sc?.code;
+  const targetUrl = typeof sc === 'object' ? sc?.target_url : null;
+  if (!code || !urlSegmentPresent(body, `/l/${code}`)) return false;
+  return !token || !targetUrl || String(targetUrl).includes(`/report/${token}`);
+}
+
+function bodyContainsReportLink(body, token, reportShortCodes) {
+  if (!body) return false;
+  if (token) {
+    const encoded = encodeURIComponent(token);
+    if (urlSegmentPresent(body, `/report/${token}`)) return true;
+    if (encoded !== token && urlSegmentPresent(body, `/report/${encoded}`)) return true;
+  }
+  return Array.isArray(reportShortCodes) && reportShortCodes.some((sc) => shortCodeMatchesBody(sc, body, token));
+}
 
 // Phone-only customers have no email on file, so the email delivery queue
-// skips; if the completion SMS delivered the report link directly, report
-// delivery succeeded via SMS rather than failing as an unreachable gap.
-function reportDeliveredViaSmsFallback(tokenNotes, skip, evidence) {
-  const n = tokenNotes || {};
-  const ch = String(n.sentSmsChannel || 'sms').toLowerCase();
-  const smsType = String(n.sentSmsType ?? n.completionSmsType ?? '');
-  if (skip.reason !== 'delivery_skipped_no_recipient'
-    || String(n.completionSmsStatus || '') !== 'sent'
-    || n.completionSmsDeliveryUnverifiedAt
-    || ch !== 'sms'
-    || !SERVICE_REPORT_SMS_TYPES.has(smsType)) return null;
+// skips; when the sent SMS/MMS completion text actually carried this record's
+// report URL (full or shortened), report delivery succeeded via text.
+function reportSmsDonePayload(n, ch, evidence) {
+  const smsType = n.sentSmsType ?? n.completionSmsType ?? null;
   return fact('done', 'delivery_sent_via_sms', {
     ...evidence,
-    channel: 'sms',
-    smsType,
-    sentAt: isoOrNull(n.completionSmsDeferredDeliveredAt) || isoOrNull(n.sentSmsAt),
+    channel: ch,
+    smsType: smsType == null ? null : String(smsType),
+    sentAt: isoOrNull(n.completionSmsDeferredDeliveredAt || n.sentSmsAt),
   });
 }
 
+function reportDeliveredViaSmsFallback({
+  tokenRecord, tokenNotes = {}, skip, evidence, reportShortCodes, reportShortCodesLookupFailed,
+}) {
+  if (skip.reason !== 'delivery_skipped_no_recipient') return null;
+  const ch = String(tokenNotes.sentSmsChannel ?? 'sms').toLowerCase();
+  if (tokenNotes.completionSmsStatus !== 'sent' || tokenNotes.completionSmsDeliveryUnverifiedAt || !SENT_REPORT_CHANNELS.has(ch)) return null;
+  const body = String(tokenNotes.sentSmsBody || tokenNotes.completionSmsBody || '');
+  const token = String(tokenRecord?.report_view_token || '').trim();
+  if (bodyContainsReportLink(body, token, reportShortCodes)) return reportSmsDonePayload(tokenNotes, ch, evidence);
+  return body && reportShortCodesLookupFailed ? fact('unknown', 'report_short_codes_lookup_failed', evidence) : null;
+}
+
 // Shared by both delivery-queue and record-notes skip branches in deriveCloseoutFacts.
-function reportDeliverySkipFact(reasonText, tokenNotes, evidence) {
+function reportDeliverySkipFact(reasonText, ctx) {
   const skip = classifyDeliverySkip(reasonText);
-  return reportDeliveredViaSmsFallback(tokenNotes, skip, evidence)
-    || fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), ...evidence });
+  return reportDeliveredViaSmsFallback({ ...ctx, skip })
+    || fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), ...ctx.evidence });
+}
+
+function emailDeliverySkippedNoRecipient(inputs, tokenRecord, tokenNotes) {
+  const deliveryRows = Array.isArray(inputs.deliveries)
+    ? inputs.deliveries.filter((r) => !tokenRecord?.id || r.service_record_id === tokenRecord.id)
+    : [];
+  const delivery = deliveryRows.find((r) => String(r.status) === 'sent') || deliveryRows[0] || null;
+  if (delivery) {
+    return String(delivery.status || '').toLowerCase() === 'skipped'
+      && classifyDeliverySkip(delivery.last_error).reason === 'delivery_skipped_no_recipient';
+  }
+  return String(tokenNotes.serviceReportV1EmailStatus || '').toLowerCase() === 'skipped'
+    && classifyDeliverySkip(tokenNotes.serviceReportV1EmailError).reason === 'delivery_skipped_no_recipient';
+}
+
+async function loadSkippedReportShortCodes(knex, inputs, unavailable) {
+  inputs.reportShortCodes = [];
+  inputs.reportShortCodesLookupFailed = false;
+  const tokenRecord = (inputs.records || []).find((r) => r.report_view_token || r.report_generated_at) || inputs.record;
+  if (!tokenRecord?.id) return;
+  const tokenNotes = parseJsonObjectSafe(tokenRecord.structured_notes);
+  if (String(tokenNotes.completionSmsStatus || '') !== 'sent') return;
+  if (!emailDeliverySkippedNoRecipient(inputs, tokenRecord, tokenNotes)) return;
+  const scProbe = await probe('short_codes (service_report)', unavailable, () => knex('short_codes')
+    .where({ kind: 'service_report', entity_type: 'service_records', entity_id: tokenRecord.id })
+    .select('code', 'target_url'));
+  inputs.reportShortCodes = scProbe.error ? null : (Array.isArray(scProbe.value) ? scProbe.value : []);
+  inputs.reportShortCodesLookupFailed = Boolean(scProbe.error);
 }
 
 // receipt_delivery_jobs channel legs: sms_result { sent, reason } and
@@ -336,9 +397,7 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
   inputs.visit = visit;
   inputs.visitLookupFailed = Boolean(visitProbe.error);
   if (!visit) return inputs;
-
   const customerId = visit.customer_id || null;
-
   const [
     customerProbe, recordProbe, attemptProbe, formsProbe, packetProbe, membersProbe,
   ] = await Promise.all([
@@ -597,9 +656,7 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
     inputs.visit = reReadProbe.value;
     inputs.visitReRead = marker;
   }
-
-
-
+  await loadSkippedReportShortCodes(knex, inputs, unavailable);
   // Billing prediction inputs — same shape the appointment card assembles
   // (routes/admin-schedule.js), so "no invoice needed" here agrees with the
   // sheet the tech saw at the doorstep.
@@ -1003,7 +1060,7 @@ function deriveCloseoutFacts(inputs) {
     };
     if (DELIVERY_TERMINAL_OK.has(status)) reportDelivery = fact('done', 'delivery_sent', evidence);
     else if (status === 'failed') reportDelivery = fact('failed', 'delivery_exhausted', evidence);
-    else if (status === 'skipped') reportDelivery = reportDeliverySkipFact(delivery.last_error, tokenNotes, evidence);
+    else if (status === 'skipped') reportDelivery = reportDeliverySkipFact(delivery.last_error, { tokenRecord, tokenNotes, evidence, reportShortCodes: inputs.reportShortCodes, reportShortCodesLookupFailed: inputs.reportShortCodesLookupFailed });
     else if (DELIVERY_TERMINAL_SKIPPED.has(status)) reportDelivery = fact('not_required', `delivery_${status}`, { ruleSource: 'delivery_queue', ...evidence });
     else if (DELIVERY_IN_FLIGHT.has(status)) reportDelivery = fact('pending', `delivery_${status}`, evidence);
     else reportDelivery = fact('unknown', 'delivery_status_unrecognized', evidence);
@@ -1011,11 +1068,7 @@ function deriveCloseoutFacts(inputs) {
   else if (notesEmailStatus === 'disabled') reportDelivery = fact('not_required', 'report_email_kill_switch', { ruleSource: 'kill_switch', posture: reportPosture, notesStatus: notesEmailStatus });
   else if (notesEmailStatus === 'sent') reportDelivery = fact('done', 'delivery_sent_per_record_notes', { posture: reportPosture, sentAt: isoOrNull(tokenNotes.serviceReportV1EmailSentAt) });
   else if (notesEmailStatus === 'failed') reportDelivery = fact('failed', 'delivery_exhausted_per_record_notes', { posture: reportPosture, lastError: scrubErrorText(tokenNotes.serviceReportV1EmailError) });
-  else if (notesEmailStatus === 'skipped') {
-    reportDelivery = reportDeliverySkipFact(tokenNotes.serviceReportV1EmailError, tokenNotes, {
-      posture: reportPosture, lastError: scrubErrorText(tokenNotes.serviceReportV1EmailError),
-    });
-  }
+  else if (notesEmailStatus === 'skipped') reportDelivery = reportDeliverySkipFact(tokenNotes.serviceReportV1EmailError, { tokenRecord, tokenNotes, evidence: { posture: reportPosture, lastError: scrubErrorText(tokenNotes.serviceReportV1EmailError) }, reportShortCodes: inputs.reportShortCodes, reportShortCodesLookupFailed: inputs.reportShortCodesLookupFailed });
   else if (notesEmailStatus === 'queued' || notesEmailStatus === 'sending') reportDelivery = fact('pending', `delivery_${notesEmailStatus}`, { posture: reportPosture });
   else if (isBackfill) reportDelivery = fact('not_required', 'backfill_completion', { ruleSource: 'frozen_record', posture });
   else if (recapClaimFresh) reportDelivery = fact('pending', 'recap_sms_in_flight', { channel: 'sms', recapSentAt });
