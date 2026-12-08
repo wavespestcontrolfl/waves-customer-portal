@@ -1,12 +1,11 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { isFailureStatus } = require('./twilio-failure-alerts');
-const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
-const INBOUND_NO_ANSWER_CANARY_WINDOW_MS = 30 * 60 * 1000;
-const INBOUND_NO_ANSWER_CANARY_LOOKBACK_MS = 24 * 60 * 60 * 1000;
-const INBOUND_NO_ANSWER_CANARY_THRESHOLD = 3;
-const INBOUND_NO_ANSWER_CANARY_QUERY_LIMIT = 500;
+const CANARY_SETTINGS_KEY = 'twilio.inbound_no_answer_canary';
+const CANARY_WINDOW_MS = 30 * 60 * 1000;
+const CANARY_THRESHOLD = 3;
+const CANARY_MAX_RECENT = 200;
 
 function maskPhone(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -43,54 +42,64 @@ function isZeroDurationInboundNoAnswer(body) {
   return !hasCallStatusErrorSignal(body) && isExplicitZeroDuration(body.CallDuration, body.Duration);
 }
 
-function parseTimestampMs(value) {
-  return value instanceof Date ? value.getTime() : Date.parse(value);
-}
-
-// Walks qualifying calls oldest-first and anchors an active burst (>= 3 calls
-// in the trailing 30m) on the CallSid that first crossed 3 in this uninterrupted
-// burst. Stays stable across restarts, retries, and rolling continuations, and
-// rearms automatically once the trailing 30m count drops below 3.
-function findInboundNoAnswerBurst(rows, nowMs) {
-  const valid = (rows || [])
-    .map((r) => ({ sid: r?.twilio_call_sid, t: parseTimestampMs(r?.created_at) }))
-    .filter((r) => r.sid && Number.isFinite(r.t));
-  const cutoff = nowMs - INBOUND_NO_ANSWER_CANARY_WINDOW_MS;
-  let windowCount = 0;
-  let burstStart = -1;
-  let left = 0;
-  for (let i = 0; i < valid.length; i += 1) {
-    const { t } = valid[i];
-    if (t >= cutoff) windowCount += 1;
-    while (t - valid[left].t > INBOUND_NO_ANSWER_CANARY_WINDOW_MS) left += 1;
-    burstStart = i - left + 1 >= INBOUND_NO_ANSWER_CANARY_THRESHOLD
-      ? (burstStart === -1 ? i : burstStart)
-      : -1;
+function parseCanaryState(raw) {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== 'object') return { activeBurstKey: null, recent: [] };
+    const recent = Array.isArray(parsed.recent)
+      ? parsed.recent.filter((e) => e && typeof e.sid === 'string' && e.sid && Number.isFinite(e.atMs))
+      : [];
+    const activeBurstKey = typeof parsed.activeBurstKey === 'string' && parsed.activeBurstKey ? parsed.activeBurstKey : null;
+    return { activeBurstKey, recent };
+  } catch {
+    return { activeBurstKey: null, recent: [] };
   }
-  const tripped = windowCount >= INBOUND_NO_ANSWER_CANARY_THRESHOLD && burstStart !== -1;
-  return { count: windowCount, tripped, anchorSid: tripped ? valid[burstStart].sid : null };
 }
 
-async function queryRecentZeroInboundNoAnswers(nowMs) {
-  const since = new Date(nowMs - INBOUND_NO_ANSWER_CANARY_LOOKBACK_MS);
-  const rows = await db('call_log')
-    .modify((q) => whereNotSandboxCall(q))
-    .where('direction', 'inbound')
-    .where('status', 'no-answer')
-    .whereRaw('COALESCE(duration_seconds, 0) = 0')
-    .where('created_at', '>=', since)
-    .whereNotNull('twilio_call_sid')
-    .orderBy('created_at', 'desc')
-    .orderBy('twilio_call_sid', 'desc')
-    .limit(INBOUND_NO_ANSWER_CANARY_QUERY_LIMIT)
-    .select('twilio_call_sid', 'created_at');
-  return rows.reverse();
+// Advances persisted rolling 30m state for clean zero-duration inbound no-answer
+// callbacks. Rearms before adding a new CallSid whenever prior surviving calls
+// dropped below 3, keeps activeBurstKey stable across sustained storms (>200
+// calls) and restarts, and preserves burstKey on webhook retries so failed
+// dispatches can recover through twilio_alert_dedupe.
+function advanceCanaryState(priorState, callSid, nowMs) {
+  const cutoff = nowMs - CANARY_WINDOW_MS;
+  const surviving = priorState.recent.filter((e) => e.atMs >= cutoff);
+  if (surviving.some((e) => e.sid === callSid)) {
+    const tripped = surviving.length >= CANARY_THRESHOLD;
+    const activeBurstKey = tripped ? (priorState.activeBurstKey || callSid) : null;
+    return { nextState: { activeBurstKey, recent: surviving }, count: surviving.length, tripped, burstKey: activeBurstKey };
+  }
+  const hadActiveBurst = surviving.length >= CANARY_THRESHOLD && Boolean(priorState.activeBurstKey);
+  const recent = [...surviving, { sid: callSid, atMs: nowMs }].slice(-CANARY_MAX_RECENT);
+  const tripped = recent.length >= CANARY_THRESHOLD;
+  const activeBurstKey = tripped ? (hadActiveBurst ? priorState.activeBurstKey : callSid) : null;
+  return { nextState: { activeBurstKey, recent }, count: recent.length, tripped, burstKey: activeBurstKey };
+}
+
+async function recordInboundNoAnswerCanary(callSid, nowMs) {
+  return db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [CANARY_SETTINGS_KEY]);
+    const row = await trx('system_settings').where({ key: CANARY_SETTINGS_KEY }).first('value');
+    const prior = parseCanaryState(row?.value);
+    const result = advanceCanaryState(prior, callSid, nowMs);
+    await trx('system_settings')
+      .insert({
+        key: CANARY_SETTINGS_KEY,
+        value: JSON.stringify(result.nextState),
+        category: 'notifications',
+        description: 'Rolling 30m canary state for clean zero-duration inbound voice no-answer callbacks',
+        updated_at: new Date(nowMs),
+      })
+      .onConflict('key')
+      .merge(['value', 'updated_at']);
+    return result;
+  });
 }
 
 // Clean zero-duration inbound no-answer callbacks (no error, SIP absent/487) are
 // pre-answer hang-ups, not outages (owner ruling 2026-12-07; missed-call-bell
 // still watches the saved call_log row). A 3-in-30m burst still trips the urgent
-// twilio_failure bell as a persisted carrier/routing outage canary.
+// twilio_failure bell via persisted canary state in system_settings.
 async function maybeNotifyCallStatusFailure(body, { isOutbound, isInternal, leadCallReplyRing, notify }) {
   const fields = body || {};
   const { CallSid, CallStatus, From, To, ErrorCode, ErrorMessage } = fields;
@@ -104,24 +113,23 @@ async function maybeNotifyCallStatusFailure(body, { isOutbound, isInternal, lead
     notify(payload);
     return;
   }
-  const nowMs = Date.now();
-  let recentRows;
+  let canary;
   try {
-    recentRows = await queryRecentZeroInboundNoAnswers(nowMs);
+    canary = await recordInboundNoAnswerCanary(String(CallSid).trim(), Date.now());
   } catch (err) {
     logger.warn(`[twilio-alerts] inbound no-answer burst check failed (alerting): ${err.message}`);
     notify(payload);
     return;
   }
-  const { count, tripped, anchorSid } = findInboundNoAnswerBurst(recentRows, nowMs);
-  if (!tripped) {
-    logger.info(`[twilio-alerts] suppressed zero-duration inbound no-answer sid=${maskSid(CallSid)} to=${maskPhone(To)} (${count}/${INBOUND_NO_ANSWER_CANARY_THRESHOLD} in 30m)`);
+  if (!canary.tripped) {
+    logger.info(`[twilio-alerts] suppressed zero-duration inbound no-answer sid=${maskSid(CallSid)} to=${maskPhone(To)} (${canary.count}/${CANARY_THRESHOLD} in 30m)`);
     return;
   }
+  const countLabel = canary.count >= CANARY_MAX_RECENT ? `${CANARY_MAX_RECENT}+` : String(canary.count);
   notify({
     ...payload,
-    errorMessage: `${count} zero-duration inbound no-answer calls in 30m — check carrier or routing`,
-    dedupeKey: `twilio:voice:inbound:no-answer-burst:${anchorSid}`,
+    errorMessage: `${countLabel} zero-duration inbound no-answer calls in 30m — check carrier or routing`,
+    dedupeKey: `twilio:voice:inbound:no-answer-burst:${canary.burstKey}`,
   });
 }
 

@@ -41,7 +41,8 @@ function mockRes() {
   return res;
 }
 
-function setupCallStatusDb({ rowOverrides = {}, recentNoAnswerDesc = null, burstQueryError = null } = {}) {
+function setupCallStatusDb({ rowOverrides = {}, initialCanaryState = null, canaryError = null } = {}) {
+  const state = { value: initialCanaryState ? JSON.stringify(initialCanaryState) : null };
   const row = {
     id: '00000000-0000-4000-8000-000000000001',
     twilio_call_sid: 'CA11111111111111111111111111111111',
@@ -52,25 +53,30 @@ function setupCallStatusDb({ rowOverrides = {}, recentNoAnswerDesc = null, burst
     metadata: {},
     ...rowOverrides,
   };
-  const first = jest.fn().mockResolvedValue(row);
   const update = jest.fn().mockResolvedValue(1);
-  const trxWhere = jest.fn(() => ({ first, update }));
-  const trx = jest.fn(() => ({ where: trxWhere }));
+  const callLogFirst = jest.fn().mockResolvedValue(row);
+  const trx = jest.fn((table) => {
+    if (table === 'system_settings') {
+      return {
+        where: () => ({
+          first: jest.fn(async () => {
+            if (canaryError) throw canaryError;
+            return state.value ? { value: state.value } : undefined;
+          }),
+        }),
+        insert: (rec) => ({
+          onConflict: () => ({
+            merge: jest.fn(async () => { state.value = rec.value; }),
+          }),
+        }),
+      };
+    }
+    return { where: () => ({ first: callLogFirst, update }) };
+  });
   trx.raw = jest.fn().mockResolvedValue(undefined);
   db.transaction = jest.fn(async (fn) => fn(trx));
-
-  const queryRows = recentNoAnswerDesc ?? [{ twilio_call_sid: row.twilio_call_sid, created_at: new Date() }];
-  const chain = {
-    modify(fn) { fn(chain); return chain; },
-    where: jest.fn(() => chain),
-    whereRaw: jest.fn(() => chain),
-    whereNotNull: jest.fn(() => chain),
-    orderBy: jest.fn(() => chain),
-    limit: jest.fn(() => chain),
-    select: jest.fn(() => (burstQueryError ? Promise.reject(burstQueryError) : Promise.resolve([...queryRows]))),
-  };
-  db.mockImplementation(() => chain);
-  return { update, first, trx, chain };
+  db.mockImplementation((table) => trx(table));
+  return { update, state };
 }
 
 function baseInboundNoAnswer(overrides = {}) {
@@ -135,25 +141,25 @@ describe('POST /call-status Twilio failure alert filter', () => {
     expect(alertTwilioFailure).not.toHaveBeenCalled();
   });
 
-  test('uses one stable burst anchor across hour boundaries and rolling continuations, and retries still invoke alertTwilioFailure with the same key', async () => {
-    // Burst crosses 3 at 10:59 (CA3) and continues at 11:01 (CA4) across an hour boundary.
-    const burstAt1059 = [
-      { twilio_call_sid: 'CA3', created_at: new Date('2026-12-08T10:59:00.000Z') },
-      { twilio_call_sid: 'CA2', created_at: new Date('2026-12-08T10:55:00.000Z') },
-      { twilio_call_sid: 'CA1', created_at: new Date('2026-12-08T10:30:00.000Z') },
-    ];
+  test('keeps burst key stable across sustained bursts (>200 calls), hour boundaries, and retries', async () => {
+    setupCallStatusDb();
+
+    // 3 calls cross threshold at 10:59 -> burst key anchored on CA3.
+    jest.setSystemTime(Date.parse('2026-12-08T10:55:00.000Z'));
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA1' }) }, mockRes());
+    jest.setSystemTime(Date.parse('2026-12-08T10:57:00.000Z'));
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA2' }) }, mockRes());
+    expect(alertTwilioFailure).not.toHaveBeenCalled();
+
     jest.setSystemTime(Date.parse('2026-12-08T10:59:00.000Z'));
-    setupCallStatusDb({ recentNoAnswerDesc: burstAt1059 });
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA3' }) }, mockRes());
-
     expect(alertTwilioFailure).toHaveBeenCalledTimes(1);
     expect(alertTwilioFailure).toHaveBeenCalledWith(expect.objectContaining({
       errorMessage: '3 zero-duration inbound no-answer calls in 30m — check carrier or routing',
       dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA3',
     }));
 
-    // Webhook retry of CA3 still hands the same burst key to alertTwilioFailure
-    // so a released claim after a failed dispatch can recover.
+    // Webhook retry of CA3 still passes CA3 key so released claims recover.
     alertTwilioFailure.mockClear();
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA3' }) }, mockRes());
     expect(alertTwilioFailure).toHaveBeenCalledTimes(1);
@@ -161,46 +167,55 @@ describe('POST /call-status Twilio failure alert filter', () => {
       dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA3',
     }));
 
-    // CA4 arrives at 11:01 after CA1 (10:30) aged out of the 30m window: rolling count
-    // never dropped below 3 (CA2, CA3, CA4), so anchor stays CA3 (zero double ring).
+    // Sustained storm of 205 more calls crossing the hour boundary keeps activeBurstKey='CA3'.
     alertTwilioFailure.mockClear();
-    jest.setSystemTime(Date.parse('2026-12-08T11:01:00.000Z'));
-    setupCallStatusDb({
-      recentNoAnswerDesc: [
-        { twilio_call_sid: 'CA4', created_at: new Date('2026-12-08T11:01:00.000Z') },
-        ...burstAt1059,
-      ],
-    });
+    for (let i = 4; i <= 208; i += 1) {
+      jest.setSystemTime(Date.parse('2026-12-08T11:00:00.000Z') + i * 1000);
+      await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: `CA${i}` }) }, mockRes());
+    }
+    const lastCall = alertTwilioFailure.mock.calls[alertTwilioFailure.mock.calls.length - 1][0];
+    expect(lastCall.dedupeKey).toBe('twilio:voice:inbound:no-answer-burst:CA3');
+    expect(lastCall.errorMessage).toContain('200+ zero-duration inbound no-answer calls in 30m');
+  });
+
+  test('rearms with a fresh burst key when prior calls age below 3 before the next arrival (10:00, 10:20, 10:25 -> 10:31)', async () => {
+    setupCallStatusDb();
+
+    jest.setSystemTime(Date.parse('2026-12-08T10:00:00.000Z'));
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA1' }) }, mockRes());
+    jest.setSystemTime(Date.parse('2026-12-08T10:20:00.000Z'));
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA2' }) }, mockRes());
+    jest.setSystemTime(Date.parse('2026-12-08T10:25:00.000Z'));
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA3' }) }, mockRes());
+    expect(alertTwilioFailure).toHaveBeenCalledWith(expect.objectContaining({
+      dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA3',
+    }));
+
+    // At 10:31, CA1 (10:00) has expired so only 2 prior calls survive before CA4 arrives:
+    // the burst rearmed and CA4 opens a fresh burst key.
+    alertTwilioFailure.mockClear();
+    jest.setSystemTime(Date.parse('2026-12-08T10:31:00.000Z'));
     await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA4' }) }, mockRes());
-    expect(alertTwilioFailure).toHaveBeenCalledWith(expect.objectContaining({
-      errorMessage: '3 zero-duration inbound no-answer calls in 30m — check carrier or routing',
-      dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA3',
-    }));
-  });
-
-  test('rearms with a fresh burst key for a second burst in the same hour after the rolling count drops below 3', async () => {
-    const twoBurstsSameHour = [
-      { twilio_call_sid: 'CA6', created_at: new Date('2026-12-08T10:45:00.000Z') },
-      { twilio_call_sid: 'CA5', created_at: new Date('2026-12-08T10:44:00.000Z') },
-      { twilio_call_sid: 'CA4', created_at: new Date('2026-12-08T10:43:00.000Z') },
-      { twilio_call_sid: 'CA3', created_at: new Date('2026-12-08T10:02:00.000Z') },
-      { twilio_call_sid: 'CA2', created_at: new Date('2026-12-08T10:01:00.000Z') },
-      { twilio_call_sid: 'CA1', created_at: new Date('2026-12-08T10:00:00.000Z') },
-    ];
-    jest.setSystemTime(Date.parse('2026-12-08T10:45:00.000Z'));
-    setupCallStatusDb({ recentNoAnswerDesc: twoBurstsSameHour });
-
-    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA6' }) }, mockRes());
-
     expect(alertTwilioFailure).toHaveBeenCalledTimes(1);
     expect(alertTwilioFailure).toHaveBeenCalledWith(expect.objectContaining({
-      errorMessage: '3 zero-duration inbound no-answer calls in 30m — check carrier or routing',
-      dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA6',
+      dedupeKey: 'twilio:voice:inbound:no-answer-burst:CA4',
     }));
   });
 
-  test('fails open and alerts when the persisted burst-count DB query throws', async () => {
-    setupCallStatusDb({ burstQueryError: new Error('db connection timeout') });
+  test('does not count error-bearing no-answer callbacks toward the clean hang-up canary', async () => {
+    setupCallStatusDb();
+
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA_err1', ErrorCode: '13224' }) }, mockRes());
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA_err2', ErrorCode: '13224' }) }, mockRes());
+    expect(alertTwilioFailure).toHaveBeenCalledTimes(2);
+
+    alertTwilioFailure.mockClear();
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallSid: 'CA_clean1' }) }, mockRes());
+    expect(alertTwilioFailure).not.toHaveBeenCalled();
+  });
+
+  test('fails open and alerts when the persisted canary DB transaction throws', async () => {
+    setupCallStatusDb({ canaryError: new Error('db connection timeout') });
 
     await callStatusHandler({ body: baseInboundNoAnswer() }, mockRes());
 
