@@ -16592,6 +16592,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // acceptance text lives AFTER the invoice delivery below.)
     if (!billByInvoice && treatAsOneTime && (acceptSmsPhone || customerId)) {
       try {
+        if (treatAsOneTime) {
           const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '');
           const confirmedServiceLabel = confirmationServiceLabel(oneTimeList, estimate, acceptedOneTimeServiceLabel || primarySvc.label);
           if (bookingUrl && !acceptSmsPhone) {
@@ -16643,8 +16644,6 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 logger.info(`[estimate-accept] One-time booking SMS sent for estimate ${estimate.id} - ${primarySvc.label}`);
               }
             }
-          } else if (require('../services/estimate-multihour-sms').shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })) {
-            await require('../services/estimate-multihour-sms').sendMultiHourHoldSms({ estimate, customerId, firstName, serviceLabel: confirmedServiceLabel, acceptSmsPhone, contactDeclinesText, sendCustomerMessage, contactPhoneSmsTrust: require('../services/contact-notification-prefs').contactPhoneSmsTrust, logger });
           } else {
             const scheduledDate = dateOnly(confirmedAppointmentRow?.scheduled_date);
             const serviceDate = scheduledDate
@@ -16784,6 +16783,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               },
             });
           }
+        }
         // Annual prepay: the acceptance text is sent AFTER the invoice
         // delivery below (post-credit amount, delivery-confirmed).
         // Standard recurring accepts no longer send a separate acceptance SMS;
