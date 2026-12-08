@@ -5267,6 +5267,11 @@ function tetrinoScoutRequest(req) {
   return { tetrinoTarget: target, tetrinoCurrentObservations: observations, tetrinoPressure: pressure, grubTimingEvidence };
 }
 
+function confirmedChinchNymphsRequest(req) {
+  const raw = String(req.query?.confirmedChinchNymphs || '').trim().toLowerCase();
+  return raw === '1' || raw === 'true';
+}
+
 // GET /api/admin/dispatch/:lawnFastServiceId/lawn-fast/context
 // What the regular lawn Fast Complete sheet opens with (owner 2026-10-03: every
 // lawn visit type is eligible, recurring program visits first): the eligibility
@@ -5284,7 +5289,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
     const tetrinoScout = tetrinoScoutRequest(req);
     if (tetrinoScout === null) return res.status(400).json({ error: 'Check the May scouting fields and try again.', code: 'tetrino_scout_invalid' });
     // The new-sod holds go only to a sheet that sends `sodAware=1` (it understands `newSod`).
-    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(productIds ? { productIds } : {}), ...(tetrinoScout ? { tetrinoScout } : {}) });
+    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(productIds ? { productIds } : {}), ...(tetrinoScout ? { tetrinoScout } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason, code: ctx.reason });
     const { ok, ...body } = ctx;
     // /complete takes a lawn visit's stock below zero instead of refusing (the same rule), so the sheet lets a
@@ -5337,7 +5342,7 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
     const serviceId = await lawnFastRequestId(req, res);
     if (!serviceId) return;
     const productIds = lawnFastProductIds(req);
-    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(productIds ? { productIds } : {}) });
+    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!result.ok) {
       const status = TREATMENT_GUIDE_STATUS[result.reason] || recapStatusForReason(result.reason);
       return res.status(status).json({ error: result.reason, code: result.reason });

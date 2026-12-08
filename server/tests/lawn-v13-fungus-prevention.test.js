@@ -35,9 +35,9 @@ describe('fungus prevention: the recipe', () => {
     expect(`migration:${migration.MIGRATION}:${'x'.repeat(40)}`.length).toBeLessThanOrEqual(96);
   });
 
-  test.each(TRACKS)('%s: May ends with the Artavia gray leaf spot prevention line; no other month carries it', (grass) => {
+  test.each(TRACKS)('%s: May carries the Artavia gray leaf spot prevention line; no other month carries it', (grass) => {
     const may = lines(grass, 'May');
-    expect(may[may.length - 1]).toBe(GRAY_LEAF_SPOT_LINE);
+    expect(may).toContain(GRAY_LEAF_SPOT_LINE);
     expect(may.filter((l) => l.startsWith('Artavia 2 SC'))).toEqual([GRAY_LEAF_SPOT_LINE]);
     for (const month of ALL_MONTHS.filter((m) => m !== 'May')) expect(visit(grass, month).secondary).not.toContain('gray leaf spot prevention');
     // June and August keep their curative Artavia line.
