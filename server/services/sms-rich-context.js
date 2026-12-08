@@ -486,13 +486,14 @@ async function loadLeadScope(dbi, phoneSpec, activeLineNumber, cutoff, clock) {
     ...eligibleLeadCalls.map((c) => ContextAggregator.redactAccessCodes(`${c.call_summary || ''} ${c.transcription || ''}`.trim())),
     ...(emails.rawInboundHoldTexts || []),
   ].filter(Boolean);
+  const phoneSafeEstimates = rawEstimates.filter((e) => !e.customer_phone || phoneIdentityKey(e.customer_phone) === phoneSpec.identityKey);
   const [disputedEstIds, baseEstimates] = await Promise.all([
-    loadCompetingLeadEstimateIds(dbi, primaryLead, rawEstimates),
-    shapeEstimatesWithLinkability(dbi, rawEstimates, clock),
+    loadCompetingLeadEstimateIds(dbi, primaryLead, phoneSafeEstimates),
+    shapeEstimatesWithLinkability(dbi, phoneSafeEstimates, clock),
   ]);
   const shapedEstimates = baseEstimates.map((s, idx) => ({
     ...s,
-    ownedByPrimaryLead: isLeadEstimateExplicitlyOwned(rawEstimates[idx], primaryLead, disputedEstIds, phoneSpec),
+    ownedByPrimaryLead: isLeadEstimateExplicitlyOwned(phoneSafeEstimates[idx], primaryLead, disputedEstIds, phoneSpec),
   }));
   return {
     sms, leads, emails, estimates: shapedEstimates, paymentSentences: [], labelFactsText: '',
@@ -626,7 +627,7 @@ function buildOwnerContextNotes({ status, phoneRole, estimates, nextVisit, balan
 }
 
 function renderCanonicalOnetimeEstimateSentence(e) {
-  if (!e || !e.priceAllowed || !(Number(e.onetimeTotal) > 0)) return null;
+  if (!e || !e.priceAllowed || e.linkable === false || e.ownedByPrimaryLead === false || !(Number(e.onetimeTotal) > 0)) return null;
   const slugPart = e.slug ? ` ${e.slug}` : '';
   const svcPart = Array.isArray(e.services) && e.services.length ? ` for ${e.services.join(', ')}` : '';
   return `Your one-time estimate${slugPart}${svcPart} is $${Number(e.onetimeTotal).toFixed(2)}.`;
@@ -635,8 +636,10 @@ function renderCanonicalOnetimeEstimateSentence(e) {
 function formatEstimateLine(e) {
   let note = ' (historical — do NOT quote prices)';
   const canonical = renderCanonicalOnetimeEstimateSentence(e);
+  const verified = e.linkable !== false && e.ownedByPrimaryLead !== false;
   if (canonical) note = ` (quote ONLY by copying verbatim: "${canonical}")`;
-  else if (e.priceAllowed) note = ' (sent/viewed — quote prices only from BILLING sentences or send the quote link)';
+  else if (e.priceAllowed && verified) note = ' (sent/viewed — quote prices only from BILLING sentences or send the quote link)';
+  else if (e.priceAllowed) note = ' (HELD FOR STAFF REVIEW — do NOT quote prices)';
   else if (e.status === 'draft') note = ' (DRAFT — do NOT state any dollar price)';
   else if (e.status === 'expired') note = ' (EXPIRED — do NOT quote prices or send old link)';
   return `- ${e.slug || 'estimate'} [${e.status}] services=[${e.services.join(', ') || 'unspecified'}]${note}`;
@@ -723,6 +726,7 @@ async function buildRichSmsContext(opts = {}) {
 
   return {
     blocked: false, ambiguousSharedPhone: false, identity, activeLine, inboundText: latestInbound, recentInboundTexts, fullInboundTexts,
+    isInternationalPhone: Boolean(phoneSpec.isIntl),
     crossChannelHoldTexts: scope.crossChannelHoldTexts || [],
     hasUpcomingVisit: Boolean(scope.hasReschedulableVisit),
     hasRecentCompletedVisit: Boolean(scope.hasRecentCompletedVisit),

@@ -282,5 +282,21 @@ describe('sms-rich-actions', () => {
     expect(heldComplaint.suggestedActions).toEqual([
       expect.objectContaining({ kind: 'review_estimate', estimateId: 'e-pest' }),
     ]);
+
+    // Unverified (linkable=false) or unowned (ownedByPrimaryLead=false) one-time quotes MUST NOT be quotable in draft text
+    const { validateRichSmsDraft } = require('../services/sms-rich-drafter');
+    const heldPriceCheck = validateRichSmsDraft(
+      'Hi, this is Waves. Your one-time estimate EST-2026-9005 for General Pest Control is $185.00.',
+      customerCtx({ estimates: [{ id: 'e-held', slug: 'EST-2026-9005', status: 'sent', priceAllowed: true, linkable: false, onetimeTotal: 185, services: ['General Pest Control'] }] }),
+    );
+    expect(heldPriceCheck.ok).toBe(false);
+    expect(heldPriceCheck.violations).toContain('ungrounded_dollar_amount');
+
+    // International phones MUST NOT receive North-America-only composer_link chips (only staff review_estimate)
+    const intlActions = buildSuggestedActions(customerCtx({
+      isInternationalPhone: true,
+      estimates: [{ id: 'e-open', slug: 'EST-2026-9002', status: 'sent', priceAllowed: true, linkable: true, services: ['General Pest Control'] }],
+    }));
+    expect(intlActions.map((a) => a.kind)).toEqual(['review_estimate']);
   });
 });

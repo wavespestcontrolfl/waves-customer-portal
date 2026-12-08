@@ -55,13 +55,14 @@ function makeReviewEstimateAction(est, fallbackLabel, warning) {
 
 function canAuthorizeCustomerPhoneLink(ctx) {
   return ctx?.identity?.status === 'customer'
+    && !ctx.isInternationalPhone
     && ctx.identity.phoneRole !== 'service_contact'
     && ctx.phoneMatchesCustomerPhone !== false
     && !ctx.multiPropertyServiceContact;
 }
 
 function canLinkOpenEstimate(ctx, openEst) {
-  if (openEst.linkable === false) return false;
+  if (openEst.linkable === false || ctx?.isInternationalPhone) return false;
   if (ctx?.identity?.status === 'lead') {
     return Boolean(ctx.primaryLeadId) && openEst.ownedByPrimaryLead === true;
   }
@@ -93,7 +94,7 @@ function buildEstimateActions(ctx, mismatchWarning, explicitTarget = null, sensi
 }
 
 function buildLeadAssessmentAction(ctx, sensitiveHold) {
-  if (sensitiveHold || ctx?.identity?.status !== 'lead' || !ctx.primaryLeadId) return null;
+  if (sensitiveHold || ctx?.isInternationalPhone || ctx?.identity?.status !== 'lead' || !ctx.primaryLeadId) return null;
   if (!featureGates.leadInspectionLinkLive()) return null;
   const estimates = Array.isArray(ctx?.estimates) ? ctx.estimates : [];
   const hasActiveEstimate = ctx.hasAnyActiveLeadEstimate === true || estimates.some((e) => e && (e.status === 'draft' || e.priceAllowed === true));
