@@ -2118,7 +2118,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // estimate; dropping it lands on the lot fallback → LOW → review
     // (GH codex P1 on 5b23b152d). An uncapped estimate is lot-independent
     // and forwards regardless.
-    const parcelCapStale = trustedTurf.turfCappedToParcel === true
+    const parcelCapStale = (trustedTurf.turfCappedToParcel === true || trustedTurf.turfMethod === 'manatee_aerial_pixel')
       && Number(trustedTurf.lotSqFt) > 0
       && Math.abs(Number(lot) - Number(trustedTurf.lotSqFt)) > 1;
     // A flagged condo profile's vision turf measures the SHARED
@@ -2134,6 +2134,9 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       engineInput.estimatedTurfSf = num(trustedTurf.estimatedTurfSf);
       if (trustedTurf.turfSource) engineInput.turfSource = trustedTurf.turfSource;
       if (trustedTurf.turfCappedToParcel === true) engineInput.turfCappedToParcel = true;
+      if (trustedTurf.turfMethod === 'manatee_aerial_pixel' && Number(trustedTurf.pixelTurf?.stripSf) > 0) {
+        engineInput.pixelTurfStripSf = Number(trustedTurf.pixelTurf.stripSf);
+      }
     }
     if (num(trustedTurf.countyTurfPriorSf) !== undefined) engineInput.countyTurfPriorSf = num(trustedTurf.countyTurfPriorSf);
     // The county-derived ceiling clamps a vision estimate that exceeds the

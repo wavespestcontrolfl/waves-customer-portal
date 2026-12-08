@@ -16,6 +16,8 @@ const {
   reapplyStoredManateePixelTurf,
 } = require('../services/property-lookup/manatee-pixel-turf');
 const model = require('../services/property-lookup/manatee-turf-model.json');
+const { calculatePropertyProfile } = require('../services/pricing-engine/property-calculator');
+const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
 const { manateePixelTurfShadowLive, manateePixelTurfLive } = require('../config/feature-gates');
 
 // Synthetic 100 ft x 100 ft Manatee parcel (non-customer public benchmark coord near Parrish)
@@ -375,12 +377,69 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
 
       // Cache-hit parity: reapplyStoredManateePixelTurf restores pixel turf onto rebuilt enriched
       const cachedHit = {
-        propertyRecord: { _pixelTurf: liveResult.propertyRecord._pixelTurf },
-        enriched: { estimatedTurfSf: 13000, turfSource: 'vision', countyTurfCeilingSf: 9500 },
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurf: liveResult.propertyRecord._pixelTurf,
+        },
+        enriched: {
+          isCommercial: false,
+          propertyType: 'Single Family',
+          yearBuilt: 2018,
+          estimatedTurfSf: 13000,
+          turfSource: 'vision',
+          countyTurfCeilingSf: 9500,
+        },
       };
       expect(reapplyStoredManateePixelTurf(cachedHit)).toBe(true);
       expect(cachedHit.enriched.estimatedTurfSf).toBe(8200);
       expect(cachedHit.enriched.countyTurfCeilingSf).toBe(10000);
+
+      // Refuses cached _pixelTurf when verified override changed property to Condo / unitScopedLookup
+      const condoOverrideHit = {
+        propertyRecord: {
+          _parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+          _pixelTurf: liveResult.propertyRecord._pixelTurf,
+        },
+        enriched: {
+          isCommercial: false,
+          propertyType: 'Condo',
+          unitScopedLookup: true,
+          yearBuilt: 2018,
+          estimatedTurfSf: 0,
+          turfSource: 'none',
+        },
+      };
+      expect(reapplyStoredManateePixelTurf(condoOverrideHit)).toBe(false);
+      expect(condoOverrideHit.enriched.estimatedTurfSf).toBe(0);
+
+      // Pricing-engine integration: curb-strip allowance prevents in-lot heuristic from clamping valid strip
+      const calcProfile = calculatePropertyProfile({
+        lotSqFt: 8000,
+        homeSqFt: 2000,
+        stories: 1,
+        estimatedTurfSf: 6100,
+        turfSource: 'vision',
+        countyTurfCeilingSf: 6200, // 5200 in-lot + 1000 accepted curb strip
+        pixelTurfStripSf: 1000,
+      });
+      expect(calcProfile.lawnSqFt).toBe(6100);
+      expect(calcProfile.turfBasis).toBe('estimatedTurfSf');
+
+      // End-to-end generateEstimate preserves 6,100 sq ft (in-lot + curb strip) without clamping
+      const est = generateEstimate({
+        category: 'RESIDENTIAL',
+        lotSqFt: 8000,
+        homeSqFt: 2000,
+        stories: 1,
+        estimatedTurfSf: 6100,
+        turfSource: 'vision',
+        countyTurfCeilingSf: 6200,
+        pixelTurfStripSf: 1000,
+        services: { lawn: { tier: 'enhanced', track: 'st_augustine' } },
+      });
+      const lawnLine = (est.lineItems || []).find((l) => l.service === 'lawn_care');
+      expect(lawnLine).toBeTruthy();
+      expect(lawnLine.lawnSqFt).toBe(6100);
 
       // Honors countyTurfCeilingSf === 0 (rejects any positive in-lot turf)
       const zeroCeilingResult = {

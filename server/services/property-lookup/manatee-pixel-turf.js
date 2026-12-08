@@ -444,6 +444,9 @@ function reapplyStoredManateePixelTurf(lookupResult) {
     if (!stored || !enriched || enriched.measuredTurfSf != null || enriched.turfObservation === 'unobservable') {
       return false;
     }
+    if (!checkEligibility({ parcel: lookupResult.propertyRecord._parcel, enriched }).ok) {
+      return false;
+    }
     if (!passesLiveSanityGuards({ status: 'ok', pixelInLotSf: stored.inLotSf, pixelTotalSf: stored.totalSf }, enriched)) {
       return false;
     }

@@ -6331,6 +6331,9 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     countyTurfCeilingSf: countyCeilingStillValid(p, { homeSqFt, lotSqFt, stories })
       ? p.countyTurfCeilingSf
       : null,
+    pixelTurfStripSf: p.turfMethod === 'manatee_aerial_pixel' && Number(p.pixelTurf?.stripSf) > 0
+      ? Number(p.pixelTurf.stripSf)
+      : undefined,
     turfCappedToParcel: p.turfCappedToParcel === true,
     imperviousSurfacePercent: p.imperviousSurfacePercent,
     imperviosSurfacePercent: p.imperviosSurfacePercent,
