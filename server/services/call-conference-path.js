@@ -42,7 +42,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { toE164 } = require('../utils/phone');
 const featureGates = require('../config/feature-gates');
-const { staffForwardInternalCallerId } = require('./staff-forward-caller-id');
+const { staffForwardInternalCallerId, isTwilioCallerIdRefusal } = require('./staff-forward-caller-id');
 
 const WEBHOOK_BASE = '/api/webhooks/twilio';
 const TERMINAL_LEG_STATUSES = new Set(['completed', 'busy', 'no-answer', 'failed', 'canceled']);
@@ -176,6 +176,7 @@ async function claimStart(callSid, { legCount, ringTimeoutSec }) {
 async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wavesLine, callToken }) {
   const api = client();
   const internalCallerId = staffForwardInternalCallerId();
+  let hasAmbiguous = false;
   const placed = await Promise.all(numbers.map(async (to, index) => {
     const params = {
       to,
@@ -190,8 +191,9 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
       let call = null;
       if (internalCallerId) {
         call = await api.calls.create({ ...params, from: internalCallerId }).catch((err) => {
-          // Only a definitive 4xx refusal falls back; an ambiguous network error may have placed the call already.
-          if (!(err?.status >= 400 && err?.status < 500)) throw err;
+          // Only fall back when Twilio explicitly refuses the From caller ID (21210/21212);
+          // never retry 429 throttling, unrelated 4xx, or ambiguous 5xx/network errors.
+          if (!isTwilioCallerIdRefusal(err)) throw err;
           logger.warn(`[conference] internal caller ID refused for leg ${index} (${errorCode(err)}); falling back to caller passthrough`);
           return null;
         });
@@ -199,7 +201,7 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
       if (!call && callToken && callerFrom) {
         call = await api.calls.create({ ...params, from: callerFrom, callToken }).catch((err) => {
           // Only an API refusal falls back; a network error may have placed the call already.
-          if (!(err?.status >= 400 && err?.status < 500)) throw err;
+          if (!(err?.status >= 400 && err?.status < 500) || err?.status === 429) throw err;
           logger.warn(`[conference] caller-ID passthrough refused for leg ${index} (${errorCode(err)}); ringing from the Waves line`);
           return null;
         });
@@ -216,12 +218,16 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
       }
       return call.sid;
     } catch (err) {
-      logger.error(`[conference] staff leg ${index} not placed for ${masked(callSid)} (${errorCode(err)})`);
+      const confirmedFailure = err?.status >= 400 && err?.status < 500;
+      if (!confirmedFailure) hasAmbiguous = true;
+      logger.error(`[conference] staff leg ${index} ${confirmedFailure ? 'not placed' : 'outcome unknown'} for ${masked(callSid)} (${errorCode(err)})`);
       await stampLeg(callSid, index, { status: 'failed' }).catch(() => {});
       return null;
     }
   }));
-  return placed.filter(Boolean);
+  const result = placed.filter(Boolean);
+  Object.defineProperty(result, 'ambiguous', { value: hasAmbiguous, enumerable: false });
+  return result;
 }
 
 // { won, first }: first = this request took the claim; a redelivered accept of the winner is won, not first.

@@ -75,16 +75,36 @@ function fakeTwilio() {
   return created;
 }
 
-function primeSimpleDb({ firstRow = { status: 'in-progress', metadata: { conference_path: { legs: { 0: {}, 1: {} } } } } } = {}) {
-  const chain = {
-    where: jest.fn(() => chain),
-    whereRaw: jest.fn(() => chain),
-    first: jest.fn(async () => firstRow),
-    update: jest.fn(async () => 1),
+function primeSimpleDb({ firstRow = { status: 'in-progress', metadata: { conference_path: { legs: { 0: {}, 1: {} } } } }, webhookRows = new Map() } = {}) {
+  const makeChain = (table) => {
+    let whereArg = null;
+    const chain = {
+      where: jest.fn((a, b) => { whereArg = b === undefined ? a : { [a]: b }; return chain; }),
+      whereRaw: jest.fn(() => chain),
+      first: jest.fn(async () => {
+        if (table === 'inbound_webhook_events') {
+          const sid = whereArg?.twilio_sid;
+          return sid && webhookRows.has(sid) ? { channel: webhookRows.get(sid) } : null;
+        }
+        return firstRow;
+      }),
+      insert: jest.fn((row) => ({
+        onConflict: jest.fn(() => ({
+          ignore: jest.fn(async () => {
+            if (table === 'inbound_webhook_events' && row?.twilio_sid && !webhookRows.has(row.twilio_sid)) {
+              webhookRows.set(row.twilio_sid, row.channel);
+            }
+            return [];
+          }),
+        })),
+      })),
+      update: jest.fn(async () => 1),
+    };
+    return chain;
   };
-  db.mockImplementation(() => chain);
+  db.mockImplementation((table) => makeChain(table));
   db.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
-  return chain;
+  return { webhookRows };
 }
 
 beforeEach(() => {
@@ -122,9 +142,9 @@ describe('staffForwardInternalCallerId resolver + gate reader', () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
-  test('NEVER falls back to customer-facing mainLine 5749 or registered lines; logs error and fails open', () => {
+  test('NEVER falls back to customer-facing mainLine 5749, invalid NANP, or registered lines; logs error and fails open', () => {
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
-    for (const bad of [undefined, '', '9415550199', TWILIO_NUMBERS.mainLine.number, TWILIO_NUMBERS.locations.bradenton.number, TWILIO_NUMBERS.fieldTech[0].number]) {
+    for (const bad of [undefined, '', '9415550199', '+11005551234', '+10115551234', TWILIO_NUMBERS.mainLine.number, TWILIO_NUMBERS.locations.bradenton.number, TWILIO_NUMBERS.fieldTech[0].number]) {
       jest.clearAllMocks();
       if (bad === undefined) delete process.env.INTERNAL_ALERT_CALLER_ID;
       else process.env.INTERNAL_ALERT_CALLER_ID = bad;
@@ -232,7 +252,7 @@ describe('conference placeStaffLegs + warm-transfer placeTransferCall', () => {
     expect(created[0].callToken).toBe('tok-abc');
   });
 
-  test('placeStaffLegs retries with caller passthrough on definitive 4xx refusal of internal caller ID, never on 5xx/network error', async () => {
+  test('placeStaffLegs retries only on Twilio From refusals (21210/21212), never on 429 or socket reset, and marks socket reset ambiguous', async () => {
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
     primeSimpleDb();
@@ -251,12 +271,31 @@ describe('conference placeStaffLegs + warm-transfer placeTransferCall', () => {
     });
 
     expect(placed).toEqual([LEG0]);
+    expect(placed.ambiguous).toBe(false);
     expect(created).toHaveLength(2);
     expect(created[0].from).toBe(INTERNAL_LINE);
     expect(created[1].from).toBe('+19415550100');
     expect(created[1].callToken).toBe('tok-abc');
 
-    // Ambiguous network error must NOT retry (prevents double-ring).
+    // HTTP 429 throttling must NOT trigger a fallback call, and is a confirmed non-placement (not ambiguous).
+    const created429 = fakeTwilio();
+    mockTw.api.calls.create.mockImplementationOnce(async (p) => {
+      created429.push(p);
+      throw Object.assign(new Error('Too Many Requests'), { status: 429, code: 20429 });
+    });
+    const placed429 = await cp.placeStaffLegs({
+      callSid: SID,
+      numbers: ['+19415550001'],
+      ringTimeoutSec: 25,
+      callerFrom: '+19415550100',
+      wavesLine: '+19412972606',
+      callToken: 'tok-abc',
+    });
+    expect(placed429).toEqual([]);
+    expect(placed429.ambiguous).toBe(false);
+    expect(created429).toHaveLength(1);
+
+    // Ambiguous network error must NOT retry and must mark result ambiguous so /conference-enter avoids double-ringing.
     const createdNet = fakeTwilio();
     mockTw.api.calls.create.mockImplementationOnce(async (p) => {
       createdNet.push(p);
@@ -271,16 +310,45 @@ describe('conference placeStaffLegs + warm-transfer placeTransferCall', () => {
       callToken: 'tok-abc',
     });
     expect(placedNet).toEqual([]);
+    expect(placedNet.ambiguous).toBe(true);
     expect(createdNet).toHaveLength(1);
   });
 
-  test('placeTransferCall uses dedicated internal line when gate is on and falls back to Waves line on 4xx refusal', async () => {
+  test('/conference-enter keeps caller in Conference on ambiguous socket reset instead of double-ringing classic Dial', async () => {
+    const prevConfGate = process.env.GATE_CALL_CONFERENCE_PATH;
+    const prevFwd = process.env.WAVES_FALLBACK_FORWARD_NUMBERS;
+    process.env.GATE_CALL_CONFERENCE_PATH = 'true';
+    process.env.WAVES_FALLBACK_FORWARD_NUMBERS = '+19415550001';
+    process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
+    process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
+    primeSimpleDb();
+    fakeTwilio();
+    mockTw.api.calls.create.mockRejectedValueOnce(Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }));
+    const backstopSpy = jest.spyOn(cp, 'scheduleNoAnswerBackstop').mockImplementation(() => null);
+    try {
+      const layer = voiceRouter.stack.find((l) => l.route && l.route.path === '/conference-enter');
+      const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+      const res = { body: null, type: jest.fn(() => res), send: jest.fn((b) => { res.body = b; return res; }) };
+      await handler({ query: { ring: '25' }, body: { CallSid: SID, From: '+19415550100', To: '+19412972606' } }, res);
+      expect(res.body).toContain('<Conference');
+      expect(res.body).not.toContain('<Number');
+      expect(backstopSpy).toHaveBeenCalledWith(SID, 25);
+    } finally {
+      backstopSpy.mockRestore();
+      if (prevConfGate === undefined) delete process.env.GATE_CALL_CONFERENCE_PATH;
+      else process.env.GATE_CALL_CONFERENCE_PATH = prevConfGate;
+      if (prevFwd === undefined) delete process.env.WAVES_FALLBACK_FORWARD_NUMBERS;
+      else process.env.WAVES_FALLBACK_FORWARD_NUMBERS = prevFwd;
+    }
+  });
+
+  test('placeTransferCall uses dedicated internal line, falls back only on 21210/21212, and never retries 429', async () => {
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
     process.env.CALL_TRANSFER_TO = '+19415550001';
-    const chain = primeSimpleDb({ firstRow: { to_phone: '+19412972606' } });
+    primeSimpleDb({ firstRow: { to_phone: '+19412972606' } });
     // decide() runs db.transaction — stub transaction to return a clean transfer_placed outcome
-    db.transaction = jest.fn(async (fn) => fn(Object.assign(jest.fn(() => chain), { raw: db.raw })));
+    db.transaction = jest.fn(async (fn) => fn(Object.assign((t) => db(t), { raw: db.raw })));
     const created = fakeTwilio();
 
     const outcome = await callHold._test.placeTransferCall(SID, 1);
@@ -297,6 +365,16 @@ describe('conference placeStaffLegs + warm-transfer placeTransferCall', () => {
     expect(createdRetry).toHaveLength(2);
     expect(createdRetry[0].from).toBe(INTERNAL_LINE);
     expect(createdRetry[1].from).toBe('+19412972606');
+
+    // HTTP 429 must NOT trigger a fallback call.
+    const created429 = fakeTwilio();
+    mockTw.api.calls.create.mockImplementationOnce(async (p) => {
+      created429.push(p);
+      throw Object.assign(new Error('Too Many Requests'), { status: 429, code: 20429 });
+    });
+    const outcome429 = await callHold._test.placeTransferCall(SID, 3);
+    expect(outcome429).toBe('failed');
+    expect(created429).toHaveLength(1);
   });
 });
 
@@ -317,9 +395,10 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
   }
 
   test('passes through when gate is off or To is any other Waves line', async () => {
+    primeSimpleDb({ firstRow: null });
     const next = jest.fn();
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
-    rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, CallSid: SID } }, makeRes(), next);
+    await rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, CallSid: SID } }, makeRes(), next);
     expect(next).toHaveBeenCalledTimes(1);
 
     next.mockClear();
@@ -328,7 +407,7 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
 
     next.mockClear();
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
-    rejectInternalForwardCallback({ method: 'POST', body: { To: TWILIO_NUMBERS.mainLine.number, CallSid: SID } }, makeRes(), next);
+    await rejectInternalForwardCallback({ method: 'POST', body: { To: TWILIO_NUMBERS.mainLine.number, CallSid: SID } }, makeRes(), next);
     expect(next).toHaveBeenCalledTimes(1);
 
     next.mockClear();
@@ -337,6 +416,7 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
   });
 
   test('outbound /call-status (or callLogId query) is never skipped', async () => {
+    primeSimpleDb({ firstRow: null });
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
     for (const req of [
@@ -350,12 +430,13 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
     }
   });
 
-  test('preserves /voice rejection across /call-status even if the gate flips off mid-call', async () => {
+  test('persists /voice rejection across restart + gate rollback for both redelivered /voice and delayed /call-status', async () => {
+    const { webhookRows } = primeSimpleDb({ firstRow: null });
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
     const voiceRes = makeRes();
     const voiceNext = jest.fn();
-    rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', Direction: 'inbound', CallSid: SID } }, voiceRes, voiceNext);
+    await rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', Direction: 'inbound', CallSid: SID } }, voiceRes, voiceNext);
     expect(voiceNext).not.toHaveBeenCalled();
     expect(voiceRes.contentType).toBe('text/xml');
     expect(voiceRes.body).toContain('<Say voice="Polly.Joanna-Neural">');
@@ -363,15 +444,26 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
     expect(voiceRes.body).toContain('Waves Admin app');
     expect(voiceRes.body).toContain('<Hangup/>');
     expect(voiceRes.body).not.toContain('<Dial');
+    expect(webhookRows.get(SID)).toBe('voice_internal');
 
-    // Flip gate OFF before /call-status lands: CallSid was rejected at /voice so it must still skip.
+    // Simulate server restart (empty in-memory map) AND gate rollback (gate OFF).
+    rejectedInternalForwardSids.clear();
     delete process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID;
+
+    // Redelivered /voice still rejects instead of ringing staff.
+    const retryVoiceRes = makeRes();
+    const retryVoiceNext = jest.fn();
+    await rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', Direction: 'inbound', CallSid: SID } }, retryVoiceRes, retryVoiceNext);
+    expect(retryVoiceNext).not.toHaveBeenCalled();
+    expect(retryVoiceRes.body).toContain('<Hangup/>');
+
+    // Clear in-memory map again and verify delayed /call-status still skips with 200 (no call_log, no touchpoint).
+    rejectedInternalForwardSids.clear();
     const statusRes = makeRes();
     const statusNext = jest.fn();
     await skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', Direction: 'inbound', CallStatus: 'completed', CallDuration: '5', CallSid: SID }, query: {} }, statusRes, statusNext);
     expect(statusNext).not.toHaveBeenCalled();
     expect(statusRes.statusCode).toBe(200);
-    expect(db).not.toHaveBeenCalled();
     expect(recordTouchpoint).not.toHaveBeenCalled();
   });
 
@@ -384,6 +476,12 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
     const settleNext = jest.fn();
     await skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: SID }, query: {} }, makeRes(), settleNext);
     expect(settleNext).toHaveBeenCalledTimes(1);
+
+    // Persisted 'voice' admission before flip also lets redelivered /voice pass through.
+    primeSimpleDb({ firstRow: { id: 'existing-row' }, webhookRows: new Map([[SID, 'voice']]) });
+    const admittedVoiceNext = jest.fn();
+    await rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: SID } }, makeRes(), admittedVoiceNext);
+    expect(admittedVoiceNext).toHaveBeenCalledTimes(1);
 
     // No existing row (e.g. post-restart after /voice rejected it) -> ack 200 and skip.
     primeSimpleDb({ firstRow: null });

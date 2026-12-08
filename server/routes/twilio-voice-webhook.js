@@ -4872,7 +4872,7 @@ router.post('/conference-enter', async (req, res) => {
       wavesLine: toE164(To),
       callToken: req.body?.CallToken || stashedToken,
     });
-    if (!placed.length) {
+    if (!placed.length && !placed.ambiguous) {
       await conferencePath.updateState(CallSid, [[['fallback'], 'classic_ring']]).catch(() => {});
       throw Object.assign(new Error('no leg'), { code: 'no_leg_placed' });
     }

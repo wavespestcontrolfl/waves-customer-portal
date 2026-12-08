@@ -104,7 +104,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const { toE164, isValidNanpNumber } = require('../utils/phone');
-const { staffForwardInternalCallerId } = require('./staff-forward-caller-id');
+const { staffForwardInternalCallerId, isTwilioCallerIdRefusal } = require('./staff-forward-caller-id');
 const conferencePath = require('./call-conference-path');
 const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
 // The card pause pauses this recording too (see THE CARD PAUSE above). Its rule for the Twilio answers a resume retry
@@ -978,7 +978,7 @@ async function placeTransferCall(callSid, n) {
     if (!to) throw Object.assign(new Error('no number'), { code: 'no_number' });
     if (internalCallerId) {
       placed = await client().calls.create({ ...baseParams, from: internalCallerId }).catch((err) => {
-        if (!(err?.status >= 400 && err?.status < 500)) throw err;
+        if (!isTwilioCallerIdRefusal(err)) throw err;
         logger.warn(`[call-hold] internal caller ID refused for transfer ${masked(callSid)} (${errorCode(err)}); retrying with Waves line`);
         return null;
       });
