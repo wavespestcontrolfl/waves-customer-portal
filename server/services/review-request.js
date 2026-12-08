@@ -1175,10 +1175,8 @@ const PAYMENT_FAILED_RECHECK_MS = 15 * 60000;
 async function paymentFailedDeferUntil(seq) {
   if (!seq?.customer_id || seq.started_by !== "post_service" || Number(seq.touches_sent || 0) !== 0 || seq.customer_requested) return null;
   if (Date.now() - new Date(seq.started_at || 0).getTime() > PAYMENT_FAILED_DEFER_WINDOW_MS) return null;
-  const Drafter = require("./review-ask-drafter");
-  if (typeof Drafter.recentUnpaidPaymentFailureFriction !== "function") return null;
   const cutoff = new Date(Date.now() - PAYMENT_FAILED_DEFER_WINDOW_MS);
-  const hit = await Drafter.recentUnpaidPaymentFailureFriction(seq.customer_id, cutoff);
+  const hit = await require("./review-ask-drafter").recentUnpaidPaymentFailureFriction(seq.customer_id, cutoff);
   return hit ? new Date(Date.now() + PAYMENT_FAILED_RECHECK_MS) : null;
 }
 
