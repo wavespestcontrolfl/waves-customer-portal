@@ -16,10 +16,10 @@
 const defaultDb = require('../models/db');
 const { markInboundSmsRead: defaultMarkInboundSmsRead } = require('./inbound-sms-read');
 const { loadPendingSmsConversations: defaultLoadPendingSmsConversations } = require('./sms-pending-conversations');
+const { phoneIdentityKey } = require('../utils/phone');
 const {
   canonicalSmsLegacyLinkSql,
   canonicalSmsAddressProjectionSql,
-  phoneIdentityKey,
 } = require('./sms-response-policy');
 
 const INBOX_NEEDS_REPLY_WINDOW_DAYS = 14;
@@ -187,39 +187,44 @@ function parseMeta(raw) {
 }
 
 async function clearPeerPinBefore(db, convIds, peerKey, started) {
-  const rows = await db('conversations').whereIn('id', convIds).select('id', 'metadata');
-  for (const row of rows) {
-    const meta = parseMeta(row.metadata);
-    const entry = meta.inbox_peer_triage?.[peerKey];
-    if (!entry?.pinnedAt || new Date(entry.pinnedAt) > started) continue;
-    const nextMeta = {
-      ...meta,
-      inbox_peer_triage: { ...meta.inbox_peer_triage, [peerKey]: { ...entry, pinnedAt: null } },
-    };
-    await db('conversations').where({ id: row.id }).update({ metadata: JSON.stringify(nextMeta), updated_at: new Date() });
-  }
+  await db('conversations')
+    .whereIn('id', convIds)
+    .whereRaw("jsonb_typeof(metadata->'inbox_peer_triage'->?) = 'object'", [peerKey])
+    .whereRaw("NULLIF(metadata->'inbox_peer_triage'->?->>'pinnedAt', '') IS NOT NULL", [peerKey])
+    .whereRaw("(metadata->'inbox_peer_triage'->?->>'pinnedAt')::timestamptz <= ?", [peerKey, started])
+    .update({
+      metadata: db.raw(
+        "jsonb_set(metadata, ARRAY['inbox_peer_triage', ?::text, 'pinnedAt'], 'null'::jsonb, true)",
+        [peerKey],
+      ),
+      updated_at: new Date(),
+    });
 }
 
 async function updatePeerTriageMetadata(db, convIds, peerKey, action, boundary, now, actorId) {
-  const rows = await db('conversations').whereIn('id', convIds).where('channel', 'sms').select('id', 'metadata');
-  for (const row of rows) {
-    const meta = parseMeta(row.metadata);
-    const existing = meta.inbox_peer_triage?.[peerKey] || {};
-    let nextEntry;
-    if (action === 'done') {
-      nextEntry = { handledAt: boundary.toISOString(), handledBy: actorId, pinnedAt: null };
-    } else if (action === 'pin') {
-      nextEntry = { ...existing, pinnedAt: now.toISOString(), handledAt: null };
-    } else {
-      nextEntry = { ...existing, pinnedAt: null };
-    }
-    const nextMeta = {
-      ...meta,
-      inbox_peer_triage: { ...(meta.inbox_peer_triage || {}), [peerKey]: nextEntry },
-    };
-    const patch = { metadata: JSON.stringify(nextMeta), updated_at: now };
-    await db('conversations').where({ id: row.id }).update(patch);
+  let entryExpr;
+  if (action === 'done') {
+    const entry = JSON.stringify({ handledAt: boundary.toISOString(), handledBy: actorId, pinnedAt: null });
+    entryExpr = db.raw(
+      "jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{inbox_peer_triage}', COALESCE(metadata->'inbox_peer_triage', '{}'::jsonb), true), ARRAY['inbox_peer_triage', ?::text], ?::jsonb, true)",
+      [peerKey, entry],
+    );
+  } else if (action === 'pin') {
+    const patch = JSON.stringify({ pinnedAt: now.toISOString(), handledAt: null });
+    entryExpr = db.raw(
+      "jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{inbox_peer_triage}', COALESCE(metadata->'inbox_peer_triage', '{}'::jsonb), true), ARRAY['inbox_peer_triage', ?::text], COALESCE(metadata->'inbox_peer_triage'->?, '{}'::jsonb) || ?::jsonb, true)",
+      [peerKey, peerKey, patch],
+    );
+  } else {
+    entryExpr = db.raw(
+      "jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{inbox_peer_triage}', COALESCE(metadata->'inbox_peer_triage', '{}'::jsonb), true), ARRAY['inbox_peer_triage', ?::text], COALESCE(metadata->'inbox_peer_triage'->?, '{}'::jsonb) || '{\"pinnedAt\":null}'::jsonb, true)",
+      [peerKey, peerKey],
+    );
   }
+  await db('conversations')
+    .whereIn('id', convIds)
+    .where('channel', 'sms')
+    .update({ metadata: entryExpr, updated_at: now });
 }
 
 function buildTriagePatch(action, handledBoundary, now, actorId) {
@@ -342,16 +347,31 @@ async function loadNeedsReplyTargets({
     });
   if (customerId) pinnedQuery = pinnedQuery.where('customer_id', customerId);
   const pinnedRows = await pinnedQuery.select('id', 'inbox_pinned_at', 'inbox_handled_at', 'metadata');
-  const pinnedConvIds = pinnedRows
-    .filter((r) => hasActivePinOnConversation(r))
-    .map((r) => r.id);
-  for (const id of pinnedConvIds) activeIds.add(id);
+  const pinnedTargets = collectActivePinTargets(pinnedRows);
+  for (const t of pinnedTargets) activeIds.add(t.convId);
 
   return {
     conversationIds: [...activeIds],
     pendingMessageIds,
-    pinnedConvIds,
+    pinnedTargets,
   };
+}
+
+function collectActivePinTargets(rows) {
+  const targets = [];
+  for (const row of rows) {
+    if (row.inbox_pinned_at && (!row.inbox_handled_at || new Date(row.inbox_pinned_at) > new Date(row.inbox_handled_at))) {
+      targets.push({ convId: row.id, peerKey: null });
+    }
+    const peerMap = parseMeta(row.metadata).inbox_peer_triage;
+    if (!peerMap || typeof peerMap !== 'object') continue;
+    for (const [peerKey, entry] of Object.entries(peerMap)) {
+      if (entry?.pinnedAt && (!entry.handledAt || new Date(entry.pinnedAt) > new Date(entry.handledAt))) {
+        targets.push({ convId: row.id, peerKey });
+      }
+    }
+  }
+  return targets;
 }
 
 async function loadNeedsReplyConversationIds(opts = {}) {
@@ -359,13 +379,11 @@ async function loadNeedsReplyConversationIds(opts = {}) {
   return conversationIds;
 }
 
-function hasActivePinOnConversation(row) {
-  if (row.inbox_pinned_at && (!row.inbox_handled_at || new Date(row.inbox_pinned_at) > new Date(row.inbox_handled_at))) {
-    return true;
-  }
-  const peerMap = parseMeta(row.metadata).inbox_peer_triage;
-  if (!peerMap || typeof peerMap !== 'object') return false;
-  return Object.values(peerMap).some((e) => e?.pinnedAt && (!e.handledAt || new Date(e.pinnedAt) > new Date(e.handledAt)));
+function rowMatchesPeerTarget(row, target) {
+  if (String(row.conversation_id) !== String(target.convId)) return false;
+  if (!target.peerKey) return true;
+  const contact = row.effective_contact_phone || row.contact_phone || row.customer_phone || '';
+  return phoneIdentityKey(contact) === target.peerKey;
 }
 
 function triageFieldsForMessage(row, peerKey = '') {
@@ -414,7 +432,7 @@ async function loadPage1NeedsReplyPileRows({
 } = {}) {
   if (!isPage1PlainInbox || !filtered || isTechnician) return [];
   try {
-    const { pendingMessageIds, pinnedConvIds } = await loadNeedsReplyTargets({ excludePhones, customerId: null });
+    const { pendingMessageIds, pinnedTargets } = await loadNeedsReplyTargets({ excludePhones, customerId: null });
     const loadedMsgIds = new Set(pageRows.map((r) => String(r.id)));
     const extra = [];
 
@@ -428,18 +446,16 @@ async function loadPage1NeedsReplyPileRows({
       appendUniqueRows(extra, pendingRows, loadedMsgIds);
     }
 
-    const loadedConvIds = new Set([...pageRows, ...extra].map((r) => String(r.conversation_id)));
-    const missingPinnedConvIds = pinnedConvIds.filter((id) => !loadedConvIds.has(String(id)));
-    if (missingPinnedConvIds.length) {
-      const pinnedRows = await filtered.clone()
-        .clearOrder()
-        .distinctOn('messages.conversation_id')
-        .whereIn('messages.conversation_id', missingPinnedConvIds)
-        .orderBy('messages.conversation_id', 'asc')
-        .orderBy('messages.created_at', 'desc')
-        .orderBy('messages.id', 'desc')
-        .limit(100);
-      appendUniqueRows(extra, pinnedRows, loadedMsgIds);
+    const projection = canonicalSmsAddressProjectionSql({
+      messageAlias: 'messages', conversationAlias: 'conversations', customerAlias: 'customers', legacyAlias: 'sms_response',
+    });
+    const combined = () => [...pageRows, ...extra];
+    for (const target of pinnedTargets.slice(0, 50)) {
+      if (combined().some((r) => rowMatchesPeerTarget(r, target))) continue;
+      let q = filtered.clone().clearOrder().where('messages.conversation_id', target.convId);
+      if (target.peerKey) q = q.whereRaw(`${projection.peerSql} = ?`, [target.peerKey]);
+      const rep = await q.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc').first();
+      if (rep) appendUniqueRows(extra, [rep], loadedMsgIds);
     }
 
     return extra;

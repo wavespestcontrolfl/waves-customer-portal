@@ -16,9 +16,11 @@ function makeMockDb({ updateSink = [], convRows = [], pinnedIds = [] } = {}) {
       where: jest.fn(() => chain),
       whereNotNull: jest.fn(() => chain),
       whereNull: jest.fn(() => chain),
+      whereRaw: jest.fn(() => chain),
       orWhereRaw: jest.fn(() => chain),
       leftJoin: jest.fn(() => chain),
       join: jest.fn(() => chain),
+      joinRaw: jest.fn(() => chain),
       distinct: jest.fn(() => chain),
       select: jest.fn(async () => (table === 'conversations'
         ? pinnedIds.map((id) => ({ id, inbox_pinned_at: '2026-12-09T10:00:00Z', inbox_handled_at: null, metadata: null }))
@@ -31,6 +33,7 @@ function makeMockDb({ updateSink = [], convRows = [], pinnedIds = [] } = {}) {
     };
     return chain;
   });
+  db.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
   return db;
 }
 
@@ -146,6 +149,34 @@ describe('sms-inbox-triage', () => {
     expect(updates[0].patch.inbox_handled_by).toBe(ACTOR_ID);
     expect(updates[0].patch.inbox_pinned_at).toBeNull();
     expect(markInboundSmsRead).toHaveBeenCalledTimes(1);
+  });
+
+  test('Done with contactPhone resolves peer via phoneIdentityKey and writes atomic jsonb_set', async () => {
+    const updates = [];
+    const db = makeMockDb({
+      updateSink: updates,
+      convRows: [{ id: '44444444-4444-4444-8444-444444444444', conversation_id: CONV_A, is_read: false }],
+    });
+    const markInboundSmsRead = jest.fn(async () => ({ updated: 1, notificationsCleared: 1 }));
+
+    const res = await setConversationInboxTriage({
+      conversationIds: [CONV_A],
+      contactPhone: '+1 (941) 555-0199',
+      action: 'done',
+      readBefore: '2026-12-08T16:00:00.000Z',
+      adminUserId: ACTOR_ID,
+      role: 'admin',
+      db,
+      markInboundSmsRead,
+    });
+
+    expect(res.action).toBe('done');
+    expect(markInboundSmsRead).toHaveBeenCalledWith({
+      messageIds: ['44444444-4444-4444-8444-444444444444'],
+      adminUserId: ACTOR_ID,
+      role: 'admin',
+    });
+    expect(db.raw).toHaveBeenCalledWith(expect.stringContaining('jsonb_set'), expect.arrayContaining(['9415550199']));
   });
 
   test('Keep on top (pin) sets inbox_pinned_at without marking read or sending SMS', async () => {

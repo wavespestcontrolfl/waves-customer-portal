@@ -162,7 +162,6 @@ async function dispatchReserved(input, {
 const DRAFT_AND_BAR_CLEAR_SOURCES = new Set([
   'admin_draft_approve',
   'admin_draft_revise',
-  'admin_dashboard_ops_inbox_reply',
   'intelligence_bar_comms_send_sms',
 ]);
 
@@ -172,6 +171,8 @@ async function maybeClearInboxAfterManualSend(input, result, sendStartedAt) {
   const ep = String(input?.entryPoint || '');
   if (!DRAFT_AND_BAR_CLEAR_SOURCES.has(ep)) return result;
   if ((ep === 'admin_draft_approve' || ep === 'admin_draft_revise') && !input.metadata?.replyToCreatedAt) return result;
+  const role = input.metadata?.role || 'admin';
+  if (role === 'technician') return result;
   await require('../sms-inbox-triage').maybeClearAfterHumanSend({
     realProviderSend: true,
     source: ep,
@@ -179,7 +180,8 @@ async function maybeClearInboxAfterManualSend(input, result, sendStartedAt) {
     replyToCreatedAt: input.metadata?.replyToCreatedAt || null,
     sendStartedAt,
     adminUserId: input.metadata?.adminUserId || null,
-    role: 'admin',
+    role,
+    isTechnician: false,
     logger,
   });
   return result;
