@@ -37,11 +37,11 @@ function makeChain(result) {
   const q = {};
   const methods = [
     'leftJoin', 'where', 'whereNull', 'whereNotNull', 'whereIn', 'whereRaw', 'andWhere', 'orWhere', 'orWhereRaw',
-    'orWhereIn', 'orWhereNull', 'orWhereNotNull', 'orWhereNotIn', 'whereNot', 'orderBy', 'limit', 'select', 'modify',
+    'orWhereIn', 'orWhereNull', 'orWhereNotNull', 'orWhereNotIn', 'orWhereNot', 'whereNot', 'orderBy', 'limit', 'offset', 'select', 'modify',
   ];
   for (const m of methods) {
     q[m] = jest.fn((arg) => {
-      if (typeof arg === 'function') arg.call(q);
+      if (typeof arg === 'function') arg.call(q, q);
       return q;
     });
   }
@@ -443,5 +443,149 @@ describe('sms-rich-context', () => {
     expect(ctx.ambiguousSharedPhone).toBe(true);
     expect(ctx.fullInboundTexts).toContain('My dog had a rash after treatment');
     expect(ctx.factsBlock).toContain('Multiple customers share this phone');
+  });
+
+  test('checks ALL open leads independently of history cutoff (limit 2) and checks shared re-service eligibility predicate', async () => {
+    const leadChains = [];
+    let leadCall = 0;
+    const leadDb = jest.fn((table) => {
+      if (table === 'leads') {
+        leadCall += 1;
+        // Call 1 = 90-day cutoff list (1 recent lead); Call 2 = cutoff-independent open leads (2 open leads -> ambiguous!)
+        const chain = leadCall === 1
+          ? makeChain([{ id: 'l-new', status: 'new', converted_at: null, estimate_id: 'e1' }])
+          : makeChain([{ id: 'l-new', estimate_id: 'e1' }, { id: 'l-old-180d', estimate_id: null }]);
+        leadChains.push(chain);
+        return chain;
+      }
+      return makeChain([]);
+    });
+    const leadCtx = await buildRichSmsContext({ phone: '+19415550142', fromNumber: '+19412975749', db: leadDb });
+    expect(leadCtx.primaryLeadId).toBeNull();
+    expect(leadChains).toHaveLength(2);
+    // Second leads query MUST NOT apply created_at cutoff and MUST stop at limit(2)
+    expect(leadChains[1].where.mock.calls.some((c) => c[0] === 'created_at')).toBe(false);
+    expect(leadChains[1].limit).toHaveBeenCalledWith(2);
+
+    // Re-service eligibility uses reservice-scheduler shared predicate
+    const resched = require('../services/reservice-scheduler');
+    const spyEnabled = jest.spyOn(resched, 'reserviceSelfServeEnabled').mockReturnValue(true);
+    const spyLanes = jest.spyOn(resched, 'loadEligibleReserviceLanesStrict').mockResolvedValue(['pest']);
+    const spyCtx = jest.spyOn(ContextAggregator, 'getContextForCustomer').mockResolvedValue({
+      customer: { id: 'c1', name: 'Jane Doe', tier: 'Gold', city: 'Sarasota' },
+      upcomingServices: [],
+      serviceHistory: [{ type: 'One-Time Pest', date: '2026-11-01' }],
+      billing: { outstandingBalance: 0, openInvoices: [], recentPayments: [] },
+      recentCalls: [],
+      visitLoops: { weOwe: [] },
+    });
+    const custDb = jest.fn((table) => {
+      if (table === 'customers') return makeChain([{ id: 'c1', first_name: 'Jane', phone: '+19415550123', active: true }]);
+      return makeChain([]);
+    });
+    const eligibleCtx = await buildRichSmsContext({ phone: '+19415550123', fromNumber: '+19412975749', db: custDb });
+    expect(eligibleCtx.phoneMatchesCustomerPhone).toBe(true);
+    expect(eligibleCtx.canOfferReservice).toBe(true);
+    expect(spyLanes).toHaveBeenCalledWith('c1', custDb);
+
+    // One-time / ineligible recurring plan -> loadEligibleReserviceLanesStrict returns [] -> canOfferReservice=false
+    spyLanes.mockResolvedValueOnce([]);
+    const ineligibleCtx = await buildRichSmsContext({ phone: '+19415550123', fromNumber: '+19412975749', db: custDb });
+    expect(ineligibleCtx.canOfferReservice).toBe(false);
+
+    spyEnabled.mockRestore();
+    spyLanes.mockRestore();
+    spyCtx.mockRestore();
+  });
+
+  test('derives reschedule eligibility from soonestUpcomingVisit (excludes on_site, includes rescheduled) and checks estimateDeliverableUnderGate (grouped fallback + legacy autofill hold)', async () => {
+    const spyCtx = jest.spyOn(ContextAggregator, 'getContextForCustomer').mockResolvedValue({
+      customer: { id: 'c1', name: 'Jane Doe', tier: 'Gold', city: 'Sarasota' },
+      upcomingServices: [{ type: 'Quarterly Pest', date: '2026-12-08', status: 'on_site' }],
+      serviceHistory: [],
+      billing: { outstandingBalance: 0, openInvoices: [], recentPayments: [] },
+      recentCalls: [],
+      visitLoops: { weOwe: [] },
+    });
+    const featureGates = require('../config/feature-gates');
+    const spyGate = jest.spyOn(featureGates, 'isEnabled').mockImplementation((k) => k === 'sendRequiresServerPricing');
+    try {
+      // Case 1: scheduled_services returns NO pending/confirmed/rescheduled rows (only on_site exists in ContextAggregator)
+      // AND sent SERVER estimate has a grouped sibling with CLIENT_FALLBACK -> linkable=false, hasUpcomingVisit=false.
+      let estCall = 0;
+      const dbCase1 = jest.fn((table) => {
+        if (table === 'customers') return makeChain([{ id: 'c1', first_name: 'Jane', phone: '+19415550123', active: true }]);
+        if (table === 'scheduled_services') return makeChain([]);
+        if (table === 'estimates') {
+          estCall += 1;
+          return estCall === 1
+            ? makeChain([{
+              id: 'e-parent', token: 'tok-1', customer_id: 'c1', estimate_slug: 'EST-2026-9100',
+              status: 'sent', pricing_authority: 'SERVER', estimate_group_id: 'grp-1',
+              expires_at: '2026-12-30T00:00:00Z', service_interest: 'Pest',
+            }])
+            : makeChain([{
+              id: 'e-sibling', status: 'sent', pricing_authority: 'CLIENT_FALLBACK', price_locked_at: null, estimate_data: {},
+            }]);
+        }
+        return makeChain([]);
+      });
+      const ctx1 = await buildRichSmsContext({ phone: '+19415550123', fromNumber: '+19412975749', db: dbCase1, now: new Date('2026-12-08T15:00:00Z') });
+      expect(ctx1.hasUpcomingVisit).toBe(false);
+      expect(ctx1.estimates[0].linkable).toBe(false);
+
+      // Case 2: gate OFF, legacy autofill-held estimate -> STILL linkable=false;
+      // AND a 'rescheduled' placeholder visit returned by soonestUpcomingVisit -> hasUpcomingVisit=true even when ContextAggregator.upcomingServices is empty.
+      spyGate.mockReturnValue(false);
+      spyCtx.mockResolvedValueOnce({
+        customer: { id: 'c1', name: 'Jane Doe', tier: 'Gold', city: 'Sarasota' },
+        upcomingServices: [],
+        serviceHistory: [],
+        billing: { outstandingBalance: 0, openInvoices: [], recentPayments: [] },
+        recentCalls: [],
+        visitLoops: { weOwe: [] },
+      });
+      const dbCase2 = jest.fn((table) => {
+        if (table === 'customers') return makeChain([{ id: 'c1', first_name: 'Jane', phone: '+19415550123', active: true }]);
+        if (table === 'scheduled_services') {
+          return makeChain([{
+            id: 'ss-rebook', customer_id: 'c1', scheduled_date: '2026-12-10',
+            window_start: '09:00:00', window_end: '11:00:00', service_type: 'Quarterly Pest',
+            status: 'rescheduled', source_action: null, customer_confirmed: true,
+          }]);
+        }
+        if (table === 'estimates') {
+          return makeChain([{
+            id: 'e-legacy', token: 'tok-2', customer_id: 'c1', estimate_slug: 'EST-2026-9101',
+            status: 'sent', pricing_authority: 'SERVER', expires_at: '2026-12-30T00:00:00Z', service_interest: 'Pest',
+            estimate_data: {
+              inputs: { propertyType: 'residential' },
+              result: { recurring: { services: [{ service: 'pest', footprintWasDefaulted: true, priceOverridden: false }] } },
+            },
+          }]);
+        }
+        return makeChain([]);
+      });
+      const ctx2 = await buildRichSmsContext({ phone: '+19415550123', fromNumber: '+19412975749', db: dbCase2, now: new Date('2026-12-08T15:00:00Z') });
+      expect(ctx2.hasUpcomingVisit).toBe(true);
+      expect(ctx2.estimates[0].linkable).toBe(false);
+
+      // Case 3: clean SERVER estimate with no legacy hold -> linkable=true (proves positive path works)
+      const dbCase3 = jest.fn((table) => {
+        if (table === 'customers') return makeChain([{ id: 'c1', first_name: 'Jane', phone: '+19415550123', active: true }]);
+        if (table === 'estimates') {
+          return makeChain([{
+            id: 'e-clean', token: 'tok-3', customer_id: 'c1', estimate_slug: 'EST-2026-9102',
+            status: 'sent', pricing_authority: 'SERVER', expires_at: '2026-12-30T00:00:00Z', service_interest: 'Pest',
+          }]);
+        }
+        return makeChain([]);
+      });
+      const ctx3 = await buildRichSmsContext({ phone: '+19415550123', fromNumber: '+19412975749', db: dbCase3, now: new Date('2026-12-08T15:00:00Z') });
+      expect(ctx3.estimates[0].linkable).toBe(true);
+    } finally {
+      spyGate.mockRestore();
+      spyCtx.mockRestore();
+    }
   });
 });

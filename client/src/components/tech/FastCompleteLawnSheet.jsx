@@ -117,6 +117,7 @@ import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsC
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
+import TechIrrigationCaptureCard from './TechIrrigationCaptureCard';
 import { LAWN_FINDINGS_TYPE } from '../../lib/lawn-fast-complete';
 import { detectServiceCategory } from '../../lib/service-colors';
 import { LAWN_DEFAULT_AREAS, recordedLawnArea } from '../../lib/lawn-completion';
@@ -1698,6 +1699,7 @@ function SheetBody({ service, request, catalog, catalogError, ctx, propertyAreas
       <DrivewayProgressStrip driveway={service?.driveway} />
       <div className="mb-2 flex justify-end"><SawSomethingButton service={service} disabled={locked} /></div>
       <LawnFastForm service={service} request={request} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
+      <TechIrrigationCaptureCard service={service} request={request} locked={locked} />
     </StagedSheetBody>
   );
 }

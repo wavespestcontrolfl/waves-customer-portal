@@ -43744,11 +43744,31 @@
       }
     },
     {
+      "id": "895fc4dfef59aa5e5afddd77",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/TechIrrigationCaptureCard.jsx",
+        "line": 56,
+        "handler": "handleSave"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/lawn-assessment/irrigation-capture",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "_XL03jyJ60vs2uAuITPY701V3gFi5T3o4UuoYabkehg",
+      "exception": {
+        "review": "PR #9350 (2026-12-08): optional 10-second tech sprinkler-settings capture card inside FastCompleteLawnSheet (POST /api/admin/lawn-assessment/irrigation-capture); tech-irrigation-capture.test.js + FastCompleteLawnSheet.test.jsx",
+        "reason": "Field technician mobile visit-completion card for recording minutes/zone and head type at the customer primary home; Intelligence Bar parity is intentionally out of scope."
+      }
+    },
+    {
       "id": "1ac0e0fc80655e1d4d1b13db",
       "module": "FieldAiScoreboardTab.jsx",
       "ui": {
         "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
-        "line": 156,
+        "line": 162,
         "handler": "FieldAiScoreboardTab"
       },
       "operation": {
@@ -43796,7 +43816,7 @@
       "module": "FieldAiScoreboardTab.jsx",
       "ui": {
         "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
-        "line": 178,
+        "line": 184,
         "handler": "confirmGrass"
       },
       "operation": {
@@ -43820,7 +43840,7 @@
       "module": "FieldAiScoreboardTab.jsx",
       "ui": {
         "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
-        "line": 169,
+        "line": 175,
         "handler": "FieldAiScoreboardTab"
       },
       "operation": {
@@ -43844,7 +43864,7 @@
       "module": "FieldAiScoreboardTab.jsx",
       "ui": {
         "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
-        "line": 155,
+        "line": 161,
         "handler": "FieldAiScoreboardTab"
       },
       "operation": {

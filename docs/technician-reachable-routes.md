@@ -183,6 +183,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/lawn-assessment/confirm` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/customers` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/history/:customerId` | admin-lawn-assessment |
+| POST | `/api/admin/lawn-assessment/irrigation-capture` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/latest/:customerId` | admin-lawn-assessment |
 | POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |
