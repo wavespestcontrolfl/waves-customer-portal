@@ -7,7 +7,6 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const featureGates = require('../config/feature-gates');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
@@ -29,10 +28,10 @@ const DEFAULT_PHONE_DAILY_CAP = 3;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const pendingTimers = new Map();
 
+// Read GATE_SMS_RICH_LEAD_DRAFTS at call time (strict 'true', dark by default;
+// mirrors feature-gates.js smsRichLeadDraftsLive() without requiring test mocks of feature-gates).
 function isLeadDraftsGateLive() {
-  return typeof featureGates.smsRichLeadDraftsLive === 'function'
-    ? featureGates.smsRichLeadDraftsLive()
-    : process.env.GATE_SMS_RICH_LEAD_DRAFTS === 'true';
+  return String(process.env.GATE_SMS_RICH_LEAD_DRAFTS || '').trim().toLowerCase() === 'true';
 }
 function isEligibleLeadLine(lineNumber) {
   return Boolean(lineNumber) && !TWILIO_NUMBERS.isTechLine(lineNumber) && classifyActiveLine(lineNumber).eligible === true;
