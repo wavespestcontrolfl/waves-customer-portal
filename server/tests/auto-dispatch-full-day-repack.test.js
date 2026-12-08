@@ -872,6 +872,17 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       expect(helpers.checkProofreader).not.toHaveBeenCalled();
       expect(helpers.commitFullDayRepack).not.toHaveBeenCalled();
       expect(run.claimedPairIds.size).toBe(0);
+
+      // Source visit locked by manualSmsLocked on origDate is screened out before ranking/savings
+      dayReplan._internals.loadDayContext.mockImplementation(async (_conn, dateStr) => {
+        if (dateStr === '2026-12-08') return { ...mkCtx(dateStr, [origSouth, vMove]), manualSmsLocked: new Set(['v_move']) };
+        if (dateStr === '2026-12-09') return mkCtx(dateStr, [destN1, destN2]);
+        return null;
+      });
+      const lockedRes = await runFullDayRepackPass(run, helpers);
+      expect(lockedRes.candidates).toBe(0);
+      expect(lockedRes.savedMinutes).toBe(0);
+      expect(lockedRes.shadowMoves).toEqual([]);
     } finally {
       if (saved === undefined) delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
       else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = saved;

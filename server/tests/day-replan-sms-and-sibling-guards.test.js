@@ -98,7 +98,10 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     // Call-ahead tied to an arrival or separate arrival sentence still protects the visit
     expect(manualSmsPromisesTimeForDate("We'll call you before arrival Thursday between 1 and 3 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("We'll be at your house Thursday at 2 PM. I'll call you when I'm outside.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate("I'll call you when I'm outside your house Thursday at 2 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("Your visit is Thursday; I'll call you back at 2 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(false);
+    // scheduled-sms-cancel.js writes single-L 'canceled'
+    expect(EXCLUDED_SMS_STATUSES).toEqual(expect.arrayContaining(['canceled', 'cancelled']));
   });
 
   test('loadManualSmsTimePromiseIds resolves scheduled_for across scheduled/sending/sent rows, excludes failed/rain_out_pick, and fails CLOSED on DB error', async () => {

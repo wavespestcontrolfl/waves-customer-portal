@@ -13,7 +13,7 @@ const { diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
 
 const LOOKBACK_DAYS = 45;
 const RELATIVE_PROMISE_HORIZON_DAYS = 14;
-const EXCLUDED_SMS_STATUSES = ['failed', 'undelivered', 'blocked', 'cancelled'];
+const EXCLUDED_SMS_STATUSES = ['failed', 'undelivered', 'blocked', 'canceled', 'cancelled'];
 
 const MONTH_INDEX = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -36,7 +36,7 @@ const COLON_TIME_RE = new RegExp(`\\b(?:1[0-2]|0?[1-9]):[0-5]\\d${UNIT_GUARD}\\b
 const PREP_CLOCK_RE = new RegExp(`\\b(?:at|around|by|before|after)\\s+(?:noon|midday|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?${UNIT_GUARD})\\b`, 'i');
 const APPT_CONTEXT_RE = new RegExp(`\\b(?:appointment|appt|visit|service|arrival|arrive|window|schedule|scheduled|reschedule|rescheduled|move|moved|moving|between|today|tomorrow|${WEEKDAY_PATTERN}|${MONTH_PATTERN})\\b`, 'i');
 const CALLBACK_RE = /\b(?:call(?:ing)?\s+(?:you\s+)?back|call\s+you|give\s+you\s+a\s+call|phone\s+call|ring\s+you)\b/i;
-const VISIT_ARRIVAL_RE = /\b(?:appointment|appt|visit|service|arrival|arrive|tech(?:nician)?|treat(?:ment)?|spray|window|on\s+(?:the|my|our)\s+way|head(?:ed|ing)\s+(?:over|your\s+way)|stop\s+by|come\s+by|be\s+there|see\s+you)\b/i;
+const VISIT_ARRIVAL_RE = /\b(?:appointment|appt|visit|service|arrival|arrive|tech(?:nician)?|treat(?:ment)?|spray|window|on\s+(?:the|my|our)\s+way|head(?:ed|ing)\s+(?:over|your\s+way)|stop\s+by|come\s+by|be\s+there|see\s+you|outside|pulling\s+up|on[- ]?site|get(?:ting)?\s+there|at\s+(?:the|your)\s+(?:house|home|property|gate|door))\b/i;
 const MONTH_DAY_RE = new RegExp(`\\b(${MONTH_PATTERN})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'gi');
 const SLASH_DATE_RE = /\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/g;
 const ORDINAL_DAY_RE = new RegExp(`\\b(?:(?:on|for|in)\\s+the|(?:${WEEKDAY_PATTERN}),?\\s+(?:the\\s+)?)\\s*(\\d{1,2})(?:st|nd|rd|th)\\b`, 'gi');
