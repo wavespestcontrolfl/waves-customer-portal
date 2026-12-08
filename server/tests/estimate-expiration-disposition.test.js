@@ -14,35 +14,42 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/estimate-conversion-guard', () => ({ excludePendingFirstBookings: jest.fn((q) => q) }));
 jest.mock('../services/estimate-deposits', () => ({ sweepTerminalEstimateDeposits: jest.fn(async () => undefined) }));
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => undefined) }));
+jest.mock('../services/estimate-expiry-reply-guard', () => ({ shouldPauseEstimateExpiry: jest.fn(async () => false) }));
 
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { runEstimateExpiration } = require('../services/estimate-expiration');
 const { EXPIRED_DISPOSITION_SQL } = require('../services/estimate-disposition');
 
-function makeQuery(updateResult) {
+function makeQuery(selectRows, updateRows = []) {
   const q = {};
   const updates = [];
   const chain = () => q;
-  ['where', 'whereRaw', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull', 'orWhere', 'orWhereRaw', 'modify']
+  ['where', 'whereRaw', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull', 'orWhere', 'orWhereRaw', 'modify', 'forUpdate']
     .forEach((m) => { q[m] = jest.fn(chain); });
-  q.update = jest.fn((payload, returning) => { updates.push({ payload, returning }); return Promise.resolve(updateResult); });
+  q.select = jest.fn(() => Promise.resolve(selectRows));
+  q.first = jest.fn(() => Promise.resolve(selectRows[0] || null));
+  q.update = jest.fn((payload, returning) => { updates.push({ payload, returning }); return Promise.resolve(updateRows); });
   return { q, updates };
 }
 
 test('both rules stamp disposition in the flip UPDATE and return it', async () => {
-  const rule1 = makeQuery([
-    { id: 'a', customer_name: 'A', disposition: 'expired_unviewed' },
-    { id: 'b', customer_name: 'B', disposition: 'expired_viewed' },
-  ]);
-  const rule2 = makeQuery([{ id: 'c', customer_name: 'C', disposition: 'expired_unviewed' }]);
-  const queue = [rule1.q, rule2.q];
+  const rowA = { id: 'a', status: 'sent', customer_name: 'A', disposition: 'expired_unviewed' };
+  const rowB = { id: 'b', status: 'viewed', customer_name: 'B', disposition: 'expired_viewed' };
+  const rowC = { id: 'c', status: 'sent', customer_name: 'C', disposition: 'expired_unviewed' };
+  const rule1Select = makeQuery([rowA, rowB]);
+  const rule1A = makeQuery([rowA], [rowA]);
+  const rule1B = makeQuery([rowB], [rowB]);
+  const rule2Select = makeQuery([rowC]);
+  const rule2C = makeQuery([rowC], [rowC]);
+  const upcoming = makeQuery([], []);
+  const queue = [rule1Select.q, rule1A.q, rule1A.q, rule1B.q, rule1B.q, rule2Select.q, rule2C.q, rule2C.q, upcoming.q];
   db.mockImplementation(() => queue.shift());
 
   const result = await runEstimateExpiration();
   expect(result).toEqual({ aged: 2, dateExpired: 1 });
 
-  for (const { updates } of [rule1, rule2]) {
+  for (const { updates } of [rule1A, rule1B, rule2C]) {
     expect(updates).toHaveLength(1);
     const { payload, returning } = updates[0];
     expect(payload.status).toBe('expired');
