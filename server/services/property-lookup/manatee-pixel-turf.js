@@ -33,25 +33,28 @@ const WORKER_PATH = path.join(__dirname, 'manatee-pixel-turf-worker.js');
 
 let activeWorkers = 0;
 
+function isCoordPair(pt) {
+  return Array.isArray(pt) && typeof pt[0] === 'number' && typeof pt[1] === 'number';
+}
+
 function extractOuterRingWgs84(polygon) {
-  if (!polygon || typeof polygon !== 'object') return null;
-  if (polygon.type === 'Polygon' && Array.isArray(polygon.coordinates?.[0])) {
-    return polygon.coordinates[0];
+  let node = polygon;
+  if (node && !Array.isArray(node)) {
+    node = node.coordinates || node.rings || null;
   }
-  if (polygon.type === 'MultiPolygon' && Array.isArray(polygon.coordinates?.[0]?.[0])) {
-    return polygon.coordinates[0][0];
+  while (Array.isArray(node) && Array.isArray(node[0]) && !isCoordPair(node[0])) {
+    node = node[0];
   }
-  if (Array.isArray(polygon.rings?.[0])) return polygon.rings[0];
-  if (Array.isArray(polygon[0]) && typeof polygon[0][0] === 'number') return polygon;
-  return null;
+  return Array.isArray(node) && isCoordPair(node[0]) ? node : null;
 }
 
 function isSingleFamilyResidential(enriched) {
   if (!enriched || enriched.isCommercial || enriched.unitScopedLookup) {
     return { ok: false, reason: 'commercial_or_unit_scoped' };
   }
-  const ptype = String(enriched.propertyType || '').toLowerCase();
-  if (/condo|townhome|apartment|multi|hoa|common/.test(ptype)) {
+  const ptype = String(enriched.propertyType || '').trim().toLowerCase();
+  const isSfr = ptype === 'single family' || ptype === 'single-family' || ptype === 'single_family' || ptype === 'sfr';
+  if (!isSfr) {
     return { ok: false, reason: 'non_sfr_property_type' };
   }
   const yearBuilt = Number(enriched.yearBuilt);
@@ -93,7 +96,7 @@ function ringBounds(ring) {
   return { minx, miny, maxx, maxy };
 }
 
-async function fetchWithTimeout(url, fetchImpl) {
+async function fetchBodyWithTimeout(url, fetchImpl, readBody) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -102,7 +105,7 @@ async function fetchWithTimeout(url, fetchImpl) {
       signal: ctrl.signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res;
+    return await readBody(res);
   } finally {
     clearTimeout(timer);
   }
@@ -121,11 +124,10 @@ async function fetchAerialBands({ bbox, w, h }, fetchImpl) {
   };
   const rgbUrl = `${AERIAL_URL}?${new URLSearchParams({ ...baseParams, bandIds: '0,1,2' })}`;
   const nirUrl = `${AERIAL_URL}?${new URLSearchParams({ ...baseParams, bandIds: '3,3,3' })}`;
-  const [rgbRes, nirRes] = await Promise.all([
-    fetchWithTimeout(rgbUrl, fetchImpl),
-    fetchWithTimeout(nirUrl, fetchImpl),
+  const [rgbBuf, nirBuf] = await Promise.all([
+    fetchBodyWithTimeout(rgbUrl, fetchImpl, (r) => r.arrayBuffer()),
+    fetchBodyWithTimeout(nirUrl, fetchImpl, (r) => r.arrayBuffer()),
   ]);
-  const [rgbBuf, nirBuf] = await Promise.all([rgbRes.arrayBuffer(), nirRes.arrayBuffer()]);
   const [rgbRaw, nirRaw] = await Promise.all([
     sharp(Buffer.from(rgbBuf)).removeAlpha().raw().toBuffer({ resolveWithObject: true }),
     sharp(Buffer.from(nirBuf)).extractChannel(0).raw().toBuffer({ resolveWithObject: true }),
@@ -154,11 +156,12 @@ async function fetchNeighborResidentialRings(bbox, fetchImpl) {
     outSR: '2237',
     f: 'geojson',
   });
-  const res = await fetchWithTimeout(`${PAO_QUERY_URL}?${qs}`, fetchImpl);
-  const data = await res.json();
-  const feats = Array.isArray(data?.features) ? data.features : [];
+  const data = await fetchBodyWithTimeout(`${PAO_QUERY_URL}?${qs}`, fetchImpl, (r) => r.json());
+  if (!data || data.error || !Array.isArray(data.features)) {
+    throw new Error('neighbor_arcgis_error');
+  }
   const rings = [];
-  for (const f of feats) {
+  for (const f of data.features) {
     const desc = String(f?.properties?.CUR_MAN_LUC_DESC || '');
     const isCommon = desc.includes('Common') || f?.properties?.PAR_COMAREA_FLAG === 'Y';
     if (!desc.includes('Residential') || isCommon) continue;
@@ -204,13 +207,23 @@ function pctDelta(measured, baseline) {
   return Math.round(((measured - baseline) / baseline) * 1000) / 10;
 }
 
+function readVisionTurfBaseline(enriched) {
+  const src = String(enriched?.turfSource || '').trim().toLowerCase();
+  if (src !== 'vision') return null;
+  const raw = enriched?.estimatedTurfSf;
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
 function buildFallbackPayload(reason, enriched, elapsedMs) {
   return {
     version: MODEL_VERSION,
     flightYear: FLIGHT_YEAR,
     status: 'fallback',
     fallbackReason: reason,
-    aiTurfSf: Number(enriched?.estimatedTurfSf) || null,
+    aiTurfSource: enriched?.turfSource || null,
+    aiTurfSf: readVisionTurfBaseline(enriched),
     pixelInLotSf: null,
     pixelStripSf: null,
     pixelTotalSf: null,
@@ -238,12 +251,13 @@ function computePaddedRasterSpec(ringSp) {
 }
 
 function buildOkShadowPayload({ measured, elig, enriched, elapsedMs }) {
-  const aiTurfSf = Number(enriched?.estimatedTurfSf) || null;
+  const aiTurfSf = readVisionTurfBaseline(enriched);
   return {
     version: MODEL_VERSION,
     flightYear: FLIGHT_YEAR,
     status: 'ok',
     fallbackReason: null,
+    aiTurfSource: enriched?.turfSource || null,
     aiTurfSf,
     pixelInLotSf: measured.inLotSf,
     pixelStripSf: measured.stripSf,
@@ -309,7 +323,7 @@ async function runManateePixelTurfShadow({
  * Fire-and-forget shadow scheduler with concurrency=1 queue cap.
  * Never throws; never awaits on the lookup response path.
  */
-function scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShadow, fetchImpl, workerRunner }) {
+function scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShadow, attemptId, fetchImpl, workerRunner }) {
   if (!address || typeof attachShadow !== 'function') return false;
   if (activeWorkers >= 1) {
     logger.info('[manatee-pixel-turf] shadow skipped (worker busy)');
@@ -318,7 +332,7 @@ function scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShado
   activeWorkers++;
   Promise.resolve()
     .then(() => runManateePixelTurfShadow({ parcel, enriched, fetchImpl, workerRunner }))
-    .then((shadow) => attachShadow(address, shadow))
+    .then((shadow) => attachShadow(address, shadow, attemptId))
     .catch((err) => {
       logger.warn('[manatee-pixel-turf] shadow failed', { message: err?.message || 'unknown' });
     })
@@ -328,14 +342,19 @@ function scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShado
   return true;
 }
 
-function maybeScheduleManateePixelTurfShadow(options, address, lookupResult, attachShadow) {
-  if (options?.persist === false || typeof featureGates.manateePixelTurfShadowLive !== 'function') return false;
+function maybeScheduleManateePixelTurfShadow(options, address, lookupResult, attachShadow, attemptId) {
+  if (options?.persist === false || options?.cacheOnly === true) return false;
+  if (!lookupResult?.propertyRecord) return false;
+  const existing = lookupResult.propertyRecord._pixelTurfShadow;
+  if (existing?.status === 'ok' && existing?.version === MODEL_VERSION) return false;
+  if (typeof featureGates.manateePixelTurfShadowLive !== 'function') return false;
   if (!featureGates.manateePixelTurfShadowLive()) return false;
   return scheduleManateePixelTurfShadow({
     address,
-    parcel: lookupResult?.propertyRecord?._parcel,
-    enriched: lookupResult?.enriched,
+    parcel: lookupResult.propertyRecord._parcel,
+    enriched: lookupResult.enriched,
     attachShadow,
+    attemptId,
   });
 }
 

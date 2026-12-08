@@ -369,7 +369,7 @@ async function performPropertyLookup(address, options = {}) {
   const run = (async () => {
     try {
       const lookupResult = await performPropertyLookupCore(address, options, attemptId);
-      maybeScheduleManateePixelTurfShadow(options, address, lookupResult, attachPixelTurfShadowToCachedLookup);
+      maybeScheduleManateePixelTurfShadow(options, address, lookupResult, attachPixelTurfShadowToCachedLookup, attemptId);
       return lookupResult;
     } catch (err) {
       if (options.persist !== false) {

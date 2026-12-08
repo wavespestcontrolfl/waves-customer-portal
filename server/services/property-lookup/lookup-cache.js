@@ -362,7 +362,8 @@ const EVIDENCE_BACKFILL_KEYS = {
   // newest sourced resolution is always the one to keep.
   _commercialSuiteSize: 'TRUE',
   // Shadow-only Manatee 2025 RGB+NIR pixel-turf measurement (PR 1, never changes price).
-  _pixelTurfShadow: "NOT (property_record \\? '_pixelTurfShadow')",
+  // Allows a later successful retry to replace a transient fallback while preserving an existing 'ok'.
+  _pixelTurfShadow: "(NOT (property_record \\? '_pixelTurfShadow') OR COALESCE(property_record->'_pixelTurfShadow'->>'status', '') <> 'ok')",
 };
 
 // The profile as it may be stored. Google's Places policies allow storing a
@@ -388,22 +389,23 @@ function enrichedSnapshotForStorage(enriched) {
   return rest;
 }
 
-async function attachEvidenceToCachedLookup(address, key, value) {
+async function attachEvidenceToCachedLookup(address, key, value, { attemptId } = {}) {
   if (isCacheDisabled() || !value) return;
   const guard = EVIDENCE_BACKFILL_KEYS[key];
   if (!guard) return;
   try {
     const { hash } = addressKey(address);
-    await db('property_lookups')
+    const query = db('property_lookups')
       .where({ address_hash: hash })
       .whereNotNull('property_record')
-      .whereRaw(guard)
-      .update({
-        property_record: db.raw('property_record || ?::jsonb', [
-          JSON.stringify({ [key]: value }),
-        ]),
-        updated_at: db.fn.now(),
-      });
+      .whereRaw(guard);
+    if (attemptId) query.where({ payload_attempt_id: attemptId });
+    await query.update({
+      property_record: db.raw('property_record || ?::jsonb', [
+        JSON.stringify({ [key]: value }),
+      ]),
+      updated_at: db.fn.now(),
+    });
   } catch (err) {
     logger.warn('[lookup-cache] evidence backfill failed', { key, code: err?.code || 'none' });
   }
@@ -429,8 +431,8 @@ async function attachCommercialSuiteSizeToCachedLookup(address, stamp) {
   return attachEvidenceToCachedLookup(address, '_commercialSuiteSize', stamp);
 }
 
-async function attachPixelTurfShadowToCachedLookup(address, shadow) {
-  return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow);
+async function attachPixelTurfShadowToCachedLookup(address, shadow, attemptId) {
+  return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow, { attemptId });
 }
 
 // ── Attempt lifecycle (owner ruling 2026-08-11) ─────────────────

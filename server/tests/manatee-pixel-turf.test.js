@@ -11,6 +11,7 @@ const {
   checkEligibility,
   runManateePixelTurfShadow,
   scheduleManateePixelTurfShadow,
+  maybeScheduleManateePixelTurfShadow,
 } = require('../services/property-lookup/manatee-pixel-turf');
 const model = require('../services/property-lookup/manatee-turf-model.json');
 const { manateePixelTurfShadowLive } = require('../config/feature-gates');
@@ -134,9 +135,16 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
       enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018 },
     };
     expect(checkEligibility(base).ok).toBe(true);
+    // county-parcel-gis.js stores parcel.polygon as [outerRing, ...holes]
+    expect(checkEligibility({
+      ...base,
+      parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+    }).ok).toBe(true);
     expect(checkEligibility({ ...base, parcel: { ...base.parcel, county: 'Sarasota' } }).reason).toBe('not_manatee');
     expect(checkEligibility({ ...base, enriched: { ...base.enriched, isCommercial: true } }).reason).toBe('commercial_or_unit_scoped');
     expect(checkEligibility({ ...base, enriched: { ...base.enriched, propertyType: 'Condo' } }).reason).toBe('non_sfr_property_type');
+    expect(checkEligibility({ ...base, enriched: { ...base.enriched, propertyType: 'Duplex' } }).reason).toBe('non_sfr_property_type');
+    expect(checkEligibility({ ...base, enriched: { ...base.enriched, propertyType: 'Unknown' } }).reason).toBe('non_sfr_property_type');
     expect(checkEligibility({ ...base, enriched: { ...base.enriched, yearBuilt: 2025 } }).reason).toBe('year_built_ineligible');
 
     const hugePoly = {
@@ -257,5 +265,44 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
     release();
     await new Promise((r) => setTimeout(r, 30));
     expect(attachShadow).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects HTTP 200 ArcGIS error envelope on neighbor query and preserves vision=0 vs county_prior', async () => {
+    const fetchErrEnv = jest.fn(async (url) => {
+      if (String(url).includes('manateepao.gov')) {
+        return { ok: true, json: async () => ({ error: { code: 500, message: 'GIS error' } }) };
+      }
+      const m = String(url).match(/size=(\d+)%2C(\d+)/);
+      const buf = await sharp({ create: { width: Number(m[1]), height: Number(m[2]), channels: 3, background: { r: 80, g: 120, b: 60 } } }).png().toBuffer();
+      return { ok: true, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+    });
+
+    const errRes = await runManateePixelTurfShadow({
+      parcel: { county: 'Manatee', polygon: SAMPLE_POLYGON.coordinates },
+      enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 0, turfSource: 'vision' },
+      fetchImpl: fetchErrEnv,
+    });
+    expect(errRes.status).toBe('fallback');
+    expect(errRes.fallbackReason).toBe('fetch_failed:neighbor_arcgis_error');
+    expect(errRes.aiTurfSf).toBe(0);
+
+    const priorRes = await runManateePixelTurfShadow({
+      parcel: { county: 'Sarasota', polygon: SAMPLE_POLYGON.coordinates },
+      enriched: { isCommercial: false, propertyType: 'Single Family', yearBuilt: 2018, estimatedTurfSf: 8000, turfSource: 'county_prior' },
+    });
+    expect(priorRes.aiTurfSf).toBeNull();
+    expect(priorRes.aiTurfSource).toBe('county_prior');
+  });
+
+  test('maybeScheduleManateePixelTurfShadow skips cacheOnly, null results, and already-completed current version', () => {
+    const attach = jest.fn();
+    expect(maybeScheduleManateePixelTurfShadow({ cacheOnly: true }, '100 Test Way', { propertyRecord: {} }, attach)).toBe(false);
+    expect(maybeScheduleManateePixelTurfShadow({}, '100 Test Way', null, attach)).toBe(false);
+    expect(maybeScheduleManateePixelTurfShadow(
+      {},
+      '100 Test Way',
+      { propertyRecord: { _pixelTurfShadow: { status: 'ok', version: '2025-gbdt-v1' } } },
+      attach,
+    )).toBe(false);
   });
 });
