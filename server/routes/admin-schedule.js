@@ -3906,7 +3906,7 @@ async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, 
       price: net,
       estimatedDuration: addon.estimatedDuration ?? addon.duration ?? addon.default_duration_minutes ?? null,
       discount: lineDiscount,
-      recurringPattern: refill ? 'one_time' : defaultAddonRecurringPattern(addonService?.service_key, addon.recurringPattern || addon.cadence),
+      recurringPattern: refill ? 'one_time' : (addon.recurringPattern || addon.cadence || null),
       recurringIntervalDays: addon.recurringIntervalDays ?? addon.intervalDays ?? null,
       recurringNth: addon.recurringNth ?? addon.nth ?? null,
       recurringWeekday: addon.recurringWeekday ?? addon.weekday ?? null,
@@ -4104,10 +4104,45 @@ async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, 
 // insert, which needs no restack) leaves every addon row exactly as before
 // this parameter existed — including every EDIT-route caller of this
 // function, which never passes it.
+const ADDON_INT_COL_MAP = [
+  ['recurring_interval_days', 'recurringIntervalDays'],
+  ['recurring_nth', 'recurringNth'],
+  ['recurring_weekday', 'recurringWeekday'],
+];
+
+function assignAddonScheduleCols(addonData, addon, addonCols, addonServiceKey) {
+  const dur = addon.estimatedDuration;
+  if (addonCols.estimated_duration_minutes && dur != null && dur !== '' && !isNaN(parseInt(dur, 10))) {
+    addonData.estimated_duration_minutes = parseInt(dur, 10);
+  }
+  const storedPattern = defaultAddonRecurringPattern(addonServiceKey, addon.recurringPattern);
+  if (addonCols.recurring_pattern && storedPattern) addonData.recurring_pattern = storedPattern;
+  for (const [col, prop] of ADDON_INT_COL_MAP) {
+    if (addonCols[col] && addon[prop] != null && addon[prop] !== '') addonData[col] = parseInt(addon[prop], 10);
+  }
+  if (addonCols.skip_weekends && addon.skipWeekends !== undefined) addonData.skip_weekends = !!addon.skipWeekends;
+  if (addonCols.weekend_shift && addon.weekendShift) addonData.weekend_shift = addon.weekendShift === 'back' ? 'back' : 'forward';
+}
+
+function assignAddonDiscountCols(addonData, discount, addonCols, restack) {
+  if (discount) {
+    if (addonCols.discount_id && discount.discountId) addonData.discount_id = discount.discountId;
+    if (addonCols.discount_name && discount.discountName) addonData.discount_name = String(discount.discountName).slice(0, 200);
+    if (addonCols.discount_type && discount.discountType) addonData.discount_type = String(discount.discountType).slice(0, 30);
+    if (addonCols.discount_amount && discount.discountAmount != null) addonData.discount_amount = Number(discount.discountAmount);
+    if (addonCols.discount_dollars && discount.discountDollars != null) addonData.discount_dollars = Number(discount.discountDollars);
+  }
+  if (restack) {
+    if (addonCols.discount_dollars) addonData.discount_dollars = restack.discountDollars;
+    if (addonCols.estimated_price) addonData.estimated_price = restack.netPrice;
+  }
+}
+
 async function insertScheduledServiceAddons(trx, scheduledServiceId, addonLines, addonCols, restackedAddonDollars = null) {
   if (!Array.isArray(addonLines) || addonLines.length === 0) return;
   for (let addonIdx = 0; addonIdx < addonLines.length; addonIdx++) {
     const addon = addonLines[addonIdx];
+    const addonServiceKey = addon.serviceKey || addon.service_key_snapshot || null;
     const addonData = {
       scheduled_service_id: scheduledServiceId,
       service_id: addon.serviceId || null,
@@ -4115,30 +4150,11 @@ async function insertScheduledServiceAddons(trx, scheduledServiceId, addonLines,
       estimated_price: addon.price != null ? addon.price : null,
     };
     if (addonCols.base_price && addon.base != null) addonData.base_price = addon.base;
-    const addonServiceKey = addon.serviceKey || addon.service_key_snapshot || null;
     if (addonCols.service_key_snapshot) addonData.service_key_snapshot = addonServiceKey;
     if (addonCols.service_category_snapshot) addonData.service_category_snapshot = addon.serviceCategory || addon.service_category_snapshot || null;
-    if (addonCols.estimated_duration_minutes && addon.estimatedDuration != null && addon.estimatedDuration !== '' && !isNaN(parseInt(addon.estimatedDuration, 10))) {
-      addonData.estimated_duration_minutes = parseInt(addon.estimatedDuration, 10);
-    }
-    const storedPattern = defaultAddonRecurringPattern(addonServiceKey, addon.recurringPattern);
-    if (addonCols.recurring_pattern && storedPattern) addonData.recurring_pattern = storedPattern;
-    if (addonCols.recurring_interval_days && addon.recurringIntervalDays != null && addon.recurringIntervalDays !== '') addonData.recurring_interval_days = parseInt(addon.recurringIntervalDays, 10);
-    if (addonCols.recurring_nth && addon.recurringNth != null && addon.recurringNth !== '') addonData.recurring_nth = parseInt(addon.recurringNth, 10);
-    if (addonCols.recurring_weekday && addon.recurringWeekday != null && addon.recurringWeekday !== '') addonData.recurring_weekday = parseInt(addon.recurringWeekday, 10);
-    if (addonCols.skip_weekends && addon.skipWeekends !== undefined) addonData.skip_weekends = !!addon.skipWeekends;
-    if (addonCols.weekend_shift && addon.weekendShift) addonData.weekend_shift = addon.weekendShift === 'back' ? 'back' : 'forward';
-    const discount = addon.discount;
-    if (discount && addonCols.discount_id && discount.discountId) addonData.discount_id = discount.discountId;
-    if (discount && addonCols.discount_name && discount.discountName) addonData.discount_name = String(discount.discountName).slice(0, 200);
-    if (discount && addonCols.discount_type && discount.discountType) addonData.discount_type = String(discount.discountType).slice(0, 30);
-    if (discount && addonCols.discount_amount && discount.discountAmount != null) addonData.discount_amount = Number(discount.discountAmount);
-    if (discount && addonCols.discount_dollars && discount.discountDollars != null) addonData.discount_dollars = Number(discount.discountDollars);
+    assignAddonScheduleCols(addonData, addon, addonCols, addonServiceKey);
     const restack = restackedAddonDollars ? restackedAddonDollars[addonIdx] : null;
-    if (restack) {
-      if (addonCols.discount_dollars) addonData.discount_dollars = restack.discountDollars;
-      if (addonCols.estimated_price) addonData.estimated_price = restack.netPrice;
-    }
+    assignAddonDiscountCols(addonData, addon.discount, addonCols, restack);
     await trx('scheduled_service_addons').insert(addonData);
   }
 }
@@ -14378,8 +14394,8 @@ async function normalizeUpdateDetailsAddons({
           base: gross,
           price: net,
           estimatedDuration: (a.estimatedDuration != null && a.estimatedDuration !== '' && !isNaN(parseInt(a.estimatedDuration, 10))) ? parseInt(a.estimatedDuration, 10) : null,
-          // One-time setup keys and misting refills are explicit one-time lines: a NULL pattern would ride the visit's cadence.
-          recurringPattern: refillLine ? 'one_time' : defaultAddonRecurringPattern(catalogService?.service_key, a.recurringPattern),
+          // A misting refill is an explicit one-time line: a NULL pattern would ride the visit's cadence.
+          recurringPattern: refillLine ? 'one_time' : (a.recurringPattern || null),
           recurringIntervalDays: a.recurringIntervalDays ?? null,
           recurringNth: a.recurringNth ?? null,
           recurringWeekday: a.recurringWeekday ?? null,
