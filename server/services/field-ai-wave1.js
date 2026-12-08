@@ -12,6 +12,7 @@ const { GRASS_CONFIRMED_FIELD, confirmIrrigationFields, grassConfirmedAfterMove 
 const { paidStopsForWindow } = require('./monthly-financial-snapshot');
 const { recordAuditEvent } = require('./audit-log');
 const { etDateString } = require('../utils/datetime-et');
+const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday, validDateOnly } = require('../utils/date-only');
 
 const CONFIRMED_GRASS_TYPES = Object.freeze(['st_augustine', 'zoysia', 'bermuda', 'bahia', 'mixed']);
 const MATT_SPOT_CHECK_END_DATE = '2027-02-03';
@@ -128,7 +129,7 @@ async function listUnconfirmedGrassLawns(dbh = db) {
     currentGrass: r.grass_type || null,
     grassSource: r.grass_type_source || 'default',
     confirmedAsOf: r.irrigation_home_changed_at ? new Date(r.irrigation_home_changed_at).toISOString() : null,
-    latestVisitDate: r.latest_visit_date ? String(r.latest_visit_date).slice(0, 10) : null,
+    latestVisitDate: dateOnlyString(r.latest_visit_date),
     latestPhotoUrl: r.latest_s3_key ? await PhotoService.getViewUrl(r.latest_s3_key, 3600).catch(() => null) : null,
   })));
   return { totalActiveLawns: rows.length, unconfirmedCount: lawns.length, lawns };
@@ -237,10 +238,9 @@ async function resolveTargetTech(technicianId, dbh) {
 }
 
 function mondayOfWeek(ymd) {
-  const d = new Date(`${ymd}T12:00:00Z`);
-  const diff = (d.getUTCDay() + 6) % 7;
-  d.setUTCDate(d.getUTCDate() - diff);
-  return d.toISOString().slice(0, 10);
+  const weekday = dateOnlyWeekday(ymd);
+  const diff = weekday == null ? 0 : (weekday + 6) % 7;
+  return addDateOnlyDays(ymd, -diff) || ymd;
 }
 
 async function loadMattStatsAndSpotCheck(asOfDay, technicianId, dbh) {
@@ -288,7 +288,7 @@ async function loadMattStatsAndSpotCheck(asOfDay, technicianId, dbh) {
 }
 
 async function getWeeklyScoreboard({ asOfDate, technicianId, dbh = db } = {}) {
-  const asOfDay = /^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || '')) ? String(asOfDate) : etDateString(new Date());
+  const asOfDay = validDateOnly(String(asOfDate || '')) ? String(asOfDate) : etDateString(new Date());
   const [closeUp, cbTs, matt] = await Promise.all([loadCloseUpStats(asOfDay, dbh), loadCallbackAndTsStats(asOfDay, dbh), loadMattStatsAndSpotCheck(asOfDay, technicianId, dbh)]);
   return { asOfDate: asOfDay, closeUp, ...cbTs, ...matt };
 }

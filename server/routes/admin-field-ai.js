@@ -13,6 +13,7 @@ const db = require('../models/db');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { recordOwnerAlert } = require('../services/owner-alerts');
 const { recordAuditEvent } = require('../services/audit-log');
+const { dateOnlyString } = require('../utils/date-only');
 const {
   SAW_SOMETHING_TAGS, parseAndUploadFlagPhoto, resolveFlagPhotoViewUrl, listUnconfirmedGrassLawns, confirmLawnGrassType, getWeeklyScoreboard,
 } = require('../services/field-ai-wave1');
@@ -104,18 +105,11 @@ function visitScheduleLink(visitId, serviceDate) {
   return `/admin/schedule?${params.toString()}`;
 }
 
-function formatServiceDate(raw) {
-  if (!raw) return null;
-  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw.toISOString().slice(0, 10);
-  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(raw));
-  return m ? m[1] : null;
-}
-
 function buildAlertPayload({ tag, spec, visit, techName, techId, note, flagId, photoS3Key }) {
   const custName = visit ? safeAlertPart([visit.first_name, visit.last_name].filter(Boolean).join(' '), 30) : '';
   const actorName = safeAlertPart(techName, 30) || 'Technician';
   const visitId = visit ? visit.id : null;
-  const serviceDate = visit ? formatServiceDate(visit.scheduled_date) : null;
+  const serviceDate = visit ? dateOnlyString(visit.scheduled_date) : null;
   const photoViewPath = photoS3Key ? `/admin/compliance?tab=field-ai&flagPhoto=${encodeURIComponent(flagId)}` : null;
   const copy = alertCopy({ spec, actorName, custName, note, hasPhoto: Boolean(photoViewPath) });
   return {
