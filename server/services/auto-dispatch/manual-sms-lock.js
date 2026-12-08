@@ -8,8 +8,8 @@
 const logger = require('../logger');
 const { operatorReplySql } = require('../staff-contact');
 const { excludeUnresolvedSendReservations } = require('../messaging/review-ask-reservation');
-const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
-const { diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
+const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
+const { addDateOnlyDays, diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
 
 const LOOKBACK_DAYS = 90;
 const RELATIVE_PROMISE_HORIZON_DAYS = 14;
@@ -88,10 +88,6 @@ function etWeekday(dateStr) {
   return Number.isNaN(noon.getTime()) ? null : noon.getUTCDay();
 }
 
-function addEtDateDays(dateStr, days) {
-  return etDateString(addETDays(parseETDateTime(`${dateStr}T12:00`), days));
-}
-
 function resolveWeekdayDates(body, sentEt) {
   const stripped = body.replace(DATE_LABELED_WEEKDAY_RE, '');
   const sentDow = sentEt ? etWeekday(sentEt) : null;
@@ -103,12 +99,12 @@ function resolveWeekdayDates(body, sentEt) {
     if (sentDow == null) { out.push({ dow }); continue; }
     const delta = (dow - sentDow + 7) % 7;
     if (qual !== 'next') {
-      out.push({ date: addEtDateDays(sentEt, delta) });
+      out.push({ date: addDateOnlyDays(sentEt, delta) });
     } else if (delta === 0) {
-      out.push({ date: addEtDateDays(sentEt, 7) });
+      out.push({ date: addDateOnlyDays(sentEt, 7) });
     } else {
-      out.push({ date: addEtDateDays(sentEt, delta) });
-      if (dow > sentDow) out.push({ date: addEtDateDays(sentEt, delta + 7) });
+      out.push({ date: addDateOnlyDays(sentEt, delta) });
+      if (dow > sentDow) out.push({ date: addDateOnlyDays(sentEt, delta + 7) });
     }
   }
   return out;
@@ -136,7 +132,7 @@ function relativeDayMatches(body, dateStr, sentEt, allowUnqualified) {
   if (hasDayAfter) relOffsets.push(2);
   const weekdays = resolveWeekdayDates(cleaned, sentEt);
   if (!relOffsets.length && !weekdays.length) return allowUnqualified && VISIT_ARRIVAL_RE.test(body);
-  if (relOffsets.some((off) => !sentEt || dateStr === addEtDateDays(sentEt, off))) return true;
+  if (relOffsets.some((off) => !sentEt || dateStr === addDateOnlyDays(sentEt, off))) return true;
   const targetDow = etWeekday(dateStr);
   return weekdays.some((w) => (w.date ? w.date === dateStr : w.dow === targetDow));
 }
