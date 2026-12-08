@@ -1787,6 +1787,21 @@ async function sendSmsHandler(req, res, next) {
     // settled. Recovery can finish any partial bookkeeping from this row.
     if (realProviderSend && linkedDecisionSettlementComplete) await clearManualReservation();
 
+    // Auto-clear prior inbound unread state + unread SMS bell on confirmed immediate human reply
+    // (office/admin only; Like handles its own targeted read with target.createdAt).
+    await require('../services/sms-inbox-triage').maybeClearAfterHumanSend({
+      realProviderSend: realProviderSend && !likeTarget,
+      source: barPins ? 'intelligence_bar_comms_send_sms' : 'admin_communications_manual_sms',
+      phone: to,
+      customerId: customerId || null,
+      replyToCreatedAt: req.body?.replyToCreatedAt || null,
+      sendStartedAt,
+      adminUserId: req.technicianId || null,
+      role: req.techRole,
+      isTechnician: isTechnicianRequest(req),
+      logger,
+    });
+
     res.json(reviewEmailOutcome ? { ...result, reviewEmail: reviewEmailOutcome } : result);
   } catch (err) {
     const catchProviderOutcome = err?.providerOutcome;
@@ -2437,6 +2452,7 @@ router.get('/log', async (req, res, next) => {
         'messages.created_at', 'messages.media', 'messages.metadata', 'messages.is_read', 'messages.read_at', 'messages.twilio_sid',
         'conversations.customer_id', 'conversations.our_endpoint_id',
         'conversations.contact_phone',
+        'conversations.inbox_handled_at', 'conversations.inbox_handled_by', 'conversations.inbox_pinned_at',
         'customers.first_name', 'customers.last_name', 'customers.phone as customer_phone'
       )
       .select(
@@ -2560,8 +2576,10 @@ router.get('/log', async (req, res, next) => {
       }
     }
 
-    // Every filter applied, before paging: the anchor row is read through it.
-    const filtered = anchorSid ? query.clone() : null;
+    const isPage1PlainInbox = (parsePositiveInt(page) || 1) === 1
+      && !searchTerm && needsResponse !== 'true'
+      && contactFilter === undefined && !direction && !messageType && !customerId;
+    const filtered = (anchorSid || isPage1PlainInbox) ? query.clone() : null;
     query = query.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc');
 
     const requestedPage = parsePositiveInt(page) || 1;
@@ -2572,14 +2590,13 @@ router.get('/log', async (req, res, next) => {
       .offset((requestedPage - 1) * effectiveLimit);
     const hasMore = rowsPlusOne.length > effectiveLimit;
     const pageRows = hasMore ? rowsPlusOne.slice(0, effectiveLimit) : rowsPlusOne;
-    // The anchored message is older than a full newest-first page: add it (same
-    // projection and scoping) rather than page around it. hasMore / nextPage
-    // still describe the ordinary pages; a later page repeats the row harmlessly
-    // (clients merge by id).
     const anchorRow = anchorSid && requestedPage === 1 && !pageRows.some((r) => r.twilio_sid === anchorSid)
-      ? await filtered.where('messages.twilio_sid', anchorSid).first()
+      ? await filtered.clone().where('messages.twilio_sid', anchorSid).first()
       : null;
-    const rawRows = anchorRow ? [...pageRows, anchorRow] : pageRows;
+    const pileRows = await require('../services/sms-inbox-triage').loadPage1NeedsReplyPileRows({
+      filtered, pageRows, isPage1PlainInbox, isTechnician: isTechnicianRequest(req), excludePhones: ADMIN_PHONES, logger,
+    });
+    const rawRows = [...pageRows, ...(anchorRow ? [anchorRow] : []), ...pileRows];
     const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenBillingMessage(r)) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
@@ -2638,6 +2655,7 @@ router.get('/log', async (req, res, next) => {
         responseReplyToMessageId: m.response_reply_to_message_id || null,
         responseCreatedAt: m.response_created_at || m.created_at,
         customerId: recipientCustomerId, customerName,
+        ...require('../services/sms-inbox-triage').triageFieldsForMessage(m),
         // The row's linked customer even when the contact is one of their
         // service-contact numbers (customerId above is the REPLY recipient and
         // stays null then). Call actions send it as a soft customerIdHint,
@@ -2805,6 +2823,41 @@ router.post('/messages/read', async (req, res, next) => {
     });
     res.json({ success: true, updated, notificationsCleared });
   } catch (err) { next(err); }
+});
+
+// POST /api/admin/communications/conversations/triage — office-only 1-tap Done, Keep on top (pin), or unpin
+router.post('/conversations/triage', requireAdmin, async (req, res, next) => {
+  try {
+    const conversationIds = Array.isArray(req.body?.conversationIds)
+      ? req.body.conversationIds.filter((id) => typeof id === 'string' && id.trim())
+      : [];
+    const messageIds = Array.isArray(req.body?.messageIds)
+      ? req.body.messageIds.filter((id) => typeof id === 'string' && id.trim())
+      : [];
+    const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
+    const readBefore = req.body?.readBefore ? new Date(req.body.readBefore) : null;
+    if (!conversationIds.length) return res.status(400).json({ error: 'conversationIds required' });
+    if (messageIds.length) {
+      const outside = await db('messages')
+        .whereIn('messages.id', messageIds)
+        .whereNotIn('messages.conversation_id', conversationIds)
+        .first('messages.id');
+      if (outside) return res.status(404).json({ error: 'Message not found' });
+    }
+    const { setConversationInboxTriage } = require('../services/sms-inbox-triage');
+    const result = await setConversationInboxTriage({
+      conversationIds,
+      messageIds,
+      action,
+      readBefore: readBefore && !Number.isNaN(readBefore.getTime()) ? readBefore : null,
+      adminUserId: req.technicianId || null,
+      role: req.techRole,
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    next(err);
+  }
 });
 
 const READ_BEFORE_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/;
