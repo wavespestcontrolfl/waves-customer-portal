@@ -42,6 +42,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { toE164 } = require('../utils/phone');
 const featureGates = require('../config/feature-gates');
+const { staffForwardInternalCallerId } = require('./staff-forward-caller-id');
 
 const WEBHOOK_BASE = '/api/webhooks/twilio';
 const TERMINAL_LEG_STATUSES = new Set(['completed', 'busy', 'no-answer', 'failed', 'canceled']);
@@ -174,6 +175,7 @@ async function claimStart(callSid, { legCount, ringTimeoutSec }) {
 
 async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wavesLine, callToken }) {
   const api = client();
+  const internalCallerId = staffForwardInternalCallerId();
   const placed = await Promise.all(numbers.map(async (to, index) => {
     const params = {
       to,
@@ -186,15 +188,19 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
     };
     try {
       let call = null;
-      if (callToken && callerFrom) {
-        call = await api.calls.create({ ...params, from: callerFrom, callToken }).catch((err) => {
-          // Only an API refusal falls back; a network error may have placed the call already.
-          if (!(err?.status >= 400 && err?.status < 500)) throw err;
-          logger.warn(`[conference] caller-ID passthrough refused for leg ${index} (${errorCode(err)}); ringing from the Waves line`);
-          return null;
-        });
+      if (internalCallerId) {
+        call = await api.calls.create({ ...params, from: internalCallerId });
+      } else {
+        if (callToken && callerFrom) {
+          call = await api.calls.create({ ...params, from: callerFrom, callToken }).catch((err) => {
+            // Only an API refusal falls back; a network error may have placed the call already.
+            if (!(err?.status >= 400 && err?.status < 500)) throw err;
+            logger.warn(`[conference] caller-ID passthrough refused for leg ${index} (${errorCode(err)}); ringing from the Waves line`);
+            return null;
+          });
+        }
+        if (!call) call = await api.calls.create({ ...params, from: wavesLine });
       }
-      if (!call) call = await api.calls.create({ ...params, from: wavesLine });
       await stampLeg(callSid, index, { sid: call.sid })
         .catch((err) => logger.warn(`[conference] leg ${index} SID stamp failed for ${masked(callSid)} (${errorCode(err)})`));
       // The call may have settled while this leg was placed (the caller left, voicemail, another leg

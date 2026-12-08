@@ -104,6 +104,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const { toE164, isValidNanpNumber } = require('../utils/phone');
+const { staffForwardInternalCallerId } = require('./staff-forward-caller-id');
 const conferencePath = require('./call-conference-path');
 const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
 // The card pause pauses this recording too (see THE CARD PAUSE above). Its rule for the Twilio answers a resume retry
@@ -956,10 +957,12 @@ function transferAvailable(menuNumber) {
   return Boolean(transferOn() && target && toE164(menuNumber) !== target);
 }
 
-// Places the one call to the transfer number. 'ringing' | 'failed'. The caller's own Waves line is the caller ID.
+// Places the one call to the transfer number. 'ringing' | 'failed'. Uses the dedicated internal
+// ring caller ID when GATE_STAFF_FORWARD_INTERNAL_CALLER_ID is enabled, else the caller's Waves line.
 async function placeTransferCall(callSid, n) {
-  const row = await db('call_log').where('twilio_call_sid', callSid).first('to_phone');
-  const from = toE164(row?.to_phone);
+  const internalCallerId = staffForwardInternalCallerId();
+  const row = internalCallerId ? null : await db('call_log').where('twilio_call_sid', callSid).first('to_phone');
+  const from = internalCallerId || toE164(row?.to_phone);
   const to = transferTarget();
   const query = `parent=${encodeURIComponent(callSid)}&n=${n}`;
   let placed;
@@ -1231,5 +1234,5 @@ module.exports = {
   HOLD_REMINDER_SEC, HOLD_LIMIT_SEC, TRANSFER_RING_SEC, TRANSFER_EXPIRY_SEC, LEASE_MS, isEnabled, startHold, endHold, checkHold, staffLeft,
   holdState, roomIsOpen, heldSeconds, resumeRecording, recoverPendingHolds, voicemailAnswered, requestHold, holdForPanel,
   transferTarget, transferOn, transferAvailable, startTransfer, acceptTransfer, endTransfer,
-  _test: { planEvent, planClaim, nextStep, decide, resumeRetries, transferRinging },
+  _test: { planEvent, planClaim, nextStep, decide, resumeRetries, transferRinging, placeTransferCall },
 };

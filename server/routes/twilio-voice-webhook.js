@@ -8,6 +8,7 @@ const { ringTargetForLine } = require('../services/tech-line');
 const conferencePath = require('../services/call-conference-path');
 const callHold = require('../services/call-hold');
 const holdScript = require('../services/call-hold-script');
+const { staffForwardInternalCallerId } = require('../services/staff-forward-caller-id');
 const twilio = require('twilio');
 const VoiceResponse = twilio.twiml.VoiceResponse;
 const { alertTwilioFailure, isFailureStatus } = require('../services/twilio-failure-alerts');
@@ -190,14 +191,17 @@ function appendStaffRingDial(twiml, forwardNumbers, ringTimeoutSec, { language =
   const params = [];
   if (stage) params.push(`stage=${stage}`);
   if (/^es/i.test(String(language || ''))) params.push('lang=es');
-  const dial = twiml.dial({
+  const dialOpts = {
     record: 'record-from-answer-dual',
     recordingStatusCallback: '/api/webhooks/twilio/recording-status',
     recordingStatusCallbackEvent: 'completed',
     timeout: ringTimeoutSec,
     action: `/api/webhooks/twilio/call-complete${params.length ? `?${params.join('&')}` : ''}`,
     answerOnBridge: true,
-  });
+  };
+  const forwardCallerId = staffForwardInternalCallerId();
+  if (forwardCallerId) dialOpts.callerId = forwardCallerId;
+  const dial = twiml.dial(dialOpts);
   for (const number of forwardNumbers) {
     dial.number({
       url: '/api/webhooks/twilio/inbound-forward-screen',
@@ -1413,6 +1417,26 @@ function appendAgentHandoff(twiml, config, opts = {}) {
   else dial.number(endpoint);
   return true;
 }
+
+// Self-callback guard for the dedicated internal ring line (GATE_STAFF_FORWARD_INTERNAL_CALLER_ID):
+// when staff tap the internal ring number in phone Recents, return a short informational hangup
+// instead of creating a call_log row and ringing staff phones in a loop. Kept as a separate
+// middleware so /voice stays untouched and gate-off is byte-identical.
+function rejectInternalForwardCallback(req, res, next) {
+  if (req.method !== 'POST') return next();
+  const internalForwardLine = staffForwardInternalCallerId({ silent: true });
+  if (!internalForwardLine || toE164(req.body?.To) !== internalForwardLine) return next();
+  logger.info(`[voice] inbound callback to internal forward line answered with hangup notice (${maskSid(req.body?.CallSid)})`);
+  const twiml = new VoiceResponse();
+  twiml.say(
+    { voice: SAY_VOICE },
+    'This line is for internal Waves Pest Control call routing only. Customers can reach us at 941-297-5749. Staff can return calls from the Waves Admin app.',
+  );
+  twiml.hangup();
+  return res.type('text/xml').send(twiml.toString());
+}
+
+router.use('/voice', rejectInternalForwardCallback);
 
 // =========================================================================
 // POST /api/webhooks/twilio/voice — Inbound voice call webhook
@@ -5376,6 +5400,7 @@ router._test = {
   screenCandidate,
   connectingAnnouncement,
   appendStaffRingDial,
+  rejectInternalForwardCallback,
   appendMainStaffRing,
   appendForwardScreen,
   appendCallerConference,
