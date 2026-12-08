@@ -374,6 +374,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/tech/social/validate` | tech-social |
 | POST | `/api/tech/sos/alert` | tech-sos |
 | POST | `/api/tech/sos/field-flag` | tech-sos |
+| POST | `/api/tech/spot-mix/evaluate` | tech-spot-mix |
 | GET | `/api/tech/staff-documents` | tech-staff-documents |
 | GET | `/api/tech/staff-documents/:id` | tech-staff-documents |
 | GET | `/api/tech/staff-documents/:id/pdf` | tech-staff-documents |

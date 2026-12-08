@@ -67,6 +67,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // read-only / stateless, pinned to the caller's own visits (tech-mix-plan.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/mix-plan(\/sds-index)?$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/mix-plan\/calculate$/ },
+  // Wave 1 dark AI spot-treatment evaluator (GATE_FIELD_AI_SPOT_MIX, owner 2026-12-08; scoped to own assigned visit).
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/spot-mix\/evaluate$/ },
   // Voice-to-text for every staff mic (GATE_SERVER_DICTATION): returns only the words the
   // caller spoke; a customer or visit id only steers spelling hints, never returns data.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/dictation\/availability$/ },

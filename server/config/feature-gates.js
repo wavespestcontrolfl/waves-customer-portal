@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_FIELD_AI_SPOT_MIX=true (owner 2026-12-08 "okdo your picks", Wave 1 PR 2, est. ~$1.00-$1.75/mo once flipped, dark by default: enables POST /api/tech/spot-mix/evaluate AI spot-treatment mix governor for Lawn and Tree & Shrub visits with strict base lawn fertilizer lock, owner-signed allowlist and code-owned label rates, fail-closed unconfirmed grass and curb-zoom EXIF guard, 20-stop silent shadow check before auto-load, and 3-second hands-on check before curative fungicides/insecticides. Read at call time via fieldAiSpotMixLive(), strict 'true'. Off = route answers 404 {enabled:false} with zero DB queries or AI spend. Kill = unset.)
  *   GATE_SMS_RICH_AI_DRAFT=true (owner 2026-12-07 "ok lets build this", paid Anthropic Sonnet 5.5 calls on demand [est. ~$0.015-$0.025/click; owner flip required with measured spend], dark by default: upgrades Admin Messages "AI Draft" [POST /api/admin/communications/ai-draft] to admin-only rich cross-channel drafting via sms-rich-context.js + sms-rich-drafter.js with pre-model 4-category sensitive hold, deterministic estimate service-mismatch warning, staff-only ownerContext, multi-paragraph GSM-7 spacing up to 918 chars, and fail-closed compliance/dollar validation; refuses technicians [403] and spoke/AI/recruiting/ambiguous lines. Read at call time via smsRichAiDraftLive(), strict 'true'. Off = keeps existing legacy customerCopy prompt [$0 extra spend] with Waves brand/phone fixes. Kill = unset.)
  *   GATE_VOICEMAIL_ADDRESS_DRAFT=true (owner 2026-12-06 "ok go", ~$0.50-$1.50/mo / ~$0.02-$0.05/day at ~5-10 extra drafts/mo, dark by default: when enabled alongside GATE_ESTIMATOR_ENGINE=true, workable new-lead voicemails carrying a street-numbered address [legacy address_line1 or V2 property.service_address.street_line_1] and concrete service intent trigger estimator drafting without requiring quote_requested=true; spoken voicemail drafts stay strictly manual-review in call-estimate-auto-send.js and never auto-email. Read at call time via voicemailAddressDraftLive(), strict 'true'. Off = requires quote_requested/quote_promised as before. Kill = unset.)
  *   GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE=<ISO-8601 UTC/offset> (owner 2026-12-04 "ok go", ask 41, $0/mo, dark by default: forward-only cutoff for estimate follow-up guard fixes — applies ONLY to estimates whose immutable first delivery timestamp [firstDeliveryEvidenceMs] >= cutoff [missing/invalid fails closed to legacy behavior]: [1] completed/past free Waves Assessments [lawn_inspection / "Waves Assessment"] no longer count as conversions in customerConvertedSince/phoneConvertedSince while upcoming assessments still pause follow-ups and paid WDOs still convert; [2] reply-pause window [GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE] anchors to immutable first delivery time instead of created_at [amending Nov 21 mechanism; never uses mutable sent_at]. Kill = unset.)
@@ -9324,3 +9325,13 @@ function manateePixelTurfShadowLive(env = process.env) {
 }
 // GATE_MANATEE_PIXEL_TURF_SHADOW reader, on its own line so gate PRs never conflict.
 module.exports.manateePixelTurfShadowLive = manateePixelTurfShadowLive;
+
+// GATE_FIELD_AI_SPOT_MIX read at CALL time (owner 2026-12-08 "okdo your picks", DARK by default).
+// Strict 'true'. Enables POST /api/tech/spot-mix/evaluate (20-stop silent shadow check before live
+// owner-signed spot-treatment pre-load; base lawn fertilizer strictly locked; 3-sec physical hand check
+// required before curative fungicides/insecticides). Est. spend: ~$1.00-$1.75/mo (~$0.03-$0.06/day). Kill = unset.
+function fieldAiSpotMixLive(env = process.env) {
+  return env.GATE_FIELD_AI_SPOT_MIX === 'true';
+}
+// GATE_FIELD_AI_SPOT_MIX reader, on its own line so gate PRs never conflict.
+module.exports.fieldAiSpotMixLive = fieldAiSpotMixLive;
