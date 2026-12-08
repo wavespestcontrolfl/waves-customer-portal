@@ -34,6 +34,7 @@ const { createOpenMeteoRetry, withOpenMeteoRetry, retryableStatus } = require('.
 const EmailTemplateLibrary = require('./email-template-library');
 const { contactEmailDeclines } = require('./contact-notification-prefs');
 const { optedInIrrigationContactRecipients, reconcileMissingContactCopies } = require('./irrigation-email-contacts');
+const { RECENT_WATER_IN_VISIT_SQL, verdictGuardKeys, withOrderDayFallback, applyWeeklyVerdictEnhancements } = require('./irrigation-weekly-verdict');
 const { buildIrrigationAdvice } = require('./service-report/irrigation-advice');
 const { decideWeekPlan, renderWeekPlanEmail, persistWeekPlan, markWeekPlanSent, hasSentWeekPlan, discardUnsentWeekPlan, weekPlanDeliveryState, planCategory, renewWeekPlanClaimWithRetry, loadPriorWeekPlan, loadCurrentWeekPlan, planBindsToService, samePolicy } = require('./irrigation-week-plan');
 
@@ -550,10 +551,11 @@ const WITHHELD_SCHEDULE_INPUTS = Object.freeze({
   scheduleUnconfirmed: false,
 });
 function buildWeeklyEmailDecision(args = {}) {
-  if (args.scheduleUnconfirmed && !args.weekPlanEnabled) {
-    return decideWeeklyEmail({ ...args, ...WITHHELD_SCHEDULE_INPUTS }, args);
-  }
-  return decideWeeklyEmail(args, args);
+  const prepared = withOrderDayFallback(args);
+  const raw = prepared.scheduleUnconfirmed && !prepared.weekPlanEnabled
+    ? decideWeeklyEmail({ ...prepared, ...WITHHELD_SCHEDULE_INPUTS }, prepared)
+    : decideWeeklyEmail(prepared, prepared);
+  return applyWeeklyVerdictEnhancements(raw, prepared);
 }
 
 function decideWeeklyEmail({
@@ -1337,9 +1339,8 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
       'pp.irrigation_confirmed_fields',
       'pp.irrigation_home_changed_at',
       // What the customer saved under Mowing: the mowing-days ask shows only when all three are empty.
-      'pp.mowing_days',
-      'pp.mowing_time_of_day',
-      'pp.mowing_notes',
+      'pp.mowing_days', 'pp.mowing_time_of_day', 'pp.mowing_notes', 'pp.sod_laid_on', 'pp.sod_rooted_on',
+      conn.raw(RECENT_WATER_IN_VISIT_SQL),
       // A schedule can also have been recorded by a tech rather than typed by
       // the customer (codex #3138 r1 P2). The lawn report already treats
       // portal → turf profile → assessment as one fallback chain
@@ -1455,6 +1456,7 @@ function weeklyInputsForCustomer(customer, { weekEnding, weekWeather, priorWeek 
     ...(setupAskQuiet === true ? { setupAskQuiet: true } : {}),
     // Likewise only when the mowing ask shows: decided once per customer-week, then frozen.
     ...mowingAskKey(mowingAsk),
+    ...verdictGuardKeys(customer, now),
     now,
   };
 }
