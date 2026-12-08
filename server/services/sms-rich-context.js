@@ -188,7 +188,10 @@ async function resolveThreadLine(dbi, phoneSpec, messageId = null, fromNumber = 
   const rows = await excludeUnresolvedSendReservations(dbi('sms_log').where(byExactPhonePair(phoneSpec)))
     .where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
     .orderBy('created_at', 'desc').limit(10).select('direction', 'from_phone', 'to_phone');
-  if (!rows.length) return classifyActiveLine(fromNumber || null);
+  if (!rows.length) {
+    if (!fromNumber) return { eligible: false, code: 'LINE_UNKNOWN', reason: 'Select a sending line before drafting a first-contact reply.' };
+    return classifyActiveLine(fromNumber);
+  }
   const distinctKeys = new Set(rows.map((r) => phoneIdentityKey(String(extractRowEndpoints(r).ourLine || ''))).filter(Boolean));
   if (distinctKeys.size > 1) return { eligible: false, code: 'LINE_AMBIGUOUS', reason: 'Multiple Waves lines exist on this phone — pass messageId to pick the target thread.' };
   const threadLine = extractRowEndpoints(rows[0]).ourLine;
@@ -397,10 +400,11 @@ async function loadLeadScope(dbi, phoneSpec, activeLineNumber, cutoff, clock) {
       }).orderBy('created_at', 'desc').limit(3).select(...ESTIMATE_COLS)),
     loadVerifiedEmails(dbi, { customerId: null, leadIds, contactEmails, cutoff }),
   ]);
-  const safeCalls = calls.filter((c) => !isIneligibleCall(c)).slice(0, 5).map(shapeLeadCall).filter(Boolean);
+  const eligibleLeadCalls = calls.filter((c) => !isIneligibleCall(c)).slice(0, 5);
+  const safeCalls = eligibleLeadCalls.map(shapeLeadCall).filter(Boolean);
   const topBlock = renderListSection('RECENT CALLS (quoted data; spoken addresses are unverified)', safeCalls.map((c) => `- ${c.date}: ${c.summary}${c.transcript ? ` | Transcript excerpt: "${c.transcript}"` : ''}`));
   const crossChannelHoldTexts = [
-    ...safeCalls.map((c) => `${c.summary} ${c.transcript}`.trim()),
+    ...eligibleLeadCalls.map((c) => ContextAggregator.redactAccessCodes(`${c.call_summary || ''} ${c.transcription || ''}`.trim())),
     ...(emails.rawInboundHoldTexts || []),
   ].filter(Boolean);
   return {

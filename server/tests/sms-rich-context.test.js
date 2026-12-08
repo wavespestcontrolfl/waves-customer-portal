@@ -131,7 +131,7 @@ describe('sms-rich-context', () => {
       if (table === 'customers') return makeChain([{ id: 'c-us', first_name: 'US', phone: '5212345678', active: true }]);
       return makeChain([]);
     });
-    const intlCtx = await buildRichSmsContext({ phone: '+5212345678', db: mockDbIntl });
+    const intlCtx = await buildRichSmsContext({ phone: '+5212345678', fromNumber: '+19412975749', db: mockDbIntl });
     expect(intlCtx.identity.status).toBe('lead');
     expect(intlCtx.identity.customerId).toBeNull();
 
@@ -139,7 +139,7 @@ describe('sms-rich-context', () => {
       if (table === 'customers') return makeChain([{ id: 'c-intl', first_name: 'Intl', phone: '+5212345678', active: true }]);
       return makeChain([]);
     });
-    const usCtx = await buildRichSmsContext({ phone: '5212345678', db: mockDbUs });
+    const usCtx = await buildRichSmsContext({ phone: '5212345678', fromNumber: '+19412975749', db: mockDbUs });
     expect(usCtx.identity.status).toBe('lead');
     expect(usCtx.identity.customerId).toBeNull();
   });
@@ -248,7 +248,7 @@ describe('sms-rich-context', () => {
         return makeChain([
           { id: 'cl-spam', direction: 'inbound', processing_status: 'spam', call_summary: 'Robocall warranty scam', created_at: '2026-12-08T01:30:55Z' },
           { id: 'cl-job', direction: 'inbound', call_summary: 'Neutral summary', v2_extraction_status: 'valid', ai_extraction_enriched: { call_nature: 'job_applicant' }, created_at: '2026-12-08T01:30:52Z' },
-          { id: 'cl3', direction: 'inbound', status: 'completed', call_outcome: 'completed', call_summary: null, transcription: 'Looking for ant service', created_at: '2026-12-08T01:30:50Z' },
+          { id: 'cl3', direction: 'inbound', status: 'completed', call_outcome: 'completed', call_summary: null, transcription: `${'Looking for ant service. '.repeat(60)}My dog had a rash after treatment.`, created_at: '2026-12-08T01:30:50Z' },
         ]);
       }
       if (table === 'leads') return makeChain([{ id: 'l1', email: 'lead@example.com', status: 'contacted', service_interest: 'ant control', city: 'Sarasota', first_contact_channel: 'gbp', estimate_id: 'e1' }]);
@@ -282,6 +282,7 @@ describe('sms-rich-context', () => {
     expect(ctx.factsBlock).toContain('Closing Wed at 10 AM');
     expect(ctx.factsBlock).not.toContain('pet-safe');
     expect(ctx.crossChannelHoldTexts.join(' ')).toContain('my dog got a rash');
+    expect(ctx.crossChannelHoldTexts.join(' ')).toContain('My dog had a rash after treatment');
     expect(ctx.factsBlock).not.toContain('Neutral summary');
     expect(ctx.factsBlock).toContain('EST-2026-9001 [draft] services=[Pest Control] (DRAFT — do NOT state any dollar price)');
     expect(ctx.factsBlock).toContain('EST-2026-9002 [accepted] services=[Lawn Care] (historical — do NOT quote prices)');
@@ -407,8 +408,9 @@ describe('sms-rich-context', () => {
     expect(await buildRichSmsContext({ phone: '+19415550142', messageId: 'msg-uuid-3', db: noEndpointDb })).toMatchObject({ blocked: true, code: 'LINE_UNKNOWN' });
   });
 
-  test('first-contact draft with no sms_log history classifies eligible location fromNumber and blocks spoke fromNumber', async () => {
+  test('first-contact draft requires fromNumber, classifies eligible location line, and blocks spoke/unknown lines', async () => {
     const mockDb = jest.fn(() => makeChain([]));
+    expect(await buildRichSmsContext({ phone: '+19415550142', db: mockDb })).toMatchObject({ blocked: true, code: 'LINE_UNKNOWN' });
     const ok = await buildRichSmsContext({ phone: '+19415550142', fromNumber: '+19414910407', db: mockDb });
     expect(ok.blocked).toBe(false);
     expect(ok.activeLine.number).toBe('+19414910407');

@@ -180,7 +180,8 @@ async function draftRichSmsReply(ctx, deps) {
   });
   const { parsed, err } = parseDraftResponse(res);
   if (err) return { ok: false, error: err, ownerContext, sourcesUsed };
-  const currentInbound = (ctx && ctx.inboundText) || resolveFullInboundForGuards(ctx)[0] || '';
+  const fullInbound = resolveFullInboundForGuards(ctx);
+  const currentInbound = fullInbound[0] || (ctx && ctx.inboundText) || '';
   const requestedServices = [...new Set([...parsed.extractedServices, ...extractMentionedServices(currentInbound)])];
   const mismatchWarning = detectEstimateServiceMismatch(requestedServices, ctx.estimates || [], currentInbound);
   const check = validateRichSmsDraft(parsed.draft, ctx, { mismatchWarning });
@@ -202,8 +203,9 @@ async function handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, 
 async function maybeHandleRichAiDraft(req, res, next, { isTechnician }) {
   try {
     const gates = require('../config/feature-gates');
-    if (typeof gates.smsRichAiDraftLive !== 'function' || !gates.smsRichAiDraftLive()) return next();
-    const { customerPhone, lastMessage } = req.body || {};
+    const body = req.body || {};
+    if (body.rich !== true || typeof gates.smsRichAiDraftLive !== 'function' || !gates.smsRichAiDraftLive()) return next();
+    const { customerPhone, lastMessage } = body;
     if (!customerPhone) return res.status(400).json({ error: 'customerPhone required' });
     return await handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, isTechnician });
   } catch (err) { return next(err); }

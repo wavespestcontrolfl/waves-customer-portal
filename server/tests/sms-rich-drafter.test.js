@@ -156,8 +156,9 @@ describe('sms-rich-drafter', () => {
 
   test('draftRichSmsReply returns clean spaced draft, segments, and mismatchWarning even when model omits extractedServices', async () => {
     const draftBody = 'Hi, this is Waves. Congrats on the new place!\n\nWe cover ants inside and outside.\n\nWhat is the address?';
+    const longSvcAsk = `${'We just bought a new house in Sarasota and saw ants in the kitchen. '.repeat(8)}Also need mosquito control around the pool cage.`;
     const res = await draftRichSmsReply(
-      baseCtx({ inboundText: 'We need ants and mosquitoes treated', fullInboundTexts: ['We need ants and mosquitoes treated'] }),
+      baseCtx({ inboundText: longSvcAsk.slice(0, 400), fullInboundTexts: [longSvcAsk] }),
       { dispatchWithFallback: jest.fn(async () => ({ ok: true, text: JSON.stringify({ draft: draftBody, extractedServices: [] }) })) },
     );
     expect(res.ok).toBe(true);

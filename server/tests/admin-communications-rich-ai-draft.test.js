@@ -92,9 +92,18 @@ describe('POST /api/admin/communications/ai-draft rich mode & legacy brand fix',
     expect(mockBuildRichSmsContext).not.toHaveBeenCalled();
   });
 
+  test('gate ON keeps legacy 160-char path when client omits rich: true (prevents truncation on old composer)', async () => {
+    process.env.GATE_SMS_RICH_AI_DRAFT = 'true';
+    mockDispatchWithFallback.mockResolvedValueOnce({ ok: true, text: 'Hi, this is Waves. Happy to help!' });
+    const res = await postDraft('admin', { customerPhone: '+19415550142', lastMessage: 'Hi' });
+    expect(res.status).toBe(200);
+    expect(res.json.rich).toBeUndefined();
+    expect(mockBuildRichSmsContext).not.toHaveBeenCalled();
+  });
+
   test('gate ON refuses technicians with 403 before reading cross-channel records', async () => {
     process.env.GATE_SMS_RICH_AI_DRAFT = 'true';
-    const res = await postDraft('technician', { customerPhone: '+19415550142', lastMessage: 'Hi' });
+    const res = await postDraft('technician', { rich: true, customerPhone: '+19415550142', lastMessage: 'Hi' });
     expect(res.status).toBe(403);
     expect(mockBuildRichSmsContext).not.toHaveBeenCalled();
   });
@@ -102,7 +111,7 @@ describe('POST /api/admin/communications/ai-draft rich mode & legacy brand fix',
   test('gate ON refuses spoke-brand line with 403', async () => {
     process.env.GATE_SMS_RICH_AI_DRAFT = 'true';
     mockBuildRichSmsContext.mockResolvedValueOnce({ blocked: true, code: 'SPOKE_LINE_HELD', reason: 'Spoke held' });
-    const res = await postDraft('admin', { customerPhone: '+19415550142', lastMessage: 'Hi' });
+    const res = await postDraft('admin', { rich: true, customerPhone: '+19415550142', lastMessage: 'Hi' });
     expect(res.status).toBe(403);
     expect(res.json.code).toBe('SPOKE_LINE_HELD');
     expect(mockDispatchWithFallback).not.toHaveBeenCalled();
@@ -115,7 +124,7 @@ describe('POST /api/admin/communications/ai-draft rich mode & legacy brand fix',
       code: 'LINE_MISMATCH',
       reason: 'Selected sending line does not match this conversation thread.',
     });
-    const res = await postDraft('admin', { customerPhone: '+19415550142', fromNumber: '+19412975749', lastMessage: 'Hi' });
+    const res = await postDraft('admin', { rich: true, customerPhone: '+19415550142', fromNumber: '+19412975749', lastMessage: 'Hi' });
     expect(res.status).toBe(403);
     expect(res.json.code).toBe('LINE_MISMATCH');
     expect(mockBuildRichSmsContext).toHaveBeenCalledWith(expect.objectContaining({ fromNumber: '+19412975749' }));
@@ -143,7 +152,7 @@ describe('POST /api/admin/communications/ai-draft rich mode & legacy brand fix',
         extractedServices: ['pest', 'mosquito'],
       }),
     });
-    const res = await postDraft('admin', { customerPhone: '+19415550142', lastMessage: 'Ants and mosquitoes' });
+    const res = await postDraft('admin', { rich: true, customerPhone: '+19415550142', lastMessage: 'Ants and mosquitoes' });
     expect(res.status).toBe(200);
     expect(res.json.rich).toBe(true);
     expect(res.json.draft).toContain('\n\n');
