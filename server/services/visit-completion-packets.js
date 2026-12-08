@@ -945,7 +945,7 @@ async function runVisitCompletionPacketEffects(packetId, database = db, { actor 
   // Review outreach follows the summary: enrollment waits until every
   // requested delivery leg has settled and never runs for an uncertain one.
   const reviewEnrollment = delivery.state === 'delivered'
-    ? await enrollVisitCompletionReview(packet.id, database, { deliverySettled: true })
+    ? await enrollVisitCompletionReview(packet.id, database, { deliverySettled: true, paymentState: payment.state })
     : { enrolled: false, reason: delivery.state };
   const paymentPending = ['payment_pending', 'processing'].includes(payment.state);
   const pending = paymentPending || delivery.state === 'delivery_pending' || reviewEnrollment.retryable === true;
@@ -1668,6 +1668,11 @@ async function enrollVisitCompletionReviewForInvoice(invoiceId, database = db, o
 // final enrollment call, must put the packet back on the recovery queue or
 // the requested review is lost with that one-shot signal.
 async function enrollVisitCompletionReview(packetId, database = db, options = {}) {
+  // Owner ruling 2026-12-07 ("do ll 4"): hold visit-time review enrollment when
+  // payment failed so paid-invoice enrollment triggers once paid.
+  if (options?.trigger !== 'payment' && options?.paymentState === 'payment_failed') {
+    return { enrolled: false, reason: 'payment_failed_hold' };
+  }
   try {
     return await enrollVisitCompletionReviewOnce(packetId, database, options);
   } catch (err) {

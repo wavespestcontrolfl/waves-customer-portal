@@ -447,23 +447,23 @@ describe('robodialer spam shadow stamp (stampSpamShadow)', () => {
     classifySpamWave.mockResolvedValue({ block: false, burst: false });
   });
 
-  test('a block wave is stamped block and a burst burst, with every spam gate on or off; nothing is ever skipped', async () => {
+  test('a block wave is stamped and returns block; a burst is stamped and returns burst', async () => {
     for (const gates of [true, false]) {
       isEnabled.mockImplementation(() => gates);
       classifySpamWave.mockResolvedValue({ block: true, burst: true });
-      await stampSpamShadow(call(), stampShadow);
+      expect(await stampSpamShadow(call(), stampShadow)).toBe('block');
       expect(stampShadow).toHaveBeenLastCalledWith('block');
       classifySpamWave.mockResolvedValue({ block: false, burst: true });
-      await stampSpamShadow(call(), stampShadow);
+      expect(await stampSpamShadow(call(), stampShadow)).toBe('burst');
       expect(stampShadow).toHaveBeenLastCalledWith('burst');
     }
   });
 
-  test('an ordinary call is not stamped, and a classifier error changes nothing', async () => {
-    await stampSpamShadow(call(), stampShadow);
+  test('an ordinary call returns null without stamping, and a classifier error fails open (returns null)', async () => {
+    expect(await stampSpamShadow(call(), stampShadow)).toBeNull();
     expect(stampShadow).not.toHaveBeenCalled();
     classifySpamWave.mockRejectedValue(new Error('db down'));
-    await expect(stampSpamShadow(call(), stampShadow)).resolves.toBeUndefined();
+    await expect(stampSpamShadow(call(), stampShadow)).resolves.toBeNull();
     expect(stampShadow).not.toHaveBeenCalled();
   });
 });

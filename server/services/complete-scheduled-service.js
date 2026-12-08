@@ -790,6 +790,16 @@ function backfillCompletionPlan({ backfill, scheduledDate, today = etDateString(
   return { active: true, serviceDate };
 }
 
+// Owner ruling 2026-12-07 ("do ll 4"): hold the visit-time review ask when
+// the visit's auto-charge declined and the invoice is still unpaid so
+// ReviewService.enrollForPaidInvoice enrolls it once payment succeeds.
+function isPaymentFailedUnpaid(paymentFailedSmsContext, structuredNotes, invoiceUnpaidAtCompletion) {
+  if (!invoiceUnpaidAtCompletion) return false;
+  if (paymentFailedSmsContext) return true;
+  const notes = parseJsonObject(structuredNotes);
+  return ['sent', 'sending', 'deferred'].includes(String(notes.paymentFailedNoticeStatus || ''));
+}
+
 // Whether this completion makes the visit-time review ask. A kept late-close ask reads ONLY its frozen verdict; every other
 // completion keeps its live decision. Exported for testability.
 function effectiveReviewAskDecision({ lateCloseReviewKept, packetEffects, standardRequestReview }) {
@@ -17107,6 +17117,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           delayMinutes: completionReviewDelayMinutes,
           legacyDelayMinutes: ReviewService.LEGACY_REVIEW_DELAY_MINUTES,
           customerRequested: customerRequestedReview,
+          paymentFailedUnpaid: isPaymentFailedUnpaid(paymentFailedSmsContext, recordStructuredNotes, invoiceUnpaidAtCompletion),
         });
       } catch (e) {
         logger.error(`[dispatch] Review request schedule failed: ${e.message}`);
@@ -17119,7 +17130,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // ask, or a passing failure (the two a combined visit retries): no marker, so the payment keeps the ask
     // it gave before.
     if (reviewEnrollment
-      && !(reviewEnrollment.started === false && ['plan_resolution_failed', 'error'].includes(reviewEnrollment.reason))) {
+      && !(reviewEnrollment.started === false && ['plan_resolution_failed', 'error', 'payment_failed_hold'].includes(reviewEnrollment.reason))) {
       await mergeRecordNotesKeys(record.id, { reviewAskedAtVisit: true }).catch((markErr) => {
         logger.error(`[dispatch] Review asked-at-visit marker for record ${record.id} not stored: ${markErr.message}`);
       });

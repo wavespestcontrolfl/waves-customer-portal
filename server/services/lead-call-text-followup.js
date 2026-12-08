@@ -34,6 +34,11 @@ const { etParts, etDateString, addETDays, parseETDateTime, formatETTime, dateOnl
 const ENTRY_POINT = 'lead_call_text_followup';
 const TEXT_REPLY_BODY = 'Great, we can handle it by text! What service(s) are you interested in?';
 const NIGHT_CALL_BODY = 'Got it! What time tomorrow works best for us to call you?';
+const EARLY_MORNING_CALL_BODY = 'Got it! What time today works best for us to call you?';
+
+function afterHoursCallBody(now) {
+  return etParts(now).hour >= 20 ? NIGHT_CALL_BODY : EARLY_MORNING_CALL_BODY;
+}
 const FORM_AWARE_MAX_LEAD_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const REPEAT_FORM_GRACE_MS = 5 * 60 * 1000;
 const STREET_NUMBER_RE = /^\s*\d{1,6}\s+[A-Za-z]/;
@@ -401,7 +406,7 @@ async function startFollowup({ customer, fromPhone, smsLogId, kind, now }) {
   const formAwareBody = kind === 'text_reply'
     ? await resolveTextReplyBody({ customer, lead, digits, now })
     : null;
-  const body = kind === 'text_reply' ? (formAwareBody || TEXT_REPLY_BODY) : NIGHT_CALL_BODY;
+  const body = kind === 'text_reply' ? (formAwareBody || TEXT_REPLY_BODY) : afterHoursCallBody(now);
   // The time question goes only while its request is still open: a TEXT that
   // cancelled it first wins, and that is a choice, not a failed send.
   const outcome = await sendFollowup({ customer, phone: fromPhone, body, kind, requestId, requireState: kind === 'call_request' ? 'asked' : null });
@@ -558,8 +563,9 @@ module.exports = {
   ENTRY_POINT,
   TEXT_REPLY_BODY,
   NIGHT_CALL_BODY,
+  EARLY_MORNING_CALL_BODY,
   FORM_SERVICE_PHRASES,
-  _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody, formAwareSubmissionContext },
+  _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody, formAwareSubmissionContext, afterHoursCallBody },
   // For lead-callback-scheduler.js (part 2b): the same send and bell rules.
   _shared: { sendFollowup, raiseLeadBell },
 };
