@@ -56,11 +56,10 @@ describe('the v13 recipe', () => {
       expect(v13[grass].safety_rules.length).toBeGreaterThan(0);
       for (const visit of v13[grass].visits) {
         // April alone carries the 9x plan step (cadenceVariants); February alone the 9x rounds step (roundVariants); addOns is the bermuda
-        // removal step on the April and June St. Augustine and Zoysia visits
-        // (GATE_LAWN_BERMUDA_REMOVAL); December alone carries the large patch potassium swap (GATE_LAWN_DEC_LARGE_PATCH_K);
-        // every other visit is the plain shape.
+        // removal step on the April and June St. Augustine and Zoysia visits (GATE_LAWN_BERMUDA_REMOVAL).
+        // December no longer carries a nitrogen bag or potassium swap (owner 2026-12-07: 0 lb N in Nov/Dec).
         const bermudaStep = ['st_augustine', 'zoysia'].includes(grass) && ['Apr', 'Jun'].includes(visit.month);
-        expect(Object.keys(visit).sort()).toEqual(['month', 'notes', 'primary', 'secondary', 'tiers', 'visit', ...(visit.month === 'Apr' ? ['cadenceVariants'] : []), ...(visit.month === 'Feb' ? ['roundVariants'] : []), ...(bermudaStep ? ['addOns'] : []), ...(visit.month === 'Dec' ? ['swaps'] : [])].sort());
+        expect(Object.keys(visit).sort()).toEqual(['month', 'notes', 'primary', 'secondary', 'tiers', 'visit', ...(visit.month === 'Apr' ? ['cadenceVariants'] : []), ...(visit.month === 'Feb' ? ['roundVariants'] : []), ...(bermudaStep ? ['addOns'] : [])].sort());
         expect(Object.values(visit.tiers)).toEqual([true, true, true, true]);
       }
     }
@@ -69,8 +68,8 @@ describe('the v13 recipe', () => {
   test('what the program drops stays out (no Pennant, no July potash, no March large patch spray, no SpeedZone); Headway is in on purpose (20261007180000)', () => {
     const text = JSON.stringify(v13);
     expect(text).not.toMatch(/pennant|k-?flow|speedzone|medallion|t-storm|eagle|sedgehammer|cleary|harrell|atrazine|image for southern/i);
-    // The summer potassium (20261029170000) is named once in August and once in September on every track, and nowhere else.
-    expect(text.split(potassiumMigration.NAME).length - 1).toBe(Object.keys(v13).length * 2);
+    // Liquid K-Acetate retired (owner 2026-12-07).
+    expect(text.split(potassiumMigration.NAME).length - 1).toBe(0);
     const jul = visitFor(7);
     expect(jul.primary).toMatch(/scout visit/i);
     expect(jul.primary).not.toMatch(/Dimension|Stonewall|24-0-11/);
@@ -96,14 +95,13 @@ describe('the v13 recipe', () => {
       }
       for (const line of [...lines(visit.primary), ...lines(visit.secondary)]) expect(line).not.toMatch(/\$\d/);
     }
-    expect(inspectionMonths).toEqual(['May', 'Jul']);
+    expect(inspectionMonths).toEqual(['Jul']);
   });
 
-  test('May is scout-only by default and keeps Tetrino as a conditional product', () => {
+  test('May carries the 44-0-0 pre-blackout bridge and keeps Tetrino as a conditional product', () => {
     const may = visitFor(5);
-    expect(productLines(may.primary)).toEqual([]);
+    expect(productLines(may.primary).map(nameOfLine)).toEqual([aprilPolymerMigration.NEW_NAME]);
     expect(productLines(may.secondary).map(nameOfLine)).toContain(migration.NAMES.TET);
-    expect(engine.parseProtocolLines(may.primary, 'base', { exactName: true })[0]).toMatchObject({ scope: 'INSPECTION_ONLY', product: null });
     expect(engine.parseProtocolLines(productLines(may.secondary)[0], 'conditional', { exactName: true })[0]).toMatchObject({
       role: 'conditional', conditional: true, scope: 'CONDITIONAL_RESCUE',
     });
@@ -116,24 +114,22 @@ describe('the v13 recipe', () => {
 
   test('N targets parse from the visit notes and total the program', () => {
     const n = MONTHS.map((m) => engine.parseVisitNutrientTargets(visitFor(m).notes).targetNPer1000);
-    // October is Stonewall 0.37% 18-0-10 at 4.04 lb per 1,000 sq ft (owner 2026-11-21): 0.73 lb N, 0.40 lb K2O.
-    // December is LESCO 10-0-22 at 4.5 lb per 1,000 sq ft (owner 2026-10-08): 0.45 lb N, 0.99 lb K2O.
-    // April on the 12x plan is LESCO 44-0-0 polymer bag at 2.27 lb per 1,000 sq ft (owner 2026-10-22): 1.0 lb N. The year was 3.18 lb N.
-    expect(n).toEqual([0, 0.75, 0, 1, 0, 0, 0, 0, 0, 0.73, 0.75, 0.45]);
-    expect(Number(n.reduce((a, b) => a + b, 0).toFixed(2))).toBe(3.68);
+    // Owner 2026-12-07: Feb 0.50 (24-0-11), Apr 0.75 (24-0-11), May 1.00 (44-0-0 OPTI120), Oct 0.73 (Stonewall 0.37% 18-0-10), Nov/Dec 0.00.
+    expect(n).toEqual([0, 0.5, 0, 0.75, 1, 0, 0, 0, 0, 0.73, 0, 0]);
+    expect(Number(n.reduce((a, b) => a + b, 0).toFixed(2))).toBe(2.98);
     // Under the 4 lb a year every ordinance row carries.
     expect(n.reduce((a, b) => a + b, 0)).toBeLessThan(4);
     expect(engine.parseVisitNutrientTargets(visitFor(10).notes).targetKPer1000).toBe(0.4);
-    expect(engine.parseVisitNutrientTargets(visitFor(12).notes).targetKPer1000).toBe(0.99);
-    // No N or P in Jun-Sep.
-    for (const m of [6, 7, 8, 9]) expect(n[m - 1]).toBe(0);
+    expect(engine.parseVisitNutrientTargets(visitFor(12).notes).targetKPer1000).toBeNull();
+    // No N or P in Jun-Sep, Nov, or Dec.
+    for (const m of [6, 7, 8, 9, 11, 12]) expect(n[m - 1]).toBe(0);
   });
 
   test('whole-lawn tools per month match the approved program', () => {
     const tools = MONTHS.map((m) => productLines(visitFor(m).primary).map(nameOfLine));
     const N = migration.NAMES;
     expect(tools).toEqual([
-      [N.STW, N.NT], [N.F24], [N.DIM, N.NT], [aprilPolymerMigration.NEW_NAME], [], [N.NT, N.DIM], [], [N.NT, potassiumMigration.NAME], [N.NT, potassiumMigration.NAME], [stonewallMigration.NEW_NAME], [N.F24], [decemberMigration.NEW_NAME],
+      [N.NT], [N.F24], [N.DIM, N.NT], [N.F24], [aprilPolymerMigration.NEW_NAME], [N.NT], [], [N.NT], [N.NT], [stonewallMigration.NEW_NAME], [N.NT], [N.NT],
     ]);
   });
 });
@@ -160,8 +156,8 @@ describe('the 9x plan April step (recipe file and staged rows agree)', () => {
     const [april12] = engine.parseProtocolLines(visitFor(4).primary, 'base', { exactName: true });
     const [april9] = engine.parseProtocolLines(visitFor(4).cadenceVariants['9'].primary, 'base', { exactName: true });
     expect(april9).toMatchObject({ scope: april12.scope, conditional: false, exactName: true });
-    // Each plan's step states its own N target: the 12x bag is 1.0 lb N, the 9x Dimension 0.5 lb N.
-    expect(engine.parseVisitNutrientTargets(visitFor(4).notes).targetNPer1000).toBe(1);
+    // Each plan's step states its own N target: the 12x bag is 0.75 lb N (24-0-11), the 9x Dimension 0.5 lb N.
+    expect(engine.parseVisitNutrientTargets(visitFor(4).notes).targetNPer1000).toBe(0.75);
     expect(engine.parseVisitNutrientTargets(visitFor(4).cadenceVariants['9'].notes).targetNPer1000).toBe(0.5);
   });
 
@@ -169,10 +165,10 @@ describe('the 9x plan April step (recipe file and staged rows agree)', () => {
     const visit = visitFor(4);
     expect(visitForCadence(visit, 9)).toMatchObject({ branch: '9', unknownCadence: null });
     expect(visitForCadence(visit, 9).visit.primary).toBe(visit.cadenceVariants['9'].primary);
-    // The variant's own notes replace the visit's: the plan reads the N target from them (9x 0.5 lb N, 12x 1.0 lb N).
+    // The variant's own notes replace the visit's: the plan reads the N target from them (9x 0.5 lb N, 12x 0.75 lb N).
     expect(visitForCadence(visit, 9).visit.notes).toBe(visit.cadenceVariants['9'].notes);
     expect(engine.parseVisitNutrientTargets(visitForCadence(visit, 9).visit.notes).targetNPer1000).toBe(0.5);
-    expect(engine.parseVisitNutrientTargets(visitForCadence(visit, 12).visit.notes).targetNPer1000).toBe(1);
+    expect(engine.parseVisitNutrientTargets(visitForCadence(visit, 12).visit.notes).targetNPer1000).toBe(0.75);
     expect(visitForCadence({ ...visit, cadenceVariants: { 9: { primary: 'x' } } }, 9).visit.notes).toBe(visit.notes);
     for (const visits of [12, 6]) expect(visitForCadence(visit, visits)).toEqual({ visit, branch: null, unknownCadence: null });
     expect(visitForCadence(visit, null)).toEqual({ visit, branch: null, unknownCadence: { variantProducts: [april.DIMENSION], cadences: ['9'] } });
@@ -195,23 +191,23 @@ describe('migration 20261122120000: the October recipe line and the staged row i
       expect(`${targets.targetKPer1000} lb K2O/1000`).toBe(stonewallMigration.NEW_GATES.targetK2O);
       expect(stonewallMigration.NEW_GATES.targetN).toBe(octoberMigration.NEW_GATES.targetN);
       expect(stonewallMigration.NEW_GATES.targetK2O).toBe(octoberMigration.NEW_GATES.targetK2O);
-      // Prodiamine now: 4.04 lb x 43.56 x 0.0037 = 0.65 lb ai per acre; with January 4FL (0.68) the year is 1.33 under the 1.5 cap.
+      // Prodiamine now: 4.04 lb x 43.56 x 0.0037 = 0.65 lb ai per acre (sole prodiamine pass of the year, under 1.5 cap).
       expect(october.notes).toMatch(/This application is 0\.65 lb prodiamine ai per acre: 4\.04 lb of product per 1,000 sq ft/);
-      expect(october.notes).toMatch(/the year is 1\.33 lb prodiamine per acre, under the label's 1\.5 lb yearly maximum/);
+      expect(october.notes).toMatch(/the sole prodiamine pass of the year and well under the label's 1\.5 lb yearly maximum/);
       expect(october.notes).not.toMatch(/dithiopyr|Coastal South|5\.46/i);
     }
     expect(stonewallMigration.OCT_RATE).toBe(4.04);
     expect(4.04 * 43.56 * 0.0037).toBeCloseTo(0.65, 2);
-    expect(0.68 + 0.65).toBeLessThan(1.5);
+    expect(0.65).toBeLessThan(1.5);
   });
 
-  test('the Season 2027 note names Stonewall for the November bag, with the same figures, in every grass track', () => {
+  test('the Season 2027 note keeps October Stonewall 0.37% 18-0-10 and zero-N Nov/Dec on every grass track', () => {
     for (const grass of GRASSES) {
       const note = JSON.stringify(v13[grass]);
       const season = /Season 2027[^"]*/.exec(note)[0];
-      expect(season).toContain('November LESCO Stonewall 0.37% 18-0-10 at 4.04 lb per 1,000 sq ft (0.73 lb N, 0.65 lb prodiamine per acre)');
+      expect(season).toContain('October stays LESCO Stonewall 0.37% 18-0-10 at 4.04 lb per 1,000 sq ft (0.73 lb N, 0.65 lb prodiamine per acre)');
       expect(season).not.toMatch(/Dimension|dithiopyr/i);
-      expect(season).toContain('January Stonewall 4FL stays');
+      expect(season).toContain('November and December stay zero-nitrogen micronutrient hose visits');
     }
   });
 
@@ -390,14 +386,17 @@ describe('staged migration 20261005120000', () => {
       whole.push(...potassiumRows);
       const visit = visitFor(month);
       const currentWhole = productLines(visit.primary).map(nameOfLine);
-      // This applied migration records the original May program, when Tetrino was the default broadcast.
-      // The current recipe makes May scout-only and lists Tetrino conditionally; do not rewrite migration history.
+      // Historical applied migrations stay frozen; apply 20261208120000's calendar/blackout fixes to compute expected current whole-lawn products.
+      const calFixes = require('../models/migrations/20261208120000_lawn_v13_calendar_and_blackout_fixes');
+      const retiredWhole = new Set(calFixes.RETIRE_ROWS.filter(([k]) => k === windowKey).map(([, n]) => n));
+      let expectedWhole = whole.filter((n) => !retiredWhole.has(n));
+      if (month === 4) expectedWhole = [migration.NAMES.F24];
       if (month === 5) {
         expect(whole).toEqual([migration.NAMES.TET]);
-        expect(currentWhole).toEqual([]);
-      } else {
-        expect(whole.sort()).toEqual(currentWhole.sort());
+        expectedWhole = [aprilPolymerMigration.NEW_NAME];
       }
+      if (month === 11 || month === 12) expectedWhole = [migration.NAMES.NT];
+      expect(expectedWhole.sort()).toEqual(currentWhole.sort());
       // The staged rows of 120000 carry no Blindside; 140000 adds them (tested below).
       // Migration 20261007150000 retires the Dismiss rows and the recipe drops its lines (use up the jug, do not reorder).
       // 20261008130000 retires February's Certainty and surfactant rows (Celsius alone in February); the recipe lines are gone.

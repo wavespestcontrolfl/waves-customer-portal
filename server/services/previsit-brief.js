@@ -657,7 +657,7 @@ async function loadLawnWindowGuidance(dbh, svc) {
   try {
     const { loadCustomerGrassContext } = require('./lawn-grass-context');
     const { getProtocolWindowContext, summarizeProtocolContext } = require('./lawn-protocol-operating-layer');
-    const { roundRouting, roundsNitrogenHold } = require('./waveguard-plan-engine');
+    const { roundRouting, roundsNitrogenHoldReason } = require('./waveguard-plan-engine');
     const roundsCatchUp = require('./lawn-rounds-catchup');
     // strict — an outage here read as unknown_grass_track would hash
     // empty lawn guidance over a valid cached brief.
@@ -744,16 +744,16 @@ async function loadLawnWindowGuidance(dbh, svc) {
     // profile municipality, customer city); strict, like every read here.
     const { v13NorthPortHold, loadVisitCity, v13HoldWarnings } = require('./waveguard-plan-engine');
     const municipality = await loadVisitCity(dbh, svc);
-    // Round 3 of a 9x rounds visit dated Apr 1 or later in North Port holds the nitrogen bag (the plan's own rule, roundsNitrogenHold).
-    const holdRoundsNitrogen = roundsNitrogenHold(rounds, municipality);
-    const roundsNitrogenRow = (p) => holdRoundsNitrogen && p.defaultInPlan === true && Number(p.analysis?.n) > 0;
+    // Round 3/4 of a 9x rounds visit during a fertilizer ban holds the nitrogen bag (the plan's own rule, roundsNitrogenHoldReason).
+    const holdRoundsNitrogen = roundsNitrogenHoldReason(rounds, municipality);
+    const roundsNitrogenRow = (p) => Boolean(holdRoundsNitrogen) && p.defaultInPlan === true && Number(p.analysis?.n) > 0;
     const heldRows = (summary.products || []).filter((p) => v13NorthPortHold(p, municipality) || roundsNitrogenRow(p));
     const held = heldRows.map((p) => ({
       name: cleanText(p.productName || p.protocolProductName, 120),
       role: cleanText(p.role, 60),
       hold: true,
       message: cleanText(v13HoldWarnings([{
-        selectionReason: roundsNitrogenRow(p) && !v13NorthPortHold(p, municipality) ? 'north_port_rounds_nitrogen' : 'north_port_product_window',
+        selectionReason: roundsNitrogenRow(p) && !v13NorthPortHold(p, municipality) ? holdRoundsNitrogen : 'north_port_product_window',
         product: { id: p.productId, name: p.productName || p.protocolProductName },
       }])[0].message, 300),
     }));

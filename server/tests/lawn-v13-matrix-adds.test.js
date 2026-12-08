@@ -233,10 +233,9 @@ describe('6. July is the scout visit again: no 0-0-50 potash step (owner: Decemb
   });
 
   test('one tool per visit: spreader visits carry granulars, hose visits carry liquids, July none', () => {
-    const SPREADER_PRODUCTS = new Set([N.F24, octoberStonewall.NEW_NAME, december.NEW_NAME, require('../models/migrations/20261022195000_lawn_v13_april_polymer_n_v3').NEW_NAME]);
-    // The liquid potassium (20261029170000) rides the August and September hose passes beside Nutra-TECH.
-    const HOSE_PRODUCTS = new Set([N.NT, N.STW, N.DIM, N.TET, require('../models/migrations/20261029170000_lawn_v13_summer_potassium').NAME]);
-    for (const [month, mode] of [[1, 'hose'], [2, 'spreader'], [3, 'hose'], [4, 'spreader'], [5, 'hose'], [6, 'hose'], [7, 'none'], [8, 'hose'], [9, 'hose'], [10, 'spreader'], [11, 'spreader'], [12, 'spreader']]) {
+    const SPREADER_PRODUCTS = new Set([N.F24, octoberStonewall.NEW_NAME, require('../models/migrations/20261022195000_lawn_v13_april_polymer_n_v3').NEW_NAME]);
+    const HOSE_PRODUCTS = new Set([N.NT, N.DIM]);
+    for (const [month, mode] of [[1, 'hose'], [2, 'spreader'], [3, 'hose'], [4, 'spreader'], [5, 'spreader'], [6, 'hose'], [7, 'none'], [8, 'hose'], [9, 'hose'], [10, 'spreader'], [11, 'hose'], [12, 'hose']]) {
       const tools = lines(visitFor(month).primary).filter((l) => l.includes(' \u2014 ')).map(nameOf);
       if (mode === 'none') { expect(tools).toEqual([]); continue; }
       for (const tool of tools) expect({ month, tool, ok: (mode === 'spreader' ? SPREADER_PRODUCTS : HOSE_PRODUCTS).has(tool) }).toEqual({ month, tool, ok: true });
@@ -486,55 +485,38 @@ describe('5. Ronstar (oxadiazon) is blocked on lawns', () => {
   });
 });
 
-describe('8. November pre-emergent move: a 2027 note only; the 2026 visits do not change', () => {
+describe('8. Season 2027 note & pre-emergent/nitrogen budget (owner 2026-12-07 fixes)', () => {
   const note = v13.st_augustine.notes.find((n) => n.startsWith('Season 2027'));
 
-  test('the note is clearly labeled, 12-visit plan only, from 2027-10-01', () => {
-    expect(note).toMatch(/^Season 2027 \(visits from 2027-10-01\), 12-visit plan only\. This is a note and changes no 2026 visit/);
-    expect(note).toMatch(/The 9-visit plan keeps the October step\.$/);
+  test('the Season 2027 note keeps October Stonewall 0.37% 18-0-10 and zero-N Nov/Dec micronutrients', () => {
+    expect(note).toMatch(/^Season 2027 \(visits from 2027-10-01\): October stays LESCO Stonewall 0\.37% 18-0-10 at 4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.65 lb prodiamine per acre\); November and December stay zero-nitrogen micronutrient hose visits\.$/);
   });
 
-  test('the note moves no visit: October the Stonewall 0.37% 18-0-10 bag 4.04 lb, November 24-0-11 3.1 lb, December LESCO 10-0-22 4.5 lb', () => {
+  test('the active visits: Jan Nutra-TECH (no Stonewall 4FL), Oct Stonewall 0.37% 18-0-10, Nov & Dec zero-N Nutra-TECH', () => {
+    expect(lines(visitFor(1).primary)).toEqual(['LESCO Nutra-TECH T&O Micronutrient Package — 6 fl oz per 1,000 sq ft, hose']);
     expect(lines(visitFor(10).primary)[0]).toBe(`${octoberStonewall.NEW_NAME} — 4.04 lb per 1,000 sq ft (0.73 lb N, 0.4 lb K2O), spreader`);
-    expect(lines(visitFor(11).primary)[0]).toMatch(/^LESCO 24-0-11 with PolyPlus OPTI — 3\.1 lb per 1,000 sq ft/);
-    expect(lines(visitFor(12).primary)[0]).toBe(`${december.NEW_NAME} — 4.5 lb per 1,000 sq ft (0.45 lb N, 0.99 lb K2O), spreader`);
-    expect(lines(visitFor(1).primary)[0]).toMatch(/^LESCO Stonewall 4FL/);
+    expect(lines(visitFor(11).primary)).toEqual(['LESCO Nutra-TECH T&O Micronutrient Package — 6 fl oz per 1,000 sq ft, hose']);
+    expect(lines(visitFor(12).primary)).toEqual(['LESCO Nutra-TECH T&O Micronutrient Package — 6 fl oz per 1,000 sq ft, hose']);
   });
 
-  test('N per application and per year: Oct 0.60, Nov 0.73, and the 2026 December step 0.45 (10-0-22), under 1 lb each and under the 4 lb ordinance cap', () => {
-    const oct = 2.5 * 0.24;
-    const nov = 4.04 * 0.18;
-    const dec = 4.5 * 0.10;
-    expect([oct, nov, dec].map((n) => Math.round(n * 100) / 100)).toEqual([0.6, 0.73, 0.45]);
-    expect(note).toMatch(/October LESCO 24-0-11 with PolyPlus OPTI at 2\.5 lb per 1,000 sq ft \(0\.60 lb N\)/);
-    expect(note).toMatch(/November LESCO Stonewall 0\.37% 18-0-10 at 4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.65 lb prodiamine per acre\)/);
-    // December is defined separately (another lane owns it): the note carries no December line.
-    expect(note).toMatch(/December is defined separately/);
-    expect(note).not.toMatch(/December LESCO|3\.1 lb/);
-    for (const n of [oct, nov, dec]) expect(n).toBeLessThanOrEqual(1);
-    // Feb 0.75 + Apr 0.5 + Oct 0.6 + Nov 0.73 + Dec 0.45 = 3.03 lb N a year.
-    expect(0.75 + 0.5 + 0.6 + 0.73 + 0.45).toBeCloseTo(3.03, 2);
-    expect(0.75 + 0.5 + 0.6 + 0.73 + 0.45).toBeLessThan(4);
+  test('annual nitrogen stays at 2.98 lb N per 1,000 sq ft (well under 4 lb cap) with 0.0 lb N in Nov/Dec', () => {
+    // Feb 0.50 + Apr 0.75 + May 1.00 + Oct 0.73 = 2.98 lb N/1k/yr (9x: R2 0.50 + R3 0.75 + R4 1.00 + R8 0.73 = 2.98)
+    const annual = 0.5 + 0.75 + 1.0 + 0.73;
+    expect(annual).toBeCloseTo(2.98, 2);
+    expect(annual).toBeLessThan(4);
   });
 
-  test('each pre-emergent stays under its label\'s 1.5 lb ai per acre a year: dithiopyr = March and June 2EW; prodiamine = January 4FL plus the November bag at 4.04 lb', () => {
-    // Dithiopyr: the two 2EW hose passes only (2 lb ai per gallon), since the bag is prodiamine.
-    const dithiopyr = 2 * (0.5 * (2 / 128) * 43.56);
-    expect(dithiopyr).toBeCloseTo(0.68, 2);
-    expect(Math.round(2 * (0.5 / october.CAP_2EW.limit_value) * 1000) / 10).toBe(45.4);
-    // Prodiamine: Stonewall 4FL (4 lb ai per gallon) at 0.5 fl oz, plus the 0.37% bag at 4.04 lb.
-    const january = 0.5 * (4 / 128) * 43.56;
+  test('each pre-emergent runs once per year (2 total Group 3 passes) well under 1.5 lb ai/acre/yr', () => {
+    // Dithiopyr: March 2EW (12x) or April 18-0-10 (9x) = 1 pass/yr
+    const dithiopyr12x = 0.5 * (2 / 128) * 43.56;
+    expect(dithiopyr12x).toBeCloseTo(0.34, 2);
+    expect(dithiopyr12x).toBeLessThan(1.5);
+    // Prodiamine: October Stonewall 0.37% 18-0-10 at 4.04 lb/1k = 0.65 lb ai/acre (sole prodiamine pass)
     const bag = 4.04 * 0.0037 * 43.56;
-    expect([january, bag].map((n) => Math.round(n * 100) / 100)).toEqual([0.68, 0.65]);
-    expect(january + bag).toBeCloseTo(1.33, 2);
-    expect(january + bag).toBeLessThan(1.5);
-    // The bag alone is 43.4% of its yearly cap row (9.3 lb per 1,000 sq ft, the label maximum).
+    expect(Math.round(bag * 100) / 100).toBe(0.65);
+    expect(bag).toBeLessThan(1.5);
     expect(Math.round((4.04 / octoberStonewall.CAP_VALUE) * 1000) / 10).toBe(43.4);
     expect(4.04).toBeLessThan(octoberStonewall.CATALOG_ROW.max_label_rate_per_1000);
-  });
-
-  test('the 2027 schedule keeps January\'s Stonewall hose visit', () => {
-    expect(note).toMatch(/January Stonewall 4FL stays/);
   });
 });
 

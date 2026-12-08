@@ -402,7 +402,7 @@ function protocolVisitForMonth(turfType, month) {
 }
 
 function northPortApril(rule, month) {
-  return rule?.jurisdiction_id === 'north_port_fl' && Number(month) === 4 && isRestrictedSeason(rule, month);
+  return rule?.jurisdiction_id === 'north_port_fl' && (Number(month) === 4 || Number(month) === 5) && isRestrictedSeason(rule, month);
 }
 
 function monthlyOutlineVisit(visit, rule) {

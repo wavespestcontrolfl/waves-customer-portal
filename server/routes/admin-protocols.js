@@ -32,7 +32,7 @@ const {
   holdTetrinoWithoutScoutEvidence,
   holdUnresolvedTurfHerbicides,
   roundRouting,
-  roundsNitrogenHold,
+  roundsNitrogenHoldReason,
   v13HoldWarnings,
   v13NorthPortReferenceWarnings,
   v13VisitLimits,
@@ -1291,7 +1291,7 @@ function roundsRecipe(rounds, track, month, recipeVisit) {
 }
 const roundsGateContext = (rounds, holdRoundsNitrogen) => ({
   ...(rounds ? { spotMonthNumber: rounds.spotMonth, realMonthNumber: rounds.realMonth } : {}),
-  ...(holdRoundsNitrogen ? { holdRoundsNitrogen: true } : {}),
+  ...(holdRoundsNitrogen ? { holdRoundsNitrogen } : {}),
 });
 async function loadSheetRows(trackKey, month, { rounds, appointmentMonth, rowOptions, stepActive, catchUp = false }) {
   if (!rounds) return loadV13RowsForMonth(db, trackKey, month, rowOptions);
@@ -1402,11 +1402,11 @@ router.get('/lawn-mix', async (req, res, next) => {
     // A product the city bans for this window (North Port Nutra-TECH, June to September) is held
     // back as in the plan: not selected, no amount, the plan's warning.
     const municipality = await loadVisitCity(db, scheduled);
-    const holdRoundsNitrogen = roundsNitrogenHold(rounds, municipality);
+    const holdRoundsNitrogen = roundsNitrogenHoldReason(rounds, municipality);
     const unresolvedTurf = ['mixed', 'unknown'].includes(normalizeText(req.query.grassType || req.query.lawnType));
     let resolvedLines = holdTetrinoWithoutScoutEvidence(matchedLines, v13Rows, scout);
     resolvedLines = holdUnresolvedTurfHerbicides(resolvedLines, v13Rows, unresolvedTurf);
-    resolvedLines = holdNorthPortProducts(resolvedLines, v13Rows, municipality, ...(holdRoundsNitrogen ? [{ nitrogen: true }] : []));
+    resolvedLines = holdNorthPortProducts(resolvedLines, v13Rows, municipality, ...(holdRoundsNitrogen ? [{ nitrogen: holdRoundsNitrogen }] : []));
     const { carrier, tankCoverageSqft, equipment } = lawnMixRigs(calibration, bigTanks);
     const gateContext = { monthNumber: MONTH_ABBR.indexOf(month) + 1, ...roundsGateContext(rounds, holdRoundsNitrogen), municipality };
     const areaContext = {

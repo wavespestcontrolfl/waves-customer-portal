@@ -32,16 +32,18 @@ const adminProtocolsRouter = require('../routes/admin-protocols');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 const { DEC_FROM, DEC_K_PRODUCT } = require('../config/lawn-v13-trouble-product-swaps');
 
+const NUTRA = 'LESCO Nutra-TECH T&O Micronutrient Package';
 const CATALOG = [
+  { id: 'nt', name: NUTRA, aliases: [], analysis_n: 0, analysis_p: 0, analysis_k: 0, default_rate_per_1000: 6, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
   { id: 't22', name: DEC_FROM, aliases: [], analysis_n: 10, analysis_p: 0, analysis_k: 22, default_rate_per_1000: 4.5, rate_unit: 'lb', cost_per_unit: 1, cost_unit: 'lb' },
   { id: 'bo', name: DEC_K_PRODUCT, aliases: [], analysis_n: 0, analysis_p: 0, analysis_k: 24, default_rate_per_1000: 4.1, rate_unit: 'lb', unit_size_oz: 800, best_price: 30.06 },
 ];
-// The December window as the staging and this PR's migration leave it: the 10-0-22 default row and the non-default 0-0-24 row.
 const V13_SUMMARY = {
   version: LAWN_V13_VERSION,
   products: [
-    { productId: 't22', ratePer1000: null, rateUnit: 'lb_n', defaultInPlan: true, gates: { targetN: '0.45 lb N/1000', targetK2O: '0.99 lb K2O/1000', blackoutSensitive: true } },
-    { productId: 'bo', ratePer1000: null, rateUnit: 'lb_k', defaultInPlan: false, gates: { targetK: '0.99 lb K2O/1000', trigger: 'active_large_patch_mapped' } },
+    { productId: 'nt', ratePer1000: 6, rateUnit: 'fl oz', defaultInPlan: true, gates: {} },
+    { productId: 't22', ratePer1000: null, rateUnit: 'lb_n', defaultInPlan: false, gates: { retired: true } },
+    { productId: 'bo', ratePer1000: null, rateUnit: 'lb_k', defaultInPlan: false, gates: { retired: true } },
   ],
 };
 const PROPERTY = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -98,151 +100,22 @@ beforeEach(() => {
 });
 afterEach(() => { for (const name of [...GATES, 'GATE_LAWN_COMPLETION_DEFAULTS', 'GATE_LAWN_PROPERTY_HISTORY']) delete process.env[name]; });
 
-describe('active large patch mapped, gate on', () => {
-  test.each(['bermuda', 'st_augustine', 'zoysia'])('%s: the December bag is the 0-0-24 at 4.125 lb per 1,000, 41.25 lb on 10,000 sq ft, 0 lb N, with the technician note', async (track) => {
+describe('December is zero-nitrogen Nutra-TECH on every lawn (owner 2026-12-07)', () => {
+  test.each(['bermuda', 'st_augustine', 'zoysia'])('%s: December plans Nutra-TECH 6 fl oz (0 lb N), never 10-0-22 or Black Out 0-0-24, with no trouble-area read', async (track) => {
     const body = await sheet({}, track);
-    const bag = itemOf(body, DEC_K_PRODUCT);
-    expect(bag).toMatchObject({ selected: true, raw: expect.stringMatching(/^LESCO Black Out 0-0-24 AM Spar-TECH \u2014 4\.125 lb per 1,000 sq ft \(0 lb N, 0\.99 lb K2O\), spreader, active patch mapped$/) });
-    expect(bag.jobMix).toMatchObject({ rateSource: 'target_k_analysis', targetKPer1000: 0.99, amountUnit: 'lb', targetNPer1000: null });
-    expect(bag.jobMix.ratePer1000).toBeCloseTo(4.125, 3);
-    expect(bag.jobMix.amount).toBeCloseTo(41.25, 2);
-    // The prefilled rate IS the rate the line states (one figure everywhere).
-    expect(bag.jobMix.ratePer1000).toBeCloseTo(Number(bag.raw.match(/(\d+(?:\.\d+)?) lb per 1,000/)[1]), 3);
-    expect(bag.gateNotes).toContainEqual({ key: 'activeLargePatchPotassium', severity: 'note', text: NOTE });
-    // The 10-0-22 is not on the sheet as a selected line, and no line still states its rate.
-    expect(selectedNames(body)).toEqual([DEC_K_PRODUCT]);
+    expect(selectedNames(body)).toEqual([NUTRA]);
+    expect(itemOf(body, NUTRA).jobMix).toMatchObject({ ratePer1000: 6, rateSource: 'protocol_rate', amount: 60, amountUnit: 'fl oz' });
     expect(itemOf(body, DEC_FROM)).toBeUndefined();
-    expect(JSON.stringify([body.items, body.selectedItems, body.visit])).not.toContain('4.5 lb per 1,000');
-    expect(body.visit.primary).toBe(bag.raw);
-    expect(body.visit.objective).toMatch(/^N rate: 0 lb N \(active large patch mapped; normal 0\.45 lb N\)\. K rate: 0\.99 lb K\. Spreader visit\./);
-    expect(mockLoadActive).toHaveBeenCalledWith(db, PROPERTY, { asOf: '2026-12-10' }); // the evidence is dated to the visit
-  });
-
-  test('no nitrogen ordinance warning or block comes from the swapped bag; the cost line is priced from the stored SiteOne figure', async () => {
-    const body = await sheet();
-    expect(JSON.stringify([body.blocks, body.warnings])).not.toMatch(/nitrogen/i);
-    const bag = itemOf(body, DEC_K_PRODUCT);
-    expect(bag.jobMix.materialCost).toBeCloseTo((41.25 * 16 / 800) * 30.06, 1);
-  });
-
-  test('the yearly-limit read judges the swapped bag at the rate the sheet quotes', async () => {
-    await sheet();
-    expect(limitRate('bo')).toBeCloseTo(4.125, 3);
-    expect(limitRate('t22')).toBeUndefined();
-  });
-
-  test('the planned mix of the line carries the same rate', async () => {
-    expect(itemOf(await sheet(), DEC_K_PRODUCT).plannedMix.ratePer1000).toBeCloseTo(4.125, 3);
-  });
-});
-
-describe('everything else keeps the 10-0-22 at 4.5 lb per 1,000 (0.45 lb N), byte for byte, with no note', () => {
-  const expectNormal = async (query = {}) => {
-    const body = await sheet(query);
-    const bag = itemOf(body, DEC_FROM);
-    expect(bag.raw).toBe(NORMAL_LINE);
-    expect(body.visit.primary).toBe(NORMAL_LINE);
-    expect(bag.jobMix.ratePer1000).toBeCloseTo(4.5, 3);
-    expect(bag.jobMix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.45 });
-    expect(selectedNames(body)).toEqual([DEC_FROM]);
     expect(itemOf(body, DEC_K_PRODUCT)).toBeUndefined();
     expect(JSON.stringify(body)).not.toContain('activeLargePatchPotassium');
-    expect(limitRate('t22')).toBeCloseTo(4.5, 3);
-    return body;
-  };
+    expect(mockLoadActive).not.toHaveBeenCalled();
+  });
 
-  test('the gate is off: the sheet equals the sheet with no gate flipped, and no area is read', async () => {
-    const baseline = await (async () => { for (const name of GATES) delete process.env[name]; process.env.GATE_LAWN_V13 = 'true'; return sheet(); })();
-    for (const name of GATES) process.env[name] = 'true';
+  test('GATE_LAWN_DEC_LARGE_PATCH_K off or GATE_LAWN_V13 off: still no swap and no trouble-area read', async () => {
     delete process.env.GATE_LAWN_DEC_LARGE_PATCH_K;
-    mockLoadActive.mockClear();
-    const body = await expectNormal();
-    expect(body).toEqual(baseline);
-    expect(mockLoadActive).not.toHaveBeenCalled();
-  });
-
-  test.each(['TRUE', '1', 'yes', ''])('the gate is %j (not exactly "true")', async (value) => {
-    process.env.GATE_LAWN_DEC_LARGE_PATCH_K = value;
-    await expectNormal();
-  });
-
-  test('the trouble-areas gate is off', async () => {
-    delete process.env.GATE_LAWN_TROUBLE_AREAS;
-    await expectNormal();
-    expect(mockLoadActive).not.toHaveBeenCalled();
-  });
-
-  test('no active areas (a resolved area is not returned by the store), or take-all and other types only', async () => {
-    mockLoadActive.mockResolvedValue([]);
-    await expectNormal();
-    mockLoadActive.mockResolvedValue([{ id: 'a2', type: 'take_all' }, { id: 'a3', type: 'weeds' }, { id: 'a4', type: 'chinch' }, { id: 'a5', type: 'dry_spot' }]);
-    await expectNormal();
-  });
-
-  test('the trouble-area read fails', async () => {
-    mockLoadActive.mockRejectedValue(Object.assign(new Error('db down'), { code: 'ECONNRESET' }));
-    await expectNormal();
-  });
-
-  test('a visit with no property, and the reference tab (no visit)', async () => {
-    visit.property_id = null;
-    await expectNormal();
-    const body = await lawnMix({ month: '12' });
-    expect(itemOf(body, DEC_FROM).jobMix.ratePer1000).toBeCloseTo(4.5, 3);
-    expect(itemOf(body, DEC_K_PRODUCT)).toBeUndefined();
-    expect(mockLoadActive).not.toHaveBeenCalled();
-  });
-
-  test.each(['10', '11', '1'])('month %s is not December', async (month) => {
-    const body = await lawnMix({ month, scheduledServiceId: VISIT });
-    expect(JSON.stringify(body)).not.toContain('activeLargePatchPotassium');
-    expect(JSON.stringify(body)).not.toContain(DEC_K_PRODUCT);
-    // November reads the areas for its own nitrogen cut; the December swap reads none.
-    if (month === '11') expect(JSON.stringify(body)).not.toContain('Black Out');
-    else expect(mockLoadActive).not.toHaveBeenCalled();
-  });
-
-  test('the GATE_LAWN_V13 program is off: no swap', async () => {
+    expect(selectedNames(await sheet())).toEqual([NUTRA]);
     delete process.env.GATE_LAWN_V13;
-    const body = await sheet();
-    expect(JSON.stringify(body)).not.toContain('activeLargePatchPotassium');
-    expect(mockLoadActive).not.toHaveBeenCalled();
-  });
-});
-
-describe('the swap follows the protocol the PLANNER resolves for the visit', () => {
-  const pin = (version, windowMonth = 12) => { pinnedWindowMonth = windowMonth; return { lawn_protocol_key: 'fixture_v13', lawn_protocol_version: version, lawn_protocol_window_key: 'dec_v13_spreader_feeding' }; };
-  let pinnedWindowMonth;
-  beforeEach(() => {
-    pinnedWindowMonth = 12;
-    operatingLayer.getProtocolWindowContext.mockImplementation(async (knex, args) => (args.protocolKey
-      ? { protocol: { version: args.protocolVersion }, windowMonth: pinnedWindowMonth }
-      : { protocol: { version: LAWN_V13_VERSION } }));
-    operatingLayer.summarizeProtocolContext.mockImplementation((context) => {
-      if (!context?.protocol) return null;
-      const window = context.windowMonth ? { month: context.windowMonth } : undefined;
-      return context.protocol.version === LAWN_V13_VERSION ? { ...V13_SUMMARY, window } : { version: context.protocol.version, products: [], window };
-    });
-  });
-
-  test('pinned to an older version: no swap and no area read', async () => {
-    Object.assign(visit, pin('2026.05'));
-    const body = await sheet();
-    expect(JSON.stringify(body)).not.toContain('activeLargePatchPotassium');
-    expect(mockLoadActive).not.toHaveBeenCalled();
-  });
-
-  test('pinned to v13 and the December window: the swap applies', async () => {
-    Object.assign(visit, pin(LAWN_V13_VERSION, 12));
-    expect(itemOf(await sheet(), DEC_K_PRODUCT)).toBeTruthy();
-  });
-
-  test('pinned to the November window, December asked (completion defaults on): no swap, no area read', async () => {
-    process.env.GATE_LAWN_COMPLETION_DEFAULTS = 'true';
-    process.env.GATE_LAWN_PROPERTY_HISTORY = 'true';
-    Object.assign(visit, pin(LAWN_V13_VERSION, 11));
-    const body = await sheet({ month: '12' });
-    expect(JSON.stringify(body)).not.toContain('activeLargePatchPotassium');
+    expect(JSON.stringify(await sheet())).not.toContain('activeLargePatchPotassium');
     expect(mockLoadActive).not.toHaveBeenCalled();
   });
 });

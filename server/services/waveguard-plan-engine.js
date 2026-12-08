@@ -708,20 +708,29 @@ function v13SelectedGateWarnings(selectedItems) {
   })));
 }
 
+const DRY_RATE_UNITS = new Set(['lb_n', 'lb_k']);
+function isDryGranular(item) {
+  const row = (item && item.row) || {};
+  const product = (item && item.product) || {};
+  const unit = String(row.rateUnit || product.rate_unit || '').toLowerCase();
+  return String(product.formulation || '').toLowerCase() === 'granular'
+    || DRY_RATE_UNITS.has(unit) || (unit === 'lb' && !row.carrierGalPer1000);
+}
+
 // The apply-alone blocks for the SELECTED lines of a visit or a tank sheet, judged
 // before any quantity is computed so both can withhold the selection's amounts.
 // A line is { product, selected }; rowOf(line) is its staged v13 row, or null.
 function v13SelectionBlocks(lines, rowOf, gateContext) {
-  return v13ApplyAloneBlocks(lines.filter((line) => line.selected && line.product).map((line) => ({
-    product: line.product,
-    gateNotes: v13GateNotes(rowOf(line)?.gates, gateContext),
-  })));
+  return v13ApplyAloneBlocks(lines.filter((line) => line.selected && line.product).map((line) => {
+    const row = rowOf(line);
+    return { product: line.product, row, gateNotes: v13GateNotes(row?.gates, gateContext) };
+  }));
 }
 
 function v13ApplyAloneBlocks(selectedItems) {
   return selectedItems
     .filter((item) => item.product && item.gateNotes?.some((note) => note.key === 'applyAlone')
-      && selectedItems.some((other) => other !== item && other.product))
+      && selectedItems.some((other) => other !== item && other.product && (isDryGranular(item) || !isDryGranular(other))))
     .map((item) => ({
       code: 'lawn_v13_apply_alone', severity: 'block', productId: item.product.id, productName: item.product.name,
       message: `${item.product.name} is applied alone, but other products are selected with it. Remove them from the mix or apply them separately.`,
@@ -2126,7 +2135,7 @@ function v13LineState(product, v13Rows, cappedIds = new Set(), gateContext = {},
   const row = bermudaRemoval.rowFor(v13Rows, product.id, item.bermudaStep === true);
   if (!row) return { row, state: 'unavailable' };
   if (v13NorthPortHold(row, gateContext.municipality)) return { row, state: 'held' };
-  if (gateContext.holdRoundsNitrogen === true && holdsRoundsNitrogen(item, product)) return { row, state: 'held', roundsNitrogen: true };
+  if (gateContext.holdRoundsNitrogen && holdsRoundsNitrogen(item, product)) return { row, state: 'held', roundsNitrogen: gateContext.holdRoundsNitrogen };
   if (cappedIds.has(String(product.id))) return { row, state: 'capped' };
   return { row, state: v13RowCalculates(row) ? 'calculate' : 'spot' };
 }
@@ -2141,13 +2150,23 @@ function v13NorthPortHold(row, municipality) {
   return row?.gates?.northPortProductWindow === true && isNorthPort(municipality);
 }
 
-// 9x rounds, round 3 (Mar 15 to Apr 23) is the 24-0-11 feeding. North Port bans nitrogen and phosphorus from Apr 1 to Sep 30, so a
-// round-3 visit dated Apr 1 or later holds the nitrogen bag (the visit's base product that carries N). The ordinance check at completion
-// already blocks N by the real date; this keeps the plan from offering it. `roundsNitrogenHold` is the one test, for every reader.
+// 9x rounds, round 3 (Mar 15 to Apr 23, 24-0-11) and round 4 (Apr 24 to Jun 2, 44-0-0 OPTI120) both carry nitrogen.
+// North Port bans nitrogen and phosphorus from Apr 1 to Sep 30, and Sarasota/Manatee/Charlotte ban nitrogen Jun 1 to Sep 30
+// (which catches a round-4 visit on Jun 1-2). `roundsNitrogenHold` holds the base nitrogen bag in either ban window.
 const NORTH_PORT_ROUNDS_N_REASON = 'north_port_rounds_nitrogen';
+const NORTH_PORT_ROUNDS_4_N_REASON = 'north_port_rounds_4_nitrogen';
+const SUMMER_ROUNDS_N_REASON = 'summer_blackout_rounds_nitrogen';
 const holdsRoundsNitrogen = (item, product = item?.product) => item?.role === 'base' && Number(product?.analysis_n) > 0;
+function roundsNitrogenHoldReason(routing, municipality) {
+  if (!routing || (routing.round !== 3 && routing.round !== 4)) return null;
+  if (isNorthPort(municipality)) {
+    if (!northPortNpBanMonth(routing.realMonth)) return null;
+    return routing.round === 4 ? NORTH_PORT_ROUNDS_4_N_REASON : NORTH_PORT_ROUNDS_N_REASON;
+  }
+  return routing.round === 4 && Number(routing.realMonth) >= 6 && Number(routing.realMonth) <= 9 ? SUMMER_ROUNDS_N_REASON : null;
+}
 function roundsNitrogenHold(routing, municipality) {
-  return !!routing && routing.round === 3 && northPortNpBanMonth(routing.realMonth) && isNorthPort(municipality);
+  return Boolean(roundsNitrogenHoldReason(routing, municipality));
 }
 
 // The rounds routing of a booked visit: its round's step month and variant, and the month its weed and spot rows come from (the real
@@ -2160,24 +2179,32 @@ function roundRouting(service, trackKey = null) {
   return { ...roundStep, realMonth, spotMonth: roundSpotMonth({ round: roundStep.round, realMonth, grassTrack: trackKey }) };
 }
 
-// The matched items a North Port visit may not apply: not selected, so no default, no amount. `nitrogen` (a rounds round-3 visit in
-// North Port from Apr 1) also holds the visit's nitrogen bag.
+// The matched items a North Port visit may not apply: not selected, so no default, no amount. `nitrogen` (a rounds round-3/4 visit
+// during a fertilizer ban) also holds the visit's nitrogen bag.
 function holdNorthPortProducts(items, v13Rows, municipality, { nitrogen = false } = {}) {
+  const nReason = typeof nitrogen === 'string' ? nitrogen : (isNorthPort(municipality) ? NORTH_PORT_ROUNDS_N_REASON : SUMMER_ROUNDS_N_REASON);
   return items.map((item) => {
     if (item.product && v13NorthPortHold(bermudaRemoval.rowFor(v13Rows, item.product.id, item.bermudaStep === true), municipality)) {
       return { ...item, selected: false, selectionReason: NORTH_PORT_HOLD_REASON };
     }
-    return nitrogen && item.product && holdsRoundsNitrogen(item) ? { ...item, selected: false, selectionReason: NORTH_PORT_ROUNDS_N_REASON } : item;
+    return nitrogen && item.product && holdsRoundsNitrogen(item) ? { ...item, selected: false, selectionReason: nReason } : item;
   });
 }
 
 function v13HoldWarnings(planItems) {
-  const reasons = new Set([NORTH_PORT_HOLD_REASON, NORTH_PORT_ROUNDS_N_REASON, TETRINO_SCOUT_EVIDENCE_REASON, TURF_SPECIES_HERBICIDE_REASON]);
+  const reasons = new Set([NORTH_PORT_HOLD_REASON, NORTH_PORT_ROUNDS_N_REASON, NORTH_PORT_ROUNDS_4_N_REASON, SUMMER_ROUNDS_N_REASON, TETRINO_SCOUT_EVIDENCE_REASON, TURF_SPECIES_HERBICIDE_REASON]);
   return planItems.filter((item) => item.product && reasons.has(item.selectionReason)).map((item) => {
     const shared = { severity: 'warning', productId: item.product.id, productName: item.product.name };
-    if (item.selectionReason === NORTH_PORT_ROUNDS_N_REASON) return {
-      ...shared, code: 'lawn_rounds_north_port_nitrogen',
-      message: `${item.product.name}: North Port bans nitrogen and phosphorus from April 1 to September 30. The plan holds this round-3 feeding back; do not apply it at this visit.`,
+    if (item.selectionReason === NORTH_PORT_ROUNDS_N_REASON || item.selectionReason === NORTH_PORT_ROUNDS_4_N_REASON) {
+      const roundLabel = item.selectionReason === NORTH_PORT_ROUNDS_4_N_REASON ? 'round-4' : 'round-3';
+      return {
+        ...shared, code: 'lawn_rounds_north_port_nitrogen',
+        message: `${item.product.name}: North Port bans nitrogen and phosphorus from April 1 to September 30. The plan holds this ${roundLabel} feeding back; do not apply it at this visit.`,
+      };
+    }
+    if (item.selectionReason === SUMMER_ROUNDS_N_REASON) return {
+      ...shared, code: 'lawn_rounds_summer_blackout_nitrogen',
+      message: `${item.product.name}: Local summer fertilizer rules ban nitrogen from June 1 to September 30. The plan holds this round-4 feeding back; do not apply it at this visit.`,
     };
     if (item.selectionReason === NORTH_PORT_HOLD_REASON) return {
       ...shared, code: 'lawn_v13_north_port_product_window',
@@ -2195,6 +2222,10 @@ function v13HoldWarnings(planItems) {
 }
 
 const V13_ROUNDS_N_HELD = 'North Port bans nitrogen and phosphorus from April 1 to September 30, so this round-3 feeding is not selected and no amount is planned.';
+const V13_ROUNDS_N_HELD_BY_REASON = Object.freeze({
+  [NORTH_PORT_ROUNDS_4_N_REASON]: 'North Port bans nitrogen and phosphorus from April 1 to September 30, so this round-4 feeding is not selected and no amount is planned.',
+  [SUMMER_ROUNDS_N_REASON]: 'Local summer fertilizer rules ban nitrogen from June 1 to September 30, so this round-4 feeding is not selected and no amount is planned.',
+});
 const V13_UNAVAILABLE = {
   held: 'North Port holds this product in the summer until the city confirms, so it is not selected and no amount is planned.',
   unavailable: 'No protocol row is linked to this product, so no amount is planned. Enter the actual work.',
@@ -2420,6 +2451,22 @@ function v13LineNotices(planItems, capped, ignoredSubstitutionIds) {
   return { blocks, warnings: [...warnings, ...substitutions] };
 }
 
+function v13UnavailableField(line) {
+  if (!line || !V13_UNAVAILABLE[line.state]) return null;
+  const reason = line.roundsNitrogen ? (V13_ROUNDS_N_HELD_BY_REASON[line.roundsNitrogen] || V13_ROUNDS_N_HELD) : V13_UNAVAILABLE[line.state];
+  return { reason, ...(line.state === 'held' ? { kind: CITY_HOLD_KIND } : {}) };
+}
+
+function v13SpotField(row, product) {
+  return {
+    note: 'Spot: enter the area treated and the amount used.',
+    reference: v13SpotReference(row, product),
+    ratePer1000: Number(row?.ratePer1000) > 0 ? Number(row.ratePer1000) : null,
+    rateUnit: Number(row?.ratePer1000) > 0 ? row.rateUnit || null : null,
+    carrierGalPer1000: Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : null,
+  };
+}
+
 // The staged v13 row's gates and what they mean in the field (null and empty for
 // every other plan), carried so the panel and job card can show them.
 function v13ItemFields(line, gateContext, product, extraNotes = []) {
@@ -2427,22 +2474,8 @@ function v13ItemFields(line, gateContext, product, extraNotes = []) {
   return {
     gates: row?.gates && Object.keys(row.gates).length ? row.gates : null,
     gateNotes: [...(row ? v13GateNotes(row.gates, gateContext) : []), ...extraNotes],
-    // A row with no calculated quantity: selectable, label rate as reference, never an amount.
-    spot: line?.state === 'spot'
-      ? {
-        note: 'Spot: enter the area treated and the amount used.',
-        reference: v13SpotReference(row, product),
-        // The row's own stated rate, for a reader that sizes a tank dose (the job card's product search): the program's
-        // rate, never the catalog default (Arena: 0.147 oz here, the main label's 0.29 oz in the catalog).
-        ratePer1000: Number(row?.ratePer1000) > 0 ? Number(row.ratePer1000) : null,
-        rateUnit: Number(row?.ratePer1000) > 0 ? row.rateUnit || null : null,
-        // ... and the row's own carrier (Arena: 4 gal per 1,000 sq ft into the thatch), which the rate is stated over:
-        // the window's carrier (1 gal in May and June) would show a 4-gallon fill covering 4,000 sq ft.
-        carrierGalPer1000: Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : null,
-      }
-      : null,
-    // A line the plan cannot size at all: say why; the tech enters the actual work.
-    unavailable: V13_UNAVAILABLE[line?.state] ? { reason: line.roundsNitrogen ? V13_ROUNDS_N_HELD : V13_UNAVAILABLE[line.state], ...(line.state === 'held' ? { kind: CITY_HOLD_KIND } : {}) } : null,
+    spot: line?.state === 'spot' ? v13SpotField(row, product) : null,
+    unavailable: v13UnavailableField(line),
   };
 }
 
@@ -2623,7 +2656,7 @@ async function buildPlanForService(serviceId, options = {}) {
   resolvedItems = holdUnresolvedTurfHerbicides(resolvedItems, v13Rows, herbicideTurfHold);
   // A product the city bans for this visit's window is held back before anything is sized; the
   // bermuda step lines are then one selection: any selected selects all.
-  const holdRoundsNitrogen = roundsNitrogenHold(rounds, resolvedOrdinanceCity);
+  const holdRoundsNitrogen = roundsNitrogenHoldReason(rounds, resolvedOrdinanceCity);
   let candidateItems = roundsCatchUp.selectCatchUp(step.select(holdNorthPortProducts(resolvedItems, v13Rows, resolvedOrdinanceCity, { nitrogen: holdRoundsNitrogen })));
   let plannedCandidateItems = candidateItems.filter((item) => item.selected);
 
@@ -2659,7 +2692,7 @@ async function buildPlanForService(serviceId, options = {}) {
     monthNumber: MONTH_ABBR.indexOf(month) + 1 || null,
     // A rounds visit: the weed and spot rules (Dismiss, November to March) are judged by the real date, not the step month.
     ...(rounds ? { spotMonthNumber: rounds.spotMonth, realMonthNumber: rounds.realMonth } : {}),
-    ...(holdRoundsNitrogen ? { holdRoundsNitrogen: true } : {}),
+    ...(holdRoundsNitrogen ? { holdRoundsNitrogen } : {}),
     municipality: resolvedOrdinanceCity,
     productionMode: structuredProtocol?.window?.productionMode,
   };
@@ -3060,6 +3093,7 @@ module.exports = {
   holdNorthPortProducts,
   roundRouting,
   roundsNitrogenHold,
+  roundsNitrogenHoldReason,
   northPortNpBanMonth,
   lawnV13InactiveProductNotices,
   v13NorthPortHold,

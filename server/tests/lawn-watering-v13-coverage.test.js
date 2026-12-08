@@ -75,9 +75,10 @@ test('every program mix gets an accurate-shaped watering text at a daytime compl
   expect(failures.slice(0, 5)).toEqual([]);
 });
 
-test('the swapped December visit is among the mixes checked, and its bag has a valid rule', () => {
-  const swapped = visitMixes().filter((mix) => mix.label.endsWith('Dec') && mix.names.includes(V13_TROUBLE_PRODUCT_SWAPS[0].to));
-  expect(swapped.length).toBeGreaterThan(0);
-  expect(swapped.every((mix) => !mix.names.includes(V13_TROUBLE_PRODUCT_SWAPS[0].from))).toBe(true);
-  expect(validateRule(RULES[V13_TROUBLE_PRODUCT_SWAPS[0].to]).valid).toBe(true);
+test('December runs zero-nitrogen Nutra-TECH (retired 10-0-22 -> 0-0-24 swap) and has a valid rule', () => {
+  expect(V13_TROUBLE_PRODUCT_SWAPS).toEqual([]);
+  const dec = visitMixes().filter((mix) => mix.label.endsWith('Dec'));
+  expect(dec.length).toBeGreaterThan(0);
+  expect(dec.every((mix) => mix.names.includes('LESCO Nutra-TECH T&O Micronutrient Package'))).toBe(true);
+  expect(validateRule(RULES['LESCO Nutra-TECH T&O Micronutrient Package']).valid).toBe(true);
 });

@@ -172,10 +172,10 @@ describe('v13 monthly program line', () => {
     expectClaimsProven({ line, claims, primary: step.primary, everything: [...step.primary, ...step.notes, ...spots] });
   });
 
-  test('potassium is claimed by exactly the two summer feedings, and every claim tag has recipe evidence', () => {
+  test('every claim tag has recipe evidence and summer rounds no longer claim retired liquid potassium', () => {
     const tags = new Set(Object.values(ROUND_PROGRAM_LINES_V13).flatMap((entry) => Object.keys(entry.claims)));
     for (const tag of tags) expect(EVIDENCE[tag]).toBeDefined();
-    expect(ROUNDS.filter((r) => 'potassium' in ROUND_PROGRAM_LINES_V13[r].claims)).toEqual([6, 7]);
+    expect(ROUNDS.filter((r) => 'potassium' in ROUND_PROGRAM_LINES_V13[r].claims)).toEqual([]);
   });
 
   test('gate on: a round picks the round line whatever the calendar month; no round keeps the month line; every gate still applies', () => {
