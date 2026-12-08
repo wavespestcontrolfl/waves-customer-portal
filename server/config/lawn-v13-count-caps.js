@@ -175,6 +175,17 @@ const V13_MORE_LIMITS = Object.freeze([
       description: 'Suprado Insecticide: no more than 6.76 fl oz per 1,000 sq ft (9.2 qt per acre) a year under the v13 lawn program, all applications on the lawn added up (label EPA 53883-480). An earlier application with no readable rate counts as 3.0 fl oz.',
     },
   },
+  {
+    name: 'Dismiss 64 oz',
+    // Dismiss Turf Herbicide label (EPA 279-3295, sulfentrazone 39.6%): max 12 fl oz per acre per 12-month period =
+    // 0.275 fl oz per 1,000 sq ft per year (program spot rate 0.18 fl oz/1k; a second 0.18 pass = 0.36 > 0.275, blocked).
+    annualAmount: {
+      cap: 0.275,
+      unit: 'fl oz/1000sf/year',
+      fallbackRate: 0.18,
+      description: 'Dismiss 64 oz: no more than 0.275 fl oz per 1,000 sq ft (12 fl oz per acre) a year under the v13 lawn program, all applications on the lawn added up (label EPA 279-3295). An earlier application with no readable rate counts as 0.18 fl oz.',
+    },
+  },
 ]);
 const V13_LIMITS = Object.freeze([...V13_COUNT_CAPS, ...V13_MORE_LIMITS]);
 
