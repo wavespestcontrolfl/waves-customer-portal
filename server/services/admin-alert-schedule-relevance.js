@@ -151,13 +151,15 @@ function acceptedVisitBookedSettled(s) {
 }
 
 function stillOverlapsAny(primary, conflictingIds, overlapVisits) {
+  const { techScopedConfirmActive } = require('./scheduling/occupancy');
+  const techScoped = techScopedConfirmActive();
   for (const rawId of conflictingIds) {
     const id = uuidOrNull(rawId);
     if (!id) continue;
     const other = overlapVisits.get(id);
     if (!other || CLOSED_OVERLAP_STATUSES.has(String(other.status || '').toLowerCase())) continue;
     if (other.service_date !== primary.service_date) continue;
-    if (primary.technician_id && other.technician_id && String(primary.technician_id) !== String(other.technician_id)) {
+    if (techScoped && primary.technician_id && other.technician_id && String(primary.technician_id) !== String(other.technician_id)) {
       continue;
     }
     if (windowsOverlap(primary, other)) return true;

@@ -55,7 +55,8 @@ async function loadCandidateVisits(conn, acceptedRows, linkedSvcIds) {
   const q = excludeAssessmentBookings(
     conn('scheduled_services as ss')
       .leftJoin('services as sv', 'sv.id', 'ss.service_id')
-      .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES)),
+      .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES))
+      .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
     'ss',
     'sv',
   ).where(function () {
@@ -78,9 +79,11 @@ async function loadCandidateVisits(conn, acceptedRows, linkedSvcIds) {
  * live or completed non-assessment visits on the schedule.
  */
 async function findAcceptedUnscheduledIds(conn, estimates = []) {
-  const acceptedRows = (estimates || []).filter(
-    (e) => e && e.id && String(e.status || '').toLowerCase() === 'accepted' && !e.archived_at,
-  );
+  const { isRodentGuaranteeOnlyEstimate } = require('../routes/estimate-public');
+  const acceptedRows = (estimates || []).filter((e) => {
+    if (!e || !e.id || String(e.status || '').toLowerCase() !== 'accepted' || e.archived_at) return false;
+    return !isRodentGuaranteeOnlyEstimate(e, parseEstimateDataSafe(e.estimate_data));
+  });
   if (!acceptedRows.length) return new Set();
 
   const linkedByEst = new Map();

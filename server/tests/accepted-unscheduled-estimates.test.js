@@ -17,7 +17,7 @@ const retention = require('../services/admin-alert-retention');
 function makeVisitConn(rows) {
   const q = {};
   const chain = () => q;
-  ['leftJoin', 'where', 'whereNull', 'orWhereNotIn', 'whereIn', 'orWhereIn', 'whereNot', 'whereRaw', 'andWhere']
+  ['leftJoin', 'where', 'whereNull', 'orWhereNotIn', 'whereIn', 'orWhereIn', 'whereNot', 'orWhereNotNull', 'whereRaw', 'andWhere']
     .forEach((m) => { q[m] = jest.fn(chain); });
   q.select = jest.fn(() => Promise.resolve(rows));
   const conn = jest.fn(() => q);
@@ -118,11 +118,20 @@ describe('admin-alert-schedule-relevance', () => {
       { id: otherId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-08', window_start: '10:00', window_end: '11:30' },
     ))).toBeNull();
 
-    // Reassigned to a different technician -> settled
+    // Reassigned to a different technician: settles only when GATE_MULTI_TECH_CONFIRM is on
+    const prevGate = process.env.GATE_MULTI_TECH_CONFIRM;
+    process.env.GATE_MULTI_TECH_CONFIRM = 'false';
+    expect(callBookingOverlapSettled(makeSubj(
+      { id: primaryId, status: 'confirmed', technician_id: 't2', service_date: '2026-12-08', window_start: '09:00', window_end: '11:00' },
+      { id: otherId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-08', window_start: '10:00', window_end: '11:30' },
+    ))).toBeNull();
+    process.env.GATE_MULTI_TECH_CONFIRM = 'true';
     expect(callBookingOverlapSettled(makeSubj(
       { id: primaryId, status: 'confirmed', technician_id: 't2', service_date: '2026-12-08', window_start: '09:00', window_end: '11:00' },
       { id: otherId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-08', window_start: '10:00', window_end: '11:30' },
     ))).toBe('The overlapping visit moved or ended');
+    if (prevGate === undefined) delete process.env.GATE_MULTI_TECH_CONFIRM;
+    else process.env.GATE_MULTI_TECH_CONFIRM = prevGate;
 
     // Moved to a non-overlapping window -> settled
     expect(callBookingOverlapSettled(makeSubj(
