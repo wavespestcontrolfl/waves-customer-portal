@@ -1265,3 +1265,34 @@ jobs:
           else
             echo "No JS/JSX changes to lint."
           fi
+      - name: AI code fences (god-file cap and shrink-only baseline)
+        # Mirrors scripts/hooks/pre-push so --no-verify pushes cannot bypass
+        # the god-file growth cap or shrink-only baseline. On direct pushes to
+        # main, fetches BEFORE_SHA if needed and passes --remote "$BEFORE_SHA"
+        # so baseline growth is checked against the actual previous tip.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            node scripts/check-ai-fences.js --base "origin/${BASE_REF}" --head HEAD
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
+            node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file
+          fi
+      - name: Changed-function complexity gate
+        # Mirrors scripts/hooks/pre-push --block on both PRs and direct pushes
+        # to main so --no-verify pushes cannot bypass the 15/3/80 (new) or
+        # 20/4 (legacy) complexity fences.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
+            node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --block
+          fi
