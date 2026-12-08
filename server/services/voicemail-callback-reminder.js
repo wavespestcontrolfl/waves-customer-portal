@@ -92,8 +92,13 @@ async function latestCalledBackAt(conn, { digits, cid, since, before = null }) {
     .whereRaw("COALESCE(done_by, '') NOT IN ('', 'relevance', 'quiet-72h', 'system')")
     .where('done_at', '>', since)
     .where((sub) => {
-      if (digits.length === 10) sub.orWhereRaw("RIGHT(regexp_replace(COALESCE(metadata->'payload'->>'phone', ''), '[^0-9]', '', 'g'), 10) = ?", [digits]);
       if (cid) sub.orWhereRaw("metadata->'payload'->>'customerId' = ?", [String(cid)]);
+      if (digits.length === 10) {
+        sub.orWhere((ph) => {
+          ph.whereRaw("RIGHT(regexp_replace(COALESCE(metadata->'payload'->>'phone', ''), '[^0-9]', '', 'g'), 10) = ?", [digits]);
+          if (cid) ph.whereRaw("COALESCE(metadata->'payload'->>'customerId', '') = ''");
+        });
+      }
     });
   if (before) q.where('done_at', '<', before);
   const row = await q.max('done_at as last_at').first();
@@ -153,17 +158,23 @@ const REPEAT_VOICEMAIL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 function applyCallerMatch(q, phoneCol, digits, customerId) {
   q.where((sub) => {
-    if (digits.length === 10) sub.orWhereRaw(`RIGHT(regexp_replace(COALESCE(${phoneCol}, ''), '[^0-9]', '', 'g'), 10) = ?`, [digits]);
     if (customerId) sub.orWhere('customer_id', customerId);
+    if (digits.length === 10) {
+      sub.orWhere((ph) => {
+        ph.whereRaw(`RIGHT(regexp_replace(COALESCE(${phoneCol}, ''), '[^0-9]', '', 'g'), 10) = ?`, [digits]);
+        if (customerId) ph.whereNull('customer_id');
+      });
+    }
   });
 }
 
 async function latestOutreachTime(conn, windowStart, endAt, digits, cid) {
   const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+  const { personCallBackSql, operatorReplySql, smsDeliveredSql } = require('./staff-contact');
   const [lastCall, lastSms, lastDoneBell] = await Promise.all([
     conn('call_log')
       .where({ direction: 'outbound' })
-      .whereRaw("COALESCE(status, '') NOT IN ('failed', 'canceled')")
+      .whereRaw(personCallBackSql('call_log'))
       .where('created_at', '>=', windowStart)
       .where('created_at', '<', endAt)
       .modify((q) => applyCallerMatch(q, 'to_phone', digits, cid))
@@ -171,8 +182,8 @@ async function latestOutreachTime(conn, windowStart, endAt, digits, cid) {
       .first(),
     conn('sms_log')
       .where({ direction: 'outbound' })
-      .whereRaw("COALESCE(twilio_sid, '') ~ '^(SM|MM)'")
-      .whereRaw("COALESCE(status, '') NOT IN ('failed', 'undelivered', 'canceled')")
+      .whereRaw(operatorReplySql('sms_log'))
+      .whereRaw(smsDeliveredSql('sms_log'))
       .modify(excludeUnresolvedSendReservations)
       .where('created_at', '>=', windowStart)
       .where('created_at', '<', endAt)

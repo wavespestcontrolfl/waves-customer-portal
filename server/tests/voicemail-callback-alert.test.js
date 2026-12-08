@@ -334,11 +334,12 @@ describe('customer_voicemail_callback trigger registry entry', () => {
 
     const makeBuilder = (result) => {
       const b = {
-        where: jest.fn(() => b),
+        where: jest.fn((fn) => { if (typeof fn === 'function') fn(b); return b; }),
         whereNot: jest.fn(() => b),
+        whereNull: jest.fn(() => b),
         whereRaw: jest.fn(() => b),
         whereNotNull: jest.fn(() => b),
-        orWhere: jest.fn(() => b),
+        orWhere: jest.fn((fn) => { if (typeof fn === 'function') fn(b); return b; }),
         orWhereRaw: jest.fn(() => b),
         modify: jest.fn((fn) => { fn(b); return b; }),
         max: jest.fn(() => b),

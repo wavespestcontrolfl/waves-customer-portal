@@ -115,9 +115,10 @@ describe('voicemail-callback-reminder', () => {
       ]));
     const makeCbQuery = (lastAt) => {
       const q = {
-        where: jest.fn(() => q),
+        where: jest.fn((fn) => { if (typeof fn === 'function') fn(q); return q; }),
         whereNotNull: jest.fn(() => q),
         whereRaw: jest.fn(() => q),
+        orWhere: jest.fn((fn) => { if (typeof fn === 'function') fn(q); return q; }),
         orWhereRaw: jest.fn(() => q),
         max: jest.fn(() => q),
         first: jest.fn(async () => ({ last_at: lastAt })),
