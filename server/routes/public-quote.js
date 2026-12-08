@@ -12,6 +12,7 @@ const { stampLeadFunnelRow, bridgeLeadFunnelStage, LEAD_STATUS_TO_FUNNEL_STAGE }
 const WIZARD_LEAD_REUSE_DAYS = 30;
 
 const { firstSourceEvidenceObjectSql, sourceEvidenceFromAttribution } = require('../services/lead-source-evidence');
+const { applyTrustedTurfToPublicEngineInput } = require('../services/property-lookup/manatee-pixel-turf');
 const QUOTE_FIRST_SOURCE_EVIDENCE_SQL = firstSourceEvidenceObjectSql({ incomingDataSql: 'source_stage.incoming' });
 const QUOTE_CARRIED_KEYS_SQL = "jsonb_strip_nulls(jsonb_build_object('additional_properties', COALESCE(extracted_data, '{}'::jsonb)->'additional_properties', 'timeline', COALESCE(extracted_data, '{}'::jsonb)->'timeline', 'duplicate_of_lead_id', COALESCE(extracted_data, '{}'::jsonb)->'duplicate_of_lead_id', 'won_estimate_id', COALESCE(extracted_data, '{}'::jsonb)->'won_estimate_id', 'address_unverified', COALESCE(extracted_data, '{}'::jsonb)->'address_unverified', 'address_verdict', COALESCE(extracted_data, '{}'::jsonb)->'address_verdict'))";
 const QUOTE_SNAPSHOT_CARRIED_KEYS_SQL = "jsonb_strip_nulls(jsonb_build_object('additional_properties', COALESCE(extracted_data, '{}'::jsonb)->'additional_properties', 'timeline', COALESCE(extracted_data, '{}'::jsonb)->'timeline', 'won_estimate_id', COALESCE(extracted_data, '{}'::jsonb)->'won_estimate_id', 'address_unverified', COALESCE(extracted_data, '{}'::jsonb)->'address_unverified', 'address_verdict', COALESCE(extracted_data, '{}'::jsonb)->'address_verdict'))";
@@ -2118,23 +2119,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // estimate; dropping it lands on the lot fallback → LOW → review
     // (GH codex P1 on 5b23b152d). An uncapped estimate is lot-independent
     // and forwards regardless.
-    const parcelCapStale = trustedTurf.turfCappedToParcel === true
-      && Number(trustedTurf.lotSqFt) > 0
-      && Math.abs(Number(lot) - Number(trustedTurf.lotSqFt)) > 1;
-    // A flagged condo profile's vision turf measures the SHARED
-    // development's grounds — condo records deliberately skip the parcel
-    // turf cap — so it must not forward even after the customer confirms a
-    // corrected lot (the confirmation fixes the LOT, not the turf scope;
-    // the engine would still prefer the shared-grounds turf — GH codex P1
-    // on 91b9c656a). Lawn then falls to the corrected lot's fallback → LOW
-    // → the #3622 review gate, until an explicit turf area is supplied.
-    // measuredTurfSf above is a real measurement of the serviced area and
-    // forwards regardless.
-    if (!parcelCapStale && !condoScopeLotFlag) {
-      engineInput.estimatedTurfSf = num(trustedTurf.estimatedTurfSf);
-      if (trustedTurf.turfSource) engineInput.turfSource = trustedTurf.turfSource;
-      if (trustedTurf.turfCappedToParcel === true) engineInput.turfCappedToParcel = true;
-    }
+    applyTrustedTurfToPublicEngineInput(engineInput, trustedTurf, lot, condoScopeLotFlag, num);
     if (num(trustedTurf.countyTurfPriorSf) !== undefined) engineInput.countyTurfPriorSf = num(trustedTurf.countyTurfPriorSf);
     // The county-derived ceiling clamps a vision estimate that exceeds the
     // trusted county geometry (computeTurfArea's plausible-max path) — the

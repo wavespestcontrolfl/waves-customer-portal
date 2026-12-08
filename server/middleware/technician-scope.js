@@ -76,6 +76,8 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/field-lead(\/.*)?$/ },
   // Field Tech Hub Emergency SOS office alert & 1-tap field tip flag (owner 2026-11-28).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/sos\/(alert|field-flag)$/ },
+  // Wave 1 all-services 1-tap "Saw something" photo flag (owner 2026-12-08; route scopes tech to own assigned visit).
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/field-ai\/saw-something$/ },
   // Technician estimate tool (GATE_TECH_ESTIMATES + the technician's own switch; the router answers 404 otherwise):
   // the setup read, the list-price preview, saving a draft, and reading his OWN drafts (the router filters to the
   // caller's tool rows; any other id is a 404). It sends nothing; a customer is checked against his route.
@@ -98,7 +100,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // Lawn assessment: the field flow only (the router scopes each of these to
   // the technician's own route/customers; reset-baseline is requireAdmin).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/lawn-assessment\/customers$/ },
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/(assess|confirm)$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/(assess|confirm|irrigation-capture)$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/photos\/[^/]+\/original$/ },
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/lawn-assessment\/(service|history|baseline|latest)\/[^/]+$/ },
   // Consultation outcome on a visit (the router pins it to the assigned tech).

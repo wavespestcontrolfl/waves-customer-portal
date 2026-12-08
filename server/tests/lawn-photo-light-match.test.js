@@ -98,12 +98,15 @@ describe('lawn-photo-light-match helpers', () => {
     expect(lightMatch.sanitizeCaptureExif({ takenAt: '2026-02-30T12:00:00Z' })).toBeNull();
     expect(lightMatch.sanitizeCaptureExif({ takenAt: '2026-10-24T25:00:00' })).toBeNull();
 
-    // Wave 1 PR 2: preserve digitalZoom, focalLength35mm, and UUID troubleAreaId; reject invalid values.
+    // Preserve digitalZoom, focalLength35mm, and UUID troubleAreaId; reject out-of-range or invalid values.
     const tid = '77777777-7777-4777-8777-777777777777';
+    expect(lightMatch.sanitizeCaptureExif({ digitalZoom: 1.2, focalLength35mm: 26.4 })).toEqual({
+      digitalZoom: 1.2, focalLength35mm: 26, source: 'client_exif',
+    });
     expect(lightMatch.sanitizeCaptureExif({ digitalZoom: 2.2, focalLength35mm: 52.4, troubleAreaId: tid })).toEqual({
       digitalZoom: 2.2, focalLength35mm: 52, troubleAreaId: tid, source: 'client_exif',
     });
-    expect(lightMatch.sanitizeCaptureExif({ digitalZoom: 99, focalLength35mm: 5, troubleAreaId: 'not-a-uuid' })).toBeNull();
+    expect(lightMatch.sanitizeCaptureExif({ digitalZoom: 99, focalLength35mm: 4, troubleAreaId: 'not-a-uuid' })).toBeNull();
   });
 });
 

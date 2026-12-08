@@ -44,6 +44,7 @@ const {
   normalizeOccupancyAnswer,
   assertScopeAnswered,
 } = require('../services/property-lookup/business-scope');
+const { applyLiveManateePixelTurf, reapplyStoredManateePixelTurf, resolvePixelTurfFieldsForEngine } = require('../services/property-lookup/manatee-pixel-turf');
 const {
   attachFloodZoneToCachedLookup,
   attachWaterGisToCachedLookup,
@@ -1206,7 +1207,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
     delete result.satellite._wideB64;
   }
 
-  result.meta.lookupMs = Date.now() - t0;
+  await applyLiveManateePixelTurf(result); result.meta.lookupMs = Date.now() - t0;
 
   // ── STEP 5: Persist ── (fail-open; never caches a failed lookup)
   if (persist) await saveLookup(address, result, attemptId);
@@ -1367,6 +1368,7 @@ async function buildResultFromCachedLookup(address, row, verifiedOverrides, t0, 
       cachedAt: row.data_saved_at || row.updated_at || null,
     },
   };
+  reapplyStoredManateePixelTurf(result);
   return result;
 }
 
@@ -6310,12 +6312,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     ...(p.turfObservation === 'unobservable' && confirmedOutdoorAreaSf(p) > 0
       ? { mosquitoTreatableSqFt: confirmedOutdoorAreaSf(p) }
       : {}),
-    estimatedTurfSf: p.estimatedTurfSf,
-    // Turf provenance — a county-prior seed or a parcel-clamped vision number
-    // must stay distinguishable from a real satellite measurement all the way
-    // into the engine, so computeTurfArea can grade it (LOW + field-verify)
-    // instead of treating every estimatedTurfSf as vision-measured.
-    turfSource: p.turfSource || null,
+    ...resolvePixelTurfFieldsForEngine(p, lotSqFt),
     countyTurfPriorSf: p.countyTurfPriorSf ?? null,
     // The ceiling is only forwarded when the request's dimensions still match
     // the county dimensions it was computed from (codex #3224 P1): both

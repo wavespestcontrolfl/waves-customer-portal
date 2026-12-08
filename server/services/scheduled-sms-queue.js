@@ -208,7 +208,7 @@ const SCHEDULE_GUARDS = [
     check: async (c) => {
       if (!c.agentDecisionId || !c.agentDraft) return false;
       const { to, body, agentDecisionId } = c;
-      c.agentDecision = await c.hooks.verifyAgentDecisionForSend?.({ agentDecisionId, to, trustedCustomerId: c.trusted.customerId, outgoingBody: body });
+      c.agentDecision = await c.hooks.verifyAgentDecisionForSend?.({ agentDecisionId, to, trustedCustomerId: c.trusted.customerId, outgoingBody: body, fromNumber: c.chosenFrom });
       return !c.agentDecision;
     },
     status: 409,

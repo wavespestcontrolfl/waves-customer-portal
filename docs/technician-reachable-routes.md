@@ -144,6 +144,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/equipment/kit-keys` | admin-equipment |
 | GET | `/api/admin/equipment/tank-mixes` | admin-equipment |
 | GET | `/api/admin/feature-flags` | admin-feature-flags |
+| POST | `/api/admin/field-ai/saw-something` | admin-field-ai |
 | GET | `/api/admin/intelligence-bar/actions/:id` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/cancel-action` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/choose-product` | admin-intelligence-bar |
@@ -182,6 +183,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/lawn-assessment/confirm` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/customers` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/history/:customerId` | admin-lawn-assessment |
+| POST | `/api/admin/lawn-assessment/irrigation-capture` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/latest/:customerId` | admin-lawn-assessment |
 | POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |

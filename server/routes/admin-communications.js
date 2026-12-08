@@ -172,21 +172,37 @@ function normalizeReplyForComparison(value) {
 // phone-matched through its inbound sms_log or customer record, and (when a
 // customer is selected) belonging to that customer.
 // expectedSuggestedMessage is set only by the Intelligence Bar's card (sendSmsFromBar): the card showed that exact draft, so a
+function decisionMatchesRecipientAndDraft(decision, sentPhoneLast10, trustedCustomerId, expectedSuggestedMessage) {
+  const decisionPhoneMatches = sentPhoneLast10 && [
+    decision?.sms_from_phone,
+    decision?.sms_to_phone,
+    decision?.customer_phone,
+  ].some((phone) => normalizePhoneLast10(phone) === sentPhoneLast10);
+  const customerMatches = !trustedCustomerId || decision?.customer_id === trustedCustomerId;
+  if (!(decision?.id && customerMatches && decisionPhoneMatches)) return false;
+  return !(typeof expectedSuggestedMessage === 'string' && decision.suggested_message !== expectedSuggestedMessage);
+}
+
 // card whose stored draft is anything else reads as handled elsewhere.
-async function verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomerId, outgoingBody, expectedSuggestedMessage }) {
+async function verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomerId, outgoingBody, expectedSuggestedMessage, fromNumber = null, resolveSender = null }) {
   try {
     const sentPhoneLast10 = normalizePhoneLast10(to);
-    // A scheduling card whose gate was rolled back is not sendable either
-    // (GATE_SMS_SCHEDULING_SUGGEST); it reads as no pending decision.
-    const decision = await require('../services/sms-suggest-mode').excludeGatedSchedulingSuggestions(
-      db('agent_decisions as ad')
-        .leftJoin('sms_log as s', 'ad.sms_log_id', 's.id')
-        .leftJoin('customers as c', 'ad.customer_id', 'c.id')
-        .where({ 'ad.id': agentDecisionId, 'ad.status': 'pending_review' }),
+    const richLead = require('../services/sms-rich-lead-drafter');
+    // A scheduling or rich-lead card whose gate was rolled back is not sendable;
+    // it reads as no pending decision.
+    const decision = await richLead.excludeGatedRichLeadDrafts(
+      require('../services/sms-suggest-mode').excludeGatedSchedulingSuggestions(
+        db('agent_decisions as ad')
+          .leftJoin('sms_log as s', 'ad.sms_log_id', 's.id')
+          .leftJoin('customers as c', 'ad.customer_id', 'c.id')
+          .where({ 'ad.id': agentDecisionId, 'ad.status': 'pending_review' }),
+        'ad',
+      ),
       'ad',
     )
       .select(
         'ad.id',
+        'ad.workflow',
         'ad.customer_id',
         'ad.sms_log_id',
         'ad.suggested_message',
@@ -196,25 +212,12 @@ async function verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomer
         's.created_at as inbound_created_at',
         's.from_phone as sms_from_phone',
         's.to_phone as sms_to_phone',
-        // Independent-review P1 (round 6, PR #5331): the customer's own
-        // inbound wording — the thing a tender/date the customer named must
-        // be bound against, since a confirmation must never bind a generic
-        // "we received your payment" to a DIFFERENT tender than the one the
-        // customer actually asked about. input_snapshot's own `sms.body` is
-        // the same text for a drafted card and is kept as the fallback in
-        // agent-decision-send-checks.js for a row with no linked sms_log.
         's.message_body as inbound_message',
-        'c.phone as customer_phone'
+        'c.phone as customer_phone',
       )
       .first();
-    const decisionPhoneMatches = sentPhoneLast10 && [
-      decision?.sms_from_phone,
-      decision?.sms_to_phone,
-      decision?.customer_phone,
-    ].some((phone) => normalizePhoneLast10(phone) === sentPhoneLast10);
-    const customerMatches = !trustedCustomerId || decision?.customer_id === trustedCustomerId;
-    if (!(decision?.id && customerMatches && decisionPhoneMatches)) return null;
-    if (typeof expectedSuggestedMessage === 'string' && decision.suggested_message !== expectedSuggestedMessage) return null;
+    if (!decisionMatchesRecipientAndDraft(decision, sentPhoneLast10, trustedCustomerId, expectedSuggestedMessage)) return null;
+    if (decision.workflow === richLead.WORKFLOW && !(await richLead.verifyLeadDecisionForSend({ decision, to, trustedCustomerId, fromNumber, resolveSender }))) return null;
 
     // House rule at the send boundary: check the OUTGOING body — the text
     // that will actually reach the customer — not the stored suggestion.
@@ -800,7 +803,7 @@ async function sendSmsHandler(req, res, next) {
 
     let verifiedAgentDecision = null;
     if (agentDecisionId && agentDraft) {
-      verifiedAgentDecision = await verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomerId, outgoingBody: body, expectedSuggestedMessage: barPins?.suggestedMessage });
+      verifiedAgentDecision = await verifyAgentDecisionForSend({ agentDecisionId, to, trustedCustomerId, outgoingBody: body, expectedSuggestedMessage: barPins?.suggestedMessage, fromNumber, resolveSender: resolveStaffSender });
       // A supplied draft id that fails verification means the card the
       // operator is acting on is stale — most often another operator just
       // handled the same suggestion. Sending anyway risks a duplicate reply.
@@ -2679,6 +2682,8 @@ router.get('/agent-draft', async (req, res, next) => {
     if (!isEnabled('smsSuggestMode')) q = q.whereNot('ad.workflow', SUGGEST_WORKFLOW);
     // Same for scheduling cards when GATE_SMS_SCHEDULING_SUGGEST is rolled back.
     q = require('../services/sms-suggest-mode').excludeGatedSchedulingSuggestions(q, 'ad');
+    const richLead = require('../services/sms-rich-lead-drafter');
+    q = richLead.excludeGatedRichLeadDrafts(q, 'ad', isTechnicianRequest(req));
 
     q = q
       .select(
@@ -2724,35 +2729,8 @@ router.get('/agent-draft', async (req, res, next) => {
       skipElapsedVisit: isElapsedSameDayVisit,
       logger,
     });
-    if (!row) return res.json({ draft: null, translation, threadContext, pendingDrafts });
-
-    const input = parseJson(row.input_snapshot, {});
-    res.json({
-      translation,
-      threadContext,
-      pendingDrafts,
-      draft: {
-        decisionId: row.id,
-        workflow: row.workflow,
-        detectedIntent: row.detected_intent,
-        confidence: row.confidence === null || row.confidence === undefined ? null : Number(row.confidence),
-        confidenceLabel: row.confidence_label || null,
-        suggestedMessage: row.suggested_message,
-        reasoningSummary: row.reasoning_summary || null,
-        scenarioLabel: input?.reply_training_hint?.scenarioLabel || null,
-        inboundMessage: input?.sms?.body || null,
-        // Deterministic comms-lint failures recorded at publish time — the
-        // card must show WHY a draft was flagged (it may have been demoted
-        // from auto-send), never present it as clean.
-        lintFailures: Array.isArray(input?.comms_lint) ? input.comms_lint : [],
-        // Codex r3 P1: the actions this draft promises (payment link,
-        // booking, escalation…) — persisted on the snapshot by
-        // publishSuggestion — so the reviewer sees them before sending,
-        // never only the prose that promises them.
-        intendedActions: Array.isArray(input?.intended_actions) ? input.intended_actions : [],
-        createdAt: row.created_at,
-      },
-    });
+    const resolved = await richLead.resolveVisibleAgentDraft({ row, phone: req.query.phone, customerId, pendingDrafts, parseJson });
+    res.json({ translation, threadContext, ...resolved });
   } catch (err) { next(err); }
 });
 
@@ -3211,14 +3189,14 @@ function isElapsedSameDayVisit(svc, now = new Date()) {
 // 'rescheduled' placeholders (a same-day pending/confirmed row past its
 // window is a MISSED visit the rebook page serves); the appointment link
 // skips whatever its page renders as 'past' (GH Codex #3844 r10 P1).
-async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confirmed', 'rescheduled'], skip = isElapsedSameDayReschedulePlaceholder } = {}) {
+async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confirmed', 'rescheduled'], skip = isElapsedSameDayReschedulePlaceholder, dbi = db, now = new Date() } = {}) {
   const PAGE = 25;
   let svc = null;
   for (let offset = 0; ; offset += PAGE) {
-    const candidates = await db('scheduled_services')
+    const candidates = await dbi('scheduled_services')
       .whereIn('customer_id', customerIds)
       .whereIn('status', statuses)
-      .where('scheduled_date', '>=', etDateString())
+      .where('scheduled_date', '>=', etDateString(now))
       .where((qb) => qb
         .whereNull('source_action')
         .orWhereNotIn('source_action', DISPATCH_OWNED_PENDING_SOURCE_ACTIONS)
@@ -3242,7 +3220,7 @@ async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confi
       // street-level address hold the office has not cleared: no link to it (the SQL filter above
       // only drops the still-pending shape).
       if (isUnreviewedDispatchOwned(c)) continue;
-      if (!(await skip(c))) { svc = c; break; }
+      if (!(await skip(c, now))) { svc = c; break; }
     }
     if (svc || candidates.length < PAGE) break;
   }
@@ -3253,8 +3231,8 @@ async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confi
 // account_id = id, and rows created by webhook/call paths can carry NULL
 // until the lazy login-time adoption (backfill 20260721000000) — callers
 // pass the effective key (account_id || id).
-async function customerIdsForAccount(accountKey) {
-  const rows = await db('customers')
+async function customerIdsForAccount(accountKey, dbi = db) {
+  const rows = await dbi('customers')
     .whereNull('deleted_at')
     .where((qb) => qb.where({ account_id: accountKey }).orWhere({ id: accountKey }))
     .select('id');
@@ -5210,3 +5188,5 @@ router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
 router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };
+module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
+module.exports.customerIdsForAccount = customerIdsForAccount;

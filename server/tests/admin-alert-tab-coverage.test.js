@@ -21,7 +21,7 @@ const ACCEPTED_PAGE_TABS = {
   bids: new Set(['desk', 'kit', 'builders', 'restaurants', 'mail']),
   blog: new Set(['posts', 'calendar', 'audit', 'autopilot', 'published', 'drafts', 'queued', 'ideas']),
   communications: new Set(['sms', 'calls', 'email', 'owed', 'triage', 'portal', 'messenger', 'templates', 'email_templates', 'call_routing', 'events']),
-  compliance: new Set(['dashboard', 'log', 'limits', 'licenses', 'credentials']),
+  compliance: new Set(['dashboard', 'log', 'limits', 'licenses', 'credentials', 'field-ai']),
   contracts: new Set(['templates', 'requests']),
   customers: new Set(['directory', 'map', 'intelligence', 'comms']),
   dispatch: new Set(['board', 'schedule', 'protocols', 'revenue', 'scorecard']),
