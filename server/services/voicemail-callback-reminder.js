@@ -68,7 +68,7 @@ function dueItems(rows, now) {
     if (!dueAt || dueAt.getTime() > now.getTime()) continue;
     const refs = voiceRefsFromMeta(meta, parseMeta);
     if (!refs.customerId && !refs.phone && !refs.callLogId) continue;
-    items.push({ row, meta, askedAt, customerId: refs.customerId, refs });
+    items.push({ row, meta, askedAt, expiresAt: new Date(askedAt.getTime() + WINDOW_MS), customerId: refs.customerId, refs });
   }
   return items;
 }
@@ -102,7 +102,7 @@ async function stillWaiting(items) {
   const withCustomer = unresolved.filter(({ item }) => item.customerId);
   const emailBundles = withCustomer.length
     ? await loadContactBundles(
-      withCustomer.map(({ item }) => ({ id: item.row.id, kind: 'customer', bellAt: item.askedAt, refs: { customerId: item.customerId, phone: item.refs.phone } })),
+      withCustomer.map(({ item, bundle }) => ({ id: item.row.id, kind: 'customer', bellAt: bundle.anchor, refs: { customerId: item.customerId, phone: item.refs.phone } })),
       deps,
     )
     : new Map();
@@ -160,7 +160,7 @@ async function latestOutreachTime(conn, windowStart, endAt, digits, cid) {
     conn('notifications')
       .where({ recipient_type: 'admin', category: 'voicemail_callback' })
       .whereNotNull('done_at')
-      .whereRaw("COALESCE(done_resolution, '') = 'Called back'")
+      .whereRaw("COALESCE(resolution, '') = 'Called back'")
       .whereRaw("COALESCE(done_by, '') NOT IN ('', 'relevance', 'quiet-72h', 'system')")
       .where('done_at', '>=', windowStart)
       .where('done_at', '<', endAt)
@@ -197,7 +197,7 @@ async function countRecentUnansweredVoicemails(opts, conn = db) {
       .where((q) => {
         q.whereRaw("(voicemail_callback_alerted_at IS NOT NULL AND metadata->>'relay_failure_callback_filed_at' IS NULL)")
           .orWhereRaw(
-            "(recording_sid IS NOT NULL AND (answered_by = 'voicemail' OR call_outcome = 'voicemail' OR processing_status = 'voicemail') AND length(trim(COALESCE(transcription, ''))) > 20)",
+            "(recording_sid IS NOT NULL AND (answered_by = 'voicemail' OR call_outcome = 'voicemail' OR processing_status = 'voicemail') AND COALESCE(transcription_status, '') <> 'rejected' AND COALESCE(transcription, '') NOT LIKE '[Recording had no usable speech%' AND length(trim(COALESCE(transcription, ''))) > 20)",
           );
       })
       .modify((q) => applyCallerMatch(q, 'from_phone', digits, cid));
