@@ -249,13 +249,15 @@ describe('conference placeStaffLegs + warm-transfer placeTransferCall', () => {
   });
 });
 
-describe('rejectInternalForwardCallback self-callback guard on POST /voice', () => {
-  const { rejectInternalForwardCallback } = voiceRouter._test;
+describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guards', () => {
+  const { rejectInternalForwardCallback, skipInternalForwardCallbackStatus } = voiceRouter._test;
+  const { recordTouchpoint } = require('../services/conversations');
 
   function makeRes() {
-    const res = { body: null, contentType: null };
+    const res = { statusCode: null, body: null, contentType: null };
     res.type = jest.fn((t) => { res.contentType = t; return res; });
     res.send = jest.fn((b) => { res.body = b; return res; });
+    res.sendStatus = jest.fn((c) => { res.statusCode = c; return res; });
     return res;
   }
 
@@ -266,31 +268,65 @@ describe('rejectInternalForwardCallback self-callback guard on POST /voice', () 
     expect(next).toHaveBeenCalledTimes(1);
 
     next.mockClear();
+    skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: SID }, query: {} }, makeRes(), next);
+    expect(next).toHaveBeenCalledTimes(1);
+
+    next.mockClear();
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
     rejectInternalForwardCallback({ method: 'POST', body: { To: TWILIO_NUMBERS.mainLine.number, CallSid: SID } }, makeRes(), next);
     expect(next).toHaveBeenCalledTimes(1);
+
+    next.mockClear();
+    skipInternalForwardCallbackStatus({ method: 'POST', body: { To: TWILIO_NUMBERS.mainLine.number, Direction: 'inbound', CallSid: SID }, query: {} }, makeRes(), next);
+    expect(next).toHaveBeenCalledTimes(1);
   });
 
-  test('intercepts POST /voice to the dedicated internal line with informational Say + Hangup', () => {
+  test('outbound /call-status (or callLogId query) is never skipped', () => {
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
-    const res = makeRes();
-    const next = jest.fn();
-
-    rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', CallSid: SID } }, res, next);
-    expect(next).not.toHaveBeenCalled();
-    expect(res.contentType).toBe('text/xml');
-    expect(res.body).toContain('<Say voice="Polly.Joanna-Neural">');
-    expect(res.body).toContain('941-297-5749');
-    expect(res.body).toContain('Waves Admin app');
-    expect(res.body).toContain('<Hangup/>');
-    expect(res.body).not.toContain('<Dial');
+    for (const req of [
+      { method: 'POST', body: { To: INTERNAL_LINE, Direction: 'outbound-api', CallSid: SID }, query: {} },
+      { method: 'POST', body: { To: INTERNAL_LINE, Direction: 'outbound-dial', CallSid: SID }, query: {} },
+      { method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: SID }, query: { callLogId: '123' } },
+    ]) {
+      const next = jest.fn();
+      skipInternalForwardCallbackStatus(req, makeRes(), next);
+      expect(next).toHaveBeenCalledTimes(1);
+    }
   });
 
-  test('middleware is mounted ahead of POST /voice on voiceRouter', () => {
-    const idxMw = voiceRouter.stack.findIndex((l) => l.handle === rejectInternalForwardCallback);
+  test('both /voice and /call-status for the same inbound CallSid to the internal line write zero call_log rows or touchpoints', () => {
+    process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
+    process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
+    const voiceRes = makeRes();
+    const voiceNext = jest.fn();
+    rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', Direction: 'inbound', CallSid: SID } }, voiceRes, voiceNext);
+    expect(voiceNext).not.toHaveBeenCalled();
+    expect(voiceRes.contentType).toBe('text/xml');
+    expect(voiceRes.body).toContain('<Say voice="Polly.Joanna-Neural">');
+    expect(voiceRes.body).toContain('941-297-5749');
+    expect(voiceRes.body).toContain('Waves Admin app');
+    expect(voiceRes.body).toContain('<Hangup/>');
+    expect(voiceRes.body).not.toContain('<Dial');
+
+    const statusRes = makeRes();
+    const statusNext = jest.fn();
+    skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', Direction: 'inbound', CallStatus: 'completed', CallDuration: '5', CallSid: SID }, query: {} }, statusRes, statusNext);
+    expect(statusNext).not.toHaveBeenCalled();
+    expect(statusRes.statusCode).toBe(200);
+    expect(db).not.toHaveBeenCalled();
+    expect(recordTouchpoint).not.toHaveBeenCalled();
+  });
+
+  test('both middlewares are mounted ahead of POST /voice and POST /call-status on voiceRouter', () => {
+    const idxVoiceMw = voiceRouter.stack.findIndex((l) => l.handle === rejectInternalForwardCallback);
     const idxVoice = voiceRouter.stack.findIndex((l) => l.route && l.route.path === '/voice');
-    expect(idxMw).toBeGreaterThanOrEqual(0);
-    expect(idxVoice).toBeGreaterThan(idxMw);
+    expect(idxVoiceMw).toBeGreaterThanOrEqual(0);
+    expect(idxVoice).toBeGreaterThan(idxVoiceMw);
+
+    const idxStatusMw = voiceRouter.stack.findIndex((l) => l.handle === skipInternalForwardCallbackStatus);
+    const idxStatus = voiceRouter.stack.findIndex((l) => l.route && l.route.path === '/call-status');
+    expect(idxStatusMw).toBeGreaterThanOrEqual(0);
+    expect(idxStatus).toBeGreaterThan(idxStatusMw);
   });
 });

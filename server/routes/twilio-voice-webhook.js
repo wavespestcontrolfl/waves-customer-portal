@@ -4630,6 +4630,22 @@ function settleTechVoiceStatus(req) {
     .catch((err) => logger.warn(`[tech-voice] settle failed for ${maskSid(CallSid)} (${String(err?.code || err?.name || 'error')})`));
 }
 
+// Companion to rejectInternalForwardCallback: after /voice hangs up an inbound callback
+// to the dedicated internal ring line without creating a call_log row, Twilio can still
+// deliver /call-status for that same inbound CallSid. Ack 200 here so /call-status's
+// missing-row fallback never inserts a call_log row or records a customer touchpoint.
+function skipInternalForwardCallbackStatus(req, res, next) {
+  if (req.method !== 'POST') return next();
+  const dir = String(req.body?.Direction || '');
+  if (dir === 'outbound-api' || dir === 'outbound-dial' || req.query?.callLogId) return next();
+  const internalForwardLine = staffForwardInternalCallerId({ silent: true });
+  if (!internalForwardLine || toE164(req.body?.To) !== internalForwardLine) return next();
+  logger.info(`[call-status] skipping status callback for internal forward line (${maskSid(req.body?.CallSid)})`);
+  return res.sendStatus(200);
+}
+
+router.use('/call-status', skipInternalForwardCallbackStatus);
+
 router.post('/call-status', async (req, res) => {
   try {
     const { CallSid, CallStatus, CallDuration, From, To, Direction, ErrorCode, ErrorMessage } = req.body;
@@ -5401,6 +5417,7 @@ router._test = {
   connectingAnnouncement,
   appendStaffRingDial,
   rejectInternalForwardCallback,
+  skipInternalForwardCallbackStatus,
   appendMainStaffRing,
   appendForwardScreen,
   appendCallerConference,
