@@ -139,6 +139,21 @@ describe('voicemail-callback-reminder', () => {
     );
   });
 
+  test('voiceRefsFromMeta ignores top-level callLogId on hold-voicemail bells and stamp is excluded from version SQL', () => {
+    const parseMeta = (m) => (typeof m === 'string' ? JSON.parse(m || '{}') : (m || {}));
+    const holdMeta = {
+      callLogId: '00000000-0000-4000-8000-000000000099',
+      payload: { phone: '+15005550006', customerId: '00000000-0000-4000-8000-0000000000c1' },
+    };
+    expect(reminder.__private.voiceRefsFromMeta(holdMeta, parseMeta)).toEqual({
+      callLogId: null,
+      customerId: '00000000-0000-4000-8000-0000000000c1',
+      phone: '+15005550006',
+    });
+    const NotificationService = require('../services/notification-service');
+    expect(NotificationService._private.NOTIFICATION_VERSION_SQL).toContain('voicemailCallbackReminderAt');
+  });
+
   test('lead_call_reminder trigger uses custom voicemail reminder prefix without leaking lead wording', () => {
     const built = TRIGGER_REGISTRY.lead_call_reminder.build({
       alertTitle: 'Voicemail — Sam Example',

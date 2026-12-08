@@ -41,15 +41,16 @@ function dueAtFor(askedAt) {
   return require('./followup-sla-watcher').followUpDueAt(askedAt);
 }
 
-// Mirror admin-alert-relevance.js contactRefs('voice', row): voicemail_callback
-// bells store callLogId, customerId, and phone under metadata.payload (with
-// top-level fallbacks for hold-voicemail bells).
+// Exact mirror of admin-alert-relevance.js contactRefs('voice', row): read only
+// metadata.payload so hold-voicemail bells (which deliberately omit callLogId
+// from payload) stay anchored to bell time instead of the original call start.
 function voiceRefsFromMeta(meta, parseMeta) {
   const payload = parseMeta(meta.payload);
-  const callLogId = uuidOrNull(payload.callLogId || meta.callLogId);
-  const customerId = uuidOrNull(payload.customerId || meta.customerId);
-  const phone = String(payload.phone || meta.phone || '').trim() || null;
-  return { callLogId, customerId, phone };
+  return {
+    callLogId: uuidOrNull(payload.callLogId),
+    customerId: uuidOrNull(payload.customerId),
+    phone: String(payload.phone || '').trim() || null,
+  };
 }
 
 const KIND = { stamp: STAMP, match: [{ categories: ['voicemail_callback'] }] };
