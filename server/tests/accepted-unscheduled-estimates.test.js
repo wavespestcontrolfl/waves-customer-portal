@@ -142,6 +142,31 @@ describe('admin-alert-schedule-relevance', () => {
       { id: otherId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-05', window_start: '10:00', window_end: '11:30' },
       '2026-12-07',
     ))).toBe('The overlapping visit moved or ended');
+
+    // Follow-up-only overlap stays open while follow-up conflicts and closes once follow-up moves
+    const followUpId = '44444444-4444-4444-8444-444444444444';
+    expect(callBookingOverlapSettled({
+      refs: { visitId: primaryId },
+      meta: { followUpScheduledServiceId: followUpId, conflicting_visit_ids: [otherId] },
+      todayET: '2026-12-07',
+      overlapLoaded: true,
+      overlapVisits: new Map([
+        [primaryId, { id: primaryId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-08', window_start: '09:00', window_end: '10:00' }],
+        [followUpId, { id: followUpId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-22', window_start: '10:00', window_end: '11:00' }],
+        [otherId, { id: otherId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-22', window_start: '10:30', window_end: '11:30' }],
+      ]),
+    })).toBeNull();
+    expect(callBookingOverlapSettled({
+      refs: { visitId: primaryId },
+      meta: { followUpScheduledServiceId: followUpId, conflicting_visit_ids: [otherId] },
+      todayET: '2026-12-07',
+      overlapLoaded: true,
+      overlapVisits: new Map([
+        [primaryId, { id: primaryId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-08', window_start: '09:00', window_end: '10:00' }],
+        [followUpId, { id: followUpId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-22', window_start: '14:00', window_end: '15:00' }],
+        [otherId, { id: otherId, status: 'confirmed', technician_id: 't1', service_date: '2026-12-22', window_start: '10:30', window_end: '11:30' }],
+      ]),
+    })).toBe('The overlapping visit moved or ended');
   });
 });
 
@@ -163,5 +188,7 @@ describe('quiet-72h retention protects accepted-unbooked and active schedule ove
     const veryOld = new Date(now.getTime() - 35 * 24 * 3600 * 1000);
     expect(retention.judgeRow({ id: 'est-35d', category: 'estimate', created_at: veryOld, metadata: { doneWhen: 'visit_booked' } }, now)).toEqual({ expire: true, rule: 'age30' });
     expect(retention.judgeRow({ id: 'ov-35d', category: 'schedule', created_at: veryOld, metadata: { conflicting_visit_ids: ['v-1'] } }, now)).toEqual({ expire: true, rule: 'age30' });
+    expect(retention.KEEP_OPEN_ACTIVE_OVERLAP_SQL).toContain('ELSE FALSE END');
+    expect(retention.KEEP_OPEN_ACTIVE_OVERLAP_SQL).toContain('COALESCE(');
   });
 });

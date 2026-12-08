@@ -81,6 +81,8 @@ function collectOverlapVisitIds(rows, refsFromRow) {
     if (!isCallBookingOverlapBell(meta)) continue;
     const primary = refsFromRow(row).visitId;
     if (primary) ids.add(primary);
+    const followUp = uuidOrNull(meta.followUpScheduledServiceId);
+    if (followUp) ids.add(followUp);
     for (const rawId of meta.conflicting_visit_ids) {
       const id = uuidOrNull(rawId);
       if (id) ids.add(id);
@@ -163,21 +165,24 @@ function stillOverlapsAny(primary, conflictingIds, overlapVisits) {
   return false;
 }
 
+function visitStillConflicts(visit, conflictIds, overlapVisits, todayET) {
+  if (!visit || CLOSED_OVERLAP_STATUSES.has(String(visit.status || '').toLowerCase())) return false;
+  if (visit.service_date && todayET && visit.service_date < todayET) return false;
+  if (!visit.window_start) return false;
+  return stillOverlapsAny(visit, conflictIds, overlapVisits);
+}
+
 function callBookingOverlapSettled(s) {
-  if (!s.overlapLoaded || !s.refs?.visitId) return null;
-  const primary = s.overlapVisits.get(String(s.refs.visitId).toLowerCase());
-  if (!primary || CLOSED_OVERLAP_STATUSES.has(String(primary.status || '').toLowerCase())) {
-    return 'The overlapping visit moved or ended';
-  }
-  if (primary.service_date && s.todayET && primary.service_date < s.todayET) {
-    return 'The overlapping visit moved or ended';
-  }
-  if (!primary.window_start) return 'The overlapping visit moved or ended';
+  const followUpId = uuidOrNull(s.meta?.followUpScheduledServiceId);
+  if (!s.overlapLoaded || (!s.refs?.visitId && !followUpId)) return null;
   const conflictIds = Array.isArray(s.meta?.conflicting_visit_ids) ? s.meta.conflicting_visit_ids : [];
-  if (!stillOverlapsAny(primary, conflictIds, s.overlapVisits)) {
-    return 'The overlapping visit moved or ended';
+  const candidates = [s.refs?.visitId, followUpId]
+    .filter(Boolean)
+    .map((id) => s.overlapVisits.get(String(id).toLowerCase()));
+  if (candidates.some((v) => visitStillConflicts(v, conflictIds, s.overlapVisits, s.todayET))) {
+    return null;
   }
-  return null;
+  return 'The overlapping visit moved or ended';
 }
 
 module.exports = {

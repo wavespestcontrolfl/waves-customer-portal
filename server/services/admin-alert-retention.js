@@ -146,9 +146,9 @@ const isKeptOpenQuoteLead = (row, meta) => row.category === 'lead'
 // hours until a visit is booked, the overlap clears, or the 30-day age30 ceiling (owner ruling 2026-12-07).
 const KEEP_OPEN_ACCEPTED_UNBOOKED_SQL = "(COALESCE(category, '') = 'estimate' AND COALESCE(metadata->>'doneWhen', '') = 'visit_booked')";
 const isKeptAcceptedUnbooked = (row, meta) => row.category === 'estimate' && meta?.doneWhen === 'visit_booked';
-const KEEP_OPEN_ACTIVE_OVERLAP_SQL = "(COALESCE(category, '') = 'schedule_conflict'"
-  + " OR (COALESCE(category, '') = 'schedule' AND jsonb_typeof(metadata->'conflicting_visit_ids') = 'array' AND jsonb_array_length(metadata->'conflicting_visit_ids') > 0)"
-  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'same-start-visits:'))";
+const KEEP_OPEN_ACTIVE_OVERLAP_SQL = "COALESCE(COALESCE(category, '') = 'schedule_conflict'"
+  + " OR (COALESCE(category, '') = 'schedule' AND CASE WHEN jsonb_typeof(metadata->'conflicting_visit_ids') = 'array' THEN jsonb_array_length(metadata->'conflicting_visit_ids') > 0 ELSE FALSE END)"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'same-start-visits:'), FALSE)";
 const isKeptActiveOverlap = (row, meta) => row.category === 'schedule_conflict'
   || (row.category === 'schedule' && Array.isArray(meta?.conflicting_visit_ids) && meta.conflicting_visit_ids.length > 0)
   || String(meta?.dedupeKey || '').startsWith('same-start-visits:');
