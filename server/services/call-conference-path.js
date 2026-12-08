@@ -176,6 +176,7 @@ async function claimStart(callSid, { legCount, ringTimeoutSec }) {
 async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wavesLine, callToken }) {
   const api = client();
   const internalCallerId = staffForwardInternalCallerId();
+  const usePassthrough = Boolean(callToken && callerFrom);
   let hasAmbiguous = false;
   const placed = await Promise.all(numbers.map(async (to, index) => {
     const params = {
@@ -198,7 +199,7 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
           return null;
         });
       }
-      if (!call && callToken && callerFrom) {
+      if (!call && usePassthrough) {
         call = await api.calls.create({ ...params, from: callerFrom, callToken }).catch((err) => {
           // Only an API refusal falls back; a network error may have placed the call already.
           if (!(err?.status >= 400 && err?.status < 500) || err?.status === 429) throw err;
@@ -218,9 +219,9 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
       }
       return call.sid;
     } catch (err) {
-      const confirmedFailure = err?.status >= 400 && err?.status < 500;
-      if (!confirmedFailure) hasAmbiguous = true;
-      logger.error(`[conference] staff leg ${index} ${confirmedFailure ? 'not placed' : 'outcome unknown'} for ${masked(callSid)} (${errorCode(err)})`);
+      const status = err?.status;
+      if (!(status >= 400 && status < 500)) hasAmbiguous = true;
+      logger.error(`[conference] staff leg ${index} not placed for ${masked(callSid)} (${errorCode(err)})`);
       await stampLeg(callSid, index, { status: 'failed' }).catch(() => {});
       return null;
     }
