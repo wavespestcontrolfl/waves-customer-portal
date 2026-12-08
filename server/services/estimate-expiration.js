@@ -16,13 +16,6 @@ const { excludePendingFirstBookings } = require('./estimate-conversion-guard');
 const { ESTIMATE_SEND_EXPIRY_DAYS } = require('./admin-estimate-persistence');
 const { EXPIRED_DISPOSITION_SQL } = require('./estimate-disposition');
 const { FIXED_BID_VALIDITY_ABSENT_SQL } = require('./proposal-bid');
-const { replyExtensionDeadline, shouldPauseEstimateExpiry } = require('./estimate-expiry-reply-guard');
-
-const REPLY_CHECK_COLUMNS = [
-  'id', 'status', 'source', 'customer_id', 'customer_email', 'customer_phone',
-  'estimate_slug', 'estimate_group_id', 'sent_at', 'viewed_at', 'accepted_at', 'expires_at',
-  'archived_at', 'created_at', 'estimate_data', 'disposition', 'disposition_source', 'disposition_at',
-];
 
 // Every expiry flip also stamps WHY (estimator audit 2026-08-29 P0): the
 // 130-of-161 losses that expire silently were the whole learning gap. The
@@ -45,102 +38,10 @@ function getThresholdDays() {
   return raw;
 }
 
-// Silently extends expires_at once (+REPLY_GRACE_DAYS measured from the
-// original expires_at) when a customer reply pauses explicit expiry, keeping
-// the customer's public link aligned with the staff Sent/Viewed view.
-async function applyReplyExpiryHold(trx, locked, now) {
-  const extendedUntil = replyExtensionDeadline(locked);
-  if (!extendedUntil || extendedUntil.getTime() <= now.getTime()) return false;
-  const stamp = JSON.stringify({ replyExpiryHoldAt: now.toISOString() });
-  const updated = await trx('estimates')
-    .where({ id: locked.id })
-    .whereIn('status', ['sent', 'viewed'])
-    .update({
-      expires_at: extendedUntil,
-      updated_at: now,
-      estimate_data: trx.raw("COALESCE(estimate_data, '{}'::jsonb) || ?::jsonb", [stamp]),
-    }, ['id']);
-  return Array.isArray(updated) && updated.length > 0;
-}
-
-// Post-commit reconciliation: if an inbound reply committed during the narrow
-// transition window after our read and before the UPDATE, revive the estimate
-// preserving its prior disposition and report held only if the restore landed.
-async function reconcileMidTransitionReply(locked, flipped, now, explicitExpiry) {
-  if (!flipped) return flipped;
-  const priorStatus = String(locked.status || '').toLowerCase();
-  if (!['sent', 'viewed'].includes(priorStatus)) return flipped;
-  const replied = await shouldPauseEstimateExpiry(db, locked, { explicitExpiry, now });
-  if (!replied) return flipped;
-  const restored = await db.transaction(async (trx) => {
-    const patch = {
-      status: priorStatus,
-      updated_at: now,
-      disposition: locked.disposition ?? null,
-      disposition_source: locked.disposition_source ?? null,
-      disposition_at: locked.disposition_at ?? null,
-    };
-    if (explicitExpiry) {
-      const extendedUntil = replyExtensionDeadline(locked);
-      if (!extendedUntil || extendedUntil.getTime() <= now.getTime()) return false;
-      patch.expires_at = extendedUntil;
-      patch.estimate_data = trx.raw("COALESCE(estimate_data, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ replyExpiryHoldAt: now.toISOString() })]);
-    }
-    const rows = await trx('estimates')
-      .where({ id: locked.id, status: 'expired' })
-      .update(patch, ['id']);
-    return Array.isArray(rows) && rows.length > 0;
-  });
-  return restored ? null : flipped;
-}
-
-// Locks one candidate row, rechecks reply & deposit state inside an isolated
-// savepoint so a reply-check error cannot abort the transaction or block the
-// deposit refund sweep, and commits expiry only if still unreplied.
-async function flipOneCandidate(buildQuery, candidateId, columns, now, explicitExpiry) {
-  const committed = await db.transaction(async (trx) => {
-    const locked = await buildQuery(trx)
-      .where('id', candidateId)
-      .forUpdate()
-      .first(REPLY_CHECK_COLUMNS);
-    if (!locked) return { locked: null, row: null, repliedSkipped: 0 };
-    if (await shouldPauseEstimateExpiry(trx, locked, { explicitExpiry, now })) {
-      if (explicitExpiry) await applyReplyExpiryHold(trx, locked, now);
-      return { locked, row: null, repliedSkipped: 1 };
-    }
-    const updated = await buildQuery(trx)
-      .where('id', locked.id)
-      .update(expiredUpdate(now), columns);
-    const row = Array.isArray(updated) ? (updated[0] || null) : null;
-    return { locked, row, repliedSkipped: 0 };
-  });
-  if (!committed.row) return { row: null, repliedSkipped: committed.repliedSkipped };
-  const surviving = await reconcileMidTransitionReply(committed.locked, committed.row, now, explicitExpiry);
-  return surviving ? { row: surviving, repliedSkipped: 0 } : { row: null, repliedSkipped: 1 };
-}
-
-// Flips one batch of estimates to expired and returns the flipped rows,
-// skipping any sent/viewed estimate where the customer already replied by SMS
-// or authenticated email (owner ruling 2026-12-07). Isolates per-candidate
-// errors so one failure never skips later rows or sweepTerminalEstimateDeposits.
-async function flipExpiredBatch(buildQuery, columns, now, { explicitExpiry = false } = {}) {
-  const candidates = await buildQuery(db).select('id');
-  if (!Array.isArray(candidates) || candidates.length === 0) {
-    return { rows: [], repliedSkipped: 0 };
-  }
-  const rows = [];
-  let repliedSkipped = 0;
-  for (const cand of candidates) {
-    if (!cand?.id) continue;
-    try {
-      const outcome = await flipOneCandidate(buildQuery, cand.id, columns, now, explicitExpiry);
-      if (outcome.row) rows.push(outcome.row);
-      repliedSkipped += outcome.repliedSkipped;
-    } catch (err) {
-      logger.warn(`[estimate-expiration] candidate ${cand.id} failed (${err?.code || err?.name || 'error'}); continuing`);
-    }
-  }
-  return { rows, repliedSkipped };
+// Flips one batch of estimates to expired and returns the flipped rows.
+async function flipExpiredBatch(buildQuery, columns, now) {
+  const rows = await buildQuery(db).update(expiredUpdate(now), columns);
+  return Array.isArray(rows) ? rows : [];
 }
 
 async function runEstimateExpiration() {
@@ -153,7 +54,7 @@ async function runEstimateExpiration() {
   // no accept/decline yet. Only flips live rows. Archived rows are parked
   // status-neutral (manual archive + converted-customer sweep) — expiring
   // them would rewrite their status and ping Virginia about dead courtships.
-  const agedBatch = await flipExpiredBatch((conn) => conn('estimates')
+  const agedRows = await flipExpiredBatch((conn) => conn('estimates')
     .whereIn('status', ['sent', 'viewed'])
     .whereNull('archived_at')
     .whereNotNull('sent_at')
@@ -192,7 +93,7 @@ async function runEstimateExpiration() {
 
   // Rule 2: explicit expires_at — any non-terminal row whose expires_at has
   // passed. Accepted/declined estimates are left alone.
-  const dateBatch = await flipExpiredBatch((conn) => conn('estimates')
+  const dateRows = await flipExpiredBatch((conn) => conn('estimates')
     .whereNotNull('expires_at')
     .whereNull('archived_at')
     .where('expires_at', '<', now)
@@ -207,12 +108,9 @@ async function runEstimateExpiration() {
     // before the customer booked doesn't make expiring their live courtship
     // any less wrong.
     .modify(excludePendingFirstBookings)
-  , flippedColumns, now, { explicitExpiry: true });
-  const agedRows = agedBatch.rows;
-  const dateRows = dateBatch.rows;
-  const repliedSkipped = agedBatch.repliedSkipped + dateBatch.repliedSkipped;
+  , flippedColumns, now);
   const unviewed = [...agedRows, ...dateRows].filter((r) => r.disposition === 'expired_unviewed').length;
-  logger.info(`[estimate-expiration] thresholdDays=${thresholdDays} aged=${agedRows.length} dateExpired=${dateRows.length} repliedSkipped=${repliedSkipped} unviewed=${unviewed}`);
+  logger.info(`[estimate-expiration] thresholdDays=${thresholdDays} aged=${agedRows.length} dateExpired=${dateRows.length} unviewed=${unviewed}`);
 
   // Refund acceptance deposits stranded on terminal estimates — money
   // received while the estimate was live (paid then abandoned, or paid then

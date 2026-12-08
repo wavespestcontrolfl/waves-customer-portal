@@ -44,7 +44,7 @@ const { runEstimateExpiration } = require('../services/estimate-expiration');
 // Recording query chain: every builder call is captured; function args
 // (grouped wheres, .modify) are invoked against a nested recorder so the
 // carve-out's inner whereNull/orWhere calls are visible to assertions.
-function makeQuery(selectResult = [], updateResult = []) {
+function makeQuery(updateResult = 0) {
   const calls = [];
   const q = {};
   const record = (name) => (...args) => {
@@ -55,10 +55,9 @@ function makeQuery(selectResult = [], updateResult = []) {
     } else {
       calls.push([name, ...args]);
     }
-    if (name === 'select') return Promise.resolve(selectResult);
     return name === 'update' ? Promise.resolve(updateResult) : q;
   };
-  ['where', 'whereRaw', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull', 'orWhere', 'orWhereRaw', 'modify', 'select', 'update']
+  ['where', 'whereRaw', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull', 'orWhere', 'orWhereRaw', 'modify', 'update']
     .forEach((m) => { q[m] = record(m); });
   return { q, calls };
 }
@@ -69,8 +68,8 @@ describe('runEstimateExpiration Rule 1 extension carve-out', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    rule1 = makeQuery([], []);
-    rule2 = makeQuery([], []);
+    rule1 = makeQuery(0);
+    rule2 = makeQuery(0);
     db.mockReturnValueOnce(rule1.q).mockReturnValueOnce(rule2.q);
     await runEstimateExpiration();
   });

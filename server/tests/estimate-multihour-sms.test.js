@@ -32,7 +32,7 @@ describe('buildMultiHourHoldSmsBody', () => {
 
 describe('sendMultiHourHoldSms', () => {
   const makeLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() });
-  const makePrefsDeps = (channel = 'sms', { confirmationOn = true, recipients = ['taylor@example.test'], sendOne = jest.fn(async () => ({})) } = {}) => ({
+  const makePrefsDeps = (channel = 'sms', { confirmationOn = true, recipients = ['taylor@example.test'], suppressed = null, sendOne = jest.fn(async () => ({})), notifyAdmin = jest.fn(async () => ({})) } = {}) => ({
     reminders: {
       getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: confirmationOn, unavailable: false })),
       resolveConfirmationChannel: jest.fn(async () => channel),
@@ -43,7 +43,10 @@ describe('sendMultiHourHoldSms', () => {
         resolveRecipients: jest.fn(async () => recipients),
       },
     },
+    emailLib: { activeSuppressionFor: jest.fn(async () => suppressed) },
+    contactPrefs: { contactAddressStillAllowed: jest.fn(async () => true) },
     sendgrid: { isConfigured: () => true, sendOne },
+    notifyAdmin,
   });
 
   test('AppointmentReminders exports resolveConfirmationChannel as a production function', () => {
@@ -75,7 +78,7 @@ describe('sendMultiHourHoldSms', () => {
       to: '+19415550199',
       channel: 'sms',
       audience: 'customer',
-      purpose: 'estimate_followup',
+      purpose: 'appointment_confirmation',
       customerId: 'cust-fixture-1',
       estimateId: 'est-fixture-1',
       identityTrustLevel: 'customer_verified',
@@ -194,6 +197,26 @@ describe('sendMultiHourHoldSms', () => {
     expect(bothSmsFails.sent).toBe(true);
     expect(bothSmsFails.email.sent).toBe(true);
     expect(sendOne).toHaveBeenCalledTimes(1);
+    expect(sendOne.mock.calls[0][0].suppressErrorLog).toBe(true);
+
+    // Email-preferring customer with suppressed mailbox falls back to authorized SMS
+    const fallbackSms = jest.fn(async () => ({ sent: true }));
+    sendOne.mockClear();
+    const emailSuppressedFallback = await sendMultiHourHoldSms({
+      estimate: { id: 'est-supp', customer_email: 'suppressed@example.test' },
+      customerId: 'cust-supp',
+      firstName: 'Dana',
+      serviceLabel: 'Termite Treatment',
+      acceptSmsPhone: '+19415550166',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: fallbackSms,
+      contactPhoneSmsTrust: jest.fn(async () => 'customer_verified'),
+      logger,
+      deps: makePrefsDeps('email', { recipients: ['suppressed@example.test'], suppressed: { suppression_type: 'bounce' }, sendOne }),
+    });
+    expect(sendOne).not.toHaveBeenCalled();
+    expect(fallbackSms).toHaveBeenCalledTimes(1);
+    expect(emailSuppressedFallback.sent).toBe(true);
   });
 
   test('uses estimate_token_verified trust and transactional consent for customerless leads', async () => {
