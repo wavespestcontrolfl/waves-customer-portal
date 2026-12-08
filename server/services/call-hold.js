@@ -958,26 +958,37 @@ function transferAvailable(menuNumber) {
 }
 
 // Places the one call to the transfer number. 'ringing' | 'failed'. Uses the dedicated internal
-// ring caller ID when GATE_STAFF_FORWARD_INTERNAL_CALLER_ID is enabled, else the caller's Waves line.
+// ring caller ID when GATE_STAFF_FORWARD_INTERNAL_CALLER_ID is enabled (retrying with the caller's
+// Waves line on a definitive 4xx caller-ID refusal; never retrying ambiguous network errors).
 async function placeTransferCall(callSid, n) {
   const internalCallerId = staffForwardInternalCallerId();
-  const row = internalCallerId ? null : await db('call_log').where('twilio_call_sid', callSid).first('to_phone');
-  const from = internalCallerId || toE164(row?.to_phone);
   const to = transferTarget();
   const query = `parent=${encodeURIComponent(callSid)}&n=${n}`;
-  let placed;
+  const baseParams = {
+    to,
+    url: publicUrl(`${WEBHOOK_BASE}/conference-transfer-answer?${query}`),
+    method: 'POST',
+    timeout: TRANSFER_RING_SEC,
+    statusCallback: publicUrl(`${WEBHOOK_BASE}/conference-transfer-status?${query}`),
+    statusCallbackMethod: 'POST',
+    statusCallbackEvent: ['completed'],
+  };
+  let placed = null;
   try {
-    if (!from || !to) throw Object.assign(new Error('no number'), { code: 'no_number' });
-    placed = await client().calls.create({
-      to,
-      from,
-      url: publicUrl(`${WEBHOOK_BASE}/conference-transfer-answer?${query}`),
-      method: 'POST',
-      timeout: TRANSFER_RING_SEC,
-      statusCallback: publicUrl(`${WEBHOOK_BASE}/conference-transfer-status?${query}`),
-      statusCallbackMethod: 'POST',
-      statusCallbackEvent: ['completed'],
-    });
+    if (!to) throw Object.assign(new Error('no number'), { code: 'no_number' });
+    if (internalCallerId) {
+      placed = await client().calls.create({ ...baseParams, from: internalCallerId }).catch((err) => {
+        if (!(err?.status >= 400 && err?.status < 500)) throw err;
+        logger.warn(`[call-hold] internal caller ID refused for transfer ${masked(callSid)} (${errorCode(err)}); retrying with Waves line`);
+        return null;
+      });
+    }
+    if (!placed) {
+      const row = await db('call_log').where('twilio_call_sid', callSid).first('to_phone');
+      const fallbackFrom = toE164(row?.to_phone);
+      if (!fallbackFrom) throw Object.assign(new Error('no number'), { code: 'no_number' });
+      placed = await client().calls.create({ ...baseParams, from: fallbackFrom });
+    }
   } catch (err) {
     logger.warn(`[call-hold] transfer call not placed for ${masked(callSid)} (${errorCode(err)})`);
     await decide(callSid, { type: 'transfer_end', n, legSid: null, reason: 'not_placed' });

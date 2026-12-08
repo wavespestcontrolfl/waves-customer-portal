@@ -1419,14 +1419,40 @@ function appendAgentHandoff(twiml, config, opts = {}) {
   return true;
 }
 
+const REJECTED_INTERNAL_SID_TTL_MS = 15 * 60 * 1000;
+const REJECTED_INTERNAL_SID_MAX = 500;
+const rejectedInternalForwardSids = new Map();
+
+function rememberRejectedInternalSid(callSid) {
+  if (!callSid) return;
+  const now = Date.now();
+  for (const [sid, exp] of rejectedInternalForwardSids) if (exp <= now) rejectedInternalForwardSids.delete(sid);
+  if (rejectedInternalForwardSids.size >= REJECTED_INTERNAL_SID_MAX) {
+    rejectedInternalForwardSids.delete(rejectedInternalForwardSids.keys().next().value);
+  }
+  rejectedInternalForwardSids.set(String(callSid), now + REJECTED_INTERNAL_SID_TTL_MS);
+}
+
+function wasRejectedInternalSid(callSid) {
+  if (!callSid) return false;
+  const exp = rejectedInternalForwardSids.get(String(callSid));
+  if (!exp) return false;
+  if (exp <= Date.now()) {
+    rejectedInternalForwardSids.delete(String(callSid));
+    return false;
+  }
+  return true;
+}
+
 // Self-callback guard for the dedicated internal ring line (GATE_STAFF_FORWARD_INTERNAL_CALLER_ID):
 // when staff tap the internal ring number in phone Recents, return a short informational hangup
-// instead of creating a call_log row and ringing staff phones in a loop. Kept as a separate
-// middleware so /voice stays untouched and gate-off is byte-identical.
+// instead of creating a call_log row and ringing staff phones in a loop. Records the CallSid so
+// /call-status honors the rejection even if the gate flips off before the status callback arrives.
 function rejectInternalForwardCallback(req, res, next) {
   if (req.method !== 'POST') return next();
   const internalForwardLine = staffForwardInternalCallerId({ silent: true });
   if (!internalForwardLine || toE164(req.body?.To) !== internalForwardLine) return next();
+  rememberRejectedInternalSid(req.body?.CallSid);
   logger.info(`[voice] inbound callback to internal forward line answered with hangup notice (${maskSid(req.body?.CallSid)})`);
   const twiml = new VoiceResponse();
   twiml.say(
@@ -4631,17 +4657,24 @@ function settleTechVoiceStatus(req) {
     .catch((err) => logger.warn(`[tech-voice] settle failed for ${maskSid(CallSid)} (${String(err?.code || err?.name || 'error')})`));
 }
 
-// Companion to rejectInternalForwardCallback: after /voice hangs up an inbound callback
-// to the dedicated internal ring line without creating a call_log row, Twilio can still
-// deliver /call-status for that same inbound CallSid. Ack 200 here so /call-status's
-// missing-row fallback never inserts a call_log row or records a customer touchpoint.
-function skipInternalForwardCallbackStatus(req, res, next) {
+// Companion to rejectInternalForwardCallback: preserves the inbound routing decision across
+// /call-status even if the gate flips mid-call. A CallSid rejected at /voice is always skipped;
+// after a restart, an unrejected CallSid to the internal line skips only if no call_log row
+// already exists (so calls admitted before the gate flipped on still settle cleanly).
+async function skipInternalForwardCallbackStatus(req, res, next) {
   if (req.method !== 'POST') return next();
   const dir = String(req.body?.Direction || '');
   if (dir === 'outbound-api' || dir === 'outbound-dial' || req.query?.callLogId) return next();
+  const callSid = req.body?.CallSid || null;
+  if (wasRejectedInternalSid(callSid)) {
+    logger.info(`[call-status] skipping status callback for rejected internal-line call (${maskSid(callSid)})`);
+    return res.sendStatus(200);
+  }
   const internalForwardLine = staffForwardInternalCallerId({ silent: true });
   if (!internalForwardLine || toE164(req.body?.To) !== internalForwardLine) return next();
-  logger.info(`[call-status] skipping status callback for internal forward line (${maskSid(req.body?.CallSid)})`);
+  const existing = callSid ? await db('call_log').where('twilio_call_sid', callSid).first('id').catch(() => ({ _dbErr: true })) : null;
+  if (existing) return next();
+  logger.info(`[call-status] skipping status callback for internal forward line (${maskSid(callSid)})`);
   return res.sendStatus(200);
 }
 
@@ -5412,6 +5445,7 @@ router._test = {
   appendStaffRingDial,
   rejectInternalForwardCallback,
   skipInternalForwardCallbackStatus,
+  rejectedInternalForwardSids,
   appendMainStaffRing,
   appendForwardScreen,
   appendCallerConference,

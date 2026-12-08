@@ -189,18 +189,22 @@ async function placeStaffLegs({ callSid, numbers, ringTimeoutSec, callerFrom, wa
     try {
       let call = null;
       if (internalCallerId) {
-        call = await api.calls.create({ ...params, from: internalCallerId });
-      } else {
-        if (callToken && callerFrom) {
-          call = await api.calls.create({ ...params, from: callerFrom, callToken }).catch((err) => {
-            // Only an API refusal falls back; a network error may have placed the call already.
-            if (!(err?.status >= 400 && err?.status < 500)) throw err;
-            logger.warn(`[conference] caller-ID passthrough refused for leg ${index} (${errorCode(err)}); ringing from the Waves line`);
-            return null;
-          });
-        }
-        if (!call) call = await api.calls.create({ ...params, from: wavesLine });
+        call = await api.calls.create({ ...params, from: internalCallerId }).catch((err) => {
+          // Only a definitive 4xx refusal falls back; an ambiguous network error may have placed the call already.
+          if (!(err?.status >= 400 && err?.status < 500)) throw err;
+          logger.warn(`[conference] internal caller ID refused for leg ${index} (${errorCode(err)}); falling back to caller passthrough`);
+          return null;
+        });
       }
+      if (!call && callToken && callerFrom) {
+        call = await api.calls.create({ ...params, from: callerFrom, callToken }).catch((err) => {
+          // Only an API refusal falls back; a network error may have placed the call already.
+          if (!(err?.status >= 400 && err?.status < 500)) throw err;
+          logger.warn(`[conference] caller-ID passthrough refused for leg ${index} (${errorCode(err)}); ringing from the Waves line`);
+          return null;
+        });
+      }
+      if (!call) call = await api.calls.create({ ...params, from: wavesLine });
       await stampLeg(callSid, index, { sid: call.sid })
         .catch((err) => logger.warn(`[conference] leg ${index} SID stamp failed for ${masked(callSid)} (${errorCode(err)})`));
       // The call may have settled while this leg was placed (the caller left, voicemail, another leg

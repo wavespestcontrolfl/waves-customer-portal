@@ -232,7 +232,49 @@ describe('conference placeStaffLegs + warm-transfer placeTransferCall', () => {
     expect(created[0].callToken).toBe('tok-abc');
   });
 
-  test('placeTransferCall uses dedicated internal line when gate is on and skips call_log to_phone lookup', async () => {
+  test('placeStaffLegs retries with caller passthrough on definitive 4xx refusal of internal caller ID, never on 5xx/network error', async () => {
+    process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
+    process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
+    primeSimpleDb();
+    const created = fakeTwilio();
+    mockTw.api.calls.create
+      .mockImplementationOnce(async (p) => { created.push(p); throw Object.assign(new Error('unowned From'), { status: 400, code: 21212 }); })
+      .mockImplementationOnce(async (p) => { created.push(p); return { sid: LEG0 }; });
+
+    const placed = await cp.placeStaffLegs({
+      callSid: SID,
+      numbers: ['+19415550001'],
+      ringTimeoutSec: 25,
+      callerFrom: '+19415550100',
+      wavesLine: '+19412972606',
+      callToken: 'tok-abc',
+    });
+
+    expect(placed).toEqual([LEG0]);
+    expect(created).toHaveLength(2);
+    expect(created[0].from).toBe(INTERNAL_LINE);
+    expect(created[1].from).toBe('+19415550100');
+    expect(created[1].callToken).toBe('tok-abc');
+
+    // Ambiguous network error must NOT retry (prevents double-ring).
+    const createdNet = fakeTwilio();
+    mockTw.api.calls.create.mockImplementationOnce(async (p) => {
+      createdNet.push(p);
+      throw Object.assign(new Error('socket reset'), { code: 'ECONNRESET' });
+    });
+    const placedNet = await cp.placeStaffLegs({
+      callSid: SID,
+      numbers: ['+19415550001'],
+      ringTimeoutSec: 25,
+      callerFrom: '+19415550100',
+      wavesLine: '+19412972606',
+      callToken: 'tok-abc',
+    });
+    expect(placedNet).toEqual([]);
+    expect(createdNet).toHaveLength(1);
+  });
+
+  test('placeTransferCall uses dedicated internal line when gate is on and falls back to Waves line on 4xx refusal', async () => {
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
     process.env.CALL_TRANSFER_TO = '+19415550001';
@@ -246,12 +288,25 @@ describe('conference placeStaffLegs + warm-transfer placeTransferCall', () => {
     expect(created[0].from).toBe(INTERNAL_LINE);
     expect(created[0].to).toBe('+19415550001');
     expect(['ringing', 'failed']).toContain(outcome);
+
+    const createdRetry = fakeTwilio();
+    mockTw.api.calls.create
+      .mockImplementationOnce(async (p) => { createdRetry.push(p); throw Object.assign(new Error('bad From'), { status: 400, code: 21212 }); })
+      .mockImplementationOnce(async (p) => { createdRetry.push(p); return { sid: LEG0 }; });
+    await callHold._test.placeTransferCall(SID, 2);
+    expect(createdRetry).toHaveLength(2);
+    expect(createdRetry[0].from).toBe(INTERNAL_LINE);
+    expect(createdRetry[1].from).toBe('+19412972606');
   });
 });
 
 describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guards', () => {
-  const { rejectInternalForwardCallback, skipInternalForwardCallbackStatus } = voiceRouter._test;
+  const { rejectInternalForwardCallback, skipInternalForwardCallbackStatus, rejectedInternalForwardSids } = voiceRouter._test;
   const { recordTouchpoint } = require('../services/conversations');
+
+  beforeEach(() => {
+    rejectedInternalForwardSids.clear();
+  });
 
   function makeRes() {
     const res = { statusCode: null, body: null, contentType: null };
@@ -261,14 +316,14 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
     return res;
   }
 
-  test('passes through when gate is off or To is any other Waves line', () => {
+  test('passes through when gate is off or To is any other Waves line', async () => {
     const next = jest.fn();
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
     rejectInternalForwardCallback({ method: 'POST', body: { To: INTERNAL_LINE, CallSid: SID } }, makeRes(), next);
     expect(next).toHaveBeenCalledTimes(1);
 
     next.mockClear();
-    skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: SID }, query: {} }, makeRes(), next);
+    await skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: SID }, query: {} }, makeRes(), next);
     expect(next).toHaveBeenCalledTimes(1);
 
     next.mockClear();
@@ -277,11 +332,11 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
     expect(next).toHaveBeenCalledTimes(1);
 
     next.mockClear();
-    skipInternalForwardCallbackStatus({ method: 'POST', body: { To: TWILIO_NUMBERS.mainLine.number, Direction: 'inbound', CallSid: SID }, query: {} }, makeRes(), next);
+    await skipInternalForwardCallbackStatus({ method: 'POST', body: { To: TWILIO_NUMBERS.mainLine.number, Direction: 'inbound', CallSid: SID }, query: {} }, makeRes(), next);
     expect(next).toHaveBeenCalledTimes(1);
   });
 
-  test('outbound /call-status (or callLogId query) is never skipped', () => {
+  test('outbound /call-status (or callLogId query) is never skipped', async () => {
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
     for (const req of [
@@ -290,12 +345,12 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
       { method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: SID }, query: { callLogId: '123' } },
     ]) {
       const next = jest.fn();
-      skipInternalForwardCallbackStatus(req, makeRes(), next);
+      await skipInternalForwardCallbackStatus(req, makeRes(), next);
       expect(next).toHaveBeenCalledTimes(1);
     }
   });
 
-  test('both /voice and /call-status for the same inbound CallSid to the internal line write zero call_log rows or touchpoints', () => {
+  test('preserves /voice rejection across /call-status even if the gate flips off mid-call', async () => {
     process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
     process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
     const voiceRes = makeRes();
@@ -309,13 +364,34 @@ describe('rejectInternalForwardCallback + skipInternalForwardCallbackStatus guar
     expect(voiceRes.body).toContain('<Hangup/>');
     expect(voiceRes.body).not.toContain('<Dial');
 
+    // Flip gate OFF before /call-status lands: CallSid was rejected at /voice so it must still skip.
+    delete process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID;
     const statusRes = makeRes();
     const statusNext = jest.fn();
-    skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', Direction: 'inbound', CallStatus: 'completed', CallDuration: '5', CallSid: SID }, query: {} }, statusRes, statusNext);
+    await skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, From: '+19415550001', Direction: 'inbound', CallStatus: 'completed', CallDuration: '5', CallSid: SID }, query: {} }, statusRes, statusNext);
     expect(statusNext).not.toHaveBeenCalled();
     expect(statusRes.statusCode).toBe(200);
     expect(db).not.toHaveBeenCalled();
     expect(recordTouchpoint).not.toHaveBeenCalled();
+  });
+
+  test('gate flipped ON mid-call still settles /call-status for an existing call_log row, and skips if no row exists', async () => {
+    process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID = 'true';
+    process.env.INTERNAL_ALERT_CALLER_ID = INTERNAL_LINE;
+
+    // Existing row admitted before flip -> let /call-status settle it.
+    primeSimpleDb({ firstRow: { id: 'existing-row' } });
+    const settleNext = jest.fn();
+    await skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: SID }, query: {} }, makeRes(), settleNext);
+    expect(settleNext).toHaveBeenCalledTimes(1);
+
+    // No existing row (e.g. post-restart after /voice rejected it) -> ack 200 and skip.
+    primeSimpleDb({ firstRow: null });
+    const skipRes = makeRes();
+    const skipNext = jest.fn();
+    await skipInternalForwardCallbackStatus({ method: 'POST', body: { To: INTERNAL_LINE, Direction: 'inbound', CallSid: LEG0 }, query: {} }, skipRes, skipNext);
+    expect(skipNext).not.toHaveBeenCalled();
+    expect(skipRes.statusCode).toBe(200);
   });
 
   test('both middlewares are mounted ahead of POST /voice and POST /call-status on voiceRouter', () => {
