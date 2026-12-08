@@ -11,6 +11,7 @@ const holdScript = require('../services/call-hold-script');
 const twilio = require('twilio');
 const VoiceResponse = twilio.twiml.VoiceResponse;
 const { alertTwilioFailure, isFailureStatus } = require('../services/twilio-failure-alerts');
+const { maybeNotifyCallStatusFailure } = require('../services/twilio-call-status-alerts');
 const { recordTouchpoint, syncVoiceMessageForCall } = require('../services/conversations');
 const { tryClaimInboundWebhook, releaseInboundWebhook } = require('../services/messaging/inbound-dedupe');
 const { getCallRoutingConfig } = require('../services/call-routing-config');
@@ -739,82 +740,6 @@ function shouldAlertInboundDialFailure({ status, shouldRecordVoicemail, parentCa
   // the inbound caller already hung up during the ring (parentCallEnded).
   if (parentCallEnded && status !== 'failed') return false;
   return isFailureStatus(status) && !shouldRecordVoicemail;
-}
-
-const INBOUND_NO_ANSWER_CANARY_WINDOW_MS = 30 * 60 * 1000;
-const INBOUND_NO_ANSWER_CANARY_THRESHOLD = 3;
-const INBOUND_NO_ANSWER_CANARY_MAX_ENTRIES = 50;
-const recentSuppressedInboundNoAnswers = new Map();
-
-function isExplicitZeroDuration(callDuration, duration) {
-  let sawValue = false;
-  for (const raw of [callDuration, duration]) {
-    if (raw === undefined || raw === null) continue;
-    const text = String(raw).trim();
-    if (!text) continue;
-    sawValue = true;
-    if (!/^0$/.test(text)) return false;
-  }
-  return sawValue;
-}
-
-function hasCallStatusErrorSignal(body) {
-  const sip = String(body.SipResponseCode ?? '').trim();
-  return Boolean(String(body.ErrorCode ?? '').trim() || String(body.ErrorMessage ?? '').trim() || (sip && sip !== '487'));
-}
-
-function isZeroDurationInboundNoAnswer(body) {
-  if (!body || typeof body !== 'object') return false;
-  const status = String(body.CallStatus || '').trim().toLowerCase();
-  const direction = String(body.Direction || '').trim().toLowerCase();
-  if (!String(body.CallSid || '').trim() || direction !== 'inbound' || status !== 'no-answer') return false;
-  return !hasCallStatusErrorSignal(body) && isExplicitZeroDuration(body.CallDuration, body.Duration);
-}
-
-function recordSuppressedInboundNoAnswer(callSid, nowMs) {
-  const cutoff = nowMs - INBOUND_NO_ANSWER_CANARY_WINDOW_MS;
-  for (const [sid, seenAt] of recentSuppressedInboundNoAnswers) {
-    if (seenAt < cutoff) recentSuppressedInboundNoAnswers.delete(sid);
-  }
-  const duplicate = recentSuppressedInboundNoAnswers.has(callSid);
-  if (!duplicate) {
-    if (recentSuppressedInboundNoAnswers.size >= INBOUND_NO_ANSWER_CANARY_MAX_ENTRIES) {
-      recentSuppressedInboundNoAnswers.delete(recentSuppressedInboundNoAnswers.keys().next().value);
-    }
-    recentSuppressedInboundNoAnswers.set(callSid, nowMs);
-  }
-  const count = recentSuppressedInboundNoAnswers.size;
-  return { count, tripped: count >= INBOUND_NO_ANSWER_CANARY_THRESHOLD, duplicate };
-}
-
-// Clean zero-duration inbound no-answer callbacks (no error, SIP absent/487) are
-// pre-answer hang-ups, not outages (owner 2026-12-07); 3-in-30m trips a canary.
-function maybeNotifyCallStatusFailure(req, { isOutbound, leadCallReplyRing }) {
-  const body = req.body || {};
-  const { CallSid, CallStatus, From, To, ErrorCode, ErrorMessage } = body;
-  if (!isFailureStatus(CallStatus) || internalLine(req) || leadCallReplyRing) return;
-  const payload = {
-    channel: 'voice', direction: isOutbound ? 'outbound' : 'inbound', phase: 'status',
-    status: CallStatus, sid: CallSid, errorCode: ErrorCode, errorMessage: ErrorMessage,
-    from: From, to: To, link: '/admin/communications',
-  };
-  if (!isZeroDurationInboundNoAnswer(body)) {
-    notifyTwilioFailure(payload);
-    return;
-  }
-  const nowMs = Date.now();
-  const { count, tripped, duplicate } = recordSuppressedInboundNoAnswer(String(CallSid).trim(), nowMs);
-  if (duplicate) return;
-  if (!tripped) {
-    logger.info(`[twilio-alerts] suppressed zero-duration inbound no-answer sid=${maskSid(CallSid)} to=${maskPhone(To)} (${count}/${INBOUND_NO_ANSWER_CANARY_THRESHOLD} in 30m)`);
-    return;
-  }
-  const hourBucket = Math.floor(nowMs / (60 * 60 * 1000));
-  notifyTwilioFailure({
-    ...payload,
-    errorMessage: `${count} zero-duration inbound no-answer calls in 30m — check carrier or routing`,
-    dedupeKey: `twilio:voice:inbound:no-answer-burst:${hourBucket}`,
-  });
 }
 
 function parseForwardNumbers(value) {
@@ -4873,7 +4798,12 @@ router.post('/call-status', async (req, res) => {
     // never an admin bell (codex r14 P2). A lead call-reply ring that ends
     // unanswered raises its own "Missed call request" bell instead. Clean
     // zero-duration inbound no-answer callbacks stay quiet unless a burst hits.
-    maybeNotifyCallStatusFailure(req, { isOutbound, leadCallReplyRing });
+    await maybeNotifyCallStatusFailure(req.body, {
+      isOutbound,
+      isInternal: Boolean(internalLine(req)),
+      leadCallReplyRing,
+      notify: notifyTwilioFailure,
+    });
 
     res.sendStatus(200);
   } catch (err) {
