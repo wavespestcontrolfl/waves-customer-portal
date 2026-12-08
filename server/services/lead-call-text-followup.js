@@ -92,7 +92,7 @@ const RANGE = /\b(?:by|after|before|between|until|till|til|or|and|from|to|later|
  * midnight ET), or null when the reply is not one plain time. A bare hour
  * reads 8-11 as morning and 12-7 as afternoon (calls run 8 AM-8 PM).
  */
-function parseCallTime(text, { allowToday = false } = {}) {
+function parseCallTime(text) {
   if (typeof text !== 'string') return null;
   let s = text.toLowerCase().replace(/[’']/g, "'").replace(/[.,!?;]+/g, ' ').trim();
   if (!s || s.length > 60) return null;
@@ -100,7 +100,6 @@ function parseCallTime(text, { allowToday = false } = {}) {
   s = s.replace(/\b12\s*noon\b|\bnoon\b|\bmidday\b/g, '12:00 pm');
   s = s.replace(/\bin the (?:morning)\b|\bmorning\b/g, ' am ').replace(/\bin the (?:afternoon|evening)\b|\bafternoon\b|\bevening\b/g, ' pm ');
   s = s.replace(/\ba\s*m\b/g, 'am').replace(/\bp\s*m\b/g, 'pm');
-  if (allowToday) s = s.replace(/\btoday\b/g, ' ');
   s = s.replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
   const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s+(am|pm))?$/.exec(s);
   if (!m) return null;
@@ -112,6 +111,11 @@ function parseCallTime(text, { allowToday = false } = {}) {
   else if (meridiem === 'pm') hour = hour === 12 ? 12 : hour + 12;
   else hour = hour >= 8 && hour <= 11 ? hour : (hour === 12 ? 12 : hour + 12);
   return { minutes: hour * 60 + minute };
+}
+
+function parseCallTimeForDay(text, allowToday) {
+  if (typeof text !== 'string') return null;
+  return parseCallTime(allowToday ? text.replace(/\btoday\b/gi, ' ') : text);
 }
 
 // The ET day a night ask is for: after 8 PM it is the next day. Between
@@ -471,7 +475,7 @@ async function answerTimeAsk({ customer, request, body, smsLogId, now }) {
   if (/\b(?:tomorrow|tmrw|tmr)\b/i.test(body) && etDateString(now) >= dateText(request.target_date)) {
     return toOwner(whyWithQuote({ lead: 'Asked for a call; their reply names another day: ', quote: String(body).trim() }));
   }
-  const parsed = parseCallTime(body, { allowToday: etDateString(now) === dateText(request.target_date) });
+  const parsed = parseCallTimeForDay(body, etDateString(now) === dateText(request.target_date));
   if (!parsed) return toOwner(whyWithQuote({ lead: 'Asked for a call; their time reply: ', quote: String(body).trim() }));
   const asked = formatETTime(slotInstant(dateText(request.target_date), parsed.minutes));
   if (parsed.minutes < FIRST_SLOT_MINUTES || parsed.minutes > LAST_SLOT_MINUTES) {
@@ -566,7 +570,7 @@ module.exports = {
   NIGHT_CALL_BODY,
   EARLY_MORNING_CALL_BODY,
   FORM_SERVICE_PHRASES,
-  _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody, formAwareSubmissionContext, afterHoursCallBody },
+  _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody, formAwareSubmissionContext, afterHoursCallBody, parseCallTimeForDay },
   // For lead-callback-scheduler.js (part 2b): the same send and bell rules.
   _shared: { sendFollowup, raiseLeadBell },
 };

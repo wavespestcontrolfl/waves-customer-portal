@@ -2001,13 +2001,7 @@ const ReviewService = {
     customerRequested = null,
     // What happened to the report text ({ status: 'sent'|'paid', at }).
     reportTextAnchor = null,
-    // Owner ruling 2026-12-07 ("do ll 4"): hold visit-time ask when card declined and invoice is unpaid.
-    paymentFailedUnpaid = false,
   }) {
-    if (paymentFailedUnpaid) {
-      logger.info(`[review] Post-service ask held (customerId=${customerId} reason=payment_failed_hold)`);
-      return { started: false, reason: "payment_failed_hold" };
-    }
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
     // asked for (completion panel, or the visit record for a combined visit) still goes. A failed

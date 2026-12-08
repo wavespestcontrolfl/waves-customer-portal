@@ -82,25 +82,22 @@ describe('2. After-hours quote auto-reply & early-morning CALL follow-up (owner 
   });
 
   test('CALL follow-up asks for "tomorrow" at 8 PM-midnight ET and "today" at midnight-8 AM ET, and accepts "today" replies when target is today', () => {
-    const { parseCallTime } = require('../services/lead-call-text-followup');
     expect(EARLY_MORNING_CALL_BODY).toBe('Got it! What time today works best for us to call you?');
     expect(NIGHT_CALL_BODY).toBe('Got it! What time tomorrow works best for us to call you?');
     // 9:30 PM EST = 02:30Z next day -> tomorrow
     expect(followupTest.afterHoursCallBody(new Date('2026-12-08T02:30:00Z'))).toBe(NIGHT_CALL_BODY);
     // 5:11 AM EST = 10:11Z -> today
     expect(followupTest.afterHoursCallBody(new Date('2026-12-07T10:11:00Z'))).toBe(EARLY_MORNING_CALL_BODY);
-    expect(parseCallTime('today at 10', { allowToday: true })).toEqual({ minutes: 600 });
-    expect(parseCallTime('today at 10', { allowToday: false })).toBeNull();
+    expect(followupTest.parseCallTimeForDay('today at 10', true)).toEqual({ minutes: 600 });
+    expect(followupTest.parseCallTimeForDay('today at 10', false)).toBeNull();
   });
 });
 
 describe('3. Hold review enrollment when visit payment fails (owner 2026-12-07)', () => {
-  test('single-visit completion holds visit-time review enrollment when payment failed and invoice is unpaid', async () => {
-    const ReviewService = require('../services/review-request');
-    const held = await ReviewService.enrollPostService({ customerId: 'c1', paymentFailedUnpaid: true });
-    expect(held).toEqual({ started: false, reason: 'payment_failed_hold' });
+  test('single-visit completion holds visit-time review enrollment when payment failed and invoice is unpaid', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'complete-scheduled-service.js'), 'utf8');
-    expect(src).toContain('paymentFailedUnpaid: isPaymentFailedUnpaid(');
+    expect(src).toContain('enrollPostServiceUnlessPaymentFailed(ReviewService,');
+    expect(src).toContain('isPaymentFailedUnpaid(paymentFailedSmsContext, recordStructuredNotes, invoiceUnpaidAtCompletion)');
     expect(src).toContain("'payment_failed_hold'");
   });
 

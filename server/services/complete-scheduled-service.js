@@ -790,9 +790,17 @@ function backfillCompletionPlan({ backfill, scheduledDate, today = etDateString(
   return { active: true, serviceDate };
 }
 
-function recordCompletionPaymentDecline(recordId) {
-  if (!recordId) return Promise.resolve();
-  return mergeRecordNotesKeys(recordId, { completionPaymentDeclinedAt: new Date().toISOString() }).catch(() => {});
+async function recordCompletionPaymentDecline(recordId, decline) {
+  if (recordId) await mergeRecordNotesKeys(recordId, { completionPaymentDeclinedAt: new Date().toISOString() }).catch(() => {});
+  return decline;
+}
+
+function enrollPostServiceUnlessPaymentFailed(ReviewService, params, paymentFailedUnpaid) {
+  if (paymentFailedUnpaid) {
+    logger.info(`[review] Post-service ask held (customerId=${params.customerId} reason=payment_failed_hold)`);
+    return Promise.resolve({ started: false, reason: 'payment_failed_hold' });
+  }
+  return ReviewService.enrollPostService(params);
 }
 
 // Owner ruling 2026-12-07 ("do ll 4"): hold the visit-time review ask when
@@ -14970,8 +14978,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // total the charge actually attempted; card facts come from the
           // exact method row the charge used.
           if (chargeErr.wavesCardDecline) {
-            paymentFailedSmsContext = chargeErr.wavesCardDecline;
-            await recordCompletionPaymentDecline(record.id);
+            paymentFailedSmsContext = await recordCompletionPaymentDecline(record.id, chargeErr.wavesCardDecline);
           }
         }
         try {
@@ -17106,7 +17113,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     if (effectiveRequestReview && (svc.cust_phone || reviewCadenceEnabled) && !bundledReviewUrl) {
       try {
         const ReviewService = require('../services/review-request');
-        reviewEnrollment = await ReviewService.enrollPostService({
+        reviewEnrollment = await enrollPostServiceUnlessPaymentFailed(ReviewService, {
           customerId: svc.customer_id,
           serviceRecordId: record.id,
           // GATE_REVIEW_ASK_AFTER_REPORT: what became of the report text (re-read
@@ -17124,8 +17131,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           delayMinutes: completionReviewDelayMinutes,
           legacyDelayMinutes: ReviewService.LEGACY_REVIEW_DELAY_MINUTES,
           customerRequested: customerRequestedReview,
-          paymentFailedUnpaid: isPaymentFailedUnpaid(paymentFailedSmsContext, recordStructuredNotes, invoiceUnpaidAtCompletion),
-        });
+        }, isPaymentFailedUnpaid(paymentFailedSmsContext, recordStructuredNotes, invoiceUnpaidAtCompletion));
       } catch (e) {
         logger.error(`[dispatch] Review request schedule failed: ${e.message}`);
         reviewEnrollment = { started: false, reason: 'error' };
