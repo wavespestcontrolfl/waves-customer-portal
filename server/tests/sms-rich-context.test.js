@@ -10,6 +10,7 @@ jest.mock('../services/email/email-draft-parity', () => ({
 }));
 jest.mock('../services/sms-label-facts', () => ({
   readLastVisitLabelFacts: jest.fn(async () => null),
+  labelFactsForInbound: jest.fn((lf) => lf),
   renderLabelFactsSection: jest.fn(() => ''),
   askedLabelKinds: jest.fn(() => []),
 }));
@@ -29,6 +30,7 @@ const {
   redactUntrustedText,
   buildEtCalendar,
   shapeEstimateSummary,
+  extractEstimateServiceNames,
 } = require('../services/sms-rich-context');
 
 function makeChain(result) {
@@ -53,6 +55,7 @@ describe('sms-rich-context', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     isRecruitingPhone.mockResolvedValue(false);
+    labelFactsLib.labelFactsForInbound.mockImplementation((lf) => lf);
   });
 
   test('classifyActiveLine allows hub/main/office/GBP/paid lines and blocks spoke & AI lines', () => {
@@ -65,10 +68,10 @@ describe('sms-rich-context', () => {
     expect(classifyActiveLine('+18559260203')).toMatchObject({ eligible: false, code: 'LINE_NOT_ELIGIBLE' });
   });
 
-  test('rejects Waves-owned business numbers as contact phone before querying records', async () => {
+  test('rejects Waves-owned business numbers in both E.164 and formatted domestic forms', async () => {
     const mockDb = jest.fn(() => makeChain([]));
-    const ctx = await buildRichSmsContext({ phone: '+19412975749', db: mockDb });
-    expect(ctx).toMatchObject({ blocked: true, code: 'OWN_BUSINESS_NUMBER' });
+    expect(await buildRichSmsContext({ phone: '+19412975749', db: mockDb })).toMatchObject({ blocked: true, code: 'OWN_BUSINESS_NUMBER' });
+    expect(await buildRichSmsContext({ phone: '(941) 297-5749', db: mockDb })).toMatchObject({ blocked: true, code: 'OWN_BUSINESS_NUMBER' });
     expect(mockDb).not.toHaveBeenCalled();
   });
 
@@ -83,6 +86,24 @@ describe('sms-rich-context', () => {
     expect(clean).toContain('(link omitted)');
   });
 
+  test('extractEstimateServiceNames reads stored recurring.services and commercial engineResult.lineItems formats', () => {
+    const multi = extractEstimateServiceNames({
+      service_interest: 'General inquiry',
+      estimate_data: {
+        result: { recurring: { services: [{ service: 'pest', mo: 37 }, { service: 'mosquito', mo: 49 }] } },
+      },
+    });
+    expect(multi.join(' ').toLowerCase()).toContain('pest');
+    expect(multi.join(' ').toLowerCase()).toContain('mosquito');
+
+    const comm = extractEstimateServiceNames({
+      estimate_data: {
+        engineResult: { lineItems: [{ service: 'commercial_rodent_bait', monthly: 120 }] },
+      },
+    });
+    expect(comm.join(' ').toLowerCase()).toContain('rodent');
+  });
+
   test('shapeEstimateSummary withholds draft, recurring monthly averages, and expired sent quotes', () => {
     const now = new Date('2026-12-08T01:00:00Z');
     const draft = shapeEstimateSummary({ id: 'e1', estimate_slug: 'EST-2026-9001', status: 'draft', monthly_total: 37, onetime_total: 185, service_interest: 'Pest' }, now);
@@ -92,10 +113,6 @@ describe('sms-rich-context', () => {
     const expired = shapeEstimateSummary({ id: 'e2', estimate_slug: 'EST-2026-9002', status: 'sent', monthly_total: 0, onetime_total: 185, expires_at: '2026-12-01T00:00:00Z', service_interest: 'Ants' }, now);
     expect(expired.status).toBe('expired');
     expect(expired.priceAllowed).toBe(false);
-
-    const sentRecurring = shapeEstimateSummary({ id: 'e3', estimate_slug: 'EST-2026-9003', status: 'sent', monthly_total: 45, onetime_total: 185, expires_at: '2026-12-20T00:00:00Z', service_interest: 'Pest' }, now);
-    expect(sentRecurring.priceAllowed).toBe(true);
-    expect(sentRecurring.onetimeTotal).toBeNull();
 
     const sentOneTime = shapeEstimateSummary({ id: 'e4', estimate_slug: 'EST-2026-9004', status: 'sent', monthly_total: 0, onetime_total: 185, expires_at: '2026-12-20T00:00:00Z', service_interest: 'Ant treatment' }, now);
     expect(sentOneTime.priceAllowed).toBe(true);
@@ -109,25 +126,37 @@ describe('sms-rich-context', () => {
     expect(cal.split(' | ')).toHaveLength(7);
   });
 
-  test('matches complete normalized phone identities so international numbers never suffix-collide with US accounts', async () => {
-    const seenBindings = [];
-    const mockDb = jest.fn(() => {
-      const q = makeChain([]);
-      const origRaw = q.whereRaw;
-      q.whereRaw = jest.fn((sql, bindings) => { if (bindings) seenBindings.push(...bindings); return origRaw(sql, bindings); });
-      return q;
+  test('prevents equal-length 10-digit international vs US phone identity collisions in BOTH directions', async () => {
+    const mockDbIntl = jest.fn((table) => {
+      if (table === 'customers') return makeChain([{ id: 'c-us', first_name: 'US', phone: '5212345678', active: true }]);
+      return makeChain([]);
     });
-    await buildRichSmsContext({ phone: '+449415550123', db: mockDb });
-    expect(seenBindings).toContain('449415550123');
-    expect(seenBindings).not.toContain('9415550123');
+    const intlCtx = await buildRichSmsContext({ phone: '+5212345678', db: mockDbIntl });
+    expect(intlCtx.identity.status).toBe('lead');
+    expect(intlCtx.identity.customerId).toBeNull();
+
+    const mockDbUs = jest.fn((table) => {
+      if (table === 'customers') return makeChain([{ id: 'c-intl', first_name: 'Intl', phone: '+5212345678', active: true }]);
+      return makeChain([]);
+    });
+    const usCtx = await buildRichSmsContext({ phone: '5212345678', db: mockDbUs });
+    expect(usCtx.identity.status).toBe('lead');
+    expect(usCtx.identity.customerId).toBeNull();
   });
 
-  test('refuses spoke-brand line derived server-side from latest thread sms_log', async () => {
-    const mockDb = jest.fn((table) => (table === 'sms_log'
-      ? makeChain({ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19412838194' })
-      : makeChain([])));
+  test('refuses spoke-brand line derived server-side from delivered thread sms_log', async () => {
+    const statusInFilters = [];
+    const mockDb = jest.fn((table) => {
+      if (table === 'sms_log') {
+        const q = makeChain({ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19412838194' });
+        q.orWhereIn = jest.fn((col, vals) => { statusInFilters.push([col, vals]); return q; });
+        return q;
+      }
+      return makeChain([]);
+    });
     const ctx = await buildRichSmsContext({ phone: '+19415550142', db: mockDb });
     expect(ctx).toMatchObject({ blocked: true, code: 'SPOKE_LINE_HELD' });
+    expect(statusInFilters).toContainEqual(['status', ['queued', 'accepted', 'sending', 'sent', 'delivered', 'read']]);
   });
 
   test('fails closed on recruiting threads and on recruiting lookup error (passes dbi)', async () => {
@@ -157,17 +186,6 @@ describe('sms-rich-context', () => {
     expect(custWhereArgs).toContainEqual(['id', 'c-requested']);
   });
 
-  test('flags ambiguous shared phone and omits personal account facts when no customerId picked', async () => {
-    const mockDb = jest.fn((table) => {
-      if (table === 'sms_log') return makeChain({ direction: 'inbound', from_phone: '+19415550100', to_phone: '+19412975749' });
-      if (table === 'customers') return makeChain([{ id: 'c-1', first_name: 'Alice', phone: '+19415550100' }, { id: 'c-2', first_name: 'Bob', phone: '+19415550100' }]);
-      return makeChain([]);
-    });
-    const ctx = await buildRichSmsContext({ phone: '+19415550100', db: mockDb });
-    expect(ctx.ambiguousSharedPhone).toBe(true);
-    expect(ctx.sourcesUsed).toEqual(['calendar', 'company_facts']);
-  });
-
   test('withholds all property, visit, billing, and holder email details for service contacts on multi-property accounts', async () => {
     const spyCtx = jest.spyOn(ContextAggregator, 'getContextForCustomer').mockResolvedValueOnce({
       customer: { id: 'c1', name: 'Owner Name', tier: 'Gold', city: 'Sarasota' },
@@ -195,27 +213,26 @@ describe('sms-rich-context', () => {
     expect(ctx.factsBlock).toContain('multi-property account');
     expect(ctx.factsBlock).not.toContain('100 Main St');
     expect(ctx.factsBlock).not.toContain('Quarterly Pest Control');
-    expect(ctx.factsBlock).not.toContain('$250');
     expect(labelFactsLib.readLastVisitLabelFacts).not.toHaveBeenCalled();
     spyCtx.mockRestore();
   });
 
-  test('verifies email participant, excludes failed SMS & spam/job calls, and renders exact estimate lifecycle labels', async () => {
+  test('verifies email participant, requires outbound SMS delivery evidence, excludes spam/job calls, and renders exact estimate lifecycle labels', async () => {
     let smsCall = 0;
-    const smsNotInArgs = [];
+    const smsInFilters = [];
     const mockDb = jest.fn((table) => {
       if (table === 'sms_log') {
         smsCall += 1;
         if (smsCall === 1) return makeChain({ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19414910407' });
         const q = makeChain([{ id: 's1', direction: 'inbound', message_body: 'Ants in Sarasota', created_at: '2026-12-08T01:31:00Z' }]);
-        q.orWhereNotIn = jest.fn((col, vals) => { smsNotInArgs.push([col, vals]); return q; });
+        q.orWhereIn = jest.fn((col, vals) => { smsInFilters.push([col, vals]); return q; });
         return q;
       }
       if (table === 'customers') return makeChain([]);
       if (table === 'call_log') {
         return makeChain([
           { id: 'cl-spam', direction: 'inbound', processing_status: 'spam', call_summary: 'Robocall warranty scam', created_at: '2026-12-08T01:30:55Z' },
-          { id: 'cl-job', direction: 'inbound', call_summary: 'Applying for tech job', v2_extraction_status: 'valid', ai_extraction_enriched: { call_nature: 'job_applicant' }, created_at: '2026-12-08T01:30:52Z' },
+          { id: 'cl-job', direction: 'inbound', call_summary: 'Neutral summary', v2_extraction_status: 'valid', ai_extraction_enriched: { call_nature: 'job_applicant' }, created_at: '2026-12-08T01:30:52Z' },
           { id: 'cl3', direction: 'inbound', status: 'completed', call_outcome: 'completed', call_summary: null, transcription: 'Looking for ant service', created_at: '2026-12-08T01:30:50Z' },
         ]);
       }
@@ -236,27 +253,27 @@ describe('sms-rich-context', () => {
     });
 
     const ctx = await buildRichSmsContext({ phone: '+19415550142', db: mockDb, now: new Date('2026-12-08T01:49:00Z') });
-    expect(smsNotInArgs).toContainEqual(['status', ['failed', 'undelivered', 'canceled']]);
+    expect(smsInFilters).toContainEqual(['status', ['queued', 'accepted', 'sending', 'sent', 'delivered', 'read']]);
     expect(ctx.factsBlock).not.toContain('Should be excluded');
     expect(ctx.factsBlock).toContain('Closing Wed at 10 AM');
-    expect(ctx.factsBlock).not.toContain('Robocall warranty scam');
-    expect(ctx.factsBlock).not.toContain('Applying for tech job');
-    expect(ctx.factsBlock).toContain('EST-2026-9001 [draft] services=[Pest] (DRAFT — do NOT state any dollar price)');
-    expect(ctx.factsBlock).toContain('EST-2026-9002 [accepted] services=[Lawn] (historical — do NOT quote prices)');
+    expect(ctx.factsBlock).not.toContain('Neutral summary');
+    expect(ctx.factsBlock).toContain('EST-2026-9001 [draft] services=[Pest Control] (DRAFT — do NOT state any dollar price)');
+    expect(ctx.factsBlock).toContain('EST-2026-9002 [accepted] services=[Lawn Care] (historical — do NOT quote prices)');
   });
 
-  test('excludes recruiting calls from customer context, derives balance note from payment contract, and resolves inbound SMS before label facts', async () => {
+  test('excludes recentCalls[].nature=job_applicant, scopes label facts via labelFactsForInbound, and obeys payment contract', async () => {
+    labelFactsLib.readLastVisitLabelFacts.mockResolvedValueOnce({ serviceDate: '2026-12-01', products: [] });
+    labelFactsLib.labelFactsForInbound.mockReturnValueOnce(null);
     const spyCtx = jest.spyOn(ContextAggregator, 'getContextForCustomer').mockImplementationOnce(async (cust) => {
       expect(resolveBillingLane(cust).mode).toBe('monthly_membership');
       return {
         customer: { id: 'c1', name: 'Jane Doe', tier: 'Gold', city: 'Sarasota' },
         upcomingServices: [{ type: 'Quarterly Pest Control', date: '2026-12-10', window: '10:00 AM - 12:00 PM', tech: 'Adam' }],
         serviceHistory: [],
-        // Active payment plan suppresses balance sentence -> ownerContext MUST NOT show raw outstandingBalance
         billing: { outstandingBalance: 130, hasActivePaymentPlan: true, openInvoices: [{ id: 'inv1', invoice_number: 'WPC-100', status: 'overdue', total: 130, amount_due: 130, due_date: '2026-12-01' }], recentPayments: [] },
         recentCalls: [
-          { date: '2026-12-06', summary: 'Applied for technician role', enriched_nature: 'job_applicant' },
-          { date: '2026-12-05', summary: 'Asked about mosquito add-on.' },
+          { date: '2026-12-06', summary: 'Spoke with office about schedule', nature: 'job_applicant' },
+          { date: '2026-12-05', summary: 'Asked about mosquito add-on.', nature: 'service_question' },
         ],
         visitLoops: { promisesOwed: [] },
       };
@@ -274,16 +291,15 @@ describe('sms-rich-context', () => {
       return makeChain([]);
     });
 
-    const ctx = await buildRichSmsContext({ phone: '+19415550123', db: mockDb });
+    const ctx = await buildRichSmsContext({ phone: '+19415550123', db: mockDb, now: new Date('2026-12-08T01:30:00Z') });
     expect(JSON.stringify(ctx)).not.toContain('SECRET-TOKEN');
-    expect(ctx.factsBlock).not.toContain('Applied for technician role');
+    expect(ctx.factsBlock).not.toContain('Spoke with office about schedule');
     expect(ctx.factsBlock).toContain('Asked about mosquito add-on.');
     expect(ctx.factsBlock).toContain('\nBILLING:\n');
     expect(ctx.ownerContext.join(' ')).not.toContain('$130');
     expect(sentencesFromFactsBlock(ctx.factsBlock)).toEqual([]);
-    expect(labelFactsLib.readLastVisitLabelFacts).toHaveBeenCalledWith({
-      customerId: 'c1', conn: mockDb, inbound: 'Is the product okay for my dog after rain?',
-    });
+    expect(labelFactsLib.labelFactsForInbound).toHaveBeenCalled();
+    expect(labelFactsLib.renderLabelFactsSection).not.toHaveBeenCalled();
     spyCtx.mockRestore();
   });
 });

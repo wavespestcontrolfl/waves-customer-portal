@@ -9,7 +9,7 @@ const ContextAggregator = require('./context-aggregator');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
-const { phoneMatchDigits } = require('../utils/phone');
+const { phoneMatchDigits, phoneIdentityKey, toE164 } = require('../utils/phone');
 const { isRecruitingPhone } = require('../utils/recruiting-thread-scope');
 const { addETDays, etDateString, formatETDayDate } = require('../utils/datetime-et');
 const { extractTopReplyText, htmlReplyToText } = require('./newsletter-proof');
@@ -17,6 +17,7 @@ const { renderPaymentStatusSentences, renderPaymentStatusLines } = require('./pa
 const { renderCompanyFactsSection, renderSmsBankFactsSection } = require('./sms-company-facts');
 const { searchCustomerSafeKnowledge } = require('./customer-knowledge-bridge');
 const { resolveCachedCustomerPin, formatAvailableArrivalWindows, resolveOpenTimesServiceKey } = require('./email/email-draft-parity');
+const { inferEstimateServiceLines, SERVICE_LINE_LABELS } = require('./estimate-service-lines');
 const labelFactsLib = require('./sms-label-facts');
 const { EXEMPLAR_INJECTION_RE, hasBannedCustomerCopy } = require('./sms-shadow-drafter');
 
@@ -38,21 +39,32 @@ const CUSTOMER_SAFE_COLS = [
   'latitude', 'longitude', 'property_type', ...KNOWN_CALLER_PHONE_COLS,
 ];
 const SENT_EMAIL_STATUSES = ['sent', 'delivered', 'opened', 'clicked', 'bounced'];
-const FAILED_SMS_STATUSES = ['failed', 'undelivered', 'canceled'];
+const DELIVERED_OUTBOUND_STATUSES = ['queued', 'accepted', 'sending', 'sent', 'delivered', 'read'];
 const OPEN_EST_STATUSES = new Set(['sent', 'viewed']);
 const MULTI_PROP_SC_NOTE = 'SERVICE CONTACT NOTE: This phone belongs to a service contact on a multi-property account whose property cannot be confirmed. Do not share addresses, schedule, visit history, billing, or holder emails.';
 const SINGLE_PROP_SC_NOTE = 'SERVICE CONTACT NOTE: This phone belongs to a service contact (tenant/site contact), not the account holder. Do not share billing, invoices, account-holder emails, or pricing.';
 
-const exactPhoneSql = (col, n) => `REGEXP_REPLACE(COALESCE(${col}, ''), '[^0-9]', '', 'g') IN (${Array(n).fill('?').join(', ')})`;
-const byExactPhonePair = (v) => function matchPair() { this.whereRaw(exactPhoneSql('from_phone', v.length), v).orWhereRaw(exactPhoneSql('to_phone', v.length), v); };
-const byExactPhoneAndLine = (v, lv) => function matchLinePair() {
-  this.where(function inb() { this.whereRaw(exactPhoneSql('from_phone', v.length), v).whereRaw(exactPhoneSql('to_phone', lv.length), lv); })
-    .orWhere(function outb() { this.whereRaw(exactPhoneSql('from_phone', lv.length), lv).whereRaw(exactPhoneSql('to_phone', v.length), v); });
+function exactPhoneSql(col, n, isIntl) {
+  const prefix = isIntl
+    ? `LTRIM(COALESCE(${col}, '')) LIKE '+%'`
+    : `NOT (LTRIM(COALESCE(${col}, '')) LIKE '+%' AND LTRIM(COALESCE(${col}, '')) NOT LIKE '+1%')`;
+  return `(${prefix} AND REGEXP_REPLACE(COALESCE(${col}, ''), '[^0-9]', '', 'g') IN (${Array(n).fill('?').join(', ')}))`;
+}
+const byExactPhonePair = (p) => function matchPair() {
+  this.whereRaw(exactPhoneSql('from_phone', p.variants.length, p.isIntl), p.variants)
+    .orWhereRaw(exactPhoneSql('to_phone', p.variants.length, p.isIntl), p.variants);
 };
-const byExternalCallPhone = (v) => function matchExternal() {
-  this.where(function inb() { this.whereRaw("COALESCE(direction, '') ILIKE 'inbound%'").whereRaw(exactPhoneSql('from_phone', v.length), v); })
-    .orWhere(function outb() { this.whereRaw("COALESCE(direction, '') NOT ILIKE 'inbound%'").whereRaw(exactPhoneSql('to_phone', v.length), v); });
+const byExactPhoneAndLine = (p, lv) => function matchLinePair() {
+  this.where(function inb() { this.whereRaw(exactPhoneSql('from_phone', p.variants.length, p.isIntl), p.variants).whereRaw(exactPhoneSql('to_phone', lv.length, false), lv); })
+    .orWhere(function outb() { this.whereRaw(exactPhoneSql('from_phone', lv.length, false), lv).whereRaw(exactPhoneSql('to_phone', p.variants.length, p.isIntl), p.variants); });
 };
+const byExternalCallPhone = (p) => function matchExternal() {
+  this.where(function inb() { this.whereRaw("COALESCE(direction, '') ILIKE 'inbound%'").whereRaw(exactPhoneSql('from_phone', p.variants.length, p.isIntl), p.variants); })
+    .orWhere(function outb() { this.whereRaw("COALESCE(direction, '') NOT ILIKE 'inbound%'").whereRaw(exactPhoneSql('to_phone', p.variants.length, p.isIntl), p.variants); });
+};
+function keepDeliveredSms() {
+  this.whereNot('direction', 'outbound').orWhereIn('status', DELIVERED_OUTBOUND_STATUSES);
+}
 const safeRows = (p) => Promise.resolve(p).catch(() => []);
 const renderListSection = (title, lines) => (lines.length ? `${title}:\n${lines.join('\n')}` : '');
 const parseJsonObject = (val) => { if (typeof val === 'string') { try { return JSON.parse(val); } catch { return null; } } return val && typeof val === 'object' ? val : null; };
@@ -78,46 +90,48 @@ function withBudget(promise, ms, fallback) {
 
 function classifyActiveLine(lineNumber) {
   if (!lineNumber) return { eligible: true, number: TWILIO_NUMBERS.mainLine.number, label: TWILIO_NUMBERS.mainLine.label, brand: 'Waves' };
-  const tollVars = new Set(phoneMatchDigits(TWILIO_NUMBERS.tollFree?.number || ''));
-  if (phoneMatchDigits(String(lineNumber)).some((v) => tollVars.has(v))) {
+  const canonical = toE164(String(lineNumber)) || String(lineNumber);
+  if (phoneIdentityKey(canonical) === phoneIdentityKey(TWILIO_NUMBERS.tollFree?.number || '')) {
     return { eligible: false, code: 'LINE_NOT_ELIGIBLE', reason: 'Rich AI drafts are disabled on the AI chat line.' };
   }
-  const cfg = TWILIO_NUMBERS.findByNumber(lineNumber);
-  if (!cfg || !TWILIO_NUMBERS.isCustomerFacingSmsLine(cfg, lineNumber)) {
+  const cfg = TWILIO_NUMBERS.findByNumber(canonical);
+  if (!cfg || !TWILIO_NUMBERS.isCustomerFacingSmsLine(cfg, canonical)) {
     return { eligible: false, code: 'LINE_NOT_ELIGIBLE', reason: 'Rich AI drafts are disabled on internal or non-customer lines.' };
   }
   if (cfg.type === 'domain_tracking' && !HUB_DOMAIN_RE.test(String(cfg.domain || '').trim())) {
     return { eligible: false, code: 'SPOKE_LINE_HELD', reason: 'Rich AI drafts are held on spoke-brand lines until spoke brand isolation ships.' };
   }
-  return { eligible: true, number: cfg.number || lineNumber, label: cfg.label || 'Waves', brand: 'Waves' };
+  return { eligible: true, number: cfg.number || canonical, label: cfg.label || 'Waves', brand: 'Waves' };
 }
 
-async function resolveThreadLine(dbi, variants) {
-  const latest = await excludeUnresolvedSendReservations(dbi('sms_log').where(byExactPhonePair(variants)))
+async function resolveThreadLine(dbi, phoneSpec) {
+  const latest = await excludeUnresolvedSendReservations(dbi('sms_log').where(byExactPhonePair(phoneSpec)))
+    .where(keepDeliveredSms)
     .whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
     .orderBy('created_at', 'desc').first('direction', 'from_phone', 'to_phone');
   return latest ? classifyActiveLine(latest.direction === 'inbound' ? latest.to_phone : latest.from_phone) : classifyActiveLine(null);
 }
 
-const resolvePhoneRole = (cust, vSet) => (HOLDER_PHONE_COLS.some((c) => phoneMatchDigits(String(cust[c] || '')).some((v) => vSet.has(v))) ? 'account_holder' : 'service_contact');
+const customerMatchesKey = (cust, key) => KNOWN_CALLER_PHONE_COLS.some((c) => phoneIdentityKey(String(cust[c] || '')) === key);
+const resolvePhoneRole = (cust, key) => (HOLDER_PHONE_COLS.some((c) => phoneIdentityKey(String(cust[c] || '')) === key) ? 'account_holder' : 'service_contact');
 
 function publicIdentity(status, customer, phoneRole, sharedCount) {
   const name = customer ? [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() : '';
   return { status, customerId: customer ? customer.id : null, customerName: name || null, city: (customer && customer.city) || null, phoneRole: phoneRole || null, sharedCount };
 }
 
-async function resolveThreadIdentity(dbi, variants, selectedCustomerId = null) {
-  const variantSet = new Set(variants);
-  const slotMatch = KNOWN_CALLER_PHONE_COLS.map((col) => exactPhoneSql(col, variants.length)).join(' OR ');
+async function resolveThreadIdentity(dbi, phoneSpec, selectedCustomerId = null) {
+  const slotMatch = KNOWN_CALLER_PHONE_COLS.map((col) => exactPhoneSql(col, phoneSpec.variants.length, phoneSpec.isIntl)).join(' OR ');
   const baseQuery = dbi('customers').whereNull('deleted_at').where({ active: true })
-    .whereRaw(`(${slotMatch})`, KNOWN_CALLER_PHONE_COLS.flatMap(() => variants)).select(...CUSTOMER_SAFE_COLS);
+    .whereRaw(`(${slotMatch})`, KNOWN_CALLER_PHONE_COLS.flatMap(() => phoneSpec.variants)).select(...CUSTOMER_SAFE_COLS);
   if (selectedCustomerId) {
     const picked = await baseQuery.where('id', selectedCustomerId).first();
-    if (!picked) return { status: 'identity_mismatch', customer: null, phoneRole: null, sharedCount: 0 };
-    return { status: 'customer', customer: picked, phoneRole: resolvePhoneRole(picked, variantSet), sharedCount: 1 };
+    if (!picked || !customerMatchesKey(picked, phoneSpec.identityKey)) return { status: 'identity_mismatch', customer: null, phoneRole: null, sharedCount: 0 };
+    return { status: 'customer', customer: picked, phoneRole: resolvePhoneRole(picked, phoneSpec.identityKey), sharedCount: 1 };
   }
-  const matches = await baseQuery.limit(2);
-  if (matches.length === 1) return { status: 'customer', customer: matches[0], phoneRole: resolvePhoneRole(matches[0], variantSet), sharedCount: 1 };
+  const rows = await baseQuery.limit(5);
+  const matches = rows.filter((c) => customerMatchesKey(c, phoneSpec.identityKey));
+  if (matches.length === 1) return { status: 'customer', customer: matches[0], phoneRole: resolvePhoneRole(matches[0], phoneSpec.identityKey), sharedCount: 1 };
   if (matches.length > 1) return { status: 'ambiguous_shared_phone', customer: null, phoneRole: null, sharedCount: matches.length };
   return { status: 'lead', customer: null, phoneRole: null, sharedCount: 0 };
 }
@@ -132,13 +146,12 @@ function buildEtCalendar(now = new Date()) {
 
 function extractEstimateServiceNames(est) {
   const names = new Set();
-  if (est && est.service_interest) names.add(String(est.service_interest).trim());
-  const data = parseJsonObject(est && est.estimate_data);
-  const items = data && Array.isArray(data.services) ? data.services : (data && Array.isArray(data.items) ? data.items : []);
-  for (const item of items) {
-    const label = item && (item.name || item.serviceName || item.service_key || item.key);
+  for (const line of inferEstimateServiceLines(est || {})) {
+    if (!line || line.key === 'unknown') continue;
+    const label = line.summaryLabel || SERVICE_LINE_LABELS[line.key] || line.key;
     if (label) names.add(String(label).trim());
   }
+  if (!names.size && est && est.service_interest) names.add(String(est.service_interest).trim());
   return [...names].filter(Boolean);
 }
 
@@ -166,8 +179,7 @@ function formatInboxEmail(r) {
 function emailParticipantVerified(row, contactEmailSet) {
   if (!contactEmailSet.size) return false;
   const isSent = Array.isArray(row.label_ids) && row.label_ids.includes('SENT');
-  const addrs = extractEmailAddrs(isSent ? row.to_address : row.from_address);
-  return addrs.some((a) => contactEmailSet.has(a));
+  return extractEmailAddrs(isSent ? row.to_address : row.from_address).some((a) => contactEmailSet.has(a));
 }
 
 function verifiedEmailScope(customerWhere, leadIds) {
@@ -204,12 +216,12 @@ async function loadVerifiedEmails(dbi, { customerId, leadIds = [], contactEmails
   return { inbox, transactional };
 }
 
-async function loadThreadSms(dbi, variants, activeLineNumber, cutoff) {
+async function loadThreadSms(dbi, phoneSpec, activeLineNumber, cutoff) {
   const lineVars = phoneMatchDigits(String(activeLineNumber || ''));
-  const rows = await excludeUnresolvedSendReservations(dbi('sms_log').where(lineVars.length ? byExactPhoneAndLine(variants, lineVars) : byExactPhonePair(variants)))
-    .where('created_at', '>=', cutoff).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
+  const rows = await excludeUnresolvedSendReservations(dbi('sms_log').where(lineVars.length ? byExactPhoneAndLine(phoneSpec, lineVars) : byExactPhonePair(phoneSpec)))
+    .where('created_at', '>=', cutoff).where(keepDeliveredSms)
+    .whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
     .whereRaw("NULLIF(TRIM(COALESCE(message_body, '')), '') IS NOT NULL")
-    .where(function keepDelivered() { this.whereNot('direction', 'outbound').orWhereNull('status').orWhereNotIn('status', FAILED_SMS_STATUSES); })
     .orderBy('created_at', 'desc').limit(15).select('id', 'direction', 'message_body', 'created_at');
   return rows.reverse().map((r) => ({
     id: r.id, direction: r.direction === 'outbound' ? 'outbound' : 'inbound', at: r.created_at, body: redactUntrustedText(r.message_body, 500),
@@ -218,7 +230,7 @@ async function loadThreadSms(dbi, variants, activeLineNumber, cutoff) {
 
 function isIneligibleCall(c) {
   if (ContextAggregator.isExcludedCall(c)) return true;
-  if (String(c.enriched_nature || '').trim().toLowerCase() === 'job_applicant') return true;
+  if (String(c.nature || c.enriched_nature || '').trim().toLowerCase() === 'job_applicant') return true;
   if (RECRUITING_TEXT_RE.test(`${c.classification || ''} ${c.summary || c.call_summary || ''}`)) return true;
   const enriched = parseJsonObject(c.ai_extraction_enriched);
   return String((enriched && enriched.call_nature) || '').trim().toLowerCase() === 'job_applicant';
@@ -264,14 +276,14 @@ function renderCustomerFactsBlock({ customerCtx, properties, paymentSentences, l
   ].filter(Boolean).join('\n\n');
 }
 
-async function loadLeadScope(dbi, variants, activeLineNumber, cutoff, clock) {
+async function loadLeadScope(dbi, phoneSpec, activeLineNumber, cutoff, clock) {
   const [sms, calls, leads] = await Promise.all([
-    loadThreadSms(dbi, variants, activeLineNumber, cutoff),
-    safeRows(whereNotSandboxCall(dbi('call_log')).where(byExternalCallPhone(variants)).where('created_at', '>=', cutoff)
+    loadThreadSms(dbi, phoneSpec, activeLineNumber, cutoff),
+    safeRows(whereNotSandboxCall(dbi('call_log')).where(byExternalCallPhone(phoneSpec)).where('created_at', '>=', cutoff)
       .where(function keepNonSpam() { this.whereNull('call_outcome').orWhereNotIn('call_outcome', ['wrong_number', 'spam']); })
       .orderBy('created_at', 'desc').limit(10)
       .select('id', 'direction', 'status', 'call_outcome', 'classification', 'call_summary', 'transcription', 'ai_extraction', 'processing_status', 'ai_extraction_enriched', 'v2_extraction_status', 'created_at')),
-    safeRows(dbi('leads').whereNull('deleted_at').where('created_at', '>=', cutoff).whereRaw(exactPhoneSql('phone', variants.length), variants)
+    safeRows(dbi('leads').whereNull('deleted_at').where('created_at', '>=', cutoff).whereRaw(exactPhoneSql('phone', phoneSpec.variants.length, phoneSpec.isIntl), phoneSpec.variants)
       .orderBy('created_at', 'desc').limit(3)
       // Strict column allowlist: never read raw leads.notes mixed with free text.
       .select('id', 'email', 'status', 'service_interest', 'city', 'zip', 'first_contact_channel', 'estimate_id', 'created_at')),
@@ -282,7 +294,7 @@ async function loadLeadScope(dbi, variants, activeLineNumber, cutoff, clock) {
   const [rawEstimates, emails] = await Promise.all([
     safeRows(dbi('estimates').whereNull('archived_at').where('created_at', '>=', cutoff)
       .where(function byPhoneOrLead() {
-        this.whereRaw(exactPhoneSql('customer_phone', variants.length), variants);
+        this.whereRaw(exactPhoneSql('customer_phone', phoneSpec.variants.length, phoneSpec.isIntl), phoneSpec.variants);
         if (linkedEstIds.length) this.orWhereIn('id', linkedEstIds);
         if (leadIds.length) this.orWhereRaw(`estimate_data ->> 'lead_id' IN (${leadIds.map(() => '?').join(',')})`, leadIds);
       }).orderBy('created_at', 'desc').limit(3).select(...ESTIMATE_COLS)),
@@ -314,11 +326,21 @@ function extractHolderFields(isSC, customerCtx, rawEstimates, emails, clock) {
   };
 }
 
-async function loadCustomerScope(dbi, customer, phoneRole, variants, activeLineNumber, queryText, cutoff, clock) {
+function scopeLabelFactsForThread(labelFacts, queryText, sms, clock) {
+  if (!labelFacts) return '';
+  const inboundRows = sms.filter((m) => m.direction === 'inbound').reverse();
+  const texts = queryText ? [queryText, ...inboundRows.map((m) => m.body)] : inboundRows.map((m) => m.body);
+  const dates = queryText ? [clock, ...inboundRows.map((m) => m.at)] : inboundRows.map((m) => m.at);
+  const rendered = sms.map((m) => ({ text: m.body, date: m.at }));
+  const scoped = labelFactsLib.labelFactsForInbound(labelFacts, texts, etDateString(clock), rendered, dates);
+  return scoped ? labelFactsLib.renderLabelFactsSection(scoped) : '';
+}
+
+async function loadCustomerScope(dbi, customer, phoneRole, phoneSpec, activeLineNumber, queryText, cutoff, clock) {
   const isSC = phoneRole === 'service_contact';
   const [customerCtx, sms, [rawEstimates, rawEmails], properties] = await Promise.all([
     ContextAggregator.getContextForCustomer(customer, { includeLiveEta: false, includeVisitLoops: true, includeSmsStaffFacts: true, includeRouteStatus: true }),
-    loadThreadSms(dbi, variants, activeLineNumber, cutoff),
+    loadThreadSms(dbi, phoneSpec, activeLineNumber, cutoff),
     isSC ? [[], { inbox: [], transactional: [] }] : loadHolderOnly(dbi, customer, cutoff),
     safeRows(dbi('customer_properties').where({ customer_id: customer.id, active: true }).select('id', 'label', 'address_line1', 'city', 'zip', 'is_primary').limit(5)),
   ]);
@@ -336,7 +358,7 @@ async function loadCustomerScope(dbi, customer, phoneRole, variants, activeLineN
     loadCustomerOpenTimes(customer, effectiveInbound, dbi),
   ]);
   const holder = extractHolderFields(isSC, customerCtx, rawEstimates, rawEmails, clock);
-  const labelFactsText = labelFacts ? labelFactsLib.renderLabelFactsSection(labelFacts) : '';
+  const labelFactsText = scopeLabelFactsForThread(labelFacts, queryText, sms, clock);
   const ctx = customerCtx || {};
   const upcoming = ctx.upcomingServices || [];
   const history = ctx.serviceHistory || [];
@@ -387,28 +409,29 @@ const collectSourcesUsed = (entries) => ['calendar', 'company_facts', ...entries
 
 async function preflightPhoneGuard(rawPhone, dbi) {
   const variants = phoneMatchDigits(rawPhone);
-  if (!variants.length) return { blocked: { blocked: true, code: 'INVALID_PHONE', reason: 'Valid phone number required.' } };
-  if (TWILIO_NUMBERS.findByNumber(rawPhone)) return { blocked: { blocked: true, code: 'OWN_BUSINESS_NUMBER', reason: 'Cannot draft against a Waves business number.' } };
+  const identityKey = phoneIdentityKey(rawPhone);
+  if (!variants.length || !identityKey) return { blocked: { blocked: true, code: 'INVALID_PHONE', reason: 'Valid phone number required.' } };
+  const canonical = toE164(rawPhone) || rawPhone;
+  if (TWILIO_NUMBERS.findByNumber(canonical)) return { blocked: { blocked: true, code: 'OWN_BUSINESS_NUMBER', reason: 'Cannot draft against a Waves business number.' } };
   try {
     if (await isRecruitingPhone(rawPhone, dbi)) return { blocked: { blocked: true, code: 'RECRUITING_THREAD', reason: 'Rich AI drafts skip recruiting applicant threads.' } };
   } catch {
     return { blocked: { blocked: true, code: 'RECRUITING_CHECK_FAILED', reason: 'Could not verify recruiting thread boundary.' } };
   }
-  return { variants };
+  return { phoneSpec: { variants, identityKey, isIntl: identityKey.startsWith('+') } };
 }
 
 async function buildRichSmsContext(opts) {
   const { phone, customerId, lastMessage, db: dbOverride, now } = opts || {};
   const dbi = dbOverride || db;
   const clock = now || new Date();
-  const rawPhone = String(phone || '').trim();
-  const pre = await preflightPhoneGuard(rawPhone, dbi);
+  const pre = await preflightPhoneGuard(String(phone || '').trim(), dbi);
   if (pre.blocked) return pre.blocked;
-  const { variants } = pre;
-  const activeLine = await resolveThreadLine(dbi, variants);
+  const { phoneSpec } = pre;
+  const activeLine = await resolveThreadLine(dbi, phoneSpec);
   if (!activeLine.eligible) return { blocked: true, code: activeLine.code, reason: activeLine.reason };
 
-  const idMatch = await resolveThreadIdentity(dbi, variants, customerId);
+  const idMatch = await resolveThreadIdentity(dbi, phoneSpec, customerId);
   if (idMatch.status === 'identity_mismatch') return { blocked: true, code: 'CUSTOMER_MISMATCH', reason: 'Selected customer does not match this phone number.' };
   const identity = publicIdentity(idMatch.status, idMatch.customer, idMatch.phoneRole, idMatch.sharedCount);
   const calendar = buildEtCalendar(clock);
@@ -425,8 +448,8 @@ async function buildRichSmsContext(opts) {
 
   const cutoff = new Date(clock.getTime() - LEAD_LOOKBACK_DAYS * 86400000);
   const scope = idMatch.status === 'customer'
-    ? await loadCustomerScope(dbi, idMatch.customer, idMatch.phoneRole, variants, activeLine.number, queryText, cutoff, clock)
-    : await loadLeadScope(dbi, variants, activeLine.number, cutoff, clock);
+    ? await loadCustomerScope(dbi, idMatch.customer, idMatch.phoneRole, phoneSpec, activeLine.number, queryText, cutoff, clock)
+    : await loadLeadScope(dbi, phoneSpec, activeLine.number, cutoff, clock);
   const recentInboundTexts = scope.sms.filter((m) => m.direction === 'inbound').slice(-3).map((m) => m.body);
   const latestInbound = queryText || recentInboundTexts[recentInboundTexts.length - 1] || '';
   const knowledge = latestInbound
