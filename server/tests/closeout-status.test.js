@@ -321,6 +321,69 @@ describe('closeout-status: report + report delivery', () => {
       .toMatchObject({ state: 'pending', reason: 'not_enqueued' });
   });
 
+  test('phone-only customer whose email delivery skipped for no recipient counts as done when completion SMS delivered the report link', () => {
+    const skippedDelivery = { channel: 'email', status: 'skipped', attempts: 1, max_attempts: 5, last_error: 'No service report recipient email' };
+    const withSmsReport = (notesOverride) => deriveCloseoutFacts(closedOutInputs({
+      delivery: skippedDelivery,
+      record: {
+        ...closedOutInputs().record,
+        structured_notes: { completionSmsStatus: 'sent', sentSmsType: 'service_report_v1_with_invoice', sentSmsAt: '2026-08-30T18:06:00Z', ...notesOverride },
+      },
+    }));
+
+    const out = withSmsReport({});
+    expect(out.facts.reportDelivery).toMatchObject({
+      state: 'done',
+      reason: 'delivery_sent_via_sms',
+      channel: 'sms',
+      smsType: 'service_report_v1_with_invoice',
+      sentAt: '2026-08-30T18:06:00.000Z',
+    });
+    expect(summarizeCloseout(out.facts, out.contradictions).closedOut).toBe(true);
+
+    expect(withSmsReport({ sentSmsType: 'service_report_v1' }).facts.reportDelivery).toMatchObject({
+      state: 'done',
+      reason: 'delivery_sent_via_sms',
+      channel: 'sms',
+      smsType: 'service_report_v1',
+    });
+
+    // Record-notes mirror fallback when delivery row is absent
+    const notesMirror = deriveCloseoutFacts(closedOutInputs({
+      delivery: null,
+      record: {
+        ...closedOutInputs().record,
+        structured_notes: {
+          completionSmsStatus: 'sent',
+          sentSmsType: 'service_report_v1_with_invoice',
+          sentSmsAt: '2026-08-30T18:06:00Z',
+          serviceReportV1EmailStatus: 'skipped',
+          serviceReportV1EmailError: 'No service report recipient email',
+        },
+      },
+    }));
+    expect(notesMirror.facts.reportDelivery).toMatchObject({
+      state: 'done',
+      reason: 'delivery_sent_via_sms',
+      channel: 'sms',
+      smsType: 'service_report_v1_with_invoice',
+    });
+
+    // Negative guards: must remain failed when SMS did not carry or confirm report link delivery
+    expect(withSmsReport({ sentSmsType: 'service_complete_with_invoice' }).facts.reportDelivery)
+      .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({ completionSmsStatus: 'failed' }).facts.reportDelivery)
+      .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({ completionSmsStatus: 'deferred' }).facts.reportDelivery)
+      .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({ completionSmsDeliveryUnverifiedAt: '2026-08-30T18:10:00Z' }).facts.reportDelivery)
+      .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({ sentSmsChannel: 'email' }).facts.reportDelivery)
+      .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({ sentSmsType: 'service_complete', completionSmsType: 'service_report_v1_with_invoice' }).facts.reportDelivery)
+      .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+  });
+
   test('delivery lookup failed → unknown; catalog says no report → not_required', () => {
     expect(deriveCloseoutFacts(closedOutInputs({ delivery: null, deliveryLookupFailed: true })).facts.reportDelivery.state).toBe('unknown');
     const noReport = deriveCloseoutFacts(closedOutInputs({

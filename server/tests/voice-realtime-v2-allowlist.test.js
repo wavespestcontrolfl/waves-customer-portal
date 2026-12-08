@@ -36,6 +36,8 @@ const relayBooking = require('../services/voice-agent/relay-booking');
 
 function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = null, priorForCall = null, liveServiceRow } = {}) {
   const customerInserts = [];
+  const propertyPrefsInserts = [];
+  const notificationPrefsInserts = [];
   const serviceInserts = [];
   const triageInserts = [];
   const phoneSqls = [];
@@ -72,6 +74,7 @@ function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = n
     }
     if (table === 'customers') {
       return {
+        where: () => ({ first: async () => ({ is_primary_profile: true, account_id: 'acct-allow-1' }) }),
         whereNull: () => ({
           where: (fn) => {
             if (typeof fn === 'function') fn.call({ orWhereRaw: (sql) => phoneSqls.push(sql) });
@@ -81,6 +84,22 @@ function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = n
         insert: (row) => {
           customerInserts.push({ ...row, _phoneSqls: phoneSqls });
           return { returning: async () => [{ id: 'cust-allow-1' }] };
+        },
+      };
+    }
+    if (table === 'property_preferences') {
+      return {
+        insert: (row) => {
+          propertyPrefsInserts.push(row);
+          return { onConflict: () => ({ ignore: async () => 1 }) };
+        },
+      };
+    }
+    if (table === 'notification_prefs') {
+      return {
+        insert: (row) => {
+          notificationPrefsInserts.push(row);
+          return { onConflict: () => ({ ignore: async () => 1 }) };
         },
       };
     }
@@ -102,6 +121,8 @@ function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = n
   return {
     db: { transaction: async (fn) => fn(trx) },
     customerInserts,
+    propertyPrefsInserts,
+    notificationPrefsInserts,
     serviceInserts,
     triageInserts,
   };
@@ -254,6 +275,10 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     expect(okRun.customerInserts[0]._phoneSqls.join(' ')).toContain('secondary_phone');
     expect(okRun.customerInserts[0]._phoneSqls.join(' ')).toContain('ext');
     expect(okRun.customerInserts[0].status).toBeUndefined();
+    expect(okRun.propertyPrefsInserts).toEqual([{ customer_id: 'cust-allow-1' }]);
+    expect(okRun.notificationPrefsInserts).toEqual([{
+      customer_id: 'cust-allow-1', seasonal_tips: null, marketing_offers: null,
+    }]);
     expect(okRun.serviceInserts[0].customer_id).toBe('cust-allow-1');
     expect(okRun.serviceInserts[0].service_id).toBe('svc-rodent');
     expect(okRun.serviceInserts[0].estimated_price).toBe(350);

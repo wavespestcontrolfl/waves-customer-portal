@@ -149,6 +149,35 @@ function classifyDeliverySkip(reasonText) {
   return { state: 'unknown', reason: 'delivery_skipped_unclassified' };
 }
 
+const SERVICE_REPORT_SMS_TYPES = new Set(['service_report_v1', 'service_report_v1_with_invoice']);
+
+// Phone-only customers have no email on file, so the email delivery queue
+// skips; if the completion SMS delivered the report link directly, report
+// delivery succeeded via SMS rather than failing as an unreachable gap.
+function reportDeliveredViaSmsFallback(tokenNotes, skip, evidence) {
+  const n = tokenNotes || {};
+  const ch = String(n.sentSmsChannel || 'sms').toLowerCase();
+  const smsType = String(n.sentSmsType ?? n.completionSmsType ?? '');
+  if (skip.reason !== 'delivery_skipped_no_recipient'
+    || String(n.completionSmsStatus || '') !== 'sent'
+    || n.completionSmsDeliveryUnverifiedAt
+    || ch !== 'sms'
+    || !SERVICE_REPORT_SMS_TYPES.has(smsType)) return null;
+  return fact('done', 'delivery_sent_via_sms', {
+    ...evidence,
+    channel: 'sms',
+    smsType,
+    sentAt: isoOrNull(n.completionSmsDeferredDeliveredAt) || isoOrNull(n.sentSmsAt),
+  });
+}
+
+// Shared by both delivery-queue and record-notes skip branches in deriveCloseoutFacts.
+function reportDeliverySkipFact(reasonText, tokenNotes, evidence) {
+  const skip = classifyDeliverySkip(reasonText);
+  return reportDeliveredViaSmsFallback(tokenNotes, skip, evidence)
+    || fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), ...evidence });
+}
+
 // receipt_delivery_jobs channel legs: sms_result { sent, reason } and
 // email_result { ok, error }. Policy skips are the customer's/owner's own
 // choice; no-phone / no-email are gaps; 'already-sent' means another path
@@ -974,10 +1003,8 @@ function deriveCloseoutFacts(inputs) {
     };
     if (DELIVERY_TERMINAL_OK.has(status)) reportDelivery = fact('done', 'delivery_sent', evidence);
     else if (status === 'failed') reportDelivery = fact('failed', 'delivery_exhausted', evidence);
-    else if (status === 'skipped') {
-      const skip = classifyDeliverySkip(delivery.last_error);
-      reportDelivery = fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), ...evidence });
-    } else if (DELIVERY_TERMINAL_SKIPPED.has(status)) reportDelivery = fact('not_required', `delivery_${status}`, { ruleSource: 'delivery_queue', ...evidence });
+    else if (status === 'skipped') reportDelivery = reportDeliverySkipFact(delivery.last_error, tokenNotes, evidence);
+    else if (DELIVERY_TERMINAL_SKIPPED.has(status)) reportDelivery = fact('not_required', `delivery_${status}`, { ruleSource: 'delivery_queue', ...evidence });
     else if (DELIVERY_IN_FLIGHT.has(status)) reportDelivery = fact('pending', `delivery_${status}`, evidence);
     else reportDelivery = fact('unknown', 'delivery_status_unrecognized', evidence);
   } else if (inputs.deliveryLookupFailed) reportDelivery = fact('unknown', 'service_report_deliveries_lookup_failed', { posture: reportPosture });
@@ -985,8 +1012,9 @@ function deriveCloseoutFacts(inputs) {
   else if (notesEmailStatus === 'sent') reportDelivery = fact('done', 'delivery_sent_per_record_notes', { posture: reportPosture, sentAt: isoOrNull(tokenNotes.serviceReportV1EmailSentAt) });
   else if (notesEmailStatus === 'failed') reportDelivery = fact('failed', 'delivery_exhausted_per_record_notes', { posture: reportPosture, lastError: scrubErrorText(tokenNotes.serviceReportV1EmailError) });
   else if (notesEmailStatus === 'skipped') {
-    const skip = classifyDeliverySkip(tokenNotes.serviceReportV1EmailError);
-    reportDelivery = fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), posture: reportPosture, lastError: scrubErrorText(tokenNotes.serviceReportV1EmailError) });
+    reportDelivery = reportDeliverySkipFact(tokenNotes.serviceReportV1EmailError, tokenNotes, {
+      posture: reportPosture, lastError: scrubErrorText(tokenNotes.serviceReportV1EmailError),
+    });
   }
   else if (notesEmailStatus === 'queued' || notesEmailStatus === 'sending') reportDelivery = fact('pending', `delivery_${notesEmailStatus}`, { posture: reportPosture });
   else if (isBackfill) reportDelivery = fact('not_required', 'backfill_completion', { ruleSource: 'frozen_record', posture });

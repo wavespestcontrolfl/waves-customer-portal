@@ -419,7 +419,9 @@ async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allow
   }
   if (!account || account.created !== true || !account.accountId) return { status: 'requires_office_review' };
   const [inserted] = await trx('customers').insert({ account_id: account.accountId, is_primary_profile: true, profile_label: 'Primary', ...row }).returning('id');
-  return inserted && inserted.id ? { customerId: inserted.id, created: true } : { status: 'missing_customer' };
+  if (!inserted?.id) return { status: 'missing_customer' };
+  await require('../customer-default-rows').createDefaultCustomerRows(trx, inserted.id);
+  return { customerId: inserted.id, created: true };
 }
 
 function stampAllowlistDirectRow(insertRow, { catalogRow, callLogId, dateStr, windowStart }) {
