@@ -195,29 +195,24 @@ async function stampSentToday(conn, nowDate) {
 }
 
 async function loadAppliedDayReplanLines(conn, dayStart, dayEnd) {
-  try {
-    const plans = await conn('day_replan_plans')
-      .where({ apply_status: 'applied' })
-      .where('created_at', '>=', dayStart)
-      .where('created_at', '<', dayEnd)
-      .select('service_date', 'reason', 'saved_min', 'changes');
-    if (!plans || !plans.length) return [];
-    const parsed = plans.map((p) => ({ ...p, list: Array.isArray(p.changes) ? p.changes : JSON.parse(p.changes || '[]') }));
-    const ids = [...new Set(parsed.flatMap((p) => p.list.map((c) => c.id)).filter(Boolean))];
-    const rows = ids.length
-      ? await conn('scheduled_services as ss').leftJoin('customers as c', 'c.id', 'ss.customer_id')
-        .whereIn('ss.id', ids).select('ss.id', 'c.first_name', 'c.last_name', 'c.city')
-      : [];
-    const byId = new Map((rows || []).map((r) => [String(r.id), r]));
-    return parsed.flatMap((p) => p.list.map((c) => {
-      const cust = customerLabel(byId.get(String(c.id)) || {});
-      const tag = p.reason === 'overlap_cleared' ? 'overlap cleared' : (p.saved_min ? `saves ${p.saved_min} model min` : p.reason || 'replanned');
-      return `${cust} (${fmtDate(p.service_date)}): ${fmtTime(c.from)} → ${fmtTime(c.to)} (${tag}).`;
-    }));
-  } catch (err) {
-    logger.warn(`[auto-dispatch-audit] day-replan summary read failed (${err.code || err.name || 'error'})`);
-    return [];
-  }
+  const plans = await conn('day_replan_plans')
+    .where({ apply_status: 'applied' })
+    .where('created_at', '>=', dayStart)
+    .where('created_at', '<', dayEnd)
+    .select('service_date', 'reason', 'saved_min', 'changes');
+  if (!plans || !plans.length) return [];
+  const parsed = plans.map((p) => ({ ...p, list: Array.isArray(p.changes) ? p.changes : JSON.parse(p.changes || '[]') }));
+  const ids = [...new Set(parsed.flatMap((p) => p.list.map((c) => c.id)).filter(Boolean))];
+  const rows = ids.length
+    ? await conn('scheduled_services as ss').leftJoin('customers as c', 'c.id', 'ss.customer_id')
+      .whereIn('ss.id', ids).select('ss.id', 'c.first_name', 'c.last_name', 'c.city')
+    : [];
+  const byId = new Map((rows || []).map((r) => [String(r.id), r]));
+  return parsed.flatMap((p) => p.list.map((c) => {
+    const cust = customerLabel(byId.get(String(c.id)) || {});
+    const tag = p.reason === 'overlap_cleared' ? 'overlap cleared' : (p.saved_min ? `saves ${p.saved_min} model min` : p.reason || 'replanned');
+    return `${cust} (${fmtDate(p.service_date)}): ${fmtTime(c.from)} → ${fmtTime(c.to)} (${tag}).`;
+  }));
 }
 
 async function loadNightAuditData(conn, nowDate) {
@@ -649,6 +644,7 @@ module.exports = {
     summarizeDriveSavings,
     sumNetDriveMinutes,
     isApprovedSharedOverlap,
+    loadAppliedDayReplanLines,
     loadNightAuditData,
   },
 };

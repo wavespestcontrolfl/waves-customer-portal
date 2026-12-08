@@ -211,4 +211,23 @@ describe('nightly audit email chains after 4:40 AM day-replan (5:15 AM catch-up 
     expect(logger.error).toHaveBeenCalledWith('Day re-plan run failed: replan boom');
     expect(logger.error).toHaveBeenCalledWith('[auto-dispatch-audit] cron failed: auto-dispatch audit email failed (send_error)');
   });
+
+  test('skips audit on losing worker when day-replan-nightly lock is held, and catch-up waits for night writer lock', async () => {
+    isEnabled.mockImplementation((name) => name === 'cronJobs' || name === 'autoDispatch');
+    dayReplanMode.mockReturnValue('apply');
+    initScheduledJobs();
+    const dayReplanJob = cron.schedule.mock.calls.find(([e, t]) => e === '40 4 * * *' && String(t).includes("'day-replan-nightly'"));
+    const catchupJob = cron.schedule.mock.calls.find(([e, t]) => e === '15 5 * * *' && String(t).includes('triggerNightlyAuditEmail'));
+
+    runExclusive.mockImplementationOnce(async (name) => (name === 'day-replan-nightly' ? { skipped: true, reason: 'lease_held' } : undefined));
+    await dayReplanJob[1]();
+    expect(runAutoDispatchAuditEmail).not.toHaveBeenCalled();
+
+    jest.clearAllMocks();
+    isEnabled.mockImplementation((name) => name === 'cronJobs' || name === 'autoDispatch');
+    runAutoDispatchAuditEmail.mockResolvedValueOnce({ sent: true });
+    await catchupJob[1]();
+    expect(runExclusive.mock.calls.map(([name]) => name)).toEqual(['auto-dispatch-audit-email', 'auto-dispatch-recurring']);
+    expect(runAutoDispatchAuditEmail).toHaveBeenCalledWith(expect.objectContaining({ isCatchUpTick: true }));
+  });
 });

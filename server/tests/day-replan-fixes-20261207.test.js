@@ -49,6 +49,9 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate('We can come Thursday around 2.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('We can come Thursday around 2.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
     expect(manualSmsPromisesTimeForDate('We can come Thursday around 2.', '2026-12-24', '2026-12-07T15:00:00Z')).toBe(false);
+    // "today" in greeting must not short-circuit a weekday promise later in the same message
+    expect(manualSmsPromisesTimeForDate("Thanks for calling today. We'll arrive Thursday at 2 PM.", '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate("Thanks for calling today. We'll arrive Thursday at 2 PM.", '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
   });
 
   test('unit guard ignores durations, distances, greetings, and non-time chat', () => {
@@ -148,6 +151,13 @@ describe('2. Shared suppressed_by_sibling 24h-reminder helper & transactional ba
     // Orphaned suppressed row (no deliverable owner row exists) -> fails closed (frozen)
     const orphan = await loadSentReminder24hIds(makeReminderConn([placeholder], []), ['covisit-sub']);
     expect(orphan.has('covisit-sub')).toBe(true);
+
+    // Cancelled unsent owner cannot unlock a suppressed placeholder -> fails closed (frozen)
+    const cancelledOwner = await loadSentReminder24hIds(
+      makeReminderConn([placeholder], [{ customer_id: 'cust-co', appointment_time: slot, reminder_24h_sent: false, cancelled: true }]),
+      ['covisit-sub'],
+    );
+    expect(cancelledOwner.has('covisit-sub')).toBe(true);
 
     // Unreadable appointment_time with reminder_24h_sent=true -> fails closed
     const badTime = await loadSentReminder24hIds(
@@ -249,6 +259,30 @@ describe('3. Same-day overlap clearing in day-replan planner + appSim', () => {
     expect(res.changes[0].id).toBe('clash9');
   });
 
+  test('in-budget 2-change overlap repair beats an over-budget 1-change route (return leg included)', () => {
+    const stops = [
+      stop('locked8', 8, { movable: false, workMin: 30, lng: HQ.lng + 0.01 }),
+      stop('locked9', 9, { movable: false, workMin: 30, lng: HQ.lng + 0.01 }),
+      stop('clash9', 9, { movable: true, workMin: 30, lng: HQ.lng + 0.02 }),
+      stop('flex10', 10, { movable: true, workMin: 30, lng: HQ.lng + 0.03 }),
+    ];
+    // Current order [locked8, locked9, clash9, flex10]: total drive = 5+5+5+5+5 = 25.
+    // 1-change order [locked8, locked9, flex10, clash9] puts clash9 last with a huge return leg (25) -> drive = 5+5+5+5+25 = 45 (+20, OVER +15 cap).
+    // 2-change order [locked8, locked9, clash9(10), flex10(11)] keeps flex10 last with return leg 5 -> drive = 25 (+0, IN budget).
+    const legMin = (a, b) => {
+      if (a.id === 'clash9' && b === HQ) return 25;
+      return 5;
+    };
+    const res = planDay({
+      stops, origin: HQ, departureMin: H(8), legMin,
+      options: { overlapClearAllowanceMin: OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN },
+    });
+    expect(res.accepted).toBe(true);
+    expect(res.reason).toBe('overlap_cleared');
+    expect(res.best.driveMin).toBeLessThanOrEqual(res.current.driveMin + OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN);
+    expect(res.changes.map((c) => c.id).sort()).toEqual(['clash9', 'flex10']);
+  });
+
   test('keeps normal accepted reason when >=10m saved, rejects fixed+fixed overlap, and enforces drive/end caps in finalVerdict', () => {
     // Fixed + fixed overlap: cannot reduce overlaps -> saving_below_floor
     const fixedPair = [stop('f1', 9, { movable: false }), stop('f2', 9, { movable: false })];
@@ -303,5 +337,18 @@ describe('4. Nightly audit email Day Replan Applied section', () => {
     expect(composed.text).toContain('Day Replan Applied (1):');
     expect(composed.text).toContain('9 AM → 10 AM (overlap cleared).');
     expect(composed.html).toContain('<h3>Day Replan Applied (1)</h3>');
+  });
+
+  test('propagates day_replan_plans DB errors to query_failed so catch-up can retry', async () => {
+    const failingConn = () => ({
+      where: () => ({
+        where: () => ({
+          where: () => ({ select: async () => { throw new Error('day_replan_plans unreadable'); } }),
+        }),
+      }),
+    });
+    await expect(
+      nightlyAuditEmail._private.loadAppliedDayReplanLines(failingConn, new Date('2026-12-08T05:00:00Z'), new Date('2026-12-09T05:00:00Z')),
+    ).rejects.toThrow('day_replan_plans unreadable');
   });
 });

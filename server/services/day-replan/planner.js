@@ -372,19 +372,24 @@ function compareIds(ctx, a, b) {
   return 0;
 }
 
+function compareOverlapPlans(ctx, a, b) {
+  const overA = a.driveMin > ctx.overlapLimit;
+  const overB = b.driveMin > ctx.overlapLimit;
+  if (overA !== overB) return overA ? 1 : -1;
+  const ovA = countIllegalOverlaps(ctx.stops, a.slots, ctx.opts.maxPerHour);
+  const ovB = countIllegalOverlaps(ctx.stops, b.slots, ctx.opts.maxPerHour);
+  if (ovA !== ovB) return ovA - ovB;
+  const changed = changedCount(ctx, a) - changedCount(ctx, b);
+  if (changed !== 0) return changed;
+  const driveDiff = Math.round(a.driveMin) - Math.round(b.driveMin);
+  if (driveDiff !== 0) return driveDiff;
+  if (a.endMin !== b.endMin) return a.endMin - b.endMin;
+  return compareIds(ctx, a, b);
+}
+
 /** Negative when plan a beats plan b. */
 function comparePlans(ctx, a, b) {
-  if (ctx.overlapLimit != null) {
-    const ovA = countIllegalOverlaps(ctx.stops, a.slots, ctx.opts.maxPerHour);
-    const ovB = countIllegalOverlaps(ctx.stops, b.slots, ctx.opts.maxPerHour);
-    if (ovA !== ovB) return ovA - ovB;
-    const changed = changedCount(ctx, a) - changedCount(ctx, b);
-    if (changed !== 0) return changed;
-    const driveDiff = Math.round(a.driveMin) - Math.round(b.driveMin);
-    if (driveDiff !== 0) return driveDiff;
-    if (a.endMin !== b.endMin) return a.endMin - b.endMin;
-    return compareIds(ctx, a, b);
-  }
+  if (ctx.overlapLimit != null) return compareOverlapPlans(ctx, a, b);
   if (ctx.packLimit != null) {
     const overA = a.driveMin > ctx.packLimit;
     const overB = b.driveMin > ctx.packLimit;
@@ -413,12 +418,14 @@ function exhaustiveSearch(ctx) {
   let best = null;
   let bestOverlaps = Infinity;
   let bestChanged = Infinity;
+  let bestInBudget = false;
   const order = [];
   const slots = new Array(ctx.n);
   const taken = new Array(ctx.n).fill(false);
   const recordBest = (plan) => {
     best = plan;
     if (ctx.overlapLimit == null) return;
+    bestInBudget = plan.driveMin <= ctx.overlapLimit;
     bestOverlaps = countIllegalOverlaps(ctx.stops, plan.slots, ctx.opts.maxPerHour);
     bestChanged = changedCount(ctx, plan);
   };
@@ -434,7 +441,7 @@ function exhaustiveSearch(ctx) {
       const next = step(ctx, state, idx);
       if (!next || next.drive > cap) continue;
       const nextChanged = changedSoFar + (next.slot !== ctx.stops[idx].slotStartMin ? 1 : 0);
-      if (ctx.overlapLimit != null && bestOverlaps === 0 && nextChanged > bestChanged) continue;
+      if (bestInBudget && bestOverlaps === 0 && nextChanged > bestChanged) continue;
       taken[idx] = true;
       order.push(idx);
       slots[idx] = next.slot;

@@ -828,9 +828,16 @@ async function triggerNightlyAuditEmail(isCatchUpTick) {
   try {
     await runExclusive('auto-dispatch-audit-email', async () => {
       const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
-      const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
-      if (res && (res.skipped === 'query_failed' || res.error === true)) {
-        throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+      const runAudit = async () => {
+        const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+        if (res && (res.skipped === 'query_failed' || res.error === true)) {
+          throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+        }
+      };
+      if (!isCatchUpTick) return runAudit();
+      const guarded = await runExclusive('auto-dispatch-recurring', runAudit, { recordHealth: false, waitForLockMs: 10 * 60 * 1000 });
+      if (guarded && guarded.skipped === true) {
+        logger.warn(`[auto-dispatch-audit] catch-up deferred (${guarded.reason}) - night writer still holds lock`);
       }
     });
   } catch (err) {
@@ -2376,8 +2383,9 @@ function initScheduledJobs() {
       return;
     }
     logger.info('Running: Day re-plan (shadow)');
+    let outerOutcome = null;
     try {
-      await runExclusive('day-replan-nightly', async () => {
+      outerOutcome = await runExclusive('day-replan-nightly', async () => {
         const { runDayReplanIfEnabled } = require('./day-replan');
         // recordHealth:false - this only BORROWS the 4:10 writer lock; the outer
         // 'day-replan-nightly' job records the health.
@@ -2395,6 +2403,9 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Day re-plan run failed: ${err.message}`);
     }
+    // If another worker owns the day-replan lock, let THAT worker send the audit
+    // once its moves commit (never send an incomplete audit from the losing worker).
+    if (outerOutcome && outerOutcome.skipped === true) return;
     // Chain the nightly audit email after 4:40 AM day-replan finishes (outside
     // day-replan's lock and try/catch so an email error never masks a day-replan error).
     await triggerNightlyAuditEmail(false);

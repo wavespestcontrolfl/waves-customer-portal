@@ -413,10 +413,11 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
   test('split same-house query scopes to same property instead of flagging multi-property customers', async () => {
     const rawSqls = [];
     const fakeConn = (table) => {
-      if (table === 'auto_dispatch_runs') {
+      if (table === 'auto_dispatch_runs' || table === 'day_replan_plans') {
         const q = {
           whereIn: () => q,
           where: () => q,
+          select: async () => [],
           orderBy: async () => [],
         };
         return q;

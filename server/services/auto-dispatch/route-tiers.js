@@ -320,14 +320,14 @@ async function addSuppressedSent24h(conn, suppressed, sent) {
   const customerIds = [...new Set(suppressed.map((r) => r.customer_id).filter((id) => id != null))];
   const owners = customerIds.length
     ? await conn('appointment_reminders').whereIn('customer_id', customerIds).where('suppressed_by_sibling', false)
-      .select('customer_id', 'appointment_time', 'reminder_24h_sent')
+      .select('customer_id', 'appointment_time', 'reminder_24h_sent', 'cancelled')
     : [];
   const ownerSlots = new Set();
   const sentSlots = new Set();
   for (const o of owners || []) {
     const key = reminderSlotKey(o);
     if (!key) continue;
-    ownerSlots.add(key);
+    if (o.cancelled !== true) ownerSlots.add(key);
     if (o.reminder_24h_sent === true) sentSlots.add(key);
   }
   for (const r of suppressed) {

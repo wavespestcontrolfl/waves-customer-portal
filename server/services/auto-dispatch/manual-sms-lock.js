@@ -58,17 +58,19 @@ function relativeDayMatches(body, dateStr, sentEt) {
   if (diff != null && (diff < 0 || diff > RELATIVE_PROMISE_HORIZON_DAYS)) return false;
   const hasToday = /\btoday\b/i.test(body);
   const hasTomorrow = /\btomorrow\b/i.test(body);
-  if (hasToday || hasTomorrow) {
+  const weekdays = [...body.matchAll(WEEKDAY_RE)].map((m) => WEEKDAY_INDEX[m[1].toLowerCase()]).filter((w) => w != null);
+  if (!hasToday && !hasTomorrow && weekdays.length === 0) return true;
+  if (hasToday && (!sentEt || dateStr === sentEt)) return true;
+  if (hasTomorrow) {
     if (!sentEt) return true;
     const tomorrowEt = etDateString(addETDays(parseETDateTime(`${sentEt}T12:00`), 1));
-    return (hasToday && dateStr === sentEt) || (hasTomorrow && dateStr === tomorrowEt);
+    if (dateStr === tomorrowEt) return true;
   }
-  const weekdays = [...body.matchAll(WEEKDAY_RE)].map((m) => WEEKDAY_INDEX[m[1].toLowerCase()]).filter((w) => w != null);
   if (weekdays.length > 0) {
     const noon = parseETDateTime(`${dateStr}T12:00`);
     return Number.isNaN(noon.getTime()) || weekdays.includes(noon.getUTCDay());
   }
-  return true;
+  return false;
 }
 
 function manualSmsPromisesTimeForDate(messageBody, dateStr, sentAt) {
