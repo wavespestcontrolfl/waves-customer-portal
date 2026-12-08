@@ -443,11 +443,10 @@ async function preflightPhoneGuard(rawPhone, dbi) {
   return { phoneSpec: { variants, identityKey, isIntl: identityKey.startsWith('+') } };
 }
 
-async function buildRichSmsContext(opts) {
-  const { phone, customerId, lastMessage, messageId, db: dbOverride, now } = opts || {};
-  const dbi = dbOverride || db;
+async function buildRichSmsContext(opts = {}) {
+  const { phone, customerId, lastMessage, messageId, db: dbi = db, now } = opts;
   const clock = now || new Date();
-  const pre = await preflightPhoneGuard(String(phone || '').trim(), dbi);
+  const pre = await preflightPhoneGuard(String(phone ?? '').trim(), dbi);
   if (pre.blocked) return pre.blocked;
   const { phoneSpec } = pre;
   const activeLine = await resolveThreadLine(dbi, phoneSpec, messageId);
@@ -457,11 +456,12 @@ async function buildRichSmsContext(opts) {
   if (idMatch.status === 'identity_mismatch') return { blocked: true, code: 'CUSTOMER_MISMATCH', reason: 'Selected customer does not match this phone number.' };
   const identity = publicIdentity(idMatch.status, idMatch.customer, idMatch.phoneRole, idMatch.sharedCount);
   const calendar = buildEtCalendar(clock);
-  const rawQueryText = ContextAggregator.redactAccessCodes(String(lastMessage || '')).trim();
+  const rawQueryText = ContextAggregator.redactAccessCodes(String(lastMessage ?? '')).trim();
   const queryText = redactUntrustedText(lastMessage, 400);
   if (idMatch.status === 'ambiguous_shared_phone') {
     return {
       blocked: false, ambiguousSharedPhone: true, identity, activeLine, inboundText: queryText, recentInboundTexts: [],
+      fullInboundTexts: [rawQueryText].filter(Boolean),
       ownerContext: buildOwnerContextNotes({ status: idMatch.status, estimates: [] }),
       estimates: [], paymentSentences: [], labelFactsText: '',
       factsBlock: `ET CALENDAR (next 7 days): ${calendar}\n\nNOTE: Multiple customers share this phone. Do not state any account-specific billing, schedule, or visit details.\n\n${renderCompanyFactsSection().trim()}`,
@@ -473,7 +473,9 @@ async function buildRichSmsContext(opts) {
   const scope = idMatch.status === 'customer'
     ? await loadCustomerScope(dbi, idMatch.customer, idMatch.phoneRole, phoneSpec, activeLine.number, rawQueryText, cutoff, clock)
     : await loadLeadScope(dbi, phoneSpec, activeLine.number, cutoff, clock);
-  const recentInboundTexts = scope.sms.filter((m) => m.direction === 'inbound').slice(-3).map((m) => m.body);
+  const recentInboundRows = scope.sms.filter((m) => m.direction === 'inbound').slice(-3);
+  const recentInboundTexts = recentInboundRows.map((m) => m.body);
+  const fullInboundTexts = [rawQueryText, ...recentInboundRows.map((m) => m.fullText)].filter(Boolean);
   const latestInbound = queryText || recentInboundTexts[recentInboundTexts.length - 1] || '';
   const knowledge = latestInbound
     ? await withBudget(searchCustomerSafeKnowledge({ query: latestInbound, locationHint: scope.city, db: dbi }), KNOWLEDGE_TIMEOUT_MS, { block: '' })
@@ -482,7 +484,7 @@ async function buildRichSmsContext(opts) {
   const sharedBlock = renderSharedSections({ sms: scope.sms, emails: scope.emails, estimates: scope.estimates, leads: scope.leads, calendar, knowledgeBlock });
 
   return {
-    blocked: false, ambiguousSharedPhone: false, identity, activeLine, inboundText: latestInbound, recentInboundTexts,
+    blocked: false, ambiguousSharedPhone: false, identity, activeLine, inboundText: latestInbound, recentInboundTexts, fullInboundTexts,
     ownerContext: buildOwnerContextNotes({ status: idMatch.status, phoneRole: idMatch.phoneRole, estimates: scope.estimates, nextVisit: scope.nextVisit, balanceNote: scope.balanceNote, owed: scope.owed, lineLabel: activeLine.label }),
     estimates: scope.estimates, paymentSentences: scope.paymentSentences, labelFactsText: scope.labelFactsText,
     factsBlock: [scope.topBlock, sharedBlock].filter(Boolean).join('\n\n'),

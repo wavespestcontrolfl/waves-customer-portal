@@ -42,10 +42,11 @@ describe('sms-rich-drafter', () => {
     expect(detectSensitiveHold('There are ants everywhere in the kitchen')).toBeNull();
   });
 
-  test('hardcoded sensitive hold blocks BEFORE any model call and returns ownerContext only', async () => {
+  test('hardcoded sensitive hold checks FULL untruncated inbound texts BEFORE any model call', async () => {
     const mockDispatch = jest.fn();
+    const longLateThreat = `${'We had a visit last week and wanted to follow up. '.repeat(12)}If not fixed I am calling my attorney.`;
     const res = await draftRichSmsReply(
-      baseCtx({ inboundText: 'Please call me', recentInboundTexts: ['Your spray killed my grass and I am calling my attorney', 'Please call me'] }),
+      baseCtx({ inboundText: longLateThreat.slice(0, 400), recentInboundTexts: [longLateThreat.slice(0, 400)], fullInboundTexts: [longLateThreat] }),
       { dispatchWithFallback: mockDispatch },
     );
     expect(mockDispatch).not.toHaveBeenCalled();
@@ -64,19 +65,29 @@ describe('sms-rich-drafter', () => {
     expect(out).not.toContain('—');
   });
 
-  test('validateRichSmsDraft rejects Waves Pest Control, signatures, emojis, URLs, foreign phones, banned copy, and draft prices', () => {
+  test('validateRichSmsDraft rejects brand, signatures, emojis, bare/full URLs, foreign phones, >6 segments, banned copy, and ungrounded/repurposed dollars', () => {
     const ctx = baseCtx();
     expect(validateRichSmsDraft('Hi from Waves Pest Control!', ctx).violations).toContain('brand_full_name');
     expect(validateRichSmsDraft('Happy to help.\n- Adam', ctx).violations).toContain('trailing_signature');
     expect(validateRichSmsDraft('Happy to help! 😊', ctx).violations).toContain('emoji');
     expect(validateRichSmsDraft('Book at https://wavespestcontrol.com/book', ctx).violations).toContain('contains_url');
+    expect(validateRichSmsDraft('Book at example.com today', ctx).violations).toContain('contains_url');
     expect(validateRichSmsDraft('Call us at (941) 318-7612', ctx).violations).toContain('foreign_phone');
     expect(validateRichSmsDraft('Our spray is pet-safe and dries in 30 minutes.', ctx).violations).toContain('banned_compliance_copy');
+    // UCS-2 character pushes 450 chars to 7 segments (>6 ceiling) even though <918 chars
+    expect(validateRichSmsDraft(`${'a'.repeat(450)}★`, ctx).violations).toContain('too_long');
     // Draft-status estimate price ($37) MUST be rejected
     expect(validateRichSmsDraft('Your quote is $37 per month.', ctx).violations).toContain('ungrounded_dollar_amount');
-    // Canonical payment sentence dollar amount ({ kind, text } object from renderPaymentStatusSentences) IS allowed
-    const billingCtx = baseCtx({ paymentSentences: [{ kind: 'balance', text: 'Your account balance is $130.00.' }] });
+    // Repurposing an open balance ($130.00) into a treatment price MUST be rejected
+    const billingCtx = baseCtx({
+      paymentSentences: [{ kind: 'balance', text: 'Your account balance is $130.00.' }],
+      estimates: [{ id: 'e2', slug: 'EST-2026-9004', status: 'sent', services: ['Ants'], priceAllowed: true, onetimeTotal: 185 }],
+    });
+    expect(validateRichSmsDraft('Your next treatment costs $130.00.', billingCtx).violations).toContain('ungrounded_dollar_amount');
+    // Verbatim canonical billing sentence IS allowed
     expect(validateRichSmsDraft('Hi, this is Waves. Your account balance is $130.00.', billingCtx).ok).toBe(true);
+    // Applicable sent one-time quote price IS allowed
+    expect(validateRichSmsDraft('Hi, this is Waves. Your one-time quote is $185.', billingCtx).ok).toBe(true);
   });
 
   test('detectEstimateServiceMismatch flags when customer asks for mosquito but draft quote covers pest only', () => {

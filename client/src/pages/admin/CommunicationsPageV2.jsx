@@ -1911,6 +1911,7 @@ export function SmsTab({
       setTranslationAssist(null);
       setThreadAssist(EMPTY_THREAD_ASSIST);
       setAiDraftMeta(null);
+      setAiDrafting(false);
       aiDraftReqIdRef.current += 1;
     }
     translationRecipientRef.current = assistRecipient;
@@ -2479,12 +2480,15 @@ export function SmsTab({
     setAiDrafting(true);
     setAiDraftMeta(null);
     try {
-      const payload = buildAiDraftPayload({ customer, customerMessages, messages, toNumber, selectedCustomerId, phoneKey });
+      const payload = buildAiDraftPayload({ customer, customerMessages, messages, toNumber, fromNumber, selectedCustomerId, phoneKey, smsThreadKey });
       const d = await adminFetch("/admin/communications/ai-draft", { method: "POST", body: JSON.stringify(payload) });
-      if (reqId !== aiDraftReqIdRef.current || !isSameDraftTarget(rewriteContextRef.current, requestContext, phoneKey)) return;
+      if (reqId !== aiDraftReqIdRef.current || !isSameDraftTarget(rewriteContextRef.current, requestContext, smsThreadKey)) return;
       const meta = extractAiDraftMeta(d);
       if (meta) setAiDraftMeta(meta);
-      if (d.draft) setMsgBody((current) => (current === requestBody ? d.draft : current));
+      if (d.draft) {
+        const nextDraft = d.rich ? d.draft : d.draft.slice(0, 160);
+        setMsgBody((current) => (current === requestBody ? nextDraft : current));
+      }
     } catch (e) {
       if (reqId === aiDraftReqIdRef.current) alert("AI draft failed: " + e.message);
     } finally {

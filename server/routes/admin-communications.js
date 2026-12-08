@@ -3115,7 +3115,7 @@ router.post('/ai-draft', async (req, res, next) => {
       laneId: 'sms_suggest',
       maxTokens: 200,
       jsonMode: false,
-      text: `You are responding as Waves via SMS. Write a helpful, friendly reply.
+      text: `You are responding as Waves via SMS. Write a short, friendly reply (under 160 characters).
 
 About Waves:
 - Family-owned pest control and lawn care in Southwest Florida
@@ -3131,11 +3131,11 @@ ${conversationContext ? `Recent conversation:\n${conversationContext}` : ''}
 
 ${lastMessage ? `Customer's last message: "${lastMessage}"` : 'No specific message to reply to — write a friendly check-in.'}
 
-Write ONLY the SMS reply text. No quotes, labels, or signatures.`,
+Write ONLY the SMS reply text. Keep it under 160 characters. No quotes, labels, or signatures.`,
     }, {
       validate: (result) => {
         const draft = String(result.text || '').trim();
-        return draft && draft.length <= 918 ? null : 'invalid_sms_draft';
+        return draft && draft.length <= 320 ? null : 'invalid_sms_draft';
       },
     });
     if (!msg.ok) return res.status(503).json({ error: 'AI drafting is temporarily unavailable' });

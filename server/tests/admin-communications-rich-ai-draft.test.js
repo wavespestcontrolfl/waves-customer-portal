@@ -79,8 +79,10 @@ describe('POST /api/admin/communications/ai-draft rich mode & legacy brand fix',
     const res = await postDraft('admin', { customerPhone: '+19415550142', lastMessage: 'Ants in Sarasota' });
     expect(res.status).toBe(200);
     expect(res.json.draft).toBe('Hi, this is Waves. Happy to help!');
+    expect(res.json.rich).toBeUndefined();
     expect(mockDispatchWithFallback.mock.calls[0][0].name).toBe('customerCopy');
     const promptText = mockDispatchWithFallback.mock.calls[0][1].text;
+    expect(promptText).toContain('under 160 characters');
     expect(promptText).not.toMatch(/Waves Pest Control/i);
     expect(promptText).toContain('(941) 297-5749');
     expect(promptText).not.toContain('(941) 318-7612');
@@ -100,6 +102,18 @@ describe('POST /api/admin/communications/ai-draft rich mode & legacy brand fix',
     const res = await postDraft('admin', { customerPhone: '+19415550142', lastMessage: 'Hi' });
     expect(res.status).toBe(403);
     expect(res.json.code).toBe('SPOKE_LINE_HELD');
+    expect(mockDispatchWithFallback).not.toHaveBeenCalled();
+  });
+
+  test('gate ON refuses mismatched selected fromNumber with 403 LINE_MISMATCH', async () => {
+    process.env.GATE_SMS_RICH_AI_DRAFT = 'true';
+    mockBuildRichSmsContext.mockResolvedValueOnce({
+      blocked: false,
+      activeLine: { number: '+19414910407', label: 'GBP — Sarasota', brand: 'Waves' },
+    });
+    const res = await postDraft('admin', { customerPhone: '+19415550142', fromNumber: '+19412975749', lastMessage: 'Hi' });
+    expect(res.status).toBe(403);
+    expect(res.json.code).toBe('LINE_MISMATCH');
     expect(mockDispatchWithFallback).not.toHaveBeenCalled();
   });
 
@@ -126,6 +140,7 @@ describe('POST /api/admin/communications/ai-draft rich mode & legacy brand fix',
     });
     const res = await postDraft('admin', { customerPhone: '+19415550142', lastMessage: 'Ants and mosquitoes' });
     expect(res.status).toBe(200);
+    expect(res.json.rich).toBe(true);
     expect(res.json.draft).toContain('\n\n');
     expect(res.json.ownerContext).toHaveLength(2);
     expect(res.json.mismatchWarning).toContain('mosquito');

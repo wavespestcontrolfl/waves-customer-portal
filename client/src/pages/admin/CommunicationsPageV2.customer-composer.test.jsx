@@ -171,12 +171,24 @@ it("uses this conversation for AI draft and preserves edits made while the draft
   responses["/admin/communications/ai-draft"] = () => new Promise((resolve) => { resolveDraft = resolve; });
   const { field } = setup();
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  expect(bodyOf("/admin/communications/ai-draft")).toEqual({ customerPhone: customer.phone, lastMessage: "Please close the side gate." });
+  expect(bodyOf("/admin/communications/ai-draft")).toEqual(expect.objectContaining({
+    customerPhone: customer.phone,
+    customerId: customer.id,
+    lastMessage: "Please close the side gate.",
+  }));
   fireEvent.change(field, { target: { value: "Staff edit" } });
   await act(async () => { resolveDraft({ draft: "Generated answer" }); });
   expect(field).toHaveValue("Staff edit");
+  // Legacy (non-rich) draft keeps 160-char single-segment cap
+  fireEvent.change(field, { target: { value: "" } });
+  responses["/admin/communications/ai-draft"] = { draft: "A".repeat(220) };
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  await waitFor(() => expect(field).toHaveValue("A".repeat(160)));
+  // Rich (gate ON) draft preserves multi-paragraph >160 chars + metadata panel
+  fireEvent.change(field, { target: { value: "" } });
   const longMultiPara = "Hi, this is Waves. Congrats on the new place!\n\nOur first general pest visit covers inside and outside perimeter, garage, lanai, and beds around the house.\n\nWhat is the street address so we can put a quote together?";
   responses["/admin/communications/ai-draft"] = {
+    rich: true,
     draft: longMultiPara,
     ownerContext: ["Line: GBP — Sarasota", "Draft quote EST-2026-9001 on file"],
     mismatchWarning: "Customer asked about mosquito. Quote EST-2026-9001 covers pest only.",
@@ -200,6 +212,20 @@ it("shows sensitive-hold notice and leaves composer empty when AI Draft holds a 
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
   expect(await screen.findByText(/Held for personal reply: Legal or regulatory concern detected/)).toBeInTheDocument();
   expect(field).toHaveValue("");
+});
+
+it("clears aiDrafting and ignores stale AI Draft response when switching customer mid-request", async () => {
+  let resolveDraft;
+  responses["/admin/communications/ai-draft"] = () => new Promise((resolve) => { resolveDraft = resolve; });
+  const view = setup();
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  expect(screen.getByRole("button", { name: /Drafting/i })).toBeDisabled();
+  const nextCustomer = { id: "customer-b", phone: "+19415550177" };
+  view.rerender(<SmsTab active customer={nextCustomer} customerMessages={[]} onSent={view.onSent} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "AI Draft" })).not.toBeDisabled());
+  await act(async () => { resolveDraft({ rich: true, draft: "Stale customer-a draft", ownerContext: ["Stale"] }); });
+  expect(view.field).toHaveValue("");
+  expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument();
 });
 
 it("rewrites against only the selected phone and business line and accepts dictated text", async () => {

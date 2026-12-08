@@ -17,20 +17,25 @@ export function estimateSmsSegments(text) {
   return s.length <= 70 ? 1 : Math.ceil(s.length / 67);
 }
 
-export function buildAiDraftPayload({ customer, customerMessages, messages, toNumber, selectedCustomerId, phoneKey }) {
+export function buildAiDraftPayload({ customer, customerMessages, messages, toNumber, fromNumber, selectedCustomerId, phoneKey, smsThreadKey }) {
+  const keyOf = smsThreadKey || phoneKey;
   const trimmed = toNumber.trim();
-  const last10 = trimmed.replace(/\D/g, "").slice(-10);
+  const recipientKey = keyOf(trimmed);
+  const lineKey = fromNumber ? phoneKey(fromNumber) : "";
+  const matchesLine = (m) => !lineKey || phoneKey(m.ourEndpointId || m.to || m.businessNumber || "") === lineKey;
   const lastMsg = customer
-    ? customerMessages.find((m) => m.channel === "sms" && m.direction === "inbound" && phoneKey(m.contactPhone) === phoneKey(customer.phone))
-    : messages.find((m) => m.direction === "inbound" && (m.from === trimmed || (last10 && m.from?.includes(last10))));
+    ? customerMessages.find((m) => m.channel === "sms" && m.direction === "inbound" && keyOf(m.contactPhone) === keyOf(customer.phone) && matchesLine(m))
+    : messages.find((m) => m.direction === "inbound" && keyOf(m.from) === recipientKey && matchesLine(m));
   const payload = { customerPhone: trimmed, lastMessage: lastMsg?.body || "" };
-  if (!customer && selectedCustomerId) payload.customerId = selectedCustomerId;
-  if (!customer && lastMsg?.id) payload.messageId = lastMsg.id;
+  const resolvedCustomerId = customer?.id || selectedCustomerId || null;
+  if (resolvedCustomerId) payload.customerId = resolvedCustomerId;
+  if (lastMsg?.id) payload.messageId = lastMsg.id;
+  if (fromNumber) payload.fromNumber = fromNumber;
   return payload;
 }
 
-export function isSameDraftTarget(latest, reqCtx, phoneKey) {
-  return phoneKey(latest.toNumber) === phoneKey(reqCtx.toNumber)
+export function isSameDraftTarget(latest, reqCtx, smsThreadKey) {
+  return smsThreadKey(latest.toNumber) === smsThreadKey(reqCtx.toNumber)
     && latest.selectedCustomerId === reqCtx.selectedCustomerId
     && latest.fromNumber === reqCtx.fromNumber;
 }

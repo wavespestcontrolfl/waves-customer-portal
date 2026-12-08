@@ -323,8 +323,9 @@ describe('sms-rich-context', () => {
     expect(ctx.ownerContext.join(' ')).not.toContain('$130');
     expect(ctx.ownerContext.join(' ')).toContain('Open promise owed: Call back with termite quote.');
     expect(sentencesFromFactsBlock(ctx.factsBlock)).toEqual([]);
-    // Full untruncated (>500 char) inbound text MUST reach labelFactsForInbound
+    // Full untruncated (>500 char) inbound text MUST reach labelFactsForInbound and fullInboundTexts
     expect(labelFactsLib.labelFactsForInbound.mock.calls[0][1][0]).toBe(longInbound);
+    expect(ctx.fullInboundTexts).toContain(longInbound);
     expect(labelFactsLib.renderLabelFactsSection).not.toHaveBeenCalled();
     spyCtx.mockRestore();
   });
