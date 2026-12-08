@@ -1741,41 +1741,53 @@ async function recentEscalationFriction(customerId, cutoff) {
   }
 }
 
+function parseJsonMeta(raw) {
+  if (raw && typeof raw === "object") return raw;
+  if (typeof raw !== "string" || !raw) return {};
+  try { return JSON.parse(raw) || {}; } catch { return {}; }
+}
+
 // Owner ruling 2026-12-07 ("do ll 4"): hold automated review requests when a
-// customer has an unpaid recent invoice after a declined card / failed payment.
-// Clears automatically once the invoice is paid.
+// customer has an unpaid invoice whose card charge failed. Correlates each
+// failure's invoice_id to currently unpaid invoices so paying the failed
+// invoice clears the hold even if another invoice is open, and catches retry
+// failures on older invoices.
 async function recentUnpaidPaymentFailureFriction(customerId, cutoff) {
   try {
-    const unpaid = await db("invoices")
+    const unpaidRows = await db("invoices")
       .where({ customer_id: customerId })
-      .where("created_at", ">=", cutoff)
       .whereNotIn("status", ["paid", "prepaid", "void", "cancelled"])
-      .first("id");
-    if (!unpaid) return null;
+      .select("id", "created_at");
+    if (!unpaidRows.length) return null;
+    const unpaidIds = new Set(unpaidRows.map((r) => String(r.id)));
+    const hasRecentUnpaid = unpaidRows.some((r) => !r.created_at || new Date(r.created_at) >= cutoff);
     const { excludeUnresolvedSendReservations } = require("./messaging/review-ask-reservation");
-    const failedSms = await db("sms_log")
-      .modify(excludeUnresolvedSendReservations)
-      .where({ customer_id: customerId, direction: "outbound", message_type: "payment_failed" })
-      .where("created_at", ">=", cutoff)
-      .orderBy("created_at", "desc")
-      .first("created_at");
-    const failedCharge = failedSms ? null : await db("autopay_log")
-      .where({ customer_id: customerId, event_type: "charge_failed" })
-      .where("created_at", ">=", cutoff)
-      .orderBy("created_at", "desc")
-      .first("created_at");
-    const hit = failedSms || failedCharge;
+    const [smsRows, chargeRows] = await Promise.all([
+      db("sms_log")
+        .modify(excludeUnresolvedSendReservations)
+        .where({ customer_id: customerId, direction: "outbound", message_type: "payment_failed" })
+        .where("created_at", ">=", cutoff)
+        .orderBy("created_at", "desc")
+        .limit(5)
+        .select("created_at", "metadata"),
+      db("autopay_log")
+        .where({ customer_id: customerId, event_type: "charge_failed" })
+        .where("created_at", ">=", cutoff)
+        .orderBy("created_at", "desc")
+        .limit(5)
+        .select("created_at", "details"),
+    ]);
+    const events = [
+      ...smsRows.map((r) => ({ at: r.created_at, invoiceId: parseJsonMeta(r.metadata).invoice_id })),
+      ...chargeRows.map((r) => ({ at: r.created_at, invoiceId: parseJsonMeta(r.details).invoice_id })),
+    ].sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+    const hit = events.find((e) => (e.invoiceId ? unpaidIds.has(String(e.invoiceId)) : hasRecentUnpaid));
     if (!hit) return null;
-    return { source: "payment_failed", signal: "unpaid_payment_failed", at: hit.created_at ? new Date(hit.created_at).toISOString() : null };
+    return { source: "payment_failed", signal: "unpaid_payment_failed", at: hit.at ? new Date(hit.at).toISOString() : null };
   } catch (err) {
     logger.warn(`[review-drafter] payment failure friction read failed (customerId=${customerId} errType=${err?.name || "Error"})`);
     return null;
   }
-}
-
-async function recentSystemFriction(customerId, cutoff) {
-  return (await recentEscalationFriction(customerId, cutoff))
-    || recentUnpaidPaymentFailureFriction(customerId, cutoff);
 }
 
 async function checkRecentFriction(customer, { now = new Date() } = {}) {
@@ -1783,7 +1795,7 @@ async function checkRecentFriction(customer, { now = new Date() } = {}) {
   const cutoff = new Date(now.getTime() - FRICTION_WINDOW_HOURS * 3600000);
   const own = String(customer.phone || "").replace(/\D/g, "").slice(-10);
   const [esc, reqs, sms, emails, portalMsgs, portalChat, calls] = await Promise.all([
-    recentSystemFriction(customer.id, cutoff),
+    recentEscalationFriction(customer.id, cutoff),
     customerServiceRequests(customer.id, { before: null, since: cutoff, includeSensitive: true }),
     customer.phone ? recentSmsThread(customer.id, TECH_VOICE_SMS_HISTORY, null, customer.phone, { maxChars: COMMS_SMS_CHARS, sinceDays: 4 }) : [],
     customerOwnEmails(customer.id, null, customer.email, { maxEmails: COMMS_MAX_EMAILS, maxChars: COMMS_EMAIL_CHARS, sinceDays: 4 }),
@@ -2429,6 +2441,7 @@ const ReviewAskDrafter = {
   verifyDraftBody,
   verifyEmailIntro,
   verifyTechVoiceDraft,
+  recentUnpaidPaymentFailureFriction,
   etCalendarDayOf,
   __private: { redraftNote, buildSystemPrompt, buildEmailIntroSystemPrompt, buildTechVoiceSystemPrompt, buildCommsTechVoiceSystemPrompt, buildCommsTechVoiceFacts, commsOwnWords, gatherCommsContext, detectFrictionSignal, checkRecentFriction, recentUnpaidPaymentFailureFriction, hasSubstantiveCommsDetail, normalizeSmsPunctuation, etCalendarDaysBetween, etCalendarDayOf, resolveStepKind, personFirstName, unknownProperNoun, ungroundedTerm, detailSupportedByQuote, factCheckTechVoice, repeatCheckTechVoice, isAskOnlySentence, isGreetingOnlySentence, legCapture, quoteSharesContent, sentenceClauses, callerTurns, notTechVoice, timingUnsupported, listsTreatedAreas, techVoiceSentences, buildTechVoiceFacts, customerOwnWords, fixedDay0Line, pickDay0Closing, safeDay0Topic, DAY0_CLOSINGS },
 };

@@ -96,46 +96,61 @@ describe('2. After-hours quote auto-reply & early-morning CALL follow-up (owner 
 describe('3. Hold review requests when visit payment fails (owner 2026-12-07)', () => {
   const db = require('../models/db');
   const { __private: drafterPrivate } = require('../services/review-ask-drafter');
+  const ReviewService = require('../services/review-request');
 
-  const chainReturning = (row) => {
+  const chainReturning = (rows) => {
     const q = {
       modify: () => q,
       where: () => q,
       whereNotIn: () => q,
       orderBy: () => q,
-      first: async () => row,
+      limit: () => q,
+      select: async () => rows,
+      first: async () => (Array.isArray(rows) ? rows[0] || null : rows),
     };
     return q;
   };
 
   beforeEach(() => db.mockReset());
 
-  test('holds automated review SMS when customer has a recent unpaid invoice and failed payment', async () => {
+  test('holds automated review SMS when failed payment invoice_id matches an unpaid invoice', async () => {
     const failedAt = new Date('2026-12-03T18:52:00Z');
     db.mockImplementation((table) => {
-      if (table === 'invoices') return chainReturning({ id: 'inv-1' });
-      if (table === 'sms_log') return chainReturning({ created_at: failedAt });
-      return chainReturning(null);
+      if (table === 'invoices') return chainReturning([{ id: 'inv-1', created_at: new Date('2026-11-28T00:00:00Z') }]);
+      if (table === 'sms_log') return chainReturning([{ created_at: failedAt, metadata: { invoice_id: 'inv-1' } }]);
+      return chainReturning([]);
     });
     const res = await drafterPrivate.recentUnpaidPaymentFailureFriction('cust-1', new Date('2026-12-01T00:00:00Z'));
     expect(res).toEqual({ source: 'payment_failed', signal: 'unpaid_payment_failed', at: failedAt.toISOString() });
   });
 
-  test('falls back to autopay_log charge_failed when no payment_failed SMS was recorded', async () => {
+  test('clears hold when failed invoice A is paid even if unrelated invoice B is still unpaid', async () => {
     const failedAt = new Date('2026-12-03T18:52:00Z');
     db.mockImplementation((table) => {
-      if (table === 'invoices') return chainReturning({ id: 'inv-1' });
-      if (table === 'sms_log') return chainReturning(null);
-      if (table === 'autopay_log') return chainReturning({ created_at: failedAt });
-      return chainReturning(null);
+      if (table === 'invoices') return chainReturning([{ id: 'inv-B', created_at: new Date('2026-12-02T00:00:00Z') }]);
+      if (table === 'sms_log') return chainReturning([{ created_at: failedAt, metadata: { invoice_id: 'inv-A' } }]);
+      if (table === 'autopay_log') return chainReturning([{ created_at: failedAt, details: { invoice_id: 'inv-A' } }]);
+      return chainReturning([]);
     });
-    const res = await drafterPrivate.recentUnpaidPaymentFailureFriction('cust-1', new Date('2026-12-01T00:00:00Z'));
-    expect(res).toEqual({ source: 'payment_failed', signal: 'unpaid_payment_failed', at: failedAt.toISOString() });
-  });
-
-  test('clears hold automatically once no recent unpaid invoice exists', async () => {
-    db.mockImplementation(() => chainReturning(null));
     const res = await drafterPrivate.recentUnpaidPaymentFailureFriction('cust-1', new Date('2026-12-01T00:00:00Z'));
     expect(res).toBeNull();
+  });
+
+  test('defers unsent post-service review sequence without advancing step, and releases once paid', async () => {
+    const failedAt = new Date();
+    db.mockImplementation((table) => {
+      if (table === 'invoices') return chainReturning([{ id: 'inv-1', created_at: failedAt }]);
+      if (table === 'sms_log') return chainReturning([]);
+      if (table === 'autopay_log') return chainReturning([{ created_at: failedAt, details: { invoice_id: 'inv-1' } }]);
+      return chainReturning([]);
+    });
+    const seq = { customer_id: 'cust-1', started_by: 'post_service', touches_sent: 0, current_step: 0, started_at: new Date().toISOString() };
+    const deferredUntil = await ReviewService._heldReportQueuedRetryAt(seq);
+    expect(deferredUntil).toBeInstanceOf(Date);
+    expect(deferredUntil.getTime()).toBeGreaterThan(Date.now());
+
+    // Once paid (no unpaid invoices), the hold releases automatically.
+    db.mockImplementation(() => chainReturning([]));
+    expect(await ReviewService._heldReportQueuedRetryAt(seq)).toBeNull();
   });
 });
