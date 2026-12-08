@@ -345,13 +345,21 @@ function cutAdminBody(body) {
 // Multi-line inbound customer texts would otherwise break at the first line
 // break ("Hi Waves…") or render jagged lines in the Bell list (owner ruling 2026-12-07).
 // Collapse whitespace for the preview while keeping the full multi-line text in detail.
+function flattenWhitespace(text) {
+  return String(text || '').replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+function detailIncludesBody(detail, body) {
+  if (!detail) return false;
+  return detail.includes(body) || flattenWhitespace(detail).includes(flattenWhitespace(body));
+}
+
 function collapseInboundSmsPreview(category, body, detail) {
   if (category !== 'inbound_sms' || typeof body !== 'string' || !/[\r\n]/.test(body)) {
     return { body, detail };
   }
-  const nextDetail = detail && detail.includes(body) ? detail : [body, detail].filter(Boolean).join('\n\n');
-  const nextBody = body.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
-  return { body: nextBody, detail: nextDetail };
+  const nextDetail = detailIncludesBody(detail, body) ? detail : [body, detail].filter(Boolean).join('\n\n');
+  return { body: flattenWhitespace(body), detail: nextDetail };
 }
 
 function applyAdminBrevityGuard({ category, title, body, detail }) {
@@ -366,7 +374,7 @@ function applyAdminBrevityGuard({ category, title, body, detail }) {
     const allLive = bodyGuardAllLive();
     if (category === DIGEST_CATEGORY || allLive) {
       nextBody = allLive ? cutAdminBody(nextBody) : truncateAtWord(nextBody, MAX_ADMIN_BODY_CHARS);
-      nextDetail = nextDetail && nextDetail.includes(body)
+      nextDetail = detailIncludesBody(nextDetail, body)
         ? nextDetail
         : [body, nextDetail].filter(Boolean).join('\n\n');
       trimmed = true;
