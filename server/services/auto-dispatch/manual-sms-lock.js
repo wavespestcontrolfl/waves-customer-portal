@@ -13,7 +13,7 @@ const { diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
 
 const LOOKBACK_DAYS = 45;
 const RELATIVE_PROMISE_HORIZON_DAYS = 14;
-const EXCLUDED_SMS_STATUSES = ['failed', 'undelivered', 'blocked', 'cancelled', 'scheduled'];
+const EXCLUDED_SMS_STATUSES = ['failed', 'undelivered', 'blocked', 'cancelled'];
 
 const MONTH_INDEX = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -25,18 +25,22 @@ const WEEKDAY_INDEX = {
   wed: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6,
 };
 
-const UNIT_GUARD = '(?!\\s*(?:days?|hrs?|hours?|mins?|minutes?|weeks?|months?|years?|times?|stops?|visits?|ft|feet|foot|in|inches|oz|lbs?|gal|gallons?|sq|miles?|%|percent|\\$|dollars?)\\b)';
+const WEEKDAY_PATTERN = 'sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?';
+const MONTH_PATTERN = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
+const UNIT_GUARD = '(?!\\s*(?:days?|hrs?|hours?|mins?|minutes?|weeks?|months?|years?|times?|stops?|visits?|ft|feet|foot|inches?|in\\.(?!\\w)|oz|lbs?|gal|gallons?|sq|miles?|%|percent|\\$|dollars?)\\b)';
 const AM_PM_TIME_RE = /\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b/i;
 const BETWEEN_RANGE_RE = new RegExp(`\\bbetween\\s+(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?\\s*(?:and|to|-|–)\\s*(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?${UNIT_GUARD}\\b`, 'i');
 const HYPHEN_RANGE_RE = /\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:-|–|to)\s*(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b/i;
 const BARE_RANGE_RE = new RegExp(`\\b(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*(?:-|–|to)\\s*(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?${UNIT_GUARD}\\b`, 'i');
 const PREP_CLOCK_RE = new RegExp(`\\b(?:at|around|by|before|after)\\s+(?:noon|midday|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?${UNIT_GUARD})\\b`, 'i');
-const APPT_CONTEXT_RE = /\b(?:appointment|appt|visit|service|arrival|arrive|window|schedule|scheduled|reschedule|rescheduled|move|moved|moving|between|today|tomorrow|sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
-const MONTH_DAY_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/gi;
+const APPT_CONTEXT_RE = new RegExp(`\\b(?:appointment|appt|visit|service|arrival|arrive|window|schedule|scheduled|reschedule|rescheduled|move|moved|moving|between|today|tomorrow|${WEEKDAY_PATTERN}|${MONTH_PATTERN})\\b`, 'i');
+const CALLBACK_RE = /\b(?:call(?:ing)?\s+(?:you\s+)?back|call\s+you|give\s+you\s+a\s+call|phone\s+call|ring\s+you)\b/i;
+const VISIT_ARRIVAL_RE = /\b(?:appointment|appt|visit|service|arrival|arrive|tech(?:nician)?|treat(?:ment)?|spray|window|on\s+(?:the|my|our)\s+way|head(?:ed|ing)\s+(?:over|your\s+way)|stop\s+by|come\s+by|be\s+there|see\s+you)\b/i;
+const MONTH_DAY_RE = new RegExp(`\\b(${MONTH_PATTERN})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'gi');
 const SLASH_DATE_RE = /\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/g;
-const ORDINAL_DAY_RE = /\b(?:on|for|in)\s+the\s+(\d{1,2})(?:st|nd|rd|th)\b/gi;
-const DATE_LABELED_WEEKDAY_RE = /\b(?:(?:this|next)\s+)?(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?),?\s+(?=(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}|\d{1,2}\/\d{1,2})/gi;
-const QUALIFIED_WEEKDAY_RE = /\b(?:(this|next)\s+)?(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)\b/gi;
+const ORDINAL_DAY_RE = new RegExp(`\\b(?:(?:on|for|in)\\s+the|(?:${WEEKDAY_PATTERN}),?\\s+(?:the\\s+)?)\\s*(\\d{1,2})(?:st|nd|rd|th)\\b`, 'gi');
+const DATE_LABELED_WEEKDAY_RE = new RegExp(`\\b(?:(?:this|next)\\s+)?(?:${WEEKDAY_PATTERN}),?\\s+(?=(?:${MONTH_PATTERN})\\.?\\s+\\d{1,2}|\\d{1,2}\\/\\d{1,2}|(?:the\\s+)?\\d{1,2}(?:st|nd|rd|th)\\b)`, 'gi');
+const QUALIFIED_WEEKDAY_RE = new RegExp(`\\b(?:(this|next)\\s+)?(${WEEKDAY_PATTERN})\\b`, 'gi');
 
 function mentionsClockTime(body) {
   if (typeof body !== 'string') return false;
@@ -116,6 +120,7 @@ function relativeDayMatches(body, dateStr, sentEt, allowUnqualified) {
 
 function manualSmsPromisesTimeForDate(messageBody, dateStr, sentAt) {
   if (!validDateOnly(dateStr) || !mentionsClockTime(messageBody)) return false;
+  if (CALLBACK_RE.test(messageBody) && !VISIT_ARRIVAL_RE.test(messageBody)) return false;
   const [, mm, dd] = dateStr.split('-').map(Number);
   const sentDate = sentAt ? new Date(sentAt) : null;
   const sentEt = sentDate && !Number.isNaN(sentDate.getTime()) ? etDateString(sentDate) : null;
@@ -142,10 +147,11 @@ async function loadManualSmsTimePromiseIds(conn, rows, dateStr, now = new Date()
       .whereNotNull('message_body')
       .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'rain_out_pick%'")
       .whereRaw(operatorReplySql('sms_log'))
-      .select('customer_id', 'message_body', 'created_at');
+      .select('customer_id', 'message_body', 'status', 'created_at', 'scheduled_for');
     const lockedCustomers = new Set();
     for (const t of texts || []) {
-      if (manualSmsPromisesTimeForDate(t.message_body, dateStr, t.created_at)) lockedCustomers.add(String(t.customer_id));
+      const refAt = t.status === 'scheduled' && t.scheduled_for ? t.scheduled_for : t.created_at;
+      if (manualSmsPromisesTimeForDate(t.message_body, dateStr, refAt)) lockedCustomers.add(String(t.customer_id));
     }
     return new Set(list.filter((r) => r.customer_id != null && lockedCustomers.has(String(r.customer_id))).map((r) => r.id));
   } catch (err) {

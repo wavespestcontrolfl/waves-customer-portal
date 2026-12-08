@@ -45,9 +45,14 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate('See you Thursday at 2 PM.', '2026-12-10', '2026-12-10T13:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('See you Thursday at 2 PM.', '2026-12-17', '2026-12-10T13:00:00Z')).toBe(false);
 
-    // Bare appointment range without AM/PM ("Thursday 9-11") locks Thu Dec 10
+    // Bare appointment range without AM/PM ("Thursday 9-11") and "in the morning" both lock Thu Dec 10
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
+    expect(manualSmsPromisesTimeForDate('Your appointment is Dec 10 from 9-11 in the morning.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+
+    // Weekday + ordinal ("Thursday the 17th") resolves as one date: locks Dec 17, NOT Dec 10
+    expect(manualSmsPromisesTimeForDate('See you Thursday the 17th at 9 AM.', '2026-12-17', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('See you Thursday the 17th at 9 AM.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(false);
 
     const slash = 'We moved the property to Mon 12/7 (4-6 PM arrival).';
     expect(manualSmsPromisesTimeForDate(slash, '2026-12-07', '2026-12-05T14:00:00Z')).toBe(true);
@@ -71,13 +76,16 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate('We can come Thursday around 2.', '2026-12-24', '2026-12-07T15:00:00Z')).toBe(false);
   });
 
-  test('unit guard ignores distances, durations, greetings, and non-time chat', () => {
+  test('unit guard and callback filter ignore distances, durations, callbacks, and non-time chat', () => {
     const cases = [
       'Hold off on watering after 2 days if possible.',
       'Wait between 2 and 4 days before watering.',
       'Hit the turf with herbicide, lay off the water for 48 hrs.',
       'Spreader broadcast variation of 8 to 12 feet and 5 to 6 foot intervals.',
+      'Mow to 3 to 4 inches before we treat.',
       'That still gives it 2 to 3 days before your Friday watering.',
+      'I will call you back at 2 PM.',
+      'I will give you a call around 3 PM to go over billing.',
       'Good morning! Sending that estimate later this afternoon.',
       'Great, thank you!',
       '👍',
@@ -85,9 +93,11 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     for (const body of cases) {
       expect(manualSmsPromisesTimeForDate(body, '2026-12-10', '2026-12-07T14:00:00Z')).toBe(false);
     }
+    // Call-ahead tied to an arrival still protects the visit
+    expect(manualSmsPromisesTimeForDate("We'll call you before arrival Thursday between 1 and 3 PM.", '2026-12-10', '2026-12-07T14:00:00Z')).toBe(true);
   });
 
-  test('loadManualSmsTimePromiseIds batches by customer, excludes failed/rain_out_pick, and fails CLOSED on DB error', async () => {
+  test('loadManualSmsTimePromiseIds includes scheduled staff texts (resolving relative dates off scheduled_for), excludes failed/rain_out_pick, and fails CLOSED on DB error', async () => {
     const captured = { whereNotIn: [], whereRaw: [], selectCount: 0 };
     const makeConn = (rows, fail = false) => () => {
       const q = {
@@ -108,24 +118,27 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     const visits = [
       { id: 'v1', customer_id: 'c1' },
       { id: 'v2', customer_id: 'c2' },
+      { id: 'v3', customer_id: 'c3' },
     ];
     const locked = await loadManualSmsTimePromiseIds(
       makeConn([
-        { customer_id: 'c1', message_body: 'We moved your visit to Thursday, December 10, between 12:00 PM and 2:00 PM.', created_at: '2026-12-02T13:00:00Z' },
-        { customer_id: 'c2', message_body: 'Thanks!', created_at: '2026-12-05T13:00:00Z' },
+        { customer_id: 'c1', status: 'delivered', message_body: 'We moved your visit to Thursday, December 10, between 12:00 PM and 2:00 PM.', created_at: '2026-12-02T13:00:00Z', scheduled_for: null },
+        { customer_id: 'c2', status: 'delivered', message_body: 'Thanks!', created_at: '2026-12-05T13:00:00Z', scheduled_for: null },
+        { customer_id: 'c3', status: 'scheduled', message_body: 'See you tomorrow between 9 and 11 AM.', created_at: '2026-12-07T20:00:00Z', scheduled_for: '2026-12-09T13:00:00Z' },
       ]),
       visits,
       '2026-12-10',
       new Date('2026-12-08T09:40:00Z'),
     );
-    expect([...locked]).toEqual(['v1']);
+    expect([...locked].sort()).toEqual(['v1', 'v3']);
     expect(captured.selectCount).toBe(1);
     expect(captured.whereNotIn).toContainEqual(['status', EXCLUDED_SMS_STATUSES]);
+    expect(EXCLUDED_SMS_STATUSES).not.toContain('scheduled');
     expect(captured.whereRaw.some((s) => s.includes("rain_out_pick%"))).toBe(true);
     expect(captured.whereRaw.some((s) => s.includes('human_authored'))).toBe(true);
 
     const closed = await loadManualSmsTimePromiseIds(makeConn([], true), visits, '2026-12-10', new Date('2026-12-08T09:40:00Z'));
-    expect([...closed].sort()).toEqual(['v1', 'v2']);
+    expect([...closed].sort()).toEqual(['v1', 'v2', 'v3']);
   });
 });
 
