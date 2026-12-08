@@ -171,12 +171,35 @@ describe('sms-inbox-triage', () => {
     });
 
     expect(res.action).toBe('done');
+    expect(res.conversationIds).toEqual(expect.arrayContaining([CONV_A]));
     expect(markInboundSmsRead).toHaveBeenCalledWith({
       messageIds: ['44444444-4444-4444-8444-444444444444'],
       adminUserId: ACTOR_ID,
       role: 'admin',
     });
     expect(db.raw).toHaveBeenCalledWith(expect.stringContaining('jsonb_set'), expect.arrayContaining(['9415550199']));
+  });
+
+  test('Done with contactPhone persists handled boundary across additional peer conversations resolved by phone', async () => {
+    const updates = [];
+    const db = makeMockDb({
+      updateSink: updates,
+      convRows: [{ id: '44444444-4444-4444-8444-444444444444', conversation_id: CONV_B, is_read: false }],
+    });
+    const markInboundSmsRead = jest.fn(async () => ({ updated: 1, notificationsCleared: 0 }));
+
+    const res = await setConversationInboxTriage({
+      conversationIds: [CONV_A],
+      contactPhone: '+1 (941) 555-0199',
+      action: 'done',
+      readBefore: '2026-12-08T16:00:00.000Z',
+      adminUserId: ACTOR_ID,
+      role: 'admin',
+      db,
+      markInboundSmsRead,
+    });
+
+    expect(res.conversationIds).toEqual(expect.arrayContaining([CONV_A, CONV_B]));
   });
 
   test('Keep on top (pin) sets inbox_pinned_at without marking read or sending SMS', async () => {

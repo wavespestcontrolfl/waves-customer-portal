@@ -264,18 +264,23 @@ function buildTriagePatch(action, handledBoundary, now, actorId) {
   return { inbox_pinned_at: null, updated_at: now };
 }
 
-async function markInboundReadForDone({ db, ids, msgIds, peerKey, contactPhone, boundary, actorId, role, markInboundSmsRead }) {
+async function markInboundReadForDone({ db, ids, msgIds, peerKey, contactPhone, boundary, now, actorId, role, markInboundSmsRead }) {
   if (peerKey) {
     const peerTargets = await resolvePeerInboundTargets(db, {
       conversationIds: ids, phone: contactPhone, readBefore: boundary,
     });
+    const pinnedIds = await resolvePinnedConversationIdsForPeer(db, peerKey, now);
+    const targetIds = [...new Set([...peerTargets.conversationIds, ...pinnedIds])];
     const allMsgIds = [...new Set([...msgIds, ...peerTargets.messageIds])];
-    return allMsgIds.length
-      ? markInboundSmsRead({ messageIds: allMsgIds, adminUserId: actorId, role })
+    const readRes = allMsgIds.length
+      ? await markInboundSmsRead({ messageIds: allMsgIds, adminUserId: actorId, role })
       : { updated: 0, notificationsCleared: 0 };
+    return { readRes, targetIds };
   }
-  if (msgIds.length) return markInboundSmsRead({ messageIds: msgIds, adminUserId: actorId, role });
-  return markInboundSmsRead({ conversationIds: ids, readBefore: boundary, adminUserId: actorId, role });
+  const readRes = msgIds.length
+    ? await markInboundSmsRead({ messageIds: msgIds, adminUserId: actorId, role })
+    : await markInboundSmsRead({ conversationIds: ids, readBefore: boundary, adminUserId: actorId, role });
+  return { readRes, targetIds: ids };
 }
 
 async function persistConversationTriage({ db, ids, peerKey, action, boundary, now, actorId }) {
@@ -307,18 +312,18 @@ async function setConversationInboxTriage(opts = {}) {
   const actorId = normalizeUuid(cfg.adminUserId);
   const boundary = inclusiveScreenBoundary(cfg.readBefore, now);
 
-  const readRes = cfg.action === 'done'
+  const { readRes, targetIds } = cfg.action === 'done'
     ? await markInboundReadForDone({
       db: cfg.db, ids, msgIds, peerKey, contactPhone: cfg.contactPhone,
-      boundary, actorId, role: cfg.role, markInboundSmsRead: cfg.markInboundSmsRead,
+      boundary, now, actorId, role: cfg.role, markInboundSmsRead: cfg.markInboundSmsRead,
     })
-    : { updated: 0, notificationsCleared: 0 };
+    : { readRes: { updated: 0, notificationsCleared: 0 }, targetIds: ids };
 
-  await persistConversationTriage({ db: cfg.db, ids, peerKey, action: cfg.action, boundary, now, actorId });
+  await persistConversationTriage({ db: cfg.db, ids: targetIds, peerKey, action: cfg.action, boundary, now, actorId });
 
   return {
     action: cfg.action,
-    conversationIds: ids,
+    conversationIds: targetIds,
     inboxHandledAt: cfg.action === 'done' ? boundary.toISOString() : null,
     inboxHandledBy: cfg.action === 'done' ? actorId : null,
     inboxPinnedAt: cfg.action === 'pin' ? now.toISOString() : null,
