@@ -144,6 +144,7 @@ import CallBridgeLink from '../admin/CallBridgeLink';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import { directionsHref } from '../../lib/directionsHref';
 import { Button, ActionFeedback, Input } from '../ui';
+import SawSomethingButton from './SawSomethingButton';
 import '../../styles/tech-workflow.css';
 
 // Mowing height the server accepts (turf_height_invalid outside it).
@@ -1695,6 +1696,7 @@ function SheetBody({ service, request, catalog, catalogError, ctx, propertyAreas
   return (
     <StagedSheetBody submission={submission} driveway={service?.driveway}>
       <DrivewayProgressStrip driveway={service?.driveway} />
+      <div className="mb-2 flex justify-end"><SawSomethingButton service={service} disabled={locked} /></div>
       <LawnFastForm service={service} request={request} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
     </StagedSheetBody>
   );

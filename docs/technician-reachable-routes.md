@@ -144,6 +144,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/equipment/kit-keys` | admin-equipment |
 | GET | `/api/admin/equipment/tank-mixes` | admin-equipment |
 | GET | `/api/admin/feature-flags` | admin-feature-flags |
+| POST | `/api/admin/field-ai/saw-something` | admin-field-ai |
 | GET | `/api/admin/intelligence-bar/actions/:id` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/cancel-action` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/choose-product` | admin-intelligence-bar |

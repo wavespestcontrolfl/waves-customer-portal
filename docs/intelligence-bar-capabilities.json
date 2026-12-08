@@ -43742,6 +43742,126 @@
         "review": "SMS Inbox Needs-Reply & auto-clear on reply (owner 2026-12-07); sms-inbox-triage.test.js + sms-inbox-order.test.js",
         "reason": "Inbox 1-tap Done and Keep on top buttons (POST /admin/communications/conversations/triage): updates staff inbox triage state and read markers only; no customer contact. No Intelligence Bar parity is claimed."
       }
+    },
+    {
+      "id": "1ac0e0fc80655e1d4d1b13db",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 144,
+        "handler": "FieldAiScoreboardTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/field-ai/unconfirmed-grass-lawns",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "gDTnIQCeOxTGiYOLRRZfvPXOwhWYRuoQsEDuseWjGNE",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "7df70c9a32f66f193113a9eb",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/SawSomethingButton.jsx",
+        "line": 65,
+        "handler": "submit"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/field-ai/saw-something",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "oc2R9GqG6Ughi9Wlue3isQUuL8mNRgedWw01z8hw3n0",
+      "evidence": [
+        "client/src/components/tech/SawSomethingButton.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "85c93558c9416409cd2c474e",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 166,
+        "handler": "confirmGrass"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/field-ai/confirm-grass/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "-UhgruIXxrLLcV0qJZcKBhm6rrkYPDMFMemejxTw2IU",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "959562a461aa31a910147cd0",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 157,
+        "handler": "FieldAiScoreboardTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/field-ai/flag-photo/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "qnfu4cbX-yOK7ZuESPl1F4X-rPR7ml_rBt2SpcmkTL8",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "cc86764615cd0ce385a08101",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 143,
+        "handler": "FieldAiScoreboardTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/field-ai/scoreboard",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "IubPWy9Y0OaZ0wr5JbpomqCfNLMUyko8w4SPGFrc40M",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
     }
   ],
   "backend": {
