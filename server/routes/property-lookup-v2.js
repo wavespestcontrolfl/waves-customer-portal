@@ -44,6 +44,7 @@ const {
   normalizeOccupancyAnswer,
   assertScopeAnswered,
 } = require('../services/property-lookup/business-scope');
+const { applyLiveManateePixelTurf, reapplyStoredManateePixelTurf } = require('../services/property-lookup/manatee-pixel-turf');
 const {
   attachFloodZoneToCachedLookup,
   attachWaterGisToCachedLookup,
@@ -1206,6 +1207,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
     delete result.satellite._wideB64;
   }
 
+  await applyLiveManateePixelTurf(result);
   result.meta.lookupMs = Date.now() - t0;
 
   // ── STEP 5: Persist ── (fail-open; never caches a failed lookup)
@@ -1367,6 +1369,7 @@ async function buildResultFromCachedLookup(address, row, verifiedOverrides, t0, 
       cachedAt: row.data_saved_at || row.updated_at || null,
     },
   };
+  reapplyStoredManateePixelTurf(result);
   return result;
 }
 
