@@ -149,6 +149,17 @@ const LABEL_RAIN_RULES = Object.freeze({
     waterIn: { page: 17, quote: 'Irrigate with 0.1 to 0.2 inches within 24 hours after application to facilitate movement into the root zone.' },
     wind: { mph: 15, page: 10, quote: 'Do not apply when wind speeds exceed 15 mph at the application site.' },
   },
+  '89442-41': {
+    product: 'AzProp Select Fungicide',
+    label: '089442-00041-20251110.pdf',
+    waterIn: { page: 9, quote: 'Irrigate with 0.1 to 0.2 inches within 24 hours after application to facilitate movement into the root zone.' },
+    wind: { mph: 10, page: 6, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.', text: 'no ground-boom spraying over 10 mph' },
+  },
+  '53883-480': {
+    product: 'Suprado Insecticide',
+    label: 'Suprado_Insecticide_Label_2022.pdf',
+    waterIn: { page: 5, quote: 'Low volume applications (2 gallons per 1,000 ft2) must be watered in immediately with 0.25" - 0.5" of irrigation to move the active ingredient into the thatch and soil unless directed otherwise below for a specific pest.' },
+  },
   // Turf sub-label (label pages 57 to 79); the crop sub-label's ground-boom line says 10 mph.
   '91234-74': { product: 'Artavia 2 SC', label: '091234-00074-20260701.pdf', wind: { mph: 15, page: 62, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },
   '100-1093': { product: 'Heritage WDG', label: '000100-01093-20250728.pdf', wind: { mph: 15, page: 11, quote: 'Do not apply when wind speeds exceed 15 mph at the application site.' } },

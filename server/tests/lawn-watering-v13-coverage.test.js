@@ -30,18 +30,49 @@ const namesOf = (text) => String(text || '').split('\n')
   .map((line) => line.split(' — ')[0].trim())
   .filter(Boolean);
 
+function allProgramProductNames() {
+  const names = new Set(LIQUIDS);
+  for (const program of Object.values(v13)) {
+    for (const visit of program.visits) {
+      const addOns = Object.values(visit.addOns || {}).flatMap((addOn) => namesOf(addOn.secondary));
+      const swaps = V13_TROUBLE_PRODUCT_SWAPS.filter((rule) => MONTHS[rule.month - 1] === visit.month).map((rule) => ({ ...visit, primary: rule.line }));
+      for (const variant of [visit, ...Object.values(visit.cadenceVariants || {}), ...swaps]) {
+        for (const name of [...namesOf(variant.primary), ...namesOf(variant.secondary), ...addOns]) names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+// buildWateringInstruction depends only on the set of distinct normalized rules (product names only appear in failure metadata).
+// Deduplicating identical tracks/variants and identical optional rule signatures checks 100% of distinct rule mixes without 2^N blowup.
+function ruleSignature(name) {
+  const parsed = validateRule(RULES[name]);
+  return parsed.valid ? JSON.stringify(rulesForTargets(parsed.rule, [])) : `invalid:${name}`;
+}
+
 function visitMixes() {
   const mixes = [];
+  const seenVariants = new Set();
   for (const [turf, program] of Object.entries(v13)) {
     for (const visit of program.visits) {
       const addOns = Object.values(visit.addOns || {}).flatMap((addOn) => namesOf(addOn.secondary));
       const swaps = V13_TROUBLE_PRODUCT_SWAPS.filter((rule) => MONTHS[rule.month - 1] === visit.month).map((rule) => ({ ...visit, primary: rule.line }));
       for (const variant of [visit, ...Object.values(visit.cadenceVariants || {}), ...swaps]) {
-        const optional = [...new Set([...namesOf(variant.secondary), ...addOns])];
+        const primary = [...new Set(namesOf(variant.primary))].sort();
+        const optionalBySig = new Map();
+        for (const name of [...new Set([...namesOf(variant.secondary), ...addOns])].sort()) {
+          const sig = ruleSignature(name);
+          if (!optionalBySig.has(sig)) optionalBySig.set(sig, name);
+        }
+        const optional = [...optionalBySig.values()];
+        const variantKey = JSON.stringify([visit.month, primary, optional]);
+        if (seenVariants.has(variantKey)) continue;
+        seenVariants.add(variantKey);
         for (let mask = 0; mask < (1 << optional.length); mask += 1) {
           const chosen = optional.filter((_, i) => mask & (1 << i));
           for (const liquids of [[], LIQUIDS]) {
-            const names = [...new Set([...namesOf(variant.primary), ...chosen, ...liquids])];
+            const names = [...new Set([...primary, ...chosen, ...liquids])];
             if (names.length) mixes.push({ label: `${turf} ${visit.month}`, names });
           }
         }
@@ -52,7 +83,7 @@ function visitMixes() {
 }
 
 test('every product the program names has a valid watering rule', () => {
-  const named = new Set(visitMixes().flatMap((mix) => mix.names));
+  const named = allProgramProductNames();
   expect(named).toContain('Tetrino Insecticide');
   expect([...named].some((name) => name.startsWith('Scout May'))).toBe(false);
   for (const name of named) {

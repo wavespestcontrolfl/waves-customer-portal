@@ -162,6 +162,19 @@ const V13_MORE_LIMITS = Object.freeze([
       description: 'Advion Insect Granule: no more than 4.6 lb per 1,000 sq ft a year under the v13 lawn program, all applications at one spot added up, so one 3 lb pass per spot a year (label EPA 100-1483). An earlier application with no readable rate counts as 3 lb, the program rate.',
     },
   },
+  {
+    name: 'Suprado Insecticide',
+    // Suprado label (EPA 53883-480, novaluron 10%, IRAC 15): chinch bugs 2.2 to 3.0 fl oz per 1,000 sq ft (3 to 4 qt/ac),
+    // at least 30 days between applications, max 9.2 qt/ac/yr = 6.76 fl oz per 1,000 sq ft per year (owner 2026-12-07).
+    minIntervalDays: 30,
+    intervalDescription: 'Suprado Insecticide: at least 30 days between applications on a lawn under the v13 lawn program (label EPA 53883-480; owner 2026-12-07).',
+    annualAmount: {
+      cap: 6.76,
+      unit: 'fl oz/1000sf/year',
+      fallbackRate: 3.0,
+      description: 'Suprado Insecticide: no more than 6.76 fl oz per 1,000 sq ft (9.2 qt per acre) a year under the v13 lawn program, all applications on the lawn added up (label EPA 53883-480). An earlier application with no readable rate counts as 3.0 fl oz.',
+    },
+  },
 ]);
 const V13_LIMITS = Object.freeze([...V13_COUNT_CAPS, ...V13_MORE_LIMITS]);
 

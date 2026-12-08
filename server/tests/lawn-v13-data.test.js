@@ -29,6 +29,7 @@ const advionMigration = require('../models/migrations/20261023140000_lawn_v13_ad
 const moleCricketRows = require('../models/migrations/20261023141000_lawn_v13_mole_cricket_bait_staged_rows');
 const spotLinesMigration = require('../models/migrations/20261101170000_lawn_v13_spot_lines');
 const fungusPreventionMigration = require('../models/migrations/20261101200000_lawn_v13_fungus_prevention');
+const fungicidePestsMigration = require('../models/migrations/20261208130000_lawn_v13_fungicide_and_2026_pests');
 
 const LAWN_V13_VERSION = migration.V13_VERSION;
 // Three tracks: the bahia track is deleted (owner 2026-10-06; Celsius and Blindside are not labeled for bahiagrass).
@@ -230,7 +231,7 @@ describe('migration 20261122120000: the October recipe line and the staged row i
 // ── The recipe names only catalog rows the migrations know ───────────────────
 // Blindside is added by migration 20261005140000 (the staged rows of 120000 have none).
 const BLINDSIDE = 'Blindside Herbicide';
-const CATALOG_NAMES = [...Object.values(migration.NAMES), BLINDSIDE, octoberMigration.NEW_NAME, stonewallMigration.NEW_NAME, decemberMigration.NEW_NAME, aprilPolymerMigration.NEW_NAME, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, 'LESCO Crosscheck Plus' /* house bifenthrin since 2026-11-18: a production catalog row */];
+const CATALOG_NAMES = [...Object.values(migration.NAMES), BLINDSIDE, octoberMigration.NEW_NAME, stonewallMigration.NEW_NAME, decemberMigration.NEW_NAME, aprilPolymerMigration.NEW_NAME, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, 'LESCO Crosscheck Plus' /* house bifenthrin since 2026-11-18: a production catalog row */, fungicidePestsMigration.NAMES.SUPRADO];
 
 describe('every v13 line names a catalog row the migrations know', () => {
   test('the recipe names only catalog names the migration knows', () => {
@@ -403,9 +404,11 @@ describe('staged migration 20261005120000', () => {
       const retiredHere = new Set((decemberMigration.RETIRE.find(([key]) => key === windowKey) || [, []])[1]);
       const currentConditional = [...new Set(productLines(visit.secondary).map(nameOfLine))]
         .filter((n) => n !== BLINDSIDE && !(month === 5 && n === migration.NAMES.TET));
-      // Migration 20261119010000 links the staged Talak rows to Crosscheck.
+      // Migration 20261119010000 links the staged Talak rows to Crosscheck; 20261208130000 adds Apr-Oct Suprado and restores Mar-Nov Dismiss.
       const activeSpots = spots.filter((name) => name !== migration.NAMES.DIS && !retiredHere.has(name))
         .map((name) => (name === migration.NAMES.TAL ? 'LESCO Crosscheck Plus' : name));
+      if (fungicidePestsMigration.SUPRADO_WINDOWS.includes(windowKey) && !activeSpots.includes(fungicidePestsMigration.NAMES.SUPRADO)) activeSpots.push(fungicidePestsMigration.NAMES.SUPRADO);
+      if (fungicidePestsMigration.DISMISS_WINDOWS.includes(windowKey) && !activeSpots.includes(migration.NAMES.DIS)) activeSpots.push(migration.NAMES.DIS);
       expect(activeSpots.sort()).toEqual(currentConditional.sort());
       // Spot products are application_mode spot except the granular Dylox; broadcast only for the tool.
       for (const s of rowsForWindow) {
@@ -449,7 +452,7 @@ describe('migration 20261005130000: catalog rows, links and unread gate keys', (
       for (const line of [...lines(visitFor(month).primary), ...lines(visitFor(month).secondary)]) if (line.includes(' — ')) named.add(nameOfLine(line));
     }
     // 20261007180000 inserts Headway, the 0-0-50 and Advion, and renames the Arena row; 20261008130000 inserts the 10-0-22; 20261009100000 uses the existing Topchoice row.
-    const specNames = [...fixMigration.PRODUCTS.map((p) => p.name), ...matrixMigration.CATALOG.map((p) => p.name), decemberMigration.NEW_NAME, aprilPolymerMigration.NEW_NAME, potassiumMigration.NAME, granuleMigration.GRANULE, advionMigration.NAME, stonewallMigration.CATALOG_ROW.name /* inserted by 20261122120000 only where absent */, 'LESCO Crosscheck Plus' /* house bifenthrin since 2026-11-18: a production catalog row */];
+    const specNames = [...fixMigration.PRODUCTS.map((p) => p.name), ...matrixMigration.CATALOG.map((p) => p.name), decemberMigration.NEW_NAME, aprilPolymerMigration.NEW_NAME, potassiumMigration.NAME, granuleMigration.GRANULE, advionMigration.NAME, stonewallMigration.CATALOG_ROW.name /* inserted by 20261122120000 only where absent */, 'LESCO Crosscheck Plus' /* house bifenthrin since 2026-11-18: a production catalog row */, fungicidePestsMigration.NAMES.SUPRADO];
     for (const name of named) expect(specNames).toContain(name);
     expect(new Set(specNames).size).toBe(specNames.length);
     const withEpa = Object.fromEntries(fixMigration.PRODUCTS.filter((p) => p.epa_reg_number).map((p) => [p.name, p.epa_reg_number]));

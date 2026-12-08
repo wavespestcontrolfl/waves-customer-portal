@@ -753,6 +753,48 @@ describe('resolveChinch: Arena, then bifenthrin, from the staged rows', () => {
     expect(await run()).toMatchObject({ productId: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_TALAK], blockedIds: [P_ARENA, P_TALAK] });
   });
 
+  test('Suprado (chinch_nymph_hot_spot) joins as the third chinch rung ONLY in Apr-Oct with confirmed nymph activity', async () => {
+    const P_SUPRADO = '00000000-0000-4000-8000-000000000099';
+    const withSuprado = [...ROWS(), staged(P_SUPRADO, 'Suprado Insecticide', 'chinch_nymph_hot_spot', 5)];
+    limited([[P_ARENA, CAP], [P_TALAK, CAP]]);
+
+    // Default / adult-only in July: Suprado is NOT offered.
+    const adultOnly = await resolveChinch({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, knex: fakeKnex(withSuprado) });
+    expect(adultOnly).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TALAK] });
+
+    // Outside Apr-Oct (January) even with confirmedChinchNymphs: Suprado is NOT offered.
+    const winter = await resolveChinch({ svc: { ...svc, scheduled_date: '2027-01-15' }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
+    expect(winter).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TALAK] });
+
+    // Apr-Oct with confirmed nymph activity once Arena + bifenthrin hit yearly caps: Suprado IS offered.
+    const nymphHotSpot = await resolveChinch({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
+    expect(nymphHotSpot).toMatchObject({
+      productId: P_SUPRADO,
+      name: 'Suprado Insecticide',
+      rungIds: [P_ARENA, P_TALAK, P_SUPRADO],
+      blockedIds: [P_ARENA, P_TALAK],
+    });
+    expect(nymphHotSpot.note).toMatch(/Suprado is used in its place/);
+
+    // UTC-midnight PostgreSQL DATE boundaries use etCalendarDayOf (never shift Apr 1 -> Mar 31 or Nov 1 -> Oct 31).
+    const apr1Utc = await resolveChinch({ svc: { ...svc, scheduled_date: new Date('2027-04-01T00:00:00.000Z') }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
+    expect(apr1Utc).toMatchObject({ productId: P_SUPRADO, name: 'Suprado Insecticide' });
+    const nov1Utc = await resolveChinch({ svc: { ...svc, scheduled_date: new Date('2027-11-01T00:00:00.000Z') }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
+    expect(nov1Utc).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TALAK] });
+
+    // Production lawn-fast-complete entry points derive and forward confirmedChinchNymphs.
+    const { confirmedChinchNymphsFrom, chinchOffer } = require('../services/lawn-fast-complete');
+    expect(confirmedChinchNymphsFrom({ assessment: { confirmed_by_tech: true, observations: 'Active chinch bug nymphs along sunny curb' } })).toBe(true);
+    expect(confirmedChinchNymphsFrom({ assessment: { confirmed_by_tech: false, observations: 'Active chinch bug nymphs' } })).toBe(false);
+    expect(confirmedChinchNymphsFrom({ tetrinoScout: { tetrinoTarget: 'chinch', tetrinoCurrentObservations: 'Nymphs spotted at declining edge' } })).toBe(true);
+    expect(confirmedChinchNymphsFrom({ tetrinoScout: { tetrinoTarget: 'chinch', tetrinoCurrentObservations: 'Adults only' } })).toBe(false);
+    const fastAddOns = [{ productId: P_SUPRADO, name: 'Suprado Insecticide' }];
+    const viaFastConfirmed = await chinchOffer({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, sheetAddOns: fastAddOns, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
+    expect(viaFastConfirmed).toMatchObject({ item: { productId: P_SUPRADO, name: 'Suprado Insecticide' } });
+    const viaFastDefault = await chinchOffer({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, sheetAddOns: fastAddOns, knex: fakeKnex(withSuprado) });
+    expect(viaFastDefault).toMatchObject({ item: null });
+  });
+
   // The rule table, PER RUNG. A rung is blocked (a typed limit that was read), unreadable (only a block with
   // no limit type: its own read failed) or clean; a whole-read failure (the limits call threw) makes all unreadable.
   //   Arena          Talak          offered        blocked        unreadable (released)
