@@ -524,6 +524,7 @@ jobs:
             tests/lawn-reclaimed-half-n.db.test.js \
             tests/lawn-trouble-areas.db.test.js \
             tests/lawn-v13-april-polymer-n.db.test.js \
+            tests/lawn-v13-calendar-and-blackout-fixes.db.test.js \
             tests/lawn-v13-chinch-tetrino-rate.db.test.js \
             tests/lawn-v13-count-caps.db.test.js \
             tests/lawn-v13-dec-large-patch-k.db.test.js \
