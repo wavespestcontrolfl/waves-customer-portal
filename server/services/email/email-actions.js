@@ -539,7 +539,12 @@ const MUNICIPAL_OUTREACH_INVITE_RE = /(outreach\s+event|vendor\s+(outreach|fair|
 function isMunicipalProcurementOutreach(email, classification = {}) {
   const sender = [email?.from_address, email?.from_name].filter(Boolean).join(' ');
   const content = [email?.subject, classification?.summary].filter(Boolean).join(' ');
-  const combined = `${sender} ${content}`.trim();
+  const rawBody = String(email?.body_text || '').trim()
+    || String(email?.body_html || '').replace(/<[^>]+>/g, ' ').trim();
+  // Fail closed when the body is unavailable so a hidden compliance deadline
+  // inside the original email can never be silently suppressed.
+  if (!rawBody) return false;
+  const combined = `${sender} ${content} ${rawBody}`.trim();
   if (!combined || REAL_REGULATORY_GUARD_RE.test(combined)) return false;
   return MUNICIPAL_OUTREACH_SENDER_RE.test(sender) && MUNICIPAL_OUTREACH_INVITE_RE.test(content);
 }
@@ -605,7 +610,7 @@ async function sweepPendingRegulatoryAlerts({
     .where('updated_at', '>=', cutoff)
     .orderBy('updated_at', 'asc')
     .limit(limit)
-    .select('id', 'from_name', 'from_address', 'subject', 'auto_action', 'extracted_data');
+    .select('id', 'from_name', 'from_address', 'subject', 'body_text', 'body_html', 'auto_action', 'extracted_data');
 
   let succeeded = 0;
   let failed = 0;

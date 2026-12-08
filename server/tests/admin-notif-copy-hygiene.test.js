@@ -77,12 +77,28 @@ describe('CEO Brief copy alignment', () => {
 });
 
 describe('municipal procurement outreach suppression for regulatory alerts', () => {
-  test('suppresses City of St. Petersburg supplier diversity outreach invites', () => {
+  test('suppresses City of St. Petersburg supplier diversity outreach invites when body is benign', () => {
     expect(isMunicipalProcurementOutreach({
       from_address: 'osd@stpete.org',
       from_name: 'Office of Supplier Diversity',
       subject: 'City of St. Petersburg Outreach Event',
+      body_text: 'Join local businesses for our quarterly networking breakfast and vendor showcase.',
     }, { summary: 'Invitation to local vendor procurement outreach workshop.' })).toBe(true);
+  });
+
+  test('preserves alert when body is missing or carries a compliance term hidden behind a workshop subject', () => {
+    expect(isMunicipalProcurementOutreach({
+      from_address: 'osd@stpete.org',
+      from_name: 'Office of Supplier Diversity',
+      subject: 'City of St. Petersburg Outreach Event',
+    }, { summary: 'Invitation to local vendor procurement outreach workshop.' })).toBe(false);
+
+    expect(isMunicipalProcurementOutreach({
+      from_address: 'osd@stpete.org',
+      from_name: 'Office of Supplier Diversity',
+      subject: 'Vendor workshop',
+      body_text: 'Mandatory business tax filing deadline is Friday; non-compliance carries a penalty.',
+    }, { summary: 'Invitation to vendor workshop.' })).toBe(false);
   });
 
   test('never suppresses real FDACS, EPA, IRS, FL DOR, licensing, tax, or compliance notices', () => {
@@ -90,36 +106,41 @@ describe('municipal procurement outreach suppression for regulatory alerts', () 
       from_address: 'licensing@fdacs.gov',
       from_name: 'FDACS',
       subject: 'Pest Control License Renewal Notice',
+      body_text: 'Annual license renewal required.',
     }, { summary: 'Annual license renewal required.' })).toBe(false);
 
     expect(isMunicipalProcurementOutreach({
       from_address: 'osd@stpete.org',
       from_name: 'City of St. Petersburg',
       subject: 'Notice of Compliance Inspection',
+      body_text: 'Mandatory code enforcement inspection.',
     }, { summary: 'Mandatory code enforcement inspection.' })).toBe(false);
 
     expect(isMunicipalProcurementOutreach({
       from_address: 'osd@stpete.org',
       from_name: 'Office of Supplier Diversity',
       subject: 'Vendor registration revoked',
+      body_text: 'Your vendor registration has been revoked.',
     }, { summary: 'Your vendor registration has been revoked.' })).toBe(false);
 
     expect(isMunicipalProcurementOutreach({
       from_address: 'notices@floridadep.gov',
       from_name: 'Florida DEP',
       subject: 'Permit hearing following vendor workshop',
+      body_text: 'Public permit hearing notice.',
     }, { summary: 'Public permit hearing notice.' })).toBe(false);
 
     expect(isMunicipalProcurementOutreach({
       from_address: 'notices@floridarevenue.com',
       from_name: 'Florida Department of Revenue',
       subject: 'Sales Tax Filing Reminder',
+      body_text: 'Sales tax filing reminder.',
     }, {})).toBe(false);
   });
 });
 
 describe('onetime-plan-offer holds manual Lawn cross-sell when customer has an accepted or recent Termite quote', () => {
-  test('isTermiteEstimateRow detects Termite/Bora-Care/WDO estimates and ignores plain pest/lawn rows', () => {
+  test('isTermiteEstimateRow prefers authoritative priced lines over stale service_interest and handles legacy rows', () => {
     expect(planOfferTest.isTermiteEstimateRow({ service_interest: 'Termite Treatment' })).toBe(true);
     expect(planOfferTest.isTermiteEstimateRow({
       service_interest: 'Home Protection',
@@ -129,6 +150,17 @@ describe('onetime-plan-offer holds manual Lawn cross-sell when customer has an a
       service_interest: 'Home Service',
       estimate_data: { oneTimeServices: [{ name: 'Subterranean Termite Trenching', price: 1400 }] },
     })).toBe(true);
+    // Authoritative priced revision switched to Pest Control overrides stale service_interest / legacy items.
+    expect(planOfferTest.isTermiteEstimateRow({
+      service_interest: 'Termite Treatment',
+      pricing_authority: 'engine',
+      estimate_data: {
+        engineResult: {
+          recurring: { services: [{ serviceKey: 'pest_control', name: 'Quarterly Pest Control', monthlyPrice: 55 }] },
+        },
+        items: [{ name: 'Old Termite Bait' }],
+      },
+    })).toBe(false);
     expect(planOfferTest.isTermiteEstimateRow({ service_interest: 'Quarterly Pest Control', estimate_data: {} })).toBe(false);
     expect(planOfferTest.isTermiteEstimateRow({ id: 'e-plain' })).toBe(false);
   });
