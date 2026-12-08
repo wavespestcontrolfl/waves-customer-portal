@@ -790,6 +790,11 @@ function backfillCompletionPlan({ backfill, scheduledDate, today = etDateString(
   return { active: true, serviceDate };
 }
 
+function recordCompletionPaymentDecline(recordId) {
+  if (!recordId) return Promise.resolve();
+  return mergeRecordNotesKeys(recordId, { completionPaymentDeclinedAt: new Date().toISOString() }).catch(() => {});
+}
+
 // Owner ruling 2026-12-07 ("do ll 4"): hold the visit-time review ask when
 // the visit's auto-charge declined and the invoice is still unpaid so
 // ReviewService.enrollForPaidInvoice enrolls it once payment succeeds.
@@ -797,7 +802,8 @@ function isPaymentFailedUnpaid(paymentFailedSmsContext, structuredNotes, invoice
   if (!invoiceUnpaidAtCompletion) return false;
   if (paymentFailedSmsContext) return true;
   const notes = parseJsonObject(structuredNotes);
-  return ['sent', 'sending', 'deferred'].includes(String(notes.paymentFailedNoticeStatus || ''));
+  return Boolean(notes.completionPaymentDeclinedAt)
+    || ['sent', 'sending', 'deferred', 'failed'].includes(String(notes.paymentFailedNoticeStatus || ''));
 }
 
 // Whether this completion makes the visit-time review ask. A kept late-close ask reads ONLY its frozen verdict; every other
@@ -14965,6 +14971,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // exact method row the charge used.
           if (chargeErr.wavesCardDecline) {
             paymentFailedSmsContext = chargeErr.wavesCardDecline;
+            await recordCompletionPaymentDecline(record.id);
           }
         }
         try {

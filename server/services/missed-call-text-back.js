@@ -255,6 +255,10 @@ function failedPreconnectScreen(row) {
   return parseMeta(row && row.metadata).preconnect_screen === 'failed';
 }
 
+function passedPreconnectScreen(row) {
+  return parseMeta(row && row.metadata).preconnect_screen === 'passed';
+}
+
 /**
  * When the call ended (ms epoch, NaN when unreadable), from facts a later
  * write can't move: the row's creation plus Twilio's call duration. A
@@ -838,7 +842,7 @@ async function stampSpamShadow(row, stampShadow) {
     const flags = await classifySpamWave(row);
     const shadow = (flags.block && 'block') || (flags.burst && 'burst') || null;
     if (shadow) await stampShadow(shadow);
-    return shadow;
+    return passedPreconnectScreen(row) ? null : shadow;
   } catch (e) {
     logger.warn(`[missed-call-text-back] spam shadow failed — texting as today: ${e.code || e.name || 'error'}`);
     return null;

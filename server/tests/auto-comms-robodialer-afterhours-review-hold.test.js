@@ -81,13 +81,16 @@ describe('2. After-hours quote auto-reply & early-morning CALL follow-up (owner 
     expect(rendered).toContain('Reply CALL to pick a call time');
   });
 
-  test('CALL follow-up asks for "tomorrow" at 8 PM-midnight ET and "today" at midnight-8 AM ET', () => {
+  test('CALL follow-up asks for "tomorrow" at 8 PM-midnight ET and "today" at midnight-8 AM ET, and accepts "today" replies when target is today', () => {
+    const { parseCallTime } = require('../services/lead-call-text-followup');
     expect(EARLY_MORNING_CALL_BODY).toBe('Got it! What time today works best for us to call you?');
     expect(NIGHT_CALL_BODY).toBe('Got it! What time tomorrow works best for us to call you?');
     // 9:30 PM EST = 02:30Z next day -> tomorrow
     expect(followupTest.afterHoursCallBody(new Date('2026-12-08T02:30:00Z'))).toBe(NIGHT_CALL_BODY);
     // 5:11 AM EST = 10:11Z -> today
     expect(followupTest.afterHoursCallBody(new Date('2026-12-07T10:11:00Z'))).toBe(EARLY_MORNING_CALL_BODY);
+    expect(parseCallTime('today at 10', { allowToday: true })).toEqual({ minutes: 600 });
+    expect(parseCallTime('today at 10', { allowToday: false })).toBeNull();
   });
 });
 
