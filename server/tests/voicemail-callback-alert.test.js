@@ -132,6 +132,83 @@ describe('voicemailCallbackAlertPlan', () => {
     expect(voicemailCallbackAsked(v2(asked))).toBe(false);
   });
 
+  test('non-spam voicemails with customer call_nature ring from unlinked phones unless closed', () => {
+    const v2 = (extraction, status = 'valid') => ({ status, extraction });
+    const primary = { v2Primary: true };
+    for (const nature of ['existing_customer_scheduling', 'existing_customer_service', 'billing_question', 'new_lead']) {
+      for (const dispo of ['existing_customer_routed', 'voicemail_processed', 'lead_response_flow_triggered', null]) {
+        expect(voicemailCallbackAsked(v2({
+          call_nature: nature,
+          recommended_disposition: dispo,
+          spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+        }), primary)).toBe(true);
+      }
+      for (const closed of ['no_action_needed', 'spam_discarded', 'wrong_number_closed']) {
+        expect(voicemailCallbackAsked(v2({
+          call_nature: nature,
+          recommended_disposition: closed,
+          spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+        }), primary)).toBe(false);
+      }
+      expect(voicemailCallbackAsked(v2({
+        call_nature: nature,
+        recommended_disposition: 'existing_customer_routed',
+        spam_verdict: { spam_kind: 'solicitation', is_spam_content: true },
+      }), primary)).toBe(false);
+      expect(voicemailCallbackAsked(v2({
+        call_nature: nature,
+        recommended_disposition: 'existing_customer_routed',
+        spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+        consent: { do_not_contact_request: true },
+      }), primary)).toBe(false);
+      expect(voicemailCallbackAsked(v2({
+        call_nature: nature,
+        recommended_disposition: 'existing_customer_routed',
+        spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+      }), { v2Primary: false })).toBe(false);
+    }
+
+    for (const nonCustomer of ['vendor_or_partner', 'job_applicant', 'silent_or_noise', 'other']) {
+      expect(voicemailCallbackAsked(v2({
+        call_nature: nonCustomer,
+        recommended_disposition: 'voicemail_processed',
+        spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+      }), primary)).toBe(false);
+    }
+
+    // Preserve existing alert behavior for voicemail_message regardless of recommended_disposition.
+    expect(voicemailCallbackAsked(v2({
+      call_nature: 'voicemail_message',
+      recommended_disposition: 'no_action_needed',
+      spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+    }), primary)).toBe(true);
+
+    const schedVm = v2({
+      call_nature: 'existing_customer_scheduling',
+      recommended_disposition: 'existing_customer_routed',
+      spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+    });
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: false,
+      callbackAsked: voicemailCallbackAsked(schedVm, primary),
+      transcript: 'hi, calling about my upcoming Friday visit, please call me back',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: false,
+      callbackAsked: voicemailCallbackAsked(schedVm, primary),
+      transcript: '[VOICEMAIL]',
+    })).toBeNull();
+  });
+
   test('KNOWN customer without service intent rings the bell (owner ruling 2026-07-30)', () => {
     const plan = voicemailCallbackAlertPlan({
       extracted: wdoVoicemail({ matched_service: null, requested_service: null }),
