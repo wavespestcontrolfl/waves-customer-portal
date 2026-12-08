@@ -393,6 +393,19 @@ async function loadSentReminder24hIds(conn, serviceIds) {
   return sent;
 }
 
+async function addSuppressedSent72h(conn, suppressed, frozen) {
+  const customerIds = [...new Set(suppressed.map((r) => r.customer_id).filter(Boolean))];
+  const owners = await conn('appointment_reminders')
+    .whereIn('customer_id', customerIds)
+    .where('suppressed_by_sibling', false)
+    .where('reminder_72h_sent', true)
+    .select('customer_id', 'appointment_time');
+  const sentSlots = new Set(owners.map((o) => reminderSlotKey(o)).filter(Boolean));
+  for (const r of suppressed) {
+    if (sentSlots.has(reminderSlotKey(r))) frozen.add(r.scheduled_service_id);
+  }
+}
+
 async function loadReminderFreeze(db, serviceIds, now = new Date(), freezeHours, opts = {}) {
   if (!serviceIds || serviceIds.length === 0) return { failed: false, frozen: new Set() };
   const lock24h = !!opts && opts.lock24h === true;
@@ -439,22 +452,7 @@ async function loadReminderFreeze(db, serviceIds, now = new Date(), freezeHours,
     }
 
     if (suppressed.length) {
-      // Owner rows share (customer_id, appointment_time) and are the
-      // deliverable senders (suppressed_by_sibling=false). If the owner's
-      // reminder (72h, or 24h under lock24h) went out, the merged-label text
-      // covered the suppressed visit too.
-      const customerIds = [...new Set(suppressed.map((r) => r.customer_id).filter(Boolean))];
-      const owners = await db('appointment_reminders')
-        .whereIn('customer_id', customerIds)
-        .where('suppressed_by_sibling', false)
-        .where(sentColumn, true)
-        .select('customer_id', 'appointment_time');
-      const sentSlots = new Set(owners.map((o) => reminderSlotKey(o)).filter(Boolean));
-      for (const r of suppressed) {
-        if (sentSlots.has(reminderSlotKey(r))) {
-          frozen.add(r.scheduled_service_id);
-        }
-      }
+      await (lock24h ? addSuppressedSent24h : addSuppressedSent72h)(db, suppressed, frozen);
     }
 
     if (toldLock) {

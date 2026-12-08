@@ -108,7 +108,7 @@ describe('loadReminderFreeze with { lock24h: true, toldLock: true }', () => {
 
   test('sibling placeholder still defers to the slot owner\'s 24-hour reminder (today\'s rule), and its own promise freezes it', async () => {
     const placeholder = row({ scheduled_service_id: 's2', suppressed_by_sibling: true });
-    const ownerAt = { customer_id: 'c1', appointment_time: placeholder.appointment_time };
+    const ownerAt = { customer_id: 'c1', appointment_time: placeholder.appointment_time, reminder_24h_sent: true };
     const rows = [placeholder];
     expect((await loadReminderFreeze(reminderDb({ rows, owners: [ownerAt] }), ['s2'], NOW, undefined, told)).frozen.has('s2')).toBe(true);
     expect((await loadReminderFreeze(reminderDb({ rows, owners: [] }), ['s2'], NOW, undefined, told)).frozen.has('s2')).toBe(false);

@@ -45,10 +45,11 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate('See you Thursday at 2 PM.', '2026-12-10', '2026-12-10T13:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('See you Thursday at 2 PM.', '2026-12-17', '2026-12-10T13:00:00Z')).toBe(false);
 
-    // Bare appointment range without AM/PM ("Thursday 9-11"), "in the morning", and standalone H:MM ("Thursday 9:30") all lock Thu Dec 10
+    // Bare appointment range without AM/PM ("Thursday 9-11"), "in the morning", arrival+slash ("See you 12/10 from 9 to 11"), and standalone H:MM ("Thursday 9:30") all lock Thu Dec 10
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
     expect(manualSmsPromisesTimeForDate('Your appointment is Dec 10 from 9-11 in the morning.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('See you 12/10 from 9 to 11.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9:30.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9:30.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
 
@@ -72,6 +73,10 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate('See you tomorrow between 9 and 11 AM.', '2026-12-09', lateEveningUtc)).toBe(true);
     expect(manualSmsPromisesTimeForDate('See you tomorrow between 9 and 11 AM.', '2026-12-10', lateEveningUtc)).toBe(false);
 
+    // "the day after tomorrow" resolves to +2 ET days without falsely matching "tomorrow" (+1)
+    expect(manualSmsPromisesTimeForDate("We'll arrive the day after tomorrow at 2 PM.", '2026-12-09', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate("We'll arrive the day after tomorrow at 2 PM.", '2026-12-08', '2026-12-07T15:00:00Z')).toBe(false);
+
     // Greeting "today" must not mask a weekday promise later in the sentence
     expect(manualSmsPromisesTimeForDate("Thanks for calling today. We'll arrive Thursday at 2 PM.", '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate("Thanks for calling today. We'll arrive Thursday at 2 PM.", '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
@@ -88,6 +93,7 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
       'That still gives it 2 to 3 days before your Friday watering.',
       'I will call you back at 2 PM.',
       'I will give you a call around 3 PM to go over billing.',
+      'Our office closes at 5 PM.',
       'Good morning! Sending that estimate later this afternoon.',
       'Great, thank you!',
       '👍',
