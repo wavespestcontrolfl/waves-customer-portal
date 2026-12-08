@@ -17146,8 +17146,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
         logger.warn(`[dispatch] Post-visit follow-up slots skipped on concurrent conflict for visit ${svc.id}: ${JSON.stringify(fuRes.skipped)}`);
       }
     } catch (fuErr) {
-      logger.error(`[dispatch] Post-visit follow-up enqueue failed for visit ${svc.id}: ${fuErr.message}`);
-      const released = await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, fuErr);
+      const errCode = fuErr?.code || fuErr?.name || 'db_error';
+      logger.error(`[dispatch] Post-visit follow-up enqueue failed for visit ${svc.id} (${errCode})`);
+      const released = await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, new Error(`visit_followup_enqueue_failed:${errCode}`));
       return ({ status: 503, body: {
         error: 'The visit is saved, but its scheduled follow-up text could not be queued yet — retry to finish queuing it.',
         code: 'visit_followup_enqueue_failed',

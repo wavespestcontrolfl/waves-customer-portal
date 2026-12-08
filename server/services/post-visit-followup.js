@@ -256,8 +256,10 @@ async function enqueueVisitFollowups({ customerId, scheduledServiceId, serviceRe
     for (const item of followups) {
       const already = await excludeUnresolvedSendReservations(
         trx('sms_log').where({ customer_id: customerId, message_type: FOLLOWUP_MESSAGE_TYPE })
-          .whereIn('status', ['scheduled', 'sending', 'sent', 'delivered', 'blocked', 'cancelled', 'failed'])
+          .whereIn('status', ['scheduled', 'sending', 'sent', 'delivered', 'blocked', 'cancelled', 'canceled', 'failed'])
           .whereRaw("metadata->>'scheduled_service_id' = ? AND metadata->>'followup_slot' = ?", [String(scheduledServiceId), String(item.slot)]),
+        'sms_log',
+        { keepNeverSent: true },
       ).first('id');
       if (already || sameVisitBodies.has(item.body)) continue;
       const dayKey = etDateString(item.scheduledFor);
@@ -301,12 +303,17 @@ async function cancelPendingFollowupsForVisit(scheduledServiceId, reason = 'visi
   }
 }
 
-async function checkRecentCustomerReplyOrFriction(customerId, enqueuedAtIso, conn = db) {
+async function checkRecentCustomerReplyOrFriction(customerId, enqueuedAtIso, recipientPhone, conn = db) {
   const since = enqueuedAtIso ? new Date(enqueuedAtIso) : new Date(Date.now() - 72 * 3600000);
-  const inbound = await excludeUnresolvedSendReservations(conn('sms_log').where({ customer_id: customerId, direction: 'inbound' }))
+  const phone10 = digits10(recipientPhone);
+  const scope = (q) => q.where(function matchCustomerOrPhone() {
+    this.where('customer_id', customerId);
+    if (phone10) this.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [phone10]);
+  });
+  const inbound = await scope(excludeUnresolvedSendReservations(conn('sms_log').where({ direction: 'inbound' })))
     .where('created_at', '>', since).orderBy('created_at', 'desc').limit(1).select('id');
   if (inbound.length) return 'customer_replied';
-  const recent = await excludeUnresolvedSendReservations(conn('sms_log').where({ customer_id: customerId, direction: 'inbound' }))
+  const recent = await scope(excludeUnresolvedSendReservations(conn('sms_log').where({ direction: 'inbound' })))
     .where('created_at', '>', new Date(Date.now() - 72 * 3600000)).orderBy('created_at', 'desc').limit(10).select('message_body');
   const { detectFrictionSignal } = require('./review-ask-drafter').__private;
   return recent.some((r) => detectFrictionSignal(r.message_body)) ? 'friction_hold' : null;
@@ -330,9 +337,9 @@ function preDbRecheckBlock(meta, now) {
 }
 
 async function checkRecipientStillAuthorized(meta, conn) {
-  if (meta.recipient_role !== 'service_contact' && meta.refresh_customer_phone !== false) return null;
   const customer = await conn('customers').where({ id: meta.customer_id }).first();
   if (!customer || customer.deleted_at) return 'customer_archived';
+  if (meta.recipient_role !== 'service_contact' && meta.refresh_customer_phone !== false) return null;
   const live = await resolveOnSiteSmsRecipient(customer, conn, { failClosed: true });
   const liveDigits = digits10(live.phone);
   const queuedDigits = digits10(meta.to_phone);
@@ -355,7 +362,7 @@ async function recheckPostVisitFollowup(meta = {}, conn = db) {
     if (newer) return { eligible: false, reason: 'newer_visit' };
     const recipientStop = await checkRecipientStillAuthorized(meta, conn);
     if (recipientStop) return { eligible: false, reason: recipientStop };
-    const replyStop = await checkRecentCustomerReplyOrFriction(meta.customer_id, meta.enqueued_at, conn);
+    const replyStop = await checkRecentCustomerReplyOrFriction(meta.customer_id, meta.enqueued_at, meta.to_phone, conn);
     return replyStop ? { eligible: false, reason: replyStop } : { eligible: true };
   } catch (err) {
     logger.warn(`[post-visit-followup] recheck failed for visit ${meta.scheduled_service_id}: ${err.message}`);

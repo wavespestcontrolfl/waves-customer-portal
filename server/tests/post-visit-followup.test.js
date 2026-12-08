@@ -18,14 +18,15 @@ const {
   resolveCustomReviewBodyAtSend,
 } = postVisitFollowup;
 
-function makeMockConn({ svc, newerVisit = null, customer = null, inboundSince = [], recentInbound = [] } = {}) {
+function makeMockConn({ svc, newerVisit = null, customer = { id: 'cust-1', phone: '+19415550100', deleted_at: null }, inboundSince = [], recentInbound = [] } = {}) {
   let smsCall = 0;
   let ssCall = 0;
   return (table) => {
     const chain = {
-      where() { return chain; },
+      where(arg) { if (typeof arg === 'function') arg.call(chain); return chain; },
       whereIn() { return chain; },
       whereRaw() { return chain; },
+      orWhereRaw() { return chain; },
       whereNot() { return chain; },
       orderBy() { return chain; },
       limit() { return chain; },
@@ -463,6 +464,12 @@ describe('post-visit-followup composer (GATE_VISIT_FOLLOWUP_COMPOSER)', () => {
         svc: completedSvc,
         recentInbound: [{ message_body: 'Cancel my service, ants are still everywhere' }],
       }))).toEqual({ eligible: false, reason: 'friction_hold' });
+
+      // Primary archived account must be blocked before send.
+      expect(await recheckPostVisitFollowup(validMeta, makeMockConn({
+        svc: completedSvc,
+        customer: { id: 'cust-1', phone: '+19415550100', deleted_at: '2026-12-08T00:00:00Z' },
+      }))).toEqual({ eligible: false, reason: 'customer_archived' });
 
       // P0 guard: removed, unconsented, or changed secondary service contact must NEVER receive a delayed visit follow-up.
       const scMeta = { ...validMeta, recipient_role: 'service_contact', refresh_customer_phone: false, to_phone: '+19415550199' };
