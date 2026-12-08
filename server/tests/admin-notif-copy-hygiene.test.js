@@ -97,8 +97,17 @@ describe('municipal procurement outreach suppression for regulatory alerts', () 
       from_address: 'osd@stpete.org',
       from_name: 'Office of Supplier Diversity',
       subject: 'Vendor workshop',
-      body_text: 'Mandatory business tax filing deadline is Friday; non-compliance carries a penalty.',
+      body_text: 'Join us for coffee and networking.',
+      body_html: '<p>Mandatory business tax filing deadline is Friday.</p>',
     }, { summary: 'Invitation to vendor workshop.' })).toBe(false);
+
+    expect(isMunicipalProcurementOutreach({
+      from_address: 'osd@stpete.org',
+      from_name: 'Office of Supplier Diversity',
+      subject: 'City of St. Petersburg Outreach Event',
+      body_text: 'See attached details.',
+      has_attachments: true,
+    }, { summary: 'Invitation to vendor outreach event.' })).toBe(false);
   });
 
   test('never suppresses real FDACS, EPA, IRS, FL DOR, licensing, tax, or compliance notices', () => {
@@ -145,6 +154,14 @@ describe('onetime-plan-offer holds manual Lawn cross-sell when customer has an a
     expect(planOfferTest.isTermiteEstimateRow({
       service_interest: 'Home Protection',
       estimate_data: { items: [{ name: 'Bora-Care Pre-Treat' }] },
+    })).toBe(true);
+    expect(planOfferTest.isTermiteEstimateRow({
+      service_interest: 'Home Service',
+      estimate_data: { items: [{ serviceKey: 'termite_bait' }] },
+    })).toBe(true);
+    expect(planOfferTest.isTermiteEstimateRow({
+      service_interest: 'Home Service',
+      estimate_data: { items: [{ serviceKey: 'bora_care' }] },
     })).toBe(true);
     expect(planOfferTest.isTermiteEstimateRow({
       service_interest: 'Home Service',

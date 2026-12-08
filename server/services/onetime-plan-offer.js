@@ -703,10 +703,10 @@ function isTermiteEstimateRow(row) {
     ? (() => { try { return JSON.parse(row.estimate_data); } catch { return null; } })()
     : row.estimate_data;
   if (hasAuthoritativeEstimateScope(row, data)) return false;
-  if (TERMITE_QUOTE_RE.test(String(row.service_interest || ''))) return true;
+  if (TERMITE_QUOTE_RE.test(String(row.service_interest || '').replace(/_/g, ' '))) return true;
   if (!data || typeof data !== 'object') return false;
   const items = Array.isArray(data.items) ? data.items : (Array.isArray(data.lineItems) ? data.lineItems : []);
-  return items.some((it) => TERMITE_QUOTE_RE.test(`${it?.name || ''} ${it?.service || ''} ${it?.serviceKey || ''}`));
+  return items.some((it) => TERMITE_QUOTE_RE.test(`${it?.name || ''} ${it?.service || ''} ${it?.serviceKey || ''} ${it?.service_key || ''}`.replace(/_/g, ' ')));
 }
 
 // Hold manual Lawn hand-quote office alerts when the customer has an accepted,
@@ -726,7 +726,9 @@ async function recentOrAcceptedTermiteEstimate(database, { customerId, jobId, no
         .orWhere('expires_at', '>=', recentCutoff)))
       .orWhere((exp) => exp.where('status', 'expired').where((dt) => dt
         .where('expires_at', '>=', recentCutoff)
-        .orWhere((noExp) => noExp.whereNull('expires_at').whereNotNull('sent_at').where('sent_at', '>=', recentCutoff)))))
+        // Legacy expired rows without expires_at fall back to expiration transition
+        // (updated_at), then sent_at / created_at.
+        .orWhere((noExp) => noExp.whereNull('expires_at').whereRaw('COALESCE(updated_at, sent_at, created_at) >= ?', [recentCutoff])))))
     .select('id', 'status', 'service_interest', 'estimate_data', 'pricing_authority');
   return (rows || []).some((row) => isTermiteEstimateRow(row) && planOfferOf(row.estimate_data)?.jobId !== String(jobId));
 }
