@@ -140,6 +140,32 @@ describe('post-visit-followup composer (GATE_VISIT_FOLLOWUP_COMPOSER)', () => {
       expect(meta.requires_registered_dispatch).toBe(true);
       expect(meta.recipient_role).toBe('service_contact');
       expect(meta.refresh_customer_phone).toBe(false);
+
+      // P2 regression: a terminal row (blocked/cancelled/failed) for the same visit+slot consumes the slot on retry.
+      let seenStatuses = null;
+      const retryInserted = [];
+      const retryTrx = () => {
+        const chain = {
+          where() { return chain; },
+          whereIn(_col, vals) { seenStatuses = vals; return chain; },
+          whereRaw() { return chain; },
+          whereNot() { return chain; },
+          orderBy() { return chain; },
+          select() { return Promise.resolve([]); },
+          first() { return Promise.resolve({ id: 'blocked-slot-1' }); },
+          insert(row) { retryInserted.push(row); return { returning: () => Promise.resolve([{ id: 'should-not-insert' }]) }; },
+        };
+        return chain;
+      };
+      retryTrx.raw = () => Promise.resolve();
+      const retryRes = await postVisitFollowup.enqueueVisitFollowups({
+        customerId: 'cust-1', scheduledServiceId: 'svc-1', serviceRecordId: 'rec-1',
+        recipientPhone: '+19415550100', recipientIsAccountHolder: true, fromPhone: '+19412975749', adminUserId: 'admin-1',
+        followups: [{ slot: 1, delayDays: 3, middle: 'Checking in.', body: 'Checking in.', scheduledFor: new Date('2026-12-10T15:00:00Z'), expiresAt: new Date('2026-12-13T15:00:00Z') }],
+      }, { transaction: (fn) => fn(retryTrx) });
+      expect(seenStatuses).toEqual(expect.arrayContaining(['blocked', 'cancelled', 'failed']));
+      expect(retryRes.queued).toBe(0);
+      expect(retryInserted).toHaveLength(0);
     });
   });
 

@@ -256,7 +256,7 @@ async function enqueueVisitFollowups({ customerId, scheduledServiceId, serviceRe
     for (const item of followups) {
       const already = await excludeUnresolvedSendReservations(
         trx('sms_log').where({ customer_id: customerId, message_type: FOLLOWUP_MESSAGE_TYPE })
-          .whereIn('status', ['scheduled', 'sending', 'sent', 'delivered'])
+          .whereIn('status', ['scheduled', 'sending', 'sent', 'delivered', 'blocked', 'cancelled', 'failed'])
           .whereRaw("metadata->>'scheduled_service_id' = ? AND metadata->>'followup_slot' = ?", [String(scheduledServiceId), String(item.slot)]),
       ).first('id');
       if (already || sameVisitBodies.has(item.body)) continue;
