@@ -684,41 +684,41 @@ export default function CalendarRemindersStrip({
     }
   };
 
-  const handleStatusChange = useCallback(async (id, status) => {
+  const handleStatusChange = async (id, status) => {
     if (!request) return;
     setBusyId(id);
     setError(null);
     try {
-      await request(`/admin/schedule/reminders/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      await request(`/admin/schedule/reminders/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
       await loadReminders({ targetDate: activeDateRef.current });
     } catch (err) {
       setError(err?.message || "Could not update reminder.");
     } finally {
       setBusyId(null);
     }
-  }, [request, loadReminders]);
+  };
+  const statusChangeRef = useRef(handleStatusChange);
+  statusChangeRef.current = handleStatusChange;
+  const stableStatusChange = useCallback((id, status) => statusChangeRef.current(id, status), []);
 
   const { pending, active, completed } = useMemo(() => partitionReminders(reminders, effectiveUserId, effectiveAdmin), [reminders, effectiveUserId, effectiveAdmin]);
 
   useEffect(() => {
-    if (onRemindersChange) onRemindersChange({ reminders, active, busyId, onStatusChange: handleStatusChange });
-  }, [onRemindersChange, reminders, active, busyId, handleStatusChange]);
+    if (onRemindersChange) onRemindersChange({ reminders, active, busyId, onStatusChange: stableStatusChange });
+  }, [onRemindersChange, reminders, active, busyId, stableStatusChange]);
 
   const topActive = useMemo(() => filterOutInlinedReminders(active, inlineIds), [active, inlineIds]);
 
   if (hideWhenEmpty && !hasVisibleReminderContent({ pending, active: topActive, completed, showForm, error, loadError })) return null;
 
   return (
-    <section
-      aria-label="Reminders and Drive-Bys"
-      className="mb-3 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5"
-    >
+    <section aria-label="Reminders and Drive-Bys" className="mb-3 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5">
       <RemindersStripHeader
-        pendingCount={pending.length}
-        activeCount={topActive.length}
-        allowCreate={allowCreate}
-        showForm={showForm}
-        onToggleForm={showForm ? () => setShowForm(false) : openForm}
+        pendingCount={pending.length} activeCount={topActive.length} allowCreate={allowCreate}
+        showForm={showForm} onToggleForm={showForm ? () => setShowForm(false) : openForm}
       />
 
       {!showForm && error && (
