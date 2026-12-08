@@ -32,9 +32,53 @@ describe('buildMultiHourHoldSmsBody', () => {
 
 describe('sendMultiHourHoldSms', () => {
   const makeLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() });
-  const makePrefsDeps = (channel = 'sms', { confirmationOn = true, recipients = ['taylor@example.test'], suppressed = null, sendOne = jest.fn(async () => ({})), notifyAdmin = jest.fn(async () => ({})) } = {}) => ({
+  const makeEmailLedgerDb = (rows = new Map()) => {
+    const conn = jest.fn(() => {
+      let filter = {};
+      const q = {
+        where: (cond) => { filter = { ...filter, ...cond }; return q; },
+        first: async () => {
+          if (filter.idempotency_key) return rows.get(filter.idempotency_key) || null;
+          return [...rows.values()].find((r) => (!filter.id || r.id === filter.id)) || null;
+        },
+        insert: (payload) => ({
+          returning: async () => {
+            if (rows.has(payload.idempotency_key)) throw Object.assign(new Error('dup'), { code: '23505' });
+            const row = { id: `em-${rows.size + 1}`, ...payload };
+            rows.set(payload.idempotency_key, row);
+            return [row];
+          },
+        }),
+        update: (patch) => {
+          const apply = () => {
+            const matched = [...rows.values()].filter((r) => (!filter.id || r.id === filter.id)
+              && (!filter.status || r.status === filter.status)
+              && (!filter.send_attempt_token || r.send_attempt_token === filter.send_attempt_token));
+            matched.forEach((r) => Object.assign(r, patch));
+            return matched;
+          };
+          const promise = Promise.resolve(apply());
+          promise.returning = async () => promise;
+          return promise;
+        },
+      };
+      return q;
+    });
+    conn.rows = rows;
+    return conn;
+  };
+  const makePrefsDeps = (channel = 'sms', {
+    confirmationOn = true,
+    emailEnabled = true,
+    recipients = ['taylor@example.test'],
+    suppressed = null,
+    suppressionErr = null,
+    sendOne = jest.fn(async () => ({ messageId: 'sg-msg-1' })),
+    raiseAdminAlert = jest.fn(async () => ({})),
+    db = makeEmailLedgerDb(),
+  } = {}) => ({
     reminders: {
-      getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: confirmationOn, unavailable: false })),
+      getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: confirmationOn, emailEnabled, unavailable: false })),
       resolveConfirmationChannel: jest.fn(async () => channel),
     },
     appointmentEmail: {
@@ -43,10 +87,16 @@ describe('sendMultiHourHoldSms', () => {
         resolveRecipients: jest.fn(async () => recipients),
       },
     },
-    emailLib: { activeSuppressionFor: jest.fn(async () => suppressed) },
+    emailLib: {
+      activeSuppressionFor: jest.fn(async () => {
+        if (suppressionErr) throw suppressionErr;
+        return suppressed;
+      }),
+    },
     contactPrefs: { contactAddressStillAllowed: jest.fn(async () => true) },
     sendgrid: { isConfigured: () => true, sendOne },
-    notifyAdmin,
+    db,
+    raiseAdminAlert,
   });
 
   test('AppointmentReminders exports resolveConfirmationChannel as a production function', () => {
@@ -93,7 +143,6 @@ describe('sendMultiHourHoldSms', () => {
   test('skips cleanly when phone is missing (and no email) or contact declines texts', async () => {
     const sendCustomerMessage = jest.fn();
     const logger = makeLogger();
-    const emptyDb = () => ({ where: () => ({ first: async () => null }) });
 
     const noPhone = await sendMultiHourHoldSms({
       estimate: { id: 'est-fixture-2' },
@@ -252,6 +301,111 @@ describe('sendMultiHourHoldSms', () => {
       logger: makeLogger(),
       deps: makePrefsDeps('sms'),
     })).rejects.toThrow(/customer SMS blocked: OPTED_OUT/);
+  });
+
+  test('honors emailEnabled=false on phoneless customer, claims email_messages once, contains suppression errors PII-free, and uses raiseAdminAlert', async () => {
+    const sendOne = jest.fn(async () => ({ messageId: 'sg-123' }));
+    const raiseAdminAlert = jest.fn(async () => ({}));
+    const logger = makeLogger();
+
+    // 1. Phoneless customer with emailEnabled=false must NOT receive fallback email.
+    const disabledEmail = await sendMultiHourHoldSms({
+      estimate: { id: 'est-noemail', customer_email: 'optedout@example.test' },
+      customerId: 'cust-noemail',
+      firstName: 'Alex',
+      serviceLabel: 'Termite Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger,
+      deps: makePrefsDeps('sms', { emailEnabled: false, recipients: ['optedout@example.test'], sendOne, raiseAdminAlert }),
+    });
+    expect(disabledEmail.sent).toBe(false);
+    expect(sendOne).not.toHaveBeenCalled();
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+
+    // 2. email_messages claim records transactional sender and deduplicates repeat calls.
+    const ledgerDb = makeEmailLedgerDb();
+    const firstSend = await sendMultiHourHoldSms({
+      estimate: { id: 'est-dedupe', customer_email: 'repeat@example.test' },
+      customerId: 'cust-dedupe',
+      firstName: 'Jordan',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger,
+      deps: makePrefsDeps('email', { recipients: ['repeat@example.test'], sendOne, db: ledgerDb }),
+    });
+    expect(firstSend.sent).toBe(true);
+    expect(sendOne).toHaveBeenCalledTimes(1);
+    expect(sendOne.mock.calls[0][0].fromEmail).toContain('@wavespestcontrol.com');
+    expect(sendOne.mock.calls[0][0].fromEmail).not.toMatch(/newsletter@/i);
+    expect(ledgerDb.rows.size).toBe(1);
+    expect([...ledgerDb.rows.values()][0].status).toBe('sent');
+
+    const secondSend = await sendMultiHourHoldSms({
+      estimate: { id: 'est-dedupe', customer_email: 'repeat@example.test' },
+      customerId: 'cust-dedupe',
+      firstName: 'Jordan',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger,
+      deps: makePrefsDeps('email', { recipients: ['repeat@example.test'], sendOne, db: ledgerDb }),
+    });
+    expect(secondSend.sent).toBe(true);
+    expect(sendOne).toHaveBeenCalledTimes(1);
+
+    // 3. Suppression lookup error is caught locally, withholds email, and never logs recipient PII.
+    sendOne.mockClear();
+    logger.warn.mockClear();
+    const suppErr = Object.assign(new Error('query failed for secret@example.test'), { code: '57014' });
+    const suppFail = await sendMultiHourHoldSms({
+      estimate: { id: 'est-supperr', customer_email: 'secret@example.test' },
+      customerId: 'cust-supperr',
+      firstName: 'Sam',
+      serviceLabel: 'Termite Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger,
+      deps: makePrefsDeps('email', { recipients: ['secret@example.test'], suppressionErr: suppErr, sendOne, raiseAdminAlert }),
+    });
+    expect(suppFail.sent).toBe(false);
+    expect(sendOne).not.toHaveBeenCalled();
+    const warnText = logger.warn.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(warnText).toContain('est-supperr');
+    expect(warnText).toContain('57014');
+    expect(warnText).not.toContain('secret@example.test');
+
+    // 4. Default production wiring uses raiseAdminAlert -> notificationService.writeAdmin.
+    const notificationService = require('../services/notification-service');
+    const writeAdminSpy = jest.spyOn(notificationService, 'writeAdmin').mockResolvedValue({ id: 'notif-1' });
+    try {
+      const prodDeps = makePrefsDeps('email', { recipients: [], sendOne });
+      delete prodDeps.raiseAdminAlert;
+      await sendMultiHourHoldSms({
+        estimate: { id: 'est-bound' },
+        customerId: 'cust-bound',
+        firstName: 'Taylor',
+        serviceLabel: 'Termite Treatment',
+        acceptSmsPhone: '',
+        contactDeclinesText: jest.fn(async () => false),
+        sendCustomerMessage: jest.fn(),
+        contactPhoneSmsTrust: jest.fn(),
+        logger,
+        deps: prodDeps,
+      });
+      expect(writeAdminSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      writeAdminSpy.mockRestore();
+    }
   });
 });
 
