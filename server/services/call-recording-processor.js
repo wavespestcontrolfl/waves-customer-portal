@@ -5158,16 +5158,36 @@ const shutdownStampSql = (conn) => conn.raw(
 // optional and, when present, must agree (a wrong number is not a message for
 // us). A voicemail that asks not to be contacted rings nothing on this basis:
 // both shapes of the flag, the V2 consent object and the legacy flat field.
+// Non-spam voicemails classified with a customer call_nature also ring unless
+// recommended_disposition explicitly closes them (no_action_needed,
+// spam_discarded, wrong_number_closed), preventing silent drops when an existing
+// customer leaves a voicemail from an unlinked phone. Preserves existing
+// unconditional behavior for voicemail_message.
+const VOICEMAIL_CALLBACK_CUSTOMER_NATURES = new Set([
+  'new_lead',
+  'existing_customer_service',
+  'existing_customer_scheduling',
+  'billing_question',
+]);
+const VOICEMAIL_CALLBACK_EXCLUDED_DISPOSITIONS = new Set([
+  'no_action_needed',
+  'spam_discarded',
+  'wrong_number_closed',
+]);
+function isNotSpamVoicemailVerdict(verdict) {
+  if (!verdict) return false;
+  return verdict.spam_kind
+    ? verdict.spam_kind === 'not_spam' && verdict.is_spam_content !== true
+    : verdict.is_spam_content === false;
+}
 function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryEnabled(), extracted = {} } = {}) {
   if (!v2Primary) return false;
   const v2 = v2Result?.status === 'valid' ? v2Result.extraction : null;
-  const verdict = v2?.spam_verdict;
-  const notSpam = verdict?.spam_kind
-    ? verdict.spam_kind === 'not_spam' && verdict.is_spam_content !== true
-    : verdict?.is_spam_content === false;
-  if (!notSpam) return false;
+  if (!isNotSpamVoicemailVerdict(v2?.spam_verdict)) return false;
   if (v2.consent?.do_not_contact_request === true || extracted?.do_not_contact_request === true) return false;
-  return v2.recommended_disposition === 'callback_task_created' || v2.call_nature === 'voicemail_message';
+  if (v2.recommended_disposition === 'callback_task_created' || v2.call_nature === 'voicemail_message') return true;
+  return VOICEMAIL_CALLBACK_CUSTOMER_NATURES.has(v2.call_nature)
+    && !VOICEMAIL_CALLBACK_EXCLUDED_DISPOSITIONS.has(v2.recommended_disposition);
 }
 // A voicemail landing on the TERMINAL skip path despite concrete service
 // intent — the workable-lead gate declined it (existing customer matched, or

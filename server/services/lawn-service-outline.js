@@ -19,7 +19,7 @@ const { NORTH_PORT_FERTILIZER_SETBACKS } = require('./lawn-fertilizer-safety');
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const TEMPLATE_VERSION = 'mvp-1';
 const CONTENT_LIBRARY_VERSION = 'seed-v1';
-const V13_VISUAL_CONTENT_LIBRARY_VERSION = 'lawn-v13-visual-4';
+const V13_VISUAL_CONTENT_LIBRARY_VERSION = 'lawn-v13-visual-5';
 const PRODUCT_REGISTRY_VERSION = 'public-facts-v1';
 const PROTOCOL_VERSION = 'lawn-v4';
 const V13_PROTOCOL_VERSION = 'lawn-v13';
@@ -402,7 +402,7 @@ function protocolVisitForMonth(turfType, month) {
 }
 
 function northPortApril(rule, month) {
-  return rule?.jurisdiction_id === 'north_port_fl' && Number(month) === 4 && isRestrictedSeason(rule, month);
+  return rule?.jurisdiction_id === 'north_port_fl' && (Number(month) === 4 || Number(month) === 5) && isRestrictedSeason(rule, month);
 }
 
 function monthlyOutlineVisit(visit, rule) {

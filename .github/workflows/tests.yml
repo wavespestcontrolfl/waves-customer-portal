@@ -524,6 +524,7 @@ jobs:
             tests/lawn-reclaimed-half-n.db.test.js \
             tests/lawn-trouble-areas.db.test.js \
             tests/lawn-v13-april-polymer-n.db.test.js \
+            tests/lawn-v13-calendar-and-blackout-fixes.db.test.js \
             tests/lawn-v13-chinch-tetrino-rate.db.test.js \
             tests/lawn-v13-count-caps.db.test.js \
             tests/lawn-v13-dec-large-patch-k.db.test.js \
@@ -1282,17 +1283,17 @@ jobs:
             node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file
           fi
       - name: Changed-function complexity gate
-        # Mirrors scripts/hooks/pre-push --block on both PRs and direct pushes
-        # to main so --no-verify pushes cannot bypass the 15/3/80 (new) or
-        # 20/4 (legacy) complexity fences.
+        # Enforces --strict on both PRs and direct pushes to main so new or
+        # worsened complexity/nesting/length (15/3/80 new, 20/4 legacy) blocks
+        # CI without blocking edits inside pre-existing >80-line screens.
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block
+            node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --strict
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
-            node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --block
+            node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --strict
           fi

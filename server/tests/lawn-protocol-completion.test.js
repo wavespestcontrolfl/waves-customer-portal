@@ -580,4 +580,18 @@ describe('recordLawnProtocolCompletion — Codex #4113 round fixes', () => {
     expect(JSON.parse(actuals[0].metadata).substitution ?? null).toBeNull();
     expect(JSON.parse(completions[0].metadata)).toMatchObject({ attribution: 'none', substitutions: [] });
   });
+
+  test('summarizeExpectedResponse does not promise a pre-emergent barrier for v13 January (retired pre-emergent) while keeping March and legacy pre-emergents', () => {
+    const { summarizeExpectedResponse } = require('../services/lawn-protocol-completion');
+    expect(summarizeExpectedResponse({ window_key: 'jan_v13_pre_m_hose' })).toEqual({
+      window: 'Review response at the next scheduled lawn visit.',
+      metric: 'overall_lawn_response',
+    });
+    expect(summarizeExpectedResponse({ window_key: 'mar_v13_pre_m_hose' })).toMatchObject({
+      metric: 'weed_breakthrough',
+    });
+    expect(summarizeExpectedResponse({ window_key: 'jan_pre_m_split_1' })).toMatchObject({
+      metric: 'weed_breakthrough',
+    });
+  });
 });

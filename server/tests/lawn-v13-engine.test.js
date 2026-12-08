@@ -96,24 +96,16 @@ describe('gate and loader', () => {
     }
   });
 
-  test('the December swaps block reaches the shared reader only while GATE_LAWN_DEC_LARGE_PATCH_K (and the trouble-area gates it needs) is on; both blocks on gives v13 itself (but for the reclaimed-water wording)', () => {
+  test('December no longer carries a swaps block (0.0 lb N in Dec on all lawns); bermuda addOns still gate-controlled', () => {
     const names = ['GATE_LAWN_BERMUDA_REMOVAL', 'GATE_LAWN_DEC_LARGE_PATCH_K', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TREATMENT_GUIDE', 'GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_SPOT_TARGET'];
     const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
     try {
       for (const name of names) process.env[name] = 'true';
       expect(withoutReclaimedWording(withGate('true', () => lawnProtocols()))).toEqual(withoutReclaimedWording(v13));
-      expect(JSON.stringify(withGate('true', () => lawnProtocols()))).toContain('largePatchPotassium');
-      // The swap gate off, or one gate it needs off: no swaps, and the bermuda add-ons are unaffected.
-      for (const name of ['GATE_LAWN_DEC_LARGE_PATCH_K', 'GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_SPOT_TARGET']) {
-        process.env[name] = 'true';
-        delete process.env[name];
-        const view = JSON.stringify(withGate('true', () => lawnProtocols()));
-        expect(view).not.toContain('"swaps":');
-        expect(view).toContain('addOns');
-        process.env[name] = 'true';
-      }
-      // The visits without the blocks keep their own objects (identity).
-      for (const name of ['GATE_LAWN_DEC_LARGE_PATCH_K']) delete process.env[name];
+      expect(JSON.stringify(withGate('true', () => lawnProtocols()))).not.toContain('"swaps":');
+      expect(JSON.stringify(withGate('true', () => lawnProtocols()))).toContain('addOns');
+      // The visits without stripped blocks keep their own objects (identity).
+      delete process.env.GATE_LAWN_DEC_LARGE_PATCH_K;
       const view = withGate('true', () => lawnProtocols());
       expect(view.zoysia.visits[0]).toBe(v13.zoysia.visits[0]);
       expect(withGate(undefined, () => lawnProtocols())).toBe(protocolsJson.lawn);
@@ -510,18 +502,18 @@ describe('getActiveLawnProtocol', () => {
 // ── The completion prefill ───────────────────────────────────────────────────
 describe('completion defaults with the v13 protocol resolved', () => {
   const WHOLE = {
-    1: [migration.NAMES.STW, migration.NAMES.NT],
+    1: [migration.NAMES.NT],
     2: [migration.NAMES.F24],
     3: [migration.NAMES.DIM, migration.NAMES.NT],
-    4: [F44_0_0],
-    5: [],
-    6: [migration.NAMES.NT, migration.NAMES.DIM],
+    4: [migration.NAMES.F24],
+    5: [F44_0_0],
+    6: [migration.NAMES.NT],
     7: [],
-    8: [migration.NAMES.NT, potassiumMigration.NAME],
-    9: [migration.NAMES.NT, potassiumMigration.NAME],
+    8: [migration.NAMES.NT],
+    9: [migration.NAMES.NT],
     10: [STONEWALL_18],
-    11: [migration.NAMES.F24],
-    12: [F10_22],
+    11: [migration.NAMES.NT],
+    12: [migration.NAMES.NT],
   };
   const catalog = buildCatalog(PRICE_SCENARIOS['every catalog row unpriced and needing pricing, decoys priced']);
   const idOf = (name) => catalog.find((c) => c.name === name).id;
@@ -533,32 +525,27 @@ describe('completion defaults with the v13 protocol resolved', () => {
     const parsed = [...engine.parseProtocolLines(visit.primary, 'base', { exactName }), ...engine.parseProtocolLines(visit.secondary, 'conditional', { exactName })];
     const resolved = engine.resolveProtocolItems(parsed, catalog, {}, {});
     const [, windowKey] = migration.WINDOWS.find((w) => w[0] === month);
-    // The staged rows as 20261007120500 and 20261122120000 leave them: October's bag is Stonewall 0.37% 18-0-10 at 4.04 lb.
+    const RETIRED = new Set([
+      `jan_v13_pre_m_hose|${migration.NAMES.STW}`,
+      `jun_v13_hose_blackout|${migration.NAMES.DIM}`,
+      `nov_v13_spreader_feeding|${migration.NAMES.F24}`,
+      `dec_v13_spreader_feeding|${migration.NAMES.F24}`,
+    ]);
     const swapped = (spec) => (spec[0] === octoberMigration.OLD_NAME
       ? [STONEWALL_18, spec[1], spec[2], stonewallMigration.OCT_RATE, spec[4], spec[5], spec[6], { ...spec[7], ...stonewallMigration.NEW_GATES }]
       : spec);
-    // 20261008130000 swaps December's 24-0-11 row for the 10-0-22 (still a lb_n row; the target is 0.45 lb N).
-    const decSwapped = (spec) => (spec[0] === decemberMigration.OLD_NAME && windowKey === decemberMigration.DECEMBER_WINDOW
-      ? [F10_22, spec[1], spec[2], spec[3], spec[4], spec[5], spec[6], { ...spec[7], ...decemberMigration.NEW_GATES }]
-      : spec);
-    // 20261022195000 swaps April's 24-0-11 row for the 44-0-0 polymer bag (still a lb_n row; the target is 1.0 lb N).
-    const aprSwapped = (spec) => (spec[0] === aprilPolymerMigration.OLD_NAME && windowKey === aprilPolymerMigration.APRIL_WINDOW
-      ? [F44_0_0, spec[1], spec[2], spec[3], spec[4], spec[5], spec[6], { ...spec[7], ...aprilPolymerMigration.NEW_GATES }]
-      : spec);
-    // 20261007180000 adds its rows (its July 0-0-50 row is deleted by 20261007189000) and turns the April Artavia row into Headway (Arena keeps its name: 20261007181000).
     const matrixName = (name) => (name === migration.NAMES.ART && windowKey === matrixMigration.WINDOWS.APR ? matrixMigration.HEAD : name);
-    const staged = migration.PRODUCTS.filter(([key]) => key === windowKey).map(([, s]) => aprSwapped(decSwapped(swapped(s)))).map((s) => ({
-      productId: idOf(matrixName(s[0])), defaultInPlan: s[6], gates: s[7], applicationMode: s[2], ratePer1000: s[3], rateUnit: s[4],
+    const staged = migration.PRODUCTS.filter(([key, s]) => key === windowKey && !RETIRED.has(`${key}|${s[0]}`)).map(([, s]) => swapped(s)).map((s) => ({
+      productId: idOf(matrixName(s[0])), defaultInPlan: s[0] === migration.NAMES.TET ? false : s[6], gates: s[7], applicationMode: s[2], ratePer1000: s[3], rateUnit: s[4],
     }));
-    // 20261009100000 retires the Advion add-on rows and inserts the fire ant granule rows in their place.
     const added = matrixMigration.INSERTS.filter((spec) => spec.windowKey === windowKey && spec.name !== matrixMigration.SOP).map((spec) => (spec.name === matrixMigration.ADVION ? { ...spec, name: granuleMigration.GRANULE } : spec)).map((spec) => ({
       productId: idOf(spec.name), defaultInPlan: spec.defaultInPlan, gates: spec.gates, applicationMode: spec.mode, ratePer1000: spec.rate, rateUnit: spec.unit,
     }));
-    // 20261029170000 adds the liquid potassium row to the August and September windows (a whole-lawn tool, default in the plan).
-    const potassium = potassiumMigration.WINDOWS.filter((w) => w.key === windowKey).map((w) => ({
-      productId: idOf(potassiumMigration.NAME), defaultInPlan: potassiumMigration.ROW.default_in_plan, gates: w.gates, applicationMode: potassiumMigration.ROW.application_mode, ratePer1000: potassiumMigration.RATE, rateUnit: potassiumMigration.ROW.rate_unit,
-    }));
-    const products = [...staged, ...added, ...potassium];
+    const calFixes = [
+      ...(windowKey === 'may_v13_tetrino_hose' ? [{ productId: idOf(F44_0_0), defaultInPlan: true, gates: { targetN: '1.0 lb N/1000' }, applicationMode: 'broadcast', ratePer1000: null, rateUnit: 'lb_n' }] : []),
+      ...(['nov_v13_spreader_feeding', 'dec_v13_spreader_feeding'].includes(windowKey) ? [{ productId: idOf(migration.NAMES.NT), defaultInPlan: true, gates: {}, applicationMode: 'broadcast', ratePer1000: 6, rateUnit: 'fl oz' }] : []),
+    ];
+    const products = [...staged, ...added, ...calFixes];
     const items = resolved.filter((i) => i.product).map((i) => ({ ...i, product: { id: i.product.id, name: i.product.name, active: true }, mix: { amount: 1, amountUnit: 'fl oz', treatedSqft: 4000 } }));
     return {
       serviceId: 'visit', appointmentAssignment: {},
@@ -813,27 +800,28 @@ describe('the material-cost audit reads the gate-aware program', () => {
     expect(JSON.stringify(on)).not.toBe(JSON.stringify(off));
   });
 
-  test('the cadence report prices April by the plan: Dimension 18-0-10 at the 9x row, the 44-0-0 polymer bag at 12x and 6x', () => {
+  test('the cadence report prices April by the plan: Dimension 18-0-10 at the 9x row, 24-0-11 at 12x and 6x (and May 44-0-0 polymer bridge on all)', () => {
     const DIM = 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer';
     const catalog = [
       { id: 'f24', name: migration.NAMES.F24, aliases: [], default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_k: 11, cost_per_unit: 1, cost_unit: 'lb', needs_pricing: false },
       { id: 'dim', name: DIM, aliases: [], default_rate_per_1000: 2.78, rate_unit: 'lb', analysis_n: 18, analysis_k: 10, cost_per_unit: 2, cost_unit: 'lb', needs_pricing: false },
-      // The polymer bag has no price yet (available by request): the audit still plans it, and its line has no cost.
       { id: 'f44', name: F44_0_0, aliases: [], default_rate_per_1000: 2.27, rate_unit: 'lb', analysis_n: 44, analysis_p: 0, analysis_k: 0, needs_pricing: true },
     ];
-    const aprilRows = new Map([['f24', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }], ['dim', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }], ['f44', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }]]);
-    const v13Rows = new Map([['st_augustine|Apr', aprilRows]]);
+    const lbRows = new Map([['f24', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }], ['dim', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }], ['f44', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }]]);
+    const v13Rows = new Map([['st_augustine|Apr', lbRows], ['st_augustine|May', lbRows]]);
     const report = withGate('true', () => auditScript.buildCadenceReport(catalog, lawnProtocols(), v13Rows));
-    const april = (tier) => report.rows.find((r) => r.track === 'st_augustine' && r.tier === tier).visits.find((v) => v.month === 'Apr');
+    const monthOf = (tier, m) => report.rows.find((r) => r.track === 'st_augustine' && r.tier === tier).visits.find((v) => v.month === m);
     const selected = (result) => result.items.filter((i) => i.selected && i.product).map((i) => i.product.name);
-    expect(selected(april('enhanced'))).toEqual([DIM]);
-    expect(april('enhanced').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(2.7778, 3);
-    expect(selected(april('premium'))).toEqual([F44_0_0]);
-    expect(selected(april('standard'))).toEqual([F44_0_0]);
-    // 1.0 lb N from the 44-0-0 bag is 2.2727 lb per 1,000 sq ft; the 9x row keeps its 0.5 lb N.
-    expect(april('premium').items.find((i) => i.product?.name === F44_0_0).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 1, materialCost: null });
-    expect(april('premium').items.find((i) => i.product?.name === F44_0_0).mix.ratePer1000).toBeCloseTo(2.2727, 3);
-    expect(april('enhanced').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.5);
+    expect(selected(monthOf('enhanced', 'Apr'))).toEqual([DIM]);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(2.7778, 3);
+    expect(selected(monthOf('premium', 'Apr'))).toEqual([migration.NAMES.F24]);
+    expect(selected(monthOf('standard', 'Apr'))).toEqual([migration.NAMES.F24]);
+    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.75 });
+    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix.ratePer1000).toBeCloseTo(3.125, 3);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.5);
+    expect(selected(monthOf('premium', 'May'))).toEqual([F44_0_0]);
+    expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 1, materialCost: null });
+    expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix.ratePer1000).toBeCloseTo(2.2727, 3);
   });
 
   test('analyzeVisit resolves a v13 line by its exact catalog name', () => {
@@ -856,20 +844,19 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const rowsFor = (month, rows) => new Map([[`bermuda|${MONTH_ABBR[month - 1]}`, new Map(Object.entries(rows))]]);
     const itemOf = (result, name) => result.items.find((i) => i.product?.name === name);
 
-    test('January Nutra-TECH is audited at the protocol 6 fl oz, not the 12 fl oz catalog default', () => {
-      const rows = rowsFor(1, { nt: { ratePer1000: 6, rateUnit: 'fl oz', gates: {} }, stw: { ratePer1000: 0.5, rateUnit: 'fl oz', gates: {} } });
+    test('January Nutra-TECH is audited at the protocol 6 fl oz, not the 12 fl oz catalog default (Stonewall 4FL retired)', () => {
+      const rows = rowsFor(1, { nt: { ratePer1000: 6, rateUnit: 'fl oz', gates: {} } });
       expect(itemOf(analyze(1, rows), N.NT).mix).toMatchObject({ ratePer1000: 6, rateSource: 'protocol_rate' });
-      expect(itemOf(analyze(1, rows), N.STW).mix).toMatchObject({ ratePer1000: 0.5, rateSource: 'protocol_rate' });
+      expect(itemOf(analyze(1, rows), N.STW)).toBeUndefined();
       // No rows (gate off, or the old recipe): the catalog default, exactly as before.
       expect(itemOf(analyze(1), N.NT).mix).toMatchObject({ ratePer1000: 12, rateSource: 'catalog_default_rate' });
-      expect(itemOf(analyze(1), N.STW).mix.rateSource).toBe('missing_rate');
     });
 
     test('a fertilizer month derives from the visit nutrient target, not the 4.2 lb bag default', () => {
       const rows = rowsFor(2, { f24: { ratePer1000: null, rateUnit: 'lb_n', gates: {} } });
       const mix = itemOf(analyze(2, rows), N.F24).mix;
       expect(mix.rateSource).toBe('target_n_analysis');
-      expect(mix.ratePer1000).toBeCloseTo(3.125, 3);
+      expect(mix.ratePer1000).toBeCloseTo(2.0833, 3);
       expect(itemOf(analyze(2), N.F24).mix.ratePer1000).toBe(4.2);
     });
 
@@ -907,37 +894,30 @@ describe('lb_n nutrition rows derive from the visit target (v13)', () => {
     product, lawnSqft: 1000, areaFactor: 1, ...engine.parseVisitNutrientTargets(visitFor(month).notes), ...engine.v13RateOptions(row),
   });
 
-  test.each([[2, 3.125], [11, 3.125]])('24-0-11 in month %i is %f lb per 1,000 sq ft', (month, lb) => {
+  test.each([[2, 2.0833], [4, 3.125]])('24-0-11 in month %i is %f lb per 1,000 sq ft', (month, lb) => {
     const result = amountFor(f24, month, rowFor(month, migration.NAMES.F24));
     expect(result).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb' });
     expect(result.amount).toBeCloseTo(lb, 3);
   });
 
-  test('April LESCO 44-0-0 polymer bag derives 2.2727 lb per 1,000 sq ft from the 1.0 lb N target; the 9x Dimension stays 2.78 lb from 0.5 lb N', () => {
+  test('May LESCO 44-0-0 polymer bag derives 2.2727 lb per 1,000 sq ft from the 1.0 lb N target; April 9x Dimension stays 2.78 lb from 0.5 lb N', () => {
     const f44 = { id: 'f44', name: F44_0_0, analysis_n: 44, analysis_p: 0, analysis_k: 0, slow_release_n_pct: 100, default_rate_per_1000: 2.27, rate_unit: 'lb' };
-    const row = rowFor(4, migration.NAMES.F24); // the staged lb_n row: the swap changes its name and target, not its rate shape
-    expect(row).toEqual({ ratePer1000: null, rateUnit: 'lb_n' });
-    const result = amountFor(f44, 4, row);
+    const row = { ratePer1000: null, rateUnit: 'lb_n' };
+    const result = amountFor(f44, 5, row);
     expect(result).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb', targetNPer1000: 1 });
     expect(result.amount).toBeCloseTo(2.2727, 3);
-    // The stated 2.27 lb is the same bag to the second decimal: 2.27 x 0.44 = 0.9988 lb N.
     expect(2.27 * 0.44).toBeCloseTo(1, 2);
-    // The 9x plan reads its variant's own notes (0.5 lb N): Dimension 18-0-10 at 2.78 lb.
+    // The 9x plan reads its April variant's own notes (0.5 lb N): Dimension 18-0-10 at 2.78 lb.
     const nine = visitForCadence(visitFor(4), 9).visit;
     const dim = engine.calculateProductAmount({ product: dim18, lawnSqft: 1000, areaFactor: 1, ...engine.parseVisitNutrientTargets(nine.notes), ...engine.v13RateOptions(row) });
     expect(dim.amount).toBeCloseTo(2.7778, 3);
   });
 
-  test('December LESCO 10-0-22 derives 4.5 lb per 1,000 sq ft from the 0.45 lb N target (0.99 lb K2O, 50% slow-release N)', () => {
-    const f10 = { id: 'f10', name: F10_22, analysis_n: 10, analysis_k: 22, slow_release_n_pct: 50, default_rate_per_1000: 4.5, rate_unit: 'lb' };
-    const row = rowFor(12, migration.NAMES.F24); // the staged lb_n row: the swap changes its name and target, not its rate shape
-    expect(row).toEqual({ ratePer1000: null, rateUnit: 'lb_n' });
-    const result = amountFor(f10, 12, row);
-    expect(result).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb', amount: 4.5 });
-    expect(result.amount * 0.10).toBeCloseTo(0.45, 6);
-    expect(result.amount * 0.22).toBeCloseTo(0.99, 6);
-    // The catalog default rate agrees with the derived one, so a row that loses its target still plans 4.5 lb.
-    expect(amountFor(f10, 12, { ratePer1000: null, rateUnit: null })).toMatchObject({ amount: 4.5 });
+  test('November and December state 0 lb N (Nutra-TECH 6 fl oz micronutrients, no winter nitrogen bag)', () => {
+    for (const month of [11, 12]) {
+      expect(engine.parseVisitNutrientTargets(visitFor(month).notes)).toEqual({ targetNPer1000: 0, targetKPer1000: null });
+      expect(visitFor(month).primary).toBe(`${migration.NAMES.NT} — 6 fl oz per 1,000 sq ft, hose`);
+    }
   });
 
   test('October Stonewall 0.37% 18-0-10 is its stated 4.04 lb (0.73 lb N, 0.40 lb K2O)', () => {

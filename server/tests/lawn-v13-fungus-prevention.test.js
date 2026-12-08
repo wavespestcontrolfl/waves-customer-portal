@@ -162,8 +162,8 @@ describe('fungus prevention: the readers', () => {
     expect(rowNamesTakeAll({ gates: { trigger: 'mapped_take_all_spring_2' }, role: 'fungicide_spot' })).toBe(true);
   });
 
-  test('the December large patch potassium swap still keys on its own trigger, which neither new row uses', () => {
-    expect(V13_TROUBLE_PRODUCT_SWAPS.map((rule) => rule.trigger)).toEqual(['active_large_patch_mapped']);
+  test('the December large patch potassium swap is retired and neither new row uses active_large_patch_mapped', () => {
+    expect(V13_TROUBLE_PRODUCT_SWAPS).toEqual([]);
     for (const spec of Object.values(migration.ROWS)) expect(spec.gates.trigger).not.toBe('active_large_patch_mapped');
   });
 

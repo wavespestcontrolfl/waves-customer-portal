@@ -120,7 +120,7 @@ describe('weeklyInputsForCustomer', () => {
 describe('loadSetupAskHistory', () => {
   function fakeConn(result, calls) {
     const q = {};
-    ['where', 'whereIn', 'whereNotNull', 'whereNot', 'count', 'max'].forEach((m) => { q[m] = jest.fn((...a) => { calls.push([m, ...a]); return q; }); });
+    ['where', 'whereIn', 'whereNotNull', 'whereNot', 'whereRaw', 'count', 'max'].forEach((m) => { q[m] = jest.fn((...a) => { calls.push([m, ...a]); return q; }); });
     q.first = jest.fn(() => (result instanceof Error ? Promise.reject(result) : Promise.resolve(result)));
     return jest.fn(() => q);
   }
@@ -133,6 +133,7 @@ describe('loadSetupAskHistory', () => {
     expect(calls).toContainEqual(['whereIn', 'template_key', [TEMPLATE_SETUP_SCHEDULE, TEMPLATE_SETUP_SYSTEM]]);
     expect(calls).toContainEqual(['whereNotNull', 'sent_at']);
     expect(calls).toContainEqual(['whereNot', 'trigger_event_id', 'irrigation.weekly:c1:2026-10-25']);
+    expect(calls).toContainEqual(['whereRaw', "COALESCE(trigger_event_id, '') NOT LIKE '%:contact:%'"]);
   });
   test('a read error returns null (the ask stays)', async () => {
     const h = await loadSetupAskHistory({ customerId: 'c1', weekEnding: '2026-10-25', conn: fakeConn(new Error('boom'), []) });

@@ -129,10 +129,10 @@ describe('the gate', () => {
       expect((await build(ST_AUG_ESTIMATE)).meta.contentLibraryVersion).toBe('seed-v1');
     });
     await withGates(V13_ON, async () => {
-      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-4');
+      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-5');
       expect(outline.CONTENT_LIBRARY_VERSION).toBe('seed-v1');
       const result = await build(ST_AUG_ESTIMATE);
-      expect(result.meta.contentLibraryVersion).toBe('lawn-v13-visual-4');
+      expect(result.meta.contentLibraryVersion).toBe('lawn-v13-visual-5');
       expect(result.meta.protocolVersion).toBe('lawn-v13');
     });
   });
@@ -251,7 +251,7 @@ describe('regenerating an older outline', () => {
       expect(outline.regenerationTurfType(pickedPacket)).toBe('zoysia');
       const regenerated = await build(ST_AUG_ESTIMATE, { month: 10, turfType: outline.regenerationTurfType(guessedPacket) });
       expect(regenerated.meta.turf.turfType).toBe('st_augustine');
-      expect(regenerated.meta.contentLibraryVersion).toBe('lawn-v13-visual-4');
+      expect(regenerated.meta.contentLibraryVersion).toBe('lawn-v13-visual-5');
     });
   });
 });
@@ -301,16 +301,18 @@ describe('the sections', () => {
       const { visual } = section(await build(ST_AUG_ESTIMATE, { month: 10 }), 'program_year');
       const byMonth = Object.fromEntries(visual.months.map((m) => [m.label, m]));
       expect(visual.months.map((m) => m.label)).toEqual(MONTH_ABBR);
-      expect(byMonth.Jan).toMatchObject({ main: ['barrier', 'micros'], asNeeded: ['disease', 'weeds'], limited: false });
+      expect(byMonth.Jan).toMatchObject({ main: ['micros'], asNeeded: ['disease', 'weeds'], limited: false });
       // Owner 2026-11-01 (fungus prevention): February carries the Velista large patch spring pass, so disease may be added (after the weed line, in recipe order).
       expect(byMonth.Feb).toMatchObject({ main: ['feeding'], asNeeded: ['weeds', 'disease'] });
       // The 9x April bag (pre-emergent with fertilizer) is a plan-size variant: drawn as may-be-added.
       expect(byMonth.Apr.main).toEqual(['feeding']);
       expect(byMonth.Apr.asNeeded).toEqual(expect.arrayContaining(['barrier', 'disease', 'insects']));
-      expect(byMonth.May).toMatchObject({ main: ['inspection'] });
+      expect(byMonth.May).toMatchObject({ main: ['feeding'] });
       expect(byMonth.May.asNeeded).toContain('insects');
       expect(byMonth.Jul).toMatchObject({ main: ['inspection'], limited: true });
       expect(byMonth.Oct.main).toEqual(['feeding', 'barrier']);
+      expect(byMonth.Nov.main).toEqual(['micros']);
+      expect(byMonth.Dec.main).toEqual(['micros']);
       expect(visual.months.filter((m) => m.limited).map((m) => m.label)).toEqual(['Jun', 'Jul', 'Aug', 'Sep']);
       expect(visual.limitLabel).toBe('Local summer limits on nitrogen and phosphorus');
       for (const m of visual.months) {
@@ -320,11 +322,11 @@ describe('the sections', () => {
     });
   });
 
-  test('May presents scouting as the main step and insect treatment only after evidence', async () => {
+  test('May presents the pre-summer slow-release feeding as main and insect treatment only after evidence', async () => {
     await withGates(V13_ON, async () => {
       const result = await build(ST_AUG_ESTIMATE, { month: 5 });
       const may = monthOf(result, 5);
-      expect(may.main).toEqual(['inspection']);
+      expect(may.main).toEqual(['feeding']);
       expect(may.asNeeded).toContain('insects');
       const insectCard = result.content.treatmentCategories.find((item) => item.key === 'insects');
       expect(insectCard.reason).toContain('only as needed after current evidence is recorded');

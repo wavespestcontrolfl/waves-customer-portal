@@ -1,0 +1,256 @@
+// @vitest-environment jsdom
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { computeTechInlineReminders, interleaveWithReminders, selectInlineReminders } from './inlineReminders';
+import CalendarRemindersStrip from './CalendarRemindersStrip';
+import RouteListDay from './RouteListDay';
+import MobileDispatchList from './MobileDispatchList';
+import TimeGridDay from './TimeGridDay';
+import TechFieldHome from '../../pages/tech/TechFieldHome';
+
+const TECH_1 = { id: 'tech-1', name: 'Alex Field', rostered: true };
+
+const REMINDER_TIMED = {
+  id: 'rem-timed',
+  kind: 'drive_by',
+  title: 'Pick up check - Sample Home',
+  notes: 'Envelope by front door',
+  reminderDate: '2026-12-09',
+  reminderTime: '08:30',
+  address: '100 Oak St, Bradenton, FL 34211',
+  assignedToId: 'tech-1',
+  assignedToName: 'Alex Field',
+  createdById: 'tech-1',
+  createdByName: 'Alex Field',
+  status: 'active',
+};
+
+const REMINDER_UNTIMED_DRIVE_BY = {
+  ...REMINDER_TIMED,
+  id: 'rem-nearby',
+  title: 'Drop off trap - Same ZIP',
+  reminderTime: null,
+  address: '200 Pine Ave, Bradenton, FL 34211',
+};
+
+const REMINDER_UNTIMED_NOTE = {
+  ...REMINDER_TIMED,
+  id: 'rem-note',
+  kind: 'reminder',
+  title: 'Restock bait stations',
+  reminderTime: null,
+  address: null,
+};
+
+const SERVICES = [
+  {
+    id: 'svc-1',
+    technicianId: 'tech-1',
+    customerName: 'Stop One',
+    address: '101 Oak St, Bradenton, FL 34211',
+    serviceType: 'Quarterly Pest Control Service',
+    status: 'confirmed',
+    windowStart: '08:00:00',
+    windowEnd: '09:00:00',
+  },
+  {
+    id: 'svc-2',
+    technicianId: 'tech-1',
+    customerName: 'Stop Two',
+    address: '405 Maple Rd, Sarasota, FL 34240',
+    serviceType: 'Quarterly Pest Control Service',
+    status: 'confirmed',
+    windowStart: '09:00:00',
+    windowEnd: '10:00:00',
+  },
+];
+
+describe('inlineReminders model', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('places timed drive-bys between stops and keeps untimed general reminders in the top strip', () => {
+    const items = [
+      { id: 's1', minutes: 480, address: '101 Oak St, Bradenton, FL 34211' },
+      { id: 's2', minutes: 540, address: '405 Maple Rd, Sarasota, FL 34240' },
+    ];
+    const { inline, inlineIds } = selectInlineReminders(
+      [REMINDER_TIMED, REMINDER_UNTIMED_DRIVE_BY, REMINDER_UNTIMED_NOTE],
+      {
+        date: '2026-12-09',
+        items,
+        getItemMinutes: (x) => x.minutes,
+        getItemAddress: (x) => x.address,
+      },
+    );
+    expect(inlineIds.has('rem-timed')).toBe(true);
+    expect(inlineIds.has('rem-nearby')).toBe(true);
+    expect(inlineIds.has('rem-note')).toBe(false);
+
+    const interleaved = interleaveWithReminders(items, inline, (x) => x.minutes);
+    expect(interleaved.map((e) => (e.type === 'item' ? `${e.item.id}#${e.index + 1}` : e.reminder.id))).toEqual([
+      's1#1',
+      'rem-nearby',
+      'rem-timed',
+      's2#2',
+    ]);
+  });
+
+  it('keeps untimed drive-bys, late >=20:00 items, and hidden-tech items out of TimeGrid inlineIds', () => {
+    const late = { ...REMINDER_TIMED, id: 'rem-late', reminderTime: '20:30' };
+    const otherTech = { ...REMINDER_TIMED, id: 'rem-other', assignedToId: 'tech-99' };
+    const { inlineIds } = selectInlineReminders(
+      [REMINDER_TIMED, REMINDER_UNTIMED_DRIVE_BY, late, otherTech],
+      {
+        date: '2026-12-09',
+        requireTime: true,
+        visibleTechIds: new Set(['tech-1']),
+        maxMinutes: 20 * 60,
+      },
+    );
+    expect([...inlineIds]).toEqual(['rem-timed']);
+  });
+});
+
+describe('Inline reminder rendering across schedule views', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('hides inlined active reminders from CalendarRemindersStrip when hideWhenEmpty is set', async () => {
+    const request = vi.fn().mockResolvedValue({ reminders: [REMINDER_TIMED] });
+    const onRemindersChange = vi.fn();
+    const { container } = render(
+      <CalendarRemindersStrip
+        date="2026-12-09"
+        isAdmin
+        hideWhenEmpty
+        allowCreate={false}
+        inlineIds={new Set(['rem-timed'])}
+        onRemindersChange={onRemindersChange}
+        request={request}
+      />,
+    );
+    await waitFor(() => expect(request).toHaveBeenCalled());
+    await waitFor(() => expect(onRemindersChange).toHaveBeenCalled());
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('interleaves timed drive-by inside RouteListDay without shifting stop numbers and fires Done', () => {
+    const onStatus = vi.fn();
+    render(
+      <RouteListDay
+        date="2026-12-09"
+        services={SERVICES}
+        technicians={[TECH_1]}
+        reminders={[REMINDER_TIMED]}
+        onReminderStatusChange={onStatus}
+      />,
+    );
+    const numbers = screen.getAllByTestId('stop-number').map((el) => el.textContent);
+    expect(numbers).toEqual(['1', '2']);
+    expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
+    expect(screen.getByText('No close-out')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Done/i }));
+    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
+  });
+
+  it('renders timed drive-by inline in MobileDispatchList day view with assignee name', () => {
+    const onStatus = vi.fn();
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-12-09"
+        services={SERVICES}
+        technicians={[TECH_1]}
+        reminders={[REMINDER_TIMED]}
+        onReminderStatusChange={onStatus}
+      />,
+    );
+    expect(screen.getByTestId('inline-reminder-row')).toBeInTheDocument();
+    expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
+    expect(screen.getByText('For Alex Field')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Done/i }));
+    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
+  });
+
+  it('renders timed drive-by inline in TimeGridDay tech column', () => {
+    const onStatus = vi.fn();
+    render(
+      <TimeGridDay
+        date="2026-12-09"
+        services={SERVICES}
+        technicians={[TECH_1]}
+        reminders={[REMINDER_TIMED]}
+        onReminderStatusChange={onStatus}
+      />,
+    );
+    expect(screen.getByTestId('inline-reminder-block')).toBeInTheDocument();
+    expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Mark Pick up check - Sample Home done/i }));
+    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
+  });
+
+  it('renders timed drive-by inline in TechFieldHome Your route list', () => {
+    const onStatus = vi.fn();
+    const stops = [
+      { key: 's1', primary: { id: 'svc-1', customerName: 'Stop One', address: '101 Oak St, Bradenton, FL 34211', windowStart: '08:00', windowEnd: '09:00', status: 'confirmed' }, services: [{ id: 'svc-1', status: 'confirmed' }] },
+      { key: 's2', primary: { id: 'svc-2', customerName: 'Stop Two', address: '405 Maple Rd, Sarasota, FL 34240', windowStart: '09:00', windowEnd: '10:00', status: 'confirmed' }, services: [{ id: 'svc-2', status: 'confirmed' }] },
+    ];
+    render(
+      <TechFieldHome
+        section="today"
+        stops={stops}
+        inlineReminders={[{ ...REMINDER_TIMED, sortMinutes: 510, placement: 'time' }]}
+        onReminderStatusChange={onStatus}
+        nextStop={stops[0]}
+        loading={false}
+        error={null}
+        onRetry={() => {}}
+        onOpen={() => {}}
+        busy={false}
+        tools={[]}
+      />,
+    );
+    expect(screen.getByTestId('tech-inline-reminder')).toBeInTheDocument();
+    expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Done/i }));
+    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
+  });
+
+  it('orders TechFieldHome inline reminders by plannedArrivalMin and keeps reminders in strip when route cannot render', () => {
+    const rem0930 = { ...REMINDER_TIMED, id: 'rem-930', reminderTime: '09:30', title: '930 Drive-by', sortMinutes: 570, placement: 'time' };
+    const stops = [
+      { key: 's1', primary: { id: 'svc-1', customerName: 'Booked Nine Planned Late', address: '101 Oak St, Bradenton, FL 34211', windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: 590, status: 'confirmed' }, services: [{ id: 'svc-1', windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: 590, status: 'confirmed' }] },
+    ];
+    const { container } = render(
+      <TechFieldHome
+        section="today"
+        stops={stops}
+        inlineReminders={[rem0930]}
+        nextStop={stops[0]}
+        loading={false}
+        error={null}
+        onRetry={() => {}}
+        onOpen={() => {}}
+        busy={false}
+        tools={[]}
+      />,
+    );
+    const routeText = container.querySelector('.tf-route')?.textContent || '';
+    expect(routeText.indexOf('930 Drive-by')).toBeLessThan(routeText.indexOf('Booked Nine Planned Late'));
+
+    const fallback = computeTechInlineReminders({
+      active: [REMINDER_TIMED],
+      date: '2026-12-09',
+      stops: [],
+      staff: { id: 'tech-1' },
+      error: 'Schedule unavailable',
+    });
+    expect(fallback.inline).toEqual([]);
+    expect(fallback.inlineIds.size).toBe(0);
+  });
+});

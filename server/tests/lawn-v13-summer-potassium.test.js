@@ -76,33 +76,30 @@ describe('summer potassium: the recipe and the catalog spec', () => {
     expect(facts.wateringRule).toMatchObject({ mode: 'none' });
   });
 
-  test('every track: August and September list the product on its own line after Nutra-TECH', () => {
+  test('every track: August and September retired liquid potassium acetate and run label-rate Nutra-TECH 6 fl oz alone (legal in North Port)', () => {
     for (const grass of Object.keys(v13Recipe)) {
       for (const month of ['Aug', 'Sep']) {
         const lines = visit(grass, month).primary.split('\n');
-        expect(lines).toEqual([`${NUTRA} — 12 fl oz per 1,000 sq ft, hose`, migration.LINE]);
+        expect(lines).toEqual([`${NUTRA} — 6 fl oz per 1,000 sq ft, hose`]);
         expect(engine.parseVisitNutrientTargets(visit(grass, month).notes).targetNPer1000).toBe(0);
         expect(visit(grass, month).notes).toMatch(/^N rate: 0 lb N\./);
         expect(visit(grass, month).notes).toMatch(/No N or P from June 1 through September 30\./);
-        expect(visit(grass, month).notes).toContain(P.visitSkip);
-        expect(visit(grass, month).notes).toContain('North Port: skip the Nutra-TECH micronutrients and the Nutra-TECH potassium on this visit until the city confirms.');
+        expect(visit(grass, month).notes).toContain('Legal in North Port (Ord. 2023-14 bans N and P only).');
         const parsed = engine.parseProtocolLines(visit(grass, month).primary, 'base', { exactName: true });
-        expect(parsed.map((line) => line.scope)).toEqual(['BROADCAST_FULL', 'BROADCAST_FULL']);
+        expect(parsed.map((line) => line.scope)).toEqual(['BROADCAST_FULL']);
       }
-      // No other visit lists it, and the 9x cadence variant (April only) is untouched.
-      for (const other of v13Recipe[grass].visits.filter((v) => !['Aug', 'Sep'].includes(v.month))) {
+      for (const other of v13Recipe[grass].visits) {
         expect(`${other.primary}\n${other.secondary}`).not.toContain(NAME);
       }
       expect(visitForCadence(visit(grass, 'Aug'), 9).visit).toBe(visit(grass, 'Aug'));
     }
   });
 
-  test('the track text is unchanged: "no Nutra-TECH" in North Port already covers both Nutra-TECH products', () => {
+  test('the track text reflects North Port Ord. 2023-14 (zero-N/P Nutra-TECH 6 fl oz legal in Jun/Aug/Sep)', () => {
     for (const grass of Object.keys(v13Recipe)) {
-      expect(v13Recipe[grass].notes.find((line) => line.startsWith('North Port: no Nutra-TECH'))).toMatch(/June, August and September visits until the city confirms\. The April Nutra-TECH pass stays\. The plan holds/);
-      expect(v13Recipe[grass].safety_rules.find((line) => line.startsWith('North Port: no Nutra-TECH'))).toBe('North Port: no Nutra-TECH June through September until the city confirms.');
-      // June has no potassium row, so its note keeps the short sentence.
-      expect(visit(grass, 'Jun').notes).toContain('North Port: skip Nutra-TECH on this visit until the city confirms.');
+      expect(v13Recipe[grass].notes.find((line) => line.startsWith('North Port:'))).toMatch(/Ord\. 2023-14.*Nutra-TECH at 6 fl oz/);
+      expect(v13Recipe[grass].safety_rules.find((line) => line.startsWith('North Port'))).toMatch(/Ord\. 2023-14.*Nutra-TECH at 6 fl oz/);
+      expect(visit(grass, 'Jun').notes).toContain('Legal in North Port (Ord. 2023-14 bans N and P only).');
       expect(visit(grass, 'Jun').primary).not.toContain(NAME);
     }
   });
@@ -142,10 +139,10 @@ describe('summer potassium: the recipe and the catalog spec', () => {
     // 4. The email division reads the recorded ingredient and the "0-0-" analysis: nutrition, the same family as K-Flow.
     const { classifyProduct: classifyForEmail } = require('../services/email-division/visit-products');
     expect(classifyForEmail({ name: NAME, active_ingredient: P.activeIngredient, category: 'fertilizer' })).toBe(classifyForEmail({ name: 'LESCO K-Flow 0-0-25 17% S Turfgrass Liquid Fertilizer', active_ingredient: 'Potassium', category: 'fertilizer' }));
-    // 5. The plan matches each recipe line to its own catalog row by exact name, whichever way the catalog is ordered.
+    // 5. The plan matches each line to its own catalog row by exact name, whichever way the catalog is ordered.
     const catalog = [{ id: 'a', name: T_AND_O, active: true }, { id: 'b', name: NAME, active: true }];
     for (const rows of [catalog, [...catalog].reverse()]) {
-      const lines = engine.parseProtocolLines(visit('bermuda', 'Aug').primary, 'base', { exactName: true });
+      const lines = engine.parseProtocolLines(`${T_AND_O} — 6 fl oz per 1,000 sq ft, hose\n${migration.LINE}`, 'base', { exactName: true });
       expect(lines.map((line) => engine.matchCatalogProduct(line, rows).name)).toEqual([T_AND_O, NAME]);
     }
   });

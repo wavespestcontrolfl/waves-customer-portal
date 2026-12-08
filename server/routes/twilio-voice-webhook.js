@@ -8,6 +8,7 @@ const { ringTargetForLine } = require('../services/tech-line');
 const conferencePath = require('../services/call-conference-path');
 const callHold = require('../services/call-hold');
 const holdScript = require('../services/call-hold-script');
+const { staffForwardInternalCallerId, createInternalForwardGuards } = require('../services/staff-forward-caller-id');
 const twilio = require('twilio');
 const VoiceResponse = twilio.twiml.VoiceResponse;
 const { alertTwilioFailure, isFailureStatus } = require('../services/twilio-failure-alerts');
@@ -191,14 +192,17 @@ function appendStaffRingDial(twiml, forwardNumbers, ringTimeoutSec, { language =
   const params = [];
   if (stage) params.push(`stage=${stage}`);
   if (/^es/i.test(String(language || ''))) params.push('lang=es');
-  const dial = twiml.dial({
+  const dialOpts = {
     record: 'record-from-answer-dual',
     recordingStatusCallback: '/api/webhooks/twilio/recording-status',
     recordingStatusCallbackEvent: 'completed',
     timeout: ringTimeoutSec,
     action: `/api/webhooks/twilio/call-complete${params.length ? `?${params.join('&')}` : ''}`,
     answerOnBridge: true,
-  });
+  };
+  const forwardCallerId = staffForwardInternalCallerId();
+  if (forwardCallerId) dialOpts.callerId = forwardCallerId;
+  const dial = twiml.dial(dialOpts);
   for (const number of forwardNumbers) {
     dial.number({
       url: '/api/webhooks/twilio/inbound-forward-screen',
@@ -1414,6 +1418,19 @@ function appendAgentHandoff(twiml, config, opts = {}) {
   else dial.number(endpoint);
   return true;
 }
+
+const internalForwardGuards = createInternalForwardGuards({ db, VoiceResponse, sayVoice: SAY_VOICE, maskSid });
+const { rejectedInternalForwardSids } = internalForwardGuards;
+
+function rejectInternalForwardCallback(req, res, next) {
+  return internalForwardGuards.rejectInternalForwardCallback(req, res, next);
+}
+
+function skipInternalForwardCallbackStatus(req, res, next) {
+  return internalForwardGuards.skipInternalForwardCallbackStatus(req, res, next);
+}
+
+router.use('/voice', rejectInternalForwardCallback);
 
 // =========================================================================
 // POST /api/webhooks/twilio/voice — Inbound voice call webhook
@@ -4607,6 +4624,8 @@ function settleTechVoiceStatus(req) {
     .catch((err) => logger.warn(`[tech-voice] settle failed for ${maskSid(CallSid)} (${String(err?.code || err?.name || 'error')})`));
 }
 
+router.use('/call-status', skipInternalForwardCallbackStatus);
+
 router.post('/call-status', async (req, res) => {
   try {
     const { CallSid, CallStatus, CallDuration, From, To, Direction } = req.body;
@@ -4858,7 +4877,7 @@ router.post('/conference-enter', async (req, res) => {
       wavesLine: toE164(To),
       callToken: req.body?.CallToken || stashedToken,
     });
-    if (!placed.length) {
+    if (!placed.length && !placed.ambiguous) {
       await conferencePath.updateState(CallSid, [[['fallback'], 'classic_ring']]).catch(() => {});
       throw Object.assign(new Error('no leg'), { code: 'no_leg_placed' });
     }
@@ -5370,6 +5389,9 @@ router._test = {
   screenCandidate,
   connectingAnnouncement,
   appendStaffRingDial,
+  rejectInternalForwardCallback,
+  skipInternalForwardCallbackStatus,
+  rejectedInternalForwardSids,
   appendMainStaffRing,
   appendForwardScreen,
   appendCallerConference,

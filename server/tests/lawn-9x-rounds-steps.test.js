@@ -91,25 +91,24 @@ describe('the round -> step map', () => {
 
 // ── The recipe ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 describe('the v13 recipe carries the rounds-only February variant', () => {
-  const VARIANT_PRIMARY = 'LESCO 24-0-11 with PolyPlus OPTI — 4.17 lb per 1,000 sq ft (1.0 lb N), spreader';
+  const VARIANT_PRIMARY = 'LESCO 24-0-11 with PolyPlus OPTI — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader';
 
-  test.each(TRACKS)('%s: the February step has roundVariants.lawn_rounds_9 (24-0-11, 4.17 lb, 1.0 lb N)', (track) => {
+  test.each(TRACKS)('%s: the February step has roundVariants.lawn_rounds_9 (24-0-11, 3.1 lb, 0.75 lb N)', (track) => {
     const feb = stepOf(track, 2);
     const variant = feb.roundVariants.lawn_rounds_9;
     expect(variant.primary).toBe(VARIANT_PRIMARY);
-    expect(variant.notes.startsWith('N rate: 1.0 lb N.')).toBe(true);
+    expect(variant.notes.startsWith('N rate: 0.75 lb N.')).toBe(true);
     // The step's other notes ride along (spreader visit, green-up spots, fertilizer safety).
     expect(variant.notes).toContain('Spreader visit. Weed spots stay light while the lawn greens up. Fertilizer safety:');
-    expect(engine.parseVisitNutrientTargets(variant.notes).targetNPer1000).toBe(1);
+    expect(engine.parseVisitNutrientTargets(variant.notes).targetNPer1000).toBe(0.75);
   });
 
-  test.each(TRACKS)('%s: the February step itself and April\'s 9x variant are unchanged (12x and legacy 9x keep 0.75 lb N)', (track) => {
+  test.each(TRACKS)('%s: the February step itself is 0.5 lb N (light early-Feb color) and April\'s 9x variant stays 0.5 lb N', (track) => {
     const feb = stepOf(track, 2);
-    expect(feb.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader');
-    expect(engine.parseVisitNutrientTargets(feb.notes).targetNPer1000).toBe(0.75);
+    expect(feb.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 2.1 lb per 1,000 sq ft (0.5 lb N), spreader');
+    expect(engine.parseVisitNutrientTargets(feb.notes).targetNPer1000).toBe(0.5);
     expect(Object.keys(stepOf(track, 4).cadenceVariants)).toEqual(['9']);
     expect(stepOf(track, 4).cadenceVariants['9'].primary).toContain('2.78 lb per 1,000 sq ft (0.5 lb N)');
-    // No other step carries a rounds variant, and August and September are untouched by this change.
     expect(v13[track].visits.filter((v) => v.roundVariants).map((v) => v.month)).toEqual(['Feb']);
   });
 
@@ -147,12 +146,12 @@ describe('visitForPlan gives each round its step', () => {
     expect(engine.parseVisitNutrientTargets(visit.notes).targetNPer1000).toBe(0.5);
   });
 
-  test('round 3 is February\'s 24-0-11 at the rounds rate: 4.17 lb, 1.0 lb N', async () => {
+  test('round 3 is February\'s 24-0-11 at the rounds rate: 3.1 lb, 0.75 lb N', async () => {
     const { visit, branch } = await forRound('2027-03-20');
     expect(branch).toBe('lawn_rounds_9');
-    expect(visit.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 4.17 lb per 1,000 sq ft (1.0 lb N), spreader');
-    expect(visit.notes.startsWith('N rate: 1.0 lb N.')).toBe(true);
-    expect(engine.parseVisitNutrientTargets(visit.notes).targetNPer1000).toBe(1);
+    expect(visit.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader');
+    expect(visit.notes.startsWith('N rate: 0.75 lb N.')).toBe(true);
+    expect(engine.parseVisitNutrientTargets(visit.notes).targetNPer1000).toBe(0.75);
   });
 
   test('rounds 6 and 7 are the August and September steps as written (potassium included); a July visit has July\'s as-needed lines', async () => {
@@ -186,12 +185,12 @@ describe('visitForPlan gives each round its step', () => {
     for (const track of TRACKS) expect((await forRound('2027-03-01', track)).visit.primary).toContain('2.78 lb per 1,000 sq ft (0.5 lb N)');
   });
 
-  test('a 12x visit and a legacy 9x visit (every_6_weeks, custom 42 days) keep the calendar month, the 0.75 lb N February bag and the April variant rules', async () => {
+  test('a 12x visit and a legacy 9x visit (every_6_weeks, custom 42 days) keep the calendar month, the 0.5 lb N February bag and the April variant rules', async () => {
     for (const [pattern, extra] of [['monthly', {}], ['every_6_weeks', {}], ['custom', { recurring_interval_days: 42 }], [null, {}]]) {
       const feb = await forRound('2027-02-10', 'st_augustine', pattern, extra);
       expect(feb.selected.month).toBe('Feb');
       expect(feb.visit).toBe(liveStep('st_augustine', 2));
-      expect(feb.visit.primary).toContain('3.1 lb per 1,000 sq ft (0.75 lb N)');
+      expect(feb.visit.primary).toContain('2.1 lb per 1,000 sq ft (0.5 lb N)');
       const mar = await forRound('2027-03-20', 'st_augustine', pattern, extra);
       expect(mar.visit).toBe(liveStep('st_augustine', 3));
     }
@@ -501,15 +500,15 @@ const lineNamesOf = (plan) => [...plan.protocol.base, ...plan.protocol.condition
 const itemFor = (plan, name) => [...plan.protocol.base, ...plan.protocol.conditional].find((item) => (item.product?.name || '') === name);
 
 describe('buildPlanForService on a rounds visit', () => {
-  test('round 3 (Mar 20): the 24-0-11 at 4.17 lb per 1,000 (1.0 lb N); the plan\'s window is February\'s', async () => {
+  test('round 3 (Mar 20): the 24-0-11 at 3.125 lb per 1,000 (0.75 lb N); the plan\'s window is February\'s', async () => {
     const plan = await planFor({ date: '2027-03-20' });
     expect(plan.propertyGate.blocks).toEqual([]);
     expect(plan.protocol.structured.window.key).toBe(WINDOW_KEYS[2]);
-    expect(plan.protocol.objective.startsWith('N rate: 1.0 lb N.')).toBe(true);
+    expect(plan.protocol.objective.startsWith('N rate: 0.75 lb N.')).toBe(true);
     const bag = plan.mixCalculator.items.find((item) => item.product?.name === NAMES.F24);
-    expect(bag.mix.ratePer1000).toBeCloseTo(4.17, 2);
-    expect(bag.mix.targetNPer1000).toBe(1);
-    expect(bag.mix.amount).toBeCloseTo(41.7, 1);
+    expect(bag.mix.ratePer1000).toBeCloseTo(3.125, 2);
+    expect(bag.mix.targetNPer1000).toBe(0.75);
+    expect(bag.mix.amount).toBeCloseTo(31.25, 1);
   });
 
   test('round 2 (Feb 10): Dimension 18-0-10 at 2.78 lb (0.5 lb N) from the April window', async () => {
@@ -520,13 +519,13 @@ describe('buildPlanForService on a rounds visit', () => {
     expect(bag.mix.targetNPer1000).toBe(0.5);
   });
 
-  test('round 6 (Jul 20) and round 7 (Sep 5): the August and September steps (Nutra-TECH and the potassium)', async () => {
+  test('round 6 (Jul 20) and round 7 (Sep 5): the August and September steps (label-rate Nutra-TECH alone; K-Acetate retired)', async () => {
     const six = await planFor({ date: '2027-07-20' });
     expect(six.protocol.structured.window.key).toBe(WINDOW_KEYS[8]);
-    expect(selectedNames(six)).toEqual([NAMES.NT, NAMES.K20]);
+    expect(selectedNames(six)).toEqual([NAMES.NT]);
     const seven = await planFor({ date: '2027-09-05' });
     expect(seven.protocol.structured.window.key).toBe(WINDOW_KEYS[9]);
-    expect(selectedNames(seven)).toEqual([NAMES.NT, NAMES.K20]);
+    expect(selectedNames(seven)).toEqual([NAMES.NT]);
   });
 
   test('round 3 on Mar 20 carries March\'s weed lines, round 2 on Mar 10 February\'s green-up Celsius alone', async () => {
@@ -640,13 +639,13 @@ describe('a 12x or legacy 9x visit is planned exactly as before', () => {
     ['12x monthly', 'monthly', null],
     ['legacy 9x every_6_weeks', 'every_6_weeks', null],
     ['legacy 9x custom 42 days', 'custom', 42],
-  ])('%s, Feb 10: the February window and the 0.75 lb N bag at 3.1 lb', async (_label, pattern, interval) => {
+  ])('%s, Feb 10: the February window and the 0.5 lb N bag at 2.08 lb', async (_label, pattern, interval) => {
     const plan = await planFor({ date: '2027-02-10', pattern, interval });
     expect(plan.protocol.structured.window.key).toBe(WINDOW_KEYS[2]);
-    expect(plan.protocol.objective.startsWith('N rate: 0.75 lb N.')).toBe(true);
+    expect(plan.protocol.objective.startsWith('N rate: 0.5 lb N.')).toBe(true);
     const bag = plan.mixCalculator.items.find((item) => item.product?.name === NAMES.F24);
-    expect(bag.mix.ratePer1000).toBeCloseTo(3.13, 2);
-    expect(bag.mix.targetNPer1000).toBe(0.75);
+    expect(bag.mix.ratePer1000).toBeCloseTo(2.083, 2);
+    expect(bag.mix.targetNPer1000).toBe(0.5);
     // February's weed lines: Celsius alone, from the same window.
     expect(lineNamesOf(plan).filter((n) => [NAMES.CEL, NAMES.CER, NAMES.NIS, NAMES.BLI].includes(n))).toEqual([NAMES.CEL]);
     expect(plan.closeout.customerRecapPreview).toMatch(/^Feb WaveGuard visit/);
