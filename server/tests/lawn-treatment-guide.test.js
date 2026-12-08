@@ -758,13 +758,13 @@ describe('resolveChinch: Arena, then bifenthrin, from the staged rows', () => {
     const withSuprado = [...ROWS(), staged(P_SUPRADO, 'Suprado Insecticide', 'chinch_nymph_hot_spot', 5)];
     limited([[P_ARENA, CAP], [P_TALAK, CAP]]);
 
-    // Default / adult-only in July: Suprado is NOT offered.
+    // Default / adult-only in April/July: Suprado is NOT offered, yet stays in rungIds so Fast Complete hides it from one-tap add-ons.
     const adultOnly = await resolveChinch({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, knex: fakeKnex(withSuprado) });
-    expect(adultOnly).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TALAK] });
+    expect(adultOnly).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TALAK, P_SUPRADO], blockedIds: [P_ARENA, P_TALAK] });
 
-    // Outside Apr-Oct (January) even with confirmedChinchNymphs: Suprado is NOT offered.
+    // Outside Apr-Oct (January) even with confirmedChinchNymphs: Suprado is NOT offered, and stays governed in rungIds.
     const winter = await resolveChinch({ svc: { ...svc, scheduled_date: '2027-01-15' }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
-    expect(winter).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TALAK] });
+    expect(winter).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TALAK, P_SUPRADO], blockedIds: [P_ARENA, P_TALAK] });
 
     // Apr-Oct with confirmed nymph activity once Arena + bifenthrin hit yearly caps: Suprado IS offered.
     const nymphHotSpot = await resolveChinch({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
@@ -780,19 +780,19 @@ describe('resolveChinch: Arena, then bifenthrin, from the staged rows', () => {
     const apr1Utc = await resolveChinch({ svc: { ...svc, scheduled_date: new Date('2027-04-01T00:00:00.000Z') }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
     expect(apr1Utc).toMatchObject({ productId: P_SUPRADO, name: 'Suprado Insecticide' });
     const nov1Utc = await resolveChinch({ svc: { ...svc, scheduled_date: new Date('2027-11-01T00:00:00.000Z') }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
-    expect(nov1Utc).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TALAK] });
+    expect(nov1Utc).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TALAK, P_SUPRADO] });
 
-    // Production lawn-fast-complete entry points derive and forward confirmedChinchNymphs.
+    // Production lawn-fast-complete entry points require explicit boolean confirmation (never free-text notes).
     const { confirmedChinchNymphsFrom, chinchOffer } = require('../services/lawn-fast-complete');
-    expect(confirmedChinchNymphsFrom({ assessment: { confirmed_by_tech: true, observations: 'Active chinch bug nymphs along sunny curb' } })).toBe(true);
-    expect(confirmedChinchNymphsFrom({ assessment: { confirmed_by_tech: false, observations: 'Active chinch bug nymphs' } })).toBe(false);
-    expect(confirmedChinchNymphsFrom({ tetrinoScout: { tetrinoTarget: 'chinch', tetrinoCurrentObservations: 'Nymphs spotted at declining edge' } })).toBe(true);
-    expect(confirmedChinchNymphsFrom({ tetrinoScout: { tetrinoTarget: 'chinch', tetrinoCurrentObservations: 'Adults only' } })).toBe(false);
+    expect(confirmedChinchNymphsFrom({ confirmedChinchNymphs: true })).toBe(true);
+    expect(confirmedChinchNymphsFrom({ assessment: { confirmed_by_tech: true, observations: 'No chinch nymphs found' } })).toBe(false);
+    expect(confirmedChinchNymphsFrom({ assessment: { confirmed_by_tech: true, observations: 'Chinch nymphs seen last month' } })).toBe(false);
+    expect(confirmedChinchNymphsFrom({ tetrinoScout: { tetrinoTarget: 'chinch', tetrinoCurrentObservations: 'Adults only; no nymphs' } })).toBe(false);
     const fastAddOns = [{ productId: P_SUPRADO, name: 'Suprado Insecticide' }];
-    const viaFastConfirmed = await chinchOffer({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, sheetAddOns: fastAddOns, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
-    expect(viaFastConfirmed).toMatchObject({ item: { productId: P_SUPRADO, name: 'Suprado Insecticide' } });
-    const viaFastDefault = await chinchOffer({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, sheetAddOns: fastAddOns, knex: fakeKnex(withSuprado) });
-    expect(viaFastDefault).toMatchObject({ item: null });
+    const viaFastConfirmed = await chinchOffer({ svc: { ...svc, scheduled_date: '2027-04-15' }, structured: STRUCTURED, sheetAddOns: fastAddOns, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
+    expect(viaFastConfirmed).toMatchObject({ item: { productId: P_SUPRADO, name: 'Suprado Insecticide' }, rungIds: [P_ARENA, P_TALAK, P_SUPRADO] });
+    const viaFastAdultOnly = await chinchOffer({ svc: { ...svc, scheduled_date: '2027-04-15' }, structured: STRUCTURED, sheetAddOns: fastAddOns, knex: fakeKnex(withSuprado) });
+    expect(viaFastAdultOnly).toMatchObject({ item: null, rungIds: [P_ARENA, P_TALAK, P_SUPRADO] });
   });
 
   // The rule table, PER RUNG. A rung is blocked (a typed limit that was read), unreadable (only a block with

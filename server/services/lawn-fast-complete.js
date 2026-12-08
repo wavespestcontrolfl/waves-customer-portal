@@ -592,12 +592,10 @@ async function loadWeedMix({ addOns, svc, plan, knex, readFailures }) {
 // month's own add-on when the plan holds the product, else built from the program's staged row
 // (an off-plan product the sheet records like any catalog product the technician adds), and only
 // while the plan is eligible for the visit (the same rule the add-ons are built behind).
-const CHINCH_NYMPH_RE = /\b(?:chinch[\s\S]{0,60}\bnymphs?|nymphs?[\s\S]{0,60}\bchinch)\b/i;
-
-function confirmedChinchNymphsFrom({ confirmedChinchNymphs, tetrinoScout, assessment } = {}) {
-  if (confirmedChinchNymphs === true) return true;
-  if (tetrinoScout?.tetrinoTarget === 'chinch' && /\bnymphs?\b/i.test(String(tetrinoScout.tetrinoCurrentObservations || ''))) return true;
-  return Boolean(assessment?.confirmed_by_tech === true && CHINCH_NYMPH_RE.test(String(assessment.observations || '')));
+// Explicit structured confirmation for this visit only (never regex-inferred from prose notes,
+// which can contain negated or historical mentions like "no chinch nymphs found").
+function confirmedChinchNymphsFrom({ confirmedChinchNymphs } = {}) {
+  return confirmedChinchNymphs === true;
 }
 
 async function loadChinch({ loaded, sheet, svc, knex, readFailures, confirmedChinchNymphs }) {
