@@ -3,6 +3,7 @@ import {
   MAX_FOLLOWUP_DAYS,
   MAX_PENDING_FOLLOWUPS,
   checkComposerText,
+  normalizeRestoredFollowups,
   parseDelayDaysInput,
   previewSendDayET,
 } from '../../lib/visit-followup-composer';
@@ -31,7 +32,12 @@ export function useVisitFollowUpComposerState() {
   const updateFollowup = (id, patch) => setFollowups((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const removeFollowup = (id) => setFollowups((prev) => prev.filter((r) => r.id !== id));
   const reset = () => { setReviewCustomNote(''); setReviewDelayDays(''); setFollowups([]); };
-  return { reviewCustomNote, setReviewCustomNote, reviewDelayDays, setReviewDelayDays, followups, addFollowup, updateFollowup, removeFollowup, reset };
+  const restore = (draft = {}) => {
+    setReviewCustomNote(typeof draft?.reviewCustomNote === 'string' ? draft.reviewCustomNote : '');
+    setReviewDelayDays(draft?.reviewDelayDays !== undefined && draft?.reviewDelayDays !== null ? String(draft.reviewDelayDays) : '');
+    setFollowups(normalizeRestoredFollowups(draft?.visitFollowups));
+  };
+  return { reviewCustomNote, setReviewCustomNote, reviewDelayDays, setReviewDelayDays, followups, addFollowup, updateFollowup, removeFollowup, reset, restore };
 }
 
 function DayQuickChips({ options, value, onSelect, disabled, ariaLabel }) {

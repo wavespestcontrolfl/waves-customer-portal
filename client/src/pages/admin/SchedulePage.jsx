@@ -3,7 +3,7 @@ import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarni
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
 import VisitFollowUpComposer, { useVisitFollowUpComposerState } from "../../components/tech/VisitFollowUpComposer";
-import { composerHasCustomReviewDays, composerMetaFrom, composerReplacesReviewTiming, visitComposerBodyFields, visitComposerProblem } from "../../lib/visit-followup-composer";
+import { composerHasCustomReviewDays, composerMetaFrom, composerReplacesReviewTiming, visitComposerBodyFields, visitComposerDraftPayload, visitComposerHasDraft, visitComposerProblem } from "../../lib/visit-followup-composer";
 import { TreatmentAddonsSection, treatmentAddonsFromService, useTreatmentAddonsCheck } from "../../components/tech/TreatmentAddonsCheck";
 import { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } from '@legacy-visit-money-submission';
 import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
@@ -12756,6 +12756,13 @@ export function CompletionPanel({
     try { return JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role === "admin"; }
     catch { return false; }
   })();
+  const composerOwnsReviewTiming = composerReplacesReviewTiming(panelIsAdmin ? visitComposerMeta : null);
+  useEffect(() => {
+    if (composerOwnsReviewTiming && (reviewTiming !== REVIEW_TIMING_DEFAULT || reviewCustomAt)) {
+      setReviewTiming(REVIEW_TIMING_DEFAULT);
+      setReviewCustomAt("");
+    }
+  }, [composerOwnsReviewTiming, reviewTiming, reviewCustomAt]);
   const backfillScheduledDate = String(
     service.scheduledDate || service.scheduled_date || service.date || "",
   ).split("T")[0];
@@ -15674,6 +15681,7 @@ export function CompletionPanel({
       oneTimeRecapOnly ||
       reviewTiming !== REVIEW_TIMING_DEFAULT ||
       reviewCustomAt.trim() ||
+      visitComposerHasDraft(visitComposer) ||
       JSON.stringify(treeShrubCloseout) !== JSON.stringify(defaultTreeShrubCloseout()) ||
       Object.keys(findingsValues).length ||
       typedActivityScore != null ||
@@ -15763,6 +15771,7 @@ export function CompletionPanel({
         clientPestRatingTouched: clientPestRatingSetByTechRef.current,
         reviewTiming,
         reviewCustomAt,
+        ...visitComposerDraftPayload(visitComposer),
         oneTimeRecapOnly,
         // The inspection-credit opt-out survives the detour too — a cleared
         // box restoring to the default-ON state would promise a credit the
@@ -15910,6 +15919,9 @@ export function CompletionPanel({
     clientPestRatingDefault,
     reviewTiming,
     reviewCustomAt,
+    visitComposer.reviewCustomNote,
+    visitComposer.reviewDelayDays,
+    visitComposer.followups,
     oneTimeRecapOnly,
     offerInspectionCredit,
     backfillCloseout,
@@ -16089,8 +16101,9 @@ export function CompletionPanel({
     } else if (draftRating != null && firstVisitGateRef.current !== false) {
       setClientPestRating(draftRating);
     }
-    setReviewTiming(normalizeReviewTiming(savedDraft.reviewTiming));
-    setReviewCustomAt(savedDraft.reviewCustomAt || "");
+    setReviewTiming(composerOwnsReviewTiming ? REVIEW_TIMING_DEFAULT : normalizeReviewTiming(savedDraft.reviewTiming));
+    setReviewCustomAt(composerOwnsReviewTiming ? "" : (savedDraft.reviewCustomAt || ""));
+    visitComposer.restore(savedDraft);
     // Bed bug hides the recap-only control (typed-era billing parity) — a
     // pre-migration draft must not restore the flag into invisible state
     // where the server's recap_only_not_allowed 409 becomes unclearable
@@ -18785,6 +18798,7 @@ export function CompletionPanel({
     if (
       !sideEffectsCommittedRef.current &&
       !oneTimeRecapOnly &&
+      !composerOwnsReviewTiming &&
       willReview &&
       reviewTiming === "custom"
     ) {
@@ -18982,9 +18996,9 @@ export function CompletionPanel({
           : (isInspectionVisit ? offerInspectionCredit : true),
         requestReview: oneTimeRecapOnly ? !reviewSuppressionReason : willReview,
         ...reviewOptOutFields({ firstAsk: reviewFirstAsk, willReview, reviewOptOutReason }),
-        reviewTiming: oneTimeRecapOnly ? "now" : reviewTiming,
-        reviewDelayMinutes: selectedReviewDelayMinutes,
-        reviewScheduledFor: oneTimeRecapOnly
+        reviewTiming: oneTimeRecapOnly ? "now" : (composerOwnsReviewTiming ? REVIEW_TIMING_DEFAULT : reviewTiming),
+        reviewDelayMinutes: composerOwnsReviewTiming ? undefined : selectedReviewDelayMinutes,
+        reviewScheduledFor: oneTimeRecapOnly || composerOwnsReviewTiming
           ? null
           : selectedReviewScheduledFor,
         ...visitComposerBodyFields({ composerMeta: panelIsAdmin ? visitComposerMeta : null, willReview, oneTimeRecapOnly, allowFollowups: !backfillQuietCloseout, ...visitComposer }),

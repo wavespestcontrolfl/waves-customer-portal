@@ -201,6 +201,36 @@ export function composerHasCustomReviewDays(meta, reviewDelayDays) {
   return composerReplacesReviewTiming(meta) && String(reviewDelayDays || '').trim() !== '';
 }
 
+export function visitComposerHasDraft(state) {
+  return Boolean(
+    String(state?.reviewCustomNote || '').trim()
+    || String(state?.reviewDelayDays ?? '').trim() !== ''
+    || (Array.isArray(state?.followups) && state.followups.length > 0),
+  );
+}
+
+export function visitComposerDraftPayload(state) {
+  const rows = Array.isArray(state?.followups) ? state.followups : [];
+  return {
+    reviewCustomNote: String(state?.reviewCustomNote || ''),
+    reviewDelayDays: String(state?.reviewDelayDays ?? ''),
+    visitFollowups: rows.map((r, i) => ({
+      id: String(r?.id || `fu-draft-${i}`),
+      delayDays: String(r?.delayDays ?? '7'),
+      text: String(r?.text || ''),
+    })),
+  };
+}
+
+export function normalizeRestoredFollowups(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, MAX_PENDING_FOLLOWUPS).map((r, i) => ({
+    id: String(r?.id || `fu-restored-${i}`),
+    delayDays: String(r?.delayDays ?? '7'),
+    text: String(r?.text || ''),
+  }));
+}
+
 export function wrapUpComposerSummary(view) {
   const meta = view?.composerMeta;
   if (!meta?.enabled) return [];

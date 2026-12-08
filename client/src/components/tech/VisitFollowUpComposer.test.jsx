@@ -9,10 +9,13 @@ import {
   composerMetaFrom,
   previewSendDayET,
   visitComposerBodyFields,
+  visitComposerDraftPayload,
+  visitComposerHasDraft,
   visitComposerProblem,
 } from '../../lib/visit-followup-composer';
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   localStorage.clear();
 });
@@ -60,6 +63,8 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
   });
 
   test('Anita K.: custom review middle line shows 1-part GSM-7 preview and wait-day schedule', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-07T15:00:00Z'));
     render(<ComposerHarness meta={ANITA_META} willReview />);
     const noteBox = screen.getByPlaceholderText(/Swept the spider webs/i);
     fireEvent.change(noteBox, { target: { value: 'Swept the spider webs around your lanai' } });
@@ -69,6 +74,21 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '3d' }));
     expect(screen.getByText(/Sends: Thu, Dec 10 · 10:00 AM ET/i)).toBeTruthy();
+  });
+
+  test('draft persistence helpers detect, serialize, and restore composer state', () => {
+    expect(visitComposerHasDraft({ reviewCustomNote: '', reviewDelayDays: '', followups: [] })).toBe(false);
+    const active = {
+      reviewCustomNote: 'Swept the spider webs around your lanai',
+      reviewDelayDays: '3',
+      followups: [{ id: 'fu-1', delayDays: '7', text: 'Checking on the mosquitoes.' }],
+    };
+    expect(visitComposerHasDraft(active)).toBe(true);
+    expect(visitComposerDraftPayload(active)).toEqual({
+      reviewCustomNote: 'Swept the spider webs around your lanai',
+      reviewDelayDays: '3',
+      visitFollowups: [{ id: 'fu-1', delayDays: '7', text: 'Checking on the mosquitoes.' }],
+    });
   });
 
   test('Charles B. (already reviewed): hides review card, still allows no-link follow-up up to cap of 2', () => {
