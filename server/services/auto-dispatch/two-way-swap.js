@@ -547,6 +547,13 @@ function buildSwapLegEval({ entry, measuredCurrent, targetSlot, partner, fromDat
     service, prefs, lockBoundary: run.lockBoundary, ctx, threshold,
   });
   const note = swapConstraintNote({ partner, fromDate, toDate, swap, road });
+  const routeMetrics = {
+    ...(built.routeMetrics || {}),
+    pair_saving_minutes: road.netSaving,
+    ...(road && road.roadSaving != null && Number.isFinite(Number(road.roadSaving))
+      ? { road: { source: road.roadSource || 'google', saving_minutes: Number(road.roadSaving), pair_combined: true } }
+      : {}),
+  };
   return {
     kind: 'move',
     improvement: built.improvement,
@@ -559,7 +566,7 @@ function buildSwapLegEval({ entry, measuredCurrent, targetSlot, partner, fromDat
       newPlacement: built.newPlacement,
       scores: built.scores,
       prefsSnapshot: prefs.raw_snapshot,
-      routeMetrics: built.routeMetrics,
+      routeMetrics,
       constraints: { ...built.constraints, ...note },
     },
   };
@@ -918,6 +925,7 @@ module.exports = {
   runTwoWaySwapPass,
   _internals: {
     buildTargetSlot,
+    buildSwapLegEval,
     canLegLandOnTarget,
     overlapsOtherStops,
     evaluateStraightLineSwap,

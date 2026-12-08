@@ -918,6 +918,44 @@ function kept(evaluation) {
   return found ? { rain_term: found } : {};
 }
 
+function resolveTodayEt(todayOrNow) {
+  if (typeof todayOrNow === 'string') return toDateStr(todayOrNow);
+  if (todayOrNow instanceof Date) return etDateString(todayOrNow);
+  return null;
+}
+
+function forecastWetScore(state, service, destDate, todayOrNow) {
+  if (!state || !(state.forecast instanceof Map) || !state.forecast.size) return null;
+  const todayStr = resolveTodayEt(todayOrNow);
+  const destStr = toDateStr(destDate);
+  if (!todayStr || !destStr) return null;
+  const lead = daysBetween(todayStr, destStr);
+  if (lead == null || lead < FIRST_LEAD_DAYS || lead > LAST_LEAD_DAYS) return null;
+  const area = areaOf(service);
+  const zoneMap = area ? state.forecast.get(area) : null;
+  const wet = zoneMap ? zoneMap.get(destStr) : null;
+  return wet == null ? null : wet * trustFor(lead);
+}
+
+/**
+ * Zero-API-call destination guard for secondary passes (e.g. full-day repack):
+ * returns true when `destDate` falls in the loaded 3-6 day NWS forecast window,
+ * is forecast-wet for the visit's zone (wetness * lead trust >= WET_SCORE),
+ * and the visit is outdoor/rain-sensitive. Fails closed (true) if the outdoor
+ * lookup throws on a confirmed wet day so repack cannot undo a rain move.
+ */
+async function isForecastWetDestination(state, service, destDate, todayOrNow = null) {
+  if (!service) return false;
+  const score = forecastWetScore(state, service, destDate, todayOrNow);
+  if (score == null || score < WET_SCORE) return false;
+  try {
+    return await isOutdoor(service);
+  } catch (err) {
+    logger.warn(`[auto-dispatch] rain destination outdoor check failed for ${service.id}: ${err.message}`);
+    return true;
+  }
+}
+
 /**
  * The run's summary, once at the end: one log line and one audit_log row
  * (auto_dispatch.rain_term_shadow or auto_dispatch.rain_term_live). Never
@@ -949,6 +987,6 @@ async function finish(state, run) {
 }
 
 module.exports = {
-  start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf,
+  start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf, isForecastWetDestination,
   _test: { drierOptions, dayReading, hasSameHouseDatePartner }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, REASONS,
 };

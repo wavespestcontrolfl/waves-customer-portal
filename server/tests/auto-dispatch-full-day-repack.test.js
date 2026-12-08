@@ -963,4 +963,96 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
       else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = saved;
     }
   });
+
+  test('passesDestDateFilters blocks forecast-wet destination for outdoor visits and allows dry/indoor', async () => {
+    const rainFit = require('../services/scheduling/rain-fit');
+    const blackoutDates = require('../services/scheduling/blackout-dates');
+    jest.spyOn(blackoutDates, 'isBlackoutDate').mockResolvedValue(false);
+    const planSpy = jest.spyOn(rainFit, 'bookingRainPlan');
+
+    const baseService = {
+      id: 'svc-rain-1',
+      customer_id: 'cust-rain-1',
+      technician_id: 't1',
+      scheduled_date: '2026-12-11',
+      window_start: '08:00:00',
+      service_type: 'Monthly Lawn Care Service',
+      customer_city: 'Bradenton',
+      customer_zip: '34202',
+    };
+    const entry = {
+      service: baseService,
+      prefs: {},
+      ctx: {
+        tierWindow: { dateFrom: '2026-12-10', dateTo: '2026-12-18' },
+        recentLeftDates: new Set(),
+      },
+    };
+    const wetForecast = new Map([['lakewood_ranch', new Map([['2026-12-11', 0.85], ['2026-12-12', 0.1]])]]);
+    const run = {
+      today: '2026-12-08',
+      nowDate: new Date('2026-12-08T09:10:00Z'),
+      config: {},
+      rainTerm: { forecast: wetForecast },
+    };
+    const env = { unavailableTechDays: new Set() };
+
+    // Wet destination (lead 3 days, wetness 0.85 * 1.0 >= 0.35) + outdoor visit -> rejected
+    planSpy.mockResolvedValue({ services: [{ name: 'Monthly Lawn Care Service' }] });
+    const wetOutdoor = await R.passesDestDateFilters({
+      entry, destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
+    });
+    expect(wetOutdoor).toBe(false);
+
+    // Same wet destination for indoor-only visit -> allowed
+    planSpy.mockResolvedValue({ services: [{ name: 'Bed Bug Treatment' }] });
+    const wetIndoor = await R.passesDestDateFilters({
+      entry: { ...entry, service: { ...baseService, service_type: 'Bed Bug Treatment' } },
+      destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
+    });
+    expect(wetIndoor).toBe(true);
+
+    // Dry destination (wetness 0.1 * 0.7 < 0.35) -> allowed without calling bookingRainPlan
+    planSpy.mockClear();
+    const dryDest = await R.passesDestDateFilters({
+      entry, destDate: '2026-12-12', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
+    });
+    expect(dryDest).toBe(true);
+    expect(planSpy).not.toHaveBeenCalled();
+  });
+
+  test('buildRepackEval records routeMetrics.road from live road check and omits it in shadow mode', () => {
+    const candidate = {
+      entry: {
+        service: { id: 'svc-r1', technician_id: 't1', scheduled_date: '2026-12-11', window_start: '08:00:00', auto_dispatch_change_count: 0 },
+        prefs: { raw_snapshot: null },
+        ctx: {},
+      },
+      origDate: '2026-12-11',
+      destDate: '2026-12-14',
+      targetSlot: { date: '2026-12-14', start_time: '12:00', technician_id: 't1', detour_minutes: 5, stops_that_day: 2, capability_level: 'qualified' },
+      originSaving: 30,
+      destAdded: 5,
+      netSaving: 25,
+      neighborMoves: [{ id: 'n1' }],
+      destWith: { stops: [{ id: 'svc-r1' }, { id: 'n1' }] },
+    };
+    const run = { config: { minScoreImprovement: 15, removeStabilityFloor: 20 }, lockBoundary: '2026-12-04' };
+    const helpers = {
+      buildPlacementAudit: () => ({
+        improvement: 10,
+        newPlacement: { date: '2026-12-14', window_start: '12:00' },
+        scores: {},
+        routeMetrics: { model: 'shared_v1', drive_saving_minutes: 25 },
+        constraints: {},
+      }),
+    };
+
+    const liveEval = R.buildRepackEval(candidate, { ok: true, savingMinutes: 29, source: 'google' }, run, helpers);
+    expect(liveEval.audit.routeMetrics.road).toEqual({ source: 'google', saving_minutes: 29 });
+    expect(liveEval.audit.routeMetrics.drive_saving_minutes).toBe(25);
+
+    const shadowEval = R.buildRepackEval(candidate, { ok: true, savingMinutes: 29, source: 'shadow' }, run, helpers);
+    expect(shadowEval.audit.routeMetrics.road).toBeUndefined();
+  });
 });
