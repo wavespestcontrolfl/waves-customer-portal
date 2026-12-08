@@ -2930,10 +2930,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     let result = await ReviewService.enrollPostService({ customerId: 'mt-1', serviceRecordId: 'sr-mt1', completedAt: new Date() });
-    expect(result.started).toBe(true);
-    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
 
     // MIDDLE visit: itself a child AND another child scheduled → nothing.
     mock = makeMock({
@@ -2961,7 +2960,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     result = await ReviewService.enrollPostService({ customerId: 'mt-3', serviceRecordId: 'sr-mt3', completedAt: new Date() });
     expect(result.started).toBe(true);
-    plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
+    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
     expect(plan).toHaveLength(3);
     expect(plan.map((s) => s.day)).toEqual([0, 4, 7]);
   });
@@ -2979,10 +2978,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     let result = await ReviewService.enrollPostService({ customerId: 'mt-4', serviceRecordId: 'sr-mt4', completedAt: new Date() });
-    expect(result.started).toBe(true);
-    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
 
     // Second roach visit 10 days later — prior completion exists → full cadence.
     const today = new Date().toISOString().slice(0, 10);
@@ -2997,7 +2995,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     result = await ReviewService.enrollPostService({ customerId: 'mt-5', serviceRecordId: 'sr-mt5', completedAt: new Date() });
     expect(result.started).toBe(true);
-    plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
+    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
     expect(plan).toHaveLength(3);
     // The series-final flag is persisted for the step runner's cap check.
     expect(mock.__state.rows.review_sequences[0].series_final).toBe(true);
@@ -3016,10 +3014,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     let result = await ReviewService.enrollPostService({ customerId: 'tr-1', serviceRecordId: 'sr-tr1', completedAt: new Date() });
-    expect(result.started).toBe(true);
-    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
 
     // Return check 20 days later, booked under its OWN catalog row
     // (rodent_trapping_followup, different service_id) — same-service
@@ -3038,7 +3035,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     result = await ReviewService.enrollPostService({ customerId: 'tr-2', serviceRecordId: 'sr-tr2', completedAt: new Date() });
     expect(result.started).toBe(true);
-    plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
+    let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
     expect(plan).toHaveLength(3);
     expect(mock.__state.rows.review_sequences[0].series_final).toBe(true);
 
@@ -3093,7 +3090,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ln-1', scheduledServiceId: 'ss-rt' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A prior program at ANOTHER property does not make this visit final.
     mock = makeMock({
@@ -3105,7 +3102,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'pp-1', scheduledServiceId: 'ss-pb' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // Deferred FIRST visit: a later COMPLETED check proves the series moved
     // past it → stand down; a merely BOOKED later check keeps the first ask.
@@ -3127,8 +3124,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'df-2', scheduledServiceId: 'ss-df2' });
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
   });
 
   test('mixed-linkage trapping programs, primary-premise equivalence, and the opener trace (codex #3243 r3)', async () => {
@@ -3222,7 +3218,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ad', scheduledServiceId: 'ad-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // Same-day setup + capture/removal: the 1:00pm removal sees the 9:00am
     // setup as its prior → series-final; the setup with the removal still
@@ -3240,8 +3236,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
     mock.__state.rows.scheduled_services.find((r) => r.id === 'sd-2').status = 'scheduled';
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'sd', scheduledServiceId: 'sd-1' });
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
   });
 
   test('canonical street keys, stamped-rental vs unstamped-legacy premises, and long-chain exemption (codex #3243 r6)', async () => {
@@ -3271,7 +3266,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'sr', scheduledServiceId: 'sr-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A ~160-day chain of adjacent checks reaches the opener's sequence.
     const chain = [];
@@ -3303,7 +3298,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'un', scheduledServiceId: 'un-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A premise-lookup failure suppresses the enrollment (plan_resolution_failed
     // path) instead of falling open to customer-wide history.
@@ -3371,7 +3366,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'rl2', scheduledServiceId: 'rl2-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
   });
 
   test('one-sided units, declared initial setups, and the vanished-opener race (codex #3243 r10)', async () => {
@@ -3392,7 +3387,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ou', scheduledServiceId: 'ou-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A declared 'Initial setup' never inherits an earlier program's
     // position, even inside the history window.
@@ -3406,8 +3401,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'di', serviceRecordId: 'sr-di' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // Vanished-opener race: the opener stops ITSELF between the proof and
     // the transactional stop — the final's cadence is still created.
@@ -3530,8 +3524,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'dl', serviceRecordId: 'sr-dl' });
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // A phone-booked stamp that omits the unit inherits the primary's unit:
     // it still priors the fully stamped visit at that unit.
@@ -3696,7 +3689,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'np2', scheduledServiceId: 'np2-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
   });
 
   test('r15: declared follow-ups honor out-of-window engagement, exclusion keeps its tight window, wildlife derives from trap_actions, unmatched premises inherit units', async () => {
@@ -3728,7 +3721,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ex', scheduledServiceId: 'ex-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // ③ Wildlife with a pure 'Trap installed' report is a declared initial
     // even with a prior program in the window.
@@ -3742,8 +3735,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'wi', serviceRecordId: 'sr-wi' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
-    expect(plan.plan[0].templateKey).toBe('first_treatment_ask');
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // ④ Two unmatched-rental visits where the earlier phone stamp omitted
     // the unit: the current visit's unit inherits onto it → one series.
@@ -3775,7 +3767,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'ws', serviceRecordId: 'sr-ws' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // ③ A rated ask from an OLDER program (behind the current program's
     // declared opener) does not suppress the current final cadence.
@@ -3815,7 +3807,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     const plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'p3', scheduledServiceId: 'p3-2' });
     expect(plan.seriesFinal).not.toBe(true);
-    expect(plan.plan).toHaveLength(1);
+    expect(plan.skip).toBe('multi_treatment_wait_final');
 
     // ② An exclusion program's return rides the generic followup SKU: the
     // walk borrows the nearest exclusion opener's tight window, so the
@@ -4343,10 +4335,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
     const result = await ReviewService.enrollPostService({ customerId: 'od-1', serviceRecordId: 'sr-od', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
   test('a forwarded short-template ask (review wording + /l/ short link) triggers the standdown', async () => {
@@ -4368,7 +4359,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     const mock = makeMock({
       customers: [{ id: 'dd-1', first_name: 'Kim', last_name: 'J', phone: '+19410000053', nearest_location_id: 'bradenton' }],
       service_records: [{ id: 'sr-dd', customer_id: 'dd-1', scheduled_service_id: 'ss-dd' }],
-      scheduled_services: [{ id: 'ss-dd', customer_id: 'dd-1', service_id: 'svc-roach', status: 'completed', scheduled_date: '2026-08-01', service_key: 'cockroach_control' }],
+      scheduled_services: [{ id: 'ss-dd', customer_id: 'dd-1', service_id: 'svc-pest', status: 'completed', scheduled_date: '2026-08-01', service_key: 'one_time_pest' }],
       // The visit-1 one-step sequence already ran to completion — its
       // cap-exempt ask is invisible to cap/cooldown, so only the per-record
       // dedupe stands between the paid-invoice re-enrollment and a
@@ -5799,10 +5790,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
     const result = await ReviewService.enrollPostService({ customerId: 'fs-1', serviceRecordId: 'sr-fs1', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
   test('an email-resolved first-treatment ask keeps its cap-exempt provenance (first_treatment_ask_email)', async () => {
@@ -6049,10 +6039,9 @@ describe('codex #3235 r9 — canonical liveness + late-booked follow-up', () => 
 
     const result = await ReviewService.enrollPostService({ customerId: 'rs-1', serviceRecordId: 'sr-rs1', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
   test('a follow-up booked AFTER enrollment reclassifies the still-unsent sequence at first send', async () => {
@@ -6078,12 +6067,12 @@ describe('codex #3235 r9 — canonical liveness + late-booked follow-up', () => 
 
     const out = await ReviewService.processReviewSequences();
 
-    expect(out.sent).toBe(1);
+    expect(out.sent).toBe(0);
+    expect(out.stopped).toBe(1);
     const seq = mock.__state.rows.review_sequences[0];
-    expect(JSON.parse(seq.plan)).toHaveLength(1);
-    expect(JSON.parse(seq.plan)[0].templateKey).toBe('first_treatment_ask');
-    const body = mockSendCustomerMessage.mock.calls[0][0].body;
-    expect(body).toMatch(/First visit done/);
+    expect(seq.status).toBe('stopped');
+    expect(seq.stop_reason).toBe('multi_treatment_wait_final');
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -6139,10 +6128,9 @@ describe('codex #3235 r10 — failure propagation, record-less dedupe, history a
 
     const result = await ReviewService.enrollPostService({ customerId: 'ha-1', serviceRecordId: 'sr-ha1', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 });
 
@@ -6183,10 +6171,9 @@ describe('codex #3235 r11 — completed descendants, package separation, long ch
 
     const result = await ReviewService.enrollPostService({ customerId: 'np-1', serviceRecordId: 'sr-np2', completedAt: new Date() });
 
-    expect(result.started).toBe(true);
-    const plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(1);
-    expect(plan[0].templateKey).toBe('first_treatment_ask');
+    expect(result.started).toBe(false);
+    expect(result.reason).toBe('multi_treatment_wait_final');
+    expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
   test('a 9-visit linked chain still reaches the root sequence for the exemption', async () => {
@@ -8967,10 +8954,10 @@ describe('resolveSequencePlanForEnrollment results-visit rule (GATE_REVIEW_ASK_R
       { id: 'mt-2', customer_id: 'mt', service_id: 'svc-mt-2', service_type: 'Lawn Care Program', status: 'scheduled', scheduled_date: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10), followup_source_service_id: 'mt-1', is_recurring: true, service_key: 'recurring_visit' },
     ];
     db.mockImplementation(makeMock({ scheduled_services: rows }));
-    expect((await resolve('mt', 'mt-1')).skip).toBe('results_not_yet');
-    // Gate off: the existing first-treatment plan is untouched.
+    expect((await resolve('mt', 'mt-1')).skip).toBe('multi_treatment_wait_final');
+    // Gate off: Visit 1 still waits for final treatment (owner 2026-12-04 ruling).
     mockGates.reviewAskResultsVisit = false;
-    expect((await resolve('mt', 'mt-1')).plan[0].templateKey).toBe('first_treatment_ask');
+    expect((await resolve('mt', 'mt-1')).skip).toBe('multi_treatment_wait_final');
   });
 
   test('the current visit counts only when its own treatment was performed', async () => {
