@@ -22,8 +22,9 @@ const {
 function makeTrx({ visit = null, customer = { address_line1: '100 Main St' }, existingPref = { id: 'pref-1' } } = {}) {
   const update = jest.fn().mockResolvedValue(1);
   const insert = jest.fn().mockResolvedValue(1);
+  const visitFirst = jest.fn().mockResolvedValue(visit);
   const trx = jest.fn((table) => {
-    if (table === 'scheduled_services') return { where: jest.fn(() => ({ first: jest.fn().mockResolvedValue(visit) })) };
+    if (table === 'scheduled_services') return { where: jest.fn(() => ({ first: visitFirst })) };
     if (table === 'customers') return { where: jest.fn(() => ({ first: jest.fn().mockResolvedValue(customer) })) };
     return {
       where: jest.fn(() => ({ first: jest.fn().mockResolvedValue(existingPref), update })),
@@ -32,6 +33,7 @@ function makeTrx({ visit = null, customer = { address_line1: '100 Main St' }, ex
   });
   trx.raw = jest.fn().mockResolvedValue({});
   trx._update = update;
+  trx._visitFirst = visitFirst;
   return trx;
 }
 
@@ -86,6 +88,17 @@ describe('tech-irrigation-capture', () => {
       checks: { irrigation_run_minutes: 20, irrigation_system_type: ['spray'] },
     });
     expect(res).toEqual({ ok: true, updated: ['irrigation_run_minutes', 'irrigation_system_type'] });
+    expect(trx._visitFirst).toHaveBeenCalledWith(
+      'id',
+      'customer_id',
+      'property_id',
+      'source_estimate_id',
+      'service_address_line1',
+      'service_address_line2',
+      'service_address_city',
+      'service_address_state',
+      'service_address_zip',
+    );
     expect(visitMatchesPrimaryHomeForTechAccess).toHaveBeenCalledTimes(1);
     expect(trx._update).toHaveBeenCalledWith(expect.objectContaining({
       irrigation_system: true,

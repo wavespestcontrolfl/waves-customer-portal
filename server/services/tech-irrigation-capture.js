@@ -72,7 +72,17 @@ async function verifyVisitMatchesPrimaryHome(trx, customerId, serviceId) {
   if (!serviceId) return { ok: false, status: 400, error: 'serviceId is required' };
   const visit = await trx('scheduled_services')
     .where({ id: serviceId })
-    .first('id', 'customer_id', 'property_id', 'source_estimate_id', 'service_address', 'address_line1', 'address_line2', 'city', 'state', 'zip');
+    .first(
+      'id',
+      'customer_id',
+      'property_id',
+      'source_estimate_id',
+      'service_address_line1',
+      'service_address_line2',
+      'service_address_city',
+      'service_address_state',
+      'service_address_zip',
+    );
   if (!visit || String(visit.customer_id) !== String(customerId)) {
     return { ok: false, status: 404, error: 'Visit not found for this customer' };
   }
