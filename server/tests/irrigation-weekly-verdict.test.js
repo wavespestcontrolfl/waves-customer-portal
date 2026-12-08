@@ -8,9 +8,14 @@ const {
 } = require('../services/irrigation-weekly-verdict');
 const { waterSavedForDecision, waterSavedSentence } = require('../services/irrigation-water-saved');
 const migration = require('../models/migrations/20261208000500_upgrade_irrigation_weekly_templates');
+const finalizeMigration = require('../models/migrations/20261208001000_finalize_irrigation_weekly_templates');
 
 describe('irrigation-weekly-verdict & water-saved fixes', () => {
   const now = new Date('2026-12-07T12:00:00Z');
+  const oneDayPolicy = {
+    maxDaysPerWeek: 1,
+    allowedHours: [{ start: '00:01', end: '04:00' }],
+  };
 
   test('Bug 2 fix: clamps customer 3-day schedule runs to 1-day water order and adds mismatch note', () => {
     const block = waterSavedForDecision({
@@ -26,7 +31,7 @@ describe('irrigation-weekly-verdict & water-saved fixes', () => {
     expect(line).toContain('your portal lists 3 watering days, while the current water order allows 1 day a week');
   });
 
-  test('Bug 1 fix: aligns weekly_plan summary_line target with plan.targetInches when ET0 differs', () => {
+  test('Bug 1 fix: keeps last week arithmetic intact and labels this week target separately', () => {
     const decision = {
       shouldSend: true,
       templateKey: 'irrigation.weekly_plan',
@@ -38,11 +43,11 @@ describe('irrigation-weekly-verdict & water-saved fixes', () => {
       },
     };
     const out = applyWeeklyVerdictEnhancements(decision, { firstName: 'Pat' });
-    expect(out.payload.summary_line).toContain('needs about 0.5" this week');
-    expect(out.payload.summary_line).not.toContain('0.25"');
+    expect(out.payload.summary_line).toContain('0.25"');
+    expect(out.payload.summary_line).toContain("This week's target is 0.5\".");
   });
 
-  test('Gap 3 fix: unlocks 1-day order fallback when runMinutes + single turf head are saved without wateringDays', () => {
+  test('Gap 3 fix: unlocks 1-day order fallback and filters drip when runMinutes + single turf head are saved without wateringDays', () => {
     const enhanced = withOrderDayFallback({
       weekPlanEnabled: true,
       irrigationRunMinutes: 30,
@@ -53,8 +58,8 @@ describe('irrigation-weekly-verdict & water-saved fixes', () => {
       planWeekEnd: '2026-09-13',
     });
     expect(enhanced.wateringDays).toEqual(['Mon']);
+    expect(enhanced.irrigationSystemType).toEqual(['spray']);
 
-    // Mixed turf heads (spray + rotor) stay untouched
     const mixed = withOrderDayFallback({
       weekPlanEnabled: true,
       irrigationRunMinutes: 30,
@@ -67,43 +72,49 @@ describe('irrigation-weekly-verdict & water-saved fixes', () => {
     expect(mixed.wateringDays).toEqual([]);
   });
 
-  test('post-fertilizer and new-sod guards prevent "skip watering" on both weekly_plan and unscheduled templates', () => {
-    const planHold = {
-      shouldSend: true,
-      templateKey: 'irrigation.weekly_plan',
-      weekPlan: { action: 'hold', targetInches: 0.25 },
-      payload: { plan_subject: 'Skip your turf watering this week, Pat', plan_heading: 'Your lawn is set, Pat', week_plan: 'This week: skip your turf watering.' },
-    };
-    const guardedFert = applyWeeklyVerdictEnhancements(planHold, { firstName: 'Pat', recentWaterInVisit: true });
-    expect(guardedFert.payload.week_plan).not.toMatch(/skip your turf watering/i);
-    expect(guardedFert.payload.week_plan).toMatch(/recent Waves lawn visit/i);
+  test('post-fertilizer and new-sod guards disable persisted week-plan holds and emit guarded verdict', () => {
+    const fertArgs = withOrderDayFallback({ weekPlanEnabled: true, recentWaterInVisit: true });
+    expect(fertArgs.weekPlanEnabled).toBe(false);
 
-    const unschedSod = buildUnscheduledVerdict({ rainInches: 0.85, forecastRainInches: 0.2, targetInches: 0.25, grassLabel: 'St. Augustine', hasNewSod: true });
-    expect(unschedSod).toMatch(/new-sod watering schedule/i);
-    expect(unschedSod).not.toMatch(/skip your turf watering/i);
+    const sodArgs = withOrderDayFallback({ weekPlanEnabled: true, hasNewSod: true });
+    expect(sodArgs.weekPlanEnabled).toBe(false);
+
+    const fertVerdict = buildUnscheduledVerdict({ rainInches: 0.85, forecastRainInches: 0.2, targetInches: 0.25, grassLabel: 'St. Augustine', restriction: oneDayPolicy, recentWaterInVisit: true });
+    expect(fertVerdict).toMatch(/recent Waves lawn visit/i);
+    expect(fertVerdict).not.toMatch(/skip your turf watering/i);
+
+    const sodVerdict = buildUnscheduledVerdict({ rainInches: 0.85, forecastRainInches: 0.2, targetInches: 0.25, grassLabel: 'St. Augustine', restriction: oneDayPolicy, hasNewSod: true });
+    expect(sodVerdict).toMatch(/new-sod watering schedule/i);
+    expect(sodVerdict).not.toMatch(/skip your turf watering/i);
   });
 
-  test('unscheduled verdict gives wet-week skip + wilt escape hatch, or dry-week tuna-can 1/2-inch rule', () => {
-    const wet = buildUnscheduledVerdict({ rainInches: 0.71, forecastRainInches: 0.14, targetInches: 0.25, grassLabel: 'St. Augustine' });
+  test('unscheduled verdict checks restriction policy and avoids hardcoding hours when policy missing or prohibiting', () => {
+    expect(buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.1, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: null })).toBe('');
+
+    const prohibited = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.1, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: { maxDaysPerWeek: 0 } });
+    expect(prohibited).toMatch(/not permitted/i);
+
+    const wet = buildUnscheduledVerdict({ rainInches: 0.71, forecastRainInches: 0.14, targetInches: 0.25, grassLabel: 'St. Augustine', restriction: oneDayPolicy });
     expect(wet).toContain('This week: skip your turf watering.');
     expect(wet).toContain('If blades fold');
 
-    const dry = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.1, targetInches: 0.75, grassLabel: 'St. Augustine' });
-    expect(dry).toContain('This week: water once on your allowed day.');
-    expect(dry).toContain('run until it holds ½ inch');
+    const dry = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.1, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: oneDayPolicy });
+    expect(dry).toContain('This week: run one normal watering cycle on your allowed day.');
+    expect(dry).not.toMatch(/tuna can/i);
 
-    const rainyForecast = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.8, targetInches: 0.75, grassLabel: 'St. Augustine' });
+    const rainyForecast = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.8, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: oneDayPolicy });
     expect(rainyForecast).toContain('watch the rain first');
-    expect(rainyForecast).toContain('tuna can holds ½ inch');
+    expect(rainyForecast).toContain('run one normal watering cycle');
   });
 
-  test('customerHasActiveNewSod respects rooted date and 45-day establishment window', () => {
+  test('customerHasActiveNewSod uses Eastern calendar days (0..45) and respects rooted date', () => {
     expect(customerHasActiveNewSod({ sod_laid_on: '2026-11-20', sod_rooted_on: null }, now)).toBe(true);
     expect(customerHasActiveNewSod({ sod_laid_on: '2026-11-20', sod_rooted_on: '2026-12-01' }, now)).toBe(false);
     expect(customerHasActiveNewSod({ sod_laid_on: '2026-09-01', sod_rooted_on: null }, now)).toBe(false);
+    expect(customerHasActiveNewSod({ sod_laid_on: '2026-12-08', sod_rooted_on: null }, now)).toBe(false);
   });
 
-  test('template migration adds {{verdict_callout}} on unscheduled templates and trims 5-link blog dump to 1 link', () => {
+  test('template migrations add {{verdict_callout}}, trim blog dump to 1 link, and update custom text bodies', () => {
     const blocks = [
       { type: 'heading', content: 'Your weekly lawn water check-in, {{first_name}}' },
       { type: 'paragraph', content: '{{rain_sentence}} ...' },
@@ -120,5 +131,9 @@ describe('irrigation-weekly-verdict & water-saved fixes', () => {
     const blogLinks = updated.filter((b) => b.type === 'paragraph' && String(b.content).includes('wavespestcontrol.com'));
     expect(blogLinks).toHaveLength(1);
     expect(blogLinks[0].content).toContain('overwatering-lawn-vs-underwatering');
+
+    expect(finalizeMigration.__private.withTextBody('Custom body')).toBe('{{verdict_callout}}\n\nCustom body');
+    expect(finalizeMigration.__private.withTextBody('{{verdict_callout}}\n\nAlready has it')).toBe('{{verdict_callout}}\n\nAlready has it');
+    expect(finalizeMigration.__private.withTextBody(null)).toBeNull();
   });
 });
