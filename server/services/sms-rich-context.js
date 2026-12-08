@@ -426,7 +426,7 @@ function extractHolderFields(isSC, customerCtx, rawEstimates, emails, clock) {
   const bal = paymentSentences.find((s) => s.kind === 'balance');
   const eligibleCalls = (ctx.recentCalls || []).filter((r) => r && r.summary && !isIneligibleCall(r)).slice(0, 3);
   const crossChannelHoldTexts = [
-    ...eligibleCalls.map((r) => String(r.summary || '').trim()),
+    ...eligibleCalls.map((r) => ContextAggregator.redactAccessCodes(`${r.summary || ''} ${r.transcript || ''}`.trim())),
     ...(emails.rawInboundHoldTexts || []),
   ].filter(Boolean);
   return {

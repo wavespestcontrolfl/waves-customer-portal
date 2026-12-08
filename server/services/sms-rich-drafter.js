@@ -100,8 +100,10 @@ function resolveFullInboundForGuards(ctx) {
 function hasComplianceCopyViolation(text, ctx) {
   const fullInbound = resolveFullInboundForGuards(ctx);
   const asked = labelFactsLib.askedLabelKinds(fullInbound.length ? fullInbound : '');
-  return hasBannedCustomerCopy(text, { labelFactsText: (ctx && ctx.labelFactsText) || '', rainTimeGuard: true, asked })
-    || customerCopyViolations(text).length > 0;
+  const labelFactsText = (ctx && ctx.labelFactsText) || '';
+  const stripped = labelFactsLib.stripLabelSentences(text, labelFactsText);
+  return hasBannedCustomerCopy(text, { labelFactsText, rainTimeGuard: true, asked })
+    || customerCopyViolations(stripped).length > 0;
 }
 
 function validateRichSmsDraft(rawDraft, ctx = {}, opts = {}) {
@@ -202,9 +204,8 @@ async function handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, 
 
 async function maybeHandleRichAiDraft(req, res, next, { isTechnician }) {
   try {
-    const gates = require('../config/feature-gates');
     const body = req.body || {};
-    if (body.rich !== true || typeof gates.smsRichAiDraftLive !== 'function' || !gates.smsRichAiDraftLive()) return next();
+    if (body.rich !== true || !require('../config/feature-gates').smsRichAiDraftLive()) return next();
     const { customerPhone, lastMessage } = body;
     if (!customerPhone) return res.status(400).json({ error: 'customerPhone required' });
     return await handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, isTechnician });

@@ -3,9 +3,10 @@
 jest.mock('../services/sms-shadow-drafter', () => ({
   hasBannedCustomerCopy: jest.fn((t) => /\b(?:pet-?safe|epa-approved|30\s*minutes)\b/i.test(String(t || ''))),
 }));
-jest.mock('../services/sms-label-facts', () => ({
-  askedLabelKinds: jest.fn(() => []),
-}));
+jest.mock('../services/sms-label-facts', () => {
+  const actual = jest.requireActual('../services/sms-label-facts');
+  return { ...actual, askedLabelKinds: jest.fn(() => []) };
+});
 
 const {
   draftRichSmsReply,
@@ -81,8 +82,11 @@ describe('sms-rich-drafter', () => {
     expect(validateRichSmsDraft('Book at example.com today', ctx).violations).toContain('contains_url');
     expect(validateRichSmsDraft('Call us at (941) 318-7612', ctx).violations).toContain('foreign_phone');
     expect(validateRichSmsDraft('Our spray is pet-safe and dries in 30 minutes.', ctx).violations).toContain('banned_compliance_copy');
-    // Full customerCopyViolations rejects prohibited treatment terms ("poison", "infestation") and access-code text
+    // Full customerCopyViolations rejects prohibited treatment terms ("poison", "infestation") while preserving verbatim LABEL FACTS sentences
     expect(validateRichSmsDraft('We use poison to treat the infestation.', ctx).violations).toContain('banned_compliance_copy');
+    const labelSentence = 'For the products applied at your Jun 5 visit, the label says to keep people and pets off treated areas for 4 hours.';
+    const labelCtx = baseCtx({ labelFactsText: `LABEL FACTS:\n- ${labelSentence}` });
+    expect(validateRichSmsDraft(`Hi, this is Waves. ${labelSentence}`, labelCtx).ok).toBe(true);
     // UCS-2 character pushes 450 chars to 7 segments (>6 ceiling) even though <918 chars
     expect(validateRichSmsDraft(`${'a'.repeat(450)}★`, ctx).violations).toContain('too_long');
     // Draft-status estimate price ($37) MUST be rejected
@@ -96,11 +100,11 @@ describe('sms-rich-drafter', () => {
     // Verbatim canonical billing sentence IS allowed (and off-target invoice copy is rejected)
     expect(validateRichSmsDraft('Hi, this is Waves. Your account balance is $130.00.', billingCtx).ok).toBe(true);
     const offTargetCtx = baseCtx({
-      inboundText: 'Did invoice WPC-100 get paid?',
-      fullInboundTexts: ['Did invoice WPC-100 get paid?'],
-      paymentSentences: [{ kind: 'invoice_paid', text: 'Invoice WPC-200 for $130.00 is paid.' }],
+      inboundText: 'Did invoice WPC-2026-0100 get paid?',
+      fullInboundTexts: ['Did invoice WPC-2026-0100 get paid?'],
+      paymentSentences: [{ kind: 'invoice_paid', text: 'Invoice WPC-2026-0200 for $130.00 is paid.' }],
     });
-    expect(validateRichSmsDraft('Hi, this is Waves. Invoice WPC-200 for $130.00 is paid.', offTargetCtx).violations).toContain('ungrounded_dollar_amount');
+    expect(validateRichSmsDraft('Hi, this is Waves. Invoice WPC-2026-0200 for $130.00 is paid.', offTargetCtx).violations).toContain('ungrounded_dollar_amount');
     // Verbatim canonical one-time estimate sentence IS allowed; altered billing terms, wrong cents, wrong slug, or free-form pricing FAIL
     expect(validateRichSmsDraft('Hi, this is Waves. Your one-time estimate EST-2026-9004 for Ants is $185.00.', billingCtx).ok).toBe(true);
     expect(validateRichSmsDraft('Hi, this is Waves. Your pest quote is $185 per week.', billingCtx).violations).toContain('ungrounded_dollar_amount');

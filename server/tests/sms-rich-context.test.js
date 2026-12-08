@@ -300,7 +300,7 @@ describe('sms-rich-context', () => {
         billing: { outstandingBalance: 130, hasActivePaymentPlan: true, openInvoices: [{ id: 'inv1', invoice_number: 'WPC-100', status: 'overdue', total: 130, amount_due: 130, due_date: '2026-12-01' }], recentPayments: [] },
         recentCalls: [
           { date: '2026-12-06', summary: 'Spoke with office about schedule', nature: 'job_applicant' },
-          { date: '2026-12-05', summary: 'Asked about mosquito add-on.', nature: 'service_question' },
+          { date: '2026-12-05', summary: 'Asked about mosquito add-on.', transcript: 'My dog had a rash after the yard spray.', nature: 'service_question' },
         ],
         visitLoops: { weOwe: [{ description: 'Call back with termite quote' }] },
       };
@@ -323,6 +323,7 @@ describe('sms-rich-context', () => {
     expect(JSON.stringify(ctx)).not.toContain('SECRET-TOKEN');
     expect(ctx.factsBlock).not.toContain('Spoke with office about schedule');
     expect(ctx.factsBlock).toContain('Asked about mosquito add-on.');
+    expect(ctx.crossChannelHoldTexts.join(' ')).toContain('My dog had a rash after the yard spray.');
     expect(ctx.factsBlock).toContain('\nBILLING:\n');
     expect(ctx.ownerContext.join(' ')).not.toContain('$130');
     expect(ctx.ownerContext.join(' ')).toContain('Open promise owed: Call back with termite quote.');
