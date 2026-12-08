@@ -24681,7 +24681,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 2304,
+        "line": 2303,
         "handler": "handleSend"
       },
       "operation": {
@@ -24690,7 +24690,7 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "a1lzXY8u27DxBVaVE_BqpZGSlkPG3o-O54iSXqEhTes",
+      "reviewedFingerprint": "wDQkgpBnNRAt2gxknWURJGbL6I2OxwzupFfqe-Kqh0g",
       "tools": [
         "approve_agent_review_draft",
         "revise_agent_review_draft"
