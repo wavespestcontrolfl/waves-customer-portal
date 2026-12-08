@@ -47,7 +47,7 @@ function makeReviewEstimateAction(est, fallbackLabel, warning) {
     kind: 'review_estimate',
     type: 'navigate',
     label: `Review ${est.slug || fallbackLabel}`,
-    href: `/admin/estimates/${est.id}`,
+    href: `/admin/estimates?estimateId=${encodeURIComponent(est.id)}`,
     estimateId: est.id,
     warning: warning || null,
   };

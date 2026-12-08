@@ -137,7 +137,7 @@ describe('sms-rich-actions', () => {
       expect.objectContaining({
         kind: 'review_estimate',
         type: 'navigate',
-        href: '/admin/estimates/e-draft',
+        href: '/admin/estimates?estimateId=e-draft',
         label: 'Review EST-2026-9001',
       }),
     ]);
@@ -147,7 +147,7 @@ describe('sms-rich-actions', () => {
       estimates: [{ id: 'e-sent', slug: 'EST-2026-9002', status: 'sent', priceAllowed: true, ownedByPrimaryLead: true, services: ['General Pest Control'] }],
     }), { mismatchWarning: 'Customer asked about mosquito. Quote EST-2026-9002 covers pest only.' });
     expect(mismatchOpen.map((a) => a.kind)).toEqual(['review_estimate']);
-    expect(mismatchOpen[0].href).toBe('/admin/estimates/e-sent');
+    expect(mismatchOpen[0].href).toBe('/admin/estimates?estimateId=e-sent');
 
     // Sent estimate on lead thread NOT explicitly owned by primaryLeadId MUST NOT offer insert_estimate_link
     const unownedLeadEst = buildSuggestedActions(leadCtx({
