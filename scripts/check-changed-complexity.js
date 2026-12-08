@@ -43,18 +43,11 @@ const {
   baseScoreMap, duplicateKeys, assertParsed, classifyViolations, countAnonymous, formatViolation,
   parseAcceptedList, isAcceptedViolation, exceedsLegacyBlockFloor,
 } = require('./lib/changed-complexity');
-const { extractCommitTrailerOverride } = require('./lib/ai-fences');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-function parseArgs(argv, env = process.env) {
-  const opts = {
-    base: 'origin/main',
-    head: 'HEAD',
-    strict: false,
-    block: false,
-    acceptedRaw: env.COMPLEXITY_ACCEPTED || '',
-  };
+function parseArgs(argv) {
+  const opts = { base: 'origin/main', head: 'HEAD', strict: false, block: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--base') opts.base = argv[++i];
@@ -71,15 +64,6 @@ function parseArgs(argv, env = process.env) {
 
 function git(args) {
   return execFileSync('git', args, { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-}
-
-function resolveAcceptedRaw(opts, mergeBase) {
-  if (opts.acceptedRaw) return opts.acceptedRaw;
-  try {
-    return extractCommitTrailerOverride(git(['log', '--format=%B%x00', `${mergeBase}..${opts.head}`]), 'COMPLEXITY_ACCEPTED');
-  } catch {
-    return '';
-  }
 }
 
 // Records every function's full span, name and owner, so a complexity message
@@ -191,7 +175,7 @@ async function main() {
 
   return report(fails, warns, linted, opts.strict, {
     block: opts.block,
-    acceptedRaw: resolveAcceptedRaw(opts, mergeBase),
+    acceptedRaw: process.env.COMPLEXITY_ACCEPTED || '',
   });
 }
 

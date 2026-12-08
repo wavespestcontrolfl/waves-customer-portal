@@ -197,25 +197,6 @@ function parseNumstatZ(raw) {
   return out;
 }
 const parseAcceptedGodFiles = (raw) => new Set(String(raw || '').split(',').map((p) => p.trim().split(':')[0].trim().replace(/^\.\//, '')).filter(Boolean));
-const TRAILER_LINE_RX = /^[A-Za-z][A-Za-z0-9_-]*\s*[:=]\s*\S/;
-function extractCommitTrailerOverride(nulSeparatedCommits, key) {
-  if (!nulSeparatedCommits || !key) return '';
-  const values = [];
-  const keyRx = new RegExp(`^${key}\\s*[:=]\\s*(.+)$`);
-  for (const rawMsg of String(nulSeparatedCommits).split('\0')) {
-    const paragraphs = rawMsg.trimEnd().split(/\r?\n\s*\r?\n/);
-    if (paragraphs.length < 2) continue;
-    const lines = paragraphs[paragraphs.length - 1].split(/\r?\n/).filter((l) => l.length > 0);
-    if (!lines.length || !lines.every((l) => TRAILER_LINE_RX.test(l))) continue;
-    for (const line of lines) {
-      const m = line.match(keyRx);
-      if (!m) continue;
-      const val = m[1].trim().replace(/^["']|["']$/g, '').trim();
-      if (val) values.push(val);
-    }
-  }
-  return values.join(',');
-}
 function evaluateGodFileGrowth(entries, getBaseLines, opts = {}) {
   const minLines = opts.minLines ?? DEFAULT_GOD_FILE_MIN_LINES;
   const maxNetGrowth = opts.maxNetGrowth ?? DEFAULT_GOD_FILE_NET_CAP;
@@ -271,4 +252,4 @@ function reportStaleAiFenceBaseline(baseline, scannedCounts) {
   }
   return violations;
 }
-module.exports = { AI_FENCE_BASELINE_REL, AI_FENCE_BASELINE_PATH, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, parseCodeAst, checkCronSchedulesInSource, checkInternalsExportInSource, loadAiFenceBaseline, reportAiFenceViolations, reportStaleAiFenceBaseline, checkAiFenceBaselineGrowth, isProdCodePath, countLines, parseNumstatZ, parseAcceptedGodFiles, extractCommitTrailerOverride, evaluateGodFileGrowth };
+module.exports = { AI_FENCE_BASELINE_REL, AI_FENCE_BASELINE_PATH, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, parseCodeAst, checkCronSchedulesInSource, checkInternalsExportInSource, loadAiFenceBaseline, reportAiFenceViolations, reportStaleAiFenceBaseline, checkAiFenceBaselineGrowth, isProdCodePath, countLines, parseNumstatZ, parseAcceptedGodFiles, evaluateGodFileGrowth };

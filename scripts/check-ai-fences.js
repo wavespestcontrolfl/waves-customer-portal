@@ -2,7 +2,7 @@
 'use strict';
 // Pre-push AI code fences: god-file growth cap + shrink-only baseline (owner 2026-12-06).
 const { execFileSync } = require('child_process');
-const { AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, countLines, parseNumstatZ, extractCommitTrailerOverride, evaluateGodFileGrowth, checkAiFenceBaselineGrowth } = require('./lib/ai-fences');
+const { AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, countLines, parseNumstatZ, evaluateGodFileGrowth, checkAiFenceBaselineGrowth } = require('./lib/ai-fences');
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 const gitStrict = (cwd, args, env) => execFileSync('git', args, { cwd, ...GIT_OPTS, ...(env ? { env } : {}) });
@@ -40,19 +40,6 @@ function checkGodFileDiff(cwd, mergeBase, headRef, opts, env) {
   });
 }
 
-function readCommitLog(cwd, baseRef, headRef, env) {
-  if (!baseRef || !headRef) return '';
-  return gitProbe(cwd, ['log', '--format=%B%x00', `${baseRef}..${headRef}`], env) || '';
-}
-
-function resolveOverrides(cwd, mergeBase, headRef, opts, env) {
-  const log = readCommitLog(cwd, mergeBase, headRef, env);
-  return {
-    godAcceptedRaw: opts.godAcceptedRaw || extractCommitTrailerOverride(log, 'GOD_FILE_ACCEPTED'),
-    baselineAccepted: Boolean(opts.baselineAccepted || extractCommitTrailerOverride(log, 'AI_FENCE_BASELINE_ACCEPTED')),
-  };
-}
-
 function runAiFenceChecks(opts) {
   const cwd = opts.cwd || process.cwd();
   const { env, headRef = 'HEAD', baseRef = 'origin/main', skipGodFile } = opts;
@@ -62,20 +49,19 @@ function runAiFenceChecks(opts) {
   if (skipGodFile && !mergeBase && baselineRefs.length === 0 && remoteErrors.length === 0) {
     return { ok: true, skipped: true, godViolations: [], godAccepted: [], baselineErrors: [] };
   }
-  const { godAcceptedRaw, baselineAccepted } = resolveOverrides(cwd, mergeBase, headRef, opts, env);
-  const { violations: godViolations, acceptedHits: godAccepted } = checkGodFileDiff(cwd, mergeBase, headRef, { ...opts, godAcceptedRaw }, env);
-  const diffErrors = baselineAccepted ? [] : [...remoteErrors, ...baselineRefs.flatMap((ref) => checkBaselineDiff(cwd, ref, headRef, env))];
+  const { violations: godViolations, acceptedHits: godAccepted } = checkGodFileDiff(cwd, mergeBase, headRef, opts, env);
+  const diffErrors = opts.baselineAccepted ? [] : [...remoteErrors, ...baselineRefs.flatMap((ref) => checkBaselineDiff(cwd, ref, headRef, env))];
   const baselineErrors = [...new Set([...baseErrors, ...diffErrors])];
   return { ok: godViolations.length === 0 && baselineErrors.length === 0, skipped: false, godViolations, godAccepted, baselineErrors };
 }
 
-function parseArgs(argv, env = process.env) {
+function parseArgs(argv) {
   const opts = {
     baseRef: 'origin/main', headRef: 'HEAD', remoteSha: '', skipGodFile: false,
-    minLines: Number(env.GOD_FILE_MIN_LINES || DEFAULT_GOD_FILE_MIN_LINES),
-    maxNetGrowth: Number(env.GOD_FILE_NET_CAP || DEFAULT_GOD_FILE_NET_CAP),
-    godAcceptedRaw: env.GOD_FILE_ACCEPTED || '',
-    baselineAccepted: Boolean(env.AI_FENCE_BASELINE_ACCEPTED),
+    minLines: Number(process.env.GOD_FILE_MIN_LINES || DEFAULT_GOD_FILE_MIN_LINES),
+    maxNetGrowth: Number(process.env.GOD_FILE_NET_CAP || DEFAULT_GOD_FILE_NET_CAP),
+    godAcceptedRaw: process.env.GOD_FILE_ACCEPTED || '',
+    baselineAccepted: Boolean(process.env.AI_FENCE_BASELINE_ACCEPTED),
   };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--base') opts.baseRef = argv[++i];
@@ -93,12 +79,12 @@ function main() {
   if (res.godViolations.length) {
     console.error(`[ai-fences] BLOCKED — god-file growth cap (max +${opts.maxNetGrowth} net lines on >=${opts.minLines}-line files, owner 2026-12-06):`);
     res.godViolations.forEach((v) => console.error(`[ai-fences]   ${v.file}: +${v.added}/-${v.deleted} (net +${v.net} > +${v.maxNetGrowth}) on ${v.baseLines}-line file`));
-    console.error('[ai-fences] Extract new logic into a small module (<=300 lines), or set GOD_FILE_ACCEPTED="<file>:<reason>" (env or commit trailer).');
+    console.error('[ai-fences] Extract new logic into a small module (<=300 lines), or set GOD_FILE_ACCEPTED="<file>:<reason>".');
   }
   if (res.baselineErrors.length) {
     console.error(`[ai-fences] BLOCKED — ${AI_FENCE_BASELINE_REL} is shrink-only (no new crons or _internals exports):`);
     res.baselineErrors.forEach((e) => console.error(`[ai-fences]   ${e}`));
-    console.error('[ai-fences] Reuse an existing scheduler/public API, or set AI_FENCE_BASELINE_ACCEPTED="<reason>" (env or commit trailer).');
+    console.error('[ai-fences] Reuse an existing scheduler/public API, or set AI_FENCE_BASELINE_ACCEPTED="<reason>".');
   }
   if (!res.ok) process.exit(1);
 }

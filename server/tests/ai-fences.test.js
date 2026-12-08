@@ -11,7 +11,6 @@ const {
   checkAiFenceBaselineGrowth,
   isProdCodePath,
   parseNumstatZ,
-  extractCommitTrailerOverride,
   evaluateGodFileGrowth,
 } = require('../../scripts/lib/ai-fences');
 const { runAiFenceChecks } = require('../../scripts/check-ai-fences');
@@ -271,54 +270,10 @@ describe('scripts/lib/ai-fences', () => {
       });
       expect(missingBaseRes.ok).toBe(false);
       expect(missingBaseRes.baselineErrors[0]).toMatch(/cannot resolve merge-base/);
-
-      // Immutable commit-message trailers waive god-file and baseline checks for both PRs and direct main pushes
-      write('server/routes/big.js', baseText + Array.from({ length: 80 }, (_, i) => `const z${i} = ${i};`).join('\n') + '\n');
-      write(AI_FENCE_BASELINE_REL, JSON.stringify({ cronSchedules: { 'server/services/scheduler.js': 3 }, internalsExports: {} }) + '\n');
-      git(['add', '.']);
-      git(['commit', '--no-verify', '-m', 'hotfix\n\nGOD_FILE_ACCEPTED: server/routes/big.js:launch hotfix\nAI_FENCE_BASELINE_ACCEPTED=approved']);
-      const trailerRes = runAiFenceChecks({ cwd: tmp, env: cleanEnv(), baseRef: 'main', headRef: 'HEAD' });
-      expect(trailerRes.ok).toBe(true);
-      expect(trailerRes.godAccepted).toHaveLength(1);
-      const mainTrailerRes = runAiFenceChecks({ cwd: tmp, env: cleanEnv(), baseRef: 'main', headRef: 'HEAD', skipGodFile: true });
-      expect(mainTrailerRes.ok).toBe(true);
     });
   });
 
-  describe('extractCommitTrailerOverride & CI gates wiring', () => {
-    test('reads overrides only from each commit trailing metadata block and ignores body prose, bullets, and indented examples', () => {
-      const commitWithProseOnly = [
-        'fix(fences): document override syntax',
-        '',
-        'AI_FENCE_BASELINE_ACCEPTED=must-not-fire-in-body',
-        '  GOD_FILE_ACCEPTED=server/routes/indented.js:ignored',
-        '- COMPLEXITY_ACCEPTED=server/routes/bullet.js:ignored',
-        '',
-        'Final paragraph is normal prose, not trailers.',
-      ].join('\n');
-
-      const commitWithTrailers = [
-        'hotfix(dispatch): patch launch edge case',
-        '',
-        'Body mentions AI_FENCE_BASELINE_ACCEPTED=ignored-in-body.',
-        '',
-        'GOD_FILE_ACCEPTED: "server/routes/big.js:launch hotfix"',
-        'COMPLEXITY_ACCEPTED=server/routes/a.js:fnA',
-        'Signed-off-by: Waves Bot <bot@waves.local>',
-      ].join('\n');
-
-      const secondCommitWithTrailer = [
-        'hotfix(dispatch): follow-up',
-        '',
-        'COMPLEXITY_ACCEPTED: server/routes/b.js:fnB',
-      ].join('\n');
-
-      const log = `${commitWithProseOnly}\0${commitWithTrailers}\0${secondCommitWithTrailer}\0`;
-      expect(extractCommitTrailerOverride(log, 'AI_FENCE_BASELINE_ACCEPTED')).toBe('');
-      expect(extractCommitTrailerOverride(log, 'GOD_FILE_ACCEPTED')).toBe('server/routes/big.js:launch hotfix');
-      expect(extractCommitTrailerOverride(log, 'COMPLEXITY_ACCEPTED')).toBe('server/routes/a.js:fnA,server/routes/b.js:fnB');
-    });
-
+  describe('CI gates wiring', () => {
     test('tests.yml gates job runs AI code fences and complexity gate on both PRs and direct pushes to main', () => {
       const yml = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/tests.yml'), 'utf8');
       const gatesIdx = yml.indexOf('\n  gates:\n');
@@ -328,6 +283,7 @@ describe('scripts/lib/ai-fences', () => {
       expect(gatesBlock).toContain('node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file');
       expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block');
       expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --block');
+      expect(gatesBlock).toContain('git fetch --no-tags origin "$BEFORE_SHA"');
     });
   });
 });
