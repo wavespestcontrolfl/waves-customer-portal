@@ -1068,4 +1068,89 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
     expect(shadowEval.audit.routeMetrics.road).toBeUndefined();
     expect(shadowEval.audit.constraints.full_day_repack.road_saving_minutes).toBeNull();
   });
+
+  test('logCommittedSwapLeg and logCommittedRepackMove preserve measured road metrics in audit.logDecision', async () => {
+    const autoDispatchIndex = require('../services/auto-dispatch/index');
+    const auditMod = require('../services/auto-dispatch/audit');
+    const logSpy = jest.spyOn(auditMod, 'logDecision').mockResolvedValue();
+
+    const baseService = {
+      id: 'svc-log-1', customer_id: 'cust-log-1', technician_id: 't1',
+      scheduled_date: '2026-12-30', window_start: '11:00:00', window_end: '12:00:00',
+      estimated_duration_minutes: 60, status: 'pending', auto_dispatch_change_count: 0,
+    };
+    const best = { date: '2027-01-04', start_time: '13:00', technician_id: 't1', detour_minutes: 5, stops_that_day: 4, capability_level: 'qualified' };
+    const current = { is_current: true, date: '2026-12-30', start_time: '11:00', technician_id: 't1', detour_minutes: 21, stops_that_day: 4, capability_level: 'qualified' };
+    const entry = { service: baseService, prefs: { raw_snapshot: null }, ctx: {} };
+    const result = { pre_status: 'pending', post_status: 'pending', applied: best };
+    const run = { runId: 'run-audit-1', lockBoundary: '2026-12-10' };
+
+    await autoDispatchIndex._internals.logCommittedSwapLeg(
+      entry,
+      {
+        best,
+        current,
+        currentScore: { total_score: 60 },
+        threshold: 15,
+        rankedCandidates: [best],
+        audit: {
+          prefsSnapshot: null,
+          routeMetrics: { pair_saving_minutes: 16, road: { source: 'google', saving_minutes: 16, pair_combined: true } },
+          constraints: { two_way_swap: { partner_id: 'svc-log-2', from_date: '2026-12-30', to_date: '2027-01-04', net_saving_minutes: 16, road_saving_minutes: 16 } },
+        },
+      },
+      null,
+      result,
+      run,
+    );
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    const swapPayload = logSpy.mock.calls[0][1];
+    expect(swapPayload.routeMetrics.pair_saving_minutes).toBe(16);
+    expect(swapPayload.routeMetrics.road).toEqual({ source: 'google', saving_minutes: 16, pair_combined: true });
+
+    logSpy.mockClear();
+    await autoDispatchIndex._internals.logCommittedRepackMove(
+      entry,
+      {
+        best,
+        current,
+        currentScore: { total_score: 60 },
+        threshold: 15,
+        rankedCandidates: [best],
+        audit: {
+          prefsSnapshot: null,
+          routeMetrics: { drive_saving_minutes: 25, road: { source: 'google', saving_minutes: 29 } },
+          constraints: { full_day_repack: { from_date: '2026-12-30', to_date: '2027-01-04', net_saving_minutes: 25, road_saving_minutes: 29, shifted_neighbors_count: 2 } },
+        },
+      },
+      null,
+      result,
+      run,
+    );
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    const repackPayload = logSpy.mock.calls[0][1];
+    expect(repackPayload.routeMetrics.road).toEqual({ source: 'google', saving_minutes: 29 });
+    logSpy.mockRestore();
+  });
+
+  test('isForecastWetDestination rechecks live service_type in trx and fails closed when unreadable on a wet day', async () => {
+    const rainTerm = require('../services/auto-dispatch/rain-term');
+    const rainFit = require('../services/scheduling/rain-fit');
+    const planSpy = jest.spyOn(rainFit, 'bookingRainPlan');
+    const wetForecast = new Map([['lakewood_ranch', new Map([['2026-12-11', 0.9]])]]);
+    const state = { mode: 'true', forecast: wetForecast };
+    const indoorSvc = { id: 'svc-trx-1', service_type: 'Bed Bug Treatment', customer_city: 'Bradenton', customer_zip: '34202' };
+
+    // Live DB row upgraded to an outdoor treatment inside trx -> blocked
+    const trx = jest.fn(() => ({
+      where: () => ({ first: async () => ({ service_type: 'Monthly Lawn Care Service' }) }),
+    }));
+    planSpy.mockResolvedValue({ services: [{ name: 'Monthly Lawn Care Service' }] });
+    expect(await rainTerm.isForecastWetDestination(state, indoorSvc, '2026-12-11', '2026-12-08', trx)).toBe(true);
+
+    // Unreadable service list on a wet day -> fail-closed (true)
+    planSpy.mockRejectedValue(new Error('db read error'));
+    expect(await rainTerm.isForecastWetDestination(state, indoorSvc, '2026-12-11', '2026-12-08', trx)).toBe(true);
+    planSpy.mockRestore();
+  });
 });

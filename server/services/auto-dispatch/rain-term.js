@@ -234,11 +234,11 @@ function areaOf(service) {
 // the move screens' reader, gives the stored primary service, its add-ons and every live
 // service that shares the stop. `strict`: an unread service list throws (the row says `error`),
 // never a fallback to the primary name that could call a stop with a spray add-on indoor.
-async function isOutdoor(service) {
+async function isOutdoor(service, conn = db) {
   const { rainFitFor, bookingRainPlan } = require('../scheduling/rain-fit');
   const plan = await bookingRainPlan({
     bestRows: true, serviceType: service.service_type, serviceTypes: [], serviceKeys: [], serviceId: service.id, moveAlone: false, strict: true,
-  }, db);
+  }, conn);
   return rainFitFor(plan.services) === 'avoid';
 }
 
@@ -944,12 +944,18 @@ function forecastWetScore(state, service, destDate, todayOrNow) {
  * and the visit is outdoor/rain-sensitive. Fails closed (true) if the outdoor
  * lookup throws on a confirmed wet day so repack cannot undo a rain move.
  */
-async function isForecastWetDestination(state, service, destDate, todayOrNow = null) {
+async function isForecastWetDestination(state, service, destDate, todayOrNow = null, conn = null) {
   if (!service) return false;
   const score = forecastWetScore(state, service, destDate, todayOrNow);
   if (score == null || score < WET_SCORE) return false;
+  const reader = conn || db;
   try {
-    return await isOutdoor(service);
+    let target = service;
+    if (conn && service.id) {
+      const liveRow = await conn('scheduled_services').where({ id: service.id }).first('service_type');
+      if (liveRow && liveRow.service_type) target = { ...service, service_type: liveRow.service_type };
+    }
+    return await isOutdoor(target, reader);
   } catch (err) {
     logger.warn(`[auto-dispatch] rain destination outdoor check failed for ${service.id}: ${err.message}`);
     return true;
