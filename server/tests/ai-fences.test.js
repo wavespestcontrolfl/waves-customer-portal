@@ -272,4 +272,18 @@ describe('scripts/lib/ai-fences', () => {
       expect(missingBaseRes.baselineErrors[0]).toMatch(/cannot resolve merge-base/);
     });
   });
+
+  describe('CI gates wiring', () => {
+    test('tests.yml gates job runs AI code fences and complexity gate on both PRs and direct pushes to main', () => {
+      const yml = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/tests.yml'), 'utf8');
+      const gatesIdx = yml.indexOf('\n  gates:\n');
+      expect(gatesIdx).toBeGreaterThan(-1);
+      const gatesBlock = yml.slice(gatesIdx);
+      expect(gatesBlock).toContain('node scripts/check-ai-fences.js --base "origin/${BASE_REF}" --head HEAD');
+      expect(gatesBlock).toContain('node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file');
+      expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "origin/${BASE_REF}" --head HEAD --block');
+      expect(gatesBlock).toContain('node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --block');
+      expect(gatesBlock).toContain('git fetch --no-tags origin "$BEFORE_SHA"');
+    });
+  });
 });
