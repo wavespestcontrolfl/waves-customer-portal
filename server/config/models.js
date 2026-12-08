@@ -688,6 +688,12 @@ const TEXT_POLICIES = Object.freeze({
     primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   }),
+  smsRichDraft: Object.freeze({
+    name: 'smsRichDraft',
+    // Cross-channel SMS composer & lead drafter (owner 2026-11-04 SMS_SONNET + 2026-12-07).
+    primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SMS_SONNET, effort: 'low' }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
+  }),
   contentDraft: Object.freeze({
     name: 'contentDraft',
     primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: WORKHORSE }),

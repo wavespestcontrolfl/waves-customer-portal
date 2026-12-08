@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_SMS_RICH_AI_DRAFT=true (owner 2026-12-07 "ok lets build this", paid Anthropic Sonnet 5.5 calls on demand [est. ~$0.015-$0.025/click; owner flip required with measured spend], dark by default: upgrades Admin Messages "AI Draft" [POST /api/admin/communications/ai-draft] to admin-only rich cross-channel drafting via sms-rich-context.js + sms-rich-drafter.js with pre-model 4-category sensitive hold, deterministic estimate service-mismatch warning, staff-only ownerContext, multi-paragraph GSM-7 spacing up to 918 chars, and fail-closed compliance/dollar validation; refuses technicians [403] and spoke/AI/recruiting/ambiguous lines. Read at call time via smsRichAiDraftLive(), strict 'true'. Off = keeps existing legacy customerCopy prompt [$0 extra spend] with Waves brand/phone fixes. Kill = unset.)
  *   GATE_VOICEMAIL_ADDRESS_DRAFT=true (owner 2026-12-06 "ok go", ~$0.50-$1.50/mo / ~$0.02-$0.05/day at ~5-10 extra drafts/mo, dark by default: when enabled alongside GATE_ESTIMATOR_ENGINE=true, workable new-lead voicemails carrying a street-numbered address [legacy address_line1 or V2 property.service_address.street_line_1] and concrete service intent trigger estimator drafting without requiring quote_requested=true; spoken voicemail drafts stay strictly manual-review in call-estimate-auto-send.js and never auto-email. Read at call time via voicemailAddressDraftLive(), strict 'true'. Off = requires quote_requested/quote_promised as before. Kill = unset.)
  *   GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE=<ISO-8601 UTC/offset> (owner 2026-12-04 "ok go", ask 41, $0/mo, dark by default: forward-only cutoff for estimate follow-up guard fixes — applies ONLY to estimates whose immutable first delivery timestamp [firstDeliveryEvidenceMs] >= cutoff [missing/invalid fails closed to legacy behavior]: [1] completed/past free Waves Assessments [lawn_inspection / "Waves Assessment"] no longer count as conversions in customerConvertedSince/phoneConvertedSince while upcoming assessments still pause follow-ups and paid WDOs still convert; [2] reply-pause window [GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE] anchors to immutable first delivery time instead of created_at [amending Nov 21 mechanism; never uses mutable sent_at]. Kill = unset.)
  *   GATE_SMS_30007_LINK_FALLBACK=true (owner 2026-12-04 "Yes (build resend):", ~$0.55/mo Twilio SMS approved, dark by default [off]. Modes: off | shadow | true. When an outbound tech_en_route SMS carrying a portal link fails with Twilio 30007 [carrier filter], atomically resends ONCE without the link via sendCustomerMessage if sent <=10 min ago, visit is still en_route with no arrival/completion, and phone/prefs still match. Kill = unset or off.)
@@ -9300,3 +9301,15 @@ function staffForwardInternalCallerIdLive(env = process.env) {
 }
 // GATE_STAFF_FORWARD_INTERNAL_CALLER_ID reader, on its own line so gate PRs never conflict.
 module.exports.staffForwardInternalCallerIdLive = staffForwardInternalCallerIdLive;
+
+// GATE_SMS_RICH_AI_DRAFT read at CALL time (owner 2026-12-07, DARK by default).
+// Strict 'true'. Upgrades POST /api/admin/communications/ai-draft to build full
+// verified cross-channel context (texts, calls, emails, appointments, billing,
+// estimates, leads, company facts, local FTS knowledge) on MODEL_SMS_SONNET with
+// deterministic safety/compliance guards. Admin-only (403 for tech); refuses
+// spoke/AI/internal lines. Kill = unset.
+function smsRichAiDraftLive(env = process.env) {
+  return String(env.GATE_SMS_RICH_AI_DRAFT || '').trim().toLowerCase() === 'true';
+}
+// GATE_SMS_RICH_AI_DRAFT reader, on its own line so gate PRs never conflict.
+module.exports.smsRichAiDraftLive = smsRichAiDraftLive;
