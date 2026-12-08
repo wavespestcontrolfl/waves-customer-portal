@@ -129,9 +129,10 @@ describe('Jun-Sep with nitrogen applied is a deliberate null', () => {
     });
   });
 
-  test('other months do not care about nitrogen', () => {
+  test('other months do not care about nitrogen, while zero-N Nov/Dec suppress when nitrogen was applied', () => {
     withV13(() => {
-      for (const month of [1, 2, 3, 4, 5, 10, 11, 12]) expect(buildProgramLine(v13Visit({ month, applications: [nApp] }))).toBe(PROGRAM_LINES_V13[month].line);
+      for (const month of [1, 2, 3, 4, 5, 10]) expect(buildProgramLine(v13Visit({ month, applications: [nApp] }))).toBe(PROGRAM_LINES_V13[month].line);
+      for (const month of [11, 12]) expect(buildProgramLine(v13Visit({ month, applications: [nApp] }))).toBeNull();
     });
   });
 

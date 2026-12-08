@@ -194,6 +194,12 @@ describe('v13 monthly program line', () => {
       expect(buildProgramLine({ ...visit, month: 6, round: 4, nitrogenApplied: true })).toBeNull();
       expect(buildProgramLine({ ...visit, month: 6, round: 4, nitrogenApplied: false })).toBe(ROUND_PROGRAM_LINES_V13[4].line);
       expect(buildProgramLine({ ...visit, month: 3, round: 3, nitrogenApplied: true })).toBe(ROUND_PROGRAM_LINES_V13[3].line);
+      // Nov/Dec 12x and Round 9 carry zero-N copy, so applying nitrogen suppresses the line; Round 8 in early Nov applies Oct's N bag.
+      expect(buildProgramLine({ ...visit, month: 11, nitrogenApplied: true })).toBeNull();
+      expect(buildProgramLine({ ...visit, month: 12, nitrogenApplied: true })).toBeNull();
+      expect(buildProgramLine({ ...visit, month: 12, round: 9, nitrogenApplied: true })).toBeNull();
+      expect(buildProgramLine({ ...visit, month: 12, round: 9, nitrogenApplied: false })).toBe(ROUND_PROGRAM_LINES_V13[9].line);
+      expect(buildProgramLine({ ...visit, month: 11, round: 8, nitrogenApplied: true })).toBe(ROUND_PROGRAM_LINES_V13[8].line);
       // Not a plan visit, or not the v13 version: no round line either.
       expect(buildProgramLine({ ...visit, month: 3, round: 3, programVisit: false })).toBeNull();
       expect(buildProgramLine({ ...visit, month: 3, round: 3, protocolVersion: '2026.06' })).toBeNull();

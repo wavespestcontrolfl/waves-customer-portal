@@ -129,10 +129,10 @@ describe('the gate', () => {
       expect((await build(ST_AUG_ESTIMATE)).meta.contentLibraryVersion).toBe('seed-v1');
     });
     await withGates(V13_ON, async () => {
-      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-4');
+      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-5');
       expect(outline.CONTENT_LIBRARY_VERSION).toBe('seed-v1');
       const result = await build(ST_AUG_ESTIMATE);
-      expect(result.meta.contentLibraryVersion).toBe('lawn-v13-visual-4');
+      expect(result.meta.contentLibraryVersion).toBe('lawn-v13-visual-5');
       expect(result.meta.protocolVersion).toBe('lawn-v13');
     });
   });
@@ -251,7 +251,7 @@ describe('regenerating an older outline', () => {
       expect(outline.regenerationTurfType(pickedPacket)).toBe('zoysia');
       const regenerated = await build(ST_AUG_ESTIMATE, { month: 10, turfType: outline.regenerationTurfType(guessedPacket) });
       expect(regenerated.meta.turf.turfType).toBe('st_augustine');
-      expect(regenerated.meta.contentLibraryVersion).toBe('lawn-v13-visual-4');
+      expect(regenerated.meta.contentLibraryVersion).toBe('lawn-v13-visual-5');
     });
   });
 });

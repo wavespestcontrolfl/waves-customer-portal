@@ -121,8 +121,8 @@ const DERIVED_MAIN = [['micros'], ['feeding', 'barrier'], ['feeding'], ['feeding
 describe('the stamp', () => {
   test('the detailed outline stamps the layout\'s version; the old outline (GATE_LAWN_V13 off) draws no year bar or plan line', async () => {
     await withGates(DETAIL, async () => {
-      expect((await build({ line: ROUNDS_LINE })).meta.contentLibraryVersion).toBe('lawn-v13-visual-4');
-      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-4');
+      expect((await build({ line: ROUNDS_LINE })).meta.contentLibraryVersion).toBe('lawn-v13-visual-5');
+      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-5');
     });
     await withGates({}, async () => {
       const old = await build({ line: ROUNDS_LINE });

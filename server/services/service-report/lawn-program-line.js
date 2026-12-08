@@ -37,9 +37,11 @@
 const featureGates = require('../../config/feature-gates');
 const { LAWN_V13_VERSION } = require('../lawn-program');
 
-// Months in which the program applies no nitrogen. A visit that did apply some
-// does not match the line, so the line steps aside.
-const NO_NITROGEN_MONTHS = new Set([6, 7, 8, 9]);
+// Months/rounds in which the program applies no nitrogen. A visit that did apply some
+// does not match the nitrogen-free copy, so the line (and its detail) steps aside.
+const SUMMER_NO_NITROGEN_MONTHS = new Set([6, 7, 8, 9]);
+const NO_NITROGEN_MONTHS = new Set([6, 7, 8, 9, 11, 12]);
+const NO_NITROGEN_ROUNDS = new Set([5, 6, 7, 9]);
 
 // Wording that marks a step as conditional. A claim whose v13 recipe step is
 // conditional (not a plain primary line, or worded if / only / hold / skip / no)
@@ -223,17 +225,20 @@ async function resolveProgramVisit({ serviceData = null, scheduledService = null
  *   (not a plan visit, not a v13 visit, no valid month, or a Jun-Sep visit that
  *   applied nitrogen); the caller then keeps the season note.
  */
-function buildProgramLine({ month = null, round = null, applications = [], nitrogenApplied = null, programVisit = false, protocolVersion = null } = {}) {
-  if (programVisit !== true) return null;
-  // v13 copy only for a visit whose plan resolved the staged v13 version (the
-  // closeout's ledger row, or the scheduled visit's pin, carries it). A visit with
-  // no recorded version is historical or unattributed, and one pinned to an older
-  // version ran a retired grass-track program: neither gets a line.
-  if (!featureGates.lawnV13Live?.() || protocolVersion !== LAWN_V13_VERSION) return null;
-  const m = Number(month);
+function isNoNitrogenStep(month, round, hasRound) {
+  if (!hasRound) return NO_NITROGEN_MONTHS.has(month);
+  return SUMMER_NO_NITROGEN_MONTHS.has(month) || NO_NITROGEN_ROUNDS.has(round);
+}
+
+function buildProgramLine(input) {
+  const opts = input || {};
+  if (opts.programVisit !== true || !featureGates.lawnV13Live?.() || opts.protocolVersion !== LAWN_V13_VERSION) return null;
+  const m = Number(opts.month);
   if (!Number.isInteger(m) || m < 1 || m > 12) return null;
-  if (NO_NITROGEN_MONTHS.has(m) && (nitrogenApplied === null ? appliedNitrogen(applications) : nitrogenApplied === true)) return null;
-  return ((Number.isInteger(round) && ROUND_PROGRAM_LINES_V13[round]) || PROGRAM_LINES_V13[m]).line;
+  const roundEntry = Number.isInteger(opts.round) ? ROUND_PROGRAM_LINES_V13[opts.round] : null;
+  const usedN = opts.nitrogenApplied == null ? appliedNitrogen(opts.applications) : opts.nitrogenApplied === true;
+  if (isNoNitrogenStep(m, opts.round, Boolean(roundEntry)) && usedN) return null;
+  return (roundEntry || PROGRAM_LINES_V13[m]).line;
 }
 
 

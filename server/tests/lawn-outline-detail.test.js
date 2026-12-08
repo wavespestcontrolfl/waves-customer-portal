@@ -120,8 +120,8 @@ describe('the layout', () => {
 
   test('the layout\'s own content version, so outlines built before it show as updated', async () => {
     await withGates(DETAIL, async () => {
-      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-4');
-      expect((await build()).meta.contentLibraryVersion).toBe('lawn-v13-visual-4');
+      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-5');
+      expect((await build()).meta.contentLibraryVersion).toBe('lawn-v13-visual-5');
     });
   });
 });
