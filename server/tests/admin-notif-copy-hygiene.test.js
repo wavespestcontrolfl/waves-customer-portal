@@ -105,6 +105,12 @@ describe('municipal procurement outreach suppression for regulatory alerts', () 
     }, { summary: 'Your vendor registration has been revoked.' })).toBe(false);
 
     expect(isMunicipalProcurementOutreach({
+      from_address: 'notices@floridadep.gov',
+      from_name: 'Florida DEP',
+      subject: 'Permit hearing following vendor workshop',
+    }, { summary: 'Public permit hearing notice.' })).toBe(false);
+
+    expect(isMunicipalProcurementOutreach({
       from_address: 'notices@floridarevenue.com',
       from_name: 'Florida Department of Revenue',
       subject: 'Sales Tax Filing Reminder',
@@ -131,7 +137,7 @@ describe('onetime-plan-offer holds manual Lawn cross-sell when customer has an a
     const mockConn = (rows) => jest.fn(() => {
       const q = {};
       const chain = () => q;
-      ['where', 'whereNull', 'whereIn', 'whereNotNull', 'orWhere'].forEach((m) => { q[m] = jest.fn(chain); });
+      ['where', 'whereNull', 'whereIn', 'whereNotNull', 'orWhere', 'whereRaw'].forEach((m) => { q[m] = jest.fn(chain); });
       q.select = jest.fn(() => Promise.resolve(rows));
       return q;
     });

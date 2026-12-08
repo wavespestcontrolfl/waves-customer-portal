@@ -532,18 +532,16 @@ function regulatoryAlertActionFor(result) {
 // "City of St. Petersburg Outreach Event") are business-networking flyers, not
 // regulatory compliance/enforcement notices (owner ruling 2026-12-07). Never
 // suppresses real FDACS, EPA, DEP, IRS, FL DOR, licensing, tax, or legal notices.
-const REAL_REGULATORY_GUARD_RE = /\b(fdacs|epa|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|violation|citation|enforcement|compliance|audit|inspection|penalty|fine|subpoena|cease\s+and\s+desist|revocation|revoked|suspension|suspended|licens\w*|renewal|tax|filing|complaint|notice\s+of)\b/i;
-const MUNICIPAL_PROCUREMENT_OUTREACH_RE = /(procurement\s+outreach|vendor\s+(outreach|fair|workshop|expo)|business\s+outreach\s+event|city\s+of\s+[a-z.\s]{2,40}\s+outreach\s+event|supplier\s+diversity[^.\n]{0,80}(outreach|event|workshop|fair|expo|invit\w*))/i;
+const REAL_REGULATORY_GUARD_RE = /\b(fdacs|epa|dep|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|permit|hearing|violation|citation|enforcement|compliance|audit|inspection|penalty|fine|subpoena|cease\s+and\s+desist|revocation|revoked|suspension|suspended|licens\w*|renewal|tax|filing|complaint|notice\s+of)\b/i;
+const MUNICIPAL_OUTREACH_SENDER_RE = /(\bosd@stpete\.org\b|supplier\s+diversity|procurement|economic\s+development)/i;
+const MUNICIPAL_OUTREACH_INVITE_RE = /(outreach\s+event|vendor\s+(outreach|fair|workshop|expo)|business\s+outreach|invit\w*[^.\n]{0,60}(event|workshop|fair|expo))/i;
 
 function isMunicipalProcurementOutreach(email, classification = {}) {
-  const combined = [
-    email?.from_address,
-    email?.from_name,
-    email?.subject,
-    classification?.summary,
-  ].filter(Boolean).join(' ');
+  const sender = [email?.from_address, email?.from_name].filter(Boolean).join(' ');
+  const content = [email?.subject, classification?.summary].filter(Boolean).join(' ');
+  const combined = `${sender} ${content}`.trim();
   if (!combined || REAL_REGULATORY_GUARD_RE.test(combined)) return false;
-  return MUNICIPAL_PROCUREMENT_OUTREACH_RE.test(combined);
+  return MUNICIPAL_OUTREACH_SENDER_RE.test(sender) && MUNICIPAL_OUTREACH_INVITE_RE.test(content);
 }
 
 async function handleRegulatoryEmail(email, classification = {}, { database = db } = {}) {
