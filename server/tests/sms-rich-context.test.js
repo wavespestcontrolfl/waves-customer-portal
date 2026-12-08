@@ -144,11 +144,11 @@ describe('sms-rich-context', () => {
     expect(usCtx.identity.customerId).toBeNull();
   });
 
-  test('refuses spoke-brand line derived server-side from delivered thread sms_log', async () => {
+  test('refuses spoke-brand line derived server-side from confirmed sent/delivered sms_log and blocks ambiguous multi-line threads without messageId', async () => {
     const statusInFilters = [];
     const mockDb = jest.fn((table) => {
       if (table === 'sms_log') {
-        const q = makeChain({ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19412838194' });
+        const q = makeChain([{ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19412838194' }]);
         q.orWhereIn = jest.fn((col, vals) => { statusInFilters.push([col, vals]); return q; });
         return q;
       }
@@ -156,7 +156,22 @@ describe('sms-rich-context', () => {
     });
     const ctx = await buildRichSmsContext({ phone: '+19415550142', db: mockDb });
     expect(ctx).toMatchObject({ blocked: true, code: 'SPOKE_LINE_HELD' });
-    expect(statusInFilters).toContainEqual(['status', ['queued', 'accepted', 'sending', 'sent', 'delivered', 'read']]);
+    expect(statusInFilters).toContainEqual(['status', ['sent', 'delivered', 'read']]);
+
+    // Multi-line history (hub + spoke) without messageId MUST block as ambiguous
+    const multiLineDb = jest.fn((table) => (table === 'sms_log'
+      ? makeChain([
+        { direction: 'inbound', from_phone: '+19415550142', to_phone: '+19412975749' },
+        { direction: 'inbound', from_phone: '+19415550142', to_phone: '+19412838194' },
+      ])
+      : makeChain([])));
+    expect(await buildRichSmsContext({ phone: '+19415550142', db: multiLineDb })).toMatchObject({ blocked: true, code: 'LINE_AMBIGUOUS' });
+
+    // Explicit messageId resolving to a spoke message MUST block even if another hub line exists
+    const byMsgDb = jest.fn((table) => (table === 'sms_log'
+      ? makeChain({ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19412838194' })
+      : makeChain([])));
+    expect(await buildRichSmsContext({ phone: '+19415550142', messageId: 'msg-spoke', db: byMsgDb })).toMatchObject({ blocked: true, code: 'SPOKE_LINE_HELD' });
   });
 
   test('fails closed on recruiting threads and on recruiting lookup error (passes dbi)', async () => {
@@ -172,7 +187,7 @@ describe('sms-rich-context', () => {
   test('applies selectedCustomerId in SQL without 5-row cap and rejects mismatched selection', async () => {
     const custWhereArgs = [];
     const mockDb = jest.fn((table) => {
-      if (table === 'sms_log') return makeChain({ direction: 'inbound', from_phone: '+19415550120', to_phone: '+19412975749' });
+      if (table === 'sms_log') return makeChain([{ direction: 'inbound', from_phone: '+19415550120', to_phone: '+19412975749' }]);
       if (table === 'customers') {
         const q = makeChain([]);
         const origWhere = q.where;
@@ -200,7 +215,7 @@ describe('sms-rich-context', () => {
       if (table === 'sms_log') {
         smsCall += 1;
         return smsCall === 1
-          ? makeChain({ direction: 'inbound', from_phone: '+19415550188', to_phone: '+19412975749' })
+          ? makeChain([{ direction: 'inbound', from_phone: '+19415550188', to_phone: '+19412975749' }])
           : makeChain([{ id: 's1', direction: 'inbound', message_body: 'What time is the tech coming?', created_at: '2026-12-08T01:00:00Z' }]);
       }
       if (table === 'customers') return makeChain([{ id: 'c1', first_name: 'Owner', last_name: 'Name', phone: '+19415550101', service_contact_phone: '+19415550188', active: true }]);
@@ -223,7 +238,7 @@ describe('sms-rich-context', () => {
     const mockDb = jest.fn((table) => {
       if (table === 'sms_log') {
         smsCall += 1;
-        if (smsCall === 1) return makeChain({ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19414910407' });
+        if (smsCall === 1) return makeChain([{ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19414910407' }]);
         const q = makeChain([{ id: 's1', direction: 'inbound', message_body: 'Ants in Sarasota', created_at: '2026-12-08T01:31:00Z' }]);
         q.orWhereIn = jest.fn((col, vals) => { smsInFilters.push([col, vals]); return q; });
         return q;
@@ -249,12 +264,20 @@ describe('sms-rich-context', () => {
           { id: 'em-ok', from_address: 'Lead <lead@example.com>', to_address: 'contact@wavespestcontrol.com', subject: 'New home question', body_text: 'Closing Wed at 10 AM', label_ids: [], received_at: '2026-12-08T01:20:00Z' },
         ]);
       }
+      if (table === 'email_messages') {
+        return makeChain([
+          { id: 'tx-other', template_key: 'estimate_sent', recipient_email_snapshot: 'someone-else@other.com', subject_snapshot: 'Other person quote', status: 'delivered', sent_at: '2026-12-08T01:22:00Z' },
+          { id: 'tx-ok', template_key: 'estimate_sent', recipient_email_snapshot: 'lead@example.com', subject_snapshot: 'Your Waves Estimate', status: 'delivered', sent_at: '2026-12-08T01:21:00Z' },
+        ]);
+      }
       return makeChain([]);
     });
 
     const ctx = await buildRichSmsContext({ phone: '+19415550142', db: mockDb, now: new Date('2026-12-08T01:49:00Z') });
-    expect(smsInFilters).toContainEqual(['status', ['queued', 'accepted', 'sending', 'sent', 'delivered', 'read']]);
+    expect(smsInFilters).toContainEqual(['status', ['sent', 'delivered', 'read']]);
     expect(ctx.factsBlock).not.toContain('Should be excluded');
+    expect(ctx.factsBlock).not.toContain('Other person quote');
+    expect(ctx.factsBlock).toContain('Your Waves Estimate');
     expect(ctx.factsBlock).toContain('Closing Wed at 10 AM');
     expect(ctx.factsBlock).not.toContain('Neutral summary');
     expect(ctx.factsBlock).toContain('EST-2026-9001 [draft] services=[Pest Control] (DRAFT — do NOT state any dollar price)');
@@ -275,16 +298,17 @@ describe('sms-rich-context', () => {
           { date: '2026-12-06', summary: 'Spoke with office about schedule', nature: 'job_applicant' },
           { date: '2026-12-05', summary: 'Asked about mosquito add-on.', nature: 'service_question' },
         ],
-        visitLoops: { promisesOwed: [] },
+        visitLoops: { weOwe: [{ description: 'Call back with termite quote' }] },
       };
     });
+    const longInbound = `${'Checking on treatment details. '.repeat(20)}What about last month visit?`;
     let smsCall = 0;
     const mockDb = jest.fn((table) => {
       if (table === 'sms_log') {
         smsCall += 1;
         return smsCall === 1
-          ? makeChain({ direction: 'inbound', from_phone: '+19415550123', to_phone: '+19412975749' })
-          : makeChain([{ id: 's1', direction: 'inbound', message_body: 'Is the product okay for my dog after rain?', created_at: '2026-12-08T01:00:00Z' }]);
+          ? makeChain([{ direction: 'inbound', from_phone: '+19415550123', to_phone: '+19412975749' }])
+          : makeChain([{ id: 's1', direction: 'inbound', message_body: longInbound, created_at: '2026-12-08T01:00:00Z' }]);
       }
       if (table === 'customers') return makeChain([{ id: 'c1', first_name: 'Jane', last_name: 'Doe', email: 'jane@example.com', city: 'Sarasota', phone: '+19415550123', billing_mode: 'monthly_membership', monthly_rate: 49, waveguard_tier: 'Gold', reservice_token: 'SECRET-TOKEN', active: true }]);
       if (table === 'emails') return makeChain([{ id: 'em1', from_address: 'jane@example.com', to_address: 'contact@wavespestcontrol.com', subject: 'Invoice question', body_text: 'Can I pay Friday?', label_ids: [], received_at: '2026-12-07T15:00:00Z' }]);
@@ -297,8 +321,10 @@ describe('sms-rich-context', () => {
     expect(ctx.factsBlock).toContain('Asked about mosquito add-on.');
     expect(ctx.factsBlock).toContain('\nBILLING:\n');
     expect(ctx.ownerContext.join(' ')).not.toContain('$130');
+    expect(ctx.ownerContext.join(' ')).toContain('Open promise owed: Call back with termite quote.');
     expect(sentencesFromFactsBlock(ctx.factsBlock)).toEqual([]);
-    expect(labelFactsLib.labelFactsForInbound).toHaveBeenCalled();
+    // Full untruncated (>500 char) inbound text MUST reach labelFactsForInbound
+    expect(labelFactsLib.labelFactsForInbound.mock.calls[0][1][0]).toBe(longInbound);
     expect(labelFactsLib.renderLabelFactsSection).not.toHaveBeenCalled();
     spyCtx.mockRestore();
   });
