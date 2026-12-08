@@ -410,6 +410,27 @@ async function dispatchPrepLinkSend(preps, dispatch, actorId, recheck) {
 // POST /api/admin/communications/sms — send an SMS from admin
 const { linkedVisitIdsFrom } = require('../services/street-level-hold');
 
+async function recordVerifiedLeadSmsOutreach(leadIds, { to, cleanBody, result, performedBy }) {
+  const uniqueIds = [...new Set((leadIds || []).filter(Boolean).map(String))];
+  if (!uniqueIds.length) return;
+  try {
+    const { isRealProviderSend } = require('../services/sms-auto-send');
+    if (!isRealProviderSend(result)) return;
+    const { isOpenLeadRow } = require('../services/lead-statuses');
+    const { recordLeadSmsOutreach } = require('../services/lead-outreach');
+    for (const leadId of uniqueIds) {
+      const boundLead = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'phone', 'status', 'converted_at');
+      if (boundLead && fullPhoneLast10(boundLead.phone) === fullPhoneLast10(to) && isOpenLeadRow(boundLead)) {
+        await recordLeadSmsOutreach({ leadId, message: cleanBody, performedBy: performedBy || 'Admin' });
+      } else {
+        logger.debug(`[admin-communications] lead outreach skipped — leadId ${leadId} does not bind to this destination`);
+      }
+    }
+  } catch (outreachErr) {
+    logger.warn(`[admin-communications] lead outreach audit failed: ${outreachErr.message}`);
+  }
+}
+
 async function sendSmsHandler(req, res, next) {
   // req.ibAgentPins is set only by sendSmsFromBar (never an HTTP field); see the adapter below.
   const barPins = req.ibAgentPins || null;
@@ -585,6 +606,7 @@ async function sendSmsHandler(req, res, next) {
     // check actually validated a consultation link for (Codex #4709 r17 P2)
     // — a leadId riding a text with no consultation link records nothing.
     let outreachLeadId = null;
+    let estimateOutreachLeadId = null;
     reviewRequestEmail = req.body.reviewRequestEmail === true;
     const cleanBody = typeof body === 'string' ? body.trim() : '';
     const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
@@ -1010,8 +1032,10 @@ async function sendSmsHandler(req, res, next) {
       });
       if (!bearerCheck.ok) return abortUnsent(409, bearerCheck.error);
       // The validated consultation lead (pasted link or composer insert)
-      // drives the outreach bookkeeping (Codex #4709 r13 + r17 P2).
+      // drives the consultation attempt tracking + outreach bookkeeping;
+      // validated lead-only estimate links also record lead outreach.
       outreachLeadId = bearerCheck.consultationLeadId || null;
+      estimateOutreachLeadId = bearerCheck.estimateLeadId || null;
       if (bearerCheck.statements) statementLinkIds = bearerCheck.statements;
       if (bearerCheck.preps) prepLinkSends = bearerCheck.preps;
       if (bearerCheck.moves) movingLinkMoveIds = bearerCheck.moves;
@@ -1709,37 +1733,9 @@ async function sendSmsHandler(req, res, next) {
     // — the SAME function, so the two routes can never drift (pre-push
     // Codex P1: this send is never rerouted there, only leadId rides
     // along). Fail-soft, same rule as the stamp above — the text already left.
-    if (outreachLeadId) {
-      try {
-        const { isRealProviderSend } = require('../services/sms-auto-send');
-        if (isRealProviderSend(result)) {
-          // outreachLeadId is the send check's validated lead; nothing
-          // yet confirms it's actually the lead THIS text went to (a
-          // changed recipient or a crafted request could otherwise mark an
-          // unrelated lead contacted with a false audit row — pre-push
-          // Codex P1). Re-bind it here with the SAME rule
-          // resolveConsultationLeadOnly (the /customer-link lead-only
-          // path) applies: the lead's own phone must match the
-          // destination's last ten digits, and the lead must still be
-          // open. A mismatch just skips recording — it never fails a send
-          // that already went out.
-          const { isOpenLeadRow } = require('../services/lead-statuses');
-          const boundLead = await db('leads').where({ id: outreachLeadId }).whereNull('deleted_at').first('id', 'phone', 'status', 'converted_at');
-          if (boundLead && fullPhoneLast10(boundLead.phone) === fullPhoneLast10(to) && isOpenLeadRow(boundLead)) {
-            const { recordLeadSmsOutreach } = require('../services/lead-outreach');
-            await recordLeadSmsOutreach({
-              leadId: outreachLeadId,
-              message: cleanBody,
-              performedBy: req.technician?.name || 'Admin',
-            });
-          } else {
-            logger.debug(`[admin-communications] lead outreach skipped — leadId ${outreachLeadId} does not bind to this destination`);
-          }
-        }
-      } catch (outreachErr) {
-        logger.warn(`[admin-communications] lead outreach audit failed: ${outreachErr.message}`);
-      }
-    }
+    await recordVerifiedLeadSmsOutreach([outreachLeadId, estimateOutreachLeadId], {
+      to, cleanBody, result, performedBy: req.technician?.name || 'Admin',
+    });
 
     let linkedDecisionSettlementComplete = true;
     if (verifiedAgentDecision && verifiedAgentDraft) {
@@ -3885,7 +3881,7 @@ function composerLinkBuilders(body = {}) {
   return {
     review_request: (ids, primaryId) => builders.buildReviewRequestLink(primaryId),
     pay_balance: (ids) => builders.buildPayBalanceLink(ids),
-    estimate: (ids) => builders.buildLatestEstimateLink(ids),
+    estimate: (ids) => (body.estimateId ? builders.buildLatestEstimateLink(ids, { estimateId: body.estimateId }) : builders.buildLatestEstimateLink(ids)),
     referral: (ids, primaryId) => builders.buildReferralLink(primaryId),
     // Lead consultation-booking link (lead-inspection-link-scope.md §4),
     // dark behind GATE_LEAD_INSPECTION_LINK. Per customer row like referral
@@ -4060,7 +4056,7 @@ async function resolveConsultationLeadOnly(last10, leadId) {
   // cannot drift on what counts as a still-open lead.
   const { isOpenLeadRow, applyOpenLeadPredicate } = require('../services/lead-statuses');
   if (leadId) {
-    const byId = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'first_name', 'phone', 'status', 'converted_at');
+    const byId = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('id', 'first_name', 'phone', 'status', 'converted_at', 'estimate_id');
     if (byId) {
       if (fullPhoneLast10(byId.phone) !== last10) {
         return { status: 404, error: 'That lead does not match the destination number' };
@@ -4082,7 +4078,7 @@ async function resolveConsultationLeadOnly(last10, leadId) {
   )
     .orderBy('created_at', 'desc')
     .limit(2)
-    .select('id', 'first_name', 'phone');
+    .select('id', 'first_name', 'phone', 'estimate_id');
   if (matches.length > 1) {
     return { status: 409, error: 'multiple leads share this number; pick the lead' };
   }
@@ -4093,13 +4089,14 @@ async function resolveConsultationLeadOnly(last10, leadId) {
 // found nothing (recipient 404), or null to fall through to that original
 // error (no lead either, or a different kind). Kept as its own function so
 // the route body below stays flat.
-async function consultationLeadOnlyResponse(kind, last10, leadId) {
-  if (kind !== 'consultation') return null;
+async function consultationLeadOnlyResponse(kind, last10, leadId, estimateId = null, rawPhone = null) {
+  if (kind !== 'consultation' && kind !== 'estimate') return null;
   const leadOnly = await resolveConsultationLeadOnly(last10, leadId);
   if (!leadOnly) return null;
   if (leadOnly.error) return { status: leadOnly.status, body: { error: leadOnly.error } };
-  const { buildLeadConsultationSmsLine } = require('../services/lead-consultation-link');
-  const result = (await buildLeadConsultationSmsLine(leadOnly.lead.id, leadOnly.lead.first_name)) || {};
+  const result = kind === 'estimate'
+    ? (await require('../services/composer-customer-links').buildLeadEstimateLink(leadOnly.lead, last10, { estimateId, rawPhone })) || {}
+    : (await require('../services/lead-consultation-link').buildLeadConsultationSmsLine(leadOnly.lead.id, leadOnly.lead.first_name)) || {};
   if (!result.url) return { status: 404, body: { error: result.reason || 'Nothing to link for this lead' } };
   // Rides back so the composer's eventual send can route through the
   // leads-page send route and pick up its audit trail (pre-push Codex P2).
@@ -4111,6 +4108,21 @@ async function consultationLeadOnlyResponse(kind, last10, leadId) {
 // (one the composer builds), a full 10-digit phone, and — for the Quick Links
 // review ask only — its delivery channel (owner ruling 2026-09-03: sms | email
 // | both). Returns { kind, last10, channel } or { status, error }.
+function parseCustomerLinkEntityIds(body, kind) {
+  const serviceId = body.serviceId ? String(body.serviceId) : null;
+  if (serviceId && !(UUID_RE.test(serviceId) && UUID_RE.test(String(body.customerId || '')))) {
+    return { status: 400, error: 'serviceId must be a valid visit id, sent with its customerId' };
+  }
+  const estimateId = body.estimateId ? String(body.estimateId) : null;
+  if (estimateId && (kind !== 'estimate' || !UUID_RE.test(estimateId))) {
+    return { status: 400, error: 'estimateId must be a valid estimate id, sent with kind=estimate' };
+  }
+  if (kind === 'estimate' && body.leadId && body.customerId) {
+    return { status: 400, error: 'Cannot specify both customerId and leadId for an estimate link' };
+  }
+  return { serviceId, estimateId };
+}
+
 function customerLinkRequest(body, builderByKind) {
   const kind = String(body.kind || '');
   if (!(kind in builderByKind)) return { status: 400, error: `kind must be one of ${Object.keys(builderByKind).join(', ')}` };
@@ -4118,11 +4130,26 @@ function customerLinkRequest(body, builderByKind) {
   if (!last10) return { status: 400, error: 'Enter a full 10-digit phone number first' };
   const channel = kind === 'review_request' ? String(body.channel || 'sms') : undefined;
   if (channel && !REVIEW_LINK_CHANNELS.includes(channel)) return { status: 400, error: 'channel must be one of sms, email, both' };
-  const serviceId = body.serviceId ? String(body.serviceId) : null;
-  if (serviceId && !(UUID_RE.test(serviceId) && UUID_RE.test(String(body.customerId || '')))) {
-    return { status: 400, error: 'serviceId must be a valid visit id, sent with its customerId' };
+  const ids = parseCustomerLinkEntityIds(body, kind);
+  if (ids.error) return ids;
+  return { kind, last10, channel, ...ids };
+}
+
+async function resolveRecipientOrLeadResponse(kind, body, request) {
+  const { last10, serviceId, estimateId } = request;
+  if (kind === 'estimate' && body.leadId) {
+    const leadRes = await consultationLeadOnlyResponse(kind, last10, body.leadId, estimateId, body.phone);
+    return { earlyResponse: leadRes || { status: 404, body: { error: 'Lead not found for that phone number' } } };
   }
-  return { kind, last10, channel, serviceId };
+  const recipient = await resolveComposerRecipient(body.customerId, last10, serviceId);
+  if (!recipient.error) return { customerIds: recipient.customerIds };
+  // Lead-only fallback only when NO customer was selected (Codex #4709
+  // r14 P1): a selected customer that went stale is reported as such,
+  // never silently swapped for a lead on the same phone.
+  const fallback = recipient.status === 404 && !body.customerId
+    ? await consultationLeadOnlyResponse(kind, last10, body.leadId, estimateId, body.phone)
+    : null;
+  return { earlyResponse: fallback || { status: recipient.status, body: { error: recipient.error } } };
 }
 
 async function customerLinkHandler(req, res) {
@@ -4131,25 +4158,16 @@ async function customerLinkHandler(req, res) {
     const builderByKind = composerLinkBuilders(body);
     const request = customerLinkRequest(body, builderByKind);
     if (request.error) return res.status(request.status).json({ error: request.error });
-    const { kind, last10, channel, serviceId } = request;
+    const { kind, last10, channel } = request;
     if (kind === 'statement') {
       const answer = await statementLinkInsert(require('../services/composer-customer-links'), last10, body.customerId);
       return res.status(answer.status).json(answer.body);
     }
 
     const { customerId } = body;
-    const recipient = await resolveComposerRecipient(customerId, last10, serviceId);
-    if (recipient.error) {
-      // Lead-only fallback only when NO customer was selected (Codex #4709
-      // r14 P1): a selected customer that went stale is reported as such,
-      // never silently swapped for a lead on the same phone.
-      const fallback = recipient.status === 404 && !customerId
-        ? await consultationLeadOnlyResponse(kind, last10, body.leadId)
-        : null;
-      if (fallback) return res.status(fallback.status).json(fallback.body);
-      return res.status(recipient.status).json({ error: recipient.error });
-    }
-    const { customerIds } = recipient;
+    const resolved = await resolveRecipientOrLeadResponse(kind, body, request);
+    if (resolved.earlyResponse) return res.status(resolved.earlyResponse.status).json(resolved.earlyResponse.body);
+    const { customerIds } = resolved;
 
     const recipientFirstName = await firstNameForPhone(last10, customerIds);
     const owner = await resolveLinkOwner(kind, customerIds, customerId, last10, { emailSend: EMAIL_SEND_CHANNELS.includes(channel) });
