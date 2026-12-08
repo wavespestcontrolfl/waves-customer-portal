@@ -37,8 +37,10 @@ const NOON_RE = /\b(?:noon|midday)\b/i;
 const PREP_CLOCK_RE = new RegExp(`\\b(?:at|around|by|before|after)\\s+(?:noon|midday|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?${UNIT_GUARD})\\b`, 'i');
 const APPT_CONTEXT_RE = new RegExp(`\\b(?:appointment|appt|visit|service|arrival|arrive|window|schedule|scheduled|reschedule|rescheduled|move|moved|moving|between|today|tomorrow|${WEEKDAY_PATTERN}|${MONTH_PATTERN})\\b`, 'i');
 const CALLBACK_RE = /\b(?:call(?:ing)?\s+(?:you\s+)?back|call\s+you|give\s+you\s+a\s+call|phone\s+call|ring\s+you)\b/i;
-const CALL_AT_TIME_RE = new RegExp(`\\b(?:call(?:ing)?(?:\\s+you)?(?:\\s+back)?|give\\s+you\\s+a\\s+call|phone\\s+call|ring\\s+you)\\s+(?:(?:today|tomorrow|this|next|${WEEKDAY_PATTERN})\\s+)*(?:at|around|by|before|after|between)\\s+(?:noon|midday|\\d)`, 'i');
+const TIME_ATOM = '(?:noon|midday|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?)';
+const CALL_AT_TIME_RE = new RegExp(`\\b(?:call(?:ing)?(?:\\s+you)?(?:\\s+back)?|give\\s+you\\s+a\\s+call|phone\\s+call|ring\\s+you)\\s+(?:(?:today|tomorrow|this|next|${WEEKDAY_PATTERN})\\s+)*(?:at|around|by|before|after|between)\\s+${TIME_ATOM}(?:\\s*(?:and|to|-|–)\\s*${TIME_ATOM})?`, 'gi');
 const OFFICE_HOURS_RE = /\b(?:office|phone\s+lines?|phones?)\s+(?:open|opens|close|closes|are\s+open|are\s+closed|hours?)\b|\boffice\s+hours\b/i;
+const CARE_INSTRUCTION_RE = /\b(?:water(?:ing)?|irrigat(?:e|ion|ing)|mow(?:ing)?|sprinklers?|keep\s+(?:pets?|kids?)\s+(?:in|inside|off))\b/i;
 const VISIT_ARRIVAL_RE = /\b(?:appointment|appt|visit|service|arrival|arrive|tech(?:nician)?|treat(?:ment)?|spray|window|on\s+(?:the|my|our)\s+way|head(?:ed|ing)\s+(?:over|your\s+way)|stop\s+by|come\s+by|(?:can|will|'ll)\s+come|be\s+there|see\s+you|outside|pulling\s+up|on[- ]?site|get(?:ting)?\s+there|at\s+(?:the|your)\s+(?:house|home|property|gate|door))\b/i;
 const MONTH_DAY_RE = new RegExp(`\\b(${MONTH_PATTERN})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'gi');
 const SLASH_DATE_RE = /\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/g;
@@ -52,9 +54,9 @@ function stripNonArrivalClauses(body) {
   if (typeof body !== 'string') return '';
   return body
     .split(/(?<=[.!?;\n])\s+|\n+|,\s+(?:and|but|so)\s+/i)
-    .filter((clause) => !OFFICE_HOURS_RE.test(clause)
-      && !CALL_AT_TIME_RE.test(clause)
-      && !(CALLBACK_RE.test(clause) && !VISIT_ARRIVAL_RE.test(clause)))
+    .map((c) => c.replace(CALL_AT_TIME_RE, ' '))
+    .filter((c) => !OFFICE_HOURS_RE.test(c)
+      && !((CALLBACK_RE.test(c) || CARE_INSTRUCTION_RE.test(c)) && !VISIT_ARRIVAL_RE.test(c)))
     .join(' ')
     .trim();
 }
@@ -165,14 +167,15 @@ async function loadManualSmsTimePromiseIds(conn, rows, dateStr, now = new Date()
       .whereIn('customer_id', customerIds)
       .where('direction', 'outbound')
       .whereNotIn('status', EXCLUDED_SMS_STATUSES)
-      .whereRaw('COALESCE(sms_log.scheduled_for, sms_log.created_at) >= ?', [cutoff])
+      .whereRaw("CASE WHEN sms_log.status IN ('scheduled', 'sending') THEN COALESCE(sms_log.scheduled_for, sms_log.created_at) ELSE sms_log.created_at END >= ?", [cutoff])
       .whereNotNull('message_body')
       .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'rain_out_pick%'")
       .whereRaw(operatorReplySql('sms_log'))
       .select('customer_id', 'message_body', 'status', 'created_at', 'scheduled_for');
     const lockedCustomers = new Set();
     for (const t of texts || []) {
-      const refAt = t.scheduled_for || t.created_at;
+      const pending = t.status === 'scheduled' || t.status === 'sending';
+      const refAt = pending && t.scheduled_for ? t.scheduled_for : t.created_at;
       if (manualSmsPromisesTimeForDate(t.message_body, dateStr, refAt)) lockedCustomers.add(String(t.customer_id));
     }
     return new Set(list.filter((r) => r.customer_id != null && lockedCustomers.has(String(r.customer_id))).map((r) => r.id));

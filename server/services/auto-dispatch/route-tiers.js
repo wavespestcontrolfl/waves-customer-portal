@@ -320,10 +320,8 @@ function reminderSlotKey(row) {
   return Number.isNaN(t) ? null : `${row.customer_id}:${t}`;
 }
 
-/** Mirrors appointment-reminders.js sameReminderBucketExpr (same tech + same property or street/zip). */
 function sameReminderBucket(targetSvc, ownerSvc) {
-  if (!targetSvc || !ownerSvc) return false;
-  if ((targetSvc.technician_id ?? null) !== (ownerSvc.technician_id ?? null)) return false;
+  if (!targetSvc || !ownerSvc || (targetSvc.technician_id ?? null) !== (ownerSvc.technician_id ?? null)) return false;
   if (targetSvc.property_id != null || ownerSvc.property_id != null) {
     return (targetSvc.property_id ?? null) === (ownerSvc.property_id ?? null);
   }
@@ -331,12 +329,9 @@ function sameReminderBucket(targetSvc, ownerSvc) {
     && normBucketAddr(targetSvc.service_address_line2) === normBucketAddr(ownerSvc.service_address_line2)
     && normBucketZip(targetSvc.service_address_zip) === normBucketZip(ownerSvc.service_address_zip);
 }
-
 function ownerMatchesBucket(owner, targetSvc, svcById) {
-  if (owner.scheduled_service_id == null) return true;
-  return sameReminderBucket(targetSvc, svcById.get(String(owner.scheduled_service_id)));
+  return owner.scheduled_service_id == null || sameReminderBucket(targetSvc, svcById.get(String(owner.scheduled_service_id)));
 }
-
 function ownerCanDeliver(owner, svcById, visitHold) {
   if (owner.cancelled === true || owner.windows_preclosed === true) return false;
   if (owner.scheduled_service_id == null) return true;
