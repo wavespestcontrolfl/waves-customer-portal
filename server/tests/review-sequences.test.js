@@ -38,6 +38,7 @@ jest.mock('../services/review-ask-drafter', () => ({
   draftEmailIntro: (...a) => mockDraftEmailIntro(...a),
   draftTechVoice: (...a) => mockDraftTechVoice(...a),
   holdIfRecentFriction: (...a) => mockHoldIfRecentFriction(...a),
+  recentUnpaidPaymentFailureFriction: async () => null,
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 // The per-customer send lock needs a real pool; its own suite covers it.

@@ -1188,6 +1188,26 @@ function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, cust
 }
 
 // ══════════════════════════════════════════════════════════════
+// Owner ruling 2026-12-07 ("do ll 4"): defer an unsent post-service review ask
+// while the customer has an unpaid failed-payment invoice, WITHOUT advancing
+// the sequence step so it sends automatically once payment settles.
+const PAYMENT_FAILED_DEFER_WINDOW_MS = 72 * 3600000;
+const PAYMENT_FAILED_RECHECK_MS = 15 * 60000;
+async function paymentFailedDeferUntil(seq) {
+  if (!seq?.customer_id || seq.started_by !== "post_service" || Number(seq.touches_sent || 0) !== 0 || seq.customer_requested) return null;
+  if (Date.now() - new Date(seq.started_at || 0).getTime() > PAYMENT_FAILED_DEFER_WINDOW_MS) return null;
+  const cutoff = new Date(Date.now() - PAYMENT_FAILED_DEFER_WINDOW_MS);
+  const hit = await require("./review-ask-drafter").recentUnpaidPaymentFailureFriction(seq.customer_id, cutoff);
+  return hit ? new Date(Date.now() + PAYMENT_FAILED_RECHECK_MS) : null;
+}
+
+function isHeldReportCandidate(seq) {
+  return Boolean(seq.service_record_id) && seq.started_by === "post_service"
+    && Number(seq.current_step || 0) === 0 && Number(seq.touches_sent || 0) === 0
+    && !seq.customer_requested && parseDecision(seq.decision)?.reason === "smart_window"
+    && Date.now() - new Date(seq.started_at || 0).getTime() <= 24 * 3600000;
+}
+
 const ReviewService = {
   completionReviewDelay(notes = {}) {
     // The completion panel's explicit timing selection (Now / Tomorrow 8 AM
@@ -2170,8 +2190,9 @@ const ReviewService = {
   // pullAskAfterHeldReport. Null otherwise. Bounded at 24 hours from
   // enrollment; a failed read never holds (the ask keeps today's behavior).
   async _heldReportQueuedRetryAt(seq) {
-    if (!seq.service_record_id || seq.started_by !== "post_service" || Number(seq.current_step || 0) !== 0 || Number(seq.touches_sent || 0) !== 0) return null;
-    if (seq.customer_requested || parseDecision(seq.decision)?.reason !== "smart_window" || Date.now() - new Date(seq.started_at || 0).getTime() > 24 * 3600000) return null;
+    const payFailUntil = await paymentFailedDeferUntil(seq);
+    if (payFailUntil) return payFailUntil;
+    if (!isHeldReportCandidate(seq)) return null;
     try {
       const row = await db("service_records").where({ id: seq.service_record_id }).first("structured_notes");
       const notes = structuredNotesObject(row?.structured_notes);
