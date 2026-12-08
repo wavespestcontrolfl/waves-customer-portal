@@ -72,12 +72,32 @@ describe('irrigation-weekly-verdict & water-saved fixes', () => {
     expect(mixed.wateringDays).toEqual([]);
   });
 
-  test('post-fertilizer and new-sod guards disable persisted week-plan holds and emit guarded verdict', () => {
-    const fertArgs = withOrderDayFallback({ weekPlanEnabled: true, recentWaterInVisit: true });
-    expect(fertArgs.weekPlanEnabled).toBe(false);
+  test('post-fertilizer and new-sod guards route scheduled customers to weekly_rain_report with guarded verdict', () => {
+    const { buildWeeklyEmailDecision } = require('../services/irrigation-weekly-email');
+    const fertDecision = buildWeeklyEmailDecision({
+      firstName: 'Pat',
+      grassType: 'st_augustine',
+      weekEnding: '2026-12-06',
+      rainfallInches7d: 0.85,
+      et0Inches: 0.25,
+      forecastRainInches: 0.12,
+      irrigationSystem: true,
+      irrigationInchesPerWeek: 0.6,
+      wateringDays: ['Tue', 'Thu'],
+      weekPlanEnabled: true,
+      planWeekEnd: '2026-12-13',
+      county: 'Manatee',
+      recentWaterInVisit: true,
+      now,
+    });
+    expect(fertDecision.templateKey).toBe('irrigation.weekly_rain_report');
+    expect(fertDecision.weekPlan).toBeUndefined();
+    expect(fertDecision.payload.verdict_callout).toMatch(/recent Waves lawn visit/i);
 
-    const sodArgs = withOrderDayFallback({ weekPlanEnabled: true, hasNewSod: true });
+    const sodArgs = withOrderDayFallback({ weekPlanEnabled: true, irrigationInchesPerWeek: 0.6, hasNewSod: true });
     expect(sodArgs.weekPlanEnabled).toBe(false);
+    expect(sodArgs.setupAskQuiet).toBe(true);
+    expect(sodArgs.irrigationInchesPerWeek).toBeNull();
 
     const fertVerdict = buildUnscheduledVerdict({ rainInches: 0.85, forecastRainInches: 0.2, targetInches: 0.25, grassLabel: 'St. Augustine', restriction: oneDayPolicy, recentWaterInVisit: true });
     expect(fertVerdict).toMatch(/recent Waves lawn visit/i);

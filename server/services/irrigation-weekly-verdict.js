@@ -24,9 +24,6 @@ const UNSCHEDULED_TEMPLATES = new Set([
   'irrigation.weekly_rain_report',
   'irrigation.weekly_setup_schedule',
   'irrigation.weekly_setup_system',
-  'irrigation.weekly_cut_back',
-  'irrigation.weekly_add_water',
-  'irrigation.weekly_on_track',
 ]);
 const WILT_ESCAPE = 'If blades fold, turn blue-gray, or footprints stay pressed in, water once on your allowed day.';
 const RECENT_WATER_IN_VISIT_SQL = `EXISTS (
@@ -70,7 +67,19 @@ function hasMinutesOnlySchedule(args) {
 }
 
 function withOrderDayFallback(args = {}) {
-  if (args.recentWaterInVisit === true || args.hasNewSod === true) return { ...args, weekPlanEnabled: false };
+  if (args.recentWaterInVisit === true || args.hasNewSod === true) {
+    return {
+      ...args,
+      weekPlanEnabled: false,
+      setupAskQuiet: true,
+      irrigationInchesPerWeek: null,
+      turfIrrigationInchesPerWeek: null,
+      assessmentIrrigationInchesPerWeek: null,
+      irrigationRunMinutes: null,
+      wateringDays: null,
+      irrigationSystemType: null,
+    };
+  }
   if (!args.weekPlanEnabled || args.scheduleUnconfirmed || !hasMinutesOnlySchedule(args)) return args;
   const days = normalizeRuntimeInputs({ wateringDays: args.wateringDays }).wateringDays;
   const turfHeads = turfHeadsOnly(args.irrigationSystemType);
