@@ -35,7 +35,11 @@ jest.mock('../services/annual-prepay-renewals', () => {
       visit?.prepaid_method === 'annual_prepay_invoice' ? annualPrepayCoversVisit(visit, conn, { throwOnError: true }) : null)),
   };
 });
-jest.mock('../config/feature-gates', () => ({ gates: { completionAutopayCharge: false }, isEnabled: () => false }));
+jest.mock('../config/feature-gates', () => ({
+  ...jest.requireActual('../config/feature-gates'),
+  gates: { completionAutopayCharge: false },
+  isEnabled: () => false,
+}));
 jest.mock('../services/billing-lane', () => {
   const actual = jest.requireActual('../services/billing-lane');
   return { ...actual, monthlyDuesCollected: jest.fn(async () => false) };
@@ -471,6 +475,31 @@ describe('closeout-status: report + report delivery', () => {
     }, {
       reportShortCodes: [{ code: shortCode, target_url: `https://portal.wavespestcontrol.com/report/${token}`, expires_at: '2026-09-30T18:06:00Z' }],
     }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode.toUpperCase()}`,
+    }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+    }, {
+      reportShortCodes: [{ code: shortCode, target_url: `/report/${token}` }],
+    }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+    }, {
+      reportShortCodes: [{ code: shortCode, target_url: `portal.wavespestcontrol.com/report/${token}` }],
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    const prevLegacyGate = process.env.GATE_SHORTLINK_LEGACY_EXPIRE;
+    process.env.GATE_SHORTLINK_LEGACY_EXPIRE = 'true';
+    try {
+      expect(withSmsReport({
+        sentSmsBody: 'Report: portal.wavespestcontrol.com/l/abc12',
+      }, {
+        reportShortCodes: [{ code: 'abc12', target_url: `https://portal.wavespestcontrol.com/report/${token}` }],
+      }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    } finally {
+      if (prevLegacyGate === undefined) delete process.env.GATE_SHORTLINK_LEGACY_EXPIRE;
+      else process.env.GATE_SHORTLINK_LEGACY_EXPIRE = prevLegacyGate;
+    }
     expect(withSmsReport({
       sentSmsBody: `Report: https://portal.wavespestcontrol.com/report/${token}/missing`,
     }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });

@@ -1,11 +1,11 @@
 'use strict';
 
-const { shortLinkBaseUrl } = require('./short-url');
+const { shortLinkBaseUrl, isLegacyShortCode, normalizeShortCode } = require('./short-url');
 const { publicPortalUrl } = require('../utils/portal-url');
+const { shortlinkLegacyExpireLive } = require('../config/feature-gates');
 
 const SENT_REPORT_CHANNELS = new Set(['sms', 'mms']);
 const URL_IN_TEXT_RE = /(?:^|[\s<>"'(])((?:[a-z][a-z0-9+.-]*:\/\/)?[a-z0-9.-]+(?::\d+)?[/?][^\s<>"')]*)/gi;
-const SHORT_CODE_PATH_RE = /^\/l\/([A-Za-z0-9_-]+)$/;
 
 function configuredPortalHosts() {
   const hosts = new Set();
@@ -41,31 +41,50 @@ function isDirectReportPathname(pathname, token) {
 }
 
 function extractShortCodeFromUrl(u) {
-  const m = SHORT_CODE_PATH_RE.exec(u?.pathname || '');
-  return m ? m[1] : null;
+  const pathname = String(u?.pathname || '');
+  if (!pathname.startsWith('/l/')) return null;
+  const rawCode = pathname.slice(3);
+  return rawCode.includes('/') ? null : normalizeShortCode(rawCode);
 }
 
-function shortTargetMatchesReport(sc, token, hosts, sentAtMs) {
-  const s = String(sc?.target_url || '').trim();
-  if (!s || !token || (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) && !/^https:\/\//i.test(s))) return false;
-  if (sc?.expires_at) {
-    const expMs = Date.parse(sc.expires_at);
-    if (!Number.isFinite(sentAtMs) || (Number.isFinite(expMs) && expMs <= sentAtMs)) return false;
+function isShortCodeActiveAt(sc, code, sentAtMs) {
+  if (typeof shortlinkLegacyExpireLive === 'function' && shortlinkLegacyExpireLive() && isLegacyShortCode(code)) {
+    return false;
   }
+  if (!sc.expires_at) return true;
+  const expMs = Date.parse(sc.expires_at);
+  return Number.isFinite(sentAtMs) && (!Number.isFinite(expMs) || expMs > sentAtMs);
+}
+
+function shortUrlRedirectsToReport(shortUrl, sc, token, hosts, sentAtMs) {
+  if (!sc || !token) return false;
+  const code = normalizeShortCode(sc.code);
+  const target = String(sc.target_url || '').trim();
+  if (!code || !target || !isShortCodeActiveAt(sc, code, sentAtMs)) return false;
   try {
-    const u = new URL(/^https:\/\//i.test(s) ? s : `https://${s}`);
-    return hosts.has(u.host.toLowerCase()) && isDirectReportPathname(u.pathname, token);
+    // Match browser redirect resolution verbatim from /l/:code instead of assuming a scheme.
+    const resolved = new URL(target, shortUrl);
+    return resolved.protocol === 'https:'
+      && hosts.has(resolved.host.toLowerCase())
+      && isDirectReportPathname(resolved.pathname, token);
   } catch { return false; }
 }
 
 function bodyContainsReportLink(urls, token, reportShortCodes, hosts, sentAtMs) {
   if (!token || !urls.length) return false;
   if (urls.some((u) => isDirectReportPathname(u.pathname, token))) return true;
-  const rows = Array.isArray(reportShortCodes) ? reportShortCodes : [];
-  const validCodes = new Set(
-    rows.filter((sc) => sc?.code && shortTargetMatchesReport(sc, token, hosts, sentAtMs)).map((sc) => sc.code),
-  );
-  return urls.some((u) => validCodes.has(extractShortCodeFromUrl(u)));
+  const byCode = new Map();
+  for (const sc of (Array.isArray(reportShortCodes) ? reportShortCodes : [])) {
+    const code = normalizeShortCode(sc?.code);
+    if (code && !byCode.has(code)) byCode.set(code, sc);
+  }
+  return urls.some((u) => shortUrlRedirectsToReport(
+    u,
+    byCode.get(extractShortCodeFromUrl(u)),
+    token,
+    hosts,
+    sentAtMs,
+  ));
 }
 
 function hasDirectReportLink(body, token) {
