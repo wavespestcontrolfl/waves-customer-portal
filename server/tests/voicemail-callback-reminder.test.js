@@ -4,7 +4,8 @@ const mockFollowUpDueAt = jest.fn();
 const mockBellEventAt = jest.fn();
 const mockBookedVisitsByCustomer = jest.fn();
 
-jest.mock('../models/db', () => jest.fn());
+const mockDb = jest.fn();
+jest.mock('../models/db', () => (...args) => mockDb(...args));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/lead-reminder-sweep', () => ({
   TRIGGER_KEY: 'lead_call_reminder',
@@ -86,12 +87,13 @@ describe('voicemail-callback-reminder', () => {
     });
   });
 
-  test('stillWaiting passes bookedVisits and suppresses callers reached by voice, SMS, visit, or Gmail reply', async () => {
+  test('stillWaiting passes bookedVisits and suppresses callers reached by voice, SMS, visit, Gmail reply, or Called back on another voicemail', async () => {
     const anchor = new Date('2026-12-08T14:30:00Z');
     const after = new Date('2026-12-08T14:45:00Z');
     const before = new Date('2026-12-08T14:00:00Z');
     const items = [
       { row: { id: 'n-wait' }, askedAt: anchor, customerId: '00000000-0000-4000-8000-0000000000c1', refs: { customerId: '00000000-0000-4000-8000-0000000000c1', phone: '+15005550006' } },
+      { row: { id: 'n-other-cb' }, askedAt: anchor, customerId: null, refs: { phone: '+15005550011' } },
       { row: { id: 'n-email' }, askedAt: anchor, customerId: '00000000-0000-4000-8000-0000000000c2', refs: { customerId: '00000000-0000-4000-8000-0000000000c2', phone: '+15005550007' } },
       { row: { id: 'n-quote' }, askedAt: anchor, customerId: null, refs: { phone: '+15005550010' } },
       { row: { id: 'n-cb' }, askedAt: anchor, customerId: null, refs: { phone: '+15005550008' } },
@@ -101,6 +103,7 @@ describe('voicemail-callback-reminder', () => {
     mockLoadContactBundles
       .mockResolvedValueOnce(new Map([
         ['n-wait', { anchor, backAt: before, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
+        ['n-other-cb', { anchor, backAt: null, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
         ['n-email', { anchor, backAt: null, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
         ['n-quote', { anchor, quote: true }],
         ['n-cb', { anchor, backAt: after }],
@@ -110,6 +113,20 @@ describe('voicemail-callback-reminder', () => {
         ['n-wait', { anchor, replyAt: before }],
         ['n-email', { anchor, replyAt: after }],
       ]));
+    const makeCbQuery = (lastAt) => {
+      const q = {
+        where: jest.fn(() => q),
+        whereNotNull: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        orWhereRaw: jest.fn(() => q),
+        max: jest.fn(() => q),
+        first: jest.fn(async () => ({ last_at: lastAt })),
+      };
+      return q;
+    };
+    mockDb
+      .mockReturnValueOnce(makeCbQuery(null))
+      .mockReturnValueOnce(makeCbQuery(after));
 
     const waiting = await reminder.__private.stillWaiting(items);
     expect(waiting.map((i) => i.row.id)).toEqual(['n-wait']);

@@ -83,6 +83,23 @@ const reached = (bundle, emailReplyAt = null) => Boolean(bundle.quote) || [
   emailReplyAt,
 ].some((at) => at && new Date(at).getTime() > bundle.anchor.getTime());
 
+async function latestCalledBackAt(conn, { digits, cid, since, before = null }) {
+  if (digits.length !== 10 && !cid) return null;
+  const q = conn('notifications')
+    .where({ recipient_type: 'admin', category: 'voicemail_callback' })
+    .whereNotNull('done_at')
+    .whereRaw("COALESCE(resolution, '') = 'Called back'")
+    .whereRaw("COALESCE(done_by, '') NOT IN ('', 'relevance', 'quiet-72h', 'system')")
+    .where('done_at', '>', since)
+    .where((sub) => {
+      if (digits.length === 10) sub.orWhereRaw("RIGHT(regexp_replace(COALESCE(metadata->'payload'->>'phone', ''), '[^0-9]', '', 'g'), 10) = ?", [digits]);
+      if (cid) sub.orWhereRaw("metadata->'payload'->>'customerId' = ?", [String(cid)]);
+    });
+  if (before) q.where('done_at', '<', before);
+  const row = await q.max('done_at as last_at').first();
+  return row?.last_at || null;
+}
+
 async function stillWaiting(items) {
   if (!items.length) return [];
   const { loadContactBundles } = require('./admin-alert-contact-witnesses');
@@ -106,9 +123,14 @@ async function stillWaiting(items) {
       deps,
     )
     : new Map();
-  return unresolved
-    .filter(({ item, bundle }) => !reached(bundle, emailBundles.get(String(item.row.id))?.replyAt || null))
-    .map(({ item }) => item);
+  const afterEmail = unresolved.filter(({ item, bundle }) => !reached(bundle, emailBundles.get(String(item.row.id))?.replyAt || null));
+  const waiting = [];
+  for (const { item, bundle } of afterEmail) {
+    const digits = String(item.refs.phone || '').replace(/\D/g, '').slice(-10);
+    const cbAt = await latestCalledBackAt(db, { digits, cid: item.customerId, since: bundle.anchor });
+    if (!cbAt) waiting.push(item);
+  }
+  return waiting;
 }
 
 async function runVoicemailCallbackReminder({ now = new Date(), pageSize, clock } = {}) {
@@ -157,21 +179,9 @@ async function latestOutreachTime(conn, windowStart, endAt, digits, cid) {
       .modify((q) => applyCallerMatch(q, 'to_phone', digits, cid))
       .max('created_at as last_at')
       .first(),
-    conn('notifications')
-      .where({ recipient_type: 'admin', category: 'voicemail_callback' })
-      .whereNotNull('done_at')
-      .whereRaw("COALESCE(resolution, '') = 'Called back'")
-      .whereRaw("COALESCE(done_by, '') NOT IN ('', 'relevance', 'quiet-72h', 'system')")
-      .where('done_at', '>=', windowStart)
-      .where('done_at', '<', endAt)
-      .where((sub) => {
-        if (digits.length === 10) sub.orWhereRaw("RIGHT(regexp_replace(COALESCE(metadata->'payload'->>'phone', ''), '[^0-9]', '', 'g'), 10) = ?", [digits]);
-        if (cid) sub.orWhereRaw("metadata->'payload'->>'customerId' = ?", [String(cid)]);
-      })
-      .max('done_at as last_at')
-      .first(),
+    latestCalledBackAt(conn, { digits, cid, since: windowStart, before: endAt }),
   ]);
-  const times = [lastCall?.last_at, lastSms?.last_at, lastDoneBell?.last_at].filter(Boolean).map((v) => new Date(v).getTime());
+  const times = [lastCall?.last_at, lastSms?.last_at, lastDoneBell].filter(Boolean).map((v) => new Date(v).getTime());
   return new Date(Math.max(windowStart.getTime(), ...times));
 }
 
@@ -188,12 +198,13 @@ async function countRecentUnansweredVoicemails(opts, conn = db) {
     if ((digits.length !== 10 && !cid) || Number.isNaN(endAt.getTime())) return 1;
     const windowStart = new Date(endAt.getTime() - REPEAT_VOICEMAIL_WINDOW_MS);
     const since = await latestOutreachTime(conn, windowStart, endAt, digits, cid);
+    const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
     const query = conn('call_log')
+      .modify((q) => whereNotSandboxCall(q))
       .where({ direction: 'inbound' })
       .where('created_at', '>=', since)
       .where('created_at', '<=', endAt)
       .whereRaw("COALESCE(processing_status, '') <> 'spam'")
-      .whereRaw("COALESCE(metadata->>'voice_relay_sandbox', 'false') <> 'true'")
       .where((q) => {
         q.whereRaw("(voicemail_callback_alerted_at IS NOT NULL AND metadata->>'relay_failure_callback_filed_at' IS NULL)")
           .orWhereRaw(
