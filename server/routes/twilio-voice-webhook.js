@@ -4657,23 +4657,27 @@ function settleTechVoiceStatus(req) {
     .catch((err) => logger.warn(`[tech-voice] settle failed for ${maskSid(CallSid)} (${String(err?.code || err?.name || 'error')})`));
 }
 
+const OUTBOUND_CALL_DIRECTIONS = new Set(['outbound-api', 'outbound-dial']);
+
 // Companion to rejectInternalForwardCallback: preserves the inbound routing decision across
 // /call-status even if the gate flips mid-call. A CallSid rejected at /voice is always skipped;
 // after a restart, an unrejected CallSid to the internal line skips only if no call_log row
 // already exists (so calls admitted before the gate flipped on still settle cleanly).
 async function skipInternalForwardCallbackStatus(req, res, next) {
   if (req.method !== 'POST') return next();
-  const dir = String(req.body?.Direction || '');
-  if (dir === 'outbound-api' || dir === 'outbound-dial' || req.query?.callLogId) return next();
-  const callSid = req.body?.CallSid || null;
+  const body = req.body || {};
+  if (OUTBOUND_CALL_DIRECTIONS.has(body.Direction) || req.query?.callLogId) return next();
+  const callSid = body.CallSid || null;
   if (wasRejectedInternalSid(callSid)) {
     logger.info(`[call-status] skipping status callback for rejected internal-line call (${maskSid(callSid)})`);
     return res.sendStatus(200);
   }
   const internalForwardLine = staffForwardInternalCallerId({ silent: true });
-  if (!internalForwardLine || toE164(req.body?.To) !== internalForwardLine) return next();
-  const existing = callSid ? await db('call_log').where('twilio_call_sid', callSid).first('id').catch(() => ({ _dbErr: true })) : null;
-  if (existing) return next();
+  if (!internalForwardLine || toE164(body.To) !== internalForwardLine) return next();
+  if (callSid) {
+    const existing = await db('call_log').where('twilio_call_sid', callSid).first('id').catch(() => ({ _dbErr: true }));
+    if (existing) return next();
+  }
   logger.info(`[call-status] skipping status callback for internal forward line (${maskSid(callSid)})`);
   return res.sendStatus(200);
 }
