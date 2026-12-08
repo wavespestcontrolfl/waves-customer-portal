@@ -29,6 +29,22 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     expect(manualSmsPromisesTimeForDate(moveToFri, '2026-12-11', '2026-12-08T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate(moveToFri, '2026-12-12', '2026-12-08T15:00:00Z')).toBe(false);
 
+    // Same-weekday move ("Moving your Dec 10 visit to next Thursday at 2 PM") protects Dec 10 AND Thu Dec 17
+    const moveNextThu = 'Moving your Dec 10 visit to next Thursday at 2 PM.';
+    expect(manualSmsPromisesTimeForDate(moveNextThu, '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate(moveNextThu, '2026-12-17', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate(moveNextThu, '2026-12-11', '2026-12-07T15:00:00Z')).toBe(false);
+
+    // "this Thursday at 2 PM" sent Mon Dec 7 locks ONLY Thu Dec 10, NOT Thu Dec 17
+    expect(manualSmsPromisesTimeForDate('We can come this Thursday at 2 PM.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('We can come this Thursday at 2 PM.', '2026-12-17', '2026-12-07T15:00:00Z')).toBe(false);
+    // "next Thursday at 2 PM" sent Fri Dec 4 wraps into next week (Thu Dec 10, NOT Dec 17)
+    expect(manualSmsPromisesTimeForDate('We can come next Thursday at 2 PM.', '2026-12-10', '2026-12-04T15:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('We can come next Thursday at 2 PM.', '2026-12-17', '2026-12-04T15:00:00Z')).toBe(false);
+    // Same-day bare weekday ("Thursday at 2 PM" sent Thu Dec 10 morning) locks Dec 10, not Dec 17
+    expect(manualSmsPromisesTimeForDate('See you Thursday at 2 PM.', '2026-12-10', '2026-12-10T13:00:00Z')).toBe(true);
+    expect(manualSmsPromisesTimeForDate('See you Thursday at 2 PM.', '2026-12-17', '2026-12-10T13:00:00Z')).toBe(false);
+
     // Bare appointment range without AM/PM ("Thursday 9-11") locks Thu Dec 10
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-10', '2026-12-07T15:00:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate('Your appointment is Thursday 9-11.', '2026-12-09', '2026-12-07T15:00:00Z')).toBe(false);
@@ -40,6 +56,8 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
     const ordinal = 'Hey Jordan, does 9 AM work for you on the 17th?';
     expect(manualSmsPromisesTimeForDate(ordinal, '2026-12-17', '2026-12-03T21:13:00Z')).toBe(true);
     expect(manualSmsPromisesTimeForDate(ordinal, '2026-12-18', '2026-12-03T21:13:00Z')).toBe(false);
+    // Prior-month ordinal ("on the 17th" sent Nov 10) must NOT match Dec 17
+    expect(manualSmsPromisesTimeForDate(ordinal, '2026-12-17', '2026-11-10T15:00:00Z')).toBe(false);
   });
 
   test('resolves today/tomorrow in America/New_York and evaluates every date cue in the message', () => {
@@ -56,6 +74,7 @@ describe('1. Manual staff SMS time-promise guard ($0 deterministic)', () => {
   test('unit guard ignores distances, durations, greetings, and non-time chat', () => {
     const cases = [
       'Hold off on watering after 2 days if possible.',
+      'Wait between 2 and 4 days before watering.',
       'Hit the turf with herbicide, lay off the water for 48 hrs.',
       'Spreader broadcast variation of 8 to 12 feet and 5 to 6 foot intervals.',
       'That still gives it 2 to 3 days before your Friday watering.',
@@ -185,6 +204,18 @@ describe('2. Shared suppressed_by_sibling 24h-reminder helper (same-bucket deliv
       makeConn({ owners: [baseOwner], services: [targetSvc, { ...sameSvc, status: 'cancelled' }] }),
       ['svc-sub'],
     )).has('svc-sub')).toBe(true);
+    // Owner visit currently on visit-hold cannot deliver reminders -> fails closed (frozen)
+    const prevHoldGate = process.env.GATE_VISIT_HOLD;
+    process.env.GATE_VISIT_HOLD = 'true';
+    try {
+      expect((await loadSentReminder24hIds(
+        makeConn({ owners: [baseOwner], services: [targetSvc, { ...sameSvc, held_at: '2026-12-08T00:00:00Z' }] }),
+        ['svc-sub'],
+      )).has('svc-sub')).toBe(true);
+    } finally {
+      if (prevHoldGate === undefined) delete process.env.GATE_VISIT_HOLD;
+      else process.env.GATE_VISIT_HOLD = prevHoldGate;
+    }
   });
 
   test('preloadRecheckSets batches reminder + manual-SMS reads once per apply transaction', async () => {

@@ -190,6 +190,12 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
 
   await lockRepackDays(trx, deps, { techId, origDate, destDate });
   const destRows = await verifyLockedRepackDays(trx, deps, { service: entry.service, techId, origDate, destDate, plan });
+  if (typeof deps.loadManualSmsTimePromiseIds === 'function') {
+    const origLocked = await deps.loadManualSmsTimePromiseIds(trx, [entry.service], origDate, typeof deps.now === 'function' ? deps.now() : runNow);
+    if (origLocked.has(entry.service.id)) {
+      throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: manual_sms_time_promise'), { why: 'manual_sms_time_promise' });
+    }
+  }
 
   const neighborMoves = plan.neighborMoves || [];
   const preloaded = neighborMoves.length > 0 && typeof dayReplanApply._internals.preloadRecheckSets === 'function'

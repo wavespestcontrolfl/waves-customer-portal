@@ -337,14 +337,15 @@ function ownerMatchesBucket(owner, targetSvc, svcById) {
   return sameReminderBucket(targetSvc, svcById.get(String(owner.scheduled_service_id)));
 }
 
-function ownerCanDeliver(owner, svcById) {
+function ownerCanDeliver(owner, svcById, visitHold) {
   if (owner.cancelled === true || owner.windows_preclosed === true) return false;
   if (owner.scheduled_service_id == null) return true;
   const svc = svcById.get(String(owner.scheduled_service_id));
-  return Boolean(svc && SENDABLE_OWNER_STATUSES.has(svc.status));
+  return Boolean(svc && !visitHold.rowIsHeld(svc) && SENDABLE_OWNER_STATUSES.has(svc.status));
 }
 
 async function addSuppressedSent24h(conn, suppressed, sent) {
+  const visitHold = require('../visit-hold');
   const customerIds = [...new Set(suppressed.map((r) => r.customer_id).filter((id) => id != null))];
   const owners = customerIds.length
     ? await conn('appointment_reminders').whereIn('customer_id', customerIds).where('suppressed_by_sibling', false)
@@ -356,7 +357,7 @@ async function addSuppressedSent24h(conn, suppressed, sent) {
   ].filter((id) => id != null))];
   const svcRows = svcIds.length
     ? await conn('scheduled_services').whereIn('id', svcIds)
-      .select('id', 'status', 'technician_id', 'property_id', 'service_address_line1', 'service_address_line2', 'service_address_zip')
+      .select('id', 'status', 'technician_id', 'property_id', 'service_address_line1', 'service_address_line2', 'service_address_zip', ...visitHold.heldColumn())
     : [];
   const svcById = new Map((svcRows || []).map((s) => [String(s.id), s]));
   const ownersBySlot = new Map();
@@ -371,7 +372,7 @@ async function addSuppressedSent24h(conn, suppressed, sent) {
     const targetSvc = svcById.get(String(r.scheduled_service_id));
     const bucketOwners = (key ? ownersBySlot.get(key) || [] : []).filter((o) => ownerMatchesBucket(o, targetSvc, svcById));
     const anySent = bucketOwners.some((o) => o.reminder_24h_sent === true);
-    const anyDeliverable = bucketOwners.some((o) => ownerCanDeliver(o, svcById));
+    const anyDeliverable = bucketOwners.some((o) => ownerCanDeliver(o, svcById, visitHold));
     if (anySent || (!anyDeliverable && r.reminder_24h_sent === true)) sent.add(r.scheduled_service_id);
   }
 }

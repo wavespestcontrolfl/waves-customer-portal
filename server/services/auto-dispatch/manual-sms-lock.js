@@ -3,7 +3,7 @@
 /**
  * Deterministic ($0/mo) staff manual-SMS time-promise guard for day-replan.
  * Reuses `staff-contact.js`'s `operatorReplySql` and `excludeUnresolvedSendReservations`,
- * resolves relative day words in `America/New_York`, and fails CLOSED on DB errors.
+ * resolves relative day words and weekdays in `America/New_York`, and fails CLOSED on DB errors.
  */
 const logger = require('../logger');
 const { operatorReplySql } = require('../staff-contact');
@@ -27,7 +27,7 @@ const WEEKDAY_INDEX = {
 
 const UNIT_GUARD = '(?!\\s*(?:days?|hrs?|hours?|mins?|minutes?|weeks?|months?|years?|times?|stops?|visits?|ft|feet|foot|in|inches|oz|lbs?|gal|gallons?|sq|miles?|%|percent|\\$|dollars?)\\b)';
 const AM_PM_TIME_RE = /\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b/i;
-const BETWEEN_RANGE_RE = /\bbetween\s+(?:1[0-2]|0?[1-9])(?::[0-5]\d)?(?:\s*(?:a\.?m\.?|p\.?m\.?))?\s*(?:and|to|-|–)\s*(?:1[0-2]|0?[1-9])(?::[0-5]\d)?(?:\s*(?:a\.?m\.?|p\.?m\.?))?\b/i;
+const BETWEEN_RANGE_RE = new RegExp(`\\bbetween\\s+(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?\\s*(?:and|to|-|–)\\s*(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?${UNIT_GUARD}\\b`, 'i');
 const HYPHEN_RANGE_RE = /\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:-|–|to)\s*(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)\b/i;
 const BARE_RANGE_RE = new RegExp(`\\b(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*(?:-|–|to)\\s*(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?${UNIT_GUARD}\\b`, 'i');
 const PREP_CLOCK_RE = new RegExp(`\\b(?:at|around|by|before|after)\\s+(?:noon|midday|(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?${UNIT_GUARD})\\b`, 'i');
@@ -35,7 +35,8 @@ const APPT_CONTEXT_RE = /\b(?:appointment|appt|visit|service|arrival|arrive|wind
 const MONTH_DAY_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/gi;
 const SLASH_DATE_RE = /\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/g;
 const ORDINAL_DAY_RE = /\b(?:on|for|in)\s+the\s+(\d{1,2})(?:st|nd|rd|th)\b/gi;
-const WEEKDAY_RE = /\b(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)\b/gi;
+const DATE_LABELED_WEEKDAY_RE = /\b(?:(?:this|next)\s+)?(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?),?\s+(?=(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}|\d{1,2}\/\d{1,2})/gi;
+const QUALIFIED_WEEKDAY_RE = /\b(?:(this|next)\s+)?(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)\b/gi;
 
 function mentionsClockTime(body) {
   if (typeof body !== 'string') return false;
@@ -63,63 +64,66 @@ function etWeekday(dateStr) {
   return Number.isNaN(noon.getTime()) ? null : noon.getUTCDay();
 }
 
-function explicitWeekdays(explicit, year) {
-  const dows = new Set();
-  for (const d of explicit) {
-    const iso = `${year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
-    const dow = etWeekday(iso);
-    if (dow != null) dows.add(dow);
-  }
-  return dows;
+function addEtDateDays(dateStr, days) {
+  return etDateString(addETDays(parseETDateTime(`${dateStr}T12:00`), days));
 }
 
-function extractWeekdays(body, ignoreWeekdays) {
+function resolveWeekdayDates(body, sentEt) {
+  const stripped = body.replace(DATE_LABELED_WEEKDAY_RE, '');
+  const sentDow = sentEt ? etWeekday(sentEt) : null;
   const out = [];
-  for (const m of body.matchAll(WEEKDAY_RE)) {
-    const w = WEEKDAY_INDEX[m[1].toLowerCase()];
-    if (w != null && !ignoreWeekdays?.has(w)) out.push(w);
+  for (const m of stripped.matchAll(QUALIFIED_WEEKDAY_RE)) {
+    const qual = m[1] ? m[1].toLowerCase() : null;
+    const dow = WEEKDAY_INDEX[m[2].toLowerCase()];
+    if (dow == null) continue;
+    if (sentDow == null) { out.push({ dow }); continue; }
+    const delta = (dow - sentDow + 7) % 7;
+    if (qual !== 'next') {
+      out.push({ date: addEtDateDays(sentEt, delta) });
+    } else if (delta === 0) {
+      out.push({ date: addEtDateDays(sentEt, 7) });
+    } else {
+      out.push({ date: addEtDateDays(sentEt, delta) });
+      if (dow > sentDow) out.push({ date: addEtDateDays(sentEt, delta + 7) });
+    }
   }
   return out;
 }
 
-function isTomorrowEt(dateStr, sentEt) {
-  return !sentEt || dateStr === etDateString(addETDays(parseETDateTime(`${sentEt}T12:00`), 1));
+function ordinalMatchesDate(dd, dateStr, sentEt) {
+  if (!sentEt) return true;
+  const diff = diffDateOnlyDays(sentEt, dateStr);
+  if (diff < 0 || diff > 31) return false;
+  const [sy, sm, sd] = sentEt.split('-').map(Number);
+  const [ty, tm] = dateStr.split('-').map(Number);
+  return sd <= dd ? (ty === sy && tm === sm) : (ty * 12 + tm === sy * 12 + sm + 1);
 }
 
-function relativeDayMatches(body, dateStr, sentEt, opts) {
+function relativeDayMatches(body, dateStr, sentEt, allowUnqualified) {
   if (sentEt) {
     const diff = diffDateOnlyDays(sentEt, dateStr);
     if (diff < 0 || diff > RELATIVE_PROMISE_HORIZON_DAYS) return false;
   }
-  const tokens = [/\btoday\b/i.test(body), /\btomorrow\b/i.test(body)];
-  const weekdays = extractWeekdays(body, opts && opts.ignoreWeekdays);
-  if (!tokens[0] && !tokens[1] && !weekdays.length) return opts ? opts.allowUnqualified : true;
-  const targetMatches = [
-    tokens[0] && (!sentEt || dateStr === sentEt),
-    tokens[1] && isTomorrowEt(dateStr, sentEt),
-    weekdays.length > 0 && weekdays.includes(etWeekday(dateStr)),
-  ];
-  return targetMatches.some(Boolean);
+  const hasToday = /\btoday\b/i.test(body);
+  const hasTomorrow = /\btomorrow\b/i.test(body);
+  const weekdays = resolveWeekdayDates(body, sentEt);
+  if (!hasToday && !hasTomorrow && !weekdays.length) return allowUnqualified;
+  if (hasToday && (!sentEt || dateStr === sentEt)) return true;
+  if (hasTomorrow && (!sentEt || dateStr === addEtDateDays(sentEt, 1))) return true;
+  const targetDow = etWeekday(dateStr);
+  return weekdays.some((w) => (w.date ? w.date === dateStr : w.dow === targetDow));
 }
 
 function manualSmsPromisesTimeForDate(messageBody, dateStr, sentAt) {
   if (!validDateOnly(dateStr) || !mentionsClockTime(messageBody)) return false;
-  const [yr, mm, dd] = dateStr.split('-').map(Number);
+  const [, mm, dd] = dateStr.split('-').map(Number);
   const sentDate = sentAt ? new Date(sentAt) : null;
   const sentEt = sentDate && !Number.isNaN(sentDate.getTime()) ? etDateString(sentDate) : null;
   const explicit = extractExplicitDates(messageBody);
   if (explicit.some((d) => d.month === mm && d.day === dd)) return true;
   const ordinals = [...messageBody.matchAll(ORDINAL_DAY_RE)].map((m) => Number(m[1])).filter((d) => d >= 1 && d <= 31);
-  if (ordinals.includes(dd)) return true;
-  if (explicit.length > 0 || ordinals.length > 0) {
-    // Still honor an independent weekday/relative promise (e.g. "Dec 10 moving to Friday at 2 PM")
-    // while ignoring weekdays that simply describe the named explicit date (e.g. "Thursday, Dec 17").
-    return relativeDayMatches(messageBody, dateStr, sentEt, {
-      allowUnqualified: false,
-      ignoreWeekdays: explicitWeekdays(explicit, yr),
-    });
-  }
-  return relativeDayMatches(messageBody, dateStr, sentEt);
+  if (ordinals.includes(dd) && ordinalMatchesDate(dd, dateStr, sentEt)) return true;
+  return relativeDayMatches(messageBody, dateStr, sentEt, explicit.length === 0 && ordinals.length === 0);
 }
 
 async function loadManualSmsTimePromiseIds(conn, rows, dateStr, now = new Date()) {
