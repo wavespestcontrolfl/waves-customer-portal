@@ -1,7 +1,8 @@
 /**
  * Real PostgreSQL proof for POST /api/webhooks/twilio/call-status zero-duration
  * inbound no-answer canary persistence (system_settings), deduplication
- * (twilio_alert_dedupe), re-arming, and retry recovery.
+ * (twilio_alert_dedupe), re-arming, delayed-timestamp exclusion, and periodic
+ * pending-burst recovery without replaying callbacks.
  * Runs in CI's DATABASE_URL server-db lane against an isolated schema cloning
  * the real migrated tables via LIKE ... INCLUDING ALL.
  */
@@ -33,6 +34,7 @@ jest.mock('../services/notification-triggers', () => ({
 const { triggerNotification } = require('../services/notification-triggers');
 const twilioFailureAlerts = require('../services/twilio-failure-alerts');
 const alertSpy = jest.spyOn(twilioFailureAlerts, 'alertTwilioFailure');
+const { flushPendingInboundNoAnswerBurst } = require('../services/twilio-call-status-alerts');
 const voiceRouter = require('../routes/twilio-voice-webhook');
 
 const CANARY_SETTINGS_KEY = 'twilio.inbound_no_answer_canary';
@@ -125,13 +127,16 @@ jest.setTimeout(30000);
     }, mockRes());
   }
 
-  test('persists across restarts, dedupes ongoing burst in Postgres, ignores error-bearing calls, and rearms when surviving count drops below 3', async () => {
-    // Two error-bearing no-answers alert immediately and do NOT seed the clean canary.
+  test('persists across restarts, sends aggregate caller-free alert once per burst, ignores errors/stale timestamps, and rearms below 3', async () => {
+    // Error-bearing calls alert immediately and do NOT seed the clean canary.
     await postStatus('CA_err_1', { ErrorCode: '13224', From: '+15555550111' });
     await postStatus('CA_err_2', { ErrorCode: '13224', From: '+15555550112' });
     await flushAlerts();
     expect(triggerNotification).toHaveBeenCalledTimes(2);
     triggerNotification.mockClear();
+
+    // Delayed callback from 2 hours ago is excluded from the 30m window.
+    await postStatus('CA_stale_1', { Timestamp: new Date(Date.now() - 2 * 60 * 60 * 1000).toUTCString() });
 
     // Two clean calls stay silent; persisted row survives restarts.
     await postStatus('CA_b1_1');
@@ -139,21 +144,25 @@ jest.setTimeout(30000);
     await flushAlerts();
     expect(triggerNotification).not.toHaveBeenCalled();
 
-    // Third clean call within 30m trips the burst canary once.
+    // Third clean call trips one aggregate caller-free burst bell.
     await postStatus('CA_b1_3');
     await flushAlerts();
     expect(triggerNotification).toHaveBeenCalledTimes(1);
-    const burstKey1 = triggerNotification.mock.calls[0][1].dedupeKey;
+    const firstPayload = triggerNotification.mock.calls[0][1];
+    expect(firstPayload.customerId).toBeNull();
+    expect(firstPayload.fromPhone).toBeNull();
+    expect(firstPayload.link).toBe('/admin/communications');
 
-    // Fourth clean call in the same active burst reuses burstKey1 -> deduped in Postgres.
+    // Fourth call in the same active burst emits no second bell.
     await postStatus('CA_b1_4');
     await flushAlerts();
     expect(triggerNotification).toHaveBeenCalledTimes(1);
 
-    // Simulate CA_b1_1 aging past 30m leaving only 2 surviving prior calls before CA_b2_1 lands -> rearms.
+    // Aging CA_b1_1 past 30m leaves only 2 surviving calls before CA_b2_1 lands -> rearms.
     const now = Date.now();
     await seedCanaryState({
       activeBurstKey: 'CA_b1_3',
+      pendingBurst: null,
       recent: [
         { sid: 'CA_b1_1', atMs: now - 31 * 60 * 1000 },
         { sid: 'CA_b1_2', atMs: now - 10 * 60 * 1000 },
@@ -163,35 +172,36 @@ jest.setTimeout(30000);
     await postStatus('CA_b2_1');
     await flushAlerts();
     expect(triggerNotification).toHaveBeenCalledTimes(2);
-    expect(triggerNotification.mock.calls[1][1].dedupeKey).not.toBe(burstKey1);
+    expect(triggerNotification.mock.calls[1][1].dedupeKey).not.toBe(firstPayload.dedupeKey);
   });
 
-  test('recovers burst notification delivery on webhook retry after a failed dispatch, then dedupes later retries', async () => {
+  test('recovers failed threshold delivery via flushPendingInboundNoAnswerBurst without replaying the callback', async () => {
     const now = Date.now();
     await seedCanaryState({
       activeBurstKey: null,
+      pendingBurst: null,
       recent: [
         { sid: 'CA_rec_1', atMs: now - 5 * 60 * 1000 },
         { sid: 'CA_rec_2', atMs: now - 3 * 60 * 1000 },
       ],
     });
 
-    // First attempt fails during triggerNotification -> twilio_alert_dedupe releases its claim.
+    // Threshold dispatch fails -> twilio_alert_dedupe releases its claim and pendingBurst persists.
     triggerNotification.mockRejectedValueOnce(new Error('transient notification outage'));
     await postStatus('CA_rec_3');
     await flushAlerts();
     expect(triggerNotification).toHaveBeenCalledTimes(1);
 
-    // Webhook retry of CA_rec_3 reuses the same burst key and succeeds.
+    // Periodic flush recovers delivery with no fourth callback and clears pendingBurst.
     triggerNotification.mockResolvedValueOnce({ bellWritten: true });
-    await postStatus('CA_rec_3');
-    await flushAlerts();
+    const flushed = await flushPendingInboundNoAnswerBurst();
+    expect(flushed).toEqual({ flushed: true });
     expect(triggerNotification).toHaveBeenCalledTimes(2);
     expect(triggerNotification.mock.calls[0][1].dedupeKey).toBe(triggerNotification.mock.calls[1][1].dedupeKey);
 
-    // A third delivery after success is suppressed by the confirmed dedupe row.
-    await postStatus('CA_rec_3');
-    await flushAlerts();
+    // Subsequent flush is a no-op.
+    const second = await flushPendingInboundNoAnswerBurst();
+    expect(second).toEqual({ flushed: false });
     expect(triggerNotification).toHaveBeenCalledTimes(2);
   });
 });
