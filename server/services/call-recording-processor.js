@@ -5198,6 +5198,8 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
 // voicemail carries no workable service signal, comes from no known customer
 // and asks for no callback. Pure decision core — the caller owns the gate check, the
 // customer lookup, and the dedupe.
+const { countRecentUnansweredVoicemails } = require('./voicemail-callback-reminder');
+
 function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
   if (!voicemailChannel || voicemailLeadPath) return null;
   // An OUTBOUND call reaching the customer's voicemail records OUR message —
@@ -14139,19 +14141,15 @@ const CallRecordingProcessor = {
               // recording landed (hook P1): the voicemail alert supersedes it.
               await require('./notification-service').supersedeMissedCallAdmin({ callLogId: call.id })
                 .catch((err) => logger.warn(`[call-proc] missed-call supersede failed for ${callSid}: ${err.message}`));
-              const { triggerNotification } = require('./notification-triggers');
-              // Extraction name first (the caller's own words), matched
-              // customer's account name as fallback.
-              const vmCustomerName = [vmAlertCustomer?.first_name, vmAlertCustomer?.last_name]
-                .filter(Boolean).join(' ') || null;
-              await triggerNotification('customer_voicemail_callback', {
+              // Extraction name first (the caller's own words), matched customer's account name as fallback.
+              const vmCustomerName = [vmAlertCustomer?.first_name, vmAlertCustomer?.last_name].filter(Boolean).join(' ') || null;
+              await require('./notification-triggers').triggerNotification('customer_voicemail_callback', {
                 ...alertPlan,
-                // Last, the name on file for the number (owner 2026-11-04: estimates and leads too); a failed
-                // lookup keeps the number.
-                name: alertPlan.name || vmCustomerName
-                  || await require('./admin-alert-names').nameOnFileForPhone(db, vmAlertPhone).catch(() => null),
+                // Last, the name on file for the number (owner 2026-11-04: estimates and leads too); a failed lookup keeps the number.
+                name: alertPlan.name || vmCustomerName || await require('./admin-alert-names').nameOnFileForPhone(db, vmAlertPhone).catch(() => null),
                 customerId: vmAlertCustomer?.id || null,
                 callLogId: call.id,
+                repeatCount: await countRecentUnansweredVoicemails({ phone: vmAlertPhone, customer: vmAlertCustomer, callId: call.id, callCreatedAt: call.created_at }),
               });
             }
           }
@@ -27705,6 +27703,7 @@ CallRecordingProcessor._test = {
   leadContactCompleteness,
   hasWorkableLeadSignal,
   voicemailCallbackAlertPlan,
+  countRecentUnansweredVoicemails,
   voicemailCallbackAsked,
   shouldHoldLeadEmailEnrollment,
   mintEmailReviewCardsFenced,

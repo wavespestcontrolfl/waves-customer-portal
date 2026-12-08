@@ -2058,11 +2058,28 @@ async function leadCallReminderPass(now, clock) {
   }
 }
 
-// The two reminder passes below, as the fields the sweep's result carries (a pass that sent nothing adds none).
+// Voicemail callback reminder (voicemail-callback-reminder.js; owner 2026-12-08): an open voicemail_callback bell
+// nobody has returned after 1 business hour (8 AM to 8 PM ET) sends ONE admin-only phone banner. After the closes
+// above, so a bell this run just closed sends nothing. A failure is logged and never fails the sweep.
+async function voicemailCallbackReminderPass(now, clock) {
+  try {
+    return (await require('./voicemail-callback-reminder').runVoicemailCallbackReminder({ now, ...(clock ? { clock } : {}) })).reminded || null;
+  } catch (err) {
+    logger.warn(`[alert-relevance] the voicemail callback reminder pass failed: ${errSummary(err)}`);
+    return null;
+  }
+}
+
+// The reminder passes below, as the fields the sweep's result carries (a pass that sent nothing adds none).
 async function reminderPasses(now, clock) {
   const leadCallReminders = await leadCallReminderPass(now, clock);
   const newLeadRealerts = await newLeadRealertPass(now, clock);
-  return { ...(leadCallReminders ? { leadCallReminders } : {}), ...(newLeadRealerts ? { newLeadRealerts } : {}) };
+  const voicemailCallbackReminders = await voicemailCallbackReminderPass(now, clock);
+  return {
+    ...(leadCallReminders ? { leadCallReminders } : {}),
+    ...(newLeadRealerts ? { newLeadRealerts } : {}),
+    ...(voicemailCallbackReminders ? { voicemailCallbackReminders } : {}),
+  };
 }
 
 // New-lead re-alert (new-lead-reminder.js; owner 2026-11-19): an open new-lead or repeat-form bell nobody has reached gets
