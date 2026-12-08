@@ -58,10 +58,17 @@ const ownRow = [['where', { id: 'claim-1' }]];
 const RELEASE = { table: 'current_customer_quote_texts', op: 'del', filters: [...ownRow, ['whereNull', 'twilio_sid']] };
 
 beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+  // Pin to 10:30 AM EST so daytime copy assertions are deterministic at any hour.
+  jest.setSystemTime(new Date('2026-12-07T15:30:00Z'));
   jest.clearAllMocks();
   Object.assign(mockState, { recent: null, locks: [], inserted: [], writes: [], recentFilters: [] });
   mockRender.mockImplementation(async (_key, vars) => offer(vars.first_name));
   mockSend.mockResolvedValue({ sent: true, providerMessageId: 'SM123' });
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 test('claims a row under the phone lock, sends the offer and stamps the real sid on that row', async () => {

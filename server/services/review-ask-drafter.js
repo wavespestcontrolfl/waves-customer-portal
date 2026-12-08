@@ -1741,6 +1741,55 @@ async function recentEscalationFriction(customerId, cutoff) {
   }
 }
 
+function parseJsonMeta(raw) {
+  if (raw && typeof raw === "object") return raw;
+  if (typeof raw !== "string" || !raw) return {};
+  try { return JSON.parse(raw) || {}; } catch { return {}; }
+}
+
+// Owner ruling 2026-12-07 ("do ll 4"): hold automated review requests when a
+// customer has an unpaid invoice whose card charge failed. Correlates each
+// failure's invoice_id to currently unpaid invoices so paying the failed
+// invoice clears the hold even if another invoice is open, and catches retry
+// failures on older invoices.
+async function recentUnpaidPaymentFailureFriction(customerId, cutoff) {
+  try {
+    const unpaidRows = await db("invoices")
+      .where({ customer_id: customerId })
+      .whereNotIn("status", ["paid", "prepaid", "void", "cancelled"])
+      .select("id", "created_at");
+    if (!unpaidRows.length) return null;
+    const unpaidIds = new Set(unpaidRows.map((r) => String(r.id)));
+    const hasRecentUnpaid = unpaidRows.some((r) => !r.created_at || new Date(r.created_at) >= cutoff);
+    const { excludeUnresolvedSendReservations } = require("./messaging/review-ask-reservation");
+    const [smsRows, chargeRows] = await Promise.all([
+      db("sms_log")
+        .modify(excludeUnresolvedSendReservations)
+        .where({ customer_id: customerId, direction: "outbound", message_type: "payment_failed" })
+        .where("created_at", ">=", cutoff)
+        .orderBy("created_at", "desc")
+        .limit(5)
+        .select("created_at", "metadata"),
+      db("autopay_log")
+        .where({ customer_id: customerId, event_type: "charge_failed" })
+        .where("created_at", ">=", cutoff)
+        .orderBy("created_at", "desc")
+        .limit(5)
+        .select("created_at", "details"),
+    ]);
+    const events = [
+      ...smsRows.map((r) => ({ at: r.created_at, invoiceId: parseJsonMeta(r.metadata).invoice_id })),
+      ...chargeRows.map((r) => ({ at: r.created_at, invoiceId: parseJsonMeta(r.details).invoice_id })),
+    ].sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+    const hit = events.find((e) => (e.invoiceId ? unpaidIds.has(String(e.invoiceId)) : hasRecentUnpaid));
+    if (!hit) return null;
+    return { source: "payment_failed", signal: "unpaid_payment_failed", at: hit.at ? new Date(hit.at).toISOString() : null };
+  } catch (err) {
+    logger.warn(`[review-drafter] payment failure friction read failed (customerId=${customerId} errType=${err?.name || "Error"})`);
+    return null;
+  }
+}
+
 async function checkRecentFriction(customer, { now = new Date() } = {}) {
   const ContextAggregator = require("./context-aggregator");
   const cutoff = new Date(now.getTime() - FRICTION_WINDOW_HOURS * 3600000);
@@ -2392,8 +2441,9 @@ const ReviewAskDrafter = {
   verifyDraftBody,
   verifyEmailIntro,
   verifyTechVoiceDraft,
+  recentUnpaidPaymentFailureFriction,
   etCalendarDayOf,
-  __private: { redraftNote, buildSystemPrompt, buildEmailIntroSystemPrompt, buildTechVoiceSystemPrompt, buildCommsTechVoiceSystemPrompt, buildCommsTechVoiceFacts, commsOwnWords, gatherCommsContext, detectFrictionSignal, checkRecentFriction, hasSubstantiveCommsDetail, normalizeSmsPunctuation, etCalendarDaysBetween, etCalendarDayOf, resolveStepKind, personFirstName, unknownProperNoun, ungroundedTerm, detailSupportedByQuote, factCheckTechVoice, repeatCheckTechVoice, isAskOnlySentence, isGreetingOnlySentence, legCapture, quoteSharesContent, sentenceClauses, callerTurns, notTechVoice, timingUnsupported, listsTreatedAreas, techVoiceSentences, buildTechVoiceFacts, customerOwnWords, fixedDay0Line, pickDay0Closing, safeDay0Topic, DAY0_CLOSINGS },
+  __private: { redraftNote, buildSystemPrompt, buildEmailIntroSystemPrompt, buildTechVoiceSystemPrompt, buildCommsTechVoiceSystemPrompt, buildCommsTechVoiceFacts, commsOwnWords, gatherCommsContext, detectFrictionSignal, checkRecentFriction, recentUnpaidPaymentFailureFriction, hasSubstantiveCommsDetail, normalizeSmsPunctuation, etCalendarDaysBetween, etCalendarDayOf, resolveStepKind, personFirstName, unknownProperNoun, ungroundedTerm, detailSupportedByQuote, factCheckTechVoice, repeatCheckTechVoice, isAskOnlySentence, isGreetingOnlySentence, legCapture, quoteSharesContent, sentenceClauses, callerTurns, notTechVoice, timingUnsupported, listsTreatedAreas, techVoiceSentences, buildTechVoiceFacts, customerOwnWords, fixedDay0Line, pickDay0Closing, safeDay0Topic, DAY0_CLOSINGS },
 };
 
 module.exports = ReviewAskDrafter;

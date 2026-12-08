@@ -1210,25 +1210,26 @@ jest.setTimeout(30000);
       return call(READY_MINUTES_AGO, { from_phone: '+19415550203', to_phone: GBP, duration_seconds: 28 });
     }
 
-    test('burst: the text still goes (a burst can catch a real prospect), stamped burst for the measure', async () => {
+    test('burst: skipped without texting, stamped burst and settled skipped:spam_wave_burst', async () => {
       const row = await burstOf();
       await database('call_log').insert(row);
-      expect(await textBackIfMissed(row.twilio_call_sid)).toEqual({ outcome: 'sent' });
-      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect(await textBackIfMissed(row.twilio_call_sid)).toEqual({ outcome: 'skipped', reason: 'spam_wave_burst' });
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
       const { metadata } = await stored(row);
-      expect(metadata.missed_call_text_outcome).toBe('sent');
+      expect(metadata.missed_call_text_outcome).toBe('skipped:spam_wave_burst');
       expect(metadata.missed_call_text_spam_shadow).toBe('burst');
-      expect(await claimRow()).toMatchObject({ outcome: CLAIM.SENT, call_log_id: row.id });
+      expect(await claimRow()).toBeUndefined();
     });
 
-    test('block wave: the text still goes, stamped block for the measure', async () => {
+    test('block wave: skipped without texting, stamped block and settled skipped:spam_wave_block', async () => {
       const row = await blockWaveOf();
       await database('call_log').insert(row);
-      expect(await textBackIfMissed(row.twilio_call_sid)).toEqual({ outcome: 'sent' });
-      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect(await textBackIfMissed(row.twilio_call_sid)).toEqual({ outcome: 'skipped', reason: 'spam_wave_block' });
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
       const { metadata } = await stored(row);
-      expect(metadata.missed_call_text_outcome).toBe('sent');
+      expect(metadata.missed_call_text_outcome).toBe('skipped:spam_wave_block');
       expect(metadata.missed_call_text_spam_shadow).toBe('block');
+      expect(await claimRow()).toBeUndefined();
     });
 
     test('an ordinary missed call is texted with no stamp', async () => {

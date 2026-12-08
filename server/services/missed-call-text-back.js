@@ -255,6 +255,10 @@ function failedPreconnectScreen(row) {
   return parseMeta(row && row.metadata).preconnect_screen === 'failed';
 }
 
+function passedPreconnectScreen(row) {
+  return parseMeta(row && row.metadata).preconnect_screen === 'passed';
+}
+
 /**
  * When the call ended (ms epoch, NaN when unreadable), from facts a later
  * write can't move: the row's creation plus Twilio's call duration. A
@@ -828,20 +832,20 @@ async function classifySendOutcome(result, phone, attempt, row, { releaseLease, 
   return { outcome: 'error', reason: result.sent ? 'send_suppressed' : (result.code || 'provider_failed') };
 }
 
-// Measurement only (Codex #6392 r1 and r2): a robodialer block wave or burst is
-// never a reason to withhold the text, because a caller can prime a number block
-// or a line and length so a genuine prospect matches. The bell's classifiers
-// stamp missed_call_text_spam_shadow 'block' | 'burst' so the pattern stays
-// measurable, whichever spam gates are on. The classifiers fail open inside;
-// any error here changes nothing and the text goes as today. (A caller who
-// failed the press-1 screen is a separate signal nobody can prime: precheckRow.)
+// Owner ruling 2026-12-07 ("do ll 4"): 32 of 32 missed-call numbers stamped
+// 'block' in 60 days had 0 replies and 0 customers, driving 16 of 27
+// undelivered missed-call texts in 30 days. Stamp missed_call_text_spam_shadow
+// AND return the kind ('block' | 'burst') so attemptForRow skips the text.
+// Classifiers fail open on error so a DB glitch never blocks a real prospect.
 async function stampSpamShadow(row, stampShadow) {
   try {
     const flags = await classifySpamWave(row);
     const shadow = (flags.block && 'block') || (flags.burst && 'burst') || null;
     if (shadow) await stampShadow(shadow);
+    return passedPreconnectScreen(row) ? null : shadow;
   } catch (e) {
     logger.warn(`[missed-call-text-back] spam shadow failed — texting as today: ${e.code || e.name || 'error'}`);
+    return null;
   }
 }
 
@@ -925,7 +929,12 @@ async function attemptForRow(inputRow, now = Date.now()) {
 
   const stampShadow = (kind) => fenced().update({ metadata: db.raw("metadata || jsonb_build_object('missed_call_text_spam_shadow', ?::text)", [kind]) })
     .catch((e) => logger.warn(`[missed-call-text-back] spam shadow stamp failed: ${e.code || e.name || 'db_error'}`));
-  await stampSpamShadow(row, stampShadow);
+  const spamWaveKind = await stampSpamShadow(row, stampShadow);
+  if (spamWaveKind) {
+    await settleFenced(`skipped:spam_wave_${spamWaveKind}`);
+    logger.info(`[missed-call-text-back] Skipped robodialer ${spamWaveKind} for ${maskPhone(pre.phone)} (call_log ${row.id})`);
+    return { outcome: 'skipped', reason: `spam_wave_${spamWaveKind}` };
+  }
 
   return sendWithLease(row, pre, releaseLease, settleFenced, stampBody);
 }
