@@ -379,7 +379,6 @@ function scheduleManateePixelTurfShadow({ address, parcel, enriched, attachShado
 function maybeScheduleManateePixelTurfShadow(address, lookupResult, attachShadow, attemptId) {
   try {
     if (!address || !lookupResult?.propertyRecord || lookupResult?.meta?.cache === 'hit') return false;
-    if (typeof featureGates.manateePixelTurfShadowLive !== 'function') return false;
     if (!featureGates.manateePixelTurfShadowLive()) return false;
     const parcel = lookupResult.propertyRecord._parcel;
     const enriched = lookupResult.enriched;
