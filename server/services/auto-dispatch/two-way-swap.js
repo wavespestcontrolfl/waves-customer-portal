@@ -547,11 +547,12 @@ function buildSwapLegEval({ entry, measuredCurrent, targetSlot, partner, fromDat
     service, prefs, lockBoundary: run.lockBoundary, ctx, threshold,
   });
   const note = swapConstraintNote({ partner, fromDate, toDate, swap, road });
+  const hasGoogleRoad = Boolean(road && road.roadSource === 'google' && road.roadSaving != null && Number.isFinite(Number(road.roadSaving)));
   const routeMetrics = {
     ...(built.routeMetrics || {}),
     pair_saving_minutes: road.netSaving,
-    ...(road && road.roadSaving != null && Number.isFinite(Number(road.roadSaving))
-      ? { road: { source: road.roadSource || 'google', saving_minutes: Number(road.roadSaving), pair_combined: true } }
+    ...(hasGoogleRoad
+      ? { road: { source: 'google', saving_minutes: Number(road.roadSaving), pair_combined: true } }
       : {}),
   };
   return {

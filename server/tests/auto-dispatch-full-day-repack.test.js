@@ -993,16 +993,23 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
       today: '2026-12-08',
       nowDate: new Date('2026-12-08T09:10:00Z'),
       config: {},
-      rainTerm: { forecast: wetForecast },
+      rainTerm: { mode: 'true', forecast: wetForecast },
     };
     const env = { unavailableTechDays: new Set() };
 
-    // Wet destination (lead 3 days, wetness 0.85 * 1.0 >= 0.35) + outdoor visit -> rejected
+    // Wet destination (lead 3 days, wetness 0.85 * 1.0 >= 0.35) + outdoor visit in live mode -> rejected
     planSpy.mockResolvedValue({ services: [{ name: 'Monthly Lawn Care Service' }] });
     const wetOutdoor = await R.passesDestDateFilters({
       entry, destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
     });
     expect(wetOutdoor).toBe(false);
+
+    // Same wet destination when rainTerm is in shadow mode -> allowed (shadow never alters live repack)
+    const wetShadow = await R.passesDestDateFilters({
+      entry, destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env,
+      run: { ...run, rainTerm: { mode: 'shadow', forecast: wetForecast } }, blackoutCache: new Map(),
+    });
+    expect(wetShadow).toBe(true);
 
     // Same wet destination for indoor-only visit -> allowed
     planSpy.mockResolvedValue({ services: [{ name: 'Bed Bug Treatment' }] });
@@ -1050,9 +1057,15 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
 
     const liveEval = R.buildRepackEval(candidate, { ok: true, savingMinutes: 29, source: 'google' }, run, helpers);
     expect(liveEval.audit.routeMetrics.road).toEqual({ source: 'google', saving_minutes: 29 });
+    expect(liveEval.audit.constraints.full_day_repack.road_saving_minutes).toBe(29);
     expect(liveEval.audit.routeMetrics.drive_saving_minutes).toBe(25);
+
+    const estEval = R.buildRepackEval(candidate, { ok: true, savingMinutes: 25, source: 'estimate' }, run, helpers);
+    expect(estEval.audit.routeMetrics.road).toBeUndefined();
+    expect(estEval.audit.constraints.full_day_repack.road_saving_minutes).toBeNull();
 
     const shadowEval = R.buildRepackEval(candidate, { ok: true, savingMinutes: 29, source: 'shadow' }, run, helpers);
     expect(shadowEval.audit.routeMetrics.road).toBeUndefined();
+    expect(shadowEval.audit.constraints.full_day_repack.road_saving_minutes).toBeNull();
   });
 });

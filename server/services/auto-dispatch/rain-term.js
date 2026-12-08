@@ -925,7 +925,7 @@ function resolveTodayEt(todayOrNow) {
 }
 
 function forecastWetScore(state, service, destDate, todayOrNow) {
-  if (!state || !(state.forecast instanceof Map) || !state.forecast.size) return null;
+  if (!state || state.mode !== MODE_LIVE || !(state.forecast instanceof Map) || !state.forecast.size) return null;
   const todayStr = resolveTodayEt(todayOrNow);
   const destStr = toDateStr(destDate);
   if (!todayStr || !destStr) return null;

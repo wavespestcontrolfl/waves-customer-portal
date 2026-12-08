@@ -835,13 +835,14 @@ function buildRepackEval(candidate, road, run, helpers) {
     current, currentScore, candidate: targetSlot, candidateScore: candScore,
     service, prefs, lockBoundary: run.lockBoundary, ctx, threshold,
   });
+  const hasGoogleRoad = Boolean(road && road.source === 'google' && Number.isFinite(road.savingMinutes));
   const repackMeta = {
     from_date: origDate,
     to_date: destDate,
     origin_saving_minutes: candidate.originSaving,
     dest_added_minutes: candidate.destAdded,
     net_saving_minutes: candidate.netSaving,
-    road_saving_minutes: road ? road.savingMinutes : null,
+    road_saving_minutes: hasGoogleRoad ? road.savingMinutes : null,
     road_source: road ? road.source : 'shadow',
     shifted_neighbors_count: candidate.neighborMoves.length,
     shifted_neighbor_ids: candidate.neighborMoves.map((m) => m.id),
@@ -849,9 +850,7 @@ function buildRepackEval(candidate, road, run, helpers) {
   const routeMetrics = {
     ...(built.routeMetrics || {}),
     drive_saving_minutes: candidate.netSaving,
-    ...(road && road.source !== 'shadow' && Number.isFinite(road.savingMinutes)
-      ? { road: { source: road.source || 'google', saving_minutes: road.savingMinutes } }
-      : {}),
+    ...(hasGoogleRoad ? { road: { source: 'google', saving_minutes: road.savingMinutes } } : {}),
   };
   return {
     kind: 'move',
