@@ -109,6 +109,26 @@ function extractRowEndpoints(row) {
   return { ourLine: isIn ? row.to_phone : row.from_phone, external: isIn ? row.from_phone : row.to_phone };
 }
 
+async function resolveLinkedSmsLog(dbi, msg) {
+  if (msg.twilio_sid) {
+    const linked = await excludeUnresolvedSendReservations(
+      dbi('sms_log').where({ twilio_sid: msg.twilio_sid, direction: msg.direction }),
+    ).where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
+      .first('direction', 'from_phone', 'to_phone');
+    if (linked) return { status: 'ok', endpoints: extractRowEndpoints(linked) };
+    const blocked = await dbi('sms_log').where({ twilio_sid: msg.twilio_sid, direction: msg.direction }).first('id');
+    return blocked ? { status: 'blocked' } : { status: 'none' };
+  }
+  if (!msg.created_at) return { status: 'none' };
+  const q = excludeUnresolvedSendReservations(
+    dbi('sms_log').whereNull('twilio_sid').where({ direction: msg.direction, created_at: msg.created_at }),
+  ).where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'");
+  const rows = await (msg.customer_id ? q.where('customer_id', msg.customer_id) : q)
+    .limit(2).select('direction', 'from_phone', 'to_phone', 'message_body');
+  const exact = rows.filter((r) => String(r.message_body || '') === String(msg.body || ''));
+  return exact.length === 1 ? { status: 'ok', endpoints: extractRowEndpoints(exact[0]) } : { status: 'none' };
+}
+
 async function resolveMessageAnchorRow(dbi, messageId) {
   const direct = await excludeUnresolvedSendReservations(dbi('sms_log').where({ id: messageId }))
     .where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
@@ -124,20 +144,14 @@ async function resolveMessageAnchorRow(dbi, messageId) {
       this.where('messages.direction', 'inbound').orWhereIn('messages.delivery_status', ['sent', 'delivered', 'read']);
     })
     .first(
-      'messages.direction', 'messages.twilio_sid', 'messages.metadata',
-      'conversations.our_endpoint_id', 'conversations.contact_phone', 'customers.phone as customer_phone',
+      'messages.direction', 'messages.twilio_sid', 'messages.metadata', 'messages.created_at', 'messages.body',
+      'conversations.customer_id', 'conversations.our_endpoint_id', 'conversations.contact_phone', 'customers.phone as customer_phone',
     );
   if (!msg) return null;
-  if (msg.twilio_sid) {
-    const linked = await excludeUnresolvedSendReservations(
-      dbi('sms_log').where({ twilio_sid: msg.twilio_sid, direction: msg.direction }),
-    ).where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
-      .first('direction', 'from_phone', 'to_phone');
-    if (linked) return extractRowEndpoints(linked);
-    const blockedLinked = await dbi('sms_log').where({ twilio_sid: msg.twilio_sid, direction: msg.direction }).first('id');
-    if (blockedLinked) return null;
-  }
-  const meta = msg.metadata && typeof msg.metadata === 'object' ? msg.metadata : {};
+  const linked = await resolveLinkedSmsLog(dbi, msg);
+  if (linked.status === 'ok') return linked.endpoints;
+  if (linked.status === 'blocked') return null;
+  const meta = (msg.metadata && typeof msg.metadata === 'object') ? msg.metadata : {};
   return {
     ourLine: meta.sms_our_endpoint_id || msg.our_endpoint_id || null,
     external: meta.sms_contact_phone || msg.contact_phone || msg.customer_phone || null,
@@ -502,9 +516,9 @@ function buildFullInboundTexts(rawQueryText, recentInboundRows) {
 }
 
 function summarizeInboundSms(sms, queryText, rawQueryText) {
-  const recentInboundRows = sms.filter((m) => m.direction === 'inbound').slice(-3);
-  const recentInboundTexts = recentInboundRows.map((m) => m.body);
-  const fullInboundTexts = buildFullInboundTexts(rawQueryText, recentInboundRows);
+  const allInbound = sms.filter((m) => m.direction === 'inbound');
+  const recentInboundTexts = allInbound.slice(-3).map((m) => m.body);
+  const fullInboundTexts = buildFullInboundTexts(rawQueryText, allInbound);
   const latestInbound = queryText || recentInboundTexts[recentInboundTexts.length - 1] || '';
   return { recentInboundTexts, fullInboundTexts, latestInbound };
 }

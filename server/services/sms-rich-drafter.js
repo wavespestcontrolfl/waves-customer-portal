@@ -81,6 +81,19 @@ function hasForeignPhone(text, activeLineNumber) {
   return false;
 }
 
+function filterAskedOnetimeEstimates(estimates, inboundText, mismatchWarning) {
+  const raw = String(inboundText || '');
+  const askedSlugs = [...new Set([...raw.matchAll(/\bEST-\d{4}-\d+\b/gi)].map((m) => m[0].toUpperCase()))];
+  const askedServices = extractMentionedServices(raw);
+  return (estimates || []).filter((e) => {
+    if (!e || !e.priceAllowed || !(Number(e.onetimeTotal) > 0)) return false;
+    if (askedSlugs.length) return e.slug && askedSlugs.includes(String(e.slug).toUpperCase());
+    const covered = estimateCoveredServices(e);
+    if (askedServices.size) return [...askedServices].some((s) => covered.has(s));
+    return !mismatchWarning || covered.size > 0;
+  });
+}
+
 function hasUngroundedMoneyOrBilling(text, ctx, mismatchWarning = null) {
   const paymentTexts = ((ctx && ctx.paymentSentences) || []).map((s) => (typeof s === 'string' ? s : s && s.text)).filter(Boolean);
   const fullInbound = resolveFullInboundForGuards(ctx);
@@ -89,10 +102,8 @@ function hasUngroundedMoneyOrBilling(text, ctx, mismatchWarning = null) {
   if (paymentContract.copiesOffTarget(copiedPayment, inboundText)) return true;
   const afterPayment = paymentContract.withoutCopies(text, copiedPayment);
   if (paymentContract.estimateTermsCopyNotAlone(copiedPayment, afterPayment)) return true;
-  const onetimeTexts = ((ctx && ctx.estimates) || [])
-    .filter((e) => !mismatchWarning || (Array.isArray(e.services) && e.services.length > 0))
-    .map(renderCanonicalOnetimeEstimateSentence)
-    .filter(Boolean);
+  const onetimeTexts = filterAskedOnetimeEstimates(ctx && ctx.estimates, inboundText, mismatchWarning)
+    .map(renderCanonicalOnetimeEstimateSentence).filter(Boolean);
   const residual = paymentContract.withoutCopies(afterPayment, onetimeTexts);
   return paymentContract.assertsPaymentStatus(residual, { inboundText, scopeTexts: fullInbound })
     || paymentContract.remainderHasMoney(residual, inboundText);
@@ -172,72 +183,37 @@ function parseDraftResponse(res) {
   try {
     const parsed = parseModelJson(res.text);
     return parsed ? { parsed } : { err: 'Could not produce a safe draft — write this reply manually.' };
-  } catch {
-    return { err: 'Could not produce a safe draft — write this reply manually.' };
-  }
+  } catch { return { err: 'Could not produce a safe draft — write this reply manually.' }; }
 }
 
 async function draftRichSmsReply(ctx, deps) {
   const ownerContext = ctx.ownerContext || [];
   const sourcesUsed = ctx.sourcesUsed || [];
   const hold = detectSensitiveHold(resolveFullInboundForGuards(ctx).join('\n'));
-  if (hold) {
-    return {
-      ok: true, rich: true, draft: '', ownerContext, sensitiveHold: true, holdCategory: hold.category,
-      holdReason: hold.reason, mismatchWarning: null, extractedServices: [], segments: 0, encoding: 'GSM_7', sourcesUsed,
-    };
-  }
-
+  if (hold) return { ok: true, rich: true, draft: '', ownerContext, sensitiveHold: true, holdCategory: hold.category, holdReason: hold.reason, mismatchWarning: null, extractedServices: [], segments: 0, encoding: 'GSM_7', sourcesUsed };
   const dispatch = (deps && deps.dispatchWithFallback) || dispatchWithFallback;
-  const promptTail = ctx.inboundText
-    ? `LATEST INBOUND MESSAGE TO ANSWER:\n"""\n${ctx.inboundText}\n"""`
-    : 'No specific inbound message — write a brief, friendly check-in.';
+  const promptTail = ctx.inboundText ? `LATEST INBOUND MESSAGE TO ANSWER:\n"""\n${ctx.inboundText}\n"""` : 'No specific inbound message — write a brief, friendly check-in.';
   const res = await dispatch(MODELS.TEXT_POLICIES.smsRichDraft, {
-    laneId: 'sms_rich_ai_draft', maxTokens: 500, jsonMode: true,
-    system: buildSystemPrompt(), text: `${ctx.factsBlock}\n\n${promptTail}`,
+    laneId: 'sms_rich_ai_draft', maxTokens: 500, jsonMode: true, system: buildSystemPrompt(), text: `${ctx.factsBlock}\n\n${promptTail}`,
   });
   const { parsed, err } = parseDraftResponse(res);
   if (err) return { ok: false, error: err, ownerContext, sourcesUsed };
-
   const requestedServices = [...new Set([...parsed.extractedServices, ...extractMentionedServices(resolveFullInboundForGuards(ctx).join('\n'))])];
   const mismatchWarning = detectEstimateServiceMismatch(requestedServices, ctx.estimates || []);
   const check = validateRichSmsDraft(parsed.draft, ctx, { mismatchWarning });
-  if (!check.ok) {
-    return {
-      ok: false, error: 'Draft held by safety checks — write this reply manually.',
-      violations: check.violations, ownerContext, mismatchWarning, sourcesUsed,
-    };
-  }
-
-  return {
-    ok: true, rich: true, draft: check.text, ownerContext, sensitiveHold: false, holdCategory: null, holdReason: null,
-    mismatchWarning, extractedServices: parsed.extractedServices, segments: check.seg.segmentCount, encoding: check.seg.encoding, sourcesUsed,
-  };
+  if (!check.ok) return { ok: false, error: 'Draft held by safety checks — write this reply manually.', violations: check.violations, ownerContext, mismatchWarning, sourcesUsed };
+  return { ok: true, rich: true, draft: check.text, ownerContext, sensitiveHold: false, holdCategory: null, holdReason: null, mismatchWarning, extractedServices: parsed.extractedServices, segments: check.seg.segmentCount, encoding: check.seg.encoding, sourcesUsed };
 }
 
 async function handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, isTechnician }) {
   if (isTechnician) return res.status(403).json({ error: 'Admin access required for rich AI drafts' });
   const { buildRichSmsContext } = require('./sms-rich-context');
   const body = req.body || {};
-  const ctx = await buildRichSmsContext({
-    phone: customerPhone,
-    customerId: body.customerId || null,
-    messageId: body.messageId || null,
-    fromNumber: body.fromNumber || null,
-    lastMessage,
-  });
+  const ctx = await buildRichSmsContext({ phone: customerPhone, customerId: body.customerId || null, messageId: body.messageId || null, fromNumber: body.fromNumber || null, lastMessage });
   if (ctx.blocked) return res.status(ctx.code === 'INVALID_PHONE' ? 400 : 403).json({ error: ctx.reason, code: ctx.code });
   const result = await draftRichSmsReply(ctx);
-  if (!result.ok) {
-    return res.status(result.violations ? 422 : 503).json({
-      error: result.error, ownerContext: result.ownerContext || [], mismatchWarning: result.mismatchWarning || null,
-    });
-  }
-  return res.json({
-    rich: true, draft: result.draft, ownerContext: result.ownerContext, sensitiveHold: result.sensitiveHold,
-    holdCategory: result.holdCategory, holdReason: result.holdReason, mismatchWarning: result.mismatchWarning,
-    segments: result.segments, encoding: result.encoding, sourcesUsed: result.sourcesUsed,
-  });
+  if (!result.ok) return res.status(result.violations ? 422 : 503).json({ error: result.error, ownerContext: result.ownerContext || [], mismatchWarning: result.mismatchWarning || null });
+  return res.json({ rich: true, draft: result.draft, ownerContext: result.ownerContext, sensitiveHold: result.sensitiveHold, holdCategory: result.holdCategory, holdReason: result.holdReason, mismatchWarning: result.mismatchWarning, segments: result.segments, encoding: result.encoding, sourcesUsed: result.sourcesUsed });
 }
 
 async function maybeHandleRichAiDraft(req, res, next, { isTechnician }) {
@@ -246,9 +222,7 @@ async function maybeHandleRichAiDraft(req, res, next, { isTechnician }) {
     const { customerPhone, lastMessage } = req.body || {};
     if (!customerPhone) return res.status(400).json({ error: 'customerPhone required' });
     return await handleRichAiDraftRequest(req, res, { customerPhone, lastMessage, isTechnician });
-  } catch (err) {
-    return next(err);
-  }
+  } catch (err) { return next(err); }
 }
 
 module.exports = {

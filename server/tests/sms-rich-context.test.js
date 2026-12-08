@@ -330,6 +330,34 @@ describe('sms-rich-context', () => {
     spyCtx.mockRestore();
   });
 
+  test('screens ALL prompt inbound SMS (beyond latest 3) in fullInboundTexts and links null-SID historical messages via sms_log', async () => {
+    let smsCall = 0;
+    const mockDb = jest.fn((table) => {
+      if (table === 'sms_log') {
+        smsCall += 1;
+        if (smsCall === 1) return makeChain([]); // not sms_log.id
+        if (smsCall === 2) return makeChain([{ direction: 'inbound', from_phone: '+19415550142', to_phone: '+19414910407', message_body: 'Earlier note' }]);
+        return makeChain([
+          { id: 's4', direction: 'inbound', message_body: 'Routine 3', created_at: '2026-12-08T01:30:00Z' },
+          { id: 's3', direction: 'inbound', message_body: 'Routine 2', created_at: '2026-12-08T01:20:00Z' },
+          { id: 's2', direction: 'inbound', message_body: 'Routine 1', created_at: '2026-12-08T01:10:00Z' },
+          { id: 's1', direction: 'inbound', message_body: 'My dog had a rash after treatment', created_at: '2026-12-08T01:00:00Z' },
+        ]);
+      }
+      if (table === 'messages') {
+        return makeChain([{
+          id: 'msg-null-sid', direction: 'inbound', twilio_sid: null, created_at: '2026-12-08T01:00:00Z',
+          body: 'Earlier note', metadata: {}, customer_id: 'c1', our_endpoint_id: '+19412975749', contact_phone: null, customer_phone: '+19415550199',
+        }]);
+      }
+      return makeChain([]);
+    });
+    const ctx = await buildRichSmsContext({ phone: '+19415550142', messageId: 'msg-null-sid', db: mockDb });
+    expect(ctx.blocked).toBe(false);
+    expect(ctx.activeLine.number).toBe('+19414910407');
+    expect(ctx.fullInboundTexts).toContain('My dog had a rash after treatment');
+  });
+
   test('resolves composer messages.id to linked sms_log row (distinct IDs) and verifies phone + fromNumber', async () => {
     let smsCall = 0;
     const mockDb = jest.fn((table) => {

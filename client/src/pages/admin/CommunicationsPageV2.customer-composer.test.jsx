@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SmsTab } from "./CommunicationsPageV2";
 import { reloadHoldNames } from "../../lib/reloadHolds";
@@ -49,7 +49,7 @@ beforeEach(() => {
     static revokeObjectURL = vi.fn();
   });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); compression.wait = null; window.history.replaceState({}, "", "/"); });
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); compression.wait = null; window.history.replaceState({}, "", "/"); });
 
 it("keeps inbox filters and log loading out of the Customer360 composer", () => {
   setup();
@@ -257,9 +257,25 @@ it("clears unedited AI draft on line or recipient switch without erasing edits o
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Draft on line A");
   view.rerender(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />);
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("");
-  // Staff edit after AI Draft survives line switch while stale warnings clear
+  // Reloading preserves the mismatch warning for an unedited AI draft when signed-in owner drafts persist
+  const withOwner = (el) => (
+    <MemoryRouter>
+      <Routes>
+        <Route element={<Outlet context={{ user: { id: "owner-1", role: "admin" } }} />}>
+          <Route path="*" element={el} />
+        </Route>
+      </Routes>
+    </MemoryRouter>
+  );
+  view.unmount();
+  const signedIn = render(withOwner(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />));
+  fireEvent.change(screen.getByRole("combobox", { name: "Send from" }), { target: { value: "+19414910407" } });
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  expect(await screen.findByTestId("ai-draft-meta")).toBeInTheDocument();
+  expect(await screen.findByTestId("ai-draft-meta")).toHaveTextContent("Quote mismatch warning");
+  signedIn.unmount();
+  render(withOwner(<SmsTab active customer={customer} customerMessages={[]} onSent={vi.fn()} />));
+  expect(await screen.findByTestId("ai-draft-meta")).toHaveTextContent("Quote mismatch warning");
+  // Staff edit after AI Draft survives line switch while stale warnings clear
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Staff custom edit" } });
   fireEvent.change(screen.getByRole("combobox", { name: "Send from" }), { target: { value: "+19412975749" } });
   await waitFor(() => expect(screen.queryByTestId("ai-draft-meta")).not.toBeInTheDocument());

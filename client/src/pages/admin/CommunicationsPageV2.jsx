@@ -54,8 +54,9 @@
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import AiDraftMetaPanel, {
   buildAiDraftPayload,
+  buildAiDraftTargetKey,
   extractAiDraftMeta,
-  isSameDraftTarget,
+  persistAiDraftMeta,
   useResetAiDraftOnTargetChange,
 } from "./AiDraftMetaPanel";
 import {
@@ -1316,8 +1317,12 @@ export function SmsTab({
   const [aiDraftMeta, setAiDraftMeta] = useState(null);
   const aiDraftReqIdRef = useRef(0);
   const lastAiDraftRef = useRef(null);
-  useEffect(() => { if (sendResult?.ok) { setAiDraftMeta(null); lastAiDraftRef.current = null; } }, [sendResult]);
-  useResetAiDraftOnTargetChange({ toNumber, selectedCustomerId, fromNumber, smsThreadKey, phoneKey }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setDraftForRecipient });
+  const aiDraftTargetKey = buildAiDraftTargetKey({ toNumber, selectedCustomerId, fromNumber, replyContext, smsThreadKey, phoneKey });
+  const aiDraftTargetRef = useRef(aiDraftTargetKey);
+  aiDraftTargetRef.current = aiDraftTargetKey;
+  const aiDraftOwnerId = smsOutletContext?.user?.id;
+  useEffect(() => { if (sendResult?.ok) { setAiDraftMeta(null); lastAiDraftRef.current = null; persistAiDraftMeta(aiDraftOwnerId, smsDraftRecipientKey, null); } }, [sendResult, aiDraftOwnerId, smsDraftRecipientKey]);
+  useResetAiDraftOnTargetChange({ ownerId: aiDraftOwnerId, draftRecipientKey: smsDraftRecipientKey, targetKey: aiDraftTargetKey, msgBody }, { setAiDraftMeta, setAiDrafting, aiDraftReqIdRef, lastAiDraftRef, setDraftForRecipient });
   const [insertingResched, setInsertingResched] = useState(false);
   // The last inserted reschedule link and the recipient it was minted for:
   // { url, recipientKey, customerId }. The bearer link must not outlive its
@@ -2480,15 +2485,15 @@ export function SmsTab({
   const handleAiDraft = async () => {
     if (!toNumber.trim()) { alert("Enter a To number first"); return; }
     const requestBody = msgBody;
-    const requestContext = { ...rewriteContextRef.current };
+    const requestTargetKey = aiDraftTargetRef.current;
     const requestDraftRecipientKey = smsDraftRecipientKey;
     const reqId = ++aiDraftReqIdRef.current;
     setAiDrafting(true);
     setAiDraftMeta(null);
     try {
-      const payload = buildAiDraftPayload({ customer, customerMessages, messages, toNumber, fromNumber, selectedCustomerId, phoneKey, smsThreadKey });
+      const payload = buildAiDraftPayload({ customer, customerMessages, messages, toNumber, fromNumber, selectedCustomerId, replyContext, phoneKey, smsThreadKey });
       const d = await adminFetch("/admin/communications/ai-draft", { method: "POST", body: JSON.stringify(payload) });
-      if (reqId !== aiDraftReqIdRef.current || !isSameDraftTarget(rewriteContextRef.current, requestContext, smsThreadKey)) return;
+      if (reqId !== aiDraftReqIdRef.current || aiDraftTargetRef.current !== requestTargetKey) return;
       const meta = extractAiDraftMeta(d);
       if (meta) setAiDraftMeta(meta);
       if (d.draft) {
@@ -2496,6 +2501,7 @@ export function SmsTab({
         setMsgBody((current) => {
           if (current !== requestBody) return current;
           lastAiDraftRef.current = { body: nextDraft, recipientKey: requestDraftRecipientKey };
+          persistAiDraftMeta(aiDraftOwnerId, requestDraftRecipientKey, { meta, body: nextDraft, targetKey: requestTargetKey });
           return nextDraft;
         });
       }
