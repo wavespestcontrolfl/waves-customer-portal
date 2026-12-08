@@ -1690,7 +1690,7 @@ async function loadEstimates(dbh, estimateIds) {
 // family's cancelled rows are that one program being rescheduled (prod
 // read 2026-10-03: every one of the 10 no-history import accounts carries
 // cancelled 2026 pest series and nothing else), not a second program.
-const ONE_TIME_ADDON_SERVICE_KEYS = Object.freeze(['waveguard_membership']); // mirror of admin-schedule.js
+const { ONE_TIME_ADDON_SERVICE_KEY_LIST: ONE_TIME_ADDON_SERVICE_KEYS } = require('./recurring-template-overrides');
 async function loadAccountActivity(dbh, customerIds, { today }) {
   if (!customerIds.length) return new Map();
   const { ADDON_LINE_IS_PLAN_SQL } = require('./service-library');

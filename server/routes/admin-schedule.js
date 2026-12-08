@@ -59,6 +59,11 @@ const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
 const { isAreaAddOnCatalogKey } = require('../services/pricing-engine/constants');
+const {
+  PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
+  ONE_TIME_ADDON_SERVICE_KEYS, isOneTimeOnlyAddonKey, defaultAddonRecurringPattern,
+  parseTemplateOverrides, overlayRecurringTemplateOverrides,
+} = require('../services/recurring-template-overrides');
 const NON_CHEMICAL_LAWN_SERVICE_KEYS = new Set(require('../../shared/non-chemical-lawn-keys.json'));
 
 // An area add-on (GATE_AREA_ADDONS) is generic one-time work, and non-chemical
@@ -3901,7 +3906,7 @@ async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, 
       price: net,
       estimatedDuration: addon.estimatedDuration ?? addon.duration ?? addon.default_duration_minutes ?? null,
       discount: lineDiscount,
-      recurringPattern: refill ? 'one_time' : (addon.recurringPattern || addon.cadence || null),
+      recurringPattern: refill ? 'one_time' : defaultAddonRecurringPattern(addonService?.service_key, addon.recurringPattern || addon.cadence),
       recurringIntervalDays: addon.recurringIntervalDays ?? addon.intervalDays ?? null,
       recurringNth: addon.recurringNth ?? addon.nth ?? null,
       recurringWeekday: addon.recurringWeekday ?? addon.weekday ?? null,
@@ -4110,12 +4115,14 @@ async function insertScheduledServiceAddons(trx, scheduledServiceId, addonLines,
       estimated_price: addon.price != null ? addon.price : null,
     };
     if (addonCols.base_price && addon.base != null) addonData.base_price = addon.base;
-    if (addonCols.service_key_snapshot) addonData.service_key_snapshot = addon.serviceKey || addon.service_key_snapshot || null;
+    const addonServiceKey = addon.serviceKey || addon.service_key_snapshot || null;
+    if (addonCols.service_key_snapshot) addonData.service_key_snapshot = addonServiceKey;
     if (addonCols.service_category_snapshot) addonData.service_category_snapshot = addon.serviceCategory || addon.service_category_snapshot || null;
     if (addonCols.estimated_duration_minutes && addon.estimatedDuration != null && addon.estimatedDuration !== '' && !isNaN(parseInt(addon.estimatedDuration, 10))) {
       addonData.estimated_duration_minutes = parseInt(addon.estimatedDuration, 10);
     }
-    if (addonCols.recurring_pattern && addon.recurringPattern) addonData.recurring_pattern = addon.recurringPattern;
+    const storedPattern = defaultAddonRecurringPattern(addonServiceKey, addon.recurringPattern);
+    if (addonCols.recurring_pattern && storedPattern) addonData.recurring_pattern = storedPattern;
     if (addonCols.recurring_interval_days && addon.recurringIntervalDays != null && addon.recurringIntervalDays !== '') addonData.recurring_interval_days = parseInt(addon.recurringIntervalDays, 10);
     if (addonCols.recurring_nth && addon.recurringNth != null && addon.recurringNth !== '') addonData.recurring_nth = parseInt(addon.recurringNth, 10);
     if (addonCols.recurring_weekday && addon.recurringWeekday != null && addon.recurringWeekday !== '') addonData.recurring_weekday = parseInt(addon.recurringWeekday, 10);
@@ -4137,24 +4144,12 @@ async function insertScheduledServiceAddons(trx, scheduledServiceId, addonLines,
 }
 
 // Service keys that are ALWAYS a one-time line regardless of what their
-// `recurring_pattern` column actually holds. waveguard_membership is the
-// $99 one-time WaveGuard signup fee (owner-confirmed) — its add-on rows
-// were created with recurring_pattern NULL, which this function otherwise
-// reads as "due on every occurrence", so the nightly top-up
-// (GATE_RECURRING_SERIES_TOPUP) and completion auto-extend both copied the
-// fee onto later visits of the series instead of only the one it was sold
-// on (2026-09-25: six new visits across five customers). The live rows
-// were hand-repaired (recurring_pattern set to 'one_time'), but
-// any row that still has NULL — a stale row, a future one-off insert bug,
-// a restore — must stay safe, so the check lives here rather than at each
-// of the many call sites below.
-const ONE_TIME_ADDON_SERVICE_KEYS = new Set(['waveguard_membership']);
-// An area add-on treatment (area_addon_<key>) is one application, sold and limited from one estimate: it is due only on the visit it
-// was sold on, whatever its stored `recurring_pattern` holds (a staff-built line leaves it NULL, which would ride the parent cadence).
-// A misting refill (mosquito_misting_refill) is one refill application, due once on the visit it was added to: a staff-built line leaves its
-// recurring_pattern NULL, which would copy the charge onto every later monthly visit of the plan series (misting PR 2a).
-const isOneTimeOnlyAddonKey = (serviceKey) => ONE_TIME_ADDON_SERVICE_KEYS.has(serviceKey) || isAreaAddOnCatalogKey(serviceKey)
-  || serviceKey === 'mosquito_misting_refill';
+// `recurring_pattern` column actually holds live in recurring-template-overrides.js
+// (ONE_TIME_ADDON_SERVICE_KEYS / isOneTimeOnlyAddonKey): waveguard_membership,
+// waveguard_initial_setup, termite_installation_setup, rodent_bait_setup,
+// area_addon_* and mosquito_misting_refill. Leaving recurring_pattern NULL on
+// staff-booked lines must never let child spawning, nightly top-up, or
+// auto-extend copy a one-time setup fee onto later recurring visits.
 
 // `blackoutDates` must be the same layers the visit-date generator used:
 // a visit nudged off a closure (Oct 15 → Oct 16) still owes the add-ons due
@@ -5817,8 +5812,7 @@ async function resolveSeriesCreateInvoiceOnComplete(conn, parentId, parent) {
 // below are the whole contract: nothing outside them is ever propagated or
 // overlaid, so a corrupted jsonb value can't rewrite dates, status, or
 // ownership on spawned rows.
-const { PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
-  parseTemplateOverrides, overlayRecurringTemplateOverrides } = require('../services/recurring-template-overrides');
+// Allowlists imported at top from ../services/recurring-template-overrides.
 
 function normalizePriceServiceScope(scope) {
   return scope === 'following' ? 'following' : 'this_only';
@@ -14384,8 +14378,8 @@ async function normalizeUpdateDetailsAddons({
           base: gross,
           price: net,
           estimatedDuration: (a.estimatedDuration != null && a.estimatedDuration !== '' && !isNaN(parseInt(a.estimatedDuration, 10))) ? parseInt(a.estimatedDuration, 10) : null,
-          // A misting refill is an explicit one-time line: a NULL pattern would ride the visit's cadence.
-          recurringPattern: refillLine ? 'one_time' : (a.recurringPattern || null),
+          // One-time setup keys and misting refills are explicit one-time lines: a NULL pattern would ride the visit's cadence.
+          recurringPattern: refillLine ? 'one_time' : defaultAddonRecurringPattern(catalogService?.service_key, a.recurringPattern),
           recurringIntervalDays: a.recurringIntervalDays ?? null,
           recurringNth: a.recurringNth ?? null,
           recurringWeekday: a.recurringWeekday ?? null,

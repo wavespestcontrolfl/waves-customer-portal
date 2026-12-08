@@ -926,9 +926,16 @@ describe('anniversary and tenure', () => {
     expect(body).toMatch(/COALESCE\(scheduled_service_addons\.service_key_snapshot, asv\.service_key, ''\) NOT IN \(\$\{oneTimeAddonKeys\}\)/);
     expect(body).toMatch(/LEFT JOIN services asv ON asv\.id = scheduled_service_addons\.service_id/);
     expect(body).not.toMatch(/scheduled_service_addons\.service_key[^_]/);
-    expect(P.ONE_TIME_ADDON_SERVICE_KEYS).toEqual(['waveguard_membership']);
+    const { ONE_TIME_ADDON_SERVICE_KEY_LIST } = require('../services/recurring-template-overrides');
+    expect(P.ONE_TIME_ADDON_SERVICE_KEYS).toEqual(ONE_TIME_ADDON_SERVICE_KEY_LIST);
+    expect(P.ONE_TIME_ADDON_SERVICE_KEYS).toEqual([
+      'waveguard_membership',
+      'waveguard_initial_setup',
+      'termite_installation_setup',
+      'rodent_bait_setup',
+    ]);
     const sched = require('fs').readFileSync(require('path').join(__dirname, '../routes/admin-schedule.js'), 'utf8');
-    expect(sched).toMatch(/const ONE_TIME_ADDON_SERVICE_KEYS = new Set\(\['waveguard_membership'\]\)/); // the mirror stays in step
+    expect(sched).toMatch(/ONE_TIME_ADDON_SERVICE_KEYS[\s\S]*require\('\.\.\/services\/recurring-template-overrides'\)/); // single shared source stays in step
   });
   test('a portal-sold line on an account that predates it by > 90 days is flagged, not held', () => {
     const out = P.resolveAnniversary({ firstCompletedVisit: '2026-09-05', acceptedAt: '2026-09-01T15:00:00Z', memberSince: '2024-05-11' });
