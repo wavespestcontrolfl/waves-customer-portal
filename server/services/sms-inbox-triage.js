@@ -144,64 +144,60 @@ async function resolvePinnedConversationIdsForPeer(db, peerKey, started) {
   return (rows || []).filter(Boolean);
 }
 
+async function clearPinsBefore(db, convIds, peerKey, started) {
+  if (!convIds.length) return;
+  await db('conversations')
+    .whereIn('id', convIds)
+    .whereNotNull('inbox_pinned_at')
+    .where('inbox_pinned_at', '<=', started)
+    .update({ inbox_pinned_at: null, updated_at: new Date() });
+  if (peerKey) await clearPeerPinBefore(db, convIds, peerKey, started);
+}
+
+async function markInboundForHumanReply({ phone, target, targetConvIds, readBefore, actorId, role, markInboundSmsRead }) {
+  if (phone) {
+    if (!target.messageIds.length) return { updated: 0, notificationsCleared: 0 };
+    return markInboundSmsRead({ messageIds: target.messageIds, adminUserId: actorId, role });
+  }
+  if (!targetConvIds.length) return { updated: 0, notificationsCleared: 0 };
+  return markInboundSmsRead({ conversationIds: targetConvIds, readBefore, adminUserId: actorId, role });
+}
+
 /**
  * Mark prior inbound messages read and unpin after a confirmed human SMS send.
  * Strictly gated by HUMAN_CLEAR_SOURCES so automated reminders/crons never clear.
  */
 async function clearThreadAfterHumanReply(opts = {}) {
-  const {
-    source, conversationIds, phone, replyToCreatedAt,
-    sendStartedAt, adminUserId, role, isTechnician, db, markInboundSmsRead,
-  } = {
+  const cfg = {
     conversationIds: [], phone: null, replyToCreatedAt: null,
     sendStartedAt: new Date(), adminUserId: null, role: 'admin', isTechnician: false,
     db: defaultDb, markInboundSmsRead: defaultMarkInboundSmsRead,
     ...opts,
   };
-
-  if (!HUMAN_CLEAR_SOURCES.has(String(source || ''))) {
+  if (!HUMAN_CLEAR_SOURCES.has(String(cfg.source || ''))) {
     return { cleared: false, reason: 'non_human_source', updated: 0, notificationsCleared: 0 };
   }
 
-  const isTech = isTechnician === true || role === 'technician';
-  const started = parseBoundaryDate(sendStartedAt, new Date());
-  const readBefore = inclusiveScreenBoundary(replyToCreatedAt, started);
-  const target = await resolvePeerInboundTargets(db, {
-    conversationIds, phone, readBefore, isTechnician: isTech,
+  const isTech = cfg.isTechnician === true || cfg.role === 'technician';
+  const started = parseBoundaryDate(cfg.sendStartedAt, new Date());
+  const readBefore = inclusiveScreenBoundary(cfg.replyToCreatedAt, started);
+  const target = await resolvePeerInboundTargets(cfg.db, {
+    conversationIds: cfg.conversationIds, phone: cfg.phone, readBefore, isTechnician: isTech,
   });
-  const peerKey = phone ? phoneIdentityKey(phone) : '';
+  const peerKey = cfg.phone ? phoneIdentityKey(cfg.phone) : '';
   const pinnedConvIds = (!isTech && peerKey)
-    ? await resolvePinnedConversationIdsForPeer(db, peerKey, started)
+    ? await resolvePinnedConversationIdsForPeer(cfg.db, peerKey, started)
     : [];
   const targetConvIds = [...new Set([...target.conversationIds, ...pinnedConvIds])];
   if (!target.messageIds.length && !targetConvIds.length) {
     return { cleared: false, reason: 'no_conversation', updated: 0, notificationsCleared: 0 };
   }
 
-  const actorId = normalizeUuid(adminUserId);
-  let readRes = { updated: 0, notificationsCleared: 0 };
-  if (phone) {
-    if (target.messageIds.length) {
-      readRes = await markInboundSmsRead({ messageIds: target.messageIds, adminUserId: actorId, role });
-    }
-  } else if (targetConvIds.length) {
-    readRes = await markInboundSmsRead({
-      conversationIds: targetConvIds, readBefore, adminUserId: actorId, role,
-    });
-  }
-
-  // Only clear pins that already existed when the send started so a concurrent
-  // "Keep on top" tap during provider dispatch is preserved.
-  if (targetConvIds.length) {
-    await db('conversations')
-      .whereIn('id', targetConvIds)
-      .whereNotNull('inbox_pinned_at')
-      .where('inbox_pinned_at', '<=', started)
-      .update({ inbox_pinned_at: null, updated_at: new Date() });
-    if (peerKey) {
-      await clearPeerPinBefore(db, targetConvIds, peerKey, started);
-    }
-  }
+  const actorId = normalizeUuid(cfg.adminUserId);
+  const readRes = await markInboundForHumanReply({
+    phone: cfg.phone, target, targetConvIds, readBefore, actorId, role: cfg.role, markInboundSmsRead: cfg.markInboundSmsRead,
+  });
+  await clearPinsBefore(cfg.db, targetConvIds, peerKey, started);
 
   return {
     cleared: true,
@@ -268,66 +264,64 @@ function buildTriagePatch(action, handledBoundary, now, actorId) {
   return { inbox_pinned_at: null, updated_at: now };
 }
 
+async function markInboundReadForDone({ db, ids, msgIds, peerKey, contactPhone, boundary, actorId, role, markInboundSmsRead }) {
+  if (peerKey) {
+    const peerTargets = await resolvePeerInboundTargets(db, {
+      conversationIds: ids, phone: contactPhone, readBefore: boundary,
+    });
+    const allMsgIds = [...new Set([...msgIds, ...peerTargets.messageIds])];
+    return allMsgIds.length
+      ? markInboundSmsRead({ messageIds: allMsgIds, adminUserId: actorId, role })
+      : { updated: 0, notificationsCleared: 0 };
+  }
+  if (msgIds.length) return markInboundSmsRead({ messageIds: msgIds, adminUserId: actorId, role });
+  return markInboundSmsRead({ conversationIds: ids, readBefore: boundary, adminUserId: actorId, role });
+}
+
+async function persistConversationTriage({ db, ids, peerKey, action, boundary, now, actorId }) {
+  if (peerKey) {
+    return updatePeerTriageMetadata(db, ids, peerKey, action, boundary, now, actorId);
+  }
+  return db('conversations')
+    .whereIn('id', ids)
+    .where('channel', 'sms')
+    .update(buildTriagePatch(action, boundary, now, actorId));
+}
+
 /**
  * Apply 1-tap Done, Keep on top (pin), or unpin on one or more SMS conversations.
- * When `contactPhone` is supplied, triage state and unloaded inbound reads are
- * scoped strictly to that canonical peer (preventing cross-contact bleed on
- * shared-conversation customer accounts and covering unloaded pages on Done).
  */
 async function setConversationInboxTriage(opts = {}) {
-  const {
-    conversationIds, messageIds, contactPhone, action, readBefore, adminUserId, role, db, markInboundSmsRead,
-  } = {
+  const cfg = {
     conversationIds: [], messageIds: [], contactPhone: null, readBefore: null, adminUserId: null, role: 'admin',
     db: defaultDb, markInboundSmsRead: defaultMarkInboundSmsRead,
     ...opts,
   };
-
-  if (!VALID_TRIAGE_ACTIONS.has(action)) throw badRequest('Action must be one of: done, pin, unpin');
-  const ids = [...new Set((conversationIds || []).map(normalizeUuid).filter(Boolean))];
+  if (!VALID_TRIAGE_ACTIONS.has(cfg.action)) throw badRequest('Action must be one of: done, pin, unpin');
+  const ids = [...new Set((cfg.conversationIds || []).map(normalizeUuid).filter(Boolean))];
   if (!ids.length) throw badRequest('At least one valid conversationId is required');
-  const msgIds = [...new Set((messageIds || []).map(normalizeUuid).filter(Boolean))];
-  const peerKey = contactPhone ? phoneIdentityKey(contactPhone) : '';
+  const msgIds = [...new Set((cfg.messageIds || []).map(normalizeUuid).filter(Boolean))];
+  const peerKey = cfg.contactPhone ? phoneIdentityKey(cfg.contactPhone) : '';
 
   const now = new Date();
-  const actorId = normalizeUuid(adminUserId);
-  const boundary = inclusiveScreenBoundary(readBefore, now);
+  const actorId = normalizeUuid(cfg.adminUserId);
+  const boundary = inclusiveScreenBoundary(cfg.readBefore, now);
 
-  // Run the retryable read update BEFORE persisting Done so a read failure
-  // never leaves the thread hidden from Needs reply while still unread.
-  let readRes = { updated: 0, notificationsCleared: 0 };
-  if (action === 'done') {
-    if (peerKey) {
-      // Resolve ALL unread inbound IDs for this peer up to boundary (including unloaded pages).
-      const peerTargets = await resolvePeerInboundTargets(db, {
-        conversationIds: ids, phone: contactPhone, readBefore: boundary,
-      });
-      const allMsgIds = [...new Set([...msgIds, ...peerTargets.messageIds])];
-      if (allMsgIds.length) {
-        readRes = await markInboundSmsRead({ messageIds: allMsgIds, adminUserId: actorId, role });
-      }
-    } else if (msgIds.length) {
-      readRes = await markInboundSmsRead({ messageIds: msgIds, adminUserId: actorId, role });
-    } else {
-      readRes = await markInboundSmsRead({ conversationIds: ids, readBefore: boundary, adminUserId: actorId, role });
-    }
-  }
+  const readRes = cfg.action === 'done'
+    ? await markInboundReadForDone({
+      db: cfg.db, ids, msgIds, peerKey, contactPhone: cfg.contactPhone,
+      boundary, actorId, role: cfg.role, markInboundSmsRead: cfg.markInboundSmsRead,
+    })
+    : { updated: 0, notificationsCleared: 0 };
 
-  if (peerKey) {
-    await updatePeerTriageMetadata(db, ids, peerKey, action, boundary, now, actorId);
-  } else {
-    await db('conversations')
-      .whereIn('id', ids)
-      .where('channel', 'sms')
-      .update(buildTriagePatch(action, boundary, now, actorId));
-  }
+  await persistConversationTriage({ db: cfg.db, ids, peerKey, action: cfg.action, boundary, now, actorId });
 
   return {
-    action,
+    action: cfg.action,
     conversationIds: ids,
-    inboxHandledAt: action === 'done' ? boundary.toISOString() : null,
-    inboxHandledBy: action === 'done' ? actorId : null,
-    inboxPinnedAt: action === 'pin' ? now.toISOString() : null,
+    inboxHandledAt: cfg.action === 'done' ? boundary.toISOString() : null,
+    inboxHandledBy: cfg.action === 'done' ? actorId : null,
+    inboxPinnedAt: cfg.action === 'pin' ? now.toISOString() : null,
     updated: readRes?.updated || 0,
     notificationsCleared: readRes?.notificationsCleared || 0,
   };
@@ -496,6 +490,70 @@ async function loadPage1NeedsReplyPileRows({
   }
 }
 
+function nonEmptyStrings(value) {
+  return Array.isArray(value) ? value.filter((id) => typeof id === 'string' && id.trim()) : [];
+}
+
+async function handleConversationTriagePost(req, res, next) {
+  try {
+    const body = req.body || {};
+    const conversationIds = nonEmptyStrings(body.conversationIds);
+    const messageIds = nonEmptyStrings(body.messageIds);
+    if (!conversationIds.length) return res.status(400).json({ error: 'conversationIds required' });
+    if (messageIds.length) {
+      const outside = await defaultDb('messages')
+        .whereIn('messages.id', messageIds)
+        .whereNotIn('messages.conversation_id', conversationIds)
+        .first('messages.id');
+      if (outside) return res.status(404).json({ error: 'Message not found' });
+    }
+    const parsedBoundary = body.readBefore ? new Date(body.readBefore) : null;
+    const readBefore = parsedBoundary && !Number.isNaN(parsedBoundary.getTime()) ? parsedBoundary : null;
+    const result = await setConversationInboxTriage({
+      conversationIds,
+      messageIds,
+      contactPhone: typeof body.contactPhone === 'string' ? body.contactPhone.trim() : null,
+      action: typeof body.action === 'string' ? body.action.trim() : '',
+      readBefore,
+      adminUserId: req.technicianId || null,
+      role: req.techRole,
+    });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    return next(err);
+  }
+}
+
+async function maybeClearInboxAfterRouteSend(req, {
+  realProviderSend, likeTarget, barPins, to, customerId, sendStartedAt, isTechnician, logger,
+} = {}) {
+  return maybeClearAfterHumanSend({
+    realProviderSend: Boolean(realProviderSend && !likeTarget),
+    source: barPins ? 'intelligence_bar_comms_send_sms' : 'admin_communications_manual_sms',
+    phone: to,
+    customerId: customerId || null,
+    replyToCreatedAt: req.body?.replyToCreatedAt || null,
+    sendStartedAt,
+    adminUserId: req.technicianId || null,
+    role: req.techRole,
+    isTechnician: Boolean(isTechnician),
+    logger,
+  });
+}
+
+async function appendPage1NeedsReplyRows({
+  filtered, pageRows, anchorRow, requestedPage, filters = {}, isTechnician = false, excludePhones = [], logger = null,
+} = {}) {
+  const isPage1PlainInbox = requestedPage === 1
+    && !filters.searchTerm && filters.needsResponse !== 'true'
+    && filters.contactFilter === undefined && !filters.direction && !filters.messageType && !filters.customerId;
+  const pileRows = await loadPage1NeedsReplyPileRows({
+    filtered, pageRows, isPage1PlainInbox, isTechnician, excludePhones, logger,
+  });
+  return [...pageRows, ...(anchorRow ? [anchorRow] : []), ...pileRows];
+}
+
 module.exports = {
   INBOX_NEEDS_REPLY_WINDOW_DAYS,
   INBOX_NEEDS_REPLY_SINCE,
@@ -503,8 +561,11 @@ module.exports = {
   effectiveNeedsReplyCutoff,
   clearThreadAfterHumanReply,
   setConversationInboxTriage,
+  handleConversationTriagePost,
   loadNeedsReplyConversationIds,
   triageFieldsForMessage,
   maybeClearAfterHumanSend,
+  maybeClearInboxAfterRouteSend,
   loadPage1NeedsReplyPileRows,
+  appendPage1NeedsReplyRows,
 };

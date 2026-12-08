@@ -165,22 +165,30 @@ const DRAFT_AND_BAR_CLEAR_SOURCES = new Set([
   'intelligence_bar_comms_send_sms',
 ]);
 
-async function maybeClearInboxAfterManualSend(input, result, sendStartedAt) {
-  if (deliveryState(result) !== 'accepted') return result;
-  if (input?.purpose !== 'conversational') return result;
+function isAcceptedForInboxClear(result) {
+  if (typeof classifyDeliveryCertainty === 'function') return deliveryState(result) === 'accepted';
+  return Boolean(result && result.sent && !result.blocked);
+}
+
+function shouldClearInboxForManualSend(input, result) {
   const ep = String(input?.entryPoint || '');
-  if (!DRAFT_AND_BAR_CLEAR_SOURCES.has(ep)) return result;
-  if ((ep === 'admin_draft_approve' || ep === 'admin_draft_revise') && !input.metadata?.replyToCreatedAt) return result;
-  const role = input.metadata?.role || 'admin';
-  if (role === 'technician') return result;
+  const meta = input?.metadata || {};
+  if (input?.purpose !== 'conversational' || !DRAFT_AND_BAR_CLEAR_SOURCES.has(ep)) return false;
+  if (ep.startsWith('admin_draft_') && !meta.replyToCreatedAt) return false;
+  return (meta.role || 'admin') !== 'technician' && isAcceptedForInboxClear(result);
+}
+
+async function maybeClearInboxAfterManualSend(input, result, sendStartedAt) {
+  if (!shouldClearInboxForManualSend(input, result)) return result;
+  const meta = input.metadata || {};
   await require('../sms-inbox-triage').maybeClearAfterHumanSend({
     realProviderSend: true,
-    source: ep,
+    source: String(input.entryPoint),
     phone: input.to || null,
-    replyToCreatedAt: input.metadata?.replyToCreatedAt || null,
+    replyToCreatedAt: meta.replyToCreatedAt || null,
     sendStartedAt,
-    adminUserId: input.metadata?.adminUserId || null,
-    role,
+    adminUserId: meta.adminUserId || null,
+    role: meta.role || 'admin',
     isTechnician: false,
     logger,
   });

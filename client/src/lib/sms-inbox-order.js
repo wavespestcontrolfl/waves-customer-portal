@@ -134,14 +134,29 @@ function buildNeedsReplyRow(t, nowMs) {
   };
 }
 
+function summarizeConvTriage(byConv) {
+  let bestPinned = null;
+  let bestHandled = null;
+  let bestHandledBy = null;
+  for (const entry of Object.values(byConv)) {
+    const pMs = parseMs(entry.pinnedAt);
+    const hMs = parseMs(entry.handledAt);
+    const pinActive = pMs != null && (hMs == null || pMs > hMs);
+    if (pinActive && (bestPinned == null || pMs > parseMs(bestPinned))) bestPinned = entry.pinnedAt;
+    if (hMs != null && (bestHandled == null || hMs > parseMs(bestHandled))) {
+      bestHandled = entry.handledAt;
+      bestHandledBy = entry.handledBy || null;
+    }
+  }
+  return { bestPinned, bestHandled, bestHandledBy };
+}
+
 export function applyMessageTriageFields(thread, m) {
   if (!m) return;
   const hasHandled = Object.prototype.hasOwnProperty.call(m, "inboxHandledAt");
   const hasPinned = Object.prototype.hasOwnProperty.call(m, "inboxPinnedAt");
   if (!hasHandled && !hasPinned) return;
 
-  // Track latest authoritative triage snapshot per conversation so a null pin
-  // in conversation B never overwrites an active pin in conversation A.
   if (!thread._triageByConv) thread._triageByConv = {};
   const convKey = m.conversationId || "__default__";
   const prev = thread._triageByConv[convKey] || { handledAt: null, handledBy: null, pinnedAt: null };
@@ -151,21 +166,7 @@ export function applyMessageTriageFields(thread, m) {
     pinnedAt: hasPinned ? (m.inboxPinnedAt || null) : prev.pinnedAt,
   };
 
-  // Aggregate across distinct conversations belonging to this phone thread.
-  let bestPinned = null;
-  let bestHandled = null;
-  let bestHandledBy = null;
-  for (const entry of Object.values(thread._triageByConv)) {
-    const pMs = parseMs(entry.pinnedAt);
-    const hMs = parseMs(entry.handledAt);
-    if (pMs != null && (hMs == null || pMs > hMs)) {
-      if (bestPinned == null || pMs > parseMs(bestPinned)) bestPinned = entry.pinnedAt;
-    }
-    if (hMs != null && (bestHandled == null || hMs > parseMs(bestHandled))) {
-      bestHandled = entry.handledAt;
-      bestHandledBy = entry.handledBy || null;
-    }
-  }
+  const { bestPinned, bestHandled, bestHandledBy } = summarizeConvTriage(thread._triageByConv);
   thread.inboxPinnedAt = bestPinned;
   thread.inboxHandledAt = bestHandled;
   thread.inboxHandledBy = bestHandledBy;
@@ -202,6 +203,18 @@ export function reconcileIncomingTriageFields(merged, incoming) {
 export function latestInboundCreatedAt(thread) {
   const inbound = (thread?.messages || []).find((m) => m?.direction === "inbound");
   return inbound?.createdAt || undefined;
+}
+
+export function resolveReplyToCreatedAt(replyContext, activeThread) {
+  return replyContext?.createdAt || latestInboundCreatedAt(activeThread);
+}
+
+export function orderVisibleSmsThreads(threadList, blocked, smsThreadKey) {
+  const visibleThreads = blocked.size
+    ? threadList.filter((t) => !blocked.has(smsThreadKey(t.contactPhone)))
+    : threadList;
+  const { needsReply, rest } = partitionAndSortSmsThreads(visibleThreads);
+  return [...needsReply, ...rest];
 }
 
 export function partitionAndSortSmsThreads(threads, { nowMs = Date.now(), since = INBOX_NEEDS_REPLY_SINCE } = {}) {

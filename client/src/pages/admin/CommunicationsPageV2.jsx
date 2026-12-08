@@ -73,14 +73,15 @@ import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCor
 import { isAcceptedSms, unansweredSmsReply } from "../../utils/sms-delivery";
 import {
   applyMessageTriageFields,
-  latestInboundCreatedAt,
-  partitionAndSortSmsThreads,
+  orderVisibleSmsThreads,
   reconcileIncomingTriageFields,
+  resolveReplyToCreatedAt,
 } from "../../lib/sms-inbox-order";
 import {
   SmsTriageActionButton,
   SmsThreadSectionHeader,
   SmsThreadRowTriageButton,
+  SmsWaitBadge,
   useSmsInboxTriage,
 } from "../../components/admin/SmsInboxTriageControls";
 import React, {
@@ -723,9 +724,7 @@ function ConversationViewV2({
   onOpenProfile,
   onMarkSpam,
   onNotSpam,
-  onLiked,
-  onTriageThread,
-  triageBusy = false,
+  onLiked, onTriageThread, triageDisabled, triageBusy,
 }) {
   // "Call back" rides the owner-only call bridge: a technician gets no button.
   const canCall = useCanAccessCalls();
@@ -745,9 +744,7 @@ function ConversationViewV2({
   const likeView = smsLikeThread(messages);
   return (
     <div className="flex flex-col h-full">
-      {" "}
       <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
-        {" "}
         <div className="flex items-center gap-2 min-w-0 md:flex-1">
           <Button size="sm" variant="secondary" onClick={onBack}>
             Back
@@ -773,7 +770,7 @@ function ConversationViewV2({
           </div>{" "}
         </div>{" "}
         <div className="flex items-center gap-2 md:gap-3 shrink-0 flex-wrap">
-          <SmsTriageActionButton thread={thread} spamTagged={spamTagged} onTriageThread={onTriageThread} triageBusy={triageBusy} />
+          <SmsTriageActionButton thread={thread} spamTagged={spamTagged} disabled={triageDisabled} onTriageThread={onTriageThread} triageBusy={triageBusy} />
           {canNotSpam ? (
             <Button
               size="sm"
@@ -2312,8 +2309,7 @@ export function SmsTab({
             leadId: consultationLeadId || undefined,
             // The inbox row this answers: a recruiting row keeps the reply on the
             // recruiting rail even when the shared phone is a linked customer's.
-            replyToMessageId: carriedReplyToMessageId,
-            replyToCreatedAt: replyContext?.createdAt || latestInboundCreatedAt(activeThread),
+            replyToMessageId: carriedReplyToMessageId, replyToCreatedAt: resolveReplyToCreatedAt(replyContext, activeThread),
             messageType: "manual",
             fromNumber,
             mediaUrls:
@@ -3254,10 +3250,7 @@ export function SmsTab({
           lastMessage: null,
           lastTimestamp: null,
           lastDirection: null,
-          unread: false,
-          inboxHandledAt: null,
-          inboxHandledBy: null,
-          inboxPinnedAt: null,
+          unread: false, inboxHandledAt: null, inboxHandledBy: null, inboxPinnedAt: null,
         };
       }
       const thread = threadMap[key];
@@ -3289,16 +3282,10 @@ export function SmsTab({
     threadList.sort(
       (a, b) => new Date(b.lastTimestamp) - new Date(a.lastTimestamp),
     );
-    const visibleThreads = blocked.size
-      ? threadList.filter((t) => !blocked.has(smsThreadKey(t.contactPhone)))
-      : threadList;
-    const { needsReply, rest } = partitionAndSortSmsThreads(visibleThreads);
-    return [...needsReply, ...rest];
+    return orderVisibleSmsThreads(threadList, blocked, smsThreadKey);
   }, [messages, blocked, hiddenReads]);
 
-  const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({
-    adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged,
-  });
+  const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged });
 
   useEffect(() => {
     if (!activeThread) return;
@@ -4387,7 +4374,8 @@ export function SmsTab({
             onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined}
             onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
             onLiked={handleLiked}
-            onTriageThread={!smsIsTechnicianRole ? handleTriageThread : undefined}
+            onTriageThread={handleTriageThread}
+            triageDisabled={smsIsTechnicianRole}
             triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
           />{" "}
           {renderLoadMore("Load older SMS history")}
@@ -4458,122 +4446,68 @@ export function SmsTab({
                 {smsLoadError ? "Messages are unavailable. Try refreshing the inbox." : "No conversations found."}
               </div>
             ) : (
-              (() => {
-                const needsReplyCount = statusFilter === "all"
-                  ? filteredThreads.filter((t) => t.needsReply).length
-                  : 0;
-                return filteredThreads.map((t, i) => {
-                  const preview = t.lastMessage
-                    ? t.lastMessage.length > 60
-                      ? t.lastMessage.slice(0, 60) + "…"
-                      : t.lastMessage
-                    : "";
-                  const hasUnseen = t.unread;
-                  const displayName = t.customerName || t.contactPhone;
-                  const initials = getInitials(t.customerName || t.contactPhone);
-                  return (
-                    <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
-                      <SmsThreadSectionHeader statusFilter={statusFilter} needsReplyCount={needsReplyCount} index={i} />
-                      <div
-                        onClick={() => {
-                          if (sending || uploading || hearing) return;
-                          const openedThread = { ...t };
-                          setActiveThread(openedThread);
-                          setSmsView("conversation");
-                          selectSmsRecipient(t.contactPhone, t.ourNumber, t.customerId);
-                          // Opening reads the thread now, so a waiting list read of it can no longer be undone: send it.
-                          if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
-                          markMessagesRead(openedThread);
-                        }}
-                        className={cn(
-                          "w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
-                          "hover:bg-zinc-50 transition-colors",
-                          hasUnseen && "bg-zinc-50",
-                        )}
-                      >
-                        {" "}
-                        <div
-                          className="flex-shrink-0 flex items-center justify-center h-10 w-10 rounded-sm bg-zinc-100 text-zinc-900 text-14 font-bold u-nums"
-                          aria-hidden
-                        >
-                          {initials}
-                        </div>{" "}
-                        <div className="flex-1 min-w-0">
-                          {" "}
-                          <div className="flex items-center justify-between gap-2 mb-0.5">
-                            {" "}
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {t.customerName && t.customerId ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelected360Id(t.customerId);
-                                  }}
-                                  className={cn(
-                                    "text-16 md:text-14 truncate hover:underline text-left text-zinc-900",
-                                    hasUnseen ? "font-semibold" : "font-normal",
-                                  )}
-                                  title="Open customer profile"
-                                >
-                                  {t.customerName}
-                                </button>
-                              ) : (
-                                <span
-                                  className={cn(
-                                    "text-16 md:text-14 truncate text-zinc-900",
-                                    hasUnseen ? "font-semibold" : "font-normal",
-                                  )}
-                                >
-                                  {displayName}
-                                </span>
-                              )}
-                              {t.waitLabel && (
-                                <span className="font-mono text-12 md:text-11 text-ink-secondary flex-shrink-0">
-                                  · {t.waitLabel}
-                                </span>
-                              )}
-                            </div>{" "}
-                            <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">
-                              {timeAgo(t.lastTimestamp)}
-                            </span>{" "}
-                          </div>{" "}
-                          <div className="flex items-center gap-2">
-                            <div
-                              className={cn(
-                                "flex-1 min-w-0 text-16 md:text-12 truncate leading-snug",
-                                hasUnseen ? "text-zinc-900" : "text-ink-secondary",
-                              )}
-                            >
-                              {preview || (
-                                <span className="text-ink-tertiary italic">
-                                  No messages
-                                </span>
-                              )}
-                            </div>
-                            <SmsThreadRowTriageButton
-                              thread={t}
-                              displayName={displayName}
-                              hasUnseen={hasUnseen}
-                              rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)}
-                              onDone={!smsIsTechnicianRole ? (row) => void handleTriageThread(row, "done") : undefined}
-                              onMarkRead={markThreadReadFromList}
-                            />
-                          </div>{" "}
-                        </div>{" "}
-                        <div className="w-2 flex-shrink-0 flex justify-center">
-                          {hasUnseen && (
-                            <span
-                              className="block w-2 h-2 rounded-full bg-zinc-900"
-                              aria-label="Unread"
-                            />
-                          )}
-                        </div>{" "}
+              filteredThreads.map((t, i) => {
+                const preview = t.lastMessage
+                  ? t.lastMessage.length > 60
+                    ? t.lastMessage.slice(0, 60) + "…"
+                    : t.lastMessage
+                  : "";
+                const hasUnseen = t.unread;
+                const displayName = t.customerName || t.contactPhone;
+                const initials = getInitials(t.customerName || t.contactPhone);
+                return (
+                  <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
+                    <SmsThreadSectionHeader statusFilter={statusFilter} threads={filteredThreads} index={i} />
+                    <div
+                      onClick={() => {
+                        if (sending || uploading || hearing) return;
+                        const openedThread = { ...t };
+                        setActiveThread(openedThread);
+                        setSmsView("conversation");
+                        selectSmsRecipient(t.contactPhone, t.ourNumber, t.customerId);
+                        if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
+                        markMessagesRead(openedThread);
+                      }}
+                      className={cn(
+                        "w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
+                        "hover:bg-zinc-50 transition-colors",
+                        hasUnseen && "bg-zinc-50",
+                      )}
+                    >
+                      <div className="flex-shrink-0 flex items-center justify-center h-10 w-10 rounded-sm bg-zinc-100 text-zinc-900 text-14 font-bold u-nums" aria-hidden>{initials}</div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 mb-0.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {t.customerName && t.customerId ? (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setSelected360Id(t.customerId); }}
+                                className={cn("text-16 md:text-14 truncate hover:underline text-left text-zinc-900", hasUnseen ? "font-semibold" : "font-normal")}
+                                title="Open customer profile"
+                              >
+                                {t.customerName}
+                              </button>
+                            ) : (
+                              <span className={cn("text-16 md:text-14 truncate text-zinc-900", hasUnseen ? "font-semibold" : "font-normal")}>{displayName}</span>
+                            )}
+                            <SmsWaitBadge waitLabel={t.waitLabel} />
+                          </div>
+                          <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <div className={cn("flex-1 min-w-0 text-16 md:text-12 truncate leading-snug", hasUnseen ? "text-zinc-900" : "text-ink-secondary")}>
+                            {preview || <span className="text-ink-tertiary italic">No messages</span>}
+                          </div>
+                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} />
+                        </div>
                       </div>
-                    </React.Fragment>
-                  );
-                });
-              })()
+                      <div className="w-2 flex-shrink-0 flex justify-center">
+                        {hasUnseen && <span className="block w-2 h-2 rounded-full bg-zinc-900" aria-label="Unread" />}
+                      </div>
+                    </div>
+                  </React.Fragment>
+                );
+              })
             )}
           </div>{" "}
           {renderLoadMore("Load older conversations")}

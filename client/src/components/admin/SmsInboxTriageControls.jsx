@@ -1,8 +1,8 @@
 import React, { useCallback, useState } from "react";
 import { Button } from "../ui";
 
-export function SmsTriageActionButton({ thread, spamTagged, onTriageThread, triageBusy = false }) {
-  if (!onTriageThread || spamTagged) return null;
+export function SmsTriageActionButton({ thread, spamTagged, disabled = false, onTriageThread, triageBusy = false }) {
+  if (!onTriageThread || spamTagged || disabled) return null;
   if (thread.needsReply) {
     return (
       <Button
@@ -31,8 +31,19 @@ export function SmsTriageActionButton({ thread, spamTagged, onTriageThread, tria
   );
 }
 
-export function SmsThreadSectionHeader({ statusFilter, needsReplyCount, index }) {
-  if (statusFilter !== "all" || needsReplyCount <= 0) return null;
+export function SmsWaitBadge({ waitLabel }) {
+  if (!waitLabel) return null;
+  return (
+    <span className="font-mono text-12 md:text-11 text-ink-secondary flex-shrink-0">
+      · {waitLabel}
+    </span>
+  );
+}
+
+export function SmsThreadSectionHeader({ statusFilter, threads, index }) {
+  if (statusFilter !== "all") return null;
+  const needsReplyCount = Array.isArray(threads) ? threads.filter((t) => t.needsReply).length : 0;
+  if (needsReplyCount <= 0) return null;
   if (index === 0) {
     return (
       <div className="px-3.5 py-2 bg-zinc-100 border-b border-hairline border-zinc-200 flex items-center justify-between">
@@ -60,17 +71,18 @@ export function SmsThreadRowTriageButton({
   displayName,
   hasUnseen,
   rowBusy,
+  isTechnician = false,
   onDone,
   onMarkRead,
 }) {
-  if (thread.needsReply && onDone) {
+  if (thread.needsReply && onDone && !isTechnician) {
     return (
       <button
         type="button"
         disabled={rowBusy}
         onClick={(e) => {
           e.stopPropagation();
-          onDone(thread);
+          void onDone(thread, "done");
         }}
         aria-label={`Mark ${displayName} done`}
         className="flex-shrink-0 u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
