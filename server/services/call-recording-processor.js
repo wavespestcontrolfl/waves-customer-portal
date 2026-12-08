@@ -5161,9 +5161,9 @@ const shutdownStampSql = (conn) => conn.raw(
 // Non-spam voicemails classified with a customer call_nature also ring unless
 // recommended_disposition explicitly closes them (no_action_needed,
 // spam_discarded, wrong_number_closed), preventing silent drops when an existing
-// customer leaves a voicemail from an unlinked phone.
-const VOICEMAIL_CALLBACK_CALL_NATURES = new Set([
-  'voicemail_message',
+// customer leaves a voicemail from an unlinked phone. Preserves existing
+// unconditional behavior for voicemail_message.
+const VOICEMAIL_CALLBACK_CUSTOMER_NATURES = new Set([
   'new_lead',
   'existing_customer_service',
   'existing_customer_scheduling',
@@ -5185,8 +5185,8 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
   const v2 = v2Result?.status === 'valid' ? v2Result.extraction : null;
   if (!isNotSpamVoicemailVerdict(v2?.spam_verdict)) return false;
   if (v2.consent?.do_not_contact_request === true || extracted?.do_not_contact_request === true) return false;
-  if (v2.recommended_disposition === 'callback_task_created') return true;
-  return VOICEMAIL_CALLBACK_CALL_NATURES.has(v2.call_nature)
+  if (v2.recommended_disposition === 'callback_task_created' || v2.call_nature === 'voicemail_message') return true;
+  return VOICEMAIL_CALLBACK_CUSTOMER_NATURES.has(v2.call_nature)
     && !VOICEMAIL_CALLBACK_EXCLUDED_DISPOSITIONS.has(v2.recommended_disposition);
 }
 // A voicemail landing on the TERMINAL skip path despite concrete service

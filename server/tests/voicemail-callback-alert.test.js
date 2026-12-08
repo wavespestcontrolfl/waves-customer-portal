@@ -176,6 +176,13 @@ describe('voicemailCallbackAlertPlan', () => {
       }), primary)).toBe(false);
     }
 
+    // Preserve existing alert behavior for voicemail_message regardless of recommended_disposition.
+    expect(voicemailCallbackAsked(v2({
+      call_nature: 'voicemail_message',
+      recommended_disposition: 'no_action_needed',
+      spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+    }), primary)).toBe(true);
+
     const schedVm = v2({
       call_nature: 'existing_customer_scheduling',
       recommended_disposition: 'existing_customer_routed',
