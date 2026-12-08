@@ -5198,6 +5198,72 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
 // voicemail carries no workable service signal, comes from no known customer
 // and asks for no callback. Pure decision core — the caller owns the gate check, the
 // customer lookup, and the dedupe.
+const REPEAT_VOICEMAIL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+function applyCallerMatch(q, phoneCol, digits, customerId) {
+  q.where((sub) => {
+    if (digits.length === 10) sub.orWhereRaw(`RIGHT(regexp_replace(COALESCE(${phoneCol}, ''), '[^0-9]', '', 'g'), 10) = ?`, [digits]);
+    if (customerId) sub.orWhere('customer_id', customerId);
+  });
+}
+
+async function latestOutreachTime(conn, windowStart, endAt, digits, cid) {
+  const [lastCall, lastSms] = await Promise.all([
+    conn('call_log')
+      .where({ direction: 'outbound' })
+      .whereRaw("COALESCE(status, '') NOT IN ('failed', 'canceled')")
+      .where('created_at', '>=', windowStart)
+      .where('created_at', '<', endAt)
+      .modify((q) => applyCallerMatch(q, 'to_phone', digits, cid))
+      .max('created_at as last_at')
+      .first(),
+    conn('sms_log')
+      .where({ direction: 'outbound' })
+      .whereRaw("COALESCE(status, '') NOT IN ('failed', 'undelivered', 'canceled')")
+      .where('created_at', '>=', windowStart)
+      .where('created_at', '<', endAt)
+      .modify((q) => applyCallerMatch(q, 'to_phone', digits, cid))
+      .max('created_at as last_at')
+      .first(),
+  ]);
+  const times = [lastCall?.last_at, lastSms?.last_at].filter(Boolean).map((v) => new Date(v).getTime());
+  return new Date(Math.max(windowStart.getTime(), ...times));
+}
+
+// Count how many real alerted/recorded voicemails this caller left within 7 days
+// up to `callCreatedAt` since the last outbound callback or text (owner 2026-12-08).
+// Fails open to 1 on any error so repeat counting never blocks the alert.
+async function countRecentUnansweredVoicemails(opts, conn = db) {
+  try {
+    const input = opts || {};
+    const cid = input.customerId || input.customer?.id || null;
+    const digits = String(input.phone || '').replace(/\D/g, '').slice(-10);
+    const endAt = new Date(input.callCreatedAt || Date.now());
+    if ((digits.length !== 10 && !cid) || Number.isNaN(endAt.getTime())) return 1;
+    const windowStart = new Date(endAt.getTime() - REPEAT_VOICEMAIL_WINDOW_MS);
+    const since = await latestOutreachTime(conn, windowStart, endAt, digits, cid);
+    const row = await conn('call_log')
+      .where({ direction: 'inbound' })
+      .where('created_at', '>=', since)
+      .where('created_at', '<=', endAt)
+      .whereRaw("COALESCE(processing_status, '') <> 'spam'")
+      .whereRaw("COALESCE(metadata->>'voice_relay_sandbox', 'false') <> 'true'")
+      .where((q) => {
+        q.whereNotNull('voicemail_callback_alerted_at')
+          .orWhereRaw(
+            "(recording_sid IS NOT NULL AND (answered_by = 'voicemail' OR call_outcome = 'voicemail' OR processing_status = 'voicemail') AND length(trim(COALESCE(transcription, ''))) > 20)",
+          );
+        if (input.callId) q.orWhere('id', input.callId);
+      })
+      .modify((q) => applyCallerMatch(q, 'from_phone', digits, cid))
+      .count('id as cnt')
+      .first();
+    return Math.max(1, Number(row?.cnt || 0));
+  } catch (_err) {
+    return 1;
+  }
+}
+
 function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
   if (!voicemailChannel || voicemailLeadPath) return null;
   // An OUTBOUND call reaching the customer's voicemail records OUR message —
@@ -14139,19 +14205,15 @@ const CallRecordingProcessor = {
               // recording landed (hook P1): the voicemail alert supersedes it.
               await require('./notification-service').supersedeMissedCallAdmin({ callLogId: call.id })
                 .catch((err) => logger.warn(`[call-proc] missed-call supersede failed for ${callSid}: ${err.message}`));
-              const { triggerNotification } = require('./notification-triggers');
-              // Extraction name first (the caller's own words), matched
-              // customer's account name as fallback.
-              const vmCustomerName = [vmAlertCustomer?.first_name, vmAlertCustomer?.last_name]
-                .filter(Boolean).join(' ') || null;
-              await triggerNotification('customer_voicemail_callback', {
+              // Extraction name first (the caller's own words), matched customer's account name as fallback.
+              const vmCustomerName = [vmAlertCustomer?.first_name, vmAlertCustomer?.last_name].filter(Boolean).join(' ') || null;
+              await require('./notification-triggers').triggerNotification('customer_voicemail_callback', {
                 ...alertPlan,
-                // Last, the name on file for the number (owner 2026-11-04: estimates and leads too); a failed
-                // lookup keeps the number.
-                name: alertPlan.name || vmCustomerName
-                  || await require('./admin-alert-names').nameOnFileForPhone(db, vmAlertPhone).catch(() => null),
+                // Last, the name on file for the number (owner 2026-11-04: estimates and leads too); a failed lookup keeps the number.
+                name: alertPlan.name || vmCustomerName || await require('./admin-alert-names').nameOnFileForPhone(db, vmAlertPhone).catch(() => null),
                 customerId: vmAlertCustomer?.id || null,
                 callLogId: call.id,
+                repeatCount: await countRecentUnansweredVoicemails({ phone: vmAlertPhone, customer: vmAlertCustomer, callId: call.id, callCreatedAt: call.created_at }),
               });
             }
           }
@@ -27705,6 +27767,7 @@ CallRecordingProcessor._test = {
   leadContactCompleteness,
   hasWorkableLeadSignal,
   voicemailCallbackAlertPlan,
+  countRecentUnansweredVoicemails,
   voicemailCallbackAsked,
   shouldHoldLeadEmailEnrollment,
   mintEmailReviewCardsFenced,

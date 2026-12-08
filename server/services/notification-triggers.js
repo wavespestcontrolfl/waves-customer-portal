@@ -663,7 +663,7 @@ const TRIGGER_REGISTRY = {
     adminRoleOnly: true,
     build: (p) => ({
       title: p.alertTitle || 'Leads — call a lead back',
-      body: ['Reminder: nobody has reached this lead yet.', p.alertBody].filter(Boolean).join(' '),
+      body: [p.reminderPrefix || 'Reminder: nobody has reached this lead yet.', p.alertBody].filter(Boolean).join(' '),
       link: p.alertLink || '/admin/leads',
     }),
   },
@@ -747,19 +747,25 @@ const TRIGGER_REGISTRY = {
       // The callback number the way the office writes it (owner 2026-11-04), still the whole number.
       const phone = shownPhone(p.phone);
       const who = p.name || phone || 'Unknown caller';
+      const repeats = Number.isFinite(Number(p.repeatCount)) ? Math.floor(Number(p.repeatCount)) : 0;
+      const isRepeat = repeats >= 2 && p.reason !== 'sandy_provider_failure';
       const bodyParts = [who];
+      if (isRepeat) bodyParts.push(`Called ${repeats} times in 7 days`);
       if (p.service) bodyParts.push(`Asked about ${p.service}`);
       if (phone) bodyParts.push(`Callback: ${phone}`);
+      const titlePrefix = p.reason === 'sandy_provider_failure'
+        ? 'AI call callback'
+        : (isRepeat ? `Repeat voicemail (${repeats}x)` : 'Voicemail');
       return {
         // Banner-first: the WHO leads so a truncated phone banner still
         // identifies the caller (owner ruling 2026-07-30).
-        title: `${p.reason === 'sandy_provider_failure' ? 'AI call callback' : 'Voicemail'} — ${who}`,
+        title: `${titlePrefix} — ${who}`,
         body: bodyParts.join(' - '),
         // Voicemail recordings render under the Calls tab (hash-routed);
         // ?thread= would open the SMS view instead.
         link: callLink(p),
-        // Call: the Call Log's own "Call back" for this call (alert-call-button.js, GATE_ALERT_CALL_BUTTON).
-        ...callButtonAlert({ callLogId: p.callLogId }),
+        // Call + one-tap Called back (owner 2026-12-08: personal-cell callbacks stop reminders cleanly).
+        ...callButtonAlert({ callLogId: p.callLogId, close: 'called_back' }),
       };
     },
   },

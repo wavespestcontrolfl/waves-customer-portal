@@ -1,0 +1,128 @@
+const mockRunSweep = jest.fn();
+const mockLoadContactBundles = jest.fn();
+const mockFollowUpDueAt = jest.fn();
+const mockRefsFromRow = jest.fn();
+const mockBellEventAt = jest.fn();
+
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/lead-reminder-sweep', () => ({
+  TRIGGER_KEY: 'lead_call_reminder',
+  runSweep: (...args) => mockRunSweep(...args),
+  __private: { candidateQuery: jest.fn() },
+}));
+jest.mock('../services/admin-alert-contact-witnesses', () => ({
+  loadContactBundles: (...args) => mockLoadContactBundles(...args),
+}));
+jest.mock('../services/followup-sla-watcher', () => ({
+  followUpDueAt: (...args) => mockFollowUpDueAt(...args),
+}));
+jest.mock('../services/admin-alert-relevance', () => ({
+  refsFromRow: (...args) => mockRefsFromRow(...args),
+  bellEventAt: (...args) => mockBellEventAt(...args),
+  parseMeta: (m) => (typeof m === 'string' ? JSON.parse(m || '{}') : (m || {})),
+}));
+
+const reminder = require('../services/voicemail-callback-reminder');
+const { TRIGGER_REGISTRY } = require('../services/notification-triggers');
+
+describe('voicemail-callback-reminder', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('skips outside 8 AM – 8 PM ET quiet hours', async () => {
+    // 10:41 PM EST (2026-12-08T03:41:00Z)
+    const night = new Date('2026-12-08T03:41:00Z');
+    expect(reminder.__private.inSendHours(night)).toBe(false);
+    const out = await reminder.runVoicemailCallbackReminder({ now: night });
+    expect(out).toEqual({ skipped: true, reason: 'quiet_hours' });
+    expect(mockRunSweep).not.toHaveBeenCalled();
+
+    // 7:59 AM EST (2026-12-08T12:59:00Z)
+    expect(reminder.__private.inSendHours(new Date('2026-12-08T12:59:00Z'))).toBe(false);
+    // 8:00 AM EST (2026-12-08T13:00:00Z)
+    expect(reminder.__private.inSendHours(new Date('2026-12-08T13:00:00Z'))).toBe(true);
+    // 7:59 PM EST (2026-12-09T00:59:00Z)
+    expect(reminder.__private.inSendHours(new Date('2026-12-09T00:59:00Z'))).toBe(true);
+    // 8:00 PM EST (2026-12-09T01:00:00Z)
+    expect(reminder.__private.inSendHours(new Date('2026-12-09T01:00:00Z'))).toBe(false);
+  });
+
+  test('dueItems filters by 24h window, 1-business-hour SLA, and caller reference', () => {
+    const now = new Date('2026-12-08T16:00:00Z'); // 11:00 AM EST
+    const dueRow = { id: 'n-due', metadata: { callLogId: '00000000-0000-4000-8000-000000000001' } };
+    const freshRow = { id: 'n-fresh', metadata: { callLogId: '00000000-0000-4000-8000-000000000002' } };
+    const oldRow = { id: 'n-old', metadata: { callLogId: '00000000-0000-4000-8000-000000000003' } };
+    const noRefRow = { id: 'n-noref', metadata: {} };
+
+    mockBellEventAt.mockImplementation((row) => {
+      if (row.id === 'n-due') return new Date('2026-12-08T14:30:00Z'); // 9:30 AM EST
+      if (row.id === 'n-fresh') return new Date('2026-12-08T15:30:00Z'); // 10:30 AM EST
+      if (row.id === 'n-old') return new Date('2026-12-07T14:00:00Z'); // >24h old
+      return new Date('2026-12-08T14:00:00Z');
+    });
+    mockFollowUpDueAt.mockImplementation((askedAt) => new Date(askedAt.getTime() + 60 * 60 * 1000));
+    mockRefsFromRow.mockImplementation((row) => {
+      if (row.id === 'n-noref') return {};
+      return { callLogId: row.metadata.callLogId, customerId: '00000000-0000-4000-8000-0000000000c1' };
+    });
+
+    const due = reminder.__private.dueItems([dueRow, freshRow, oldRow, noRefRow], now);
+    expect(due.map((d) => d.row.id)).toEqual(['n-due']);
+    expect(due[0].customerId).toBe('00000000-0000-4000-8000-0000000000c1');
+  });
+
+  test('stillWaiting skips callers reached by callback, text, email, inbound answer, or visit', async () => {
+    const anchor = new Date('2026-12-08T14:30:00Z');
+    const after = new Date('2026-12-08T14:45:00Z');
+    const before = new Date('2026-12-08T14:00:00Z');
+    const items = [
+      { row: { id: 'n-wait' }, askedAt: anchor, refs: { phone: '+15005550006' } },
+      { row: { id: 'n-cb' }, askedAt: anchor, refs: { phone: '+15005550007' } },
+      { row: { id: 'n-sms' }, askedAt: anchor, refs: { phone: '+15005550008' } },
+      { row: { id: 'n-visit' }, askedAt: anchor, refs: { customerId: 'cust-1' } },
+      { row: { id: 'n-missing' }, askedAt: anchor, refs: { phone: '+15005550009' } },
+    ];
+    mockLoadContactBundles.mockResolvedValue(new Map([
+      ['n-wait', { anchor, backAt: before, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
+      ['n-cb', { anchor, backAt: after }],
+      ['n-sms', { anchor, textAt: after }],
+      ['n-visit', { anchor, visitRanAt: after }],
+    ]));
+
+    const waiting = await reminder.__private.stillWaiting(items);
+    expect(waiting.map((i) => i.row.id)).toEqual(['n-wait']);
+    expect(mockLoadContactBundles).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ id: 'n-wait', kind: 'voice' })]),
+      expect.any(Object),
+    );
+  });
+
+  test('runVoicemailCallbackReminder delegates to shared sweep with voicemail reminder prefix', async () => {
+    const now = new Date('2026-12-08T15:30:00Z'); // 10:30 AM EST
+    mockRunSweep.mockResolvedValue({ due: 2, sent: 1, sends: [Promise.resolve()] });
+
+    const out = await reminder.runVoicemailCallbackReminder({ now });
+    expect(out).toMatchObject({ skipped: false, due: 2, reminded: 1 });
+    expect(mockRunSweep).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stamp: 'voicemailCallbackReminderAt',
+        match: [{ categories: ['voicemail_callback'] }],
+        reminderPrefix: 'Reminder: nobody has returned this voicemail yet.',
+      }),
+      expect.objectContaining({ now }),
+    );
+  });
+
+  test('lead_call_reminder trigger uses custom voicemail reminder prefix without leaking lead wording', () => {
+    const built = TRIGGER_REGISTRY.lead_call_reminder.build({
+      alertTitle: 'Voicemail — Sam Example',
+      alertBody: 'Sam Example - Callback: (500) 555-0006',
+      alertLink: '/admin/communications#tab=calls',
+      reminderPrefix: reminder.REMINDER_PREFIX,
+    });
+    expect(built.body).toBe('Reminder: nobody has returned this voicemail yet. Sam Example - Callback: (500) 555-0006');
+    expect(built.body).not.toContain('this lead');
+  });
+});

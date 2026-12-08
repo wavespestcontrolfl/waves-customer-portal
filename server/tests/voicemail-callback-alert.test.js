@@ -9,7 +9,7 @@
 const { _test } = require('../services/call-recording-processor');
 const { TRIGGER_REGISTRY } = require('../services/notification-triggers');
 
-const { voicemailCallbackAlertPlan, voicemailCallbackAsked } = _test;
+const { voicemailCallbackAlertPlan, voicemailCallbackAsked, countRecentUnansweredVoicemails } = _test;
 
 // Synthetic caller only — no real customer data in fixtures (AGENTS.md).
 const TEST_PHONE = '+15005550006';
@@ -300,6 +300,67 @@ describe('customer_voicemail_callback trigger registry entry', () => {
     const anon = entry.build({ phone: TEST_PHONE });
     expect(anon.title).toBe('Voicemail — (500) 555-0006');
     expect(anon.link).toBe('/admin/communications#tab=calls');
+  });
+
+  test('build includes both Call and one-tap Called back buttons and escalates repeat voicemails', () => {
+    const callLogId = '00000000-0000-4000-8000-0000000000a1';
+    const single = entry.build({
+      name: 'Sam Example',
+      service: 'Lawn Care',
+      phone: TEST_PHONE,
+      callLogId,
+    });
+    expect(single.alert.buttons).toEqual({
+      kind: 'call_back',
+      items: [
+        expect.objectContaining({ id: 'call', label: 'Call' }),
+        { id: 'called_back', label: 'Called back' },
+      ],
+    });
+
+    const repeat = entry.build({
+      name: 'Sam Example',
+      service: 'Lawn Care',
+      phone: TEST_PHONE,
+      callLogId,
+      repeatCount: 3,
+    });
+    expect(repeat.title).toBe('Repeat voicemail (3x) — Sam Example');
+    expect(repeat.body).toBe('Sam Example - Called 3 times in 7 days - Asked about Lawn Care - Callback: (500) 555-0006');
+  });
+
+  test('countRecentUnansweredVoicemails returns 1 without caller identifiers and counts repeats since last outreach', async () => {
+    expect(await countRecentUnansweredVoicemails({ phone: null, customerId: null })).toBe(1);
+
+    const makeBuilder = (result) => {
+      const b = {
+        where: jest.fn(() => b),
+        whereRaw: jest.fn(() => b),
+        whereNotNull: jest.fn(() => b),
+        orWhere: jest.fn(() => b),
+        orWhereRaw: jest.fn(() => b),
+        modify: jest.fn((fn) => { fn(b); return b; }),
+        max: jest.fn(() => b),
+        count: jest.fn(() => b),
+        first: jest.fn(async () => result),
+      };
+      return b;
+    };
+
+    const calls = [
+      makeBuilder({ last_at: null }),
+      makeBuilder({ last_at: null }),
+      makeBuilder({ cnt: '2' }),
+    ];
+    let idx = 0;
+    const fakeConn = jest.fn(() => calls[idx++]);
+    const count = await countRecentUnansweredVoicemails({
+      phone: TEST_PHONE,
+      customerId: '00000000-0000-4000-8000-0000000000c1',
+      callId: '00000000-0000-4000-8000-0000000000a2',
+      callCreatedAt: new Date('2026-12-08T15:00:00Z'),
+    }, fakeConn);
+    expect(count).toBe(2);
   });
 
   test('push tag is unique per call so one caller cannot hide another', () => {
