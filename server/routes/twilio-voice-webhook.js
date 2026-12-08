@@ -12,6 +12,7 @@ const { staffForwardInternalCallerId } = require('../services/staff-forward-call
 const twilio = require('twilio');
 const VoiceResponse = twilio.twiml.VoiceResponse;
 const { alertTwilioFailure, isFailureStatus } = require('../services/twilio-failure-alerts');
+const { maybeNotifyCallStatusFailure } = require('../services/twilio-call-status-alerts');
 const { recordTouchpoint, syncVoiceMessageForCall } = require('../services/conversations');
 const { tryClaimInboundWebhook, releaseInboundWebhook } = require('../services/messaging/inbound-dedupe');
 const { getCallRoutingConfig } = require('../services/call-routing-config');
@@ -4648,7 +4649,7 @@ router.use('/call-status', skipInternalForwardCallbackStatus);
 
 router.post('/call-status', async (req, res) => {
   try {
-    const { CallSid, CallStatus, CallDuration, From, To, Direction, ErrorCode, ErrorMessage } = req.body;
+    const { CallSid, CallStatus, CallDuration, From, To, Direction } = req.body;
     const isOutbound = Direction === 'outbound-api' || Direction === 'outbound-dial';
     // The matched row's source, read after the save: a lead call-reply ring
     // reports its own miss (below) instead of the generic failure bell.
@@ -4835,21 +4836,14 @@ router.post('/call-status', async (req, res) => {
 
     // A failed/busy/no-answer bake-off is its own artifact (the sandbox row),
     // never an admin bell (codex r14 P2). A lead call-reply ring that ends
-    // unanswered raises its own "Missed call request" bell instead.
-    if (isFailureStatus(CallStatus) && !internalLine(req) && !leadCallReplyRing) {
-      notifyTwilioFailure({
-        channel: 'voice',
-        direction: isOutbound ? 'outbound' : 'inbound',
-        phase: 'status',
-        status: CallStatus,
-        sid: CallSid,
-        errorCode: ErrorCode,
-        errorMessage: ErrorMessage,
-        from: From,
-        to: To,
-        link: '/admin/communications',
-      });
-    }
+    // unanswered raises its own "Missed call request" bell instead. Clean
+    // zero-duration inbound no-answer callbacks stay quiet unless a burst hits.
+    await maybeNotifyCallStatusFailure(req.body, {
+      isOutbound,
+      isInternal: Boolean(internalLine(req)),
+      leadCallReplyRing,
+      notify: notifyTwilioFailure,
+    });
 
     res.sendStatus(200);
   } catch (err) {

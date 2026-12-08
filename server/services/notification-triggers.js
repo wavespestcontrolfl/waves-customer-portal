@@ -516,7 +516,11 @@ const TRIGGER_REGISTRY = {
     techVisible: true,
     group: 'Communication',
     rule: { area: 'Comms', severity: 'needs-you', who: 'person', doneWhen: 'text_answered', closedBy: 'server/services/admin-alert-relevance.js', contact: true },
-    build: (p) => ({
+    build: (p) => {
+      const redacted = redactSensitiveText(p.message || '');
+      const singleLine = redacted.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+      const needsDetail = redacted.length > 140 || /[\r\n]/.test(redacted);
+      return {
       // One bell row per conversation: a known sender's later texts rewrite the
       // row while it is still open, so a count leads the title ("3 texts from
       // Name") and the body is always the latest text.
@@ -527,10 +531,11 @@ const TRIGGER_REGISTRY = {
       title: (p.leadPreference === 'call' || p.leadPreference === 'text')
         ? `${p.leadPreference === 'call' ? 'Wants a call:' : 'Prefers text:'} ${p.fromName || (p.fromPhone ? maskPhone(p.fromPhone) : 'unknown')}${Number(p.textCount) > 1 ? ` (${Math.floor(Number(p.textCount))} texts)` : ''}`
         : `${Number(p.textCount) > 1 ? `${Math.floor(Number(p.textCount))} texts from` : 'SMS from'} ${p.fromName || (p.fromPhone ? maskPhone(p.fromPhone) : 'unknown')}`,
-      body: redactSensitiveText(p.message || '').slice(0, 140),
+      body: singleLine.slice(0, 140),
       // The whole text, for the bell's "Show full text": the 140-character
-      // body above (also the push text) used to be all the bell ever kept.
-      ...(String(p.message || '').length > 140 ? { detail: redactSensitiveText(p.message).slice(0, 1600) } : {}),
+      // body above (also the push text) collapses line breaks so multi-line
+      // texts never cut at line 1; detail preserves the full original text.
+      ...(needsDetail ? { detail: redacted.slice(0, 1600) } : {}),
       // threadId is the customer id (see twilio-webhook). CommunicationsPageV2
       // reads ?thread=<customerId> and opens that customer's SMS conversation.
       // The MessageSid (never the phone number, which this feed masks) names
@@ -554,7 +559,8 @@ const TRIGGER_REGISTRY = {
             : { customerId: p.threadId, close: 'handled' },
         ),
       },
-    }),
+      };
+    },
   },
   // Written directly by messenger-inbox.js ringBell (raiseAdminAlert with a per-thread dedupeKey and bell: true):
   // one standing bell per Facebook thread. Registered so the row carries a known trigger key and the phone banner
