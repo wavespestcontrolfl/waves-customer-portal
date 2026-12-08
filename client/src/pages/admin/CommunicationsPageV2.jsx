@@ -664,7 +664,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
               variant="primary"
               onClick={(e) => {
                 e.stopPropagation();
-                onReply(contactPhone, ourNumber, m.customerId, { messageId: m.id, messageType: m.messageType });
+                onReply(contactPhone, ourNumber, m.customerId, { messageId: m.id, messageType: m.messageType, createdAt: m.createdAt || null });
               }}
             >
               <MessageSquare size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />

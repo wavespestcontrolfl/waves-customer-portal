@@ -61,21 +61,39 @@ export function formatWaitTime(timestampMs, nowMs = Date.now()) {
 }
 
 export function isThreadPinned(thread) {
+  const byConv = thread?._triageByConv;
+  if (byConv && typeof byConv === "object") {
+    return Object.values(byConv).some((e) => {
+      const pMs = parseMs(e?.pinnedAt);
+      const hMs = parseMs(e?.handledAt);
+      return pMs != null && (hMs == null || pMs > hMs);
+    });
+  }
   const pinnedMs = parseMs(thread?.inboxPinnedAt);
   if (pinnedMs == null) return false;
   const handledMs = parseMs(thread?.inboxHandledAt);
   return handledMs == null || pinnedMs > handledMs;
 }
 
+function isMessageHandled(thread, m) {
+  if (!m || m.direction !== "inbound") return false;
+  const ms = parseMs(m.createdAt);
+  const handledMs = handledMsForThread(thread, m.conversationId);
+  return ms != null && handledMs != null && ms <= handledMs;
+}
+
 function unansweredInboundInfo(thread) {
   if (!thread || !Array.isArray(thread.messages)) return { ms: null, conversationId: null };
-  const pending = unansweredSmsReply(thread.messages);
+  // Exclude inbound messages already covered by their own conversation's Done
+  // boundary so an unhandled question on another business line still surfaces.
+  const remaining = thread.messages.filter((m) => !isMessageHandled(thread, m));
+  const pending = unansweredSmsReply(remaining);
   if (pending?.messageId) {
-    const matched = thread.messages.find((m) => m && m.id === pending.messageId);
+    const matched = remaining.find((m) => m && m.id === pending.messageId);
     const ms = parseMs(matched?.createdAt);
     if (ms != null) return { ms, conversationId: matched.conversationId || null };
   }
-  return { ms: latestActionableInboundMs(thread), conversationId: null };
+  return { ms: latestActionableInboundMs({ messages: remaining }), conversationId: null };
 }
 
 function handledMsForThread(thread, conversationId) {
