@@ -362,7 +362,11 @@ function computeStreetStripMask(turfMask, bright, ndvi, w, h, lotRingPx, neighbo
   }
   const bigPave = filterComponents(pave, w, h, Math.round(2000 / sqPerPx), 1);
   const insideMask = rasterizeRings(w, h, [lotRingPx]);
-  const houseMask = neighborHouseRingsPx.length ? rasterizeRings(w, h, neighborHouseRingsPx) : new Uint8Array(n);
+  const houseMask = new Uint8Array(n);
+  for (let i = 0; i < neighborHouseRingsPx.length; i++) {
+    const single = rasterizeRings(w, h, [neighborHouseRingsPx[i]]);
+    for (let k = 0; k < n; k++) houseMask[k] |= single[k];
+  }
   const stripMask = new Uint8Array(n);
   const bandPx = 18.0 / pixFt;
 

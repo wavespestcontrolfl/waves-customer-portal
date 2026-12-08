@@ -143,6 +143,7 @@ async function fetchAerialBands({ bbox, w, h }, fetchImpl) {
     format: 'tiff',
     pixelType: 'U8',
     bandIds: '0,1,2,3',
+    renderingRule: JSON.stringify({ rasterFunction: 'None' }),
     interpolation: 'RSP_BilinearInterpolation',
     f: 'image',
   });
