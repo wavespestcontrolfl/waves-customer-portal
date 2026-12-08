@@ -15458,7 +15458,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1895,
+        "line": 3010,
         "handler": "handleInsertCustomerLink"
       },
       "operation": {
@@ -15470,7 +15470,7 @@
       "status": "partially_verified",
       "previousBaselineFingerprint": "BV6pKwsUYXbTO9mkNL8nVgoFCmQJ2B-yCGwgujy1qSU",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "Inb58StJf7Yd__SQTbkKLxpCiVPYSQ5kXHrK_mXmDgE",
+      "reviewedFingerprint": "lzAoDzleTL_pHJ_30w6lv_8-0OkuZTYil0f-deMv2Iw",
       "tools": [
         "create_customer_link"
       ],
@@ -15517,6 +15517,10 @@
         {
           "scope": "contract",
           "reason": "A prepared contract link activates only through the composer's own Insert Link state (contractId on the /sms send), which a link handed to the IB cannot carry."
+        },
+        {
+          "scope": "estimate_pinned_lead",
+          "reason": "Composer action-chip optional estimateId/leadId pinning serves unconverted lead threads without a customer UUID; Intelligence Bar create_customer_link stays customer-UUID scoped."
         }
       ]
     },
@@ -24665,7 +24669,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1431,
+        "line": 1336,
         "handler": "handleAiDraft"
       },
       "operation": {
@@ -24674,7 +24678,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "7BnEVKiB1qbPaTY1QGRR3Qf7epa0Jaf0rlj5wdCd6zs",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "M5DpYPyvhRE_tPMhLBBE1lCgdAhpGVYq5ucRAwzHZBA",
+      "exception": {
+        "review": "Interactive SMS composer-only AI draft preview; never sends an SMS or mutates DB state.",
+        "reason": "Composer-only draft helper (admin-only rich mode behind dark GATE_SMS_RICH_AI_DRAFT) populates the Messages textarea and renders staff-only context/chips; Intelligence Bar uses its own draft/review tools."
+      }
     },
     {
       "id": "9398b834fa602ade1263cfe0",
@@ -43741,6 +43750,26 @@
       "exception": {
         "review": "SMS Inbox Needs-Reply & auto-clear on reply (owner 2026-12-07); sms-inbox-triage.test.js + sms-inbox-order.test.js",
         "reason": "Inbox 1-tap Done and Keep on top buttons (POST /admin/communications/conversations/triage): updates staff inbox triage state and read markers only; no customer contact. No Intelligence Bar parity is claimed."
+      }
+    },
+    {
+      "id": "895fc4dfef59aa5e5afddd77",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/TechIrrigationCaptureCard.jsx",
+        "line": 56,
+        "handler": "handleSave"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/lawn-assessment/irrigation-capture",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "_XL03jyJ60vs2uAuITPY701V3gFi5T3o4UuoYabkehg",
+      "exception": {
+        "review": "PR #9350 (2026-12-08): optional 10-second tech sprinkler-settings capture card inside FastCompleteLawnSheet (POST /api/admin/lawn-assessment/irrigation-capture); tech-irrigation-capture.test.js + FastCompleteLawnSheet.test.jsx",
+        "reason": "Field technician mobile visit-completion card for recording minutes/zone and head type at the customer primary home; Intelligence Bar parity is intentionally out of scope."
       }
     }
   ],
