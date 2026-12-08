@@ -5,6 +5,7 @@ const { buildPlanForService } = require('../services/waveguard-plan-engine');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 const { LAWN_ROUNDS_9 } = require('../services/lawn-rounds');
 const migration = require('../models/migrations/20261208120000_lawn_v13_calendar_and_blackout_fixes');
+const windowMetaMigration = require('../models/migrations/20261208120500_lawn_v13_window_metadata_fixes');
 
 const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(90000);
@@ -63,19 +64,19 @@ describeDb('v13 calendar & blackout fixes (20261208120000) through PostgreSQL', 
       protocol_key: KEY, version: LAWN_V13_VERSION, name: 'Fixture v13', status: 'staged', grass_track: 'st_augustine', region: 'swfl', effective_from: '2000-01-01',
     }).returning('*');
     const winIds = {};
-    for (const [month, key, mode, carrier] of [
-      [1, 'jan_v13_pre_m_hose', 'main_reel_plus_spot_backpack', 1],
-      [2, 'feb_v13_spreader_green_up', 'spreader_plus_spot_backpack', null],
-      [4, 'apr_v13_spreader_feeding', 'spreader_plus_spot_backpack', null],
-      [5, 'may_v13_tetrino_hose', 'main_reel_plus_spot_backpack', 1],
-      [6, 'jun_v13_hose_blackout', 'main_reel_plus_spot_backpack', 1],
-      [8, 'aug_v13_hose_blackout', 'main_reel_plus_spot_backpack', 1],
-      [9, 'sep_v13_hose_blackout', 'main_reel_plus_spot_backpack', 1],
-      [11, 'nov_v13_spreader_feeding', 'spreader_plus_spot_backpack', null],
-      [12, 'dec_v13_spreader_feeding', 'spreader_plus_spot_backpack', null],
+    for (const [month, key, mode, carrier, title, visitType, tasks] of [
+      [1, 'jan_v13_pre_m_hose', 'main_reel_plus_spot_backpack', 1, 'January Pre-Emergent + Nutra-TECH (hose)', 'liquid_production_plus_spots', ['pre_emergent_water_in_note']],
+      [2, 'feb_v13_spreader_green_up', 'spreader_plus_spot_backpack', null, 'February Green-Up Feeding (spreader)', 'granular_production_plus_spots', []],
+      [4, 'apr_v13_spreader_feeding', 'spreader_plus_spot_backpack', null, 'April Feeding (spreader)', 'granular_production_plus_spots', ['north_port_zero_np']],
+      [5, 'may_v13_tetrino_hose', 'main_reel_plus_spot_backpack', 1, 'May Tetrino on Sunny Turf (hose)', 'liquid_production_plus_spots', ['route_by_ordinance_zone']],
+      [6, 'jun_v13_hose_blackout', 'main_reel_plus_spot_backpack', 1, 'June Nutra-TECH + Pre-Emergent (hose, blackout)', 'blackout_liquid_production_plus_spots', ['pre_emergent_water_in_note', 'blackout_zero_np']],
+      [8, 'aug_v13_hose_blackout', 'main_reel_plus_spot_backpack', 1, 'August Nutra-TECH (hose, blackout)', 'blackout_liquid_production_plus_spots', ['blackout_zero_np']],
+      [9, 'sep_v13_hose_blackout', 'main_reel_plus_spot_backpack', 1, 'September Nutra-TECH (hose, blackout)', 'blackout_liquid_production_plus_spots', ['blackout_zero_np']],
+      [11, 'nov_v13_spreader_feeding', 'spreader_plus_spot_backpack', null, 'November Feeding (spreader)', 'granular_production_plus_spots', []],
+      [12, 'dec_v13_spreader_feeding', 'spreader_plus_spot_backpack', null, 'December Winter Feeding (spreader)', 'granular_production_plus_spots', []],
     ]) {
       const [w] = await knex('lawn_protocol_windows').insert({
-        lawn_protocol_id: staged.id, month, window_key: key, title: key, visit_type: 'fixture', production_mode: mode, default_carrier_gal_per_1000: carrier, goal: 'old',
+        lawn_protocol_id: staged.id, month, window_key: key, title, visit_type: visitType, production_mode: mode, default_carrier_gal_per_1000: carrier, required_tasks: JSON.stringify(tasks), goal: 'old',
       }).returning('*');
       winIds[key] = w.id;
     }
@@ -192,5 +193,41 @@ describeDb('v13 calendar & blackout fixes (20261208120000) through PostgreSQL', 
     const nutra = junNp.mixCalculator.items.find((i) => i.product?.name === NT);
     expect(nutra.mix).toMatchObject({ rateSource: 'protocol_rate', ratePer1000: 6, amount: 60, amountUnit: 'fl oz' });
     expect(junNp.propertyGate.warnings.map((w) => w.code)).not.toContain('lawn_v13_north_port_product_window');
+  });
+
+  test('20261208120500 updates window titles/tasks/carriers idempotently and preserves subsequent staff edits on rollback', async () => {
+    await windowMetaMigration.up(knex);
+    const byKey = async () => Object.fromEntries((await knex('lawn_protocol_windows').select('*')).map((w) => [w.window_key, w]));
+    let wins = await byKey();
+    expect(wins.jan_v13_pre_m_hose.title).toBe('January Nutra-TECH (hose)');
+    expect(wins.jan_v13_pre_m_hose.required_tasks).toEqual([]);
+    expect(wins.jun_v13_hose_blackout.title).toBe('June Nutra-TECH (hose, blackout)');
+    expect(wins.jun_v13_hose_blackout.required_tasks).toEqual(['blackout_zero_np']);
+    expect(wins.may_v13_tetrino_hose.title).toBe('May Pre-Blackout Slow-Release Feeding (spreader)');
+    expect(wins.may_v13_tetrino_hose.visit_type).toBe('granular_production_plus_spots');
+    expect(wins.may_v13_tetrino_hose.default_carrier_gal_per_1000).toBeNull();
+    expect(wins.nov_v13_spreader_feeding.title).toBe('November Nutra-TECH (hose)');
+    expect(wins.nov_v13_spreader_feeding.visit_type).toBe('liquid_production_plus_spots');
+    expect(wins.dec_v13_spreader_feeding.title).toBe('December Nutra-TECH (hose)');
+    expect(wins.dec_v13_spreader_feeding.visit_type).toBe('liquid_production_plus_spots');
+
+    // Second up() is a strict no-op (no duplicate audit row).
+    await windowMetaMigration.up(knex);
+    expect(await knex('lawn_protocol_audit_log').where({ action: windowMetaMigration.ACTION })).toHaveLength(1);
+
+    // Staff edit on January title must survive down(), while unedited fields revert.
+    await knex('lawn_protocol_windows').where({ window_key: 'jan_v13_pre_m_hose' }).update({ title: 'Staff Custom January Title' });
+    await windowMetaMigration.down(knex);
+    wins = await byKey();
+    expect(wins.jan_v13_pre_m_hose.title).toBe('Staff Custom January Title');
+    expect(wins.jan_v13_pre_m_hose.required_tasks).toEqual(['pre_emergent_water_in_note']);
+    expect(wins.may_v13_tetrino_hose.title).toBe('May Tetrino on Sunny Turf (hose)');
+    expect(wins.may_v13_tetrino_hose.visit_type).toBe('liquid_production_plus_spots');
+    expect(Number(wins.may_v13_tetrino_hose.default_carrier_gal_per_1000)).toBe(1);
+    expect(wins.jun_v13_hose_blackout.title).toBe('June Nutra-TECH + Pre-Emergent (hose, blackout)');
+    expect(wins.jun_v13_hose_blackout.required_tasks).toEqual(['pre_emergent_water_in_note', 'blackout_zero_np']);
+    expect(wins.nov_v13_spreader_feeding.title).toBe('November Feeding (spreader)');
+    expect(wins.nov_v13_spreader_feeding.visit_type).toBe('granular_production_plus_spots');
+    expect(await knex('lawn_protocol_audit_log').where({ action: windowMetaMigration.ACTION })).toEqual([]);
   });
 });
