@@ -249,7 +249,7 @@ async function loadMattStatsAndSpotCheck(asOfDay, technicianId, dbh) {
   const [paidStops, flagsRes, spotRes] = await Promise.all([
     tech ? paidStopsForWindow(dbh, weekStart, asOfDay, { technicianId: tech.id }) : Promise.resolve(0),
     dbh.raw(`
-      SELECT COUNT(*)::int AS cnt FROM audit_log
+      SELECT COUNT(DISTINCT COALESCE(metadata->>'flagId', id::text))::int AS cnt FROM audit_log
       WHERE action = 'tech_saw_something_flagged'
         AND (created_at AT TIME ZONE 'America/New_York')::date >= (?::date - INTERVAL '6 days')
         AND (created_at AT TIME ZONE 'America/New_York')::date <= ?::date
