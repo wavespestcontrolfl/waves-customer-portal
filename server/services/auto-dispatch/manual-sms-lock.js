@@ -73,17 +73,28 @@ function explicitWeekdays(explicit, year) {
   return dows;
 }
 
+function extractWeekdays(body, ignoreWeekdays) {
+  const out = [];
+  for (const m of body.matchAll(WEEKDAY_RE)) {
+    const w = WEEKDAY_INDEX[m[1].toLowerCase()];
+    if (w != null && !ignoreWeekdays?.has(w)) out.push(w);
+  }
+  return out;
+}
+
+function isTomorrowEt(dateStr, sentEt) {
+  return !sentEt || dateStr === etDateString(addETDays(parseETDateTime(`${sentEt}T12:00`), 1));
+}
+
 function relativeDayMatches(body, dateStr, sentEt, { allowUnqualified = true, ignoreWeekdays = null } = {}) {
   const diff = sentEt ? diffDateOnlyDays(sentEt, dateStr) : null;
   if (diff != null && (diff < 0 || diff > RELATIVE_PROMISE_HORIZON_DAYS)) return false;
   const hasToday = /\btoday\b/i.test(body);
   const hasTomorrow = /\btomorrow\b/i.test(body);
-  const weekdays = [...body.matchAll(WEEKDAY_RE)]
-    .map((m) => WEEKDAY_INDEX[m[1].toLowerCase()])
-    .filter((w) => w != null && (!ignoreWeekdays || !ignoreWeekdays.has(w)));
-  if (!hasToday && !hasTomorrow && weekdays.length === 0) return allowUnqualified;
+  const weekdays = extractWeekdays(body, ignoreWeekdays);
+  if (!hasToday && !hasTomorrow && !weekdays.length) return allowUnqualified;
   if (hasToday && (!sentEt || dateStr === sentEt)) return true;
-  if (hasTomorrow && (!sentEt || dateStr === etDateString(addETDays(parseETDateTime(`${sentEt}T12:00`), 1)))) return true;
+  if (hasTomorrow && isTomorrowEt(dateStr, sentEt)) return true;
   if (!weekdays.length) return false;
   const targetDow = etWeekday(dateStr);
   return targetDow == null || weekdays.includes(targetDow);
