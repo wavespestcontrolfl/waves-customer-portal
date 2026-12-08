@@ -207,6 +207,23 @@ describe('irrigation-email-contacts', () => {
     expect(attempted).toBe(0);
   });
 
+  test('withProviderHandoff aborts immediate non-plan copy when home moved before dispatch', async () => {
+    const customer = { ...baseCustomer, irrigation_email_contacts: ['sam.spouse@example.com'] };
+    const counts = await deliverOptedInContactEmails({
+      customer,
+      decision: { templateKey: 'irrigation.weekly_rain_report', reason: 'rain_report', payload: { first_name: 'Pat' } },
+      weekEnding: '2026-12-13',
+      planWindowOpen: () => true,
+      tick: () => new Date('2026-12-14T12:00:00Z'),
+      sendTemplate: makeHandoffSender(),
+      contactEmailDeclines: jest.fn().mockResolvedValue(false),
+      db: makeQueueDb({ liveCustomer: customer, homeChangedAt: '2026-12-14T11:59:00Z' }),
+      logger: makeLogger(),
+    });
+    expect(counts.aborted).toBe(1);
+    expect(counts.sent).toBe(0);
+  });
+
   test('deliverOptedInContactEmails honors contactEmailDeclines inside handoff, isolates throws, and redacts emails', async () => {
     const logger = makeLogger();
     const customer = {
@@ -241,7 +258,7 @@ describe('irrigation-email-contacts', () => {
     const customer = { ...baseCustomer, irrigation_email_contacts: ['sam.spouse@example.com'] };
     const sendTemplate = makeHandoffSender();
 
-    const planRow = { week_ending: '2026-12-13', plan_as_of: '2026-12-14T12:00:00Z', decision_inputs: { home: { addressLine1: '100 Main St' } }, restriction: null, plan: { action: 'run' }, sent_at: '2026-12-14T12:00:05Z' };
+    const planRow = { week_ending: '2026-12-13', plan_as_of: '2026-12-14T12:00:00Z', weather_inputs: { home: { addressLine1: '100 Main St' } }, restriction_policy: null, week_plan: { action: 'run' }, sent_at: '2026-12-14T12:00:05Z' };
     const stalePlan = await reconcileMissingContactCopies({
       customer,
       weekEnding: '2026-12-13',

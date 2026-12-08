@@ -144,11 +144,9 @@ function makeContactProviderHandoff({ db, customer, contact, decision, primarySe
       state.declined = true;
       return { ok: false, reason: 'contact_declined' };
     }
-    if (decision?.weekPlan || primarySentAt) {
-      const row = await trx('property_preferences').where({ customer_id: customer.id }).first('irrigation_home_changed_at');
-      if (homeMovedSince(row?.irrigation_home_changed_at, customer.irrigation_home_changed_at, primarySentAt)) {
-        return { ok: false, reason: 'home_moved' };
-      }
+    const row = await trx('property_preferences').where({ customer_id: customer.id }).first('irrigation_home_changed_at');
+    if (homeMovedSince(row?.irrigation_home_changed_at, customer.irrigation_home_changed_at, primarySentAt)) {
+      return { ok: false, reason: 'home_moved' };
     }
     if (decision?.weekPlan && typeof planWindowOpen === 'function' && !planWindowOpen(tick())) {
       return { ok: false, reason: 'window_closed' };
@@ -222,15 +220,15 @@ async function loadValidPlanSnapshot(db, customer, weekEnding, replayWeekPlanFor
   const row = await db('irrigation_week_plans')
     .where({ customer_id: customer.id, week_ending: weekEnding })
     .whereNotNull('sent_at')
-    .first('week_ending', 'plan_as_of', 'decision_inputs', 'restriction', 'plan', 'sent_at');
-  const decisionInputs = parseJsonObject(row?.decision_inputs);
+    .first('week_ending', 'plan_as_of', 'weather_inputs', 'restriction_policy', 'week_plan', 'sent_at');
+  const decisionInputs = parseJsonObject(row?.weather_inputs);
   if (!row || !decisionInputs) return null;
   const snapshot = {
     weekEnding: row.week_ending,
     planAsOf: row.plan_as_of,
     decisionInputs,
-    restriction: parseJsonObject(row.restriction),
-    plan: parseJsonObject(row.plan),
+    restriction: parseJsonObject(row.restriction_policy),
+    plan: parseJsonObject(row.week_plan),
     sentAt: row.sent_at,
   };
   return typeof replayWeekPlanForCustomer === 'function' && replayWeekPlanForCustomer(snapshot, customer) ? snapshot : null;
