@@ -3645,6 +3645,68 @@ function resolveCompletionEndedAt(packetRecords, packetContext, completionInput)
   return finiteDate(completionInput && completionInput.capturedCompletedAt) || new Date();
 }
 
+const COMPLETION_PRICING_MONEY_FIELDS = [
+  'estimated_price', 'primary_line_price', 'prepaid_amount',
+  'discount_amount', 'discount_dollars', 'line_discount_amount', 'line_discount_dollars',
+];
+const COMPLETION_PRICING_SCALAR_FIELDS = [
+  'is_callback', 'create_invoice_on_complete', 'prepaid_at', 'annual_prepay_term_id',
+  'discount_id', 'discount_type', 'line_discount_id', 'line_discount_type',
+];
+
+function sameCentsSnapshot(a, b) {
+  const aBlank = a === undefined || a === null || a === '';
+  const bBlank = b === undefined || b === null || b === '';
+  if (aBlank || bBlank) return aBlank === bBlank;
+  return Math.round(Number(a) * 100) === Math.round(Number(b) * 100);
+}
+
+function normalizeSnapshotScalar(key, val) {
+  if (key === 'is_callback' || key === 'create_invoice_on_complete') return Boolean(val);
+  if (val instanceof Date) return val.toISOString();
+  return val === undefined || val === null || val === '' ? null : String(val);
+}
+
+function hasPricingSnapshotDrift(svc, lockedRow) {
+  if (!lockedRow || !Object.prototype.hasOwnProperty.call(lockedRow, 'estimated_price')) return false;
+  for (const key of COMPLETION_PRICING_MONEY_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(lockedRow, key) && !sameCentsSnapshot(svc[key], lockedRow[key])) return true;
+  }
+  for (const key of COMPLETION_PRICING_SCALAR_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(lockedRow, key)
+      && normalizeSnapshotScalar(key, svc[key]) !== normalizeSnapshotScalar(key, lockedRow[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function revalidatePricingSnapshotUnderStopLock({ lockTrx, svc, idempotencyKey }) {
+  const lockedPriceRow = await lockTrx('scheduled_services')
+    .where({ id: svc.id })
+    .first(...COMPLETION_PRICING_MONEY_FIELDS, ...COMPLETION_PRICING_SCALAR_FIELDS);
+  if (!hasPricingSnapshotDrift(svc, lockedPriceRow)) return null;
+  const existingAttempt = await lockTrx('service_completion_attempts')
+    .where({ service_id: svc.id, idempotency_key: idempotencyKey })
+    .whereIn('status', ['side_effects_pending', 'side_effects_running', 'succeeded'])
+    .first('id');
+  if (existingAttempt) return null;
+  return {
+    action: 'conflict',
+    status: 409,
+    payload: {
+      error: 'This visit’s price changed while completing. Reload and try again.',
+      code: 'visit_price_changed',
+    },
+  };
+}
+
+async function refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput) {
+  const holdConflict = await refuseIfActiveStagedHold(lockTrx, svc.id, completionInput);
+  if (holdConflict) return holdConflict;
+  return revalidatePricingSnapshotUnderStopLock({ lockTrx, svc, idempotencyKey });
+}
+
 async function completeScheduledService(completionInput, packetContext = null) {
   // Internal packet context is supplied separately from the HTTP body. All
   // member writes share its OUTER transaction; no member starts post-commit
@@ -5488,8 +5550,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
             } };
           }
           ownedPacketVisitId = ownedItem ? member.visit_id : null;
-          const holdConflict = await refuseIfActiveStagedHold(lockTrx, svc.id, completionInput);
-          if (holdConflict) return holdConflict;
+          const preClaimConflict = await refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput);
+          if (preClaimConflict) return preClaimConflict;
           const attemptClaim = await CompletionAttempts.claimCompletionAttempt({
             serviceId: svc.id,
             idempotencyKey,

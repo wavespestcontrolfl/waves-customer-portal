@@ -48,6 +48,7 @@ function builder(table) {
     },
     whereIn(col, values) { filters.push((r) => values.map(String).includes(String(r[col]))); return api; },
     whereNull(col) { filters.push((r) => r[col] == null); return api; },
+    whereNotNull(col) { filters.push((r) => r[col] != null); return api; },
     select() { return api; },
     orderBy(col) { order.push(col); return api; },
     first() { single = true; return api; },
@@ -780,9 +781,16 @@ describe('single in-progress visit (gap #30)', () => {
     expect(blockedAttempt.code).toBe('nothing_to_reprice');
     expect(blockedAttempt.left_alone[0].reason).toMatch(/completion already submitted or in progress/);
 
-    // Cancelled / failed rows do not block, and an active row arriving between preview and confirm aborts confirm.
+    // Failed attempt WITH snapshot_written_at still owns completion and blocks repricing.
+    tables.staged_service_completions = [];
+    tables.service_completion_attempts = [{ service_id: VISIT_ID, status: 'failed', snapshot_written_at: '2099-03-01T12:00:00Z' }];
+    const blockedSnapshot = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+    expect(blockedSnapshot.code).toBe('nothing_to_reprice');
+    expect(blockedSnapshot.left_alone[0].reason).toMatch(/completion already submitted or in progress/);
+
+    // Cancelled / failed rows WITHOUT snapshot_written_at do not block, and an active row arriving between preview and confirm aborts confirm.
     tables.staged_service_completions = [{ scheduled_service_id: VISIT_ID, status: 'cancelled' }];
-    tables.service_completion_attempts = [{ service_id: VISIT_ID, status: 'failed' }];
+    tables.service_completion_attempts = [{ service_id: VISIT_ID, status: 'failed', snapshot_written_at: null }];
     const input = ask({ appointment_id: VISIT_ID, new_price: 60 });
     const card = await preview({ appointment_id: VISIT_ID, new_price: 60 });
     expect(card.preview).toBe(true);
@@ -809,11 +817,34 @@ describe('single in-progress visit (gap #30)', () => {
     expect((await preview({ appointment_id: VISIT_ID, new_price: 60 })).code).toBe('nothing_to_reprice');
 
     tables.invoices = [];
+    tables.service_records = [{ scheduled_service_id: VISIT_ID }];
+    const recBlocked = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+    expect(recBlocked.code).toBe('nothing_to_reprice');
+    expect(recBlocked.left_alone[0].reason).toMatch(/completion already submitted or in progress/);
+
+    tables.service_records = [];
     tables.scheduled_services = [visit(VISIT_ID, '2099-03-01', { status: 'on_site', estimated_price: '0.00' })];
     expect((await preview({ appointment_id: VISIT_ID, new_price: 60 })).code).toBe('reprice_excluded_unsupported');
 
     tables.scheduled_services = [visit(VISIT_ID, '2099-03-01', { status: 'on_site', is_recurring: true, recurring_parent_id: null })];
     expect((await preview({ appointment_id: VISIT_ID, new_price: 60 })).code).toBe('reprice_excluded_unsupported');
+  });
+
+  test('named yesterday on_site visit continuing past midnight is found and repriced, while past scheduled/completed visits stay visit_not_found', async () => {
+    tables.scheduled_services = [visit(VISIT_ID, '2099-02-28', { status: 'on_site', track_state: 'on_property' })];
+    const input = ask({ appointment_id: VISIT_ID, new_price: 60 });
+    const card = await preview({ appointment_id: VISIT_ID, new_price: 60 });
+    expect(card.preview).toBe(true);
+    expect(card.visits[0]).toMatchObject({ id: VISIT_ID, date: '2099-02-28', in_progress_note: 'technician on site' });
+    const res = await confirm(input, card._version);
+    expect(res.success).toBe(true);
+    expect(Schedule.updateVisitDetails).toHaveBeenCalledTimes(1);
+
+    tables.scheduled_services = [visit(VISIT_ID, '2099-02-28', { status: 'confirmed' })];
+    expect((await preview({ appointment_id: VISIT_ID, new_price: 60 })).code).toBe('visit_not_found');
+
+    tables.scheduled_services = [visit(VISIT_ID, '2099-02-28', { status: 'completed', track_state: 'complete' })];
+    expect((await preview({ appointment_id: VISIT_ID, new_price: 60 })).code).toBe('visit_not_found');
   });
 
   test('discover_capabilities ranks reprice_future_visits #1 for gap #30 on-site reprice queries', () => {

@@ -263,9 +263,32 @@ function propertyLabel(property) {
   return [label, place].filter(Boolean).join(' · ') || `property ${String(property.id)}`;
 }
 
+function isLiveInProgress(row) {
+  const status = String(row.status || '').toLowerCase();
+  const track = row.track_state == null ? 'scheduled' : String(row.track_state).toLowerCase();
+  return (IN_PROGRESS_STATUSES.has(status) && LIVE_TRACK_STATES.has(track))
+    || (OPEN_STATUSES.has(status) && (track === 'en_route' || track === 'on_property'));
+}
+
+function visitInDateScope(row, { today, from, through }) {
+  const d = dateOnly(row.scheduled_date);
+  if (from && d < from) return false;
+  if (through && d > through) return false;
+  if (!from && d < today) return isLiveInProgress(row);
+  return true;
+}
+
+async function loadExplicitVisit(customerId, visitId) {
+  return db('scheduled_services')
+    .where({ customer_id: customerId, id: visitId })
+    .select('scheduled_services.*', db.raw("(xmin::text || ':' || ctid::text) as row_version"))
+    .orderBy('id', 'asc');
+}
+
 // The upcoming visits the card judges: from the first date (today at the
-// earliest), and with a property only that property's visits plus the visits
-// with no saved property (listed as left alone, never guessed onto it).
+// earliest, or past dates for an explicit appointment_id still in progress),
+// and with a property only that property's visits plus the visits with no
+// saved property (listed as left alone, never guessed onto it).
 async function scopedVisits({ customer, customerName, propertyId, visitId, from, through }) {
   let property = null;
   if (propertyId) {
@@ -275,8 +298,12 @@ async function scopedVisits({ customer, customerName, propertyId, visitId, from,
   const today = etDateString();
   if (through && through < today) return { error: 'through_date is in the past. Nothing was changed.' };
   if (from && from < today) return { error: 'from_date is in the past: only upcoming visits can change. Nothing was changed.', code: 'invalid_input' };
-  const rows = (await loadUpcomingVisits(customer.id, from || today, through))
+  const rawRows = visitId
+    ? await loadExplicitVisit(customer.id, visitId)
+    : await loadUpcomingVisits(customer.id, from || today, through);
+  const rows = rawRows
     .filter((r) => !GONE_STATUSES.has(String(r.status || '').toLowerCase()))
+    .filter((r) => visitInDateScope(r, { today, from, through }))
     .filter((r) => !property || r.property_id == null || String(r.property_id) === String(property.id))
     .filter((r) => !visitId || String(r.id).toLowerCase() === visitId);
   if (visitId && !rows.length) {

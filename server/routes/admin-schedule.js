@@ -6163,19 +6163,7 @@ async function lockAndGuardFollowingSiblings(conn, {
       const label = firstId === editedId ? 'this appointment' : `the ${dateOnly(when?.scheduled_date) || 'later'} visit`;
       throw httpError(409, `Can't apply this price/service change to the rest of the series: ${label} is ${reason}. Handle that visit's billing first, or set the change to this appointment only.`);
     }
-    // A /secure card confirmation mid-finish on the edited visit OR any
-    // sibling this propagation would reprice — same VISIT_BUSY_RETRY
-    // contract as the single-visit guard above (findCompletingCardRequest
-    // VisitId's own comment has the full lock-vs-plain-read rationale).
-    const finishingId = await findCompletingCardRequestVisitId(conn, guardRows.map((visit) => visit.id));
-    if (finishingId) {
-      const when = guardRows.find((visit) => visit.id === finishingId);
-      const label = finishingId === editedId ? 'this appointment' : `the ${dateOnly(when?.scheduled_date) || 'later'} visit`;
-      throw Object.assign(
-        new Error(`The customer is finishing their card confirmation for ${label} — try the price change again in a moment.`),
-        { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' },
-      );
-    }
+    await assertNoInFlightCardOrCompletion(conn, { guardRows, editedId });
     invoiceLinkColumn = await conn.schema.hasColumn('invoices', 'scheduled_service_id').catch(() => false);
     if (invoiceLinkColumn) {
       for (const visit of guardRows) {
@@ -16666,15 +16654,12 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           await require('../services/visit-groups').lockStopForRow(trx, req.params.id);
         } catch (lockErr) {
           if (lockErr && lockErr.code === 'VISIT_STOP_MOVED') {
-            throw Object.assign(new Error('This appointment moved while saving — reload and save again.'), {
-              statusCode: 409,
-              isOperational: true,
-              code: 'VISIT_CHANGED_RETRY',
-            });
+            throw Object.assign(new Error('This appointment moved while saving — reload and save again.'), { statusCode: 409, isOperational: true, code: 'VISIT_CHANGED_RETRY' });
           }
           throw lockErr;
         }
       }
+      await lockStopIfPriceOrReprice(trx, req.params.id, { preReadVisitId, reassignSeenVisitId, priceEditPosted, serviceEditPosted, reServiceConversionZeroPrice, createInvoicePosted: updates.create_invoice_on_complete !== undefined, approvedRepriceState: req.approvedRepriceState });
       // The plan's ongoing flag BEFORE this save applies its updates — the
       // ongoing top-up must fire on a real fixed→ongoing transition, never on
       // the value merely being present in the payload (Codex #3337 r4 P1).
@@ -16857,8 +16842,10 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
               { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' },
             );
           }
+          await assertNoActiveCompletionForPriceChange(trx, req.params.id);
         }
       }
+      await assertNoActiveCompletionForBillingEdit(trx, req.params.id, updates);
       // The series-wide free conversion's sibling set — exactly the rows the
       // conversion block below zeroes: a TEMPLATE edit (no
       // recurring_parent_id), not scoped this_only, upcoming pending/
@@ -16873,6 +16860,8 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           : null;
         if (sibGuardCols.recurring_parent_id && sibSelf && !sibSelf.recurring_parent_id) {
           const sibSelect = ['id', 'scheduled_date'];
+          if (sibGuardCols.customer_id) sibSelect.push('customer_id');
+          if (sibGuardCols.property_id) sibSelect.push('property_id');
           if (sibGuardCols.annual_prepay_term_id) sibSelect.push('annual_prepay_term_id');
           if (sibGuardCols.prepaid_amount) sibSelect.push('prepaid_amount');
           // Same secure-prepay coverage columns as the primary price guard's
@@ -16927,17 +16916,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
                 { code: 'REPRICE_BLOCKED_COMMITTED_MONEY', isOperational: true },
               );
             }
-            // Same VISIT_BUSY_RETRY contract as the single-visit and
-            // 'following' sibling guards — a /secure card confirmation
-            // mid-finish on any zeroed sibling.
-            const sibFinishingId = await findCompletingCardRequestVisitId(trx, convSiblings.map((visit) => visit.id));
-            if (sibFinishingId) {
-              const when = convSiblings.find((visit) => visit.id === sibFinishingId);
-              throw Object.assign(
-                new Error(`The customer is finishing their card confirmation for the ${dateOnly(when?.scheduled_date) || 'later'} visit — try converting the series again in a moment.`),
-                { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' },
-              );
-            }
+            await assertNoInFlightCardOrCompletion(trx, { guardRows: convSiblings, editedId: req.params.id, conversion: true });
           }
         }
       }
@@ -19420,6 +19399,83 @@ async function updateVisitDetails({ id, body, actor, approvedVisitVersion = null
 // (refreshableTermsForCustomer) — read inside the save's
 // transaction after its customer, visit and add-on row locks. Any difference
 // refuses 409 VISIT_CHANGED_RETRY (REPRICE_APPROVAL_DRIFT) before any write.
+function rowHasStopKey(row) {
+  return Boolean((row?.property_id || row?.customer_id) && dateOnly(row?.scheduled_date));
+}
+
+function visitMovedRetryError() {
+  return Object.assign(new Error('This appointment moved while saving — reload and save again.'), { statusCode: 409, isOperational: true, code: 'VISIT_CHANGED_RETRY' });
+}
+
+async function lockStopIfPriceOrReprice(trx, serviceId, opts = {}) {
+  const { preReadVisitId, reassignSeenVisitId, priceEditPosted, serviceEditPosted, reServiceConversionZeroPrice, createInvoicePosted, approvedRepriceState } = opts;
+  if (preReadVisitId || reassignSeenVisitId) return;
+  if (![priceEditPosted, serviceEditPosted, reServiceConversionZeroPrice, createInvoicePosted, approvedRepriceState].some(Boolean)) return;
+  const peek = await trx('scheduled_services').where({ id: serviceId }).first('property_id', 'customer_id', 'scheduled_date');
+  if (!peek) return;
+  if (!rowHasStopKey(peek)) {
+    const locked = await trx('scheduled_services').where({ id: serviceId }).forUpdate().first('property_id', 'customer_id', 'scheduled_date');
+    if (rowHasStopKey(locked)) throw visitMovedRetryError();
+    return;
+  }
+  try {
+    await require('../services/visit-groups').lockStopForRow(trx, serviceId);
+  } catch (lockErr) {
+    if (lockErr?.code === 'VISIT_STOP_MOVED') throw visitMovedRetryError();
+    throw lockErr;
+  }
+}
+
+async function lockAndGuardSiblingCompletions(conn, rows, { editedId, conversion = false } = {}) {
+  if (!Array.isArray(rows) || rows.length === 0) return;
+  const { stopBaseKey, lockStop } = require('../services/visit-groups');
+  const keys = [...new Set(rows.filter(rowHasStopKey).map((row) => stopBaseKey({ propertyId: row.property_id, customerId: row.customer_id, scheduledDate: row.scheduled_date })))].sort();
+  for (const key of keys) {
+    try {
+      await lockStop(conn, key, { noWait: true });
+    } catch (err) {
+      if (err?.code !== 'visit_busy') throw err;
+      throw Object.assign(new Error('Another change to a later visit in this series is in progress — try again in a moment.'), { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' });
+    }
+  }
+  const { findActiveCompletionVisits } = require('../services/staged-service-completion');
+  const active = await findActiveCompletionVisits(conn, rows.map((row) => row.id));
+  if (active.size === 0) return;
+  const firstId = [...active][0];
+  const when = rows.find((row) => String(row.id) === String(firstId));
+  const label = String(firstId) === String(editedId) ? 'this appointment' : `the ${dateOnly(when?.scheduled_date) || 'later'} visit`;
+  const msg = conversion
+    ? `Can't convert this series to a free re-service: ${label} has a completion submitted or in progress. Check Dispatch first, or convert this appointment only.`
+    : `Can't apply this price/service change to the rest of the series: ${label} has a completion submitted or in progress. Check Dispatch first, or set the change to this appointment only.`;
+  throw Object.assign(httpError(409, msg), { code: 'REPRICE_BLOCKED_ACTIVE_COMPLETION', isOperational: true });
+}
+
+async function assertNoInFlightCardOrCompletion(conn, { guardRows, editedId, conversion = false }) {
+  const finishingId = await findCompletingCardRequestVisitId(conn, guardRows.map((visit) => visit.id));
+  if (finishingId) {
+    const when = guardRows.find((visit) => visit.id === finishingId);
+    const label = String(finishingId) === String(editedId) ? 'this appointment' : `the ${dateOnly(when?.scheduled_date) || 'later'} visit`;
+    const action = conversion ? 'converting the series' : 'the price change';
+    throw Object.assign(new Error(`The customer is finishing their card confirmation for ${label} — try ${action} again in a moment.`), { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' });
+  }
+  await lockAndGuardSiblingCompletions(conn, guardRows, { editedId, conversion });
+}
+
+async function assertNoActiveCompletionForPriceChange(trx, serviceId) {
+  const { findActiveCompletionVisits } = require('../services/staged-service-completion');
+  const activeCompletions = await findActiveCompletionVisits(trx, [serviceId]);
+  if (activeCompletions.has(String(serviceId))) {
+    throw Object.assign(httpError(409, "Can't change this visit's price: a completion is already submitted or in progress. Check Dispatch before changing its price."), { code: 'REPRICE_BLOCKED_ACTIVE_COMPLETION', isOperational: true });
+  }
+}
+
+async function assertNoActiveCompletionForBillingEdit(trx, serviceId, updates) {
+  if (updates.create_invoice_on_complete === undefined) return;
+  const row = await trx('scheduled_services').where({ id: serviceId }).forUpdate().first('create_invoice_on_complete');
+  if (Boolean(row?.create_invoice_on_complete) === Boolean(updates.create_invoice_on_complete)) return;
+  await assertNoActiveCompletionForPriceChange(trx, serviceId);
+}
+
 async function assertApprovedRepriceState(trx, id, approved) {
   const visit = await trx('scheduled_services').where({ id }).first('customer_id');
   const customer = visit?.customer_id
@@ -32011,3 +32067,4 @@ module.exports.bookingCreatesWaveGuardCoverage = bookingCreatesWaveGuardCoverage
 // Same handler as PUT /:id/update-details — see updateVisitDetails above.
 module.exports.updateVisitDetails = updateVisitDetails;
 module.exports.assertApprovedRepriceState = assertApprovedRepriceState;
+module.exports.lockStopIfPriceOrReprice = lockStopIfPriceOrReprice;

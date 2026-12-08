@@ -1108,34 +1108,39 @@ async function sweepDueStagedCompletions({
 const ACTIVE_STAGED_STATUSES = ['pending', 'committing'];
 const ACTIVE_ATTEMPT_STATUSES = ['pending', 'side_effects_pending', 'side_effects_running', 'succeeded'];
 
+async function hasOptionalTable(conn, tableName) {
+  if (!conn?.schema || typeof conn.schema.hasTable !== 'function') return true;
+  return Boolean(await conn.schema.hasTable(tableName));
+}
+
 async function findActiveCompletionVisits(conn, serviceIds) {
   const ids = [...new Set((serviceIds || []).filter(Boolean).map(String))];
   if (!ids.length) return new Set();
-  const safeSelect = async (query) => {
-    try {
-      return await query;
-    } catch (err) {
-      if (err?.code === '42P01') return [];
-      throw err;
-    }
-  };
-  const [staged, attempts] = await Promise.all([
-    safeSelect(
-      conn(TABLE)
-        .whereIn('scheduled_service_id', ids)
-        .whereIn('status', ACTIVE_STAGED_STATUSES)
-        .select('scheduled_service_id'),
-    ),
-    safeSelect(
-      conn('service_completion_attempts')
-        .whereIn('service_id', ids)
-        .whereIn('status', ACTIVE_ATTEMPT_STATUSES)
-        .select('service_id'),
-    ),
+  const [hasStaged, hasAttempts, hasRecords] = await Promise.all([
+    hasOptionalTable(conn, TABLE),
+    hasOptionalTable(conn, 'service_completion_attempts'),
+    hasOptionalTable(conn, 'service_records'),
+  ]);
+  const snapshotQuery = hasAttempts ? conn('service_completion_attempts').whereIn('service_id', ids) : null;
+  const [staged, attempts, snapshotAttempts, records] = await Promise.all([
+    hasStaged
+      ? conn(TABLE).whereIn('scheduled_service_id', ids).whereIn('status', ACTIVE_STAGED_STATUSES).select('scheduled_service_id')
+      : Promise.resolve([]),
+    hasAttempts
+      ? conn('service_completion_attempts').whereIn('service_id', ids).whereIn('status', ACTIVE_ATTEMPT_STATUSES).select('service_id')
+      : Promise.resolve([]),
+    snapshotQuery && typeof snapshotQuery.whereNotNull === 'function'
+      ? snapshotQuery.whereNotNull('snapshot_written_at').select('service_id')
+      : Promise.resolve([]),
+    hasRecords
+      ? conn('service_records').whereIn('scheduled_service_id', ids).select('scheduled_service_id')
+      : Promise.resolve([]),
   ]);
   return new Set([
     ...staged.map((r) => String(r.scheduled_service_id)),
     ...attempts.map((r) => String(r.service_id)),
+    ...snapshotAttempts.map((r) => String(r.service_id)),
+    ...records.map((r) => String(r.scheduled_service_id)),
   ]);
 }
 
