@@ -93,17 +93,49 @@ describe('2. After-hours quote auto-reply & early-morning CALL follow-up (owner 
   });
 });
 
-describe('3. Hold review enrollment when visit payment fails (owner 2026-12-07)', () => {
-  test('single-visit completion holds visit-time review enrollment when payment failed and invoice is unpaid', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'complete-scheduled-service.js'), 'utf8');
-    expect(src).toContain('enrollPostServiceUnlessPaymentFailed(ReviewService,');
-    expect(src).toContain('isPaymentFailedUnpaid(paymentFailedSmsContext, recordStructuredNotes, invoiceUnpaidAtCompletion)');
-    expect(src).toContain("'payment_failed_hold'");
+describe('3. Hold review requests when visit payment fails (owner 2026-12-07)', () => {
+  const db = require('../models/db');
+  const { __private: drafterPrivate } = require('../services/review-ask-drafter');
+
+  const chainReturning = (row) => {
+    const q = {
+      modify: () => q,
+      where: () => q,
+      whereNotIn: () => q,
+      orderBy: () => q,
+      first: async () => row,
+    };
+    return q;
+  };
+
+  beforeEach(() => db.mockReset());
+
+  test('holds automated review SMS when customer has a recent unpaid invoice and failed payment', async () => {
+    const failedAt = new Date('2026-12-03T18:52:00Z');
+    db.mockImplementation((table) => {
+      if (table === 'invoices') return chainReturning({ id: 'inv-1' });
+      if (table === 'sms_log') return chainReturning({ created_at: failedAt });
+      return chainReturning(null);
+    });
+    const res = await drafterPrivate.recentUnpaidPaymentFailureFriction('cust-1', new Date('2026-12-01T00:00:00Z'));
+    expect(res).toEqual({ source: 'payment_failed', signal: 'unpaid_payment_failed', at: failedAt.toISOString() });
   });
 
-  test('combined-visit completion holds review enrollment when packet payment state is payment_failed', async () => {
-    const { enrollVisitCompletionReview } = require('../services/visit-completion-packets');
-    const held = await enrollVisitCompletionReview('pkt-1', {}, { deliverySettled: true, paymentState: 'payment_failed' });
-    expect(held).toEqual({ enrolled: false, reason: 'payment_failed_hold' });
+  test('falls back to autopay_log charge_failed when no payment_failed SMS was recorded', async () => {
+    const failedAt = new Date('2026-12-03T18:52:00Z');
+    db.mockImplementation((table) => {
+      if (table === 'invoices') return chainReturning({ id: 'inv-1' });
+      if (table === 'sms_log') return chainReturning(null);
+      if (table === 'autopay_log') return chainReturning({ created_at: failedAt });
+      return chainReturning(null);
+    });
+    const res = await drafterPrivate.recentUnpaidPaymentFailureFriction('cust-1', new Date('2026-12-01T00:00:00Z'));
+    expect(res).toEqual({ source: 'payment_failed', signal: 'unpaid_payment_failed', at: failedAt.toISOString() });
+  });
+
+  test('clears hold automatically once no recent unpaid invoice exists', async () => {
+    db.mockImplementation(() => chainReturning(null));
+    const res = await drafterPrivate.recentUnpaidPaymentFailureFriction('cust-1', new Date('2026-12-01T00:00:00Z'));
+    expect(res).toBeNull();
   });
 });

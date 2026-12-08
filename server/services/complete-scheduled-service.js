@@ -790,30 +790,6 @@ function backfillCompletionPlan({ backfill, scheduledDate, today = etDateString(
   return { active: true, serviceDate };
 }
 
-async function recordCompletionPaymentDecline(recordId, decline) {
-  if (recordId) await mergeRecordNotesKeys(recordId, { completionPaymentDeclinedAt: new Date().toISOString() }).catch(() => {});
-  return decline;
-}
-
-function enrollPostServiceUnlessPaymentFailed(ReviewService, params, paymentFailedUnpaid) {
-  if (paymentFailedUnpaid) {
-    logger.info(`[review] Post-service ask held (customerId=${params.customerId} reason=payment_failed_hold)`);
-    return Promise.resolve({ started: false, reason: 'payment_failed_hold' });
-  }
-  return ReviewService.enrollPostService(params);
-}
-
-// Owner ruling 2026-12-07 ("do ll 4"): hold the visit-time review ask when
-// the visit's auto-charge declined and the invoice is still unpaid so
-// ReviewService.enrollForPaidInvoice enrolls it once payment succeeds.
-function isPaymentFailedUnpaid(paymentFailedSmsContext, structuredNotes, invoiceUnpaidAtCompletion) {
-  if (!invoiceUnpaidAtCompletion) return false;
-  if (paymentFailedSmsContext) return true;
-  const notes = parseJsonObject(structuredNotes);
-  return Boolean(notes.completionPaymentDeclinedAt)
-    || ['sent', 'sending', 'deferred', 'failed'].includes(String(notes.paymentFailedNoticeStatus || ''));
-}
-
 // Whether this completion makes the visit-time review ask. A kept late-close ask reads ONLY its frozen verdict; every other
 // completion keeps its live decision. Exported for testability.
 function effectiveReviewAskDecision({ lateCloseReviewKept, packetEffects, standardRequestReview }) {
@@ -14978,7 +14954,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // total the charge actually attempted; card facts come from the
           // exact method row the charge used.
           if (chargeErr.wavesCardDecline) {
-            paymentFailedSmsContext = await recordCompletionPaymentDecline(record.id, chargeErr.wavesCardDecline);
+            paymentFailedSmsContext = chargeErr.wavesCardDecline;
           }
         }
         try {
@@ -17113,7 +17089,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     if (effectiveRequestReview && (svc.cust_phone || reviewCadenceEnabled) && !bundledReviewUrl) {
       try {
         const ReviewService = require('../services/review-request');
-        reviewEnrollment = await enrollPostServiceUnlessPaymentFailed(ReviewService, {
+        reviewEnrollment = await ReviewService.enrollPostService({
           customerId: svc.customer_id,
           serviceRecordId: record.id,
           // GATE_REVIEW_ASK_AFTER_REPORT: what became of the report text (re-read
@@ -17131,7 +17107,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           delayMinutes: completionReviewDelayMinutes,
           legacyDelayMinutes: ReviewService.LEGACY_REVIEW_DELAY_MINUTES,
           customerRequested: customerRequestedReview,
-        }, isPaymentFailedUnpaid(paymentFailedSmsContext, recordStructuredNotes, invoiceUnpaidAtCompletion));
+        });
       } catch (e) {
         logger.error(`[dispatch] Review request schedule failed: ${e.message}`);
         reviewEnrollment = { started: false, reason: 'error' };
@@ -17143,7 +17119,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // ask, or a passing failure (the two a combined visit retries): no marker, so the payment keeps the ask
     // it gave before.
     if (reviewEnrollment
-      && !(reviewEnrollment.started === false && ['plan_resolution_failed', 'error', 'payment_failed_hold'].includes(reviewEnrollment.reason))) {
+      && !(reviewEnrollment.started === false && ['plan_resolution_failed', 'error'].includes(reviewEnrollment.reason))) {
       await mergeRecordNotesKeys(record.id, { reviewAskedAtVisit: true }).catch((markErr) => {
         logger.error(`[dispatch] Review asked-at-visit marker for record ${record.id} not stored: ${markErr.message}`);
       });

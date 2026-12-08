@@ -945,7 +945,7 @@ async function runVisitCompletionPacketEffects(packetId, database = db, { actor 
   // Review outreach follows the summary: enrollment waits until every
   // requested delivery leg has settled and never runs for an uncertain one.
   const reviewEnrollment = delivery.state === 'delivered'
-    ? await enrollVisitCompletionReview(packet.id, database, { deliverySettled: true, paymentState: payment.state })
+    ? await enrollVisitCompletionReview(packet.id, database, { deliverySettled: true })
     : { enrolled: false, reason: delivery.state };
   const paymentPending = ['payment_pending', 'processing'].includes(payment.state);
   const pending = paymentPending || delivery.state === 'delivery_pending' || reviewEnrollment.retryable === true;
@@ -1667,27 +1667,7 @@ async function enrollVisitCompletionReviewForInvoice(invoiceId, database = db, o
 // already closed awaiting payment. Any failure along the way, not only the
 // final enrollment call, must put the packet back on the recovery queue or
 // the requested review is lost with that one-shot signal.
-async function packetHasUnpaidDecline(packetId, database, options) {
-  if (options?.trigger === 'payment') return false;
-  if (options?.paymentState === 'payment_failed') return true;
-  if (typeof database !== 'function') return false;
-  const packet = await database('visit_completion_packets').where({ id: packetId }).first('visit_id');
-  if (!packet?.visit_id) return false;
-  const declined = await database('visit_effects')
-    .where({ visit_id: packet.visit_id, effect_type: 'visit_payment', last_error: 'payment_failed' })
-    .first('visit_id');
-  if (!declined) return false;
-  const inv = await database('invoices').where({ visit_completion_packet_id: packetId }).first('status');
-  return !inv || !['paid', 'prepaid'].includes(String(inv.status || '').toLowerCase());
-}
-
 async function enrollVisitCompletionReview(packetId, database = db, options = {}) {
-  // Owner ruling 2026-12-07 ("do ll 4"): hold visit-time review enrollment when
-  // payment failed (including retries where payment_pending masks the durable
-  // decline) so paid-invoice enrollment triggers once paid.
-  if (await packetHasUnpaidDecline(packetId, database, options)) {
-    return { enrolled: false, reason: 'payment_failed_hold' };
-  }
   try {
     return await enrollVisitCompletionReviewOnce(packetId, database, options);
   } catch (err) {
