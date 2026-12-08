@@ -3092,6 +3092,50 @@ describe('suggested from this lawn', () => {
       await suggested();
       expect(standing().getByText('Arena 50 WDG, spot treatment')).toBeTruthy();
     });
+
+    test('checking "Live chinch bug nymphs confirmed" in Apr-Oct sends confirmedChinchNymphs=1 to context and guide refreshes and surfaces Suprado', async () => {
+      const P_SUPRADO = '00000000-0000-4000-8000-000000000099';
+      const SUPRADO_ITEM = { ...ARENA_ITEM, productId: P_SUPRADO, name: 'Suprado Insecticide' };
+      const SUPRADO_NOTE = 'Arena and Atticus yearly limits reached; Suprado is used in its place.';
+      const cappedChinch = { item: null, note: BOTH_NOTE, rungIds: [...RUNGS, P_SUPRADO] };
+      const supradoChinch = { item: SUPRADO_ITEM, note: SUPRADO_NOTE, rungIds: [...RUNGS, P_SUPRADO] };
+      const baseCtx = guideContext({}, cappedChinch);
+      const confirmedCtx = guideContext({}, supradoChinch);
+      const baseReq = makeRequest({ ctx: baseCtx });
+      const req = vi.fn((path, opts) => {
+        if (path.includes('/lawn-fast/context') && path.includes('confirmedChinchNymphs=1')) {
+          requests.push({ path, method: opts?.method || 'GET' });
+          return Promise.resolve(confirmedCtx);
+        }
+        if (path.includes('/lawn-fast/treatment-guide')) {
+          requests.push({ path, method: opts?.method || 'GET' });
+          const chinch = path.includes('confirmedChinchNymphs=1') ? supradoChinch : cappedChinch;
+          return Promise.resolve({ enabled: true, v: 1, assessmentId: 'assessment-1', cards: [], weedMix: WEED_MIX, chinch });
+        }
+        return baseReq(path, opts);
+      });
+      await openSheet({ request: req, props: { catalog: [...GUIDE_CATALOG, { id: P_SUPRADO, name: 'Suprado Insecticide', category: 'insecticide', rate_unit: 'fl oz' }] } });
+      await analyze();
+      await suggested();
+      expect(standing().getByText(BOTH_NOTE)).toBeTruthy();
+      expect(requests.some((r) => r.path.includes('confirmedChinchNymphs=1'))).toBe(false);
+
+      fireEvent.click(standing().getByLabelText('Live chinch bug nymphs confirmed'));
+      await waitFor(() => expect(standing().getByText(`Suprado Insecticide, spot treatment · ${SUPRADO_NOTE}`)).toBeTruthy());
+      expect(requests.some((r) => r.path.includes('/lawn-fast/context') && r.path.includes('confirmedChinchNymphs=1'))).toBe(true);
+      expect(requests.some((r) => r.path.includes('/lawn-fast/treatment-guide') && r.path.includes('confirmedChinchNymphs=1'))).toBe(true);
+    });
+
+    test('outside Apr-Oct (January), the "Live chinch bug nymphs confirmed" checkbox is not shown', async () => {
+      const janCtx = guideContext({
+        plannedProducts: { source: 'plan', items: [PLANNED[0]], addOns: ADD_ONS, month: 1, weedMix: WEED_MIX, guidedProductIds: [P_ART, P_ACE, P_DISP], chinch: { item: ARENA_ITEM, note: null, rungIds: RUNGS } },
+      });
+      answer([], WEED_MIX, { chinch: { item: ARENA_ITEM, note: null, rungIds: RUNGS } });
+      await open(janCtx);
+      await analyze();
+      await suggested();
+      expect(screen.queryByLabelText('Live chinch bug nymphs confirmed')).toBeNull();
+    });
   });
 
   test('a visit whose plan is not eligible (no add-ons, no chinch offer) shows no standing entry, before or after Confirm', async () => {

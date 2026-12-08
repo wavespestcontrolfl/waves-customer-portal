@@ -178,12 +178,13 @@ const V13_MORE_LIMITS = Object.freeze([
   {
     name: 'Dismiss 64 oz',
     // Dismiss Turf Herbicide label (EPA 279-3295, sulfentrazone 39.6%): max 12 fl oz per acre per 12-month period =
-    // 0.275 fl oz per 1,000 sq ft per year (program spot rate 0.18 fl oz/1k; a second 0.18 pass = 0.36 > 0.275, blocked).
+    // 0.275 fl oz per 1,000 sq ft per rolling 365 days (program spot rate 0.18 fl oz/1k; two passes within 12 months = 0.36 > 0.275, blocked).
     annualAmount: {
       cap: 0.275,
       unit: 'fl oz/1000sf/year',
       fallbackRate: 0.18,
-      description: 'Dismiss 64 oz: no more than 0.275 fl oz per 1,000 sq ft (12 fl oz per acre) a year under the v13 lawn program, all applications on the lawn added up (label EPA 279-3295). An earlier application with no readable rate counts as 0.18 fl oz.',
+      yearWindow: 'rolling365',
+      description: 'Dismiss 64 oz: no more than 0.275 fl oz per 1,000 sq ft (12 fl oz per acre) in any rolling 365-day period under the v13 lawn program, all applications on the lawn added up (label EPA 279-3295). An earlier application with no readable rate counts as 0.18 fl oz.',
     },
   },
 ]);
@@ -347,6 +348,7 @@ function syntheticAmountLimit(entry, productId = null) {
     severity: 'hard_block',
     description: amount.description,
     fallback_rate: amount.fallbackRate,
+    ...(amount.yearWindow ? { year_window: amount.yearWindow } : {}),
     ...(amount.sharedEpaRegNumber ? { history_epa_reg_number: amount.sharedEpaRegNumber } : {}),
     synthetic: true,
   };

@@ -134,13 +134,13 @@ describe('Fix 6: Suprado prompt same-day irrigation & limits, Dismiss Mar-Nov, P
     });
     const dismissEntry = caps.V13_MORE_LIMITS.find((e) => e.name === 'Dismiss 64 oz');
     expect(dismissEntry).toMatchObject({
-      annualAmount: { cap: 0.275, unit: 'fl oz/1000sf/year', fallbackRate: 0.18 },
+      annualAmount: { cap: 0.275, unit: 'fl oz/1000sf/year', fallbackRate: 0.18, yearWindow: 'rolling365' },
     });
-    // Synthetic hard_block annual_max_rate row enforces EPA 279-3295 (12 fl oz/ac/yr = 0.275 fl oz/1k/yr),
-    // blocking a second 0.18 fl oz/1k spot pass (0.36 > 0.275).
+    // Synthetic hard_block annual_max_rate row enforces EPA 279-3295 (12 fl oz/ac/yr = 0.275 fl oz/1k/yr) over a rolling 365-day window,
+    // blocking a second 0.18 fl oz/1k spot pass (0.36 > 0.275) across Nov -> Mar.
     const dismissLimits = caps.withEntryCaps(dismissEntry, []);
     expect(dismissLimits).toEqual(expect.arrayContaining([
-      expect.objectContaining({ limit_type: 'annual_max_rate', limit_value: 0.275, limit_unit: 'fl oz/1000sf/year', severity: 'hard_block' }),
+      expect.objectContaining({ limit_type: 'annual_max_rate', limit_value: 0.275, limit_unit: 'fl oz/1000sf/year', year_window: 'rolling365', severity: 'hard_block' }),
     ]));
     expect(0.18 + 0.18).toBeGreaterThan(dismissEntry.annualAmount.cap);
     expect(classifyLawnProduct('Suprado Insecticide')).toMatchObject({ family: 'insecticide', modeLock: 'curative' });
