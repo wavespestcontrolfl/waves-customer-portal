@@ -172,10 +172,10 @@ describe('v13 monthly program line', () => {
     expectClaimsProven({ line, claims, primary: step.primary, everything: [...step.primary, ...step.notes, ...spots] });
   });
 
-  test('potassium is claimed by exactly the two summer feedings, and every claim tag has recipe evidence', () => {
+  test('every claim tag has recipe evidence and summer rounds no longer claim retired liquid potassium', () => {
     const tags = new Set(Object.values(ROUND_PROGRAM_LINES_V13).flatMap((entry) => Object.keys(entry.claims)));
     for (const tag of tags) expect(EVIDENCE[tag]).toBeDefined();
-    expect(ROUNDS.filter((r) => 'potassium' in ROUND_PROGRAM_LINES_V13[r].claims)).toEqual([6, 7]);
+    expect(ROUNDS.filter((r) => 'potassium' in ROUND_PROGRAM_LINES_V13[r].claims)).toEqual([]);
   });
 
   test('gate on: a round picks the round line whatever the calendar month; no round keeps the month line; every gate still applies', () => {
@@ -194,6 +194,12 @@ describe('v13 monthly program line', () => {
       expect(buildProgramLine({ ...visit, month: 6, round: 4, nitrogenApplied: true })).toBeNull();
       expect(buildProgramLine({ ...visit, month: 6, round: 4, nitrogenApplied: false })).toBe(ROUND_PROGRAM_LINES_V13[4].line);
       expect(buildProgramLine({ ...visit, month: 3, round: 3, nitrogenApplied: true })).toBe(ROUND_PROGRAM_LINES_V13[3].line);
+      // Nov/Dec 12x and Round 9 carry zero-N copy, so applying nitrogen suppresses the line; Round 8 in early Nov applies Oct's N bag.
+      expect(buildProgramLine({ ...visit, month: 11, nitrogenApplied: true })).toBeNull();
+      expect(buildProgramLine({ ...visit, month: 12, nitrogenApplied: true })).toBeNull();
+      expect(buildProgramLine({ ...visit, month: 12, round: 9, nitrogenApplied: true })).toBeNull();
+      expect(buildProgramLine({ ...visit, month: 12, round: 9, nitrogenApplied: false })).toBe(ROUND_PROGRAM_LINES_V13[9].line);
+      expect(buildProgramLine({ ...visit, month: 11, round: 8, nitrogenApplied: true })).toBe(ROUND_PROGRAM_LINES_V13[8].line);
       // Not a plan visit, or not the v13 version: no round line either.
       expect(buildProgramLine({ ...visit, month: 3, round: 3, programVisit: false })).toBeNull();
       expect(buildProgramLine({ ...visit, month: 3, round: 3, protocolVersion: '2026.06' })).toBeNull();
