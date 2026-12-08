@@ -1,0 +1,113 @@
+'use strict';
+
+jest.mock('../services/sms-shadow-drafter', () => ({
+  hasBannedCustomerCopy: jest.fn((t) => /\b(?:pet-?safe|epa-approved|30\s*minutes)\b/i.test(String(t || ''))),
+}));
+jest.mock('../services/sms-label-facts', () => ({
+  askedLabelKinds: jest.fn(() => []),
+}));
+
+const {
+  draftRichSmsReply,
+  detectSensitiveHold,
+  validateRichSmsDraft,
+  detectEstimateServiceMismatch,
+  normalizePreservingParagraphs,
+} = require('../services/sms-rich-drafter');
+
+function baseCtx(overrides = {}) {
+  return {
+    activeLine: { number: '+19414910407', label: 'GBP — Sarasota', brand: 'Waves' },
+    inboundText: 'We are closing Wednesday and have ants everywhere.',
+    recentInboundTexts: ['We are closing Wednesday and have ants everywhere.'],
+    factsBlock: 'ET CALENDAR: Today Mon Dec 7',
+    ownerContext: ['Line: GBP — Sarasota', 'Draft quote EST-2026-9001 on file'],
+    estimates: [{ id: 'e1', slug: 'EST-2026-9001', status: 'draft', services: ['General Pest Control'], priceAllowed: false, onetimeTotal: null }],
+    paymentSentences: [],
+    labelFactsText: '',
+    sourcesUsed: ['sms', 'estimates'],
+    ...overrides,
+  };
+}
+
+describe('sms-rich-drafter', () => {
+  test('detectSensitiveHold catches all 4 hardcoded #9237 categories and ignores routine pet/pest questions', () => {
+    expect(detectSensitiveHold('I am calling my lawyer and FDACS').category).toBe('legal_threat');
+    expect(detectSensitiveHold('My dog had a rash and breathing trouble after you sprayed').category).toBe('chemical_medical');
+    expect(detectSensitiveHold('You double charged my card, this is an unauthorized charge').category).toBe('billing_dispute');
+    expect(detectSensitiveHold('Your spray killed my lawn and the county tested the soil').category).toBe('complaints');
+
+    // Routine new-lead pet prep & pest questions MUST NOT false-hold
+    expect(detectSensitiveHold('We have two poodles will any of this affect them')).toBeNull();
+    expect(detectSensitiveHold('There are ants everywhere in the kitchen')).toBeNull();
+  });
+
+  test('hardcoded sensitive hold blocks BEFORE any model call and returns ownerContext only', async () => {
+    const mockDispatch = jest.fn();
+    const res = await draftRichSmsReply(
+      baseCtx({ inboundText: 'Please call me', recentInboundTexts: ['Your spray killed my grass and I am calling my attorney', 'Please call me'] }),
+      { dispatchWithFallback: mockDispatch },
+    );
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(res.ok).toBe(true);
+    expect(res.sensitiveHold).toBe(true);
+    expect(res.holdCategory).toBe('legal_threat');
+    expect(res.draft).toBe('');
+    expect(res.ownerContext.length).toBeGreaterThan(0);
+  });
+
+  test('normalizePreservingParagraphs normalizes smart punctuation while preserving blank-line spacing', () => {
+    const input = 'Hi, this is Waves\u2019 team — congrats!\n\nOur first visit covers inside and outside.\n\n\nWhat\u2019s the address?';
+    const out = normalizePreservingParagraphs(input);
+    expect(out.split('\n\n')).toHaveLength(3);
+    expect(out).not.toContain('\u2019');
+    expect(out).not.toContain('—');
+  });
+
+  test('validateRichSmsDraft rejects Waves Pest Control, signatures, emojis, URLs, foreign phones, banned copy, and draft prices', () => {
+    const ctx = baseCtx();
+    expect(validateRichSmsDraft('Hi from Waves Pest Control!', ctx).violations).toContain('brand_full_name');
+    expect(validateRichSmsDraft('Happy to help.\n- Adam', ctx).violations).toContain('trailing_signature');
+    expect(validateRichSmsDraft('Happy to help! 😊', ctx).violations).toContain('emoji');
+    expect(validateRichSmsDraft('Book at https://wavespestcontrol.com/book', ctx).violations).toContain('contains_url');
+    expect(validateRichSmsDraft('Call us at (941) 318-7612', ctx).violations).toContain('foreign_phone');
+    expect(validateRichSmsDraft('Our spray is pet-safe and dries in 30 minutes.', ctx).violations).toContain('banned_compliance_copy');
+    // Draft-status estimate price ($37) MUST be rejected
+    expect(validateRichSmsDraft('Your quote is $37 per month.', ctx).violations).toContain('ungrounded_dollar_amount');
+    // Canonical payment sentence dollar amount ({ kind, text } object from renderPaymentStatusSentences) IS allowed
+    const billingCtx = baseCtx({ paymentSentences: [{ kind: 'balance', text: 'Your account balance is $130.00.' }] });
+    expect(validateRichSmsDraft('Hi, this is Waves. Your account balance is $130.00.', billingCtx).ok).toBe(true);
+  });
+
+  test('detectEstimateServiceMismatch flags when customer asks for mosquito but draft quote covers pest only', () => {
+    const warn = detectEstimateServiceMismatch(
+      ['pest', 'mosquito'],
+      [{ slug: 'EST-2026-9001', status: 'draft', services: ['General Pest Control'] }],
+    );
+    expect(warn).toContain('mosquito');
+    expect(warn).toContain('EST-2026-9001');
+    expect(detectEstimateServiceMismatch(['pest'], [{ slug: 'EST-2026-9001', status: 'draft', services: ['General Pest Control'] }])).toBeNull();
+  });
+
+  test('draftRichSmsReply fails closed on unparseable model output and never returns raw model text', async () => {
+    const mockDispatch = jest.fn(async () => ({ ok: true, text: 'Sure! Here is a draft: Call 555-0100' }));
+    const res = await draftRichSmsReply(baseCtx(), { dispatchWithFallback: mockDispatch });
+    expect(res.ok).toBe(false);
+    expect(res.draft).toBeUndefined();
+  });
+
+  test('draftRichSmsReply returns clean spaced draft, segments, and mismatchWarning on valid JSON', async () => {
+    const draftBody = 'Hi, this is Waves. Congrats on the new place!\n\nWe cover ants inside and outside.\n\nWhat is the address?';
+    const mockDispatch = jest.fn(async () => ({
+      ok: true,
+      text: JSON.stringify({ draft: draftBody, extractedServices: ['pest', 'mosquito'] }),
+    }));
+    const res = await draftRichSmsReply(baseCtx(), { dispatchWithFallback: mockDispatch });
+    expect(res.ok).toBe(true);
+    expect(res.sensitiveHold).toBe(false);
+    expect(res.draft.split('\n\n')).toHaveLength(3);
+    expect(res.mismatchWarning).toContain('mosquito');
+    expect(res.segments).toBe(1);
+    expect(res.encoding).toBe('GSM_7');
+  });
+});

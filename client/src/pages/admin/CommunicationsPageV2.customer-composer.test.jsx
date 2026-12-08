@@ -175,9 +175,31 @@ it("uses this conversation for AI draft and preserves edits made while the draft
   fireEvent.change(field, { target: { value: "Staff edit" } });
   await act(async () => { resolveDraft({ draft: "Generated answer" }); });
   expect(field).toHaveValue("Staff edit");
-  responses["/admin/communications/ai-draft"] = { draft: "We will close the gate." };
+  const longMultiPara = "Hi, this is Waves. Congrats on the new place!\n\nOur first general pest visit covers inside and outside perimeter, garage, lanai, and beds around the house.\n\nWhat is the street address so we can put a quote together?";
+  responses["/admin/communications/ai-draft"] = {
+    draft: longMultiPara,
+    ownerContext: ["Line: GBP — Sarasota", "Draft quote EST-2026-9001 on file"],
+    mismatchWarning: "Customer asked about mosquito. Quote EST-2026-9001 covers pest only.",
+    segments: 2,
+  };
   fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
-  await waitFor(() => expect(field).toHaveValue("We will close the gate."));
+  await waitFor(() => expect(field).toHaveValue(longMultiPara));
+  expect(screen.getByTestId("ai-draft-meta")).toHaveTextContent("EST-2026-9001");
+  expect(screen.getByTestId("ai-draft-meta")).toHaveTextContent("mosquito");
+  expect(screen.getByTestId("ai-draft-meta")).toHaveTextContent("2 SMS segments");
+});
+
+it("shows sensitive-hold notice and leaves composer empty when AI Draft holds a thread", async () => {
+  responses["/admin/communications/ai-draft"] = {
+    draft: "",
+    sensitiveHold: true,
+    holdReason: "Legal or regulatory concern detected — handle personally.",
+    ownerContext: ["Open balance: $130.00."],
+  };
+  const { field } = setup();
+  fireEvent.click(screen.getByRole("button", { name: "AI Draft" }));
+  expect(await screen.findByText(/Held for personal reply: Legal or regulatory concern detected/)).toBeInTheDocument();
+  expect(field).toHaveValue("");
 });
 
 it("rewrites against only the selected phone and business line and accepts dictated text", async () => {

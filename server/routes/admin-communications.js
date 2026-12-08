@@ -3040,6 +3040,11 @@ router.get('/stats', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Rich cross-channel AI Draft middleware (active only when GATE_SMS_RICH_AI_DRAFT=true).
+router.use('/ai-draft', (req, res, next) => (req.method === 'POST'
+  ? require('../services/sms-rich-drafter').maybeHandleRichAiDraft(req, res, next, { isTechnician: isTechnicianRequest(req) })
+  : next()));
+
 // POST /api/admin/communications/ai-draft — generate AI reply for a customer message
 router.post('/ai-draft', async (req, res, next) => {
   try {
@@ -3110,15 +3115,15 @@ router.post('/ai-draft', async (req, res, next) => {
       laneId: 'sms_suggest',
       maxTokens: 200,
       jsonMode: false,
-      text: `You are responding as Waves Pest Control via SMS. Write a short, friendly reply (under 160 characters).
+      text: `You are responding as Waves via SMS. Write a helpful, friendly reply.
 
-About Waves Pest Control:
+About Waves:
 - Family-owned pest control and lawn care in Southwest Florida
-- Services: pest control, lawn care, mosquito control, termite protection, rodent removal
+- Services: pest control, lawn care, mosquito control, termite protection, rodent trapping
 - Locations: Lakewood Ranch, Sarasota, Parrish, Venice
-- Phone: (941) 318-7612
-- Tone: Professional but warm, neighborly, genuine. Use "we" and "our".
-- Always helpful and solution-oriented
+- Main phone: (941) 297-5749
+- Brand rule: say "Waves" only (never the full company name), unsigned, no emojis
+- Tone: Warm, neighborly, genuine, direct. Use "we" and "our".
 
 ${customer ? `Customer: ${customer.first_name} ${customer.last_name}, ${customer.city || ''}, ${customer.waveguard_tier || ''} tier` : `Customer phone: ${customerPhone}`}
 
@@ -3126,11 +3131,11 @@ ${conversationContext ? `Recent conversation:\n${conversationContext}` : ''}
 
 ${lastMessage ? `Customer's last message: "${lastMessage}"` : 'No specific message to reply to — write a friendly check-in.'}
 
-Write ONLY the SMS reply text. Keep it under 160 characters. No quotes or labels.`,
+Write ONLY the SMS reply text. No quotes, labels, or signatures.`,
     }, {
       validate: (result) => {
         const draft = String(result.text || '').trim();
-        return draft && draft.length <= 320 ? null : 'invalid_sms_draft';
+        return draft && draft.length <= 918 ? null : 'invalid_sms_draft';
       },
     });
     if (!msg.ok) return res.status(503).json({ error: 'AI drafting is temporarily unavailable' });

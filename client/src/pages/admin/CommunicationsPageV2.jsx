@@ -52,6 +52,7 @@
 //   missing signature verification or path that creates customers
 //   from arbitrary inbound numbers without rate-limiting.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import AiDraftMetaPanel, { buildAiDraftPayload, extractAiDraftMeta, isSameDraftTarget } from "./AiDraftMetaPanel";
 import {
   describeMatchedRecipient,
   fetchRecipientMatches,
@@ -1306,6 +1307,9 @@ export function SmsTab({
   const sendInFlightRef = useRef(false);
   const [sendResult, setSendResult] = useState(null);
   const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiDraftMeta, setAiDraftMeta] = useState(null);
+  const aiDraftReqIdRef = useRef(0);
+  useEffect(() => { if (sendResult?.ok) setAiDraftMeta(null); }, [sendResult]);
   const [insertingResched, setInsertingResched] = useState(false);
   // The last inserted reschedule link and the recipient it was minted for:
   // { url, recipientKey, customerId }. The bearer link must not outlive its
@@ -1895,6 +1899,7 @@ export function SmsTab({
       setSelectedAgentDraft(null);
       setTranslationAssist(null);
       setThreadAssist(EMPTY_THREAD_ASSIST);
+      setAiDraftMeta(null);
       return;
     }
 
@@ -1905,6 +1910,8 @@ export function SmsTab({
     if (translationRecipientRef.current !== assistRecipient) {
       setTranslationAssist(null);
       setThreadAssist(EMPTY_THREAD_ASSIST);
+      setAiDraftMeta(null);
+      aiDraftReqIdRef.current += 1;
     }
     translationRecipientRef.current = assistRecipient;
     let cancelled = false;
@@ -2465,38 +2472,23 @@ export function SmsTab({
   };
 
   const handleAiDraft = async () => {
-    if (!toNumber.trim()) {
-      alert("Enter a To number first");
-      return;
-    }
+    if (!toNumber.trim()) { alert("Enter a To number first"); return; }
     const requestBody = msgBody;
     const requestContext = { ...rewriteContextRef.current };
+    const reqId = ++aiDraftReqIdRef.current;
     setAiDrafting(true);
+    setAiDraftMeta(null);
     try {
-      const lastMsg = customer ? customerMessages.find((message) => message.channel === "sms" && message.direction === "inbound" && phoneKey(message.contactPhone) === phoneKey(customer.phone)) : messages.find(
-        (m) =>
-          m.direction === "inbound" &&
-          (m.from === toNumber.trim() ||
-            m.from?.includes(toNumber.trim().replace(/\D/g, "").slice(-10))),
-      );
-      const d = await adminFetch("/admin/communications/ai-draft", {
-        method: "POST",
-        body: JSON.stringify({
-          customerPhone: toNumber.trim(),
-          lastMessage: lastMsg?.body || "",
-        }),
-      });
-      if (d.draft) setMsgBody((current) => {
-        const latest = rewriteContextRef.current;
-        const sameRecipient = phoneKey(latest.toNumber) === phoneKey(requestContext.toNumber)
-          && latest.selectedCustomerId === requestContext.selectedCustomerId
-          && latest.fromNumber === requestContext.fromNumber;
-        return sameRecipient && current === requestBody ? d.draft.slice(0, 160) : current;
-      });
+      const payload = buildAiDraftPayload({ customer, customerMessages, messages, toNumber, selectedCustomerId, phoneKey });
+      const d = await adminFetch("/admin/communications/ai-draft", { method: "POST", body: JSON.stringify(payload) });
+      if (reqId !== aiDraftReqIdRef.current || !isSameDraftTarget(rewriteContextRef.current, requestContext, phoneKey)) return;
+      const meta = extractAiDraftMeta(d);
+      if (meta) setAiDraftMeta(meta);
+      if (d.draft) setMsgBody((current) => (current === requestBody ? d.draft : current));
     } catch (e) {
-      alert("AI draft failed: " + e.message);
+      if (reqId === aiDraftReqIdRef.current) alert("AI draft failed: " + e.message);
     } finally {
-      setAiDrafting(false);
+      if (reqId === aiDraftReqIdRef.current) setAiDrafting(false);
     }
   };
 
@@ -3925,6 +3917,7 @@ export function SmsTab({
             )}
           </div>
         )}
+        <AiDraftMetaPanel meta={aiDraftMeta} msgBody={msgBody} />
         <div>
           <Field label="Message">
           <Textarea
