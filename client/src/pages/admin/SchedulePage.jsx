@@ -2,6 +2,8 @@ import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentC
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
+import VisitFollowUpComposer, { useVisitFollowUpComposerState } from "../../components/tech/VisitFollowUpComposer";
+import { composerHasCustomReviewDays, composerMetaFrom, composerReplacesReviewTiming, visitComposerBodyFields, visitComposerProblem } from "../../lib/visit-followup-composer";
 import { TreatmentAddonsSection, treatmentAddonsFromService, useTreatmentAddonsCheck } from "../../components/tech/TreatmentAddonsCheck";
 import { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } from '@legacy-visit-money-submission';
 import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
@@ -12736,6 +12738,8 @@ export function CompletionPanel({
   // Server preview of the "Automatic" send time + whether cadence mode owns
   // the ask (separate text) or the legacy path bundles it.
   const [reviewSendPreview, setReviewSendPreview] = useState(null);
+  const [visitComposerMeta, setVisitComposerMeta] = useState(null);
+  const visitComposer = useVisitFollowUpComposerState();
   const [oneTimeRecapOnly, setOneTimeRecapOnly] = useState(false);
   // Backdated closeout ("backfill") of a past-dated visit: the server records
   // the completion to the visit's scheduled day, sends NO customer messages
@@ -14636,6 +14640,7 @@ export function CompletionPanel({
           if (data) {
             setReviewAlreadyReviewed(alreadyReviewedFrom(data));
             setReviewFirstAskReasons(firstAskReasonsFrom(data));
+            setVisitComposerMeta(composerMetaFrom(data));
           }
           // A failed read never keeps the late-close ask: fewer texts.
           setReviewLateCloseAskKept(lateCloseAskKeptFrom(data));
@@ -14652,6 +14657,7 @@ export function CompletionPanel({
       if (data) {
         setReviewAlreadyReviewed(alreadyReviewedFrom(data));
         setReviewFirstAskReasons(firstAskReasonsFrom(data));
+        setVisitComposerMeta(composerMetaFrom(data));
       }
       if (cancelled) return;
       // Only the active request sets it, and a failed read clears it (null reads false).
@@ -18731,7 +18737,8 @@ export function CompletionPanel({
         return;
       }
     }
-    if (!sideEffectsCommittedRef.current && !oneTimeRecapOnly && willReview && (reviewTiming === "auto" || !schedulerStateKnown || lateCloseShown)) {
+    const activeComposerMeta = panelIsAdmin ? visitComposerMeta : null;
+    if (!sideEffectsCommittedRef.current && !oneTimeRecapOnly && !composerHasCustomReviewDays(activeComposerMeta, visitComposer.reviewDelayDays) && willReview && (reviewTiming === "auto" || !schedulerStateKnown || lateCloseShown)) {
       if (previewRecheckRef.current) return;
       previewRecheckRef.current = true;
       let fresh;
@@ -18787,6 +18794,10 @@ export function CompletionPanel({
         return;
       }
     }
+    const composerErr = !sideEffectsCommittedRef.current
+      ? visitComposerProblem({ composerMeta: panelIsAdmin ? visitComposerMeta : null, willReview, oneTimeRecapOnly, allowFollowups: !backfillQuietCloseout, ...visitComposer })
+      : null;
+    if (composerErr) { alert(composerErr); return; }
     // An incomplete visit skips the ordinary row checks, but a submitted add-on row still needs its actuals (the server refuses it).
     // The feed could not say whether this visit carries add-on treatments: a completed visit is not submitted blind.
     if (service?.areaAddOnsLookupFailed === true && !isIncompleteVisit) {
@@ -18976,6 +18987,7 @@ export function CompletionPanel({
         reviewScheduledFor: oneTimeRecapOnly
           ? null
           : selectedReviewScheduledFor,
+        ...visitComposerBodyFields({ composerMeta: panelIsAdmin ? visitComposerMeta : null, willReview, oneTimeRecapOnly, allowFollowups: !backfillQuietCloseout, ...visitComposer }),
         // Backfill: never the auto-elapsed (it spans the stale gap) — only
         // what the operator typed, or nothing. Live: an admin-typed number
         // overrides the running timer. See completionTimeOnSiteBody.
@@ -22478,7 +22490,7 @@ export function CompletionPanel({
                   {reviewBoxText}
                 </span>{" "}
               </label>{" "}
-              {willReview && !oneTimeRecapOnly && (
+              {willReview && !oneTimeRecapOnly && !composerReplacesReviewTiming(panelIsAdmin ? visitComposerMeta : null) && (
                 <div
                   style={{
                     display: "grid",
@@ -22512,6 +22524,7 @@ export function CompletionPanel({
                   </div>
                 </div>
               )}
+              {panelIsAdmin && <VisitFollowUpComposer meta={visitComposerMeta} state={visitComposer} willReview={willReview} oneTimeRecapOnly={oneTimeRecapOnly} allowFollowups={!backfillQuietCloseout} reviewHint={reviewTimingHintText} />}
             </Field>
             {/* Next visit */}
             {nextVisit && (
@@ -24799,7 +24812,7 @@ export function CompletionPanel({
             />{" "}
             <span>{reviewBoxText}</span>{" "}
           </label>
-          {willReview && !oneTimeRecapOnly && (
+          {willReview && !oneTimeRecapOnly && !composerReplacesReviewTiming(panelIsAdmin ? visitComposerMeta : null) && (
             <div
               style={{
                 display: "grid",
@@ -24832,6 +24845,7 @@ export function CompletionPanel({
               </div>
             </div>
           )}
+          {panelIsAdmin && <VisitFollowUpComposer meta={visitComposerMeta} state={visitComposer} willReview={willReview} oneTimeRecapOnly={oneTimeRecapOnly} allowFollowups={!backfillQuietCloseout} reviewHint={reviewTimingHintText} />}
           {/* Next Visit Prompt */}
           {nextVisit && (
             <div

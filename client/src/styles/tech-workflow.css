@@ -219,6 +219,28 @@
 .tech-visit-on-site-time { margin: 0; font-variant-numeric: tabular-nums; font-size: 28px; font-weight: 500; }
 .tech-visit-feedback[role='alert'] { color: var(--tech-error-text); }
 
+/* Post-visit Follow-Up & Review composer (GATE_VISIT_FOLLOWUP_COMPOSER, admin-only monochrome). */
+.tech-followup-composer { display: grid; gap: 10px; margin-top: 8px; }
+.tech-followup-card { gap: 8px; margin-top: 0; }
+.tech-followup-days-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.tech-followup-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tech-followup-chip { font-size: 14px; min-height: 40px; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 8px; background: #ffffff; color: #111111; font-weight: 500; cursor: pointer; }
+.tech-followup-chip[aria-pressed='true'] { background: #111111; border-color: #111111; color: #ffffff; }
+.tech-followup-days-label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: #737373; }
+.ui-control.tech-visit-control.tech-followup-days-input { width: 78px; min-height: 40px; padding: 0 10px; text-align: center; font-size: 16px; }
+.ui-control.tech-visit-control.tech-followup-textarea { min-height: 68px; padding: 10px 12px; font-size: 16px; line-height: 1.4; resize: vertical; }
+.ui-control.tech-visit-control.tech-followup-textarea:focus,
+.ui-control.tech-visit-control.tech-followup-days-input:focus { outline: none; border-color: #111111; box-shadow: 0 0 0 1px #111111; }
+.tech-followup-preview { padding: 10px 12px; border: 0.5px solid #e5e5e5; border-radius: 8px; background: #fafafa; color: #111111; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.tech-followup-row { display: grid; gap: 8px; padding-top: 10px; border-top: 0.5px solid #e5e5e5; }
+.tech-followup-row-title { font-size: 14px; font-weight: 600; color: #111111; }
+.tech-followup-remove { min-height: 36px; padding: 0 10px; font-size: 14px; }
+.ui-action.tech-visit-action.tech-followup-add { font-size: 14px; padding: 0 16px; }
+.tech-followup-queued { display: grid; gap: 2px; padding: 8px 10px; border: 0.5px solid #e5e5e5; border-radius: 8px; background: #fafafa; font-size: 14px; }
+.tech-followup-queued-date { font-weight: 500; color: #111111; }
+.tech-followup-err { margin: 0; font-size: 14px; color: #dc2626; font-weight: 500; }
+.tech-followup-warn { margin: 0; font-size: 14px; color: #52525b; }
+
 .tech-visit-photo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .tech-visit-photo-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
 .tech-visit-photo { min-width: 0; border: 0.5px solid var(--tech-border); border-radius: 6px; overflow: hidden; background: var(--tech-card); }

@@ -42,6 +42,8 @@ import {
 import { NEXT_VISIT_NOTE_MAX } from '../../lib/completion-next-visit-note';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
 import { useNextVisit, useReentrySteppers, useReviewPreview } from '../../hooks/useWrapUpReads';
+import { composerHasCustomReviewDays, composerReplacesReviewTiming, visitComposerProblem } from '../../lib/visit-followup-composer';
+import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFollowUpComposer';
 import { TimeOnSite } from './FastCompleteParts';
 import { Button, Checkbox, Input, Select } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -68,6 +70,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   requestRef.current = request;
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
   const [choice, setChoice] = useState(INITIAL_CHOICE);
+  const composer = useVisitFollowUpComposerState();
   const [notice, setNotice] = useState('');
   const [checking, setChecking] = useState(false);
   const aliveRef = useRef(true);
@@ -100,17 +103,18 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   };
   const hint = completionReviewHint({ willReview, effectiveSendSms: choice.sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, reviewAwaitsPayment: billing.reviewAwaitsPayment, customerPhone: service?.customerPhone }).text;
 
-  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds };
+  const composerMeta = isAdmin ? review.composerMeta : null;
+  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, followups: composer.followups };
   const latest = useRef(state);
   latest.current = state;
-  useEffect(() => { setNotice(''); }, [choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview]);
+  useEffect(() => { setNotice(''); }, [choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.followups]);
 
   // The submit-time guards of the full form, in its order: a problem is a words-only stop.
   const runCheck = async () => {
-    const early = adjustedTimeProblem(latest.current) || reviewTimeMissingProblem(latest.current);
+    const early = adjustedTimeProblem(latest.current) || visitComposerProblem(latest.current) || reviewTimeMissingProblem(latest.current);
     if (early) return early;
     const schedulerStateKnown = typeof review.previewRef.current?.schedulerEnabled === 'boolean';
-    if (previewRecheckWanted({ ...latest.current, schedulerStateKnown })) {
+    if (!composerHasCustomReviewDays(latest.current.composerMeta, latest.current.reviewDelayDays) && previewRecheckWanted({ ...latest.current, schedulerStateKnown })) {
       const verdict = await review.recheck(latest.current.reviewTiming, { reportTextExpected: completionReportTextExpected({ effectiveSendSms: latest.current.sendSms, customerPhone: service?.customerPhone }) });
       if (verdict) return verdict.message;
     }
@@ -162,6 +166,8 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       // No pay-link row where the text carries no pay link.
       willInvoice: billing.willInvoice && !noPayLink,
       spotFlagEnabled: spotFlagOn,
+      composerMeta,
+      composer,
       payerBanner: billing.payerBanner,
       visit1TrappingPrompt: isVisit1RodentTrapping(service)
         ? { href: exclusionQuoteHref(service), isAdmin }
@@ -364,7 +370,7 @@ export function Visit1TrappingExclusionPrompt({ service }) {
 
 export default function FastCompleteWrapUp({ wrapUp }) {
   if (!wrapUp?.enabled) return null;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled, visit1TrappingPrompt } = wrapUp.view;
+  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled, visit1TrappingPrompt, composerMeta, composer } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <div className="tech-visit-section-head">
@@ -379,7 +385,8 @@ export default function FastCompleteWrapUp({ wrapUp }) {
       <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
         {reviewLabel}
       </Toggle>
-      {willReview && <ReviewTiming choice={choice} set={set} hint={hint} />}
+      {willReview && !composerReplacesReviewTiming(composerMeta) && <ReviewTiming choice={choice} set={set} hint={hint} />}
+      <VisitFollowUpComposer meta={composerMeta} state={composer} willReview={willReview} reviewHint={hint} />
       {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
       {spotFlagEnabled && <SpotFlagBlock spotFlag={choice.spotFlag} onChange={set('spotFlag')} />}
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}

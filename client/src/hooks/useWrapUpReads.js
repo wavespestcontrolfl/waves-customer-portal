@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { adoptSeed, reentrySeedsFrom, stepReentry } from '../lib/fast-complete-wrap-up';
 import { alreadyReviewedFrom, firstAskReasonsFrom, firstReviewAskFrom, reviewPreviewSubmitVerdict, reviewSendPreviewPath } from '../lib/completion-review-timing';
+import { composerMetaFrom } from '../lib/visit-followup-composer';
 
 const PREVIEW_POLL_MS = 60 * 1000;
 
@@ -68,12 +69,14 @@ export function useReviewPreview({ enabled, willReview, firstAskOpen = true, ser
   // GATE_REVIEW_ALREADY_REVIEWED: the marked-reviewed read and the off reasons a first ask may carry, kept the same way.
   const [alreadyReviewed, setAlreadyReviewed] = useState(null);
   const [optOutReasons, setOptOutReasons] = useState(() => firstAskReasonsFrom(null));
+  const [composerMeta, setComposerMeta] = useState(null);
   const marked = !!alreadyReviewed;
   // An answer (not a failed read) carries both; gate off, they read as not marked and the one reason.
   const applyFacts = (data) => {
     if (!data) return;
     setAlreadyReviewed(alreadyReviewedFrom(data));
     setOptOutReasons(firstAskReasonsFrom(data));
+    setComposerMeta(composerMetaFrom(data));
   };
   const previewRef = useRef(null);
   previewRef.current = preview;
@@ -119,5 +122,5 @@ export function useReviewPreview({ enabled, willReview, firstAskOpen = true, ser
     if (verdict?.dropShown) setPreview(null);
     return verdict;
   };
-  return { preview, previewRef, recheck, firstAsk, alreadyReviewed, optOutReasons };
+  return { preview, previewRef, recheck, firstAsk, alreadyReviewed, optOutReasons, composerMeta };
 }
