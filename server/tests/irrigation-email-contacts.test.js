@@ -301,6 +301,20 @@ describe('irrigation-email-contacts', () => {
     expect(movedNonPlan.aborted).toBe(1);
     expect(movedNonPlan.sent).toBe(0);
 
+    const gateOffPlan = await reconcileMissingContactCopies({
+      customer,
+      weekEnding: '2026-12-13',
+      planWindowOpen: () => true,
+      tick: () => new Date('2026-12-14T12:05:00Z'),
+      replayWeekPlanForCustomer: () => ({ shouldSend: true }),
+      weekPlanGateEnabled: false,
+      sendTemplate,
+      contactEmailDeclines: jest.fn().mockResolvedValue(false),
+      db: makeQueueDb({ liveCustomer: customer, emailMessage: { template_key: PLAN_TEMPLATE_KEY, payload_snapshot: { first_name: 'Pat' }, sent_at: '2026-12-14T12:00:05Z' }, weekPlan: planRow }),
+      logger: makeLogger(),
+    });
+    expect(gateOffPlan.sent).toBe(0);
+
     const validPlan = await reconcileMissingContactCopies({
       customer,
       weekEnding: '2026-12-13',

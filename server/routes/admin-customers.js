@@ -4147,7 +4147,7 @@ router.get('/:id', async (req, res, next) => {
         serviceContact2Email: c.service_contact2_email,
         serviceContact3Name: c.service_contact3_name,
         serviceContact3Phone: c.service_contact3_phone,
-        serviceContact3Email: c.service_contact3_email, ...(req.techRole === 'technician' ? {} : { irrigationEmailContacts: optedInIrrigationContactRecipients(c).map((r) => r.email) }),
+        serviceContact3Email: c.service_contact3_email,
         address: { line1: c.address_line1, line2: c.address_line2, city: c.city, state: c.state, zip: c.zip },
         property: { type: c.property_type, lawnType: c.lawn_type, sqft: c.property_sqft, lotSqft: c.lot_sqft, palmCount: c.palm_count },
         tier: c.waveguard_tier, monthlyRate: parseFloat(c.monthly_rate || 0),
@@ -4620,6 +4620,15 @@ function reconcileLockedStageChurnStamps(updates, before, lockedBefore, body, ch
   applyStageChurnStamps(updates, lockedBefore, body, churnReasonCode);
   if (updates.pipeline_stage === 'churned') delete updates.active;
 }
+
+// GET /api/admin/customers/:id/irrigation-email-contacts
+router.get('/:id/irrigation-email-contacts', requireAdmin, async (req, res, next) => {
+  try {
+    const customer = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first();
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    res.json({ irrigationEmailContacts: optedInIrrigationContactRecipients(customer).map((r) => r.email) });
+  } catch (err) { next(err); }
+});
 
 // PUT /api/admin/customers/:id/irrigation-email-contacts
 router.put('/:id/irrigation-email-contacts', requireAdmin, async (req, res, next) => {

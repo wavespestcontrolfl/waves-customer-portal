@@ -240,7 +240,7 @@ async function loadValidPlanSnapshot(db, customer, weekEnding, replayWeekPlanFor
 }
 
 async function reconcileMissingContactCopies({
-  customer, weekEnding, planWindowOpen, tick, attemptBudget = null, replayWeekPlanForCustomer = null,
+  customer, weekEnding, planWindowOpen, tick = () => new Date(), attemptBudget = null, replayWeekPlanForCustomer = null, weekPlanGateEnabled = true,
   sendTemplate, contactEmailDeclines, suppressionGroup = 'service_operational', db, logger,
 }) {
   const empty = { sent: 0, deduped: 0, blocked: 0, declined: 0, aborted: 0, capped: 0, failed: 0 };
@@ -254,7 +254,7 @@ async function reconcileMissingContactCopies({
     const payload = parseJsonObject(primary?.payload_snapshot);
     if (!primary?.template_key || !payload) return empty;
     const isPlan = primary.template_key === PLAN_TEMPLATE_KEY;
-    if (isPlan && !(await loadValidPlanSnapshot(db, customer, weekEnding, replayWeekPlanForCustomer, typeof tick === 'function' ? tick() : new Date()))) return empty;
+    if (isPlan && (!weekPlanGateEnabled || !(await loadValidPlanSnapshot(db, customer, weekEnding, replayWeekPlanForCustomer, tick())))) return empty;
     return await deliverOptedInContactEmails({
       customer,
       decision: { templateKey: primary.template_key, reason: 'reconciled_copy', weekPlan: isPlan, payload },
