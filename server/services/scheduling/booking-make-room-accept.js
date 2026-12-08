@@ -53,7 +53,10 @@ async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null, 
   const apply = require('../day-replan/apply');
   const writerDeps = deps || loadDeps();
   const moves = payload.moves.map((move) => ({ id: move.id, toStart: minutesOf(move.to), widthMin: Number(move.widthMin) }));
-  for (const move of moves) await apply._internals.recheckVisit(trx, writerDeps, { id: move.id, dateStr, toStart: move.toStart });
+  const preloaded = typeof apply._internals.preloadRecheckSets === 'function'
+    ? await apply._internals.preloadRecheckSets(trx, writerDeps, { moveIds: moves.map((m) => m.id), dateStr })
+    : {};
+  for (const move of moves) await apply._internals.recheckVisit(trx, writerDeps, { id: move.id, dateStr, toStart: move.toStart, ...preloaded });
   const rows = await trx('scheduled_services').whereIn('id', moves.map((move) => move.id)).select('id', 'window_end');
   const openEnd = new Map(rows.map((row) => [String(row.id), row.window_end == null]));
   const written = await apply._internals.writeMoves(trx, writerDeps, {

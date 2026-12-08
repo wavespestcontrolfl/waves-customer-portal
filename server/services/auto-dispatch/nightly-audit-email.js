@@ -194,6 +194,32 @@ async function stampSentToday(conn, nowDate) {
   }
 }
 
+async function loadAppliedDayReplanLines(conn, dayStart, dayEnd) {
+  try {
+    const plans = await conn('day_replan_plans')
+      .where({ apply_status: 'applied' })
+      .where('created_at', '>=', dayStart)
+      .where('created_at', '<', dayEnd)
+      .select('service_date', 'reason', 'saved_min', 'changes');
+    if (!plans || !plans.length) return [];
+    const parsed = plans.map((p) => ({ ...p, list: Array.isArray(p.changes) ? p.changes : JSON.parse(p.changes || '[]') }));
+    const ids = [...new Set(parsed.flatMap((p) => p.list.map((c) => c.id)).filter(Boolean))];
+    const rows = ids.length
+      ? await conn('scheduled_services as ss').leftJoin('customers as c', 'c.id', 'ss.customer_id')
+        .whereIn('ss.id', ids).select('ss.id', 'c.first_name', 'c.last_name', 'c.city')
+      : [];
+    const byId = new Map((rows || []).map((r) => [String(r.id), r]));
+    return parsed.flatMap((p) => p.list.map((c) => {
+      const cust = customerLabel(byId.get(String(c.id)) || {});
+      const tag = p.reason === 'overlap_cleared' ? 'overlap cleared' : (p.saved_min ? `saves ${p.saved_min} model min` : p.reason || 'replanned');
+      return `${cust} (${fmtDate(p.service_date)}): ${fmtTime(c.from)} → ${fmtTime(c.to)} (${tag}).`;
+    }));
+  } catch (err) {
+    logger.warn(`[auto-dispatch-audit] day-replan summary read failed (${err.code || err.name || 'error'})`);
+    return [];
+  }
+}
+
 async function loadNightAuditData(conn, nowDate) {
   const todayEt = etDateString(nowDate);
   const tomorrowEt = etDateString(addETDays(nowDate, 1));
@@ -341,16 +367,10 @@ async function loadNightAuditData(conn, nowDate) {
     logger.warn(`[auto-dispatch-audit] owner exception brief query failed (${err.code || err.name || 'error'})`);
   }
 
+  const dayReplanLines = await loadAppliedDayReplanLines(conn, dayStart, dayEnd);
   return {
-    todayEt,
-    run,
-    moves,
-    failures,
-    proofreaderHolds,
-    unexpectedSms,
-    overlaps,
-    splitVisits: splitVisitsRes.rows || [],
-    ownerBrief,
+    todayEt, run, moves, failures, proofreaderHolds, unexpectedSms, overlaps,
+    splitVisits: splitVisitsRes.rows || [], dayReplanLines, ownerBrief,
   };
 }
 
@@ -442,7 +462,7 @@ function formatSummaryLine(data, { moveCount, netMin, estDollars, measuredCount,
   return `Run status: ${data.run.status}${durTag} · Evaluated: ${data.run.total_evaluated || 0} · Skipped: ${data.run.total_skipped || 0} · Moved: ${moveCount} · Failed: ${data.run.total_failed || 0} · Net drive saved: ${savings}.`;
 }
 
-function renderAuditText({ summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, ownerSection }) {
+function renderAuditText({ summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, dayReplanLines = [], ownerSection }) {
   return [
     summaryLine,
     '',
@@ -453,13 +473,14 @@ function renderAuditText({ summaryLine, issues, issueCount, manualOverlaps, prot
     '',
     `Moves Applied (${moveCount}):`,
     ...(moveLines.length ? moveLines.map((l) => `- ${l}`) : ['- No moves applied.']),
+    ...(dayReplanLines.length ? ['', `Day Replan Applied (${dayReplanLines.length}):`, ...dayReplanLines.map((l) => `- ${l}`)] : []),
     ...(ownerSection ? ['', ownerSection.text] : []),
     '',
     `Dispatch board: ${adminPortalUrl()}/admin/dispatch`,
   ].join('\n');
 }
 
-function renderAuditHtml({ summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, ownerSection }) {
+function renderAuditHtml({ summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, dayReplanLines = [], ownerSection }) {
   const issueList = issues.length
     ? `<ul>${issues.map((i) => `<li style="${i.severity === 'high' ? 'color:#b91c1c;font-weight:600;' : ''}">[${esc(i.severity.toUpperCase())}] ${esc(i.text)}</li>`).join('')}</ul>`
     : '<p>None found.</p>';
@@ -472,6 +493,9 @@ function renderAuditHtml({ summaryLine, issues, issueCount, manualOverlaps, prot
   const moveList = moveLines.length
     ? `<ul>${moveLines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
     : '<p>No moves applied.</p>';
+  const replanSection = dayReplanLines.length
+    ? [`<h3>Day Replan Applied (${dayReplanLines.length})</h3>`, `<ul>${dayReplanLines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`]
+    : [];
   return [
     `<p><strong>${esc(summaryLine)}</strong></p>`,
     `<h3>Bugs &amp; Issues (${issueCount})</h3>`,
@@ -480,6 +504,7 @@ function renderAuditHtml({ summaryLine, issues, issueCount, manualOverlaps, prot
     ...holdSection,
     `<h3>Moves Applied (${moveCount})</h3>`,
     moveList,
+    ...replanSection,
     ...(ownerSection ? [ownerSection.html] : []),
     `<p><a href="${esc(adminPortalUrl())}/admin/dispatch">Open Dispatch Board</a></p>`,
   ].join('\n');
@@ -499,11 +524,12 @@ function composeNightlyAuditEmail(data) {
   const moveLines = moves.map((m) => (
     `${customerLabel(m)} (${m.service_type || 'Visit'}): ${fmtDate(m.old_scheduled_date)} ${fmtTime(m.old_window_start)} → ${fmtDate(m.new_scheduled_date)} ${fmtTime(m.new_window_start)} (${formatMoveDetail(m)}).`
   ));
+  const dayReplanLines = data.dayReplanLines || [];
   const ownerSection = renderOwnerExceptionSection(data.ownerBrief, adminPortalUrl());
-  const sections = { summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, ownerSection };
+  const sections = { summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, dayReplanLines, ownerSection };
   return {
     subject, text: renderAuditText(sections), html: renderAuditHtml(sections),
-    issues, issueCount, highCount, manualOverlaps, protectedHolds, moveCount,
+    issues, issueCount, highCount, manualOverlaps, protectedHolds, moveCount, dayReplanLines,
     measuredMoveCount: measuredCount, netMin, estDollars,
   };
 }

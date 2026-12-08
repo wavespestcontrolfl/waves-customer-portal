@@ -14,6 +14,7 @@
  * overlaps one, and the simulation would only slide service past it a second time.
  */
 const RouteOptimizer = require('../route-optimizer');
+const { evaluateVerdict } = require('./planner');
 const {
   effectiveWindowRange, isCoVisitPair, startCoVisitChain, advanceCoVisit, simulateArrivalRoute,
 } = require('../route-reorder-window-fit');
@@ -106,17 +107,35 @@ function appSimCheck({ groups, baselineOrder, best, origin, departureMin, margin
 }
 
 /**
- * The final answer once the app's simulation has weighed in. The planner's verdict stands only if the app's
- * simulation also keeps every promise, finishes no later, and saves at least the floor; otherwise
+ * The final answer once the app's simulation has weighed in. Shares `evaluateVerdict`
+ * with the pure planner: the planner's verdict stands only if the app's simulation also
+ * keeps every promise and passes the same drive/overlap/end-time rules; otherwise
  * 'app_sim_rejects' (never accepted).
  */
-function finalVerdict(result, check, minSavingMin) {
+function finalVerdict(result, check, minSavingMin, {
+  overlapClearAllowanceMin = null, overlapClearMaxExtraEndMin = null, closeMin = null, returnByMin = null,
+} = {}) {
   const { current, planned } = check;
-  if (!current) return { accepted: false, reason: result.reason === 'accepted' ? 'app_sim_rejects' : result.reason, savedMin: 0 };
+  if (!current) return { accepted: false, reason: result.accepted ? 'app_sim_rejects' : result.reason, savedMin: 0 };
   const savedMin = planned ? current.driveMin - planned.driveMin : 0;
   if (!result.accepted) return { accepted: false, reason: result.reason, savedMin };
-  const ok = !!planned && planned.kept && planned.endMin <= current.endMin && savedMin >= minSavingMin;
-  return { accepted: ok, reason: ok ? 'accepted' : 'app_sim_rejects', savedMin };
+  if (!planned || !planned.kept) return { accepted: false, reason: 'app_sim_rejects', savedMin };
+  const simVerdict = evaluateVerdict({
+    current,
+    planned,
+    minSavingMin,
+    currentOverlaps: result.currentOverlaps || 0,
+    plannedOverlaps: result.plannedOverlaps || 0,
+    overlapClearAllowanceMin,
+    overlapClearMaxExtraEndMin,
+    closeMin,
+    returnByMin,
+  });
+  return {
+    accepted: simVerdict.accepted,
+    reason: simVerdict.accepted ? simVerdict.reason : 'app_sim_rejects',
+    savedMin,
+  };
 }
 
 module.exports = { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict, withHour, planSequence, simulate, promisesKept };

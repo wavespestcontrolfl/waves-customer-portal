@@ -2353,9 +2353,27 @@ function initScheduledJobs() {
   // (services/day-replan/apply.js). Nested inside the 4:10 writer lock
   // so it never overlaps a night writer. Gate off: returns before any read.
   // =========================================================================
+  async function triggerNightlyAuditEmail(isCatchUpTick) {
+    if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
+    try {
+      await runExclusive('auto-dispatch-audit-email', async () => {
+        const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
+        const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+        if (res && (res.skipped === 'query_failed' || res.error === true)) {
+          throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+        }
+      });
+    } catch (err) {
+      logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
+    }
+  }
+
   cron.schedule('40 4 * * *', async () => {
     // Call-time read so a Railway var flip takes effect on the next tick.
-    if (require('../config/feature-gates').dayReplanMode() === 'off') return;
+    if (require('../config/feature-gates').dayReplanMode() === 'off') {
+      await triggerNightlyAuditEmail(false);
+      return;
+    }
     logger.info('Running: Day re-plan (shadow)');
     try {
       await runExclusive('day-replan-nightly', async () => {
@@ -2376,6 +2394,9 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Day re-plan run failed: ${err.message}`);
     }
+    // Chain the nightly audit email after 4:40 AM day-replan finishes (outside
+    // day-replan's lock and try/catch so an email error never masks a day-replan error).
+    await triggerNightlyAuditEmail(false);
   }, { timezone: 'America/New_York' });
 
   // DAILY 07:05 — open blocks to sell (owner 2026-11-18, "shadow, but i want admin notifications"). One admin
@@ -2423,27 +2444,13 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 4:25AM (+ 5:15AM catch-up) — Auto-Dispatch Nightly Audit Email
-  // (owner 2026-12-04). Emails a plain-English summary of moves, errors,
-  // overlaps, split visits, and proofreader holds to contact@ once per ET day,
-  // and raises an in-app admin alert on high-severity bugs/failures.
+  // DAILY 5:15AM catch-up — Auto-Dispatch Nightly Audit Email safety net
+  // (primary send now chains right after the 4:40 AM day-replan finishes;
+  // 5:15 AM sends after the 5:00 AM catch-up or if the primary send deferred).
   // =========================================================================
-  for (const [auditCron, isCatchUpTick] of [['25 4 * * *', false], ['15 5 * * *', true]]) {
-    cron.schedule(auditCron, async () => {
-      if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
-      try {
-        await runExclusive('auto-dispatch-audit-email', async () => {
-          const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
-          const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
-          if (res && (res.skipped === 'query_failed' || res.error === true)) {
-            throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
-          }
-        });
-      } catch (err) {
-        logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
-      }
-    }, { timezone: 'America/New_York' });
-  }
+  cron.schedule('15 5 * * *', async () => {
+    await triggerNightlyAuditEmail(true);
+  }, { timezone: 'America/New_York' });
 
   // =========================================================================
   // DAILY 5:20AM ET — Expire Stale AI Message Drafts (owner 2026-12-04).

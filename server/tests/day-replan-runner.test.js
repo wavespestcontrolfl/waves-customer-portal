@@ -7,7 +7,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/day-replan/planner', () => {
   const actual = jest.requireActual('../services/day-replan/planner');
-  return { planDay: jest.fn(actual.planDay), DEFAULT_OPTIONS: actual.DEFAULT_OPTIONS };
+  return { ...actual, planDay: jest.fn(actual.planDay) };
 });
 // The close-gaps measurement runs for real; one test makes it throw, one forces the pack verdict.
 jest.mock('../services/day-replan/close-gaps', () => {

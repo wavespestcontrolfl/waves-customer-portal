@@ -35,6 +35,7 @@ jest.mock('../services/recurring-series-topup', () => ({ runRecurringSeriesTopUp
 jest.mock('../services/day-replan', () => ({ runDayReplanIfEnabled: jest.fn() }));
 jest.mock('../services/day-replan/open-blocks-alert', () => ({ runOpenBlocksAlert: jest.fn() }));
 jest.mock('../services/day-replan/route-check', () => ({ runRouteCheck: jest.fn() }));
+jest.mock('../services/auto-dispatch/nightly-audit-email', () => ({ runAutoDispatchAuditEmail: jest.fn() }));
 
 const cron = require('../utils/scheduled-cron');
 const { runExclusive } = require('../utils/cron-lock');
@@ -42,6 +43,7 @@ const { isEnabled, dayReplanMode } = require('../config/feature-gates');
 const { runDayReplanIfEnabled } = require('../services/day-replan');
 const { runOpenBlocksAlert } = require('../services/day-replan/open-blocks-alert');
 const { runRouteCheck } = require('../services/day-replan/route-check');
+const { runAutoDispatchAuditEmail } = require('../services/auto-dispatch/nightly-audit-email');
 const logger = require('../services/logger');
 const { initScheduledJobs } = require('../services/scheduler');
 
@@ -171,5 +173,42 @@ describe('hourly route check, shadow (owner 2026-11-19): measures the openings, 
     await expect(routeCheckJob()[1]()).resolves.toBeUndefined();
     expect(await lockOutcome).toBe(`route check ${status} (recorded)`);
     expect(logger.error).toHaveBeenCalledWith(`[route-check] tick failed: route check ${status} (recorded)`);
+  });
+});
+
+describe('nightly audit email chains after 4:40 AM day-replan (5:15 AM catch-up retained, 4:25 AM retired)', () => {
+  test('retires 4:25 AM tick, retains 5:15 AM catch-up, and chains audit email after 4:40 AM day-replan', async () => {
+    isEnabled.mockImplementation((name) => name === 'cronJobs' || name === 'autoDispatch');
+    dayReplanMode.mockReturnValue('apply');
+    runAutoDispatchAuditEmail.mockResolvedValue({ sent: true });
+    initScheduledJobs();
+    const audit25 = cron.schedule.mock.calls.filter(([e, t]) => e === '25 4 * * *' && String(t).includes('triggerNightlyAuditEmail'));
+    expect(audit25).toHaveLength(0);
+    const catchup15 = cron.schedule.mock.calls.filter(([e, t]) => e === '15 5 * * *' && String(t).includes('triggerNightlyAuditEmail'));
+    expect(catchup15).toHaveLength(1);
+
+    const dayReplanJob = cron.schedule.mock.calls.find(([e, t]) => e === '40 4 * * *' && String(t).includes("'day-replan-nightly'"));
+    await dayReplanJob[1]();
+    expect(runExclusive.mock.calls.map(([name]) => name)).toEqual(['day-replan-nightly', 'auto-dispatch-recurring', 'auto-dispatch-audit-email']);
+    expect(runAutoDispatchAuditEmail).toHaveBeenCalledWith(expect.objectContaining({ isCatchUpTick: false }));
+  });
+
+  test('fires audit email at 4:40 AM even when day-replan is off or fails, without masking day-replan errors', async () => {
+    isEnabled.mockImplementation((name) => name === 'cronJobs' || name === 'autoDispatch');
+    runAutoDispatchAuditEmail.mockResolvedValueOnce({ sent: true });
+    dayReplanMode.mockReturnValue('off');
+    initScheduledJobs();
+    const dayReplanJob = cron.schedule.mock.calls.find(([e, t]) => e === '40 4 * * *' && String(t).includes("'day-replan-nightly'"));
+    await dayReplanJob[1]();
+    expect(runExclusive.mock.calls.map(([name]) => name)).toEqual(['auto-dispatch-audit-email']);
+
+    jest.clearAllMocks();
+    isEnabled.mockImplementation((name) => name === 'cronJobs' || name === 'autoDispatch');
+    dayReplanMode.mockReturnValue('apply');
+    runDayReplanIfEnabled.mockRejectedValueOnce(new Error('replan boom'));
+    runAutoDispatchAuditEmail.mockResolvedValueOnce({ error: true });
+    await dayReplanJob[1]();
+    expect(logger.error).toHaveBeenCalledWith('Day re-plan run failed: replan boom');
+    expect(logger.error).toHaveBeenCalledWith('[auto-dispatch-audit] cron failed: auto-dispatch audit email failed (send_error)');
   });
 });

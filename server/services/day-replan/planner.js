@@ -80,6 +80,8 @@ const DEFAULT_OPTIONS = Object.freeze({
 
 const MAX_LOCAL_PASSES = 500;
 const SHARED_MAX_WIDTH_MIN = 60;
+const OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN = 15;
+const OVERLAP_CLEAR_MAX_EXTRA_END_MIN = 60;
 
 // Hours held by stops are two bitmasks (hour h = bit h); hours are 0..23:
 //   used1: at least one stop holds hour h;
@@ -122,6 +124,36 @@ function fixedHoursMask(stop) {
   return hoursMask(first, Math.max(1, last - first + 1));
 }
 
+/**
+ * Counts illegal same-tech hour overlaps for a set of stops at their assigned
+ * start minutes using the exact occupancy rules `step()` / `hourUsable()` enforce:
+ * under maxPerHour=1 (or for any unshareable stop), any covered hour already held
+ * counts as an overlap; under maxPerHour=2, two shareable <=60m stops in the same
+ * hour are legal and a third (or any unshareable stop sharing an hour) is illegal.
+ */
+function countIllegalOverlaps(stops, slotsByIdOrArr, maxPerHour = 1) {
+  const cap = Math.max(1, Math.min(2, Math.floor(maxPerHour || 1)));
+  let used1 = 0;
+  let used2 = 0;
+  let overlaps = 0;
+  const isArr = Array.isArray(slotsByIdOrArr);
+  for (let i = 0; i < stops.length; i += 1) {
+    const s = stops[i];
+    const startMin = isArr ? slotsByIdOrArr[i] : slotsByIdOrArr?.[s.id];
+    if (!Number.isFinite(startMin)) continue;
+    const first = Math.floor(startMin / 60);
+    const last = Math.ceil((startMin + (Number(s.slotWidthMin) || 60)) / 60) - 1;
+    const mask = hoursMask(first, Math.max(1, last - first + 1));
+    const shareable = isShareableStop(s);
+    const clash = cap > 1 && shareable ? (used2 & mask) !== 0 : (used1 & mask) !== 0;
+    if (clash) overlaps += 1;
+    const next = markHourOccupancy(used1, used2, mask, shareable, cap);
+    used1 = next.used1;
+    used2 = next.used2;
+  }
+  return overlaps;
+}
+
 function resolveOptions(options) {
   const merged = { ...DEFAULT_OPTIONS };
   for (const key of Object.keys(DEFAULT_OPTIONS)) {
@@ -130,6 +162,12 @@ function resolveOptions(options) {
   merged.maxPerHour = Math.max(1, Math.min(2, Math.floor(merged.maxPerHour || 1)));
   // Not a number: set by the runner for a day a technician's shift closes (lastStartHour).
   merged.closeByWork = options?.closeByWork === true;
+  if (options && options.overlapClearAllowanceMin != null && Number.isFinite(Number(options.overlapClearAllowanceMin))) {
+    merged.overlapClearAllowanceMin = Number(options.overlapClearAllowanceMin);
+  }
+  if (options && options.overlapClearMaxExtraEndMin != null && Number.isFinite(Number(options.overlapClearMaxExtraEndMin))) {
+    merged.overlapClearMaxExtraEndMin = Number(options.overlapClearMaxExtraEndMin);
+  }
   return merged;
 }
 
@@ -243,6 +281,12 @@ function pickHour(ctx, stop, t, used1, used2, minSlot) {
   const h0 = Math.floor(t / 60);
   // The service itself ([start, start + work)) may not run through a block.
   const clear = (hour) => !hitsBlock(ctx.blocks, Math.max(t, hour * 60), stop.workMin);
+  if (ctx.overlapLimit != null) {
+    const own = Math.floor(stop.slotStartMin / 60);
+    if (own * 60 >= minSlot && hourUsable(ctx, stop, own, used1, used2) && t <= own * 60 + ctx.bound && clear(own)) {
+      return own * 60;
+    }
+  }
   for (const hour of [h0 - 1, h0]) {
     if (hour * 60 >= minSlot && hourUsable(ctx, stop, hour, used1, used2) && t >= hour * 60 && t - hour * 60 <= ctx.bound && clear(hour)) return hour * 60;
   }
@@ -330,6 +374,17 @@ function compareIds(ctx, a, b) {
 
 /** Negative when plan a beats plan b. */
 function comparePlans(ctx, a, b) {
+  if (ctx.overlapLimit != null) {
+    const ovA = countIllegalOverlaps(ctx.stops, a.slots, ctx.opts.maxPerHour);
+    const ovB = countIllegalOverlaps(ctx.stops, b.slots, ctx.opts.maxPerHour);
+    if (ovA !== ovB) return ovA - ovB;
+    const changed = changedCount(ctx, a) - changedCount(ctx, b);
+    if (changed !== 0) return changed;
+    const driveDiff = Math.round(a.driveMin) - Math.round(b.driveMin);
+    if (driveDiff !== 0) return driveDiff;
+    if (a.endMin !== b.endMin) return a.endMin - b.endMin;
+    return compareIds(ctx, a, b);
+  }
   if (ctx.packLimit != null) {
     const overA = a.driveMin > ctx.packLimit;
     const overB = b.driveMin > ctx.packLimit;
@@ -350,31 +405,41 @@ function betterPlan(ctx, candidate, best) {
 /** Every order, depth first. A prefix is pruned when it is infeasible or already drives more than the best plan. */
 function exhaustiveSearch(ctx) {
   let best = null;
+  let bestOverlaps = Infinity;
+  let bestChanged = Infinity;
   const order = [];
   const slots = new Array(ctx.n);
   const taken = new Array(ctx.n).fill(false);
-  const visit = (state) => {
+  const visit = (state, changedSoFar) => {
     if (order.length === ctx.n) {
       const plan = finish(ctx, state, order, slots);
-      if (plan && betterPlan(ctx, plan, best)) best = plan;
+      if (plan && betterPlan(ctx, plan, best)) {
+        best = plan;
+        if (ctx.overlapLimit != null) {
+          bestOverlaps = countIllegalOverlaps(ctx.stops, plan.slots, ctx.opts.maxPerHour);
+          bestChanged = changedCount(ctx, plan);
+        }
+      }
       return;
     }
     for (let idx = 0; idx < ctx.n; idx += 1) {
       if (taken[idx]) continue;
       const next = step(ctx, state, idx);
-      // Strictly more: an equal prefix can still tie on drive and win on the later tie-breaks.
-      // The pack objective prunes at its drive limit; the live rule at the best plan's drive.
-      const cap = ctx.packLimit != null ? ctx.packLimit : (best ? best.driveMin : Infinity);
+      // Overlap/pack modes prune at their drive ceiling; overlap mode also prunes branches
+      // that already exceed the fewest-changed 0-overlap plan found so far.
+      const cap = ctx.overlapLimit != null ? ctx.overlapLimit : (ctx.packLimit != null ? ctx.packLimit : (best ? best.driveMin : Infinity));
       if (!next || next.drive > cap) continue;
+      const nextChanged = changedSoFar + (next.slot !== ctx.stops[idx].slotStartMin ? 1 : 0);
+      if (ctx.overlapLimit != null && bestOverlaps === 0 && nextChanged > bestChanged) continue;
       taken[idx] = true;
       order.push(idx);
       slots[idx] = next.slot;
-      visit(next);
+      visit(next, nextChanged);
       order.pop();
       taken[idx] = false;
     }
   };
-  visit(startState(ctx));
+  visit(startState(ctx), 0);
   return best;
 }
 
@@ -477,7 +542,7 @@ function evaluatePartial(ctx, partialOrder) {
 
 function localSearch(ctx) {
   const starts = [ctx.baseOrder, nearestNeighbourOrder(ctx)];
-  if (ctx.opts.maxPerHour > 1) {
+  if (ctx.opts.maxPerHour > 1 || ctx.overlapLimit != null) {
     const greedy = greedyFeasibleOrder(ctx);
     if (greedy) starts.push(greedy);
   }
@@ -560,9 +625,41 @@ function slotChanges(ctx, plan) {
     .filter((c) => c.fromMin !== c.toMin);
 }
 
-function decide(current, best, minSavingMin) {
-  if (!best) return { accepted: false, reason: 'no_feasible_order' };
-  if (best.driveMin <= current.driveMin - minSavingMin) return { accepted: true, reason: 'accepted' };
+function computeOverlapMaxEndMin(currentEndMin, { overlapClearMaxExtraEndMin, closeMin, returnByMin } = {}) {
+  const maxExtraEnd = overlapClearMaxExtraEndMin ?? OVERLAP_CLEAR_MAX_EXTRA_END_MIN;
+  const target = closeMin != null ? Math.min(currentEndMin + maxExtraEnd, closeMin) : currentEndMin + maxExtraEnd;
+  const bounded = Math.max(currentEndMin, target);
+  return returnByMin != null ? Math.min(bounded, returnByMin) : bounded;
+}
+
+/**
+ * Shared acceptance rule for both the pure planner and appSimCheck:
+ * 1) Normal drive floor passes first (keeps existing 'accepted' reason whenever >= minSavingMin).
+ * 2) When overlap-clear mode is active and current has illegal overlaps, accepts with
+ *    'overlap_cleared' if the plan strictly reduces illegal overlaps within the extra-drive
+ *    and end-time caps.
+ */
+function evaluateVerdict({
+  current, planned, minSavingMin, currentOverlaps = 0, plannedOverlaps = 0,
+  overlapClearAllowanceMin = null, overlapClearMaxExtraEndMin = null, closeMin = null, returnByMin = null,
+}) {
+  if (!planned) return { accepted: false, reason: 'no_feasible_order' };
+  const savedMin = current.driveMin - planned.driveMin;
+  if (savedMin >= minSavingMin && planned.endMin <= current.endMin) {
+    return { accepted: true, reason: 'accepted' };
+  }
+  const maxEndMin = overlapClearAllowanceMin != null
+    ? computeOverlapMaxEndMin(current.endMin, { overlapClearMaxExtraEndMin, closeMin, returnByMin })
+    : null;
+  if (
+    overlapClearAllowanceMin != null
+    && currentOverlaps > 0
+    && plannedOverlaps < currentOverlaps
+    && planned.driveMin <= current.driveMin + overlapClearAllowanceMin
+    && (maxEndMin == null || planned.endMin <= maxEndMin)
+  ) {
+    return { accepted: true, reason: 'overlap_cleared' };
+  }
   return { accepted: false, reason: 'saving_below_floor' };
 }
 
@@ -575,19 +672,45 @@ function decide(current, best, minSavingMin) {
 function planDay({ stops, origin, departureMin, legMin, options = {} }) {
   const ctx = buildContext(stops, origin, departureMin, legMin, options);
   const current = chooseCurrent(ctx, options.baselines);
+  const currentOverlaps = countIllegalOverlaps(stops, current.slots, ctx.opts.maxPerHour);
   ctx.dayEndMin = current.endMin;
+  if (ctx.opts.overlapClearAllowanceMin != null && currentOverlaps > 0) {
+    ctx.overlapLimit = current.driveMin + ctx.opts.overlapClearAllowanceMin;
+    ctx.dayEndMin = computeOverlapMaxEndMin(current.endMin, {
+      overlapClearMaxExtraEndMin: ctx.opts.overlapClearMaxExtraEndMin,
+      closeMin: ctx.opts.closeMin,
+      returnByMin: ctx.opts.returnByMin,
+    });
+  }
   if (ctx.opts.packAllowanceMin != null) ctx.packLimit = current.driveMin + ctx.opts.packAllowanceMin;
   const found = ctx.n <= ctx.opts.exactLimit ? exhaustiveSearch(ctx) : localSearch(ctx);
   const best = found ? describePlan(ctx, found) : null;
-  const verdict = decide(current, best, ctx.opts.minSavingMin);
+  const plannedOverlaps = best ? countIllegalOverlaps(stops, best.slots, ctx.opts.maxPerHour) : currentOverlaps;
+  const verdict = evaluateVerdict({
+    current, planned: best, minSavingMin: ctx.opts.minSavingMin,
+    currentOverlaps, plannedOverlaps,
+    overlapClearAllowanceMin: ctx.opts.overlapClearAllowanceMin ?? null,
+    overlapClearMaxExtraEndMin: ctx.opts.overlapClearMaxExtraEndMin ?? null,
+    closeMin: ctx.opts.closeMin,
+    returnByMin: ctx.opts.returnByMin,
+  });
   return {
     current,
     best,
     ...verdict,
+    currentOverlaps,
+    plannedOverlaps,
     savedMin: best ? current.driveMin - best.driveMin : 0,
     grandfathered: [...ctx.grandfathered].sort((a, b) => a - b).map((i) => ctx.stops[i].id),
     changes: found && verdict.accepted ? slotChanges(ctx, found) : [],
   };
 }
 
-module.exports = { planDay, DEFAULT_OPTIONS };
+module.exports = {
+  planDay,
+  DEFAULT_OPTIONS,
+  OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN,
+  OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
+  countIllegalOverlaps,
+  evaluateVerdict,
+};

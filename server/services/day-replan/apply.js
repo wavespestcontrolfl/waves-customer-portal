@@ -228,11 +228,26 @@ async function promiseLevelFacts(trx, deps, { id, dateStr }) {
   }
 }
 
+/** Preload 24h reminder-sent and manual-SMS lock sets ONCE per transaction (zero N+1 inside the lock). */
+async function preloadRecheckSets(trx, deps, { moveIds, dateStr }) {
+  const ids = [...new Set((moveIds || []).map(String))];
+  const out = {};
+  if (!ids.length) return out;
+  if (typeof deps.loadReminder24hSent === 'function') out.sent24 = await deps.loadReminder24hSent(trx, ids);
+  if (typeof deps.loadManualSmsTimePromiseIds === 'function') {
+    const moveRows = await trx('scheduled_services').whereIn('id', ids).select('id', 'customer_id');
+    out.manualSmsLocked = await deps.loadManualSmsTimePromiseIds(trx, moveRows, dateStr, deps.now());
+  }
+  return out;
+}
+
 /**
  * The visit, read inside its own move transaction, must still be movable under the rules the planner used.
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
  */
-async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSameCustomer = false }) {
+async function recheckVisit(trx, deps, {
+  id, dateStr, toStart, allowSameTechSameCustomer = false, sent24: preloadedSent24 = null, manualSmsLocked: preloadedManualSms = null,
+}) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
     'id', 'status', 'technician_id', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded',
@@ -249,8 +264,17 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSame
       .whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())').select('id', 'technician_id') : [];
   const otherTechSameCustomer = sameCustomerRows.some((other) => (other.technician_id == null ? null : String(other.technician_id))
     !== (row.technician_id == null ? null : String(row.technician_id)));
-  const reminder = await trx('appointment_reminders').where({ scheduled_service_id: id })
-    .first('reminder_24h_sent');
+  let sent24 = preloadedSent24;
+  if (!sent24) {
+    if (typeof deps.loadReminder24hSent === 'function') {
+      sent24 = await deps.loadReminder24hSent(trx, [id]);
+    } else {
+      const reminder = await trx('appointment_reminders').where({ scheduled_service_id: id }).first('reminder_24h_sent');
+      sent24 = new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []);
+    }
+  }
+  const manualSmsLocked = preloadedManualSms
+    || (typeof deps.loadManualSmsTimePromiseIds === 'function' ? await deps.loadManualSmsTimePromiseIds(trx, [row], dateStr, deps.now()) : null);
   const ctx = {
     dateStr,
     now: deps.now(),
@@ -258,7 +282,8 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSame
     customerCounts: new Map(row.customer_id != null ? [[row.customer_id, sameCustomerRows.length > 0 ? 2 : 1]] : []),
     allowSameTechSameCustomer,
     otherTechSameCustomer: new Set(otherTechSameCustomer ? [id] : []),
-    sent24: new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []),
+    sent24,
+    ...(manualSmsLocked ? { manualSmsLocked } : {}),
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
     ...(await toldLockFacts(trx, deps, { row, id, dateStr })),
@@ -420,7 +445,10 @@ async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env =
   await deps.lockTechDays(trx, [{ techId, date: dateStr }, { techId: null, date: dateStr }]);
   await deps.lockDayRows(trx, dateStr);
   await verifyLockedDay(trx, deps, { dateStr, techId, fresh, route });
-  for (const move of moves) await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true });
+  const preloaded = await preloadRecheckSets(trx, deps, { moveIds: moves.map((m) => m.id), dateStr });
+  for (const move of moves) {
+    await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true, ...preloaded });
+  }
   const written = await writeMoves(trx, deps, { dateStr, moves });
   await assertNoClash(trx, deps, { dateStr, techId, written, route, fresh, env });
   await writeRouteOrder(trx, deps, {
@@ -562,5 +590,5 @@ async function reconcileApplied(conn, depsOrGetter, { today }) {
 
 module.exports = {
   applyAcceptedDay, reconcileApplied, INITIATOR, REASON_CODE,
-  _internals: { changesKey, recheckVisit, movesFrom, finalRoute, fingerprintOf, stopSignature, reconcileReminders, writeMoves, writeRouteOrder, assertNoClash, afterCommit },
+  _internals: { changesKey, preloadRecheckSets, recheckVisit, movesFrom, finalRoute, fingerprintOf, stopSignature, reconcileReminders, writeMoves, writeRouteOrder, assertNoClash, afterCommit },
 };

@@ -69,9 +69,13 @@ const { baseWorkDuration, workDuration, currentOrder, promisedWindowOrder, stale
 const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferences');
 const { windowByKey } = require('../auto-dispatch/dry-time');
 const RouteOptimizer = require('../route-optimizer');
-const { planDay, DEFAULT_OPTIONS } = require('./planner');
+const {
+  planDay, DEFAULT_OPTIONS, countIllegalOverlaps, OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN, OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
+} = require('./planner');
 const { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict, planSequence } = require('./app-sim');
 const { movedRowsSplitSameHouse } = require('../auto-dispatch/placement-guards');
+const { loadSentReminder24hIds } = require('../auto-dispatch/route-tiers');
+const { loadManualSmsTimePromiseIds } = require('../auto-dispatch/manual-sms-lock');
 const {
   openTime, planSims, packVerdict, hourChanges, lockedGaps, replayRecentBookings, recentGroups, serviceBlocks,
 } = require('./close-gaps');
@@ -174,13 +178,9 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
   return annotateRowRamps(conn, rows);
 }
 
-/** Ids whose 24-hour reminder is recorded as sent. Throws when the read fails (the caller skips the day). */
+/** Ids whose 24-hour reminder actually went out (resolving suppressed co-visit placeholders via their owner row). */
 async function loadReminder24hSent(conn, ids) {
-  if (!ids.length) return new Set();
-  const rows = await conn('appointment_reminders')
-    .whereIn('scheduled_service_id', ids)
-    .select('scheduled_service_id', 'reminder_24h_sent');
-  return new Set(rows.filter((r) => r.reminder_24h_sent === true).map((r) => r.scheduled_service_id));
+  return loadSentReminder24hIds(conn, ids);
 }
 
 /**
@@ -298,7 +298,8 @@ async function loadDayContext(conn, dateStr, now, makeRoomWriteProof = false) {
   if (!rows || rows.length === 0) return null;
   const sent24 = await loadReminder24hSent(conn, rows.map((r) => r.id));
   const reminder24hOff = await loadReminder24hOffIds(conn, rows);
-  const ctx = { dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'), sent24, reminder24hOff };
+  const manualSmsLocked = await loadManualSmsTimePromiseIds(conn, rows, dateStr, now);
+  const ctx = { dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'), sent24, reminder24hOff, manualSmsLocked };
   const facts = await loadToldLevels(conn, rows, now, dateStr);
   // askRecorded: this context carries the set-time facts (the app records whether the customer asked for the time).
   const ask = { askRecorded: true, setTime: await loadSetTime(conn, rows, now) };
@@ -426,6 +427,8 @@ function fixedReason(row, ctx) {
   // The 24-hour reminder carries the new hour; when it will not go out, nothing tells the customer. A context without
   // this fact (a caller that never loaded it) skips the check.
   if (ctx.reminder24hOff && ctx.reminder24hOff.has(row.id)) return 'reminder_24h_off';
+  // A staff-authored manual text promising a time on this date stays fixed ($0 deterministic guard).
+  if (ctx.manualSmsLocked && ctx.manualSmsLocked.has(row.id)) return 'manual_sms_time_promise';
   // A context without the told-lock facts (booking-make-room's quick screen) skips these reasons.
   return ctx.toldLock === true ? toldLockReason(row, ctx) : null;
 }
@@ -726,7 +729,30 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
       ...(env.maxPerHour > 1 ? { maxPerHour: env.maxPerHour } : {}),
     });
   }
-  return planned.verdict.accepted ? plan : withPackPlan(env, plan, { rows, techId });
+  if (planned.verdict.accepted) return plan;
+  const cleared = withOverlapClearPlan(env, plan, { rows, techId });
+  return cleared.verdict.accepted ? cleared : withPackPlan(env, plan, { rows, techId });
+}
+
+/**
+ * Fallback when the normal drive floor did not accept AND the current day has at
+ * least one illegal same-tech overlap: searches for an overlap-reducing plan
+ * within the extra-drive (+15 min) and end-time (+60 min, capped by close/return)
+ * bounds, preferring fewest changed stops first.
+ */
+function withOverlapClearPlan(env, plan, { rows, techId }) {
+  const currentOverlaps = countIllegalOverlaps(plan.stops, plan.result.current.slots, env.maxPerHour || 1);
+  if (currentOverlaps <= 0) return plan;
+  const planned = planEntries({
+    ...env,
+    plannerOptions: {
+      ...(env.plannerOptions || {}),
+      overlapClearAllowanceMin: OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN,
+      overlapClearMaxExtraEndMin: OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
+    },
+  }, { rows, entries: plan.entries, blocks: plan.blocks, origin: plan.origin, techId, dayContext: plan.dayContext });
+  if (!planned.verdict.accepted) return plan;
+  return { ...plan, ...planned };
 }
 
 /**
@@ -790,7 +816,12 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
     departureMin: env.departureMin, marginMin: DEFAULT_OPTIONS.marginMin,
     ...(env.returnByMin != null ? { returnByMin: env.returnByMin } : {}),
   });
-  let verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin);
+  let verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin, {
+    overlapClearAllowanceMin: env.plannerOptions?.overlapClearAllowanceMin ?? null,
+    overlapClearMaxExtraEndMin: env.plannerOptions?.overlapClearMaxExtraEndMin ?? null,
+    closeMin: env.closeMin,
+    returnByMin: env.returnByMin ?? null,
+  });
   const plannedMoves = result.best
     ? expandGroupChanges(
       rowGroups,
@@ -1367,8 +1398,10 @@ function applyDeps() {
   const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
   return {
     fixedReason,
-    // The move transaction re-reads whether the visit's 24-hour reminder will go out (apply.js recheckVisit).
+    // The move transaction re-reads whether the visit's 24-hour reminder went out or will go out (apply.js recheckVisit).
+    loadReminder24hSent,
     loadReminder24hOffIds,
+    loadManualSmsTimePromiseIds,
     loadPromiseFacts: (conn, ids, now) => require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now),
     toldFactsOf,
     // Whether the visit's time is now a set time (apply.js toldLockFacts).
