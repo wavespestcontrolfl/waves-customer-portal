@@ -77,7 +77,7 @@ const MATCH_RULES = [
     visit: 2,
     reason: 'bee_wasp_followup',
     explicitStage: true,
-    followupOf: ['bee_wasp_removal'],
+    followupOf: ['bee_wasp_removal', 'honey_bee_removal'],
     terms: [
       'bee follow', 'wasp follow', 'bee recheck', 'wasp recheck',
       'stinging insect follow', 'stinging insect recheck',
@@ -89,7 +89,7 @@ const MATCH_RULES = [
     programKey: 'bee_wasp',
     visit: 1,
     reason: 'bee_wasp_removal',
-    serviceKeys: ['bee_wasp_removal'],
+    serviceKeys: ['bee_wasp_removal', 'honey_bee_removal'],
     terms: [
       'bee', 'bees', 'beehive', 'wasp', 'wasps', 'hornet', 'hornets',
       'yellowjacket', 'yellowjackets', 'yellow jacket', 'yellow jackets',

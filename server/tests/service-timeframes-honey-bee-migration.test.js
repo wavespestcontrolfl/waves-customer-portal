@@ -225,9 +225,16 @@ describe('20261208120000_service_timeframes_and_honey_bee_split migration', () =
     expect(knex._services[0].booking_enabled).toBe(false);
   });
 
-  test('honey_bee_removal matches bee_wasp_removal on quick-call report-after-pay closeout skip', () => {
+  test('honey_bee_removal matches bee_wasp_removal on quick-call closeout, specialty preset alias, and protocol matcher', () => {
     expect(isReportAfterPayHoldSkippedService({ serviceKey: 'honey_bee_removal' })).toBe(true);
     expect(isReportAfterPayHoldSkippedService({ serviceName: 'Honey Bee Removal Service' })).toBe(true);
     expect(isReportAfterPayHoldSkippedService({ serviceKey: 'pest_control' })).toBe(false);
+    const { specialtyServiceKey } = require('../../shared/specialty-service-closeouts');
+    expect(specialtyServiceKey({ serviceKey: 'honey_bee_removal', serviceType: 'Colony removal' })).toBe('bee_wasp_removal');
+    const { matchServiceProtocol } = require('../services/protocol-matcher');
+    const stubPrograms = { bee_wasp: { visits: [{ visit: 1, title: 'Bee & Wasp' }] } };
+    expect(matchServiceProtocol(stubPrograms, 'Colony removal', { serviceKey: 'honey_bee_removal' })).toMatchObject({
+      programKey: 'bee_wasp', reason: 'bee_wasp_removal', matched: true,
+    });
   });
 });
