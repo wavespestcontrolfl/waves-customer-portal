@@ -5,11 +5,7 @@ const { parseETDateTime } = require('../../utils/datetime-et');
 const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/service-duration');
 
 const SELF_BOOK_MAX_MINUTES = MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
-const SERVICE_SEASON_WINDOWS = Object.freeze({
-  dethatching: Object.freeze({ startMonth: 4, endMonth: 8, label: 'April through August' }),
-  plugging: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }),
-  top_dressing: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }),
-});
+const SERVICE_SEASON_WINDOWS = Object.freeze({ dethatching: Object.freeze({ startMonth: 4, endMonth: 8, label: 'April through August' }), plugging: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }), top_dressing: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }) });
 const ATTIC_MORNING_START_MONTH = 5; const ATTIC_MORNING_END_MONTH = 10; const ATTIC_LATEST_START_MINUTES = 9 * 60;
 const ATTIC_HEAT_SERVICE_KEYS = new Set(['bora_care', 'rodent_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation']);
 const SERVICE_PREP_LEAD_HOURS = Object.freeze({ german_roach: 48, flea_tick: 48, flea_package: 48, bed_bug: 72, bed_bug_treatment: 72 });
@@ -28,24 +24,19 @@ function normalizePolicyKeys({ serviceKeys = [], serviceLabels = [] } = {}) {
   for (const raw of (Array.isArray(serviceKeys) ? serviceKeys : [serviceKeys])) { const k = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_'); if (k) out.add(k); }
   for (const raw of (Array.isArray(serviceLabels) ? serviceLabels : [serviceLabels])) {
     const label = String(raw || '').trim();
-    if (!label) continue;
-    for (const [re, key] of LABEL_TO_POLICY_KEYS) if (re.test(label)) out.add(key);
+    if (label) for (const [re, key] of LABEL_TO_POLICY_KEYS) if (re.test(label)) out.add(key);
   }
   return [...out];
 }
 function checkServiceSeason(keys, dateStr) {
   const month = monthOfDateStr(dateStr);
   if (!month) return { ok: true };
-  for (const key of keys) {
-    const win = SERVICE_SEASON_WINDOWS[key];
-    if (win && (month < win.startMonth || month > win.endMonth)) return { ok: false, code: 'OUT_OF_SEASON', blockedKey: key, reason: `This lawn renovation service is only scheduled ${win.label} to protect dormant Florida turf.` };
-  }
+  for (const key of keys) { const win = SERVICE_SEASON_WINDOWS[key]; if (win && (month < win.startMonth || month > win.endMonth)) return { ok: false, code: 'OUT_OF_SEASON', blockedKey: key, reason: `This lawn renovation service is only scheduled ${win.label} to protect dormant Florida turf.` }; }
   return { ok: true };
 }
 function violatesAtticMorningRule(keys, dateStr, startTime) {
-  if (!keys.some((k) => ATTIC_HEAT_SERVICE_KEYS.has(k))) return false;
   const month = monthOfDateStr(dateStr);
-  if (!month || month < ATTIC_MORNING_START_MONTH || month > ATTIC_MORNING_END_MONTH) return false;
+  if (!month || month < ATTIC_MORNING_START_MONTH || month > ATTIC_MORNING_END_MONTH || !keys.some((k) => ATTIC_HEAT_SERVICE_KEYS.has(k))) return false;
   const startMin = parseClockMinutes(startTime);
   return startMin != null && startMin > ATTIC_LATEST_START_MINUTES;
 }
@@ -101,11 +92,7 @@ async function checkCatalogKeyStatus(conn, key, catalogKeys) {
   const catalogKey = catalogKeys?.[key];
   if (!catalogKey) return { ok: true, row: null };
   const strict = Boolean(UNLOCKED_FUNNEL_CATALOG_KEYS[key]);
-  try {
-    const row = await queryCatalogServiceRow(conn, catalogKey);
-    const ok = row ? catalogRowIsBookable(row) : !strict;
-    return { ok, row: ok ? row : null };
-  } catch { return { ok: !strict, row: null }; }
+  try { const row = await queryCatalogServiceRow(conn, catalogKey); const ok = row ? catalogRowIsBookable(row) : !strict; return { ok, row: ok ? row : null }; } catch { return { ok: !strict, row: null }; }
 }
 async function isSelfBookingCatalogBookable(conn, { serviceKey, catalogKeys = UNLOCKED_FUNNEL_CATALOG_KEYS } = {}) {
   const keys = splitFunnelKeys(serviceKey);
