@@ -346,7 +346,6 @@ const NON_ONE_TIME_UNIT_RE = /\b(?:per\s+(?:month|mo|quarter|qtr|year|yr|week|wk
 const WAIVED_PRICE_RE = /\b(?:(?:no|without|free\s+of)\s+(?:extra\s+|additional\s+|any\s+)?(?:charge|charges|cost|costs|fee|fees)|(?:is|it'?s|for|do\s+it|totally|completely)\s+free|free\s+(?:treatment|service|visit)|complimentary|waiv(?:e|ed|ing)\s+(?:the\s+|that\s+|our\s+|your\s+)?(?:fee|charge|cost|price|invoice|bill|it))\b/i;
 const RANGE_PRICE_LEAD_RE = /(?:\$\s*$|\b(?:looking\s+at(?:\s+(?:like|about|around|roughly))?|runs?(?:\s+(?:about|around|like))?|running(?:\s+(?:about|around|like))?|(?:it'?s|it\s+is|be|is|costs?|charg(?:e|es|ing)|pric(?:e|ed|ing)|quot(?:e|ed|ing)|estimat(?:e|ed|ing)|total(?:s|ing)?|ballpark)(?:\s+(?:is|at|of|like|about|around|roughly|between))?)\s*(?:between\s+)?)$/i;
 const ALLOWED_RANGE_TAIL_RE = /^\s*(?:(?:dollars?|bucks)\b\s*)?(?:[.!,?;)]|$|(?:for\s+(?:the|that|this|a|your|our|it)\b|total\b|one[- ]time\b|to\s+(?:treat|spray|handle|take\s+care|clear|rid)\b|depending\b|on\s+(?:the|that|this)\b|so\b|right\s+now\b))/i;
-const LATER_PRICE_REVISION_RE = /\$\s*\d|\b(?:dollars?|bucks|price[sd]?|pricing|costs?|charg(?:e|es|ed|ing)|fees?|totals?|quot(?:e|es|ed|ing)|estimat(?:e|es|ed|ing)|rates?|deposits?|discount(?:ed)?|low(?:er)?\s+end|high(?:er)?\s+end|cheaper|half\s+off)\b/i;
 const SPOKEN_NUM_WORD = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)';
 const SPOKEN_AMT_RE = `(?:(?:a|${SPOKEN_NUM_WORD})(?:[\\s-]+(?:and[\\s-]+)?${SPOKEN_NUM_WORD}){0,5})`;
 const DIGIT_AMT_RE = '(?:\\$\\s*)?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\$\\s*\\d+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?';
@@ -386,40 +385,15 @@ function turnAmountsOnlyRange(raw, low, high) {
   return distinct.size === 2 && distinct.has(low) && distinct.has(high) && quoteConnectsRangeEndpoints(str, low, high);
 }
 
-const LATER_NON_PRICE_RES = [
-  /\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/g,
-  /\b\d{2,5}\s+[a-z][a-z.'-]*(?:\s+[a-z][a-z.'-]*){0,2}\s+(?:st(?:reet)?|rd|road|ave(?:nue)?|blvd|boulevard|dr(?:ive)?|ln|lane|way|ct|court|pl|place|pkwy|parkway|hwy|highway|cir(?:cle)?|tr(?:ail|l)?|ter(?:race)?)\b/gi,
-  /\b\d{5}(?:-\d{4})?\b/g,
-  /\b(?:gate|access|door|alarm|lock|pin|entry|security)\s+code(?:\s+is)?\s+#?\d+\b/gi,
-  /\b(?:suite|ste|unit|apt|apartment|bldg|building|lot|bay|room|rm|floor|fl|ext(?:ension)?)\.?\s*#?\d+[a-z]?\b/gi,
-  /\b(?:1[0-2]|[1-9])(?::\d{2})?\s*(?:am|pm|o['’]?clock)\b/gi,
-  /\b(?:at|for)\s+(?:1[0-2]|[1-9])(?::\d{2})?\b/gi,
-  /\b(?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z.]*\s+\d{1,2})\b/gi,
-  /\b\d+(?:\.\d+)?\s+(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|sq\.?\s*ft\.?|square\s+f(?:oo|ee)t|acres?|mounds?|hills?|dogs?|cats?|pets?|bays?|rooms?|units?|suites?|buildings?|techs?|technicians?)\b/gi,
-];
-
-function stripLaterNonPriceNoise(raw, slotWords) {
-  let out = withoutSlotWords(raw, slotWords);
-  for (const re of LATER_NON_PRICE_RES) out = out.replace(re, ' ');
-  return out;
-}
-
-function laterTurnChangesPrice(turn, low, high, slotWords) {
-  const raw = String(turn.raw || '');
-  if (WAIVED_PRICE_RE.test(raw)) return true;
-  if (LATER_PRICE_REVISION_RE.test(raw) || SMALL_SPOKEN_DOLLAR_RE.test(raw)) {
-    return !turnAmountsOnlyRange(raw, low, high);
-  }
-  const leftover = amountsIn(stripLaterNonPriceNoise(raw, slotWords));
-  return leftover.length > 0 && !turnAmountsOnlyRange(raw, low, high);
-}
-
 // Verbatim grounding for a staff-stated one-time price range (owner ruling
 // 2026-12-08): the range quote must appear verbatim in an Agent turn at or
-// before the commitment turn, in monetary one-time context directly connecting
-// low to high with no ambiguous/third number, no discount/correction words,
-// and no later turn superseding the price.
-function rangePriceGrounded(transcript, range, commitTurnIndex, slotWords) {
+// before the commitment turn, in whole-job dollar one-time context directly
+// connecting low to high with no ambiguous/third number. Per owner ruling
+// 2026-10-01 (see amountsIn above and docs/gates-and-env.md), this file does
+// NOT scan subsequent turns for other figures or word-list revisions:
+// whole-call revisions/counteroffers are the V2 extraction's judgement
+// (quoted_price_usd == null, single prices[] term, quote_promised !== true).
+function rangePriceGrounded(transcript, range, commitTurnIndex) {
   const turns = parseTurns(transcript);
   if (!turns || new Set(turns.map((t) => t.agent)).size < 2) return 'price_ungrounded';
   if (!statesAmount(range.evidenceQuote, range.low)
@@ -433,12 +407,7 @@ function rangePriceGrounded(transcript, range, commitTurnIndex, slotWords) {
     && statesAmount(turn.raw, range.high)
     && turnAmountsOnlyRange(turn.raw, range.low, range.high)
     && (typeof commitTurnIndex !== 'number' || turns.indexOf(turn) <= commitTurnIndex));
-  if (!validTurn) return 'price_range_ungrounded';
-  const priceTurnIdx = turns.indexOf(validTurn);
-  if (turns.slice(priceTurnIdx + 1).some((t) => laterTurnChangesPrice(t, range.low, range.high, slotWords))) {
-    return 'later_price_change';
-  }
-  return null;
+  return validTurn ? null : 'price_range_ungrounded';
 }
 
 function tryCommercialRangeBooking({ v2, transcript, callStartedAt, quoteBookable, fallbackReason }) {
@@ -453,7 +422,7 @@ function tryCommercialRangeBooking({ v2, transcript, callStartedAt, quoteBookabl
   }
   const grounding = groundNewBookingAgreement({ v2, transcript, callStartedAt, acceptedSlot: true });
   if (!grounding.ok) return { ok: false, reason: grounding.reason };
-  const rangeErr = rangePriceGrounded(transcript, range, grounding.commitTurnIndex, v2?.scheduling?.agreed_slot_words);
+  const rangeErr = rangePriceGrounded(transcript, range, grounding.commitTurnIndex);
   if (rangeErr) return { ok: false, reason: rangeErr };
   return {
     ok: true,

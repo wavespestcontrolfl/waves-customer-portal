@@ -298,219 +298,87 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
       expect(commercialDictatedBookingGrounded({ v2: badV2, transcript: badTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(false);
     }
 
-    // Later staff price correction (with or without a new number) or caller counteroffer supersedes the range
-    for (const laterLine of [
-      'Agent: Actually the final total is 190 dollars.',
-      "Agent: Let's make that 190.",
-      'Agent: Actually we will charge the low end.',
-      'Agent: Actually the treatment is free.',
-      "Agent: Actually, we'll waive it and do it for free.",
-      'Caller: Could we do it for 190?\nAgent: Sure.',
-    ]) {
-      const laterPriceTx = `${BASE_TRANSCRIPT}\n${laterLine}`;
-      expect(commercialDictatedBookingGrounded({ v2, transcript: laterPriceTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'later_price_change' });
-    }
-
-    // Staff availability ("I am free at 4") and invoice/payment logistics are NOT price revisions
-    for (const benignAfterPrice of [
-      'Agent: I am free at 4, so I will see you then.',
-      'Caller: Please email me the invoice.',
-      'Agent: You can pay the invoice by card after the treatment.',
-    ]) {
-      expect(commercialDictatedBookingGrounded({ v2, transcript: `${BASE_TRANSCRIPT}\n${benignAfterPrice}`, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(true);
-    }
-    expect(commercialDictatedBookingGrounded({ v2, transcript: `${BASE_TRANSCRIPT}\nAgent: We will invoice you 190.`, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'later_price_change' });
-
     // Spoken range with internal "and" in monetary context still connects cleanly
     const spokenRangeQuote = 'Rough estimate, you are looking at one hundred and eighty to two hundred and forty dollars for that treatment.';
     const spokenRangeTx = BASE_TRANSCRIPT.replace(`Agent: ${RANGE_QUOTE}`, `Agent: ${spokenRangeQuote}`);
     const spokenRangeV2 = makeRangeV2({ price: { evidence_quote: spokenRangeQuote } });
     expect(commercialDictatedBookingGrounded({ v2: spokenRangeV2, transcript: spokenRangeTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(true);
+
+    // Ordinary closing logistics (invoice, callback timing, operating hours) never invalidate a grounded range
+    for (const closingLine of [
+      'Caller: Please email me the invoice.',
+      'Agent: You can pay the invoice by card after the treatment.',
+      'Caller: Please call thirty minutes before arrival.',
+      'Agent: If you need to cancel, just call us back.',
+      'Caller: We close at five.',
+    ]) {
+      expect(commercialDictatedBookingGrounded({ v2, transcript: `${BASE_TRANSCRIPT}\n${closingLine}`, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(true);
+    }
   });
 
-  test('fails closed on hostile slot grounding (ungrounded date, observation-only date, later conflicting date/hour, non-adjacent acceptance, negated day, wrong/off-hour/bound/conflicting-period hour)', () => {
+  test('fails closed on ungrounded/hedged/negated/off-hour/relative-mismatch slot and V2-judged revisions (acceptedSlot contract)', () => {
     const v2 = makeRangeV2();
     const qb = quoteBookable(v2);
 
-    // Ungrounded date: "today" removed
-    const noDayTx = BASE_TRANSCRIPT.replace('We have a tech in Bradenton today, so we could get it done today if you want.', 'We have a tech in Bradenton, so we can handle it.');
-    expect(commercialDictatedBookingGrounded({ v2, transcript: noDayTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'date_ungrounded' });
+    // Off-hour confirmed_start_at rejected
+    const offHourV2 = makeRangeV2({ scheduling: { confirmed_start_at: '2026-12-08T16:30:00-05:00' } });
+    expect(commercialDictatedBookingGrounded({ v2: offHourV2, transcript: BASE_TRANSCRIPT, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'off_hour_slot' });
 
-    // Observation-only date ("I saw the ants today") and unrelated date near acceptance ("We have a staff meeting today") must NOT ground the date
-    const obsDayTx = BASE_TRANSCRIPT.replace(
-      'Agent: We have a tech in Bradenton today, so we could get it done today if you want.',
-      'Caller: I saw the ants today.',
-    );
-    expect(commercialDictatedBookingGrounded({ v2, transcript: obsDayTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'date_ungrounded' });
+    // Missing definite_commitment or caller_accepted_slot (e.g. caller withdrew/changed slot in V2 judgement) rejected
+    const withdrawnV2 = makeRangeV2({ scheduling: { caller_accepted_slot: false } });
+    expect(commercialDictatedBookingGrounded({ v2: withdrawnV2, transcript: BASE_TRANSCRIPT, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'caller_did_not_accept' });
+    const tentativeV2 = makeRangeV2({ scheduling: { definite_commitment: false } });
+    expect(commercialDictatedBookingGrounded({ v2: tentativeV2, transcript: BASE_TRANSCRIPT, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'agent_commitment_not_definite' });
 
-    const staffMeetingTx = BASE_TRANSCRIPT
-      .replace('We have a tech in Bradenton today, so we could get it done today if you want.', 'We have a tech in Bradenton.')
-      .replace("Agent: How does 4 o'clock sound?", "Agent: We have a staff meeting today. How does 4 o'clock sound?");
-    expect(commercialDictatedBookingGrounded({ v2, transcript: staffMeetingTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'date_ungrounded' });
+    // Negated or question agent commitment rejected by isPlain
+    const negatedCommitTx = BASE_TRANSCRIPT.replace(SLOT_COMMIT, 'We cannot punch you in for 4 today.');
+    const negatedCommitV2 = makeRangeV2({
+      evidence: [
+        { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: "How does 4 o'clock sound?" },
+        { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: SLOT_ACCEPT },
+        { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: 'We cannot punch you in for 4 today.' },
+      ],
+    });
+    expect(commercialDictatedBookingGrounded({ v2: negatedCommitV2, transcript: negatedCommitTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'agent_commitment_ungrounded' });
 
-    for (const unrelatedDay of ['Our office is open today.', 'Our office closes today at 4 pm.', 'I booked another customer today.']) {
-      const unrelatedDayTx = BASE_TRANSCRIPT.replace(
-        'We have a tech in Bradenton today, so we could get it done today if you want.',
-        unrelatedDay,
-      );
-      expect(commercialDictatedBookingGrounded({ v2, transcript: unrelatedDayTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'date_ungrounded' });
-    }
+    // Negated or hedged caller acceptance rejected by isPlain
+    const hedgedAcceptTx = BASE_TRANSCRIPT.replace(SLOT_ACCEPT, 'Maybe 4 o\'clock, I have to check with my boss.');
+    const hedgedAcceptV2 = makeRangeV2({
+      evidence: [
+        { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: "How does 4 o'clock sound?" },
+        { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: 'Maybe 4 o\'clock, I have to check with my boss.' },
+        { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: SLOT_COMMIT },
+      ],
+    });
+    expect(commercialDictatedBookingGrounded({ v2: hedgedAcceptV2, transcript: hedgedAcceptTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'caller_acceptance_ungrounded' });
 
-    // Relative-date booking must STILL fail closed on a later day change
-    const relTx = [
-      'Agent: Waves Pest Control, this is Jordan.',
-      `Agent: ${RANGE_QUOTE}`,
-      "Agent: How does two days from now at 4 o'clock sound?",
-      "Caller: 4 o'clock works great.",
-      `Agent: ${SLOT_COMMIT}`,
-      "Caller: Actually, let us move it to Friday at 4 o'clock.",
-      'Agent: Sure.',
-    ].join('\n');
-    const relV2 = makeRangeV2({
+    // Swapped speaker on pinned acceptance rejected
+    const swappedAcceptTx = BASE_TRANSCRIPT.replace(`Caller: ${SLOT_ACCEPT}`, `Agent: ${SLOT_ACCEPT}`);
+    expect(commercialDictatedBookingGrounded({ v2, transcript: swappedAcceptTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'caller_acceptance_ungrounded' });
+
+    // Relative-date booking still verifies resolved calendar day against pinned relative words
+    const badRelTx = BASE_TRANSCRIPT.replace("How does 4 o'clock sound?", "How does two days from now at 4 o'clock sound?");
+    const badRelV2 = makeRangeV2({
       scheduling: {
-        confirmed_start_at: '2026-12-10T16:00:00-05:00',
+        confirmed_start_at: '2026-12-12T16:00:00-05:00', // wrong date (4 days out, not 2)
         relative_date_used: true,
         agreed_slot_words: { day: 'two days from now', hour: '4', period: null },
       },
       evidence: [
         { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: "How does two days from now at 4 o'clock sound?" },
         { field_path: '/scheduling/relative_date_used', speaker: 'agent', quote: "How does two days from now at 4 o'clock sound?" },
-        { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: "4 o'clock works great." },
+        { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: SLOT_ACCEPT },
         { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: SLOT_COMMIT },
       ],
     });
-    expect(commercialDictatedBookingGrounded({ v2: relV2, transcript: relTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_date' });
+    expect(commercialDictatedBookingGrounded({ v2: badRelV2, transcript: badRelTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'agreed_slot_words_mismatch' });
 
-    // Even when staff_stated matches an earlier commitment, a later agreed change ("tomorrow at 5") must fail closed
-    const anchoredCommit = 'We will see you today at 4 pm.';
-    const anchoredThenChangedTx = [
-      'Agent: Waves Pest Control, this is Jordan.',
-      `Agent: ${RANGE_QUOTE}`,
-      `Agent: ${anchoredCommit}`,
-      'Caller: Sure, that works.',
-      'Caller: Actually, can we make it tomorrow at 5 pm?',
-      'Agent: Sure.',
-    ].join('\n');
-    const anchoredThenChangedV2 = makeRangeV2({
-      scheduling: { agreed_slot_words: { day: 'today', hour: '4', period: 'pm' } },
-      evidence: [
-        { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: anchoredCommit },
-        { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: anchoredCommit },
-        { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: 'Sure, that works.' },
-      ],
-    });
-    expect(commercialDictatedBookingGrounded({ v2: anchoredThenChangedV2, transcript: anchoredThenChangedTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(false);
+    // Moves existing visit fails closed (reschedule, never commercial range new booking)
+    const rescheduleV2 = makeRangeV2({ scheduling: { moved_appointment_date: '2026-12-09' } });
+    expect(commercialDictatedBookingGrounded({ v2: rescheduleV2, transcript: BASE_TRANSCRIPT, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'moves_existing_visit' });
 
-    // Conflicting later date (with or without explicit revision cues)
-    for (const laterDayLine of [
-      "Caller: Actually let's move it to Thursday.",
-      'Caller: Tomorrow at 4 works.',
-    ]) {
-      expect(commercialDictatedBookingGrounded({ v2, transcript: `${BASE_TRANSCRIPT}\n${laterDayLine}`, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_date' });
-    }
-
-    // Spoken counteroffer or different date in acceptance turn must NOT pass
-    for (const counterAccept of ['Four is too early, five works.', 'Five works.', 'Four is too early.', 'Tomorrow at 4 works for us.', 'Thursday at 4 works for us.']) {
-      const counterTx = BASE_TRANSCRIPT.replace(SLOT_ACCEPT, counterAccept);
-      const counterV2 = makeRangeV2({
-        evidence: [
-          { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: "How does 4 o'clock sound?" },
-          { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: counterAccept },
-          { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: SLOT_COMMIT },
-        ],
-      });
-      expect(commercialDictatedBookingGrounded({ v2: counterV2, transcript: counterTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(false);
-    }
-
-    // Ordinary closing remarks (business hours or unrelated personal events) must NOT falsely block a confirmed booking
-    for (const benignClosing of [
-      'Caller: We close at five.',
-      'Caller: I have a meeting tomorrow, but see you at 4 today.',
-    ]) {
-      const benignTx = `${BASE_TRANSCRIPT}\n${benignClosing}`;
-      expect(commercialDictatedBookingGrounded({ v2, transcript: benignTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(true);
-    }
-
-    // Business hours followed by a real scheduling change STILL fails closed
-    const hoursPlusChangeTx = `${BASE_TRANSCRIPT}\nCaller: We close at 5, so can we make it 3 instead?\nAgent: Sure.`;
-    expect(commercialDictatedBookingGrounded({ v2, transcript: hoursPlusChangeTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_hour' });
-
-    // Conflicting later hour corrections (digit, spoken bare hour, unpinned confirmation, half past / quarter after) and later withdrawal
-    for (const laterHourLine of [
-      'Caller: Actually can we make it 5 pm instead?\nAgent: Sure.',
-      'Caller: Actually make it five instead.\nAgent: Sure.',
-      'Caller: Five works.',
-      'Caller: Actually, make it half past four.\nAgent: Sure.',
-      'Caller: Actually, quarter after 4 works better.\nAgent: Sure.',
-    ]) {
-      const conflictHourTx = `${BASE_TRANSCRIPT}\n${laterHourLine}`;
-      expect(commercialDictatedBookingGrounded({ v2, transcript: conflictHourTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_hour' });
-    }
-    for (const withdrawLine of [
-      'Caller: Please cancel the appointment.\nAgent: Sure.',
-      'Caller: Sorry, I cannot do 4.\nAgent: Okay.',
-    ]) {
-      const withdrawTx = `${BASE_TRANSCRIPT}\n${withdrawLine}`;
-      expect(commercialDictatedBookingGrounded({ v2, transcript: withdrawTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'booking_withdrawn' });
-    }
-
-    // Non-adjacent earlier acceptance ("Oh yeah, that would be perfect" pinned from card-payment turn)
-    const earlyAcceptV2 = makeRangeV2({
-      evidence: [
-        { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: "How does 4 o'clock sound?" },
-        { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: 'Oh yeah, that would be perfect.' },
-        { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: SLOT_COMMIT },
-      ],
-    });
-    expect(commercialDictatedBookingGrounded({ v2: earlyAcceptV2, transcript: BASE_TRANSCRIPT, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'caller_acceptance_not_of_the_slot' });
-
-    // Negated day turn cannot bind date
-    const negatedDayTx = BASE_TRANSCRIPT.replace(
-      'Agent: We have a tech in Bradenton today, so we could get it done today if you want.',
-      'Caller: Today is impossible for us.',
-    );
-    expect(commercialDictatedBookingGrounded({ v2, transcript: negatedDayTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(false);
-
-    // Wrong hour in confirmed_start_at vs transcript
-    const wrongHourV2 = makeRangeV2({ scheduling: { confirmed_start_at: '2026-12-08T10:00:00-05:00' } });
-    expect(commercialDictatedBookingGrounded({ v2: wrongHourV2, transcript: BASE_TRANSCRIPT, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'hour_ungrounded' });
-
-    // Off-hour minutes ("four thirty" and "four fifty")
-    for (const offHourAccept of ['Yes, at four thirty works for us.', 'Yes, at four fifty works for us.']) {
-      const offHourTx = BASE_TRANSCRIPT.replace(SLOT_ACCEPT, offHourAccept);
-      const offHourV2 = makeRangeV2({
-        evidence: [
-          { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: "How does 4 o'clock sound?" },
-          { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: offHourAccept },
-          { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: SLOT_COMMIT },
-        ],
-      });
-      expect(commercialDictatedBookingGrounded({ v2: offHourV2, transcript: offHourTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'hour_ungrounded' });
-    }
-
-    // Bound preposition ("by 4")
-    const boundAccept = 'Yes, by 4 works for us.';
-    const boundTx = BASE_TRANSCRIPT.replace(SLOT_ACCEPT, boundAccept);
-    const boundV2 = makeRangeV2({
-      evidence: [
-        { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: "How does 4 o'clock sound?" },
-        { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: boundAccept },
-        { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: SLOT_COMMIT },
-      ],
-    });
-    expect(commercialDictatedBookingGrounded({ v2: boundV2, transcript: boundTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'hour_ungrounded' });
-
-    // Conflicting part of day ("4 in the morning" vs 4 PM)
-    const amAccept = 'Yes, 4 in the morning works for us.';
-    const amTx = BASE_TRANSCRIPT.replace(SLOT_ACCEPT, amAccept);
-    const amV2 = makeRangeV2({
-      evidence: [
-        { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: "How does 4 o'clock sound?" },
-        { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: amAccept },
-        { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: SLOT_COMMIT },
-      ],
-    });
-    expect(commercialDictatedBookingGrounded({ v2: amV2, transcript: amTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'hour_ungrounded' });
+    // Unlabeled transcript fails closed
+    expect(commercialDictatedBookingGrounded({ v2, transcript: BASE_TRANSCRIPT.replace(/Agent:|Caller:/g, ''), callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'unparseable_transcript' });
   });
 
   test('does not alter residential booking pricing and refuses non-one-time or invalid commercial ranges in resolveCallBookingPrice', () => {

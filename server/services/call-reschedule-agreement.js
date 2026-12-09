@@ -942,7 +942,7 @@ function newBookingContext({ v2, transcript, callStartedAt }) {
     .filter((e) => isPlain(turnsHolding(turns, e.quote, e.speaker), e.quote, fieldPath)).map((e) => e.quote);
   const ctx = {
     scheduling, words, started, turns, pinned, grounded, relative: scheduling.relative_date_used,
-    slot: { date: wall.slice(0, 10), hour24: Number(wall.slice(11, 13)) },
+    slot: { date: wall.slice(0, 10), hour24: Number(wall.slice(11, 13)), minute: Number(wall.slice(14, 16)) },
     commitments: grounded('/scheduling/agent_committed_booking', 'agent'),
     acceptPinned: pinned('/scheduling/caller_accepted_slot', 'caller'),
     relativeQuotes: [],
@@ -1104,28 +1104,28 @@ function groundAgentProposed(ctx) {
   return verified ? { ok: true, reason: 'agreement_grounded', mode: 'agent_proposed' } : fail('agent_proposal_not_confirmed');
 }
 
-const { acceptedSlotDateGrounded, acceptedSlotHourGrounded, hasLaterSlotConflict } = require('./call-accepted-slot-grounding');
-
 function latestCommitTurnIndex(turns, commitments) {
   const idxs = commitments.flatMap((q) => turnsHolding(turns, q, 'agent').map((t) => turns.indexOf(t)));
   return idxs.length ? Math.max(...idxs) : -1;
 }
 
-const ACCEPTED_SLOT_TOOLS = { nearestDate, wordsStateSlot, joinMeridiem, businessHour, slotTokens, hourHasMinutes };
-
+// acceptedSlot (same contract as groundRescheduleAgreement, owner 2026-10-27 / #6437):
+// V2 extraction judges the whole-call agreement (caller_accepted_slot,
+// agent_committed_booking, definite_commitment, confirmed_start_at on the hour);
+// this code verifies only the pinned verbatim quotes in the right speaker's turns
+// (isPlain) and, when relative_date_used is true, that the resolved date matches
+// the relative words. Never parse free-form conversation turns with word lists.
 function groundAcceptedNewBooking(ctx) {
   const fail = (reason) => ({ ok: false, reason, mode: null });
-  const acceptances = ctx.grounded('/scheduling/caller_accepted_slot', 'caller')
-    .filter((q) => turnsHolding(ctx.turns, q, 'caller').every((t) => isWholeTurn(t, q) || isPlain([t], t.raw, '/scheduling/caller_accepted_slot')));
-  if (!acceptances.length) return fail('caller_acceptance_ungrounded');
-  const commitTurns = ctx.commitments.flatMap((q) => turnsHolding(ctx.turns, q, 'agent'));
-  if (!commitTurns.length || commitTurns.some((t) => !isPlain([t], t.raw, '/scheduling/agent_committed_booking'))) return fail('agent_commitment_ungrounded');
+  if (ctx.slot.minute !== 0) return fail('off_hour_slot');
+  if (!ctx.grounded('/scheduling/caller_accepted_slot', 'caller').length) return fail('caller_acceptance_ungrounded');
   const commitTurnIndex = latestCommitTurnIndex(ctx.turns, ctx.commitments);
-  const err = (commitTurnIndex < 0 && 'agent_commitment_ungrounded')
-    || acceptedSlotDateGrounded(ctx, commitTurnIndex, ACCEPTED_SLOT_TOOLS)
-    || acceptedSlotHourGrounded(ctx, commitTurns, acceptances.flatMap((q) => turnsHolding(ctx.turns, q, 'caller')), ACCEPTED_SLOT_TOOLS)
-    || hasLaterSlotConflict(ctx, commitTurnIndex, ACCEPTED_SLOT_TOOLS);
-  return err ? fail(err) : { ok: true, reason: 'accepted_slot_grounded', mode: 'accepted_slot', commitTurnIndex };
+  if (commitTurnIndex < 0) return fail('agent_commitment_ungrounded');
+  if (ctx.relative) {
+    if (typeof ctx.words?.hour !== 'string') return fail('agreed_slot_words_missing');
+    if (!wordsStateSlot(ctx.words, ctx.slot, ctx.started, null, true, ctx.relativeQuotes)) return fail('agreed_slot_words_mismatch');
+  }
+  return { ok: true, reason: 'accepted_slot_grounded', mode: 'accepted_slot', commitTurnIndex };
 }
 
 function groundWordAnchoredNewBooking(ctx, allowAgentProposed) {
@@ -1144,9 +1144,8 @@ function groundNewBookingAgreement(args = {}) {
   const anchored = groundWordAnchoredNewBooking(ctx, args.allowAgentProposed === true);
   if (anchored.ok) {
     if (args.acceptedSlot === true) {
+      if (ctx.slot.minute !== 0) return { ok: false, reason: 'off_hour_slot', mode: null };
       if (commitTurnIndex < 0) return { ok: false, reason: 'agent_commitment_ungrounded', mode: null };
-      const laterErr = hasLaterSlotConflict(ctx, commitTurnIndex, ACCEPTED_SLOT_TOOLS);
-      if (laterErr) return { ok: false, reason: laterErr, mode: null };
     }
     return { ...anchored, commitTurnIndex };
   }
