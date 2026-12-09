@@ -3,6 +3,7 @@
 const migration = require('../models/migrations/20261208120000_service_timeframes_and_honey_bee_split');
 const { normalizeRequirements, isNoPesticideCloseoutEligible } = require('../services/service-closeout-requirements');
 const { classifyCatalogRow } = require('../config/completion-lane-registry');
+const { isReportAfterPayHoldSkippedService } = require('../services/invoice-issued-closeout');
 
 const SERVICE_CLOSEOUT_COLS = {
   requires_service_report: {},
@@ -13,7 +14,7 @@ const SERVICE_CLOSEOUT_COLS = {
   closeout_requirements_source: {},
 };
 
-function makeFakeKnex(initialServices = [], { serviceCols = SERVICE_CLOSEOUT_COLS } = {}) {
+function makeFakeKnex(initialServices = [], { serviceCols = SERVICE_CLOSEOUT_COLS, tables = ['services', 'system_settings'] } = {}) {
   const services = initialServices.map((r) => ({ ...r }));
   const settings = new Map();
   let nextId = 1;
@@ -94,7 +95,7 @@ function makeFakeKnex(initialServices = [], { serviceCols = SERVICE_CLOSEOUT_COL
 
   query.fn = { now: () => new Date('2026-12-08T12:00:00Z') };
   query.schema = {
-    hasTable: async (name) => ['services', 'system_settings'].includes(name),
+    hasTable: async (name) => tables.includes(name),
   };
   query._services = services;
   query._settings = settings;
@@ -200,5 +201,33 @@ describe('20261208120000_service_timeframes_and_honey_bee_split migration', () =
       requires_application_log: true,
       closeout_requirements_source: migration._test.CLOSEOUT_SOURCE_MARKER,
     });
+  });
+
+  test('up() fails closed before mutating services when system_settings table is missing', async () => {
+    const knex = makeFakeKnex([
+      { id: 'svc-1', service_key: 'cockroach_control', default_duration_minutes: 60, min_duration_minutes: 45, max_duration_minutes: 90, booking_enabled: false },
+    ], { tables: ['services'] });
+    await expect(migration.up(knex)).rejects.toThrow(/system_settings/i);
+    expect(knex._services[0].default_duration_minutes).toBe(60);
+    expect(knex._services[0].booking_enabled).toBe(false);
+  });
+
+  test('down() preserves valid duration range when staff lowered default_duration_minutes post-deploy', async () => {
+    const knex = makeFakeKnex([
+      { id: 'svc-1', service_key: 'cockroach_control', default_duration_minutes: 60, min_duration_minutes: 45, max_duration_minutes: 90, booking_enabled: false },
+    ]);
+    await migration.up(knex);
+    // Staff changed default_duration_minutes from 45 down to 35 (leaves min=30 untouched); restoring min=45 alone would create min(45) > default(35).
+    knex._services[0].default_duration_minutes = 35;
+    await migration.down(knex);
+    expect(knex._services[0].min_duration_minutes).toBeLessThanOrEqual(knex._services[0].default_duration_minutes);
+    expect(knex._services[0].default_duration_minutes).toBeLessThanOrEqual(knex._services[0].max_duration_minutes);
+    expect(knex._services[0].booking_enabled).toBe(false);
+  });
+
+  test('honey_bee_removal matches bee_wasp_removal on quick-call report-after-pay closeout skip', () => {
+    expect(isReportAfterPayHoldSkippedService({ serviceKey: 'honey_bee_removal' })).toBe(true);
+    expect(isReportAfterPayHoldSkippedService({ serviceName: 'Honey Bee Removal Service' })).toBe(true);
+    expect(isReportAfterPayHoldSkippedService({ serviceKey: 'pest_control' })).toBe(false);
   });
 });

@@ -96,7 +96,9 @@ async function loadState(knex) {
 }
 
 async function saveState(knex, state) {
-  if (!(await knex.schema.hasTable('system_settings'))) return;
+  if (!(await knex.schema.hasTable('system_settings'))) {
+    throw new Error('system_settings table is required to store rollback state for 20261208120000');
+  }
   const value = JSON.stringify(state);
   const existing = await knex('system_settings').where({ key: STATE_KEY }).first('key');
   if (existing) {
@@ -146,6 +148,9 @@ async function syncHoneyBeeRow(knex, svcCols, existingState) {
 
 exports.up = async function up(knex) {
   if (!(await knex.schema.hasTable('services'))) return;
+  if (!(await knex.schema.hasTable('system_settings'))) {
+    throw new Error('system_settings table is required before applying 20261208120000');
+  }
   const svcCols = typeof knex('services').columnInfo === 'function' ? await knex('services').columnInfo() : {};
   const existingState = (await loadState(knex)) || {};
   const previous = { ...(existingState.previous || {}) };
@@ -179,6 +184,8 @@ exports.up = async function up(knex) {
   await saveState(knex, { previous, insertedHoneyBeeId, retainedHoneyBeeId: null });
 };
 
+const DURATION_COLS = ['min_duration_minutes', 'default_duration_minutes', 'max_duration_minutes'];
+
 function buildSafeRollbackPatch(currentRow, entry) {
   const before = entry?.before || entry || {};
   const written = entry?.written || null;
@@ -188,6 +195,15 @@ function buildSafeRollbackPatch(currentRow, entry) {
     if (!written || (Object.prototype.hasOwnProperty.call(written, col) && currentRow[col] === written[col])) {
       patch[col] = prevVal;
     }
+  }
+  // Never leave an invalid duration range (min > default or default > max) after a partial restore.
+  const mergedMin = patch.min_duration_minutes !== undefined ? patch.min_duration_minutes : currentRow.min_duration_minutes;
+  const mergedDef = patch.default_duration_minutes !== undefined ? patch.default_duration_minutes : currentRow.default_duration_minutes;
+  const mergedMax = patch.max_duration_minutes !== undefined ? patch.max_duration_minutes : currentRow.max_duration_minutes;
+  if ((mergedMin != null && mergedDef != null && mergedMin > mergedDef)
+    || (mergedDef != null && mergedMax != null && mergedDef > mergedMax)
+    || (mergedMin != null && mergedMax != null && mergedMin > mergedMax)) {
+    for (const col of DURATION_COLS) delete patch[col];
   }
   return patch;
 }

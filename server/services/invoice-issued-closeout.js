@@ -417,6 +417,7 @@ const REPORT_AFTER_PAY_SKIP_FINDINGS_TYPES = new Set([
 ]);
 const REPORT_AFTER_PAY_SKIP_SERVICE_KEYS = new Set([
   'bee_wasp_removal',
+  'honey_bee_removal',
   'mud_dauber_removal',
   'area_addon_web_sweep',
   'rodent_trapping',
@@ -438,7 +439,7 @@ const REPORT_AFTER_PAY_SKIP_SERVICE_KEYS = new Set([
   'trap_only_retainer_standard',
   'wildlife_trapping',
 ]);
-const REPORT_AFTER_PAY_SKIP_NAME_RE = /^(?:bee\s*\/\s*wasp\s+nest\s+removal|mud\s+dauber\s+nest\s+removal|web\s+sweep)(?:\s+service)?$/i;
+const REPORT_AFTER_PAY_SKIP_NAME_RE = /^(?:bee\s*\/\s*wasp\s+nest\s+removal|honey\s+bee\s+removal|mud\s+dauber\s+nest\s+removal|web\s+sweep)(?:\s+service)?$/i;
 
 function isReportAfterPayHoldSkippedService(profile, visit = null) {
   if (profile?.findingsType && REPORT_AFTER_PAY_SKIP_FINDINGS_TYPES.has(String(profile.findingsType))) return true;
