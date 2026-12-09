@@ -212,4 +212,20 @@ async function screenAllUnknownHit(from) {
   }
 }
 
-module.exports = { screenAllUnknownHit, knownCallerWithinLimit, storedTrialDecision, withinLimit, callerKey, READ_TIMEOUT_MS, TALK_SECONDS, MESSAGE_SECONDS };
+module.exports = {
+  screenAllUnknownHit,
+  knownCallerWithinLimit,
+  storedTrialDecision,
+  withinLimit,
+  callerKey,
+  technicianRows,
+  liveLeadRows,
+  rememberedRows,
+  onBoundedConnection,
+  ACCEPTED_AT_SQL,
+  NO_SPEECH_SQL,
+  AI_OUTCOMES,
+  READ_TIMEOUT_MS,
+  TALK_SECONDS,
+  MESSAGE_SECONDS,
+};

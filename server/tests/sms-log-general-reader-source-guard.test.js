@@ -671,6 +671,16 @@ const ALLOWLIST = [
     snippet: "const windowFailures = await db('sms_log')",
     reason: 'closeCarrierFilterAlertOnServiceReportEmailDelivery filters status IN (undelivered, failed) and error_code 30007, so a sending reservation cannot match.',
   },
+  {
+    file: 'services/call-smart-screen.js',
+    snippet: "return db('sms_log as inb')",
+    reason: 'staffRepliedSmsRows filters inb.direction = inbound and outb.status IN (sent, delivered), so an unresolved sending reservation cannot match.',
+  },
+  {
+    file: 'services/call-smart-screen.js',
+    snippet: "return db('sms_log as s')",
+    reason: 'undeliveredNonLandlineSmsRows filters s.status IN (undelivered, failed), so an unresolved sending reservation cannot match.',
+  },
 ];
 
 function stripComments(src) {

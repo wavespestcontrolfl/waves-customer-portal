@@ -81,6 +81,7 @@ function phoneDigits(value) {
 // Shared with the admin spam-disposition guard (utils/known-caller-phone).
 const { customerPhoneLookupKey, knownCallerPhoneExists } = require('../utils/known-caller-phone');
 const press1ScreenAllUnknown = require('../services/press1-screen-all-unknown');
+const callSmartScreen = require('../services/call-smart-screen');
 const {
   isVoicemailAnsweredBy,
   sendOutboundVoicemailText,
@@ -840,40 +841,75 @@ const VOICEMAIL_COMPLETE_ACTION = '/api/webhooks/twilio/voicemail-complete';
 // a number on a live lead, and a remembered caller
 // (services/press1-screen-all-unknown.js). `allUnknownHit` is true only with
 // that gate on.
-function preconnectScreenDecision({ knownCaller, stirVerstat, gateOn, allUnknownHit = false }) {
+function preconnectScreenDecision({ knownCaller, stirVerstat, gateOn, allUnknownHit = false, smartHit = false }) {
   if (knownCaller) return 'none';
-  if (!/-B$/.test(String(stirVerstat || '')) && !allUnknownHit) return 'none';
+  if (!/-B$/.test(String(stirVerstat || '')) && !allUnknownHit && !smartHit) return 'none';
   return gateOn ? 'gate' : 'would_gate';
 }
 
 // The call_log.metadata stamps of one first delivery's screen decision.
 //  - preconnect_screen: 'would_gate' (shadow, gate off) or 'gated' (challenge
-//    issued), later 'passed'/'failed'. Absent when nothing triggered.
+//    issued), later 'passed'/'failed'/'abandoned'. Absent when nothing triggered.
 //  - preconnect_screen_all_unknown: 'gated' when the trial challenged the call
 //    (not attestation B). The 14-day watch reads these rows.
-function preconnectScreenStamps({ screenDecision, allUnknownTrigger, silentVoicemailRoute = false }) {
+//  - preconnect_screen_smart + preconnect_screen_reason: set when Smart Risk
+//    Shield (GATE_CALL_SCREEN_SMART_SIGNALS / GATE_CALL_SCREEN_VOIP_LOOKUP)
+//    challenged the call. The 30-day watch reads these rows.
+function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger = false, smartReason = null, silentVoicemailRoute = false }) {
   const stamps = {};
   if (screenDecision !== 'none') stamps.preconnect_screen = screenDecision === 'gate' ? 'gated' : 'would_gate';
   if (allUnknownTrigger && screenDecision === 'gate') stamps.preconnect_screen_all_unknown = 'gated';
+  if (smartTrigger && screenDecision === 'gate') {
+    stamps.preconnect_screen_smart = 'gated';
+    if (smartReason) stamps.preconnect_screen_reason = smartReason;
+  }
   if (silentVoicemailRoute) stamps.spam_route = 'silent_voicemail';
   return stamps;
 }
 
 // Who the screen may challenge, for a caller with no primary-phone customer
-// match on a first (non-re-entry) delivery: attestation B, or the all-unknown
-// trial where B does not already screen. Service-contact slot phones
-// (spouse/tenant — the canonical inbound identity set) also bypass the
-// screen; checked only when it could change the outcome, so the extra query
+// match on a first (non-re-entry) delivery: attestation B, Smart Risk Shield,
+// or the all-unknown trial where B does not already screen. Service-contact
+// slot phones (spouse/tenant — the canonical inbound identity set) also bypass
+// the screen; checked only when it could change the outcome, so the extra query
 // never runs on ordinary calls. A check failure fails OPEN — never challenge
 // a caller because Postgres hiccupped.
 const NO_SCREEN = Object.freeze({ knownCaller: false, allUnknownTrigger: false });
 
-// The customer-slot check. With the all-unknown trial on it sits in front of
-// most unknown calls, so it gets the trial's bounded read (a timeout counts as
-// known). A failure counts as known too: never challenge on a broken read.
-async function screenKnownCaller(from, trialOn) {
+function screenGateFlags() {
+  const gates = require('../config/feature-gates');
+  const screenOn = Boolean(gates.isEnabled('callPreconnectScreen'));
+  const trialOn = screenOn && gates.callScreenAllUnknownLive();
+  const smartOn = screenOn && gates.callScreenSmartSignalsLive();
+  const voipLookupOn = smartOn && !trialOn && gates.callScreenVoipLookupLive();
+  return { screenOn, trialOn, smartOn, voipLookupOn };
+}
+
+// Replay a stored trial or smart challenge on a Twilio redelivery before the
+// customer match and screen reads, so one call never gets two answers or runs
+// a paid lookup twice. Fails open on error.
+async function replayStoredScreenChallenge({ owned, callSid, screenReentry, langReentry, silentVoicemailRoute }) {
+  if (owned || !callSid || screenReentry || langReentry || silentVoicemailRoute) {
+    return { replayedTrial: false, replayedSmart: false, smartReason: null };
+  }
+  const { trialOn, smartOn } = screenGateFlags();
+  const replayedTrial = trialOn && await press1ScreenAllUnknown.storedTrialDecision(callSid);
+  const smartReplay = !replayedTrial && smartOn
+    ? await callSmartScreen.storedSmartDecision(callSid)
+    : { gated: false, reason: null };
+  return {
+    replayedTrial: Boolean(replayedTrial),
+    replayedSmart: Boolean(smartReplay.gated),
+    smartReason: smartReplay.reason || null,
+  };
+}
+
+// The customer-slot check. With the all-unknown trial or Smart Shield on it
+// sits in front of most unknown calls, so it gets the bounded read (a timeout
+// counts as known). A failure counts as known too: never challenge on a broken read.
+async function screenKnownCaller(from, useBounded) {
   try {
-    return trialOn
+    return useBounded
       ? await press1ScreenAllUnknown.knownCallerWithinLimit(from)
       : await knownCallerPhoneExists(db, from);
   } catch (err) {
@@ -883,21 +919,29 @@ async function screenKnownCaller(from, trialOn) {
   }
 }
 
-async function screenCandidate(from, stirVerstat, { redelivery = false } = {}) {
-  const gates = require('../config/feature-gates');
-  const trialOn = gates.isEnabled('callPreconnectScreen') && gates.callScreenAllUnknownLive();
-  // A redelivery's stored trial challenge is replayed by the handler, before
-  // the customer match; here a redelivery never runs the trial read.
+function smartCandidateResult(smart) {
+  if (smart.bypassed) return { ...NO_SCREEN, knownCaller: true };
+  if (smart.hit) return { knownCaller: false, allUnknownTrigger: false, smartTrigger: true, smartReason: smart.reason };
+  return null;
+}
+
+async function screenCandidate(from, stirVerstat, opts = {}) {
+  const redelivery = Boolean(opts.redelivery);
+  const { trialOn, smartOn, voipLookupOn } = screenGateFlags();
   const attestationB = /-B$/.test(String(stirVerstat || ''));
-  // A redelivery never runs the trial read, so the trial alone is no reason
-  // to read on. Nothing to screen: route normally without another read.
-  if (!attestationB && !(trialOn && !redelivery)) return NO_SCREEN;
-  if (await screenKnownCaller(from, trialOn)) return { ...NO_SCREEN, knownCaller: true };
-  // The trial's own read runs only on a first delivery, for a caller B does not
-  // already challenge. It fails open inside.
-  const allUnknownTrigger = trialOn && !redelivery && !attestationB
-    && await press1ScreenAllUnknown.screenAllUnknownHit(from);
-  return { knownCaller: false, allUnknownTrigger: Boolean(allUnknownTrigger) };
+  const needsExtra = !redelivery && (trialOn || smartOn);
+  if (!attestationB && !needsExtra) return NO_SCREEN;
+  if (await screenKnownCaller(from, trialOn || smartOn)) return { ...NO_SCREEN, knownCaller: true };
+  if (smartOn) {
+    const smart = await callSmartScreen.evaluateSmartScreen({
+      from, to: opts.to, callSid: opts.callSid, attestationB,
+      voipLookupOn: voipLookupOn && !redelivery, bypassOnly: redelivery,
+    });
+    const outcome = smartCandidateResult(smart);
+    if (outcome) return outcome;
+  }
+  const allUnknownTrigger = Boolean(trialOn && !redelivery && !attestationB && await press1ScreenAllUnknown.screenAllUnknownHit(from));
+  return { knownCaller: false, allUnknownTrigger };
 }
 
 // Press-1 prompt words. The end of the first prompt lives in ONE constant so
@@ -1508,37 +1552,32 @@ router.post('/voice', async (req, res) => {
 
     const silentVoicemailRoute = isSilentVoicemailRoute(blockResult, screenReentry, langReentry);
 
-    // Only the delivery that owns the dedupe claim makes a fresh trial
-    // decision. Any other (a Twilio redelivery, or a claim that could not be
-    // written) replays the stored trial challenge before any other read (the
-    // customer match included), so one call never gets two answers. No
-    // stored challenge, or a failed read: no replay (fail open).
-    const replayedTrialChallenge = !voiceClaim.owned && Boolean(CallSid) && !screenReentry && !langReentry
-      && !silentVoicemailRoute && isEnabled('callPreconnectScreen') && require('../config/feature-gates').callScreenAllUnknownLive()
-      && await press1ScreenAllUnknown.storedTrialDecision(CallSid);
+    // Replays any stored trial/smart challenge on redelivery before customer lookup.
+    const replayedScreen = await replayStoredScreenChallenge({
+      owned: voiceClaim.owned, callSid: CallSid, screenReentry, langReentry, silentVoicemailRoute,
+    });
+    const replayedAnyChallenge = replayedScreen.replayedTrial || replayedScreen.replayedSmart;
 
-    // Match caller to customer. The raw matches are fetched once: a single
-    // match links the call; 2+ matches deliberately do NOT auto-link (shared
-    // number) but still count as a known caller for the screen bypass below.
-    // A replayed challenge needs no match: a redelivery logs nothing.
-    const customerPhoneMatches = replayedTrialChallenge ? [] : await findCustomerPhoneMatches(db, From);
+    // Single customer match links call_log; 2+ matches still bypass screening.
+    const customerPhoneMatches = replayedAnyChallenge ? [] : await findCustomerPhoneMatches(db, From);
     let customer = customerPhoneMatches.length === 1 ? customerPhoneMatches[0] : null;
     if (customerPhoneMatches.length > 1) {
       logger.warn(`[voice] ${customerPhoneMatches.length} customers share caller phone ${maskPhone(From)}; not auto-linking call_log`);
     }
 
-    // Pre-connect screen decision (see helpers above).
     let knownCaller = customerPhoneMatches.length > 0;
-    let allUnknownTrigger = Boolean(replayedTrialChallenge);
+    let allUnknownTrigger = replayedScreen.replayedTrial;
+    let smartTrigger = replayedScreen.replayedSmart;
+    let smartReason = replayedScreen.smartReason;
     const screenSkip = silentVoicemailRoute || Boolean(screenReentry) || langReentry;
-    if (!screenSkip && !knownCaller && !allUnknownTrigger) {
-      ({ knownCaller, allUnknownTrigger } = await screenCandidate(From, req.body.StirVerstat, { redelivery: !voiceClaim.owned }));
+    if (!screenSkip && !knownCaller && !allUnknownTrigger && !smartTrigger) {
+      ({ knownCaller, allUnknownTrigger, smartTrigger = false, smartReason = null } = await screenCandidate(
+        From, req.body.StirVerstat, { to: To, callSid: CallSid, redelivery: !voiceClaim.owned },
+      ));
     }
     const screenDecision = screenSkip ? 'none' : preconnectScreenDecision({
-      knownCaller,
-      stirVerstat: req.body.StirVerstat,
-      gateOn: isEnabled('callPreconnectScreen'),
-      allUnknownHit: allUnknownTrigger,
+      knownCaller, stirVerstat: req.body.StirVerstat, gateOn: isEnabled('callPreconnectScreen'),
+      allUnknownHit: allUnknownTrigger, smartHit: smartTrigger,
     });
 
     // No caller-name lookup here. One used to run on every unknown inbound
@@ -1572,11 +1611,7 @@ router.post('/voice', async (req, res) => {
         // that absence is itself a finding (Marchex was silent for months).
         stir_verstat: req.body.StirVerstat || null,
         addons: parseAddOnsForAudit(req.body.AddOns),
-        ...preconnectScreenStamps({
-          screenDecision,
-          allUnknownTrigger,
-          silentVoicemailRoute,
-        }),
+        ...preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger, smartReason, silentVoicemailRoute }),
         ...promiseChaserEligibilityStamp(),
       });
     await db.transaction(async (trx) => {
@@ -5446,6 +5481,7 @@ router._test = {
   preconnectScreenDecision,
   preconnectScreenStamps,
   screenCandidate,
+  replayStoredScreenChallenge,
   connectingAnnouncement,
   appendStaffRingDial,
   rejectInternalForwardCallback,
