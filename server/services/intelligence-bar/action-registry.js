@@ -248,14 +248,22 @@ function discover(input, scope) {
   // "customers", so a "schedule" search used to return every schedule tool
   // and not the one that books (owner IB history 10-12). A matching tool in
   // the named domain ranks one point higher and wins ties.
+  const termSet = new Set(terms);
   const inDomain = a => (input.domain && a.domain === input.domain ? 1 : 0);
   const ranked = [...actions.values()].filter(a => allowed(a, scope))
     .map(a => {
+      const idTerms = (a.id.toLowerCase().match(/[a-z0-9]+/g) || []).filter(t => !DISCOVERY_STOPWORDS.has(t));
+      const idWords = new Set(idTerms);
+      const idScore = terms.reduce((n, word) => n + (idWords.has(word) ? 1 : 0), 0);
+      const idExact = idTerms.length > 0 && idTerms.every(t => termSet.has(t)) ? 1 : 0;
+      const idBonus = idExact || idScore >= 2 ? 1 : 0;
       const words = new Set(`${a.id.replace(/_/g, ' ')} ${a.domain} ${a.definition.description}`.toLowerCase().match(/[a-z0-9]+/g) || []);
-      return { action: a, score: terms.reduce((n, word) => n + (words.has(word) ? 1 : 0), 0) };
+      return { action: a, score: terms.reduce((n, word) => n + (words.has(word) ? 1 : 0), 0), idBonus, idExact };
     }).filter(r => r.score > 0)
-    .sort((a, b) => (b.score + inDomain(b.action)) - (a.score + inDomain(a.action))
-      || inDomain(b.action) - inDomain(a.action) || a.action.id.localeCompare(b.action.id));
+    .sort((a, b) => (b.score + inDomain(b.action) + b.idBonus) - (a.score + inDomain(a.action) + a.idBonus)
+      || b.idExact - a.idExact
+      || inDomain(b.action) - inDomain(a.action)
+      || a.action.id.localeCompare(b.action.id));
   const selected = ranked.slice(0, 12).map(r => r.action);
   return {
     definitions: selected.filter(a => a.approval !== 'confirmed_endpoint').map(a => a.definition),
