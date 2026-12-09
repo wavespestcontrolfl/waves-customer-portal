@@ -82,7 +82,7 @@ import {
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, autofillContextFrom, dosageCtxFor, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -830,7 +830,7 @@ function useProductRows(ctx, serviceType, lane = null) {
     [ctx.commonProducts],
   );
   const updateRow = useCallback((productId, patch) => {
-    setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, ...patch } : row)));
+    setRows((prev) => prev.map((row) => (row.productId === productId ? mergeRowPatch(row, patch) : row)));
   }, []);
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
@@ -883,7 +883,7 @@ function useProductRows(ctx, serviceType, lane = null) {
   const applyFill = useCallback((added, patches) => {
     setRows((prev) => {
       const known = new Set(prev.map((row) => row.productId));
-      const kept = prev.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
+      const kept = prev.map((row) => (patches[row.productId] ? mergeRowPatch(row, patches[row.productId]) : row));
       return [...kept, ...added.filter((row) => !known.has(row.productId))];
     });
   }, []);

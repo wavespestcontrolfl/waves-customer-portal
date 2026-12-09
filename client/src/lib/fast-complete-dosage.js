@@ -9,7 +9,8 @@
 // TopChoice EPA 432-1217 1x/12-month cap and never auto-filling bait station
 // cartridges. Every pre-filled input stays 1-tap editable.
 
-import { TSP_PER_FL_OZ, submittedAmount } from './measure-units';
+import { flOzAmount } from '@taurus-concentration';
+import { TSP_PER_FL_OZ } from './measure-units';
 
 const round1 = (value) => Math.round(value * 10) / 10;
 const roundQuarter = (value) => Math.max(0.5, Math.round(value * 4) / 4);
@@ -63,6 +64,16 @@ function fireAntSuggestedDose(name, dosageHints) {
   return { amount: fmtNum(amount), unit: 'lb', label: `2 lb/1k · ${fmtSqft(sqft)}${est}` };
 }
 
+function fireAntAutofillDose(name, dosageHints) {
+  const sqft = Number(dosageHints?.lawnSqft);
+  if (!(sqft > 0) || !/topchoice/i.test(name)) return null;
+  const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
+  // Floor to 0.1 lb with no minimum bump so autofill never exceeds 2 lb / 1,000 sq ft on small areas.
+  const amount = Math.floor(((sqft / 1000) * 2) * 10 + 1e-9) / 10;
+  if (!(amount > 0)) return null;
+  return { amount: String(amount), unit: 'lb', label: `2 lb/1k · ${fmtSqft(sqft)}${est}` };
+}
+
 function tickSuggestedDose(name, dosageHints) {
   const sqft = Number(dosageHints?.lawnSqft);
   if (!(sqft > 0)) return null;
@@ -75,21 +86,26 @@ function tickSuggestedDose(name, dosageHints) {
   return null;
 }
 
-export function suggestedSpecialtyDose(row, { programKey, visitReason, dosageHints, topchoiceYearly = null } = {}) {
+export function suggestedSpecialtyDose(row, {
+  programKey, visitReason, dosageHints, topchoiceYearly = null, propertySizedAutofill = false,
+} = {}) {
   const name = String(row?.name || '').trim();
   if (!name || !dosageHints) return null;
   if (programKey === 'mosquito') return mosquitoSuggestedDose(name, dosageHints);
   if (programKey === 'pest' && visitReason === 'fire_ant_service') {
-    if (isTopchoiceProduct(row) && topchoiceYearly && topchoiceYearly.eligible === false) return null;
-    return fireAntSuggestedDose(name, dosageHints);
+    if (isTopchoiceProduct(row)) {
+      if (propertySizedAutofill && topchoiceYearly?.eligible !== true) return null;
+      if (topchoiceYearly && topchoiceYearly.eligible === false) return null;
+    }
+    return propertySizedAutofill
+      ? fireAntAutofillDose(name, dosageHints)
+      : fireAntSuggestedDose(name, dosageHints);
   }
   if (programKey === 'pest' && visitReason === 'tick_service') return tickSuggestedDose(name, dosageHints);
   return null;
 }
 
-const rowFlOz = (row) => (
-  row.amountUnit === 'tsp' ? submittedAmount(row.totalAmount, 'tsp').totalAmount : Number(row.totalAmount)
-);
+const rowFlOz = (row) => flOzAmount(row?.totalAmount, row?.amountUnit, { nullUnitIsFlOz: true });
 
 const taurusAtStandardRate = ({ spec, row }) => (
   !spec.isTaurus || row.rateInput == null || Math.abs(Number(row.rateInput) - 0.4) < 0.01
@@ -222,16 +238,18 @@ export function pestTankPatchesForGallons(rows, gal) {
   for (const spec of HOUSE_MIX_SPECS) {
     const row = rows.find((candidate) => candidate && spec.match.test(String(candidate.name || '').trim()));
     if (!row) continue;
-    const totalAmount = formatMixAmountForUnit(tier[spec.key], row.amountUnit);
+    const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+    const totalAmount = formatMixAmountForUnit(tier[spec.key], amountUnit);
     // CRITICAL EPA 53883-279 guard: 3/6/8-gal Taurus rows MUST stamp rateInput='0.4'
-    // (0.03%) so 2.4 / 3.2 fl oz never misclassify as 0.06% double-strength. 4-gal
-    // leaves rateInput null so rowRate infers 0.4 at 1.6 fl oz and drops it on manual edit.
+    // (0.03%) so 2.4 / 3.2 fl oz never misclassify as 0.06% double-strength, AND
+    // ALWAYS write amountUnit alongside totalAmount so a previously selected 'gal'
+    // unit can never record 2.4 gal (128x overdose).
     const taurusPatch = spec.isTaurus
       ? (tier.gal === 4
         ? { rateInput: null, rateMethod: null, rateAutoSized: false }
         : { rateInput: '0.4', rateMethod: null, rateAutoSized: true })
       : {};
-    patches[row.productId] = { totalAmount, ...taurusPatch };
+    patches[row.productId] = { totalAmount, amountUnit, ...taurusPatch };
   }
   return patches;
 }
@@ -288,10 +306,19 @@ export function applyPropertySizedSpecialtyRows(rows, { programKey, visitReason,
   return rows.map((row) => {
     if (!row || String(row.totalAmount || '').trim()) return row;
     if (isTopchoiceProduct(row) && topchoiceYearly?.eligible !== true) return row;
-    const dose = suggestedSpecialtyDose(row, { programKey, visitReason, dosageHints });
+    const dose = suggestedSpecialtyDose(row, { programKey, visitReason, dosageHints, topchoiceYearly, propertySizedAutofill: true });
     if (!dose) return row;
     return { ...row, totalAmount: dose.amount, amountUnit: dose.unit };
   });
+}
+
+function rowMatchesSuggestedDose(row, dose) {
+  const entered = Number(row?.totalAmount);
+  const target = Number(dose?.amount);
+  if (!Number.isFinite(entered) || !(entered > 0) || Math.abs(entered - target) > 1e-6) return false;
+  const rowUnit = String(row?.amountUnit || dose.unit || '').trim().toLowerCase();
+  const targetUnit = String(dose?.unit || '').trim().toLowerCase();
+  return rowUnit === targetUnit;
 }
 
 function specialtySizingBadge({ rows, programKey, visitReason, dosageHints, topchoiceYearly }) {
@@ -299,12 +326,16 @@ function specialtySizingBadge({ rows, programKey, visitReason, dosageHints, topc
     || (programKey === 'pest' && (visitReason === 'fire_ant_service' || visitReason === 'tick_service'));
   if (!isSpecialty) return null;
   if (visitReason === 'fire_ant_service' && topchoiceYearly?.eligible !== true) return null;
-  const list = Array.isArray(rows) ? rows : [];
-  for (const row of list) {
-    const dose = suggestedSpecialtyDose(row, { programKey, visitReason, dosageHints });
-    if (dose) return { text: `Auto · ${dose.label}`, unknown: false };
-  }
-  return { text: 'Size unknown · enter manually', unknown: true };
+  const active = (Array.isArray(rows) ? rows : []).filter((row) => row && row.active !== false);
+  const matched = active
+    .map((row) => ({ row, dose: suggestedSpecialtyDose(row, { programKey, visitReason, dosageHints, topchoiceYearly, propertySizedAutofill: true }) }))
+    .filter((item) => item.dose);
+  if (!matched.length) return { text: 'Size unknown · enter manually', unknown: true };
+  const allMatch = matched.every(({ row, dose }) => rowMatchesSuggestedDose(row, dose));
+  const label = matched[0].dose.label;
+  if (allMatch) return { text: `Auto · ${label}`, unknown: false };
+  const anyEntered = matched.some(({ row }) => String(row.totalAmount || '').trim() !== '');
+  return anyEntered ? { text: `Custom · ${label}`, unknown: false } : null;
 }
 
 export function productSizingBadge({

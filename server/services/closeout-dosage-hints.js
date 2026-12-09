@@ -141,6 +141,12 @@ async function loadLookupDims(address, deps) {
   try {
     const cacheMod = require('./property-lookup/lookup-cache');
     const cached = await (deps.getCachedLookup || cacheMod.getCachedLookup)(address);
+    const autofillLive = require('../config/feature-gates').propertySizedProductAutofillLive();
+    if (!autofillLive) {
+      const snap = parseJson(cached?.enriched_snapshot);
+      if (!snap || snap.unassessedVacantParcel) return {};
+      return { homeSqFt: firstPos(snap.homeSqFt, snap.livingAreaSqFt), lotSqFt: firstPos(snap.lotSqFt, snap.lotSizeSqFt), footprintSqFt: firstPos(snap.footprintSqFt, snap.footprint) };
+    }
     const fromCache = dimsFromCachedRow(cached);
     if (fromCache) return fromCache;
     const storedFn = deps.getStoredPropertyDimensions || (!deps.getCachedLookup ? cacheMod.getStoredPropertyDimensions : null);

@@ -125,6 +125,19 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('3');
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
 
+    // P0: Changing unit to gal clears auto-stamped 0.4 rate (128x volume -> 0.06% warning) AND
+    // tapping 6 gal tank switcher MUST reset amountUnit back to fl_oz (never 2.4 gal!).
+    fireEvent.change(screen.getByLabelText('Unit for Taurus SC'), { target: { value: 'gal' } });
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('');
+    expect(await screen.findByText(/Over the label's yearly Taurus limit/i)).toBeTruthy();
+    expect(screen.getByTestId('product-sizing-badge').textContent).toBe('Custom · 3,200 sq ft');
+
+    fireEvent.click(screen.getByRole('button', { name: '6 gal (Auto)' }));
+    expect(screen.getByLabelText('Taurus SC').value).toBe('2.4');
+    expect(screen.getByLabelText('Unit for Taurus SC').value).toBe('fl_oz');
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
+    expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
+
     // Manually raising Taurus amount clears auto-stamped 0.4 rate so 0.06% over-limit warning fires immediately.
     fireEvent.change(screen.getByLabelText('Taurus SC'), { target: { value: '4.8' } });
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('');
@@ -183,9 +196,13 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect(screen.getByLabelText('Tekko Pro IGR').value).toBe('2');
     expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Auto · ~2 gal · 3,000 sq ft');
 
-    // Editable in 1 tap:
+    // Editable in 1 tap: editing switches Auto badge to Custom, clearing removes Auto badge.
     fireEvent.change(screen.getByLabelText('Suspend Polyzone'), { target: { value: '3' } });
     expect(screen.getByLabelText('Suspend Polyzone').value).toBe('3');
+    expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Custom · ~2 gal · 3,000 sq ft');
+    fireEvent.change(screen.getByLabelText('Suspend Polyzone'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Tekko Pro IGR'), { target: { value: '' } });
+    expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
   });
 
   test('Fire Ant TopChoice auto-fills ONLY when trailing 12-month EPA 432-1217 check is eligible, and fails closed when capped or unknown', async () => {
@@ -242,7 +259,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect(screen.queryByRole('button', { name: /Use 10 lb/i })).toBeNull();
     cleanup();
 
-    // Unknown history (topchoiceYearly omitted/null) -> fails closed (leaves blank + warns)!
+    // Unknown history (topchoiceYearly omitted/null) -> fails closed (leaves blank + warns + hides 1-tap dose chip)!
     render(
       <FastCompleteSheet
         service={svc}
@@ -260,6 +277,26 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     );
     expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('');
     expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('12-month history is unavailable');
+    expect(screen.queryByRole('button', { name: /Use 10 lb/i })).toBeNull();
+    cleanup();
+
+    // Small treatment area (100 sq ft) -> auto-fills 0.2 lb (never 0.5 lb exceeding 2 lb / 1,000 sq ft).
+    render(
+      <FastCompleteSheet
+        service={svc}
+        request={mockSheetRequest({
+          service: svc,
+          lane: 'fire_ant',
+          eligible: false,
+          defaultProducts,
+          dosageHints: { lawnSqft: 100, lawnSqftEstimated: true },
+          topchoiceYearly: { count: 0, eligible: true, lastAppliedDate: null },
+        })}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('0.2');
   });
 
   test('Termite bait station cartridges NEVER auto-fill even when propertySizedAutofill is ON', async () => {

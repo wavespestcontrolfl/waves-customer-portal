@@ -120,11 +120,22 @@ export function dosageCtxFor(ctx, stationServicedCount = 0) {
   };
 }
 
+export function mergeRowPatch(row, patch) {
+  if (!patch) return row;
+  if ('rateInput' in patch) {
+    return { ...row, ...patch, rateAutoSized: patch.rateAutoSized === true };
+  }
+  if (row?.rateAutoSized && ('totalAmount' in patch || 'amountUnit' in patch) && patch.rateAutoSized !== true) {
+    return { ...row, ...patch, rateInput: null, rateMethod: null, rateAutoSized: false };
+  }
+  return { ...row, ...patch };
+}
+
 export function normalizeRowAmountPatch(row, patch, method) {
   if ('rateInput' in patch) {
     return { ...patch, rateMethod: method, rateAutoSized: false };
   }
-  if ('totalAmount' in patch && row?.rateAutoSized) {
+  if (row?.rateAutoSized && ('totalAmount' in patch || 'amountUnit' in patch)) {
     return { ...patch, rateInput: null, rateMethod: null, rateAutoSized: false };
   }
   return patch;
