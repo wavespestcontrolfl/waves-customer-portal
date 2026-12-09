@@ -740,6 +740,7 @@ async function deliverMoveNoticeEmail({ kind, customerId, scheduledServiceId, ap
 // a cancellation text owes nothing.
 function bouncedNoticeKind(audit) {
   const mtype = audit.metadata?.original_message_type || '';
+  if (mtype === 'estimate_accepted_multihour_hold') return 'multihour_hold';
   if (MOVE_NOTICE_KINDS.has(mtype) && require('../config/feature-gates').moveNoticeEmailLive()) return MOVE_NOTICE_KINDS.get(mtype);
   return PURPOSE_TO_KIND[audit.purpose] || MTYPE_TO_KIND[mtype];
 }
@@ -5806,6 +5807,11 @@ const AppointmentReminders = {
         if (!looksLikeEmail(customer.email)) {
           await alertNoReachableChannel({ customerId, kind, scheduledServiceId });
         }
+        return;
+      }
+
+      if (kind === 'multihour_hold') {
+        await require('./estimate-multihour-sms').recoverBouncedHoldSms({ audit, customerId, logger });
         return;
       }
 

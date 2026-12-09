@@ -886,5 +886,104 @@ describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
     });
     expect(leadChangedRes.sent).toBe(false);
     expect([...leadChangedDb.rows.values()][0].status).toBe('blocked');
+
+    // Preference lookup failure raises the unreachable office alert (while explicit opt-out stays quiet).
+    const prefsFailAlert = jest.fn(async () => ({}));
+    const prefsFailRes = await sendMultiHourHoldSms({
+      estimate: { id: 'est-prefs-fail' },
+      customerId: 'cust-prefs-fail',
+      firstName: 'Dana',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '+19415550166',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger: makeLogger(),
+      deps: {
+        reminders: {
+          getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: true, unavailable: true })),
+          resolveConfirmationChannel: jest.fn(async () => 'sms'),
+        },
+        raiseAdminAlert: prefsFailAlert,
+      },
+    });
+    expect(prefsFailRes).toMatchObject({ sent: false, skipped: 'prefs_unavailable' });
+    expect(prefsFailAlert).toHaveBeenCalledTimes(1);
+
+    const optOutAlert = jest.fn(async () => ({}));
+    const optOutRes = await sendMultiHourHoldSms({
+      estimate: { id: 'est-opt-out' },
+      customerId: 'cust-opt-out',
+      firstName: 'Dana',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '+19415550166',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger: makeLogger(),
+      deps: {
+        reminders: {
+          getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: false, emailEnabled: true, unavailable: false })),
+          resolveConfirmationChannel: jest.fn(async () => 'sms'),
+        },
+        raiseAdminAlert: optOutAlert,
+      },
+    });
+    expect(optOutRes).toMatchObject({ sent: false, skipped: 'opted_out' });
+    expect(optOutAlert).not.toHaveBeenCalled();
+
+    // 72-hour alert retention keeps multihour_visit_booked estimate alerts open.
+    const { _test: retentionTest } = require('../services/admin-alert-retention');
+    if (retentionTest?.isKeptAcceptedUnbooked) {
+      expect(retentionTest.isKeptAcceptedUnbooked({ category: 'estimate' }, { doneWhen: 'multihour_visit_booked' })).toBe(true);
+    }
+
+    // Bounced hold SMS recovers via hold email (never generic booking confirmation).
+    const { recoverBouncedHoldSms } = require('../services/estimate-multihour-sms');
+    const bounceSendOne = jest.fn(async () => ({ messageId: 'sg-bounce-recover' }));
+    const bounceEmailDb = makeEmailLedgerDb();
+    const bounceDb = jest.fn((table) => {
+      if (table === 'estimates') {
+        return {
+          where: jest.fn(() => ({
+            first: jest.fn(async () => ({
+              id: '44444444-4444-4444-8444-444444444444', status: 'accepted', customer_id: 'cust-bounce',
+              customer_name: 'Jordan Sample', customer_email: 'bounce@example.test', service_interest: 'Bora-Care Treatment', estimate_data: {},
+            })),
+          })),
+        };
+      }
+      if (table === 'scheduled_services as ss') {
+        const q = { leftJoin: () => q, whereNull: () => q, where: () => q, orWhere: () => q, whereRaw: () => q, whereNot: () => q, orWhereNotNull: () => q, whereNotIn: () => q, orWhereNotIn: () => q, first: async () => null };
+        return q;
+      }
+      return bounceEmailDb(table);
+    });
+    const bouncedRes = await recoverBouncedHoldSms({
+      audit: { estimate_id: '44444444-4444-4444-8444-444444444444', metadata: { original_message_type: 'estimate_accepted_multihour_hold' } },
+      customerId: 'cust-bounce',
+      logger: makeLogger(),
+      deps: {
+        db: bounceDb,
+        reminders: {
+          getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: true, unavailable: false })),
+          resolveConfirmationChannel: jest.fn(async () => 'sms'),
+        },
+        appointmentEmail: {
+          _private: {
+            loadCustomer: jest.fn(async (id) => ({ id, email: 'bounce@example.test' })),
+            resolveRecipients: jest.fn(async () => [{ email: 'bounce@example.test', holder: true }]),
+          },
+        },
+        emailLib: { activeSuppressionFor: jest.fn(async () => null) },
+        contactPrefs: { contactAddressStillAllowed: jest.fn(async () => true) },
+        resolveEmailLinks: jest.fn(async () => ({ estimate_id: '44444444-4444-4444-8444-444444444444', lead_id: null })),
+        sendgrid: { isConfigured: () => true, sendOne: bounceSendOne },
+        raiseAdminAlert: jest.fn(async () => ({})),
+      },
+    });
+    expect(bouncedRes.recovered).toBe(true);
+    expect(bounceSendOne).toHaveBeenCalledTimes(1);
+    expect(bounceSendOne.mock.calls[0][0].text).toContain('our office will call you to lock in your date and time.');
   });
 });

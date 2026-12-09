@@ -239,6 +239,7 @@ async function sendMultiHourHoldSms(args) {
   const { channel, confirmationOn, emailEnabled, prefsKnown } = await resolveDeliveryPrefs(customerId, deps, logger);
   if (!prefsKnown || !confirmationOn) {
     const skipped = !prefsKnown ? 'prefs_unavailable' : 'opted_out';
+    if (!prefsKnown) await alertUnreachableHoldCustomer({ estimate, customerId, deps, logger });
     return { sent: false, sms: { sent: false, skipped }, email: { sent: false, skipped }, skipped, body };
   }
   const { smsAttempt, emailRes, triedEmail } = await runHoldChannels(args, { channel, emailEnabled, body });
@@ -246,5 +247,21 @@ async function sendMultiHourHoldSms(args) {
   if (!sent) await finalizeUnreachedHold({ smsAttempt, emailRes, triedEmail, estimate, customerId, deps, logger });
   return { sent, sms: smsAttempt.res, email: emailRes, skipped: sent ? undefined : (smsAttempt.res.skipped || emailRes.skipped), body };
 }
-
-module.exports = { shouldSendMultiHourHoldSms, hasOneTimeAcceptNoticeChannel, buildMultiHourHoldSmsBody, sendMultiHourHoldSms };
+async function recoverBouncedHoldSms({ audit, customerId, logger = require('./logger'), deps = {} } = {}) {
+  const estimateId = audit?.estimate_id || audit?.metadata?.estimate_id || null;
+  if (!estimateId) return { recovered: false, skipped: 'no_estimate' };
+  const conn = deps.db || require('../models/db');
+  const estimate = await conn('estimates').where({ id: estimateId }).first('id', 'status', 'customer_id', 'customer_name', 'customer_email', 'service_interest', 'estimate_data');
+  if (!estimate || String(estimate.status || '').toLowerCase() !== 'accepted') return { recovered: false, skipped: 'estimate_not_accepted' };
+  if (await require('./estimate-first-visit-request').hasLinkedCommittedVisit(conn, estimate)) return { recovered: false, skipped: 'already_booked' };
+  const { confirmationOn, emailEnabled, prefsKnown } = await resolveDeliveryPrefs(customerId || estimate.customer_id, deps, logger);
+  if (!prefsKnown) { await alertUnreachableHoldCustomer({ estimate, customerId: customerId || estimate.customer_id, deps, logger }); return { recovered: false, skipped: 'prefs_unavailable' }; }
+  if (!confirmationOn) return { recovered: false, skipped: 'opted_out' };
+  const firstName = String(estimate.customer_name || '').trim().split(/\s+/)[0] || '';
+  const serviceLabel = String(estimate.service_interest || '').trim() || 'your service';
+  const body = buildMultiHourHoldSmsBody({ firstName, serviceLabel });
+  const emailRes = emailEnabled ? await sendHoldEmail({ estimate, customerId: customerId || estimate.customer_id, hasPhone: false, serviceLabel, body, deps, logger }) : { sent: false, skipped: 'email_disabled' };
+  if (!emailRes.sent) await alertUnreachableHoldCustomer({ estimate, customerId: customerId || estimate.customer_id, uncertain: Boolean(emailRes.uncertain), deps, logger });
+  return { recovered: Boolean(emailRes.sent), email: emailRes };
+}
+module.exports = { shouldSendMultiHourHoldSms, hasOneTimeAcceptNoticeChannel, buildMultiHourHoldSmsBody, sendMultiHourHoldSms, recoverBouncedHoldSms };
