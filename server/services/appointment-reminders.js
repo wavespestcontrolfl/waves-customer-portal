@@ -738,6 +738,16 @@ async function deliverMoveNoticeEmail({ kind, customerId, scheduledServiceId, ap
 // gate on, a reschedule or cancellation text owes its own. Off, a reschedule
 // text (purpose appointment_confirmation) keeps today's confirmation email and
 // a cancellation text owes nothing.
+async function handleTerminalBouncedNotice({ kind, audit, customer, customerId, scheduledServiceId }) {
+  if (kind === 'multihour_hold') {
+    await require('./estimate-multihour-sms').recoverBouncedHoldSms({ audit, customerId, logger });
+    return;
+  }
+  if (!looksLikeEmail(customer.email)) {
+    await alertNoReachableChannel({ customerId, kind, scheduledServiceId });
+  }
+}
+
 function bouncedNoticeKind(audit) {
   const mtype = audit.metadata?.original_message_type || '';
   if (mtype === 'estimate_accepted_multihour_hold') return 'multihour_hold';
@@ -5801,17 +5811,8 @@ const AppointmentReminders = {
         return;
       }
 
-      if (kind === 'en_route') {
-        // A late en-route ETA email is stale — don't send it. Only alert if the
-        // customer has no email either, so a human can still reach them.
-        if (!looksLikeEmail(customer.email)) {
-          await alertNoReachableChannel({ customerId, kind, scheduledServiceId });
-        }
-        return;
-      }
-
-      if (kind === 'multihour_hold') {
-        await require('./estimate-multihour-sms').recoverBouncedHoldSms({ audit, customerId, logger });
+      if (kind === 'en_route' || kind === 'multihour_hold') {
+        await handleTerminalBouncedNotice({ kind, audit, customer, customerId, scheduledServiceId });
         return;
       }
 
