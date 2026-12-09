@@ -2042,6 +2042,11 @@ function slotBlockedByServicePolicy({ serviceKey, serviceLabels = [], date, star
     .evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels, date, startTime, now }).ok;
 }
 
+function slotOutsideCustomerPolicy({ startMin, endMin, serviceKey, serviceLabels = [], date, startTime, now }) {
+  return !customerWindowAdmits({ startMin, endMin })
+    || slotBlockedByServicePolicy({ serviceKey, serviceLabels, date, startTime, now });
+}
+
 function slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels = [], date, startTime, now }) {
   if (!selfServeNotice) return false;
   return violatesSelfServeNotice({ date, startTime }, now)
@@ -2738,13 +2743,8 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // clears dayStartMin. Voice-agent callers keep the full shift (Codex r4
     // P0 on #4663 — capacity mode's own generator already applies this via
     // customerFacing; this closes the identical gate-off leak).
-    if (selfServeNotice && !customerWindowAdmits({ startMin, endMin })) return;
-    // Self-serve notice window (owner ruling 2026-09-23) — self-serve
-    // callers only (selfServeNotice opt-in; the voice agent never sets it).
-    // Offer/commit parity: createSelfBooking's commit gate runs the same
-    // check on this exact (date, startTime) tuple.
     if (selfServeNotice && violatesSelfServeNotice({ date: slot.date, startTime: fmt(startMin) }, today)) return;
-    if (selfServeNotice && slotBlockedByServicePolicy({ serviceKey, serviceLabels, date: slot.date, startTime: fmt(startMin), now: today })) return;
+    if (selfServeNotice && slotOutsideCustomerPolicy({ startMin, endMin, serviceKey, serviceLabels, date: slot.date, startTime: fmt(startMin), now: today })) return;
     // Commit-gate occupancy mirror (see the fetch above). Overlap semantics
     // match the gate's SQL predicate (half-open: back-to-back windows touch
     // without clashing). Also covers cleanBookingStart snaps that would land
