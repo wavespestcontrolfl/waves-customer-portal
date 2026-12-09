@@ -82,7 +82,7 @@ import {
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -320,7 +320,7 @@ function rowRate(row, sprayMethod) {
   // A rate typed for one way of spraying doesn't carry to another (its unit
   // is that way's): the report flow's way can change with the note's read.
   const typed = row.rateInput != null && (row.rateMethod == null || row.rateMethod === rowMethod(row, sprayMethod));
-  return { rate: typed ? row.rateInput : prefill, rateUnit, max };
+  return { rate: typed ? row.rateInput : prefill, rateUnit: autoSizedRateUnit(row, typed, rateUnit), max };
 }
 
 // A product whose stock shows 0 for the unit it was measured in.

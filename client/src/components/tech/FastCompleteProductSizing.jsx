@@ -13,7 +13,7 @@ import {
   productSizingBadge,
   topchoiceLimitNote,
 } from '../../lib/fast-complete-dosage';
-import { Chip } from './FastCompleteParts';
+import { Chip, isSendableRateUnit } from './FastCompleteParts';
 
 export function ProductSizingBadge({ badge }) {
   if (!badge?.text) return null;
@@ -120,23 +120,31 @@ export function dosageCtxFor(ctx, stationServicedCount = 0) {
   };
 }
 
+export function autoSizedRateUnit(row, typed, fallbackUnit) {
+  if (typed && row?.rateAutoSized && row?.rateUnitOverride && isSendableRateUnit(row.rateUnitOverride)) {
+    return row.rateUnitOverride;
+  }
+  return fallbackUnit;
+}
+
 export function mergeRowPatch(row, patch) {
   if (!patch) return row;
   if ('rateInput' in patch) {
-    return { ...row, ...patch, rateAutoSized: patch.rateAutoSized === true };
+    const autoSized = patch.rateAutoSized === true;
+    return { ...row, ...patch, rateAutoSized: autoSized, rateUnitOverride: autoSized ? (patch.rateUnitOverride ?? null) : null };
   }
   if (row?.rateAutoSized && ('totalAmount' in patch || 'amountUnit' in patch) && patch.rateAutoSized !== true) {
-    return { ...row, ...patch, rateInput: null, rateMethod: null, rateAutoSized: false };
+    return { ...row, ...patch, rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false };
   }
   return { ...row, ...patch };
 }
 
 export function normalizeRowAmountPatch(row, patch, method) {
   if ('rateInput' in patch) {
-    return { ...patch, rateMethod: method, rateAutoSized: false };
+    return { ...patch, rateMethod: method, rateUnitOverride: null, rateAutoSized: false };
   }
   if (row?.rateAutoSized && ('totalAmount' in patch || 'amountUnit' in patch)) {
-    return { ...patch, rateInput: null, rateMethod: null, rateAutoSized: false };
+    return { ...patch, rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false };
   }
   return patch;
 }

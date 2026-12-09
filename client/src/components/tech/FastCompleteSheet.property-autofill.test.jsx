@@ -144,6 +144,48 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect(await screen.findByText(/Over the label's yearly Taurus limit/i)).toBeTruthy();
   });
 
+  test('General Pest 6-gal perimeter_spray preserves fl_oz/gal rate unit on Taurus SC through warning check and submission', async () => {
+    const svc = {
+      id: 'svc-gp6-perim', customerName: 'Pat Jones', serviceType: 'Pest Re-Service', serviceKey: 'pest_re_service',
+      reportFlow: false, laneFlow: false, typedFlow: false, status: 'confirmed', isCallback: true,
+    };
+    let submittedPayload = null;
+    const baseReq = mockSheetRequest({
+      service: svc,
+      dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' },
+      taurusYearly: { count: 3, high: 0, low: 3, eligible: true, eligibleHigh: false, year: 2026 },
+    });
+    const request = vi.fn(async (path, opts) => {
+      if (path.endsWith('/complete')) {
+        submittedPayload = JSON.parse(opts.body);
+        return { success: true, serviceRecordId: 'rec-perim-6' };
+      }
+      return baseReq(path, opts);
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · 6 gal · 3,200 sq ft');
+    fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
+    // Even under perimeter_spray (where catalog prefill falls back to bare 'oz'), 0.4 fl_oz/gal MUST hold (no false over-limit warning).
+    expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
+    fireEvent.click(screen.getByRole('button', { name: 'None' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    await screen.findByText(/Saved|Completed|re-service saved/i).catch(() => null);
+    expect(submittedPayload).toBeTruthy();
+    const taurusLine = submittedPayload.products.find((p) => p.productId === 'tau');
+    expect(taurusLine).toMatchObject({
+      applicationMethod: 'perimeter_spray',
+      totalAmount: 2.4,
+      amountUnit: 'fl_oz',
+      rate: 0.4,
+      rateUnit: 'fl_oz/gal',
+    });
+  });
+
   test('General Pest with unknown home size defaults to 4 gal clearly labeled "Default · size unknown" and respects Taurus 4x/yr cap', async () => {
     const svc = {
       id: 'svc-gp-unk', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',

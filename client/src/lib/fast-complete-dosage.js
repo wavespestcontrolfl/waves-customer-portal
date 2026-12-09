@@ -277,13 +277,14 @@ export function pestTankPatchesForGallons(rows, gal) {
     const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
     const totalAmount = formatMixAmountForUnit(tier[spec.key], amountUnit);
     // CRITICAL EPA 53883-279 guard: 3/6/8-gal Taurus rows MUST stamp rateInput='0.4'
-    // (0.03%) so 2.4 / 3.2 fl oz never misclassify as 0.06% double-strength, AND
-    // ALWAYS write amountUnit alongside totalAmount so a previously selected 'gal'
+    // WITH rateUnitOverride='fl_oz/gal' (0.03%) so 2.4 / 3.2 fl oz never misclassify
+    // as 0.06% double-strength (even on perimeter_spray where catalog fallback is bare 'oz'),
+    // AND ALWAYS write amountUnit alongside totalAmount so a previously selected 'gal'
     // unit can never record 2.4 gal (128x overdose).
     const taurusPatch = spec.isTaurus
       ? (tier.gal === 4
-        ? { rateInput: null, rateMethod: null, rateAutoSized: false }
-        : { rateInput: '0.4', rateMethod: null, rateAutoSized: true })
+        ? { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false }
+        : { rateInput: '0.4', rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true })
       : {};
     patches[row.productId] = { totalAmount, amountUnit, ...taurusPatch };
   }
