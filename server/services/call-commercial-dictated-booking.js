@@ -339,8 +339,12 @@ function hasMovesExistingVisit(sched = {}) {
 
 const SMALL_SPOKEN_DOLLAR_RE = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\s+(?:dollars?|bucks)\b/i;
 const RANGE_DISQUALIFIER_RE = /\b(?:normally|usually|regularly|instead|discount(?:ed)?|off|actually|correction|plus|extra|additional|on\s+top)\b/i;
+const PRICE_NEGATION_RE = /\b(?:not|no|never|don'?t|doesn'?t|didn'?t|won'?t|wouldn'?t|can'?t|cannot|isn'?t|aren'?t|wasn'?t|weren'?t|nothing|neither|nor)\b/i;
+const WHOLE_JOB_PRICE_CUE_RE = /\$\s*\d|\b(?:dollars?|bucks|price[sd]?|pricing|costs?|charg(?:e|es|ed|ing)|totals?|quot(?:e|es|ed|ing)|estimat(?:e|es|ed|ing)|ballpark)\b/i;
+const PARTIAL_PRICE_RE = /\b(?:deposit[s]?|down\s*payment|retainer|setup|set-?up|startup|start-?up|initial|first\s+(?:visit|treatment|month)|trip\s+(?:fee|charge)|service\s+call|inspection\s+fee|diagnostic|minimum|starting\s+at|starts?\s+at|at\s+least|base\s+(?:fee|rate|price)|travel|mileage|material[s]?|chemical[s]?|labor|tax(?:es)?|surcharge|add-?on|part(?:ial)?|fee[s]?|rate[s]?)\b/i;
 const NON_ONE_TIME_UNIT_RE = /\b(?:per\s+(?:month|mo|quarter|qtr|year|yr|week|wk|bi-?month|visit|service|treatment|application|hour|hr|day|unit|bay|room|suite|building|acre|sq\.?\s*ft\.?|square\s+f(?:oo|ee)t)|(?:a|an|every(?:\s+(?:\d+|two|three|four|six|other))?)\s+(?:months?|mo|quarters?|qtr|years?|yr|weeks?|wk|bi-?month|hours?|hrs?|days?|units?|bays?|rooms?|suites?|buildings?|acres?|sq\.?\s*ft\.?|square\s+f(?:oo|ee)t)|monthly|quarterly|annually|yearly|weekly|bi-?monthly|bi-?weekly|each)\b|\/\s*(?:mo|month|qtr|quarter|yr|year|wk|week|hr|hour|visit|unit|sqft)\b/i;
 const NON_MONETARY_UNIT_TAIL_RE = /^\s*(?:sq\.?\s*ft\.?|square\s+f(?:oo|ee)t|ft|feet|foot|acres?|yards?|inches?|gallons?|ounces?|pounds?|lbs?|miles?|minutes?|hours?|days?|weeks?|months?|years?|mounds?|hills?|rooms?|bays?|units?|suites?|buildings?|percent|%)\b/i;
+const WAIVED_PRICE_RE = /\b(?:(?:no|without|free\s+of)\s+(?:extra\s+|additional\s+|any\s+)?(?:charge|charges|cost|costs|fee|fees)|for\s+free|free\s+(?:treatment|service|visit)|waiv(?:e|ed|ing)\s+(?:the\s+|that\s+|our\s+|your\s+)?(?:fee|charge|cost|price|it))\b/i;
 const SPOKEN_NUM_WORD = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)';
 const SPOKEN_AMT_RE = `(?:(?:a|${SPOKEN_NUM_WORD})(?:[\\s-]+(?:and[\\s-]+)?${SPOKEN_NUM_WORD}){0,5})`;
 const DIGIT_AMT_RE = '(?:\\$\\s*)?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\$\\s*\\d+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?';
@@ -349,16 +353,19 @@ const DIRECT_RANGE_RE = new RegExp(`(?:\\bbetween\\s+)?(${RANGE_AMT_TOKEN})(?:\\
 
 function parsedSingleAmount(fragment) {
   const nums = amountsIn(fragment);
-  if (nums.length !== 1 || !Number.isFinite(nums[0])) return null;
-  return nums[0];
+  return nums.length === 1 && Number.isFinite(nums[0]) ? nums[0] : null;
+}
+
+function hasDisqualifiedRangeContext(str) {
+  return /\?/.test(str) || RANGE_DISQUALIFIER_RE.test(str) || PRICE_NEGATION_RE.test(str)
+    || WAIVED_PRICE_RE.test(str) || PARTIAL_PRICE_RE.test(str) || NON_ONE_TIME_UNIT_RE.test(str);
 }
 
 function quoteConnectsRangeEndpoints(text, low, high) {
   const str = String(text || '');
-  if (RANGE_DISQUALIFIER_RE.test(str) || NON_ONE_TIME_UNIT_RE.test(str)) return false;
+  if (hasDisqualifiedRangeContext(str)) return false;
   for (const m of str.matchAll(DIRECT_RANGE_RE)) {
-    const isAnd = /^and$/i.test(m[2]);
-    if (isAnd && !/^between\b/i.test(m[0].trim())) continue;
+    if (/^and$/i.test(m[2]) && !/^between\b/i.test(m[0].trim())) continue;
     if (NON_MONETARY_UNIT_TAIL_RE.test(str.slice(m.index + m[0].length))) continue;
     if (parsedSingleAmount(m[1]) === low && parsedSingleAmount(m[3]) === high) return true;
   }
@@ -367,23 +374,23 @@ function quoteConnectsRangeEndpoints(text, low, high) {
 
 function turnAmountsOnlyRange(raw, low, high) {
   const str = String(raw || '');
-  if (!PRICE_TALK.test(str) || SMALL_SPOKEN_DOLLAR_RE.test(str)
-    || RANGE_DISQUALIFIER_RE.test(str) || NON_ONE_TIME_UNIT_RE.test(str)) return false;
+  if (!WHOLE_JOB_PRICE_CUE_RE.test(str) || SMALL_SPOKEN_DOLLAR_RE.test(str) || hasDisqualifiedRangeContext(str)) return false;
   const amounts = amountsIn(str);
   if (!amounts.length || amounts.some((n) => !Number.isFinite(n))) return false;
   const distinct = new Set(amounts);
   return distinct.size === 2 && distinct.has(low) && distinct.has(high) && quoteConnectsRangeEndpoints(str, low, high);
 }
 
-const WAIVED_PRICE_RE = /\b(?:(?:no|without|free\s+of)\s+(?:extra\s+|additional\s+|any\s+)?(?:charge|charges|cost|costs|fee|fees)|for\s+free|free\s+(?:treatment|service|visit|quote|estimate)|waiv(?:e|ed|ing)\s+(?:the\s+|that\s+|our\s+|your\s+)?(?:fee|charge|cost|price|it))\b/i;
 const LATER_NON_PRICE_RES = [
   /\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/g,
   /\b\d{2,5}\s+[a-z][a-z.'-]*(?:\s+[a-z][a-z.'-]*){0,2}\s+(?:st(?:reet)?|rd|road|ave(?:nue)?|blvd|boulevard|dr(?:ive)?|ln|lane|way|ct|court|pl|place|pkwy|parkway|hwy|highway|cir(?:cle)?|tr(?:ail|l)?|ter(?:race)?)\b/gi,
   /\b\d{5}(?:-\d{4})?\b/g,
+  /\b(?:gate|access|door|alarm|lock|pin|entry|security)\s+code(?:\s+is)?\s+#?\d+\b/gi,
+  /\b(?:suite|ste|unit|apt|apartment|bldg|building|lot|bay|room|rm|floor|fl|ext(?:ension)?)\.?\s*#?\d+[a-z]?\b/gi,
   /\b(?:1[0-2]|[1-9])(?::\d{2})?\s*(?:am|pm|o['’]?clock)\b/gi,
   /\b(?:at|for)\s+(?:1[0-2]|[1-9])(?::\d{2})?\b/gi,
   /\b(?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z.]*\s+\d{1,2})\b/gi,
-  /\b\d+(?:\.\d+)?\s+(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\b/gi,
+  /\b\d+(?:\.\d+)?\s+(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|sq\.?\s*ft\.?|square\s+f(?:oo|ee)t|acres?|mounds?|hills?|dogs?|cats?|pets?|bays?|rooms?|units?|suites?|buildings?|techs?|technicians?)\b/gi,
 ];
 
 function stripLaterNonPriceNoise(raw, slotWords) {
@@ -394,13 +401,12 @@ function stripLaterNonPriceNoise(raw, slotWords) {
 
 function laterTurnChangesPrice(turn, low, high, slotWords) {
   const raw = String(turn.raw || '');
-  if (turn.agent && WAIVED_PRICE_RE.test(raw)) return true;
+  if (WAIVED_PRICE_RE.test(raw)) return true;
   if (PRICE_TALK.test(raw)) {
     if (SMALL_SPOKEN_DOLLAR_RE.test(raw)) return true;
     const amounts = amountsIn(raw);
     if (amounts.length && (amounts.some((n) => !Number.isFinite(n)) || !turnAmountsOnlyRange(raw, low, high))) return true;
   }
-  if (!turn.agent) return false;
   const leftover = amountsIn(stripLaterNonPriceNoise(raw, slotWords));
   return leftover.length > 0 && !turnAmountsOnlyRange(raw, low, high);
 }

@@ -1123,7 +1123,8 @@ function groundAcceptedNewBooking(ctx) {
   const commitTurnIndex = latestCommitTurnIndex(ctx.turns, ctx.commitments);
   const err = (commitTurnIndex < 0 && 'agent_commitment_ungrounded')
     || acceptedSlotDateGrounded(ctx, commitTurnIndex, ACCEPTED_SLOT_TOOLS)
-    || acceptedSlotHourGrounded(ctx, commitTurns, acceptances.flatMap((q) => turnsHolding(ctx.turns, q, 'caller')), commitTurnIndex, ACCEPTED_SLOT_TOOLS);
+    || acceptedSlotHourGrounded(ctx, commitTurns, acceptances.flatMap((q) => turnsHolding(ctx.turns, q, 'caller')), ACCEPTED_SLOT_TOOLS)
+    || hasLaterSlotConflict(ctx, commitTurnIndex, ACCEPTED_SLOT_TOOLS);
   return err ? fail(err) : { ok: true, reason: 'accepted_slot_grounded', mode: 'accepted_slot', commitTurnIndex };
 }
 

@@ -1,18 +1,7 @@
 'use strict';
 
-/**
- * Closed-vocabulary date and hour grounding for inbound commercial range
- * bookings (`groundAcceptedNewBooking` in call-reschedule-agreement.js).
- *
- * Uses only closed calendar/number vocabulary (never open-ended intent-word
- * lists):
- *  - Date: the booked ET date must resolve from a transcript turn on or before
- *    the commitment turn, with no negated or conflicting later day mention.
- *  - Hour: the booked on-the-hour time must appear unambiguously in the
- *    commitment or acceptance turn, rejecting bounds ("by 4"), off-hour
- *    minutes ("4:30", "four thirty"), and conflicting parts of day.
- */
-
+// Closed-vocabulary date/hour grounding for inbound commercial range bookings
+// (`groundAcceptedNewBooking` in call-reschedule-agreement.js).
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { statedDateComponents } = require('./reschedule-date-evidence');
 
@@ -22,12 +11,11 @@ const CLOSED_SLASH_DATE_RE = /(?<!\d)\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b(?!\d)/g;
 const CLOSED_DAY_NEGATION_RE = /\b(?:not|no|never|impossible|can'?t|cannot|won'?t|don'?t|doesn'?t|isn'?t|aren'?t|bad|unavailable|busy|cancel|skip|instead)\b/i;
 const SCHEDULING_CONTEXT_RE = /\b(?:tech(?:nician)?\s+(?:in|out|over|coming|there)|come\s+(?:out|by|over)|get\s+(?:it|you|that|someone|him|her)\s+(?:done|out|in|taken|treated|scheduled|booked)|(?:schedul|book|appoint|visit|treat|spray|servic)\w*|(?:stop|swing|drop|pop)\s+by|head\s+out|send\s+(?:a|our|some|him|her)|(?:put|punch|fit|squeeze)\s+you\s+(?:in|on|down)|see\s+you|how\s+(?:does|about)\s+(?:today|tonight|tomorrow|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d)|do\s+(?:it|that|the\s+(?:treatment|service|job)))\b/i;
 const PAST_OBSERVATION_RE = /\b(?:saw|noticed|found|spotted|started|began|happened|sprayed|moved\s+in|bought)\b/i;
+const OFFICE_HOURS_RE = /\b(?:office|store|shop|business|building|branch)\s+(?:closes?|closed|opens?|opened|hours?)\b/i;
+const LATER_WITHDRAWAL_RE = /\b(?:cancel(?:l?ed|l?ing)?|never\s*mind|forget\s+(?:it|about\s+it)|hold\s+off|don'?t\s+(?:book|schedule|send|come|put\s+us\s+down)|do\s+not\s+(?:book|schedule|send|come|put\s+us\s+down)|call\s+(?:you\s+)?back|let\s+me\s+(?:check|talk|think|ask)|need\s+to\s+(?:check|talk|think|ask)|reschedul(?:e|ed|ing)|move\s+(?:it|the\s+(?:appointment|visit|time|date))|push\s+(?:it|the\s+(?:appointment|visit|time|date)))\b/i;
 const NEAREST_LEAD = /^\s*(?:this coming|this|coming)\s+/i;
 
-const HOUR_WORDS = {
-  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
-  seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
-};
+const HOUR_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 const HOUR_WORD_ALT = Object.keys(HOUR_WORDS).join('|');
 const STRIP_NON_HOUR_RES = [
   /\$\s*\d+(?:,\d{3})*(?:\.\d{1,2})?|\b\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:dollars?|bucks)\b/gi,
@@ -38,6 +26,7 @@ const DISQUALIFIED_CLOCK_RE = new RegExp(`\\b(?:by|before|after|until|til|around
 const EXPLICIT_HOUR_RE = new RegExp(`\\b(\\d{1,2}|${HOUR_WORD_ALT})(?::(\\d{2}))?(?:\\s*o['’]?clock)?\\s*(?:(am|pm)|(?:in\\s+the\\s+|this\\s+)(morning|afternoon|evening))\\b`, 'gi');
 const BARE_NUM_CLOCK_RE = /(?:^|[\s,;(])(?:(?:at|for)\s+)?(\d{1,2})(?::(\d{2}))?(?:\s*o['’]?clock)?(?=[\s,.?!;)]|$)/gi;
 const BARE_WORD_CLOCK_RE = new RegExp(`\\b(?:(?:at|for)\\s+(${HOUR_WORD_ALT})\\b|(${HOUR_WORD_ALT})\\s*o['’]?clock\\b)`, 'gi');
+const LATER_BARE_HOUR_RE = new RegExp(`\\b(?:(?:make\\s+it|to|do|try|how\\s+about|what\\s+about|instead\\s+of)\\s+(1[0-2]|[1-9]|${HOUR_WORD_ALT})\\b|(1[0-2]|[1-9]|${HOUR_WORD_ALT})\\s+(?:instead|works|please)\\b)`, 'gi');
 
 function sentenceAt(raw, idx) {
   const before = raw.slice(0, idx);
@@ -59,23 +48,21 @@ function dayRulesFor(nearestDate) {
   ];
 }
 
-function classifyDaySentence(resolved, sent, slotHour24, tools) {
+function classifyDaySentence(resolved, sent) {
   if (resolved === 'ambiguous_date') return { date: resolved, schedulable: false };
   if (CLOSED_DAY_NEGATION_RE.test(sent)) return { date: 'negated_date', schedulable: false };
-  if (PAST_OBSERVATION_RE.test(sent)) return { date: resolved, schedulable: false };
-  const hasSlotHour = slotHour24 != null && tools && turnHourMatches({ raw: sent }, slotHour24, tools);
-  const schedulable = SCHEDULING_CONTEXT_RE.test(sent) || hasSlotHour;
-  return { date: resolved, schedulable };
+  if (PAST_OBSERVATION_RE.test(sent) || OFFICE_HOURS_RE.test(sent)) return { date: resolved, schedulable: false };
+  return { date: resolved, schedulable: SCHEDULING_CONTEXT_RE.test(sent) };
 }
 
-function resolvedDayMentionsInTurn(raw, started, nearestDate, slotHour24, tools) {
+function resolvedDayMentionsInTurn(raw, started, nearestDate) {
   const found = [];
   const orig = String(raw || '');
   let text = orig;
   for (const [re, resolver] of dayRulesFor(nearestDate)) {
     text = text.replace(re, (m, off) => {
       const resolved = resolver(m, started);
-      if (resolved) found.push(classifyDaySentence(resolved, sentenceAt(orig, off), slotHour24, tools));
+      if (resolved) found.push(classifyDaySentence(resolved, sentenceAt(orig, off)));
       return ' '.repeat(m.length);
     });
   }
@@ -86,10 +73,9 @@ function acceptedSlotDateGrounded(ctx, commitTurnIdx, tools) {
   const { nearestDate, wordsStateSlot } = tools;
   if (ctx.relative) {
     if (typeof ctx.words?.hour !== 'string') return 'agreed_slot_words_missing';
-    if (!wordsStateSlot(ctx.words, ctx.slot, ctx.started, null, true, ctx.relativeQuotes)) return 'agreed_slot_words_mismatch';
-    return hasLaterSlotConflict(ctx, commitTurnIdx, tools);
+    return wordsStateSlot(ctx.words, ctx.slot, ctx.started, null, true, ctx.relativeQuotes) ? null : 'agreed_slot_words_mismatch';
   }
-  const perTurn = ctx.turns.map((t) => resolvedDayMentionsInTurn(t.raw, ctx.started, nearestDate, ctx.slot.hour24, tools));
+  const perTurn = ctx.turns.map((t) => resolvedDayMentionsInTurn(t.raw, ctx.started, nearestDate));
   const matchedIdx = perTurn.slice(0, commitTurnIdx + 1)
     .reduce((acc, list, i) => (list.some((x) => x.schedulable && x.date === ctx.slot.date) ? i : acc), -1);
   if (matchedIdx < 0) return 'date_ungrounded';
@@ -97,13 +83,12 @@ function acceptedSlotDateGrounded(ctx, commitTurnIdx, tools) {
 }
 
 function hasLaterSlotConflict(ctx, commitTurnIdx, tools) {
-  const laterTurns = ctx.turns.slice(commitTurnIdx + 1);
-  if (!laterTurns.length) return null;
-  for (const t of laterTurns) {
-    const days = resolvedDayMentionsInTurn(t.raw, ctx.started, tools.nearestDate, ctx.slot.hour24, tools);
+  for (const t of ctx.turns.slice(commitTurnIdx + 1)) {
+    const days = resolvedDayMentionsInTurn(t.raw, ctx.started, tools.nearestDate);
     if (days.some((x) => x.date !== ctx.slot.date)) return 'conflicting_later_date';
-    const hrs = clockHourReadingsInTurn(t.raw, tools);
+    const hrs = clockHourReadingsInTurn(t.raw, tools, true);
     if (hrs.some((r) => r.offHour || r.hour24 !== ctx.slot.hour24)) return 'conflicting_later_hour';
+    if (LATER_WITHDRAWAL_RE.test(t.raw)) return 'booking_withdrawn';
   }
   return null;
 }
@@ -121,7 +106,7 @@ function hasOffHourMinutePhrase(text, { slotTokens, hourHasMinutes }) {
     && hourHasMinutes(toks, [i, i + 1]));
 }
 
-function clockHourReadingsInTurn(raw, tools) {
+function clockHourReadingsInTurn(raw, tools, includeLaterBare = false) {
   const { joinMeridiem, businessHour } = tools;
   let text = joinMeridiem(String(raw || ''));
   for (const re of STRIP_NON_HOUR_RES) text = text.replace(re, ' ');
@@ -145,26 +130,23 @@ function clockHourReadingsInTurn(raw, tools) {
     readings.push({ hour24: businessHour(n), offHour: false });
     return ' ';
   });
-  text.replace(BARE_WORD_CLOCK_RE, (_, w1, w2) => {
+  text = text.replace(BARE_WORD_CLOCK_RE, (_, w1, w2) => {
     readings.push({ hour24: businessHour(HOUR_WORDS[(w1 || w2).toLowerCase()]), offHour: false });
     return ' ';
   });
+  if (includeLaterBare) {
+    text.replace(LATER_BARE_HOUR_RE, (_, t1, t2) => {
+      const n = toHourNumber(t1 || t2);
+      if (n) readings.push({ hour24: businessHour(n), offHour: false });
+      return ' ';
+    });
+  }
   return readings;
 }
 
 function turnHourMatches(turn, hour24, tools) {
   const readings = clockHourReadingsInTurn(turn.raw, tools);
-  if (!readings.length || readings.some((r) => r.offHour)) return false;
-  const distinct = new Set(readings.map((r) => r.hour24));
-  return distinct.size === 1 && distinct.has(hour24);
-}
-
-function acceptanceAdjacentToCommit(turns, acceptTurns, commitTurns) {
-  const commitIdxs = new Set(commitTurns.map((t) => turns.indexOf(t)));
-  return acceptTurns.some((t) => {
-    const idx = turns.indexOf(t);
-    return commitIdxs.has(idx - 1) || commitIdxs.has(idx + 1);
-  });
+  return readings.length > 0 && readings.every((r) => !r.offHour && r.hour24 === hour24);
 }
 
 function acceptanceBoundToSlot(turns, acceptTurns, commitTurns, hour24, tools) {
@@ -172,26 +154,18 @@ function acceptanceBoundToSlot(turns, acceptTurns, commitTurns, hour24, tools) {
   return acceptTurns.some((t) => {
     const idx = turns.indexOf(t);
     if (commitIdxs.has(idx - 1)) return true;
-    if (commitIdxs.has(idx + 1)) {
-      const prior = turns[idx - 1];
-      return turnHourMatches(t, hour24, tools) || (prior && prior.agent && turnHourMatches(prior, hour24, tools));
-    }
-    return false;
+    if (!commitIdxs.has(idx + 1)) return false;
+    const prior = turns[idx - 1];
+    return turnHourMatches(t, hour24, tools) || (prior && prior.agent && turnHourMatches(prior, hour24, tools));
   });
 }
 
-function acceptedSlotHourGrounded(ctx, commitTurns, acceptTurns, commitTurnIndex, tools) {
-  if (!acceptanceAdjacentToCommit(ctx.turns, acceptTurns, commitTurns)) return 'caller_acceptance_not_of_the_slot';
+function acceptedSlotHourGrounded(ctx, commitTurns, acceptTurns, tools) {
   const readings = [...new Set([...commitTurns, ...acceptTurns])].flatMap((t) => clockHourReadingsInTurn(t.raw, tools));
-  if (readings.some((r) => r.offHour)) return 'hour_ungrounded';
-  const distinct = new Set(readings.map((r) => r.hour24));
-  if (distinct.size !== 1 || !distinct.has(ctx.slot.hour24)) return 'hour_ungrounded';
-  if (!acceptanceBoundToSlot(ctx.turns, acceptTurns, commitTurns, ctx.slot.hour24, tools)) {
-    return 'caller_acceptance_not_of_the_slot';
-  }
-  const laterReadings = ctx.turns.slice(commitTurnIndex + 1).flatMap((t) => clockHourReadingsInTurn(t.raw, tools));
-  if (laterReadings.some((r) => r.offHour || r.hour24 !== ctx.slot.hour24)) return 'conflicting_later_hour';
-  return null;
+  if (!readings.length || readings.some((r) => r.offHour || r.hour24 !== ctx.slot.hour24)) return 'hour_ungrounded';
+  return acceptanceBoundToSlot(ctx.turns, acceptTurns, commitTurns, ctx.slot.hour24, tools)
+    ? null
+    : 'caller_acceptance_not_of_the_slot';
 }
 
 module.exports = { acceptedSlotDateGrounded, acceptedSlotHourGrounded, hasLaterSlotConflict };
