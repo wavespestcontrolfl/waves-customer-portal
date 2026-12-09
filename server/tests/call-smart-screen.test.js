@@ -130,6 +130,27 @@ describe('liveNonFixedVoipCheck (800ms hard fail-open + late cache write)', () =
     expect(cacheSpy).toHaveBeenCalledWith('+19415550103', 'nonFixedVoip');
   });
 
+  test('overlapping calls for the same number share one in-flight lookup and fail open without double-billing', async () => {
+    let resolveLookup;
+    const lookupSpy = jest.spyOn(lineTypeValidator, 'lookupLineType').mockImplementation(
+      () => new Promise((resolve) => { resolveLookup = resolve; }),
+    );
+    jest.spyOn(lineTypeValidator, 'cacheLineType').mockResolvedValue();
+
+    const first = liveNonFixedVoipCheck('+19415550105', { timeoutMs: 200 });
+    const second = liveNonFixedVoipCheck('+19415550105', { timeoutMs: 200 });
+    await expect(second).resolves.toBe(false);
+    expect(lookupSpy).toHaveBeenCalledTimes(1);
+
+    resolveLookup('nonFixedVoip');
+    await expect(first).resolves.toBe(true);
+
+    // After completion, the in-flight claim is released cleanly.
+    lookupSpy.mockResolvedValueOnce('mobile');
+    await expect(liveNonFixedVoipCheck('+19415550105', { timeoutMs: 200 })).resolves.toBe(false);
+    expect(lookupSpy).toHaveBeenCalledTimes(2);
+  });
+
   test('lookup exception fails open and logs no phone number', async () => {
     jest.spyOn(lineTypeValidator, 'lookupLineType')
       .mockRejectedValue(Object.assign(new Error('Twilio failed for +19415550104'), { code: 'ETIMEDOUT' }));

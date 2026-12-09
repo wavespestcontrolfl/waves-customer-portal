@@ -296,11 +296,18 @@ describe('screenCandidate (who the screen may challenge)', () => {
         .resolves.toEqual({ knownCaller: false, allUnknownTrigger: false, smartTrigger: true, smartReason: 'live_voip' });
     });
 
-    test('voipLookup gate alone without smartSignals does not run smart screen or live lookup', async () => {
+    test('voipLookup gate alone without smartSignals does not run smart screen or live lookup; trialOn suppresses paid Lookup', async () => {
       smartGatesOn(['callPreconnectScreen', 'callScreenVoipLookup']);
       const evalSpy = jest.spyOn(smartScreen, 'evaluateSmartScreen');
       await expect(screenCandidate('+19415550188', A)).resolves.toEqual({ knownCaller: false, allUnknownTrigger: false });
       expect(evalSpy).not.toHaveBeenCalled();
+
+      smartGatesOn(['callPreconnectScreen', 'callScreenAllUnknown', 'callScreenSmartSignals', 'callScreenVoipLookup']);
+      slotRows([]);
+      evalSpy.mockResolvedValue({ bypassed: false, hit: false, reason: null });
+      jest.spyOn(allUnknown, 'screenAllUnknownHit').mockResolvedValue(true);
+      await expect(screenCandidate('+19415550188', A)).resolves.toEqual({ knownCaller: false, allUnknownTrigger: true });
+      expect(evalSpy).toHaveBeenCalledWith(expect.objectContaining({ voipLookupOn: false }));
     });
 
     test('redelivery on STIR-A skips smart reads; redelivery on STIR-B runs bypassOnly without live VoIP lookup', async () => {

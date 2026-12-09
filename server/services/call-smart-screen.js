@@ -52,7 +52,9 @@ const UNDELIVERED_SMS_DAYS = 90;
 const STAFF_SMS_REPLY_DAYS = 180;
 const VOIP_LOOKUP_TIMEOUT_MS = 800;
 const TERMINAL_CALL_STATUSES = Object.freeze(['completed', 'no-answer', 'canceled', 'busy', 'failed']);
-const NON_SENT_SMS_STATUSES = Object.freeze(['failed', 'undelivered', 'canceled', 'cancelled', 'scheduled', 'sending']);
+const CONFIRMED_SENT_SMS_STATUSES = Object.freeze(['sent', 'delivered']);
+const RELAY_SESSION_KEY_SQL = "NOT EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) AS k WHERE k LIKE 'relay\\_%')";
+const inFlightVoipLookups = new Set();
 
 function googleAskMapsAllowlistKeys(env = process.env) {
   const raw = String(env.GOOGLE_ASK_MAPS_ALLOWLIST_NUMBERS || '').trim();
@@ -86,11 +88,10 @@ function toCacheE164(from, key) {
   return lineTypeValidator._internals.normalizeE164(from);
 }
 
-// Inbound text from caller + real staff outbound reply (admin_user_id or manual)
-// that actually sent (never canceled/scheduled/failed, never auto_reply/missed_call_text_back).
+// Inbound text from caller + confirmed sent/delivered staff outbound reply
+// on the SAME Waves line after the inbound text (never auto_reply or queued/null).
 function staffRepliedSmsRows(key) {
   const l10 = key.slice(-10);
-  const nonSentPlaceholders = NON_SENT_SMS_STATUSES.map(() => '?').join(', ');
   return db('sms_log as inb')
     .select(db.raw('1'))
     .where('inb.direction', 'inbound')
@@ -101,16 +102,18 @@ function staffRepliedSmsRows(key) {
       this.select(db.raw('1'))
         .from('sms_log as outb')
         .where('outb.direction', 'outbound')
+        .whereRaw('outb.created_at >= inb.created_at')
         .whereRaw('outb.created_at >= NOW() - make_interval(days => ?)', [STAFF_SMS_REPLY_DAYS])
         .whereRaw(`${phoneKeySql('outb.to_phone')} = ?`, [key])
+        .whereRaw(`${phoneKeySql('outb.from_phone')} = ${phoneKeySql('inb.to_phone')}`)
         .where((staff) => staff.whereNotNull('outb.admin_user_id').orWhere('outb.message_type', 'manual'))
         .whereRaw("COALESCE(outb.message_type, '') <> 'internal_alert'")
-        .whereRaw(`COALESCE(outb.status, '') NOT IN (${nonSentPlaceholders})`, NON_SENT_SMS_STATUSES);
+        .whereIn('outb.status', CONFIRMED_SENT_SMS_STATUSES);
     });
 }
 
 // Base query for prior terminal unknown inbound silent hang-ups (no staff answer,
-// no AI handling, never passed press-1, <=3s recording and no real transcript words).
+// no Sandy/AI session, never passed press-1, <=3s recording and no real transcript words).
 function silentInboundCallQuery(days, excludeCallSid = null) {
   const statusPlaceholders = TERMINAL_CALL_STATUSES.map(() => '?').join(', ');
   const aiPlaceholders = AI_OUTCOMES.map(() => '?').join(', ');
@@ -124,6 +127,7 @@ function silentInboundCallQuery(days, excludeCallSid = null) {
     )
     .whereRaw(`${ACCEPTED_AT_SQL} IS NULL`)
     .whereRaw(`COALESCE(call_outcome, '') NOT IN (${aiPlaceholders})`, AI_OUTCOMES)
+    .whereRaw(RELAY_SESSION_KEY_SQL)
     .whereRaw("COALESCE(metadata->>'preconnect_screen', '') <> 'passed'")
     .whereRaw('COALESCE(recording_duration_seconds, 0) <= 3')
     .whereRaw(
@@ -240,7 +244,8 @@ const TIMEOUT_SENTINEL = Symbol('voip_lookup_timeout');
 // Even when the call fails open at 800ms, a late resolution still populates the
 // 180-day phone_line_types cache so the number is never billed twice.
 async function liveNonFixedVoipCheck(e164, { timeoutMs = VOIP_LOOKUP_TIMEOUT_MS } = {}) {
-  if (!e164) return false;
+  if (!e164 || inFlightVoipLookups.has(e164)) return false;
+  inFlightVoipLookups.add(e164);
   let timer;
   const lookupPromise = Promise.resolve()
     .then(() => lineTypeValidator.lookupLineType(e164))
@@ -253,6 +258,9 @@ async function liveNonFixedVoipCheck(e164, { timeoutMs = VOIP_LOOKUP_TIMEOUT_MS 
     .catch((err) => {
       logger.warn(`[preconnect-screen] live VoIP lookup error (failing open): ${err?.code || err?.name || 'error'}`);
       return null;
+    })
+    .finally(() => {
+      inFlightVoipLookups.delete(e164);
     });
   const timeoutPromise = new Promise((resolve) => {
     timer = setTimeout(() => resolve(TIMEOUT_SENTINEL), timeoutMs);

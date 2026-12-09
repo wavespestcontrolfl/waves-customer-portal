@@ -935,7 +935,7 @@ async function screenCandidate(from, stirVerstat, opts = {}) {
   if (smartOn) {
     const smart = await callSmartScreen.evaluateSmartScreen({
       from, to: opts.to, callSid: opts.callSid, attestationB,
-      voipLookupOn: voipLookupOn && !redelivery, bypassOnly: redelivery,
+      voipLookupOn: voipLookupOn && !redelivery && !trialOn, bypassOnly: redelivery,
     });
     const outcome = smartCandidateResult(smart);
     if (outcome) return outcome;

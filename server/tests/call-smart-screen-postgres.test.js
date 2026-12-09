@@ -109,22 +109,26 @@ jest.setTimeout(30000);
       .resolves.toEqual({ bypassed: false, hit: false, reason: null });
   });
 
-  test('staff-replied inbound SMS thread bypasses, while automated auto_reply or canceled replies do NOT bypass', async () => {
+  test('staff-replied inbound SMS thread bypasses only on same Waves line, after inbound, with sent/delivered status', async () => {
     const caller = '+19415550120';
     // Seed a repeat silent history so we can tell bypass vs screen immediately.
     await insertCall({ from_phone: caller, created_at: daysAgo(1) });
     await insertCall({ from_phone: caller, created_at: daysAgo(3) });
-    await insertSms({ direction: 'inbound', from_phone: caller, to_phone: LINE_A, message_type: 'inbound', status: 'received' });
+    await insertSms({ direction: 'inbound', from_phone: caller, to_phone: LINE_A, message_type: 'inbound', status: 'received', created_at: daysAgo(4) });
 
-    // Automated auto_reply does NOT bypass.
-    await insertSms({ direction: 'outbound', to_phone: caller, message_type: 'auto_reply', admin_user_id: null, status: 'delivered' });
-    // Canceled manual reply does NOT bypass.
-    await insertSms({ direction: 'outbound', to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'canceled' });
+    // Automated auto_reply, queued/null/canceled replies, older replies before inbound,
+    // and replies on a DIFFERENT Waves line do NOT bypass.
+    await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'auto_reply', admin_user_id: null, status: 'delivered', created_at: daysAgo(3) });
+    await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'canceled', created_at: daysAgo(3) });
+    await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'queued', created_at: daysAgo(3) });
+    await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: null, created_at: daysAgo(3) });
+    await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'delivered', created_at: daysAgo(10) });
+    await insertSms({ direction: 'outbound', from_phone: LINE_B, to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'delivered', created_at: daysAgo(3) });
     await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
       .resolves.toEqual({ bypassed: false, hit: true, reason: 'repeat_silent' });
 
-    // Real sent manual staff reply DOES bypass.
-    await insertSms({ direction: 'outbound', to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'sent' });
+    // Real sent manual staff reply on the SAME Waves line AFTER the inbound text DOES bypass.
+    await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'sent', created_at: daysAgo(2) });
     await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
       .resolves.toEqual({ bypassed: true, hit: false, reason: null });
   });
@@ -142,9 +146,10 @@ jest.setTimeout(30000);
     await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
       .resolves.toEqual({ bypassed: false, hit: false, reason: null });
 
-    // A second peer whose call is still ringing or passed press-1 does NOT count.
+    // A second peer whose call is still ringing, passed press-1, or had a Sandy relay session does NOT count.
     await insertCall({ from_phone: '+19415550103', status: 'ringing', created_at: daysAgo(1) });
     await insertCall({ from_phone: '+19415550104', metadata: { preconnect_screen: 'passed' }, created_at: daysAgo(1) });
+    await insertCall({ from_phone: '+19415550106', metadata: { relay_handoff: { intent: 'quote' } }, created_at: daysAgo(1) });
     await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
       .resolves.toEqual({ bypassed: false, hit: false, reason: null });
 
