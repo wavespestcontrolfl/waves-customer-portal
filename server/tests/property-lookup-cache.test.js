@@ -18,6 +18,7 @@ const {
   attachFloodZoneToCachedLookup,
   attachWaterGisToCachedLookup,
   getCachedLookup,
+  getStoredPropertyDimensions,
   getVerifiedOverrides,
   markLookupAttempt,
   saveLookup,
@@ -754,5 +755,35 @@ describe('sweepStalePendingAttempts', () => {
   test('propagates db failure to the caller (the cron logs it)', async () => {
     mockDbHandler = () => { throw new Error('db down'); };
     await expect(sweepStalePendingAttempts()).rejects.toThrow('db down');
+  });
+});
+
+describe('getStoredPropertyDimensions', () => {
+  const safeRow = {
+    enriched_snapshot: { homeSqFt: 2800, lotSqFt: 9500, footprintSqFt: 1900 },
+    property_record: { squareFootage: 2800, lotSize: 9500, propertyType: 'Single Family', _source: 'county' },
+    verified_overrides: { squareFootage: { value: 3100 } },
+  };
+
+  test('returns verified overrides + county snapshot when cache is enabled', async () => {
+    mockDbHandler = () => fakeTable({ row: safeRow });
+    await expect(getStoredPropertyDimensions('100 Oak St, Bradenton, FL 34210')).resolves.toEqual({
+      homeSqFt: 3100,
+      lotSqFt: 9500,
+      footprintSqFt: 1900,
+    });
+  });
+
+  test('honors PROPERTY_LOOKUP_CACHE_DISABLED by ignoring enriched_snapshot while keeping verified_overrides', async () => {
+    process.env.PROPERTY_LOOKUP_CACHE_DISABLED = 'true';
+    mockDbHandler = () => fakeTable({ row: safeRow });
+    await expect(getStoredPropertyDimensions('100 Oak St, Bradenton, FL 34210')).resolves.toEqual({
+      homeSqFt: 3100,
+      lotSqFt: null,
+      footprintSqFt: null,
+    });
+
+    mockDbHandler = () => fakeTable({ row: { ...safeRow, verified_overrides: null } });
+    await expect(getStoredPropertyDimensions('100 Oak St, Bradenton, FL 34210')).resolves.toBeNull();
   });
 });

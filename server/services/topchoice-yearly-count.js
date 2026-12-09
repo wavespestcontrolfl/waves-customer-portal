@@ -15,7 +15,7 @@ const logger = require('./logger');
 const { savepointRead } = require('../utils/savepoint-read');
 const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 
-const TOPCHOICE_NAME_PATTERN = '^\\s*top\\s*choice\\M';
+const TOPCHOICE_NAME_PATTERN = '\\ytop\\s*choice\\y';
 const TOPCHOICE_EPA_REG = '432-1217';
 const TOPCHOICE_EPA_PATTERN = '(^|[^0-9])432-1217([^0-9]|$)';
 

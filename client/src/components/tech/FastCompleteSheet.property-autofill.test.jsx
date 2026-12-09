@@ -297,6 +297,51 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
       />,
     );
     expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('0.2');
+    cleanup();
+
+    // Tick autofill on small/intermediate lawns MUST floor from treated area (never exceed 1.0 fl oz / 1,000 sq ft).
+    const tickSvc = {
+      id: 'svc-tick-small', customerName: 'Pat Jones', serviceType: 'Tick Yard Treatment', serviceKey: 'tick_control',
+      reportFlow: true, laneFlow: true, laneKey: 'tick', typedFlow: false, status: 'confirmed',
+    };
+    const tickDefaults = {
+      programKey: 'pest',
+      matchedVisit: { visit: 4, reason: 'tick_service' },
+      source: 'protocol_visit',
+      products: [{ id: 'cc', name: 'LESCO Crosscheck Plus', completionApplicationMethod: 'broadcast_spray' }],
+    };
+    render(
+      <FastCompleteSheet
+        service={tickSvc}
+        request={mockSheetRequest({
+          service: tickSvc,
+          lane: 'tick',
+          eligible: false,
+          defaultProducts: tickDefaults,
+          dosageHints: { lawnSqft: 100, lawnSqftEstimated: false },
+        })}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    expect((await screen.findByLabelText('LESCO Crosscheck Plus')).value).toBe('0.1');
+    cleanup();
+
+    render(
+      <FastCompleteSheet
+        service={tickSvc}
+        request={mockSheetRequest({
+          service: tickSvc,
+          lane: 'tick',
+          eligible: false,
+          defaultProducts: tickDefaults,
+          dosageHints: { lawnSqft: 750, lawnSqftEstimated: false },
+        })}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    expect((await screen.findByLabelText('LESCO Crosscheck Plus')).value).toBe('0.7');
   });
 
   test('Termite bait station cartridges NEVER auto-fill even when propertySizedAutofill is ON', async () => {

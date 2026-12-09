@@ -874,9 +874,9 @@ function useProductRows(ctx, serviceType, lane = null) {
     setRows((prev) => prev.filter((row) => row.productId !== productId));
     setEditingId(null);
   }, []);
-  // A rate typed for one spray method doesn't carry to another.
+  // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
   const clearFollowingRates = useCallback(() => {
-    setRows((prev) => prev.map((row) => (followsVisitMethod(row) ? { ...row, rateInput: null } : row)));
+    setRows((prev) => prev.map((row) => (followsVisitMethod(row) && !row.rateAutoSized ? { ...row, rateInput: null } : row)));
   }, []);
   // A voice fill: rows it adds (without opening their editors) and the patches
   // it makes to rows already there; a product already on the sheet is not added twice.

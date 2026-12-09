@@ -367,7 +367,8 @@ function isCountySnapshotSafe(snap, record) {
 function extractStoredDimensions(row) {
   if (!row) return null;
   const overrides = row.verified_overrides || {};
-  const safe = isCountySnapshotSafe(row.enriched_snapshot, row.property_record) ? row.enriched_snapshot : {};
+  const allowSnapshot = !isCacheDisabled() && isCountySnapshotSafe(row.enriched_snapshot, row.property_record);
+  const safe = allowSnapshot ? row.enriched_snapshot : {};
   const homeSqFt = positiveDim(overrides.squareFootage?.value, safe.homeSqFt, safe.livingAreaSqFt);
   const lotSqFt = positiveDim(overrides.lotSize?.value, safe.lotSqFt, safe.lotSizeSqFt);
   const footprintSqFt = positiveDim(safe.footprintSqFt, safe.footprint);

@@ -32,7 +32,7 @@ const HOUSE_MIX_SPECS = [
   { key: 'surfactant', match: /^lesco\s*90\s*\/?\s*10\b/i },
 ];
 
-const TOPCHOICE_NAME_RE = /^\s*top\s*choice\b/i;
+const TOPCHOICE_NAME_RE = /\btop\s*choice\b/i;
 const TOPCHOICE_EPA_RE = /(?:^|[^0-9])432-1217(?:[^0-9]|$)/;
 
 const HOUSE_FOUR_GAL = [
@@ -56,17 +56,34 @@ function mosquitoSuggestedDose(name, dosageHints) {
   return null;
 }
 
-function fireAntSuggestedDose(name, dosageHints) {
+function fireAntSuggestedDose(row, dosageHints) {
   const sqft = Number(dosageHints?.lawnSqft);
-  if (!(sqft > 0) || !/topchoice/i.test(name)) return null;
+  if (!(sqft > 0) || !isTopchoiceProduct(row)) return null;
   const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
   const amount = Math.max(0.5, round1((sqft / 1000) * 2));
   return { amount: fmtNum(amount), unit: 'lb', label: `2 lb/1k · ${fmtSqft(sqft)}${est}` };
 }
 
-function fireAntAutofillDose(name, dosageHints) {
+function mosquitoAutofillDose(name, dosageHints) {
+  const sqft = Number(dosageHints?.mosquitoAreaSqft);
+  if (!(sqft > 0)) return null;
+  const gal = roundQuarter(sqft / 1500);
+  const est = dosageHints?.mosquitoAreaEstimated ? ' (Estimated)' : '';
+  const suffix = `~${gal} gal · ${fmtSqft(sqft)}${est}`;
+  if (/suspend\s*polyzone/i.test(name)) {
+    const amount = Math.floor(((sqft / 1500) * 1.1) * 10 + 1e-9) / 10;
+    return amount > 0 ? { amount: String(amount), unit: 'fl_oz', label: suffix } : null;
+  }
+  if (/tekko\s*pro/i.test(name)) {
+    const amount = Math.floor(((sqft / 1500) * 1.0) * 10 + 1e-9) / 10;
+    return amount > 0 ? { amount: String(amount), unit: 'fl_oz', label: suffix } : null;
+  }
+  return null;
+}
+
+function fireAntAutofillDose(row, dosageHints) {
   const sqft = Number(dosageHints?.lawnSqft);
-  if (!(sqft > 0) || !/topchoice/i.test(name)) return null;
+  if (!(sqft > 0) || !isTopchoiceProduct(row)) return null;
   const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
   // Floor to 0.1 lb with no minimum bump so autofill never exceeds 2 lb / 1,000 sq ft on small areas.
   const amount = Math.floor(((sqft / 1000) * 2) * 10 + 1e-9) / 10;
@@ -86,14 +103,25 @@ function tickSuggestedDose(name, dosageHints) {
   return null;
 }
 
-function fireAntDoseFor(row, name, { dosageHints, topchoiceYearly, propertySizedAutofill }) {
-  if (isTopchoiceProduct(row)) {
-    if (propertySizedAutofill && topchoiceYearly?.eligible !== true) return null;
-    if (topchoiceYearly && topchoiceYearly.eligible === false) return null;
-  }
+function tickAutofillDose(name, dosageHints) {
+  const sqft = Number(dosageHints?.lawnSqft);
+  if (!(sqft > 0) || !/cross-?check\s*plus|tekko\s*pro/i.test(name)) return null;
+  // Floor to 0.1 fl oz from treated area directly (never rounding up to 0.5 gal on small lawns)
+  // so Crosscheck Plus / Tekko Pro never exceed 1.0 fl oz / 1,000 sq ft.
+  const amount = Math.floor(((sqft / 1000) * 1.0) * 10 + 1e-9) / 10;
+  if (!(amount > 0)) return null;
+  const gal = roundQuarter(sqft / 1000);
+  const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
+  return { amount: String(amount), unit: 'fl_oz', label: `~${gal} gal · ${fmtSqft(sqft)}${est}` };
+}
+
+function fireAntDoseFor(row, { dosageHints, topchoiceYearly, propertySizedAutofill }) {
+  if (!isTopchoiceProduct(row)) return null;
+  if (propertySizedAutofill && topchoiceYearly?.eligible !== true) return null;
+  if (topchoiceYearly && topchoiceYearly.eligible === false) return null;
   return propertySizedAutofill
-    ? fireAntAutofillDose(name, dosageHints)
-    : fireAntSuggestedDose(name, dosageHints);
+    ? fireAntAutofillDose(row, dosageHints)
+    : fireAntSuggestedDose(row, dosageHints);
 }
 
 export function suggestedSpecialtyDose(row, {
@@ -101,11 +129,15 @@ export function suggestedSpecialtyDose(row, {
 } = {}) {
   const name = String(row?.name || '').trim();
   if (!name || !dosageHints) return null;
-  if (programKey === 'mosquito') return mosquitoSuggestedDose(name, dosageHints);
-  if (programKey === 'pest' && visitReason === 'fire_ant_service') {
-    return fireAntDoseFor(row, name, { dosageHints, topchoiceYearly, propertySizedAutofill });
+  if (programKey === 'mosquito') {
+    return propertySizedAutofill ? mosquitoAutofillDose(name, dosageHints) : mosquitoSuggestedDose(name, dosageHints);
   }
-  if (programKey === 'pest' && visitReason === 'tick_service') return tickSuggestedDose(name, dosageHints);
+  if (programKey === 'pest' && visitReason === 'fire_ant_service') {
+    return fireAntDoseFor(row, { dosageHints, topchoiceYearly, propertySizedAutofill });
+  }
+  if (programKey === 'pest' && visitReason === 'tick_service') {
+    return propertySizedAutofill ? tickAutofillDose(name, dosageHints) : tickSuggestedDose(name, dosageHints);
+  }
   return null;
 }
 
