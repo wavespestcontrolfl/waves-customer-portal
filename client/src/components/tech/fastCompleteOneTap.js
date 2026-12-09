@@ -17,18 +17,24 @@ function ratePayloadOf(resolved) {
 }
 
 export function initialReportFormFromUndo(service, defaultCustomerHome) {
-  const draft = service?.restoredFromUndo || null;
-  const note = String(draft?.autoReportContext?.rawNote ?? draft?.technicianNotes ?? '');
-  const tips = draft?.techTips || null;
-  const tipId = Array.isArray(tips?.tipIds) && tips.tipIds.length ? String(tips.tipIds[0]) : '';
-  const customTip = typeof tips?.customTip === 'string' ? tips.customTip : '';
-  return {
-    note,
-    customerHome: draft?.customerInteraction || service?.initialCustomerHome || defaultCustomerHome,
-    tipId,
-    customTip,
+  const base = {
+    note: '',
+    customerHome: (service && service.initialCustomerHome) || defaultCustomerHome,
+    tipId: '',
+    customTip: '',
     promiseMarks: {},
     blogPost: null,
+  };
+  const draft = service && service.restoredFromUndo;
+  if (!draft) return base;
+  const ctx = draft.autoReportContext || {};
+  const tips = draft.techTips || {};
+  return {
+    ...base,
+    note: String(ctx.rawNote != null ? ctx.rawNote : (draft.technicianNotes || '')),
+    customerHome: draft.customerInteraction || base.customerHome,
+    tipId: Array.isArray(tips.tipIds) && tips.tipIds[0] ? String(tips.tipIds[0]) : '',
+    customTip: typeof tips.customTip === 'string' ? tips.customTip : '',
   };
 }
 

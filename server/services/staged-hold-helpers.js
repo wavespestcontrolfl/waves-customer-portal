@@ -130,36 +130,33 @@ async function persistFrozenCommitBody({ knex, row, payload, preparedBody, nowDa
   return { ok: true, body: preparedBody };
 }
 
+function formatPrepFailure(prepared) {
+  const src = prepared || {};
+  const rawStatus = Number(src.status);
+  const status = rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 503;
+  return {
+    ok: false,
+    result: {
+      status,
+      body: {
+        error: src.error || 'Could not prepare report for staged closeout.',
+        code: src.code || 'auto_report_failed',
+      },
+    },
+  };
+}
+
 async function resolveCommitBody({ knex, row, payload, actor, nowDate, prepareAutoReportFn }) {
-  if (payload && payload.preparedBody && typeof payload.preparedBody === 'object') {
-    return { ok: true, body: payload.preparedBody };
+  const src = payload || {};
+  if (src.preparedBody && typeof src.preparedBody === 'object') {
+    return { ok: true, body: src.preparedBody };
   }
-  const rawBody = payload && payload.body ? payload.body : {};
+  const rawBody = src.body || {};
   if (rawBody.autoGenerateReport !== true) return { ok: true, body: rawBody };
   const fn = prepareAutoReportFn || defaultPrepareAutoReportFn;
-  const prepared = await fn({
-    knex,
-    scheduledServiceId: row.scheduled_service_id,
-    actor,
-    body: rawBody,
-  });
-  if (!prepared || !prepared.ok) {
-    const rawStatus = Number(prepared && prepared.status);
-    const failStatus = rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 503;
-    return {
-      ok: false,
-      result: {
-        status: failStatus,
-        body: {
-          error: (prepared && prepared.error) || 'Could not prepare report for staged closeout.',
-          code: (prepared && prepared.code) || 'auto_report_failed',
-        },
-      },
-    };
-  }
-  // Freeze the generated body under the active committing lease BEFORE the first
-  // commitFn call so any crash/recovery retry reuses the exact same request hash.
-  return persistFrozenCommitBody({ knex, row, payload, preparedBody: prepared.body, nowDate });
+  const prepared = await fn({ knex, scheduledServiceId: row.scheduled_service_id, actor, body: rawBody });
+  if (!prepared || !prepared.ok) return formatPrepFailure(prepared);
+  return persistFrozenCommitBody({ knex, row, payload: src, preparedBody: prepared.body, nowDate });
 }
 
 module.exports = {
