@@ -122,23 +122,8 @@ async function runSeriesTxWithOwnerRetry(db, txBody, { maxRetries = 2, onOwnerCh
 // label. bora_care is the one funnel key with its OWN exact catalog
 // service_key ('bora_care', 20260808080000_estimate_gap_catalog_rows.js) —
 // an exact key match wins over the coarser category average.
-const BOOKING_FUNNEL_SERVICE_CATALOG_KEYS = {
-  bora_care: 'bora_care',
-  cockroach_control: 'cockroach_control',
-  german_roach: 'german_roach',
-  vehicle_german_roach: 'vehicle_german_roach',
-  flea_tick: 'flea_tick',
-  tick_control: 'tick_control',
-  wdo_inspection: 'wdo_inspection',
-  mud_dauber_removal: 'mud_dauber_removal',
-  rodent_dead_animal_removal: 'rodent_dead_animal_removal',
-  area_addon_web_sweep: 'area_addon_web_sweep',
-  area_addon_fire_ant_yard: 'area_addon_fire_ant_yard',
-  lawn_pest_knockdown: 'lawn_pest_knockdown',
-  rodent_inspection: 'rodent_inspection',
-  mosquito_misting_service: 'mosquito_misting_service',
-  mosquito_misting_refill: 'mosquito_misting_refill',
-};
+const SERVICE_BOOKING_POLICY = require('../services/scheduling/service-booking-policy');
+const BOOKING_FUNNEL_SERVICE_CATALOG_KEYS = { bora_care: 'bora_care', ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_CATALOG_KEYS };
 const BOOKING_FUNNEL_SERVICE_CATEGORIES = {
   pest_control: 'pest_control',
   lawn_care: 'lawn_care',
@@ -147,20 +132,7 @@ const BOOKING_FUNNEL_SERVICE_CATEGORIES = {
   termite: 'termite',
   rodent: 'rodent',
   bora_care: 'termite', // catalog service_key 'bora_care' carries category 'termite'
-  cockroach_control: 'pest_control',
-  german_roach: 'pest_control',
-  vehicle_german_roach: 'pest_control',
-  flea_tick: 'specialty',
-  tick_control: 'specialty',
-  wdo_inspection: 'inspection',
-  mud_dauber_removal: 'specialty',
-  rodent_dead_animal_removal: 'rodent',
-  area_addon_web_sweep: 'pest_control',
-  area_addon_fire_ant_yard: 'lawn_care',
-  lawn_pest_knockdown: 'lawn_care',
-  rodent_inspection: 'rodent',
-  mosquito_misting_service: 'mosquito',
-  mosquito_misting_refill: 'mosquito',
+  ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_CATEGORIES,
 };
 // The service line of a funnel key whose catalog category cannot say it. The /book rodent option
 // saves a general "Rodent Control" visit: the first look at a rodent problem (the booking-link text
@@ -1550,21 +1522,7 @@ const BOOKING_FUNNEL_SERVICE_DURATIONS = {
   termite: 90,
   rodent: 60,
   bora_care: 90,
-  // Safe <=2h unlocked short services (owner calibration 2026-12-08).
-  cockroach_control: 45,
-  german_roach: 45,
-  vehicle_german_roach: 30,
-  flea_tick: 45,
-  tick_control: 45,
-  wdo_inspection: 60,
-  mud_dauber_removal: 30,
-  rodent_dead_animal_removal: 45,
-  area_addon_web_sweep: 30,
-  area_addon_fire_ant_yard: 30,
-  lawn_pest_knockdown: 30,
-  rodent_inspection: 45,
-  mosquito_misting_service: 45,
-  mosquito_misting_refill: 30,
+  ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_DURATIONS,
 };
 // Display-label aliases (the funnel's /confirm sends the label as
 // service_type) — defensive only; the funnel also posts the raw service_id.
@@ -1578,21 +1536,7 @@ const BOOKING_FUNNEL_SERVICE_ALIASES = {
   // Both name generations: pre- and post-2026-08-25 catalog rename.
   'bora-care wood treatment': 'bora_care',
   'bora-care wood treatment service': 'bora_care',
-  'cockroach treatment': 'cockroach_control',
-  'cockroach treatment service': 'cockroach_control',
-  'german roach cleanout service': 'german_roach',
-  'vehicle german roach treatment': 'vehicle_german_roach',
-  'flea & tick treatment service': 'flea_tick',
-  'tick control service': 'tick_control',
-  'wdo inspection service': 'wdo_inspection',
-  'mud dauber nest removal': 'mud_dauber_removal',
-  'dead rodent removal & odor control': 'rodent_dead_animal_removal',
-  'web sweep service': 'area_addon_web_sweep',
-  'fire ant yard treatment': 'area_addon_fire_ant_yard',
-  'lawn pest knockdown service': 'lawn_pest_knockdown',
-  'rodent inspection service': 'rodent_inspection',
-  'mosquito misting service plan': 'mosquito_misting_service',
-  'mosquito misting refill': 'mosquito_misting_refill',
+  ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_ALIASES,
 };
 // Canonical display label per funnel key — the ONLY label shape that ever
 // persists or renders from a client-supplied service value. The raw string
@@ -1607,20 +1551,7 @@ const BOOKING_FUNNEL_SERVICE_LABELS = {
   termite: 'Termite Inspection',
   rodent: 'Rodent Control',
   bora_care: 'Bora-Care Wood Treatment Service',
-  cockroach_control: 'Cockroach Treatment Service',
-  german_roach: 'German Roach Cleanout Service',
-  vehicle_german_roach: 'Vehicle German Roach Treatment',
-  flea_tick: 'Flea & Tick Treatment Service',
-  tick_control: 'Tick Control Service',
-  wdo_inspection: 'WDO Inspection Service',
-  mud_dauber_removal: 'Mud Dauber Nest Removal',
-  rodent_dead_animal_removal: 'Dead Rodent Removal & Odor Control',
-  area_addon_web_sweep: 'Web Sweep Service',
-  area_addon_fire_ant_yard: 'Fire Ant Yard Treatment',
-  lawn_pest_knockdown: 'Lawn Pest Knockdown Service',
-  rodent_inspection: 'Rodent Inspection Service',
-  mosquito_misting_service: 'Mosquito Misting Service Plan',
-  mosquito_misting_refill: 'Mosquito Misting Refill',
+  ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_LABELS,
 };
 // Normalized funnel service key ('' when the value names no funnel service).
 // Own-property checks only: plain-object lookup would let "__proto__" /
@@ -2037,57 +1968,21 @@ function resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates) {
 
 function slotBlockedByServicePolicy({ serviceKey, serviceLabels = [], date, startTime, now }) {
   const keys = normalizeBookingServiceKeys(serviceKey);
-  if (!keys.length && !serviceLabels.length) return false;
-  return !require('../services/scheduling/service-booking-policy')
-    .evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels, date, startTime, now }).ok;
+  return (keys.length || serviceLabels.length)
+    ? !SERVICE_BOOKING_POLICY.evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels, date, startTime, now }).ok
+    : false;
 }
 
 function slotOutsideCustomerPolicy({ startMin, endMin, serviceKey, serviceLabels = [], date, startTime, now }) {
-  return !customerWindowAdmits({ startMin, endMin })
-    || slotBlockedByServicePolicy({ serviceKey, serviceLabels, date, startTime, now });
+  return !customerWindowAdmits({ startMin, endMin }) || slotBlockedByServicePolicy({ serviceKey, serviceLabels, date, startTime, now });
 }
 
 function slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels = [], date, startTime, now }) {
-  if (!selfServeNotice) return false;
-  return violatesSelfServeNotice({ date, startTime }, now)
-    || slotBlockedByServicePolicy({ serviceKey, serviceLabels, date, startTime, now });
-}
-
-function assertSelfBookingServicePolicy({ callbackVisit, serviceKey, resolvedServiceType, date, startTime, duration }) {
-  if (callbackVisit) return;
-  const keys = normalizeBookingServiceKeys(serviceKey);
-  const verdict = require('../services/scheduling/service-booking-policy').evaluateBookingSlotPolicy({
-    serviceKeys: keys, serviceLabels: resolvedServiceType ? [resolvedServiceType] : [],
-    date, startTime, durationMinutes: duration, enforceDurationCutoff: keys.length <= 1,
-  });
-  if (!verdict.ok) {
-    throw Object.assign(new Error(verdict.reason || 'That time slot is not available for this service.'), {
-      statusCode: 409, isOperational: true, code: verdict.code || 'SLOT_UNAVAILABLE',
-    });
-  }
+  return Boolean(selfServeNotice && (violatesSelfServeNotice({ date, startTime }, now) || slotBlockedByServicePolicy({ serviceKey, serviceLabels, date, startTime, now })));
 }
 
 function slotOutsideShiftBounds(day, startMin, endMin) {
   return startMin < day.openMin || endMin > day.closeMin;
-}
-
-async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey }) {
-  if (callbackVisit || !serviceKey || String(serviceKey).includes('+')) return {};
-  const catalogKey = BOOKING_FUNNEL_SERVICE_CATALOG_KEYS[serviceKey];
-  if (!catalogKey) return {};
-  try {
-    const row = await trx('services')
-      .where({ service_key: catalogKey, is_active: true })
-      .whereRaw('is_archived IS NOT TRUE')
-      .first('id', 'service_key');
-    if (!row?.id) return {};
-    const hasSnap = typeof trx.schema?.hasColumn === 'function'
-      ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot')
-      : false;
-    return { service_id: row.id, ...(hasSnap ? { service_key_snapshot: row.service_key } : {}) };
-  } catch {
-    return {};
-  }
 }
 
 function bookingMakeRoomAdmit({
@@ -5196,7 +5091,7 @@ async function createSelfBooking(payload = {}) {
       // boundary whose response was lost still replays as success when the
       // retry crosses it, and the clock is read inside the transaction.
       if (violatesSelfServeNotice({ date: slotDateStr, startTime: slot_start })) throw Object.assign(new Error('That time is too soon to book online — call (941) 297-5749 and our team can get you on the schedule.'), { statusCode: 409, isOperational: true, code: 'SELF_SERVE_NOTICE' });
-      assertSelfBookingServicePolicy({ callbackVisit, serviceKey, resolvedServiceType, date: slotDateStr, startTime: slot_start, duration });
+      SERVICE_BOOKING_POLICY.assertSelfBookingPolicy({ callbackVisit, keys: normalizeBookingServiceKeys(serviceKey), resolvedServiceType, date: slotDateStr, startTime: slot_start, duration });
 
       // Last customer start 16:00 (GATE_CUSTOMER_LAST_START_16, owner ruling
       // 2026-10-09): a signed 17:00 offer from before the gate flipped is
@@ -5510,7 +5405,7 @@ async function createSelfBooking(payload = {}) {
       const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
         customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
       });
-      const selfBookingCatalogLink = await resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey });
+      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS });
       const [scheduledRow] = await trx('scheduled_services').insert({
         ...selfBookingCatalogLink,
         // A geocoded fallback has no customer pin to inherit. Persist the

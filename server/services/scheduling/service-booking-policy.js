@@ -109,8 +109,62 @@ function filterSlotsByServicePolicy(slots = [], opts = {}) {
   return slots.filter((slot) => slot && evaluateBookingSlotPolicy({ ...opts, date: slot.date, startTime: slot.start_time || slot.windowStart || slot.startTime || slot.start || null }).ok);
 }
 
+// Safe <=2h unlocked short services (owner calibration 2026-12-08) for /api/booking/*.
+const UNLOCKED_SHORT_FUNNEL_SPECS = Object.freeze([
+  ['cockroach_control', 45, 'pest_control', 'Cockroach Treatment Service', ['cockroach treatment']],
+  ['german_roach', 45, 'pest_control', 'German Roach Cleanout Service', []],
+  ['vehicle_german_roach', 30, 'pest_control', 'Vehicle German Roach Treatment', []],
+  ['flea_tick', 45, 'specialty', 'Flea & Tick Treatment Service', []],
+  ['tick_control', 45, 'specialty', 'Tick Control Service', []],
+  ['wdo_inspection', 60, 'inspection', 'WDO Inspection Service', []],
+  ['mud_dauber_removal', 30, 'specialty', 'Mud Dauber Nest Removal', []],
+  ['rodent_dead_animal_removal', 45, 'rodent', 'Dead Rodent Removal & Odor Control', []],
+  ['area_addon_web_sweep', 30, 'pest_control', 'Web Sweep Service', []],
+  ['area_addon_fire_ant_yard', 30, 'lawn_care', 'Fire Ant Yard Treatment', []],
+  ['lawn_pest_knockdown', 30, 'lawn_care', 'Lawn Pest Knockdown Service', []],
+  ['rodent_inspection', 45, 'rodent', 'Rodent Inspection Service', []],
+  ['mosquito_misting_service', 45, 'mosquito', 'Mosquito Misting Service Plan', []],
+  ['mosquito_misting_refill', 30, 'mosquito', 'Mosquito Misting Refill', []],
+]);
+
+const UNLOCKED_FUNNEL_CATALOG_KEYS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k]) => [k, k])));
+const UNLOCKED_FUNNEL_DURATIONS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k, d]) => [k, d])));
+const UNLOCKED_FUNNEL_CATEGORIES = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k, , c]) => [k, c])));
+const UNLOCKED_FUNNEL_LABELS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k, , , l]) => [k, l])));
+const UNLOCKED_FUNNEL_ALIASES = Object.freeze(Object.fromEntries(
+  UNLOCKED_SHORT_FUNNEL_SPECS.flatMap(([k, , , l, extra]) => [[l.toLowerCase(), k], ...extra.map((a) => [a, k])]),
+));
+
+async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys }) {
+  if (callbackVisit || !serviceKey || String(serviceKey).includes('+')) return {};
+  const catalogKey = catalogKeys?.[serviceKey];
+  if (!catalogKey) return {};
+  try {
+    const row = await trx('services').where({ service_key: catalogKey, is_active: true }).whereRaw('is_archived IS NOT TRUE').first('id', 'service_key');
+    if (!row?.id) return {};
+    const hasSnap = typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false;
+    return { service_id: row.id, ...(hasSnap ? { service_key_snapshot: row.service_key } : {}) };
+  } catch {
+    return {};
+  }
+}
+
+function assertSelfBookingPolicy({ callbackVisit, keys = [], resolvedServiceType = '', date, startTime, duration }) {
+  if (callbackVisit) return;
+  const verdict = evaluateBookingSlotPolicy({
+    serviceKeys: keys, serviceLabels: resolvedServiceType ? [resolvedServiceType] : [],
+    date, startTime, durationMinutes: duration, enforceDurationCutoff: keys.length <= 1,
+  });
+  if (!verdict.ok) {
+    throw Object.assign(new Error(verdict.reason || 'That time slot is not available for this service.'), {
+      statusCode: 409, isOperational: true, code: verdict.code || 'SLOT_UNAVAILABLE',
+    });
+  }
+}
+
 module.exports = {
   SELF_BOOK_MAX_MINUTES, SERVICE_SEASON_WINDOWS, ATTIC_HEAT_SERVICE_KEYS, ATTIC_LATEST_START_MINUTES, SERVICE_PREP_LEAD_HOURS,
+  UNLOCKED_FUNNEL_CATALOG_KEYS, UNLOCKED_FUNNEL_DURATIONS, UNLOCKED_FUNNEL_CATEGORIES, UNLOCKED_FUNNEL_LABELS, UNLOCKED_FUNNEL_ALIASES,
   normalizePolicyKeys, checkServiceSeason, violatesAtticMorningRule, requiredPrepLeadMinutes, violatesPrepLeadTime,
-  evaluateBookingSlotPolicy, filterSlotsByServicePolicy,
+  evaluateBookingSlotPolicy, filterSlotsByServicePolicy, resolveSelfBookingCatalogLink, assertSelfBookingPolicy,
 };
