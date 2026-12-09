@@ -87,6 +87,7 @@ function mockRequest({ undoSend, lane = null, stagedResponse = null, wrapUp = fa
     if (cleanPath.endsWith('/promises')) return { available: false, promises: [] };
     if (cleanPath.endsWith('/photos')) return { photos: [] };
     if (cleanPath.endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };
+    if (cleanPath.endsWith('/reentry-defaults')) return { exteriorMinutes: 30, interiorMinutes: 60 };
     if (cleanPath.endsWith('/blog-posts')) return { available: false, posts: [] };
     if (cleanPath.endsWith('/stage-complete')) {
       return {
@@ -306,6 +307,8 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
       autoReportContext: { rawNote: 'Treated foundation and swept spider webs off back lanai.' },
       sendCompletionSms: false,
       requestReview: false,
+      reentryExteriorMinutes: 45,
+      reentryInteriorMinutes: 90,
       techTips: { ids: [], custom: 'Keep mulch pulled back from siding.' },
       products: [
         { productId: 'taurus', totalAmount: 2.4, amountUnit: 'fl_oz', applicationMethod: 'perimeter_spray' },
@@ -358,6 +361,8 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
     expect(stageCall.body.autoReportContext.rawNote).toBe('Treated foundation, swept webs, and spot-treated kitchen entry.');
     expect(stageCall.body.sendCompletionSms).toBe(false);
     expect(stageCall.body.requestReview).toBe(false);
+    expect(stageCall.body.reentryExteriorMinutes).toBe(45);
+    expect(stageCall.body.reentryInteriorMinutes).toBe(90);
     expect(stageCall.body.products.find((p) => p.productId === 'taurus')?.applicationMethod).toBe('perimeter_spray');
     expect(stageCall.body.products.find((p) => p.productId === 'alpine')).toMatchObject({ totalAmount: 10, applicationMethod: 'spot_treatment' });
 
@@ -409,5 +414,15 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
     expect(checkHeld.footer.reason).toBe('Check what I couldn\'t fill.');
     const clean = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { confirms: 0, checks: 0 } });
     expect(clean.footer.reason).toBe('');
+    expect(clean.footer.label).toBe('Complete & send');
+
+    // Storage persistence failure MUST display storageWarning and switch the action label to "Send anyway".
+    const storageBypass = buildVisitFooterConfig({
+      ...baseCfg,
+      submission: { ...baseCfg.submission, storageWarning: 'Could not save a local copy on this device.', storageBypassPending: true },
+      voiceHolds: { confirms: 0, checks: 0 },
+    });
+    expect(storageBypass.footer.error).toBe('Could not save a local copy on this device.');
+    expect(storageBypass.footer.label).toBe('Send anyway');
   });
 });

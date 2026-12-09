@@ -174,6 +174,11 @@ function extraOneTapHold(trace, voiceHolds) {
   return '';
 }
 
+const oneTapSubmitFeedback = (submission) => ({
+  error: submission.error || submission.storageWarning || '',
+  label: submission.storageBypassPending ? 'Send anyway' : 'Complete & send',
+});
+
 export function buildVisitFooterConfig({
   ctx, mode, lane, draft, submission, restoredFromUndo = null, holdInputs, voiceHolds, generateMissing, asks, addonCheck,
   formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice,
@@ -215,8 +220,7 @@ export function buildVisitFooterConfig({
     warn: !!baseHeld.stockRow,
     footer: {
       reason: oneTapReason,
-      error: submission.error,
-      label: 'Complete & send',
+      ...oneTapSubmitFeedback(submission),
       busy: submitBusy,
       onAction,
       secondaryAction: {

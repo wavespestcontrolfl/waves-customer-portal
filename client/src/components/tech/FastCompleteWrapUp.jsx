@@ -78,6 +78,13 @@ function initialWrapUpChoice(service) {
 // shown and `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
 // `wrapUpReviewAsk: true` (the server refuses it when the fixed text was asked for and not honored). `onChecking(busy)`: the sheet that owns Close and the lock
 // hears when the submit-time check starts and ends.
+function initialReentryOverrides(service) {
+  const draft = service?.restoredFromUndo;
+  if (!draft || draft.autoGenerateReport !== true) return { initialExt: null, initialInt: null };
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return { initialExt: num(draft.reentryExteriorMinutes), initialInt: num(draft.reentryInteriorMinutes) };
+}
+
 export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, reviewMarker, spotFlagEnabled = false, onChecking }) {
   const enabled = gate === true;
   const spotFlagOn = spotFlagEnabled === true;
@@ -99,7 +106,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
 
   const billing = wrapUpBilling(service);
   const concern = completionReviewSuppressionReason({ customerConcernInteraction: customerConcern });
-  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded });
+  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, ...initialReentryOverrides(service) });
   const nextVisit = useNextVisit({ enabled, customerId: service?.customerId || service?.routedCustomerId, requestRef });
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
