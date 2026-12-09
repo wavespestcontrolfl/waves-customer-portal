@@ -24,7 +24,8 @@ function normalizePolicyKeys({ serviceKeys = [], serviceLabels = [] } = {}) {
   for (const raw of (Array.isArray(serviceKeys) ? serviceKeys : [serviceKeys])) { const k = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_'); if (k) out.add(k); }
   for (const raw of (Array.isArray(serviceLabels) ? serviceLabels : [serviceLabels])) {
     const label = String(raw || '').trim();
-    if (label) for (const [re, key] of LABEL_TO_POLICY_KEYS) if (re.test(label)) out.add(key);
+    if (!label) continue;
+    for (const [re, key] of LABEL_TO_POLICY_KEYS) if (re.test(label)) out.add(key);
   }
   return [...out];
 }
