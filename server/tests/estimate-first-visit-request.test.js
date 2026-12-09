@@ -194,12 +194,124 @@ describe('what /data tells the page', () => {
     expect(firstVisitRequestState(sent({}, oneTimeData), oneTimeData)).toBeNull();
   });
 
-  test('a booked or special acceptance mode never carries the option', () => {
+  test('gate on: offered for a multi-hour (>2h) one-time estimate', () => {
+    process.env.GATE_ESTIMATE_APPROVE_PREFERRED_TIME = 'true';
+    const { firstVisitRequestState } = route();
+    const multiHourData = {
+      result: {
+        recurring: { services: [] },
+        oneTime: { items: [], specItems: [{ name: 'Bora-Care Wood Treatment Service', service: 'bora_care', price: 1727, estimatedOnSiteMinutes: 198 }] },
+      },
+    };
+    expect(firstVisitRequestState(sent({ monthly_total: 0, annual_total: 0, onetime_total: 1727 }, multiHourData), multiHourData))
+      .toEqual({ offered: true });
+  });
+
+  test('a booked or special acceptance mode never carries the option, while multi_hour_office_schedule does', () => {
     const { buildEstimateAcceptanceContract } = route();
     const preferredTime = { offered: true };
     expect(buildEstimateAcceptanceContract({ commercialNoSlotAccept: true, preferredTime })).not.toHaveProperty('preferredTime');
     expect(buildEstimateAcceptanceContract({ invoiceOnly: true, preferredTime })).not.toHaveProperty('preferredTime');
     expect(buildEstimateAcceptanceContract({ quoteRequirement: { quoteRequired: true }, preferredTime })).not.toHaveProperty('preferredTime');
     expect(buildEstimateAcceptanceContract({ existingAppointment: { id: 'v1', scheduled_date: '2026-12-02', window_start: '09:00:00' }, preferredTime })).not.toHaveProperty('preferredTime');
+    expect(buildEstimateAcceptanceContract({ multiHourOfficeSchedule: true, multiHourMinutes: 210, preferredTime }))
+      .toMatchObject({ mode: 'multi_hour_office_schedule', preferredTime: { offered: true } });
+  });
+
+  test('settledReason keeps accepted multi-hour preferred-day bells open until a live visit is booked', () => {
+    const { settledReason } = require('../services/estimate-first-visit-request');
+    const multiHourRow = {
+      id: 'est-mh-1',
+      status: 'accepted',
+      archived_at: null,
+      expires_at: null,
+      estimate_data: {
+        result: {
+          recurring: { services: [] },
+          oneTime: { items: [], specItems: [{ name: 'Bora-Care Wood Treatment Service', service: 'bora_care', price: 1727, estimatedOnSiteMinutes: 198 }] },
+        },
+      },
+    };
+    expect(settledReason(multiHourRow, new Date(), { hasLiveVisit: false })).toBeNull();
+    expect(settledReason(multiHourRow, new Date(), { hasLiveVisit: true })).toBe('estimate accepted');
+
+    // Mixed estimate accepted in recurring mode whose recurring service exceeds 2h stays open too.
+    const recurringMultiHourRow = {
+      id: 'est-mh-rec',
+      status: 'accepted',
+      accepted_service_mode: 'recurring',
+      monthly_total: 199,
+      archived_at: null,
+      expires_at: null,
+      estimate_data: {
+        result: {
+          recurring: { services: [{ service: 'lawn_care', name: 'Lawn Care', monthly: 199, estimatedOnSiteMinutes: 200 }] },
+          oneTime: { items: [] },
+        },
+      },
+    };
+    expect(settledReason(recurringMultiHourRow, new Date(), { hasLiveVisit: false })).toBeNull();
+    expect(settledReason(recurringMultiHourRow, new Date(), { hasLiveVisit: true })).toBe('estimate accepted');
+
+    // Persisted multiHourOfficeSchedule verdict on acceptance retains the bell even when default pest is short.
+    const persistedVerdictRow = {
+      id: 'est-mh-persisted',
+      status: 'accepted',
+      accepted_service_mode: 'recurring',
+      monthly_total: 249,
+      archived_at: null,
+      expires_at: null,
+      estimate_data: {
+        multiHourOfficeSchedule: true,
+        result: {
+          recurring: { services: [{ service: 'pest_control', name: 'Pest Control', monthly: 55, estimatedOnSiteMinutes: 30 }] },
+          oneTime: { items: [] },
+        },
+      },
+    };
+    expect(settledReason(persistedVerdictRow, new Date(), { hasLiveVisit: false })).toBeNull();
+    expect(settledReason(persistedVerdictRow, new Date(), { hasLiveVisit: true })).toBe('estimate accepted');
+  });
+
+  test('hasLinkedCommittedVisit requires a committed visit linked to this estimate, ignoring unrelated customer visits', async () => {
+    const { _test } = require('../services/estimate-first-visit-request');
+    const seenWheres = [];
+    const makeTrx = (matchRow) => {
+      const q = {
+        leftJoin: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereNotIn: jest.fn(() => q),
+        orWhereNotIn: jest.fn(() => q),
+        whereNot: jest.fn(() => q),
+        orWhereNotNull: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        where: jest.fn((a, b) => {
+          if (typeof a === 'function') a.call(q, q);
+          else seenWheres.push([a, b]);
+          return q;
+        }),
+        orWhere: jest.fn((a, b) => {
+          seenWheres.push([a, b]);
+          return q;
+        }),
+        first: jest.fn(async () => matchRow),
+      };
+      const trx = jest.fn(() => q);
+      return trx;
+    };
+
+    const validUuid = '11111111-1111-4111-8111-111111111111';
+    const row = { id: 'est-mh-only', customer_id: 'cust-1', estimate_data: { scheduled_service_id: validUuid } };
+    expect(await _test.hasLinkedCommittedVisit(makeTrx(null), row)).toBe(false);
+    expect(await _test.hasLinkedCommittedVisit(makeTrx({ id: validUuid }), row)).toBe(true);
+    expect(seenWheres.some(([col, val]) => col === 'ss.source_estimate_id' && val === 'est-mh-only')).toBe(true);
+    expect(seenWheres.some(([col, val]) => col === 'ss.id' && val === validUuid)).toBe(true);
+    expect(seenWheres.some(([col]) => String(col || '').includes('customer_id'))).toBe(false);
+
+    // Malformed non-UUID scheduled_service_id is skipped cleanly instead of causing a Postgres UUID cast error.
+    seenWheres.length = 0;
+    expect(await _test.hasLinkedCommittedVisit(makeTrx(null), { id: 'est-mh-bad', estimate_data: { scheduled_service_id: 'not-a-uuid' } })).toBe(false);
+    expect(seenWheres.some(([col]) => col === 'ss.id')).toBe(false);
+    expect(seenWheres.some(([col, val]) => col === 'ss.source_estimate_id' && val === 'est-mh-bad')).toBe(true);
   });
 });

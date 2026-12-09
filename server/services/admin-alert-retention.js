@@ -144,8 +144,8 @@ const isKeptOpenQuoteLead = (row, meta) => row.category === 'lead'
     || KEEP_OPEN_QUOTE_LEAD_SOURCES.includes(meta?.source));
 // Accepted-but-unbooked estimate bells and active schedule overlap bells stay open past 72 quiet
 // hours until a visit is booked, the overlap clears, or the 30-day age30 ceiling (owner ruling 2026-12-07).
-const KEEP_OPEN_ACCEPTED_UNBOOKED_SQL = "(COALESCE(category, '') = 'estimate' AND COALESCE(metadata->>'doneWhen', '') = 'visit_booked')";
-const isKeptAcceptedUnbooked = (row, meta) => row.category === 'estimate' && meta?.doneWhen === 'visit_booked';
+const KEEP_OPEN_ACCEPTED_UNBOOKED_SQL = "(COALESCE(category, '') = 'estimate' AND COALESCE(metadata->>'doneWhen', '') IN ('visit_booked', 'multihour_visit_booked'))";
+const isKeptAcceptedUnbooked = (row, meta) => row.category === 'estimate' && (meta?.doneWhen === 'visit_booked' || meta?.doneWhen === 'multihour_visit_booked');
 const KEEP_OPEN_ACTIVE_OVERLAP_SQL = "COALESCE(COALESCE(category, '') = 'schedule_conflict'"
   + " OR (COALESCE(category, '') = 'schedule' AND CASE WHEN jsonb_typeof(metadata->'conflicting_visit_ids') = 'array' THEN jsonb_array_length(metadata->'conflicting_visit_ids') > 0 ELSE FALSE END)"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'same-start-visits:'), FALSE)";
