@@ -270,6 +270,20 @@ async function extractFactsForAutoReport({ cleanBase, autoCtx, rawNote, readVoic
   return applyVoiceFactsToBody(cleanBase, autoCtx, heard);
 }
 
+function normalizeWriterOutcome(res, serviceId) {
+  const status = Number(res?.status) || 0;
+  const body = res?.body || {};
+  const text = typeof body.report === 'string' ? body.report.trim() : '';
+  if (status >= 200 && status < 300 && text) return { ok: true, text };
+  logger.warn(`[staged-auto-report] AI writer refused or unavailable (${status || 'err'}) for ${serviceId}`);
+  return {
+    ok: false,
+    status: status >= 400 && status <= 599 ? status : 503,
+    error: body.error || 'Could not generate a compliant service report for this visit.',
+    code: 'auto_report_unavailable',
+  };
+}
+
 async function tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas, actions, observations, generateReportFn }) {
   const payload = buildWriterPayload({ svc, nextBody, autoCtx, rawNote, areas, actions, observations });
   const reqActor = actor || {};
@@ -279,17 +293,7 @@ async function tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas,
     technicianId: reqActor.technicianId || null,
     technician: reqActor.technician || null,
   }, generateReportFn);
-  const status = res?.status || 0;
-  const body = res?.body || {};
-  const text = typeof body.report === 'string' ? body.report.trim() : '';
-  if (status >= 200 && status < 300 && text) return { ok: true, text };
-  logger.warn(`[staged-auto-report] AI writer refused or unavailable (${status || 'err'}) for ${svc.id}`);
-  return {
-    ok: false,
-    status: status >= 400 && status <= 599 ? status : 503,
-    error: body.error || 'Could not generate a compliant service report for this visit.',
-    code: 'auto_report_unavailable',
-  };
+  return normalizeWriterOutcome(res, svc.id);
 }
 
 async function generateAutoReportBody({
