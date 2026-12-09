@@ -16590,7 +16590,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // reaches the email. A customer-less accept has no prefs/email row to
     // resolve, so it still needs a phone to enter. (The annual-prepay
     // acceptance text lives AFTER the invoice delivery below.)
-    if (!billByInvoice && treatAsOneTime && (acceptSmsPhone || customerId)) {
+    if (!billByInvoice && treatAsOneTime && require('../services/estimate-multihour-sms').hasOneTimeAcceptNoticeChannel({ acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })) {
       try {
           const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '');
           const confirmedServiceLabel = confirmationServiceLabel(oneTimeList, estimate, acceptedOneTimeServiceLabel || primarySvc.label);

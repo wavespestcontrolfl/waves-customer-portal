@@ -8,6 +8,7 @@
 const AppointmentReminders = require('../services/appointment-reminders');
 const {
   shouldSendMultiHourHoldSms,
+  hasOneTimeAcceptNoticeChannel,
   buildMultiHourHoldSmsBody,
   sendMultiHourHoldSms,
 } = require('../services/estimate-multihour-sms');
@@ -104,7 +105,7 @@ describe('sendMultiHourHoldSms', () => {
   });
 
   test('sends approved hold SMS via sendCustomerMessage with estimate_accept_onetime_booking entryPoint', async () => {
-    const sendCustomerMessage = jest.fn(async () => ({ sent: true, blocked: false }));
+    const sendCustomerMessage = jest.fn(async () => ({ sent: true, blocked: false, deliveryOutcome: 'accepted' }));
     const contactPhoneSmsTrust = jest.fn(async () => 'customer_verified');
     const logger = makeLogger();
 
@@ -249,7 +250,7 @@ describe('sendMultiHourHoldSms', () => {
     expect(sendOne.mock.calls[0][0].suppressErrorLog).toBe(true);
 
     // Email-preferring customer with suppressed mailbox falls back to authorized SMS
-    const fallbackSms = jest.fn(async () => ({ sent: true }));
+    const fallbackSms = jest.fn(async () => ({ sent: true, blocked: false, deliveryOutcome: 'accepted' }));
     sendOne.mockClear();
     const emailSuppressedFallback = await sendMultiHourHoldSms({
       estimate: { id: 'est-supp', customer_email: 'suppressed@example.test' },
@@ -271,7 +272,7 @@ describe('sendMultiHourHoldSms', () => {
   test('uses estimate_token_verified trust, estimate_followup purpose, and transactional consent for customerless leads', async () => {
     const { PURPOSE_POLICY } = require('../services/messaging/policy');
     const { validateRequiredIds, validateIdentityTrust } = require('../services/messaging/validators/identity');
-    const sendCustomerMessage = jest.fn(async () => ({ sent: true }));
+    const sendCustomerMessage = jest.fn(async () => ({ sent: true, blocked: false, deliveryOutcome: 'accepted' }));
     const logger = makeLogger();
     await sendMultiHourHoldSms({
       estimate: { id: 'est-fixture-4' },
@@ -489,5 +490,206 @@ describe('shouldSendMultiHourHoldSms routing predicate', () => {
       multiHourOfficeSchedule: false,
       confirmedAppointmentRow: null,
     })).toBe(false);
+  });
+
+  test('hasOneTimeAcceptNoticeChannel admits email-only customerless multi-hour accepts without opening non-multi-hour leads', () => {
+    expect(hasOneTimeAcceptNoticeChannel({
+      acceptSmsPhone: '',
+      customerId: null,
+      bookingUrl: null,
+      multiHourOfficeSchedule: true,
+      confirmedAppointmentRow: null,
+    })).toBe(true);
+    expect(hasOneTimeAcceptNoticeChannel({
+      acceptSmsPhone: '',
+      customerId: null,
+      bookingUrl: null,
+      multiHourOfficeSchedule: false,
+      confirmedAppointmentRow: null,
+    })).toBe(false);
+    expect(hasOneTimeAcceptNoticeChannel({
+      acceptSmsPhone: '+19415550199',
+      customerId: null,
+      bookingUrl: null,
+      multiHourOfficeSchedule: false,
+      confirmedAppointmentRow: null,
+    })).toBe(true);
+  });
+});
+
+describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
+  const makeLogger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() });
+  const makeEmailLedgerDb = () => {
+    const rows = new Map();
+    const conn = jest.fn(() => {
+      let filter = {};
+      const q = {
+        where: (cond) => { filter = { ...filter, ...cond }; return q; },
+        first: async () => (filter.idempotency_key ? rows.get(filter.idempotency_key) || null : null),
+        insert: (payload) => ({
+          returning: async () => {
+            const row = { id: `em-${rows.size + 1}`, ...payload };
+            rows.set(payload.idempotency_key, row);
+            return [row];
+          },
+        }),
+        update: (patch) => {
+          const matched = [...rows.values()].filter((r) => (!filter.id || r.id === filter.id)
+            && (!filter.status || r.status === filter.status)
+            && (!filter.send_attempt_token || r.send_attempt_token === filter.send_attempt_token));
+          matched.forEach((r) => Object.assign(r, patch));
+          const promise = Promise.resolve(matched);
+          promise.returning = async () => promise;
+          return promise;
+        },
+      };
+      return q;
+    });
+    conn.rows = rows;
+    return conn;
+  };
+
+  test('treats success-shaped sentinel suppression (sent:true + deliveryOutcome:not_sent) as undelivered, alerts on sms-only and falls back on both', async () => {
+    const raiseAdminAlert = jest.fn(async () => ({}));
+    const sendOne = jest.fn(async () => ({ messageId: 'sg-1' }));
+    const silentSentinel = jest.fn(async () => ({
+      sent: true, blocked: false, deliveryOutcome: 'not_sent', providerMessageId: 'owner-silence',
+    }));
+    const baseDeps = (channel) => ({
+      reminders: {
+        getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: true, unavailable: false })),
+        resolveConfirmationChannel: jest.fn(async () => channel),
+      },
+      appointmentEmail: {
+        _private: {
+          loadCustomer: jest.fn(async (id) => ({ id, email: 'holder@example.test' })),
+          resolveRecipients: jest.fn(async () => [{ email: 'holder@example.test', holder: true }]),
+        },
+      },
+      emailLib: { activeSuppressionFor: jest.fn(async () => null) },
+      contactPrefs: { contactAddressStillAllowed: jest.fn(async () => true) },
+      sendgrid: { isConfigured: () => true, sendOne },
+      db: makeEmailLedgerDb(),
+      raiseAdminAlert,
+    });
+
+    const smsOnly = await sendMultiHourHoldSms({
+      estimate: { id: 'est-sentinel-sms', customer_email: 'holder@example.test' },
+      customerId: 'cust-sentinel',
+      firstName: 'Jordan',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '+19415550199',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: silentSentinel,
+      contactPhoneSmsTrust: jest.fn(async () => 'customer_verified'),
+      logger: makeLogger(),
+      deps: baseDeps('sms'),
+    });
+    expect(smsOnly.sent).toBe(false);
+    expect(smsOnly.sms).toMatchObject({ sent: false, skipped: 'sms_not_sent' });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+
+    raiseAdminAlert.mockClear();
+    const bothFallback = await sendMultiHourHoldSms({
+      estimate: { id: 'est-sentinel-both', customer_email: 'holder@example.test' },
+      customerId: 'cust-sentinel',
+      firstName: 'Jordan',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '+19415550199',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: silentSentinel,
+      contactPhoneSmsTrust: jest.fn(async () => 'customer_verified'),
+      logger: makeLogger(),
+      deps: baseDeps('both'),
+    });
+    expect(bothFallback.sent).toBe(true);
+    expect(bothFallback.sms).toMatchObject({ sent: false, skipped: 'sms_not_sent' });
+    expect(bothFallback.email).toMatchObject({ sent: true, channel: 'email' });
+    expect(sendOne).toHaveBeenCalledTimes(1);
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
+  });
+
+  test('rechecks live holder email and live reminder prefs at providerBoundaryCheck and aborts when holder revokes email', async () => {
+    const ledgerDb = makeEmailLedgerDb();
+    let prefCalls = 0;
+    const sendOne = jest.fn(async ({ providerBoundaryCheck }) => {
+      if (providerBoundaryCheck) await providerBoundaryCheck({ database: ledgerDb });
+      return { messageId: 'sg-should-not-send' };
+    });
+    const deps = {
+      reminders: {
+        getReminderPrefs: jest.fn(async () => {
+          prefCalls += 1;
+          // Call 1 (initial) + Call 2 (pre-claim check) allow; Call 3 (providerBoundaryCheck) revokes emailEnabled.
+          return { appointmentConfirmation: true, emailEnabled: prefCalls < 3, unavailable: false };
+        }),
+        resolveConfirmationChannel: jest.fn(async () => 'email'),
+      },
+      appointmentEmail: {
+        _private: {
+          loadCustomer: jest.fn(async (id) => ({ id, email: 'holder@example.test' })),
+          resolveRecipients: jest.fn(async () => [{ email: 'holder@example.test', holder: true }]),
+        },
+      },
+      emailLib: { activeSuppressionFor: jest.fn(async () => null) },
+      contactPrefs: { contactAddressStillAllowed: jest.fn(async () => true) },
+      sendgrid: { isConfigured: () => true, sendOne },
+      db: ledgerDb,
+      raiseAdminAlert: jest.fn(async () => ({})),
+    };
+
+    const revoked = await sendMultiHourHoldSms({
+      estimate: { id: 'est-holder-revoke', customer_email: 'holder@example.test' },
+      customerId: 'cust-holder-revoke',
+      firstName: 'Sam',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger: makeLogger(),
+      deps,
+    });
+    expect(revoked.sent).toBe(false);
+    expect([...ledgerDb.rows.values()][0].status).toBe('blocked');
+    expect(deps.raiseAdminAlert).toHaveBeenCalledTimes(1);
+
+    // Also abort if the holder's email address was changed/removed before provider handoff.
+    const changedDb = makeEmailLedgerDb();
+    let recipientCalls = 0;
+    const changedDeps = {
+      ...deps,
+      reminders: {
+        getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: true, unavailable: false })),
+        resolveConfirmationChannel: jest.fn(async () => 'email'),
+      },
+      appointmentEmail: {
+        _private: {
+          loadCustomer: jest.fn(async (id) => ({ id, email: 'old-holder@example.test' })),
+          resolveRecipients: jest.fn(async () => {
+            recipientCalls += 1;
+            return recipientCalls < 3
+              ? [{ email: 'old-holder@example.test', holder: true }]
+              : [{ email: 'new-holder@example.test', holder: true }];
+          }),
+        },
+      },
+      db: changedDb,
+      raiseAdminAlert: jest.fn(async () => ({})),
+    };
+    const changedRes = await sendMultiHourHoldSms({
+      estimate: { id: 'est-holder-changed', customer_email: 'old-holder@example.test' },
+      customerId: 'cust-holder-changed',
+      firstName: 'Sam',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger: makeLogger(),
+      deps: changedDeps,
+    });
+    expect(changedRes.sent).toBe(false);
+    expect([...changedDb.rows.values()][0].status).toBe('blocked');
   });
 });

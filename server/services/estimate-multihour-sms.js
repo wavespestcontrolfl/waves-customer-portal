@@ -2,6 +2,7 @@
 
 // Customer notice for accepted >2h one-time jobs held for office scheduling (owner 2026-12-07).
 const crypto = require('crypto');
+const { classifyDeliveryCertainty } = require('./messaging/send-customer-message');
 
 const TRANSACTIONAL_FROM_EMAIL = process.env.CONTACT_EMAIL || 'contact@wavespestcontrol.com';
 const TRANSACTIONAL_FROM_NAME = 'Waves Pest Control';
@@ -13,6 +14,10 @@ const HOLD_EMAIL_ABORTED = Symbol('hold_email_aborted');
 
 function shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) {
   return Boolean(!bookingUrl && multiHourOfficeSchedule && !confirmedAppointmentRow);
+}
+
+function hasOneTimeAcceptNoticeChannel({ acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) {
+  return Boolean(acceptSmsPhone || customerId || shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow }));
 }
 
 function buildMultiHourHoldSmsBody({ firstName = '', serviceLabel = 'your service' } = {}) {
@@ -69,16 +74,26 @@ async function resolveHoldEmailRecipients(estimate, customerId, deps, logger) {
   }
 }
 
-async function recipientAuthorizedNow(recipient, customer, estimateId, deps, logger) {
+function prefsAllowHoldEmail(prefs, hasPhone) {
+  if (!prefs.prefsKnown || !prefs.confirmationOn || !prefs.emailEnabled) return false;
+  return !hasPhone || prefs.channel === 'email' || prefs.channel === 'both';
+}
+
+async function recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone = false, deps, logger }) {
   try {
     const lib = deps.emailLib || require('./email-template-library');
-    const suppressed = await lib.activeSuppressionFor(HOLD_EMAIL_TEMPLATE_META, recipient.email, 'transactional_required');
-    if (suppressed) return false;
-    if (!customer || recipient.holder) return true;
+    if (await lib.activeSuppressionFor(HOLD_EMAIL_TEMPLATE_META, recipient.email, 'transactional_required')) return false;
+    if (!customerId) return true;
+    const prefs = await resolveDeliveryPrefs(customerId, deps, logger);
+    if (!prefsAllowHoldEmail(prefs, hasPhone)) return false;
+    const live = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
+    const liveMatch = live.customer && live.recipients.find((r) => r.email.toLowerCase() === recipient.email.toLowerCase());
+    if (!liveMatch) return false;
+    if (liveMatch.holder) return true;
     const prefsMod = deps.contactPrefs || require('./contact-notification-prefs');
-    return Boolean(await prefsMod.contactAddressStillAllowed(customer, recipient.email, 'appointment.confirmation'));
+    return Boolean(await prefsMod.contactAddressStillAllowed(live.customer, liveMatch.email, 'appointment.confirmation'));
   } catch (err) {
-    logger.warn(`[estimate-accept] multi-hour hold email check failed for estimate ${estimateId} (${safeErrCode(err)})`);
+    logger.warn(`[estimate-accept] multi-hour hold email check failed for estimate ${estimate?.id} (${safeErrCode(err)})`);
     return false;
   }
 }
@@ -146,7 +161,7 @@ function isDefiniteEmailRejection(mailer, err) {
   return Boolean(isDefiniteRejection(err));
 }
 
-async function deliverSingleHoldEmail({ conn, mailer, recipient, customer, customerId, estimate, subject, text, html, deps, logger }) {
+async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, estimate, subject, text, html, deps, logger }) {
   const idemKey = holdEmailIdempotencyKey(estimate.id, recipient.email);
   const sendAttemptToken = crypto.randomUUID();
   const now = new Date();
@@ -186,7 +201,7 @@ async function deliverSingleHoldEmail({ conn, mailer, recipient, customer, custo
       },
       suppressErrorLog: true,
       providerBoundaryCheck: async () => {
-        if (!(await recipientAuthorizedNow(recipient, customer, estimate.id, deps, logger))) {
+        if (!(await recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, deps, logger }))) {
           throw Object.assign(new Error('hold email authorization revoked'), { [HOLD_EMAIL_ABORTED]: true });
         }
       },
@@ -203,8 +218,8 @@ async function deliverSingleHoldEmail({ conn, mailer, recipient, customer, custo
   }
 }
 
-async function sendHoldEmail({ estimate, customerId, serviceLabel, body, deps, logger }) {
-  const { customer, recipients } = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
+async function sendHoldEmail({ estimate, customerId, hasPhone = false, serviceLabel, body, deps, logger }) {
+  const { recipients } = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
   if (!recipients.length) return { sent: false, skipped: 'no_email' };
   const mailer = deps.sendgrid || require('./sendgrid-mail');
   if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) {
@@ -218,8 +233,8 @@ async function sendHoldEmail({ estimate, customerId, serviceLabel, body, deps, l
   const html = `<p>${safeHtml}</p><p>— Waves Pest Control</p>`;
   let sentCount = 0;
   for (const recipient of recipients) {
-    if (!(await recipientAuthorizedNow(recipient, customer, estimate.id, deps, logger))) continue;
-    if (await deliverSingleHoldEmail({ conn, mailer, recipient, customer, customerId, estimate, subject, text, html, deps, logger })) {
+    if (!(await recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, deps, logger }))) continue;
+    if (await deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, estimate, subject, text, html, deps, logger })) {
       sentCount += 1;
     }
   }
@@ -254,8 +269,14 @@ async function sendHoldSmsLeg({
     entryPoint: 'estimate_accept_onetime_booking',
     metadata: { original_message_type: 'estimate_accepted_multihour_hold' },
   });
-  if (sendResult.blocked || sendResult.sent === false) {
-    throw new Error(`customer SMS blocked: ${sendResult.code || sendResult.reason || 'unknown'}`);
+  if (!sendResult || sendResult.blocked || sendResult.sent === false) {
+    throw new Error(`customer SMS blocked: ${sendResult?.code || sendResult?.reason || 'unknown'}`);
+  }
+  const certainty = classifyDeliveryCertainty(sendResult);
+  if (certainty !== 'sent') {
+    const skipped = certainty === 'not_sent' ? 'sms_not_sent' : 'sms_uncertain';
+    logger.warn(`[estimate-accept] Multi-hour hold SMS not accepted by provider for estimate ${estimate.id} (${skipped})`);
+    return { sent: false, skipped };
   }
   logger.info(`[estimate-accept] Multi-hour hold SMS sent for estimate ${estimate.id}`);
   return { sent: true, channel: 'sms' };
@@ -305,7 +326,7 @@ async function runHoldChannels(args, { channel, emailEnabled, body }) {
     : { res: { sent: false, skipped: 'channel_email_only' }, err: null };
   const wantsEmail = emailEnabled && (channel === 'email' || channel === 'both' || (!smsAttempt.res.sent && !acceptSmsPhone));
   const emailRes = wantsEmail
-    ? await sendHoldEmail({ estimate, customerId, serviceLabel, body, deps, logger })
+    ? await sendHoldEmail({ estimate, customerId, hasPhone: Boolean(acceptSmsPhone), serviceLabel, body, deps, logger })
     : { sent: false, skipped: emailEnabled ? 'not_requested' : 'email_disabled' };
   if (channel === 'email' && !emailRes.sent && acceptSmsPhone) smsAttempt = await trySmsLeg(smsArgs);
   return { smsAttempt, emailRes, triedEmail: wantsEmail };
@@ -333,6 +354,7 @@ async function sendMultiHourHoldSms(args) {
 
 module.exports = {
   shouldSendMultiHourHoldSms,
+  hasOneTimeAcceptNoticeChannel,
   buildMultiHourHoldSmsBody,
   sendMultiHourHoldSms,
 };

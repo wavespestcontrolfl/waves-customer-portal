@@ -1375,7 +1375,7 @@ function buildSingleMoveSpec(service, best, fresh, config) {
     window_start: fresh.window_start,
     window_end: fresh.window_end,
     technician_id: fresh.technician_id,
-    ...Object.fromEntries(['recurring_dispatch_due_date', 'recurring_pattern', ...LOCATION_FIELDS]
+    ...Object.fromEntries(['estimated_duration_minutes', 'recurring_dispatch_due_date', 'recurring_pattern', ...LOCATION_FIELDS]
       .map((field) => [field, fresh[field] ?? null])),
   };
   options.seriesPolicy = 'single';

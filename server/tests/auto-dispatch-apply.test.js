@@ -1497,3 +1497,18 @@ test('a confirmation after scoring no longer stops the move of any visit (owner 
   expect(SmartRebooker.reschedule).toHaveBeenCalledTimes(1);
   expect(SmartRebooker.reschedule.mock.calls[0][5].expect).not.toHaveProperty('customer_confirmed');
 });
+
+test('single-move options.expect pins estimated_duration_minutes and revalidatePlacement refuses visits extended past 120m', async () => {
+  const queue = [
+    readRow({ ...SERVICE, auto_dispatch_locked: false, auto_dispatch_excluded: false, estimated_duration_minutes: 60 }),
+    { where() { return this; }, update: jest.fn().mockResolvedValue(1) },
+  ];
+  db.mockImplementation(() => queue.shift());
+  await applyAutoDispatchMove({ ...SERVICE, estimated_duration_minutes: 60 }, BEST, 'run1');
+  expect(SmartRebooker.reschedule.mock.calls[0][5].expect.estimated_duration_minutes).toBe(60);
+
+  db.mockImplementation(() => readRow({
+    ...SERVICE, auto_dispatch_locked: false, auto_dispatch_excluded: false, estimated_duration_minutes: 180,
+  }));
+  await expect(applyAutoDispatchMove(SERVICE, BEST, 'run1')).rejects.toMatchObject({ code: 'STALE_PLACEMENT' });
+});
