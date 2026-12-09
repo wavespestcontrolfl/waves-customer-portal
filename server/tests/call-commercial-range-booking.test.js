@@ -401,9 +401,13 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
     });
     expect(commercialDictatedBookingGrounded({ v2: anchoredThenChangedV2, transcript: anchoredThenChangedTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(false);
 
-    // Conflicting later date
-    const conflictDayTx = `${BASE_TRANSCRIPT}\nCaller: Actually let's move it to Thursday.`;
-    expect(commercialDictatedBookingGrounded({ v2, transcript: conflictDayTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_date' });
+    // Conflicting later date (with or without explicit revision cues)
+    for (const laterDayLine of [
+      "Caller: Actually let's move it to Thursday.",
+      'Caller: Tomorrow at 4 works.',
+    ]) {
+      expect(commercialDictatedBookingGrounded({ v2, transcript: `${BASE_TRANSCRIPT}\n${laterDayLine}`, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_date' });
+    }
 
     // Spoken counteroffer or different date in acceptance turn must NOT pass
     for (const counterAccept of ['Four is too early, five works.', 'Five works.', 'Four is too early.', 'Tomorrow at 4 works for us.', 'Thursday at 4 works for us.']) {
@@ -431,10 +435,11 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
     const hoursPlusChangeTx = `${BASE_TRANSCRIPT}\nCaller: We close at 5, so can we make it 3 instead?\nAgent: Sure.`;
     expect(commercialDictatedBookingGrounded({ v2, transcript: hoursPlusChangeTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_hour' });
 
-    // Conflicting later hour corrections (digit, spoken bare hour, half past / quarter after) and later withdrawal
+    // Conflicting later hour corrections (digit, spoken bare hour, unpinned confirmation, half past / quarter after) and later withdrawal
     for (const laterHourLine of [
       'Caller: Actually can we make it 5 pm instead?\nAgent: Sure.',
       'Caller: Actually make it five instead.\nAgent: Sure.',
+      'Caller: Five works.',
       'Caller: Actually, make it half past four.\nAgent: Sure.',
       'Caller: Actually, quarter after 4 works better.\nAgent: Sure.',
     ]) {

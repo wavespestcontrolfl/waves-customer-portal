@@ -28,7 +28,7 @@ const DISQUALIFIED_CLOCK_RE = new RegExp(`\\b(?:by|before|after|until|til|around
 const EXPLICIT_HOUR_RE = new RegExp(`\\b(\\d{1,2}|${HOUR_WORD_ALT})(?::(\\d{2}))?(?:\\s*o['’]?clock)?\\s*(?:(am|pm)|(?:in\\s+the\\s+|this\\s+)(morning|afternoon|evening))\\b`, 'gi');
 const BARE_NUM_CLOCK_RE = /(?:^|[\s,;(])(?:(?:at|for)\s+)?(\d{1,2})(?::(\d{2}))?(?:\s*o['’]?clock)?(?=[\s,.?!;)]|$)/gi;
 const BARE_WORD_CLOCK_RE = new RegExp(`\\b(?:(?:at|for)\\s+(${HOUR_WORD_ALT})\\b|(${HOUR_WORD_ALT})\\s*o['’]?clock\\b)`, 'gi');
-const LATER_BARE_HOUR_RE = new RegExp(`\\b(?:(?:make\\s+it|to|do|try|how\\s+about|what\\s+about|instead\\s+of)\\s+(1[0-2]|[1-9]|${HOUR_WORD_ALT})\\b|(1[0-2]|[1-9]|${HOUR_WORD_ALT})\\s+(?:instead|works?|please|is\\s+(?:good|fine|better|great|perfect))\\b)`, 'gi');
+const LATER_BARE_HOUR_RE = new RegExp(`\\b(?:(?:make\\s+it|to|do|try|how\\s+about|what\\s+about|instead\\s+of)\\s+(1[0-2]|[1-9]|${HOUR_WORD_ALT})\\b|(1[0-2]|[1-9]|${HOUR_WORD_ALT})(?:\\s+(?:instead|works?|please|is\\s+(?:good|fine|better|great|perfect))\\b|\\s*\\?))`, 'gi');
 const CLAUSE_SPLIT_RE = /(?<=[.!?\n;])\s+|,\s*\b(?:but|so|however|though|although)\b/i;
 
 function clausesOf(raw) {
@@ -58,13 +58,15 @@ function dayRulesFor(nearestDate) {
   ];
 }
 
+function isUnrelatedClause(clause) {
+  return (PAST_OBSERVATION_RE.test(clause) || OFFICE_HOURS_RE.test(clause)) && !LATER_REVISION_RE.test(clause);
+}
+
 function classifyDayClause(resolved, clause) {
-  const inRev = LATER_REVISION_RE.test(clause);
-  if (resolved === 'ambiguous_date') return { date: resolved, schedulable: false, conflict: inRev || SCHEDULING_CONTEXT_RE.test(clause), unrelated: false };
-  if (CLOSED_DAY_NEGATION_RE.test(clause)) return { date: 'negated_date', schedulable: false, conflict: true, unrelated: false };
-  if (PAST_OBSERVATION_RE.test(clause) || (OFFICE_HOURS_RE.test(clause) && !inRev)) return { date: resolved, schedulable: false, conflict: false, unrelated: true };
-  const schedulable = SCHEDULING_CONTEXT_RE.test(clause);
-  return { date: resolved, schedulable, conflict: schedulable || inRev, unrelated: false };
+  if (resolved === 'ambiguous_date') return { date: resolved, schedulable: false, unrelated: isUnrelatedClause(clause) };
+  if (CLOSED_DAY_NEGATION_RE.test(clause)) return { date: 'negated_date', schedulable: false, unrelated: false };
+  if (isUnrelatedClause(clause)) return { date: resolved, schedulable: false, unrelated: true };
+  return { date: resolved, schedulable: SCHEDULING_CONTEXT_RE.test(clause), unrelated: false };
 }
 
 function resolvedDayMentionsInTurn(raw, started, nearestDate) {
@@ -91,16 +93,15 @@ function acceptedSlotDateGrounded(ctx, commitTurnIdx, tools) {
   const matchedIdx = perTurn.slice(0, commitTurnIdx + 1)
     .reduce((acc, list, i) => (list.some((x) => x.schedulable && x.date === ctx.slot.date) ? i : acc), -1);
   if (matchedIdx < 0) return 'date_ungrounded';
-  return perTurn.slice(matchedIdx).some((list) => list.some((x) => x.conflict && x.date !== ctx.slot.date)) ? 'conflicting_later_date' : null;
+  return perTurn.slice(matchedIdx).some((list) => list.some((x) => !x.unrelated && x.date !== ctx.slot.date)) ? 'conflicting_later_date' : null;
 }
 
 function hasLaterSlotConflict(ctx, commitTurnIdx, tools) {
   for (const t of ctx.turns.slice(commitTurnIdx + 1)) {
     const days = resolvedDayMentionsInTurn(t.raw, ctx.started, tools.nearestDate);
-    if (days.some((x) => x.conflict && x.date !== ctx.slot.date)) return 'conflicting_later_date';
+    if (days.some((x) => !x.unrelated && x.date !== ctx.slot.date)) return 'conflicting_later_date';
     for (const c of clausesOf(t.raw)) {
-      const inSlot = SCHEDULING_CONTEXT_RE.test(c) || LATER_REVISION_RE.test(c);
-      if (!inSlot || (OFFICE_HOURS_RE.test(c) && !LATER_REVISION_RE.test(c))) continue;
+      if (isUnrelatedClause(c)) continue;
       const hrs = clockHourReadingsInTurn(c, tools, true);
       if (hrs.some((r) => r.offHour || r.hour24 !== ctx.slot.hour24)) return 'conflicting_later_hour';
       if (hrs.length > 0 && CLOSED_DAY_NEGATION_RE.test(c)) return 'booking_withdrawn';
