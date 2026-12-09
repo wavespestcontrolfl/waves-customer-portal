@@ -1179,8 +1179,23 @@ describe('the history is the place\'s, whoever the customer record is (Codex rou
       });
       await expect(check(at('1 test way, bradenton fl 34202'))).rejects.toMatchObject(refused);
       await expect(check(at('9 Other St, Bradenton, FL 34202'))).resolves.toBeUndefined();
-      // no source estimate: it cannot be placed
+      // no source estimate and no stamped address: it cannot be placed
       await expect(check(at('1 Test Way, Bradenton, FL 34202', { 'ss.source_estimate_id': null }))).resolves.toBeUndefined();
+      // no source estimate, but stamped direct /book service address at the same place: counted after completion
+      await expect(check(at('9 Other St, Bradenton, FL 34202', {
+        'ss.source_estimate_id': null,
+        'ss.service_address_line1': '1 Test Way',
+        'ss.service_address_city': 'Bradenton',
+        'ss.service_address_state': 'FL',
+        'ss.service_address_zip': '34202',
+      }))).rejects.toMatchObject(refused);
+      await expect(check(at('1 Test Way, Bradenton, FL 34202', {
+        'ss.source_estimate_id': null,
+        'ss.service_address_line1': '9 Other St',
+        'ss.service_address_city': 'Bradenton',
+        'ss.service_address_state': 'FL',
+        'ss.service_address_zip': '34202',
+      }))).resolves.toBeUndefined();
     });
 
     test('a legacy row with no frozen property is placed by its visit\'s property', async () => {

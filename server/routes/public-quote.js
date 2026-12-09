@@ -1076,31 +1076,9 @@ function estimateBlocksBookingHandoff(estimate) {
   return engineSummaryHasMixedBilling(estimate?.summary || {}, { lineItems: estimate?.lineItems || [] });
 }
 
-// Services with no self-bookable slot shape: bed bug treatment is multi-visit
-// with prep coordination, and bookingServiceFor('Bed Bug Treatment') falls
-// through to the generic 60-minute pest_control slot — undersized and
-// mis-labeled. These quotes show the price but the office schedules them.
-const NO_SELF_BOOK_LINE_SERVICES = new Set([
-  'bed_bug',
-  // Cataloged booking_enabled=false (300–360 min visits): instant price,
-  // never a self-book slot (GH codex #3585).
-  'plugging',
-  'top_dressing',
-  // Standalone cockroach package (catalog cockroach_control): the self-book
-  // funnel collapses the product to the generic pest_control key and persists
-  // a visit with no catalog service_id, so completion could never resolve the
-  // two-treatment profile that schedules the included second visit. Same
-  // rule as bed_bug, the other TWO_TREATMENT_PACKAGE_KEYS member: instant
-  // price, the owner books the first visit (codex #3842 r1 P1).
-  'pest_initial_roach',
-  // Fire Ant Yard Treatment & Area Add-Ons (GATE_TURF_PRICING_V2): instant quote only; office schedules.
-  'area_addon_fire_ant_yard',
-  'area_addon',
-]);
-function estimateBlocksSelfBookLink(estimate) {
-  return estimateBlocksBookingHandoff(estimate)
-    || (estimate?.lineItems || []).some((l) => l && NO_SELF_BOOK_LINE_SERVICES.has(l.service));
-}
+// Office-only quote shapes (bed bug, seasonal lawn renovations, honey bee) share one predicate with booking-pay-at-visit.js.
+const isKeyedOrOfficeOnlyQuote = ({ keyedService, serviceInterest, services }) => Boolean((keyedService && keyedService.booking_enabled === false) || /honey\s*bee/i.test(String(serviceInterest || '')) || String(services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE');
+const estimateBlocksSelfBookLink = (estimate) => estimateBlocksBookingHandoff(estimate) || require('../services/scheduling/service-booking-policy').hasOfficeOnlyWizardQuote(estimate?.lineItems || []);
 
 function compactServiceInterestPart(value) {
   const text = String(value || '').trim();
@@ -4126,7 +4104,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // one-time add-on) and bed bug (no right-sized bookable slot).
     // A keyed product the Service Library has set booking_enabled=false
     // prices instantly but never mints a self-book slot (GH codex #3585).
-    const keyedNotBookable = !!(keyedService && keyedService.booking_enabled === false);
+    const keyedNotBookable = isKeyedOrOfficeOnlyQuote({ keyedService, serviceInterest, services });
     // A house number the county roll could not vouch for gets NO self-book
     // link and no website publication: the price still shows, but the
     // visitor must not book (or publish) the bad address before the
@@ -4233,7 +4211,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         let recurringServiceLabelParam = null;
         if (isOneTimeOnly) {
           const { bookingServiceFor } = require('./estimate-public');
-          const bookingService = bookingServiceFor(serviceInterest);
+          const bookingService = bookingServiceFor(serviceInterest, keyedService);
           bookingServiceId = bookingService.id;
           bookingServiceLabel = serviceInterest || bookingService.label;
         } else {

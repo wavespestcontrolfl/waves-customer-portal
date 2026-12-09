@@ -69,14 +69,16 @@ function isRecurring(stop, name) {
 const SIZED_JOB = /exclusion|sanitation|wire mesh|roof[- ]entry|bird box|wildlife|bed ?bug|fumigat|trench|liquid|bora[- ]?care|pre[- ]?treat|installation|install\b|setup|set-up|dethatch|aerat|renovat|overseed|plugging|top dressing|sod\b|misting|guarantee|membership/;
 const LAWN_SPOT = /fire ant|insect spot|spot treatment|weed|soil test|pre-?emergent/;
 
+const ROACH_RULES = [
+  [/vehicle.*roach|roach.*vehicle/, 'vehicleRoach', 'vehicleRoachFollowUp'],
+  [/german (cock)?roach/, 'germanRoach', 'germanRoachFollowUp'],
+  [/roach/, 'cockroach', 'cockroachFollowUp'],
+];
+
 function pestMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
+  const roach = ROACH_RULES.find(([re]) => re.test(name));
+  if (roach) return PLANNING_MINUTES[isSecondStopFollowUp(stop) ? roach[2] : roach[1]];
   if (/vehicle|web sweep/.test(name)) return PLANNING_MINUTES.smallPestJob;
-  if (/german (cock)?roach/.test(name)) {
-    return isSecondStopFollowUp(stop) ? PLANNING_MINUTES.germanRoachFollowUp : PLANNING_MINUTES.germanRoach;
-  }
-  if (/roach/.test(name)) {
-    return isSecondStopFollowUp(stop) ? PLANNING_MINUTES.cockroachFollowUp : PLANNING_MINUTES.cockroach;
-  }
   let kind = 'quarterlyPest';
   if (newVisit || !isRecurring(stop, name)) kind = 'oneTimePest';
   else if (/semi[- ]?annual/.test(name)) kind = 'semiannualPest';
@@ -104,20 +106,18 @@ function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
   return PLANNING_MINUTES.rodentTermite;
 }
 
+const SIZED_SPECIALTY_RULES = [
+  [/mosquito/, 'mosquito', PLANNING_MINUTES.mosquito],
+  [/\bpalms?\b/, 'palm', SERVICE_TIME_STANDARDS.palm.planMinutes],
+  [/tree|shrub/, 'treeShrub', PLANNING_MINUTES.treeShrub],
+];
+
 function specialtyMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
-  if (/mosquito/.test(name)) {
-    return sizedServiceMinutes('mosquito', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.mosquito;
-  }
-  if (/\bpalms?\b/.test(name)) {
-    return sizedServiceMinutes('palm', sizing, { plan: true, newVisit }) ?? SERVICE_TIME_STANDARDS.palm.planMinutes;
-  }
-  if (/tree|shrub/.test(name)) {
-    return sizedServiceMinutes('treeShrub', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.treeShrub;
-  }
+  const sized = SIZED_SPECIALTY_RULES.find(([re]) => re.test(name));
+  if (sized) return sizedServiceMinutes(sized[1], sizing, { plan: true, newVisit }) ?? sized[2];
+  if (/honey ?bees?\b/.test(name)) return PLANNING_MINUTES.honeyBee;
   if (/\bbees?\b|wasp|hornet|yellow ?jacket|mud dauber|stinging insect/.test(name)) return PLANNING_MINUTES.stingingInsect;
-  if (/flea|tick/.test(name)) {
-    return isSecondStopFollowUp(stop) ? PLANNING_MINUTES.fleaTickFollowUp : PLANNING_MINUTES.fleaTick;
-  }
+  if (/flea|tick/.test(name)) return PLANNING_MINUTES[isSecondStopFollowUp(stop) ? 'fleaTickFollowUp' : 'fleaTick'];
   if (/roach|web sweep/.test(name)) return pestMinutes(stop, name, { sizing, newVisit });
   if (/trap[- ]only|trap check/.test(name)) return PLANNING_MINUTES.rodentCheck;
   return null;

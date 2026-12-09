@@ -863,4 +863,43 @@ describe('PublicBookingPage member saved-address auto-fill', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Choose address with Apt A' }));
     expect(unitInput).toHaveValue('Apt A');
   });
+
+  it('accepts unlocked specialty quote links (?service=cockroach_control) through availability and confirm', async () => {
+    const fetchMock = stubFetch({ config: { enabled: true } });
+
+    render(
+      <MemoryRouter initialEntries={['/book?service=cockroach_control&estimate_id=est-roach&estimate_token=tok-roach']}>
+        <PublicBookingPage />
+      </MemoryRouter>,
+    );
+
+    const streetInput = await screen.findByLabelText('Service address');
+    expect(screen.queryByText(/Pick your service/i)).not.toBeInTheDocument();
+
+    fireEvent.change(streetInput, { target: { value: '500 Bay St' } });
+    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
+    const slotBtn = await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
+
+    const availCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/booking/availability'));
+    expect(availCall).toBeTruthy();
+    const availUrl = new URL(String(availCall[0]), 'https://portal.test');
+    expect(availUrl.searchParams.get('service_type')).toBe('cockroach_control');
+    expect(availUrl.searchParams.get('duration_minutes')).toBe('45');
+
+    fireEvent.click(slotBtn);
+    fireEvent.click(screen.getByRole('button', { name: /Continue/ }));
+
+    fireEvent.change(await screen.findByLabelText('First name'), { target: { value: 'Jordan' } });
+    fireEvent.change(screen.getByLabelText('Last name'), { target: { value: 'Sample' } });
+    fireEvent.change(screen.getByLabelText(/Phone/i), { target: { value: '9415550199' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm booking/i }));
+
+    await screen.findByText(/WPC-1234/);
+    const confirmCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/booking/confirm'));
+    expect(confirmCall).toBeTruthy();
+    const confirmBody = JSON.parse(confirmCall[1].body);
+    expect(confirmBody.service_id).toBe('cockroach_control');
+    expect(confirmBody.service_type).toBe('Cockroach Treatment Service');
+    expect(confirmBody.duration_minutes).toBe(45);
+  });
 });

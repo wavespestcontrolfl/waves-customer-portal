@@ -1119,6 +1119,20 @@ Generated or saved tier selections replace the listed service cadences and
 retain omitted companion programs; choosing a tier is not a service removal.
 The existing pest-only recurring choice on eligible one-time-toggle estimates
 retains its intentional companion exclusion, using the acceptance predicate.
+Service-specific self-booking policy (`services/scheduling/service-booking-policy.js`,
+owner 2026-12-08) applies identically on `/api/booking/availability`,
+`/api/booking/find-slots`, `/api/booking/confirm`, and estimate slot offers/reservations:
+Florida lawn renovations stay locked to the warm growing season (`dethatching` Apr–Aug;
+`plugging` and `top_dressing` Apr–Sep), May–Oct attic treatments (`bora_care`,
+`rodent_sanitation*`) require starts at or before `09:00` ET, and prep-required services
+enforce advance lead times (`48h` German Roach / Flea; `72h` Bed Bug). Safe `<=2h`
+short services (`cockroach_control`, `german_roach`, `vehicle_german_roach`, `flea_tick`,
+`tick_control`, `wdo_inspection`, `mud_dauber_removal`, `rodent_dead_animal_removal`,
+`area_addon_web_sweep`, `area_addon_fire_ant_yard`, `lawn_pest_knockdown`,
+`rodent_inspection`, `mosquito_misting_service`, `mosquito_misting_refill`) are accepted
+by `/api/booking/*` with server-pinned durations and catalog `service_id` linking so
+two-treatment packages (`cockroach_control`, `flea_tick`, `vehicle_german_roach`)
+auto-pair Visit 2 at +14 days.
 With default-off `GATE_SCHEDULING_CAPACITY`, these public availability surfaces
 use whole-route feasibility, technician eligibility, existing arrival promises,
 blocked time and return-by-shift-end checks. Only evaluated whole-hour starts
@@ -6579,11 +6593,13 @@ measured home above the 20,000 sq ft public ceiling that a line priced on
 parks the quote, `home_size_above_public_limit`, as a posted size above it
 does); species / severity /
 price override stay staff-scoped, the site prices the native scale; the
-included second visit is booked at completion at no charge). It prices
-instantly but never mints a self-book slot (`bookingUrl` null, like bed
-bug): the self-book funnel collapses it to the generic pest visit with no
-catalog `service_id`, which the included second visit's scheduling needs —
-the owner books the first visit. Instant eligibility also requires the live
+included second visit is auto-paired at +14 days / 30m at no charge). It prices
+instantly and mints a `/book?service=cockroach_control` self-book link whenever
+the Service Library row has `booking_enabled = true` (owner 2026-12-08; bed bug
+and honey bee quotes keep `bookingUrl` null for office confirmation): `/book`
+pins the 45-minute duration, enforces `services.booking_enabled = true`, refuses
+composite combos with 2-visit packages, and stamps `service_id` + `service_key_snapshot`
+so `ensurePackageFollowUpVisit` schedules Visit 2 automatically. Instant eligibility also requires the live
 `regular_standalone.treatments` display count to still read 2 — read from the persisted `pricing_config`
 row itself (never process-local engine constants), on the menu build, on
 the first eligibility read, and again immediately before the engine. The engine input freezes `packageTreatments: 2` and
@@ -7047,8 +7063,13 @@ off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 12"-only whole 64-plug trays up to 4 trays (256 sq ft, removing 6"/9" rates
 `$6.31-$14.17/sf`), `/api/public/services/menu` + `/api/public/quote/calculate`
 admit keyed instant quotes for `area_addon_fire_ant_yard` (`$129` standalone min
-up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone) as non-self-book
-quotes, and `estimate-public` strips `pricingKnobs` on `plugging` rows while
+up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone); self-booking
+links and direct `/api/booking/*` availability/confirmation both follow each
+rows' `services.booking_enabled` switch, and confirming `area_addon_fire_ant_yard`
+(standalone only; composite bookings combining fire-ant or two-visit packages are
+refused with `409 PACKAGE_COMBO_UNSUPPORTED` before checking history) enforces the
+property-locked TopChoice annual application limit.
+`estimate-public` strips `pricingKnobs` on `plugging` rows while
 replaying saved pre-V2 and V2 plugging quotes verbatim via `pluggingReplayOverrides`.
 Dead rodent removal row & rodent inspection copy (2026-12-02, owner "skip 1050., do your picks"):
 with `GATE_DEAD_ANIMAL_REMOVAL` set (`1`/`true`/`on`, read at call time through

@@ -165,7 +165,7 @@ describe('booking SMS template wiring', () => {
     expect(routeSource).not.toContain(retiredTemplateKey);
     // …with the per-leg deliverability recheck this PR added (#4667 r32).
     expect(routeSource).toContain('if (normalizedPhone && !quoteRequired && bookingUrl && smsLinkDeliverable)');
-    expect(routeSource).toContain('bookingServiceFor(serviceInterest)');
+    expect(routeSource).toContain('bookingServiceFor(serviceInterest, keyedService)');
     expect(routeSource).toContain("'quote-wizard-onetime'");
     expect(routeSource).toContain("bookingParams.set('service_label', bookingServiceLabel)");
     expect(routeSource).toContain('bookingServiceLabel = serviceInterest || bookingService.label');

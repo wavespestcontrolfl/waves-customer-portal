@@ -137,7 +137,7 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
     expect(standalone.treatments).toBe(2);
     expect(standalone.price).toBe(239); // in-code default unchanged ($0 price change)
     expect(standalone.costs.driveLaborMin).toBeGreaterThan(0);
-    expect(standalone.costs.extraLaborMin).toBe(45); // 30m visit 1 + 15m follow-up
+    expect(standalone.costs.extraLaborMin).toBe(75); // 45m visit 1 + 30m follow-up (owner 2026-12-08)
     expect(standalone.costs.totalCost).toBeGreaterThan(addOn.costs.incrementalCost);
     expect(standalone.margin).toBeGreaterThan(0);
     expect(standalone.margin).toBeLessThan(1);

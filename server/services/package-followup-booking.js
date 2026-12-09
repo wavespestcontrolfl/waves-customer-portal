@@ -88,6 +88,7 @@ const { packageFollowupAutobookLive } = require('../config/feature-gates');
 const { createScheduledService } = require('./booking/create-scheduled-service');
 const { placeAutoSavedVisit } = require('./scheduling/staff-save-route-check');
 const { FOLLOWUP_CHILD_INACTIVE_STATUSES } = require('./typed-followup-obligation');
+const { SERVICE_TIME_STANDARDS } = require('./scheduling/service-time-standards');
 const { parseETDateTime, addETDays, etDateString } = require('../utils/datetime-et');
 
 // Owner scope 2026-10-04: cockroach, flea and bed bug (+ vehicle roach 10-06) — the same set as
@@ -97,6 +98,12 @@ const { parseETDateTime, addETDays, etDateString } = require('../utils/datetime-
 const errTag = (err) => (err && (err.code || err.name)) || 'error';
 
 const PACKAGE_FOLLOWUP_SERVICE_KEYS = Object.freeze(['cockroach_control', 'flea_tick', 'bed_bug_treatment', 'vehicle_german_roach']);
+const PACKAGE_FOLLOWUP_MINUTES = Object.freeze({
+  cockroach_control: SERVICE_TIME_STANDARDS.cockroachFollowUp.planMinutes,
+  flea_tick: SERVICE_TIME_STANDARDS.fleaTickFollowUp.planMinutes,
+  vehicle_german_roach: SERVICE_TIME_STANDARDS.vehicleRoachFollowUp.planMinutes,
+  bed_bug_treatment: 30,
+});
 // scheduled_services.source_action is varchar(30).
 const PACKAGE_FOLLOWUP_SOURCE_ACTION = 'package_followup_auto';
 const DEFAULT_PACKAGE_FOLLOWUP_DAYS = 14;
@@ -218,9 +225,23 @@ async function warnOnOverlap(trx, { child, customerId, outerTrx, fenceMissed = f
   await raise().catch(onFail);
 }
 
+function addClockMinutes(startHHMM, deltaMin) {
+  const m = String(startHHMM || '').match(/^(\d{2}):(\d{2})$/);
+  if (!m || !(Number(deltaMin) > 0)) return null;
+  const total = Math.min(23 * 60 + 59, Number(m[1]) * 60 + Number(m[2]) + Number(deltaMin));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
 function buildChildInsert(primary, catalogRow, cols, { date, technicianId, now }) {
   const windowStart = hhmm(primary.window_start);
-  const windowEnd = hhmm(primary.window_end);
+  const standardFollowUpMin = PACKAGE_FOLLOWUP_MINUTES[catalogRow.service_key] || null;
+  const followUpMinutes = standardFollowUpMin
+    || (Number(primary.estimated_duration_minutes) > 0 ? Number(primary.estimated_duration_minutes) : null)
+    || (Number(catalogRow.default_duration_minutes) > 0 ? Number(catalogRow.default_duration_minutes) : null);
+  const primaryWindowEnd = hhmm(primary.window_end);
+  const windowEnd = (windowStart && primaryWindowEnd && standardFollowUpMin)
+    ? addClockMinutes(windowStart, standardFollowUpMin)
+    : primaryWindowEnd;
   const data = {
     customer_id: primary.customer_id,
     technician_id: technicianId,
@@ -253,9 +274,7 @@ function buildChildInsert(primary, catalogRow, cols, { date, technicianId, now }
   copy('zone', primary.zone);
   copy('time_window', primary.time_window);
   copy('window_display', primary.window_display);
-  copy('estimated_duration_minutes', Number(primary.estimated_duration_minutes) > 0
-    ? Number(primary.estimated_duration_minutes)
-    : (Number(catalogRow.default_duration_minutes) > 0 ? Number(catalogRow.default_duration_minutes) : null));
+  copy('estimated_duration_minutes', followUpMinutes);
   if (cols.estimated_price) data.estimated_price = 0;
   if (cols.create_invoice_on_complete) data.create_invoice_on_complete = false;
   if (cols.booking_source && primary.booking_source) data.booking_source = primary.booking_source;

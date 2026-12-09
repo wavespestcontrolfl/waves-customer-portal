@@ -172,21 +172,22 @@ function ledgerAtPlace(database, query, propertyIds, customerId) {
   });
 }
 
-// Legacy ledger rows of other customers with no property anywhere (none frozen on the row, none on the visit), placed by the
-// address of the estimate their visit was booked from: the completed twin of unplacedVisitsAtPlace. Three small reads, the
-// last two only when the first finds a row.
+const visitStampedAddress = (r) => [r?.service_address_line1, r?.service_address_line2, r?.service_address_city, r?.service_address_state, r?.service_address_zip].filter(Boolean).join(', ');
+// Legacy ledger rows of other customers with no property anywhere (none frozen on the row, none on the visit), placed by their
+// source estimate's address or stamped service address: the completed twin of unplacedVisitsAtPlace.
 async function legacyLedgerAtPlace(database, query, { place, customerId, excludeVisitId }) {
   if (customerId) query.whereNot('customer_id', customerId);
   const rows = await query.whereNull('property_id').whereNotNull('service_record_id').select('product_id', 'application_date', 'service_record_id');
   if (!rows.length) return [];
   const visits = await database('service_records as sr').join('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
-    .whereIn('sr.id', [...new Set(rows.map((row) => row.service_record_id))]).whereNull('ss.property_id').whereNotNull('ss.source_estimate_id')
-    .select('sr.id as record_id', 'ss.id as visit_id', 'ss.source_estimate_id');
+    .whereIn('sr.id', [...new Set(rows.map((row) => row.service_record_id))]).whereNull('ss.property_id')
+    .select('sr.id as record_id', 'ss.id as visit_id', 'ss.source_estimate_id', 'ss.service_address_line1', 'ss.service_address_line2', 'ss.service_address_city', 'ss.service_address_state', 'ss.service_address_zip');
   const mine = visits.filter((visit) => !excludeVisitId || String(visit.visit_id) !== String(excludeVisitId));
   if (!mine.length) return [];
-  const estimates = await database('estimates').whereIn('id', [...new Set(mine.map((visit) => visit.source_estimate_id))]).select('id', 'address');
+  const estIds = [...new Set(mine.map((visit) => visit.source_estimate_id).filter(Boolean))];
+  const estimates = estIds.length ? await database('estimates').whereIn('id', estIds).select('id', 'address') : [];
   const here = new Set(estimates.filter((row) => addressIsAtPlace(row.address, place)).map((row) => String(row.id)));
-  const records = new Set(mine.filter((visit) => here.has(String(visit.source_estimate_id))).map((visit) => String(visit.record_id)));
+  const records = new Set(mine.filter((visit) => (visit.source_estimate_id && here.has(String(visit.source_estimate_id))) || addressIsAtPlace(visitStampedAddress(visit), place)).map((visit) => String(visit.record_id)));
   return rows.filter((row) => records.has(String(row.service_record_id)));
 }
 
@@ -199,7 +200,7 @@ async function bookedVisitRows(database, { serviceKeys, skip, restrict }) {
     if (skip.length) query.whereNotIn('s.id', skip);
     return restrict(query);
   };
-  const columns = (prefix) => [`${prefix}.service_key_snapshot as service_key`, 's.scheduled_date', 's.source_estimate_id'];
+  const columns = (prefix) => [`${prefix}.service_key_snapshot as service_key`, 's.scheduled_date', 's.source_estimate_id', 's.service_address_line1', 's.service_address_line2', 's.service_address_city', 's.service_address_state', 's.service_address_zip'];
   const [own, rows] = await Promise.all([
     live(database('scheduled_services as s').whereIn('s.service_key_snapshot', serviceKeys)).select(...columns('s')),
     live(database('scheduled_service_addons as a').join('scheduled_services as s', 's.id', 'a.scheduled_service_id').whereIn('a.service_key_snapshot', serviceKeys)).select(...columns('a')),
@@ -214,13 +215,14 @@ const ofAnotherCustomer = (query, customerId) => {
   return query;
 };
 
-// Visits of other customers with no property id of their own, placed by the address of the estimate they were booked from.
+// Visits of other customers with no property id of their own, placed by their source estimate's address or stamped service address.
 async function unplacedVisitsAtPlace(database, base, place, customerId) {
-  const rows = await bookedVisitRows(database, { ...base, restrict: (query) => ofAnotherCustomer(query, customerId).whereNull('s.property_id').whereNotNull('s.source_estimate_id') });
+  const rows = await bookedVisitRows(database, { ...base, restrict: (query) => ofAnotherCustomer(query, customerId).whereNull('s.property_id') });
   if (!rows.length) return [];
-  const estimates = await database('estimates').whereIn('id', [...new Set(rows.map((row) => row.source_estimate_id))]).select('id', 'address');
+  const estIds = [...new Set(rows.map((row) => row.source_estimate_id).filter(Boolean))];
+  const estimates = estIds.length ? await database('estimates').whereIn('id', estIds).select('id', 'address') : [];
   const here = new Set(estimates.filter((row) => addressIsAtPlace(row.address, place)).map((row) => String(row.id)));
-  return rows.filter((row) => here.has(String(row.source_estimate_id)));
+  return rows.filter((row) => (row.source_estimate_id && here.has(String(row.source_estimate_id))) || addressIsAtPlace(visitStampedAddress(row), place));
 }
 
 // Add-on visits already booked and not done: the known customer's at the treated property (a visit with no property id counts),
@@ -826,9 +828,29 @@ async function flagAddOnYearlyLimits({ svc, record, database, advisory, notify, 
   return { advisory: true, blocks: [...((advisory && advisory.blocks) || []), ...findings.map((f) => ({ code: f.code, message: f.message, productId: f.productId }))] };
 }
 
+async function loadSelfBookingAddOnHistory(trx, { limKeys, day, customerId, propertyId, address, phone }) {
+  const cid = isUuid(customerId) ? customerId : null; const pid = isUuid(propertyId) ? propertyId : null;
+  const carrier = { id: null, customer_id: cid, property_id: pid, address: String(address || ''), customer_phone: String(phone || '') };
+  await lockProspectIdentity(trx, carrier, { named: Boolean(cid), seeds: [pid] });
+  return savepointScope(trx, (scoped) => loadAreaAddOnHistory(scoped, { customerId: cid, propertyId: pid, keys: limKeys, asOf: day, prospect: prospectOf(carrier) }));
+}
+async function assertSelfBookingAddOnLimits(trx, opts = {}) {
+  const limKeys = [...new Set((opts.keys || []).map(limitKeyOfServiceKey).filter(Boolean))];
+  if (!limKeys.length) return;
+  const day = dayOf(opts.appliedOn) || etDateString();
+  let history;
+  try { history = await loadSelfBookingAddOnHistory(trx, { ...opts, limKeys, day }); } catch (err) {
+    logger.warn(`[area-addon-limits] self-booking limit history unavailable (${limKeys.join(',')}): ${err.code || err.name}`);
+    throw limitError(409, HISTORY_CODE, HISTORY_CUSTOMER_MESSAGE);
+  }
+  const reached = limKeys.map((key) => ({ key, verdict: areaAddOnLimitVerdict(key, history, { day }) })).find(({ verdict }) => verdict && verdict.reason === LIMIT_REACHED_REASON);
+  if (reached) throw limitError(409, LIMIT_CODE, LIMIT_CUSTOMER_MESSAGE, { addOnKey: reached.key, limit: reached.verdict });
+}
+
 module.exports = {
   MOVE_CUSTOMER_MESSAGE,
   assertMovedVisitLimitsOpen,
+  assertSelfBookingAddOnLimits,
   YEARLY_LIMIT_TYPE,
   flagAddOnYearlyLimits,
   LIMIT_CODE,
