@@ -796,6 +796,14 @@ describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
     expect(uncertainEmail.email).toMatchObject({ sent: false, uncertain: true, skipped: 'email_uncertain' });
     expect(timeoutSms).not.toHaveBeenCalled();
     expect(timeoutAlert).toHaveBeenCalledTimes(1);
+    expect(timeoutAlert.mock.calls[0][1].why).toMatch(/could not be confirmed/i);
+    expect(timeoutAlert.mock.calls[0][1].action).toMatch(/verify/i);
+    expect(timeoutAlert.mock.calls[0][2].metadata.deliveryUncertain).toBe(true);
+
+    // Hold email category is excluded from stored-copy bounce/retry replay.
+    const { NO_STORED_COPY_REPLAY, staleStoredCopyReason, ESTIMATE_MULTIHOUR_HOLD_CATEGORY } = require('../constants/email-replay-exclusions');
+    expect(NO_STORED_COPY_REPLAY.has(ESTIMATE_MULTIHOUR_HOLD_CATEGORY)).toBe(true);
+    expect(staleStoredCopyReason([ESTIMATE_MULTIHOUR_HOLD_CATEGORY])).toMatch(/multi-hour/i);
 
     // Retry while ledger row is still queued stays uncertain and never triggers SMS fallback.
     const retryAfterTimeout = await sendMultiHourHoldSms({

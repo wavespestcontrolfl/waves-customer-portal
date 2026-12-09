@@ -149,9 +149,24 @@ function settledReason(row, now, { hasLiveVisit = false } = {}) {
   return null;
 }
 
-// Close the open request bell once its estimate is no longer open. The same settle pass the stuck and hot-view bells use: the key
-// set is read, each close re-reads the estimate under the per-key lock, and only while alert episodes are live (closeAdminAlertKeys
-// stamps autoCleared). Called from the scheduler's 5-minute estimate tick; never throws.
+async function hasLinkedCommittedVisit(trx, row) {
+  if (!row?.id) return false;
+  const linkedSvcId = parseEstData(row.estimate_data)?.scheduled_service_id || null;
+  const { excludeAssessmentBookings } = require('./assessment-booking');
+  const q = excludeAssessmentBookings(
+    trx('scheduled_services as ss').leftJoin('services as sv', 'sv.id', 'ss.service_id')
+      .whereNull('ss.reservation_expires_at')
+      .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show']))
+      .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
+    'ss', 'sv',
+  ).where(function () {
+    this.where('ss.source_estimate_id', row.id);
+    if (linkedSvcId) this.orWhere('ss.id', linkedSvcId);
+  });
+  return Boolean(await q.first('ss.id'));
+}
+
+// Close the open request bell once its estimate is no longer open.
 async function closeSettledRequestBells({ now = new Date(), conn = require('../models/db') } = {}) {
   const result = { ran: false, open: 0, closed: 0 };
   try {
@@ -170,8 +185,7 @@ async function closeSettledRequestBells({ now = new Date(), conn = require('../m
           'estimate_data', 'pricing_authority', 'show_one_time_option', 'accepted_service_mode', 'monthly_total', 'annual_total',
         );
         const isAccepted = String(estRow?.status || '').toLowerCase() === 'accepted';
-        const unscheduledIds = isAccepted ? await require('./accepted-unscheduled-estimates').findAcceptedUnscheduledIds(trx, [estRow]) : null;
-        const hasLiveVisit = Boolean(isAccepted && estRow && !unscheduledIds.has(String(estRow.id)));
+        const hasLiveVisit = isAccepted && estRow ? await hasLinkedCommittedVisit(trx, estRow) : false;
         const why = settledReason(estRow, now, { hasLiveVisit });
         if (!why) {
           if (isAccepted && estRow) await refreshAcceptedRequestBell(trx, key, estRow);
@@ -191,4 +205,5 @@ async function closeSettledRequestBells({ now = new Date(), conn = require('../m
 module.exports = {
   DAYS, WINDOWS, MAX_NOTE_CHARS, KEY_PREFIX,
   normalizeFirstVisitRequest, describeRequest, raiseFirstVisitRequestBell, settledReason, closeSettledRequestBells,
+  _test: { hasLinkedCommittedVisit },
 };

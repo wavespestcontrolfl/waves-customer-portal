@@ -272,4 +272,39 @@ describe('what /data tells the page', () => {
     expect(settledReason(persistedVerdictRow, new Date(), { hasLiveVisit: false })).toBeNull();
     expect(settledReason(persistedVerdictRow, new Date(), { hasLiveVisit: true })).toBe('estimate accepted');
   });
+
+  test('hasLinkedCommittedVisit requires a committed visit linked to this estimate, ignoring unrelated customer visits', async () => {
+    const { _test } = require('../services/estimate-first-visit-request');
+    const seenWheres = [];
+    const makeTrx = (matchRow) => {
+      const q = {
+        leftJoin: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereNotIn: jest.fn(() => q),
+        orWhereNotIn: jest.fn(() => q),
+        whereNot: jest.fn(() => q),
+        orWhereNotNull: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        where: jest.fn((a, b) => {
+          if (typeof a === 'function') a.call(q, q);
+          else seenWheres.push([a, b]);
+          return q;
+        }),
+        orWhere: jest.fn((a, b) => {
+          seenWheres.push([a, b]);
+          return q;
+        }),
+        first: jest.fn(async () => matchRow),
+      };
+      const trx = jest.fn(() => q);
+      return trx;
+    };
+
+    const row = { id: 'est-mh-only', customer_id: 'cust-1', estimate_data: { scheduled_service_id: 'svc-linked-1' } };
+    expect(await _test.hasLinkedCommittedVisit(makeTrx(null), row)).toBe(false);
+    expect(await _test.hasLinkedCommittedVisit(makeTrx({ id: 'svc-linked-1' }), row)).toBe(true);
+    expect(seenWheres.some(([col, val]) => col === 'ss.source_estimate_id' && val === 'est-mh-only')).toBe(true);
+    expect(seenWheres.some(([col, val]) => col === 'ss.id' && val === 'svc-linked-1')).toBe(true);
+    expect(seenWheres.some(([col]) => String(col || '').includes('customer_id'))).toBe(false);
+  });
 });
