@@ -1107,9 +1107,10 @@ const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze(
 );
 
 function bookingServiceFor(name, itemOrCatalogKey = null) {
-  const rawKey = typeof itemOrCatalogKey === 'string'
-    ? itemOrCatalogKey
-    : (itemOrCatalogKey?.catalogServiceKey || itemOrCatalogKey?.serviceKey || itemOrCatalogKey?.service_key || '');
+  const src = Array.isArray(itemOrCatalogKey) ? itemOrCatalogKey[0] : itemOrCatalogKey;
+  const rawKey = typeof src === 'string'
+    ? src
+    : (src?.catalogServiceKey || src?.serviceKey || src?.service_key || '');
   const key = String(rawKey || '').trim().toLowerCase();
   if (key && BOOKING_SERVICE_BY_CATALOG_KEY[key]) return { ...BOOKING_SERVICE_BY_CATALOG_KEY[key] };
   const n = String(name || '').toLowerCase();
@@ -23684,7 +23685,7 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
       pricingBundle: null,
       oneTimeList,
     });
-    const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '', oneTimeList?.[0]);
+    const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '', oneTimeList);
     // estimate_id carries the estimate correlation into the /book flow so the
     // resulting scheduled_services row gets source_estimate_id stamped — the
     // exact field the committedAppointment probe above keys on. Without it a

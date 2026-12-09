@@ -607,6 +607,8 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
   // single admin-authored family mapping stamp every off-cadence accept
   // with that one row's identity (pre-push P1).
   if (!cadenceKey && CADENCE_FAMILY_KEYS.has(engineKey)) return null;
+  const isHoneyBeeLine = (engineKey === 'stinging_insect' || engineKey === 'stinging_insect_v2')
+    && (/honey\s*bee/i.test(commercialIdentity) || String(primary?.species || '').toUpperCase() === 'HONEY_BEE');
   let resolved = null;
   try {
     await conn.transaction(async (sp) => {
@@ -640,8 +642,6 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
         else if (cadenceRows.length > 1 && (strictAllowanceRead || validateAllowance)) throw capacityError('catalog_unavailable');
         return;
       }
-      const isHoneyBeeLine = (engineKey === 'stinging_insect' || engineKey === 'stinging_insect_v2')
-        && (/honey\s*bee/i.test(commercialIdentity) || String(primary?.species || '').toUpperCase() === 'HONEY_BEE');
       const rows = isHoneyBeeLine
         ? await sp('services').where({ service_key: 'honey_bee_removal', is_active: true }).limit(2).select(...catalogColumns)
         : await sp('services').whereRaw('engine_keys @> ?::jsonb', [JSON.stringify([engineKey])]).andWhere({ is_active: true }).limit(2).select(...catalogColumns);
