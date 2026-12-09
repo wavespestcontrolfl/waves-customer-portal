@@ -399,6 +399,32 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
     const conflictDayTx = `${BASE_TRANSCRIPT}\nCaller: Actually let's move it to Thursday.`;
     expect(commercialDictatedBookingGrounded({ v2, transcript: conflictDayTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_date' });
 
+    // Spoken counteroffer in acceptance turn ("Four is too early, five works.") must NOT pass
+    for (const counterAccept of ['Four is too early, five works.', 'Five works.', 'Four is too early.']) {
+      const counterTx = BASE_TRANSCRIPT.replace(SLOT_ACCEPT, counterAccept);
+      const counterV2 = makeRangeV2({
+        evidence: [
+          { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: "How does 4 o'clock sound?" },
+          { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: counterAccept },
+          { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: SLOT_COMMIT },
+        ],
+      });
+      expect(commercialDictatedBookingGrounded({ v2: counterV2, transcript: counterTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(false);
+    }
+
+    // Ordinary closing remarks (business hours or unrelated personal events) must NOT falsely block a confirmed booking
+    for (const benignClosing of [
+      'Caller: We close at five.',
+      'Caller: I have a meeting tomorrow, but see you at 4 today.',
+    ]) {
+      const benignTx = `${BASE_TRANSCRIPT}\n${benignClosing}`;
+      expect(commercialDictatedBookingGrounded({ v2, transcript: benignTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(true);
+    }
+
+    // Business hours followed by a real scheduling change STILL fails closed
+    const hoursPlusChangeTx = `${BASE_TRANSCRIPT}\nCaller: We close at 5, so can we make it 3 instead?\nAgent: Sure.`;
+    expect(commercialDictatedBookingGrounded({ v2, transcript: hoursPlusChangeTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_hour' });
+
     // Conflicting later hour corrections (digit, spoken bare hour, half past / quarter after) and later withdrawal
     for (const laterHourLine of [
       'Caller: Actually can we make it 5 pm instead?\nAgent: Sure.',

@@ -11,7 +11,9 @@ const CLOSED_SLASH_DATE_RE = /(?<!\d)\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b(?!\d)/g;
 const CLOSED_DAY_NEGATION_RE = /\b(?:not|no|never|impossible|can'?t|cannot|won'?t|don'?t|doesn'?t|isn'?t|aren'?t|bad|unavailable|busy|cancel|skip|instead)\b/i;
 const SCHEDULING_CONTEXT_RE = /\b(?:come\s+(?:out|by|over)|get\s+(?:it|you|that|someone|him|her)\s+(?:done|out|in|taken|treated|scheduled|booked)|(?:schedul|book|put|punch|fit|squeeze)\w*\s+(?:you|us|it|that|this|your|our|my|the\s+(?:visit|appointment|treatment|service|job))|(?:you(?:'re|\s+are)|we(?:'re|\s+are)|it(?:'s|\s+is))\s+(?:booked|scheduled)|(?:your|our|my|this|that)\s+(?:appoint\w*|visit|treatment|service)|(?:stop|swing|drop|pop)\s+by|head\s+out|send\s+(?:a|our|some|him|her)|see\s+you|how\s+(?:does|about)\s+(?:today|tonight|tomorrow|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d)|do\s+(?:it|that|the\s+(?:treatment|service|job)))\b/i;
 const PAST_OBSERVATION_RE = /\b(?:saw|noticed|found|spotted|started|began|happened|sprayed|moved\s+in|bought)\b|\b(?:i|we)\s+(?:just\s+)?(?:booked|scheduled|visited|treated|serviced|had|finished|completed)\b|\b(?:another|other|someone\s+else|different|previous|earlier|prior|last)\s+(?:customer|client|account|property|job|visit|appointment|caller|person|place|house|business|one)\b/i;
-const OFFICE_HOURS_RE = /\b(?:office|store|shop|business|building|branch)\s+(?:closes?|closed|opens?|opened|hours?)\b/i;
+const OFFICE_HOURS_RE = /\b(?:we|they|office|store|shop|business|building|branch|gate|doors?|lot|facility|place)\s+(?:closes?|closed|opens?|opened|locks?|hours?)\b|\b(?:i|we)\s+(?:have\s+a\s+meeting|get\s+off|leave|clock\s+out|finish\s+work)\b|\bmy\s+shift\b/i;
+const LATER_REVISION_RE = /\b(?:actually|wait|sorry|instead|rather|prefer|better|earlier|later|make\s+it|move\s+(?:it|that|the)|push\s+(?:it|that|the)|switch\s+(?:it|to)|change\s+(?:it|to)|reschedul\w*|how\s+about|what\s+about|can\s+we\s+do|let'?s\s+do|works?\s+(?:better|best|great|fine))\b|\?/i;
+const ACCEPT_REJECTION_RE = /\b(?:too\s+(?:early|late)|won'?t\s+work|doesn'?t\s+work)\b/i;
 const LATER_WITHDRAWAL_RE = /\b(?:cancel(?:l?ed|l?ing)?|never\s*mind|forget\s+(?:it|about\s+it)|hold\s+off|don'?t\s+(?:book|schedule|send|come|put\s+us\s+down)|do\s+not\s+(?:book|schedule|send|come|put\s+us\s+down)|(?:can'?t|cannot|won'?t)\s+(?:do|make)\s+(?:it|that|this|\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)|call\s+(?:you\s+)?back|let\s+me\s+(?:check|talk|think|ask)|need\s+to\s+(?:check|talk|think|ask)|reschedul(?:e|ed|ing)|move\s+(?:it|the\s+(?:appointment|visit|time|date))|push\s+(?:it|the\s+(?:appointment|visit|time|date)))\b/i;
 const NEAREST_LEAD = /^\s*(?:this coming|this|coming)\s+/i;
 
@@ -26,13 +28,21 @@ const DISQUALIFIED_CLOCK_RE = new RegExp(`\\b(?:by|before|after|until|til|around
 const EXPLICIT_HOUR_RE = new RegExp(`\\b(\\d{1,2}|${HOUR_WORD_ALT})(?::(\\d{2}))?(?:\\s*o['’]?clock)?\\s*(?:(am|pm)|(?:in\\s+the\\s+|this\\s+)(morning|afternoon|evening))\\b`, 'gi');
 const BARE_NUM_CLOCK_RE = /(?:^|[\s,;(])(?:(?:at|for)\s+)?(\d{1,2})(?::(\d{2}))?(?:\s*o['’]?clock)?(?=[\s,.?!;)]|$)/gi;
 const BARE_WORD_CLOCK_RE = new RegExp(`\\b(?:(?:at|for)\\s+(${HOUR_WORD_ALT})\\b|(${HOUR_WORD_ALT})\\s*o['’]?clock\\b)`, 'gi');
-const LATER_BARE_HOUR_RE = new RegExp(`\\b(?:(?:make\\s+it|to|do|try|how\\s+about|what\\s+about|instead\\s+of)\\s+(1[0-2]|[1-9]|${HOUR_WORD_ALT})\\b|(1[0-2]|[1-9]|${HOUR_WORD_ALT})\\s+(?:instead|works|please)\\b)`, 'gi');
+const LATER_BARE_HOUR_RE = new RegExp(`\\b(?:(?:make\\s+it|to|do|try|how\\s+about|what\\s+about|instead\\s+of)\\s+(1[0-2]|[1-9]|${HOUR_WORD_ALT})\\b|(1[0-2]|[1-9]|${HOUR_WORD_ALT})\\s+(?:instead|works?|please|is\\s+(?:good|fine|better|great|perfect))\\b)`, 'gi');
+const CLAUSE_SPLIT_RE = /(?<=[.!?\n;])\s+|,\s*\b(?:but|so|however|though|although)\b/i;
 
-function sentenceAt(raw, idx) {
-  const before = raw.slice(0, idx);
-  const start = Math.max(before.lastIndexOf('.'), before.lastIndexOf('!'), before.lastIndexOf('?'), before.lastIndexOf('\n')) + 1;
-  const endRel = raw.slice(idx).search(/[.!?\n]/);
-  return raw.slice(start, endRel === -1 ? raw.length : idx + endRel);
+function clausesOf(raw) {
+  return String(raw || '').split(CLAUSE_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
+}
+
+function clauseAt(raw, idx) {
+  let pos = 0;
+  for (const part of String(raw || '').split(CLAUSE_SPLIT_RE)) {
+    const start = String(raw || '').indexOf(part, pos);
+    if (idx >= start && idx <= start + part.length) return part;
+    pos = start + part.length;
+  }
+  return String(raw || '');
 }
 
 function dayRulesFor(nearestDate) {
@@ -48,11 +58,13 @@ function dayRulesFor(nearestDate) {
   ];
 }
 
-function classifyDaySentence(resolved, sent) {
-  if (resolved === 'ambiguous_date') return { date: resolved, schedulable: false };
-  if (CLOSED_DAY_NEGATION_RE.test(sent)) return { date: 'negated_date', schedulable: false };
-  if (PAST_OBSERVATION_RE.test(sent) || OFFICE_HOURS_RE.test(sent)) return { date: resolved, schedulable: false };
-  return { date: resolved, schedulable: SCHEDULING_CONTEXT_RE.test(sent) };
+function classifyDayClause(resolved, clause) {
+  const inRev = LATER_REVISION_RE.test(clause);
+  if (resolved === 'ambiguous_date') return { date: resolved, schedulable: false, conflict: inRev || SCHEDULING_CONTEXT_RE.test(clause) };
+  if (CLOSED_DAY_NEGATION_RE.test(clause)) return { date: 'negated_date', schedulable: false, conflict: true };
+  if (PAST_OBSERVATION_RE.test(clause) || (OFFICE_HOURS_RE.test(clause) && !inRev)) return { date: resolved, schedulable: false, conflict: false };
+  const schedulable = SCHEDULING_CONTEXT_RE.test(clause);
+  return { date: resolved, schedulable, conflict: schedulable || inRev };
 }
 
 function resolvedDayMentionsInTurn(raw, started, nearestDate) {
@@ -62,7 +74,7 @@ function resolvedDayMentionsInTurn(raw, started, nearestDate) {
   for (const [re, resolver] of dayRulesFor(nearestDate)) {
     text = text.replace(re, (m, off) => {
       const resolved = resolver(m, started);
-      if (resolved) found.push(classifyDaySentence(resolved, sentenceAt(orig, off)));
+      if (resolved) found.push(classifyDayClause(resolved, clauseAt(orig, off)));
       return ' '.repeat(m.length);
     });
   }
@@ -79,16 +91,21 @@ function acceptedSlotDateGrounded(ctx, commitTurnIdx, tools) {
   const matchedIdx = perTurn.slice(0, commitTurnIdx + 1)
     .reduce((acc, list, i) => (list.some((x) => x.schedulable && x.date === ctx.slot.date) ? i : acc), -1);
   if (matchedIdx < 0) return 'date_ungrounded';
-  return perTurn.slice(matchedIdx).some((list) => list.some((x) => x.date !== ctx.slot.date)) ? 'conflicting_later_date' : null;
+  return perTurn.slice(matchedIdx).some((list) => list.some((x) => x.conflict && x.date !== ctx.slot.date)) ? 'conflicting_later_date' : null;
 }
 
 function hasLaterSlotConflict(ctx, commitTurnIdx, tools) {
   for (const t of ctx.turns.slice(commitTurnIdx + 1)) {
     const days = resolvedDayMentionsInTurn(t.raw, ctx.started, tools.nearestDate);
-    if (days.some((x) => x.date !== ctx.slot.date)) return 'conflicting_later_date';
-    const hrs = clockHourReadingsInTurn(t.raw, tools, true);
-    if (hrs.some((r) => r.offHour || r.hour24 !== ctx.slot.hour24)) return 'conflicting_later_hour';
-    if (LATER_WITHDRAWAL_RE.test(t.raw) || (hrs.length > 0 && CLOSED_DAY_NEGATION_RE.test(t.raw))) return 'booking_withdrawn';
+    if (days.some((x) => x.conflict && x.date !== ctx.slot.date)) return 'conflicting_later_date';
+    for (const c of clausesOf(t.raw)) {
+      const inSlot = SCHEDULING_CONTEXT_RE.test(c) || LATER_REVISION_RE.test(c);
+      if (!inSlot || (OFFICE_HOURS_RE.test(c) && !LATER_REVISION_RE.test(c))) continue;
+      const hrs = clockHourReadingsInTurn(c, tools, true);
+      if (hrs.some((r) => r.offHour || r.hour24 !== ctx.slot.hour24)) return 'conflicting_later_hour';
+      if (hrs.length > 0 && CLOSED_DAY_NEGATION_RE.test(c)) return 'booking_withdrawn';
+    }
+    if (LATER_WITHDRAWAL_RE.test(t.raw)) return 'booking_withdrawn';
   }
   return null;
 }
@@ -161,11 +178,13 @@ function acceptanceBoundToSlot(turns, acceptTurns, commitTurns, hour24, tools) {
 }
 
 function acceptedSlotHourGrounded(ctx, commitTurns, acceptTurns, tools) {
-  const readings = [...new Set([...commitTurns, ...acceptTurns])].flatMap((t) => clockHourReadingsInTurn(t.raw, tools));
+  if (acceptTurns.some((t) => ACCEPT_REJECTION_RE.test(t.raw))) return 'caller_acceptance_not_of_the_slot';
+  const readings = [
+    ...commitTurns.flatMap((t) => clockHourReadingsInTurn(t.raw, tools)),
+    ...acceptTurns.flatMap((t) => clockHourReadingsInTurn(t.raw, tools, true)),
+  ];
   if (!readings.length || readings.some((r) => r.offHour || r.hour24 !== ctx.slot.hour24)) return 'hour_ungrounded';
-  return acceptanceBoundToSlot(ctx.turns, acceptTurns, commitTurns, ctx.slot.hour24, tools)
-    ? null
-    : 'caller_acceptance_not_of_the_slot';
+  return acceptanceBoundToSlot(ctx.turns, acceptTurns, commitTurns, ctx.slot.hour24, tools) ? null : 'caller_acceptance_not_of_the_slot';
 }
 
 module.exports = { acceptedSlotDateGrounded, acceptedSlotHourGrounded, hasLaterSlotConflict };
