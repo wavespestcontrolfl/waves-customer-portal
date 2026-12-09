@@ -109,22 +109,18 @@ async function hasServiceKeySnapshotCol(trx) {
 }
 async function resolveLimitPlace(trx, { keys, propertyId, sourceEstimateId, address }) {
   if (propertyId || !sourceEstimateId || !keys.includes('area_addon_fire_ant_yard')) return { propertyId, address };
-  const { failSoftRead } = require('../../utils/savepoint-read');
-  const est = await failSoftRead(trx, (q) => q('estimates').where({ id: sourceEstimateId }).first('property_id', 'address'), null);
+  const est = await require('../../utils/savepoint-read').failSoftRead(trx, (q) => q('estimates').where({ id: sourceEstimateId }).first('property_id', 'address'), null);
   return { propertyId: est?.property_id || null, address: address || est?.address || '' };
 }
 async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys, customerId, propertyId, sourceEstimateId, address, phone, date }) {
   if (callbackVisit || !serviceKey) return {};
   const keys = splitFunnelKeys(serviceKey);
   if (keys.length > 1 && hasUnsupportedPackageCombo(keys, keys.length)) throw opConflictError('PACKAGE_COMBO_UNSUPPORTED', PACKAGE_COMBO_MSG);
-  const status = keys.length > 1
-    ? { ok: await isSelfBookingCatalogBookable(trx, { serviceKey, catalogKeys }), row: null }
-    : await checkCatalogKeyStatus(trx, keys[0], catalogKeys);
+  const status = keys.length > 1 ? { ok: await isSelfBookingCatalogBookable(trx, { serviceKey, catalogKeys }), row: null } : await checkCatalogKeyStatus(trx, keys[0], catalogKeys);
   if (!status.ok) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
   const place = await resolveLimitPlace(trx, { keys, propertyId, sourceEstimateId, address });
   await require('../area-addon-limits').assertSelfBookingAddOnLimits(trx, { keys, customerId, ...place, phone, appliedOn: date });
-  if (!status.row?.id) return {};
-  return { service_id: status.row.id, ...((await hasServiceKeySnapshotCol(trx)) ? { service_key_snapshot: status.row.service_key } : {}) };
+  return status.row?.id ? { service_id: status.row.id, ...((await hasServiceKeySnapshotCol(trx)) ? { service_key_snapshot: status.row.service_key } : {}) } : {};
 }
 function assertSelfBookingPolicy({ callbackVisit, keys = [], resolvedServiceType = '', date, startTime, duration }) {
   if (callbackVisit) return;
