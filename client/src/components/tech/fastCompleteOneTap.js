@@ -63,12 +63,13 @@ export function initialReportFormFromUndo(service, defaultCustomerHome) {
 
 function patchRestoredProductRow(row, saved, meta = null) {
   const explicitMethod = meta ? (meta.methodInput || null) : (saved.applicationMethod || null);
+  const explicitRate = meta ? meta.rateInput : null;
   return {
     ...row,
     active: true,
     ...(saved.totalAmount != null ? { totalAmount: String(saved.totalAmount) } : {}),
     ...(saved.amountUnit ? { amountUnit: saved.amountUnit } : {}),
-    ...(saved.rate != null ? { rateInput: String(saved.rate) } : {}),
+    ...(explicitRate != null ? { rateInput: String(explicitRate) } : {}),
     ...(explicitMethod ? { methodInput: explicitMethod } : {}),
   };
 }
@@ -141,6 +142,7 @@ export function oneTapVisitCompletionBody({
         followsVisitMethod: followsVisitMethod(row),
         catalogMethod: row.catalogMethod,
         methodInput: row.methodInput || null,
+        rateInput: row.rateInput ?? null,
         ...(typeof rowRate === 'function' ? {
           spotRate: ratePayloadOf(rowRate(row, 'spot_treatment')),
           perimeterRate: ratePayloadOf(rowRate(row, 'perimeter_spray')),

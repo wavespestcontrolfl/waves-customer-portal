@@ -101,6 +101,11 @@ function holdMatchesEntry(existing, entry) {
   );
 }
 
+const STAGE_RANK = { pending: 0, committing: 1, failed: 2 };
+const isStaleStageSnapshot = (cur, hold) => Boolean(
+  cur && cur.stageId === hold.id && (STAGE_RANK[cur.status] ?? 0) > (STAGE_RANK[hold.status] ?? 0),
+);
+
 function mergeServerActiveHolds(prev, stops) {
   if (!Array.isArray(stops) || !stops.length) return { next: prev, droppedCompleted: [] };
   const services = stops.flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : []));
@@ -119,7 +124,7 @@ function mergeServerActiveHolds(prev, stops) {
       continue;
     }
     const hold = svc.activeStagedHold;
-    if (!hold || !hold.id || !ACTIVE_HOLD_STATUSES.has(hold.status)) continue;
+    if (!hold || !hold.id || !ACTIVE_HOLD_STATUSES.has(hold.status) || isStaleStageSnapshot(next[id], hold)) continue;
     const entry = buildHydratedHoldEntry(svc, hold, next[id]);
     if (holdMatchesEntry(next[id], entry)) continue;
     next[id] = entry;

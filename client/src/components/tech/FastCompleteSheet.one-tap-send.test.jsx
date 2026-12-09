@@ -15,7 +15,7 @@ vi.mock('./TechServicePhotosModal', () => ({
 }));
 
 import FastCompleteSheet from './FastCompleteSheet';
-import { buildVisitFooterConfig, shouldShowRecoveredCompletion } from './fastCompleteOneTap';
+import { buildVisitFooterConfig, hydrateProductRowsFromUndo, shouldShowRecoveredCompletion } from './fastCompleteOneTap';
 import { putFastCompletionAttempt, getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { useDrivewaySheetBridge } from '../../pages/tech/sameDrivewayFlow';
 
@@ -370,6 +370,18 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
     expect(shouldShowRecoveredCompletion({ restored: true }, { reportFlow: true, restoredFromUndo: null })).toBe(true);
     expect(shouldShowRecoveredCompletion({ restored: true }, { reportFlow: true, restoredFromUndo: { technicianNotes: 'WHAT WE FOUND\nFinal report.', reportDraftBase: 'WHAT WE FOUND\nDraft.' } })).toBe(true);
     expect(shouldShowRecoveredCompletion({ restored: true }, { reportFlow: true, restoredFromUndo: cancelledBody })).toBe(false);
+
+    // Inferred Taurus house rate (rateInput: null in productMeta) MUST NOT become a manual rateInput override after Undo.
+    const inferredRows = hydrateProductRowsFromUndo(
+      [{ productId: 'taurus', name: 'Taurus SC', active: true, totalAmount: '1.6', amountUnit: 'fl_oz', rateInput: null }],
+      {
+        autoGenerateReport: true,
+        products: [{ productId: 'taurus', totalAmount: 1.6, amountUnit: 'fl_oz', rate: 0.4, applicationMethod: 'spot_treatment' }],
+        autoReportContext: { productMeta: [{ productId: 'taurus', methodInput: null, rateInput: null }] },
+      },
+    );
+    expect(inferredRows[0].rateInput).toBeNull();
+    expect(inferredRows[0].methodInput).toBeUndefined();
   });
 
   test('buildVisitFooterConfig blocks one-tap Complete & send when voiceHolds has pending product confirms or checks', () => {

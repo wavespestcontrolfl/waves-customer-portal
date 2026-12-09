@@ -85,6 +85,16 @@ function initialReentryOverrides(service) {
   return { initialExt: num(draft.reentryExteriorMinutes), initialInt: num(draft.reentryInteriorMinutes) };
 }
 
+function useRestoreComposerDraft(composer, service) {
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    const draft = service?.restoredFromUndo;
+    if (restoredRef.current || !draft || draft.autoGenerateReport !== true) return;
+    restoredRef.current = true;
+    composer.restore(draft);
+  }, [composer, service?.restoredFromUndo]);
+}
+
 export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, reviewMarker, spotFlagEnabled = false, onChecking }) {
   const enabled = gate === true;
   const spotFlagOn = spotFlagEnabled === true;
@@ -92,7 +102,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   requestRef.current = request;
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
   const [choice, setChoice] = useState(() => initialWrapUpChoice(service));
-  const composer = useVisitFollowUpComposerState();
+  const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
   const [notice, setNotice] = useState('');
   const [checking, setChecking] = useState(false);
   const aliveRef = useRef(true);
