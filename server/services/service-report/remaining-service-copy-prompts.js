@@ -321,6 +321,7 @@ const SERVICE_KEY_BINDINGS = Object.freeze({
   tick_control: ['tick', null],
   bed_bug_treatment: ['bed_bug', null],
   bee_wasp_removal: ['stinging_insects', null],
+  honey_bee_removal: ['stinging_insects', null],
   mud_dauber_removal: ['stinging_insects', null],
   fire_ant: ['targeted_ant', null],
   // Area add-ons (20261008200000): the fire-ant broadcast keeps the fire-ant
