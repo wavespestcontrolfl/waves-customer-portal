@@ -78,8 +78,12 @@ import {
   cardRateRow, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates,
 } from '../../lib/protocol-completion-defaults';
 import {
-  largeHomePestChip, servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
+  applyPropertySizedPestRows, applyPropertySizedSpecialtyRows,
+  servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
+import {
+  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, normalizeRowAmountPatch, sizingUiFor,
+} from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
   amountText, categoryLabel, hasAmount, productUnits, seededAmount, stockHolds,
@@ -499,14 +503,18 @@ const oneTapOf = ({ ctx, mode }) => ctx.oneTap === true && ctx.houseMix === true
 // Typed feet count only as a whole number above 0.
 const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text) > 0 ? Number(text) : null);
 
-function initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType }) {
+function initialSheetRows({
+  houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
+  propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null,
+}) {
   if (houseMix) {
-    return applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
+    const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
       .map(({ product, totalAmount }) => productRow(product, { serviceType, totalAmount }));
+    return propertySizedAutofill ? applyPropertySizedPestRows(baseRows, dosageHints) : baseRows;
   }
   if (!shouldApplyProtocolCompletionDefaults(cardDefaults)) return [];
   const rowLane = typedType ? (typedType === 'mosquito_event' ? 'mosquito' : 'typed') : laneKey;
-  return protocolCompletionDefaultSelections(cardDefaults, products, (product, opts) => {
+  const seededRows = protocolCompletionDefaultSelections(cardDefaults, products, (product, opts) => {
     const rated = cardRateRow(cardDefaults, product, opts?.applicationMethodOverride);
     const baseRow = productRow(rated.product, {
       serviceType,
@@ -521,6 +529,14 @@ function initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serv
       ...(rated.startRate != null && { rateInput: String(rated.startRate), rateMethod: null }),
     };
   });
+  return propertySizedAutofill
+    ? applyPropertySizedSpecialtyRows(seededRows, {
+      programKey: cardDefaults?.programKey || null,
+      visitReason: cardDefaults?.matchedVisit?.reason || null,
+      dosageHints,
+      topchoiceYearly,
+    })
+    : seededRows;
 }
 
 function protocolContextFields({ houseMix, initialRows, cardDefaults, data }) {
@@ -556,7 +572,12 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   const products = withLabelUseRates(Array.isArray(data?.products) ? data.products : [], cardDefaults);
   const houseMix = seedsHouseMix(visit, { serviceType, reportFlow, laneKey, typedType, cardDefaults });
   const taurusYearly = taurusYearlyOf(data?.taurusYearly);
-  const initialRows = initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType });
+  const propertySizedAutofill = data?.propertySizedAutofill === true;
+  const topchoiceYearly = data?.topchoiceYearly || null;
+  const initialRows = initialSheetRows({
+    houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
+    propertySizedAutofill, dosageHints: data?.dosageHints || null, topchoiceYearly,
+  });
   return {
     loading: false,
     loadError: '',
@@ -571,6 +592,8 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     rows: initialRows,
     ...protocolContextFields({ houseMix, initialRows, cardDefaults, data }),
     taurusYearly,
+    topchoiceYearly,
+    propertySizedAutofill,
     houseMix,
     noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
     visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),
@@ -1031,7 +1054,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             popover={picker.popover}
             taurusNote={taurusNoteFor(ctx, rows.filter((row) => row.active), form.method)}
             quickAmounts={ctx.fastCompletePhase1 === true}
-            dosageCtx={{ programKey: ctx.programKey, visitReason: ctx.visitReason, dosageHints: ctx.dosageHints, pickerProducts: ctx.pickerProducts }}
+            dosageCtx={{ programKey: ctx.programKey, visitReason: ctx.visitReason, dosageHints: ctx.dosageHints, pickerProducts: ctx.pickerProducts, houseMix: ctx.houseMix === true, propertySizedAutofill: ctx.propertySizedAutofill === true, topchoiceYearly: ctx.topchoiceYearly }}
           />
           <PestsSection form={form} setField={setField} locked={formLocked} />
           <ChoiceSection title="Where" columns={3}>
@@ -1617,7 +1640,7 @@ function taurusNoteFor(ctx, active, sprayMethod) {
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full
 // product tiles on Edit.
-function ProductsLine({ active, locked, onOpen, taurusNote = null }) {
+function ProductsLine({ active, locked, onOpen, taurusNote = null, sizing = null }) {
   const listed = active.map((row) => (hasAmount(row) ? `${row.name} ${amountText(row.totalAmount, row.amountUnit)}` : row.name));
   return (
     <section className="tech-visit-choice-section">
@@ -1625,7 +1648,9 @@ function ProductsLine({ active, locked, onOpen, taurusNote = null }) {
         <h3 className="tech-visit-section-title">Products</h3>
         <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded={false} disabled={locked} onClick={onOpen}>Edit</Button>
       </div>
+      <ProductSizingBadge badge={sizing?.badge} />
       <p className="tech-visit-muted">{listed.length ? listed.join(' · ') : 'None selected'}</p>
+      <TopchoiceLimitNotice note={sizing?.topchoiceNote} />
       {taurusNote && <p className="tech-visit-muted" role="status">{taurusNote}</p>}
     </section>
   );
@@ -2688,10 +2713,13 @@ function VisitStep({
                 dosageHints: ctx.dosageHints,
                 pickerProducts: ctx.pickerProducts,
                 stationServicedCount,
+                houseMix: ctx.houseMix === true,
+                propertySizedAutofill: ctx.propertySizedAutofill === true,
+                topchoiceYearly: ctx.topchoiceYearly,
               }}
             />
           ) : (
-            <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} />
+            <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
           )}
           {stockNotices}
           {/* A clip being recorded keeps recording behind the photo manager, so
@@ -2761,16 +2789,6 @@ function CustomerTextResult({ outcome }) {
 // stickyPicks (the report flow): a way the tech picks for a product stays that
 // way. The visit's way there is the note's read, which can change when the
 // report is written, so a pick never quietly follows it.
-function LargeHomeMixChip({ rows, homeSqft, locked, onScale }) {
-  const chip = largeHomePestChip(rows, homeSqft);
-  if (!chip) return null;
-  return (
-    <div className="tech-speed-chips" role="group" aria-label="Large home tank mix">
-      <Chip disabled={locked} label={chip.label} pressed={chip.isScaled} onClick={() => onScale(chip.patches)} />
-    </div>
-  );
-}
-
 function PickerProductPills({ pickerProducts = [], rows, locked, onPick }) {
   const available = pickerProducts.filter((item) => !rows.some((row) => String(row.productId) === String(item.id)));
   if (!available.length) return null;
@@ -2829,7 +2847,7 @@ function ProductsSection({
         ) : editAmountsButton}
       </div>
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
-      <LargeHomeMixChip rows={rows} homeSqft={dosageCtx?.dosageHints?.homeSqft} locked={locked} onScale={scaleRows} />
+      <ProductSizingControls rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />
       <div className="tech-visit-tile-grid">
         {rows.map((row) => (
           <ProductTile
@@ -2869,7 +2887,7 @@ function ProductsSection({
           rate={rowRate(row, method)}
           quickAmounts={quickAmounts}
           suggestedDose={suggestedDoseForRow(row, dosageCtx)}
-          onChange={(patch) => updateRow(row.productId, 'rateInput' in patch ? { ...patch, rateMethod: rowMethod(row, method) } : patch)}
+          onChange={(patch) => updateRow(row.productId, normalizeRowAmountPatch(row, patch, rowMethod(row, method)))}
         />
       ))}
       <OtherProductButton {...other} popover={popover} />

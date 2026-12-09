@@ -1,0 +1,110 @@
+// Property-sized product auto-fill badge, 1-tap 3/4/6/8 gal tank switcher, and
+// TopChoice 1x/12-mo EPA limit warning for FastCompleteSheet (PR 3,
+// GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL). Extracted out of FastCompleteSheet.jsx
+// to keep god-file growth minimal and avoid complexity bumps in legacy components.
+
+import React from 'react';
+import {
+  PEST_TANK_TIERS,
+  detectCurrentPestTankGal,
+  largeHomePestChip,
+  pestTankPatchesForGallons,
+  pestTankTierForHomeSqft,
+  productSizingBadge,
+  topchoiceLimitNote,
+} from '../../lib/fast-complete-dosage';
+import { Chip } from './FastCompleteParts';
+
+export function ProductSizingBadge({ badge }) {
+  if (!badge?.text) return null;
+  return (
+    <p
+      className={badge.unknown ? 'tech-visit-muted tech-visit-status--warn' : 'tech-visit-muted'}
+      data-testid="product-sizing-badge"
+    >
+      {badge.text}
+    </p>
+  );
+}
+
+export function TopchoiceLimitNotice({ note }) {
+  if (!note) return null;
+  return (
+    <p className="tech-visit-muted tech-visit-status--warn" role="status" data-testid="topchoice-limit-notice">
+      {note}
+    </p>
+  );
+}
+
+export function PestTankSwitcher({ rows, dosageHints, locked, onScale }) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const currentGal = detectCurrentPestTankGal(rows);
+  const tier = pestTankTierForHomeSqft(dosageHints?.homeSqft);
+  return (
+    <div className="tech-speed-chips" role="group" aria-label="Tank size">
+      {PEST_TANK_TIERS.map((option) => {
+        const recommended = tier.known && option.gal === tier.gal;
+        const label = recommended ? `${option.gal} gal (Auto)` : `${option.gal} gal`;
+        return (
+          <Chip
+            key={option.gal}
+            disabled={locked}
+            label={label}
+            pressed={currentGal === option.gal}
+            onClick={() => onScale(pestTankPatchesForGallons(rows, option.gal))}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+export function sizingUiFor(ctx, rows) {
+  if (!ctx?.propertySizedAutofill) return { badge: null, topchoiceNote: null };
+  return {
+    badge: productSizingBadge({
+      houseMix: ctx.houseMix === true,
+      rows,
+      dosageHints: ctx.dosageHints,
+      programKey: ctx.programKey,
+      visitReason: ctx.visitReason,
+      topchoiceYearly: ctx.topchoiceYearly,
+    }),
+    topchoiceNote: topchoiceLimitNote(ctx.topchoiceYearly, rows, {
+      programKey: ctx.programKey,
+      visitReason: ctx.visitReason,
+    }),
+  };
+}
+
+export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
+  if (dosageCtx?.propertySizedAutofill) {
+    const { badge, topchoiceNote } = sizingUiFor(dosageCtx, rows);
+    return (
+      <>
+        <ProductSizingBadge badge={badge} />
+        {dosageCtx.houseMix && (
+          <PestTankSwitcher rows={rows} dosageHints={dosageCtx.dosageHints} locked={locked} onScale={onScale} />
+        )}
+        <TopchoiceLimitNotice note={topchoiceNote} />
+      </>
+    );
+  }
+  const chip = largeHomePestChip(rows, dosageCtx?.dosageHints?.homeSqft);
+  if (!chip) return null;
+  return (
+    <div className="tech-speed-chips" role="group" aria-label="Large home tank mix">
+      <Chip disabled={locked} label={chip.label} pressed={chip.isScaled} onClick={() => onScale(chip.patches)} />
+    </div>
+  );
+}
+
+export function normalizeRowAmountPatch(row, patch, method) {
+  if ('rateInput' in patch) {
+    return { ...patch, rateMethod: method, rateAutoSized: false };
+  }
+  if ('totalAmount' in patch && row?.rateAutoSized) {
+    return { ...patch, rateInput: null, rateMethod: null, rateAutoSized: false };
+  }
+  return patch;
+}

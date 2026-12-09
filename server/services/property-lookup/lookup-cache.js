@@ -339,6 +339,63 @@ function verifiedOverridesOfRow(row) {
   return Object.keys(overrides).length ? overrides : null;
 }
 
+const MULTI_UNIT_TYPE_RE = /condo|hoa|multi|apartment|townhome_assoc/i;
+
+function isMultiUnitOrCommercialLookup(snap, record) {
+  const unitCount = Number(record?.unitCount || snap?.unitCount || 0);
+  if (unitCount > 1) return true;
+  if (snap?.isMultiUnit === true || snap?.aggregateParcel === true) return true;
+  const propType = String(snap?.propertyType || record?.propertyType || '').trim();
+  return Boolean(propType && MULTI_UNIT_TYPE_RE.test(propType));
+}
+
+function positiveDim(...vals) {
+  for (const val of vals) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+// Read-only $0 fallback for closeout dosage sizing when the 180-day Estimator
+// vision TTL expired (or a newer tech override invalidated vision cache):
+//   1. Tech-verified overrides (squareFootage / lotSize) always win.
+//   2. County-evidenced snapshot dimensions still serve single-building homes
+//      after vision TTL expiry, while skipping unassessed vacant parcels,
+//      pre-marker park rows, unconfirmed AI records, and multi-unit/HOA/commercial
+//      aggregates (so a single unit never auto-fills 8 gal from a building total).
+async function getStoredPropertyDimensions(address) {
+  if (!address) return null;
+  try {
+    const { hash } = addressKey(address);
+    const row = await db('property_lookups')
+      .where({ address_hash: hash })
+      .first('enriched_snapshot', 'property_record', 'verified_overrides');
+    if (!row) return null;
+    const overrides = row.verified_overrides || {};
+    const verifiedHome = positiveDim(overrides.squareFootage?.value);
+    const verifiedLot = positiveDim(overrides.lotSize?.value);
+    const record = row.property_record && typeof row.property_record === 'object' ? row.property_record : null;
+    const snap = row.enriched_snapshot && typeof row.enriched_snapshot === 'object' ? row.enriched_snapshot : null;
+    const countySafe = Boolean(
+      snap && record
+      && !snap.unassessedVacantParcel
+      && !hasUnconfirmedCountyEvidence(record)
+      && !isPreMarkerParkRecord(record)
+      && hasCountyEvidence(record)
+      && !isMultiUnitOrCommercialLookup(snap, record),
+    );
+    const homeSqFt = verifiedHome || (countySafe ? positiveDim(snap.homeSqFt, snap.livingAreaSqFt) : null);
+    const lotSqFt = verifiedLot || (countySafe ? positiveDim(snap.lotSqFt, snap.lotSizeSqFt) : null);
+    const footprintSqFt = countySafe ? positiveDim(snap.footprintSqFt, snap.footprint) : null;
+    if (!homeSqFt && !lotSqFt && !footprintSqFt) return null;
+    return { homeSqFt, lotSqFt, footprintSqFt };
+  } catch (err) {
+    logger.warn('[lookup-cache] stored dimensions read failed', { code: err?.code || 'none' });
+    return null;
+  }
+}
+
 // Backfill patch for rows cached BEFORE the FEMA NFHL provider shipped:
 // their stored property_record has no _floodZone key and the default TTL
 // keeps them for 180 days. Attaches the evidence to the stored JSON via an
@@ -745,6 +802,7 @@ module.exports = {
   addressKey,
   applyVerifiedOverrides,
   getCachedLookup,
+  getStoredPropertyDimensions,
   hasVerifiedOverrides,
   getVerifiedOverrides,
   verifiedOverridesOfRow,

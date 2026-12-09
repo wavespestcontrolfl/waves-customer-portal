@@ -1,0 +1,312 @@
+// @vitest-environment jsdom
+// PR 3 (GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL): property-sized General Pest 3/4/6/8 gal
+// tiers, Taurus SC 0.4 fl oz/gal (0.03%) & 4x/yr EPA 53883-279 compliance guards,
+// Crosscheck Plus <= 0.64 fl oz/gal EPA 10404-120 ceiling, unknown-size labeling,
+// Mosquito/Fire Ant/Tick auto-fill, TopChoice EPA 432-1217 1x/12-month fail-closed guard,
+// and explicit non-autofill for Termite/Rodent bait station cartridges.
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { taurusConcentration } from '@taurus-concentration';
+import { PEST_TANK_TIERS, pestTankTierForHomeSqft } from '../../lib/fast-complete-dosage';
+
+vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
+vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
+
+import FastCompleteSheet from './FastCompleteSheet';
+
+beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const PRODUCTS = [
+  { id: 'tau', name: 'Taurus SC', epa_reg_number: '53883-279', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'cc', name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', category: 'Insecticide', default_rate: '0.25-1', default_unit: 'fl_oz/gal' },
+  { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
+  { id: 'poly', name: 'Suspend Polyzone', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
+  { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR', default_rate: '1', default_unit: 'fl_oz/gal' },
+  { id: 'topchoice', name: 'Topchoice Granular Insecticide', epa_reg_number: '432-1217', category: 'Insecticide', formulation: 'granular', default_rate_per_1000: '2', rate_unit: 'lb/1000sf' },
+  { id: 'trelona', name: 'Trelona Compressed Termite Bait Cartridges', category: 'Termiticide', formulation: 'bait' },
+];
+
+function mockSheetRequest({
+  service,
+  defaultProducts = { source: 'none', products: [] },
+  dosageHints = null,
+  propertySizedAutofill = true,
+  taurusYearly = { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
+  topchoiceYearly = { count: 0, eligible: true, lastAppliedDate: null },
+  lane = null,
+  typedType = null,
+  typedValues = {},
+  registry = null,
+  eligible = true,
+} = {}) {
+  return vi.fn(async (path) => {
+    const clean = path.split('?')[0];
+    if (clean.endsWith('/pest-recap/context')) {
+      return {
+        ok: true,
+        eligible,
+        reportFlow: !!service?.reportFlow,
+        lane,
+        typedType,
+        service,
+        products: PRODUCTS,
+        dosageHints,
+        taurusYearly,
+        ...(propertySizedAutofill ? { propertySizedAutofill: true, ...(topchoiceYearly ? { topchoiceYearly } : {}) } : {}),
+      };
+    }
+    if (clean.endsWith('/default-products')) return defaultProducts;
+    if (clean.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false };
+    if (clean.endsWith('/tech-tips')) return { available: false };
+    if (clean.endsWith('/promises')) return { available: false, promises: [] };
+    if (clean.endsWith('/blog-posts')) return { available: false, posts: [] };
+    if (clean.endsWith('/photos')) return { photos: [] };
+    if (clean.endsWith('/treatment-zone')) return { enabled: false, treatmentZone: null };
+    if (clean.endsWith('/property-map') && registry) return registry;
+    if (clean.endsWith('/typed-facts')) {
+      return { available: true, status: 'read', type: typedType, heard: {}, unclearFields: [], values: typedValues, stationRead: 'read', stationExceptions: [] };
+    }
+    if (clean === '/admin/schedule/generate-report') {
+      return { report: 'WHAT WE FOUND\nStations checked.\n\nWHAT WE DID AND WHY\nService complete.' };
+    }
+    return {};
+  });
+}
+
+describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => {
+  test('all General Pest tiers strictly obey EPA Taurus 0.4 fl oz/gal (0.03%) and Crosscheck Plus <= 0.64 fl oz/gal ceilings', () => {
+    for (const tier of PEST_TANK_TIERS) {
+      expect(tier.taurus / tier.gal).toBeCloseTo(0.4, 5);
+      expect(tier.crosscheck / tier.gal).toBeLessThanOrEqual(0.64);
+      // Stamping rate=0.4 fl_oz/gal classifies every tier (including 2.4 & 3.2 fl oz) as 0.03% ('low'), never 0.06% ('high').
+      expect(taurusConcentration({
+        rate: '0.4', rateUnit: 'fl_oz/gal', amount: String(tier.taurus), amountUnit: 'fl_oz', beforeRuling: false,
+      })).toBe('low');
+    }
+    expect(pestTankTierForHomeSqft(1400).gal).toBe(3);
+    expect(pestTankTierForHomeSqft(2200).gal).toBe(4);
+    expect(pestTankTierForHomeSqft(3200).gal).toBe(6);
+    expect(pestTankTierForHomeSqft(4600).gal).toBe(8);
+    expect(pestTankTierForHomeSqft(null)).toMatchObject({ gal: 4, known: false });
+  });
+
+  test('General Pest 3,200 sq ft home opens auto-sized at 6 gal with Taurus stamped 0.4 fl oz/gal (no false over-limit warning on 4th 0.03% visit) and manual edit clears auto rate', async () => {
+    const svc = {
+      id: 'svc-gp6', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
+      reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
+    };
+    const request = mockSheetRequest({
+      service: svc,
+      dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' },
+      // 3 low-rate visits already applied this year -> 4th 0.03% fits (eligible=true), 0.06% does NOT fit (eligibleHigh=false).
+      taurusYearly: { count: 3, high: 0, low: 3, eligible: true, eligibleHigh: false, year: 2026 },
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · 6 gal · 3,200 sq ft');
+    // Must NOT falsely warn over-limit because rateInput='0.4' classifies 2.4 fl oz as 0.03%.
+    expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    expect(screen.getByLabelText('Taurus SC').value).toBe('2.4');
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
+    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('3.75');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('2.25');
+
+    // 1-tap tank switch to 8 gal keeps Taurus stamped at 0.4 fl oz/gal (still 0.03%, no false over-limit warning).
+    fireEvent.click(screen.getByRole('button', { name: '8 gal' }));
+    expect(screen.getByLabelText('Taurus SC').value).toBe('3.2');
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
+    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('5');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('3');
+    expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
+
+    // Manually raising Taurus amount clears auto-stamped 0.4 rate so 0.06% over-limit warning fires immediately.
+    fireEvent.change(screen.getByLabelText('Taurus SC'), { target: { value: '4.8' } });
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('');
+    expect(await screen.findByText(/Over the label's yearly Taurus limit/i)).toBeTruthy();
+  });
+
+  test('General Pest with unknown home size defaults to 4 gal clearly labeled "Default · size unknown" and respects Taurus 4x/yr cap', async () => {
+    const svc = {
+      id: 'svc-gp-unk', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
+      reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
+    };
+    const request = mockSheetRequest({
+      service: svc,
+      dosageHints: { homeSqft: null },
+      taurusYearly: { count: 4, high: 0, low: 4, eligible: false, eligibleHigh: false, year: 2026 },
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Default · size unknown');
+    expect(screen.getByText(/Taurus left out: this home reached the label's yearly limit/i)).toBeTruthy();
+
+    // Switching to 6 gal still scales Crosscheck & Surfactant cleanly without re-adding capped Taurus SC.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: '6 gal' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    expect(screen.queryByLabelText('Taurus SC')).toBeNull();
+    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('3.75');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('2.25');
+  });
+
+  test('Mosquito auto-fills editable Polyzone + Tekko Pro from treatable area; unknown area stays blank with clear label', async () => {
+    const svc = {
+      id: 'svc-m-auto', customerName: 'Pat Jones', serviceType: 'Monthly Mosquito Control Service', serviceKey: 'mosquito_monthly',
+      reportFlow: true, laneFlow: true, laneKey: 'mosquito', typedFlow: false, status: 'confirmed',
+    };
+    const request = mockSheetRequest({
+      service: svc,
+      lane: 'mosquito',
+      eligible: false,
+      defaultProducts: {
+        programKey: 'mosquito',
+        matchedVisit: { visit: 1, reason: 'matched' },
+        source: 'protocol_visit',
+        products: [
+          { id: 'poly', name: 'Suspend Polyzone', completionApplicationMethod: 'spot_treatment' },
+          { id: 'tekko', name: 'Tekko Pro IGR', completionApplicationMethod: 'spot_treatment' },
+        ],
+      },
+      dosageHints: { mosquitoAreaSqft: 3000, mosquitoAreaEstimated: true },
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    expect((await screen.findByLabelText('Suspend Polyzone')).value).toBe('2.2');
+    expect(screen.getByLabelText('Tekko Pro IGR').value).toBe('2');
+    expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Auto · ~2 gal · 3,000 sq ft');
+
+    // Editable in 1 tap:
+    fireEvent.change(screen.getByLabelText('Suspend Polyzone'), { target: { value: '3' } });
+    expect(screen.getByLabelText('Suspend Polyzone').value).toBe('3');
+  });
+
+  test('Fire Ant TopChoice auto-fills ONLY when trailing 12-month EPA 432-1217 check is eligible, and fails closed when capped or unknown', async () => {
+    const svc = {
+      id: 'svc-fa-auto', customerName: 'Pat Jones', serviceType: 'Fire Ant Yard Treatment', serviceKey: 'fire_ant',
+      reportFlow: true, laneFlow: true, laneKey: 'fire_ant', typedFlow: false, status: 'confirmed',
+    };
+    const defaultProducts = {
+      programKey: 'pest',
+      matchedVisit: { visit: 5, reason: 'fire_ant_service' },
+      source: 'protocol_visit',
+      products: [{ id: 'topchoice', name: 'Topchoice Granular Insecticide', completionApplicationMethod: 'granular_broadcast' }],
+    };
+
+    // Eligible (0 in last 12 months) -> auto-fills 10 lb for 5,000 sq ft.
+    render(
+      <FastCompleteSheet
+        service={svc}
+        request={mockSheetRequest({
+          service: svc,
+          lane: 'fire_ant',
+          eligible: false,
+          defaultProducts,
+          dosageHints: { lawnSqft: 5000, lawnSqftEstimated: false },
+          topchoiceYearly: { count: 0, eligible: true, lastAppliedDate: null },
+        })}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('10');
+    expect(screen.queryByTestId('topchoice-limit-notice')).toBeNull();
+    cleanup();
+
+    // Capped (applied within last 12 months) -> leaves TopChoice BLANK and warns!
+    render(
+      <FastCompleteSheet
+        service={svc}
+        request={mockSheetRequest({
+          service: svc,
+          lane: 'fire_ant',
+          eligible: false,
+          defaultProducts,
+          dosageHints: { lawnSqft: 5000, lawnSqftEstimated: false },
+          topchoiceYearly: { count: 1, eligible: false, lastAppliedDate: '2026-06-15' },
+        })}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('');
+    expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('2026-06-15');
+    expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('EPA 432-1217');
+    expect(screen.queryByRole('button', { name: /Use 10 lb/i })).toBeNull();
+    cleanup();
+
+    // Unknown history (topchoiceYearly omitted/null) -> fails closed (leaves blank + warns)!
+    render(
+      <FastCompleteSheet
+        service={svc}
+        request={mockSheetRequest({
+          service: svc,
+          lane: 'fire_ant',
+          eligible: false,
+          defaultProducts,
+          dosageHints: { lawnSqft: 5000, lawnSqftEstimated: false },
+          topchoiceYearly: null,
+        })}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('');
+    expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('12-month history is unavailable');
+  });
+
+  test('Termite bait station cartridges NEVER auto-fill even when propertySizedAutofill is ON', async () => {
+    const TERMITE_SCHEMA = {
+      type: 'termite_bait_station',
+      label: 'Termite Bait Station Inspection',
+      fields: [
+        { key: 'stations_checked', label: 'Stations checked', type: 'count', required: true },
+        { key: 'termite_activity', label: 'Termite activity', type: 'select', required: true, options: ['None observed', 'Active termites present'] },
+        { key: 'bait_consumption', label: 'Bait consumption', type: 'select', required: true, options: ['None — bait intact', 'Moderate feeding'] },
+      ],
+    };
+    const svc = {
+      id: 'svc-tb-noauto', customerName: 'Pat Jones', serviceType: 'Termite Monitoring', serviceKey: 'termite_monitoring',
+      reportFlow: true, typedFlow: true, typedType: 'termite_bait_station', typedSchema: TERMITE_SCHEMA,
+      stationsFlow: true, status: 'confirmed',
+    };
+    const station = (n) => ({ id: `st-${n}`, number: n, program: 'termite', label: null, geometryImage: { type: 'circle', cx: 0.4, cy: 0.5, r: 0.03 }, staleMark: false });
+
+    render(
+      <FastCompleteSheet
+        service={svc}
+        request={mockSheetRequest({
+          service: svc,
+          typedType: 'termite_bait_station',
+          typedValues: { termite_activity: 'None observed', bait_consumption: 'None — bait intact' },
+          eligible: false,
+          dosageHints: {
+            homeSqft: 3200,
+            stationBait: { productId: 'trelona', name: 'Trelona Compressed Termite Bait Cartridges', perStation: 2, unit: 'each', label: '2 cartridges / serviced station' },
+          },
+          registry: { available: true, stationsLoaded: true, stations: [station(1), station(2)] },
+        })}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+
+    await screen.findByRole('button', { name: 'Generate AI report' });
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Checked stations.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+    await screen.findByText('Report the customer will see');
+    fireEvent.click(screen.getByRole('button', { name: 'Flag a station' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Station 1' }));
+
+    const baitRegion = await screen.findByRole('region', { name: 'Bait used' });
+    // Explicitly stays blank (manual entry or 1-tap chip only — never auto-filled).
+    expect(within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges').value).toBe('');
+  });
+});
