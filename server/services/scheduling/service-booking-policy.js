@@ -1,6 +1,7 @@
 'use strict';
 
 const { parseETDateTime } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/service-duration');
 const SELF_BOOK_MAX_MINUTES = MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
 const SERVICE_SEASON_WINDOWS = Object.freeze({ dethatching: Object.freeze({ startMonth: 4, endMonth: 8, label: 'April through August' }), plugging: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }), top_dressing: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }) });
@@ -19,7 +20,7 @@ const LABEL_TO_POLICY_KEYS = [
   [/honey\s*bee/i, 'honey_bee_removal'], [/^(?!.*vehicle).*german\s*(?:cock)?roach/i, 'german_roach'], [/\bflea\b/i, 'flea_tick'], [/bed\s*bug/i, 'bed_bug'],
 ];
 const parseClockMinutes = (s) => { const m = String(s || '').trim().match(/^(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
-const monthOfDateStr = (s) => { const m = String(s || '').trim().match(/^\d{4}-(\d{2})-\d{2}/); return m ? Number(m[1]) : null; };
+const monthOfDateStr = (s) => { const d = dateOnlyString(s); return d ? Number(d.slice(5, 7)) : null; };
 function normalizePolicyKeys({ serviceKeys = [], serviceLabels = [] } = {}) {
   const out = new Set();
   for (const raw of (Array.isArray(serviceKeys) ? serviceKeys : [serviceKeys])) { const k = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_'); if (k) out.add(k); }
@@ -45,23 +46,23 @@ function violatesAtticMorningRule(keys, dateStr, startTime) {
 const requiredPrepLeadMinutes = (keys) => keys.reduce((max, k) => Math.max(max, SERVICE_PREP_LEAD_HOURS[k] || 0), 0) * 60;
 function violatesPrepLeadTime(keys, dateStr, startTime, now = new Date()) {
   const minLeadMinutes = requiredPrepLeadMinutes(keys);
-  if (!minLeadMinutes || !dateStr || !startTime) return null;
-  const slotAt = parseETDateTime(`${String(dateStr).slice(0, 10)}T${String(startTime).trim().slice(0, 5)}`);
+  const ymd = minLeadMinutes && startTime ? dateOnlyString(dateStr) : null;
+  const slotAt = ymd ? parseETDateTime(`${ymd}T${String(startTime).trim().slice(0, 5)}`) : null;
   if (!slotAt || Number.isNaN(slotAt.getTime()) || (slotAt.getTime() - now.getTime()) / 60000 >= minLeadMinutes) return null;
   return { ok: false, code: 'PREP_LEAD_TIME', requiredHours: minLeadMinutes / 60, reason: `This treatment requires at least ${minLeadMinutes / 60} hours advance prep notice before your appointment.` };
 }
 const PACKAGE_COMBO_MSG = 'Two-visit specialty packages and property-limited yard treatments must be booked on their own.';
 const hasUnsupportedPackageCombo = (keys, selectedCount = keys.length) => selectedCount > 1 && keys.some((k) => SINGLE_SERVICE_ONLY_FUNNEL_KEYS.has(k));
-function checkStaticServiceBlocks(keys, rawCount, durationMinutes, enforceDurationCutoff) {
+function checkStaticServiceBlocks(keys, rawCount, durationMinutes, enforceDurationCutoff, enforceFunnelCombo) {
   if (keys.some((k) => OFFICE_CONFIRM_SERVICE_KEYS.has(k))) return { ok: false, code: 'OFFICE_CONFIRM_ONLY', reason: 'Honey bee removals require office confirmation before scheduling.' };
-  if (hasUnsupportedPackageCombo(keys, rawCount)) return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: PACKAGE_COMBO_MSG };
+  if (enforceFunnelCombo && hasUnsupportedPackageCombo(keys, rawCount)) return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: PACKAGE_COMBO_MSG };
   if (enforceDurationCutoff && Number(durationMinutes) > SELF_BOOK_MAX_MINUTES) return { ok: false, code: 'MULTI_HOUR_OFFICE_ONLY', reason: 'Jobs over 2 hours need a dedicated time block scheduled by our office.' };
   return null;
 }
-function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date, startTime, durationMinutes = null, enforceDurationCutoff = false, enforcePrepLead = true, now = new Date() } = {}) {
+function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date, startTime, durationMinutes = null, enforceDurationCutoff = false, enforceFunnelCombo = false, enforcePrepLead = true, now = new Date() } = {}) {
   const rawList = (Array.isArray(serviceKeys) ? serviceKeys : [serviceKeys]).map((k) => String(k || '').trim()).filter(Boolean);
   const keys = normalizePolicyKeys({ serviceKeys: rawList, serviceLabels });
-  const staticBlock = checkStaticServiceBlocks(keys, rawList.length, durationMinutes, enforceDurationCutoff);
+  const staticBlock = checkStaticServiceBlocks(keys, rawList.length, durationMinutes, enforceDurationCutoff, enforceFunnelCombo);
   if (staticBlock) return staticBlock;
   const season = checkServiceSeason(keys, date);
   if (!season.ok) return season;
@@ -118,7 +119,7 @@ async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, c
 }
 function assertSelfBookingPolicy({ callbackVisit, keys = [], resolvedServiceType = '', date, startTime, duration }) {
   if (callbackVisit) return;
-  const verdict = evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels: resolvedServiceType ? [resolvedServiceType] : [], date, startTime, durationMinutes: duration, enforceDurationCutoff: keys.length <= 1 });
+  const verdict = evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels: resolvedServiceType ? [resolvedServiceType] : [], date, startTime, durationMinutes: duration, enforceDurationCutoff: keys.length <= 1, enforceFunnelCombo: true });
   if (!verdict.ok) throw opConflictError(verdict.code || 'SLOT_UNAVAILABLE', verdict.reason || 'That time slot is not available for this service.');
 }
 module.exports = {

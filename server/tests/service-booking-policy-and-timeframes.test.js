@@ -95,7 +95,7 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
 
   test('rejects composite bookings with 2-visit packages and enforces catalog booking_enabled + active status on offer and confirm', async () => {
     const policy = require('../services/scheduling/service-booking-policy');
-    expect(policy.evaluateBookingSlotPolicy({ serviceKeys: ['cockroach_control', 'pest_control'], date: '2026-07-15', startTime: '10:00' }))
+    expect(policy.evaluateBookingSlotPolicy({ serviceKeys: ['cockroach_control', 'pest_control'], date: '2026-07-15', startTime: '10:00', enforceFunnelCombo: true }))
       .toMatchObject({ ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED' });
 
     const makeMockDb = (row) => {
@@ -191,13 +191,28 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
       startTime: '10:00',
       now,
     })).toEqual({ ok: true });
-    // Fire ant yard (TopChoice annual limit) must book solo so service_id/snapshot is always recorded.
+    // Fire ant yard (TopChoice annual limit) must book solo on public /book (enforceFunnelCombo: true),
+    // while multi-addon accepted estimates (which persist scheduled_service_addons rows atomically) remain allowed.
     expect(policy.evaluateBookingSlotPolicy({
       serviceKeys: ['pest_control', 'area_addon_fire_ant_yard'],
       date: '2026-07-15',
       startTime: '10:00',
+      enforceFunnelCombo: true,
       now,
     })).toMatchObject({ ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED' });
+    expect(() => policy.assertSelfBookingPolicy({
+      callbackVisit: null,
+      keys: ['pest_control', 'area_addon_fire_ant_yard'],
+      date: '2026-07-15',
+      startTime: '10:00',
+      duration: 60,
+    })).toThrow(/booked on their own/);
+    expect(policy.evaluateBookingSlotPolicy({
+      serviceKeys: ['area_addon_bed_pre_emergent', 'area_addon_fire_ant_yard'],
+      date: '2026-07-15',
+      startTime: '10:00',
+      now,
+    })).toEqual({ ok: true });
     expect(policy.UNLOCKED_FUNNEL_DURATIONS.rodent_dead_animal_removal).toBe(90);
 
     // Honey bee estimates/labels stay office-confirmed while wasps remain allowed.

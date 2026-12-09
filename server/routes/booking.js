@@ -1969,7 +1969,7 @@ function resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates) {
 function slotBlockedByServicePolicy({ serviceKey, serviceLabels = [], date, startTime, now }) {
   const keys = normalizeBookingServiceKeys(serviceKey);
   return (keys.length || serviceLabels.length)
-    ? !SERVICE_BOOKING_POLICY.evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels, date, startTime, now }).ok
+    ? !SERVICE_BOOKING_POLICY.evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels, date, startTime, enforceFunnelCombo: true, now }).ok
     : false;
 }
 
