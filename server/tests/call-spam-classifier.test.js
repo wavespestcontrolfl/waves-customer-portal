@@ -210,6 +210,17 @@ describe('classifyCall — script signature as the independent second signal', (
     expect(verdict).toBe('not_spam');
   });
 
+  test('google-listing suspension threat scripts match with >=2 distinct categories; single or overlapping phrase alone never matches', () => {
+    const bot = 'Hi, this is Search Listing Specialists. Our system flagged your listing and it may be removed or suspended from Google.';
+    const res = detectRobocallScriptSignature(bot);
+    expect(res.match).toBe(true);
+    expect(res.markers).toEqual(expect.arrayContaining(['listing_pitch', 'listing_threat']));
+    // Single category or overlapping phrase alone never trips (precision-first).
+    expect(detectRobocallScriptSignature('Someone flagged your Google listing yesterday.').match).toBe(false);
+    expect(detectRobocallScriptSignature('My account was removed or suspended last month.').match).toBe(false);
+    expect(detectRobocallScriptSignature('I am a listing verification specialist calling back.').match).toBe(false);
+  });
+
   test('no transcript → script signal absent, prior behavior unchanged', async () => {
     mockHistory();
     const { verdict, signals } = await classifyCall({

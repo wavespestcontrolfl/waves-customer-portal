@@ -5200,6 +5200,28 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
 // customer lookup, and the dedupe.
 const { countRecentUnansweredVoicemails } = require('./voicemail-callback-reminder');
 
+const SERVICE_CONTACT_SLOTS_VACANCY = [
+  ['service_contact_phone', 'service_contact_name', 'service_contact_email', 'service_contact_role'],
+  ['service_contact2_phone', 'service_contact2_name', 'service_contact2_email', 'service_contact2_role'],
+  ['service_contact3_phone', 'service_contact3_name', 'service_contact3_email', 'service_contact3_role'],
+];
+const VERBATIM_AUTO_BLOCK_MAX_AGE_MS = 7 * 86400 * 1000;
+
+function isUnlistedCustomerCallPhone(call, customer) {
+  if (!customer?.id || !('phone' in customer) || isOutboundCall(call)) return false;
+  const { isValidNanpNumber, normalizePhone } = require('../utils/phone');
+  const { KNOWN_CALLER_PHONE_COLS, customerPhoneLookupKey } = require('../utils/known-caller-phone');
+  if (!isValidNanpNumber(call?.from_phone)) return false;
+  const normalized = normalizePhone(call.from_phone);
+  const callerKey = normalized && !TWILIO_NUMBERS.isInternalNumber(normalized) ? customerPhoneLookupKey(normalized) : '';
+  if (!callerKey || KNOWN_CALLER_PHONE_COLS.some((col) => customerPhoneLookupKey(customer[col]) === callerKey)) return false;
+  return SERVICE_CONTACT_SLOTS_VACANCY.some((cols) => cols.every((c) => !String(customer[c] || '').trim()));
+}
+
+const resolveSavePhoneCustomerForVoicemail = (call, vmAlertCustomer) => (
+  vmAlertCustomer?.id && isUnlistedCustomerCallPhone(call, vmAlertCustomer) ? vmAlertCustomer.id : null
+);
+
 function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
   if (!voicemailChannel || voicemailLeadPath) return null;
   // An OUTBOUND call reaching the customer's voicemail records OUR message —
@@ -11407,6 +11429,22 @@ async function writeCallDisposition({ callId, disposition, reason, callSid, prio
 // disposition layer stamps the terminal enum on call_log.disposition; the
 // enrichment writer persists gate codes / pets / internal color. Order
 // matters: the classifier verdict feeds the disposition decision.
+function isRecentInboundUnknownCall(call, customerId) {
+  if (!call || !call.from_phone || call.customer_id || customerId || isOutboundCall(call)) return false;
+  if (!call.created_at) return true;
+  const ageMs = Date.now() - new Date(call.created_at).getTime();
+  return Number.isFinite(ageMs) && ageMs <= VERBATIM_AUTO_BLOCK_MAX_AGE_MS;
+}
+
+async function maybeAutoFlagVerbatimRobocall({ call, callSid, customerId, spamVerdictResult }) {
+  const signals = spamVerdictResult?.signals;
+  if (spamVerdictResult?.verdict !== 'spam' || signals?.script?.match !== true || signals?.history?.override) return;
+  if (!isRecentInboundUnknownCall(call, customerId)) return;
+  await require('../middleware/spam-block').upsertSilentVoicemailNumber({
+    phone: call.from_phone, blockedBy: null, reason: 'Auto-flagged verbatim robocall script', autoBlocked: true,
+  }).catch((err) => logger.warn(`[call-proc] verbatim robocall silent_voicemail upsert failed for ${maskSid(callSid)}: ${err?.code || err?.name || 'error'}`));
+}
+
 async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, transcript = null, procGeneration, spoofCallback }) {
   try {
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
@@ -11426,6 +11464,7 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
       transcript,
     });
     await recordVerdict(call.id, spamVerdictResult);
+    await maybeAutoFlagVerbatimRobocall({ call, callSid, customerId, spamVerdictResult });
     // A street-level hold is booked only once the office confirms. The pending
     // state was decided earlier in the pass, so re-read the visit HERE, in the
     // final writer: staff may already have confirmed it (their compare-and-swap
@@ -14176,13 +14215,11 @@ const CallRecordingProcessor = {
               // recording landed (hook P1): the voicemail alert supersedes it.
               await require('./notification-service').supersedeMissedCallAdmin({ callLogId: call.id })
                 .catch((err) => logger.warn(`[call-proc] missed-call supersede failed for ${callSid}: ${err.message}`));
-              // Extraction name first (the caller's own words), matched customer's account name as fallback.
               const vmCustomerName = [vmAlertCustomer?.first_name, vmAlertCustomer?.last_name].filter(Boolean).join(' ') || null;
               await require('./notification-triggers').triggerNotification('customer_voicemail_callback', {
                 ...alertPlan,
-                // Last, the name on file for the number (owner 2026-11-04: estimates and leads too); a failed lookup keeps the number.
                 name: alertPlan.name || vmCustomerName || await require('./admin-alert-names').nameOnFileForPhone(db, vmAlertPhone).catch(() => null),
-                customerId: vmAlertCustomer?.id || null,
+                customerId: vmAlertCustomer?.id || null, savePhoneCustomerId: resolveSavePhoneCustomerForVoicemail(call, vmAlertCustomer), savePhoneCustomerName: vmCustomerName,
                 callLogId: call.id,
                 repeatCount: await countRecentUnansweredVoicemails({ phone: vmAlertPhone, customer: vmAlertCustomer, callId: call.id, callCreatedAt: call.created_at }),
               });
@@ -27942,5 +27979,7 @@ CallRecordingProcessor.recordCommitmentsStep = recordCommitmentsStep;
 CallRecordingProcessor.whereUnattendedClaim = whereUnattendedClaim;
 CallRecordingProcessor.isWithinCardAddCallWindow = isWithinCardAddCallWindow;
 CallRecordingProcessor.cardAddCustomerInitiated = cardAddCustomerInitiated;
+CallRecordingProcessor.isUnlistedCustomerCallPhone = isUnlistedCustomerCallPhone;
+CallRecordingProcessor.resolveSavePhoneCustomerForVoicemail = resolveSavePhoneCustomerForVoicemail;
 module.exports = CallRecordingProcessor;
 // Pure decision helper, exported for its unit test.

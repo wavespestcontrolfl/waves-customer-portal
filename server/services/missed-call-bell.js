@@ -885,26 +885,28 @@ function leaseStale(token, now = Date.now()) {
 //  - Block wave: stamped missed_call_spam_wave: 'block_quiet'.
 //  - Burst: stamped 'burst_quiet'.
 //  - A repeat silent caller: stamped 'repeat_quiet'.
-//  - An unknown caller who failed the press-1 screen (no key; owner 2026-11-16
-//    "build") with GATE_CALL_SCREEN_ALL_UNKNOWN (owner 2026-11-24 "trial") on:
-//    stamped 'screen_quiet'.
-//    Since October 12 of 16 such calls pushed; the screen kept them off the
-//    staff phones but not off the admin app.
+//  - An unknown caller who failed or abandoned the press-1 screen (no key) with
+//    GATE_CALL_PRECONNECT_SCREEN on: stamped 'screen_quiet'. Keyed on the active
+//    preconnect screen gate so blocked robocalls stay quiet even while the
+//    all-unknown trial gate is off (owner 2026-12-08).
+//  - An unknown caller routed to silent_voicemail: always stamped 'screen_quiet'.
 //  - A flagged screen call whose gate is off rings as before, stamped with the
 //    rule's shadow key below.
 // The row settles normally after delivery. `fenced` is the caller's lease-fenced update.
 // One row per rule, in precedence order: the flag, its gate (none for a wave,
-// burst, or repeat), the quiet stamp, the shadow stamp (only for a rule with a gate).
+// burst, repeat, or silent voicemail), the quiet stamp, the shadow stamp (only for a rule with a gate).
 const QUIET_RULES = [
   { flag: 'block', quiet: 'block_quiet' },
   { flag: 'burst', quiet: 'burst_quiet' },
   { flag: 'repeat', quiet: 'repeat_quiet' },
-  { flag: 'screen', gate: 'callScreenAllUnknown', quiet: 'screen_quiet', shadow: 'missed_call_screen_quiet_shadow' },
+  { flag: 'silentVoicemail', quiet: 'screen_quiet' },
+  { flag: 'screen', gate: 'callPreconnectScreen', quiet: 'screen_quiet', shadow: 'missed_call_screen_quiet_shadow' },
 ];
 // The stamps one pass writes: the quiet marker and each gated rule's shadow.
 const PASS_STAMP_KEYS = ['missed_call_spam_wave', ...QUIET_RULES.filter((rule) => rule.shadow).map((rule) => rule.shadow)];
 
 async function quietRobodialerPush(row, fenced) {
+  const meta = parseMeta(row.metadata);
   const flags = {
     ...(await classifySpamWave(row)), // fails open inside
     repeat: await repeatSilentCaller(row).catch((err) => {
@@ -912,7 +914,8 @@ async function quietRobodialerPush(row, fenced) {
       logger.warn(`[missed-call-bell] repeat check failed, treating as not spam: ${err?.code || err?.name || 'error'}`);
       return null;
     }),
-    screen: !row.customer_id && parseMeta(row.metadata).preconnect_screen === 'failed',
+    silentVoicemail: !row.customer_id && meta.spam_route === 'silent_voicemail',
+    screen: !row.customer_id && (meta.preconnect_screen === 'failed' || meta.preconnect_screen === 'abandoned'),
   };
   const stamps = {};
   let quietAs = null;

@@ -1690,7 +1690,7 @@ export function SmsTab({
         }
         const blockedData = blockedResult.status === "fulfilled" ? blockedResult.value : null;
         if (blockedData && Array.isArray(blockedData.numbers)) {
-          setBlocked(blockedFromNumbers(blockedData.numbers.map((b) => b.number)));
+          setBlocked(blockedFromNumbers(blockedData.numbers.filter((b) => b.blockType !== "silent_voicemail").map((b) => b.number)));
         }
       }
       setLoading(false);

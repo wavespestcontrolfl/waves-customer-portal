@@ -469,9 +469,11 @@ describe('robodialer spam shadow stamp (stampSpamShadow)', () => {
 });
 
 describe('failed press-1 screen (failedPreconnectScreen)', () => {
-  test('only the explicit failed stamp counts, from an object or a JSON string', () => {
+  test('counts failed, abandoned mid-prompt, and silent_voicemail stamps from an object or JSON string', () => {
     expect(failedPreconnectScreen(call({ metadata: { preconnect_screen: 'failed' } }))).toBe(true);
     expect(failedPreconnectScreen(call({ metadata: JSON.stringify({ preconnect_screen: 'failed' }) }))).toBe(true);
+    expect(failedPreconnectScreen(call({ metadata: { preconnect_screen: 'abandoned' } }))).toBe(true);
+    expect(failedPreconnectScreen(call({ metadata: { spam_route: 'silent_voicemail' } }))).toBe(true);
     for (const stamp of ['passed', 'gated', 'would_gate', 'FAILED', '', undefined]) {
       expect(failedPreconnectScreen(call({ metadata: { preconnect_screen: stamp } }))).toBe(false);
     }
