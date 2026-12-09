@@ -622,7 +622,7 @@ function passesPrefsDestDate(service, prefs, destDate) {
 }
 
 async function isRainBlockedDest(run, service, destDate) {
-  if (!run || !run.rainTerm || typeof rainTerm.isForecastWetDestination !== 'function') return false;
+  if (!run || !run.rainTerm) return false;
   return rainTerm.isForecastWetDestination(run.rainTerm, service, destDate, run.today || run.nowDate);
 }
 

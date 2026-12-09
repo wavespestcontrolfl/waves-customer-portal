@@ -192,7 +192,7 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
   await lockRepackDays(trx, deps, { techId, origDate, destDate });
   const destRows = await verifyLockedRepackDays(trx, deps, { service: entry.service, techId, origDate, destDate, plan });
 
-  if (rainTermState && typeof rainTerm.isForecastWetDestination === 'function'
+  if (rainTermState
     && await rainTerm.isForecastWetDestination(rainTermState, entry.service, destDate, runNow, trx)) {
     throw coded('WET_DESTINATION', `Destination ${destDate} is forecast-wet for outdoor visit ${entry.service.id}`);
   }
