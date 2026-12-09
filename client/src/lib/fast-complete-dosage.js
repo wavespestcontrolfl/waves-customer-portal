@@ -86,6 +86,16 @@ function tickSuggestedDose(name, dosageHints) {
   return null;
 }
 
+function fireAntDoseFor(row, name, { dosageHints, topchoiceYearly, propertySizedAutofill }) {
+  if (isTopchoiceProduct(row)) {
+    if (propertySizedAutofill && topchoiceYearly?.eligible !== true) return null;
+    if (topchoiceYearly && topchoiceYearly.eligible === false) return null;
+  }
+  return propertySizedAutofill
+    ? fireAntAutofillDose(name, dosageHints)
+    : fireAntSuggestedDose(name, dosageHints);
+}
+
 export function suggestedSpecialtyDose(row, {
   programKey, visitReason, dosageHints, topchoiceYearly = null, propertySizedAutofill = false,
 } = {}) {
@@ -93,13 +103,7 @@ export function suggestedSpecialtyDose(row, {
   if (!name || !dosageHints) return null;
   if (programKey === 'mosquito') return mosquitoSuggestedDose(name, dosageHints);
   if (programKey === 'pest' && visitReason === 'fire_ant_service') {
-    if (isTopchoiceProduct(row)) {
-      if (propertySizedAutofill && topchoiceYearly?.eligible !== true) return null;
-      if (topchoiceYearly && topchoiceYearly.eligible === false) return null;
-    }
-    return propertySizedAutofill
-      ? fireAntAutofillDose(name, dosageHints)
-      : fireAntSuggestedDose(name, dosageHints);
+    return fireAntDoseFor(row, name, { dosageHints, topchoiceYearly, propertySizedAutofill });
   }
   if (programKey === 'pest' && visitReason === 'tick_service') return tickSuggestedDose(name, dosageHints);
   return null;
