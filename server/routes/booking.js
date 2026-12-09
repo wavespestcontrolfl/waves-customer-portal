@@ -2053,12 +2053,6 @@ function slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabel
     || slotBlockedByServicePolicy({ serviceKey, serviceLabels, date, startTime, now });
 }
 
-function selfServeNoticeError() {
-  return Object.assign(new Error('That time is too soon to book online — call (941) 297-5749 and our team can get you on the schedule.'), {
-    statusCode: 409, isOperational: true, code: 'SELF_SERVE_NOTICE',
-  });
-}
-
 function assertSelfBookingServicePolicy({ callbackVisit, serviceKey, resolvedServiceType, date, startTime, duration }) {
   if (callbackVisit) return;
   const keys = normalizeBookingServiceKeys(serviceKey);
@@ -5201,7 +5195,7 @@ async function createSelfBooking(payload = {}) {
       // above, under the locks: a booking that landed just outside the
       // boundary whose response was lost still replays as success when the
       // retry crosses it, and the clock is read inside the transaction.
-      if (violatesSelfServeNotice({ date: slotDateStr, startTime: slot_start })) throw selfServeNoticeError();
+      if (violatesSelfServeNotice({ date: slotDateStr, startTime: slot_start })) throw Object.assign(new Error('That time is too soon to book online — call (941) 297-5749 and our team can get you on the schedule.'), { statusCode: 409, isOperational: true, code: 'SELF_SERVE_NOTICE' });
       assertSelfBookingServicePolicy({ callbackVisit, serviceKey, resolvedServiceType, date: slotDateStr, startTime: slot_start, duration });
 
       // Last customer start 16:00 (GATE_CUSTOMER_LAST_START_16, owner ruling
