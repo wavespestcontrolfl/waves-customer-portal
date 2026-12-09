@@ -29,6 +29,11 @@ function isUndoSendGateLive() {
   return gates.fastCompleteUndoSendLive();
 }
 
+function isOneTapSendGateLive() {
+  const gates = require('../config/feature-gates');
+  return gates.fastCompleteOneTapSendLive();
+}
+
 function parseJsonObject(value) {
   if (!value) return {};
   if (typeof value === 'object' && !Array.isArray(value)) return value;
@@ -184,6 +189,45 @@ async function loadPendingStageForContext(knex, scheduledServiceId) {
   }
 }
 
+function serializeStagedHoldSummary(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    scheduledServiceId: row.scheduled_service_id,
+    serviceLine: row.service_line || null,
+    status: row.status,
+    idempotencyKey: row.idempotency_key || null,
+    sendAfter: row.send_after ? new Date(row.send_after).toISOString() : null,
+    lastError: row.last_error || null,
+  };
+}
+
+async function loadActiveStagedHoldsByServiceId(knex = db, serviceIds = []) {
+  const ids = [...new Set((Array.isArray(serviceIds) ? serviceIds : []).filter(Boolean).map(String))];
+  const map = new Map();
+  if (!ids.length) return map;
+  try {
+    const rows = await knex(TABLE)
+      .whereIn('scheduled_service_id', ids)
+      .whereIn('status', ['pending', 'committing', 'failed'])
+      .orderBy('created_at', 'desc')
+      .select('id', 'scheduled_service_id', 'service_line', 'status', 'idempotency_key', 'send_after', 'last_error');
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const key = String(row.scheduled_service_id);
+      if (!map.has(key)) map.set(key, serializeStagedHoldSummary(row));
+    }
+  } catch (err) {
+    if (err?.code !== '42P01') {
+      logger.warn(`[staged-complete] batch active hold lookup failed: ${err?.message || err}`);
+    }
+  }
+  return map;
+}
+
+function oneTapContextProps(gateLive, directAllowed) {
+  return gateLive && isOneTapSendGateLive() && directAllowed ? { oneTapSend: true } : {};
+}
+
 async function undoSendContextField(knex, contextOrService, req, explicitServiceLine = null, now = new Date()) {
   const gateLive = isUndoSendGateLive();
   const hasEligibleFlag = contextOrService && Object.prototype.hasOwnProperty.call(contextOrService, 'eligible');
@@ -200,13 +244,15 @@ async function undoSendContextField(knex, contextOrService, req, explicitService
     techRole: req?.techRole || null,
     technician: req?.technician || null,
   });
+  const directAllowed = !isTechnicianInPreviewGuard(tech, now);
 
   return {
     undoSend: {
       enabled: gateLive || Boolean(pendingRow),
       acceptNew: gateLive,
       holdSeconds: UNDO_HOLD_SECONDS,
-      directAllowed: !isTechnicianInPreviewGuard(tech, now),
+      directAllowed,
+      ...oneTapContextProps(gateLive, directAllowed),
       serviceLine: explicitServiceLine || detectServiceLine(service.serviceType || ''),
       pending: serializeStagedRow(pendingRow),
     },
@@ -404,6 +450,27 @@ async function runResumeDirectAttempt({ commitFn, scheduledServiceId, body, acto
   return { status: direct?.status || 500, body: direct?.body || { error: 'Completion recovery failed.' } };
 }
 
+async function validateOneTapAutoReportRequest({ trx, actor, body, now }) {
+  if (!body || body.autoGenerateReport !== true) return null;
+  if (!isOneTapSendGateLive()) {
+    return { status: 404, body: { enabled: false, error: 'One-tap closeout send is not enabled.', code: 'one_tap_send_disabled' } };
+  }
+  const tech = await resolveTechForPreviewGuard({
+    knex: trx,
+    technicianId: actor?.technicianId || null,
+    techRole: actor?.techRole || null,
+    technician: actor?.technician || null,
+  });
+  if (isTechnicianInPreviewGuard(tech, now)) {
+    return { status: 403, body: { error: 'Preview the report before sending during your first 30 days.', code: 'preview_guard_required' } };
+  }
+  const autoCtx = body.autoReportContext && typeof body.autoReportContext === 'object' ? body.autoReportContext : {};
+  if (!require('./staged-auto-report').isAutoReportModeAllowed(autoCtx.mode, autoCtx.lane)) {
+    return { status: 400, body: { error: 'This visit requires previewing the report before sending.', code: 'one_tap_unsupported_mode' } };
+  }
+  return null;
+}
+
 async function runStageInsideTransaction({ trx, scheduledServiceId, actor, serviceLine, body, idempotencyKey, now }) {
   if (typeof trx.raw === 'function') {
     await require('./visit-groups').lockStopForRow(trx, scheduledServiceId);
@@ -417,6 +484,8 @@ async function runStageInsideTransaction({ trx, scheduledServiceId, actor, servi
   if (!actorAssignedToService(actor, svc)) {
     return { status: 403, body: { error: 'Not assigned to this service', code: 'service_not_assigned' } };
   }
+  const oneTapRefusal = await validateOneTapAutoReportRequest({ trx, actor, body, now });
+  if (oneTapRefusal) return oneTapRefusal;
   const keyInfo = normalizeStageIdempotencyKey(idempotencyKey, body);
   const replay = keyInfo.explicit
     ? await replayExistingByKey({
@@ -853,10 +922,37 @@ async function settleCommitOutcome({ knex, row, result, statusChecker, nowDate, 
   });
 }
 
+function defaultPrepareAutoReportFn(input) {
+  return require('./staged-auto-report').prepareStagedAutoReport(input);
+}
+
+async function resolveCommitBody({ knex, row, actor, rawBody, prepareAutoReportFn }) {
+  if (!rawBody || rawBody.autoGenerateReport !== true) return { ok: true, body: rawBody || {} };
+  const fn = prepareAutoReportFn || defaultPrepareAutoReportFn;
+  const prepared = await fn({
+    knex,
+    scheduledServiceId: row.scheduled_service_id,
+    actor,
+    body: rawBody,
+  });
+  if (prepared && prepared.ok) return { ok: true, body: prepared.body };
+  return {
+    ok: false,
+    result: {
+      status: (prepared && prepared.status) || 500,
+      body: {
+        error: (prepared && prepared.error) || 'Could not prepare report for staged closeout.',
+        code: (prepared && prepared.code) || 'auto_report_failed',
+      },
+    },
+  };
+}
+
 async function commitClaimedRow({
   knex = db,
   row,
   commitFn = defaultCommitFn,
+  prepareAutoReportFn,
   statusChecker = completionStatusForService,
   raiseAlert = raiseAdminAlert,
   now = new Date(),
@@ -865,17 +961,17 @@ async function commitClaimedRow({
   const payload = parseJsonObject(row.payload_json);
   try {
     const actor = await buildActorForCommit(knex, payload.actor || {});
-    const result = await commitFn({
-      serviceId: row.scheduled_service_id,
-      body: payload.body || {},
-      actor,
-      idempotencyKey: payload.idempotencyKey || row.idempotency_key || null,
-      capturedCompletedAt: row.captured_completed_at,
-      stagedCommit: {
-        stageId: row.id,
-        leaseToken: row.lease_token || null,
-      },
-    });
+    const resolved = await resolveCommitBody({ knex, row, actor, rawBody: payload.body, prepareAutoReportFn });
+    const result = resolved.ok
+      ? await commitFn({
+        serviceId: row.scheduled_service_id,
+        body: resolved.body,
+        actor,
+        idempotencyKey: payload.idempotencyKey || row.idempotency_key || null,
+        capturedCompletedAt: row.captured_completed_at,
+        stagedCommit: { stageId: row.id, leaseToken: row.lease_token || null },
+      })
+      : resolved.result;
     return await settleCommitOutcome({ knex, row, result, statusChecker, nowDate, raiseAlert });
   } catch (err) {
     const errMsg = err?.message || 'Completion threw unexpectedly';
@@ -919,6 +1015,7 @@ async function flushStagedCompletion({
   scheduledServiceId,
   stageId = null,
   commitFn = defaultCommitFn,
+  prepareAutoReportFn,
   statusChecker = completionStatusForService,
   raiseAlert = raiseAdminAlert,
   now = new Date(),
@@ -938,6 +1035,7 @@ async function flushStagedCompletion({
       knex,
       row: claimed[0],
       commitFn,
+      prepareAutoReportFn,
       statusChecker,
       raiseAlert,
       now: nowDate,
@@ -1073,6 +1171,7 @@ async function claimSinglePendingRow({ knex, rowId, nowDate }) {
 async function sweepDueStagedCompletions({
   knex = db,
   commitFn = defaultCommitFn,
+  prepareAutoReportFn,
   statusChecker = completionStatusForService,
   raiseAlert = raiseAdminAlert,
   now,
@@ -1092,7 +1191,7 @@ async function sweepDueStagedCompletions({
       const row = await claimSinglePendingRow({ knex, rowId, nowDate: claimTime });
       if (!row) continue;
       claimedCount += 1;
-      const res = await commitClaimedRow({ knex, row, commitFn, statusChecker, raiseAlert, now: claimTime });
+      const res = await commitClaimedRow({ knex, row, commitFn, prepareAutoReportFn, statusChecker, raiseAlert, now: claimTime });
       if (res.committed) committed += 1;
       else if (!res.pendingResume) failed += 1;
     }
@@ -1109,12 +1208,15 @@ module.exports = {
   PREVIEW_GUARD_DAYS,
   STALE_COMMITTING_MS,
   isUndoSendGateLive,
+  isOneTapSendGateLive,
   isTechnicianInPreviewGuard,
   hasAnyStagedRow,
   findActiveHoldForService,
   findCancelledStageByKey,
   verifyCommittingStageLease,
   serializeStagedRow,
+  serializeStagedHoldSummary,
+  loadActiveStagedHoldsByServiceId,
   undoSendContextField,
   stageServiceCompletion,
   cancelStagedCompletion,

@@ -6419,6 +6419,11 @@ async function loadProjectCompletionContextByServiceId(services) {
       logger.warn(`[schedule] report-after-pay hold lookup failed: ${e.message}`);
       return new Set();
     });
+  // Active 60s Undo Send / one-tap staged closeouts so TechHomePage hydrates quiet
+  // "Sending in Xs · Undo" pills across page reloads and iOS app switches.
+  const activeStagedHolds = await require('../services/staged-service-completion')
+    .loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id))
+    .catch(() => new Map());
   const entries = await Promise.all(rows.map(async (service) => {
     let completionProfileLookupFailed = false;
     const completionProfile = await resolveCompletionProfileForScheduledService(service)
@@ -6521,6 +6526,7 @@ async function loadProjectCompletionContextByServiceId(services) {
       // A Dispatch bundle loaded before that change shows the badge only when this second flag is true as well. It carries the
       // same hold, so a tab that has not reloaded keeps its badge. No current client reads it: it goes when the gate is removed.
       reportAfterPayEnabled: heldForReport.has(String(service.id)),
+      activeStagedHold: activeStagedHolds.get(String(service.id)) || null,
       // An OUTAGE is not "no profile" (codex P2 r27): the trace verdict
       // fails open on this flag — the write path catches the same
       // failure and fails open, so the feed must not hide the mapper.
@@ -7950,7 +7956,7 @@ router.get('/', async (req, res, next) => {
         // GATE_FAST_COMPLETE_RECAP — see loadProjectCompletionContextByServiceId.
         fastCompleteRecapEnabled: projectCompletionContext.fastCompleteRecapEnabled === true,
         // GATE_FAST_COMPLETE_REPORT — see loadProjectCompletionContextByServiceId.
-        fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true,
+        fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}),
         noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
         laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
         typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
@@ -8655,7 +8661,7 @@ router.get('/week', async (req, res, next) => {
           reportAfterPayEnabled: projectCompletionContext.reportAfterPayEnabled === true,
           reportAfterPayHeld: projectCompletionContext.reportAfterPayHeld === true,
           fastCompleteRecapEnabled: projectCompletionContext.fastCompleteRecapEnabled === true,
-          fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true,
+          fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}),
           noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
           laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
           typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
@@ -30344,6 +30350,12 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
     });
   }
 });
+
+// Expose the exact POST /generate-report route handler for staged-auto-report.js
+// without duplicating prompt, grounding, comms allowlist, or safety-screen logic.
+router.handleGenerateReport = router.stack
+  .find((layer) => layer.route?.path === '/generate-report' && layer.route.methods?.post)
+  ?.route?.stack?.at(-1)?.handle || null;
 
 // GET /api/admin/schedule/services-dropdown — service list for appointment modal
 router.get('/services-dropdown', async (req, res, next) => {

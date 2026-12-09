@@ -75,6 +75,53 @@ function holdRowFromPoll(prev, next) {
   return { ...prev, status: next.status || prev.status, sendAfter: next.sendAfter || prev.sendAfter };
 }
 
+const ACTIVE_HOLD_STATUSES = new Set(['pending', 'committing', 'failed']);
+
+function buildHydratedHoldEntry(svc, hold, existing) {
+  return {
+    serviceId: String(svc.id),
+    serviceName: serviceLabelOf(svc),
+    stageId: hold.id,
+    idempotencyKey: hold.idempotencyKey || (existing && existing.idempotencyKey) || null,
+    sendAfter: hold.sendAfter || null,
+    status: hold.status,
+    error: hold.lastError || '',
+    serviceRow: svc,
+  };
+}
+
+function holdMatchesEntry(existing, entry) {
+  return Boolean(
+    existing
+    && existing.stageId === entry.stageId
+    && existing.status === entry.status
+    && existing.sendAfter === entry.sendAfter
+    && (existing.error || '') === entry.error,
+  );
+}
+
+function mergeServerActiveHolds(prev, stops) {
+  if (!Array.isArray(stops) || !stops.length) return prev;
+  const services = stops.flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : []));
+  let changed = false;
+  const next = { ...prev };
+  for (const svc of services) {
+    if (!svc || !svc.id) continue;
+    const id = String(svc.id);
+    if (TERMINAL_STATUSES.has(svc.status)) {
+      if (next[id]) { delete next[id]; changed = true; }
+      continue;
+    }
+    const hold = svc.activeStagedHold;
+    if (!hold || !hold.id || !ACTIVE_HOLD_STATUSES.has(hold.status)) continue;
+    const entry = buildHydratedHoldEntry(svc, hold, next[id]);
+    if (holdMatchesEntry(next[id], entry)) continue;
+    next[id] = entry;
+    changed = true;
+  }
+  return changed ? next : prev;
+}
+
 export function useBackgroundStagedHolds({ request, onCommitted, stops = [], operatorId = null }) {
   const [holdsById, setHoldsById] = useState(() => readStoredHolds(operatorId));
   const holdsRef = useRef(holdsById);
@@ -86,6 +133,11 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
     if (loadedOpRef.current !== operatorId) { loadedOpRef.current = operatorId; setHoldsById(readStoredHolds(operatorId)); return; }
     writeStoredHolds(operatorId, holdsById);
   }, [operatorId, holdsById]);
+
+  // Hydrate server-held closeouts carried on the schedule feed (survives reload / iOS app switch).
+  useEffect(() => {
+    setHoldsById((prev) => mergeServerActiveHolds(prev, stops));
+  }, [stops]);
 
   const trackHold = useCallback((serviceRow, staged) => {
     if (!serviceRow?.id || !staged?.id) return;
@@ -140,6 +192,56 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
   return { holdsById, holds, trackHold, clearHold };
 }
 
+async function cancelStagedHoldRequest({ hold, request, clearHold, fetchSchedule, openServiceReport }) {
+  try {
+    await request(`/admin/dispatch/${hold.serviceId}/stage-complete/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ stageId: hold.stageId }),
+    });
+    clearHold(hold.serviceId);
+    fetchSchedule({ background: true });
+    if (hold.serviceRow?.id) openServiceReport(hold.serviceRow);
+    return true;
+  } catch (err) {
+    if (err?.code === 'already_committed') {
+      clearHold(hold.serviceId);
+      fetchSchedule({ background: true });
+    } else if (hold.serviceRow?.id) {
+      openServiceReport(hold.serviceRow);
+    }
+    return false;
+  }
+}
+
+function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule }) {
+  const onOneTapStaged = (staged) => {
+    const ch = extractCustomerHomeFromStage(staged);
+    if (ch && progress) customerHomeByStopRef.current.set(progress.stopKey, ch);
+    trackHold(serviceRow, staged);
+    clearActiveSheets();
+    if (progress?.nextService) openServiceReport(progress.nextService);
+  };
+  const baseCallbacks = {
+    onStaged: (staged) => trackHold(serviceRow, staged),
+    onOneTapStaged,
+    onUndoCancelled: () => clearHold(serviceRow.id),
+  };
+  if (!progress) return { driveway: baseCallbacks };
+  return {
+    initialCustomerHome: customerHomeByStopRef.current.get(progress.stopKey) || undefined,
+    driveway: {
+      ...baseCallbacks,
+      position: progress.position, total: progress.total, nextLabel: progress.nextLabel,
+      onCustomerHomeChange: (val) => { if (VALID_CUSTOMER_HOME.has(val)) customerHomeByStopRef.current.set(progress.stopKey, val); },
+      onOpenNext: onOneTapStaged,
+      onOpenNextAfterSave: () => {
+        clearHold(serviceRow.id); clearActiveSheets(); fetchSchedule({ background: true });
+        if (progress.nextService) openServiceReport(progress.nextService);
+      },
+    },
+  };
+}
+
 export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule }) {
   const { holdsById, holds, trackHold, clearHold } = useBackgroundStagedHolds({
     request, stops, operatorId, onCommitted: () => fetchSchedule({ background: true }),
@@ -149,6 +251,7 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
   const [guard, setGuard] = useState(null);
   const [guardBusy, setGuardBusy] = useState(false);
   const [guardError, setGuardError] = useState('');
+  const [cancellingId, setCancellingId] = useState(null);
 
   const handleEnRoute = useCallback((serviceId) => {
     const incomplete = findEarlierIncompleteStop(stops, serviceId, holdsById, acknowledgedStopsRef.current);
@@ -172,32 +275,24 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
     } catch (err) { setGuardError(err?.message || 'Could not notify office — try again.'); } finally { setGuardBusy(false); }
   }, [guardBusy, guard?.openServices, guard?.stop?.key, guard?.targetServiceId, request, rawHandleEnRoute]);
 
+  const cancelHold = useCallback(async (hold) => {
+    if (!hold?.serviceId || !hold?.stageId || typeof request !== 'function') return false;
+    setCancellingId(hold.serviceId);
+    try {
+      return await cancelStagedHoldRequest({ hold, request, clearHold, fetchSchedule, openServiceReport });
+    } finally {
+      setCancellingId((cur) => (cur === hold.serviceId ? null : cur));
+    }
+  }, [request, clearHold, fetchSchedule, openServiceReport]);
+
   const fieldsFor = useCallback((serviceRow) => {
-    const progress = findDrivewayProgress(stops, serviceRow?.id, holdsById);
-    if (!progress) return {};
-    return {
-      initialCustomerHome: customerHomeByStopRef.current.get(progress.stopKey) || undefined,
-      driveway: {
-        position: progress.position, total: progress.total, nextLabel: progress.nextLabel,
-        onCustomerHomeChange: (val) => { if (VALID_CUSTOMER_HOME.has(val)) customerHomeByStopRef.current.set(progress.stopKey, val); },
-        onOpenNext: (staged) => {
-          const ch = extractCustomerHomeFromStage(staged);
-          if (ch) customerHomeByStopRef.current.set(progress.stopKey, ch);
-          trackHold(serviceRow, staged); clearActiveSheets();
-          if (progress.nextService) openServiceReport(progress.nextService);
-        },
-        onOpenNextAfterSave: () => {
-          clearHold(serviceRow.id); clearActiveSheets(); fetchSchedule({ background: true });
-          if (progress.nextService) openServiceReport(progress.nextService);
-        },
-        onStaged: (staged) => trackHold(serviceRow, staged),
-        onUndoCancelled: () => clearHold(serviceRow.id),
-      },
-    };
+    if (!serviceRow?.id) return {};
+    const progress = findDrivewayProgress(stops, serviceRow.id, holdsById);
+    return buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule });
   }, [stops, holdsById, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule]);
 
   return {
-    holds, clearHold, fieldsFor, handleEnRoute,
+    holds, holdsById, clearHold, cancelHold, cancellingId, fieldsFor, handleEnRoute,
     reopenHeldService: useCallback((row) => { if (!row?.id) return; openServiceReport(row); }, [openServiceReport]),
     guardProps: {
       guard, busy: guardBusy, error: guardError,

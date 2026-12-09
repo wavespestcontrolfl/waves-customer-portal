@@ -770,7 +770,7 @@ async function recoverCancelledStageRetry(err, scopeRef, scope, storedBody, body
     recovering, submitting, error, errorCode, failure, done, prompt, storageWarning, rejectedCopy,
     stageLoading: Boolean(stageLoading),
     restored: restored && !undoStage.staged,
-    staged: undoStage.staged,
+    staged: undoStage.staged, stagedInSession: undoStage.stagedInSession,
     stageBusy: undoStage.stageBusy,
     stageError: undoStage.stageError,
     cancelStaged: undoStage.cancelStaged,

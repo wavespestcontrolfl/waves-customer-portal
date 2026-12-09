@@ -153,22 +153,25 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(onOpenNext).toHaveBeenCalledWith(staged);
     });
 
-    it('renders slim pending Undo pill and turns red on background failure without blocking work', () => {
+    it('renders slim pending Undo pill with direct 1-tap Undo and turns red on background failure without blocking work', () => {
       const onOpenService = vi.fn();
+      const onCancelHold = vi.fn();
       const svcRow = { id: 'svc-1', serviceType: 'Termite Foam' };
+      const pendingHold = { serviceId: 'svc-1', stageId: 'stg-1', serviceName: 'Termite Foam', status: 'pending', sendAfter: new Date(Date.now() + 40000).toISOString(), serviceRow: svcRow };
+      const failedHold = { serviceId: 'svc-2', stageId: 'stg-2', serviceName: 'Bee / Wasp Removal', status: 'failed', error: 'Card check timed out', serviceRow: { id: 'svc-2' } };
       render(
         <BackgroundHoldStrip
-          holds={[
-            { serviceId: 'svc-1', serviceName: 'Termite Foam', status: 'pending', sendAfter: new Date(Date.now() + 40000).toISOString(), serviceRow: svcRow },
-            { serviceId: 'svc-2', serviceName: 'Bee / Wasp Removal', status: 'failed', error: 'Card check timed out', serviceRow: { id: 'svc-2' } },
-          ]}
+          holds={[pendingHold, failedHold]}
           onOpenService={onOpenService}
+          onCancelHold={onCancelHold}
         />,
       );
 
-      fireEvent.click(screen.getByRole('button', { name: /Termite Foam held/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Sending Termite Foam in/i }));
       expect(onOpenService).toHaveBeenCalledWith(svcRow);
-      expect(screen.getByRole('button', { name: /Bee \/ Wasp Removal not sent — tap to fix/i })).toHaveClass('tf-error');
+      fireEvent.click(screen.getByRole('button', { name: 'Undo Termite Foam' }));
+      expect(onCancelHold).toHaveBeenCalledWith(pendingHold);
+      expect(screen.getByRole('button', { name: /Bee \/ Wasp Removal not sent — tap to fix/i }).closest('.tf-hold-pill')).toHaveClass('tf-error');
     });
 
     it('DriveOffGuardModal offers Close now, Not done today — tell office (with optional note), and Head anyway', () => {

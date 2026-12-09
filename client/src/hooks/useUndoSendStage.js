@@ -117,6 +117,7 @@ export default function useUndoSendStage({
 }) {
   const { undoEnabled, acceptNew, pendingStage, contextLine } = readUndoFlags(undoSend);
   const [staged, setStaged] = useState(null);
+  const [stagedInSession, setStagedInSession] = useState(false);
   const [stageBusy, setStageBusy] = useState(false);
   const [stageError, setStageError] = useState('');
   const summaryRef = useRef('');
@@ -144,15 +145,9 @@ export default function useUndoSendStage({
 
   // Reset staging state when switching services or operators.
   useEffect(() => {
-    setStaged(null);
-    setStageBusy(false);
-    setStageError('');
-    summaryRef.current = '';
-    stagedBodyRef.current = null;
-    stagedInSessionRef.current = false;
-    dismissedIdsRef.current = new Set();
-    handOffInFlightRef.current = new Set();
-    pollInFlightRef.current = false;
+    setStaged(null); setStagedInSession(false); setStageBusy(false); setStageError('');
+    summaryRef.current = ''; stagedBodyRef.current = null; stagedInSessionRef.current = false;
+    dismissedIdsRef.current = new Set(); handOffInFlightRef.current = new Set(); pollInFlightRef.current = false;
   }, [serviceId, operatorId]);
 
   const showHydratedHold = useCallback((row) => {
@@ -195,10 +190,7 @@ export default function useUndoSendStage({
         }).catch(() => null);
         if (!isSameVisitScope(scopeRef, target)) return false;
       }
-      setStaged(null);
-      setStageBusy(false);
-      setStageError('');
-      stagedInSessionRef.current = false;
+      setStaged(null); setStagedInSession(false); setStageBusy(false); setStageError(''); stagedInSessionRef.current = false;
       await onConfirmPromptRef.current?.({
         code,
         message: message || '',
@@ -237,9 +229,7 @@ export default function useUndoSendStage({
     const mergedRow = row || stagedRowRef.current || null;
     if (mergedRow?.id) dismissedIdsRef.current.add(mergedRow.id);
     const fullResponse = response || mergedRow?.result || { success: true, serviceRecordId: mergedRow?.serviceRecordId || null };
-    setStaged(null);
-    setStageBusy(false);
-    setStageError('');
+    setStaged(null); setStagedInSession(false); setStageBusy(false); setStageError('');
     onCommittedRef.current?.({
       summary: summaryRef.current || 'Closeout saved',
       customerText: fullResponse?.customerText || null,
@@ -317,8 +307,7 @@ export default function useUndoSendStage({
     if (!isSameVisitScope(scopeRef, target)) return result;
     summaryRef.current = String(summary || '');
     stagedBodyRef.current = body;
-    stagedInSessionRef.current = !fromRecovered;
-    setStageError('');
+    stagedInSessionRef.current = !fromRecovered; setStagedInSession(!fromRecovered); setStageError('');
     if (result?.staged?.status === 'committed') {
       finishCommitted(result.staged, result.staged.result || null);
       return result;
@@ -357,8 +346,7 @@ export default function useUndoSendStage({
       if (!isSamePollScope(scopeRef, target)) return;
       dismissedIdsRef.current.add(cancelTarget.id);
       if (res?.staged?.id) dismissedIdsRef.current.add(res.staged.id);
-      setStaged(null);
-      stagedInSessionRef.current = false;
+      setStaged(null); stagedInSessionRef.current = false; setStagedInSession(false);
       onCancelledRef.current?.({ staged: { ...cancelTarget, ...(res?.staged || {}) }, reopened });
       return true;
     } catch (err) {
@@ -406,20 +394,8 @@ function readStagedErrorBody(err) {
   const hydrateStaged = useCallback((nextRow) => {
     if (!nextRow?.id) return;
     dismissedIdsRef.current.delete(nextRow.id);
-    stagedInSessionRef.current = false;
-    setStageError('');
-    setStaged(nextRow);
+    stagedInSessionRef.current = false; setStagedInSession(false); setStageError(''); setStaged(nextRow);
   }, []);
 
-  return {
-    undoEnabled,
-    acceptNew,
-    staged,
-    stageBusy,
-    stageError,
-    stageSubmit,
-    cancelStaged,
-    flushStaged,
-    hydrateStaged,
-  };
+  return { undoEnabled, acceptNew, staged, stagedInSession, stageBusy, stageError, stageSubmit, cancelStaged, flushStaged, hydrateStaged };
 }

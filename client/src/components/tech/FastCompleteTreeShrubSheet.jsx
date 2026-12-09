@@ -806,7 +806,7 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
   if (stop) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
   return (
     <VisitPhotoIdentityContext.Provider value={visitIdentity}>
-      <StagedSheetBody submission={submission} driveway={service?.driveway}>
+      <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
         <DrivewayProgressStrip driveway={service?.driveway} />
         <TreeShrubForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={onWrapChecking} />
       </StagedSheetBody>

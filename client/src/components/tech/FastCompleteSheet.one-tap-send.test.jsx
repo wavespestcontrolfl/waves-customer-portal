@@ -1,0 +1,294 @@
+// @vitest-environment jsdom
+// PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND): 1-tap Screen 1 Complete & send,
+// subtle Preview report secondary action, immediate sheet close into quiet
+// 60s Undo pill, server activeStagedHold hydration, and Matt 30-day preview guard.
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, renderHook, act, screen, waitFor } from '@testing-library/react';
+import { IDBFactory } from 'fake-indexeddb';
+
+vi.mock('./TechTreatmentZoneModal', () => ({
+  default: ({ onClose }) => <div role="dialog" aria-label="Tracer"><button type="button" onClick={onClose}>Close</button></div>,
+}));
+vi.mock('./TechServicePhotosModal', () => ({
+  default: ({ onClose }) => <div role="dialog" aria-label="Photo manager"><button type="button" onClick={onClose}>Done</button></div>,
+}));
+
+import FastCompleteSheet from './FastCompleteSheet';
+import { useDrivewaySheetBridge } from '../../pages/tech/sameDrivewayFlow';
+
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const CATALOG = [
+  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
+  { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
+];
+const REGULAR = {
+  id: 'svc-1',
+  customerName: 'Pat Jones',
+  customerId: 'cust-1',
+  propertyId: 'prop-1',
+  catalogServiceId: 'cat-1',
+  serviceType: 'Quarterly Pest Control',
+  scheduledDate: '2026-12-08',
+  address: { line1: '123 Main St' },
+  serviceKey: 'pest_general_quarterly',
+  status: 'on_site',
+};
+const REPORT = [
+  'WHAT WE FOUND',
+  'We saw ants along the back patio slider.',
+  '',
+  'WHAT WE DID AND WHY',
+  'We applied a perimeter barrier around the outside of the home.',
+  '',
+  'WHAT TO EXPECT',
+  'Activity eases over the next few days.',
+  '',
+  "WHAT'S NEXT",
+  'If ants return along the patio, text or call us.',
+].join('\n');
+
+function mockRequest({ undoSend, lane = null, stagedResponse = null } = {}) {
+  const calls = [];
+  const fn = vi.fn(async (path, opts = {}) => {
+    const body = typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body;
+    calls.push({ path, method: opts.method || 'GET', body });
+    const cleanPath = path.split('?')[0];
+    if (cleanPath.endsWith('/pest-recap/context')) {
+      return {
+        ok: true,
+        eligible: true,
+        reportFlow: true,
+        taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 },
+        ...(lane ? { lane } : {}),
+        service: lane ? { ...REGULAR, serviceType: 'Monthly Mosquito Control Service', serviceKey: 'mosquito_control' } : REGULAR,
+        products: CATALOG,
+        commonProducts: [],
+        pestRatingAllowed: false,
+        fastCompletePhase1: true,
+        oneTapReport: true,
+        undoSend,
+      };
+    }
+    if (cleanPath.endsWith('/tech-tips') || cleanPath.endsWith('/tips')) return { available: false, tips: [] };
+    if (cleanPath.endsWith('/promises')) return { available: false, promises: [] };
+    if (cleanPath.endsWith('/photos')) return { photos: [] };
+    if (cleanPath.endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };
+    if (cleanPath.endsWith('/blog-posts')) return { available: false, posts: [] };
+    if (cleanPath.endsWith('/stage-complete')) {
+      return {
+        ok: true,
+        staged: stagedResponse || {
+          id: 'stg-1',
+          scheduledServiceId: 'svc-1',
+          serviceLine: 'pest',
+          status: 'pending',
+          idempotencyKey: body?.idempotencyKey || 'k1',
+          sendAfter: new Date(Date.now() + 60000).toISOString(),
+        },
+      };
+    }
+    if (cleanPath.endsWith('/voice-facts')) {
+      return { available: true, status: 'read', areas: ['Exterior'], pests: ['Ants'], spray: 'perimeter' };
+    }
+    if (cleanPath.endsWith('/pest-recap/report-note')) {
+      const err = new Error('off');
+      err.status = 404;
+      err.details = { enabled: false };
+      throw err;
+    }
+    if (cleanPath === '/admin/schedule/generate-report') {
+      return { report: REPORT };
+    }
+    return {};
+  });
+  return { request: fn, calls };
+}
+
+describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
+  test('oneTapSend=true shows Complete & send + Preview report on Screen 1, stages with autoGenerateReport, and closes sheet immediately', async () => {
+    const onOneTapStaged = vi.fn();
+    const { request, calls } = mockRequest({
+      undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, directAllowed: true, oneTapSend: true, serviceLine: 'pest', pending: null },
+    });
+
+    render(
+      <FastCompleteSheet
+        service={{
+          id: 'svc-1',
+          customerName: 'Pat Jones',
+          serviceType: 'Quarterly Pest Control',
+          reportFlow: true,
+          driveway: { onStaged: vi.fn(), onOneTapStaged, onUndoCancelled: vi.fn() },
+        }}
+        request={request}
+        operatorId="tech-adam"
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    );
+
+    const completeBtn = await screen.findByRole('button', { name: 'Complete & send' });
+    const previewBtn = screen.getByRole('button', { name: 'Preview report' });
+    expect(screen.queryByRole('button', { name: 'Generate AI report' })).toBeNull();
+    await waitFor(() => expect(completeBtn.disabled).toBe(false));
+    expect(previewBtn.disabled).toBe(false);
+
+    fireEvent.change(screen.getByPlaceholderText(/what you treated/i), {
+      target: { value: 'Sprayed exterior perimeter around home and swept spider webs off eaves.' },
+    });
+    fireEvent.click(completeBtn);
+
+    await waitFor(() => expect(onOneTapStaged).toHaveBeenCalledTimes(1));
+    const stageCall = calls.find((c) => c.path.endsWith('/stage-complete'));
+    expect(stageCall).toBeTruthy();
+    expect(stageCall.body.autoGenerateReport).toBe(true);
+    expect(stageCall.body.autoReportContext.rawNote).toContain('Sprayed exterior perimeter');
+    expect(calls.some((c) => c.path.endsWith('/voice-facts'))).toBe(false);
+    expect(calls.some((c) => c.path === '/admin/schedule/generate-report')).toBe(false);
+  });
+
+  test('Preview report link on Screen 1 still opens Screen 2 AI report preview when requested', async () => {
+    const { request, calls } = mockRequest({
+      undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, directAllowed: true, oneTapSend: true, serviceLine: 'pest', pending: null },
+    });
+
+    render(
+      <FastCompleteSheet
+        service={{ id: 'svc-1', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', reportFlow: true }}
+        request={request}
+        operatorId="tech-adam"
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    );
+
+    const previewBtn = await screen.findByRole('button', { name: 'Preview report' });
+    fireEvent.change(screen.getByPlaceholderText(/what you treated/i), {
+      target: { value: 'Treated outside perimeter for ants along the patio.' },
+    });
+    fireEvent.click(previewBtn);
+
+    await screen.findByText(/We applied a perimeter barrier/i);
+    expect(calls.some((c) => c.path === '/admin/schedule/generate-report')).toBe(true);
+  });
+
+  test('Matt 30-day preview guard (directAllowed=false) keeps mandatory Generate AI report on Screen 1', async () => {
+    const { request } = mockRequest({
+      undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, directAllowed: false, serviceLine: 'pest', pending: null },
+    });
+
+    render(
+      <FastCompleteSheet
+        service={{ id: 'svc-1', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', reportFlow: true }}
+        request={request}
+        operatorId="tech-matt"
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    );
+
+    await screen.findByRole('button', { name: 'Generate AI report' });
+    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.getByText(/New technician preview guard \(first 30 days\)/i)).toBeTruthy();
+  });
+
+  test('reopening a held closeout does NOT auto-close the sheet, keeping Undo / Edit and Send now accessible', async () => {
+    const onOneTapStaged = vi.fn();
+    const { request } = mockRequest({
+      undoSend: {
+        enabled: true,
+        acceptNew: true,
+        holdSeconds: 60,
+        directAllowed: true,
+        oneTapSend: true,
+        serviceLine: 'pest',
+        pending: {
+          id: 'stg-existing',
+          scheduledServiceId: 'svc-1',
+          serviceLine: 'pest',
+          status: 'pending',
+          sendAfter: new Date(Date.now() + 45000).toISOString(),
+        },
+      },
+    });
+
+    render(
+      <FastCompleteSheet
+        service={{
+          id: 'svc-1',
+          customerName: 'Pat Jones',
+          serviceType: 'Quarterly Pest Control',
+          reportFlow: true,
+          driveway: { onStaged: vi.fn(), onOneTapStaged, onUndoCancelled: vi.fn() },
+        }}
+        request={request}
+        operatorId="tech-adam"
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    );
+
+    await screen.findByRole('button', { name: 'Undo / Edit' });
+    expect(screen.getByRole('button', { name: 'Send now' })).toBeTruthy();
+    expect(onOneTapStaged).not.toHaveBeenCalled();
+  });
+
+  test('useDrivewaySheetBridge hydrates single-service server activeStagedHold, closes sheet on 1-tap stage, and cancels via 1-tap Undo', async () => {
+    const clearActiveSheets = vi.fn();
+    const openServiceReport = vi.fn();
+    const fetchSchedule = vi.fn();
+    const request = vi.fn(async () => ({ ok: true, cancelled: true }));
+    const singleSvc = {
+      id: 'svc-solo',
+      status: 'on_site',
+      serviceType: 'Quarterly Pest Control',
+      activeStagedHold: {
+        id: 'stg-solo',
+        scheduledServiceId: 'svc-solo',
+        serviceLine: 'pest',
+        status: 'pending',
+        sendAfter: new Date(Date.now() + 50000).toISOString(),
+      },
+    };
+    const stops = [{ key: 'stop-1', primary: singleSvc, services: [singleSvc] }];
+
+    const { result } = renderHook(() => useDrivewaySheetBridge({
+      stops,
+      operatorId: 'tech-adam',
+      request,
+      rawHandleEnRoute: vi.fn(),
+      openServiceReport,
+      clearActiveSheets,
+      fetchSchedule,
+    }));
+
+    await waitFor(() => expect(result.current.holds).toHaveLength(1));
+    expect(result.current.holds[0].stageId).toBe('stg-solo');
+
+    // Single-service fieldsFor exposes onOneTapStaged which tracks hold & closes sheet cleanly.
+    const fields = result.current.fieldsFor(singleSvc);
+    expect(typeof fields.driveway?.onOneTapStaged).toBe('function');
+    act(() => {
+      fields.driveway.onOneTapStaged({ id: 'stg-new', status: 'pending', sendAfter: new Date(Date.now() + 60000).toISOString() });
+    });
+    expect(clearActiveSheets).toHaveBeenCalledTimes(1);
+
+    // Direct 1-tap Undo posts /stage-complete/cancel, clears hold, and reopens sheet to edit.
+    await act(async () => {
+      await result.current.cancelHold(result.current.holds[0]);
+    });
+    expect(request).toHaveBeenCalledWith('/admin/dispatch/svc-solo/stage-complete/cancel', expect.objectContaining({ method: 'POST' }));
+    expect(openServiceReport).toHaveBeenCalledWith(singleSvc);
+    expect(result.current.holds).toHaveLength(0);
+  });
+});

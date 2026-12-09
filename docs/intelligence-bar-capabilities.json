@@ -6907,6 +6907,31 @@
       }
     },
     {
+      "id": "6f2525a987671ccb5ddfb518",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/sameDrivewayFlow.js",
+        "line": 197,
+        "handler": "cancelStagedHoldRequest"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/dispatch/:param/stage-complete/cancel",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Uay5WdlNRbgXrlb8T6UU1-q7ij4I5oTeJUKJg6ZF16Q",
+      "evidence": [
+        "client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx",
+        "client/src/pages/tech/sameDrivewayFlow.test.jsx",
+        "server/tests/staged-auto-report.test.js"
+      ],
+      "exception": {
+        "review": "PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): direct 1-tap Undo button on the tech mobile route pill calls existing POST /admin/dispatch/:id/stage-complete/cancel to cancel a technician-owned 60s held closeout before any AI report, SMS, or Stripe charge runs, then reopens the closeout sheet for edits; covered by FastCompleteSheet.one-tap-send.test.jsx, sameDrivewayFlow.test.jsx, and staged-auto-report.test.js.",
+        "reason": "Field-only ephemeral closeout hold cancellation bound to a single technician-owned stageId inside the 60-second Undo Send window (never an office Intelligence Bar workflow); no customer communication or billing occurs. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
+    },
+    {
       "id": "8abb39a38cf2eeccbef7c2f4",
       "module": "shared admin",
       "ui": {
