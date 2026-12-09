@@ -252,5 +252,24 @@ describe('what /data tells the page', () => {
     };
     expect(settledReason(recurringMultiHourRow, new Date(), { hasLiveVisit: false })).toBeNull();
     expect(settledReason(recurringMultiHourRow, new Date(), { hasLiveVisit: true })).toBe('estimate accepted');
+
+    // Persisted multiHourOfficeSchedule verdict on acceptance retains the bell even when default pest is short.
+    const persistedVerdictRow = {
+      id: 'est-mh-persisted',
+      status: 'accepted',
+      accepted_service_mode: 'recurring',
+      monthly_total: 249,
+      archived_at: null,
+      expires_at: null,
+      estimate_data: {
+        multiHourOfficeSchedule: true,
+        result: {
+          recurring: { services: [{ service: 'pest_control', name: 'Pest Control', monthly: 55, estimatedOnSiteMinutes: 30 }] },
+          oneTime: { items: [] },
+        },
+      },
+    };
+    expect(settledReason(persistedVerdictRow, new Date(), { hasLiveVisit: false })).toBeNull();
+    expect(settledReason(persistedVerdictRow, new Date(), { hasLiveVisit: true })).toBe('estimate accepted');
   });
 });

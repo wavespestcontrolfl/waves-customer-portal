@@ -12482,7 +12482,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // #3750): the authority this price carried when it was locked, read
       // from the row this CAS update locks — the pricing-authority gate
       // recognizes a LOCKED sibling only through it.
-      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase() };
+      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase(), ...(multiHourOfficeSchedule ? { multiHourOfficeSchedule: true } : {}) };
       if (nextEstimateData) {
         // Freeze the RENDERED setup fee at acceptance (PR #3476, Codex
         // r10 P1): a fee-less stored snapshot is repaired WITH the fee at

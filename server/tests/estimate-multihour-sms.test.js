@@ -102,6 +102,9 @@ describe('sendMultiHourHoldSms', () => {
 
   test('AppointmentReminders exports resolveConfirmationChannel as a production function', () => {
     expect(typeof AppointmentReminders.resolveConfirmationChannel).toBe('function');
+    const pushRouting = require('../services/messaging/push-channel-routing');
+    expect(pushRouting.APP_FIRST_TYPES.has('estimate_accepted_multihour_hold')).toBe(true);
+    expect(pushRouting._test.PREF_CHANNEL_COLUMN.estimate_accepted_multihour_hold).toBe('appointment_confirmation_channel');
   });
 
   test('sends approved hold SMS via sendCustomerMessage with estimate_accept_onetime_booking entryPoint', async () => {

@@ -87,30 +87,16 @@ async function raiseFirstVisitRequestBell({ estimate, request, trx }) {
   return { deduped: filed.deduped === true };
 }
 
-async function hasOpenVisitForEstimate(trx, row) {
-  let linkedId = null;
-  try {
-    const data = typeof row.estimate_data === 'string' ? JSON.parse(row.estimate_data) : row.estimate_data;
-    if (UUID_RE.test(String(data?.scheduled_service_id || ''))) linkedId = String(data.scheduled_service_id);
-  } catch { /* ignore malformed estimate_data */ }
-  // Match accepted-unscheduled-estimates.js (exclude cancelled/skipped/no_show, assessments, and unscheduled pending rows)
-  // AND require a committed visit (reservation_expires_at IS NULL), never an unexpired hold.
-  const { excludeAssessmentBookings } = require('./assessment-booking');
-  const found = await excludeAssessmentBookings(
-    trx('scheduled_services as ss').leftJoin('services as sv', 'sv.id', 'ss.service_id')
-      .whereNull('ss.reservation_expires_at')
-      .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', ['cancelled', 'canceled', 'skipped', 'no_show']))
-      .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
-    'ss', 'sv',
-  ).where(function () { this.where('ss.source_estimate_id', row.id); if (linkedId) this.orWhere('ss.id', linkedId); })
-    .first('ss.id');
-  return Boolean(found);
-}
-
 function acceptedModeForRow(row) {
   const saved = String(row?.accepted_service_mode || '').trim().toLowerCase();
   if (saved === 'one_time' || saved === 'recurring') return saved;
   return (Number(row?.monthly_total || 0) > 0 || Number(row?.annual_total || 0) > 0) ? 'recurring' : 'one_time';
+}
+
+function parseEstData(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(String(raw)); } catch { return null; }
 }
 
 function extractBellRequestContext(open) {
@@ -144,10 +130,11 @@ async function refreshAcceptedRequestBell(trx, key, row) {
 
 function acceptedMultiHourPending(row, hasLiveVisit) {
   if (hasLiveVisit) return false;
+  const estData = parseEstData(row?.estimate_data);
+  if (estData?.multiHourOfficeSchedule === true) return true;
   const serviceMode = acceptedModeForRow(row);
-  const { evaluateMultiHourOfficeSchedule } = require('./pricing-engine/service-duration');
-  return evaluateMultiHourOfficeSchedule(row, null, { serviceMode }).multiHourOfficeSchedule
-    || (serviceMode === 'recurring' && evaluateMultiHourOfficeSchedule(row, null, { serviceMode: 'recurring', combinedVisits: true }).multiHourOfficeSchedule);
+  return require('./pricing-engine/service-duration')
+    .evaluateMultiHourOfficeSchedule(row, null, { serviceMode }).multiHourOfficeSchedule === true;
 }
 
 // Why the estimate no longer takes a request (so its open bell is done), or null while it is open. `now` is the pass's clock.
@@ -179,12 +166,12 @@ async function closeSettledRequestBells({ now = new Date(), conn = require('../m
       const closed = await conn.transaction(async (trx) => {
         await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${key}`]);
         const estRow = await trx('estimates').where({ id }).first(
-          'id', 'status', 'archived_at', 'expires_at', 'customer_name',
-          'estimate_data', 'pricing_authority', 'show_one_time_option',
-          'accepted_service_mode', 'monthly_total', 'annual_total',
+          'id', 'status', 'archived_at', 'expires_at', 'customer_id', 'customer_name', 'accepted_at', 'created_at',
+          'estimate_data', 'pricing_authority', 'show_one_time_option', 'accepted_service_mode', 'monthly_total', 'annual_total',
         );
         const isAccepted = String(estRow?.status || '').toLowerCase() === 'accepted';
-        const hasLiveVisit = isAccepted ? await hasOpenVisitForEstimate(trx, estRow) : false;
+        const unscheduledIds = isAccepted ? await require('./accepted-unscheduled-estimates').findAcceptedUnscheduledIds(trx, [estRow]) : null;
+        const hasLiveVisit = Boolean(isAccepted && estRow && !unscheduledIds.has(String(estRow.id)));
         const why = settledReason(estRow, now, { hasLiveVisit });
         if (!why) {
           if (isAccepted && estRow) await refreshAcceptedRequestBell(trx, key, estRow);
