@@ -91,7 +91,7 @@ function violatesPrepLeadTime(keys, dateStr, startTime, now = new Date()) {
   return { ok: false, code: 'PREP_LEAD_TIME', requiredHours: minLeadMinutes / 60, reason: `This treatment requires at least ${minLeadMinutes / 60} hours advance prep notice before your appointment.` };
 }
 
-function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date, startTime, durationMinutes = null, enforceDurationCutoff = false, now = new Date() } = {}) {
+function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date, startTime, durationMinutes = null, enforceDurationCutoff = false, enforcePrepLead = true, now = new Date() } = {}) {
   const keys = normalizePolicyKeys({ serviceKeys, serviceLabels });
   if (enforceDurationCutoff && Number(durationMinutes) > SELF_BOOK_MAX_MINUTES) {
     return { ok: false, code: 'MULTI_HOUR_OFFICE_ONLY', reason: 'Jobs over 2 hours need a dedicated time block scheduled by our office.' };
@@ -101,7 +101,7 @@ function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date,
   if (violatesAtticMorningRule(keys, date, startTime)) {
     return { ok: false, code: 'ATTIC_MORNING_ONLY', reason: 'Attic treatments start at 9:00 AM or earlier from May through October for technician safety.' };
   }
-  return violatesPrepLeadTime(keys, date, startTime, now) || { ok: true };
+  return (enforcePrepLead && violatesPrepLeadTime(keys, date, startTime, now)) || { ok: true };
 }
 
 function filterSlotsByServicePolicy(slots = [], opts = {}) {

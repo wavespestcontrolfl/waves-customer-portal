@@ -28,7 +28,6 @@ const {
   MULTI_DAY_THRESHOLD_MINUTES,
   roundUpToQuarterHour,
   estimateLineOnSiteMinutes,
-  stampLineItemDurations,
   estimateVisitDurationSummary,
   evaluateMultiHourOfficeSchedule,
 } = require('../services/pricing-engine/service-duration');

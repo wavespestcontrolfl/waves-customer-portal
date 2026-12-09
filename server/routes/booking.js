@@ -2035,29 +2035,30 @@ function resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates) {
   return funneledCandidates.some((c) => offerFunnel.days.has(c.date)) ? null : funneledCandidates[0].date;
 }
 
-function slotAllowedByServicePolicy({ serviceKey, serviceLabels = [], date, startTime, now }) {
+function slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels = [], date, startTime, now }) {
+  if (!selfServeNotice) return false;
+  if (violatesSelfServeNotice({ date, startTime }, now)) return true;
   const keys = normalizeBookingServiceKeys(serviceKey);
-  if (!keys.length && !serviceLabels.length) return true;
-  const { evaluateBookingSlotPolicy } = require('../services/scheduling/service-booking-policy');
-  return evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels, date, startTime, now }).ok;
+  if (!keys.length && !serviceLabels.length) return false;
+  return !require('../services/scheduling/service-booking-policy')
+    .evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels, date, startTime, now }).ok;
 }
 
-function assertSelfBookingServicePolicy({ serviceKey, resolvedServiceType, date, startTime, duration }) {
+function assertSelfBookingNoticeAndPolicy({ callbackVisit, serviceKey, resolvedServiceType, date, startTime, duration }) {
+  if (violatesSelfServeNotice({ date, startTime })) {
+    throw Object.assign(new Error('That time is too soon to book online — call (941) 297-5749 and our team can get you on the schedule.'), {
+      statusCode: 409, isOperational: true, code: 'SELF_SERVE_NOTICE',
+    });
+  }
+  if (callbackVisit) return;
   const keys = normalizeBookingServiceKeys(serviceKey);
-  const { evaluateBookingSlotPolicy } = require('../services/scheduling/service-booking-policy');
-  const verdict = evaluateBookingSlotPolicy({
-    serviceKeys: keys,
-    serviceLabels: resolvedServiceType ? [resolvedServiceType] : [],
-    date,
-    startTime,
-    durationMinutes: duration,
-    enforceDurationCutoff: keys.length <= 1,
+  const verdict = require('../services/scheduling/service-booking-policy').evaluateBookingSlotPolicy({
+    serviceKeys: keys, serviceLabels: resolvedServiceType ? [resolvedServiceType] : [],
+    date, startTime, durationMinutes: duration, enforceDurationCutoff: keys.length <= 1,
   });
   if (!verdict.ok) {
     throw Object.assign(new Error(verdict.reason || 'That time slot is not available for this service.'), {
-      statusCode: 409,
-      isOperational: true,
-      code: verdict.code || 'SLOT_UNAVAILABLE',
+      statusCode: 409, isOperational: true, code: verdict.code || 'SLOT_UNAVAILABLE',
     });
   }
 }
@@ -2097,8 +2098,7 @@ function bookingMakeRoomAdmit({
     const day = shiftBounds(shiftOf(slot.techId, slot.date), dayStartMin, dayEndMin);
     if (startMin < day.openMin || endMin > day.closeMin) return false;
     if (selfServeNotice && !customerWindowAdmits({ startMin, endMin })) return false;
-    if (selfServeNotice && violatesSelfServeNotice({ date: slot.date, startTime: fmtMin(startMin) }, today)) return false;
-    if (selfServeNotice && !slotAllowedByServicePolicy({ serviceKey, serviceLabels, date: slot.date, startTime: fmtMin(startMin), now: today })) return false;
+    if (slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels, date: slot.date, startTime: fmtMin(startMin), now: today })) return false;
     if (!inTimeOfDay(fmtMin(startMin), timeOfDay)) return false;
     if (!makeRoomFunnelAllows(slot, offerFunnel, funnelSeedDate)) return false;
     if (outdoorHolds.length && slotBlockedByOutdoorHold(outdoorHolds, { date: slot.date, technicianId: slot.techId, startMin, endMin })) return false;
@@ -2735,8 +2735,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // callers only (selfServeNotice opt-in; the voice agent never sets it).
     // Offer/commit parity: createSelfBooking's commit gate runs the same
     // check on this exact (date, startTime) tuple.
-    if (selfServeNotice && violatesSelfServeNotice({ date: slot.date, startTime: fmt(startMin) }, today)) return;
-    if (selfServeNotice && !slotAllowedByServicePolicy({ serviceKey, serviceLabels, date: slot.date, startTime: fmt(startMin), now: today })) return;
+    if (slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels, date: slot.date, startTime: fmt(startMin), now: today })) return;
     // Commit-gate occupancy mirror (see the fetch above). Overlap semantics
     // match the gate's SQL predicate (half-open: back-to-back windows touch
     // without clashing). Also covers cleanBookingStart snaps that would land
@@ -5193,16 +5192,7 @@ async function createSelfBooking(payload = {}) {
       // above, under the locks: a booking that landed just outside the
       // boundary whose response was lost still replays as success when the
       // retry crosses it, and the clock is read inside the transaction.
-      if (violatesSelfServeNotice({ date: slotDateStr, startTime: slot_start })) {
-        throw Object.assign(new Error('That time is too soon to book online — call (941) 297-5749 and our team can get you on the schedule.'), {
-          statusCode: 409,
-          isOperational: true,
-          code: 'SELF_SERVE_NOTICE',
-        });
-      }
-      if (!callbackVisit) {
-        assertSelfBookingServicePolicy({ serviceKey, resolvedServiceType, date: slotDateStr, startTime: slot_start, duration });
-      }
+      assertSelfBookingNoticeAndPolicy({ callbackVisit, serviceKey, resolvedServiceType, date: slotDateStr, startTime: slot_start, duration });
 
       // Last customer start 16:00 (GATE_CUSTOMER_LAST_START_16, owner ruling
       // 2026-10-09): a signed 17:00 offer from before the gate flipped is

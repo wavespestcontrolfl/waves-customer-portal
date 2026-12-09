@@ -1190,28 +1190,18 @@ async function moveMakeRoomStops(client, { row, estimate, serviceProfile, effect
 function assertServiceBookingPolicy(serviceProfile, date, startTime = null, slotId = null, { enforcePrepLead = false } = {}) {
   if (!serviceProfile || !date) return;
   const list = Array.isArray(serviceProfile.services) ? serviceProfile.services : [];
-  const serviceKeys = list.map((s) => s?.catalogServiceKey || s?.engineKey || s?.service).filter(Boolean);
-  const serviceLabels = [serviceProfile.serviceLabel, ...list.map((s) => s?.label || s?.name)].filter(Boolean);
+  const serviceKeys = list.map((s) => s && (s.catalogServiceKey || s.engineKey || s.service)).filter(Boolean);
+  const serviceLabels = [serviceProfile.serviceLabel, ...list.map((s) => s && (s.label || s.name))].filter(Boolean);
   if (!serviceKeys.length && !serviceLabels.length) return;
-  const { evaluateBookingSlotPolicy } = require('./scheduling/service-booking-policy');
-  const verdict = evaluateBookingSlotPolicy({
-    serviceKeys,
-    serviceLabels,
-    date,
-    startTime: enforcePrepLead ? startTime : null,
-    now: new Date(),
+  const verdict = require('./scheduling/service-booking-policy').evaluateBookingSlotPolicy({
+    serviceKeys, serviceLabels, date, startTime, enforcePrepLead, now: new Date(),
   });
-  // Enforce attic morning rule even when prep lead is skipped (commit of an existing hold).
-  const check = verdict.ok && !enforcePrepLead && startTime
-    ? evaluateBookingSlotPolicy({ serviceKeys, serviceLabels, date, startTime, now: new Date(0) })
-    : verdict;
-  if (!check.ok) {
-    const err = new Error(check.reason || 'This time slot is not available for the selected service.');
-    err.code = 'SLOT_UNAVAILABLE';
-    err.policyCode = check.code;
-    if (slotId != null) err.slotId = slotId;
-    throw err;
-  }
+  if (verdict.ok) return;
+  const err = new Error(verdict.reason);
+  err.code = 'SLOT_UNAVAILABLE';
+  err.policyCode = verdict.code;
+  if (slotId != null) err.slotId = slotId;
+  throw err;
 }
 
 // Both reserveSlot and commitReservation call this so a prohibited
@@ -1648,10 +1638,7 @@ async function reserveSlot({
           firstVisitService,
           durationMinutes,
         }, trx);
-      const seasonalSelection = assertSeasonalSelectionInSeason(serviceProfile, date, slotId, {
-        startTime: windowStart,
-        enforcePrepLead: true,
-      });
+      const seasonalSelection = assertSeasonalSelectionInSeason(serviceProfile, date, slotId, { startTime: windowStart, enforcePrepLead: true });
       // Deferred horizon adjudication (see the pre-txn note): standard callers
       // keep the 90-day ceiling; a seasonal selection may reach the extended
       // winter-gap horizon its slot list was generated with.
