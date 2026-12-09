@@ -1086,10 +1086,15 @@ const NO_SELF_BOOK_LINE_SERVICES = new Set([
   'dethatching',
   'plugging',
   'top_dressing',
+  'honey_bee_removal',
 ]);
-function estimateBlocksSelfBookLink(estimate) {
-  return estimateBlocksBookingHandoff(estimate)
-    || (estimate?.lineItems || []).some((l) => l && NO_SELF_BOOK_LINE_SERVICES.has(l.service));
+function isHoneyBeeLine(line) {
+  return Boolean(line && (String(line.species || '').toUpperCase() === 'HONEY_BEE' || /honey\s*bee/i.test(`${line.name || ''} ${line.label || ''}`)));
+}
+function estimateBlocksSelfBookLink(estimate, extra = {}) {
+  const honeyBeeReq = /honey\s*bee/i.test(String(extra.serviceInterest || '')) || String(extra.services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE';
+  return honeyBeeReq || estimateBlocksBookingHandoff(estimate)
+    || (estimate?.lineItems || []).some((l) => l && (NO_SELF_BOOK_LINE_SERVICES.has(l.service) || isHoneyBeeLine(l)));
 }
 
 function compactServiceInterestPart(value) {
@@ -4217,15 +4222,13 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         return res.status(503).json({ error: 'We could not finish checking this address. Please try again in a moment.' });
       }
     }
-    const isHoneyBeeQuote = /honey\s*bee/i.test(String(serviceInterest || ''))
-      || String(services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE';
-    if (!quoteRequired && !commercialDetected && !isHoneyBeeQuote && !estimateBlocksSelfBookLink(estimate) && !keyedNotBookable && !selfBookBlockedByAddress) {
+    if (!quoteRequired && !commercialDetected && !estimateBlocksSelfBookLink(estimate, { serviceInterest, services }) && !keyedNotBookable && !selfBookBlockedByAddress) {
       try {
         let bookingServiceId;
         let recurringServiceLabelParam = null;
         if (isOneTimeOnly) {
           const { bookingServiceFor } = require('./estimate-public');
-          const bookingService = bookingServiceFor(serviceInterest, keyedService?.service_key || null);
+          const bookingService = bookingServiceFor(serviceInterest, keyedService);
           bookingServiceId = bookingService.id;
           bookingServiceLabel = serviceInterest || bookingService.label;
         } else {

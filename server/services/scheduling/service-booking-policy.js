@@ -27,7 +27,8 @@ function normalizePolicyKeys({ serviceKeys = [], serviceLabels = [] } = {}) {
   for (const raw of (Array.isArray(serviceKeys) ? serviceKeys : [serviceKeys])) { const k = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_'); if (k) out.add(k); }
   for (const raw of (Array.isArray(serviceLabels) ? serviceLabels : [serviceLabels])) {
     const label = String(raw || '').trim();
-    if (label) for (const [re, key] of LABEL_TO_POLICY_KEYS) if (re.test(label)) out.add(key);
+    if (!label) continue;
+    for (const [re, key] of LABEL_TO_POLICY_KEYS) if (re.test(label)) out.add(key);
   }
   return [...out];
 }
@@ -57,12 +58,17 @@ function violatesPrepLeadTime(keys, dateStr, startTime, now = new Date()) {
 }
 const PACKAGE_COMBO_MSG = 'Two-visit specialty packages must be booked on their own so your included follow-up visit is scheduled automatically.';
 const hasUnsupportedPackageCombo = (keys, selectedCount = keys.length) => selectedCount > 1 && keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k));
+function checkStaticServiceBlocks(keys, rawCount, durationMinutes, enforceDurationCutoff) {
+  if (keys.some((k) => OFFICE_CONFIRM_SERVICE_KEYS.has(k))) return { ok: false, code: 'OFFICE_CONFIRM_ONLY', reason: 'Honey bee removals require office confirmation before scheduling.' };
+  if (hasUnsupportedPackageCombo(keys, rawCount)) return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: PACKAGE_COMBO_MSG };
+  if (enforceDurationCutoff && Number(durationMinutes) > SELF_BOOK_MAX_MINUTES) return { ok: false, code: 'MULTI_HOUR_OFFICE_ONLY', reason: 'Jobs over 2 hours need a dedicated time block scheduled by our office.' };
+  return null;
+}
 function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date, startTime, durationMinutes = null, enforceDurationCutoff = false, enforcePrepLead = true, now = new Date() } = {}) {
   const rawList = (Array.isArray(serviceKeys) ? serviceKeys : [serviceKeys]).map((k) => String(k || '').trim()).filter(Boolean);
   const keys = normalizePolicyKeys({ serviceKeys: rawList, serviceLabels });
-  if (keys.some((k) => OFFICE_CONFIRM_SERVICE_KEYS.has(k))) return { ok: false, code: 'OFFICE_CONFIRM_ONLY', reason: 'Honey bee removals require office confirmation before scheduling.' };
-  if (hasUnsupportedPackageCombo(keys, rawList.length)) return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: PACKAGE_COMBO_MSG };
-  if (enforceDurationCutoff && Number(durationMinutes) > SELF_BOOK_MAX_MINUTES) return { ok: false, code: 'MULTI_HOUR_OFFICE_ONLY', reason: 'Jobs over 2 hours need a dedicated time block scheduled by our office.' };
+  const staticBlock = checkStaticServiceBlocks(keys, rawList.length, durationMinutes, enforceDurationCutoff);
+  if (staticBlock) return staticBlock;
   const season = checkServiceSeason(keys, date);
   if (!season.ok) return season;
   if (violatesAtticMorningRule(keys, date, startTime)) return { ok: false, code: 'ATTIC_MORNING_ONLY', reason: 'Attic treatments start at 9:00 AM or earlier from May through October for technician safety.' };

@@ -826,18 +826,24 @@ async function flagAddOnYearlyLimits({ svc, record, database, advisory, notify, 
   return { advisory: true, blocks: [...((advisory && advisory.blocks) || []), ...findings.map((f) => ({ code: f.code, message: f.message, productId: f.productId }))] };
 }
 
-async function assertSelfBookingAddOnLimits(trx, { keys = [], customerId = null, propertyId = null, address = '', phone = '', appliedOn = null } = {}) {
-  const limKeys = [...new Set((keys || []).map((k) => limitKeyOfServiceKey(k)).filter(Boolean))];
+async function loadSelfBookingAddOnHistory(trx, { limKeys, day, customerId, propertyId, address, phone }) {
+  const cid = isUuid(customerId) ? customerId : null;
+  const pid = isUuid(propertyId) ? propertyId : null;
+  const carrier = { id: null, customer_id: cid, property_id: pid, address: String(address || ''), customer_phone: String(phone || '') };
+  await lockProspectIdentity(trx, carrier, { named: Boolean(cid), seeds: [pid] });
+  const resolvedProp = pid || (cid ? await resolvePropertyId(trx, cid, null) : null);
+  return savepointScope(trx, (scoped) => loadAreaAddOnHistory(scoped, {
+    customerId: cid, propertyId: resolvedProp, keys: limKeys, asOf: day, prospect: prospectOf(carrier),
+  }));
+}
+
+async function assertSelfBookingAddOnLimits(trx, opts = {}) {
+  const limKeys = [...new Set((opts.keys || []).map(limitKeyOfServiceKey).filter(Boolean))];
   if (!limKeys.length) return;
-  const day = dayOf(appliedOn) || etDateString();
-  const carrier = { id: null, customer_id: isUuid(customerId) ? customerId : null, property_id: isUuid(propertyId) ? propertyId : null, address: String(address || ''), customer_phone: String(phone || '') };
+  const day = dayOf(opts.appliedOn) || etDateString();
   let history;
   try {
-    await lockProspectIdentity(trx, carrier, { named: isUuid(customerId), seeds: [carrier.property_id] });
-    const resolvedProp = carrier.property_id || (carrier.customer_id ? await resolvePropertyId(trx, carrier.customer_id, null) : null);
-    history = await savepointScope(trx, (scoped) => loadAreaAddOnHistory(scoped, {
-      customerId: carrier.customer_id, propertyId: resolvedProp, keys: limKeys, asOf: day, prospect: prospectOf(carrier),
-    }));
+    history = await loadSelfBookingAddOnHistory(trx, { ...opts, limKeys, day });
   } catch (err) {
     logger.warn(`[area-addon-limits] self-booking limit history unavailable (${limKeys.join(',')}): ${err.code || err.name}`);
     throw limitError(409, HISTORY_CODE, HISTORY_CUSTOMER_MESSAGE);
