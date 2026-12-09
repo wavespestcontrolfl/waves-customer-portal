@@ -97,18 +97,12 @@ const UNLOCKED_FUNNEL_CATALOG_KEYS = Object.freeze(Object.fromEntries(UNLOCKED_S
 const UNLOCKED_FUNNEL_DURATIONS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k, d]) => [k, d])));
 const UNLOCKED_FUNNEL_CATEGORIES = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k, , c]) => [k, c])));
 const UNLOCKED_FUNNEL_LABELS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k, , , l]) => [k, l])));
-const UNLOCKED_FUNNEL_ALIASES = Object.freeze(Object.fromEntries(
-  UNLOCKED_SHORT_FUNNEL_SPECS.flatMap(([k, , , l, extra]) => [[l.toLowerCase(), k], ...extra.map((a) => [a, k])]),
-));
-
-function opConflictError(code, message) {
-  return Object.assign(new Error(message), { statusCode: 409, isOperational: true, code });
-}
+const UNLOCKED_FUNNEL_ALIASES = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.flatMap(([k, , , l, extra]) => [[l.toLowerCase(), k], ...extra.map((a) => [a, k])])));
+const opConflictError = (code, message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true, code });
 const NOT_BOOKABLE_MSG = 'This service is not currently available for online booking — call (941) 297-5749 and our team can schedule it.';
 const splitFunnelKeys = (serviceKey) => String(serviceKey || '').split('+').map((k) => k.trim().toLowerCase()).filter(Boolean);
 const queryCatalogServiceRow = (conn, catalogKey) => conn('services').where({ service_key: catalogKey }).first('id', 'service_key', 'is_active', 'is_archived', 'booking_enabled');
 const catalogRowIsBookable = (row) => Boolean(row?.id && row.is_active === true && row.is_archived !== true && row.booking_enabled === true);
-
 async function checkCatalogKeyStatus(conn, key, catalogKeys) {
   const catalogKey = catalogKeys?.[key];
   if (!catalogKey) return { ok: true, row: null };
@@ -117,24 +111,17 @@ async function checkCatalogKeyStatus(conn, key, catalogKeys) {
     const row = await queryCatalogServiceRow(conn, catalogKey);
     const ok = row ? catalogRowIsBookable(row) : !strict;
     return { ok, row: ok ? row : null };
-  } catch {
-    return { ok: !strict, row: null };
-  }
+  } catch { return { ok: !strict, row: null }; }
 }
-
 async function isSelfBookingCatalogBookable(conn, { serviceKey, catalogKeys = UNLOCKED_FUNNEL_CATALOG_KEYS } = {}) {
   const keys = splitFunnelKeys(serviceKey);
   if (hasUnsupportedPackageCombo(keys)) return false;
-  for (const key of keys) {
-    if (!(await checkCatalogKeyStatus(conn, key, catalogKeys)).ok) return false;
-  }
+  for (const key of keys) if (!(await checkCatalogKeyStatus(conn, key, catalogKeys)).ok) return false;
   return true;
 }
-
 async function hasServiceKeySnapshotCol(trx) {
   try { return typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false; } catch { return false; }
 }
-
 async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys, customerId = null, propertyId = null, address = '', phone = '', date = null }) {
   if (callbackVisit || !serviceKey) return {};
   const keys = splitFunnelKeys(serviceKey);
@@ -148,23 +135,16 @@ async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, c
   if (!status.ok) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
   await require('../area-addon-limits').assertSelfBookingAddOnLimits(trx, { keys, customerId, propertyId, address, phone, appliedOn: date });
   if (!status.row?.id) return {};
-  const hasSnap = await hasServiceKeySnapshotCol(trx);
-  return { service_id: status.row.id, ...(hasSnap ? { service_key_snapshot: status.row.service_key } : {}) };
+  return { service_id: status.row.id, ...((await hasServiceKeySnapshotCol(trx)) ? { service_key_snapshot: status.row.service_key } : {}) };
 }
-
 function assertSelfBookingPolicy({ callbackVisit, keys = [], resolvedServiceType = '', date, startTime, duration }) {
   if (callbackVisit) return;
-  const verdict = evaluateBookingSlotPolicy({
-    serviceKeys: keys, serviceLabels: resolvedServiceType ? [resolvedServiceType] : [],
-    date, startTime, durationMinutes: duration, enforceDurationCutoff: keys.length <= 1,
-  });
+  const verdict = evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels: resolvedServiceType ? [resolvedServiceType] : [], date, startTime, durationMinutes: duration, enforceDurationCutoff: keys.length <= 1 });
   if (!verdict.ok) throw opConflictError(verdict.code || 'SLOT_UNAVAILABLE', verdict.reason || 'That time slot is not available for this service.');
 }
-
 module.exports = {
   SELF_BOOK_MAX_MINUTES, SERVICE_SEASON_WINDOWS, ATTIC_HEAT_SERVICE_KEYS, ATTIC_LATEST_START_MINUTES, SERVICE_PREP_LEAD_HOURS,
-  PACKAGE_FOLLOWUP_FUNNEL_KEYS,
-  UNLOCKED_FUNNEL_CATALOG_KEYS, UNLOCKED_FUNNEL_DURATIONS, UNLOCKED_FUNNEL_CATEGORIES, UNLOCKED_FUNNEL_LABELS, UNLOCKED_FUNNEL_ALIASES,
+  PACKAGE_FOLLOWUP_FUNNEL_KEYS, UNLOCKED_FUNNEL_CATALOG_KEYS, UNLOCKED_FUNNEL_DURATIONS, UNLOCKED_FUNNEL_CATEGORIES, UNLOCKED_FUNNEL_LABELS, UNLOCKED_FUNNEL_ALIASES,
   normalizePolicyKeys, checkServiceSeason, violatesAtticMorningRule, requiredPrepLeadMinutes, violatesPrepLeadTime,
   evaluateBookingSlotPolicy, filterSlotsByServicePolicy, isSelfBookingCatalogBookable, resolveSelfBookingCatalogLink, assertSelfBookingPolicy,
 };
