@@ -87,6 +87,7 @@ function isTollFreeCaller(from, env = process.env) {
 
 function toCacheE164(from, key) {
   if (isNanpKey(key)) return `+${key}`;
+  if (String(from || '').trim().startsWith('+') && key.length >= 10) return `+${key}`;
   return lineTypeValidator._internals.normalizeE164(from);
 }
 
@@ -98,7 +99,7 @@ function staffRepliedSmsRows(key) {
     .select(db.raw('1'))
     .where('inb.direction', 'inbound')
     .whereRaw('inb.created_at >= NOW() - make_interval(days => ?)', [STAFF_SMS_REPLY_DAYS])
-    .whereRaw("right(regexp_replace(COALESCE(inb.from_phone, ''), '\\D', '', 'g'), 10) = ?", [l10])
+    .whereRaw("right(regexp_replace(inb.from_phone, '\\D', '', 'g'), 10) = ?", [l10])
     .whereRaw(`${phoneKeySql('inb.from_phone')} = ?`, [key])
     .whereExists(function hasManualReply() {
       this.select(db.raw('1'))
@@ -128,10 +129,12 @@ function silentInboundCallQuery(days, excludeCallSid = null) {
       TERMINAL_SILENT_STATUSES,
     )
     .whereRaw(`${ACCEPTED_AT_SQL} IS NULL`)
+    .whereRaw("COALESCE(answered_by, '') <> 'human'")
     .whereRaw(`COALESCE(call_outcome, '') NOT IN (${aiPlaceholders})`, AI_OUTCOMES)
     .whereRaw(RELAY_SESSION_KEY_SQL)
     .whereRaw("COALESCE(metadata->>'preconnect_screen', '') <> 'passed'")
     .whereRaw('COALESCE(recording_duration_seconds, 0) <= 3')
+    .whereRaw("(recording_duration_seconds IS NOT NULL OR COALESCE(duration_seconds, 0) <= 45 OR COALESCE(answered_by, '') = 'voicemail' OR COALESCE(metadata->>'preconnect_screen', '') IN ('failed', 'abandoned'))")
     .whereRaw(
       "(transcription IS NULL OR regexp_replace(COALESCE(transcription, ''), ?, '', 'gi') !~ '[[:alnum:]]')",
       [NO_SPEECH_SQL],
@@ -168,14 +171,14 @@ function thousandBlockPeersQuery(key, excludeCallSid) {
 function repeatSilentCountQuery(key, excludeCallSid) {
   return silentInboundCallQuery(SILENT_CALLER_DAYS, excludeCallSid)
     .select(db.raw('COUNT(*)::int'))
-    .whereRaw("right(regexp_replace(COALESCE(from_phone, ''), '\\D', '', 'g'), 10) = ?", [key.slice(-10)])
+    .whereRaw("right(regexp_replace(from_phone, '\\D', '', 'g'), 10) = ?", [key.slice(-10)])
     .whereRaw(`${phoneKeySql('from_phone')} = ?`, [key]);
 }
 
 function crossLineSilentRows(key, toKey, excludeCallSid) {
   return silentInboundCallQuery(SILENT_CALLER_DAYS, excludeCallSid)
     .select(db.raw('1'))
-    .whereRaw("right(regexp_replace(COALESCE(from_phone, ''), '\\D', '', 'g'), 10) = ?", [key.slice(-10)])
+    .whereRaw("right(regexp_replace(from_phone, '\\D', '', 'g'), 10) = ?", [key.slice(-10)])
     .whereRaw(`${phoneKeySql('from_phone')} = ?`, [key])
     .whereNotNull('to_phone')
     .whereRaw(`${phoneKeySql('to_phone')} <> ''`)

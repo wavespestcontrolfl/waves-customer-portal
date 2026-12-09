@@ -229,6 +229,13 @@ describe('evaluateSmartScreen safety and cost guards', () => {
       .resolves.toEqual({ bypassed: false, hit: true, reason: 'live_voip' });
     expect(lookupSpy).toHaveBeenCalledWith('+19415550113');
 
+    // International 10-digit E.164 (e.g. +65 Singapore) preserves its explicit country code without prepending +1.
+    lookupSpy.mockClear();
+    fakeDbRow({ ...CLEAN_ROW });
+    await expect(evaluateSmartScreen({ from: '+6512345678', voipLookupOn: true }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'live_voip' });
+    expect(lookupSpy).toHaveBeenCalledWith('+6512345678');
+
     // voipLookupOn false -> never calls Lookup on cache miss.
     lookupSpy.mockClear();
     fakeDbRow({ ...CLEAN_ROW });

@@ -159,6 +159,10 @@ jest.setTimeout(30000);
     await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
       .resolves.toEqual({ bypassed: false, hit: false, reason: null });
 
+    // A peer answered by a human or a long unrecorded call (>45s without voicemail/screen fail) does NOT count as silent.
+    await insertCall({ from_phone: '+19415550110', answered_by: 'human', recording_duration_seconds: null, duration_seconds: 20, created_at: daysAgo(1) });
+    await insertCall({ from_phone: '+19415550111', answered_by: null, recording_duration_seconds: null, duration_seconds: 120, created_at: daysAgo(1) });
+
     // A second genuine unknown terminal silent peer in the same 7-digit prefix triggers thousand_block.
     await insertCall({ from_phone: '+19415550105', created_at: daysAgo(4) });
     await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
