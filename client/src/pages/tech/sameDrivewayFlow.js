@@ -111,11 +111,11 @@ function mergeServerActiveHolds(prev, stops) {
     if (!svc || !svc.id) continue;
     const id = String(svc.id);
     if (TERMINAL_STATUSES.has(svc.status)) {
-      if (next[id]) {
-        if (svc.status === 'completed') droppedCompleted.push(next[id]);
-        delete next[id];
-        changed = true;
-      }
+      const prevHold = next[id];
+      if (!prevHold) continue;
+      if (svc.status === 'completed') droppedCompleted.push(prevHold);
+      delete next[id];
+      changed = true;
       continue;
     }
     const hold = svc.activeStagedHold;
@@ -227,20 +227,16 @@ async function ensureDurableDraftBeforeCancel({ hold, operatorId, request }) {
   if (!current?.available) return { ok: false, preserved: false, expectedBody: null };
   const localBody = current.attempt?.body || null;
   if (localBody) {
-    const localKey = localBody.idempotencyKey || null;
-    const holdKey = hold.idempotencyKey || null;
     // Never treat a local draft with a DIFFERENT idempotency key as covering
     // another device's held submission — abort cancel and reopen the sheet.
-    if (!holdKey || localKey !== holdKey) {
-      return { ok: false, preserved: false, expectedBody: localBody };
-    }
-    return { ok: true, preserved: true, expectedBody: localBody };
+    const matches = Boolean(hold.idempotencyKey && localBody.idempotencyKey === hold.idempotencyKey);
+    return { ok: matches, preserved: matches, expectedBody: localBody };
   }
   const statusRes = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`);
   const serverBody = statusRes?.staged?.submittedBody || null;
   if (!serverBody) return { ok: true, preserved: false, expectedBody: null };
-  const wrote = await persistCancelledDraft({ hold, operatorId, rawBody: serverBody, expectedBody: null });
-  return { ok: Boolean(wrote), preserved: Boolean(wrote), expectedBody: wrote ? serverBody : null };
+  const wrote = Boolean(await persistCancelledDraft({ hold, operatorId, rawBody: serverBody, expectedBody: null }));
+  return { ok: wrote, preserved: wrote, expectedBody: wrote ? serverBody : null };
 }
 
 async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, fetchSchedule, openServiceReport }) {

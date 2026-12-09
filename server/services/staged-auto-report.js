@@ -279,15 +279,14 @@ async function tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas,
     technicianId: reqActor.technicianId || null,
     technician: reqActor.technician || null,
   }, generateReportFn);
-  const status = res ? res.status : 0;
-  const body = (res && res.body) || {};
+  const status = res?.status || 0;
+  const body = res?.body || {};
   const text = typeof body.report === 'string' ? body.report.trim() : '';
   if (status >= 200 && status < 300 && text) return { ok: true, text };
-  const failStatus = status >= 400 && status <= 599 ? status : 503;
   logger.warn(`[staged-auto-report] AI writer refused or unavailable (${status || 'err'}) for ${svc.id}`);
   return {
     ok: false,
-    status: failStatus,
+    status: status >= 400 && status <= 599 ? status : 503,
     error: body.error || 'Could not generate a compliant service report for this visit.',
     code: 'auto_report_unavailable',
   };
