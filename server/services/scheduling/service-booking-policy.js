@@ -1,9 +1,7 @@
 'use strict';
 
-// Single source of truth for self-booking policy (season lock, May-Oct attic morning, prep lead, 2h cutoff, package combos, catalog switch).
 const { parseETDateTime } = require('../../utils/datetime-et');
 const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/service-duration');
-
 const SELF_BOOK_MAX_MINUTES = MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
 const SERVICE_SEASON_WINDOWS = Object.freeze({ dethatching: Object.freeze({ startMonth: 4, endMonth: 8, label: 'April through August' }), plugging: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }), top_dressing: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }) });
 const ATTIC_MORNING_START_MONTH = 5; const ATTIC_MORNING_END_MONTH = 10; const ATTIC_LATEST_START_MINUTES = 9 * 60;
@@ -70,8 +68,7 @@ function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date,
   if (violatesAtticMorningRule(keys, date, startTime)) return { ok: false, code: 'ATTIC_MORNING_ONLY', reason: 'Attic treatments start at 9:00 AM or earlier from May through October for technician safety.' };
   return (enforcePrepLead && violatesPrepLeadTime(keys, date, startTime, now)) || { ok: true };
 }
-const filterSlotsByServicePolicy = (slots = [], opts = {}) => (Array.isArray(slots) && slots.length
-  ? slots.filter((slot) => slot && evaluateBookingSlotPolicy({ ...opts, date: slot.date, startTime: slot.start_time || slot.windowStart || slot.startTime || slot.start || null }).ok) : []);
+const filterSlotsByServicePolicy = (slots = [], opts = {}) => (Array.isArray(slots) && slots.length ? slots.filter((slot) => slot && evaluateBookingSlotPolicy({ ...opts, date: slot.date, startTime: slot.start_time || slot.windowStart || slot.startTime || slot.start || null }).ok) : []);
 const UNLOCKED_SHORT_FUNNEL_SPECS = Object.freeze([
   ['cockroach_control', 45, 'pest_control', 'Cockroach Treatment Service', ['cockroach treatment']], ['german_roach', 45, 'pest_control', 'German Roach Cleanout Service', []],
   ['vehicle_german_roach', 30, 'pest_control', 'Vehicle German Roach Treatment', []], ['flea_tick', 45, 'specialty', 'Flea & Tick Treatment Service', []],
@@ -81,7 +78,6 @@ const UNLOCKED_SHORT_FUNNEL_SPECS = Object.freeze([
   ['lawn_pest_knockdown', 30, 'lawn_care', 'Lawn Pest Knockdown Service', []], ['rodent_inspection', 45, 'rodent', 'Rodent Inspection Service', []],
   ['mosquito_misting_service', 45, 'mosquito', 'Mosquito Misting Service Plan', []], ['mosquito_misting_refill', 30, 'mosquito', 'Mosquito Misting Refill', []],
 ]);
-
 const UNLOCKED_FUNNEL_CATALOG_KEYS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k]) => [k, k])));
 const UNLOCKED_FUNNEL_DURATIONS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k, d]) => [k, d])));
 const UNLOCKED_FUNNEL_CATEGORIES = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k, , c]) => [k, c])));
@@ -104,9 +100,7 @@ async function isSelfBookingCatalogBookable(conn, { serviceKey, catalogKeys = UN
   for (const key of keys) if (!(await checkCatalogKeyStatus(conn, key, catalogKeys)).ok) return false;
   return true;
 }
-async function hasServiceKeySnapshotCol(trx) {
-  try { return typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false; } catch { return false; }
-}
+const hasServiceKeySnapshotCol = async (trx) => { try { return typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false; } catch { return false; } };
 async function resolveLimitPlace(trx, { keys, propertyId, sourceEstimateId, address }) {
   if (propertyId || !sourceEstimateId || !keys.includes('area_addon_fire_ant_yard')) return { propertyId, address };
   const est = await require('../../utils/savepoint-read').failSoftRead(trx, (q) => q('estimates').where({ id: sourceEstimateId }).first('property_id', 'address'), null);
