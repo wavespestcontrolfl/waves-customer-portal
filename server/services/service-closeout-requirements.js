@@ -14,10 +14,11 @@ const PHOTO_RE = /termite|wdo|rodent|palm|tree|shrub|inspection|assessment/i;
 const NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS = new Set([
   'bed_bug_treatment',
   'bee_wasp_removal',
+  'honey_bee_removal',
   'rodent_bait_quarterly',
   'rodent_bait_setup',
 ]);
-const NO_PESTICIDE_ELIGIBLE_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i;
+const NO_PESTICIDE_ELIGIBLE_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|honey[\s_-]?bee|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i;
 
 // Explicit per-key application-log truth (2026-12-03 full service-lane audit):
 // category/regex inference misclassified EPA rodenticide bait stations as no-log

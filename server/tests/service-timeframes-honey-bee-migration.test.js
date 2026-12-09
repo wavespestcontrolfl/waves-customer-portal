@@ -1,7 +1,8 @@
 'use strict';
 
 const migration = require('../models/migrations/20261208120000_service_timeframes_and_honey_bee_split');
-const { normalizeRequirements } = require('../services/service-closeout-requirements');
+const { normalizeRequirements, isNoPesticideCloseoutEligible } = require('../services/service-closeout-requirements');
+const { classifyCatalogRow } = require('../config/completion-lane-registry');
 
 const SERVICE_CLOSEOUT_COLS = {
   requires_service_report: {},
@@ -154,14 +155,20 @@ describe('20261208120000_service_timeframes_and_honey_bee_split migration', () =
     await migration.up(knex);
     expect(knex._services.filter((r) => r.service_key === 'honey_bee_removal')).toHaveLength(1);
     const savedState = JSON.parse(knex._settings.get(migration._test.STATE_KEY));
-    expect(savedState.previous.cockroach_control).toEqual({
+    expect(savedState.previous.cockroach_control.before).toEqual({
       default_duration_minutes: 60, min_duration_minutes: 45, max_duration_minutes: 90, booking_enabled: false,
+    });
+    expect(isNoPesticideCloseoutEligible({ serviceKey: 'honey_bee_removal', serviceType: 'Honey Bee Removal Service' })).toBe(true);
+    expect(classifyCatalogRow({ service_key: 'honey_bee_removal', billing_type: 'one_time', is_active: true, is_archived: false })).toMatchObject({
+      lane: 'one_time_generic_by_design',
+      flags: [],
     });
   });
 
-  test('up -> down -> up preserves referential integrity (never hard-deletes) and cleanly reactivates honey_bee_removal', async () => {
+  test('up -> down -> up preserves post-deploy staff overrides, never hard-deletes, and cleanly reactivates honey_bee_removal', async () => {
     const knex = makeFakeKnex([
       { id: 'svc-1', service_key: 'bee_wasp_removal', default_duration_minutes: 45, min_duration_minutes: 20, max_duration_minutes: 90, booking_enabled: true },
+      { id: 'svc-2', service_key: 'cockroach_control', default_duration_minutes: 60, min_duration_minutes: 45, max_duration_minutes: 90, booking_enabled: false },
       { id: 'svc-4', service_key: 'bora_care', default_duration_minutes: 120, min_duration_minutes: 60, max_duration_minutes: 240, booking_enabled: true },
     ]);
     const byKey = (k) => knex._services.find((r) => r.service_key === k);
@@ -169,9 +176,13 @@ describe('20261208120000_service_timeframes_and_honey_bee_split migration', () =
     await migration.up(knex);
     const firstId = byKey('honey_bee_removal').id;
 
-    // down() restores durations/flags and non-destructively deactivates + archives honey_bee_removal (never DELETEs).
+    // Simulate a staff post-deploy override: staff turned booking_enabled=false on bee_wasp_removal after deploy.
+    byKey('bee_wasp_removal').booking_enabled = false;
+
+    // down() restores untouched columns, preserves the staff post-deploy override, and deactivates honey_bee_removal.
     await migration.down(knex);
-    expect(byKey('bee_wasp_removal')).toMatchObject({ default_duration_minutes: 45, max_duration_minutes: 90 });
+    expect(byKey('bee_wasp_removal')).toMatchObject({ default_duration_minutes: 45, max_duration_minutes: 90, booking_enabled: false });
+    expect(byKey('cockroach_control')).toMatchObject({ default_duration_minutes: 60, booking_enabled: false });
     expect(byKey('bora_care')).toMatchObject({ default_duration_minutes: 120, booking_enabled: true });
     expect(byKey('honey_bee_removal')).toMatchObject({
       id: firstId, is_active: false, is_archived: true, booking_enabled: false, customer_visible: false,

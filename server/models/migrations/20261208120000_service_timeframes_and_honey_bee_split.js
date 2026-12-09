@@ -155,33 +155,56 @@ exports.up = async function up(knex) {
       .forUpdate()
       .first('id', 'default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'booking_enabled');
     if (!row) continue;
-    if (!Object.prototype.hasOwnProperty.call(previous, spec.service_key)) {
-      previous[spec.service_key] = {
-        default_duration_minutes: row.default_duration_minutes,
-        min_duration_minutes: row.min_duration_minutes,
-        max_duration_minutes: row.max_duration_minutes,
-        booking_enabled: row.booking_enabled,
-      };
-    }
-    const patch = {
+    const written = {
       default_duration_minutes: spec.default_duration_minutes,
       min_duration_minutes: spec.min_duration_minutes,
       max_duration_minutes: spec.max_duration_minutes,
       ...(typeof spec.booking_enabled === 'boolean' ? { booking_enabled: spec.booking_enabled } : {}),
-      updated_at: knex.fn.now(),
     };
-    await knex('services').where({ id: row.id }).update(patch);
+    if (!Object.prototype.hasOwnProperty.call(previous, spec.service_key)) {
+      previous[spec.service_key] = {
+        id: row.id,
+        before: {
+          default_duration_minutes: row.default_duration_minutes,
+          min_duration_minutes: row.min_duration_minutes,
+          max_duration_minutes: row.max_duration_minutes,
+          booking_enabled: row.booking_enabled,
+        },
+        written,
+      };
+    }
+    await knex('services').where({ id: row.id }).update({ ...written, updated_at: knex.fn.now() });
   }
   const insertedHoneyBeeId = await syncHoneyBeeRow(knex, svcCols, existingState);
   await saveState(knex, { previous, insertedHoneyBeeId, retainedHoneyBeeId: null });
 };
 
+function buildSafeRollbackPatch(currentRow, entry) {
+  const before = entry?.before || entry || {};
+  const written = entry?.written || null;
+  const patch = {};
+  for (const [col, prevVal] of Object.entries(before)) {
+    // Only revert columns that still hold what this migration wrote (preserves post-deploy staff edits).
+    if (!written || (Object.prototype.hasOwnProperty.call(written, col) && currentRow[col] === written[col])) {
+      patch[col] = prevVal;
+    }
+  }
+  return patch;
+}
+
 exports.down = async function down(knex) {
   if (!(await knex.schema.hasTable('services')) || !(await knex.schema.hasTable('system_settings'))) return;
   const state = await loadState(knex);
   if (!state) return;
-  for (const [serviceKey, prev] of Object.entries(state.previous || {})) {
-    await knex('services').where({ service_key: serviceKey }).update({ ...prev, updated_at: knex.fn.now() });
+  for (const [serviceKey, entry] of Object.entries(state.previous || {})) {
+    const lookup = entry?.id ? { id: entry.id } : { service_key: serviceKey };
+    const current = await knex('services').where(lookup).forUpdate()
+      .first('id', 'default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'booking_enabled');
+    if (!current) continue;
+    const patch = buildSafeRollbackPatch(current, entry);
+    if (Object.keys(patch).length > 0) {
+      await knex('services').where({ id: current.id }).update({ ...patch, updated_at: knex.fn.now() });
+    }
   }
   if (state.insertedHoneyBeeId) {
     // Non-destructive deactivation avoids ON DELETE CASCADE / SET NULL across package/add-on links
