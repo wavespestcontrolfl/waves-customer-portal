@@ -185,10 +185,15 @@ exports.up = async function up(knex) {
 };
 
 const DURATION_COLS = ['min_duration_minutes', 'default_duration_minutes', 'max_duration_minutes'];
+const isValidDurationTriplet = (min, def, max) => (
+  (min == null || def == null || min <= def)
+  && (def == null || max == null || def <= max)
+  && (min == null || max == null || min <= max)
+);
 
 function buildSafeRollbackPatch(currentRow, entry) {
   const before = entry?.before || entry || {};
-  const written = entry?.written || null;
+  const written = entry?.written;
   const patch = {};
   for (const [col, prevVal] of Object.entries(before)) {
     // Only revert columns that still hold what this migration wrote (preserves post-deploy staff edits).
@@ -197,13 +202,9 @@ function buildSafeRollbackPatch(currentRow, entry) {
     }
   }
   // Never leave an invalid duration range (min > default or default > max) after a partial restore.
-  const mergedMin = patch.min_duration_minutes !== undefined ? patch.min_duration_minutes : currentRow.min_duration_minutes;
-  const mergedDef = patch.default_duration_minutes !== undefined ? patch.default_duration_minutes : currentRow.default_duration_minutes;
-  const mergedMax = patch.max_duration_minutes !== undefined ? patch.max_duration_minutes : currentRow.max_duration_minutes;
-  if ((mergedMin != null && mergedDef != null && mergedMin > mergedDef)
-    || (mergedDef != null && mergedMax != null && mergedDef > mergedMax)
-    || (mergedMin != null && mergedMax != null && mergedMin > mergedMax)) {
-    for (const col of DURATION_COLS) delete patch[col];
+  const merged = { ...currentRow, ...patch };
+  if (!isValidDurationTriplet(merged.min_duration_minutes, merged.default_duration_minutes, merged.max_duration_minutes)) {
+    DURATION_COLS.forEach((col) => { delete patch[col]; });
   }
   return patch;
 }
