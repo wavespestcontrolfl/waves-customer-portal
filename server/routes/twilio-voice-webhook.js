@@ -1713,9 +1713,10 @@ router.post('/voice', async (req, res) => {
         // Eligibility is re-proven on the re-entry (gate + switch + reachable
         // relay) — the menu is evidence of intent, not authority. If Spanish
         // cannot start now, the call continues in English (fail open, logged).
-        if (spanishChosen) {
-          const spanishLeg = languageVestibule({ routingConfig, handoffKind, reentry: false });
-          if (spanishLeg) {
+        const spanishLeg = spanishChosen ? languageVestibule({ routingConfig, handoffKind, reentry: false }) : undefined;
+        if (spanishLeg === null) {
+          logger.warn(`[voice] Spanish chosen but no Spanish session can start (${handoffKind}) for ${maskSid(CallSid)} — continuing in English`);
+        } else if (spanishLeg) {
             if (handoffKind === 'gpt_live') {
               const live = await tryStartProductionGptLive({
                 callSid: CallSid,
@@ -1763,9 +1764,6 @@ router.post('/voice', async (req, res) => {
               await withDeadline(stampRelayProfile(CallSid, relayOpts, { clearWhenEmpty: Boolean(activeRelayTwiMLOptions().relayProfileId) }));
               return res.type('text/xml').send(buildSpanishRelayTwiML({ vestibule: spanishLeg, callSid: CallSid, relayOpts }));
             }
-          } else {
-            logger.warn(`[voice] Spanish chosen but no Spanish session can start (${handoffKind}) for ${maskSid(CallSid)} — continuing in English`);
-          }
         }
         const decision = decideVoiceRoute({ phase: 'initial', gateEnabled: true, config: routingConfig, now: new Date() });
         if (decision.action === 'agent' && agentReachable) {
@@ -4671,7 +4669,7 @@ router.post('/call-status', async (req, res) => {
           // first terminal callback (the existing key wins on a retry).
           // On terminal inbound status, also transition any still-'gated'
           // preconnect_screen to 'abandoned' (caller hung up mid-prompt).
-          ...callStatusMetadataPatch(trx, { isOutbound, callStatus: CallStatus, callEndedAt }),
+          ...callStatusMetadataPatch(trx, { existing, isOutbound, callStatus: CallStatus, callEndedAt }),
           updated_at: new Date(),
         });
         return;
@@ -5338,21 +5336,23 @@ router.post('/conference-hold-facts', async (req, res) => {
   return sendTwiml(res, twiml);
 });
 
-function callStatusMetadataPatch(trx, { isOutbound, callStatus, callEndedAt }) {
+function callStatusMetadataPatch(trx, { existing = null, isOutbound, callStatus, callEndedAt }) {
   if (!TERMINAL_CALL_STATUSES.has(callStatus)) return {};
-  const baseExpr = callEndedAt
-    ? "jsonb_build_object('ended_at', ?::text) || COALESCE(metadata, '{}'::jsonb)"
-    : "COALESCE(metadata, '{}'::jsonb)";
-  const bindings = callEndedAt ? [callEndedAt] : [];
-  if (isOutbound) {
-    return callEndedAt ? { metadata: trx.raw(baseExpr, bindings) } : {};
+  const abandonScreen = !isOutbound && parseJsonObject(existing?.metadata).preconnect_screen === 'gated';
+  if (abandonScreen) {
+    const baseExpr = callEndedAt
+      ? "jsonb_build_object('ended_at', ?::text) || COALESCE(metadata, '{}'::jsonb)"
+      : "COALESCE(metadata, '{}'::jsonb)";
+    return {
+      metadata: trx.raw(
+        `jsonb_set(${baseExpr}, '{preconnect_screen}', '"abandoned"'::jsonb, true)`,
+        callEndedAt ? [callEndedAt] : [],
+      ),
+    };
   }
-  return {
-    metadata: trx.raw(
-      `CASE WHEN COALESCE(metadata, '{}'::jsonb)->>'preconnect_screen' = 'gated' THEN jsonb_set(${baseExpr}, '{preconnect_screen}', '"abandoned"'::jsonb, true) ELSE ${baseExpr} END`,
-      [...bindings, ...bindings],
-    ),
-  };
+  return callEndedAt
+    ? { metadata: trx.raw("jsonb_build_object('ended_at', ?::text) || COALESCE(metadata, '{}'::jsonb)", [callEndedAt]) }
+    : {};
 }
 
 function isSilentVoicemailRoute(blockResult, screenReentry, langReentry) {

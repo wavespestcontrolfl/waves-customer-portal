@@ -5208,27 +5208,19 @@ const SERVICE_CONTACT_SLOTS_VACANCY = [
 const VERBATIM_AUTO_BLOCK_MAX_AGE_MS = 7 * 86400 * 1000;
 
 function isUnlistedCustomerCallPhone(call, customer) {
-  if (!customer?.id || !('phone' in customer)) return false;
-  if (isOutboundCall(call)) return false;
+  if (!customer?.id || !('phone' in customer) || isOutboundCall(call)) return false;
   const { isValidNanpNumber, normalizePhone } = require('../utils/phone');
   const { KNOWN_CALLER_PHONE_COLS, customerPhoneLookupKey } = require('../utils/known-caller-phone');
   if (!isValidNanpNumber(call?.from_phone)) return false;
   const normalized = normalizePhone(call.from_phone);
-  if (!normalized || TWILIO_NUMBERS.isInternalNumber(normalized)) return false;
-  const callerKey = customerPhoneLookupKey(normalized);
-  if (!callerKey) return false;
-  const knownKeys = KNOWN_CALLER_PHONE_COLS.map((col) => customerPhoneLookupKey(customer[col])).filter(Boolean);
-  if (knownKeys.includes(callerKey)) return false;
-  // Require a completely vacant service-contact slot (phone, name, email, role all empty)
-  // so Save phone never touches holder phones or attaches to an existing contact's record.
+  const callerKey = normalized && !TWILIO_NUMBERS.isInternalNumber(normalized) ? customerPhoneLookupKey(normalized) : '';
+  if (!callerKey || KNOWN_CALLER_PHONE_COLS.some((col) => customerPhoneLookupKey(customer[col]) === callerKey)) return false;
   return SERVICE_CONTACT_SLOTS_VACANCY.some((cols) => cols.every((c) => !String(customer[c] || '').trim()));
 }
 
-// Only offer Save phone when the customer was ALREADY verified by call_log.customer_id
-// or phone/address-based customer resolution — never on an unverified voicemail name match.
-function resolveSavePhoneCustomerForVoicemail(call, vmAlertCustomer) {
-  return vmAlertCustomer?.id && isUnlistedCustomerCallPhone(call, vmAlertCustomer) ? vmAlertCustomer.id : null;
-}
+const resolveSavePhoneCustomerForVoicemail = (call, vmAlertCustomer) => (
+  vmAlertCustomer?.id && isUnlistedCustomerCallPhone(call, vmAlertCustomer) ? vmAlertCustomer.id : null
+);
 
 function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
   if (!voicemailChannel || voicemailLeadPath) return null;
@@ -11445,19 +11437,12 @@ function isRecentInboundUnknownCall(call, customerId) {
 }
 
 async function maybeAutoFlagVerbatimRobocall({ call, callSid, customerId, spamVerdictResult }) {
-  const verdict = spamVerdictResult && spamVerdictResult.verdict;
-  const signals = spamVerdictResult && spamVerdictResult.signals;
-  if (verdict !== 'spam' || !signals || !signals.script || signals.script.match !== true) return;
-  if (signals.history && signals.history.override) return;
+  const signals = spamVerdictResult?.signals;
+  if (spamVerdictResult?.verdict !== 'spam' || signals?.script?.match !== true || signals?.history?.override) return;
   if (!isRecentInboundUnknownCall(call, customerId)) return;
   await require('../middleware/spam-block').upsertSilentVoicemailNumber({
-    phone: call.from_phone,
-    blockedBy: null,
-    reason: 'Auto-flagged verbatim robocall script',
-    autoBlocked: true,
-  }).catch((err) => {
-    logger.warn(`[call-proc] verbatim robocall silent_voicemail upsert failed for ${maskSid(callSid)}: ${err?.code || err?.name || 'error'}`);
-  });
+    phone: call.from_phone, blockedBy: null, reason: 'Auto-flagged verbatim robocall script', autoBlocked: true,
+  }).catch((err) => logger.warn(`[call-proc] verbatim robocall silent_voicemail upsert failed for ${maskSid(callSid)}: ${err?.code || err?.name || 'error'}`));
 }
 
 async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, transcript = null, procGeneration, spoofCallback }) {

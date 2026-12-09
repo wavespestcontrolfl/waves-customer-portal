@@ -172,6 +172,13 @@ const callButtonAlert = (ids) => {
   const buttons = require('./alert-call-button').callButtons(ids);
   return buttons ? { alert: { buttons } } : {};
 };
+const voicemailCallButtons = (p) => callButtonAlert({
+  callLogId: p.callLogId,
+  close: 'called_back',
+  junk: p.customerId === null && !p.savePhoneCustomerId && p.reason !== 'sandy_provider_failure',
+  savePhoneCustomerId: p.savePhoneCustomerId || (p.unlistedCustomerPhone && p.customerId ? p.customerId : null),
+  savePhoneCustomerName: p.savePhoneCustomerName || (p.customerId ? p.name : null),
+});
 // A US number the way the office writes it, "(941) 544-1363" (owner 2026-10-21 for the promise chaser,
 // 2026-11-04 for a voicemail's callback number); anything else as it came. Still the whole real number.
 function shownPhone(phone) {
@@ -765,13 +772,7 @@ const TRIGGER_REGISTRY = {
         // ?thread= would open the SMS view instead.
         link: callLink(p),
         // Call + one-tap Called back + optional Save phone (unlisted customer phone) or Junk (unknown caller).
-        ...callButtonAlert({
-          callLogId: p.callLogId,
-          close: 'called_back',
-          junk: p.customerId === null && !p.savePhoneCustomerId && p.reason !== 'sandy_provider_failure',
-          savePhoneCustomerId: p.savePhoneCustomerId || (p.unlistedCustomerPhone && p.customerId ? p.customerId : null),
-          savePhoneCustomerName: p.savePhoneCustomerName || (p.customerId ? p.name : null),
-        }),
+        ...voicemailCallButtons(p),
       };
     },
   },

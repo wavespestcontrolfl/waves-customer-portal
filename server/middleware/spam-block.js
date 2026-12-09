@@ -58,7 +58,7 @@ const PHONE_KEY_SQL = phoneKeySql('call_log.from_phone');
 // customer who bypassed silent_voicemail keeps their normal missed-call bell.
 function whereNotBlockedCall(query) {
   return query
-    .whereRaw(`NOT EXISTS (SELECT 1 FROM blocked_numbers b WHERE b.number = '+' || ${PHONE_KEY_SQL} AND b.block_type <> 'silent_voicemail')`)
+    .whereRaw(`NOT EXISTS (SELECT 1 FROM blocked_numbers b WHERE b.number = '+' || ${PHONE_KEY_SQL} AND b.block_type IS DISTINCT FROM 'silent_voicemail')`)
     .whereRaw(`NOT EXISTS (SELECT 1 FROM blocked_call_attempts b WHERE b.number = '+' || ${PHONE_KEY_SQL} AND b.twilio_sid = call_log.twilio_call_sid AND b.channel = 'voice' AND b.block_type NOT IN ('marchex_shadow', 'silent_voicemail'))`);
 }
 
@@ -209,18 +209,7 @@ async function checkInboundBlock({ from, to, channel, twilioSid, addOns, signals
   // Silent audit — never notify, never create a conversation row. Skipped on
   // a redelivery (recordAttempt=false) so a retried block isn't logged twice.
   if (recordAttempt) {
-    try {
-      await db('blocked_call_attempts').insert({
-        number: from,
-        our_endpoint_id: to || null,
-        channel,
-        block_type: block.block_type,
-        twilio_sid: twilioSid || null,
-        signals: signalsJson,
-      });
-    } catch (err) {
-      logger.error(`[spam-block] Audit insert failed: ${err.message}`);
-    }
+    await recordBlockedAttempt({ from, to, channel, blockType: block.block_type, twilioSid, signalsJson });
   }
 
   let twiml;

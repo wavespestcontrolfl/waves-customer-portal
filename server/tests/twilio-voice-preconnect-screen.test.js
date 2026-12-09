@@ -445,13 +445,14 @@ describe('mid-prompt hang-up detection & silent_voicemail TwiML', () => {
 
   test('callStatusMetadataPatch transitions gated->abandoned on terminal inbound callbacks only', () => {
     const trx = { raw: (sql, bindings) => ({ sql, bindings }) };
-    expect(callStatusMetadataPatch(trx, { isOutbound: false, callStatus: 'ringing', callEndedAt: null })).toEqual({});
-    expect(callStatusMetadataPatch(trx, { isOutbound: true, callStatus: 'completed', callEndedAt: null })).toEqual({});
-    const outEnded = callStatusMetadataPatch(trx, { isOutbound: true, callStatus: 'completed', callEndedAt: '2026-12-08T12:00:00.000Z' });
-    expect(outEnded.metadata.sql).not.toContain('abandoned');
-    const inTerm = callStatusMetadataPatch(trx, { isOutbound: false, callStatus: 'completed', callEndedAt: '2026-12-08T12:00:00.000Z' });
-    expect(inTerm.metadata.sql).toContain("preconnect_screen' = 'gated'");
-    expect(inTerm.metadata.sql).toContain('"abandoned"');
-    expect(inTerm.metadata.bindings).toEqual(['2026-12-08T12:00:00.000Z', '2026-12-08T12:00:00.000Z']);
+    const gated = { metadata: { preconnect_screen: 'gated' } };
+    const plain = { metadata: {} };
+    expect(callStatusMetadataPatch(trx, { existing: gated, isOutbound: false, callStatus: 'ringing', callEndedAt: null })).toEqual({});
+    expect(callStatusMetadataPatch(trx, { existing: gated, isOutbound: true, callStatus: 'completed', callEndedAt: null })).toEqual({});
+    const plainIn = callStatusMetadataPatch(trx, { existing: plain, isOutbound: false, callStatus: 'completed', callEndedAt: '2026-12-08T12:00:00.000Z' });
+    expect(plainIn.metadata.sql).toBe("jsonb_build_object('ended_at', ?::text) || COALESCE(metadata, '{}'::jsonb)");
+    const gatedIn = callStatusMetadataPatch(trx, { existing: gated, isOutbound: false, callStatus: 'completed', callEndedAt: '2026-12-08T12:00:00.000Z' });
+    expect(gatedIn.metadata.sql).toContain("'{preconnect_screen}', '\"abandoned\"'::jsonb");
+    expect(gatedIn.metadata.bindings).toEqual(['2026-12-08T12:00:00.000Z']);
   });
 });
