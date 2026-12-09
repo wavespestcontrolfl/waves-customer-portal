@@ -46,13 +46,24 @@ async function resolveHoldEmailRecipients(estimate, customerId, deps, logger) {
 }
 function prefsAllowHoldEmail(prefs, hasPhone) { return Boolean(prefs.prefsKnown && prefs.confirmationOn && prefs.emailEnabled && (!hasPhone || prefs.channel === 'email' || prefs.channel === 'both')); }
 
+async function isHoldRecoveryStillOpen(conn, estimateId, customerId, deps) {
+  const est = typeof deps.loadEstimate === 'function'
+    ? await deps.loadEstimate(estimateId)
+    : await conn('estimates').where({ id: estimateId }).first('id', 'status', 'archived_at', 'customer_id', 'customer_email', 'estimate_data');
+  if (!est || est.archived_at || String(est.status || '').toLowerCase() !== 'accepted') return false;
+  if (customerId ? est.customer_id !== customerId : Boolean(est.customer_id)) return false;
+  const hasVisit = deps.hasLinkedCommittedVisit || require('./estimate-first-visit-request').hasLinkedCommittedVisit;
+  return !(await hasVisit(conn, est));
+}
 async function leadRecipientMatchesLiveEstimate(recipient, estimate, deps) {
   const conn = deps.db || require('../models/db');
   const liveEst = typeof deps.loadEstimate === 'function' ? await deps.loadEstimate(estimate?.id) : await conn('estimates').where({ id: estimate?.id }).first('customer_id', 'customer_email');
   return Boolean(liveEst && !liveEst.customer_id && String(liveEst.customer_email || '').trim().toLowerCase() === recipient.email.toLowerCase());
 }
-async function recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone = false, deps, logger }) {
+async function recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone = false, requireUnbooked = false, deps, logger }) {
   try {
+    const conn = deps.db || require('../models/db');
+    if (requireUnbooked && !(await isHoldRecoveryStillOpen(conn, estimate?.id, customerId, deps))) return false;
     const lib = deps.emailLib || require('./email-template-library');
     if (await lib.activeSuppressionFor(HOLD_EMAIL_TEMPLATE_META, recipient.email, 'transactional_required')) return false;
     if (!customerId) return await leadRecipientMatchesLiveEstimate(recipient, estimate, deps);
@@ -61,12 +72,8 @@ async function recipientAuthorizedNow({ recipient, estimate, customerId, hasPhon
     const live = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
     const liveMatch = live.customer && live.recipients.find((r) => r.email.toLowerCase() === recipient.email.toLowerCase());
     if (!liveMatch) return false;
-    if (liveMatch.holder) return true;
-    return Boolean(await (deps.contactPrefs || require('./contact-notification-prefs')).contactAddressStillAllowed(live.customer, liveMatch.email, 'appointment.confirmation'));
-  } catch (err) {
-    logger.warn(`[estimate-accept] multi-hour hold email check failed for estimate ${estimate?.id} (${safeErrCode(err)})`);
-    return false;
-  }
+    return liveMatch.holder ? true : Boolean(await (deps.contactPrefs || require('./contact-notification-prefs')).contactAddressStillAllowed(live.customer, liveMatch.email, 'appointment.confirmation'));
+  } catch (err) { logger.warn(`[estimate-accept] multi-hour hold email check failed for estimate ${estimate?.id} (${safeErrCode(err)})`); return false; }
 }
 function holdEmailIdempotencyKey(estimateId, email) { return `estimate_multihour_hold:${estimateId}:${crypto.createHash('sha256').update(String(email).toLowerCase()).digest('hex').slice(0, 16)}`; }
 async function claimHoldEmailLedgerRow(conn, payload) {
@@ -75,21 +82,14 @@ async function claimHoldEmailLedgerRow(conn, payload) {
     const st = String(existing.status || '').toLowerCase();
     if (DELIVERED_EMAIL_STATUSES.has(st)) return { state: 'already_sent', message: existing };
     if (st === 'queued' || st === 'blocked') return { state: st === 'queued' ? 'queued' : 'skip', message: existing };
-    const [reclaimed] = await conn('email_messages').where({ id: existing.id, status: existing.status })
-      .update({ status: 'queued', send_attempt_token: payload.send_attempt_token, error_message: null, queued_at: payload.queued_at, updated_at: payload.updated_at })
-      .returning('*');
+    const [reclaimed] = await conn('email_messages').where({ id: existing.id, status: existing.status }).update({ status: 'queued', send_attempt_token: payload.send_attempt_token, error_message: null, queued_at: payload.queued_at, updated_at: payload.updated_at }).returning('*');
     return reclaimed ? { state: 'claimed', message: reclaimed } : { state: 'skip', message: existing };
   }
-  try {
-    const [inserted] = await conn('email_messages').insert(payload).returning('*');
-    return { state: 'claimed', message: inserted };
-  } catch (err) {
+  try { const [inserted] = await conn('email_messages').insert(payload).returning('*'); return { state: 'claimed', message: inserted }; } catch (err) {
     const raced = await conn('email_messages').where({ idempotency_key: payload.idempotency_key }).first().catch(() => null);
-    if (raced) {
-      const st = String(raced.status || '').toLowerCase();
-      return { state: DELIVERED_EMAIL_STATUSES.has(st) ? 'already_sent' : (st === 'queued' ? 'queued' : 'skip'), message: raced };
-    }
-    throw err;
+    if (!raced) throw err;
+    const st = String(raced.status || '').toLowerCase();
+    return { state: DELIVERED_EMAIL_STATUSES.has(st) ? 'already_sent' : (st === 'queued' ? 'queued' : 'skip'), message: raced };
   }
 }
 async function finalizeHoldEmailLedger(conn, message, sendAttemptToken, { ok, messageId, errCode, status = 'failed' }) {
@@ -102,18 +102,14 @@ async function finalizeHoldEmailLedger(conn, message, sendAttemptToken, { ok, me
   }
   await conn('email_messages').where({ id: message.id, status: 'queued', send_attempt_token: sendAttemptToken }).update({ status, error_message: String(errCode || 'send_error').slice(0, 200), updated_at: now }).catch(() => {});
 }
-function isDefiniteEmailRejection(mailer, err) {
-  if (err?.code === 'SENDGRID_NOT_CONFIGURED') return true;
-  return Boolean((typeof mailer.isDefiniteRejection === 'function' ? mailer.isDefiniteRejection : require('./sendgrid-mail').isDefiniteRejection)(err));
-}
+const isDefiniteEmailRejection = (mailer, err) => err?.code === 'SENDGRID_NOT_CONFIGURED' || Boolean((typeof mailer.isDefiniteRejection === 'function' ? mailer.isDefiniteRejection : require('./sendgrid-mail').isDefiniteRejection)(err));
 function holdEmailFailure(mailer, err) {
   if (err?.[HOLD_EMAIL_ABORTED]) return { errCode: 'authorization_revoked', status: 'blocked', outcome: 'not_sent' };
   const definite = isDefiniteEmailRejection(mailer, err);
   return { errCode: safeErrCode(err), status: definite ? 'failed' : 'queued', outcome: definite ? 'not_sent' : 'uncertain' };
 }
-
 const CLAIM_SHORT_CIRCUIT = Object.freeze({ already_sent: 'sent', queued: 'uncertain', skip: 'not_sent' });
-async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, estimate, subject, text, html, deps, logger }) {
+async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, requireUnbooked = false, estimate, subject, text, html, deps, logger }) {
   const idemKey = holdEmailIdempotencyKey(estimate.id, recipient.email);
   const sendAttemptToken = crypto.randomUUID(); const now = new Date(); const recipientType = customerId ? 'customer' : 'lead';
   const links = (await (deps.resolveEmailLinks || require('./email-lead-links').resolveEmailLinks)({ recipientType, recipientId: customerId || null, estimateId: estimate.id }, conn)) || {};
@@ -131,7 +127,7 @@ async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, has
     const customArgs = { send_attempt_token: sendAttemptToken, idempotency_key: idemKey, estimate_id: String(estimate.id), ...(claim.message?.id ? { email_message_id: String(claim.message.id) } : {}) };
     const result = await mailer.sendOne({
       to: recipient.email, fromEmail: TRANSACTIONAL_FROM_EMAIL, fromName: TRANSACTIONAL_FROM_NAME, replyTo: TRANSACTIONAL_FROM_EMAIL, subject, text, html, categories: [HOLD_EMAIL_TEMPLATE_META.template_key], customArgs, suppressErrorLog: true,
-      providerBoundaryCheck: async () => { if (!(await recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, deps, logger }))) throw Object.assign(new Error('hold email authorization revoked'), { [HOLD_EMAIL_ABORTED]: true }); },
+      providerBoundaryCheck: async () => { if (!(await recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, requireUnbooked, deps, logger }))) throw Object.assign(new Error('hold email authorization revoked'), { [HOLD_EMAIL_ABORTED]: true }); },
     });
     await finalizeHoldEmailLedger(conn, claim.message, sendAttemptToken, { ok: true, messageId: result?.messageId });
     return 'sent';
@@ -142,8 +138,7 @@ async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, has
     return outcome;
   }
 }
-
-async function sendHoldEmail({ estimate, customerId, hasPhone = false, serviceLabel, body, deps, logger }) {
+async function sendHoldEmail({ estimate, customerId, hasPhone = false, requireUnbooked = false, serviceLabel, body, deps, logger }) {
   const { recipients } = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
   if (!recipients.length) return { sent: false, skipped: 'no_email' };
   const mailer = deps.sendgrid || require('./sendgrid-mail');
@@ -154,10 +149,9 @@ async function sendHoldEmail({ estimate, customerId, hasPhone = false, serviceLa
   const html = `<p>${body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p><p>— Waves Pest Control</p>`;
   let sentCount = 0; let uncertainCount = 0;
   for (const recipient of recipients) {
-    if (!(await recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, deps, logger }))) continue;
-    const outcome = await deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, estimate, subject, text, html, deps, logger });
-    if (outcome === 'sent') sentCount += 1;
-    else if (outcome === 'uncertain') uncertainCount += 1;
+    if (!(await recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, requireUnbooked, deps, logger }))) continue;
+    const outcome = await deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, requireUnbooked, estimate, subject, text, html, deps, logger });
+    if (outcome === 'sent') sentCount += 1; else if (outcome === 'uncertain') uncertainCount += 1;
   }
   if (sentCount > 0) return { sent: true, channel: 'email' };
   return uncertainCount > 0 ? { sent: false, uncertain: true, skipped: 'email_uncertain' } : { sent: false, skipped: 'email_undelivered' };
@@ -224,25 +218,27 @@ async function sendMultiHourHoldSms(args) {
   if (!sent) await finalizeUnreachedHold({ smsAttempt, emailRes, triedEmail, estimate, customerId, deps, logger });
   return { sent, sms: smsAttempt.res, email: emailRes, skipped: sent ? undefined : (smsAttempt.res.skipped || emailRes.skipped), body };
 }
-async function loadRecoverableHoldEstimate(conn, audit) {
+async function loadRecoverableHoldEstimate(conn, audit, expectedCustomerId, deps = {}) {
   const estimateId = (audit && audit.estimate_id) || (audit && audit.metadata && audit.metadata.estimate_id) || null;
   if (!estimateId) return { estimate: null, skipped: 'no_estimate' };
-  const estimate = await conn('estimates').where({ id: estimateId }).first('id', 'status', 'customer_id', 'customer_name', 'customer_email', 'service_interest', 'estimate_data');
-  if (!estimate || String(estimate.status || '').toLowerCase() !== 'accepted') return { estimate: null, skipped: 'estimate_not_accepted' };
-  return (await require('./estimate-first-visit-request').hasLinkedCommittedVisit(conn, estimate)) ? { estimate: null, skipped: 'already_booked' } : { estimate, skipped: null };
+  const estimate = await conn('estimates').where({ id: estimateId }).first('id', 'status', 'archived_at', 'customer_id', 'customer_name', 'customer_email', 'service_interest', 'estimate_data');
+  if (!estimate || estimate.archived_at || String(estimate.status || '').toLowerCase() !== 'accepted') return { estimate: null, skipped: 'estimate_not_accepted' };
+  const ownerId = expectedCustomerId || audit?.customer_id || null;
+  if (ownerId ? estimate.customer_id !== ownerId : Boolean(estimate.customer_id)) return { estimate: null, skipped: 'owner_mismatch' };
+  const hasVisit = deps.hasLinkedCommittedVisit || require('./estimate-first-visit-request').hasLinkedCommittedVisit;
+  return (await hasVisit(conn, estimate)) ? { estimate: null, skipped: 'already_booked' } : { estimate, skipped: null, ownerId };
 }
-async function recoverBouncedHoldSms({ audit, customerId, logger = require('./logger'), deps = {} } = {}) {
+async function recoverBouncedHoldSms({ audit, customerId = null, logger = require('./logger'), deps = {} } = {}) {
   const conn = deps.db || require('../models/db');
-  const { estimate, skipped } = await loadRecoverableHoldEstimate(conn, audit);
+  const { estimate, skipped, ownerId } = await loadRecoverableHoldEstimate(conn, audit, customerId, deps);
   if (!estimate) return { recovered: false, skipped };
-  const cid = customerId || estimate.customer_id;
-  const { confirmationOn, emailEnabled, prefsKnown } = await resolveDeliveryPrefs(cid, deps, logger);
-  if (!prefsKnown) { await alertUnreachableHoldCustomer({ estimate, customerId: cid, deps, logger }); return { recovered: false, skipped: 'prefs_unavailable' }; }
+  const { confirmationOn, emailEnabled, prefsKnown } = await resolveDeliveryPrefs(ownerId, deps, logger);
+  if (!prefsKnown) { await alertUnreachableHoldCustomer({ estimate, customerId: ownerId, deps, logger }); return { recovered: false, skipped: 'prefs_unavailable' }; }
   if (!confirmationOn) return { recovered: false, skipped: 'opted_out' };
   const serviceLabel = String(estimate.service_interest || '').trim() || 'your service';
   const body = buildMultiHourHoldSmsBody({ firstName: String(estimate.customer_name || '').trim().split(/\s+/)[0] || '', serviceLabel });
-  const emailRes = emailEnabled ? await sendHoldEmail({ estimate, customerId: cid, hasPhone: false, serviceLabel, body, deps, logger }) : { sent: false, skipped: 'email_disabled' };
-  if (!emailRes.sent) await alertUnreachableHoldCustomer({ estimate, customerId: cid, uncertain: Boolean(emailRes.uncertain), deps, logger });
+  const emailRes = emailEnabled ? await sendHoldEmail({ estimate, customerId: ownerId, hasPhone: false, requireUnbooked: true, serviceLabel, body, deps, logger }) : { sent: false, skipped: 'email_disabled' };
+  if (!emailRes.sent && (await isHoldRecoveryStillOpen(conn, estimate.id, ownerId, deps))) await alertUnreachableHoldCustomer({ estimate, customerId: ownerId, uncertain: Boolean(emailRes.uncertain), deps, logger });
   return { recovered: Boolean(emailRes.sent), email: emailRes };
 }
 module.exports = { shouldSendMultiHourHoldSms, hasOneTimeAcceptNoticeChannel, buildMultiHourHoldSmsBody, sendMultiHourHoldSms, recoverBouncedHoldSms };

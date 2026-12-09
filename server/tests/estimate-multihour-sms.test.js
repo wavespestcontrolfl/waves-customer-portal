@@ -986,4 +986,122 @@ describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
     expect(bounceSendOne).toHaveBeenCalledTimes(1);
     expect(bounceSendOne.mock.calls[0][0].text).toContain('our office will call you to lock in your date and time.');
   });
+
+  test('recoverBouncedHoldSms blocks reassigned, archived, or newly booked estimates before and at provider handoff', async () => {
+    const { recoverBouncedHoldSms } = require('../services/estimate-multihour-sms');
+    const makeRecoveryDb = (getEst, getVisit = () => null) => {
+      const emailDb = makeEmailLedgerDb();
+      const db = jest.fn((table) => {
+        if (table === 'estimates') {
+          return { where: jest.fn(() => ({ first: jest.fn(async () => getEst()) })) };
+        }
+        if (table === 'scheduled_services as ss') {
+          const q = { leftJoin: () => q, whereNull: () => q, where: () => q, orWhere: () => q, whereRaw: () => q, whereNot: () => q, orWhereNotNull: () => q, whereNotIn: () => q, orWhereNotIn: () => q, first: async () => getVisit() };
+          return q;
+        }
+        return emailDb(table);
+      });
+      db.rows = emailDb.rows;
+      return db;
+    };
+    const commonDeps = (db, sendOne, raiseAdminAlert) => ({
+      db,
+      reminders: {
+        getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: true, unavailable: false })),
+        resolveConfirmationChannel: jest.fn(async () => 'sms'),
+      },
+      appointmentEmail: {
+        _private: {
+          loadCustomer: jest.fn(async (id) => ({ id, email: 'former@example.test' })),
+          resolveRecipients: jest.fn(async () => [{ email: 'former@example.test', holder: true }]),
+        },
+      },
+      emailLib: { activeSuppressionFor: jest.fn(async () => null) },
+      contactPrefs: { contactAddressStillAllowed: jest.fn(async () => true) },
+      resolveEmailLinks: jest.fn(async () => ({ estimate_id: '55555555-5555-4555-8555-555555555555', lead_id: null })),
+      sendgrid: { isConfigured: () => true, sendOne },
+      raiseAdminAlert,
+    });
+
+    // 1. Estimate reassigned to a different customer before bounce recovery starts.
+    const sendMismatch = jest.fn();
+    const alertMismatch = jest.fn();
+    const resMismatch = await recoverBouncedHoldSms({
+      audit: { estimate_id: '55555555-5555-4555-8555-555555555555', customer_id: 'cust-former', metadata: { original_message_type: 'estimate_accepted_multihour_hold' } },
+      customerId: 'cust-former',
+      logger: makeLogger(),
+      deps: commonDeps(makeRecoveryDb(() => ({
+        id: '55555555-5555-4555-8555-555555555555', status: 'accepted', archived_at: null, customer_id: 'cust-new-owner',
+        customer_name: 'New Owner', customer_email: 'new@example.test', service_interest: 'Bora-Care Treatment', estimate_data: {},
+      })), sendMismatch, alertMismatch),
+    });
+    expect(resMismatch).toEqual({ recovered: false, skipped: 'owner_mismatch' });
+    expect(sendMismatch).not.toHaveBeenCalled();
+    expect(alertMismatch).not.toHaveBeenCalled();
+
+    // 2. Archived estimate must not send stale scheduling recovery notice.
+    const sendArchived = jest.fn();
+    const alertArchived = jest.fn();
+    const resArchived = await recoverBouncedHoldSms({
+      audit: { estimate_id: '55555555-5555-4555-8555-555555555555', customer_id: 'cust-former', metadata: { original_message_type: 'estimate_accepted_multihour_hold' } },
+      customerId: 'cust-former',
+      logger: makeLogger(),
+      deps: commonDeps(makeRecoveryDb(() => ({
+        id: '55555555-5555-4555-8555-555555555555', status: 'accepted', archived_at: '2026-12-08T15:00:00Z', customer_id: 'cust-former',
+        customer_name: 'Former Owner', customer_email: 'former@example.test', service_interest: 'Bora-Care Treatment', estimate_data: {},
+      })), sendArchived, alertArchived),
+    });
+    expect(resArchived).toEqual({ recovered: false, skipped: 'estimate_not_accepted' });
+    expect(sendArchived).not.toHaveBeenCalled();
+    expect(alertArchived).not.toHaveBeenCalled();
+
+    // 3. Intervening booking right before SendGrid handoff aborts via providerBoundaryCheck and skips alert.
+    let bookedNow = false;
+    const raceDb = makeRecoveryDb(() => ({
+      id: '55555555-5555-4555-8555-555555555555', status: 'accepted', archived_at: null, customer_id: 'cust-former',
+      customer_name: 'Former Owner', customer_email: 'former@example.test', service_interest: 'Bora-Care Treatment', estimate_data: {},
+    }), () => (bookedNow ? { id: 'svc-booked-now' } : null));
+    const sendRace = jest.fn(async ({ providerBoundaryCheck }) => {
+      bookedNow = true;
+      await providerBoundaryCheck();
+      return { messageId: 'should-not-send' };
+    });
+    const alertRace = jest.fn();
+    const resRace = await recoverBouncedHoldSms({
+      audit: { estimate_id: '55555555-5555-4555-8555-555555555555', customer_id: 'cust-former', metadata: { original_message_type: 'estimate_accepted_multihour_hold' } },
+      customerId: 'cust-former',
+      logger: makeLogger(),
+      deps: commonDeps(raceDb, sendRace, alertRace),
+    });
+    expect(sendRace).toHaveBeenCalledTimes(1);
+    expect(resRace.recovered).toBe(false);
+    expect(alertRace).not.toHaveBeenCalled();
+    expect([...raceDb.rows.values()][0].status).toBe('blocked');
+  });
+
+  test('handleUndeliveredSms routes customerless lead hold bounces to recoverBouncedHoldSms', async () => {
+    const recoverSpy = jest.fn(async () => ({ recovered: true }));
+    await jest.isolateModulesAsync(async () => {
+      const fakeAudit = {
+        channel: 'sms',
+        customer_id: null,
+        estimate_id: '66666666-6666-4666-8666-666666666666',
+        metadata: { original_message_type: 'estimate_accepted_multihour_hold' },
+      };
+      jest.doMock('../models/db', () => jest.fn((table) => {
+        if (table === 'messaging_audit_log') {
+          return { where: () => ({ orderBy: () => ({ first: async () => fakeAudit }) }) };
+        }
+        throw new Error(`Unexpected DB lookup on ${table}`);
+      }));
+      jest.doMock('../services/estimate-multihour-sms', () => ({ recoverBouncedHoldSms: recoverSpy }));
+      const reminders = require('../services/appointment-reminders');
+      await reminders.handleUndeliveredSms({ sid: 'SM-lead-bounce', status: 'undelivered', errorCode: '30006', to: '+19415550199' });
+    });
+    expect(recoverSpy).toHaveBeenCalledTimes(1);
+    expect(recoverSpy.mock.calls[0][0]).toMatchObject({
+      customerId: null,
+      audit: { estimate_id: '66666666-6666-4666-8666-666666666666' },
+    });
+  });
 });

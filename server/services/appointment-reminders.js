@@ -738,6 +738,9 @@ async function deliverMoveNoticeEmail({ kind, customerId, scheduledServiceId, ap
 // gate on, a reschedule or cancellation text owes its own. Off, a reschedule
 // text (purpose appointment_confirmation) keeps today's confirmation email and
 // a cancellation text owes nothing.
+async function handleCustomerlessBounce(kind, audit) {
+  if (kind === 'multihour_hold') await require('./estimate-multihour-sms').recoverBouncedHoldSms({ audit, customerId: null, logger });
+}
 async function handleTerminalBouncedNotice({ kind, audit, customer, customerId, scheduledServiceId }) {
   if (kind === 'multihour_hold') {
     await require('./estimate-multihour-sms').recoverBouncedHoldSms({ audit, customerId, logger });
@@ -5726,7 +5729,7 @@ const AppointmentReminders = {
       if (!kind) return; // not an appointment message this fallback covers
 
       const customerId = audit.customer_id;
-      if (!customerId) return;
+      if (!customerId) return handleCustomerlessBounce(kind, audit);
 
       const customer = await db('customers').where({ id: customerId }).first().catch(() => null);
       if (!customer) return;
