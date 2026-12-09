@@ -40,6 +40,7 @@ jest.mock('../routes/estimate-public', () => {
 });
 const db = require('../models/db');
 const { getEstimateDetail, shapeEstimate, GET_ESTIMATE_DETAIL_TOOL } = require('../services/intelligence-bar/estimate-detail');
+const { isToolFailure, isPolicyRefusal, recordToolOutcome } = require('../services/intelligence-bar/outcomes');
 
 const estimateRow = (overrides = {}) => ({
   id: 'est-1', customer_id: 'cust-1', customer_name: 'Avery Example', address: '100 Test St',
@@ -595,11 +596,27 @@ test('customer history defaults to three, caps at ten, and excludes archived est
   expect(db.__queries[0].bindings).toEqual(['cust-1', 10]);
 });
 
-test('exact id lookup requires a selector and returns an empty result for an unknown id', async () => {
-  expect(await getEstimateDetail({})).toEqual({ error: 'Provide estimate_id or customer_id' });
+test('missing selector and unknown estimate id refuse without tripping the breaker, while empty customer history succeeds', async () => {
+  const breaker = { recordFailure: jest.fn(), recordSuccess: jest.fn() };
+  const missingSelector = await getEstimateDetail({});
+  expect(missingSelector).toEqual({ error: 'Provide estimate_id or customer_id', code: 'selector_required' });
+  expect(isPolicyRefusal(missingSelector)).toBe(true);
+  expect(recordToolOutcome(breaker, missingSelector)).toBe('refusal');
+
   db.__rows = () => [];
-  expect(await getEstimateDetail({ estimate_id: 'missing' })).toMatchObject({ count: 0, estimates: [], error: 'No estimate matches that id' });
-  expect(await getEstimateDetail({ customer_id: 'cust-1' })).toMatchObject({ count: 0, estimates: [], error: 'No estimates on file for that customer' });
+  const missingId = await getEstimateDetail({ estimate_id: 'missing' });
+  expect(missingId).toMatchObject({ count: 0, estimates: [], error: 'No estimate matches that id', code: 'record_unavailable' });
+  expect(isPolicyRefusal(missingId)).toBe(true);
+  expect(recordToolOutcome(breaker, missingId)).toBe('refusal');
+  expect(breaker.recordFailure).not.toHaveBeenCalled();
+
+  const noCustomerHistory = await getEstimateDetail({ customer_id: 'cust-1' });
+  expect(noCustomerHistory).toEqual({ count: 0, estimates: [], note: 'No estimates on file for that customer' });
+  expect(noCustomerHistory).not.toHaveProperty('error');
+  expect(isToolFailure(noCustomerHistory)).toBe(false);
+  expect(recordToolOutcome(breaker, noCustomerHistory)).toBe('success');
+  expect(breaker.recordSuccess).toHaveBeenCalledTimes(1);
+  expect(breaker.recordFailure).not.toHaveBeenCalled();
 });
 
 test('deposit statuses distinguish captured cash from abandoned or unknown intents', async () => {
