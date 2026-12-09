@@ -127,16 +127,13 @@ function isUnsafeAggregateLookup(snap, record) {
 function dimsFromCachedRow(cached) {
   if (!cached) return null;
   const overrides = parseJson(cached.verified_overrides) || {};
-  const verifiedHome = firstPos(overrides.squareFootage?.value);
-  const verifiedLot = firstPos(overrides.lotSize?.value);
   const snap = parseJson(cached.enriched_snapshot);
   const record = parseJson(cached.property_record);
-  const safeSnap = snap && !isUnsafeAggregateLookup(snap, record) ? snap : null;
-  const homeSqFt = verifiedHome || firstPos(safeSnap?.homeSqFt, safeSnap?.livingAreaSqFt);
-  const lotSqFt = verifiedLot || firstPos(safeSnap?.lotSqFt, safeSnap?.lotSizeSqFt);
-  const footprintSqFt = firstPos(safeSnap?.footprintSqFt, safeSnap?.footprint);
-  if (!homeSqFt && !lotSqFt && !footprintSqFt) return null;
-  return { homeSqFt, lotSqFt, footprintSqFt };
+  const safe = isUnsafeAggregateLookup(snap, record) ? {} : snap;
+  const homeSqFt = firstPos(overrides.squareFootage?.value, safe.homeSqFt, safe.livingAreaSqFt);
+  const lotSqFt = firstPos(overrides.lotSize?.value, safe.lotSqFt, safe.lotSizeSqFt);
+  const footprintSqFt = firstPos(safe.footprintSqFt, safe.footprint);
+  return (homeSqFt || lotSqFt || footprintSqFt) ? { homeSqFt, lotSqFt, footprintSqFt } : null;
 }
 
 async function loadLookupDims(address, deps) {

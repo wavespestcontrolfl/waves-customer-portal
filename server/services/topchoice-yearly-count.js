@@ -78,22 +78,17 @@ async function queryWindow(knex, visit, refDate) {
 }
 
 async function topchoiceYearlyCount(visit, { knex = db, now = new Date() } = {}) {
-  const customerId = visit?.customer_id || null;
-  if (!customerId) return null;
+  if (!visit?.customer_id) return null;
   const today = etDateString(now);
   const scheduled = dateOnlyString(visit.scheduled_date);
-  const refDates = /^\d{4}-\d{2}-\d{2}$/.test(scheduled || '') && scheduled !== today
-    ? [scheduled, today]
-    : [today];
+  const refDates = scheduled && scheduled !== today ? [scheduled, today] : [today];
   try {
     const answers = await savepointRead(knex, async (k) => {
       const out = [];
       for (const refDate of refDates) out.push(await queryWindow(k, visit, refDate));
       return out;
     });
-    const blocked = answers.find((a) => !a.eligible);
-    if (blocked) return blocked;
-    return answers[0];
+    return answers.find((a) => !a.eligible) || answers[0];
   } catch (err) {
     logger.warn(`[topchoice-yearly] count unavailable: ${err?.code || err?.name || 'Error'}`);
     return null;

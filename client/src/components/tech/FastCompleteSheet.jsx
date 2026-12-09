@@ -82,7 +82,7 @@ import {
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, autofillContextFrom, dosageCtxFor, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -572,12 +572,8 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   const products = withLabelUseRates(Array.isArray(data?.products) ? data.products : [], cardDefaults);
   const houseMix = seedsHouseMix(visit, { serviceType, reportFlow, laneKey, typedType, cardDefaults });
   const taurusYearly = taurusYearlyOf(data?.taurusYearly);
-  const propertySizedAutofill = data?.propertySizedAutofill === true;
-  const topchoiceYearly = data?.topchoiceYearly || null;
-  const initialRows = initialSheetRows({
-    houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
-    propertySizedAutofill, dosageHints: data?.dosageHints || null, topchoiceYearly,
-  });
+  const autofill = autofillContextFrom(data);
+  const initialRows = initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, ...autofill });
   return {
     loading: false,
     loadError: '',
@@ -592,8 +588,8 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     rows: initialRows,
     ...protocolContextFields({ houseMix, initialRows, cardDefaults, data }),
     taurusYearly,
-    topchoiceYearly,
-    propertySizedAutofill,
+    topchoiceYearly: autofill.topchoiceYearly,
+    propertySizedAutofill: autofill.propertySizedAutofill,
     houseMix,
     noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
     visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),
@@ -1054,7 +1050,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             popover={picker.popover}
             taurusNote={taurusNoteFor(ctx, rows.filter((row) => row.active), form.method)}
             quickAmounts={ctx.fastCompletePhase1 === true}
-            dosageCtx={{ programKey: ctx.programKey, visitReason: ctx.visitReason, dosageHints: ctx.dosageHints, pickerProducts: ctx.pickerProducts, houseMix: ctx.houseMix === true, propertySizedAutofill: ctx.propertySizedAutofill === true, topchoiceYearly: ctx.topchoiceYearly }}
+            dosageCtx={dosageCtxFor(ctx)}
           />
           <PestsSection form={form} setField={setField} locked={formLocked} />
           <ChoiceSection title="Where" columns={3}>
@@ -2707,16 +2703,7 @@ function VisitStep({
               onCollapse={() => setProductsOpen(false)}
               taurusNote={taurusNoteFor(ctx, active, sprayMethod)}
               quickAmounts={phase1}
-              dosageCtx={{
-                programKey: ctx.programKey,
-                visitReason: ctx.visitReason,
-                dosageHints: ctx.dosageHints,
-                pickerProducts: ctx.pickerProducts,
-                stationServicedCount,
-                houseMix: ctx.houseMix === true,
-                propertySizedAutofill: ctx.propertySizedAutofill === true,
-                topchoiceYearly: ctx.topchoiceYearly,
-              }}
+              dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
             />
           ) : (
             <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />

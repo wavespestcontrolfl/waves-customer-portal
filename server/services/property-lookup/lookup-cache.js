@@ -357,13 +357,25 @@ function positiveDim(...vals) {
   return null;
 }
 
+function isCountySnapshotSafe(snap, record) {
+  if (!snap || typeof snap !== 'object' || !record || typeof record !== 'object') return false;
+  if (snap.unassessedVacantParcel || hasUnconfirmedCountyEvidence(record)) return false;
+  if (isPreMarkerParkRecord(record) || !hasCountyEvidence(record)) return false;
+  return !isMultiUnitOrCommercialLookup(snap, record);
+}
+
+function extractStoredDimensions(row) {
+  if (!row) return null;
+  const overrides = row.verified_overrides || {};
+  const safe = isCountySnapshotSafe(row.enriched_snapshot, row.property_record) ? row.enriched_snapshot : {};
+  const homeSqFt = positiveDim(overrides.squareFootage?.value, safe.homeSqFt, safe.livingAreaSqFt);
+  const lotSqFt = positiveDim(overrides.lotSize?.value, safe.lotSqFt, safe.lotSizeSqFt);
+  const footprintSqFt = positiveDim(safe.footprintSqFt, safe.footprint);
+  return (homeSqFt || lotSqFt || footprintSqFt) ? { homeSqFt, lotSqFt, footprintSqFt } : null;
+}
+
 // Read-only $0 fallback for closeout dosage sizing when the 180-day Estimator
-// vision TTL expired (or a newer tech override invalidated vision cache):
-//   1. Tech-verified overrides (squareFootage / lotSize) always win.
-//   2. County-evidenced snapshot dimensions still serve single-building homes
-//      after vision TTL expiry, while skipping unassessed vacant parcels,
-//      pre-marker park rows, unconfirmed AI records, and multi-unit/HOA/commercial
-//      aggregates (so a single unit never auto-fills 8 gal from a building total).
+// vision TTL expired (or a newer tech override invalidated vision cache).
 async function getStoredPropertyDimensions(address) {
   if (!address) return null;
   try {
@@ -371,25 +383,7 @@ async function getStoredPropertyDimensions(address) {
     const row = await db('property_lookups')
       .where({ address_hash: hash })
       .first('enriched_snapshot', 'property_record', 'verified_overrides');
-    if (!row) return null;
-    const overrides = row.verified_overrides || {};
-    const verifiedHome = positiveDim(overrides.squareFootage?.value);
-    const verifiedLot = positiveDim(overrides.lotSize?.value);
-    const record = row.property_record && typeof row.property_record === 'object' ? row.property_record : null;
-    const snap = row.enriched_snapshot && typeof row.enriched_snapshot === 'object' ? row.enriched_snapshot : null;
-    const countySafe = Boolean(
-      snap && record
-      && !snap.unassessedVacantParcel
-      && !hasUnconfirmedCountyEvidence(record)
-      && !isPreMarkerParkRecord(record)
-      && hasCountyEvidence(record)
-      && !isMultiUnitOrCommercialLookup(snap, record),
-    );
-    const homeSqFt = verifiedHome || (countySafe ? positiveDim(snap.homeSqFt, snap.livingAreaSqFt) : null);
-    const lotSqFt = verifiedLot || (countySafe ? positiveDim(snap.lotSqFt, snap.lotSizeSqFt) : null);
-    const footprintSqFt = countySafe ? positiveDim(snap.footprintSqFt, snap.footprint) : null;
-    if (!homeSqFt && !lotSqFt && !footprintSqFt) return null;
-    return { homeSqFt, lotSqFt, footprintSqFt };
+    return extractStoredDimensions(row);
   } catch (err) {
     logger.warn('[lookup-cache] stored dimensions read failed', { code: err?.code || 'none' });
     return null;

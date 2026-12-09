@@ -99,6 +99,27 @@ export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
   );
 }
 
+export function autofillContextFrom(data) {
+  return {
+    propertySizedAutofill: data?.propertySizedAutofill === true,
+    topchoiceYearly: data?.topchoiceYearly || null,
+    dosageHints: data?.dosageHints || null,
+  };
+}
+
+export function dosageCtxFor(ctx, stationServicedCount = 0) {
+  return {
+    programKey: ctx.programKey,
+    visitReason: ctx.visitReason,
+    dosageHints: ctx.dosageHints,
+    pickerProducts: ctx.pickerProducts,
+    stationServicedCount,
+    houseMix: ctx.houseMix === true,
+    propertySizedAutofill: ctx.propertySizedAutofill === true,
+    topchoiceYearly: ctx.topchoiceYearly,
+  };
+}
+
 export function normalizeRowAmountPatch(row, patch, method) {
   if ('rateInput' in patch) {
     return { ...patch, rateMethod: method, rateAutoSized: false };
