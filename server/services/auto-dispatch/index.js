@@ -2205,6 +2205,7 @@ async function logCommittedSwapLeg(entry, evalResult, checked, result, run) {
   const note = swapMeta
     ? `Swapped with visit ${swapMeta.partner_id} (${swapMeta.from_date} -> ${swapMeta.to_date}, -${swapMeta.net_saving_minutes} min drive)`
     : movedDescription(appliedAudit);
+  const evalMetrics = (evalResult.audit && evalResult.audit.routeMetrics) || {};
   await audit.logDecision(runId, {
     action: 'changed',
     service: entry.service,
@@ -2220,7 +2221,12 @@ async function logCommittedSwapLeg(entry, evalResult, checked, result, run) {
     newPlacement: { ...appliedAudit.newPlacement, status: result.post_status },
     scores: appliedAudit.scores,
     prefsSnapshot: evalResult.audit.prefsSnapshot,
-    routeMetrics: { ...appliedAudit.routeMetrics, attempts: appliedAudit.attempts },
+    routeMetrics: {
+      ...appliedAudit.routeMetrics,
+      ...(evalMetrics.pair_saving_minutes != null ? { pair_saving_minutes: evalMetrics.pair_saving_minutes } : {}),
+      ...(evalMetrics.road ? { road: evalMetrics.road } : {}),
+      attempts: appliedAudit.attempts,
+    },
     constraints: {
       ...appliedAudit.constraints,
       ...(swapMeta ? { two_way_swap: swapMeta } : {}),
@@ -2284,7 +2290,7 @@ function twoWaySwapHelpers() {
 function repackMoveRefusal(attempt, err) {
   const base = pairMoveRefusal(attempt, err);
   if (base) return base;
-  if (err && ['CHANGED_SINCE_PLAN', 'NOT_MOVABLE', 'ROUTE_CHANGED', 'ROUTE_ORDER_MISMATCH', 'RECURRING_DUE_DATE_LIMIT'].includes(err.code)) {
+  if (err && ['CHANGED_SINCE_PLAN', 'NOT_MOVABLE', 'ROUTE_CHANGED', 'ROUTE_ORDER_MISMATCH', 'RECURRING_DUE_DATE_LIMIT', 'WET_DESTINATION'].includes(err.code)) {
     return { reason_code: err.code, reason_description: err.message || 'Full-day repack target changed before commit' };
   }
   return null;
@@ -2297,6 +2303,7 @@ async function logCommittedRepackMove(entry, evalResult, checked, result, run) {
   const note = repackMeta
     ? `Full-day repack ${repackMeta.from_date} -> ${repackMeta.to_date} (-${repackMeta.road_saving_minutes ?? repackMeta.net_saving_minutes} min drive, ${repackMeta.shifted_neighbors_count} shifted)`
     : movedDescription(appliedAudit);
+  const evalMetrics = (evalResult.audit && evalResult.audit.routeMetrics) || {};
   await audit.logDecision(runId, {
     action: 'changed',
     service: entry.service,
@@ -2312,7 +2319,11 @@ async function logCommittedRepackMove(entry, evalResult, checked, result, run) {
     newPlacement: { ...appliedAudit.newPlacement, status: result.post_status },
     scores: appliedAudit.scores,
     prefsSnapshot: evalResult.audit.prefsSnapshot,
-    routeMetrics: { ...appliedAudit.routeMetrics, attempts: appliedAudit.attempts },
+    routeMetrics: {
+      ...appliedAudit.routeMetrics,
+      ...(evalMetrics.road ? { road: evalMetrics.road } : {}),
+      attempts: appliedAudit.attempts,
+    },
     constraints: {
       ...appliedAudit.constraints,
       ...(repackMeta ? { full_day_repack: repackMeta } : {}),
@@ -2353,6 +2364,7 @@ async function commitFullDayRepack({ entry, evalResult, checked, candidate, env,
       runId,
       runNow: run.nowDate,
       env,
+      rainTermState: run.rainTerm || null,
     });
   } catch (applyErr) {
     const attempt = { fresh: evalResult, checked };
@@ -2575,4 +2587,4 @@ async function runAutoDispatch(opts = {}) {
   return { runId, status: runStatus, geocoded: run.geo.geocoded, geocode_attempts: run.geo.attempts, ...totals };
 }
 
-module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, recordPassOneNoChange, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote, noMoveReason } };
+module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, recordPassOneNoChange, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote, noMoveReason, logCommittedSwapLeg, logCommittedRepackMove } };
