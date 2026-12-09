@@ -20,15 +20,15 @@ const fmtSqft = (sqft) => `${Math.round(sqft).toLocaleString('en-US')} sq ft`;
 // General Pest FlowZone tank tiers calibrated against 60d applied history and
 // EPA label caps (Taurus SC 0.4 fl oz/gal = 0.03%; Crosscheck Plus <= 0.64 fl oz/gal).
 export const PEST_TANK_TIERS = [
-  { gal: 3, maxSqft: 1799, taurus: 1.2, crosscheck: 1.9, surfactant: 0.2 },
-  { gal: 4, maxSqft: 2799, taurus: 1.6, crosscheck: 2.5, surfactant: 0.25 },
-  { gal: 6, maxSqft: 4199, taurus: 2.4, crosscheck: 3.75, surfactant: 0.375 },
-  { gal: 8, maxSqft: Infinity, taurus: 3.2, crosscheck: 5.0, surfactant: 0.5 },
+  { gal: 3, maxSqft: 1799, taurus: 1.2, crosscheck: 1.9, crosscheckRate: 0.63, surfactant: 0.2 },
+  { gal: 4, maxSqft: 2799, taurus: 1.6, crosscheck: 2.5, crosscheckRate: 0.625, surfactant: 0.25 },
+  { gal: 6, maxSqft: 4199, taurus: 2.4, crosscheck: 3.75, crosscheckRate: 0.625, surfactant: 0.375 },
+  { gal: 8, maxSqft: Infinity, taurus: 3.2, crosscheck: 5.0, crosscheckRate: 0.625, surfactant: 0.5 },
 ];
 
 const HOUSE_MIX_SPECS = [
   { key: 'taurus', match: /^taurus\s*sc\b/i, isTaurus: true },
-  { key: 'crosscheck', match: /^lesco\s*cross-?check\s*plus\b/i },
+  { key: 'crosscheck', match: /^lesco\s*cross-?check\s*plus\b/i, isCrosscheck: true },
   { key: 'surfactant', match: /^lesco\s*90\s*\/?\s*10\b/i },
 ];
 
@@ -67,15 +67,18 @@ function fireAntSuggestedDose(row, dosageHints) {
 function mosquitoAutofillDose(name, dosageHints) {
   const sqft = Number(dosageHints?.mosquitoAreaSqft);
   if (!(sqft > 0)) return null;
-  const gal = roundQuarter(sqft / 1500);
+  // Use one floored carrier volume for BOTH the displayed mix label and product amounts
+  // so mixing the shown quantities never exceeds the 1.1 / 1.0 fl oz/gal card rates.
+  const gal = Math.floor((sqft / 1500) * 10 + 1e-9) / 10;
+  if (!(gal > 0)) return null;
   const est = dosageHints?.mosquitoAreaEstimated ? ' (Estimated)' : '';
   const suffix = `~${gal} gal · ${fmtSqft(sqft)}${est}`;
   if (/suspend\s*polyzone/i.test(name)) {
-    const amount = Math.floor(((sqft / 1500) * 1.1) * 10 + 1e-9) / 10;
+    const amount = Math.floor((gal * 1.1) * 10 + 1e-9) / 10;
     return amount > 0 ? { amount: String(amount), unit: 'fl_oz', label: suffix } : null;
   }
   if (/tekko\s*pro/i.test(name)) {
-    const amount = Math.floor(((sqft / 1500) * 1.0) * 10 + 1e-9) / 10;
+    const amount = Math.floor((gal * 1.0) * 10 + 1e-9) / 10;
     return amount > 0 ? { amount: String(amount), unit: 'fl_oz', label: suffix } : null;
   }
   return null;
@@ -106,13 +109,11 @@ function tickSuggestedDose(name, dosageHints) {
 function tickAutofillDose(name, dosageHints) {
   const sqft = Number(dosageHints?.lawnSqft);
   if (!(sqft > 0) || !/cross-?check\s*plus|tekko\s*pro/i.test(name)) return null;
-  // Floor to 0.1 fl oz from treated area directly (never rounding up to 0.5 gal on small lawns)
-  // so Crosscheck Plus / Tekko Pro never exceed 1.0 fl oz / 1,000 sq ft.
-  const amount = Math.floor(((sqft / 1000) * 1.0) * 10 + 1e-9) / 10;
-  if (!(amount > 0)) return null;
-  const gal = roundQuarter(sqft / 1000);
+  // Floor carrier volume & product amount together to 0.1 so displayed mix never exceeds 1.0 fl oz / gal.
+  const gal = Math.floor((sqft / 1000) * 10 + 1e-9) / 10;
+  if (!(gal > 0)) return null;
   const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
-  return { amount: String(amount), unit: 'fl_oz', label: `~${gal} gal · ${fmtSqft(sqft)}${est}` };
+  return { amount: String(gal), unit: 'fl_oz', label: `~${gal} gal · ${fmtSqft(sqft)}${est}` };
 }
 
 function fireAntDoseFor(row, { dosageHints, topchoiceYearly, propertySizedAutofill }) {
@@ -147,6 +148,9 @@ const taurusAtStandardRate = ({ spec, row }) => (
   !spec.isTaurus || row.rateInput == null || Math.abs(Number(row.rateInput) - 0.4) < 0.01
 );
 
+const LEGACY_TANK_UNITS = new Set(['', 'fl_oz', 'oz', 'tsp']);
+const isLegacyTankUnit = (row) => LEGACY_TANK_UNITS.has(String(row?.amountUnit || '').trim().toLowerCase());
+
 export function largeHomePestChip(rows, homeSqft) {
   const sqft = Number(homeSqft);
   if (!(sqft > 3500) || !Array.isArray(rows) || !rows.length) return null;
@@ -154,7 +158,7 @@ export function largeHomePestChip(rows, homeSqft) {
     const row = rows.find((candidate) => spec.match.test(String(candidate?.name || '').trim()));
     return row ? { spec, row } : null;
   });
-  if (matched.some((item) => !item || !item.row.active || !taurusAtStandardRate(item))) return null;
+  if (matched.some((item) => !item || !item.row.active || !isLegacyTankUnit(item.row) || !taurusAtStandardRate(item))) return null;
 
   const isScaled = matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - spec.six) < 0.01);
   const isBase = matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - spec.four) < 0.01);
@@ -267,6 +271,20 @@ function formatMixAmountForUnit(flOz, amountUnit) {
   return String(flOz);
 }
 
+function tierRatePatchFor(spec, tier) {
+  if (spec.isTaurus) {
+    return tier.gal === 4
+      ? { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false }
+      : { rateInput: '0.4', rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true };
+  }
+  if (spec.isCrosscheck) {
+    return tier.gal === 4
+      ? { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false }
+      : { rateInput: String(tier.crosscheckRate), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true };
+  }
+  return {};
+}
+
 export function pestTankPatchesForGallons(rows, gal) {
   const tier = PEST_TANK_TIERS.find((item) => item.gal === Number(gal));
   if (!tier || !Array.isArray(rows) || !rows.length) return {};
@@ -276,17 +294,11 @@ export function pestTankPatchesForGallons(rows, gal) {
     if (!row) continue;
     const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
     const totalAmount = formatMixAmountForUnit(tier[spec.key], amountUnit);
-    // CRITICAL EPA 53883-279 guard: 3/6/8-gal Taurus rows MUST stamp rateInput='0.4'
-    // WITH rateUnitOverride='fl_oz/gal' (0.03%) so 2.4 / 3.2 fl oz never misclassify
-    // as 0.06% double-strength (even on perimeter_spray where catalog fallback is bare 'oz'),
-    // AND ALWAYS write amountUnit alongside totalAmount so a previously selected 'gal'
-    // unit can never record 2.4 gal (128x overdose).
-    const taurusPatch = spec.isTaurus
-      ? (tier.gal === 4
-        ? { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false }
-        : { rateInput: '0.4', rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true })
-      : {};
-    patches[row.productId] = { totalAmount, amountUnit, ...taurusPatch };
+    // CRITICAL EPA 53883-279 & 10404-120 guard: 3/6/8-gal Taurus & Crosscheck rows stamp
+    // per-gallon rates WITH rateUnitOverride='fl_oz/gal' (so perimeter_spray never falls back
+    // to bare 'oz' or stale 4-gal 2.5 oz), AND ALWAYS write amountUnit alongside totalAmount
+    // so a previously selected 'gal' unit can never record a 128x overdose.
+    patches[row.productId] = { totalAmount, amountUnit, ...tierRatePatchFor(spec, tier) };
   }
   return patches;
 }

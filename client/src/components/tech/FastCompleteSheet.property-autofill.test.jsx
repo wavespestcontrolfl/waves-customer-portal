@@ -184,6 +184,44 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
       rate: 0.4,
       rateUnit: 'fl_oz/gal',
     });
+    const ccLine = submittedPayload.products.find((p) => p.productId === 'cc');
+    expect(ccLine).toMatchObject({
+      applicationMethod: 'perimeter_spray',
+      totalAmount: 3.75,
+      amountUnit: 'fl_oz',
+      rate: 0.625,
+      rateUnit: 'fl_oz/gal',
+    });
+    cleanup();
+
+    // Manually editing Taurus rate on perimeter_spray keeps the displayed fl_oz/gal unit (never silently converts to bare oz).
+    let editedPayload = null;
+    const editReq = vi.fn(async (path, opts) => {
+      if (path.endsWith('/complete')) {
+        editedPayload = JSON.parse(opts.body);
+        return { success: true, serviceRecordId: 'rec-perim-edit' };
+      }
+      return mockSheetRequest({
+        service: svc,
+        dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' },
+        taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
+      })(path, opts);
+    });
+    render(<FastCompleteSheet service={svc} request={editReq} onClose={() => {}} onCompleted={() => {}} />);
+    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · 6 gal · 3,200 sq ft');
+    fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '0.8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
+    fireEvent.click(screen.getByRole('button', { name: 'None' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    await screen.findByText(/Saved|Completed|re-service saved/i).catch(() => null);
+    expect(editedPayload.products.find((p) => p.productId === 'tau')).toMatchObject({
+      applicationMethod: 'perimeter_spray',
+      rate: 0.8,
+      rateUnit: 'fl_oz/gal',
+    });
   });
 
   test('General Pest with unknown home size defaults to 4 gal clearly labeled "Default · size unknown" and respects Taurus 4x/yr cap', async () => {
@@ -245,6 +283,34 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     fireEvent.change(screen.getByLabelText('Suspend Polyzone'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Tekko Pro IGR'), { target: { value: '' } });
     expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
+    cleanup();
+
+    // At 1,680 sq ft, displayed carrier volume (~1.1 gal) and product amounts (1.2 / 1.1 fl oz) stay strictly <= card rates.
+    render(
+      <FastCompleteSheet
+        service={svc}
+        request={mockSheetRequest({
+          service: svc,
+          lane: 'mosquito',
+          eligible: false,
+          defaultProducts: {
+            programKey: 'mosquito',
+            matchedVisit: { visit: 1, reason: 'matched' },
+            source: 'protocol_visit',
+            products: [
+              { id: 'poly', name: 'Suspend Polyzone', completionApplicationMethod: 'spot_treatment' },
+              { id: 'tekko', name: 'Tekko Pro IGR', completionApplicationMethod: 'spot_treatment' },
+            ],
+          },
+          dosageHints: { mosquitoAreaSqft: 1680, mosquitoAreaEstimated: false },
+        })}
+        onClose={() => {}}
+        onCompleted={() => {}}
+      />,
+    );
+    expect((await screen.findByLabelText('Suspend Polyzone')).value).toBe('1.2');
+    expect(screen.getByLabelText('Tekko Pro IGR').value).toBe('1.1');
+    expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Auto · ~1.1 gal · 1,680 sq ft');
   });
 
   test('Fire Ant TopChoice auto-fills ONLY when trailing 12-month EPA 432-1217 check is eligible, and fails closed when capped or unknown', async () => {

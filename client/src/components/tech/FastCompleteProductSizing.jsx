@@ -121,7 +121,7 @@ export function dosageCtxFor(ctx, stationServicedCount = 0) {
 }
 
 export function autoSizedRateUnit(row, typed, fallbackUnit) {
-  if (typed && row?.rateAutoSized && row?.rateUnitOverride && isSendableRateUnit(row.rateUnitOverride)) {
+  if (typed && row?.rateUnitOverride && isSendableRateUnit(row.rateUnitOverride)) {
     return row.rateUnitOverride;
   }
   return fallbackUnit;
@@ -131,7 +131,8 @@ export function mergeRowPatch(row, patch) {
   if (!patch) return row;
   if ('rateInput' in patch) {
     const autoSized = patch.rateAutoSized === true;
-    return { ...row, ...patch, rateAutoSized: autoSized, rateUnitOverride: autoSized ? (patch.rateUnitOverride ?? null) : null };
+    const nextUnit = 'rateUnitOverride' in patch ? patch.rateUnitOverride : (autoSized ? null : (row?.rateUnitOverride ?? null));
+    return { ...row, ...patch, rateAutoSized: autoSized, rateUnitOverride: nextUnit };
   }
   if (row?.rateAutoSized && ('totalAmount' in patch || 'amountUnit' in patch) && patch.rateAutoSized !== true) {
     return { ...row, ...patch, rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false };
@@ -141,7 +142,9 @@ export function mergeRowPatch(row, patch) {
 
 export function normalizeRowAmountPatch(row, patch, method) {
   if ('rateInput' in patch) {
-    return { ...patch, rateMethod: method, rateUnitOverride: null, rateAutoSized: false };
+    // Preserve the displayed rate unit (e.g. fl_oz/gal) when the tech edits the rate box;
+    // clear only the automatic sizing flag so manual edits are never silently converted to bare oz.
+    return { ...patch, rateMethod: method, rateUnitOverride: row?.rateUnitOverride ?? null, rateAutoSized: false };
   }
   if (row?.rateAutoSized && ('totalAmount' in patch || 'amountUnit' in patch)) {
     return { ...patch, rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false };

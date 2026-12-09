@@ -36,6 +36,8 @@ describe('topchoiceYearlyCount (EPA 432-1217 1x/12-month cap)', () => {
       visitId: 'v1',
       refDate: '2026-12-08',
     });
+    // Counts applications across sibling customer_properties rows sharing the same address_key (e.g. prior homeowner).
+    expect(knex.raw.mock.calls[0][0]).toContain('cp_sib.address_key = cp_cur.address_key');
   });
 
   test('returns eligible: false with lastAppliedDate when TopChoice was applied within trailing 12 months', async () => {

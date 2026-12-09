@@ -43,7 +43,33 @@ const LEDGER_SQL = `
       WHERE cur.id = pah.service_record_id AND cur.scheduled_service_id = CAST(:visitId AS uuid)
     )
     AND (
-      (CAST(:propertyId AS uuid) IS NOT NULL AND COALESCE(pah.property_id, ss.property_id) = CAST(:propertyId AS uuid))
+      (
+        CAST(:propertyId AS uuid) IS NOT NULL
+        AND COALESCE(pah.property_id, ss.property_id) IN (
+          SELECT CAST(:propertyId AS uuid)
+          UNION
+          SELECT cp_sib.id
+          FROM customer_properties cp_cur
+          JOIN customer_properties cp_sib
+            ON cp_sib.address_key = cp_cur.address_key
+          WHERE cp_cur.id = CAST(:propertyId AS uuid)
+            AND cp_cur.address_key IS NOT NULL
+            AND cp_cur.address_key <> ''
+        )
+      )
+      OR (
+        CAST(:propertyId AS uuid) IS NULL
+        AND COALESCE(pah.property_id, ss.property_id) IN (
+          SELECT cp_sib.id
+          FROM customer_properties cp_cur
+          JOIN customer_properties cp_sib
+            ON cp_sib.address_key = cp_cur.address_key
+          WHERE cp_cur.customer_id = :customerId
+            AND cp_cur.active IS NOT FALSE
+            AND cp_cur.address_key IS NOT NULL
+            AND cp_cur.address_key <> ''
+        )
+      )
       OR (pah.customer_id = :customerId
           AND (CAST(:propertyId AS uuid) IS NULL OR COALESCE(pah.property_id, ss.property_id) IS NULL))
     )
