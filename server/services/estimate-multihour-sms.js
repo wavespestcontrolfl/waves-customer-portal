@@ -46,33 +46,32 @@ async function resolveHoldEmailRecipients(estimate, customerId, deps, logger) {
 }
 function prefsAllowHoldEmail(prefs, hasPhone) { return Boolean(prefs.prefsKnown && prefs.confirmationOn && prefs.emailEnabled && (!hasPhone || prefs.channel === 'email' || prefs.channel === 'both')); }
 
+const isOpenOwnedEstimate = (est, ownerId) => Boolean(est && !est.archived_at && String(est.status || '').toLowerCase() === 'accepted' && (ownerId ? est.customer_id === ownerId : !est.customer_id));
 async function isHoldRecoveryStillOpen(conn, estimateId, customerId, deps) {
-  const est = typeof deps.loadEstimate === 'function'
-    ? await deps.loadEstimate(estimateId)
-    : await conn('estimates').where({ id: estimateId }).first('id', 'status', 'archived_at', 'customer_id', 'customer_email', 'estimate_data');
-  if (!est || est.archived_at || String(est.status || '').toLowerCase() !== 'accepted') return false;
-  if (customerId ? est.customer_id !== customerId : Boolean(est.customer_id)) return false;
-  const hasVisit = deps.hasLinkedCommittedVisit || require('./estimate-first-visit-request').hasLinkedCommittedVisit;
-  return !(await hasVisit(conn, est));
+  const est = typeof deps.loadEstimate === 'function' ? await deps.loadEstimate(estimateId) : await conn('estimates').where({ id: estimateId }).first('id', 'status', 'archived_at', 'customer_id', 'customer_email', 'estimate_data');
+  if (!isOpenOwnedEstimate(est, customerId)) return false;
+  return !(await (deps.hasLinkedCommittedVisit || require('./estimate-first-visit-request').hasLinkedCommittedVisit)(conn, est));
 }
 async function leadRecipientMatchesLiveEstimate(recipient, estimate, deps) {
   const conn = deps.db || require('../models/db');
   const liveEst = typeof deps.loadEstimate === 'function' ? await deps.loadEstimate(estimate?.id) : await conn('estimates').where({ id: estimate?.id }).first('customer_id', 'customer_email');
   return Boolean(liveEst && !liveEst.customer_id && String(liveEst.customer_email || '').trim().toLowerCase() === recipient.email.toLowerCase());
 }
-async function recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone = false, requireUnbooked = false, deps, logger }) {
+async function customerRecipientAllowedNow({ recipient, estimate, customerId, hasPhone, deps, logger }) {
+  const prefs = await resolveDeliveryPrefs(customerId, deps, logger);
+  if (!prefsAllowHoldEmail(prefs, hasPhone)) return false;
+  const live = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
+  const liveMatch = live.customer && live.recipients.find((r) => r.email.toLowerCase() === recipient.email.toLowerCase());
+  if (!liveMatch) return false;
+  return liveMatch.holder || Boolean(await (deps.contactPrefs || require('./contact-notification-prefs')).contactAddressStillAllowed(live.customer, liveMatch.email, 'appointment.confirmation'));
+}
+async function recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, requireUnbooked, deps, logger }) {
   try {
     const conn = deps.db || require('../models/db');
     if (requireUnbooked && !(await isHoldRecoveryStillOpen(conn, estimate?.id, customerId, deps))) return false;
     const lib = deps.emailLib || require('./email-template-library');
     if (await lib.activeSuppressionFor(HOLD_EMAIL_TEMPLATE_META, recipient.email, 'transactional_required')) return false;
-    if (!customerId) return await leadRecipientMatchesLiveEstimate(recipient, estimate, deps);
-    const prefs = await resolveDeliveryPrefs(customerId, deps, logger);
-    if (!prefsAllowHoldEmail(prefs, hasPhone)) return false;
-    const live = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
-    const liveMatch = live.customer && live.recipients.find((r) => r.email.toLowerCase() === recipient.email.toLowerCase());
-    if (!liveMatch) return false;
-    return liveMatch.holder ? true : Boolean(await (deps.contactPrefs || require('./contact-notification-prefs')).contactAddressStillAllowed(live.customer, liveMatch.email, 'appointment.confirmation'));
+    return customerId ? await customerRecipientAllowedNow({ recipient, estimate, customerId, hasPhone, deps, logger }) : await leadRecipientMatchesLiveEstimate(recipient, estimate, deps);
   } catch (err) { logger.warn(`[estimate-accept] multi-hour hold email check failed for estimate ${estimate?.id} (${safeErrCode(err)})`); return false; }
 }
 function holdEmailIdempotencyKey(estimateId, email) { return `estimate_multihour_hold:${estimateId}:${crypto.createHash('sha256').update(String(email).toLowerCase()).digest('hex').slice(0, 16)}`; }
@@ -109,7 +108,7 @@ function holdEmailFailure(mailer, err) {
   return { errCode: safeErrCode(err), status: definite ? 'failed' : 'queued', outcome: definite ? 'not_sent' : 'uncertain' };
 }
 const CLAIM_SHORT_CIRCUIT = Object.freeze({ already_sent: 'sent', queued: 'uncertain', skip: 'not_sent' });
-async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, requireUnbooked = false, estimate, subject, text, html, deps, logger }) {
+async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, requireUnbooked, estimate, subject, text, html, deps, logger }) {
   const idemKey = holdEmailIdempotencyKey(estimate.id, recipient.email);
   const sendAttemptToken = crypto.randomUUID(); const now = new Date(); const recipientType = customerId ? 'customer' : 'lead';
   const links = (await (deps.resolveEmailLinks || require('./email-lead-links').resolveEmailLinks)({ recipientType, recipientId: customerId || null, estimateId: estimate.id }, conn)) || {};
@@ -138,7 +137,7 @@ async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, has
     return outcome;
   }
 }
-async function sendHoldEmail({ estimate, customerId, hasPhone = false, requireUnbooked = false, serviceLabel, body, deps, logger }) {
+async function sendHoldEmail({ estimate, customerId, hasPhone, requireUnbooked, serviceLabel, body, deps, logger }) {
   const { recipients } = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
   if (!recipients.length) return { sent: false, skipped: 'no_email' };
   const mailer = deps.sendgrid || require('./sendgrid-mail');
@@ -218,17 +217,17 @@ async function sendMultiHourHoldSms(args) {
   if (!sent) await finalizeUnreachedHold({ smsAttempt, emailRes, triedEmail, estimate, customerId, deps, logger });
   return { sent, sms: smsAttempt.res, email: emailRes, skipped: sent ? undefined : (smsAttempt.res.skipped || emailRes.skipped), body };
 }
-async function loadRecoverableHoldEstimate(conn, audit, expectedCustomerId, deps = {}) {
-  const estimateId = (audit && audit.estimate_id) || (audit && audit.metadata && audit.metadata.estimate_id) || null;
+async function loadRecoverableHoldEstimate(conn, audit, expectedCustomerId, deps) {
+  const estimateId = audit?.estimate_id || audit?.metadata?.estimate_id || null;
   if (!estimateId) return { estimate: null, skipped: 'no_estimate' };
   const estimate = await conn('estimates').where({ id: estimateId }).first('id', 'status', 'archived_at', 'customer_id', 'customer_name', 'customer_email', 'service_interest', 'estimate_data');
   if (!estimate || estimate.archived_at || String(estimate.status || '').toLowerCase() !== 'accepted') return { estimate: null, skipped: 'estimate_not_accepted' };
   const ownerId = expectedCustomerId || audit?.customer_id || null;
-  if (ownerId ? estimate.customer_id !== ownerId : Boolean(estimate.customer_id)) return { estimate: null, skipped: 'owner_mismatch' };
+  if (!isOpenOwnedEstimate(estimate, ownerId)) return { estimate: null, skipped: 'owner_mismatch' };
   const hasVisit = deps.hasLinkedCommittedVisit || require('./estimate-first-visit-request').hasLinkedCommittedVisit;
   return (await hasVisit(conn, estimate)) ? { estimate: null, skipped: 'already_booked' } : { estimate, skipped: null, ownerId };
 }
-async function recoverBouncedHoldSms({ audit, customerId = null, logger = require('./logger'), deps = {} } = {}) {
+async function recoverBouncedHoldSms({ audit, customerId, logger = require('./logger'), deps = {} } = {}) {
   const conn = deps.db || require('../models/db');
   const { estimate, skipped, ownerId } = await loadRecoverableHoldEstimate(conn, audit, customerId, deps);
   if (!estimate) return { recovered: false, skipped };
