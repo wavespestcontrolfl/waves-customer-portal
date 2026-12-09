@@ -199,7 +199,7 @@ async function bookedVisitRows(database, { serviceKeys, skip, restrict }) {
     if (skip.length) query.whereNotIn('s.id', skip);
     return restrict(query);
   };
-  const columns = (prefix) => [`${prefix}.service_key_snapshot as service_key`, 's.scheduled_date', 's.source_estimate_id'];
+  const columns = (prefix) => [`${prefix}.service_key_snapshot as service_key`, 's.scheduled_date', 's.source_estimate_id', 's.service_address_line1', 's.service_address_line2', 's.service_address_city', 's.service_address_state', 's.service_address_zip'];
   const [own, rows] = await Promise.all([
     live(database('scheduled_services as s').whereIn('s.service_key_snapshot', serviceKeys)).select(...columns('s')),
     live(database('scheduled_service_addons as a').join('scheduled_services as s', 's.id', 'a.scheduled_service_id').whereIn('a.service_key_snapshot', serviceKeys)).select(...columns('a')),
@@ -214,13 +214,15 @@ const ofAnotherCustomer = (query, customerId) => {
   return query;
 };
 
-// Visits of other customers with no property id of their own, placed by the address of the estimate they were booked from.
+const visitStampedAddress = (r) => [r.service_address_line1, r.service_address_line2, r.service_address_city, r.service_address_state, r.service_address_zip].filter(Boolean).join(', ');
+// Visits of other customers with no property id of their own, placed by their source estimate's address or stamped service address.
 async function unplacedVisitsAtPlace(database, base, place, customerId) {
-  const rows = await bookedVisitRows(database, { ...base, restrict: (query) => ofAnotherCustomer(query, customerId).whereNull('s.property_id').whereNotNull('s.source_estimate_id') });
+  const rows = await bookedVisitRows(database, { ...base, restrict: (query) => ofAnotherCustomer(query, customerId).whereNull('s.property_id') });
   if (!rows.length) return [];
-  const estimates = await database('estimates').whereIn('id', [...new Set(rows.map((row) => row.source_estimate_id))]).select('id', 'address');
+  const estIds = [...new Set(rows.map((row) => row.source_estimate_id).filter(Boolean))];
+  const estimates = estIds.length ? await database('estimates').whereIn('id', estIds).select('id', 'address') : [];
   const here = new Set(estimates.filter((row) => addressIsAtPlace(row.address, place)).map((row) => String(row.id)));
-  return rows.filter((row) => here.has(String(row.source_estimate_id)));
+  return rows.filter((row) => (row.source_estimate_id && here.has(String(row.source_estimate_id))) || addressIsAtPlace(visitStampedAddress(row), place));
 }
 
 // Add-on visits already booked and not done: the known customer's at the treated property (a visit with no property id counts),

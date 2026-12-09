@@ -3402,6 +3402,9 @@ async function assertNotSelfBookingOutdoorHeld({ slotDateStr, slotStart, slotEnd
   }
 }
 
+const SELF_BOOKING_RETRYABLE_TX_CODES = new Set(['SLOT_TAKEN', 'ALREADY_BOOKED', 'SLOT_UNAVAILABLE', 'SELF_SERVE_NOTICE', 'LOCATION_CHANGED_RETRY', 'CUSTOMER_CHANGED_RETRY', 'ADDRESS_UNVERIFIED', 'ESTABLISHED_CUSTOMER_SIGN_IN', 'ESTIMATE_CHANGED', 'COMMIT_GUARD_REFUSED']);
+const isSelfBookingRetryableTxError = (code) => SELF_BOOKING_RETRYABLE_TX_CODES.has(code) || SERVICE_BOOKING_POLICY.POLICY_REFUSAL_CODES.has(code);
+
 async function createSelfBooking(payload = {}) {
     const {
       estimate_id, estimate_share_token, pricing_estimate_id, estimate_token, customer_id, lead_id,
@@ -5407,7 +5410,7 @@ async function createSelfBooking(payload = {}) {
       const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
         customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
       });
-      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS, customerId: custId, propertyId: selfBookingPropertyAnchor, sourceEstimateId, address: bookingLocationStamp?.service_address_line1 || new_customer?.address_line1 || '', phone: new_customer?.phone || '', date: slotDateStr });
+      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS, customerId: custId, propertyId: selfBookingPropertyAnchor, sourceEstimateId, address: bookingLocationStamp?.service_address_line1 || new_customer?.address_line1 || '', addressStamp: bookingLocationStamp, phone: new_customer?.phone || '', date: slotDateStr });
       const [scheduledRow] = await trx('scheduled_services').insert({
         ...selfBookingCatalogLink,
         // A geocoded fallback has no customer pin to inherit. Persist the
@@ -5608,7 +5611,7 @@ async function createSelfBooking(payload = {}) {
       // customer's CURRENT address" outcome the consultation page's
       // sendBookingFailure answers the same way it answers a slot race
       // (409, refreshed availability), never the global error handler.
-      if (txErr.code === 'SLOT_TAKEN' || txErr.code === 'ALREADY_BOOKED' || txErr.code === 'SLOT_UNAVAILABLE' || txErr.code === 'SELF_SERVE_NOTICE' || txErr.code === 'LOCATION_CHANGED_RETRY' || txErr.code === 'CUSTOMER_CHANGED_RETRY' || txErr.code === 'ADDRESS_UNVERIFIED' || txErr.code === 'ESTABLISHED_CUSTOMER_SIGN_IN' || txErr.code === 'ESTIMATE_CHANGED' || txErr.code === 'COMMIT_GUARD_REFUSED') {
+      if (txErr.code === 'SLOT_TAKEN' || txErr.code === 'ALREADY_BOOKED' || txErr.code === 'SLOT_UNAVAILABLE' || txErr.code === 'LOCATION_CHANGED_RETRY' || txErr.code === 'CUSTOMER_CHANGED_RETRY' || isSelfBookingRetryableTxError(txErr.code)) {
         if (txErr.code === 'ESTABLISHED_CUSTOMER_SIGN_IN') {
           // No message may follow this refusal: retire the recovery intent the
           // wizard's capture-intent staged for this contact.

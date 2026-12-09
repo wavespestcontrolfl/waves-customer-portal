@@ -178,6 +178,15 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     expect(bookingServiceFor('Fire Ant Yard Treatment')).toEqual({ id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' });
     expect(bookingServiceFor('Web Sweep Service')).toEqual({ id: 'area_addon_web_sweep', label: 'Web Sweep Service' });
     expect(bookingServiceFor('WDO Inspection Service')).toEqual({ id: 'wdo_inspection', label: 'WDO Inspection Service' });
+    // Trusted flea_package pricer line (serviceKey: 'flea') maps to flea_tick so 48h prep + 2nd visit stay enforced.
+    expect(bookingServiceFor('Flea Elimination Package', { service: 'flea_package', serviceKey: 'flea', label: 'Flea Elimination Package' }))
+      .toEqual({ id: 'flea_tick', label: 'Flea & Tick Treatment Service' });
+    // Shared office-only predicate blocks short 1-room chemical bed bug and lawn renovations too.
+    const policyMod = require('../services/scheduling/service-booking-policy');
+    expect(policyMod.hasOfficeOnlyWizardQuote([{ service: 'bed_bug', label: 'Bed Bug Chemical Treatment' }], 'Bed Bug Treatment')).toBe(true);
+    expect(policyMod.POLICY_REFUSAL_CODES.has('PREP_LEAD_TIME')).toBe(true);
+    expect(policyMod.POLICY_REFUSAL_CODES.has('SERVICE_NOT_BOOKABLE')).toBe(true);
+    expect(policyMod.POLICY_REFUSAL_CODES.has('AREA_ADDON_YEARLY_LIMIT_REACHED')).toBe(true);
   });
 
   test('single vehicle_german_roach passes policy, fire-ant composites are blocked, honey_bee_removal stays office-only, and fire-ant yearly limit runs on self-book confirm', async () => {
@@ -271,6 +280,36 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
       address: '456 Palm Way',
     }));
     estLimitSpy.mockRestore();
+
+    // Direct /book fire-ant visit with no propertyId/sourceEstimateId loads customer address, stamps visit columns, and refuses untrackable visits.
+    const directLimitSpy = jest.spyOn(areaLimits, 'assertSelfBookingAddOnLimits').mockResolvedValueOnce(undefined);
+    const directDb = jest.fn((table) => ({
+      where: jest.fn(() => ({
+        first: table === 'customers'
+          ? jest.fn(async () => ({ address_line1: '789 Gulf Blvd', address_line2: null, city: 'Sarasota', state: 'FL', zip: '34236' }))
+          : jest.fn(async () => ({ id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
+      })),
+    }));
+    directDb.schema = { hasColumn: jest.fn(async () => true) };
+    const directResult = await policy.resolveSelfBookingCatalogLink(directDb, {
+      callbackVisit: null, serviceKey: 'area_addon_fire_ant_yard', catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
+      customerId: '11111111-1111-4111-8111-111111111111', propertyId: null, sourceEstimateId: null, address: '', date: '2026-07-15',
+    });
+    expect(directResult).toMatchObject({ service_id: 'svc-fa', service_key_snapshot: 'area_addon_fire_ant_yard', service_address_line1: '789 Gulf Blvd', service_address_zip: '34236' });
+    expect(directLimitSpy).toHaveBeenCalledWith(directDb, expect.objectContaining({ address: '789 Gulf Blvd, Sarasota, FL, 34236' }));
+    directLimitSpy.mockRestore();
+    const blankAddrDb = jest.fn((table) => ({
+      where: jest.fn(() => ({
+        first: table === 'customers'
+          ? jest.fn(async () => ({ address_line1: null }))
+          : jest.fn(async () => ({ id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
+      })),
+    }));
+    blankAddrDb.schema = { hasColumn: jest.fn(async () => true) };
+    await expect(policy.resolveSelfBookingCatalogLink(blankAddrDb, {
+      callbackVisit: null, serviceKey: 'area_addon_fire_ant_yard', catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
+      customerId: '11111111-1111-4111-8111-111111111111', propertyId: null, sourceEstimateId: null, address: '', date: '2026-07-15',
+    })).rejects.toMatchObject({ statusCode: 409, code: 'AREA_ADDON_HISTORY_UNAVAILABLE' });
 
     // wizardDraftSelfServeBookable refuses honey bee and dethatching wizard drafts on handoff redemption.
     const { wizardDraftSelfServeBookable } = require('../services/booking-pay-at-visit');

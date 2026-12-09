@@ -85,6 +85,7 @@ const UNLOCKED_FUNNEL_CATEGORIES = Object.freeze(Object.fromEntries(UNLOCKED_SHO
 const UNLOCKED_FUNNEL_LABELS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k, , , l]) => [k, l])));
 const UNLOCKED_FUNNEL_ALIASES = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.flatMap(([k, , , l, extra]) => [[l.toLowerCase(), k], ...extra.map((a) => [a, k])])));
 const opConflictError = (code, message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true, code });
+const POLICY_REFUSAL_CODES = new Set(['OUT_OF_SEASON', 'ATTIC_MORNING_ONLY', 'PREP_LEAD_TIME', 'OFFICE_CONFIRM_ONLY', 'PACKAGE_COMBO_UNSUPPORTED', 'MULTI_HOUR_OFFICE_ONLY', 'SERVICE_NOT_BOOKABLE', 'AREA_ADDON_YEARLY_LIMIT_REACHED', 'AREA_ADDON_HISTORY_UNAVAILABLE']);
 const NOT_BOOKABLE_MSG = 'This service is not currently available for online booking — call (941) 297-5749 and our team can schedule it.';
 const splitFunnelKeys = (serviceKey) => String(serviceKey || '').split('+').map((k) => k.trim().toLowerCase()).filter(Boolean);
 const queryCatalogServiceRow = (conn, catalogKey) => conn('services').where({ service_key: catalogKey }).first('id', 'service_key', 'is_active', 'is_archived', 'booking_enabled');
@@ -101,21 +102,36 @@ async function isSelfBookingCatalogBookable(conn, { serviceKey, catalogKeys = UN
   for (const key of keys) if (!(await checkCatalogKeyStatus(conn, key, catalogKeys)).ok) return false;
   return true;
 }
-const hasServiceKeySnapshotCol = async (trx) => { try { return typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false; } catch { return false; } };
-async function resolveLimitPlace(trx, { keys, propertyId, sourceEstimateId, address }) {
-  if (propertyId || !sourceEstimateId || !keys.includes('area_addon_fire_ant_yard')) return { propertyId, address };
-  const est = await require('../../utils/savepoint-read').failSoftRead(trx, (q) => q('estimates').where({ id: sourceEstimateId }).first('property_id', 'address'), null);
-  return { propertyId: est?.property_id || null, address: address || est?.address || '' };
+const hasVisitCol = async (trx, col) => { try { return typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', col) : false; } catch { return false; } };
+const stampToAddress = (s) => [s?.service_address_line1, s?.service_address_line2, s?.service_address_city, s?.service_address_state, s?.service_address_zip].filter(Boolean).join(', ');
+const customerRowToStamp = (c) => (c?.address_line1 ? { service_address_line1: c.address_line1, service_address_line2: c.address_line2 || null, service_address_city: c.city || null, service_address_state: c.state || null, service_address_zip: c.zip || null } : {});
+const loadEstimateLimitPlace = async (trx, propertyId, id) => (propertyId || !id ? {} : (await require('../../utils/savepoint-read').failSoftRead(trx, (q) => q('estimates').where({ id }).first('property_id', 'address'), null)) || {});
+async function loadCustomerLimitPlace(trx, customerId) {
+  if (!customerId) return { addr: '', visitStamp: {} };
+  const c = await require('../../utils/savepoint-read').failSoftRead(trx, (q) => q('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'state', 'zip'), null);
+  const raw = customerRowToStamp(c);
+  const canStamp = Boolean(raw.service_address_line1) && (await hasVisitCol(trx, 'service_address_line1'));
+  return { addr: stampToAddress(raw), visitStamp: canStamp ? raw : {} };
 }
-async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys, customerId, propertyId, sourceEstimateId, address, phone, date }) {
+async function resolveLimitPlace(trx, { keys, customerId, propertyId, sourceEstimateId, address, addressStamp }) {
+  if (!keys.includes('area_addon_fire_ant_yard')) return { propertyId, address, visitStamp: {} };
+  const est = await loadEstimateLimitPlace(trx, propertyId, sourceEstimateId);
+  const pid = propertyId || est.property_id || null;
+  const stamped = stampToAddress(addressStamp);
+  const fallback = !pid && !sourceEstimateId && !stamped ? await loadCustomerLimitPlace(trx, customerId) : { addr: '', visitStamp: {} };
+  const addr = [stamped, fallback.addr, est.address, String(address || '').trim()].find(Boolean) || '';
+  if (!pid && !sourceEstimateId && !addr) throw opConflictError('AREA_ADDON_HISTORY_UNAVAILABLE', 'We could not confirm the treatment address for this yard treatment. Please contact our office and we will finish booking.');
+  return { propertyId: pid, address: addr, visitStamp: fallback.visitStamp };
+}
+async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys, customerId, propertyId, sourceEstimateId, address, addressStamp, phone, date }) {
   if (callbackVisit || !serviceKey) return {};
   const keys = splitFunnelKeys(serviceKey);
   if (keys.length > 1 && hasUnsupportedPackageCombo(keys, keys.length)) throw opConflictError('PACKAGE_COMBO_UNSUPPORTED', PACKAGE_COMBO_MSG);
   const status = keys.length > 1 ? { ok: await isSelfBookingCatalogBookable(trx, { serviceKey, catalogKeys }), row: null } : await checkCatalogKeyStatus(trx, keys[0], catalogKeys);
   if (!status.ok) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
-  const place = await resolveLimitPlace(trx, { keys, propertyId, sourceEstimateId, address });
-  await require('../area-addon-limits').assertSelfBookingAddOnLimits(trx, { keys, customerId, ...place, phone, appliedOn: date });
-  return status.row?.id ? { service_id: status.row.id, ...((await hasServiceKeySnapshotCol(trx)) ? { service_key_snapshot: status.row.service_key } : {}) } : {};
+  const place = await resolveLimitPlace(trx, { keys, customerId, propertyId, sourceEstimateId, address, addressStamp });
+  await require('../area-addon-limits').assertSelfBookingAddOnLimits(trx, { keys, customerId, propertyId: place.propertyId, address: place.address, phone, appliedOn: date });
+  return { ...place.visitStamp, ...(status.row?.id ? { service_id: status.row.id, ...((await hasVisitCol(trx, 'service_key_snapshot')) ? { service_key_snapshot: status.row.service_key } : {}) } : {}) };
 }
 function assertSelfBookingPolicy({ callbackVisit, keys = [], resolvedServiceType = '', date, startTime, duration }) {
   if (callbackVisit) return;
@@ -123,7 +139,7 @@ function assertSelfBookingPolicy({ callbackVisit, keys = [], resolvedServiceType
   if (!verdict.ok) throw opConflictError(verdict.code || 'SLOT_UNAVAILABLE', verdict.reason || 'That time slot is not available for this service.');
 }
 module.exports = {
-  SELF_BOOK_MAX_MINUTES, SERVICE_SEASON_WINDOWS, ATTIC_HEAT_SERVICE_KEYS, ATTIC_LATEST_START_MINUTES, SERVICE_PREP_LEAD_HOURS,
+  SELF_BOOK_MAX_MINUTES, SERVICE_SEASON_WINDOWS, ATTIC_HEAT_SERVICE_KEYS, ATTIC_LATEST_START_MINUTES, SERVICE_PREP_LEAD_HOURS, POLICY_REFUSAL_CODES,
   PACKAGE_FOLLOWUP_FUNNEL_KEYS, UNLOCKED_FUNNEL_CATALOG_KEYS, UNLOCKED_FUNNEL_DURATIONS, UNLOCKED_FUNNEL_CATEGORIES, UNLOCKED_FUNNEL_LABELS, UNLOCKED_FUNNEL_ALIASES,
   normalizePolicyKeys, checkServiceSeason, violatesAtticMorningRule, requiredPrepLeadMinutes, violatesPrepLeadTime, hasOfficeOnlyWizardQuote,
   evaluateBookingSlotPolicy, filterSlotsByServicePolicy, isSelfBookingCatalogBookable, resolveSelfBookingCatalogLink, assertSelfBookingPolicy,

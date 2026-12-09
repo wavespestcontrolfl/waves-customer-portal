@@ -1094,7 +1094,7 @@ const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze({
   vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
   ...Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
 });
-const itemCatalogKey = (item) => (typeof item === 'string' ? item : (item?.catalogServiceKey || item?.serviceKey || item?.service_key || ''));
+const itemCatalogKey = (item) => (typeof item === 'string' ? item : (item?.catalogServiceKey || (item?.service === 'flea_package' ? 'flea_tick' : '') || item?.serviceKey || item?.service_key || ''));
 function bookingServiceFor(name, itemOrCatalogKey = null) {
   const src = Array.isArray(itemOrCatalogKey) ? itemOrCatalogKey[0] : itemOrCatalogKey;
   const key = String(itemCatalogKey(src)).trim().toLowerCase();
@@ -1102,19 +1102,22 @@ function bookingServiceFor(name, itemOrCatalogKey = null) {
   const hit = BOOKING_SERVICE_RULES.find(([re]) => re.test(String(name || '').toLowerCase()));
   return hit ? { ...hit[1] } : { id: 'pest_control', label: 'Pest Control' };
 }
+const knownCatalogKey = (k) => (k && BOOKING_SERVICE_BY_CATALOG_KEY[String(k).trim().toLowerCase()] ? k : null);
+const lineCatalogKeyFor = (lines, svc) => {
+  const hit = lines.find((l) => (!svc || l?.service === svc) && knownCatalogKey(itemCatalogKey(l)));
+  return hit ? itemCatalogKey(hit) : null;
+};
 const recoveredCatalogKey = (estData, itemOrList) => {
   const src = Array.isArray(itemOrList) ? itemOrList[0] : itemOrList;
   const direct = itemCatalogKey(src);
-  if (direct) return direct;
+  if (knownCatalogKey(direct)) return direct;
   const lines = [estData?.engineResult?.lineItems, estData?.lineItems].filter(Array.isArray).flat();
-  const match = lines.find((l) => l?.catalogServiceKey && (!src?.service || l.service === src.service));
-  return match?.catalogServiceKey || estData?.inputs?.pestInitialRoach?.catalogServiceKey || itemOrList;
+  return lineCatalogKeyFor(lines, src?.service) || estData?.inputs?.pestInitialRoach?.catalogServiceKey || direct || itemOrList;
 };
-const isHoneyBeeItem = (i) => Boolean(i && (String(i.species || '').toUpperCase() === 'HONEY_BEE' || /honey\s*bee/i.test(`${i.name || ''} ${i.label || ''} ${i.service || ''} ${i.catalogServiceKey || ''}`)));
 async function isOneTimeFunnelKeyBookable(serviceId, ctx = {}) {
-  const items = [Array.isArray(ctx.itemOrList) ? ctx.itemOrList : [ctx.itemOrList], ctx.estData?.engineResult?.lineItems, ctx.estData?.lineItems].flat();
-  if (/honey\s*bee/i.test(`${ctx.label || ''} ${ctx.estimate?.service_interest || ''}`) || items.some(isHoneyBeeItem)) return false;
   const policy = require('../services/scheduling/service-booking-policy');
+  const items = [Array.isArray(ctx.itemOrList) ? ctx.itemOrList : [ctx.itemOrList], ctx.estData?.engineResult?.lineItems, ctx.estData?.lineItems].flat();
+  if (policy.hasOfficeOnlyWizardQuote(items, `${ctx.label || ''} ${ctx.estimate?.service_interest || ''}`)) return false;
   const catalogKeys = { bora_care: 'bora_care', ...policy.UNLOCKED_FUNNEL_CATALOG_KEYS };
   return !catalogKeys[serviceId] || policy.isSelfBookingCatalogBookable(db, { serviceKey: serviceId, catalogKeys });
 }

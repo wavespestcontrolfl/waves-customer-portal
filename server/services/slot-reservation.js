@@ -1197,14 +1197,16 @@ async function moveMakeRoomStops(client, { row, estimate, serviceProfile, effect
 // Seasonal (Feb–Oct) redemption & commit guard: the slot list is season-filtered
 // for a seasonal mosquito selection, but the offer HMAC does not bind the
 // frequency (and /accept can post seasonal9 on a reservation made under
-function assertServiceBookingPolicy(serviceProfile, date, startTime = null, slotId = null, { enforcePrepLead = false } = {}) {
+const createdAtOrNow = (row) => (row?.created_at ? new Date(row.created_at) : new Date());
+
+function assertServiceBookingPolicy(serviceProfile, date, startTime = null, slotId = null, { enforcePrepLead = false, now = new Date() } = {}) {
   if (!serviceProfile || !date) return;
   const list = Array.isArray(serviceProfile.services) ? serviceProfile.services : [];
   const serviceKeys = list.map((s) => s && (s.catalogServiceKey || s.engineKey || s.service)).filter(Boolean);
   const serviceLabels = [serviceProfile.serviceLabel, ...list.map((s) => s && (s.label || s.name))].filter(Boolean);
   if (!serviceKeys.length && !serviceLabels.length) return;
   const verdict = require('./scheduling/service-booking-policy').evaluateBookingSlotPolicy({
-    serviceKeys, serviceLabels, date, startTime, enforcePrepLead, now: new Date(),
+    serviceKeys, serviceLabels, date, startTime, enforcePrepLead, now,
   });
   if (verdict.ok) return;
   const err = new Error(verdict.reason);
@@ -1217,7 +1219,7 @@ function assertServiceBookingPolicy(serviceProfile, date, startTime = null, slot
 // Both reserveSlot and commitReservation call this so a prohibited
 // Nov–Jan visit never reserves or commits under a seasonal program,
 // and lawn-renovation season, May–Oct attic morning, and prep-lead rules match.
-function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null, { startTime = null, enforcePrepLead = false } = {}) {
+function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null, { startTime = null, enforcePrepLead = false, now = new Date() } = {}) {
   const seasonalSelection = !!serviceProfile
     && typeof estimateSlotAvailability.seasonalSelectionProfile === 'function'
     && estimateSlotAvailability.seasonalSelectionProfile(serviceProfile);
@@ -1229,7 +1231,7 @@ function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null, { 
     if (slotId != null) err.slotId = slotId;
     throw err;
   }
-  assertServiceBookingPolicy(serviceProfile, date, startTime, slotId, { enforcePrepLead });
+  assertServiceBookingPolicy(serviceProfile, date, startTime, slotId, { enforcePrepLead, now });
   return seasonalSelection;
 }
 
@@ -2546,7 +2548,7 @@ async function commitReservation({
     }
     const scheduledDate = dateOnly(row.scheduled_date);
     const windowStart = row.window_start;
-    assertSeasonalSelectionInSeason(serviceProfile, scheduledDate, null, { startTime: windowStart, enforcePrepLead: false });
+    assertSeasonalSelectionInSeason(serviceProfile, scheduledDate, null, { startTime: windowStart, enforcePrepLead: true, now: createdAtOrNow(row) });
     const windowEnd = effectiveDurationMinutes && scheduledDate && windowStart
       ? addMinutesToTime(windowStart, effectiveDurationMinutes)
       : null;
