@@ -300,11 +300,18 @@ describe('what /data tells the page', () => {
       return trx;
     };
 
-    const row = { id: 'est-mh-only', customer_id: 'cust-1', estimate_data: { scheduled_service_id: 'svc-linked-1' } };
+    const validUuid = '11111111-1111-4111-8111-111111111111';
+    const row = { id: 'est-mh-only', customer_id: 'cust-1', estimate_data: { scheduled_service_id: validUuid } };
     expect(await _test.hasLinkedCommittedVisit(makeTrx(null), row)).toBe(false);
-    expect(await _test.hasLinkedCommittedVisit(makeTrx({ id: 'svc-linked-1' }), row)).toBe(true);
+    expect(await _test.hasLinkedCommittedVisit(makeTrx({ id: validUuid }), row)).toBe(true);
     expect(seenWheres.some(([col, val]) => col === 'ss.source_estimate_id' && val === 'est-mh-only')).toBe(true);
-    expect(seenWheres.some(([col, val]) => col === 'ss.id' && val === 'svc-linked-1')).toBe(true);
+    expect(seenWheres.some(([col, val]) => col === 'ss.id' && val === validUuid)).toBe(true);
     expect(seenWheres.some(([col]) => String(col || '').includes('customer_id'))).toBe(false);
+
+    // Malformed non-UUID scheduled_service_id is skipped cleanly instead of causing a Postgres UUID cast error.
+    seenWheres.length = 0;
+    expect(await _test.hasLinkedCommittedVisit(makeTrx(null), { id: 'est-mh-bad', estimate_data: { scheduled_service_id: 'not-a-uuid' } })).toBe(false);
+    expect(seenWheres.some(([col]) => col === 'ss.id')).toBe(false);
+    expect(seenWheres.some(([col, val]) => col === 'ss.source_estimate_id' && val === 'est-mh-bad')).toBe(true);
   });
 });

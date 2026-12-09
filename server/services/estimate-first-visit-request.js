@@ -112,19 +112,19 @@ async function refreshAcceptedRequestBell(trx, key, row) {
     .where({ recipient_type: 'admin' }).whereNull('done_at')
     .whereRaw("metadata->>'dedupeKey' = ?", [key])
     .whereRaw("metadata->>'acceptedRefreshed' IS DISTINCT FROM 'true'")
-    .first('id', 'detail', 'metadata');
+    .forUpdate().first('id', 'detail', 'metadata');
   if (!open) return;
-  const { meta, when, note } = extractBellRequestContext(open);
+  const { when, note } = extractBellRequestContext(open);
   const detail = [
     `${row.customer_name || 'The customer'} approved this multi-hour estimate and still needs a dedicated block scheduled.`,
     `Preferred days and time: ${when}.`,
     note ? `Their note: “${note}”` : null,
     `Estimate: /admin/estimates?estimateId=${row.id}`,
   ].filter(Boolean).join('\n');
-  await trx('notifications').where({ id: open.id }).update({
+  await trx('notifications').where({ id: open.id }).whereNull('done_at').update({
     body: `Estimate approved; prefers ${when}. Call to schedule their multi-hour block.`,
     detail,
-    metadata: JSON.stringify({ ...meta, acceptedRefreshed: true }),
+    metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ acceptedRefreshed: true })]),
   });
 }
 
@@ -151,7 +151,8 @@ function settledReason(row, now, { hasLiveVisit = false } = {}) {
 
 async function hasLinkedCommittedVisit(trx, row) {
   if (!row?.id) return false;
-  const linkedSvcId = parseEstData(row.estimate_data)?.scheduled_service_id || null;
+  const rawLinked = parseEstData(row.estimate_data)?.scheduled_service_id;
+  const linkedSvcId = typeof rawLinked === 'string' && UUID_RE.test(rawLinked.trim()) ? rawLinked.trim() : null;
   const { excludeAssessmentBookings } = require('./assessment-booking');
   const q = excludeAssessmentBookings(
     trx('scheduled_services as ss').leftJoin('services as sv', 'sv.id', 'ss.service_id')
@@ -166,35 +167,50 @@ async function hasLinkedCommittedVisit(trx, row) {
   return Boolean(await q.first('ss.id'));
 }
 
-// Close the open request bell once its estimate is no longer open.
+async function settleKeyPrefix(conn, episodes, prefix, now, evalRow, onKeys) {
+  const keys = await episodes.openAdminAlertKeys(conn, prefix);
+  if (onKeys) onKeys(keys.length);
+  let closedCount = 0;
+  for (const key of keys) {
+    const id = key.slice(prefix.length);
+    if (!UUID_RE.test(id)) continue;
+    const closed = await conn.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${key}`]);
+      const why = await evalRow(trx, key, id);
+      if (!why) return 0;
+      return Number(await episodes.closeAdminAlertKeys(trx, [key], why, { now, resolution: `${why.charAt(0).toUpperCase()}${why.slice(1)}` })) || 0;
+    });
+    if (closed > 0) closedCount += 1;
+  }
+  return closedCount;
+}
+
+// Close open preferred-day and multi-hour-unreachable bells once settled.
 async function closeSettledRequestBells({ now = new Date(), conn = require('../models/db') } = {}) {
   const result = { ran: false, open: 0, closed: 0 };
   try {
     if (!require('../config/feature-gates').alertEpisodesLive()) return result;
     result.ran = true;
     const episodes = require('./admin-alert-episodes');
-    const keys = await episodes.openAdminAlertKeys(conn, KEY_PREFIX);
-    result.open = keys.length;
-    for (const key of keys) {
-      const id = key.slice(KEY_PREFIX.length);
-      if (!UUID_RE.test(id)) continue;
-      const closed = await conn.transaction(async (trx) => {
-        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${key}`]);
-        const estRow = await trx('estimates').where({ id }).first(
-          'id', 'status', 'archived_at', 'expires_at', 'customer_id', 'customer_name', 'accepted_at', 'created_at',
-          'estimate_data', 'pricing_authority', 'show_one_time_option', 'accepted_service_mode', 'monthly_total', 'annual_total',
-        );
-        const isAccepted = String(estRow?.status || '').toLowerCase() === 'accepted';
-        const hasLiveVisit = isAccepted && estRow ? await hasLinkedCommittedVisit(trx, estRow) : false;
-        const why = settledReason(estRow, now, { hasLiveVisit });
-        if (!why) {
-          if (isAccepted && estRow) await refreshAcceptedRequestBell(trx, key, estRow);
-          return 0;
-        }
-        return Number(await episodes.closeAdminAlertKeys(trx, [key], why, { now, resolution: `${why.charAt(0).toUpperCase()}${why.slice(1)}` })) || 0;
-      });
-      if (closed > 0) result.closed += 1;
-    }
+    result.closed += await settleKeyPrefix(conn, episodes, KEY_PREFIX, now, async (trx, key, id) => {
+      const estRow = await trx('estimates').where({ id }).first(
+        'id', 'status', 'archived_at', 'expires_at', 'customer_id', 'customer_name', 'accepted_at', 'created_at',
+        'estimate_data', 'pricing_authority', 'show_one_time_option', 'accepted_service_mode', 'monthly_total', 'annual_total',
+      );
+      const isAccepted = String(estRow?.status || '').toLowerCase() === 'accepted';
+      const hasLiveVisit = isAccepted && estRow ? await hasLinkedCommittedVisit(trx, estRow) : false;
+      const why = settledReason(estRow, now, { hasLiveVisit });
+      if (!why && isAccepted && estRow) await refreshAcceptedRequestBell(trx, key, estRow);
+      return why;
+    }, (n) => { result.open = n; });
+    result.closed += await settleKeyPrefix(conn, episodes, 'multihour-hold-unreachable:', now, async (trx, _key, id) => {
+      const estRow = await trx('estimates').where({ id }).first('id', 'status', 'archived_at', 'estimate_data');
+      const st = String(estRow?.status || '').toLowerCase();
+      if (!estRow) return 'estimate gone';
+      if (estRow.archived_at) return 'estimate archived';
+      if (st !== 'accepted') return `estimate ${st || 'closed'}`;
+      return (await hasLinkedCommittedVisit(trx, estRow)) ? 'visit booked' : null;
+    });
     return result;
   } catch (err) {
     require('./logger').warn(`[estimate-first-visit-request] settle pass failed: ${String(err?.code || err?.name || 'error').slice(0, 40)}`);

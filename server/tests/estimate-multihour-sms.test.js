@@ -313,7 +313,11 @@ describe('sendMultiHourHoldSms', () => {
       deps: makePrefsDeps('sms', { raiseAdminAlert }),
     })).rejects.toThrow(/customer SMS blocked: OPTED_OUT/);
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
-    expect(raiseAdminAlert.mock.calls[0][1]).toMatchObject({ promise: true, area: 'Estimates', doneWhen: 'visit_booked' });
+    expect(raiseAdminAlert.mock.calls[0][1]).toMatchObject({ promise: true, area: 'Estimates', doneWhen: 'multihour_visit_booked' });
+    const { composeAdminAlert } = require('../services/admin-alert-compose');
+    expect(() => composeAdminAlert(raiseAdminAlert.mock.calls[0][1])).not.toThrow();
+    const { isAcceptedVisitBookedBell } = require('../services/admin-alert-schedule-relevance');
+    expect(isAcceptedVisitBookedBell(raiseAdminAlert.mock.calls[0][1])).toBe(false);
   });
 
   test('rechecks authorization at providerBoundaryCheck and preserves queued status on uncertain timeout', async () => {
@@ -799,6 +803,34 @@ describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
     expect(timeoutAlert.mock.calls[0][1].why).toMatch(/could not be confirmed/i);
     expect(timeoutAlert.mock.calls[0][1].action).toMatch(/verify/i);
     expect(timeoutAlert.mock.calls[0][2].metadata.deliveryUncertain).toBe(true);
+    const { composeAdminAlert } = require('../services/admin-alert-compose');
+    expect(() => composeAdminAlert(timeoutAlert.mock.calls[0][1])).not.toThrow();
+
+    // SMS returning sent=false with deliveryOutcome='uncertain' preserves uncertain alert without throwing.
+    const smsUncertainAlert = jest.fn(async () => ({}));
+    const smsUncertainRes = await sendMultiHourHoldSms({
+      estimate: { id: 'est-sms-uncertain' },
+      customerId: 'cust-sms-uncertain',
+      firstName: 'Dana',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '+19415550166',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(async () => ({ sent: false, blocked: false, deliveryOutcome: 'uncertain' })),
+      contactPhoneSmsTrust: jest.fn(async () => 'customer_verified'),
+      logger: makeLogger(),
+      deps: {
+        reminders: {
+          getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: false, unavailable: false })),
+          resolveConfirmationChannel: jest.fn(async () => 'sms'),
+        },
+        raiseAdminAlert: smsUncertainAlert,
+      },
+    });
+    expect(smsUncertainRes.sent).toBe(false);
+    expect(smsUncertainRes.sms).toMatchObject({ sent: false, skipped: 'sms_uncertain' });
+    expect(smsUncertainAlert).toHaveBeenCalledTimes(1);
+    expect(smsUncertainAlert.mock.calls[0][2].metadata.deliveryUncertain).toBe(true);
+    expect(() => composeAdminAlert(smsUncertainAlert.mock.calls[0][1])).not.toThrow();
 
     // Hold email category is excluded from stored-copy bounce/retry replay.
     const { NO_STORED_COPY_REPLAY, staleStoredCopyReason, ESTIMATE_MULTIHOUR_HOLD_CATEGORY } = require('../constants/email-replay-exclusions');

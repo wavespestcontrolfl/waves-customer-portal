@@ -34,7 +34,6 @@ async function resolveDeliveryPrefs(customerId, deps, logger) {
     return { channel: 'sms', confirmationOn: false, emailEnabled: false, prefsKnown: false };
   }
 }
-
 async function resolveHoldEmailRecipients(estimate, customerId, deps, logger) {
   try {
     if (!customerId) {
@@ -45,20 +44,14 @@ async function resolveHoldEmailRecipients(estimate, customerId, deps, logger) {
     const customer = await emailSvc._private.loadCustomer(customerId);
     if (!customer) return { customer: null, recipients: [] };
     const raw = await emailSvc._private.resolveRecipients(customer, { scheduledServiceId: null, eventType: 'appointment.confirmation' });
-    const recipients = (Array.isArray(raw) ? raw : []).map((r) => (
-      typeof r === 'string' ? { email: r.trim(), holder: false } : { email: String(r?.email || r?.to || '').trim(), holder: Boolean(r?.holder) }
-    )).filter((r) => r.email);
+    const recipients = (Array.isArray(raw) ? raw : []).map((r) => (typeof r === 'string' ? { email: r.trim(), holder: false } : { email: String(r?.email || r?.to || '').trim(), holder: Boolean(r?.holder) })).filter((r) => r.email);
     return { customer, recipients };
   } catch (err) {
     logger.warn(`[estimate-accept] multi-hour hold recipient lookup failed for estimate ${estimate?.id} (${safeErrCode(err)})`);
     return { customer: null, recipients: [] };
   }
 }
-
-function prefsAllowHoldEmail(prefs, hasPhone) {
-  if (!prefs.prefsKnown || !prefs.confirmationOn || !prefs.emailEnabled) return false;
-  return !hasPhone || prefs.channel === 'email' || prefs.channel === 'both';
-}
+function prefsAllowHoldEmail(prefs, hasPhone) { return Boolean(prefs.prefsKnown && prefs.confirmationOn && prefs.emailEnabled && (!hasPhone || prefs.channel === 'email' || prefs.channel === 'both')); }
 
 async function leadRecipientMatchesLiveEstimate(recipient, estimate, deps) {
   const conn = deps.db || require('../models/db');
@@ -205,29 +198,33 @@ async function sendHoldSmsLeg({ estimate, customerId, body, acceptSmsPhone, cont
     to: acceptSmsPhone, body, channel: 'sms', estimateId: estimate.id,
     entryPoint: 'estimate_accept_onetime_booking', metadata: { original_message_type: 'estimate_accepted_multihour_hold' }, ...recipientOpts,
   });
-  if (!sendResult || sendResult.blocked || sendResult.sent === false) {
+  const blockedErr = () => {
     const code = String(sendResult?.code || sendResult?.reason || 'unknown').replace(/\s+/g, '_').slice(0, 60);
-    throw Object.assign(new Error(`customer SMS blocked: ${code}`), { code, safeSmsError: true });
-  }
+    return Object.assign(new Error(`customer SMS blocked: ${code}`), { code, safeSmsError: true });
+  };
+  if (!sendResult || sendResult.blocked) throw blockedErr();
   const certainty = classifyDeliveryCertainty(sendResult);
+  if (sendResult.deliveryOutcome === 'uncertain' || (sendResult.sent !== false && certainty === 'unknown')) {
+    logger.warn(`[estimate-accept] Multi-hour hold SMS delivery uncertain for estimate ${estimate.id} (sms_uncertain)`);
+    return { sent: false, skipped: 'sms_uncertain' };
+  }
+  if (sendResult.sent === false) throw blockedErr();
   if (certainty !== 'sent') {
-    const skipped = certainty === 'not_sent' ? 'sms_not_sent' : 'sms_uncertain';
-    logger.warn(`[estimate-accept] Multi-hour hold SMS not accepted by provider for estimate ${estimate.id} (${skipped})`);
-    return { sent: false, skipped };
+    logger.warn(`[estimate-accept] Multi-hour hold SMS not accepted by provider for estimate ${estimate.id} (sms_not_sent)`);
+    return { sent: false, skipped: 'sms_not_sent' };
   }
   logger.info(`[estimate-accept] Multi-hour hold SMS sent for estimate ${estimate.id}`);
   return { sent: true, channel: 'sms' };
 }
-
 async function alertUnreachableHoldCustomer({ estimate, customerId, uncertain = false, deps, logger }) {
   try {
     const raiseAlert = deps.raiseAdminAlert || require('./admin-alert-compose').raiseAdminAlert;
     const link = customerId ? `/admin/customers?customerId=${encodeURIComponent(customerId)}` : `/admin/estimates?estimateId=${encodeURIComponent(estimate.id)}`;
     const action = uncertain ? 'verify hold notice and schedule job' : 'call customer to schedule job';
     const why = uncertain
-      ? 'Multi-hour estimate accepted, but text/email delivery could not be confirmed. Verify delivery before contacting customer.'
+      ? 'Multi-hour estimate accepted, but notice delivery could not be confirmed; verify before calling customer.'
       : 'Multi-hour estimate accepted, but neither text nor email delivered.';
-    await raiseAlert('estimate', { area: 'Estimates', action, why, severity: 'needs-you', promise: true, link, subject: { type: 'estimate', id: String(estimate.id) }, doneWhen: 'visit_booked', who: 'person' }, { dedupeKey: `multihour-hold-unreachable:${estimate.id}`, metadata: { estimateId: estimate.id, customerId: customerId || null, deliveryUncertain: Boolean(uncertain) } });
+    await raiseAlert('estimate', { area: 'Estimates', action, why, severity: 'needs-you', promise: true, link, subject: { type: 'estimate', id: String(estimate.id) }, doneWhen: 'multihour_visit_booked', who: 'person' }, { dedupeKey: `multihour-hold-unreachable:${estimate.id}`, metadata: { estimateId: estimate.id, customerId: customerId || null, deliveryUncertain: Boolean(uncertain) } });
   } catch (err) {
     logger.warn(`[estimate-accept] unreachable hold alert failed for ${estimate.id} (${safeErrCode(err)})`);
   }
@@ -246,21 +243,15 @@ async function finalizeUnreachedHold({ smsAttempt, emailRes, triedEmail, estimat
     throw Object.assign(new Error(`customer SMS failed: ${code}`), { code, safeSmsError: true });
   }
 }
-
 async function runHoldChannels(args, { channel, emailEnabled, body }) {
   const { estimate, customerId, serviceLabel, acceptSmsPhone, logger, deps = {} } = args;
   const smsArgs = { ...args, body };
-  let smsAttempt = channel !== 'email'
-    ? await trySmsLeg(smsArgs)
-    : { res: { sent: false, skipped: 'channel_email_only' }, err: null };
+  let smsAttempt = channel !== 'email' ? await trySmsLeg(smsArgs) : { res: { sent: false, skipped: 'channel_email_only' }, err: null };
   const wantsEmail = emailEnabled && (channel === 'email' || channel === 'both' || (!smsAttempt.res.sent && !acceptSmsPhone));
-  const emailRes = wantsEmail
-    ? await sendHoldEmail({ estimate, customerId, hasPhone: Boolean(acceptSmsPhone), serviceLabel, body, deps, logger })
-    : { sent: false, skipped: emailEnabled ? 'not_requested' : 'email_disabled' };
+  const emailRes = wantsEmail ? await sendHoldEmail({ estimate, customerId, hasPhone: Boolean(acceptSmsPhone), serviceLabel, body, deps, logger }) : { sent: false, skipped: emailEnabled ? 'not_requested' : 'email_disabled' };
   if (channel === 'email' && !emailRes.sent && !emailRes.uncertain && acceptSmsPhone) smsAttempt = await trySmsLeg(smsArgs);
   return { smsAttempt, emailRes, triedEmail: wantsEmail };
 }
-
 async function sendMultiHourHoldSms(args) {
   const { estimate, customerId, firstName, serviceLabel, logger, deps = {} } = args;
   const body = buildMultiHourHoldSmsBody({ firstName, serviceLabel });
