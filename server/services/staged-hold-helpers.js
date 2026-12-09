@@ -116,7 +116,9 @@ function defaultPrepareAutoReportFn(input) {
 }
 
 async function persistFrozenCommitBody({ knex, row, payload, preparedBody, nowDate }) {
-  const nextPayload = { ...(payload || {}), body: preparedBody };
+  // Store the frozen commit body separately from payload.body so status / Undo
+  // always retains the technician's original raw note and products until settlement.
+  const nextPayload = { ...(payload || {}), preparedBody };
   const serialized = JSON.stringify(nextPayload);
   const updated = await knex(TABLE)
     .where({ id: row.id, status: 'committing', lease_token: row.lease_token })
@@ -129,6 +131,9 @@ async function persistFrozenCommitBody({ knex, row, payload, preparedBody, nowDa
 }
 
 async function resolveCommitBody({ knex, row, payload, actor, nowDate, prepareAutoReportFn }) {
+  if (payload && payload.preparedBody && typeof payload.preparedBody === 'object') {
+    return { ok: true, body: payload.preparedBody };
+  }
   const rawBody = payload && payload.body ? payload.body : {};
   if (rawBody.autoGenerateReport !== true) return { ok: true, body: rawBody };
   const fn = prepareAutoReportFn || defaultPrepareAutoReportFn;

@@ -23,7 +23,12 @@ const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 
 const EXTERIOR_ONLY_AUTO_LANES = new Set(['mosquito', 'fire_ant']);
 const MIN_AI_REPORT_WORDS = 8;
-const SWEEP_ACTION_LABEL = 'Swept accessible eaves/webs';
+// Canonical sweep action matching client/src/lib/pest-sweep-action.js & server/config/protocols.json.
+const PEST_SWEEP_ACTION = {
+  label: 'Swept eaves, window frames, door frames, and lanai',
+  scope: 'exterior',
+  treatmentApplied: false,
+};
 
 function countNoteWords(note) {
   return String(note || '').trim().split(/\s+/).filter(Boolean).length;
@@ -93,11 +98,15 @@ function applyVoiceFactsToBody(baseBody, autoCtx, facts) {
   }));
   const sweptEaves = Boolean(ctx.houseMix && src.status === 'read' && src.sweptEaves);
   const nextAreas = areas.length ? areas : asList(baseBody.areasServiced);
+  const existingScopes = asList(baseBody.protocolActionScopesCompleted).filter((s) => s?.label !== PEST_SWEEP_ACTION.label);
   const sweepExtras = sweptEaves
-    ? { protocolActionsCompleted: [...new Set([...asList(baseBody.protocolActionsCompleted), SWEEP_ACTION_LABEL])], exteriorNoTreatment: true }
+    ? {
+      protocolActionsCompleted: [...new Set([...asList(baseBody.protocolActionsCompleted), PEST_SWEEP_ACTION.label])],
+      protocolActionScopesCompleted: [...existingScopes, { ...PEST_SWEEP_ACTION }],
+    }
     : {};
   const nextBody = { ...baseBody, products, areasServiced: nextAreas, ...sweepExtras };
-  return { nextBody, areas: nextAreas, actions: sweptEaves ? [SWEEP_ACTION_LABEL] : [], observations: [] };
+  return { nextBody, areas: nextAreas, actions: sweptEaves ? [PEST_SWEEP_ACTION.label] : [], observations: [] };
 }
 
 function applyLaneFactsToBody(baseBody, facts) {

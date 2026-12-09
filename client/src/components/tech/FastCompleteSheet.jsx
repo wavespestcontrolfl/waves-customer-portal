@@ -129,7 +129,9 @@ import {
   OfficeNote, ProductHeardLines, VisitHeardLine, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
 import { Button, Field, Input, ActionFeedback } from '../ui';
-import { EXTERIOR_ONLY_LANES, buildVisitFooterConfig } from './fastCompleteOneTap';
+import {
+  EXTERIOR_ONLY_LANES, buildVisitFooterConfig, hydrateProductRowsFromUndo, initialReportFormFromUndo, useReleaseRestoredUndoDraft,
+} from './fastCompleteOneTap';
 import '../../styles/tech-workflow.css';
 
 // How the SPRAY products went down. Spot treatment needs no measured area;
@@ -803,8 +805,8 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
 // sets how much and how.
-function useProductRows(ctx, serviceType, lane = null) {
-  const [rows, setRows] = useState(ctx.rows);
+function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) {
+  const [rows, setRows] = useState(() => hydrateProductRowsFromUndo(ctx.rows, restoredFromUndo));
   const [editingId, setEditingId] = useState(null);
   const removedIdsRef = useRef(new Set());
   const commonById = useMemo(
@@ -2102,21 +2104,15 @@ function ReportFlowForm({
   // Only opened for a visit in the report flow (service.reportFlow), so the
   // service is always there.
   const base = `/admin/dispatch/${service.id}`;
-  const products = useProductRows(ctx, service.serviceType, productLaneOf(service));
+  const products = useProductRows(ctx, service.serviceType, productLaneOf(service), service?.restoredFromUndo);
   const { rows, addProduct } = products;
   const active = rows.filter((row) => row.active);
   const isReservice = isReserviceVisit(ctx.visit);
   const phase1 = ctx.fastCompletePhase1 === true;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState(() => ({
-    note: '',
-    customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
-    tipId: '',
-    customTip: '',
-    promiseMarks: {},
-    blogPost: null,
-  }));
+  const [form, setForm] = useState(() => initialReportFormFromUndo(service, DEFAULT_CUSTOMER_HOME));
+  useReleaseRestoredUndoDraft(service, submission);
   const tips = useTipLibrary({ base, request });
   const tipsAvailable = !!tips;
   const visitPromises = useVisitPromises({ base, request });

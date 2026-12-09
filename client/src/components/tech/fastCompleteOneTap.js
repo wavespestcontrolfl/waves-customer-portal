@@ -1,6 +1,7 @@
 // Screen 1 one-tap closeout helpers for FastCompleteSheet (PR 2A, GATE_FAST_COMPLETE_ONE_TAP_SEND).
 // Extracted out of FastCompleteSheet.jsx to keep the main sheet within the god-file growth cap.
 
+import { useEffect, useRef } from 'react';
 import { submittedAmount } from '../../lib/measure-units';
 import { heldByAsks } from './FastCompleteReserviceAsks';
 import { customerHomeWriterLabel, photoCaptionsOf } from './FastCompleteReport';
@@ -13,6 +14,50 @@ const readAnswered = (read) => read.loaded === true && read.failed !== true && r
 function ratePayloadOf(resolved) {
   const n = Number(resolved?.rate);
   return n > 0 && resolved?.rateUnit ? { rate: n, rateUnit: resolved.rateUnit } : null;
+}
+
+export function initialReportFormFromUndo(service, defaultCustomerHome) {
+  const draft = service?.restoredFromUndo || null;
+  const note = String(draft?.autoReportContext?.rawNote ?? draft?.technicianNotes ?? '');
+  const tips = draft?.techTips || null;
+  const tipId = Array.isArray(tips?.tipIds) && tips.tipIds.length ? String(tips.tipIds[0]) : '';
+  const customTip = typeof tips?.customTip === 'string' ? tips.customTip : '';
+  return {
+    note,
+    customerHome: draft?.customerInteraction || service?.initialCustomerHome || defaultCustomerHome,
+    tipId,
+    customTip,
+    promiseMarks: {},
+    blogPost: null,
+  };
+}
+
+export function hydrateProductRowsFromUndo(rows, draft) {
+  if (!draft || !Array.isArray(draft.products) || !Array.isArray(rows) || !rows.length) return rows;
+  const byId = new Map(draft.products.map((p) => [String(p.productId), p]));
+  return rows.map((row) => {
+    const saved = byId.get(String(row.productId));
+    if (!saved) return { ...row, active: false };
+    return {
+      ...row,
+      active: true,
+      ...(saved.totalAmount != null ? { totalAmount: String(saved.totalAmount) } : {}),
+      ...(saved.amountUnit ? { amountUnit: saved.amountUnit } : {}),
+      ...(saved.rate != null ? { rateInput: String(saved.rate) } : {}),
+    };
+  });
+}
+
+// Once a background Undo opens the editable form populated from `restoredFromUndo`,
+// release the cancelled IndexedDB retry copy so the tech lands directly in the editable
+// form (fresh idempotency key) instead of the retry-only RecoveredCompletion screen.
+export function useReleaseRestoredUndoDraft(service, submission) {
+  const releasedRef = useRef(false);
+  useEffect(() => {
+    if (releasedRef.current || !service?.restoredFromUndo || !submission?.restored) return;
+    releasedRef.current = true;
+    submission.discardSaved?.();
+  }, [service?.restoredFromUndo, submission?.restored, submission?.discardSaved]);
 }
 
 export function oneTapVisitCompletionBody({
@@ -76,14 +121,19 @@ export function isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trac
   const undo = ctx.undoSend;
   if (!undo || undo.oneTapSend !== true || undo.directAllowed === false) return false;
   if (draft || submission.prompt) return false;
-  if (mode === 'lane') {
-    if (!EXTERIOR_ONLY_LANES.has(lane)) return false;
-    // Exterior lane visits with a saved treatment map keep Screen 2 preview so
-    // all laneSendHolds trace/interior/outline checks run identically.
-    if (ctx.traceOnReport !== false && trace?.zone) return false;
-    return true;
-  }
+  // Any visit with a saved treatment map shown on the report keeps Screen 2 preview
+  // so every outline / perimeter / interior trace check runs against extracted facts.
+  if (ctx.traceOnReport !== false && trace?.zone) return false;
+  if (mode === 'lane') return EXTERIOR_ONLY_LANES.has(lane);
   return !mode;
+}
+
+function extraOneTapHold(trace, voiceHolds) {
+  if (trace && trace.loaded === false) return 'Checking for a saved trace…';
+  if (trace && trace.failed === true) return 'Couldn’t check for a saved trace. Check the trace again.';
+  if (voiceHolds && voiceHolds.confirms > 0) return 'Confirm the products I filled.';
+  if (voiceHolds && voiceHolds.checks > 0) return 'Check what I couldn\'t fill.';
+  return '';
 }
 
 export function buildVisitFooterConfig({
@@ -102,7 +152,7 @@ export function buildVisitFooterConfig({
     };
   }
   const baseHeld = heldByAsks(reportFlowMissing({ ...holdInputs, stage: 'generate', productsFromNote: false }), asks);
-  const oneTapHeld = { ...baseHeld, reason: addonCheck.holdReason(baseHeld.reason) };
+  const oneTapReason = addonCheck.holdReason(baseHeld.reason) || extraOneTapHold(trace, holdInputs?.voiceHolds);
   const resolvedFeet = oneTap && !trace.zone ? typedFeetValue : perimeterFeet;
   const buildBody = () => ({
     ...oneTapVisitCompletionBody({
@@ -115,23 +165,24 @@ export function buildVisitFooterConfig({
     ...asks.field(),
     ...addonCheck.notDoneField(),
   });
+  const submitBusy = submission.submitting || submission.stageBusy || draftBusy;
   const onAction = async () => {
-    if (oneTapHeld.reason && !submission.hasPendingBody()) return;
+    if (submitBusy) return;
+    if (oneTapReason && !submission.hasPendingBody()) return;
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     submission.submit(buildBody, summary());
   };
-  const submitBusy = submission.submitting || submission.stageBusy;
   return {
-    warn: !!oneTapHeld.stockRow,
+    warn: !!baseHeld.stockRow,
     footer: {
-      reason: oneTapHeld.reason,
+      reason: oneTapReason,
       error: submission.error,
       label: 'Complete & send',
       busy: submitBusy,
       onAction,
       secondaryAction: {
         label: 'Preview report',
-        disabled: draftBusy || submitBusy || !!generateMissing.reason,
+        disabled: submitBusy || !!generateMissing.reason,
         loading: draftBusy,
         onAction: () => write(false),
       },

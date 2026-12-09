@@ -255,7 +255,10 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(putSpy.mock.calls[0][2].body.technicianNotes).toBe('Treated kitchen and garage perimeter for ants.');
       expect(calls[0]).toContain('/stage-complete/status');
       expect(calls[1]).toContain('/stage-complete/cancel');
-      expect(openServiceReport).toHaveBeenCalledWith(expect.objectContaining({ id: 'svc-x' }));
+      expect(openServiceReport).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'svc-x',
+        restoredFromUndo: expect.objectContaining({ technicianNotes: 'Treated kitchen and garage perimeter for ants.' }),
+      }));
 
       // If IndexedDB cannot persist the server draft, abort cancel so the only copy is NOT deleted on the server.
       calls.length = 0;

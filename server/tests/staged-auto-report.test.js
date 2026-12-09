@@ -290,10 +290,12 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
     expect(passedBody.autoReportContext).toBeUndefined();
     expect(passedBody.areasServiced).toEqual(['Exterior']);
     expect(passedBody.technicianNotes).toContain('WHAT WE FOUND');
-    // P0 #2: Prepared body is frozen in payload_json under the committing lease BEFORE commitFn runs,
-    // so any recovery/retry reuses the exact same request hash without regenerating report text.
-    expect(payloadDuringCommit.body.autoGenerateReport).toBeUndefined();
-    expect(payloadDuringCommit.body.technicianNotes).toBe(passedBody.technicianNotes);
+    // P0 #1: Prepared body is frozen in payload.preparedBody under the committing lease BEFORE commitFn runs,
+    // while payload.body retains the technician's original raw note/products until settlement.
+    expect(payloadDuringCommit.preparedBody.autoGenerateReport).toBeUndefined();
+    expect(payloadDuringCommit.preparedBody.technicianNotes).toBe(passedBody.technicianNotes);
+    expect(payloadDuringCommit.body.autoGenerateReport).toBe(true);
+    expect(payloadDuringCommit.body.autoReportContext.rawNote).toContain('perimeter');
   });
 
   test('server derives one-tap eligibility from locked service row (blocks spoofed omitted mode on interior/lawn visits)', async () => {

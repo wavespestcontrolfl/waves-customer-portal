@@ -141,17 +141,13 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
   }, [operatorId, holdsById]);
 
   // Hydrate server-held closeouts carried on the schedule feed (survives reload / iOS app switch).
-  // Also reconcile any hold dropped by a terminal completed schedule refresh so its matching
-  // IndexedDB attempt is cleared even when the schedule beat the 2s background poll.
+  // Compute terminal completed drops outside React's state updater so IndexedDB cleanup runs
+  // deterministically even if React defers the updater.
   useEffect(() => {
-    let settled = [];
-    setHoldsById((prev) => {
-      const merged = mergeServerActiveHolds(prev, stops);
-      settled = merged.droppedCompleted;
-      return merged.next;
-    });
-    if (operatorId && settled.length) {
-      settled.forEach((hold) => {
+    const { droppedCompleted } = mergeServerActiveHolds(holdsRef.current, stops);
+    setHoldsById((prev) => mergeServerActiveHolds(prev, stops).next);
+    if (operatorId && droppedCompleted.length) {
+      droppedCompleted.forEach((hold) => {
         void clearSettledBackgroundAttempt(hold.serviceId, operatorId, hold.idempotencyKey);
       });
     }
@@ -222,7 +218,9 @@ async function persistCancelledDraft({ hold, operatorId, rawBody, expectedBody =
 }
 
 async function ensureDurableDraftBeforeCancel({ hold, operatorId, request }) {
-  if (!operatorId) return { ok: true, preserved: false, expectedBody: null };
+  // P0 #2: Never cancel a server-held closeout before operatorId is loaded;
+  // without an operator scope we cannot verify or persist a durable local copy.
+  if (!operatorId) return { ok: false, preserved: false, expectedBody: null };
   const current = await getFastCompletionAttempt(hold.serviceId, operatorId);
   if (!current?.available) return { ok: false, preserved: false, expectedBody: null };
   const localBody = current.attempt?.body || null;
@@ -240,7 +238,10 @@ async function ensureDurableDraftBeforeCancel({ hold, operatorId, request }) {
 }
 
 async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, fetchSchedule, openServiceReport }) {
-  const reopen = () => { if (hold.serviceRow?.id) openServiceReport(hold.serviceRow); };
+  const reopen = (restoredFromUndo = null) => {
+    if (!hold.serviceRow?.id) return;
+    openServiceReport(restoredFromUndo ? { ...hold.serviceRow, restoredFromUndo } : hold.serviceRow);
+  };
   try {
     const pre = await ensureDurableDraftBeforeCancel({ hold, operatorId, request });
     if (!pre.ok) { reopen(); return false; }
@@ -248,12 +249,13 @@ async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, f
       method: 'POST',
       body: JSON.stringify({ stageId: hold.stageId }),
     });
-    if (operatorId && !pre.preserved && res?.staged?.submittedBody) {
-      await persistCancelledDraft({ hold, operatorId, rawBody: res.staged.submittedBody, expectedBody: pre.expectedBody });
+    const cancelledBody = res?.staged?.submittedBody || pre.expectedBody || null;
+    if (!pre.preserved && cancelledBody) {
+      await persistCancelledDraft({ hold, operatorId, rawBody: cancelledBody, expectedBody: pre.expectedBody });
     }
     clearHold(hold.serviceId);
     fetchSchedule({ background: true });
-    reopen();
+    reopen(cancelledBody);
     return true;
   } catch (err) {
     if (err?.code === 'already_committed') {
@@ -343,7 +345,7 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
   }, [stops, holdsById, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule]);
 
   return {
-    holds, holdsById, clearHold, cancelHold, cancellingId, fieldsFor, handleEnRoute,
+    holds, holdsById, clearHold, cancelHold: operatorId ? cancelHold : null, cancellingId, fieldsFor, handleEnRoute,
     reopenHeldService: useCallback((row) => { if (!row?.id) return; openServiceReport(row); }, [openServiceReport]),
     guardProps: {
       guard, busy: guardBusy, error: guardError,
