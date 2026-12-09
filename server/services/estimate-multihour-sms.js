@@ -12,24 +12,14 @@ const HOLD_EMAIL_TEMPLATE_META = Object.freeze({
 const DELIVERED_EMAIL_STATUSES = new Set(['sent', 'delivered', 'opened', 'clicked']);
 const HOLD_EMAIL_ABORTED = Symbol('hold_email_aborted');
 
-function shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) {
-  return Boolean(!bookingUrl && multiHourOfficeSchedule && !confirmedAppointmentRow);
-}
-
-function hasOneTimeAcceptNoticeChannel({ acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) {
-  return Boolean(acceptSmsPhone || customerId || shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow }));
-}
-
+function shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) { return Boolean(!bookingUrl && multiHourOfficeSchedule && !confirmedAppointmentRow); }
+function hasOneTimeAcceptNoticeChannel({ acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) { return Boolean(acceptSmsPhone || customerId || shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })); }
 function buildMultiHourHoldSmsBody({ firstName = '', serviceLabel = 'your service' } = {}) {
   const cleanName = String(firstName || '').trim();
   const cleanService = String(serviceLabel || '').trim() || 'your service';
-  const greeting = cleanName ? `Hi ${cleanName}, ` : 'Hi, ';
-  return `${greeting}Waves got your approval for ${cleanService}. Because this job needs a dedicated block of time, our office will call you to lock in your date and time.`;
+  return `${cleanName ? `Hi ${cleanName}, ` : 'Hi, '}Waves got your approval for ${cleanService}. Because this job needs a dedicated block of time, our office will call you to lock in your date and time.`;
 }
-
-function safeErrCode(err) {
-  return String(err?.code || err?.response?.statusCode || err?.statusCode || err?.name || 'error');
-}
+function safeErrCode(err) { return String(err?.code || err?.response?.statusCode || err?.statusCode || err?.name || 'error'); }
 
 async function resolveDeliveryPrefs(customerId, deps, logger) {
   if (!customerId) return { channel: 'sms', confirmationOn: true, emailEnabled: true, prefsKnown: true };
@@ -69,11 +59,20 @@ function prefsAllowHoldEmail(prefs, hasPhone) {
   return !hasPhone || prefs.channel === 'email' || prefs.channel === 'both';
 }
 
+async function leadRecipientMatchesLiveEstimate(recipient, estimate, deps) {
+  const conn = deps.db || require('../models/db');
+  const liveEst = typeof deps.loadEstimate === 'function'
+    ? await deps.loadEstimate(estimate?.id)
+    : await conn('estimates').where({ id: estimate?.id }).first('customer_id', 'customer_email');
+  if (!liveEst || liveEst.customer_id) return false;
+  return String(liveEst.customer_email || '').trim().toLowerCase() === recipient.email.toLowerCase();
+}
+
 async function recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone = false, deps, logger }) {
   try {
     const lib = deps.emailLib || require('./email-template-library');
     if (await lib.activeSuppressionFor(HOLD_EMAIL_TEMPLATE_META, recipient.email, 'transactional_required')) return false;
-    if (!customerId) return true;
+    if (!customerId) return await leadRecipientMatchesLiveEstimate(recipient, estimate, deps);
     const prefs = await resolveDeliveryPrefs(customerId, deps, logger);
     if (!prefsAllowHoldEmail(prefs, hasPhone)) return false;
     const live = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
@@ -98,7 +97,8 @@ async function claimHoldEmailLedgerRow(conn, payload) {
   if (existing) {
     const st = String(existing.status || '').toLowerCase();
     if (DELIVERED_EMAIL_STATUSES.has(st)) return { state: 'already_sent', message: existing };
-    if (st === 'queued' || st === 'blocked') return { state: 'skip', message: existing };
+    if (st === 'queued') return { state: 'queued', message: existing };
+    if (st === 'blocked') return { state: 'skip', message: existing };
     const [reclaimed] = await conn('email_messages').where({ id: existing.id, status: existing.status })
       .update({ status: 'queued', send_attempt_token: payload.send_attempt_token, error_message: null, queued_at: payload.queued_at, updated_at: payload.updated_at })
       .returning('*');
@@ -111,7 +111,7 @@ async function claimHoldEmailLedgerRow(conn, payload) {
     const raced = await conn('email_messages').where({ idempotency_key: payload.idempotency_key }).first().catch(() => null);
     if (raced) {
       const st = String(raced.status || '').toLowerCase();
-      return { state: DELIVERED_EMAIL_STATUSES.has(st) ? 'already_sent' : 'skip', message: raced };
+      return { state: DELIVERED_EMAIL_STATUSES.has(st) ? 'already_sent' : (st === 'queued' ? 'queued' : 'skip'), message: raced };
     }
     throw err;
   }
@@ -143,6 +143,8 @@ function holdEmailFailure(mailer, err) {
   return { errCode: safeErrCode(err), status: definite ? 'failed' : 'queued', outcome: definite ? 'not_sent' : 'uncertain' };
 }
 
+const CLAIM_SHORT_CIRCUIT = Object.freeze({ already_sent: 'sent', queued: 'uncertain', skip: 'not_sent' });
+
 async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, estimate, subject, text, html, deps, logger }) {
   const idemKey = holdEmailIdempotencyKey(estimate.id, recipient.email);
   const sendAttemptToken = crypto.randomUUID();
@@ -166,8 +168,7 @@ async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, has
     logger.warn(`[estimate-accept] multi-hour hold email ledger claim failed for estimate ${estimate.id} (${safeErrCode(err)})`);
     return 'not_sent';
   }
-  if (claim.state === 'already_sent') return 'sent';
-  if (claim.state !== 'claimed') return 'not_sent';
+  if (claim.state !== 'claimed') return CLAIM_SHORT_CIRCUIT[claim.state] || 'not_sent';
   try {
     const customArgs = { send_attempt_token: sendAttemptToken, idempotency_key: idemKey, estimate_id: String(estimate.id) };
     if (claim.message?.id) customArgs.email_message_id = String(claim.message.id);
@@ -194,15 +195,11 @@ async function sendHoldEmail({ estimate, customerId, hasPhone = false, serviceLa
   const { recipients } = await resolveHoldEmailRecipients(estimate, customerId, deps, logger);
   if (!recipients.length) return { sent: false, skipped: 'no_email' };
   const mailer = deps.sendgrid || require('./sendgrid-mail');
-  if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) {
-    return { sent: false, skipped: 'mailer_unconfigured' };
-  }
+  if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) return { sent: false, skipped: 'mailer_unconfigured' };
   const conn = deps.db || require('../models/db');
-  const cleanService = String(serviceLabel || '').trim() || 'your service';
-  const subject = `We received your approval for ${cleanService}`;
+  const subject = `We received your approval for ${String(serviceLabel || '').trim() || 'your service'}`;
   const text = `${body}\n\n— Waves Pest Control`;
-  const safeHtml = body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const html = `<p>${safeHtml}</p><p>— Waves Pest Control</p>`;
+  const html = `<p>${body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p><p>— Waves Pest Control</p>`;
   let sentCount = 0;
   let uncertainCount = 0;
   for (const recipient of recipients) {
@@ -212,17 +209,12 @@ async function sendHoldEmail({ estimate, customerId, hasPhone = false, serviceLa
     else if (outcome === 'uncertain') uncertainCount += 1;
   }
   if (sentCount > 0) return { sent: true, channel: 'email' };
-  if (uncertainCount > 0) return { sent: false, uncertain: true, skipped: 'email_uncertain' };
-  return { sent: false, skipped: 'email_undelivered' };
+  return uncertainCount > 0 ? { sent: false, uncertain: true, skipped: 'email_uncertain' } : { sent: false, skipped: 'email_undelivered' };
 }
 
-async function sendHoldSmsLeg({
-  estimate, customerId, body, acceptSmsPhone, contactDeclinesText, sendCustomerMessage, contactPhoneSmsTrust, logger,
-}) {
+async function sendHoldSmsLeg({ estimate, customerId, body, acceptSmsPhone, contactDeclinesText, sendCustomerMessage, contactPhoneSmsTrust, logger }) {
   if (!acceptSmsPhone) return { sent: false, skipped: 'no_phone' };
-  if (await contactDeclinesText(null) || await contactDeclinesText('appointment_confirmation')) {
-    return { sent: false, skipped: 'contact_declined' };
-  }
+  if (await contactDeclinesText(null) || await contactDeclinesText('appointment_confirmation')) return { sent: false, skipped: 'contact_declined' };
   const recipientOpts = customerId
     ? { audience: 'customer', purpose: 'appointment_confirmation', customerId, identityTrustLevel: await contactPhoneSmsTrust(customerId, acceptSmsPhone) }
     : { audience: 'lead', purpose: 'estimate_followup', identityTrustLevel: 'estimate_token_verified', consentBasis: { status: 'transactional_allowed', source: 'estimate_token_acceptance', capturedAt: new Date().toISOString() } };

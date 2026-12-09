@@ -93,12 +93,17 @@ async function hasOpenVisitForEstimate(trx, row) {
     const data = typeof row.estimate_data === 'string' ? JSON.parse(row.estimate_data) : row.estimate_data;
     if (UUID_RE.test(String(data?.scheduled_service_id || ''))) linkedId = String(data.scheduled_service_id);
   } catch { /* ignore malformed estimate_data */ }
-  // Require a committed appointment (reservation_expires_at IS NULL), never an unexpired hold that can lapse.
-  const found = await trx('scheduled_services')
-    .whereRaw("status NOT IN ('cancelled', 'canceled')")
-    .whereNull('reservation_expires_at')
-    .where(function () { this.where('source_estimate_id', row.id); if (linkedId) this.orWhere('id', linkedId); })
-    .first('id');
+  // Match accepted-unscheduled-estimates.js (exclude cancelled/skipped/no_show, assessments, and unscheduled pending rows)
+  // AND require a committed visit (reservation_expires_at IS NULL), never an unexpired hold.
+  const { excludeAssessmentBookings } = require('./assessment-booking');
+  const found = await excludeAssessmentBookings(
+    trx('scheduled_services as ss').leftJoin('services as sv', 'sv.id', 'ss.service_id')
+      .whereNull('ss.reservation_expires_at')
+      .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', ['cancelled', 'canceled', 'skipped', 'no_show']))
+      .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
+    'ss', 'sv',
+  ).where(function () { this.where('ss.source_estimate_id', row.id); if (linkedId) this.orWhere('ss.id', linkedId); })
+    .first('ss.id');
   return Boolean(found);
 }
 
@@ -108,27 +113,41 @@ function acceptedModeForRow(row) {
   return (Number(row?.monthly_total || 0) > 0 || Number(row?.annual_total || 0) > 0) ? 'recurring' : 'one_time';
 }
 
+function extractBellRequestContext(open) {
+  const meta = (open.metadata && typeof open.metadata === 'object') ? open.metadata : {};
+  const oldDetail = String(open.detail || '');
+  const when = meta.preferredWhen || oldDetail.match(/Preferred days and time:\s*([^\n.]+)/)?.[1]?.trim() || 'their requested days';
+  const note = meta.preferredNote || oldDetail.match(/Their note:\s*“([^”\n]+)”/)?.[1]?.trim() || '';
+  return { meta, when, note };
+}
+
 async function refreshAcceptedRequestBell(trx, key, row) {
   const open = await trx('notifications')
     .where({ recipient_type: 'admin' }).whereNull('done_at')
     .whereRaw("metadata->>'dedupeKey' = ?", [key])
     .whereRaw("metadata->>'acceptedRefreshed' IS DISTINCT FROM 'true'")
-    .first('id', 'metadata');
+    .first('id', 'detail', 'metadata');
   if (!open) return;
-  const meta = (open.metadata && typeof open.metadata === 'object') ? open.metadata : {};
-  const when = meta.preferredWhen || 'their requested days';
-  const noteLine = meta.preferredNote ? `Their note: “${meta.preferredNote}”` : null;
+  const { meta, when, note } = extractBellRequestContext(open);
   const detail = [
     `${row.customer_name || 'The customer'} approved this multi-hour estimate and still needs a dedicated block scheduled.`,
     `Preferred days and time: ${when}.`,
-    noteLine,
+    note ? `Their note: “${note}”` : null,
     `Estimate: /admin/estimates?estimateId=${row.id}`,
   ].filter(Boolean).join('\n');
-  const nextMeta = { ...meta, detail, acceptedRefreshed: true };
   await trx('notifications').where({ id: open.id }).update({
     body: `Estimate approved; prefers ${when}. Call to schedule their multi-hour block.`,
-    metadata: JSON.stringify(nextMeta),
+    detail,
+    metadata: JSON.stringify({ ...meta, acceptedRefreshed: true }),
   });
+}
+
+function acceptedMultiHourPending(row, hasLiveVisit) {
+  if (hasLiveVisit) return false;
+  const serviceMode = acceptedModeForRow(row);
+  const { evaluateMultiHourOfficeSchedule } = require('./pricing-engine/service-duration');
+  return evaluateMultiHourOfficeSchedule(row, null, { serviceMode }).multiHourOfficeSchedule
+    || (serviceMode === 'recurring' && evaluateMultiHourOfficeSchedule(row, null, { serviceMode: 'recurring', combinedVisits: true }).multiHourOfficeSchedule);
 }
 
 // Why the estimate no longer takes a request (so its open bell is done), or null while it is open. `now` is the pass's clock.
@@ -137,11 +156,7 @@ function settledReason(row, now, { hasLiveVisit = false } = {}) {
   if (!row) return 'estimate gone';
   if (row.archived_at) return 'estimate archived';
   const status = String(row.status || '').toLowerCase();
-  if (status === 'accepted') {
-    const multiHour = !hasLiveVisit && require('./pricing-engine/service-duration')
-      .evaluateMultiHourOfficeSchedule(row, null, { serviceMode: acceptedModeForRow(row) }).multiHourOfficeSchedule;
-    return multiHour ? null : 'estimate accepted';
-  }
+  if (status === 'accepted') return acceptedMultiHourPending(row, hasLiveVisit) ? null : 'estimate accepted';
   if (status !== 'sent' && status !== 'viewed') return `estimate ${status || 'closed'}`;
   if (row.expires_at && new Date(row.expires_at) < now) return 'estimate expired';
   return null;

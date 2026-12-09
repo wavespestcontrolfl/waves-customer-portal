@@ -738,6 +738,7 @@ describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
       deps: {
         emailLib: { activeSuppressionFor: jest.fn(async () => null) },
         sendgrid: { isConfigured: () => true, sendOne: jest.fn(async () => ({ messageId: 'sg-lead-1' })) },
+        loadEstimate: jest.fn(async () => ({ customer_id: null, customer_email: 'lead@example.test' })),
         resolveEmailLinks,
         db: ledgerDb,
         raiseAdminAlert: jest.fn(async () => ({})),
@@ -758,6 +759,24 @@ describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
     // Uncertain SendGrid timeout (queued) must NOT fall back to SMS for an email-preferring customer.
     const timeoutSms = jest.fn();
     const timeoutAlert = jest.fn(async () => ({}));
+    const queuedDb = makeEmailLedgerDb();
+    const uncertainEmailDeps = {
+      reminders: {
+        getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: true, unavailable: false })),
+        resolveConfirmationChannel: jest.fn(async () => 'email'),
+      },
+      appointmentEmail: {
+        _private: {
+          loadCustomer: jest.fn(async (id) => ({ id, email: 'emailonly@example.test' })),
+          resolveRecipients: jest.fn(async () => [{ email: 'emailonly@example.test', holder: true }]),
+        },
+      },
+      emailLib: { activeSuppressionFor: jest.fn(async () => null) },
+      contactPrefs: { contactAddressStillAllowed: jest.fn(async () => true) },
+      sendgrid: { isConfigured: () => true, sendOne: jest.fn(async () => { throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }); }) },
+      db: queuedDb,
+      raiseAdminAlert: timeoutAlert,
+    };
     const uncertainEmail = await sendMultiHourHoldSms({
       estimate: { id: 'est-email-uncertain', customer_email: 'emailonly@example.test' },
       customerId: 'cust-email-uncertain',
@@ -768,27 +787,61 @@ describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
       sendCustomerMessage: timeoutSms,
       contactPhoneSmsTrust: jest.fn(async () => 'customer_verified'),
       logger: makeLogger(),
-      deps: {
-        reminders: {
-          getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: true, unavailable: false })),
-          resolveConfirmationChannel: jest.fn(async () => 'email'),
-        },
-        appointmentEmail: {
-          _private: {
-            loadCustomer: jest.fn(async (id) => ({ id, email: 'emailonly@example.test' })),
-            resolveRecipients: jest.fn(async () => [{ email: 'emailonly@example.test', holder: true }]),
-          },
-        },
-        emailLib: { activeSuppressionFor: jest.fn(async () => null) },
-        contactPrefs: { contactAddressStillAllowed: jest.fn(async () => true) },
-        sendgrid: { isConfigured: () => true, sendOne: jest.fn(async () => { throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }); }) },
-        db: makeEmailLedgerDb(),
-        raiseAdminAlert: timeoutAlert,
-      },
+      deps: uncertainEmailDeps,
     });
     expect(uncertainEmail.sent).toBe(false);
     expect(uncertainEmail.email).toMatchObject({ sent: false, uncertain: true, skipped: 'email_uncertain' });
     expect(timeoutSms).not.toHaveBeenCalled();
     expect(timeoutAlert).toHaveBeenCalledTimes(1);
+
+    // Retry while ledger row is still queued stays uncertain and never triggers SMS fallback.
+    const retryAfterTimeout = await sendMultiHourHoldSms({
+      estimate: { id: 'est-email-uncertain', customer_email: 'emailonly@example.test' },
+      customerId: 'cust-email-uncertain',
+      firstName: 'Dana',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '+19415550166',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: timeoutSms,
+      contactPhoneSmsTrust: jest.fn(async () => 'customer_verified'),
+      logger: makeLogger(),
+      deps: uncertainEmailDeps,
+    });
+    expect(retryAfterTimeout.email).toMatchObject({ sent: false, uncertain: true, skipped: 'email_uncertain' });
+    expect(timeoutSms).not.toHaveBeenCalled();
+
+    // Intervening lead email correction on estimates row aborts customerless send at providerBoundaryCheck.
+    let leadChecks = 0;
+    const leadChangedDb = makeEmailLedgerDb();
+    const leadChangedRes = await sendMultiHourHoldSms({
+      estimate: { id: '33333333-3333-4333-8333-333333333333', customer_email: 'old-lead@example.test' },
+      customerId: null,
+      firstName: 'Alex',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger: makeLogger(),
+      deps: {
+        emailLib: { activeSuppressionFor: jest.fn(async () => null) },
+        loadEstimate: jest.fn(async () => {
+          leadChecks += 1;
+          return { customer_id: null, customer_email: leadChecks < 2 ? 'old-lead@example.test' : 'corrected@example.test' };
+        }),
+        sendgrid: {
+          isConfigured: () => true,
+          sendOne: jest.fn(async ({ providerBoundaryCheck }) => {
+            if (providerBoundaryCheck) await providerBoundaryCheck();
+            return { messageId: 'sg-should-abort' };
+          }),
+        },
+        resolveEmailLinks: jest.fn(async () => ({ estimate_id: '33333333-3333-4333-8333-333333333333', lead_id: null })),
+        db: leadChangedDb,
+        raiseAdminAlert: jest.fn(async () => ({})),
+      },
+    });
+    expect(leadChangedRes.sent).toBe(false);
+    expect([...leadChangedDb.rows.values()][0].status).toBe('blocked');
   });
 });
