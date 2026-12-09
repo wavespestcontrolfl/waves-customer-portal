@@ -194,12 +194,27 @@ describe('what /data tells the page', () => {
     expect(firstVisitRequestState(sent({}, oneTimeData), oneTimeData)).toBeNull();
   });
 
-  test('a booked or special acceptance mode never carries the option', () => {
+  test('gate on: offered for a multi-hour (>2h) one-time estimate', () => {
+    process.env.GATE_ESTIMATE_APPROVE_PREFERRED_TIME = 'true';
+    const { firstVisitRequestState } = route();
+    const multiHourData = {
+      result: {
+        recurring: { services: [] },
+        oneTime: { items: [], specItems: [{ name: 'Bora-Care Wood Treatment Service', service: 'bora_care', price: 1727, estimatedOnSiteMinutes: 198 }] },
+      },
+    };
+    expect(firstVisitRequestState(sent({ monthly_total: 0, annual_total: 0, onetime_total: 1727 }, multiHourData), multiHourData))
+      .toEqual({ offered: true });
+  });
+
+  test('a booked or special acceptance mode never carries the option, while multi_hour_office_schedule does', () => {
     const { buildEstimateAcceptanceContract } = route();
     const preferredTime = { offered: true };
     expect(buildEstimateAcceptanceContract({ commercialNoSlotAccept: true, preferredTime })).not.toHaveProperty('preferredTime');
     expect(buildEstimateAcceptanceContract({ invoiceOnly: true, preferredTime })).not.toHaveProperty('preferredTime');
     expect(buildEstimateAcceptanceContract({ quoteRequirement: { quoteRequired: true }, preferredTime })).not.toHaveProperty('preferredTime');
     expect(buildEstimateAcceptanceContract({ existingAppointment: { id: 'v1', scheduled_date: '2026-12-02', window_start: '09:00:00' }, preferredTime })).not.toHaveProperty('preferredTime');
+    expect(buildEstimateAcceptanceContract({ multiHourOfficeSchedule: true, multiHourMinutes: 210, preferredTime }))
+      .toMatchObject({ mode: 'multi_hour_office_schedule', preferredTime: { offered: true } });
   });
 });

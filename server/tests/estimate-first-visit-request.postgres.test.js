@@ -282,6 +282,30 @@ suite('first-visit request (GATE_ESTIMATE_APPROVE_PREFERRED_TIME)', () => {
       await untouched(estimateId);
     });
 
+    test('a multi-hour (>2h) one-time estimate accepts preferred-day requests without mutating the estimate', async () => {
+      const MULTI_HOUR_ONE_TIME = {
+        result: {
+          recurring: { discount: 0, services: [] },
+          oneTime: {
+            items: [],
+            specItems: [{ name: 'Bora-Care Wood Treatment Service', service: 'bora_care', price: 1727, estimatedOnSiteMinutes: 198 }],
+            membershipFee: 0,
+          },
+        },
+      };
+      const { estimateId, token } = await estimateFixture(
+        mockTransaction,
+        { monthly_total: 0, annual_total: 0, onetime_total: 1727 },
+        MULTI_HOUR_ONE_TIME,
+      );
+      const before = await row(estimateId);
+      const res = await post(token);
+      expect(res.status).toBe(201);
+      expect(await res.json()).toEqual({ success: true, requestPending: true, days: ['mon', 'wed'], window: 'morning' });
+      expect(await row(estimateId)).toEqual(before);
+      expect(await bells(estimateId)).toHaveLength(1);
+    });
+
     test('an estimate that already has a linked upcoming visit', async () => {
       const customerId = randomUUID();
       await mockTransaction('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Linked', phone: `qa-${customerId.slice(0, 8)}`, email: `qa-${customerId.slice(0, 8)}@example.test`, active: true });

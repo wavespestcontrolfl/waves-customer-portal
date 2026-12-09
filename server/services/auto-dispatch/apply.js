@@ -73,12 +73,15 @@ async function revalidatePlacement(service) {
     .where({ id: service.id })
     .first('scheduled_date', 'window_start', 'window_end', 'technician_id', 'status',
       'auto_dispatch_locked', 'auto_dispatch_excluded', 'visit_id', 'recurring_dispatch_due_date',
-      'recurring_pattern', ...LOCATION_FIELDS);
+      'recurring_pattern', 'estimated_duration_minutes', ...LOCATION_FIELDS);
   if (!fresh) {
     return { ok: false, fresh: null, code: 'STALE_PLACEMENT', reason: 'Service no longer exists' };
   }
   if (fresh.auto_dispatch_locked === true || fresh.auto_dispatch_excluded === true) {
     return { ok: false, fresh, code: 'STALE_PLACEMENT', reason: 'Visit was locked/excluded from auto-dispatch after scoring' };
+  }
+  if (Number(fresh.estimated_duration_minutes) > require('../pricing-engine/service-duration').MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES) {
+    return { ok: false, fresh, code: 'STALE_PLACEMENT', reason: 'Dedicated multi-hour block (>2h) is locked from auto-dispatch' };
   }
   // A customer reschedule request flips status→'rescheduled' (which the rebooker
   // still treats as movable) without changing the date/window. Require it to

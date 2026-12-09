@@ -235,7 +235,7 @@ async function promiseLevelFacts(trx, deps, { id, dateStr }) {
 async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSameCustomer = false }) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
-    'id', 'status', 'technician_id', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded',
+    'id', 'status', 'technician_id', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'estimated_duration_minutes',
     ...TOLD_ROW_COLUMNS,
     ...visitHold.heldColumn(),
   );

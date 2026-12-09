@@ -407,14 +407,23 @@ function hasOtherTechSameCustomer(row, ctx) {
     && (other.technician_id == null ? null : String(other.technician_id)) !== tech);
 }
 
-function fixedReason(row, ctx) {
-  const { dateStr, now, visitCounts, customerCounts, sent24 } = ctx;
+function rowIntrinsicFixedReason(row) {
   if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
   if (row.reservation_expires_at) return 'hold';
   if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
+  if (Number(row.estimated_duration_minutes) > require('../pricing-engine/service-duration').MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES) {
+    return 'multi_hour_block';
+  }
   // A booking still waiting for the office's review (a voice-agent or legacy outbound-review row, not yet confirmed)
   // keeps its time: an automatic re-time must never stand in for the office's approval (Codex #7555 P2).
   if (officeReviewPending(row)) return 'office_review_pending';
+  return null;
+}
+
+function fixedReason(row, ctx) {
+  const { dateStr, now, visitCounts, customerCounts, sent24 } = ctx;
+  const intrinsic = rowIntrinsicFixedReason(row);
+  if (intrinsic) return intrinsic;
   if (row.visit_id != null && visitCounts.get(row.visit_id) > 1) return 'grouped';
   if (ctx.allowSameTechSameCustomer === true) {
     if (hasOtherTechSameCustomer(row, ctx)) return 'same_customer';

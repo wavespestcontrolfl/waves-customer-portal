@@ -77,6 +77,14 @@ describe('isEligibleForAutoDispatch', () => {
       .toMatchObject({ reason_code: 'AUTO_DISPATCH_EXCLUDED' });
   });
 
+  test('dedicated multi-hour block (>120 min) is MULTI_HOUR_BLOCK while <=120 min stays eligible', () => {
+    expect(isEligibleForAutoDispatch(svc({ estimated_duration_minutes: 150 }), CTX))
+      .toMatchObject({ eligible: false, reason_code: 'MULTI_HOUR_BLOCK' });
+    expect(isEligibleForAutoDispatch(svc({ estimated_duration_minutes: 210 }), CTX))
+      .toMatchObject({ eligible: false, reason_code: 'MULTI_HOUR_BLOCK' });
+    expect(isEligibleForAutoDispatch(svc({ estimated_duration_minutes: 120 }), CTX).eligible).toBe(true);
+  });
+
   test('inactive customer is CUSTOMER_INACTIVE', () => {
     expect(isEligibleForAutoDispatch(svc({ customer_active: false }), CTX))
       .toMatchObject({ reason_code: 'CUSTOMER_INACTIVE' });
