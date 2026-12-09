@@ -2035,21 +2035,26 @@ function resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates) {
   return funneledCandidates.some((c) => offerFunnel.days.has(c.date)) ? null : funneledCandidates[0].date;
 }
 
-function slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels = [], date, startTime, now }) {
-  if (!selfServeNotice) return false;
-  if (violatesSelfServeNotice({ date, startTime }, now)) return true;
+function slotBlockedByServicePolicy({ serviceKey, serviceLabels = [], date, startTime, now }) {
   const keys = normalizeBookingServiceKeys(serviceKey);
   if (!keys.length && !serviceLabels.length) return false;
   return !require('../services/scheduling/service-booking-policy')
     .evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels, date, startTime, now }).ok;
 }
 
-function assertSelfBookingNoticeAndPolicy({ callbackVisit, serviceKey, resolvedServiceType, date, startTime, duration }) {
-  if (violatesSelfServeNotice({ date, startTime })) {
-    throw Object.assign(new Error('That time is too soon to book online — call (941) 297-5749 and our team can get you on the schedule.'), {
-      statusCode: 409, isOperational: true, code: 'SELF_SERVE_NOTICE',
-    });
-  }
+function slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels = [], date, startTime, now }) {
+  if (!selfServeNotice) return false;
+  return violatesSelfServeNotice({ date, startTime }, now)
+    || slotBlockedByServicePolicy({ serviceKey, serviceLabels, date, startTime, now });
+}
+
+function selfServeNoticeError() {
+  return Object.assign(new Error('That time is too soon to book online — call (941) 297-5749 and our team can get you on the schedule.'), {
+    statusCode: 409, isOperational: true, code: 'SELF_SERVE_NOTICE',
+  });
+}
+
+function assertSelfBookingServicePolicy({ callbackVisit, serviceKey, resolvedServiceType, date, startTime, duration }) {
   if (callbackVisit) return;
   const keys = normalizeBookingServiceKeys(serviceKey);
   const verdict = require('../services/scheduling/service-booking-policy').evaluateBookingSlotPolicy({
@@ -2061,6 +2066,10 @@ function assertSelfBookingNoticeAndPolicy({ callbackVisit, serviceKey, resolvedS
       statusCode: 409, isOperational: true, code: verdict.code || 'SLOT_UNAVAILABLE',
     });
   }
+}
+
+function slotOutsideShiftBounds(day, startMin, endMin) {
+  return startMin < day.openMin || endMin > day.closeMin;
 }
 
 async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey }) {
@@ -2719,8 +2728,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const addCandidate = (slot, startMin) => {
     const endMin = startMin + duration;
     if (!isWholeHour(startMin)) return;
-    const day = shiftBounds(shiftOf(slot.technician.id, slot.date), dayStartMin, dayEndMin);
-    if (startMin < day.openMin || endMin > day.closeMin) return;
+    if (slotOutsideShiftBounds(shiftBounds(shiftOf(slot.technician.id, slot.date), dayStartMin, dayEndMin), startMin, endMin)) return;
     // The documented public grid (09:00-17:00) is narrower than dayStartMin
     // (08:00, this file's own day-start default — matched to the voice
     // agent's 8am-6pm business-hours bound, call-recording-processor.js) —
@@ -2735,7 +2743,8 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // callers only (selfServeNotice opt-in; the voice agent never sets it).
     // Offer/commit parity: createSelfBooking's commit gate runs the same
     // check on this exact (date, startTime) tuple.
-    if (slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels, date: slot.date, startTime: fmt(startMin), now: today })) return;
+    if (selfServeNotice && violatesSelfServeNotice({ date: slot.date, startTime: fmt(startMin) }, today)) return;
+    if (selfServeNotice && slotBlockedByServicePolicy({ serviceKey, serviceLabels, date: slot.date, startTime: fmt(startMin), now: today })) return;
     // Commit-gate occupancy mirror (see the fetch above). Overlap semantics
     // match the gate's SQL predicate (half-open: back-to-back windows touch
     // without clashing). Also covers cleanBookingStart snaps that would land
@@ -5192,7 +5201,8 @@ async function createSelfBooking(payload = {}) {
       // above, under the locks: a booking that landed just outside the
       // boundary whose response was lost still replays as success when the
       // retry crosses it, and the clock is read inside the transaction.
-      assertSelfBookingNoticeAndPolicy({ callbackVisit, serviceKey, resolvedServiceType, date: slotDateStr, startTime: slot_start, duration });
+      if (violatesSelfServeNotice({ date: slotDateStr, startTime: slot_start })) throw selfServeNoticeError();
+      assertSelfBookingServicePolicy({ callbackVisit, serviceKey, resolvedServiceType, date: slotDateStr, startTime: slot_start, duration });
 
       // Last customer start 16:00 (GATE_CUSTOMER_LAST_START_16, owner ruling
       // 2026-10-09): a signed 17:00 offer from before the gate flipped is
