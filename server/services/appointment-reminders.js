@@ -5729,7 +5729,7 @@ const AppointmentReminders = {
       if (!kind) return; // not an appointment message this fallback covers
 
       const customerId = audit.customer_id;
-      if (!customerId) return handleCustomerlessBounce(kind, audit);
+      if (!customerId) { await handleCustomerlessBounce(kind, audit); return; }
 
       const customer = await db('customers').where({ id: customerId }).first().catch(() => null);
       if (!customer) return;
