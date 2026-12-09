@@ -130,12 +130,15 @@ describe('liveNonFixedVoipCheck (800ms hard fail-open + late cache write)', () =
     expect(cacheSpy).toHaveBeenCalledWith('+19415550103', 'nonFixedVoip');
   });
 
-  test('overlapping calls for the same number share one in-flight lookup and fail open without double-billing', async () => {
+  test('overlapping calls share one in-flight lookup held through cache upsert and fail open without double-billing', async () => {
     let resolveLookup;
+    let resolveCache;
     const lookupSpy = jest.spyOn(lineTypeValidator, 'lookupLineType').mockImplementation(
       () => new Promise((resolve) => { resolveLookup = resolve; }),
     );
-    jest.spyOn(lineTypeValidator, 'cacheLineType').mockResolvedValue();
+    jest.spyOn(lineTypeValidator, 'cacheLineType').mockImplementation(
+      () => new Promise((resolve) => { resolveCache = resolve; }),
+    );
 
     const first = liveNonFixedVoipCheck('+19415550105', { timeoutMs: 200 });
     const second = liveNonFixedVoipCheck('+19415550105', { timeoutMs: 200 });
@@ -145,7 +148,13 @@ describe('liveNonFixedVoipCheck (800ms hard fail-open + late cache write)', () =
     resolveLookup('nonFixedVoip');
     await expect(first).resolves.toBe(true);
 
-    // After completion, the in-flight claim is released cleanly.
+    // While cacheLineType is still pending, a third call still fails open without billing Twilio again.
+    await expect(liveNonFixedVoipCheck('+19415550105', { timeoutMs: 200 })).resolves.toBe(false);
+    expect(lookupSpy).toHaveBeenCalledTimes(1);
+
+    // Once cacheLineType settles, the in-flight claim is released cleanly.
+    resolveCache();
+    await new Promise((r) => setTimeout(r, 10));
     lookupSpy.mockResolvedValueOnce('mobile');
     await expect(liveNonFixedVoipCheck('+19415550105', { timeoutMs: 200 })).resolves.toBe(false);
     expect(lookupSpy).toHaveBeenCalledTimes(2);

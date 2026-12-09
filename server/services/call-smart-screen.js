@@ -28,6 +28,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { phoneKeySql } = require('../middleware/spam-block');
+const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const {
   callerKey,
@@ -51,7 +52,8 @@ const REPEAT_SILENT_MIN = 2;
 const UNDELIVERED_SMS_DAYS = 90;
 const STAFF_SMS_REPLY_DAYS = 180;
 const VOIP_LOOKUP_TIMEOUT_MS = 800;
-const TERMINAL_CALL_STATUSES = Object.freeze(['completed', 'no-answer', 'canceled', 'busy', 'failed']);
+// Exclude 'failed' and 'busy' so carrier/routing failures never look like silent robocalls.
+const TERMINAL_SILENT_STATUSES = Object.freeze(['completed', 'no-answer', 'canceled']);
 const CONFIRMED_SENT_SMS_STATUSES = Object.freeze(['sent', 'delivered']);
 const RELAY_SESSION_KEY_SQL = "NOT EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) AS k WHERE k LIKE 'relay\\_%')";
 const inFlightVoipLookups = new Set();
@@ -106,24 +108,24 @@ function staffRepliedSmsRows(key) {
         .whereRaw('outb.created_at >= NOW() - make_interval(days => ?)', [STAFF_SMS_REPLY_DAYS])
         .whereRaw(`${phoneKeySql('outb.to_phone')} = ?`, [key])
         .whereRaw(`${phoneKeySql('outb.from_phone')} = ${phoneKeySql('inb.to_phone')}`)
-        .where((staff) => staff.whereNotNull('outb.admin_user_id').orWhere('outb.message_type', 'manual'))
-        .whereRaw("COALESCE(outb.message_type, '') <> 'internal_alert'")
+        .whereNotNull('outb.admin_user_id')
+        .where('outb.message_type', 'manual')
         .whereIn('outb.status', CONFIRMED_SENT_SMS_STATUSES);
     });
 }
 
 // Base query for prior terminal unknown inbound silent hang-ups (no staff answer,
-// no Sandy/AI session, never passed press-1, <=3s recording and no real transcript words).
+// no Sandy/AI session, no routing failure, never passed press-1, <=3s recording and no words).
 function silentInboundCallQuery(days, excludeCallSid = null) {
-  const statusPlaceholders = TERMINAL_CALL_STATUSES.map(() => '?').join(', ');
+  const statusPlaceholders = TERMINAL_SILENT_STATUSES.map(() => '?').join(', ');
   const aiPlaceholders = AI_OUTCOMES.map(() => '?').join(', ');
   const q = whereNotSandboxCall(db('call_log'))
     .where('direction', 'inbound')
     .whereNull('customer_id')
     .whereRaw('created_at >= NOW() - make_interval(days => ?)', [days])
     .whereRaw(
-      `(COALESCE(status, '') IN (${statusPlaceholders}) OR metadata->>'ended_at' IS NOT NULL)`,
-      TERMINAL_CALL_STATUSES,
+      `(COALESCE(status, '') IN (${statusPlaceholders}) OR (metadata->>'ended_at' IS NOT NULL AND COALESCE(status, '') NOT IN ('failed', 'busy')))`,
+      TERMINAL_SILENT_STATUSES,
     )
     .whereRaw(`${ACCEPTED_AT_SQL} IS NULL`)
     .whereRaw(`COALESCE(call_outcome, '') NOT IN (${aiPlaceholders})`, AI_OUTCOMES)
@@ -139,10 +141,11 @@ function silentInboundCallQuery(days, excludeCallSid = null) {
 }
 
 // Active 7-digit NANP thousand-block (NPA-NXX-X): count distinct OTHER unknown
-// non-lead callers in the same 7-digit prefix with a silent hang-up in the last 30d.
+// non-lead, non-customer callers in the same 7-digit prefix with a silent hang-up in 30d.
 function thousandBlockPeersQuery(key, excludeCallSid) {
   const prefix7 = key.slice(1, 8);
   const keyExpr = phoneKeySql('call_log.from_phone');
+  const customerSlotMatch = KNOWN_CALLER_PHONE_COLS.map((c) => `${phoneKeySql(`cu.${c}`)} = ${keyExpr}`).join(' OR ');
   return silentInboundCallQuery(THOUSAND_BLOCK_DAYS, excludeCallSid)
     .select(db.raw(`COUNT(DISTINCT ${keyExpr})::int`))
     .whereRaw(`${keyExpr} LIKE ?`, [`1${prefix7}___`])
@@ -153,6 +156,12 @@ function thousandBlockPeersQuery(key, excludeCallSid) {
         .whereNull('ld.deleted_at')
         .whereRaw("right(regexp_replace(COALESCE(ld.phone, ''), '\\D', '', 'g'), 10) = right(regexp_replace(COALESCE(call_log.from_phone, ''), '\\D', '', 'g'), 10)")
         .whereRaw(`${phoneKeySql('ld.phone')} = ${keyExpr}`);
+    })
+    .whereNotExists(function notKnownCustomerSlot() {
+      this.select(db.raw('1'))
+        .from('customers as cu')
+        .whereNull('cu.deleted_at')
+        .whereRaw(`(${customerSlotMatch})`);
     });
 }
 
@@ -249,19 +258,15 @@ async function liveNonFixedVoipCheck(e164, { timeoutMs = VOIP_LOOKUP_TIMEOUT_MS 
   let timer;
   const lookupPromise = Promise.resolve()
     .then(() => lineTypeValidator.lookupLineType(e164))
-    .then((lineType) => {
-      if (lineType) {
-        void lineTypeValidator.cacheLineType(e164, lineType).catch(() => {});
-      }
-      return lineType || null;
-    })
     .catch((err) => {
       logger.warn(`[preconnect-screen] live VoIP lookup error (failing open): ${err?.code || err?.name || 'error'}`);
       return null;
-    })
-    .finally(() => {
-      inFlightVoipLookups.delete(e164);
     });
+  // Retain the in-flight claim until cacheLineType settles so overlapping calls
+  // cannot slip between lookup completion and cache upsert, without blocking caller.
+  lookupPromise
+    .then((lineType) => (lineType ? lineTypeValidator.cacheLineType(e164, lineType).catch(() => {}) : null))
+    .finally(() => { inFlightVoipLookups.delete(e164); });
   const timeoutPromise = new Promise((resolve) => {
     timer = setTimeout(() => resolve(TIMEOUT_SENTINEL), timeoutMs);
   });

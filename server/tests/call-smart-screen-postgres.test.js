@@ -116,9 +116,11 @@ jest.setTimeout(30000);
     await insertCall({ from_phone: caller, created_at: daysAgo(3) });
     await insertSms({ direction: 'inbound', from_phone: caller, to_phone: LINE_A, message_type: 'inbound', status: 'received', created_at: daysAgo(4) });
 
-    // Automated auto_reply, queued/null/canceled replies, older replies before inbound,
-    // and replies on a DIFFERENT Waves line do NOT bypass.
+    // Automated auto_reply, admin-attributed review_request, unattributed manual default,
+    // queued/null/canceled replies, older replies before inbound, and other-line replies do NOT bypass.
     await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'auto_reply', admin_user_id: null, status: 'delivered', created_at: daysAgo(3) });
+    await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'review_request', admin_user_id: randomUUID(), status: 'delivered', created_at: daysAgo(3) });
+    await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'manual', admin_user_id: null, status: 'delivered', created_at: daysAgo(3) });
     await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'canceled', created_at: daysAgo(3) });
     await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'queued', created_at: daysAgo(3) });
     await insertSms({ direction: 'outbound', from_phone: LINE_A, to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: null, created_at: daysAgo(3) });
@@ -140,14 +142,18 @@ jest.setTimeout(30000);
     await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
       .resolves.toEqual({ bypassed: false, hit: false, reason: null });
 
-    // A second peer that belongs to a live lead does NOT poison the block.
+    // A second peer that belongs to a live lead or live customer slot (even if call_log.customer_id is NULL) does NOT poison the block.
     await database('leads').insert({ id: randomUUID(), first_name: 'Pat', phone: '+19415550102', status: 'new' });
     await insertCall({ from_phone: '+19415550102', created_at: daysAgo(2) });
+    await database('customers').insert({ id: randomUUID(), first_name: 'Casey', last_name: 'Test', service_contact_phone: '+19415550107' });
+    await insertCall({ from_phone: '+19415550107', customer_id: null, created_at: daysAgo(2) });
     await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
       .resolves.toEqual({ bypassed: false, hit: false, reason: null });
 
-    // A second peer whose call is still ringing, passed press-1, or had a Sandy relay session does NOT count.
+    // A second peer whose call is still ringing, failed/busy routing error, passed press-1, or had a Sandy relay session does NOT count.
     await insertCall({ from_phone: '+19415550103', status: 'ringing', created_at: daysAgo(1) });
+    await insertCall({ from_phone: '+19415550108', status: 'failed', created_at: daysAgo(1) });
+    await insertCall({ from_phone: '+19415550109', status: 'busy', metadata: { ended_at: daysAgo(1).toISOString() }, created_at: daysAgo(1) });
     await insertCall({ from_phone: '+19415550104', metadata: { preconnect_screen: 'passed' }, created_at: daysAgo(1) });
     await insertCall({ from_phone: '+19415550106', metadata: { relay_handoff: { intent: 'quote' } }, created_at: daysAgo(1) });
     await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))

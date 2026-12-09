@@ -881,7 +881,7 @@ function screenGateFlags() {
   const screenOn = Boolean(gates.isEnabled('callPreconnectScreen'));
   const trialOn = screenOn && typeof gates.callScreenAllUnknownLive === 'function' && gates.callScreenAllUnknownLive();
   const smartOn = screenOn && typeof gates.callScreenSmartSignalsLive === 'function' && gates.callScreenSmartSignalsLive();
-  const voipLookupOn = smartOn && typeof gates.callScreenVoipLookupLive === 'function' && gates.callScreenVoipLookupLive();
+  const voipLookupOn = smartOn && !trialOn && typeof gates.callScreenVoipLookupLive === 'function' && gates.callScreenVoipLookupLive();
   return { screenOn, trialOn, smartOn, voipLookupOn };
 }
 
@@ -935,7 +935,7 @@ async function screenCandidate(from, stirVerstat, opts = {}) {
   if (smartOn) {
     const smart = await callSmartScreen.evaluateSmartScreen({
       from, to: opts.to, callSid: opts.callSid, attestationB,
-      voipLookupOn: voipLookupOn && !redelivery && !trialOn, bypassOnly: redelivery,
+      voipLookupOn: voipLookupOn && !redelivery, bypassOnly: redelivery,
     });
     const outcome = smartCandidateResult(smart);
     if (outcome) return outcome;
