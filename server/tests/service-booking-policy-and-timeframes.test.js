@@ -223,6 +223,7 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
       now,
     })).toEqual({ ok: true });
     expect(policy.UNLOCKED_FUNNEL_DURATIONS.rodent_dead_animal_removal).toBe(90);
+    expect(policy.UNLOCKED_FUNNEL_DURATIONS.area_addon_fire_ant_yard).toBe(60);
 
     // Honey bee estimates/labels stay office-confirmed while wasps remain allowed.
     expect(policy.evaluateBookingSlotPolicy({ serviceKeys: ['honey_bee_removal'], date: '2026-07-15', startTime: '10:00', now }))

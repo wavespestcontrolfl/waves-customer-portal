@@ -28,7 +28,7 @@ export const UNLOCKED_SPECIALTY_SERVICES = Object.freeze([
   ['vehicle_german_roach', 'Vehicle German Roach Treatment', 30, 'bug', '2-visit vehicle German cockroach treatment'], ['flea_tick', 'Flea & Tick Treatment Service', 45, 'bug', '2-visit flea and tick treatment package'],
   ['tick_control', 'Tick Control Service', 45, 'bug', 'Targeted yard tick control treatment'], ['wdo_inspection', 'WDO Inspection Service', 90, 'shield', 'Wood-destroying organism inspection and report'],
   ['mud_dauber_removal', 'Mud Dauber Nest Removal', 30, 'bug', 'Targeted mud dauber nest removal'], ['rodent_dead_animal_removal', 'Dead Rodent Removal & Odor Control', 90, 'mouse', 'Carcass location, removal, and odor control'],
-  ['area_addon_web_sweep', 'Web Sweep Service', 30, 'bug', 'Exterior eaves and spider web sweep'], ['area_addon_fire_ant_yard', 'Fire Ant Yard Treatment', 30, 'sprout', 'Targeted fire ant mound and yard treatment'],
+  ['area_addon_web_sweep', 'Web Sweep Service', 30, 'bug', 'Exterior eaves and spider web sweep'], ['area_addon_fire_ant_yard', 'Fire Ant Yard Treatment', 60, 'sprout', 'Targeted fire ant mound and yard treatment'],
   ['lawn_pest_knockdown', 'Lawn Pest Knockdown Service', 30, 'sprout', 'Targeted lawn pest knockdown treatment'], ['rodent_inspection', 'Rodent Inspection Service', 45, 'mouse', 'Thorough interior, attic, and exterior rodent inspection'],
   ['mosquito_misting_service', 'Mosquito Misting Service Plan', 45, 'bug', 'Mosquito misting system maintenance and service'], ['mosquito_misting_refill', 'Mosquito Misting Refill', 30, 'bug', 'Mosquito misting tank refill and check'],
 ].map(([id, label, duration, icon, desc]) => Object.freeze({ id, label, duration, icon, desc })));

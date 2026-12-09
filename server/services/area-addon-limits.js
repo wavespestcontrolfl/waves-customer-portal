@@ -172,21 +172,22 @@ function ledgerAtPlace(database, query, propertyIds, customerId) {
   });
 }
 
-// Legacy ledger rows of other customers with no property anywhere (none frozen on the row, none on the visit), placed by the
-// address of the estimate their visit was booked from: the completed twin of unplacedVisitsAtPlace. Three small reads, the
-// last two only when the first finds a row.
+const visitStampedAddress = (r) => [r?.service_address_line1, r?.service_address_line2, r?.service_address_city, r?.service_address_state, r?.service_address_zip].filter(Boolean).join(', ');
+// Legacy ledger rows of other customers with no property anywhere (none frozen on the row, none on the visit), placed by their
+// source estimate's address or stamped service address: the completed twin of unplacedVisitsAtPlace.
 async function legacyLedgerAtPlace(database, query, { place, customerId, excludeVisitId }) {
   if (customerId) query.whereNot('customer_id', customerId);
   const rows = await query.whereNull('property_id').whereNotNull('service_record_id').select('product_id', 'application_date', 'service_record_id');
   if (!rows.length) return [];
   const visits = await database('service_records as sr').join('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
-    .whereIn('sr.id', [...new Set(rows.map((row) => row.service_record_id))]).whereNull('ss.property_id').whereNotNull('ss.source_estimate_id')
-    .select('sr.id as record_id', 'ss.id as visit_id', 'ss.source_estimate_id');
+    .whereIn('sr.id', [...new Set(rows.map((row) => row.service_record_id))]).whereNull('ss.property_id')
+    .select('sr.id as record_id', 'ss.id as visit_id', 'ss.source_estimate_id', 'ss.service_address_line1', 'ss.service_address_line2', 'ss.service_address_city', 'ss.service_address_state', 'ss.service_address_zip');
   const mine = visits.filter((visit) => !excludeVisitId || String(visit.visit_id) !== String(excludeVisitId));
   if (!mine.length) return [];
-  const estimates = await database('estimates').whereIn('id', [...new Set(mine.map((visit) => visit.source_estimate_id))]).select('id', 'address');
+  const estIds = [...new Set(mine.map((visit) => visit.source_estimate_id).filter(Boolean))];
+  const estimates = estIds.length ? await database('estimates').whereIn('id', estIds).select('id', 'address') : [];
   const here = new Set(estimates.filter((row) => addressIsAtPlace(row.address, place)).map((row) => String(row.id)));
-  const records = new Set(mine.filter((visit) => here.has(String(visit.source_estimate_id))).map((visit) => String(visit.record_id)));
+  const records = new Set(mine.filter((visit) => (visit.source_estimate_id && here.has(String(visit.source_estimate_id))) || addressIsAtPlace(visitStampedAddress(visit), place)).map((visit) => String(visit.record_id)));
   return rows.filter((row) => records.has(String(row.service_record_id)));
 }
 
@@ -214,7 +215,6 @@ const ofAnotherCustomer = (query, customerId) => {
   return query;
 };
 
-const visitStampedAddress = (r) => [r.service_address_line1, r.service_address_line2, r.service_address_city, r.service_address_state, r.service_address_zip].filter(Boolean).join(', ');
 // Visits of other customers with no property id of their own, placed by their source estimate's address or stamped service address.
 async function unplacedVisitsAtPlace(database, base, place, customerId) {
   const rows = await bookedVisitRows(database, { ...base, restrict: (query) => ofAnotherCustomer(query, customerId).whereNull('s.property_id') });

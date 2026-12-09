@@ -146,7 +146,7 @@ describe('resolveBookingDuration — server-derived, never trusted raw', () => {
       mud_dauber_removal: 30,
       rodent_dead_animal_removal: 90,
       area_addon_web_sweep: 30,
-      area_addon_fire_ant_yard: 30,
+      area_addon_fire_ant_yard: 60,
       lawn_pest_knockdown: 30,
       rodent_inspection: 45,
       mosquito_misting_service: 45,
