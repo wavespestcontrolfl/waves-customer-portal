@@ -1,14 +1,6 @@
 'use strict';
 
-/**
- * Single source of truth for server-side self-booking eligibility constraints
- * shared by /api/booking/* and estimate slot availability / reservation:
- *   - Florida lawn-renovation season lock (dethatching Apr-Aug; plugging & top dressing Apr-Sep)
- *   - May-Oct attic morning-only heat safety rule (start <= 09:00 ET)
- *   - Prep lead hours (48h German Roach / Flea; 72h Bed Bug)
- *   - 2-hour self-book cutoff (>120m single-service jobs stay office-scheduled)
- */
-
+// Single source of truth for self-booking policy (season lock, May-Oct attic morning, prep lead, 2h cutoff, package combos, catalog switch).
 const { parseETDateTime } = require('../../utils/datetime-et');
 const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/service-duration');
 
@@ -18,59 +10,36 @@ const SERVICE_SEASON_WINDOWS = Object.freeze({
   plugging: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }),
   top_dressing: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }),
 });
-const ATTIC_MORNING_START_MONTH = 5;
-const ATTIC_MORNING_END_MONTH = 10;
-const ATTIC_LATEST_START_MINUTES = 9 * 60;
-const ATTIC_HEAT_SERVICE_KEYS = new Set([
-  'bora_care', 'rodent_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_standard',
-  'rodent_sanitation_heavy', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation',
-]);
-const SERVICE_PREP_LEAD_HOURS = Object.freeze({
-  german_roach: 48, flea_tick: 48, flea_package: 48, bed_bug: 72, bed_bug_treatment: 72,
-});
+const ATTIC_MORNING_START_MONTH = 5; const ATTIC_MORNING_END_MONTH = 10; const ATTIC_LATEST_START_MINUTES = 9 * 60;
+const ATTIC_HEAT_SERVICE_KEYS = new Set(['bora_care', 'rodent_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation']);
+const SERVICE_PREP_LEAD_HOURS = Object.freeze({ german_roach: 48, flea_tick: 48, flea_package: 48, bed_bug: 72, bed_bug_treatment: 72 });
 const PACKAGE_FOLLOWUP_FUNNEL_KEYS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
+const OFFICE_CONFIRM_SERVICE_KEYS = new Set(['honey_bee_removal']);
 const LABEL_TO_POLICY_KEYS = [
   [/dethatch/i, 'dethatching'], [/plugging/i, 'plugging'], [/top[- ]?dress/i, 'top_dressing'],
   [/bora[- ]?care|boracare/i, 'bora_care'], [/attic\s+sanitation|rodent.*sanitation/i, 'rodent_sanitation'],
-  [/german\s*(?:cock)?roach/i, 'german_roach'], [/\bflea\b/i, 'flea_tick'], [/bed\s*bug/i, 'bed_bug'],
+  [/honey\s*bee/i, 'honey_bee_removal'], [/^(?!.*vehicle).*german\s*(?:cock)?roach/i, 'german_roach'], [/\bflea\b/i, 'flea_tick'], [/bed\s*bug/i, 'bed_bug'],
 ];
-
-function parseClockMinutes(timeStr) {
-  const m = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})/);
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
-}
-
-function monthOfDateStr(dateStr) {
-  const m = String(dateStr || '').trim().match(/^\d{4}-(\d{2})-\d{2}/);
-  return m ? Number(m[1]) : null;
-}
-
+const parseClockMinutes = (s) => { const m = String(s || '').trim().match(/^(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const monthOfDateStr = (s) => { const m = String(s || '').trim().match(/^\d{4}-(\d{2})-\d{2}/); return m ? Number(m[1]) : null; };
 function normalizePolicyKeys({ serviceKeys = [], serviceLabels = [] } = {}) {
   const out = new Set();
-  for (const raw of (Array.isArray(serviceKeys) ? serviceKeys : [serviceKeys])) {
-    const k = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-    if (k) out.add(k);
-  }
+  for (const raw of (Array.isArray(serviceKeys) ? serviceKeys : [serviceKeys])) { const k = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_'); if (k) out.add(k); }
   for (const raw of (Array.isArray(serviceLabels) ? serviceLabels : [serviceLabels])) {
     const label = String(raw || '').trim();
-    if (!label) continue;
-    for (const [re, key] of LABEL_TO_POLICY_KEYS) if (re.test(label)) out.add(key);
+    if (label) for (const [re, key] of LABEL_TO_POLICY_KEYS) if (re.test(label)) out.add(key);
   }
   return [...out];
 }
-
 function checkServiceSeason(keys, dateStr) {
   const month = monthOfDateStr(dateStr);
   if (!month) return { ok: true };
   for (const key of keys) {
     const win = SERVICE_SEASON_WINDOWS[key];
-    if (win && (month < win.startMonth || month > win.endMonth)) {
-      return { ok: false, code: 'OUT_OF_SEASON', blockedKey: key, reason: `This lawn renovation service is only scheduled ${win.label} to protect dormant Florida turf.` };
-    }
+    if (win && (month < win.startMonth || month > win.endMonth)) return { ok: false, code: 'OUT_OF_SEASON', blockedKey: key, reason: `This lawn renovation service is only scheduled ${win.label} to protect dormant Florida turf.` };
   }
   return { ok: true };
 }
-
 function violatesAtticMorningRule(keys, dateStr, startTime) {
   if (!keys.some((k) => ATTIC_HEAT_SERVICE_KEYS.has(k))) return false;
   const month = monthOfDateStr(dateStr);
@@ -78,43 +47,29 @@ function violatesAtticMorningRule(keys, dateStr, startTime) {
   const startMin = parseClockMinutes(startTime);
   return startMin != null && startMin > ATTIC_LATEST_START_MINUTES;
 }
-
-function requiredPrepLeadMinutes(keys) {
-  return keys.reduce((max, k) => Math.max(max, SERVICE_PREP_LEAD_HOURS[k] || 0), 0) * 60;
-}
-
+const requiredPrepLeadMinutes = (keys) => keys.reduce((max, k) => Math.max(max, SERVICE_PREP_LEAD_HOURS[k] || 0), 0) * 60;
 function violatesPrepLeadTime(keys, dateStr, startTime, now = new Date()) {
   const minLeadMinutes = requiredPrepLeadMinutes(keys);
   if (!minLeadMinutes || !dateStr || !startTime) return null;
   const slotAt = parseETDateTime(`${String(dateStr).slice(0, 10)}T${String(startTime).trim().slice(0, 5)}`);
-  if (!slotAt || Number.isNaN(slotAt.getTime())) return null;
-  if ((slotAt.getTime() - now.getTime()) / 60000 >= minLeadMinutes) return null;
+  if (!slotAt || Number.isNaN(slotAt.getTime()) || (slotAt.getTime() - now.getTime()) / 60000 >= minLeadMinutes) return null;
   return { ok: false, code: 'PREP_LEAD_TIME', requiredHours: minLeadMinutes / 60, reason: `This treatment requires at least ${minLeadMinutes / 60} hours advance prep notice before your appointment.` };
 }
-
 const PACKAGE_COMBO_MSG = 'Two-visit specialty packages must be booked on their own so your included follow-up visit is scheduled automatically.';
-const hasUnsupportedPackageCombo = (keys) => keys.length > 1 && keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k));
-
+const hasUnsupportedPackageCombo = (keys, selectedCount = keys.length) => selectedCount > 1 && keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k));
 function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date, startTime, durationMinutes = null, enforceDurationCutoff = false, enforcePrepLead = true, now = new Date() } = {}) {
-  const keys = normalizePolicyKeys({ serviceKeys, serviceLabels });
-  if (hasUnsupportedPackageCombo(keys)) return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: PACKAGE_COMBO_MSG };
-  if (enforceDurationCutoff && Number(durationMinutes) > SELF_BOOK_MAX_MINUTES) {
-    return { ok: false, code: 'MULTI_HOUR_OFFICE_ONLY', reason: 'Jobs over 2 hours need a dedicated time block scheduled by our office.' };
-  }
+  const rawList = (Array.isArray(serviceKeys) ? serviceKeys : [serviceKeys]).map((k) => String(k || '').trim()).filter(Boolean);
+  const keys = normalizePolicyKeys({ serviceKeys: rawList, serviceLabels });
+  if (keys.some((k) => OFFICE_CONFIRM_SERVICE_KEYS.has(k))) return { ok: false, code: 'OFFICE_CONFIRM_ONLY', reason: 'Honey bee removals require office confirmation before scheduling.' };
+  if (hasUnsupportedPackageCombo(keys, rawList.length)) return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: PACKAGE_COMBO_MSG };
+  if (enforceDurationCutoff && Number(durationMinutes) > SELF_BOOK_MAX_MINUTES) return { ok: false, code: 'MULTI_HOUR_OFFICE_ONLY', reason: 'Jobs over 2 hours need a dedicated time block scheduled by our office.' };
   const season = checkServiceSeason(keys, date);
   if (!season.ok) return season;
-  if (violatesAtticMorningRule(keys, date, startTime)) {
-    return { ok: false, code: 'ATTIC_MORNING_ONLY', reason: 'Attic treatments start at 9:00 AM or earlier from May through October for technician safety.' };
-  }
+  if (violatesAtticMorningRule(keys, date, startTime)) return { ok: false, code: 'ATTIC_MORNING_ONLY', reason: 'Attic treatments start at 9:00 AM or earlier from May through October for technician safety.' };
   return (enforcePrepLead && violatesPrepLeadTime(keys, date, startTime, now)) || { ok: true };
 }
-
-function filterSlotsByServicePolicy(slots = [], opts = {}) {
-  if (!Array.isArray(slots) || !slots.length) return [];
-  return slots.filter((slot) => slot && evaluateBookingSlotPolicy({ ...opts, date: slot.date, startTime: slot.start_time || slot.windowStart || slot.startTime || slot.start || null }).ok);
-}
-
-// Safe <=2h unlocked short services (owner calibration 2026-12-08) for /api/booking/*.
+const filterSlotsByServicePolicy = (slots = [], opts = {}) => (Array.isArray(slots) && slots.length
+  ? slots.filter((slot) => slot && evaluateBookingSlotPolicy({ ...opts, date: slot.date, startTime: slot.start_time || slot.windowStart || slot.startTime || slot.start || null }).ok) : []);
 const UNLOCKED_SHORT_FUNNEL_SPECS = Object.freeze([
   ['cockroach_control', 45, 'pest_control', 'Cockroach Treatment Service', ['cockroach treatment']],
   ['german_roach', 45, 'pest_control', 'German Roach Cleanout Service', []],
@@ -174,16 +129,18 @@ async function hasServiceKeySnapshotCol(trx) {
   try { return typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false; } catch { return false; }
 }
 
-async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys }) {
+async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys, customerId = null, propertyId = null, address = '', phone = '', date = null }) {
   if (callbackVisit || !serviceKey) return {};
   const keys = splitFunnelKeys(serviceKey);
   if (keys.length > 1) {
-    if (hasUnsupportedPackageCombo(keys)) throw opConflictError('PACKAGE_COMBO_UNSUPPORTED', PACKAGE_COMBO_MSG);
+    if (hasUnsupportedPackageCombo(keys, keys.length)) throw opConflictError('PACKAGE_COMBO_UNSUPPORTED', PACKAGE_COMBO_MSG);
     if (!(await isSelfBookingCatalogBookable(trx, { serviceKey, catalogKeys }))) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
+    await require('../area-addon-limits').assertSelfBookingAddOnLimits(trx, { keys, customerId, propertyId, address, phone, appliedOn: date });
     return {};
   }
   const status = await checkCatalogKeyStatus(trx, keys[0], catalogKeys);
   if (!status.ok) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
+  await require('../area-addon-limits').assertSelfBookingAddOnLimits(trx, { keys, customerId, propertyId, address, phone, appliedOn: date });
   if (!status.row?.id) return {};
   const hasSnap = await hasServiceKeySnapshotCol(trx);
   return { service_id: status.row.id, ...(hasSnap ? { service_key_snapshot: status.row.service_key } : {}) };

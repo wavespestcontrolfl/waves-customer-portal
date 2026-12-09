@@ -1102,7 +1102,13 @@ const BOOKING_SERVICE_RULES = Object.freeze([
   [/rodent|rat|mouse/, Object.freeze({ id: 'rodent', label: 'Rodent Control' })],
 ]);
 
-function bookingServiceFor(name) {
+const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze(
+  Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
+);
+
+function bookingServiceFor(name, catalogKey = null) {
+  const key = String(catalogKey || '').trim().toLowerCase();
+  if (key && BOOKING_SERVICE_BY_CATALOG_KEY[key]) return { ...BOOKING_SERVICE_BY_CATALOG_KEY[key] };
   const n = String(name || '').toLowerCase();
   const hit = BOOKING_SERVICE_RULES.find(([re]) => re.test(n));
   return hit ? { ...hit[1] } : { id: 'pest_control', label: 'Pest Control' };
@@ -16553,7 +16559,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     let oneTimeBookingService = null;
     const confirmedAppointmentRow = reservationRow || (existingAppointmentId ? existingAppointmentRow : null);
     if (treatAsOneTime && !billByInvoice && !reservationCommitted && !multiHourOfficeSchedule) {
-      oneTimeBookingService = bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '');
+      oneTimeBookingService = bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', oneTimeList[0]?.catalogServiceKey || oneTimeList[0]?.serviceKey || null);
       // estimate_id carries the estimate correlation into the /book flow so
       // the resulting scheduled_services row gets source_estimate_id stamped —
       // without it a booking completed through this link is invisible to the
@@ -16609,7 +16615,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     if (!billByInvoice && treatAsOneTime && (acceptSmsPhone || customerId)) {
       try {
         if (treatAsOneTime) {
-          const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '');
+          const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', oneTimeList[0]?.catalogServiceKey || oneTimeList[0]?.serviceKey || null);
           const confirmedServiceLabel = confirmationServiceLabel(oneTimeList, estimate, acceptedOneTimeServiceLabel || primarySvc.label);
           if (bookingUrl && !acceptSmsPhone) {
             // Booking link rides SMS only; the onboarding email above
@@ -23675,7 +23681,7 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
       pricingBundle: null,
       oneTimeList,
     });
-    const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '');
+    const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '', oneTimeList?.[0]?.catalogServiceKey || oneTimeList?.[0]?.serviceKey || null);
     // estimate_id carries the estimate correlation into the /book flow so the
     // resulting scheduled_services row gets source_estimate_id stamped — the
     // exact field the committedAppointment probe above keys on. Without it a

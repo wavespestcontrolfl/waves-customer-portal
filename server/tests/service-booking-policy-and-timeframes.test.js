@@ -166,11 +166,57 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     expect(estimateLineOnSiteMinutes({ service: 'palm_injection', palmCount: 4 })).toBe(42);
   });
 
-  test('bookingServiceFor maps unlocked short services to their exact funnel keys', () => {
+  test('bookingServiceFor maps unlocked short services to their exact funnel keys and prefers verified catalogServiceKey', () => {
     expect(bookingServiceFor('Cockroach Treatment Service')).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
     expect(bookingServiceFor('Fire Ant Yard Treatment')).toEqual({ id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' });
     expect(bookingServiceFor('Web Sweep Service')).toEqual({ id: 'area_addon_web_sweep', label: 'Web Sweep Service' });
     expect(bookingServiceFor('Vehicle German Roach Treatment')).toEqual({ id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' });
     expect(bookingServiceFor('WDO Inspection Service')).toEqual({ id: 'wdo_inspection', label: 'WDO Inspection Service' });
+    // Renamed display label still preserves verified catalogServiceKey.
+    expect(bookingServiceFor('Kitchen Cleanout Package', 'cockroach_control')).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
+  });
+
+  test('single vehicle_german_roach passes policy (not flagged as composite), honey_bee_removal stays office-only, and fire-ant yearly limit runs on self-book confirm', async () => {
+    const policy = require('../services/scheduling/service-booking-policy');
+    const now = new Date('2026-07-10T14:00:00Z');
+    // Single vehicle_german_roach with canonical label must NOT trip PACKAGE_COMBO_UNSUPPORTED or 48h German Roach prep.
+    expect(policy.evaluateBookingSlotPolicy({
+      serviceKeys: ['vehicle_german_roach'],
+      serviceLabels: ['Vehicle German Roach Treatment'],
+      date: '2026-07-12',
+      startTime: '10:00',
+      now,
+    })).toEqual({ ok: true });
+
+    // Honey bee estimates/labels stay office-confirmed while wasps remain allowed.
+    expect(policy.evaluateBookingSlotPolicy({ serviceKeys: ['honey_bee_removal'], date: '2026-07-15', startTime: '10:00', now }))
+      .toMatchObject({ ok: false, code: 'OFFICE_CONFIRM_ONLY' });
+    expect(policy.evaluateBookingSlotPolicy({ serviceKeys: ['stinging_insect'], serviceLabels: ['Honeybees Treatment'], date: '2026-07-15', startTime: '10:00', now }))
+      .toMatchObject({ ok: false, code: 'OFFICE_CONFIRM_ONLY' });
+    expect(policy.evaluateBookingSlotPolicy({ serviceKeys: ['bee_wasp_removal'], serviceLabels: ['Paper Wasp Removal'], date: '2026-07-15', startTime: '10:00', now }))
+      .toEqual({ ok: true });
+
+    // Confirming area_addon_fire_ant_yard invokes assertSelfBookingAddOnLimits (fails closed when history unavailable).
+    const areaLimits = require('../services/area-addon-limits');
+    const limitSpy = jest.spyOn(areaLimits, 'assertSelfBookingAddOnLimits').mockRejectedValueOnce(
+      Object.assign(new Error('Yearly limit reached'), { statusCode: 409, code: 'AREA_ADDON_YEARLY_LIMIT_REACHED' }),
+    );
+    const okFireAntDb = jest.fn(() => ({
+      where: jest.fn(() => ({ first: jest.fn(async () => ({ id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })) })),
+    }));
+    okFireAntDb.schema = { hasColumn: jest.fn(async () => true) };
+    await expect(policy.resolveSelfBookingCatalogLink(okFireAntDb, {
+      callbackVisit: null,
+      serviceKey: 'area_addon_fire_ant_yard',
+      catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
+      customerId: '11111111-1111-4111-8111-111111111111',
+      propertyId: '22222222-2222-4222-8222-222222222222',
+      date: '2026-07-15',
+    })).rejects.toMatchObject({ statusCode: 409, code: 'AREA_ADDON_YEARLY_LIMIT_REACHED' });
+    expect(limitSpy).toHaveBeenCalledWith(okFireAntDb, expect.objectContaining({
+      keys: ['area_addon_fire_ant_yard'],
+      appliedOn: '2026-07-15',
+    }));
+    limitSpy.mockRestore();
   });
 });

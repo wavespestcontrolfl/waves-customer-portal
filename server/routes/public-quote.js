@@ -4217,13 +4217,15 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         return res.status(503).json({ error: 'We could not finish checking this address. Please try again in a moment.' });
       }
     }
-    if (!quoteRequired && !commercialDetected && !estimateBlocksSelfBookLink(estimate) && !keyedNotBookable && !selfBookBlockedByAddress) {
+    const isHoneyBeeQuote = /honey\s*bee/i.test(String(serviceInterest || ''))
+      || String(services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE';
+    if (!quoteRequired && !commercialDetected && !isHoneyBeeQuote && !estimateBlocksSelfBookLink(estimate) && !keyedNotBookable && !selfBookBlockedByAddress) {
       try {
         let bookingServiceId;
         let recurringServiceLabelParam = null;
         if (isOneTimeOnly) {
           const { bookingServiceFor } = require('./estimate-public');
-          const bookingService = bookingServiceFor(serviceInterest);
+          const bookingService = bookingServiceFor(serviceInterest, keyedService?.service_key || null);
           bookingServiceId = bookingService.id;
           bookingServiceLabel = serviceInterest || bookingService.label;
         } else {

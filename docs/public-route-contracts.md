@@ -6591,11 +6591,13 @@ measured home above the 20,000 sq ft public ceiling that a line priced on
 parks the quote, `home_size_above_public_limit`, as a posted size above it
 does); species / severity /
 price override stay staff-scoped, the site prices the native scale; the
-included second visit is booked at completion at no charge). It prices
-instantly but never mints a self-book slot (`bookingUrl` null, like bed
-bug): the self-book funnel collapses it to the generic pest visit with no
-catalog `service_id`, which the included second visit's scheduling needs —
-the owner books the first visit. Instant eligibility also requires the live
+included second visit is auto-paired at +14 days / 30m at no charge). It prices
+instantly and mints a `/book?service=cockroach_control` self-book link whenever
+the Service Library row has `booking_enabled = true` (owner 2026-12-08; bed bug
+and honey bee quotes keep `bookingUrl` null for office confirmation): `/book`
+pins the 45-minute duration, enforces `services.booking_enabled = true`, refuses
+composite combos with 2-visit packages, and stamps `service_id` + `service_key_snapshot`
+so `ensurePackageFollowUpVisit` schedules Visit 2 automatically. Instant eligibility also requires the live
 `regular_standalone.treatments` display count to still read 2 — read from the persisted `pricing_config`
 row itself (never process-local engine constants), on the menu build, on
 the first eligibility read, and again immediately before the engine. The engine input freezes `packageTreatments: 2` and
@@ -7059,8 +7061,11 @@ off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 12"-only whole 64-plug trays up to 4 trays (256 sq ft, removing 6"/9" rates
 `$6.31-$14.17/sf`), `/api/public/services/menu` + `/api/public/quote/calculate`
 admit keyed instant quotes for `area_addon_fire_ant_yard` (`$129` standalone min
-up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone) as non-self-book
-quotes, and `estimate-public` strips `pricingKnobs` on `plugging` rows while
+up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone); self-booking
+links and direct `/api/booking/*` availability/confirmation both follow each
+row's `services.booking_enabled` switch, and confirming `area_addon_fire_ant_yard`
+(single or composite) enforces the property-locked TopChoice annual application limit.
+`estimate-public` strips `pricingKnobs` on `plugging` rows while
 replaying saved pre-V2 and V2 plugging quotes verbatim via `pluggingReplayOverrides`.
 Dead rodent removal row & rodent inspection copy (2026-12-02, owner "skip 1050., do your picks"):
 with `GATE_DEAD_ANIMAL_REMOVAL` set (`1`/`true`/`on`, read at call time through

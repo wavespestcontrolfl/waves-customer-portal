@@ -640,11 +640,11 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
         else if (cadenceRows.length > 1 && (strictAllowanceRead || validateAllowance)) throw capacityError('catalog_unavailable');
         return;
       }
-      const rows = await sp('services')
-        .whereRaw('engine_keys @> ?::jsonb', [JSON.stringify([engineKey])])
-        .andWhere({ is_active: true })
-        .limit(2)
-        .select(...catalogColumns);
+      const isHoneyBeeLine = (engineKey === 'stinging_insect' || engineKey === 'stinging_insect_v2')
+        && (/honey\s*bee/i.test(commercialIdentity) || String(primary?.species || '').toUpperCase() === 'HONEY_BEE');
+      const rows = isHoneyBeeLine
+        ? await sp('services').where({ service_key: 'honey_bee_removal', is_active: true }).limit(2).select(...catalogColumns)
+        : await sp('services').whereRaw('engine_keys @> ?::jsonb', [JSON.stringify([engineKey])]).andWhere({ is_active: true }).limit(2).select(...catalogColumns);
       if (rows.length === 1) {
         resolved = rows[0];
       } else if (rows.length > 1) {

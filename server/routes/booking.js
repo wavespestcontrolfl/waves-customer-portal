@@ -140,7 +140,7 @@ const BOOKING_FUNNEL_SERVICE_CATEGORIES = {
 // with the rodent inspection (owner 2026-11-21: the owner does the first visit and the inspection,
 // the second technician traps), the same line its saved name reads
 // (auto-dispatch/service-category.js), so the offer and the saved visit agree.
-const BOOKING_FUNNEL_SERVICE_LINES = Object.freeze({ rodent: 'exclusion', rodent_inspection: 'exclusion' });
+const BOOKING_FUNNEL_SERVICE_LINES = Object.freeze({ rodent: 'exclusion', rodent_inspection: 'exclusion', rodent_dead_animal_removal: 'exclusion' });
 
 // The booking's own expected-minutes credit (owner ruling 2026-09-23) for
 // a funnel serviceKey ('pest_control', 'pest_control+lawn_care', …): every
@@ -5407,7 +5407,7 @@ async function createSelfBooking(payload = {}) {
       const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
         customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
       });
-      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS });
+      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS, customerId: custId, propertyId: selfBookingPropertyAnchor, address: bookingLocationStamp?.service_address_line1 || new_customer?.address_line1 || '', phone: new_customer?.phone || '', date: slotDateStr });
       const [scheduledRow] = await trx('scheduled_services').insert({
         ...selfBookingCatalogLink,
         // A geocoded fallback has no customer pin to inherit. Persist the
