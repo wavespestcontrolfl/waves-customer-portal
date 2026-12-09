@@ -474,13 +474,15 @@ describe('buildCompletionCommsContext', () => {
       ],
       service_completion_profiles: [],
       call_log: [
-        { created_at: mk(1), direction: 'inbound', lead_synopsis: 'Heard noises again in the attic' },
-        { created_at: mk(4), direction: 'outbound', lead_synopsis: 'Confirmed the visit window for the rodent traps' },
-        { created_at: mk(7), direction: null, lead_synopsis: 'Discussed droppings near the attic hatch' },
+        { created_at: mk(1), direction: 'inbound', call_summary: 'Heard noises again in the attic' },
+        // lead_synopsis alone must NEVER reach buildCustomerWordsContext (owner 2026-12-08).
+        { created_at: mk(1.5), direction: 'inbound', lead_synopsis: 'Lead synopsis only: ants in pantry' },
+        { created_at: mk(4), direction: 'outbound', call_summary: 'Rodent traps in the crawlspace were discussed.' },
+        { created_at: mk(7), direction: null, call_summary: 'Discussed droppings near the attic hatch' },
         // Nothing about pests: scheduling never reaches the writer.
-        { created_at: mk(7.5), direction: 'inbound', lead_synopsis: 'Customer asked to move the appointment' },
+        { created_at: mk(7.5), direction: 'inbound', call_summary: 'Customer asked to move the appointment' },
         // Linked by caller ID before classification, then marked spam.
-        { created_at: mk(8), direction: 'inbound', processing_status: 'spam', lead_synopsis: 'Extended warranty robocall' },
+        { created_at: mk(8), direction: 'inbound', processing_status: 'spam', call_summary: 'Extended warranty robocall' },
         // Only a raw transcript: both speakers mixed, never the customer's words.
         { created_at: mk(5), direction: 'outbound', transcription: 'Agent: We will be there Thursday. Customer: OK.' },
       ],
@@ -536,12 +538,13 @@ describe('buildCompletionCommsContext', () => {
     const lines = ctx.text.split('\n')
       .filter((line) => !/still in the garage|garage door shut/.test(line));
     expect(lines).toEqual([
-      expect.stringMatching(/^Call .* \(the customer called; AI summary of the whole conversation, not verified\): Heard noises again in the attic$/),
+      expect.stringMatching(/^Call .* \(the customer called; customer-reported service issue only, not verified\): Heard noises again in the attic$/),
       expect.stringMatching(/^Customer text .*: Scratching is worse after midnight$/),
-      expect.stringMatching(/^Call .* \(Waves called the customer; AI summary of the whole conversation, not verified\): Confirmed the visit window for the rodent traps$/),
+      expect.stringMatching(/^Call .* \(Waves called the customer; customer-reported service issue only, not verified\): Rodent traps in the crawlspace were discussed\.$/),
       expect.stringMatching(/^Customer email \d{4}-\d{2}-\d{2}: Photos of the soffit gap attached$/),
-      expect.stringMatching(/^Call .* \(caller unknown; AI summary of the whole conversation, not verified\): Discussed droppings near the attic hatch$/),
+      expect.stringMatching(/^Call .* \(caller unknown; customer-reported service issue only, not verified\): Discussed droppings near the attic hatch$/),
     ]);
+    expect(ctx.text).not.toContain('Lead synopsis only');
     expect(ctx.text).not.toContain('Confirming your exclusion visit window');
     expect(ctx.text).not.toContain('See you Tuesday');
     // Subjects never reach the writer: only the customer's own body text.
@@ -741,5 +744,88 @@ describe('excludeCalls (a technician report draft)', () => {
   test('the customer words: an admin (excludeCalls off) still gets the call summary', async () => {
     const ctx = await buildCustomerWordsContext({ customerId: 'c1', scheduledServiceId: 'svc-1', knex: stubKnex(tables()) });
     expect(ctx.text).toContain('roaches in the pantry');
+  });
+});
+
+// Owner 2026-12-08 ("all rec") + Fable red-team allowlist:
+// Never read lead_synopsis; extract strict {issue, location, date} from structured call extraction;
+// strip prices, billing, refunds, past-due/balance, complaints, cancellations, staff promises,
+// access codes, and landlord/tenant chatter across calls, texts, and emails.
+describe('strict customer comms allowlist & sensitive-topic guards (owner 2026-12-08)', () => {
+  const { extractCallConcernText } = require('../services/completion-comms-context');
+  const mk = (offsetDays) => new Date(NOW - offsetDays * DAY);
+
+  test('drops lead_synopsis completely when call_summary and ai_extraction_enriched are absent', () => {
+    expect(extractCallConcernText({ lead_synopsis: 'Customer saw ants in the kitchen and asked about $120 pricing.' })).toBe('');
+  });
+
+  test('extracts structured {issue, location} from ai_extraction_enriched.service_request.pests_observed and ignores price/staff chatter', () => {
+    const row = {
+      call_summary: 'Quoted $185/mo; customer threatened to cancel over past due balance and landlord dispute.',
+      ai_extraction_enriched: {
+        call_nature: 'existing_customer_service',
+        service_request: {
+          price: { amount_usd: 185, evidence_quote: 'Looking at $185' },
+          pests_observed: [
+            { pest_type: 'roaches_german', location_on_property: 'kitchen sink' },
+            { pest_type: 'ants_fire', location_on_property: 'backyard fence line' },
+          ],
+        },
+      },
+    };
+    expect(extractCallConcernText(row)).toBe('Customer reported german cockroaches (kitchen sink); fire ants (backyard fence line).');
+  });
+
+  test('fails closed to empty when structured extraction has empty pests_observed or excluded call_nature', () => {
+    expect(extractCallConcernText({
+      call_summary: 'Customer complained about billing and mentioned ants once.',
+      ai_extraction_enriched: { call_nature: 'billing', service_request: { pests_observed: [{ pest_type: 'ants_general', location_on_property: 'patio' }] } },
+    })).toBe('');
+    expect(extractCallConcernText({
+      call_summary: 'Customer called to cancel quarterly service for ants.',
+      ai_extraction_enriched: { call_nature: 'existing_customer_scheduling', service_request: { pests_observed: [] } },
+    })).toBe('');
+  });
+
+  test('strips prices, billing, refunds, past-due, complaints, cancellation threats, staff promises, landlord chatter, and access codes across calls, texts, and emails', async () => {
+    const ctx = await buildCustomerWordsContext({
+      customerId: 'c1',
+      scheduledServiceId: 'svc-1',
+      knex: stubKnex({
+        scheduled_services: [{ id: 'svc-1', customer_id: 'c1', service_type: 'Quarterly Pest Control Service', created_at: mk(20) }],
+        service_completion_profiles: [],
+        call_log: [
+          {
+            created_at: mk(1),
+            direction: 'inbound',
+            call_summary: 'Customer saw ants near the lanai. Quoted $150 for ants treatment. Customer demanded a refund for past due ant invoice. Waves agent promised a roach discount. Landlord complained about ants and tenant lease.',
+          },
+          {
+            created_at: mk(2),
+            direction: 'inbound',
+            ai_extraction_enriched: {
+              call_nature: 'existing_customer_service',
+              service_request: {
+                pests_observed: [
+                  { pest_type: 'spiders', location_on_property: 'pool cage' },
+                  { pest_type: 'ants_general', location_on_property: 'gate code 9912 landlord patio' },
+                ],
+              },
+            },
+          },
+        ],
+        sms_log: [
+          { created_at: mk(1.5), direction: 'inbound', message_body: 'Still seeing roaches under the sink. Cancel my ant service and refund the $185 charge on my invoice!' },
+        ],
+        emails: [
+          { received_at: mk(2.5), from_address: 'pat@example.com', label_ids: ['INBOX'], body_text: 'Wasps nesting by the garage soffit. I am frustrated about wasps and want a refund on my balance.' },
+        ],
+      }),
+    });
+    expect(ctx.text).toContain('Customer saw ants near the lanai.');
+    expect(ctx.text).toContain('Customer reported spiders (pool cage); ants.');
+    expect(ctx.text).toContain('Still seeing roaches under the sink.');
+    expect(ctx.text).toContain('Wasps nesting by the garage soffit.');
+    expect(ctx.text).not.toMatch(/\$150|\$185|refund|past due|invoice|discount|landlord|tenant|cancel|frustrated|balance|9912|promised/i);
   });
 });

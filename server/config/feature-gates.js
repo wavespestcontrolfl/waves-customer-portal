@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_TECH_REPORT_CALL_COMMS=true (owner 2026-12-08 "all rec", amending 2026-11-04 D1 A, $0 extra spend, dark by default: when ON alongside GATE_REPORT_WRITER_RULES, allows technician report drafts in POST /api/admin/schedule/generate-report to include strictly allowlisted {issue, location, date} customer call concerns from structured extraction alongside inbound texts and emails while dropping lead_synopsis, raw transcripts, prices, billing, refunds, past-due/balance, complaints, cancellations, staff promises, landlord chatter, and access codes. Read at call time via techReportCallCommsLive(), strict 'true'. Off = technician drafts stay excludeCalls: true. Kill = unset.)
  *   GATE_FIELD_AI_SPOT_MIX=true (owner 2026-12-08 "okdo your picks", Wave 1 PR 2, est. ~$1.00-$1.75/mo once flipped, dark by default: enables POST /api/tech/spot-mix/evaluate AI spot-treatment mix governor for Lawn visits with strict base lawn fertilizer lock, owner-signed allowlist and code-owned label rates, fail-closed unconfirmed grass and curb-zoom EXIF guard, 20-stop silent shadow check before auto-load, and 3-second hands-on check before curative fungicides/insecticides. Read at call time via fieldAiSpotMixLive(), strict 'true'. Off = route answers 404 {enabled:false} with zero DB queries or AI spend. Kill = unset.)
  *   GATE_VISIT_FOLLOWUP_COMPOSER=true (owner 2026-12-07 "build thin" Option A, ~$0.35-$1.25/mo Twilio SMS once enabled / $0 AI, dark by default: enables the admin-only Follow-Up & Review composer inside Complete Service [1-part <=160 GSM-7 custom middle line + 0-30 day wait for review asks via review_sequences.ask_context, plus up to 2 independent no-link follow-up texts per customer queued in sms_log as post_visit_followup on the 5-min scheduler sweep without disabling First-Ask Lock]. Read at call time via visitFollowupComposerLive(), strict 'true'. Off = hides composer, ignores composer fields on completion, and blocks queued post_visit_followup sends at recheck. Kill = unset.)
  *   GATE_SMS_RICH_LEAD_DRAFTS=true (owner 2026-12-07 "ok lets build this", paid Anthropic Sonnet 5.5 calls on inbound new leads [25/day + 3/phone/day cap; owner flip required with measured spend], dark by default: after a 90s burst debounce on eligible hub/main/office/GBP/ad lines, builds verified cross-channel context for unconverted leads and publishes one pending_review agent_decisions row [workflow=sms_rich_lead_draft] visible in the existing Admin Messages Agent Review card; never auto-sends, skips customers/spokes/AI/tech/recruiting/opt-outs, holds 4 sensitive categories, and fails closed on rollback or lead conversion. Read at call time via smsRichLeadDraftsLive(), strict 'true'. Off = zero auto-drafts [$0 spend] and hides any existing pending sms_rich_lead_draft rows. Kill = unset.)
@@ -9371,3 +9372,14 @@ function fieldAiSpotMixLive(env = process.env) {
 }
 // GATE_FIELD_AI_SPOT_MIX reader, on its own line so gate PRs never conflict.
 module.exports.fieldAiSpotMixLive = fieldAiSpotMixLive;
+
+// GATE_TECH_REPORT_CALL_COMMS read at CALL time (owner 2026-12-08 "all rec", DARK by default).
+// Strict 'true'. Amends owner 2026-11-04 D1 A: when ON alongside GATE_REPORT_WRITER_RULES,
+// technician report drafts may include strictly allowlisted {issue, location, date} customer call
+// concerns (never lead_synopsis, raw transcripts, prices, billing, complaints, staff promises, or
+// access codes) alongside inbound texts and emails. Off = excludeCalls: true for technicians. Kill = unset.
+function techReportCallCommsLive(env = process.env) {
+  return env.GATE_TECH_REPORT_CALL_COMMS === 'true';
+}
+// GATE_TECH_REPORT_CALL_COMMS reader, on its own line so gate PRs never conflict.
+module.exports.techReportCallCommsLive = techReportCallCommsLive;

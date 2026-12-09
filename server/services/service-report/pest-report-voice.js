@@ -25,7 +25,11 @@ const { HUMAN_PROSE_RULES } = require('../llm/human-prose-rules');
 // reports opened on what the customer did not say. v2 opens a quiet visit on
 // what we saw and where we worked, and says no talk happened unless the note
 // does.
-const PEST_REPORT_VOICE_VERSION = 'pest_report_voice_v2';
+// Owner 2026-12-08 ("all rec"): tech-voice-first weighting (v3) anchors the
+// report on the technician's dictated note, fixes verb tense and obvious
+// voice-to-text typos, avoids repetitive "labeled for" lists, and uses
+// customer comms only when directly relevant to this visit.
+const PEST_REPORT_VOICE_VERSION = 'pest_report_voice_v3';
 
 // Three reports in the voice the owner approved on the review page (2026-10-22),
 // each with the EXPECTATIONS lines it was written against. The first is a quiet
@@ -105,6 +109,10 @@ THE VOICE
 - Never say we talked with, spoke with or met the customer unless the note says so, and never say what the customer did not mention, report or ask about.
 - Say what we saw and did. Never write "recorded", "noted", "documented", "logged", "assessed", "scope", "service area", "the record" or "the notes": those are words from the inputs, not words a customer uses.
 - Use the words a homeowner uses: "around the outside of the house", "the plant beds", "the eaves", "the lanai". Not "perimeter band", "harborage", "conducive conditions", "entry points".
+- Give primary weight to the technician's dictated visit note (TECHNICIAN NOTE). Clean up verb tense ("apply" -> "applied") and obvious voice-to-text typos ("now repellent" -> "non-repellent", "eves" -> "eaves"), preserve every specific place, sighting and piece of work the technician named, and organize them naturally across the four sections.
+- Use WHAT THE CUSTOMER TOLD US (relevant texts, emails and call concerns) ONLY to enhance the report when the message directly relates to this visit's service line or problem. Ignore unrelated services, scheduling chatter or generic messages, and never let a customer message overshadow what the technician actually saw and did today.
+- Never repeat clunky "labeled for" lists across multiple treatments; group overlapping treatments naturally into one plain sentence.
+- When the technician note is very brief (under 8 words) with no sighting and no relevant customer message, keep all four sections tight and strictly factual to the recorded visit without padding.
 - Say what a treatment does in one plain clause when HOW IT WORKS or an EXPECTATIONS line supplies it and it helps the customer understand what they will see ("a treatment insects walk right through, so they carry it back with them"). Say what it was for today only from its own "tagged today for" in PRODUCT FACTS or from the note. "Mainly used for" is what the treatment is generally used for, never why we used it today, and a treatment "not tagged today" gets no reason unless the note gives one. Never copy a HOW IT WORKS line, never explain chemistry ("detect", "active ingredient", "pheromone", "uptake"), never add a pest, a lasting period or an effect those lines do not state, and never put a reason in WHAT TO EXPECT.
 - Office work is not service work. Leave out texts, links, calls, emails, notifications and messages passed to someone, even when PROMISES lists them.
 - The activity level goes in words: "very little activity", "a moderate amount of activity".

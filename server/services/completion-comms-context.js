@@ -447,13 +447,107 @@ function wavesSentEmail(email) {
   return labels.includes('SENT') || /@wavespestcontrol\.com\s*>?\s*$/i.test(String(email?.from_address || ''));
 }
 
+// Sensitive non-service topics (prices, billing, refunds, past-due/balance,
+// complaints, cancellation threats, staff promises, landlord/tenant chatter)
+// must never leak from calls, texts, or emails into a customer service report
+// (owner 2026-12-08 "all rec" + Fable allowlist guard).
+const SENSITIVE_COMMS_RE = /\b(?:price|pricing|prices|quote|quoted|quotes|cost|costs|bill|billing|invoice|invoices|charge|charged|charges|refund|refunds|refunded|credit|credits|balance|past[\s-]?due|overdue|autopay|auto[\s-]?pay|payment|payments|paid|pay\s+link|credit\s+card|card\s+on\s+file|cancel|cancelled|canceled|cancelling|canceling|cancellation|switch(?:ing)?\s+compan\w*|unhappy|frustrated|disappointed|complaint|complain\w*|rip[\s-]?off|scam|lawsuit|attorney|lawyer|bbb|review\s+threat|promised|promise|guaranteed|discount|waive|waived|free\s+visit|no\s+charge|landlord|tenant|renter|lease|property\s+manager|hoa\s+board|owner\s+said|adam\s+said|office\s+said|manager)\b|\$\s*\d/i;
+// Sentences describing what Waves staff/agents observed, promised, or scheduled
+// belong to the office record, not to customer-reported concerns.
+const STAFF_CALL_SENTENCE_RE = /\b(?:waves\s+(?:agent|rep|staff|office|tech\w*)|the\s+agent\b|agent\s+(?:observed|agreed|confirmed|promised|quoted|scheduled)|agreed\s+to\s+check|confirmed\s+the\s+(?:visit|appointment|window)|scheduled\s+(?:for|a))\b/i;
+const EXCLUDED_CALL_NATURES = new Set([
+  'vendor_or_partner', 'silent_or_noise', 'wrong_number', 'spam', 'billing', 'cancellation',
+]);
+const PEST_TYPE_LABELS = Object.freeze({
+  ants_general: 'ants',
+  ants_fire: 'fire ants',
+  ants_ghost: 'ghost ants',
+  ants_carpenter: 'carpenter ants',
+  roaches_german: 'german cockroaches',
+  roaches_american: 'cockroaches',
+  roaches_general: 'cockroaches',
+  rodents_rats: 'rats',
+  rodents_mice: 'mice',
+  termites_drywood: 'drywood termites',
+  termites_subterranean: 'subterranean termites',
+  no_see_ums: 'no-see-ums',
+  bed_bugs: 'bed bugs',
+  mosquitoes: 'mosquitoes',
+  spiders: 'spiders',
+  wasps: 'wasps',
+  bees: 'bees',
+  fleas: 'fleas',
+  ticks: 'ticks',
+});
+
+function isSensitiveCommsSentence(sentence) {
+  return SENSITIVE_COMMS_RE.test(sentence);
+}
+
+function scrubReportChannelText(text, { lane, dropStaffCall = false } = {}) {
+  const base = scrub(text, { lane });
+  if (!base) return '';
+  return base.split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !isSensitiveCommsSentence(sentence) && (!dropStaffCall || !STAFF_CALL_SENTENCE_RE.test(sentence)))
+    .join(' ')
+    .trim();
+}
+
+function parseJsonObject(value) {
+  if (!value) return null;
+  if (typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function humanizePestType(raw) {
+  const key = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (!key || key === 'unknown' || key === 'other' || key === 'none') return '';
+  return PEST_TYPE_LABELS[key] || key.replace(/_/g, ' ');
+}
+
+function scrubCallLocation(raw) {
+  const clean = redactAccessCodes(String(raw || '')).replace(/\s+/g, ' ').trim();
+  if (!clean || accessSentence(clean) || isSensitiveCommsSentence(clean) || STAFF_CALL_SENTENCE_RE.test(clean)) return '';
+  return compactText(clean, 80);
+}
+
+function formatObservedPestConcern(entry) {
+  const issue = humanizePestType(entry?.pest_type);
+  if (!issue || isSensitiveCommsSentence(issue)) return '';
+  const loc = scrubCallLocation(entry?.location_on_property);
+  return loc ? `${issue} (${loc})` : issue;
+}
+
+// Strict {issue, location, date} allowlist extractor for call rows (owner 2026-12-08):
+// 1. Drops lead_synopsis completely (never read).
+// 2. When structured ai_extraction_enriched exists, reads ONLY service_request.pests_observed
+//    ({ pest_type, location_on_property }) and fails closed (empty) on non-service calls.
+// 3. Only when ai_extraction_enriched is absent (legacy rows), falls back to strictly
+//    scrubbed call_summary with sensitive + staff-action sentences removed.
+function extractCallConcernText(row) {
+  const enriched = parseJsonObject(row?.ai_extraction_enriched);
+  if (!enriched) {
+    return compactText(scrubReportChannelText(row?.call_summary || '', { dropStaffCall: true }), 260);
+  }
+  if (EXCLUDED_CALL_NATURES.has(String(enriched.call_nature || '').trim().toLowerCase())) return '';
+  const observed = Array.isArray(enriched.service_request?.pests_observed) ? enriched.service_request.pests_observed : [];
+  const items = observed.slice(0, 4).map(formatObservedPestConcern).filter(Boolean);
+  return items.length ? compactText(`Customer reported ${items.join('; ')}.`, 260) : '';
+}
+
 // Only what the customer wrote: the body (an HTML-only body converted, its
 // quoted blocks dropped), quoted history and signature stripped so a quoted
 // Waves promise is never read as theirs, and scrubbed before the preview is
 // cut. Never Gmail's snippet, which can run the quoted thread into the reply
 // without the markers the stripper needs.
 function customerEmailText(email) {
-  return compactText(scrub(stripQuotedAndSignature(emailPlainText(email))), 260);
+  return compactText(scrubReportChannelText(stripQuotedAndSignature(emailPlainText(email))), 260);
 }
 
 const CALLER = { inbound: 'the customer called', outbound: 'Waves called the customer' };
@@ -472,17 +566,17 @@ const CUSTOMER_WORDS_CHANNELS = Object.freeze([
       .where({ customer_id: customerId })
       .where('created_at', '>=', floor))
       .where((q) => q.whereNull('call_outcome').orWhereNotIn('call_outcome', ['wrong_number', 'spam']))
-      .select('created_at', 'direction', 'call_summary', 'lead_synopsis', 'processing_status', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status')
+      .select('created_at', 'direction', 'call_summary', 'processing_status', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status')
       .orderBy('created_at', 'desc')
       .limit(50),
     keep: (row) => !ContextAggregator.isExcludedCall(row),
     max: 6,
-    // The call's AI summary (the canonical call_summary, else the lead
-    // synopsis). Never the raw transcript, which mixes both speakers, and
-    // never notes, which also hold operational text.
+    // Strict {issue, location, date} concern allowlist (owner 2026-12-08):
+    // never lead_synopsis, never raw transcripts, never operational notes,
+    // and never prices, billing, complaints, staff promises, or access codes.
     line: (row) => {
-      const summary = compactText(scrub(row.call_summary || row.lead_synopsis || ''));
-      return summary && `Call ${etDay(row.created_at)} (${CALLER[row.direction] || 'caller unknown'}; AI summary of the whole conversation, not verified): ${summary}`;
+      const summary = extractCallConcernText(row);
+      return summary && `Call ${etDay(row.created_at)} (${CALLER[row.direction] || 'caller unknown'}; customer-reported service issue only, not verified): ${summary}`;
     },
     ts: (row) => row.created_at,
   },
@@ -501,7 +595,7 @@ const CUSTOMER_WORDS_CHANNELS = Object.freeze([
     keep: (row) => row.direction === 'inbound' && row.message_type !== 'sms_reaction' && !isSmsReaction(row.message_body),
     max: 8,
     line: (row) => {
-      const summary = compactText(scrub(row.message_body), 260);
+      const summary = compactText(scrubReportChannelText(row.message_body), 260);
       return summary && `Customer text ${etDay(row.created_at)}: ${summary}`;
     },
     ts: (row) => row.created_at,
@@ -582,6 +676,8 @@ module.exports = {
   // The same scrub for other customer-typed text the writer reads (why the
   // customer booked).
   scrubCustomerText: scrub,
+  // Strict call-concern allowlist helper (exported for unit tests).
+  extractCallConcernText,
   // Whether a sentence is about getting in (a code, a keypad, working a gate).
   isAccessSentence: accessSentence,
   resolveContextWindow,
