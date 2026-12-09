@@ -77,7 +77,10 @@ function resolveDateLockDenial(service, ctx, dateStr) {
 const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/service-duration');
 
 function isMultiHourDedicatedBlock(service) {
-  return Number(service?.estimated_duration_minutes) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
+  if (!service) return false;
+  if (Number(service.estimated_duration_minutes) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES) return true;
+  const { startMin, endMin } = require('../scheduling/window-rules').rowBlockMinutes(service);
+  return startMin != null && endMin != null && (endMin - startMin) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
 }
 
 function heldOutOfAutoDispatch(service) {
@@ -382,5 +385,5 @@ async function loadNewestSlotRows(db, serviceId, { withIntent = false } = {}) {
 }
 
 module.exports = {
-  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
+  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isMultiHourDedicatedBlock, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
 };

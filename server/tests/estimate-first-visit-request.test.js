@@ -217,4 +217,22 @@ describe('what /data tells the page', () => {
     expect(buildEstimateAcceptanceContract({ multiHourOfficeSchedule: true, multiHourMinutes: 210, preferredTime }))
       .toMatchObject({ mode: 'multi_hour_office_schedule', preferredTime: { offered: true } });
   });
+
+  test('settledReason keeps accepted multi-hour preferred-day bells open until a live visit is booked', () => {
+    const { settledReason } = require('../services/estimate-first-visit-request');
+    const multiHourRow = {
+      id: 'est-mh-1',
+      status: 'accepted',
+      archived_at: null,
+      expires_at: null,
+      estimate_data: {
+        result: {
+          recurring: { services: [] },
+          oneTime: { items: [], specItems: [{ name: 'Bora-Care Wood Treatment Service', service: 'bora_care', price: 1727, estimatedOnSiteMinutes: 198 }] },
+        },
+      },
+    };
+    expect(settledReason(multiHourRow, new Date(), { hasLiveVisit: false })).toBeNull();
+    expect(settledReason(multiHourRow, new Date(), { hasLiveVisit: true })).toBe('estimate accepted');
+  });
 });

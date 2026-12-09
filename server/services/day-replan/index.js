@@ -411,9 +411,7 @@ function rowIntrinsicFixedReason(row) {
   if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
   if (row.reservation_expires_at) return 'hold';
   if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
-  if (Number(row.estimated_duration_minutes) > require('../pricing-engine/service-duration').MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES) {
-    return 'multi_hour_block';
-  }
+  if (require('../auto-dispatch/eligibility').isMultiHourDedicatedBlock(row)) return 'multi_hour_block';
   // A booking still waiting for the office's review (a voice-agent or legacy outbound-review row, not yet confirmed)
   // keeps its time: an automatic re-time must never stand in for the office's approval (Codex #7555 P2).
   if (officeReviewPending(row)) return 'office_review_pending';

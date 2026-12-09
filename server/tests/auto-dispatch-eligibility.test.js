@@ -504,3 +504,10 @@ describe('lapsedPlanKeys', () => {
     expect(db).not.toHaveBeenCalled();
   });
 });
+
+test('multi-hour dedicated block check catches 09:00-12:00 windows even when estimated_duration_minutes is null', () => {
+  expect(isEligibleForAutoDispatch(svc({ window_start: '09:00', window_end: '12:00', estimated_duration_minutes: null }), CTX))
+    .toMatchObject({ eligible: false, reason_code: 'MULTI_HOUR_BLOCK' });
+  expect(isEligibleForAutoDispatch(svc({ window_start: '09:00', window_end: '11:00', estimated_duration_minutes: null }), CTX))
+    .toMatchObject({ eligible: true });
+});

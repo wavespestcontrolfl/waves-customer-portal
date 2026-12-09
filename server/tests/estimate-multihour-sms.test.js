@@ -692,4 +692,67 @@ describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
     expect(changedRes.sent).toBe(false);
     expect([...changedDb.rows.values()][0].status).toBe('blocked');
   });
+
+  test('strips raw SMS error PII on sole-channel throw and links lead hold emails via resolveEmailLinks', async () => {
+    const rawErr = Object.assign(new Error('Twilio rejected +19415550199 for secret@example.test'), { code: 'TWILIO_503' });
+    const raiseAdminAlert = jest.fn(async () => ({}));
+    const thrown = await sendMultiHourHoldSms({
+      estimate: { id: 'est-pii-throw' },
+      customerId: 'cust-pii-throw',
+      firstName: 'Jordan',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '+19415550199',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(async () => { throw rawErr; }),
+      contactPhoneSmsTrust: jest.fn(async () => 'customer_verified'),
+      logger: makeLogger(),
+      deps: {
+        reminders: {
+          getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: true, unavailable: false })),
+          resolveConfirmationChannel: jest.fn(async () => 'sms'),
+        },
+        raiseAdminAlert,
+      },
+    }).catch((err) => err);
+    expect(thrown).toBeInstanceOf(Error);
+    expect(thrown.message).toBe('customer SMS failed: TWILIO_503');
+    expect(thrown.message).not.toContain('+19415550199');
+    expect(thrown.message).not.toContain('secret@example.test');
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+
+    const ledgerDb = makeEmailLedgerDb();
+    const resolveEmailLinks = jest.fn(async () => ({
+      estimate_id: '11111111-1111-4111-8111-111111111111',
+      lead_id: '22222222-2222-4222-8222-222222222222',
+    }));
+    const leadRes = await sendMultiHourHoldSms({
+      estimate: { id: '11111111-1111-4111-8111-111111111111', customer_email: 'lead@example.test' },
+      customerId: null,
+      firstName: 'Alex',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: jest.fn(),
+      contactPhoneSmsTrust: jest.fn(),
+      logger: makeLogger(),
+      deps: {
+        emailLib: { activeSuppressionFor: jest.fn(async () => null) },
+        sendgrid: { isConfigured: () => true, sendOne: jest.fn(async () => ({ messageId: 'sg-lead-1' })) },
+        resolveEmailLinks,
+        db: ledgerDb,
+        raiseAdminAlert: jest.fn(async () => ({})),
+      },
+    });
+    expect(leadRes.sent).toBe(true);
+    expect(resolveEmailLinks).toHaveBeenCalledWith(
+      { recipientType: 'lead', recipientId: null, estimateId: '11111111-1111-4111-8111-111111111111' },
+      ledgerDb,
+    );
+    expect([...ledgerDb.rows.values()][0]).toMatchObject({
+      estimate_id: '11111111-1111-4111-8111-111111111111',
+      lead_id: '22222222-2222-4222-8222-222222222222',
+      recipient_type: 'lead',
+      recipient_id: null,
+    });
+  });
 });

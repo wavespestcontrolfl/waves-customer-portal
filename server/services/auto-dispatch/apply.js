@@ -80,7 +80,7 @@ async function revalidatePlacement(service) {
   if (fresh.auto_dispatch_locked === true || fresh.auto_dispatch_excluded === true) {
     return { ok: false, fresh, code: 'STALE_PLACEMENT', reason: 'Visit was locked/excluded from auto-dispatch after scoring' };
   }
-  if (Number(fresh.estimated_duration_minutes) > require('../pricing-engine/service-duration').MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES) {
+  if (require('./eligibility').isMultiHourDedicatedBlock(fresh)) {
     return { ok: false, fresh, code: 'STALE_PLACEMENT', reason: 'Dedicated multi-hour block (>2h) is locked from auto-dispatch' };
   }
   // A customer reschedule request flips status→'rescheduled' (which the rebooker

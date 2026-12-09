@@ -161,16 +161,24 @@ function isDefiniteEmailRejection(mailer, err) {
   return Boolean(isDefiniteRejection(err));
 }
 
+function holdEmailFailure(mailer, err) {
+  if (err?.[HOLD_EMAIL_ABORTED]) return { errCode: 'authorization_revoked', status: 'blocked' };
+  return { errCode: safeErrCode(err), status: isDefiniteEmailRejection(mailer, err) ? 'failed' : 'queued' };
+}
+
 async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, estimate, subject, text, html, deps, logger }) {
   const idemKey = holdEmailIdempotencyKey(estimate.id, recipient.email);
   const sendAttemptToken = crypto.randomUUID();
   const now = new Date();
+  const recipientType = customerId ? 'customer' : 'lead';
+  const resolveLinks = deps.resolveEmailLinks || require('./email-lead-links').resolveEmailLinks;
+  const links = (await resolveLinks({ recipientType, recipientId: customerId || null, estimateId: estimate.id }, conn)) || {};
   let claim;
   try {
     claim = await claimHoldEmailLedgerRow(conn, {
-      provider: 'sendgrid', template_key: HOLD_EMAIL_TEMPLATE_META.template_key,
-      send_attempt_token: sendAttemptToken, trigger_event_id: `estimate_multihour_hold:${estimate.id}`,
-      recipient_type: customerId ? 'customer' : 'lead', recipient_id: customerId || null,
+      provider: 'sendgrid', template_key: HOLD_EMAIL_TEMPLATE_META.template_key, send_attempt_token: sendAttemptToken,
+      trigger_event_id: `estimate_multihour_hold:${estimate.id}`, recipient_type: recipientType, recipient_id: customerId || null,
+      estimate_id: links.estimate_id || null, lead_id: links.lead_id || null,
       recipient_email_snapshot: recipient.email, from_name_snapshot: TRANSACTIONAL_FROM_NAME,
       from_email_snapshot: TRANSACTIONAL_FROM_EMAIL, reply_to_snapshot: TRANSACTIONAL_FROM_EMAIL,
       subject_snapshot: subject, html_snapshot: html, text_snapshot: text,
@@ -184,22 +192,11 @@ async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, has
   if (claim.state === 'already_sent') return true;
   if (claim.state !== 'claimed') return false;
   try {
+    const customArgs = { send_attempt_token: sendAttemptToken, idempotency_key: idemKey, estimate_id: String(estimate.id) };
+    if (claim.message?.id) customArgs.email_message_id = String(claim.message.id);
     const result = await mailer.sendOne({
-      to: recipient.email,
-      fromEmail: TRANSACTIONAL_FROM_EMAIL,
-      fromName: TRANSACTIONAL_FROM_NAME,
-      replyTo: TRANSACTIONAL_FROM_EMAIL,
-      subject,
-      text,
-      html,
-      categories: [HOLD_EMAIL_TEMPLATE_META.template_key],
-      customArgs: {
-        ...(claim.message?.id ? { email_message_id: String(claim.message.id) } : {}),
-        send_attempt_token: sendAttemptToken,
-        idempotency_key: idemKey,
-        estimate_id: String(estimate.id),
-      },
-      suppressErrorLog: true,
+      to: recipient.email, fromEmail: TRANSACTIONAL_FROM_EMAIL, fromName: TRANSACTIONAL_FROM_NAME, replyTo: TRANSACTIONAL_FROM_EMAIL,
+      subject, text, html, categories: [HOLD_EMAIL_TEMPLATE_META.template_key], customArgs, suppressErrorLog: true,
       providerBoundaryCheck: async () => {
         if (!(await recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, deps, logger }))) {
           throw Object.assign(new Error('hold email authorization revoked'), { [HOLD_EMAIL_ABORTED]: true });
@@ -209,9 +206,7 @@ async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, has
     await finalizeHoldEmailLedger(conn, claim.message, sendAttemptToken, { ok: true, messageId: result?.messageId });
     return true;
   } catch (err) {
-    const aborted = Boolean(err?.[HOLD_EMAIL_ABORTED]);
-    const errCode = aborted ? 'authorization_revoked' : safeErrCode(err);
-    const status = aborted ? 'blocked' : (isDefiniteEmailRejection(mailer, err) ? 'failed' : 'queued');
+    const { errCode, status } = holdEmailFailure(mailer, err);
     await finalizeHoldEmailLedger(conn, claim.message, sendAttemptToken, { ok: false, errCode, status });
     logger.warn(`[estimate-accept] multi-hour hold email failed for estimate ${estimate.id} (${errCode})`);
     return false;
@@ -249,29 +244,15 @@ async function sendHoldSmsLeg({
     return { sent: false, skipped: 'contact_declined' };
   }
   const recipientOpts = customerId
-    ? {
-      audience: 'customer',
-      purpose: 'appointment_confirmation',
-      customerId,
-      identityTrustLevel: await contactPhoneSmsTrust(customerId, acceptSmsPhone),
-    }
-    : {
-      audience: 'lead',
-      purpose: 'estimate_followup',
-      identityTrustLevel: 'estimate_token_verified',
-      consentBasis: { status: 'transactional_allowed', source: 'estimate_token_acceptance', capturedAt: new Date().toISOString() },
-    };
+    ? { audience: 'customer', purpose: 'appointment_confirmation', customerId, identityTrustLevel: await contactPhoneSmsTrust(customerId, acceptSmsPhone) }
+    : { audience: 'lead', purpose: 'estimate_followup', identityTrustLevel: 'estimate_token_verified', consentBasis: { status: 'transactional_allowed', source: 'estimate_token_acceptance', capturedAt: new Date().toISOString() } };
   const sendResult = await sendCustomerMessage({
-    to: acceptSmsPhone,
-    body,
-    channel: 'sms',
-    estimateId: estimate.id,
-    entryPoint: 'estimate_accept_onetime_booking',
-    metadata: { original_message_type: 'estimate_accepted_multihour_hold' },
-    ...recipientOpts,
+    to: acceptSmsPhone, body, channel: 'sms', estimateId: estimate.id,
+    entryPoint: 'estimate_accept_onetime_booking', metadata: { original_message_type: 'estimate_accepted_multihour_hold' }, ...recipientOpts,
   });
   if (!sendResult || sendResult.blocked || sendResult.sent === false) {
-    throw new Error(`customer SMS blocked: ${sendResult?.code || sendResult?.reason || 'unknown'}`);
+    const code = String(sendResult?.code || sendResult?.reason || 'unknown').replace(/\s+/g, '_').slice(0, 60);
+    throw Object.assign(new Error(`customer SMS blocked: ${code}`), { code, safeSmsError: true });
   }
   const certainty = classifyDeliveryCertainty(sendResult);
   if (certainty !== 'sent') {
@@ -286,20 +267,12 @@ async function sendHoldSmsLeg({
 async function alertUnreachableHoldCustomer({ estimate, customerId, deps, logger }) {
   try {
     const raiseAlert = deps.raiseAdminAlert || require('./admin-alert-compose').raiseAdminAlert;
+    const link = customerId ? `/admin/customers?customerId=${encodeURIComponent(customerId)}` : `/admin/estimates?estimateId=${encodeURIComponent(estimate.id)}`;
     await raiseAlert('estimate', {
-      area: 'Estimates',
-      action: 'call customer to schedule job',
+      area: 'Estimates', action: 'call customer to schedule job',
       why: 'Multi-hour estimate accepted, but neither text nor email delivered.',
-      severity: 'needs-you',
-      promise: true,
-      link: customerId ? `/admin/customers?customerId=${encodeURIComponent(customerId)}` : `/admin/estimates?estimateId=${encodeURIComponent(estimate.id)}`,
-      subject: { type: 'estimate', id: String(estimate.id) },
-      doneWhen: 'visit_booked',
-      who: 'person',
-    }, {
-      dedupeKey: `multihour-hold-unreachable:${estimate.id}`,
-      metadata: { estimateId: estimate.id, customerId: customerId || null },
-    });
+      severity: 'needs-you', promise: true, link, subject: { type: 'estimate', id: String(estimate.id) }, doneWhen: 'visit_booked', who: 'person',
+    }, { dedupeKey: `multihour-hold-unreachable:${estimate.id}`, metadata: { estimateId: estimate.id, customerId: customerId || null } });
   } catch (err) {
     logger.warn(`[estimate-accept] unreachable hold alert failed for ${estimate.id} (${safeErrCode(err)})`);
   }
@@ -316,7 +289,11 @@ async function trySmsLeg(args) {
 
 async function finalizeUnreachedHold({ smsAttempt, triedEmail, estimate, customerId, deps, logger }) {
   await alertUnreachableHoldCustomer({ estimate, customerId, deps, logger });
-  if (smsAttempt.err && !triedEmail) throw smsAttempt.err;
+  if (smsAttempt.err && !triedEmail) {
+    if (smsAttempt.err.safeSmsError) throw smsAttempt.err;
+    const code = safeErrCode(smsAttempt.err);
+    throw Object.assign(new Error(`customer SMS failed: ${code}`), { code, safeSmsError: true });
+  }
 }
 
 async function runHoldChannels(args, { channel, emailEnabled, body }) {

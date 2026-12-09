@@ -235,7 +235,7 @@ async function promiseLevelFacts(trx, deps, { id, dateStr }) {
 async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSameCustomer = false }) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
-    'id', 'status', 'technician_id', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'estimated_duration_minutes',
+    'id', 'status', 'technician_id', 'window_start', 'window_end', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'estimated_duration_minutes',
     ...TOLD_ROW_COLUMNS,
     ...visitHold.heldColumn(),
   );
@@ -263,7 +263,7 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSame
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
     ...(await toldLockFacts(trx, deps, { row, id, dateStr })),
   };
-  const why = deps.fixedReason(row, ctx) || deps.fixedReason({ ...row, window_start: minToHhmm(toStart) }, ctx);
+  const why = deps.fixedReason(row, ctx) || deps.fixedReason({ ...row, window_start: minToHhmm(toStart), window_end: null }, ctx);
   if (why) throw Object.assign(coded('NOT_MOVABLE', `the visit is no longer movable: ${why}`), { why });
 }
 
