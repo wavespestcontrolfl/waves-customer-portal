@@ -484,12 +484,12 @@ test('a technician draft asks for no call channel when GATE_TECH_REPORT_CALL_COM
 test('GATE_TECH_REPORT_CALL_COMMS=true allows technician drafts to read allowlisted calls only when writer rules are on', async () => {
   process.env.GATE_TECH_REPORT_CALL_COMMS = 'true';
   try {
-    // Writer rules ON: technician draft gets allowlisted call channel (excludeCalls: false).
+    // Writer rules ON: technician draft gets allowlisted structured call channel only (excludeCalls: false, structuredCallsOnly: true).
     process.env.GATE_REPORT_WRITER_RULES = 'true';
     mockCustomerWords.mockClear();
     mockBooked = { technician_id: 'tech-1' };
     await handler({ ...mkReq({ serviceNotes: 'Ants on the slider track (tech call comms on).', includeCustomerComms: true }), techRole: 'technician', technicianId: 'tech-1' }, mkRes());
-    expect(mockCustomerWords).toHaveBeenCalledWith(expect.objectContaining({ excludeCalls: false }));
+    expect(mockCustomerWords).toHaveBeenCalledWith(expect.objectContaining({ excludeCalls: false, structuredCallsOnly: true }));
 
     // Writer rules OFF: legacy mixed log still keeps excludeCalls: true even if call-comms gate is on.
     delete process.env.GATE_REPORT_WRITER_RULES;

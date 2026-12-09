@@ -28485,11 +28485,14 @@ function reportCopyRejection(report) {
 }
 
 // Owner 2026-11-04 (D1 A), amended 2026-12-08 behind GATE_TECH_REPORT_CALL_COMMS:
-// technician drafts drop calls unless writer rules AND the call-comms kill switch are live.
-function excludeCallsForReportDraft(req, writerRulesOn) {
-  if (!isTechnicianRequest(req)) return false;
-  if (!writerRulesOn) return true;
-  return require('../config/feature-gates').techReportCallCommsLive?.() !== true;
+// technician drafts drop calls unless writer rules AND the call-comms kill switch are live,
+// and when live they read strictly structured v2 call concerns only (never legacy call_summary).
+function reportCommsOptions(req, writerRulesOn) {
+  const isTech = isTechnicianRequest(req);
+  if (!isTech) return { excludeCalls: false };
+  if (!writerRulesOn) return { excludeCalls: true };
+  const allowTechCalls = require('../config/feature-gates').techReportCallCommsLive?.() === true;
+  return { excludeCalls: !allowTechCalls, ...(allowTechCalls ? { structuredCallsOnly: true } : {}) };
 }
 
 // Completed-service report failover chain. OpenAI Sol is the primary writer;
@@ -29984,7 +29987,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
         const comms = await (writerRulesOn ? buildCustomerWordsContext : buildCompletionCommsContext)({
           customerId: groundingCustomerId,
           scheduledServiceId,
-          excludeCalls: excludeCallsForReportDraft(req, writerRulesOn),
+          ...reportCommsOptions(req, writerRulesOn),
         });
         if (comms.text) {
           commsBlock = writerRulesOn
