@@ -231,13 +231,12 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     }));
     limitSpy.mockRestore();
 
-    // Estimate-linked fire-ant confirm resolves property/address from sourceEstimateId when propertyId/address are blank.
+    // Estimate-linked fire-ant confirm resolves property/address from sourceEstimateId using existing estimates columns (property_id, address).
     const estLimitSpy = jest.spyOn(areaLimits, 'assertSelfBookingAddOnLimits').mockResolvedValueOnce(undefined);
+    const estFirstSpy = jest.fn(async () => ({ property_id: '33333333-3333-4333-8333-333333333333', address: '456 Palm Way' }));
     const estDb = jest.fn((table) => ({
       where: jest.fn(() => ({
-        first: jest.fn(async () => (table === 'estimates'
-          ? { property_id: '33333333-3333-4333-8333-333333333333', service_address: '456 Palm Way' }
-          : { id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
+        first: table === 'estimates' ? estFirstSpy : jest.fn(async () => ({ id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
       })),
     }));
     estDb.schema = { hasColumn: jest.fn(async () => true) };
@@ -251,6 +250,7 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
       address: '',
       date: '2026-07-15',
     });
+    expect(estFirstSpy).toHaveBeenCalledWith('property_id', 'address');
     expect(estLimitSpy).toHaveBeenCalledWith(estDb, expect.objectContaining({
       propertyId: '33333333-3333-4333-8333-333333333333',
       address: '456 Palm Way',

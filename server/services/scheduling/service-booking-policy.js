@@ -107,9 +107,11 @@ async function isSelfBookingCatalogBookable(conn, { serviceKey, catalogKeys = UN
 async function hasServiceKeySnapshotCol(trx) {
   try { return typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false; } catch { return false; }
 }
-async function resolveLimitPlace(trx, { propertyId, sourceEstimateId, address }) {
-  if (propertyId || !sourceEstimateId) return { propertyId, address };
-  try { const est = await trx('estimates').where({ id: sourceEstimateId }).first('property_id', 'service_address', 'address'); return { propertyId: est?.property_id || null, address: address || est?.service_address || est?.address || '' }; } catch { return { propertyId, address }; }
+async function resolveLimitPlace(trx, { keys, propertyId, sourceEstimateId, address }) {
+  if (propertyId || !sourceEstimateId || !keys.includes('area_addon_fire_ant_yard')) return { propertyId, address };
+  const { failSoftRead } = require('../../utils/savepoint-read');
+  const est = await failSoftRead(trx, (q) => q('estimates').where({ id: sourceEstimateId }).first('property_id', 'address'), null);
+  return { propertyId: est?.property_id || null, address: address || est?.address || '' };
 }
 async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys, customerId, propertyId, sourceEstimateId, address, phone, date }) {
   if (callbackVisit || !serviceKey) return {};
@@ -119,7 +121,7 @@ async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, c
     ? { ok: await isSelfBookingCatalogBookable(trx, { serviceKey, catalogKeys }), row: null }
     : await checkCatalogKeyStatus(trx, keys[0], catalogKeys);
   if (!status.ok) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
-  const place = await resolveLimitPlace(trx, { propertyId, sourceEstimateId, address });
+  const place = await resolveLimitPlace(trx, { keys, propertyId, sourceEstimateId, address });
   await require('../area-addon-limits').assertSelfBookingAddOnLimits(trx, { keys, customerId, ...place, phone, appliedOn: date });
   if (!status.row?.id) return {};
   return { service_id: status.row.id, ...((await hasServiceKeySnapshotCol(trx)) ? { service_key_snapshot: status.row.service_key } : {}) };
