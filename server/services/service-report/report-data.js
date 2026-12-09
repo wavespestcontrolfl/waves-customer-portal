@@ -1010,12 +1010,20 @@ const EXTERIOR_SCOPE_RE = /\b(exterior|outside|outdoor|perimeter|foundation|eave
 // same choice says nothing about scope and is left out of the classification
 // entirely — never "explicit scope with no side" (codex P1 r12 #3701).
 const EXTERIOR_ONLY_SERVICE_LINES = new Set(['lawn', 'mosquito', 'tree_shrub', 'palm']);
+const EXTERIOR_ONLY_SERVICE_TYPE_RE = /\b(?:fire\s+ants?|mosquito(?:es)?)\b/i;
 
-function classifyScopeValue(value, serviceLine) {
+function isExteriorOnlyService(service, serviceLine) {
+  if (EXTERIOR_ONLY_SERVICE_LINES.has(serviceLine)) return true;
+  const key = String(service?.service_key || service?.serviceKey || '').toLowerCase();
+  if (key.includes('fire_ant') || key.includes('mosquito')) return true;
+  return EXTERIOR_ONLY_SERVICE_TYPE_RE.test(String(service?.service_type || ''));
+}
+
+function classifyScopeValue(value, exteriorOnly) {
   const text = normalizeScopeText(value);
   const known = AREA_SCOPE_BY_LABEL.get(text);
   if (known === 'unscoped') {
-    return EXTERIOR_ONLY_SERVICE_LINES.has(serviceLine)
+    return exteriorOnly
       ? { interior: false, exterior: true, text }
       : null;
   }
@@ -1025,15 +1033,16 @@ function classifyScopeValue(value, serviceLine) {
 
 function treatmentScope({ service = {}, applications = [], zones = [], treatmentEvidence } = {}) {
   const serviceLine = service.service_line || detectServiceLine(service.service_type);
+  const exteriorOnly = isExteriorOnlyService(service, serviceLine);
   const classified = scopeTextValues({ service, applications, zones })
-    .map((value) => classifyScopeValue(value, serviceLine))
+    .map((value) => classifyScopeValue(value, exteriorOnly))
     .filter(Boolean);
   const text = classified.map((entry) => entry.text).join(' ');
   const textInterior = classified.some((entry) => entry.interior);
   // Typed area fields are optional, so an outdoor-only line can record an
   // application with no area at all — the application itself is the
   // exterior evidence there (codex P1 r13 #3701).
-  const outdoorApplication = EXTERIOR_ONLY_SERVICE_LINES.has(serviceLine)
+  const outdoorApplication = exteriorOnly
     && !classified.length
     && (treatmentEvidence === true || applications.length > 0 || structuredActionScope(service).hasTreatment);
   const textExterior = classified.some((entry) => entry.exterior) || outdoorApplication;

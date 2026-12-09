@@ -111,7 +111,7 @@ async function generate(note = NOTE) {
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 }
 
-const recordCard = () => screen.getByRole('region', { name: 'Bed bug record heard from you' });
+const recordCard = () => screen.getByRole('region', { name: 'Bed bug details' });
 // A field's row on the card: its label, its value, the words heard.
 const fieldRow = (label) => within(recordCard()).getByText(label).closest('.tech-lane-row');
 
@@ -287,6 +287,24 @@ describe('the lane record on the sheet', () => {
     expect(within(fieldRow('Where')).getByText('Not said')).toBeTruthy();
     expect(screen.getByText('Pick where you treated: tap Change beside Where.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+  });
+
+  test('exterior-only mosquito lane hides the record card and allows Complete & send even when no Where place was heard', async () => {
+    const request = makeRequest({
+      visit: { ...VISIT, serviceType: 'Monthly Mosquito Control Service', serviceKey: 'mosquito_control' },
+      lane: 'mosquito',
+      laneFacts: { available: true, status: 'read', lane: 'mosquito', areas: [], findings: [], unclearGroups: [] },
+    });
+    await openSheet(request, {
+      ...SERVICE,
+      serviceType: 'Monthly Mosquito Control Service',
+      laneKey: 'mosquito',
+    });
+    addProduct('Example Mosquito Concentrate', '2');
+    await generate('Misted the backyard shrubs and fence line.');
+    expect(screen.queryByRole('region', { name: /Mosquito/i })).toBeNull();
+    expect(screen.queryByText(/Pick where you treated/)).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
   });
 });
 

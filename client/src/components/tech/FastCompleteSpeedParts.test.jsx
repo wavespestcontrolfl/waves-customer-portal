@@ -7,26 +7,16 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { AmountEntry, quickAmountsForUnit } from './FastCompleteParts';
 import {
-  CollapsibleExtras,
   CollapsibleWrapUp,
   CustomerRequestStrip,
-  FastActivitySection,
   HotspotMemoryStrip,
   LastTechHandoffStrip,
-  NoteStarterChips,
   PreviewGuardNotice,
   StagedSheetBody,
   StopClockBadge,
   UndoSendCountdownBar,
-  activityCompletionFields,
-  activityObservationText,
-  applyActivityChoice,
-  applyFindingChip,
-  buildFindingSentence,
   customerRequestFromContext,
   hotspotMemoryFromContext,
-  pestActivityRated,
-  toggleNoteSentence,
   usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 
@@ -57,86 +47,7 @@ describe('StopClockBadge', () => {
   });
 });
 
-describe('NoteStarterChips & toggleNoteSentence', () => {
-  test('toggles exact sentences cleanly without duplicate whitespace', () => {
-    expect(toggleNoteSentence('', 'Perimeter barrier completed.')).toBe('Perimeter barrier completed.');
-    expect(toggleNoteSentence('Perimeter barrier completed.', 'Swept accessible eaves.')).toBe('Perimeter barrier completed. Swept accessible eaves.');
-    expect(toggleNoteSentence('Perimeter barrier completed. Swept accessible eaves.', 'Perimeter barrier completed.')).toBe('Swept accessible eaves.');
-  });
-
-  test('NoteStarterChips updates note state on tap', () => {
-    function Harness() {
-      const [note, setNote] = useState('');
-      return (
-        <div>
-          <NoteStarterChips chips={['Perimeter barrier completed.', 'Back gate checked and latched.']} note={note} onChange={setNote} />
-          <div data-testid="note">{note}</div>
-        </div>
-      );
-    }
-    render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: 'Perimeter barrier completed.' }));
-    expect(screen.getByTestId('note').textContent).toBe('Perimeter barrier completed.');
-    expect(screen.getByRole('button', { name: 'Perimeter barrier completed.' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Perimeter barrier completed.' }));
-    expect(screen.getByTestId('note').textContent).toBe('');
-  });
-});
-
-describe('FastActivitySection', () => {
-  test('renders No / Yes without 1-5 numbers and expands Pest + Zone chips only on Yes', () => {
-    function Harness() {
-      const [val, setVal] = useState(null);
-      const [pests, setPests] = useState([]);
-      const [zones, setZones] = useState([]);
-      return (
-        <FastActivitySection
-          value={val}
-          pests={pests}
-          zones={zones}
-          onChange={setVal}
-          onTogglePest={(p) => setPests((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]))}
-          onToggleZone={(z) => setZones((prev) => (prev.includes(z) ? prev.filter((x) => x !== z) : [...prev, z]))}
-        />
-      );
-    }
-    render(<Harness />);
-    expect(screen.queryByRole('button', { name: /3, moderate/ })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Pests found' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Yes (Activity found)' }));
-    expect(screen.getByRole('group', { name: 'Pests found' })).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Zones with activity' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
-    expect(screen.getByRole('button', { name: 'Ants' }).getAttribute('aria-pressed')).toBe('true');
-    expect(buildFindingSentence(['Ants'], ['Foundation'])).toBe('Activity noted: Ants at foundation.');
-  });
-
-  test('applyActivityChoice and applyFindingChip never re-introduce manually edited findings and report observations cleanly', () => {
-    let state = { note: '', activityFound: 'yes', foundPests: [], foundZones: [] };
-    state = applyFindingChip(state, 'foundPests', 'Ants');
-    expect(state.note).toBe('Activity noted: Ants.');
-    expect(activityObservationText({ ratingAllowed: true, form: state })).toBe('Activity noted: Ants.');
-
-    // Tech edits the note manually so the exact auto sentence is no longer present.
-    state = { ...state, note: 'Found sugar ants near kitchen sink.' };
-    const switched = applyFindingChip(state, 'foundPests', 'Wasps');
-    expect(switched.note).toBe('Found sugar ants near kitchen sink. Activity noted: Ants, Wasps.');
-    const cleared = applyActivityChoice(state, 'no');
-    expect(cleared.foundPests).toEqual([]);
-    expect(cleared.note).toBe('Found sugar ants near kitchen sink.');
-    expect(activityObservationText({ ratingAllowed: true, form: cleared })).toBe('No visible pest activity observed (all clear).');
-    expect(activityObservationText({ ratingAllowed: true, form: { activityFound: 'yes', foundPests: [], foundZones: [] } })).toBe('Pest activity observed.');
-    expect(activityObservationText({ ratingAllowed: false, form: cleared })).toBe('');
-    expect(activityCompletionFields({ ratingAllowed: true, form: cleared })).toEqual({ clientPestRating: 0 });
-    expect(activityCompletionFields({ ratingAllowed: true, form: { activityFound: 'yes', foundPests: ['Ants'], foundZones: [] } })).toEqual({
-      clientPestRatingCleared: true,
-      observations: ['Activity noted: Ants.'],
-    });
-    expect(activityCompletionFields({ ratingAllowed: false, form: cleared })).toEqual({});
-  });
-});
-
-describe('CollapsibleWrapUp & CollapsibleExtras', () => {
+describe('CollapsibleWrapUp', () => {
   const makeWrapUp = (overrides = {}) => ({
     enabled: true,
     isAdmin: false,
@@ -168,43 +79,6 @@ describe('CollapsibleWrapUp & CollapsibleExtras', () => {
     render(<CollapsibleWrapUp wrapUp={makeWrapUp({ payerBanner: 'Billing goes to owner' })} />);
     expect(screen.getByText('Billing goes to owner')).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: 'Send completion text' })).toBeTruthy();
-  });
-
-  test('CollapsibleExtras returns null when empty and expands on Add / Edit', () => {
-    const { container, rerender } = render(
-      <CollapsibleExtras title="Tip & blog post" summary="Tip">
-        {null}
-      </CollapsibleExtras>,
-    );
-    expect(container.firstChild).toBeNull();
-
-    rerender(
-      <CollapsibleExtras title="Tip & blog post" summary="Tip">
-        <div>Tip picker body</div>
-      </CollapsibleExtras>,
-    );
-    expect(screen.queryByText('Tip picker body')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Tip & blog post' }));
-    expect(screen.getByText('Tip picker body')).toBeTruthy();
-  });
-
-  test('CollapsibleExtras disables Hide while dictation or background work is busy', () => {
-    const { rerender } = render(
-      <CollapsibleExtras title="Tip & blog post" summary="Tip" hasActive busy={false}>
-        <div>Tip picker body</div>
-      </CollapsibleExtras>,
-    );
-    const hideBtn = screen.getByRole('button', { name: 'Hide Tip & blog post' });
-    expect(hideBtn.disabled).toBe(false);
-
-    rerender(
-      <CollapsibleExtras title="Tip & blog post" summary="Tip" hasActive busy>
-        <div>Tip picker body</div>
-      </CollapsibleExtras>,
-    );
-    expect(screen.getByRole('button', { name: 'Hide Tip & blog post' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Hide Tip & blog post' }));
-    expect(screen.getByText('Tip picker body')).toBeTruthy();
   });
 });
 
@@ -243,30 +117,16 @@ describe('quickAmountsForUnit & AmountEntry chips', () => {
 });
 
 describe('Phase 1 off-switch behavior on shared speed parts', () => {
-  test('enabled=false hides StopClockBadge, NoteStarterChips, LastTechHandoffStrip and renders CollapsibleExtras/WrapUp unwrapped', () => {
+  test('enabled=false hides StopClockBadge and LastTechHandoffStrip', () => {
     const start = new Date(Date.now() - 10 * 60000).toISOString();
-    const { container } = render(
+    render(
       <div>
         <StopClockBadge enabled={false} since={start} standardMinutes={25} />
-        <NoteStarterChips enabled={false} chips={['Perimeter barrier completed.']} note="" locked={false} onChange={vi.fn()} />
         <LastTechHandoffStrip enabled={false} handoff={{ date: 'Nov 18', techName: 'Adam', summary: 'Gate unlocked.' }} />
-        <CollapsibleExtras enabled={false} title="Tip & blog post" summary="Tip">
-          <div>Unwrapped extras body</div>
-        </CollapsibleExtras>
       </div>,
     );
     expect(screen.queryByLabelText(/Stop clock/)).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
     expect(screen.queryByRole('note', { name: 'Last technician note' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit Tip & blog post' })).toBeNull();
-    expect(screen.getByText('Unwrapped extras body')).toBeTruthy();
-    expect(container.textContent).toContain('Unwrapped extras body');
-  });
-
-  test('pestActivityRated excludes untouched first-visit prefill and includes explicit ratings', () => {
-    expect(pestActivityRated({ phase1: false, ratingAllowed: true, form: { rating: 5, ratingPrefilled: true } })).toBe(false);
-    expect(pestActivityRated({ phase1: false, ratingAllowed: true, form: { rating: 5, ratingPrefilled: false } })).toBe(true);
-    expect(pestActivityRated({ phase1: true, ratingAllowed: true, form: { activityFound: 'no' } })).toBe(true);
   });
 });
 

@@ -526,11 +526,11 @@ describe('the screen', () => {
     expect(screen.getByRole('dialog').querySelector('header h2').textContent).toBe('Complete service');
   });
 
-  test('Phase 1 on (fastCompletePhase1: true): collapses optional extras and shows starter notes', async () => {
+  test('Phase 1 on (fastCompletePhase1: true): keeps optional extras visible without starter notes', async () => {
     await openSheet({ request: makeRequest({ ctx: { ...context(), fastCompletePhase1: true } }) });
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Customer']);
-    expect(screen.getByRole('region', { name: 'Tip, blog & zone map' })).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Quick visit notes' })).toBeTruthy();
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Customer', 'Treatment zone map']);
+    expect(screen.queryByRole('region', { name: 'Tip, blog & zone map' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
   });
 
   test('has no Full form button, watering preview or area box, and asks for none of them', async () => {

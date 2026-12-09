@@ -2,12 +2,16 @@
 // Combined-visit treatment add-on confirmation + office-only skip tracking (Same-Driveway PR 1C).
 import { useCallback, useState } from 'react';
 
-const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard\s+(?:membership|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
+const NON_TREATMENT_ONE_TIME_ADDON_KEYS = new Set(['waveguard_membership', 'waveguard_initial_setup']);
+const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard_initial_setup|waveguard\s+(?:membership|initial\s+setup|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
 const STRUCTURED_REPORT_HEADING_RE = /^\s*(?:WHAT WE FOUND|WHAT WE DID|WHAT TO EXPECT|TODAY['’]S|FINDINGS|TREATMENT|RECOMMENDATIONS|SERVICE SUMMARY)\s*[:\n]/im;
 const isTreatmentAddonRow = (a) => {
   const key = String(a?.serviceKey || a?.service_key_snapshot || '').trim();
   const name = String(a?.serviceName || a?.service_name || '').trim();
-  return Boolean(a && (a.id || name)) && !NON_TREATMENT_ADDON_RE.test(key) && !NON_TREATMENT_ADDON_RE.test(name);
+  return Boolean(a && (a.id || name))
+    && !NON_TREATMENT_ONE_TIME_ADDON_KEYS.has(key)
+    && !NON_TREATMENT_ADDON_RE.test(key)
+    && !NON_TREATMENT_ADDON_RE.test(name);
 };
 export const treatmentAddonsFromContext = (data) => (Array.isArray(data?.treatmentAddons) ? data.treatmentAddons.filter((a) => a && (a.id || a.serviceName)) : []);
 export const treatmentAddonsFromService = (service) => (Array.isArray(service?.serviceAddons) ? service.serviceAddons.filter(isTreatmentAddonRow).map((a) => ({
@@ -84,8 +88,9 @@ export function useTreatmentAddonsCheck(addons, unavailable = false) {
   return { addons: list, unavailable, answers, setAnswer, holdReason, withNote, appendTo, completionPanelHold, notDoneField, applyToCompletionBody };
 }
 
-export function TreatmentAddonsSection({ check, locked = false }) {
+export function TreatmentAddonsSection({ check, locked = false, onlyWhenHeld = false }) {
   if (!check || (!check.addons.length && !check.unavailable)) return null;
+  if (onlyWhenHeld && !check.holdReason('')) return null;
   if (check.unavailable) {
     return <section className="tech-addon-check" role="alert"><h4 className="tech-addon-check-title">Could not load additional treatments — reload before closing.</h4></section>;
   }

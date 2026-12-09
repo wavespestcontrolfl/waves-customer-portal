@@ -80,11 +80,8 @@ async function openSheet(request, props = {}) {
   await screen.findByText(/Taurus SC 1.6 fl oz/);
 }
 const writeNote = () => fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-const tapRating = () => fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
 const reportCalls = (request) => request.bodies('/generate-report');
 const completeButton = () => screen.getByRole('button', { name: 'Complete & send' });
-// The footer button waits on the visit's photos and promises; opening the report is its click.
-// (Once the rating tap's write has landed the label reads "Back to the report".)
 const STEP_BUTTON = /^(Generate AI report|Back to the report)$/;
 async function openReport() {
   await waitFor(() => expect(screen.getByRole('button', { name: STEP_BUTTON }).disabled).toBe(false), { timeout: 10000 });
@@ -92,20 +89,16 @@ async function openReport() {
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 }
 
-describe('one-tap: the rating tap starts the writer', () => {
-  test('a rating tap writes the report while the visit step stays shown; Generate then shows it with no second write', async () => {
+describe('one-tap: Generate writes the report without product voice fill or activity rating blockers', () => {
+  test('one-tap skips product voice fill and requires no activity rating before generating', async () => {
     const request = makeRequest();
     await openSheet(request);
+    expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Activity found' })).toBeNull();
     writeNote();
-    tapRating();
-    await waitFor(() => expect(reportCalls(request)).toHaveLength(1));
-    // still the visit step
-    expect(screen.getByLabelText('Tell me about the visit')).toBeTruthy();
-    expect(screen.queryByText('Report the customer will see')).toBeNull();
-    // the note's facts were read, the products were not
-    expect(request.bodies('/voice-facts')).toEqual([{ note: NOTE }]);
     await openReport();
     expect(reportCalls(request)).toHaveLength(1);
+    expect(request.bodies('/voice-facts')).toEqual([{ note: NOTE }]);
     expect(request.bodies('/voice-fill/products')).toEqual([]);
     expect(screen.queryByText('Confirm the products I filled.')).toBeNull();
     expect(screen.queryByText("Check what I couldn't fill.")).toBeNull();
@@ -117,41 +110,10 @@ describe('one-tap: the rating tap starts the writer', () => {
     expect(reportCalls(request)).toHaveLength(1);
   });
 
-  test('while the write runs the button stays live and only opens the report; it never starts a second write', async () => {
-    let release;
-    const reportGate = new Promise((resolve) => { release = resolve; });
-    const request = makeRequest({ reportGate });
-    await openSheet(request);
-    writeNote();
-    tapRating();
-    await waitFor(() => expect(reportCalls(request)).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    expect(await screen.findByText('Writing the report…')).toBeTruthy();
-    expect(reportCalls(request)).toHaveLength(1);
-    release();
-    await screen.findByText('Report the customer will see');
-    expect(reportCalls(request)).toHaveLength(1);
-  });
-
-  test('one rating tap is one write: a second tap on a current report asks for nothing', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    writeNote();
-    tapRating();
-    await waitFor(() => expect(reportCalls(request)).toHaveLength(1));
-    tapRating();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(reportCalls(request)).toHaveLength(1);
-  });
-
-  test('a context without the key writes nothing on the tap, and reads the note for products', async () => {
+  test('a context without the key reads the note for products on Generate', async () => {
     const request = makeRequest({ context: {} });
     await openSheet(request);
     writeNote();
-    tapRating();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(reportCalls(request)).toHaveLength(0);
     await openReport();
     expect(request.bodies('/voice-fill/products')).toEqual([{ note: NOTE }]);
   });
@@ -164,17 +126,14 @@ describe('one-tap: a product at 0 in stock', () => {
     const request = makeRequest({ products: NO_STOCK, context });
     await openSheet(request);
     writeNote();
-    tapRating();
     expect(screen.getByText('Taurus SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
     expect(screen.queryByText(/You can still send/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Check stock' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
-    // The rating tap's write waits on the same hold.
-    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(reportCalls(request)).toHaveLength(0);
   });
 
-  test('with stockAdvisory too: each product at 0 gets its own line and one Check stock, and the rating tap writes', async () => {
+  test('with stockAdvisory too: each product at 0 gets its own line and one Check stock, and Generate writes', async () => {
     const twoOut = () => CATALOG.map((p) => (p.id === 'surfactant' ? p : { ...p, inventory_unit: 'fl_oz', inventory_on_hand: '0.0000' }));
     const request = makeRequest({ products: twoOut, context: { oneTap: true, stockAdvisory: true } });
     await openSheet(request);
@@ -182,8 +141,8 @@ describe('one-tap: a product at 0 in stock', () => {
     expect(screen.getByText('LESCO Crosscheck Plus shows 0 in stock. You can still send. The office will restock it.')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Check stock' })).toHaveLength(1);
     writeNote();
-    tapRating();
-    await waitFor(() => expect(reportCalls(request)).toHaveLength(1));
+    await openReport();
+    expect(reportCalls(request)).toHaveLength(1);
   });
 });
 
@@ -206,12 +165,10 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
     return request.bodies('/complete')[0];
   };
 
-  test('a photo read still loading: the tap writes, the report opens and sends, with no photoCaptionsSeen', async () => {
+  test('a photo read still loading: Generate writes, the report opens and sends, with no photoCaptionsSeen', async () => {
     const request = makeRequest({ photos: never });
     await openWithFullForm(request);
     writeNote();
-    tapRating();
-    await waitFor(() => expect(reportCalls(request)).toHaveLength(1));
     await openReport();
     const body = await sentBody(request);
     expect('photoCaptionsSeen' in body).toBe(false);
@@ -224,7 +181,6 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
     const request = makeRequest({ photos: failed });
     await openSheet(request);
     writeNote();
-    tapRating();
     await openReport();
     const body = await sentBody(request);
     // an empty list would be refused if saved photos carry descriptions
@@ -235,7 +191,6 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
     const request = makeRequest({ facts: PERIMETER, trace: failed });
     await openWithFullForm(request);
     writeNote();
-    tapRating();
     await openReport();
     expect(screen.queryByText(/Couldn’t check for a saved trace/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
@@ -253,7 +208,6 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
     const request = makeRequest({ facts: PERIMETER, trace: never });
     await openSheet(request);
     writeNote();
-    tapRating();
     await openReport();
     expect(screen.queryByText('Checking for a saved trace…')).toBeNull();
     fireEvent.change(screen.getByLabelText('Feet sprayed'), { target: { value: '120' } });
@@ -269,25 +223,10 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
 });
 
 describe('one-tap: the trace is optional', () => {
-  // Codex #6452: the trace is offered beside a perimeter spray only, which the rating tap's write makes known, so the
-  // visit step offers it on the same page right after that write.
-  test('the rating tap\'s write shows the perimeter, and the visit step then offers the trace as optional', async () => {
-    const request = makeRequest({ facts: PERIMETER });
-    await openSheet(request);
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
-    writeNote();
-    tapRating();
-    const traceButton = await screen.findByRole('button', { name: 'Trace where we sprayed' }, { timeout: 10000 });
-    expect(within(traceButton.closest('section')).getByText('Optional')).toBeTruthy();
-    // still the visit step
-    expect(screen.getByLabelText('Tell me about the visit')).toBeTruthy();
-  });
-
   test('a perimeter spray with no saved trace holds nothing: the feet box is optional, and typed feet go on the record', async () => {
     const request = makeRequest({ facts: PERIMETER });
     await openSheet(request);
     writeNote();
-    tapRating();
     await openReport();
     // owner 2026-10-22: no trace, and no typed feet, is required
     expect(screen.queryByText('Type the feet you sprayed, or trace it.')).toBeNull();
@@ -314,7 +253,6 @@ describe('one-tap: the trace is optional', () => {
     const request = makeRequest({ facts: PERIMETER });
     await openSheet(request);
     writeNote();
-    tapRating();
     await openReport();
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
@@ -331,7 +269,6 @@ describe('one-tap: the trace is optional', () => {
     const request = makeRequest({ facts: PERIMETER, trace: { enabled: true, treatmentZone: zone } });
     await openSheet(request);
     writeNote();
-    tapRating();
     await openReport();
     expect(screen.queryByLabelText('Feet sprayed')).toBeNull();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
@@ -348,7 +285,6 @@ describe('one-tap: the trace is optional', () => {
     const request = makeRequest({ facts: PERIMETER, trace: { enabled: true, treatmentZone: outline } });
     await openSheet(request);
     writeNote();
-    tapRating();
     await openReport();
     expect(screen.queryByLabelText('Feet sprayed')).toBeNull();
     expect(screen.queryByText('Type the feet you sprayed, or trace it.')).toBeNull();
@@ -363,7 +299,6 @@ describe('one-tap: the trace is optional', () => {
     const request = makeRequest({ facts: PERIMETER });
     await openSheet(request);
     writeNote();
-    tapRating();
     await openReport();
     const feet = screen.getByLabelText('Feet sprayed');
     for (const bad of ['0', '-4', '12.5']) {
@@ -381,7 +316,6 @@ describe('one-tap: the trace is optional', () => {
     render(<FastCompleteSheet service={{ ...SERVICE, traceEligible: false }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
     await screen.findByText(/Taurus SC 1.6 fl oz/);
     writeNote();
-    tapRating();
     await openReport();
     expect(screen.queryByText('Type the feet you sprayed, or trace it.')).toBeNull();
     expect(screen.queryByText(/can’t be traced here/)).toBeNull();
@@ -394,7 +328,6 @@ describe('one-tap: the trace is optional', () => {
     const request = makeRequest({ facts: PERIMETER, context: {} });
     await openSheet(request, { voiceFillEnabled: false });
     writeNote();
-    tapRating();
     await openReport();
     // owner 2026-10-22: no untraced-perimeter hold on any visit, gate on or off
     expect(screen.queryByText('Trace where you sprayed: Taurus SC is a perimeter spray.')).toBeNull();
@@ -408,7 +341,6 @@ describe('one-tap: the visit identity echoes the series', () => {
   async function completeVisit(request, props) {
     await openSheet(request, props);
     writeNote();
-    tapRating();
     await openReport();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     fireEvent.click(completeButton());
@@ -434,12 +366,10 @@ describe('one-tap: a re-service', () => {
     await screen.findByText(/Taurus SC/);
   };
 
-  test('gets the one-tap sheet: the tap writes, the note is not read for products, an untraced spray holds nothing and typed feet are optional', async () => {
+  test('gets the one-tap sheet: the note is not read for products, an untraced spray holds nothing and typed feet are optional', async () => {
     const request = makeRequest({ service: RESERVICE, facts: PERIMETER });
     await openReservice(request);
     writeNote();
-    tapRating();
-    await waitFor(() => expect(reportCalls(request)).toHaveLength(1));
     await openReport();
     expect(reportCalls(request)).toHaveLength(1);
     expect(request.bodies('/voice-fill/products')).toEqual([]);
@@ -452,9 +382,6 @@ describe('one-tap: a re-service', () => {
     const request = makeRequest({ service: RESERVICE, facts: PERIMETER, context: {} });
     await openReservice(request);
     writeNote();
-    tapRating();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(reportCalls(request)).toHaveLength(0);
     await openReport();
     expect(request.bodies('/voice-fill/products')).toEqual([{ note: NOTE }]);
     expect(screen.queryByLabelText('Feet sprayed')).toBeNull();
@@ -462,16 +389,13 @@ describe('one-tap: a re-service', () => {
 });
 
 describe('one-tap: not a plain recurring pest report', () => {
-  test('a first cleanout opens with no house mix: the tap writes nothing and Generate still reads the note for products', async () => {
+  test('a first cleanout opens with no house mix: Generate reads the note for products', async () => {
     const CLEANOUT = { ...REGULAR, serviceType: 'Initial Pest Cleanout', serviceKey: 'pest_initial_cleanout' };
     const request = makeRequest({ service: CLEANOUT });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Initial Pest Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
     await screen.findByRole('button', { name: 'Generate AI report' });
     expect(screen.getByText('None selected')).toBeTruthy();
     writeNote();
-    tapRating();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(reportCalls(request)).toHaveLength(0);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toEqual([{ note: NOTE }]));

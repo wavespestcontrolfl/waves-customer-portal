@@ -176,8 +176,8 @@ describe('wrapUp key in the context', () => {
   test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line and exposes Spot & Flag when expanded', async () => {
     await openSheet({ request: makeRequest({ contextExtra: { fastCompletePhase1: true } }) });
     const wrap = await screen.findByRole('region', { name: 'Wrap-up summary' });
-    const extras = screen.getByRole('region', { name: 'Tip, blog & zone map' });
-    expect(extras.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const zoneMap = screen.getByRole('region', { name: 'Treatment zone map' });
+    expect(zoneMap.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit wrap-up' }));
     expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
   });
