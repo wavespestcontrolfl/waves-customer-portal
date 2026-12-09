@@ -265,6 +265,15 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       });
       expect(okFail).toBe(false);
       expect(calls.some((u) => u.includes('/stage-complete/cancel'))).toBe(false);
+
+      // P0 #2: If local IndexedDB holds a DIFFERENT submission (mismatched idempotencyKey), abort cancel so neither draft is lost.
+      calls.length = 0;
+      getSpy.mockResolvedValueOnce({ available: true, attempt: { body: { idempotencyKey: 'local-different-key', technicianNotes: 'Local draft' } } });
+      const okConflict = await bridgeRef.cancelHold({
+        serviceId: 'svc-x', stageId: 'stg-x', idempotencyKey: 'remote-hold-key', serviceName: 'Quarterly Pest Control', serviceRow: { id: 'svc-x' },
+      });
+      expect(okConflict).toBe(false);
+      expect(calls.some((u) => u.includes('/stage-complete/cancel'))).toBe(false);
     });
   });
 });

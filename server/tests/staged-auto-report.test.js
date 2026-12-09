@@ -516,6 +516,82 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
     expect(refusedRes.status).toBe(503);
     expect(refusedRes.code).toBe('auto_report_unavailable');
     expect(buildDeterministicFn).not.toHaveBeenCalled();
+
+    // P0 #1: Rejected writer handler OR empty 200 report MUST return non-2xx so settleCommitOutcome
+    // never marks the stage committed without calling commitFn.
+    const throwingHandler = jest.fn(async () => { throw new Error('writer crash'); });
+    const throwRes = await prepareStagedAutoReport({
+      knex,
+      scheduledServiceId: 'svc-6',
+      actor: { techRole: 'admin', technicianId: 'tech-admin' },
+      body: {
+        visitOutcome: 'completed',
+        products: [{ productId: 'p2', totalAmount: 2, amountUnit: 'fl_oz', applicationMethod: 'fog_ulv' }],
+        autoGenerateReport: true,
+        autoReportContext: {
+          rawNote: 'Misted shady shrubs along the back fence and under the patio deck for mosquitoes.',
+          mode: 'lane',
+          lane: 'mosquito',
+          productMeta: [{ productId: 'p2', name: 'Demand CS', followsVisitMethod: false }],
+        },
+      },
+      readLaneFactsFn: skippedLaneFn,
+      generateReportFn: throwingHandler,
+    });
+    expect(throwRes.ok).toBe(false);
+    expect(throwRes.status).toBe(500);
+
+    const empty200Handler = jest.fn((_req, res) => res.status(200).json({ report: '   ' }));
+    const emptyRes = await prepareStagedAutoReport({
+      knex,
+      scheduledServiceId: 'svc-6',
+      actor: { techRole: 'admin', technicianId: 'tech-admin' },
+      body: {
+        visitOutcome: 'completed',
+        products: [{ productId: 'p2', totalAmount: 2, amountUnit: 'fl_oz', applicationMethod: 'fog_ulv' }],
+        autoGenerateReport: true,
+        autoReportContext: {
+          rawNote: 'Misted shady shrubs along the back fence and under the patio deck for mosquitoes.',
+          mode: 'lane',
+          lane: 'mosquito',
+          productMeta: [{ productId: 'p2', name: 'Demand CS', followsVisitMethod: false }],
+        },
+      },
+      readLaneFactsFn: skippedLaneFn,
+      generateReportFn: empty200Handler,
+    });
+    expect(emptyRes.ok).toBe(false);
+    expect(emptyRes.status).toBe(503);
+
+    // End-to-end flushStagedCompletion with a throwing/empty prep failure MUST mark failed (never committed) & preserve draft.
+    process.env.GATE_FAST_COMPLETE_UNDO_SEND = 'true';
+    process.env.GATE_FAST_COMPLETE_ONE_TAP_SEND = 'true';
+    const failKnex = makeStagedKnex({
+      service: { id: 'svc-fail', status: 'on_site', technician_id: 'tech-admin', service_type: 'Quarterly Pest Control Service' },
+    });
+    const stagedFail = await stageServiceCompletion({
+      knex: failKnex,
+      scheduledServiceId: 'svc-fail',
+      actor: { techRole: 'admin', technicianId: 'tech-admin' },
+      body: {
+        visitOutcome: 'completed',
+        autoGenerateReport: true,
+        autoReportContext: { rawNote: 'Sprayed exterior perimeter around the foundation and swept webs off eaves.' },
+      },
+    });
+    const commitNever = jest.fn();
+    const flushedFail = await flushStagedCompletion({
+      knex: failKnex,
+      scheduledServiceId: 'svc-fail',
+      stageId: stagedFail.body.staged.id,
+      prepareAutoReportFn: async () => ({ ok: false, status: 200, error: 'Bad 200 empty' }),
+      commitFn: commitNever,
+      raiseAlert: jest.fn(async () => ({ id: 'alert-1' })),
+    });
+    expect(commitNever).not.toHaveBeenCalled();
+    expect(flushedFail.status).toBe(503);
+    expect(failKnex._rows[0].status).toBe('failed');
+    expect(JSON.parse(failKnex._rows[0].payload_json).body.autoReportContext.rawNote).toContain('perimeter');
   });
 
   test('loadActiveStagedHoldsByServiceId returns only active pending/committing/failed summaries', async () => {

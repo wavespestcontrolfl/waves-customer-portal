@@ -3867,6 +3867,12 @@ router.get('/:serviceId/completion-status', async (req, res) => {
 
 router.post('/:serviceId/complete', async (req, res, next) => {
   try {
+    if (req.body?.autoGenerateReport === true) {
+      return res.status(400).json({
+        error: 'Preview and generate the service report before completing this visit.',
+        code: 'auto_report_requires_preview',
+      });
+    }
     const result = await completeScheduledService({
       serviceId: req.params.serviceId,
       body: req.body,

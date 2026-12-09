@@ -135,6 +135,7 @@ async function invokeGenerateReportHandler(reqLike, handlerFn = null) {
       send(payload) { finish(payload); return this; },
     };
     Promise.resolve(fn(reqLike, resLike)).catch((err) => {
+      statusCode = 500;
       finish({ error: (err && err.message) || 'Report generation threw' });
     });
   });
@@ -282,10 +283,11 @@ async function tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas,
   const body = (res && res.body) || {};
   const text = typeof body.report === 'string' ? body.report.trim() : '';
   if (status >= 200 && status < 300 && text) return { ok: true, text };
+  const failStatus = status >= 400 && status <= 599 ? status : 503;
   logger.warn(`[staged-auto-report] AI writer refused or unavailable (${status || 'err'}) for ${svc.id}`);
   return {
     ok: false,
-    status: status || 503,
+    status: failStatus,
     error: body.error || 'Could not generate a compliant service report for this visit.',
     code: 'auto_report_unavailable',
   };

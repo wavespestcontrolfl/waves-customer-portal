@@ -72,11 +72,18 @@ export function oneTapVisitCompletionBody({
   };
 }
 
-export function isOneTapVisitEligible({ ctx, mode, lane, draft, submission }) {
+export function isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trace }) {
   const undo = ctx.undoSend;
   if (!undo || undo.oneTapSend !== true || undo.directAllowed === false) return false;
   if (draft || submission.prompt) return false;
-  return !mode || (mode === 'lane' && EXTERIOR_ONLY_LANES.has(lane));
+  if (mode === 'lane') {
+    if (!EXTERIOR_ONLY_LANES.has(lane)) return false;
+    // Exterior lane visits with a saved treatment map keep Screen 2 preview so
+    // all laneSendHolds trace/interior/outline checks run identically.
+    if (ctx.traceOnReport !== false && trace?.zone) return false;
+    return true;
+  }
+  return !mode;
 }
 
 export function buildVisitFooterConfig({
@@ -86,7 +93,7 @@ export function buildVisitFooterConfig({
   reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate,
 }) {
   const draftBusy = writing || preReading;
-  if (!isOneTapVisitEligible({ ctx, mode, lane, draft, submission })) {
+  if (!isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trace })) {
     return {
       warn: !!generateMissing.stockRow,
       footer: action

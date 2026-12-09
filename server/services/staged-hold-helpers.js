@@ -65,7 +65,7 @@ async function resolveServerAutoReportMode(trx, svc) {
   const serviceType = svc ? String(svc.service_type || '') : '';
   if (!svc || NON_PEST_LINES.has(detectServiceLine(serviceType))) return { allowed: false };
   try {
-    const profile = await require('./service-completion-profiles').resolveCompletionProfileForScheduledService(svc, trx);
+    const profile = await require('./service-completion-profiles').resolveCompletionProfileForScheduledService(svc, trx, { strict: true });
     if (!isProfileEligibleForOneTap(profile)) return { allowed: false };
     if (await require('./pest-recap').serviceHasLinkedProject(svc.id, trx)) return { allowed: false };
     const lane = require('./visit-lane-facts').voiceLaneFor({ profile, serviceType }) || null;
@@ -139,10 +139,12 @@ async function resolveCommitBody({ knex, row, payload, actor, nowDate, prepareAu
     body: rawBody,
   });
   if (!prepared || !prepared.ok) {
+    const rawStatus = Number(prepared && prepared.status);
+    const failStatus = rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 503;
     return {
       ok: false,
       result: {
-        status: (prepared && prepared.status) || 500,
+        status: failStatus,
         body: {
           error: (prepared && prepared.error) || 'Could not prepare report for staged closeout.',
           code: (prepared && prepared.code) || 'auto_report_failed',

@@ -102,15 +102,20 @@ function holdMatchesEntry(existing, entry) {
 }
 
 function mergeServerActiveHolds(prev, stops) {
-  if (!Array.isArray(stops) || !stops.length) return prev;
+  if (!Array.isArray(stops) || !stops.length) return { next: prev, droppedCompleted: [] };
   const services = stops.flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : []));
   let changed = false;
   const next = { ...prev };
+  const droppedCompleted = [];
   for (const svc of services) {
     if (!svc || !svc.id) continue;
     const id = String(svc.id);
     if (TERMINAL_STATUSES.has(svc.status)) {
-      if (next[id]) { delete next[id]; changed = true; }
+      if (next[id]) {
+        if (svc.status === 'completed') droppedCompleted.push(next[id]);
+        delete next[id];
+        changed = true;
+      }
       continue;
     }
     const hold = svc.activeStagedHold;
@@ -120,7 +125,7 @@ function mergeServerActiveHolds(prev, stops) {
     next[id] = entry;
     changed = true;
   }
-  return changed ? next : prev;
+  return { next: changed ? next : prev, droppedCompleted };
 }
 
 export function useBackgroundStagedHolds({ request, onCommitted, stops = [], operatorId = null }) {
@@ -136,9 +141,21 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
   }, [operatorId, holdsById]);
 
   // Hydrate server-held closeouts carried on the schedule feed (survives reload / iOS app switch).
+  // Also reconcile any hold dropped by a terminal completed schedule refresh so its matching
+  // IndexedDB attempt is cleared even when the schedule beat the 2s background poll.
   useEffect(() => {
-    setHoldsById((prev) => mergeServerActiveHolds(prev, stops));
-  }, [stops]);
+    let settled = [];
+    setHoldsById((prev) => {
+      const merged = mergeServerActiveHolds(prev, stops);
+      settled = merged.droppedCompleted;
+      return merged.next;
+    });
+    if (operatorId && settled.length) {
+      settled.forEach((hold) => {
+        void clearSettledBackgroundAttempt(hold.serviceId, operatorId, hold.idempotencyKey);
+      });
+    }
+  }, [stops, operatorId]);
 
   const trackHold = useCallback((serviceRow, staged) => {
     if (!serviceRow?.id || !staged?.id) return;
@@ -208,8 +225,16 @@ async function ensureDurableDraftBeforeCancel({ hold, operatorId, request }) {
   if (!operatorId) return { ok: true, preserved: false, expectedBody: null };
   const current = await getFastCompletionAttempt(hold.serviceId, operatorId);
   if (!current?.available) return { ok: false, preserved: false, expectedBody: null };
-  if (current.attempt?.body) {
-    return { ok: true, preserved: true, expectedBody: current.attempt.body };
+  const localBody = current.attempt?.body || null;
+  if (localBody) {
+    const localKey = localBody.idempotencyKey || null;
+    const holdKey = hold.idempotencyKey || null;
+    // Never treat a local draft with a DIFFERENT idempotency key as covering
+    // another device's held submission — abort cancel and reopen the sheet.
+    if (!holdKey || localKey !== holdKey) {
+      return { ok: false, preserved: false, expectedBody: localBody };
+    }
+    return { ok: true, preserved: true, expectedBody: localBody };
   }
   const statusRes = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`);
   const serverBody = statusRes?.staged?.submittedBody || null;
