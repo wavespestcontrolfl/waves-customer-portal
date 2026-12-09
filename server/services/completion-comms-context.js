@@ -605,26 +605,21 @@ function isExcludedCallClassification(row, enriched) {
 // 3. When structuredOnly is true (technician drafts), omits calls lacking valid structured
 //    extraction so legacy call_summary never enters tech drafts. When false (admin drafts),
 //    legacy rows fall back to scrubbed call_summary with staff commitments dropped.
-function extractCallConcern(row, { structuredOnly = false } = {}) {
-  const validV2 = row?.v2_extraction_status === 'valid';
-  const enriched = validV2 ? parseJsonObject(row?.ai_extraction_enriched) : null;
+function extractCallConcern(row, options) {
+  if (!row) return { text: '', structured: false };
+  const validV2 = row.v2_extraction_status === 'valid';
+  const enriched = validV2 ? parseJsonObject(row.ai_extraction_enriched) : null;
   if (isExcludedCallClassification(row, enriched)) return { text: '', structured: validV2 };
   if (enriched) {
-    if (enriched.service_request?.pests_observed_status !== 'observed') {
+    const req = enriched.service_request;
+    if (!req || req.pests_observed_status !== 'observed' || !Array.isArray(req.pests_observed)) {
       return { text: '', structured: true };
     }
-    const observed = Array.isArray(enriched.service_request?.pests_observed) ? enriched.service_request.pests_observed : [];
-    const items = observed.map(formatObservedPestConcern).filter(Boolean).slice(0, 4);
-    return {
-      text: items.length ? compactText(`Customer reported ${items.join('; ')}.`, 260) : '',
-      structured: true,
-    };
+    const items = req.pests_observed.map(formatObservedPestConcern).filter(Boolean).slice(0, 4);
+    return { text: items.length ? compactText(`Customer reported ${items.join('; ')}.`, 260) : '', structured: true };
   }
-  if (structuredOnly) return { text: '', structured: false };
-  return {
-    text: compactText(scrubReportChannelText(row?.call_summary || '', { dropStaffCall: true }), 260),
-    structured: false,
-  };
+  if (options && options.structuredOnly) return { text: '', structured: false };
+  return { text: compactText(scrubReportChannelText(row.call_summary, { dropStaffCall: true }), 260), structured: false };
 }
 
 function extractCallConcernText(row, options = {}) {
