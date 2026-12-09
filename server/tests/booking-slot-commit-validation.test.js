@@ -136,7 +136,7 @@ describe('resolveBookingDuration — server-derived, never trusted raw', () => {
       tree_shrub: 60,
       termite: 90,
       rodent: 60,
-      bora_care: 90,
+      bora_care: 120,
       cockroach_control: 45,
       german_roach: 45,
       vehicle_german_roach: 30,

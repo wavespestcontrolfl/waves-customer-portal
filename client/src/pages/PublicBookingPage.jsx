@@ -115,7 +115,7 @@ const SERVICES = [
   { id: 'tree_shrub', label: 'Tree & Shrub', duration: 60, icon: 'tree', desc: 'Ornamental plant care' },
   { id: 'termite', label: 'Termite Inspection', duration: 90, icon: 'shield', desc: 'WDO inspection + treatment plan' },
   { id: 'rodent', label: 'Rodent Control', duration: 60, icon: 'mouse', desc: 'Exclusion + monitoring stations' },
-  { id: 'bora_care', label: 'Bora-Care Wood Treatment Service', duration: 90, icon: 'shield', desc: 'Borate treatment for termites, beetles & wood-decay fungi' },
+  { id: 'bora_care', label: 'Bora-Care Wood Treatment Service', duration: 120, icon: 'shield', desc: 'Borate treatment for termites, beetles & wood-decay fungi' },
 ];
 const ALL_SERVICES = [...SERVICES, ...UNLOCKED_SPECIALTY_SERVICES];
 

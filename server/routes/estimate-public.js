@@ -1115,7 +1115,8 @@ async function isOneTimeFunnelKeyBookable(serviceId, ctx = {}) {
   const items = [Array.isArray(ctx.itemOrList) ? ctx.itemOrList : [ctx.itemOrList], ctx.estData?.engineResult?.lineItems, ctx.estData?.lineItems].flat();
   if (/honey\s*bee/i.test(`${ctx.label || ''} ${ctx.estimate?.service_interest || ''}`) || items.some(isHoneyBeeItem)) return false;
   const policy = require('../services/scheduling/service-booking-policy');
-  return !policy.UNLOCKED_FUNNEL_CATALOG_KEYS[serviceId] || policy.isSelfBookingCatalogBookable(db, { serviceKey: serviceId });
+  const catalogKeys = { bora_care: 'bora_care', ...policy.UNLOCKED_FUNNEL_CATALOG_KEYS };
+  return !catalogKeys[serviceId] || policy.isSelfBookingCatalogBookable(db, { serviceKey: serviceId, catalogKeys });
 }
 const isLiveShortCode = (row) => Boolean(row?.code && (!row.expires_at || new Date(row.expires_at).getTime() > Date.now()));
 const shouldSendOneTimeAcceptSms = ({ billByInvoice, treatAsOneTime, catalogDisabled, acceptSmsPhone, customerId }) => Boolean(!billByInvoice && treatAsOneTime && !catalogDisabled && (acceptSmsPhone || customerId));

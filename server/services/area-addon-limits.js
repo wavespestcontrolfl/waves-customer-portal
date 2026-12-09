@@ -830,8 +830,7 @@ async function loadSelfBookingAddOnHistory(trx, { limKeys, day, customerId, prop
   const cid = isUuid(customerId) ? customerId : null; const pid = isUuid(propertyId) ? propertyId : null;
   const carrier = { id: null, customer_id: cid, property_id: pid, address: String(address || ''), customer_phone: String(phone || '') };
   await lockProspectIdentity(trx, carrier, { named: Boolean(cid), seeds: [pid] });
-  const resolvedProp = pid || (cid ? await resolvePropertyId(trx, cid, null) : null);
-  return savepointScope(trx, (scoped) => loadAreaAddOnHistory(scoped, { customerId: cid, propertyId: resolvedProp, keys: limKeys, asOf: day, prospect: prospectOf(carrier) }));
+  return savepointScope(trx, (scoped) => loadAreaAddOnHistory(scoped, { customerId: cid, propertyId: pid, keys: limKeys, asOf: day, prospect: prospectOf(carrier) }));
 }
 async function assertSelfBookingAddOnLimits(trx, opts = {}) {
   const limKeys = [...new Set((opts.keys || []).map(limitKeyOfServiceKey).filter(Boolean))];

@@ -1521,7 +1521,7 @@ const BOOKING_FUNNEL_SERVICE_DURATIONS = {
   tree_shrub: 60,
   termite: 90,
   rodent: 60,
-  bora_care: 90,
+  bora_care: 120,
   ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_DURATIONS,
 };
 // Display-label aliases (the funnel's /confirm sends the label as
