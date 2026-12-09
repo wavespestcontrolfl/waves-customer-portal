@@ -284,10 +284,10 @@ export function putFastCompletionAttempt(serviceId, operatorId, attempt, now = D
   if (!key) return Promise.resolve(false);
   return mutateFastCompletionRow(key, (current) => {
     const currentKey = String(current?.body?.idempotencyKey || "");
-    if (current && currentKey !== attemptKey) return null;
+    const expectedMatched = Boolean(attempt.expectedBody && current && JSON.stringify(current.body) === JSON.stringify(attempt.expectedBody));
+    if (current && currentKey !== attemptKey && !(attempt.allowKeyRotation === true && expectedMatched)) return null;
     if (attempt.expectedBody && !current) return null;
-    if (current && JSON.stringify(current.body) !== JSON.stringify(attempt.body)
-      && JSON.stringify(current.body) !== JSON.stringify(attempt.expectedBody)) return null;
+    if (current && JSON.stringify(current.body) !== JSON.stringify(attempt.body) && !expectedMatched) return null;
     return { value: record };
   });
 }

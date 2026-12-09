@@ -122,7 +122,7 @@ import {
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
 } from '../../lib/typed-findings-rules';
 import {
-  AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton,
+  AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, ProductTileButton,
   SavedView, SheetHeader, TipSection, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
   useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler,
 } from './FastCompleteParts';
@@ -133,6 +133,10 @@ import {
   OfficeNote, ProductHeardLines, VisitHeardLine, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
 import { Button, Field, Input, ActionFeedback } from '../ui';
+import {
+  EXTERIOR_ONLY_LANES, buildVisitFooterConfig, hydrateProductRowsFromUndo, initialReportFormFromUndo,
+  isEditableOneTapUndoDraft, isSheetLocked, shouldShowRecoveredCompletion,
+} from './fastCompleteOneTap';
 import '../../styles/tech-workflow.css';
 
 // How the SPRAY products went down. Spot treatment needs no measured area;
@@ -757,7 +761,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   // for good; the recap modal (Full form) can't resume a /complete attempt,
   // so it is offered only before one may have reached the server.
   // A confirmable prompt (report flow) holds the sheet until it is answered.
-  const locked = [submissionHolds(submission), submission.prompt, wrapChecking].some(Boolean);
+  const locked = isSheetLocked(submission, service, wrapChecking);
 
   return (
     <FastCompleteFrame
@@ -793,7 +797,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
     );
   }
   if (submission.recovering) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Checking for an unfinished completion…</ActionFeedback>;
-  if (submission.restored) return <RecoveredCompletion submission={submission} />;
+  if (shouldShowRecoveredCompletion(submission, service)) return <RecoveredCompletion submission={submission} />;
   const refusal = refusalWithoutContext(submission, ctx);
   if (refusal) return refusal;
   if (ctx.loading) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Loading…</ActionFeedback>;
@@ -801,7 +805,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   if (stop) return <ActionFeedback error={!!ctx.loadError} className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
   if (reportFlow) {
     return (
-      <StagedSheetBody submission={submission} driveway={service?.driveway}>
+      <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
         <DrivewayProgressStrip driveway={service?.driveway} />
         <PreviewGuardNotice ctx={ctx} />
         <ReportFlowForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />
@@ -809,7 +813,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
     );
   }
   return (
-    <StagedSheetBody submission={submission} driveway={service?.driveway}>
+    <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <DrivewayProgressStrip driveway={service?.driveway} />
       <PreviewGuardNotice ctx={ctx} />
       <FastCompleteForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onVoiceBusy={onVoiceBusy} onWrapChecking={onWrapChecking} />
@@ -821,8 +825,13 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
 // sets how much and how.
-function useProductRows(ctx, serviceType, lane = null) {
-  const [rows, setRows] = useState(ctx.rows);
+function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) {
+  const [rows, setRows] = useState(() => hydrateProductRowsFromUndo(
+    ctx.rows,
+    restoredFromUndo,
+    ctx.products,
+    (product) => productRow(product, { serviceType, added: true, lane }),
+  ));
   const [editingId, setEditingId] = useState(null);
   const removedIdsRef = useRef(new Set());
   const commonById = useMemo(
@@ -1453,11 +1462,6 @@ const AREA_METHODS = new Set(['broadcast_spray', 'granular_broadcast', 'fog_ulv'
 // confirm. A product picked as a perimeter spray needs a traced length, and
 // a saved trace shows on the customer's report only with such a spray to
 // back it (as on a pest visit).
-// Exterior-only specialty lanes (owner 2026-12-08): outdoor treatment is
-// inherent to the service, so report-data.js preserves outdoor dry-down wait
-// without forcing a Where pick or showing the LaneRecordCard nagging UI.
-const EXTERIOR_ONLY_LANES = new Set(['mosquito', 'fire_ant']);
-
 function laneSendHolds({ active, draft, writing, perimeterFeet, traceRead, lane, record: laneRecord, traceOnReport = true }) {
   const ready = reportReadyHolds({ draft, writing, traceRead });
   const laneAreas = laneRecord.areas;
@@ -2127,21 +2131,14 @@ function ReportFlowForm({
   // Only opened for a visit in the report flow (service.reportFlow), so the
   // service is always there.
   const base = `/admin/dispatch/${service.id}`;
-  const products = useProductRows(ctx, service.serviceType, productLaneOf(service));
+  const products = useProductRows(ctx, service.serviceType, productLaneOf(service), service?.restoredFromUndo);
   const { rows, addProduct } = products;
   const active = rows.filter((row) => row.active);
   const isReservice = isReserviceVisit(ctx.visit);
   const phase1 = ctx.fastCompletePhase1 === true;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState(() => ({
-    note: '',
-    customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
-    tipId: '',
-    customTip: '',
-    promiseMarks: {},
-    blogPost: null,
-  }));
+  const [form, setForm] = useState(() => initialReportFormFromUndo(service, DEFAULT_CUSTOMER_HOME));
   const tips = useTipLibrary({ base, request });
   const tipsAvailable = !!tips;
   const visitPromises = useVisitPromises({ base, request });
@@ -2236,10 +2233,11 @@ function ReportFlowForm({
     ...holdInputs, stage: 'generate', productsFromNote: !!productVoice.read && noteText !== '' && readNote !== noteText,
   });
   const generateMissing = { ...baseGenerateMissing, reason: addonCheck.holdReason(baseGenerateMissing.reason) };
+  const voiceHolds = productVoice.enabled ? { confirms: productVoice.confirms.length, checks: productVoice.checks.length } : null;
   const completeMissing = reportFlowMissing({
     ...holdInputs, stage: 'complete', draft, writing, perimeterFeet, traceAvailable, traceRead: trace, lane, record, typedSchema: recordState.schema, traceOnReport: ctx.traceOnReport,
     stationSendHold: recordState.stationGate.complete, typedFeet: typedFeetValue, typedFeetText: typedFeet,
-    voiceHolds: productVoice.enabled ? { confirms: productVoice.confirms.length, checks: productVoice.checks.length } : null,
+    voiceHolds,
   });
   // The header's Full form button: a hold that sends the tech to the full
   // form, or a read this sheet can't finish without (the report, the photos,
@@ -2327,14 +2325,16 @@ function ReportFlowForm({
     traceOnReport: ctx.traceOnReport,
     visitPhotos,
   }), ...asks.field(), ...addonCheck.notDoneField() });
+  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
   const completeHeld = { ...baseCompleteHeld, reason: addonCheck.holdReason(baseCompleteHeld.reason) };
   const submit = async () => {
-    if (completeHeld.reason && !submission.hasPendingBody()) return;
+    const replaceRestored = Boolean(submission.restored && isEditableOneTapUndoDraft(service?.restoredFromUndo));
+    if (completeHeld.reason && (replaceRestored || !submission.hasPendingBody())) return;
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
-    submission.submit(buildBody, summary());
+    submission.submit(buildBody, summary(), replaceRestored ? { replaceRestored: true } : undefined);
   };
   // The tracer opens in the page, under the trace section (owner 2026-10-22, "should be on the same page"): no
   // cover over the sheet, and Done or × folds it away.
@@ -2485,14 +2485,9 @@ function ReportFlowForm({
       trace={stepTrace}
       tracer={tracer}
       onTrace={() => openTracer()}
-      footer={action
-        ? { reason: generateMissing.reason, label: action.label, onAction: () => write(action.fresh) }
-        // A photo change in hand (a description open, a change saving, a
-        // removal to answer) holds the way back too (codex local r2), and so
-        // does an open tracer.
-        : { reason: photoHold || traceHold, label: 'Back to the report', onAction: () => setStep('report') }}
+      footer={visitFooter.footer}
       writing={writing || preReading}
-      warn={!!generateMissing.stockRow}
+      warn={visitFooter.warn}
       stockButton={stockButton}
       stationServicedCount={stationServicedCount}
       baitAutoAdded={baitAutoAdded}
@@ -2734,7 +2729,7 @@ function VisitStep({
           <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
         </fieldset>
       </div>
-      <StepFooter reason={footer.reason} warn={warn} label={footer.label} busy={writing} disabled={writing} onAction={footer.onAction} coverProps={picker.coverProps}>
+      <StepFooter reason={footer.reason} error={footer.error} warn={warn} label={footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
         {stockButton}
       </StepFooter>
       {picker.sheet}
