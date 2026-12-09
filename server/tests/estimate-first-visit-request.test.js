@@ -234,5 +234,23 @@ describe('what /data tells the page', () => {
     };
     expect(settledReason(multiHourRow, new Date(), { hasLiveVisit: false })).toBeNull();
     expect(settledReason(multiHourRow, new Date(), { hasLiveVisit: true })).toBe('estimate accepted');
+
+    // Mixed estimate accepted in recurring mode whose recurring service exceeds 2h stays open too.
+    const recurringMultiHourRow = {
+      id: 'est-mh-rec',
+      status: 'accepted',
+      accepted_service_mode: 'recurring',
+      monthly_total: 199,
+      archived_at: null,
+      expires_at: null,
+      estimate_data: {
+        result: {
+          recurring: { services: [{ service: 'lawn_care', name: 'Lawn Care', monthly: 199, estimatedOnSiteMinutes: 200 }] },
+          oneTime: { items: [] },
+        },
+      },
+    };
+    expect(settledReason(recurringMultiHourRow, new Date(), { hasLiveVisit: false })).toBeNull();
+    expect(settledReason(recurringMultiHourRow, new Date(), { hasLiveVisit: true })).toBe('estimate accepted');
   });
 });

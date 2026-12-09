@@ -81,7 +81,7 @@ async function raiseFirstVisitRequestBell({ estimate, request, trx }) {
     dedupeKey: `${KEY_PREFIX}${estimate.id}`,
     dedupeOpenOnly: true,
     detail,
-    metadata: { estimateId: String(estimate.id), source: 'estimate_first_visit_request' },
+    metadata: { estimateId: String(estimate.id), source: 'estimate_first_visit_request', preferredWhen: when, ...(note ? { preferredNote: note } : {}) },
   });
   if (!filed || filed.id == null || filed.suppressed === true) throw new Error('first-visit request bell was not written');
   return { deduped: filed.deduped === true };
@@ -93,23 +93,53 @@ async function hasOpenVisitForEstimate(trx, row) {
     const data = typeof row.estimate_data === 'string' ? JSON.parse(row.estimate_data) : row.estimate_data;
     if (UUID_RE.test(String(data?.scheduled_service_id || ''))) linkedId = String(data.scheduled_service_id);
   } catch { /* ignore malformed estimate_data */ }
+  // Require a committed appointment (reservation_expires_at IS NULL), never an unexpired hold that can lapse.
   const found = await trx('scheduled_services')
     .whereRaw("status NOT IN ('cancelled', 'canceled')")
-    .whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())')
+    .whereNull('reservation_expires_at')
     .where(function () { this.where('source_estimate_id', row.id); if (linkedId) this.orWhere('id', linkedId); })
     .first('id');
   return Boolean(found);
 }
 
+function acceptedModeForRow(row) {
+  const saved = String(row?.accepted_service_mode || '').trim().toLowerCase();
+  if (saved === 'one_time' || saved === 'recurring') return saved;
+  return (Number(row?.monthly_total || 0) > 0 || Number(row?.annual_total || 0) > 0) ? 'recurring' : 'one_time';
+}
+
+async function refreshAcceptedRequestBell(trx, key, row) {
+  const open = await trx('notifications')
+    .where({ recipient_type: 'admin' }).whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' = ?", [key])
+    .whereRaw("metadata->>'acceptedRefreshed' IS DISTINCT FROM 'true'")
+    .first('id', 'metadata');
+  if (!open) return;
+  const meta = (open.metadata && typeof open.metadata === 'object') ? open.metadata : {};
+  const when = meta.preferredWhen || 'their requested days';
+  const noteLine = meta.preferredNote ? `Their note: “${meta.preferredNote}”` : null;
+  const detail = [
+    `${row.customer_name || 'The customer'} approved this multi-hour estimate and still needs a dedicated block scheduled.`,
+    `Preferred days and time: ${when}.`,
+    noteLine,
+    `Estimate: /admin/estimates?estimateId=${row.id}`,
+  ].filter(Boolean).join('\n');
+  const nextMeta = { ...meta, detail, acceptedRefreshed: true };
+  await trx('notifications').where({ id: open.id }).update({
+    body: `Estimate approved; prefers ${when}. Call to schedule their multi-hour block.`,
+    metadata: JSON.stringify(nextMeta),
+  });
+}
+
 // Why the estimate no longer takes a request (so its open bell is done), or null while it is open. `now` is the pass's clock.
-// Accepted >2h multi-hour jobs without a visit keep their preferred-days bell open until the office books the visit.
+// Accepted >2h multi-hour jobs without a committed visit keep their preferred-days bell open until the office books the visit.
 function settledReason(row, now, { hasLiveVisit = false } = {}) {
   if (!row) return 'estimate gone';
   if (row.archived_at) return 'estimate archived';
   const status = String(row.status || '').toLowerCase();
   if (status === 'accepted') {
     const multiHour = !hasLiveVisit && require('./pricing-engine/service-duration')
-      .evaluateMultiHourOfficeSchedule(row, null, { serviceMode: 'one_time' }).multiHourOfficeSchedule;
+      .evaluateMultiHourOfficeSchedule(row, null, { serviceMode: acceptedModeForRow(row) }).multiHourOfficeSchedule;
     return multiHour ? null : 'estimate accepted';
   }
   if (status !== 'sent' && status !== 'viewed') return `estimate ${status || 'closed'}`;
@@ -133,10 +163,18 @@ async function closeSettledRequestBells({ now = new Date(), conn = require('../m
       if (!UUID_RE.test(id)) continue;
       const closed = await conn.transaction(async (trx) => {
         await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${key}`]);
-        const estRow = await trx('estimates').where({ id }).first('id', 'status', 'archived_at', 'expires_at', 'estimate_data', 'pricing_authority', 'show_one_time_option');
-        const hasLiveVisit = String(estRow?.status || '').toLowerCase() === 'accepted' ? await hasOpenVisitForEstimate(trx, estRow) : false;
+        const estRow = await trx('estimates').where({ id }).first(
+          'id', 'status', 'archived_at', 'expires_at', 'customer_name',
+          'estimate_data', 'pricing_authority', 'show_one_time_option',
+          'accepted_service_mode', 'monthly_total', 'annual_total',
+        );
+        const isAccepted = String(estRow?.status || '').toLowerCase() === 'accepted';
+        const hasLiveVisit = isAccepted ? await hasOpenVisitForEstimate(trx, estRow) : false;
         const why = settledReason(estRow, now, { hasLiveVisit });
-        if (!why) return 0;
+        if (!why) {
+          if (isAccepted && estRow) await refreshAcceptedRequestBell(trx, key, estRow);
+          return 0;
+        }
         return Number(await episodes.closeAdminAlertKeys(trx, [key], why, { now, resolution: `${why.charAt(0).toUpperCase()}${why.slice(1)}` })) || 0;
       });
       if (closed > 0) result.closed += 1;

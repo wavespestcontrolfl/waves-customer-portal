@@ -754,5 +754,41 @@ describe('sendMultiHourHoldSms Codex P1 boundary guards', () => {
       recipient_type: 'lead',
       recipient_id: null,
     });
+
+    // Uncertain SendGrid timeout (queued) must NOT fall back to SMS for an email-preferring customer.
+    const timeoutSms = jest.fn();
+    const timeoutAlert = jest.fn(async () => ({}));
+    const uncertainEmail = await sendMultiHourHoldSms({
+      estimate: { id: 'est-email-uncertain', customer_email: 'emailonly@example.test' },
+      customerId: 'cust-email-uncertain',
+      firstName: 'Dana',
+      serviceLabel: 'Bora-Care Treatment',
+      acceptSmsPhone: '+19415550166',
+      contactDeclinesText: jest.fn(async () => false),
+      sendCustomerMessage: timeoutSms,
+      contactPhoneSmsTrust: jest.fn(async () => 'customer_verified'),
+      logger: makeLogger(),
+      deps: {
+        reminders: {
+          getReminderPrefs: jest.fn(async () => ({ appointmentConfirmation: true, emailEnabled: true, unavailable: false })),
+          resolveConfirmationChannel: jest.fn(async () => 'email'),
+        },
+        appointmentEmail: {
+          _private: {
+            loadCustomer: jest.fn(async (id) => ({ id, email: 'emailonly@example.test' })),
+            resolveRecipients: jest.fn(async () => [{ email: 'emailonly@example.test', holder: true }]),
+          },
+        },
+        emailLib: { activeSuppressionFor: jest.fn(async () => null) },
+        contactPrefs: { contactAddressStillAllowed: jest.fn(async () => true) },
+        sendgrid: { isConfigured: () => true, sendOne: jest.fn(async () => { throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }); }) },
+        db: makeEmailLedgerDb(),
+        raiseAdminAlert: timeoutAlert,
+      },
+    });
+    expect(uncertainEmail.sent).toBe(false);
+    expect(uncertainEmail.email).toMatchObject({ sent: false, uncertain: true, skipped: 'email_uncertain' });
+    expect(timeoutSms).not.toHaveBeenCalled();
+    expect(timeoutAlert).toHaveBeenCalledTimes(1);
   });
 });
