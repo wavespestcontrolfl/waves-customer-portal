@@ -1,7 +1,7 @@
 // Real migrated PostgreSQL, synthetic records, deleted after every test.
 // Runs in the existing DB-gated CI step or the owning worktree's private QA DB.
 //
-// Partial payments, the writer (GATE_PARTIAL_PAYMENTS, owner 2026-10-29). recordManualPayment and undoManualPayment are the REAL
+// Partial payments, the writer (owner 2026-10-29). recordManualPayment and undoManualPayment are the REAL
 // writers: the unit suites mock the tables and cannot show that the markers, the ledger rows and amount_paid agree. Committed rows
 // (cleaned up after every test) so the writers' own transactions and locks run as in production.
 const SKIP = !process.env.DATABASE_URL;
@@ -47,14 +47,7 @@ postgres('Partial payments against migrated PostgreSQL', () => {
     ({ invoiceAmountDue } = require('../services/invoice-helpers'));
   });
 
-  beforeEach(() => {
-    process.env.GATE_PARTIAL_PAYMENTS = 'true';
-    process.env.GATE_UNDO_MANUAL_PAYMENT = 'true';
-  });
-
   afterEach(async () => {
-    delete process.env.GATE_PARTIAL_PAYMENTS;
-    delete process.env.GATE_UNDO_MANUAL_PAYMENT;
     const ids = customerIds.splice(0);
     if (!ids.length) return;
     const invoiceIds = (await database('invoices').whereIn('customer_id', ids).pluck('id'));
@@ -337,9 +330,6 @@ postgres('Partial payments against migrated PostgreSQL', () => {
     expect(planErr.message).toMatch(/payment plan/);
 
     const plain = await makeInvoice();
-    process.env.GATE_PARTIAL_PAYMENTS = 'false';
-    expect((await refusalOf(record(plain.id, { amountCents: 4000 }))).message).toMatch(/Part payments are not turned on/);
-    process.env.GATE_PARTIAL_PAYMENTS = 'true';
     expect((await refusalOf(record(plain.id, { amountCents: 10001 }))).message).toBe('That is more than the $100.00 still owed on this invoice. Nothing was recorded.');
     for (const invoice of [withPlan, plain]) {
       expect(Number((await row(invoice.id)).amount_paid)).toBe(0);
@@ -371,17 +361,17 @@ postgres('Partial payments against migrated PostgreSQL', () => {
     expect(auto.message).toMatch(/Zelle notice cannot settle it by itself/);
   });
 
-  // The Intelligence Bar card's part (owner 2026-10-29, GATE_IB_RECORD_PAYMENT_PARTIAL): the REAL tool, the REAL route shim, the REAL
+  // The Intelligence Bar card's part (owner 2026-10-29): the REAL tool, the REAL route shim, the REAL
   // writer and the REAL fence against the real tables. Admin login, no technician row: the recorder falls back to 'admin'.
   describe('a part payment approved on the Intelligence Bar card', () => {
     const ADMIN = { isAdmin: true };
     let tool;
     beforeAll(() => { tool = require('../services/intelligence-bar/record-payment-tools'); });
     beforeEach(() => {
-      for (const name of ['GATE_IB_RECORD_PAYMENT', 'GATE_IB_PLATFORM', 'GATE_IB_RECORD_PAYMENT_PARTIAL']) process.env[name] = 'true';
+      for (const name of ['GATE_IB_RECORD_PAYMENT', 'GATE_IB_PLATFORM']) process.env[name] = 'true';
     });
     afterEach(() => {
-      for (const name of ['GATE_IB_RECORD_PAYMENT', 'GATE_IB_PLATFORM', 'GATE_IB_RECORD_PAYMENT_PARTIAL']) delete process.env[name];
+      for (const name of ['GATE_IB_RECORD_PAYMENT', 'GATE_IB_PLATFORM']) delete process.env[name];
     });
     const cardFor = (invoiceId, amount) => tool.executeRecordPaymentTool('record_payment', { invoice_id: invoiceId, amount, method: 'zelle', reference: 'ZL-77' }, ADMIN);
     const confirmCard = (card, invoiceId, amount) => tool.executeRecordPaymentTool('record_payment', {
@@ -426,20 +416,14 @@ postgres('Partial payments against migrated PostgreSQL', () => {
       expect(Number((await row(invoice.id)).amount_paid)).toBe(40);
     });
 
-    it('the writer\'s page refusals reach the card: an active payment plan, and both part gates are required', async () => {
+    it('the writer\'s page refusals reach the card: an active payment plan', async () => {
       const invoice = await makeInvoice();
       await database('payment_plans').insert({
         customer_id: invoice.customer_id, invoice_id: invoice.id, total_balance: 100, payment_amount: 25, payment_frequency: 'monthly',
         plan_start_date: '2030-01-01', next_payment_date: '2030-02-01', status: 'active',
       });
       expect(await cardFor(invoice.id, 40)).toMatchObject({ code: 'part_not_allowed' });
-      const plain = await makeInvoice();
-      process.env.GATE_IB_RECORD_PAYMENT_PARTIAL = 'false';
-      expect(await cardFor(plain.id, 40)).toMatchObject({ code: 'partial_not_supported' });
-      process.env.GATE_IB_RECORD_PAYMENT_PARTIAL = 'true';
-      process.env.GATE_PARTIAL_PAYMENTS = 'false';
-      expect(await cardFor(plain.id, 40)).toMatchObject({ code: 'partial_not_supported' });
-      expect(Number((await row(plain.id)).amount_paid)).toBe(0);
+      expect(Number((await row(invoice.id)).amount_paid)).toBe(0);
     });
 
     it('the card\'s full balance is unchanged: marks the invoice paid, books the whole amount', async () => {

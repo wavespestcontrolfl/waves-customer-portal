@@ -13,14 +13,10 @@
  * card, creates a Stripe payment, refunds or voids; refunds and charging a saved card stay closed.
  *
  * What the screen does (and so what the card promises). The card records the WHOLE amount due (total minus
- * account credit applied and any part payment already received) and stamps the payment as of now (ET). The handler
- * drops any amount in the card's body and fences the whole balance with expectedAmountCents.
- * So the card takes `amount` as a check against the balance due: it must equal it. A larger amount is
- * refused (no overpayment). A smaller one is a PART payment, offered only while GATE_IB_RECORD_PAYMENT_PARTIAL AND
- * GATE_PARTIAL_PAYMENTS are both on (owner 2026-10-29, "the bar does what the Invoices page does"); with either off it
- * is refused (partial_not_supported). A payment date other than today is refused.
+ * account credit applied and any part payment already received) or a PART payment when given less than the balance due,
+ * and stamps the payment as of now (ET). A larger amount is refused (no overpayment). A payment date other than today is refused.
  *
- * A part payment (the gated path). The card states the part, what will still be owed, that reminders continue for the rest,
+ * A part payment. The card states the part, what will still be owed, that reminders continue for the rest,
  * that no receipt goes out, and the amount owed it priced from. That amount owed is pinned in `_version` and rides to the
  * handler as `part: { amountCents, owedCentsSeen }` (internal, built here, never from a request body); the route turns it into the
  * writer's `amountCents` + `owedCentsSeen` + the internal `barApprovedPart` marker, so recordManualPayment applies the Invoices
@@ -66,12 +62,6 @@ function recordPaymentLive() {
   return require('../../config/feature-gates').ibRecordPaymentLive() === true;
 }
 
-// A part payment is offered only while the bar's own part gate AND the Invoices page's part gate are both on (the writer re-checks both).
-function partPaymentsOffered() {
-  const gates = require('../../config/feature-gates');
-  return gates.ibRecordPaymentPartialLive() === true && gates.partialPaymentsLive() === true;
-}
-
 const REFERENCE_LIMIT = 200;
 const NOTE_LIMIT = 400;
 const CARD_WORDS = /(card|stripe|visa|master|amex|discover|credit|debit|apple|google|tap)/i;
@@ -80,16 +70,16 @@ const RECORD_PAYMENT_TOOLS = [
   {
     name: 'record_payment',
     description: `Record a payment the office ALREADY RECEIVED outside the portal (cash, a check, Zelle, Venmo, PayPal or another manual payment) against ONE existing open invoice: the Invoices page "Record payment". It marks the invoice paid; it never charges a card, creates a Stripe payment, refunds or voids anything. The first call returns a PREVIEW and writes nothing: the invoice, the customer, the balance due, the method and reference, that no receipt is sent, and every change. The operator approves on the confirmation card; the confirmed run re-checks all of it and refuses if anything changed.
-The Invoices page records the WHOLE balance due, as of today. So amount must equal the balance due on the invoice: a larger amount (overpayment) is refused with the balance, and a payment date other than today is refused. An amount LESS than the balance due is a part payment: it is accepted only while part payments from the bar are switched on (the card says so and shows the part and what will still be owed; the invoice stays open and its reminders continue) and is otherwise refused with the balance. Effects: the invoice becomes paid with the method and reference, a payment row is added, the invoice's reminders stop, an open pay-page card session on the invoice is cancelled, and a linked visit may be completed or a review ask enrolled (the card lists what applies). The customer is sent nothing: this tool does not send receipts. To send one afterwards, use resend_receipt or the Invoices page.
+The Invoices page records a payment as of today. Pass the balance due to settle in full, or an amount LESS than the balance due for a part payment (the card says so and shows the part and what will still be owed; the invoice stays open and its reminders continue). A larger amount (overpayment) is refused with the balance, and a payment date other than today is refused. Effects: for a full payment, the invoice becomes paid with the method and reference, a payment row is added, the invoice's reminders stop, an open pay-page card session on the invoice is cancelled, and a linked visit may be completed or a review ask enrolled (the card lists what applies). The customer is sent nothing: this tool does not send receipts. To send one afterwards, use resend_receipt or the Invoices page.
 Pass amount in dollars, method (cash, check, zelle, venmo, paypal or other), and reference when there is one (check number, confirmation number). send_receipt is not accepted: it is refused as capability_unimplemented. Takes invoice_id OR invoice_number, exactly one.
-Refused: a paid, prepaid, void, refunded or canceled invoice, one billed to a payer or a payer's statement, an annual-plan invoice, an invoice with nothing due, a card payment (the bar does not take cards), a refund or negative amount, an amount over the balance due (or under it while part payments are off), a date other than today. A part payment is also refused for a customer on Auto Pay, an invoice with a payment plan, and one with an unsettled card dispute.
+Refused: a paid, prepaid, void, refunded or canceled invoice, one billed to a payer or a payer's statement, an annual-plan invoice, an invoice with nothing due, a card payment (the bar does not take cards), a refund or negative amount, an amount over the balance due, a date other than today. A part payment is also refused for a customer on Auto Pay, an invoice with a payment plan, and one with an unsettled card dispute.
 Use for: "record a payment", "customer paid cash", "mark paid by check", "she paid by check number 1042", "got a Zelle for this invoice", "log a Venmo payment", "mark this invoice paid".`,
     input_schema: {
       type: 'object',
       properties: {
         invoice_id: { type: 'string', format: 'uuid', description: 'The existing open invoice (from get_customer_invoices)' },
         invoice_number: { type: 'string', description: 'The invoice number, e.g. WPC-2026-0534 (use instead of invoice_id)' },
-        amount: { type: 'number', description: 'The dollars received. Equal to the balance due records the whole balance; less than it is a part payment (only while part payments from the bar are on); more is refused.' },
+        amount: { type: 'number', description: 'The dollars received. Equal to the balance due records the whole balance; less than it is a part payment; more is refused.' },
         method: { type: 'string', enum: VALID_PAYMENT_METHODS, description: 'How the money arrived: cash, check, zelle, venmo, paypal or other. Never a card.' },
         reference: { type: 'string', description: `Check number, Zelle / Venmo / PayPal confirmation number, money order number (up to ${REFERENCE_LIMIT} characters)` },
         note: { type: 'string', description: `Optional office note added to the invoice's notes (up to ${NOTE_LIMIT} characters)` },
@@ -198,9 +188,6 @@ async function invoiceRefusal(invoice, dueCents, amountCents, { part = false } =
   if (dueCents <= 0) return refusal('Nothing is due on this invoice (account credit covers it), so there is no payment to record.', 'nothing_due', at);
   if (amountCents > dueCents) {
     return refusal(`The balance due is ${money(dueCents)}, less than the ${money(amountCents)} given. The Invoices page records the balance due and takes no overpayment; nothing was recorded.`, 'amount_exceeds_balance', { ...at, balance_due: dueCents / 100 });
-  }
-  if (amountCents < dueCents && !part) {
-    return refusal(`The balance due is ${money(dueCents)}, more than the ${money(amountCents)} given. This card settles the whole balance and takes no partial payment right now; nothing was recorded.`, 'partial_not_supported', { ...at, balance_due: dueCents / 100 });
   }
   // Whose debt it is: the live resolver (the same one the settlement re-runs under the row lock), fail closed.
   let selfPay;
@@ -332,8 +319,8 @@ async function buildPlan(input) {
   if (target.error) return target;
   const { invoice } = target;
   const dueCents = toCents(invoiceAmountDue(invoice));
-  // A part payment: less than what is owed, while both part gates are on. Anything else less than owed is refused by invoiceRefusal.
-  const partCents = read.amountCents < dueCents && partPaymentsOffered() ? read.amountCents : null;
+  // A part payment: less than what is owed.
+  const partCents = read.amountCents < dueCents ? read.amountCents : null;
   const refused = await invoiceRefusal(invoice, dueCents, read.amountCents, { part: partCents !== null });
   if (refused) return refused;
   // A part completes no visit, so the card names none and pins none.

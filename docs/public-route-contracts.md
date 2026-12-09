@@ -864,7 +864,7 @@ billed.
 
 Part payments (billing audit 2026-10-30): `/api/pay/:token` returns
 `invoice.amountPaid`, the money the office already recorded on this
-still-open invoice (`invoices.amount_paid`, GATE_PARTIAL_PAYMENTS), beside
+still-open invoice (`invoices.amount_paid`), beside
 `creditApplied` and the net `amountDue` (`invoiceAmountDue`: total less
 credit less part payments, the figure every charge path bills). It is
 display-only: the page shows it as a "Paid so far" row so the summary adds

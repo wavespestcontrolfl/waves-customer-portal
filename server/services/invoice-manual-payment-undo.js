@@ -19,7 +19,7 @@
  * A payment is undoable only after recordManualPayment wrote its completion marker (MANUAL_PAYMENT_EFFECTS_DONE_ACTION, the last thing it does,
  * after the reminder stop, pause clear, review ask, closeout and receipt). A crash or a lost marker leaves a payment un-undoable here.
  *
- * A PART payment (GATE_PARTIAL_PAYMENTS; the invoice stays open with invoices.amount_paid > 0) is undone by the same writer and the same
+ * A PART payment (the invoice stays open with invoices.amount_paid > 0) is undone by the same writer and the same
  * rules, from the marker with `partial: true`: it subtracts exactly that payment's amount from amount_paid (refused if it would go below 0),
  * cancels that payments row, restores the notes and recorded-at/by it overwrote, and re-arms nothing (a part payment stopped nothing).
  * It is refused once the customer opened a payment page for the remainder (a live session was priced for the smaller amount) or a payment
@@ -45,7 +45,6 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 const { recordAuditEvent } = require('./audit-log');
-const { undoManualPaymentLive } = require('../config/feature-gates');
 const { lockInvoiceReceiptClaim } = require('./receipt-delivery-queue');
 const { INVOICE_UNCOLLECTIBLE_STATUSES } = require('./invoice-helpers');
 const {
@@ -298,7 +297,6 @@ async function reopenPaymentFailedBells(trx, invoiceId, since) {
 }
 
 async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'admin', undoneByTechnicianId = null } = {}) {
-  if (!undoManualPaymentLive()) throw refusal(403, 'Undo payment is not turned on');
   const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 400) : '';
   if (!cleanReason) throw refusal(400, 'A reason is required to undo a payment');
   if (!paymentId) throw refusal(400, 'The payment to undo is required');
