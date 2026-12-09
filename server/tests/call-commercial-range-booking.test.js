@@ -311,9 +311,15 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
       expect(commercialDictatedBookingGrounded({ v2, transcript: laterPriceTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'later_price_change' });
     }
 
-    // Staff availability ("I am free at 4") is NOT a waived price
-    const freeAvailTx = `${BASE_TRANSCRIPT}\nAgent: I am free at 4, so I will see you then.`;
-    expect(commercialDictatedBookingGrounded({ v2, transcript: freeAvailTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(true);
+    // Staff availability ("I am free at 4") and invoice/payment logistics are NOT price revisions
+    for (const benignAfterPrice of [
+      'Agent: I am free at 4, so I will see you then.',
+      'Caller: Please email me the invoice.',
+      'Agent: You can pay the invoice by card after the treatment.',
+    ]) {
+      expect(commercialDictatedBookingGrounded({ v2, transcript: `${BASE_TRANSCRIPT}\n${benignAfterPrice}`, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(true);
+    }
+    expect(commercialDictatedBookingGrounded({ v2, transcript: `${BASE_TRANSCRIPT}\nAgent: We will invoice you 190.`, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'later_price_change' });
 
     // Spoken range with internal "and" in monetary context still connects cleanly
     const spokenRangeQuote = 'Rough estimate, you are looking at one hundred and eighty to two hundred and forty dollars for that treatment.';
@@ -399,8 +405,8 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
     const conflictDayTx = `${BASE_TRANSCRIPT}\nCaller: Actually let's move it to Thursday.`;
     expect(commercialDictatedBookingGrounded({ v2, transcript: conflictDayTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_date' });
 
-    // Spoken counteroffer in acceptance turn ("Four is too early, five works.") must NOT pass
-    for (const counterAccept of ['Four is too early, five works.', 'Five works.', 'Four is too early.']) {
+    // Spoken counteroffer or different date in acceptance turn must NOT pass
+    for (const counterAccept of ['Four is too early, five works.', 'Five works.', 'Four is too early.', 'Tomorrow at 4 works for us.', 'Thursday at 4 works for us.']) {
       const counterTx = BASE_TRANSCRIPT.replace(SLOT_ACCEPT, counterAccept);
       const counterV2 = makeRangeV2({
         evidence: [
