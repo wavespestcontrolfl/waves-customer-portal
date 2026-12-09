@@ -55,23 +55,22 @@ async function loadActiveStagedHoldsByServiceId(knex = db, serviceIds = []) {
   return map;
 }
 
+function isProfileEligibleForOneTap(profile) {
+  if (!profile || profile.projectBacked || profile.requiresProject) return false;
+  if (profile.findingsType || require('./visit-typed-facts').sheetTypeFor(profile)) return false;
+  return !Array.isArray(profile.companions) || profile.companions.length === 0;
+}
+
 async function resolveServerAutoReportMode(trx, svc) {
-  if (!svc || NON_PEST_LINES.has(detectServiceLine(svc.service_type || ''))) {
-    return { allowed: false };
-  }
+  const serviceType = svc ? String(svc.service_type || '') : '';
+  if (!svc || NON_PEST_LINES.has(detectServiceLine(serviceType))) return { allowed: false };
   try {
-    const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
-    const { serviceHasLinkedProject } = require('./pest-recap');
-    const { sheetTypeFor } = require('./visit-typed-facts');
-    const { voiceLaneFor } = require('./visit-lane-facts');
-    const { isAutoReportModeAllowed } = require('./staged-auto-report');
-    const profile = await resolveCompletionProfileForScheduledService(svc, trx);
-    if (!profile || profile.projectBacked || profile.requiresProject) return { allowed: false };
-    if (sheetTypeFor(profile) || profile.findingsType || (profile.companions || []).length > 0) return { allowed: false };
-    if (await serviceHasLinkedProject(svc.id, trx)) return { allowed: false };
-    const lane = voiceLaneFor({ profile, serviceType: svc.service_type }) || null;
+    const profile = await require('./service-completion-profiles').resolveCompletionProfileForScheduledService(svc, trx);
+    if (!isProfileEligibleForOneTap(profile)) return { allowed: false };
+    if (await require('./pest-recap').serviceHasLinkedProject(svc.id, trx)) return { allowed: false };
+    const lane = require('./visit-lane-facts').voiceLaneFor({ profile, serviceType }) || null;
     const mode = lane ? 'lane' : null;
-    if (!isAutoReportModeAllowed(mode, lane)) return { allowed: false };
+    if (!require('./staged-auto-report').isAutoReportModeAllowed(mode, lane)) return { allowed: false };
     return { allowed: true, mode, lane };
   } catch (err) {
     logger.warn(`[staged-complete] one-tap mode resolution failed closed: ${err?.message || err}`);

@@ -272,20 +272,21 @@ async function extractFactsForAutoReport({ cleanBase, autoCtx, rawNote, readVoic
 async function tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas, actions, observations, generateReportFn }) {
   const payload = buildWriterPayload({ svc, nextBody, autoCtx, rawNote, areas, actions, observations });
   const reqActor = actor || {};
-  const reqLike = {
+  const res = await invokeGenerateReportHandler({
     body: payload,
     techRole: reqActor.techRole || 'technician',
     technicianId: reqActor.technicianId || null,
     technician: reqActor.technician || null,
-  };
-  const res = await invokeGenerateReportHandler(reqLike, generateReportFn);
-  const text = typeof res?.body?.report === 'string' ? res.body.report.trim() : '';
-  if (res?.status >= 200 && res.status < 300 && text) return { ok: true, text };
-  logger.warn(`[staged-auto-report] AI writer refused or unavailable (${res?.status || 'err'}) for ${svc.id}`);
+  }, generateReportFn);
+  const status = res ? res.status : 0;
+  const body = (res && res.body) || {};
+  const text = typeof body.report === 'string' ? body.report.trim() : '';
+  if (status >= 200 && status < 300 && text) return { ok: true, text };
+  logger.warn(`[staged-auto-report] AI writer refused or unavailable (${status || 'err'}) for ${svc.id}`);
   return {
     ok: false,
-    status: res?.status || 503,
-    error: res?.body?.error || 'Could not generate a compliant service report for this visit.',
+    status: status || 503,
+    error: body.error || 'Could not generate a compliant service report for this visit.',
     code: 'auto_report_unavailable',
   };
 }

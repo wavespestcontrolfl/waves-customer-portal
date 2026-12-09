@@ -219,31 +219,26 @@ async function ensureDurableDraftBeforeCancel({ hold, operatorId, request }) {
 }
 
 async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, fetchSchedule, openServiceReport }) {
+  const reopen = () => { if (hold.serviceRow?.id) openServiceReport(hold.serviceRow); };
   try {
     const pre = await ensureDurableDraftBeforeCancel({ hold, operatorId, request });
-    if (!pre.ok) {
-      if (hold.serviceRow?.id) openServiceReport(hold.serviceRow);
-      return false;
-    }
+    if (!pre.ok) { reopen(); return false; }
     const res = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/cancel`, {
       method: 'POST',
       body: JSON.stringify({ stageId: hold.stageId }),
     });
-    const cancelledBody = res?.staged?.submittedBody || null;
-    if (operatorId && cancelledBody && !pre.preserved) {
-      await persistCancelledDraft({ hold, operatorId, rawBody: cancelledBody, expectedBody: pre.expectedBody });
+    if (operatorId && !pre.preserved && res?.staged?.submittedBody) {
+      await persistCancelledDraft({ hold, operatorId, rawBody: res.staged.submittedBody, expectedBody: pre.expectedBody });
     }
     clearHold(hold.serviceId);
     fetchSchedule({ background: true });
-    if (hold.serviceRow?.id) openServiceReport(hold.serviceRow);
+    reopen();
     return true;
   } catch (err) {
     if (err?.code === 'already_committed') {
       clearHold(hold.serviceId);
       fetchSchedule({ background: true });
-    } else if (hold.serviceRow?.id) {
-      openServiceReport(hold.serviceRow);
-    }
+    } else reopen();
     return false;
   }
 }
