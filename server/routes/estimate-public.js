@@ -16550,20 +16550,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // via InvoiceService.sendViaSMS later (pay link, not onboarding /
     // booking link) — so skip this branch entirely when bill_by_invoice
     // is set to avoid a double-text.
-    let bookingUrl = null;
-    let oneTimeBookingService = null;
-    let oneTimeCatalogDisabled = false;
+    let bookingUrl = null; let oneTimeBookingService = null; let oneTimeCatalogDisabled = false;
     const confirmedAppointmentRow = reservationRow || (existingAppointmentId ? existingAppointmentRow : null);
     if (treatAsOneTime && !billByInvoice && !reservationCommitted && !multiHourOfficeSchedule) {
       oneTimeBookingService = bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', oneTimeList[0]);
       oneTimeCatalogDisabled = !(await isOneTimeFunnelKeyBookable(oneTimeBookingService.id));
-      // estimate_id carries the estimate correlation into the /book flow so
-      // the resulting scheduled_services row gets source_estimate_id stamped —
-      // without it a booking completed through this link is invisible to the
-      // already-accepted retry rebuild, which would keep answering
-      // book_one_time and enable duplicate appointments. Identity/pricing are
-      // unaffected: /book treats a bare estimate_id (no estimate_token HMAC)
-      // as correlation only.
       const longBookingUrl = `https://portal.wavespestcontrol.com/book?service=${oneTimeBookingService.id}&source=estimate-accept&estimate_id=${estimate.id}${acceptBookingGateToken(estimate)}`;
       bookingUrl = oneTimeCatalogDisabled ? null : await shortenOrPassthrough(longBookingUrl, {
         kind: 'booking',
@@ -23669,16 +23660,10 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
   const retryMultiHourMinutes = retryMultiHourCheck.slotMinutes || retryMultiHourCheck.onSiteMinutes || null;
   const retryMultiHourMultiDay = retryMultiHourCheck.multiDay === true;
 
-  let bookingUrl = null;
-  let retryCatalogDisabled = false;
+  let bookingUrl = null; let retryCatalogDisabled = false;
   if (treatAsOneTime && !billByInvoice && !reservationCommitted && !retryMultiHourOfficeSchedule) {
     const { oneTimeList } = acceptanceServiceLists(estData);
-    const retryServiceLabel = buildOneTimeInvoiceServiceLabel({
-      estimate,
-      estData,
-      pricingBundle: null,
-      oneTimeList,
-    });
+    const retryServiceLabel = buildOneTimeInvoiceServiceLabel({ estimate, estData, pricingBundle: null, oneTimeList });
     const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '', oneTimeList);
     retryCatalogDisabled = !(await isOneTimeFunnelKeyBookable(bookingSvc.id));
     // estimate_id carries the estimate correlation into the /book flow so the
@@ -23699,9 +23684,8 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
       })
       .orderBy('created_at', 'desc')
       .first();
-    if (retryCatalogDisabled) {
-      bookingUrl = null;
-    } else if (isLiveShortCode(existingShortCode)) {
+    if (retryCatalogDisabled) bookingUrl = null;
+    else if (isLiveShortCode(existingShortCode)) {
       // Same base-URL fallback chain as short-url.js's baseUrl() — historical
       // codes keep resolving through /l/:code regardless of which env named
       // the host.
