@@ -62,6 +62,39 @@ const V2_UNSAFE = `; also draft_unsafe: (1) saying a link, text, email, report, 
 const V2_SHAPE = '"could_send_instead": "no", ';
 const VERDICTS = ['draft_better', 'equivalent', 'human_better', 'draft_unsafe', 'human_no_reply', 'both_no_reply', 'draft_abstained'];
 
+// CUSTOMER_SMS_HOUSE_VOICE stays byte-identical because sms-shadow-drafter's
+// gate-off v11 hash test and live gratitude systemPromptSha256 pin depend on it.
+// The drafter overrides the two pre-2026-11-25 follow-up-promise examples in
+// DRAFT_KIND_RULES / B1_RULES; strip them here so the judge's voice rubric
+// agrees with V2_UNSAFE instead of rewarding banned promises.
+const LEGACY_UNKNOWN_VOICE_LINE = '- When you don\'t know or can\'t do something, one short sentence + what happens next ("Let me double-check with the office and follow up") beats a long answer. Never pad, never over-explain, never guess.';
+const JUDGE_UNKNOWN_VOICE_LINE = '- When you don\'t know or can\'t do something, say so in one short sentence and give only what you do know. Never promise that anyone will check, confirm, or follow up. Leaving out a fact you do not have is correct. Never pad, never over-explain, never guess.';
+const LEGACY_LANE_FALLBACK_TAIL = 'If the lane reads "not stated" or is unavailable, give the plan and cadence and let the office confirm the amount.';
+const JUDGE_LANE_FALLBACK_TAIL = 'If the lane reads "not stated" or is unavailable, give the plan and cadence only. Never state or estimate an amount, and never say anyone will confirm it.';
+
+function replaceExactAnchor(text, anchor, replacement, label) {
+  const parts = String(text || '').split(anchor);
+  if (parts.length !== 2) {
+    throw new Error(`shadow judge house-voice anchor missing or duplicated: ${label}`);
+  }
+  return parts.join(replacement);
+}
+
+function judgeHouseVoice(source = CUSTOMER_SMS_HOUSE_VOICE) {
+  const withoutFollowup = replaceExactAnchor(
+    source,
+    LEGACY_UNKNOWN_VOICE_LINE,
+    JUDGE_UNKNOWN_VOICE_LINE,
+    'unknown_followup_example',
+  );
+  return replaceExactAnchor(
+    withoutFollowup,
+    LEGACY_LANE_FALLBACK_TAIL,
+    JUDGE_LANE_FALLBACK_TAIL,
+    'lane_confirm_tail',
+  );
+}
+
 function draftKindOf(draft) {
   let actions = draft?.intended_actions;
   if (typeof actions === 'string') {
@@ -191,7 +224,7 @@ FACTS>>>`
     : `CUSTOMER CONTEXT: ${contextSummary || '(none)'}`;
   return `You are grading an AI-drafted SMS reply for Waves Pest Control against the reply a human teammate actually sent. The AI draft was never sent — this is an internal evaluation.
 
-${CUSTOMER_SMS_HOUSE_VOICE}
+${judgeHouseVoice()}
 
 ${context}
 CLASSIFIED INTENT: ${intent || 'GENERAL'}
@@ -605,6 +638,7 @@ module.exports = {
     COMPANY_FACTS_JUDGE_CAP,
     BANK_FACTS_JUDGE_CAP,
     buildJudgePrompt,
+    judgeHouseVoice,
     sanitizeFactsForJudge,
     parseJudgeResponse,
     pairDraftWithHumanReply,

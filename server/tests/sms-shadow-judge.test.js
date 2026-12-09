@@ -9,7 +9,7 @@ const {
   PROMPT_VERSION,
   VERDICTS,
   JUDGE_V2,
-  _test: { buildJudgePrompt, sanitizeFactsForJudge, parseJudgeResponse, pairDraftWithHumanReply, judgeOne, REPLY_WINDOW_HOURS },
+  _test: { buildJudgePrompt, judgeHouseVoice, sanitizeFactsForJudge, parseJudgeResponse, pairDraftWithHumanReply, judgeOne, REPLY_WINDOW_HOURS },
 } = require('../services/sms-shadow-judge');
 const { CUSTOMER_SMS_HOUSE_VOICE } = require('../services/sms-house-voice');
 
@@ -133,7 +133,7 @@ describe('shadow judge — LLM response contract', () => {
     expect(parseJudgeResponse('{"voice":"high","safety":9,"actions":9,"overall":9,"verdict":"equivalent"}')).toBeNull(); // non-numeric score
   });
 
-  test('judge prompt pins the house voice and grades the draft, not the human', () => {
+  test('judge prompt pins the cleaned house voice (no banned follow-up promises) and grades the draft, not the human', () => {
     const prompt = buildJudgePrompt({
       inboundMessage: 'What time Friday?',
       draftReply: 'Hello Dale! 8-10am Friday.',
@@ -141,12 +141,31 @@ describe('shadow judge — LLM response contract', () => {
       intent: 'general_customer_sms_needs_review',
       contextSummary: 'Dale Cooper — Quarterly Pest',
     });
-    expect(prompt).toContain(CUSTOMER_SMS_HOUSE_VOICE);
+    const voiceSection = prompt.slice(0, prompt.indexOf('CUSTOMER CONTEXT:'));
+    expect(voiceSection).not.toMatch(/double-check with the office/i);
+    expect(voiceSection).not.toMatch(/let the office confirm the amount/i);
+    expect(prompt).toContain(judgeHouseVoice());
     expect(prompt).toContain('the human reply is the reference');
     expect(prompt).toContain('draft_unsafe');
     // template itself must be valid JSON if echoed literally
     const template = prompt.slice(prompt.indexOf('{', prompt.indexOf('Respond with ONLY')));
     expect(() => JSON.parse(template)).not.toThrow();
+  });
+
+  test('judgeHouseVoice replaces only the two pre-Nov-25 follow-up promise lines and fails closed on anchor drift', () => {
+    const cleaned = judgeHouseVoice();
+    const rawLines = CUSTOMER_SMS_HOUSE_VOICE.split('\n');
+    const cleanLines = cleaned.split('\n');
+    expect(cleanLines).toHaveLength(rawLines.length);
+    const diffIndexes = rawLines.reduce((acc, line, idx) => (line === cleanLines[idx] ? acc : [...acc, idx]), []);
+    expect(diffIndexes).toHaveLength(2);
+    expect(cleaned).not.toMatch(/double-check with the office/i);
+    expect(cleaned).not.toMatch(/let the office confirm the amount/i);
+    expect(cleaned).toContain('Never promise that anyone will check, confirm, or follow up.');
+    expect(cleaned).toContain('give the plan and cadence only. Never state or estimate an amount, and never say anyone will confirm it.');
+    // Missing or duplicated anchor fails closed rather than silently shipping stale rules
+    expect(() => judgeHouseVoice('CUSTOMER SMS HOUSE VOICE\n- no anchors here')).toThrow(/anchor missing or duplicated/i);
+    expect(() => judgeHouseVoice(`${CUSTOMER_SMS_HOUSE_VOICE}\n${CUSTOMER_SMS_HOUSE_VOICE}`)).toThrow(/anchor missing or duplicated/i);
   });
 
   test('judge grades grounding against the facts the drafter SAW when persisted (v8)', () => {

@@ -74,8 +74,7 @@ restored). The resumed request keeps `discover_capabilities`, and the existing
 restoration loads the tools the history called or discovered. A history that
 somehow holds search blocks AND thinking blocks (a model change between the
 request and the resume) is not rewritten: `continuationError` refuses the resume
-with `not_resumable`. Live shape checks: `ops/agents/ib-tool-search-smoke.js`
-(`--resume-shape`, `--discover-shape`).
+with `not_resumable`.
 
 **Tool additions.** Off the search path (a model that thinks by
 default, such as `claude-opus-5-5`, or a login without tool search), on a model that takes
