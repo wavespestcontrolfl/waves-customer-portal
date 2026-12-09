@@ -1,0 +1,249 @@
+// Real PostgreSQL integration tests for Smart Risk Shield (server/services/call-smart-screen.js).
+// Runs in CI server-db whenever DATABASE_URL is set.
+const SKIP = !process.env.DATABASE_URL;
+const knex = require('knex');
+const { randomUUID } = require('crypto');
+
+let mockConn;
+jest.mock('../models/db', () => {
+  const proxy = (...args) => mockConn(...args);
+  proxy.raw = (...args) => mockConn.raw(...args);
+  proxy.select = (...args) => mockConn.select(...args);
+  proxy.transaction = (...args) => mockConn.transaction(...args);
+  Object.defineProperty(proxy, 'client', { get: () => mockConn.client });
+  Object.defineProperty(proxy, 'fn', { get: () => mockConn.fn });
+  return proxy;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const lineTypeValidator = require('../services/messaging/validators/line-type');
+const { evaluateSmartScreen, storedSmartDecision } = require('../services/call-smart-screen');
+
+jest.setTimeout(30000);
+
+(SKIP ? describe.skip : describe)('Smart Risk Shield on PostgreSQL', () => {
+  let database;
+  const schema = `smart_screen_${randomUUID().replaceAll('-', '')}`;
+  const tables = [
+    'call_log',
+    'sms_log',
+    'leads',
+    'technicians',
+    'customers',
+    'phone_line_types',
+    'messaging_suppression',
+  ];
+  const LINE_A = '+19412975749';
+  const LINE_B = '+19413840224';
+
+  beforeAll(async () => {
+    database = knex({
+      client: 'pg',
+      connection: process.env.DATABASE_URL,
+      searchPath: [schema],
+      pool: { min: 0, max: 3 },
+    });
+    await database.raw('CREATE SCHEMA ??', [schema]);
+    for (const table of tables) {
+      if (['call_log', 'phone_line_types', 'messaging_suppression'].includes(table)) {
+        await database.raw('CREATE TABLE ??.?? (LIKE public.?? INCLUDING DEFAULTS INCLUDING INDEXES)', [schema, table, table]);
+      } else {
+        await database.raw('CREATE TABLE ??.?? AS SELECT * FROM public.?? WITH NO DATA', [schema, table, table]);
+      }
+    }
+    mockConn = database;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    for (const table of tables) {
+      await database.raw('TRUNCATE TABLE ??.?? CASCADE', [schema, table]);
+    }
+  });
+
+  afterAll(async () => {
+    await database.raw('DROP SCHEMA ?? CASCADE', [schema]);
+    await database.destroy();
+  });
+
+  function daysAgo(days) {
+    return new Date(Date.now() - days * 86400 * 1000);
+  }
+
+  async function insertCall(overrides = {}) {
+    await database('call_log').insert({
+      id: randomUUID(),
+      twilio_call_sid: `CA${randomUUID().replaceAll('-', '')}`,
+      direction: 'inbound',
+      from_phone: '+19415550101',
+      to_phone: LINE_A,
+      customer_id: null,
+      status: 'completed',
+      answered_by: 'voicemail',
+      recording_duration_seconds: 0,
+      transcription: null,
+      metadata: {},
+      created_at: daysAgo(2),
+      ...overrides,
+    });
+  }
+
+  async function insertSms(overrides = {}) {
+    await database('sms_log').insert({
+      id: randomUUID(),
+      direction: 'outbound',
+      from_phone: LINE_A,
+      to_phone: '+19415550101',
+      message_body: 'Synthetic SMS body',
+      status: 'delivered',
+      message_type: 'manual',
+      admin_user_id: null,
+      metadata: {},
+      created_at: daysAgo(5),
+      ...overrides,
+    });
+  }
+
+  test('clean unknown caller passes through with no bypass and no signal when Lookup is off', async () => {
+    await expect(evaluateSmartScreen({ from: '+19415550191', to: LINE_A, voipLookupOn: false }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+  });
+
+  test('staff-replied inbound SMS thread bypasses, while automated auto_reply or canceled replies do NOT bypass', async () => {
+    const caller = '+19415550120';
+    // Seed a repeat silent history so we can tell bypass vs screen immediately.
+    await insertCall({ from_phone: caller, created_at: daysAgo(1) });
+    await insertCall({ from_phone: caller, created_at: daysAgo(3) });
+    await insertSms({ direction: 'inbound', from_phone: caller, to_phone: LINE_A, message_type: 'inbound', status: 'received' });
+
+    // Automated auto_reply does NOT bypass.
+    await insertSms({ direction: 'outbound', to_phone: caller, message_type: 'auto_reply', admin_user_id: null, status: 'delivered' });
+    // Canceled manual reply does NOT bypass.
+    await insertSms({ direction: 'outbound', to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'canceled' });
+    await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'repeat_silent' });
+
+    // Real sent manual staff reply DOES bypass.
+    await insertSms({ direction: 'outbound', to_phone: caller, message_type: 'manual', admin_user_id: randomUUID(), status: 'sent' });
+    await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
+      .resolves.toEqual({ bypassed: true, hit: false, reason: null });
+  });
+
+  test('active 7-digit thousand-block requires >=2 OTHER non-lead silent numbers in 30 days', async () => {
+    const caller = '+19415550199';
+    // 1 peer silent caller is NOT enough.
+    await insertCall({ from_phone: '+19415550101', created_at: daysAgo(3) });
+    await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    // A second peer that belongs to a live lead does NOT poison the block.
+    await database('leads').insert({ id: randomUUID(), first_name: 'Pat', phone: '+19415550102', status: 'new' });
+    await insertCall({ from_phone: '+19415550102', created_at: daysAgo(2) });
+    await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    // A second peer whose call is still ringing or passed press-1 does NOT count.
+    await insertCall({ from_phone: '+19415550103', status: 'ringing', created_at: daysAgo(1) });
+    await insertCall({ from_phone: '+19415550104', metadata: { preconnect_screen: 'passed' }, created_at: daysAgo(1) });
+    await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    // A second genuine unknown terminal silent peer in the same 7-digit prefix triggers thousand_block.
+    await insertCall({ from_phone: '+19415550105', created_at: daysAgo(4) });
+    await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'thousand_block' });
+
+    // A caller in a different 7-digit block (555-1xxx vs 555-0xxx) is unaffected.
+    await expect(evaluateSmartScreen({ from: '+19415551199', to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+  });
+
+  test('repeat silent caller (>=2 in 60d) and cross-line silent caller (>=1 on another line in 60d)', async () => {
+    const caller = '+19415550250';
+    // 1 silent hang-up on the SAME line -> neither repeat nor cross-line.
+    await insertCall({ from_phone: caller, to_phone: LINE_A, created_at: daysAgo(10) });
+    await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    // Calling a DIFFERENT Waves line triggers cross_line_silent.
+    await expect(evaluateSmartScreen({ from: caller, to: LINE_B }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'cross_line_silent' });
+
+    // A 2nd silent hang-up on LINE_A triggers repeat_silent on LINE_A.
+    await insertCall({ from_phone: caller, to_phone: LINE_A, created_at: daysAgo(4) });
+    await expect(evaluateSmartScreen({ from: caller, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'repeat_silent' });
+  });
+
+  test('undelivered non-landline outbound SMS triggers, excluding 30006/30007/21610, landline/fixedVoip cache, and non_mobile suppression', async () => {
+    const landline = '+19415550301';
+    await insertSms({ to_phone: landline, status: 'undelivered', metadata: { twilio_error_code: '30006' } });
+    await expect(evaluateSmartScreen({ from: landline, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    const filtered = '+19415550302';
+    await insertSms({ to_phone: filtered, status: 'undelivered', metadata: { twilio_error_code: '30007' } });
+    await expect(evaluateSmartScreen({ from: filtered, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    const optedOut = '+19415550303';
+    await insertSms({ to_phone: optedOut, status: 'failed', metadata: { twilio_error_code: '21610' } });
+    await expect(evaluateSmartScreen({ from: optedOut, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    const cachedFixedVoip = '+19415550304';
+    await database('phone_line_types').insert({ phone: cachedFixedVoip, line_type: 'fixedVoip', checked_at: daysAgo(5) });
+    await insertSms({ to_phone: cachedFixedVoip, status: 'undelivered', metadata: { twilio_error_code: '30005' } });
+    await expect(evaluateSmartScreen({ from: cachedFixedVoip, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    const suppressedNonMobile = '+19415550305';
+    await database('messaging_suppression').insert({ phone: suppressedNonMobile, reason: 'non_mobile', active: true });
+    await insertSms({ to_phone: suppressedNonMobile, status: 'undelivered', metadata: { twilio_error_code: '30005' } });
+    await expect(evaluateSmartScreen({ from: suppressedNonMobile, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    const suspect = '+19415550306';
+    await insertSms({ to_phone: suspect, status: 'undelivered', metadata: { twilio_error_code: '30005' } });
+    await expect(evaluateSmartScreen({ from: suspect, to: LINE_A }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'undelivered_sms' });
+  });
+
+  test('180-day phone_line_types cache hit vs expiry and live Lookup v2 caching on Postgres', async () => {
+    const freshVoip = '+19415550401';
+    await database('phone_line_types').insert({ phone: freshVoip, line_type: 'nonFixedVoip', checked_at: daysAgo(30) });
+    const lookupSpy = jest.spyOn(lineTypeValidator, 'lookupLineType').mockResolvedValue('nonFixedVoip');
+    await expect(evaluateSmartScreen({ from: freshVoip, to: LINE_A, voipLookupOn: true }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'cached_voip' });
+    expect(lookupSpy).not.toHaveBeenCalled();
+
+    // Expired (>180d) cache row does NOT trigger cached_voip when live Lookup is off.
+    const staleVoip = '+19415550402';
+    await database('phone_line_types').insert({ phone: staleVoip, line_type: 'nonFixedVoip', checked_at: daysAgo(200) });
+    await expect(evaluateSmartScreen({ from: staleVoip, to: LINE_A, voipLookupOn: false }))
+      .resolves.toEqual({ bypassed: false, hit: false, reason: null });
+
+    // With live Lookup ON, cache miss queries Twilio, caches to phone_line_types, and second call uses cache ($0).
+    const freshLookupNum = '+19415550403';
+    await expect(evaluateSmartScreen({ from: freshLookupNum, to: LINE_A, voipLookupOn: true }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'live_voip' });
+    expect(lookupSpy).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 30));
+    const cachedRow = await database('phone_line_types').where({ phone: freshLookupNum }).first();
+    expect(cachedRow?.line_type).toBe('nonFixedVoip');
+
+    lookupSpy.mockClear();
+    await expect(evaluateSmartScreen({ from: freshLookupNum, to: LINE_A, voipLookupOn: true }))
+      .resolves.toEqual({ bypassed: false, hit: true, reason: 'cached_voip' });
+    expect(lookupSpy).not.toHaveBeenCalled();
+  });
+
+  test('storedSmartDecision replays persisted smart challenge and returns false when absent', async () => {
+    await insertCall({
+      twilio_call_sid: 'CA_SMART_STORED',
+      metadata: { preconnect_screen: 'gated', preconnect_screen_smart: 'gated', preconnect_screen_reason: 'live_voip' },
+    });
+    await expect(storedSmartDecision('CA_SMART_STORED')).resolves.toEqual({ gated: true, reason: 'live_voip' });
+    await expect(storedSmartDecision('CA_SMART_ABSENT')).resolves.toEqual({ gated: false, reason: null });
+  });
+});

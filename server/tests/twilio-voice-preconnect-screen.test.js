@@ -164,17 +164,17 @@ describe('screenCandidate (who the screen may challenge)', () => {
       expect(db).not.toHaveBeenCalled();
     });
 
-    test('the handler replays a stored trial challenge before the customer match and the screen reads', () => {
+    test('the handler replays a stored trial or smart challenge before the customer match and the screen reads', () => {
       const src = require('fs').readFileSync(require('path').join(__dirname, '../routes/twilio-voice-webhook.js'), 'utf8');
-      const handler = src.slice(src.indexOf('const replayedTrialChallenge ='));
-      const replay = handler.indexOf('press1ScreenAllUnknown.storedTrialDecision(CallSid)');
+      const handler = src.slice(src.indexOf('const replayedScreen ='));
+      const replay = handler.indexOf('replayStoredScreenChallenge({');
       expect(replay).toBeGreaterThan(-1);
       expect(replay).toBeLessThan(handler.indexOf('findCustomerPhoneMatches(db, From)'));
-      expect(handler).toMatch(/replayedTrialChallenge \? \[\] : await findCustomerPhoneMatches/);
-      expect(handler).toMatch(/let allUnknownTrigger = Boolean\(replayedTrialChallenge\);/);
-      // Only the owned dedupe claim makes a fresh decision (processable is also true when the claim write failed).
-      expect(handler).toMatch(/const replayedTrialChallenge = !voiceClaim\.owned && Boolean\(CallSid\) && !screenReentry && !langReentry/);
-      expect(handler).toMatch(/screenCandidate\(From, req\.body\.StirVerstat, \{ redelivery: !voiceClaim\.owned \}\)/);
+      expect(handler).toMatch(/replayedAnyChallenge \? \[\] : await findCustomerPhoneMatches/);
+      expect(handler).toMatch(/let allUnknownTrigger = replayedScreen\.replayedTrial;/);
+      expect(handler).toMatch(/let smartTrigger = replayedScreen\.replayedSmart;/);
+      expect(handler).toMatch(/owned: voiceClaim\.owned,/);
+      expect(handler).toMatch(/screenCandidate\(\s*From,\s*req\.body\.StirVerstat,\s*\{ to: To, callSid: CallSid, redelivery: !voiceClaim\.owned \}/);
     });
 
     test('a failed customer-slot lookup logs no phone number', async () => {
@@ -216,6 +216,127 @@ describe('screenCandidate (who the screen may challenge)', () => {
       slotRows([]);
       await expect(screenCandidate('+19412360303', B)).resolves.toEqual({ knownCaller: false, allUnknownTrigger: false });
       expect(hit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Smart Risk Shield (GATE_CALL_SCREEN_SMART_SIGNALS + GATE_CALL_SCREEN_VOIP_LOOKUP)', () => {
+    const gates = require('../config/feature-gates');
+    const allUnknown = require('../services/press1-screen-all-unknown');
+    const smartScreen = require('../services/call-smart-screen');
+    const { replayStoredScreenChallenge } = voiceRouter._test;
+
+    const smartGatesOn = (on) => {
+      jest.spyOn(gates, 'isEnabled').mockImplementation((name) => on.includes(name));
+      jest.spyOn(gates, 'callScreenAllUnknownLive').mockImplementation(() => on.includes('callScreenAllUnknown'));
+      jest.spyOn(gates, 'callScreenSmartSignalsLive').mockImplementation(() => on.includes('callScreenSmartSignals'));
+      jest.spyOn(gates, 'callScreenVoipLookupLive').mockImplementation(() => on.includes('callScreenVoipLookup'));
+      jest.spyOn(allUnknown, 'knownCallerWithinLimit').mockImplementation((from) => knownCallerPhoneExists(db, from));
+    };
+
+    test('both smart gates read at call time (strict true; unset = instant off)', () => {
+      const beforeSmart = process.env.GATE_CALL_SCREEN_SMART_SIGNALS;
+      const beforeVoip = process.env.GATE_CALL_SCREEN_VOIP_LOOKUP;
+      try {
+        process.env.GATE_CALL_SCREEN_SMART_SIGNALS = 'true';
+        process.env.GATE_CALL_SCREEN_VOIP_LOOKUP = 'true';
+        expect(gates.callScreenSmartSignalsLive()).toBe(true);
+        expect(gates.callScreenVoipLookupLive()).toBe(true);
+        process.env.GATE_CALL_SCREEN_SMART_SIGNALS = '1';
+        process.env.GATE_CALL_SCREEN_VOIP_LOOKUP = 'yes';
+        expect(gates.callScreenSmartSignalsLive()).toBe(false);
+        expect(gates.callScreenVoipLookupLive()).toBe(false);
+        delete process.env.GATE_CALL_SCREEN_SMART_SIGNALS;
+        delete process.env.GATE_CALL_SCREEN_VOIP_LOOKUP;
+        expect(gates.callScreenSmartSignalsLive()).toBe(false);
+        expect(gates.callScreenVoipLookupLive()).toBe(false);
+      } finally {
+        if (beforeSmart !== undefined) process.env.GATE_CALL_SCREEN_SMART_SIGNALS = beforeSmart;
+        else delete process.env.GATE_CALL_SCREEN_SMART_SIGNALS;
+        if (beforeVoip !== undefined) process.env.GATE_CALL_SCREEN_VOIP_LOOKUP = beforeVoip;
+        else delete process.env.GATE_CALL_SCREEN_VOIP_LOOKUP;
+      }
+    });
+
+    test('smartHit gates an unknown caller on any attestation and never gates knownCaller', () => {
+      for (const stir of ['TN-Validation-Passed-A', 'TN-Validation-Passed-C', null]) {
+        expect(preconnectScreenDecision({ knownCaller: false, stirVerstat: stir, gateOn: true, smartHit: true })).toBe('gate');
+      }
+      expect(preconnectScreenDecision({ knownCaller: true, stirVerstat: null, gateOn: true, smartHit: true })).toBe('none');
+    });
+
+    test('preconnectScreenStamps records preconnect_screen_smart + preconnect_screen_reason only when gated', () => {
+      expect(preconnectScreenStamps({ screenDecision: 'gate', allUnknownTrigger: false, smartTrigger: true, smartReason: 'thousand_block' }))
+        .toEqual({ preconnect_screen: 'gated', preconnect_screen_smart: 'gated', preconnect_screen_reason: 'thousand_block' });
+      expect(preconnectScreenStamps({ screenDecision: 'would_gate', allUnknownTrigger: false, smartTrigger: true, smartReason: 'thousand_block' }))
+        .toEqual({ preconnect_screen: 'would_gate' });
+    });
+
+    test('expanded safe bypasses protect leads/techs/remembered/Google-833 even on STIR-B', async () => {
+      smartGatesOn(['callPreconnectScreen', 'callScreenSmartSignals', 'callScreenVoipLookup']);
+      slotRows([]);
+      const evalSpy = jest.spyOn(smartScreen, 'evaluateSmartScreen')
+        .mockResolvedValue({ bypassed: true, hit: false, reason: null });
+      const res = await screenCandidate('+19415550199', B, { to: '+19412975749', callSid: 'CA_STIRB_BYPASS' });
+      expect(res).toEqual({ knownCaller: true, allUnknownTrigger: false });
+      expect(evalSpy).toHaveBeenCalledWith(expect.objectContaining({
+        from: '+19415550199',
+        attestationB: true,
+        voipLookupOn: true,
+        bypassOnly: false,
+      }));
+      expect(preconnectScreenDecision({ knownCaller: res.knownCaller, stirVerstat: B, gateOn: true })).toBe('none');
+    });
+
+    test('non-bypassed STIR-A smart risk hit returns smartTrigger + smartReason', async () => {
+      smartGatesOn(['callPreconnectScreen', 'callScreenSmartSignals', 'callScreenVoipLookup']);
+      slotRows([]);
+      jest.spyOn(smartScreen, 'evaluateSmartScreen')
+        .mockResolvedValue({ bypassed: false, hit: true, reason: 'live_voip' });
+      await expect(screenCandidate('+19415550188', A, { to: '+19412975749', callSid: 'CA_SMART_HIT' }))
+        .resolves.toEqual({ knownCaller: false, allUnknownTrigger: false, smartTrigger: true, smartReason: 'live_voip' });
+    });
+
+    test('voipLookup gate alone without smartSignals does not run smart screen or live lookup', async () => {
+      smartGatesOn(['callPreconnectScreen', 'callScreenVoipLookup']);
+      const evalSpy = jest.spyOn(smartScreen, 'evaluateSmartScreen');
+      await expect(screenCandidate('+19415550188', A)).resolves.toEqual({ knownCaller: false, allUnknownTrigger: false });
+      expect(evalSpy).not.toHaveBeenCalled();
+    });
+
+    test('redelivery on STIR-A skips smart reads; redelivery on STIR-B runs bypassOnly without live VoIP lookup', async () => {
+      smartGatesOn(['callPreconnectScreen', 'callScreenSmartSignals', 'callScreenVoipLookup']);
+      slotRows([]);
+      const evalSpy = jest.spyOn(smartScreen, 'evaluateSmartScreen')
+        .mockResolvedValue({ bypassed: true, hit: false, reason: null });
+
+      await expect(screenCandidate('+19415550188', A, { redelivery: true }))
+        .resolves.toEqual({ knownCaller: false, allUnknownTrigger: false });
+      expect(evalSpy).not.toHaveBeenCalled();
+
+      await expect(screenCandidate('+19415550188', B, { redelivery: true }))
+        .resolves.toEqual({ knownCaller: true, allUnknownTrigger: false });
+      expect(evalSpy).toHaveBeenCalledWith(expect.objectContaining({
+        attestationB: true,
+        voipLookupOn: false,
+        bypassOnly: true,
+      }));
+    });
+
+    test('replayStoredScreenChallenge replays stored smart challenge on redelivery only', async () => {
+      smartGatesOn(['callPreconnectScreen', 'callScreenSmartSignals']);
+      const storedSpy = jest.spyOn(smartScreen, 'storedSmartDecision')
+        .mockResolvedValue({ gated: true, reason: 'thousand_block' });
+
+      await expect(replayStoredScreenChallenge({
+        owned: false, callSid: 'CA_REDELIV', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
+      })).resolves.toEqual({ replayedTrial: false, replayedSmart: true, smartReason: 'thousand_block' });
+      expect(storedSpy).toHaveBeenCalledWith('CA_REDELIV');
+
+      storedSpy.mockClear();
+      await expect(replayStoredScreenChallenge({
+        owned: true, callSid: 'CA_FIRST', screenReentry: null, langReentry: false, silentVoicemailRoute: false,
+      })).resolves.toEqual({ replayedTrial: false, replayedSmart: false, smartReason: null });
+      expect(storedSpy).not.toHaveBeenCalled();
     });
   });
 });
