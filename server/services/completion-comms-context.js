@@ -454,17 +454,23 @@ function wavesSentEmail(email) {
 // must never leak from calls, texts, or emails into a customer service report
 // (owner 2026-12-08 "all rec" + Fable allowlist guard).
 const SENSITIVE_COMMS_RE = /\b(?:price|pricing|prices|quote|quoted|quotes|cost|costs|bill|billing|invoice|invoices|charge|charged|charges|refund|refunds|refunded|credit|credits|balance|past[\s-]?due|overdue|autopay|auto[\s-]?pay|payment|payments|paid|pay\s+link|credit\s+card|card\s+on\s+file|cancel|cancelled|canceled|cancelling|canceling|cancellation|switch(?:ing)?\s+compan\w*|unhappy|frustrated|disappointed|complaint|complain\w*|rip[\s-]?off|scam|lawsuit|attorney|lawyer|bbb|review\s+threat|promised|promise|guaranteed|discount|waive|waived|free\s+visit|no\s+charge|landlord|tenant|renter|lease|property\s+manager|hoa\s+board|owner\s+said|adam\s+said|office\s+said|manager)\b|\$\s*\d/i;
-// Sentences describing what Waves staff/agents observed, promised, or scheduled
+// Sentences describing what Waves staff/agents observed, promised, committed, or scheduled
 // belong to the office record, not to customer-reported concerns.
-const STAFF_CALL_SENTENCE_RE = /\b(?:waves\s+(?:agent|rep|staff|office|tech\w*)|the\s+agent\b|agent\s+(?:observed|agreed|confirmed|promised|quoted|scheduled)|agreed\s+to\s+check|confirmed\s+the\s+(?:visit|appointment|window)|scheduled\s+(?:for|a))\b/i;
-// Persisted call_nature & recommended_disposition exclusions (call-extraction.persisted.schema.json + call-disposition.js).
+const STAFF_CALL_SENTENCE_RE = /\b(?:waves\s+(?:agent|rep|staff|office|tech\w*)|the\s+(?:agent|rep|office|tech\w*)\b|agent\s+(?:observed|agreed|confirmed|promised|quoted|scheduled)|agreed\s+to\s+check|confirmed\s+the\s+(?:visit|appointment|window)|scheduled\s+(?:for|a)|(?:we|our\s+(?:team|tech\w*|office))\s+(?:will|can|would|should|plan\s+to|are\s+going\s+to|promised|agreed|scheduled|offered|sent)|we['’]ll\b|(?:will|going\s+to)\s+(?:be\s+)?(?:replace|spray|treat|re-?treat|return|come\s+back|send|set|check|inspect|follow\s+up|waive|credit))\b/i;
+// Persisted call_nature, recommended_disposition, and triage_flags exclusions
+// (call-extraction.persisted.schema.json + call-disposition.js).
 const EXCLUDED_CALL_NATURES = new Set([
-  'billing_question', 'job_applicant', 'vendor_or_partner', 'spam_or_solicitation',
-  'wrong_number', 'silent_or_noise', 'billing', 'cancellation', 'spam',
+  'billing_question', 'job_applicant', 'vendor_or_partner', 'spam_solicitation',
+  'spam_or_solicitation', 'robocall', 'wrong_number', 'silent_or_noise',
+  'billing', 'cancellation', 'spam',
 ]);
 const EXCLUDED_CALL_DISPOSITIONS = new Set([
   'cancellation_processed', 'complaint_escalated', 'spam_discarded',
   'wrong_number_closed', 'vendor_logged',
+]);
+const EXCLUDED_TRIAGE_FLAGS = new Set([
+  'multi_property_call', 'prior_complaint_unresolved', 'cancellation_request',
+  'spam_or_wrong_number', 'do_not_contact_requested', 'caller_not_authorized',
 ]);
 // Exact allowlist matching call-extraction.persisted.schema.json pest_type enum
 // (omitting 'unspecified' and 'other'; unknown values fail closed to '').
@@ -546,11 +552,29 @@ function humanizePestType(raw) {
   return Object.hasOwn(PEST_TYPE_LABELS, key) ? PEST_TYPE_LABELS[key] : '';
 }
 
+// Strict canonical property-area vocabulary for structured call locations:
+// location_on_property is free text in the persisted schema, so arbitrary prose
+// ("kitchen where the technician said the next visit would be free") must fail
+// closed to empty (omitting location while keeping the canonical pest type).
+const LOCATION_PREFIX_RE = /^(?:(?:in|at|by|near|around|along|under|on|outside|inside|behind|beside|next\s+to|over|above|below)\s+)?(?:(?:the|my|our)\s+)?(?:(?:front|back|rear|side|left|right|north|south|east|west|upper|lower|top|bottom|main|master|guest|downstairs|upstairs|first\s+floor|second\s+floor|screened|covered|attached|detached|exterior|interior|outdoor|indoor|backyard|front\s+yard|side\s+yard|kitchen|bathroom|garage|patio|lanai|pool)\s+){0,2}/;
+const CANONICAL_AREA_RE = /^(?:kitchen(?:\s+(?:sink|counter|counters|cabinets?|pantry|island|floor|window|door))?|bathroom(?:\s+(?:sink|shower|tub|vanity|floor))?|bath|shower|bedroom|living\s+room|family\s+room|dining\s+room|laundry\s+room|utility\s+room|sunroom|florida\s+room|office|den|foyer|entryway|entry|hallway|closet|pantry|sink|counter|counters|cabinets?|baseboards?|wall|walls|ceiling|floor|attic(?:\s+hatch)?|crawl\s*space|basement|garage(?:\s+(?:door|soffit|eaves|wall|floor))?|carport|lanai|patio(?:\s+(?:slider|door|deck|screen))?|porch|screen\s+enclosure|pool(?:\s+(?:cage|deck|area|patio|lanai))?|cage|deck|dock|courtyard|balcony|yard|backyard|front\s+yard|side\s+yard|lawn|turf|grass|driveway|walkway|sidewalk|fence(?:\s+line)?|flower\s+beds?|mulch\s+beds?|garden(?:\s+beds?)?|landscaping|shrubs?|hedges?|trees?|palms?|eaves|soffit|soffits|roof|roofline|gutters?|foundation|perimeter|exterior|interior|outside|inside|shed|windows?|window\s+sills?|doors?|doorframes?|sliders?|trash\s+area|garbage\s+area|ac\s+unit|a\/c\s+unit|gate|gates)$/;
+
+function canonicalCallAreaPart(rawPart) {
+  const cleaned = String(rawPart || '').toLowerCase().replace(/^[^a-z]+|[^a-z]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length > 48 || /\d/.test(cleaned)) return '';
+  const stripped = cleaned.replace(LOCATION_PREFIX_RE, '').trim();
+  if (!stripped || !CANONICAL_AREA_RE.test(stripped)) return '';
+  return cleaned;
+}
+
 function scrubCallLocation(raw) {
   const original = String(raw || '').replace(/\s+/g, ' ').trim();
-  if (!original || accessSentence(original) || isSensitiveCommsSentence(original) || STAFF_CALL_SENTENCE_RE.test(original)) return '';
-  const masked = maskCredentialTokens(redactAccessCodes(original)).trim();
-  return masked ? compactText(masked, 80) : '';
+  if (!original || /\d/.test(original) || accessSentence(original) || isSensitiveCommsSentence(original) || STAFF_CALL_SENTENCE_RE.test(original)) return '';
+  const parts = original.split(/\s*(?:,|\/|&|\band\b)\s*/i).filter(Boolean);
+  if (!parts.length || parts.length > 2) return '';
+  const canonical = parts.map(canonicalCallAreaPart);
+  if (canonical.some((part) => !part)) return '';
+  return compactText(canonical.join(', '), 80);
 }
 
 function formatObservedPestConcern(entry) {
@@ -564,26 +588,33 @@ function isExcludedCallClassification(row, enriched) {
   const nature = String(enriched?.call_nature || '').trim().toLowerCase();
   const recDisp = String(enriched?.recommended_disposition || '').trim().toLowerCase();
   const rowDisp = String(row?.disposition || '').trim().toLowerCase();
-  return EXCLUDED_CALL_NATURES.has(nature)
+  const triageFlags = Array.isArray(enriched?.triage_flags) ? enriched.triage_flags : [];
+  const hasExcludedFlag = triageFlags.some((flag) => EXCLUDED_TRIAGE_FLAGS.has(String(flag || '').trim().toLowerCase()));
+  return hasExcludedFlag
+    || EXCLUDED_CALL_NATURES.has(nature)
     || EXCLUDED_CALL_DISPOSITIONS.has(recDisp)
     || EXCLUDED_CALL_DISPOSITIONS.has(rowDisp);
 }
 
 // Strict {issue, location, date} allowlist extractor for call rows (owner 2026-12-08):
 // 1. Drops lead_synopsis completely (never read).
-// 2. Requires v2_extraction_status === 'valid' to trust ai_extraction_enriched; excludes
-//    billing_question, cancellation_processed, complaint_escalated, vendor/spam/noise calls,
-//    and maps ONLY canonical persisted pest_type values + credential-masked locations.
+// 2. Requires v2_extraction_status === 'valid' AND pests_observed_status === 'observed'
+//    to emit ai_extraction_enriched pests; excludes billing_question, cancellation_processed,
+//    complaint_escalated, multi_property_call, vendor/spam/noise calls, and maps ONLY
+//    canonical persisted pest_type values + canonical property-area locations.
 // 3. When structuredOnly is true (technician drafts), omits calls lacking valid structured
-//    extraction so staff statements in legacy call_summary can never be misattributed.
-//    When structuredOnly is false (admin drafts), legacy rows fall back to scrubbed call_summary.
+//    extraction so legacy call_summary never enters tech drafts. When false (admin drafts),
+//    legacy rows fall back to scrubbed call_summary with staff commitments dropped.
 function extractCallConcern(row, { structuredOnly = false } = {}) {
   const validV2 = row?.v2_extraction_status === 'valid';
   const enriched = validV2 ? parseJsonObject(row?.ai_extraction_enriched) : null;
   if (isExcludedCallClassification(row, enriched)) return { text: '', structured: validV2 };
   if (enriched) {
+    if (enriched.service_request?.pests_observed_status !== 'observed') {
+      return { text: '', structured: true };
+    }
     const observed = Array.isArray(enriched.service_request?.pests_observed) ? enriched.service_request.pests_observed : [];
-    const items = observed.slice(0, 4).map(formatObservedPestConcern).filter(Boolean);
+    const items = observed.map(formatObservedPestConcern).filter(Boolean).slice(0, 4);
     return {
       text: items.length ? compactText(`Customer reported ${items.join('; ')}.`, 260) : '',
       structured: true,

@@ -759,13 +759,14 @@ describe('strict customer comms allowlist & sensitive-topic guards (owner 2026-1
     expect(extractCallConcernText({ lead_synopsis: 'Customer saw ants in the kitchen and asked about $120 pricing.' })).toBe('');
   });
 
-  test('extracts structured {issue, location} from valid v2 ai_extraction_enriched.service_request.pests_observed and ignores price/staff chatter', () => {
+  test('extracts structured {issue, location} from valid observed v2 ai_extraction_enriched.service_request.pests_observed and ignores price/staff chatter', () => {
     const row = {
       v2_extraction_status: 'valid',
       call_summary: 'Quoted $185/mo; customer threatened to cancel over past due balance and landlord dispute.',
       ai_extraction_enriched: {
         call_nature: 'existing_customer_service',
         service_request: {
+          pests_observed_status: 'observed',
           price: { amount_usd: 185, evidence_quote: 'Looking at $185' },
           pests_observed: [
             { pest_type: 'roaches_german', location_on_property: 'kitchen sink' },
@@ -777,85 +778,144 @@ describe('strict customer comms allowlist & sensitive-topic guards (owner 2026-1
     expect(extractCallConcernText(row)).toBe('Customer reported german cockroaches (kitchen sink); fire ants (backyard fence line).');
   });
 
-  test('requires v2_extraction_status === valid, maps only canonical persisted pest_type values, and masks credentials in structured locations', () => {
+  test('requires v2_extraction_status === valid, pests_observed_status === observed, canonical pest_type, and canonical property-area locations', () => {
     // Non-valid extraction status must NOT trust ai_extraction_enriched (and fails closed under structuredOnly).
     const invalidRow = {
       v2_extraction_status: 'failed',
       call_summary: 'We will replace the rodent traps tomorrow.',
       ai_extraction_enriched: {
         call_nature: 'existing_customer_service',
-        service_request: { pests_observed: [{ pest_type: 'ants_general', location_on_property: 'kitchen' }] },
+        service_request: {
+          pests_observed_status: 'observed',
+          pests_observed: [{ pest_type: 'ants_general', location_on_property: 'kitchen' }],
+        },
       },
     };
     expect(extractCallConcernText(invalidRow, { structuredOnly: true })).toBe('');
+    // Admin fallback also drops unattributed staff commitments from legacy call_summary.
+    expect(extractCallConcernText(invalidRow, { structuredOnly: false })).toBe('');
 
-    // Unknown/placeholder pest_type values are dropped; bare credential digits in locations are masked.
+    // Populated pests_observed with non-observed inquiry/preventative status must fail closed.
+    for (const nonObservedStatus of ['not_observed_inquiry', 'not_observed_preventative', 'not_discussed', undefined]) {
+      expect(extractCallConcernText({
+        v2_extraction_status: 'valid',
+        ai_extraction_enriched: {
+          call_nature: 'existing_customer_service',
+          service_request: {
+            ...(nonObservedStatus ? { pests_observed_status: nonObservedStatus } : {}),
+            pests_observed: [{ pest_type: 'ants_general', location_on_property: 'kitchen' }],
+          },
+        },
+      }, { structuredOnly: true })).toBe('');
+    }
+
+    // Unknown/placeholder pest_type values are dropped; free-text/digit-bearing locations are omitted cleanly.
     const validRow = {
       v2_extraction_status: 'valid',
       ai_extraction_enriched: {
         call_nature: 'existing_customer_service',
         service_request: {
+          pests_observed_status: 'observed',
           pests_observed: [
             { pest_type: 'unspecified', location_on_property: 'kitchen' },
             { pest_type: 'freeform_injected_price_185', location_on_property: 'kitchen' },
             { pest_type: 'spiders_general', location_on_property: 'side patio 4821' },
+            { pest_type: 'ants_general', location_on_property: 'kitchen where the technician said the next visit would be free' },
+            { pest_type: 'wasps', location_on_property: 'garage soffit' },
           ],
         },
       },
     };
-    expect(extractCallConcernText(validRow, { structuredOnly: true })).toBe('Customer reported spiders (side patio [redacted]).');
+    expect(extractCallConcernText(validRow, { structuredOnly: true }))
+      .toBe('Customer reported spiders; ants; wasps (garage soffit).');
   });
 
-  test('fails closed to empty on persisted sensitive call classifications (billing_question, cancellation_processed, complaint_escalated) and empty pests_observed', () => {
+  test('fails closed to empty on persisted sensitive call classifications, multi_property_call triage flags, and empty pests_observed', () => {
     expect(extractCallConcernText({
       v2_extraction_status: 'valid',
       call_summary: 'Customer complained about billing and mentioned ants once.',
-      ai_extraction_enriched: { call_nature: 'billing_question', service_request: { pests_observed: [{ pest_type: 'ants_general', location_on_property: 'patio' }] } },
+      ai_extraction_enriched: {
+        call_nature: 'billing_question',
+        service_request: { pests_observed_status: 'observed', pests_observed: [{ pest_type: 'ants_general', location_on_property: 'patio' }] },
+      },
+    })).toBe('');
+    expect(extractCallConcernText({
+      v2_extraction_status: 'valid',
+      call_summary: 'Customer called about ants at rental property on 5th Ave.',
+      ai_extraction_enriched: {
+        call_nature: 'existing_customer_service',
+        triage_flags: ['multi_property_call'],
+        service_request: { pests_observed_status: 'observed', pests_observed: [{ pest_type: 'ants_general', location_on_property: 'kitchen' }] },
+      },
     })).toBe('');
     expect(extractCallConcernText({
       v2_extraction_status: 'valid',
       call_summary: 'Customer called to cancel quarterly ant service.',
-      ai_extraction_enriched: { call_nature: 'existing_customer_scheduling', recommended_disposition: 'cancellation_processed', service_request: { pests_observed: [{ pest_type: 'ants_general', location_on_property: 'patio' }] } },
+      ai_extraction_enriched: {
+        call_nature: 'existing_customer_scheduling',
+        recommended_disposition: 'cancellation_processed',
+        service_request: { pests_observed_status: 'observed', pests_observed: [{ pest_type: 'ants_general', location_on_property: 'patio' }] },
+      },
     })).toBe('');
     expect(extractCallConcernText({
       v2_extraction_status: 'valid',
       disposition: 'complaint_escalated',
       call_summary: 'Customer escalated complaint about roaches.',
-      ai_extraction_enriched: { call_nature: 'existing_customer_service', recommended_disposition: 'complaint_escalated', service_request: { pests_observed: [{ pest_type: 'roaches_german', location_on_property: 'kitchen' }] } },
+      ai_extraction_enriched: {
+        call_nature: 'existing_customer_service',
+        recommended_disposition: 'complaint_escalated',
+        service_request: { pests_observed_status: 'observed', pests_observed: [{ pest_type: 'roaches_german', location_on_property: 'kitchen' }] },
+      },
     })).toBe('');
     expect(extractCallConcernText({
       v2_extraction_status: 'valid',
       call_summary: 'Customer called to schedule quarterly service for ants.',
-      ai_extraction_enriched: { call_nature: 'existing_customer_scheduling', service_request: { pests_observed: [] } },
+      ai_extraction_enriched: {
+        call_nature: 'existing_customer_scheduling',
+        service_request: { pests_observed_status: 'observed', pests_observed: [] },
+      },
     })).toBe('');
   });
 
-  test('omits legacy call_summary completely when structuredCallsOnly is true (technician drafts)', async () => {
-    const ctx = await buildCustomerWordsContext({
+  test('omits legacy call_summary completely when structuredCallsOnly is true (technician drafts) and strips staff commitments on admin path', async () => {
+    const tablesData = {
+      scheduled_services: [{ id: 'svc-1', customer_id: 'c1', service_type: 'Quarterly Pest Control Service', created_at: mk(20) }],
+      service_completion_profiles: [],
+      call_log: [
+        { created_at: mk(1), direction: 'outbound', call_summary: 'We will replace the rodent traps tomorrow.' },
+        {
+          created_at: mk(2),
+          direction: 'inbound',
+          v2_extraction_status: 'valid',
+          ai_extraction_enriched: {
+            call_nature: 'existing_customer_service',
+            service_request: {
+              pests_observed_status: 'observed',
+              pests_observed: [{ pest_type: 'ants_general', location_on_property: 'kitchen' }],
+            },
+          },
+        },
+      ],
+      sms_log: [],
+      emails: [],
+    };
+    const techCtx = await buildCustomerWordsContext({
       customerId: 'c1',
       scheduledServiceId: 'svc-1',
       structuredCallsOnly: true,
-      knex: stubKnex({
-        scheduled_services: [{ id: 'svc-1', customer_id: 'c1', service_type: 'Quarterly Pest Control Service', created_at: mk(20) }],
-        service_completion_profiles: [],
-        call_log: [
-          { created_at: mk(1), direction: 'outbound', call_summary: 'We will replace the rodent traps in the attic.' },
-          {
-            created_at: mk(2),
-            direction: 'inbound',
-            v2_extraction_status: 'valid',
-            ai_extraction_enriched: {
-              call_nature: 'existing_customer_service',
-              service_request: { pests_observed: [{ pest_type: 'ants_general', location_on_property: 'kitchen' }] },
-            },
-          },
-        ],
-        sms_log: [],
-        emails: [],
-      }),
+      knex: stubKnex(tablesData),
     });
-    expect(ctx.text).not.toContain('replace the rodent traps');
-    expect(ctx.text).toContain('customer-reported service issue only, not verified): Customer reported ants (kitchen).');
+    expect(techCtx.text).not.toContain('replace the rodent traps');
+    expect(techCtx.text).toContain('customer-reported service issue only, not verified): Customer reported ants (kitchen).');
+
+    const adminCtx = await buildCustomerWordsContext({
+      customerId: 'c1',
+      scheduledServiceId: 'svc-1',
+      structuredCallsOnly: false,
+      knex: stubKnex(tablesData),
+    });
+    expect(adminCtx.text).not.toContain('replace the rodent traps');
+    expect(adminCtx.text).toContain('customer-reported service issue only, not verified): Customer reported ants (kitchen).');
   });
 
   test('strips prices ($185 before masking), billing, refunds, past-due, complaints, cancellation threats, staff promises, landlord chatter, and access codes across calls, texts, and emails', async () => {
@@ -878,6 +938,7 @@ describe('strict customer comms allowlist & sensitive-topic guards (owner 2026-1
             ai_extraction_enriched: {
               call_nature: 'existing_customer_service',
               service_request: {
+                pests_observed_status: 'observed',
                 pests_observed: [
                   { pest_type: 'spiders_general', location_on_property: 'pool cage' },
                   { pest_type: 'ants_general', location_on_property: 'gate code 9912 landlord patio' },
