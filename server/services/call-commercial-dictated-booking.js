@@ -69,7 +69,7 @@
 'use strict';
 
 const { groundNewBookingAgreement, groundingTools } = require('./call-reschedule-agreement');
-const { resolveCallAgreedPrice } = require('../utils/call-agreed-price');
+const { resolveCallAgreedPrice, resolveCommercialRangeHighPrice } = require('../utils/call-agreed-price');
 // The same validation appointment creation applies to the quoted total
 // (resolveCallBookingPrice drops one outside its bounds and books at the
 // catalog price or none): reuse it, never copy the bounds.
@@ -332,6 +332,116 @@ const ASSESSMENT_CHECKS = [
 // A price came up (or the assessment mode is off): only the priced path may book it.
 const PRICED_PATH_CHECKS = [['price_discussed', (t) => !t.pricedPath], ...PRICE_TERM_CHECKS];
 
+function hasMovesExistingVisit(sched = {}) {
+  return !!sched.moved_appointment_date || !!sched.moved_appointment_words
+    || sched.moved_appointment_relative_date_used === true || sched.status === 'reschedule_requested';
+}
+
+const SMALL_SPOKEN_DOLLAR_RE = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\s+(?:dollars?|bucks)\b/i;
+const RANGE_DISQUALIFIER_RE = /\b(?:normally|usually|regularly|instead|discount(?:ed)?|off|actually|correction|plus|extra|additional|on\s+top)\b/i;
+const PRICE_NEGATION_RE = /\b(?:not|no|never|don'?t|doesn'?t|didn'?t|won'?t|wouldn'?t|can'?t|cannot|isn'?t|aren'?t|wasn'?t|weren'?t|nothing|neither|nor)\b/i;
+const WHOLE_JOB_PRICE_CUE_RE = /\$\s*\d|\b(?:dollars?|bucks|price[sd]?|pricing|costs?|charg(?:e|es|ed|ing)|totals?|quot(?:e|es|ed|ing)|estimat(?:e|es|ed|ing)|ballpark)\b/i;
+const PARTIAL_PRICE_RE = /\b(?:deposit[s]?|down\s*payment|retainer|setup|set-?up|startup|start-?up|initial|first\s+(?:visit|treatment|month)|trip\s+(?:fee|charge)|service\s+call|inspection\s+fee|diagnostic|minimum|starting\s+at|starts?\s+at|at\s+least|base\s+(?:fee|rate|price)|travel|mileage|material[s]?|chemical[s]?|labor|tax(?:es)?|surcharge|add-?on|part(?:ial)?|fee[s]?|rate[s]?)\b/i;
+const NON_ONE_TIME_UNIT_RE = /\b(?:per\s+(?:month|mo|quarter|qtr|year|yr|week|wk|bi-?month|visit|service|treatment|application|hour|hr|day|unit|bay|room|suite|building|acre|sq\.?\s*ft\.?|square\s+f(?:oo|ee)t)|(?:a|an|every(?:\s+(?:\d+|two|three|four|six|other))?)\s+(?:months?|mo|quarters?|qtr|years?|yr|weeks?|wk|bi-?month|hours?|hrs?|days?|units?|bays?|rooms?|suites?|buildings?|acres?|sq\.?\s*ft\.?|square\s+f(?:oo|ee)t)|monthly|quarterly|annually|yearly|weekly|bi-?monthly|bi-?weekly|each)\b|\/\s*(?:mo|month|qtr|quarter|yr|year|wk|week|hr|hour|visit|unit|sqft)\b/i;
+const WAIVED_PRICE_RE = /\b(?:(?:no|without|free\s+of)\s+(?:extra\s+|additional\s+|any\s+)?(?:charge|charges|cost|costs|fee|fees)|(?:is|it'?s|for|do\s+it|totally|completely)\s+free|free\s+(?:treatment|service|visit)|complimentary|waiv(?:e|ed|ing)\s+(?:the\s+|that\s+|our\s+|your\s+)?(?:fee|charge|cost|price|invoice|bill|it))\b/i;
+const RANGE_PRICE_LEAD_RE = /(?:\$\s*$|\b(?:looking\s+at(?:\s+(?:like|about|around|roughly))?|runs?(?:\s+(?:about|around|like))?|running(?:\s+(?:about|around|like))?|(?:it'?s|it\s+is|be|is|costs?|charg(?:e|es|ing)|pric(?:e|ed|ing)|quot(?:e|ed|ing)|estimat(?:e|ed|ing)|total(?:s|ing)?|ballpark)(?:\s+(?:is|at|of|like|about|around|roughly|between))?)\s*(?:between\s+)?)$/i;
+const ALLOWED_RANGE_TAIL_RE = /^\s*(?:(?:dollars?|bucks)\b\s*)?(?:[.!,?;)]|$|(?:for\s+(?:the|that|this|a|your|our|it)\b|total\b|one[- ]time\b|to\s+(?:treat|spray|handle|take\s+care|clear|rid)\b|depending\b|on\s+(?:the|that|this)\b|so\b|right\s+now\b))/i;
+const SPOKEN_NUM_WORD = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)';
+const SPOKEN_AMT_RE = `(?:(?:a|${SPOKEN_NUM_WORD})(?:[\\s-]+(?:and[\\s-]+)?${SPOKEN_NUM_WORD}){0,5})`;
+const DIGIT_AMT_RE = '(?:\\$\\s*)?\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\$\\s*\\d+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?';
+const RANGE_AMT_TOKEN = `(?:${DIGIT_AMT_RE}|${SPOKEN_AMT_RE})`;
+const DIRECT_RANGE_RE = new RegExp(`(?:\\bbetween\\s+)?(${RANGE_AMT_TOKEN})(?:\\s*(?:dollars?|bucks))?\\s*(to|through|thru|or|and|[-\u2010-\u2015])\\s*(${RANGE_AMT_TOKEN})\\b`, 'gi');
+
+function parsedSingleAmount(fragment) {
+  const nums = amountsIn(fragment);
+  return nums.length === 1 && Number.isFinite(nums[0]) ? nums[0] : null;
+}
+
+function hasDisqualifiedRangeContext(str) {
+  return /\?/.test(str) || RANGE_DISQUALIFIER_RE.test(str) || PRICE_NEGATION_RE.test(str)
+    || WAIVED_PRICE_RE.test(str) || PARTIAL_PRICE_RE.test(str) || NON_ONE_TIME_UNIT_RE.test(str);
+}
+
+function quoteConnectsRangeEndpoints(text, low, high) {
+  const str = String(text || '');
+  if (hasDisqualifiedRangeContext(str)) return false;
+  for (const m of str.matchAll(DIRECT_RANGE_RE)) {
+    if (/^and$/i.test(m[2]) && !/^between\b/i.test(m[0].trim())) continue;
+    const prefix = str.slice(0, m.index);
+    const tail = str.slice(m.index + m[0].length);
+    const hasCurrency = /\$\s*\d|\b(?:dollars?|bucks)\b/i.test(m[0]) || /^\s*(?:dollars?|bucks)\b/i.test(tail);
+    if (!ALLOWED_RANGE_TAIL_RE.test(tail) || (!hasCurrency && !RANGE_PRICE_LEAD_RE.test(prefix))) continue;
+    if (parsedSingleAmount(m[1]) === low && parsedSingleAmount(m[3]) === high) return true;
+  }
+  return false;
+}
+
+function turnAmountsOnlyRange(raw, low, high) {
+  const str = String(raw || '');
+  if (!WHOLE_JOB_PRICE_CUE_RE.test(str) || SMALL_SPOKEN_DOLLAR_RE.test(str) || hasDisqualifiedRangeContext(str)) return false;
+  const amounts = amountsIn(str);
+  if (!amounts.length || amounts.some((n) => !Number.isFinite(n))) return false;
+  const distinct = new Set(amounts);
+  return distinct.size === 2 && distinct.has(low) && distinct.has(high) && quoteConnectsRangeEndpoints(str, low, high);
+}
+
+// Verbatim grounding for a staff-stated one-time price range (owner ruling
+// 2026-12-08): the range quote must appear verbatim in an Agent turn at or
+// before the commitment turn, in whole-job dollar one-time context directly
+// connecting low to high with no ambiguous/third number. Per owner ruling
+// 2026-10-01 (see amountsIn above and docs/gates-and-env.md), this file does
+// NOT scan subsequent turns for other figures or word-list revisions:
+// whole-call revisions/counteroffers are the V2 extraction's judgement
+// (quoted_price_usd == null, single prices[] term, quote_promised !== true).
+function rangePriceGrounded(transcript, range, commitTurnIndex) {
+  const turns = parseTurns(transcript);
+  if (!turns || new Set(turns.map((t) => t.agent)).size < 2) return 'price_ungrounded';
+  if (!statesAmount(range.evidenceQuote, range.low)
+    || !statesAmount(range.evidenceQuote, range.high)
+    || !quoteConnectsRangeEndpoints(range.evidenceQuote, range.low, range.high)) {
+    return 'price_not_stated_by_staff';
+  }
+  const matchingTurns = turnsHolding(turns, range.evidenceQuote, 'agent');
+  if (!matchingTurns.length) return 'price_not_stated_by_staff';
+  const validTurn = matchingTurns.find((turn) => statesAmount(turn.raw, range.low)
+    && statesAmount(turn.raw, range.high)
+    && turnAmountsOnlyRange(turn.raw, range.low, range.high)
+    && (typeof commitTurnIndex !== 'number' || turns.indexOf(turn) <= commitTurnIndex));
+  return validTurn ? null : 'price_range_ungrounded';
+}
+
+function tryCommercialRangeBooking({ v2, transcript, callStartedAt, quoteBookable, fallbackReason }) {
+  if (hasMovesExistingVisit(v2?.scheduling)) return { ok: false, reason: 'moves_existing_visit' };
+  const range = resolveCommercialRangeHighPrice(v2);
+  if (!range) return { ok: false, reason: fallbackReason };
+  if (sanitizeQuotedCallPrice(range.low) !== range.low || sanitizeQuotedCallPrice(range.high) !== range.high) {
+    return { ok: false, reason: 'quoted_total_not_bookable' };
+  }
+  if (typeof quoteBookable !== 'function' || quoteBookable(range.high, v2, { rangePrice: range }) !== true) {
+    return { ok: false, reason: 'price_not_bookable_for_service' };
+  }
+  const grounding = groundNewBookingAgreement({ v2, transcript, callStartedAt, acceptedSlot: true });
+  if (!grounding.ok) return { ok: false, reason: grounding.reason };
+  const rangeErr = rangePriceGrounded(transcript, range, grounding.commitTurnIndex);
+  if (rangeErr) return { ok: false, reason: rangeErr };
+  return {
+    ok: true,
+    reason: 'dictated_range_booking_grounded',
+    mode: grounding.mode,
+    bookedPrice: range.high,
+    priceRange: { low: range.low, high: range.high, evidenceQuote: range.evidenceQuote },
+  };
+}
+
+const RANGE_FALLBACK_REASONS = new Set(['no_price_agreed', 'price_is_a_range', 'no_quoted_total']);
+
+function handleFailedCommercialTerms(failedReason, ctx) {
+  if (!ctx.noPriceMode && ctx.pricedPath && RANGE_FALLBACK_REASONS.has(failedReason)) {
+    return tryCommercialRangeBooking({ ...ctx, fallbackReason: failedReason });
+  }
+  return { ok: false, reason: failedReason };
+}
+
 function commercialDictatedBookingGrounded({ v2, transcript, callStartedAt, quoteBookable, pricedPath = true, assessmentBooking = null } = {}) {
   const early = SCHEDULE_CHECKS.find(([, fails]) => fails(v2?.scheduling));
   if (early) return { ok: false, reason: early[0] };
@@ -339,12 +449,17 @@ function commercialDictatedBookingGrounded({ v2, transcript, callStartedAt, quot
   const noPriceMode = !!assessmentBooking && !priceDiscussed(svc, transcript, assessmentBooking.v1Views, v2);
   const terms = { v2, transcript, assessmentBooking, pricedPath, agreed: resolveCallAgreedPrice(v2), quoted: svc.quoted_price_usd, entry: acceptedEntryFor(svc, svc.quoted_price_usd), quoteBookable };
   const failedTerm = (noPriceMode ? ASSESSMENT_CHECKS : PRICED_PATH_CHECKS).find(([, fails]) => fails(terms));
-  if (failedTerm) return { ok: false, reason: failedTerm[0] };
+  if (failedTerm) {
+    return handleFailedCommercialTerms(failedTerm[0], { v2, transcript, callStartedAt, quoteBookable, pricedPath, noPriceMode });
+  }
   const grounding = groundNewBookingAgreement({ v2, transcript, callStartedAt, allowAgentProposed: noPriceMode });
-  // The priced path also grounds the amount in the staff's own offer quote; no-price has none.
-  const reason = (!grounding.ok && grounding.reason) || (grounding.ok && !noPriceMode && priceGrounded(v2, transcript, terms.quoted));
-  if (reason) return { ok: false, reason };
-  return { ok: true, reason: noPriceMode ? 'assessment_booking_grounded' : 'dictated_booking_grounded', mode: grounding.mode, ...(noPriceMode ? { assessment: true } : {}) };
+  if (!grounding.ok) return { ok: false, reason: grounding.reason };
+  if (!noPriceMode) {
+    const priceErr = priceGrounded(v2, transcript, terms.quoted);
+    if (priceErr) return { ok: false, reason: priceErr };
+    return { ok: true, reason: 'dictated_booking_grounded', mode: grounding.mode };
+  }
+  return { ok: true, reason: 'assessment_booking_grounded', mode: grounding.mode, assessment: true };
 }
 
 module.exports = { commercialDictatedBookingGrounded, outboundStaffIdentityProven, priceDiscussed };

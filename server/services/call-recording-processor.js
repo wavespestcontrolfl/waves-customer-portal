@@ -8569,9 +8569,9 @@ function auditCommercialQuoteBookableFor({ extracted = {}, transcription = '', s
   const hasRecord = !!recorded && typeof recorded === 'object' && !Array.isArray(recorded);
   const preAdoptionExtracted = hasRecord && Object.keys(recorded).length ? { ...extracted, ...recorded } : null;
   const check = commercialQuoteBookableFor({ extracted, preAdoptionExtracted, transcription, services });
-  return (quoted, v2Extraction = null) => {
+  return (quoted, v2Extraction = null, opts = {}) => {
     if (!hasRecord && isV2Extraction(v2Extraction)) return false;
-    return check(quoted, v2Extraction);
+    return check(quoted, v2Extraction, opts);
   };
 }
 
@@ -8627,22 +8627,56 @@ function auditCommercialAssessmentBookableFor({ extracted = {}, transcription = 
   };
 }
 
+function commercialRangeCardExtra(flag, routingResult) {
+  const rp = flag === 'commercial_requires_quote' ? routingResult?.commercialRangePrice : null;
+  if (!rp) return {};
+  return {
+    extraPayload: {
+      quoted_range_low: rp.low,
+      quoted_range_high: rp.high,
+      booked_price: rp.amount,
+      price_quote: rp.evidenceQuote,
+    },
+  };
+}
+
+function commercialRangeInternalNote(bookedPriceInfo) {
+  if (bookedPriceInfo?.source !== 'transcript' || bookedPriceInfo.rangeLow == null || bookedPriceInfo.rangeHigh == null) {
+    return null;
+  }
+  return `Commercial range quoted on call: $${Number(bookedPriceInfo.rangeLow).toFixed(2)}–$${Number(bookedPriceInfo.rangeHigh).toFixed(2)} (booked at higher price: $${Number(bookedPriceInfo.price).toFixed(2)}).`;
+}
+
+function hasConcreteOneTimeV2Service(v2Extraction) {
+  if (!isV2Extraction(v2Extraction)) return false;
+  const sr = v2Extraction.service_request || {};
+  const specific = require('../utils/workable-lead-signal').concreteServiceText(sr.specific_service_name);
+  if (!specific || /^waves\s+assessment$/i.test(specific)) return false;
+  if (Array.isArray(sr.secondary_categories) && sr.secondary_categories.length > 0) return false;
+  if (Array.isArray(v2Extraction.property?.additional_properties) && v2Extraction.property.additional_properties.length > 0) return false;
+  const flags = Array.isArray(v2Extraction.triage_flags) ? v2Extraction.triage_flags : [];
+  return !flags.includes('ambiguous_pest_or_service');
+}
+
+function viewsForCommercialQuote(extracted, preAdoptionExtracted, v2Extraction, v1Retired) {
+  const views = [];
+  if (!v1Retired && preAdoptionExtracted) views.push(preAdoptionExtracted);
+  views.push(extracted || {});
+  const finalView = v2BookingServiceView(extracted || {}, v2Extraction);
+  if (finalView) views.push(finalView);
+  return views;
+}
+
 function commercialQuoteBookableFor({ extracted = {}, preAdoptionExtracted = null, transcription = '', services = null } = {}) {
-  return (quoted, v2Extraction = null) => {
+  return (quoted, v2Extraction = null, opts = {}) => {
     try {
-      if (isV1RetiredExtraction(extracted, preAdoptionExtracted)) return false;
+      const v1Retired = isV1RetiredExtraction(extracted, preAdoptionExtracted);
+      if (v1Retired && !hasConcreteOneTimeV2Service(v2Extraction)) return false;
       if (!Array.isArray(services) || !services.length) return false;
-      const views = [];
-      if (preAdoptionExtracted) views.push(preAdoptionExtracted);
-      views.push(extracted || {});
-      const finalView = v2BookingServiceView(extracted || {}, v2Extraction);
-      if (finalView) views.push(finalView);
+      const views = viewsForCommercialQuote(extracted, preAdoptionExtracted, v2Extraction, v1Retired);
       if (views.some((view) => hasCallReServiceIntent(view, v2Extraction))) return false;
-      // The approved booking re-asserts the owner's recurring-intent rule over the
-      // V2-merged service before it books (the singular-to-program override): judge
-      // each view as the booking will book it, so a one-time pick that becomes a
-      // quarterly program (which drops the quote) holds here (codex #5377 local r1 P1).
       const serviceNames = services.map((s) => s.name).filter(Boolean);
+      const commercialRangePrice = opts?.rangePrice || null;
       return views.map((view) => applyRecurringIntentDefault(view, transcription, serviceNames)).every((view) => {
         const coarse = resolveSchedulableCallService(view, { transcription });
         const row = resolveCallBookingCatalogService({
@@ -8651,7 +8685,8 @@ function commercialQuoteBookableFor({ extracted = {}, preAdoptionExtracted = nul
           services,
           coarseServiceLabel: coarse.ok ? coarse.service : null,
         });
-        return !!row && resolveCallBookingPrice({ quotedPrice: quoted, catalogRow: row, v2Extraction }).price === quoted;
+        return !!row
+          && resolveCallBookingPrice({ quotedPrice: quoted, catalogRow: row, v2Extraction, commercialRangePrice }).price === quoted;
       });
     } catch (_e) {
       return false;
@@ -14300,6 +14335,7 @@ const CallRecordingProcessor = {
     // do-not-contact beside it): that hold keeps the call's promises, label and one alert.
     let v2OutOfAreaOnlyHold = false;
     let v2ApprovedExtraction = null;
+    let v2CommercialRangePrice = null;
     // GATE_CALL_FLEX_TIME_AUTO_BOOK: deferred flex-time routing candidate + chosen dispatch slot.
     let v2FlexTimeCandidate = null;
     let flexBookedSlot = null;
@@ -15220,7 +15256,7 @@ const CallRecordingProcessor = {
               for (const f of routingResult.failedOpenFlags.filter((x) => !unneededCards.has(x))) {
                 try {
                   await db('triage_items')
-                    .insert(buildTriageItem({ callLogId: call.id, flag: f, extraction: v2Extraction, severity: 'advisory', addressValidation, onFileAddress }))
+                    .insert(buildTriageItem({ callLogId: call.id, flag: f, extraction: v2Extraction, severity: 'advisory', addressValidation, onFileAddress, ...commercialRangeCardExtra(f, routingResult) }))
                     .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
                 } catch (fe) {
                   logger.warn(`[call-proc-v2] fail-open advisory insert failed for ${maskSid(callSid)} (${f}): ${fe.message}`);
@@ -15262,14 +15298,13 @@ const CallRecordingProcessor = {
             // booking alike; codex #5377 r4 P1).
             const demoted = await demoteOpenTriageCards(
               db, call.id, routingResult.gateDemotedFlags, procToken,
-              (routingResult.gateDemotedFlags || []).map((f) => buildTriageItem({
-                callLogId: call.id, flag: f, extraction: v2Extraction, severity: 'advisory', addressValidation, onFileAddress,
-              })),
+              (routingResult.gateDemotedFlags || []).map((f) => buildTriageItem({ callLogId: call.id, flag: f, extraction: v2Extraction, severity: 'advisory', addressValidation, onFileAddress, ...commercialRangeCardExtra(f, routingResult) })),
             );
             if (demoted === null) return abandonToPeer('the unclear-service card demotion');
             v2ForceAssessmentService = routingResult.forceAssessmentService === true;
             v2UnclearServiceGateAdmitted = routingResult.unclearServiceGateAdmitted === true;
             v2ApprovedExtraction = v2Extraction;
+            v2CommercialRangePrice = routingResult.commercialRangePrice;
             v2UsesOnFileAddress = routingResult.usesOnFileAddress === true;
             if (v2UsesOnFileAddress) {
               v2OnFileAddressProofCustomerId = knownCaller?.id || null;
@@ -21156,11 +21191,7 @@ const CallRecordingProcessor = {
             const serviceType = callBookingCatalogRow?.name || serviceResolution.service;
             // Price: transcript-quoted (what the agent and caller agreed)
             // first, catalog list price fallback (one_time services only).
-            const priceInfo = resolveCallBookingPrice({
-              quotedPrice: bookingExtracted.quoted_price,
-              catalogRow: callBookingCatalogRow,
-              v2Extraction: v2ApprovedExtraction,
-            });
+            const priceInfo = resolveCallBookingPrice({ quotedPrice: bookingExtracted.quoted_price, catalogRow: callBookingCatalogRow, v2Extraction: v2ApprovedExtraction, commercialRangePrice: v2CommercialRangePrice });
             // GATE_CALL_AGREED_ONE_TIME_JOB (owner 2026-11-22, "make it an admin notification"): the
             // agreed-one-time-job hold changed this booking's service (a label
             // at adoption, a rewrite it held at a later pass, or the rule on the
@@ -23038,6 +23069,7 @@ const CallRecordingProcessor = {
                     streetLevelPending
                       ? 'Address from the web form; Google confirmed only the street, not the house number — CONFIRM the address with the customer before dispatch (pending review).'
                       : null,
+                    commercialRangeInternalNote(bookedPriceInfo),
                     (bookedPriceInfo.source === 'transcript'
                       && callBookingCatalogRow
                       && Number(callBookingCatalogRow.base_price) > 0

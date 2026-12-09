@@ -934,7 +934,6 @@ function newBookingContext({ v2, transcript, callStartedAt }) {
   const turns = parseTurns(transcript);
   if (!turns || new Set(turns.map((t) => t.agent)).size < 2) return fail('unparseable_transcript');
   const words = scheduling.agreed_slot_words;
-  if (typeof words?.hour !== 'string') return fail('agreed_slot_words_missing');
   const evidence = Array.isArray(v2.evidence) ? v2.evidence : [];
   const pinned = (fieldPath, speaker = null) => evidence.filter((e) => e?.field_path === fieldPath && typeof e.quote === 'string' && (!speaker || e.speaker === speaker));
   // Quotes pinned to a field that appear word for word in a turn of their
@@ -943,7 +942,7 @@ function newBookingContext({ v2, transcript, callStartedAt }) {
     .filter((e) => isPlain(turnsHolding(turns, e.quote, e.speaker), e.quote, fieldPath)).map((e) => e.quote);
   const ctx = {
     scheduling, words, started, turns, pinned, grounded, relative: scheduling.relative_date_used,
-    slot: { date: wall.slice(0, 10), hour24: Number(wall.slice(11, 13)) },
+    slot: { date: wall.slice(0, 10), hour24: Number(wall.slice(11, 13)), minute: Number(wall.slice(14, 16)) },
     commitments: grounded('/scheduling/agent_committed_booking', 'agent'),
     acceptPinned: pinned('/scheduling/caller_accepted_slot', 'caller'),
     relativeQuotes: [],
@@ -1105,16 +1104,53 @@ function groundAgentProposed(ctx) {
   return verified ? { ok: true, reason: 'agreement_grounded', mode: 'agent_proposed' } : fail('agent_proposal_not_confirmed');
 }
 
-function groundNewBookingAgreement(args = {}) {
-  const ctx = newBookingContext(args);
-  if (ctx.fail) return ctx.fail;
+function latestCommitTurnIndex(turns, commitments) {
+  const idxs = commitments.flatMap((q) => turnsHolding(turns, q, 'agent').map((t) => turns.indexOf(t)));
+  return idxs.length ? Math.max(...idxs) : -1;
+}
+
+// acceptedSlot (same contract as groundRescheduleAgreement, owner 2026-10-27 / #6437):
+// V2 extraction judges the whole-call agreement (caller_accepted_slot,
+// agent_committed_booking, definite_commitment, confirmed_start_at on the hour);
+// this code verifies only the pinned verbatim quotes in the right speaker's turns
+// (isPlain) and, when relative_date_used is true, that the resolved date matches
+// the relative words. Never parse free-form conversation turns with word lists.
+function groundAcceptedNewBooking(ctx) {
+  const fail = (reason) => ({ ok: false, reason, mode: null });
+  if (ctx.slot.minute !== 0) return fail('off_hour_slot');
+  if (!ctx.grounded('/scheduling/caller_accepted_slot', 'caller').length) return fail('caller_acceptance_ungrounded');
+  const commitTurnIndex = latestCommitTurnIndex(ctx.turns, ctx.commitments);
+  if (commitTurnIndex < 0) return fail('agent_commitment_ungrounded');
+  if (ctx.relative) {
+    if (typeof ctx.words?.hour !== 'string') return fail('agreed_slot_words_missing');
+    if (!wordsStateSlot(ctx.words, ctx.slot, ctx.started, null, true, ctx.relativeQuotes)) return fail('agreed_slot_words_mismatch');
+  }
+  return { ok: true, reason: 'accepted_slot_grounded', mode: 'accepted_slot', commitTurnIndex };
+}
+
+function groundWordAnchoredNewBooking(ctx, allowAgentProposed) {
+  if (typeof ctx.words?.hour !== 'string') return { ok: false, reason: 'agreed_slot_words_missing', mode: null };
   const commitsSlot = ctx.commitments.filter((q) => commitsToSlot(q, ctx.words, ctx.slot.hour24, ctx.turns, ctx.relative));
   if (commitsSlot.length) return groundStaffStated(ctx, commitsSlot);
   const callerProposed = groundCallerProposed(ctx);
-  // The agent-proposed shape is tried only when the caller opts in (the commercial
-  // assessment booking, GATE_CALL_COMMERCIAL_ASSESSMENT_BOOKING); every other
-  // caller reads exactly the two modes above.
-  return !callerProposed.ok && args.allowAgentProposed === true ? groundAgentProposed(ctx) : callerProposed;
+  if (callerProposed.ok || allowAgentProposed !== true) return callerProposed;
+  return groundAgentProposed(ctx);
+}
+
+function groundNewBookingAgreement(args = {}) {
+  const ctx = newBookingContext(args);
+  if (ctx.fail) return ctx.fail;
+  const commitTurnIndex = latestCommitTurnIndex(ctx.turns, ctx.commitments);
+  const anchored = groundWordAnchoredNewBooking(ctx, args.allowAgentProposed === true);
+  if (anchored.ok) {
+    if (args.acceptedSlot === true) {
+      if (ctx.slot.minute !== 0) return { ok: false, reason: 'off_hour_slot', mode: null };
+      if (commitTurnIndex < 0) return { ok: false, reason: 'agent_commitment_ungrounded', mode: null };
+    }
+    return { ...anchored, commitTurnIndex };
+  }
+  if (args.acceptedSlot === true) return groundAcceptedNewBooking(ctx);
+  return anchored;
 }
 
 // Spoken amounts in a transcript turn ("a hundred forty nine", "two hundred and
