@@ -879,9 +879,9 @@ const NO_SCREEN = Object.freeze({ knownCaller: false, allUnknownTrigger: false }
 function screenGateFlags() {
   const gates = require('../config/feature-gates');
   const screenOn = Boolean(gates.isEnabled('callPreconnectScreen'));
-  const trialOn = screenOn && typeof gates.callScreenAllUnknownLive === 'function' && gates.callScreenAllUnknownLive();
-  const smartOn = screenOn && typeof gates.callScreenSmartSignalsLive === 'function' && gates.callScreenSmartSignalsLive();
-  const voipLookupOn = smartOn && !trialOn && typeof gates.callScreenVoipLookupLive === 'function' && gates.callScreenVoipLookupLive();
+  const trialOn = screenOn && gates.callScreenAllUnknownLive();
+  const smartOn = screenOn && gates.callScreenSmartSignalsLive();
+  const voipLookupOn = smartOn && !trialOn && gates.callScreenVoipLookupLive();
   return { screenOn, trialOn, smartOn, voipLookupOn };
 }
 
