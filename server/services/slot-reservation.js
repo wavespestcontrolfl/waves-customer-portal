@@ -507,6 +507,16 @@ function cadenceCatalogKeyForProfile(primary, isOneTime) {
   return null;
 }
 
+function exactCatalogKeyForLookup(primary, isOneTime, engineKey, identityText) {
+  const cadenceKey = cadenceCatalogKeyForProfile(primary, isOneTime);
+  if (cadenceKey) return cadenceKey;
+  const isStinging = engineKey === 'stinging_insect' || engineKey === 'stinging_insect_v2';
+  if (isStinging && (/honey\s*bee/i.test(identityText) || String(primary?.species || '').toUpperCase() === 'HONEY_BEE')) {
+    return 'honey_bee_removal';
+  }
+  return null;
+}
+
 async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapacity = false, strictAllowanceRead = false, validateAllowance = false } = {}) {
   // CATALOG SERIALIZATION under capacity: a `services` table SHARE lock
   // (scheduling/catalog-lock.js), taken as the FIRST statement of the
@@ -598,7 +608,7 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
     return validatedLink(byKey);
   }
   const isOneTime = serviceProfile?.serviceMode === 'one_time';
-  const cadenceKey = cadenceCatalogKeyForProfile(primary, isOneTime);
+  const cadenceKey = exactCatalogKeyForLookup(primary, isOneTime, engineKey, commercialIdentity);
   // The four cadence-family category keys intentionally span MULTIPLE
   // catalog rows, so containment can never name one row for them. When no
   // exact cadence key resolves (off-catalog visit count, commercial,
@@ -607,8 +617,6 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
   // single admin-authored family mapping stamp every off-cadence accept
   // with that one row's identity (pre-push P1).
   if (!cadenceKey && CADENCE_FAMILY_KEYS.has(engineKey)) return null;
-  const isHoneyBeeLine = (engineKey === 'stinging_insect' || engineKey === 'stinging_insect_v2')
-    && (/honey\s*bee/i.test(commercialIdentity) || String(primary?.species || '').toUpperCase() === 'HONEY_BEE');
   let resolved = null;
   try {
     await conn.transaction(async (sp) => {
@@ -642,9 +650,11 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
         else if (cadenceRows.length > 1 && (strictAllowanceRead || validateAllowance)) throw capacityError('catalog_unavailable');
         return;
       }
-      const rows = isHoneyBeeLine
-        ? await sp('services').where({ service_key: 'honey_bee_removal', is_active: true }).limit(2).select(...catalogColumns)
-        : await sp('services').whereRaw('engine_keys @> ?::jsonb', [JSON.stringify([engineKey])]).andWhere({ is_active: true }).limit(2).select(...catalogColumns);
+      const rows = await sp('services')
+        .whereRaw('engine_keys @> ?::jsonb', [JSON.stringify([engineKey])])
+        .andWhere({ is_active: true })
+        .limit(2)
+        .select(...catalogColumns);
       if (rows.length === 1) {
         resolved = rows[0];
       } else if (rows.length > 1) {
