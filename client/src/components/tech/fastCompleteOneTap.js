@@ -10,10 +10,15 @@ export const EXTERIOR_ONLY_LANES = new Set(['mosquito', 'fire_ant']);
 
 const readAnswered = (read) => read.loaded === true && read.failed !== true && read.read !== false;
 
+function ratePayloadOf(resolved) {
+  const n = Number(resolved?.rate);
+  return n > 0 && resolved?.rateUnit ? { rate: n, rateUnit: resolved.rateUnit } : null;
+}
+
 export function oneTapVisitCompletionBody({
   form, rows, mode, lane, houseMix, perimeterFeet, trace, visitIdentity, tipsAvailable,
   customerText, promiseMarks, traceOnReport = true, visitPhotos,
-  recordedApplication, followsVisitMethod,
+  recordedApplication, followsVisitMethod, rowRate,
 }) {
   const active = rows.filter((row) => row.active);
   const rawNote = form.note.trim();
@@ -53,6 +58,10 @@ export function oneTapVisitCompletionBody({
         followsVisitMethod: followsVisitMethod(row),
         catalogMethod: row.catalogMethod,
         methodInput: row.methodInput || null,
+        ...(typeof rowRate === 'function' ? {
+          spotRate: ratePayloadOf(rowRate(row, 'spot_treatment')),
+          perimeterRate: ratePayloadOf(rowRate(row, 'perimeter_spray')),
+        } : {}),
       })),
     },
     ...(promiseMarks.length ? { promiseMarks } : {}),
@@ -74,7 +83,7 @@ export function buildVisitFooterConfig({
   ctx, mode, lane, draft, submission, holdInputs, generateMissing, asks, addonCheck,
   formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice,
   promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep,
-  reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod,
+  reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate,
 }) {
   const draftBusy = writing || preReading;
   if (!isOneTapVisitEligible({ ctx, mode, lane, draft, submission })) {
@@ -94,7 +103,7 @@ export function buildVisitFooterConfig({
       perimeterFeet: resolvedFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable,
       customerText: wrapUp.fields(reportCustomerText(isReservice)),
       promiseMarks, traceOnReport: ctx.traceOnReport, visitPhotos,
-      recordedApplication, followsVisitMethod,
+      recordedApplication, followsVisitMethod, rowRate,
     }),
     ...asks.field(),
     ...addonCheck.notDoneField(),

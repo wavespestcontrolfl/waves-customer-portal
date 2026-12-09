@@ -2302,7 +2302,7 @@ function ReportFlowForm({
     traceOnReport: ctx.traceOnReport,
     visitPhotos,
   }), ...asks.field(), ...addonCheck.notDoneField() });
-  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, holdInputs, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod });
+  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, holdInputs, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
   const completeHeld = { ...baseCompleteHeld, reason: addonCheck.holdReason(baseCompleteHeld.reason) };

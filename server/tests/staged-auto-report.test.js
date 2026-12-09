@@ -16,17 +16,20 @@ const {
   loadActiveStagedHoldsByServiceId,
 } = require('../services/staged-service-completion');
 
-function makeStagedKnex({ service, technician, existingRows = [] } = {}) {
+function makeStagedKnex({ service, technician, existingRows = [], profileRow = null, serviceCatalogRow = null } = {}) {
   const rows = existingRows.map((r) => ({ ...r }));
   let seq = 1;
   const knex = (table) => {
     const state = { whereObj: {}, whereInMap: {}, orderByArgs: null };
     const q = {
       where(arg1, arg2) {
-        if (typeof arg1 === 'object') Object.assign(state.whereObj, arg1);
+        if (typeof arg1 === 'function') arg1(q);
+        else if (typeof arg1 === 'object') Object.assign(state.whereObj, arg1);
         else state.whereObj[arg1] = arg2;
         return q;
       },
+      orWhere() { return q; },
+      whereRaw() { return q; },
       whereIn(col, vals) {
         state.whereInMap[col] = vals;
         return q;
@@ -46,6 +49,12 @@ function makeStagedKnex({ service, technician, existingRows = [] } = {}) {
         }
         if (table === 'technicians') {
           return Promise.resolve(technician ? { ...technician } : null);
+        }
+        if (table === 'services') {
+          return Promise.resolve(serviceCatalogRow ? { ...serviceCatalogRow } : null);
+        }
+        if (table === 'service_completion_profiles') {
+          return Promise.resolve(profileRow ? { ...profileRow } : null);
         }
         if (table === 'service_completion_attempts') return Promise.resolve(null);
         if (table === 'staged_service_completions') {
@@ -92,6 +101,7 @@ function makeStagedKnex({ service, technician, existingRows = [] } = {}) {
     return q;
   };
   knex.transaction = async (fn) => fn(knex);
+  knex.schema = { hasTable: async () => true };
   knex._rows = rows;
   return knex;
 }
@@ -113,6 +123,7 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
   const prevOneTap = process.env.GATE_FAST_COMPLETE_ONE_TAP_SEND;
   const prevOwnNote = process.env.GATE_REPORT_OWN_NOTE;
   const prevWriterRules = process.env.GATE_REPORT_WRITER_RULES;
+  const prevLaneVoice = process.env.GATE_LANE_VOICE_FILL;
 
   afterEach(() => {
     if (prevUndo === undefined) delete process.env.GATE_FAST_COMPLETE_UNDO_SEND;
@@ -123,6 +134,8 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
     else process.env.GATE_REPORT_OWN_NOTE = prevOwnNote;
     if (prevWriterRules === undefined) delete process.env.GATE_REPORT_WRITER_RULES;
     else process.env.GATE_REPORT_WRITER_RULES = prevWriterRules;
+    if (prevLaneVoice === undefined) delete process.env.GATE_LANE_VOICE_FILL;
+    else process.env.GATE_LANE_VOICE_FILL = prevLaneVoice;
   });
 
   test('enforces Matt 30-day preview guard in both undoSendContextField and stageServiceCompletion', async () => {
@@ -255,7 +268,11 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
         },
       };
     });
-    const commitFn = jest.fn(async () => ({ status: 200, body: { success: true, serviceRecordId: 'rec-4' } }));
+    let payloadDuringCommit = null;
+    const commitFn = jest.fn(async () => {
+      payloadDuringCommit = JSON.parse(knex._rows[0].payload_json);
+      return { status: 200, body: { success: true, serviceRecordId: 'rec-4' } };
+    });
 
     const flushed = await flushStagedCompletion({
       knex,
@@ -273,31 +290,79 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
     expect(passedBody.autoReportContext).toBeUndefined();
     expect(passedBody.areasServiced).toEqual(['Exterior']);
     expect(passedBody.technicianNotes).toContain('WHAT WE FOUND');
+    // P0 #2: Prepared body is frozen in payload_json under the committing lease BEFORE commitFn runs,
+    // so any recovery/retry reuses the exact same request hash without regenerating report text.
+    expect(payloadDuringCommit.body.autoGenerateReport).toBeUndefined();
+    expect(payloadDuringCommit.body.technicianNotes).toBe(passedBody.technicianNotes);
   });
 
-  test('prepareStagedAutoReport skips AI writer on empty or under-8-word notes and uses clean factual summary', async () => {
+  test('server derives one-tap eligibility from locked service row (blocks spoofed omitted mode on interior/lawn visits)', async () => {
+    process.env.GATE_FAST_COMPLETE_UNDO_SEND = 'true';
+    process.env.GATE_FAST_COMPLETE_ONE_TAP_SEND = 'true';
+
+    // Bed bug service with client omitting mode/lane MUST still be rejected by server profile check.
+    const bedBugSvc = { id: 'svc-bb', status: 'on_site', technician_id: 'tech-admin', service_type: 'Bed Bug Treatment' };
+    const bbRes = await stageServiceCompletion({
+      knex: makeStagedKnex({ service: bedBugSvc }),
+      scheduledServiceId: 'svc-bb',
+      actor: { techRole: 'admin', technicianId: 'tech-admin' },
+      body: { visitOutcome: 'completed', autoGenerateReport: true, autoReportContext: { rawNote: 'Treated bedroom.' } },
+    });
+    expect(bbRes.status).toBe(400);
+    expect(bbRes.body.code).toBe('one_tap_unsupported_mode');
+
+    // Typed Termite Bait Station profile with client omitting mode/lane MUST be rejected by server profile check.
+    const termiteSvc = { id: 'svc-term', status: 'on_site', technician_id: 'tech-admin', service_type: 'Termite Monitoring', service_key_snapshot: 'termite_bait_monitoring' };
+    const termRes = await stageServiceCompletion({
+      knex: makeStagedKnex({
+        service: termiteSvc,
+        serviceCatalogRow: { id: 'cat-term', service_key: 'termite_bait_monitoring', name: 'Termite Monitoring' },
+        profileRow: { service_key: 'termite_bait_monitoring', completion_mode: 'service_report', project_type: 'termite_bait_station', active: true },
+      }),
+      scheduledServiceId: 'svc-term',
+      actor: { techRole: 'admin', technicianId: 'tech-admin' },
+      body: { visitOutcome: 'completed', autoGenerateReport: true, autoReportContext: { rawNote: 'Checked stations.' } },
+    });
+    expect(termRes.status).toBe(400);
+    expect(termRes.body.code).toBe('one_tap_unsupported_mode');
+
+    // Lawn visit with autoGenerateReport MUST also be rejected.
+    const lawnSvc = { id: 'svc-lawn', status: 'on_site', technician_id: 'tech-admin', service_type: 'Lawn Fertilization Service' };
+    const lawnRes = await stageServiceCompletion({
+      knex: makeStagedKnex({ service: lawnSvc }),
+      scheduledServiceId: 'svc-lawn',
+      actor: { techRole: 'admin', technicianId: 'tech-admin' },
+      body: { visitOutcome: 'completed', autoGenerateReport: true, autoReportContext: { rawNote: 'Applied lawn fertilizer.' } },
+    });
+    expect(lawnRes.status).toBe(400);
+    expect(lawnRes.body.code).toBe('one_tap_unsupported_mode');
+  });
+
+  test('prepareStagedAutoReport skips AI writer on empty or under-8-word notes, resolves method rate, keeps multi-area at visit level, and screens fallback', async () => {
     process.env.GATE_REPORT_OWN_NOTE = 'false';
     process.env.GATE_REPORT_WRITER_RULES = 'true';
     const svc = {
       id: 'svc-5',
       customer_id: 'cust-5',
       service_type: 'Quarterly Pest Control Service',
-      scheduled_date: '2026-12-08',
+      scheduled_date: new Date('2026-12-08T00:00:00.000Z'),
       technician_id: 'tech-admin',
-      customer_name: 'Pat Homeowner',
+      first_name: 'Pat',
+      last_name: 'Homeowner',
       technician_name: 'Adam',
     };
     const knex = makeStagedKnex({ service: svc });
     const generateReportFn = jest.fn();
     const readVoiceFactsFn = jest.fn(async () => ({
       status: 'read',
-      areas: ['Exterior'],
+      areas: ['Exterior', 'Garage'],
       pests: ['Ants'],
       spray: 'perimeter',
       noSpray: false,
       sweptEaves: false,
     }));
     const buildDeterministicFn = jest.fn(() => 'WHAT WE DID\n\nRecorded completed work: Perimeter barrier completed.\n\nWHAT WE FOUND\n\nNo separate technician finding was supplied with the structured details used for this fallback.');
+    const screenFallbackFn = jest.fn(async () => true);
 
     expect(countNoteWords('Sprayed outside perimeter')).toBe(3);
     const res = await prepareStagedAutoReport({
@@ -306,41 +371,58 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
       actor: { techRole: 'admin', technicianId: 'tech-admin' },
       body: {
         visitOutcome: 'completed',
-        products: [{ productId: 'p1', totalAmount: 1.6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' }],
+        products: [{ productId: 'p1', totalAmount: 1.6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment', rate: 0.2, rateUnit: 'fl_oz/gal' }],
         autoGenerateReport: true,
         autoReportContext: {
           rawNote: 'Sprayed outside perimeter',
           mode: null,
           houseMix: true,
           perimeterFeet: 180,
-          productMeta: [{ productId: 'p1', name: 'Taurus SC', followsVisitMethod: true, catalogMethod: 'spot_treatment', methodInput: null }],
+          productMeta: [{
+            productId: 'p1',
+            name: 'Taurus SC',
+            followsVisitMethod: true,
+            catalogMethod: 'spot_treatment',
+            methodInput: null,
+            spotRate: { rate: 0.2, rateUnit: 'fl_oz/gal' },
+            perimeterRate: { rate: 0.4, rateUnit: 'fl_oz/gal' },
+          }],
         },
       },
       readVoiceFactsFn,
       generateReportFn,
       buildDeterministicFn,
+      screenFallbackFn,
     });
 
     expect(res.ok).toBe(true);
     expect(generateReportFn).not.toHaveBeenCalled();
     expect(buildDeterministicFn).toHaveBeenCalledTimes(1);
+    expect(screenFallbackFn).toHaveBeenCalledTimes(1);
     expect(res.body.autoGenerateReport).toBeUndefined();
-    expect(res.body.areasServiced).toEqual(['Exterior']);
+    expect(res.body.areasServiced).toEqual(['Exterior', 'Garage']);
+    // Multi-area evidence stays at visit level, never copied onto individual products.
+    expect(res.body.products[0].applicationArea).toBeUndefined();
     expect(res.body.products[0].applicationMethod).toBe('perimeter_spray');
+    // Method-matched rate resolved from perimeterRate instead of keeping spotRate.
+    expect(res.body.products[0].rate).toBe(0.4);
+    expect(res.body.products[0].rateUnit).toBe('fl_oz/gal');
     expect(res.body.products[0].areaValue).toBe(180);
     expect(res.body.technicianNotes).toContain('WHAT WE DID');
     expect(res.body.reportDraftBase).toBe(res.body.technicianNotes);
   });
 
-  test('prepareStagedAutoReport runs full AI writer for >=8-word notes and falls back cleanly on 503', async () => {
+  test('prepareStagedAutoReport honors GATE_LANE_VOICE_FILL, preserves calendar day & customer full name, and preserves 503 safety refusals', async () => {
     process.env.GATE_REPORT_OWN_NOTE = 'false';
+    process.env.GATE_LANE_VOICE_FILL = 'true';
     const svc = {
       id: 'svc-6',
       customer_id: 'cust-6',
       service_type: 'Monthly Mosquito Control Service',
-      scheduled_date: '2026-12-08',
+      scheduled_date: new Date('2026-12-08T00:00:00.000Z'),
       technician_id: 'tech-admin',
-      customer_name: 'Pat Homeowner',
+      first_name: 'Pat',
+      last_name: 'Homeowner',
       technician_name: 'Adam',
     };
     const knex = makeStagedKnex({ service: svc });
@@ -352,6 +434,9 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
 
     const aiReport = 'WHAT WE FOUND\n\nLight mosquito activity around shady shrubs.\n\nWHAT WE DID AND WHY\n\nWe misted the shady foliage around the yard.\n\nWHAT TO EXPECT\n\nActivity eases within a few days.\n\nWHAT\'S NEXT\n\nIf bites pick up, text or call us.';
     const okHandler = jest.fn((req, res) => {
+      expect(req.body.customerName).toBe('Pat Homeowner');
+      // UTC midnight date-only MUST stay 2026-12-08 (never shifted to 2026-12-07 in ET).
+      expect(req.body.serviceDate).toBe('2026-12-08');
       expect(req.body.serviceNotes).toContain('shady shrubs');
       expect(req.body.includeCustomerComms).toBe(true);
       res.status(200).json({ report: aiReport });
@@ -376,14 +461,15 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
       generateReportFn: okHandler,
     });
     expect(okRes.ok).toBe(true);
+    expect(readLaneFactsFn).toHaveBeenCalledTimes(1);
     expect(okHandler).toHaveBeenCalledTimes(1);
     expect(okRes.body.technicianNotes).toBe(aiReport);
     expect(okRes.body.structuredObservations).toEqual(['Light mosquito activity']);
 
-    // When AI handler returns 503, falls back cleanly to deterministic factual copy instead of stalling.
-    const errHandler = jest.fn((_req, res) => res.status(503).json({ error: 'Unavailable' }));
-    const buildDeterministicFn = jest.fn(() => 'WHAT WE DID\n\nRecorded completed work: Mosquito barrier service completed.\n\nWHAT WE FOUND\n\nLight mosquito activity.');
-    const fallbackRes = await prepareStagedAutoReport({
+    // When GATE_LANE_VOICE_FILL is off, paid lane-facts extractor MUST NOT be called.
+    process.env.GATE_LANE_VOICE_FILL = 'false';
+    const skippedLaneFn = jest.fn();
+    const offRes = await prepareStagedAutoReport({
       knex,
       scheduledServiceId: 'svc-6',
       actor: { techRole: 'admin', technicianId: 'tech-admin' },
@@ -398,13 +484,38 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
           productMeta: [{ productId: 'p2', name: 'Demand CS', followsVisitMethod: false }],
         },
       },
-      readLaneFactsFn,
+      readLaneFactsFn: skippedLaneFn,
+      generateReportFn: okHandler,
+    });
+    expect(offRes.ok).toBe(true);
+    expect(skippedLaneFn).not.toHaveBeenCalled();
+
+    // When /generate-report returns 503 (wording screen failure / outage), fail closed instead of bypassing screens.
+    const errHandler = jest.fn((_req, res) => res.status(503).json({ error: 'The AI drafts did not pass wording checks.' }));
+    const buildDeterministicFn = jest.fn();
+    const refusedRes = await prepareStagedAutoReport({
+      knex,
+      scheduledServiceId: 'svc-6',
+      actor: { techRole: 'admin', technicianId: 'tech-admin' },
+      body: {
+        visitOutcome: 'completed',
+        products: [{ productId: 'p2', totalAmount: 2, amountUnit: 'fl_oz', applicationMethod: 'fog_ulv' }],
+        autoGenerateReport: true,
+        autoReportContext: {
+          rawNote: 'Misted shady shrubs along the back fence and under the patio deck for mosquitoes.',
+          mode: 'lane',
+          lane: 'mosquito',
+          productMeta: [{ productId: 'p2', name: 'Demand CS', followsVisitMethod: false }],
+        },
+      },
+      readLaneFactsFn: skippedLaneFn,
       generateReportFn: errHandler,
       buildDeterministicFn,
     });
-    expect(fallbackRes.ok).toBe(true);
-    expect(buildDeterministicFn).toHaveBeenCalledTimes(1);
-    expect(fallbackRes.body.technicianNotes).toContain('Mosquito barrier service');
+    expect(refusedRes.ok).toBe(false);
+    expect(refusedRes.status).toBe(503);
+    expect(refusedRes.code).toBe('auto_report_unavailable');
+    expect(buildDeterministicFn).not.toHaveBeenCalled();
   });
 
   test('loadActiveStagedHoldsByServiceId returns only active pending/committing/failed summaries', async () => {

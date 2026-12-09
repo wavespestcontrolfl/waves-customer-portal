@@ -9,20 +9,21 @@
 // spends zero AI tokens and sends zero SMS/Stripe charges.
 //
 // Reuses the canonical voice-facts, lane-facts, report-own-note-writer, and
-// POST /admin/schedule/generate-report handlers with zero duplicated prompts.
+// POST /admin/schedule/generate-report handlers and wording screens with zero
+// duplicated prompts.
 const db = require('../models/db');
 const logger = require('./logger');
 const { readVoiceFacts } = require('./visit-voice-facts');
 const { readLaneFacts } = require('./visit-lane-facts');
 const { cleanReportNote } = require('./service-report/report-own-note-writer');
 const { buildReportCopyContext } = require('./service-report/report-copy-context');
-const { lowercaseGermanRoach } = require('./service-report/report-writer-rules');
-const { etDateString } = require('../utils/datetime-et');
+const { lowercaseGermanRoach, writerRulesRejection } = require('./service-report/report-writer-rules');
+const CompletionRecap = require('./completion-recap');
+const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 
 const EXTERIOR_ONLY_AUTO_LANES = new Set(['mosquito', 'fire_ant']);
 const MIN_AI_REPORT_WORDS = 8;
 const SWEEP_ACTION_LABEL = 'Swept accessible eaves/webs';
-const LAST_RESORT_SUMMARY = 'WHAT WE DID\n\nRecorded completed work: Completed the scheduled service visit.\n\nWHAT WE FOUND\n\nNo separate technician finding was supplied with the structured details used for this fallback.';
 
 function countNoteWords(note) {
   return String(note || '').trim().split(/\s+/).filter(Boolean).length;
@@ -33,10 +34,24 @@ function isAutoReportModeAllowed(mode, lane) {
   return mode === 'lane' && EXTERIOR_ONLY_AUTO_LANES.has(String(lane || '').trim());
 }
 
+function applyResolvedMethodRate(next, meta, sprayMethod) {
+  const hasMethodRates = meta && (Object.prototype.hasOwnProperty.call(meta, 'spotRate') || Object.prototype.hasOwnProperty.call(meta, 'perimeterRate'));
+  if (!hasMethodRates) return;
+  const chosen = sprayMethod === 'perimeter_spray' ? meta.perimeterRate : meta.spotRate;
+  if (chosen && Number(chosen.rate) > 0 && chosen.rateUnit) {
+    next.rate = Number(chosen.rate);
+    next.rateUnit = chosen.rateUnit;
+  } else {
+    delete next.rate;
+    delete next.rateUnit;
+  }
+}
+
 function patchVoiceProductRow(row, { meta, sprayMethod, perimeterFeet, pests, applicationArea }) {
   const next = { ...row };
   if (meta && meta.followsVisitMethod && !meta.methodInput) {
     next.applicationMethod = sprayMethod;
+    applyResolvedMethodRate(next, meta, sprayMethod);
   }
   if (next.applicationMethod === 'perimeter_spray') {
     if (perimeterFeet) {
@@ -66,7 +81,9 @@ function applyVoiceFactsToBody(baseBody, autoCtx, facts) {
   const sprayMethod = src.spray === 'perimeter' ? 'perimeter_spray' : 'spot_treatment';
   const metaById = new Map(asList(ctx.productMeta).map((m) => [String(m.productId), m]));
   const perimeterFeet = Number(ctx.perimeterFeet) > 0 ? Number(ctx.perimeterFeet) : null;
-  const applicationArea = areas.join(', ');
+  // Multi-area evidence stays at the visit level (areasServiced), matching
+  // recordedApplication in FastCompleteSheet.jsx (product area only when 1 area).
+  const applicationArea = areas.length === 1 ? areas[0] : '';
   const products = asList(baseBody.products).map((row) => patchVoiceProductRow(row, {
     meta: metaById.get(String(row.productId)),
     sprayMethod,
@@ -85,14 +102,13 @@ function applyVoiceFactsToBody(baseBody, autoCtx, facts) {
 
 function applyLaneFactsToBody(baseBody, facts) {
   const src = facts || {};
-  const rawAreas = Array.isArray(src.areas) ? src.areas : [];
-  const rawFindings = Array.isArray(src.findings) ? src.findings : [];
+  const rawAreas = asList(src.areas);
+  const rawFindings = asList(src.findings);
   const areas = rawAreas.map((a) => (typeof a === 'string' ? a : (a && (a.area || a.label)) || '')).filter(Boolean);
   const observations = rawFindings.map((f) => (typeof f === 'string' ? f : (f && f.value) || '')).filter(Boolean);
-  const applicationArea = areas.join(', ');
-  const rawProducts = Array.isArray(baseBody.products) ? baseBody.products : [];
-  const products = rawProducts.map((row) => (applicationArea && !row.applicationArea ? { ...row, applicationArea } : row));
-  const fallbackAreas = Array.isArray(baseBody.areasServiced) ? baseBody.areasServiced : [];
+  const applicationArea = areas.length === 1 ? areas[0] : '';
+  const products = asList(baseBody.products).map((row) => (applicationArea && !row.applicationArea ? { ...row, applicationArea } : row));
+  const fallbackAreas = asList(baseBody.areasServiced);
   const nextBody = {
     ...baseBody,
     products,
@@ -124,16 +140,19 @@ async function invokeGenerateReportHandler(reqLike, handlerFn = null) {
   });
 }
 
+function visitServiceDate(svc) {
+  return dateOnlyString(svc && svc.scheduled_date) || etDateString(new Date());
+}
+
 async function loadDeterministicApps({ svc, products, serviceType, writerRulesOn }) {
   try {
-    const serviceDate = svc.scheduled_date ? etDateString(new Date(svc.scheduled_date)) : etDateString(new Date());
     const ctx = await buildReportCopyContext({
       customerId: svc.customer_id || null,
       scheduledServiceId: svc.id || null,
       serviceType,
       serviceLine: null,
       products,
-      serviceDate,
+      serviceDate: visitServiceDate(svc),
       writerRules: writerRulesOn,
     });
     const list = Array.isArray(ctx && ctx.deterministicApplications) ? ctx.deterministicApplications : [];
@@ -144,18 +163,33 @@ async function loadDeterministicApps({ svc, products, serviceType, writerRulesOn
   }
 }
 
-async function buildSafeDeterministicSummary({
-  svc, nextBody, areas, actions, observations, buildDeterministicFn = null,
+async function screenDeterministicCopy({ text, products, writerRulesOn, knex, screenFallbackFn = null }) {
+  if (!text) return false;
+  if (typeof screenFallbackFn === 'function') {
+    return Boolean(await screenFallbackFn({ text, products, writerRulesOn }));
+  }
+  const screenTradeNames = await CompletionRecap.buildReportTradeNameScreen({
+    products,
+    db: knex,
+    wholeCatalog: writerRulesOn,
+  });
+  if (screenTradeNames(text)) return false;
+  if (writerRulesOn && writerRulesRejection(text, {})) return false;
+  return true;
+}
+
+async function buildScreenedDeterministicSummary({
+  knex, svc, nextBody, areas, actions, observations, buildDeterministicFn = null, screenFallbackFn = null,
 }) {
   const buildDeterministic = buildDeterministicFn
     || (require('../routes/admin-schedule')._test && require('../routes/admin-schedule')._test.buildDeterministicReportCopy);
   const serviceType = svc.service_type || 'Pest Control Service';
   const writerRulesOn = require('../config/feature-gates').reportWriterRulesLive();
-  const products = Array.isArray(nextBody.products) ? nextBody.products : [];
+  const products = asList(nextBody.products);
   const appRecords = await loadDeterministicApps({ svc, products, serviceType, writerRulesOn });
   const safeActions = actions.length || appRecords.length ? actions : ['Completed the scheduled service visit'];
-  if (typeof buildDeterministic !== 'function') return LAST_RESORT_SUMMARY;
-  const report = buildDeterministic({
+  if (typeof buildDeterministic !== 'function') return { ok: false, reason: 'fallback_builder_unavailable' };
+  const raw = buildDeterministic({
     serviceType,
     areas,
     actions: safeActions,
@@ -163,34 +197,43 @@ async function buildSafeDeterministicSummary({
     recommendations: [],
     applicationRecords: appRecords,
   });
-  return report ? lowercaseGermanRoach(report) : LAST_RESORT_SUMMARY;
+  const text = raw ? lowercaseGermanRoach(raw) : '';
+  try {
+    const passed = await screenDeterministicCopy({ text, products, writerRulesOn, knex, screenFallbackFn });
+    return passed ? { ok: true, text } : { ok: false, reason: 'screen_rejected' };
+  } catch (err) {
+    logger.warn(`[staged-auto-report] fallback screen failed: ${(err && err.message) || err}`);
+    return { ok: false, reason: 'screen_unavailable' };
+  }
 }
 
 async function loadVisitSnapshot(knex, scheduledServiceId) {
-  return knex('scheduled_services as ss')
+  const row = await knex('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
     .leftJoin('technicians as t', 't.id', 'ss.technician_id')
     .where('ss.id', scheduledServiceId)
     .first(
       'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.scheduled_date', 'ss.technician_id',
-      'c.name as customer_name', 't.name as technician_name',
+      'c.first_name', 'c.last_name', 't.name as technician_name',
     );
+  if (!row) return null;
+  const fullName = row.customer_name || [row.first_name, row.last_name].filter(Boolean).join(' ').trim();
+  return { ...row, customer_name: fullName || null };
 }
 
 function buildWriterPayload({ svc, nextBody, autoCtx, rawNote, areas, actions, observations }) {
   const ctx = autoCtx || {};
-  const productMeta = Array.isArray(ctx.productMeta) ? ctx.productMeta : [];
+  const productMeta = asList(ctx.productMeta);
   const nameById = new Map(productMeta.map((m) => [String(m.productId), m.name]));
-  const rawProducts = Array.isArray(nextBody.products) ? nextBody.products : [];
-  const products = rawProducts.map((p) => ({ ...p, name: nameById.get(String(p.productId)) || p.name || '' }));
-  const photoCaptions = Array.isArray(ctx.photoCaptions) ? ctx.photoCaptions : [];
-  const promiseMarks = Array.isArray(nextBody.promiseMarks) ? nextBody.promiseMarks : [];
+  const products = asList(nextBody.products).map((p) => ({ ...p, name: nameById.get(String(p.productId)) || p.name || '' }));
+  const photoCaptions = asList(ctx.photoCaptions);
+  const promiseMarks = asList(nextBody.promiseMarks);
   return {
     scheduledServiceId: svc.id,
     customerName: svc.customer_name || undefined,
     serviceType: svc.service_type || undefined,
     technicianName: svc.technician_name || undefined,
-    serviceDate: svc.scheduled_date ? etDateString(new Date(svc.scheduled_date)) : etDateString(new Date()),
+    serviceDate: visitServiceDate(svc),
     serviceNotes: rawNote,
     productsApplied: products.map((p) => p.name).filter(Boolean).join(', '),
     products,
@@ -210,13 +253,16 @@ async function extractFactsForAutoReport({ cleanBase, autoCtx, rawNote, readVoic
   if (!rawNote) {
     return {
       nextBody: cleanBase,
-      areas: Array.isArray(cleanBase.areasServiced) ? cleanBase.areasServiced : [],
+      areas: asList(cleanBase.areasServiced),
       actions: [],
-      observations: Array.isArray(cleanBase.structuredObservations) ? cleanBase.structuredObservations : [],
+      observations: asList(cleanBase.structuredObservations),
     };
   }
   if (autoCtx.mode === 'lane') {
-    const heard = await readLaneFactsFn({ note: rawNote, laneKey: autoCtx.lane }).catch(() => null);
+    const laneVoiceOn = require('../config/feature-gates').laneVoiceFillLive();
+    const heard = laneVoiceOn
+      ? await readLaneFactsFn({ note: rawNote, laneKey: autoCtx.lane }).catch(() => null)
+      : null;
     return applyLaneFactsToBody(cleanBase, heard);
   }
   const heard = await readVoiceFactsFn(rawNote).catch(() => null);
@@ -234,13 +280,18 @@ async function tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas,
   };
   const res = await invokeGenerateReportHandler(reqLike, generateReportFn);
   const text = typeof res?.body?.report === 'string' ? res.body.report.trim() : '';
-  if (res?.status >= 200 && res.status < 300 && text) return text;
-  logger.warn(`[staged-auto-report] AI writer unavailable (${res?.status || 'err'}) for ${svc.id}; using deterministic summary`);
-  return null;
+  if (res?.status >= 200 && res.status < 300 && text) return { ok: true, text };
+  logger.warn(`[staged-auto-report] AI writer refused or unavailable (${res?.status || 'err'}) for ${svc.id}`);
+  return {
+    ok: false,
+    status: res?.status || 503,
+    error: res?.body?.error || 'Could not generate a compliant service report for this visit.',
+    code: 'auto_report_unavailable',
+  };
 }
 
 async function generateAutoReportBody({
-  knex, svc, actor, autoCtx, rawNote, extracted, cleanNoteFn, generateReportFn, buildDeterministicFn,
+  knex, svc, actor, autoCtx, rawNote, extracted, cleanNoteFn, generateReportFn, buildDeterministicFn, screenFallbackFn,
 }) {
   const { nextBody, areas, actions, observations } = extracted;
   const hasFullNote = countNoteWords(rawNote) >= MIN_AI_REPORT_WORDS;
@@ -254,24 +305,32 @@ async function generateAutoReportBody({
       db: knex,
       customerId: svc.customer_id,
     });
-    return { ...nextBody, technicianNotes: rawNote, reportNote: { source: cleaned.source, text: cleaned.text } };
+    return { ok: true, body: { ...nextBody, technicianNotes: rawNote, reportNote: { source: cleaned.source, text: cleaned.text } } };
   }
 
+  // Full note: delegate to canonical /generate-report (which already owns its AI
+  // call, wording screens, and screened deterministic fallback). Never bypass its
+  // 503 safety refusal with unscreened prose.
   if (hasFullNote) {
-    const reportText = await tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas, actions, observations, generateReportFn });
-    if (reportText) return { ...nextBody, technicianNotes: reportText, reportDraftBase: reportText };
+    const draft = await tryAiWriterDraft({ svc, actor, nextBody, autoCtx, rawNote, areas, actions, observations, generateReportFn });
+    if (!draft.ok) return draft;
+    return { ok: true, body: { ...nextBody, technicianNotes: draft.text, reportDraftBase: draft.text } };
   }
 
-  const fallbackText = await buildSafeDeterministicSummary({
-    svc, nextBody, areas, actions, observations, buildDeterministicFn,
+  const screened = await buildScreenedDeterministicSummary({
+    knex, svc, nextBody, areas, actions, observations, buildDeterministicFn, screenFallbackFn,
   });
-  return { ...nextBody, technicianNotes: fallbackText, reportDraftBase: fallbackText };
+  if (!screened.ok) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Report wording checks could not verify this summary. Review and retry.',
+      code: 'auto_report_screen_failed',
+    };
+  }
+  return { ok: true, body: { ...nextBody, technicianNotes: screened.text, reportDraftBase: screened.text } };
 }
 
-/**
- * Prepares a staged completion body that requested commit-time auto report generation.
- * Strips internal autoGenerateReport / autoReportContext keys before returning.
- */
 const DEFAULT_PREPARE_DEPS = {
   knex: db,
   actor: {},
@@ -280,6 +339,7 @@ const DEFAULT_PREPARE_DEPS = {
   cleanNoteFn: cleanReportNote,
   generateReportFn: null,
   buildDeterministicFn: null,
+  screenFallbackFn: null,
 };
 
 async function prepareStagedAutoReport(opts) {
@@ -295,8 +355,7 @@ async function prepareStagedAutoReport(opts) {
 
   const rawNote = String(autoCtx.rawNote ?? cleanBase.technicianNotes ?? '').trim();
   const extracted = await extractFactsForAutoReport({ cleanBase, autoCtx, rawNote, ...cfg });
-  const finalBody = await generateAutoReportBody({ svc, autoCtx, rawNote, extracted, ...cfg });
-  return { ok: true, body: finalBody };
+  return generateAutoReportBody({ svc, autoCtx, rawNote, extracted, ...cfg });
 }
 
 module.exports = {

@@ -420,24 +420,25 @@ async function runStageInsideTransaction({ trx, scheduledServiceId, actor, servi
   }
   const svc = await trx('scheduled_services')
     .where({ id: scheduledServiceId })
-    .first('id', 'status', 'technician_id', 'service_type');
+    .first('id', 'status', 'technician_id', 'service_type', 'service_id', 'service_key_snapshot', 'is_recurring');
   if (!svc) {
     return { status: 404, body: { error: 'Service not found', code: 'not_found' } };
   }
   if (!actorAssignedToService(actor, svc)) {
     return { status: 403, body: { error: 'Not assigned to this service', code: 'service_not_assigned' } };
   }
-  const oneTapRefusal = await validateOneTapAutoReportRequest({
-    trx, actor, body, now, resolveTechForPreviewGuard, isTechnicianInPreviewGuard,
+  const oneTapCheck = await validateOneTapAutoReportRequest({
+    trx, svc, actor, body, now, resolveTechForPreviewGuard, isTechnicianInPreviewGuard,
   });
-  if (oneTapRefusal) return oneTapRefusal;
-  const keyInfo = normalizeStageIdempotencyKey(idempotencyKey, body);
+  if (oneTapCheck.refusal) return oneTapCheck.refusal;
+  const effectiveBody = oneTapCheck.body;
+  const keyInfo = normalizeStageIdempotencyKey(idempotencyKey, effectiveBody);
   const replay = keyInfo.explicit
     ? await replayExistingByKey({
       knex: trx,
       scheduledServiceId,
       idempotencyKey: keyInfo.key,
-      body,
+      body: effectiveBody,
     })
     : null;
   if (replay) return replay;
@@ -452,9 +453,9 @@ async function runStageInsideTransaction({ trx, scheduledServiceId, actor, servi
   if (liveAttemptRes?.result) return liveAttemptRes.result;
 
   const insertRow = buildStagedInsertRow({
-    scheduledServiceId, svc, actor, serviceLine, body, effectiveIdemKey: keyInfo.key, now,
+    scheduledServiceId, svc, actor, serviceLine, body: effectiveBody, effectiveIdemKey: keyInfo.key, now,
   });
-  return insertOrHandleStageConflict({ trx, scheduledServiceId, insertRow, keyInfo, body });
+  return insertOrHandleStageConflict({ trx, scheduledServiceId, insertRow, keyInfo, body: effectiveBody });
 }
 
 async function runStageWithRetry(knex, work) {
@@ -880,7 +881,7 @@ async function commitClaimedRow({
   const payload = parseJsonObject(row.payload_json);
   try {
     const actor = await buildActorForCommit(knex, payload.actor || {});
-    const resolved = await resolveCommitBody({ knex, row, actor, rawBody: payload.body, prepareAutoReportFn });
+    const resolved = await resolveCommitBody({ knex, row, payload, actor, nowDate, prepareAutoReportFn });
     const result = resolved.ok
       ? await commitFn({
         serviceId: row.scheduled_service_id,

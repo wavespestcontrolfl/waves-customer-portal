@@ -8,6 +8,7 @@ import {
   findDrivewayProgress,
   findEarlierIncompleteStop,
   useBackgroundStagedHolds,
+  useDrivewaySheetBridge,
 } from './sameDrivewayFlow';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
 import { DrivewayProgressStrip, StagedSheetBody, UndoSendCountdownBar } from '../../components/tech/FastCompleteSpeedParts';
@@ -198,6 +199,72 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Head to next stop anyway' }));
       expect(onProceedAnyway).toHaveBeenCalledTimes(1);
+    });
+
+    it('background Undo persists server submittedBody into IndexedDB BEFORE cancelling (cross-device safe) and aborts cancel if storage write fails', async () => {
+      const submittedBody = {
+        visitOutcome: 'completed',
+        technicianNotes: 'Treated kitchen and garage perimeter for ants.',
+        products: [{ productId: 'p1', totalAmount: 1.6 }],
+      };
+      const calls = [];
+      const request = vi.fn(async (url) => {
+        calls.push(url);
+        if (url.includes('/stage-complete/status')) return { staged: { id: 'stg-x', status: 'pending', submittedBody } };
+        if (url.includes('/stage-complete/cancel')) return { cancelled: true, staged: { id: 'stg-x', status: 'cancelled', submittedBody } };
+        return {};
+      });
+      const getSpy = vi.spyOn(resumeStore, 'getFastCompletionAttempt').mockResolvedValue({ available: true, attempt: null });
+      const putSpy = vi.spyOn(resumeStore, 'putFastCompletionAttempt').mockResolvedValue(true);
+      const openServiceReport = vi.fn();
+      const fetchSchedule = vi.fn();
+
+      const stopWithHold = {
+        key: 'row:svc-x',
+        isVisit: false,
+        services: [{
+          id: 'svc-x',
+          serviceType: 'Quarterly Pest Control',
+          status: 'on_site',
+          activeStagedHold: { id: 'stg-x', status: 'pending', serviceLine: 'pest', sendAfter: new Date(Date.now() + 45000).toISOString() },
+        }],
+      };
+
+      let bridgeRef = null;
+      function Harness() {
+        const bridge = useDrivewaySheetBridge({
+          stops: [stopWithHold],
+          operatorId: 'tech-1',
+          request,
+          rawHandleEnRoute: vi.fn(),
+          openServiceReport,
+          clearActiveSheets: vi.fn(),
+          fetchSchedule,
+        });
+        bridgeRef = bridge;
+        return <div>{bridge.holds.length}</div>;
+      }
+
+      render(<Harness />);
+      await waitFor(() => expect(bridgeRef.holds).toHaveLength(1));
+
+      const ok = await bridgeRef.cancelHold(bridgeRef.holds[0]);
+      expect(ok).toBe(true);
+      expect(getSpy).toHaveBeenCalledWith('svc-x', 'tech-1');
+      expect(putSpy).toHaveBeenCalledTimes(1);
+      expect(putSpy.mock.calls[0][2].body.technicianNotes).toBe('Treated kitchen and garage perimeter for ants.');
+      expect(calls[0]).toContain('/stage-complete/status');
+      expect(calls[1]).toContain('/stage-complete/cancel');
+      expect(openServiceReport).toHaveBeenCalledWith(expect.objectContaining({ id: 'svc-x' }));
+
+      // If IndexedDB cannot persist the server draft, abort cancel so the only copy is NOT deleted on the server.
+      calls.length = 0;
+      putSpy.mockResolvedValueOnce(false);
+      const okFail = await bridgeRef.cancelHold({
+        serviceId: 'svc-x', stageId: 'stg-x', serviceName: 'Quarterly Pest Control', serviceRow: { id: 'svc-x' },
+      });
+      expect(okFail).toBe(false);
+      expect(calls.some((u) => u.includes('/stage-complete/cancel'))).toBe(false);
     });
   });
 });

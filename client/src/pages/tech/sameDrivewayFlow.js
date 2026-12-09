@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TERMINAL_STATUSES } from './routeStops';
 import { CUSTOMER_HOME_CHOICES } from '../../components/tech/FastCompleteReport';
-import { deleteFastCompletionAttempt, getFastCompletionAttempt } from '../../lib/completion-resume-store';
+import { deleteFastCompletionAttempt, getFastCompletionAttempt, putFastCompletionAttempt } from '../../lib/completion-resume-store';
+import { genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
 
 export const VALID_CUSTOMER_HOME = new Set(CUSTOMER_HOME_CHOICES.map((c) => c.value));
 
@@ -192,12 +193,46 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
   return { holdsById, holds, trackHold, clearHold };
 }
 
-async function cancelStagedHoldRequest({ hold, request, clearHold, fetchSchedule, openServiceReport }) {
+async function persistCancelledDraft({ hold, operatorId, rawBody, expectedBody = null }) {
+  if (!operatorId || !rawBody || typeof rawBody !== 'object') return true;
+  const restored = { ...rawBody, idempotencyKey: genIdempotencyKey() };
+  return putFastCompletionAttempt(hold.serviceId, operatorId, {
+    body: restored,
+    summary: hold.serviceName || '',
+    expectedBody,
+    sheet: hold.serviceLine || hold.serviceRow?.serviceLine || null,
+  });
+}
+
+async function ensureDurableDraftBeforeCancel({ hold, operatorId, request }) {
+  if (!operatorId) return { ok: true, preserved: false, expectedBody: null };
+  const current = await getFastCompletionAttempt(hold.serviceId, operatorId);
+  if (!current?.available) return { ok: false, preserved: false, expectedBody: null };
+  if (current.attempt?.body) {
+    return { ok: true, preserved: true, expectedBody: current.attempt.body };
+  }
+  const statusRes = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`);
+  const serverBody = statusRes?.staged?.submittedBody || null;
+  if (!serverBody) return { ok: true, preserved: false, expectedBody: null };
+  const wrote = await persistCancelledDraft({ hold, operatorId, rawBody: serverBody, expectedBody: null });
+  return { ok: Boolean(wrote), preserved: Boolean(wrote), expectedBody: wrote ? serverBody : null };
+}
+
+async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, fetchSchedule, openServiceReport }) {
   try {
-    await request(`/admin/dispatch/${hold.serviceId}/stage-complete/cancel`, {
+    const pre = await ensureDurableDraftBeforeCancel({ hold, operatorId, request });
+    if (!pre.ok) {
+      if (hold.serviceRow?.id) openServiceReport(hold.serviceRow);
+      return false;
+    }
+    const res = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/cancel`, {
       method: 'POST',
       body: JSON.stringify({ stageId: hold.stageId }),
     });
+    const cancelledBody = res?.staged?.submittedBody || null;
+    if (operatorId && cancelledBody && !pre.preserved) {
+      await persistCancelledDraft({ hold, operatorId, rawBody: cancelledBody, expectedBody: pre.expectedBody });
+    }
     clearHold(hold.serviceId);
     fetchSchedule({ background: true });
     if (hold.serviceRow?.id) openServiceReport(hold.serviceRow);
@@ -279,11 +314,11 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
     if (!hold?.serviceId || !hold?.stageId || typeof request !== 'function') return false;
     setCancellingId(hold.serviceId);
     try {
-      return await cancelStagedHoldRequest({ hold, request, clearHold, fetchSchedule, openServiceReport });
+      return await cancelStagedHoldRequest({ hold, operatorId, request, clearHold, fetchSchedule, openServiceReport });
     } finally {
       setCancellingId((cur) => (cur === hold.serviceId ? null : cur));
     }
-  }, [request, clearHold, fetchSchedule, openServiceReport]);
+  }, [operatorId, request, clearHold, fetchSchedule, openServiceReport]);
 
   const fieldsFor = useCallback((serviceRow) => {
     if (!serviceRow?.id) return {};

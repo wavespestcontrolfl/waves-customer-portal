@@ -1,13 +1,15 @@
 // server/services/staged-hold-helpers.js
 //
 // Helpers extracted from staged-service-completion.js for PR 2A
-// (GATE_FAST_COMPLETE_ONE_TAP_SEND): schedule hold hydration, server-side
-// one-tap validation (gate + 30-day preview guard + mode allowlist), and
-// commit-time auto-report preparation dispatch.
+// (GATE_FAST_COMPLETE_ONE_TAP_SEND): schedule hold hydration, server-derived
+// one-tap eligibility validation (gate + 30-day preview guard + service profile),
+// and lease-fenced freezing of the prepared auto-report body before first commit.
 const db = require('../models/db');
 const logger = require('./logger');
+const { detectServiceLine } = require('./service-report/service-line-configs');
 
 const TABLE = 'staged_service_completions';
+const NON_PEST_LINES = new Set(['lawn', 'tree_shrub', 'palm']);
 
 function isOneTapSendGateLive() {
   const gates = require('../config/feature-gates');
@@ -53,12 +55,40 @@ async function loadActiveStagedHoldsByServiceId(knex = db, serviceIds = []) {
   return map;
 }
 
+async function resolveServerAutoReportMode(trx, svc) {
+  if (!svc || NON_PEST_LINES.has(detectServiceLine(svc.service_type || ''))) {
+    return { allowed: false };
+  }
+  try {
+    const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
+    const { serviceHasLinkedProject } = require('./pest-recap');
+    const { sheetTypeFor } = require('./visit-typed-facts');
+    const { voiceLaneFor } = require('./visit-lane-facts');
+    const { isAutoReportModeAllowed } = require('./staged-auto-report');
+    const profile = await resolveCompletionProfileForScheduledService(svc, trx);
+    if (!profile || profile.projectBacked || profile.requiresProject) return { allowed: false };
+    if (sheetTypeFor(profile) || profile.findingsType || (profile.companions || []).length > 0) return { allowed: false };
+    if (await serviceHasLinkedProject(svc.id, trx)) return { allowed: false };
+    const lane = voiceLaneFor({ profile, serviceType: svc.service_type }) || null;
+    const mode = lane ? 'lane' : null;
+    if (!isAutoReportModeAllowed(mode, lane)) return { allowed: false };
+    return { allowed: true, mode, lane };
+  } catch (err) {
+    logger.warn(`[staged-complete] one-tap mode resolution failed closed: ${err?.message || err}`);
+    return { allowed: false };
+  }
+}
+
+function unsupportedModeRefusal() {
+  return { status: 400, body: { error: 'This visit requires previewing the report before sending.', code: 'one_tap_unsupported_mode' } };
+}
+
 async function validateOneTapAutoReportRequest({
-  trx, actor, body, now, resolveTechForPreviewGuard, isTechnicianInPreviewGuard,
+  trx, svc, actor, body, now, resolveTechForPreviewGuard, isTechnicianInPreviewGuard,
 }) {
-  if (!body || body.autoGenerateReport !== true) return null;
+  if (!body || body.autoGenerateReport !== true) return { refusal: null, body };
   if (!isOneTapSendGateLive()) {
-    return { status: 404, body: { enabled: false, error: 'One-tap closeout send is not enabled.', code: 'one_tap_send_disabled' } };
+    return { refusal: { status: 404, body: { enabled: false, error: 'One-tap closeout send is not enabled.', code: 'one_tap_send_disabled' } }, body };
   }
   const tech = await resolveTechForPreviewGuard({
     knex: trx,
@@ -67,21 +97,41 @@ async function validateOneTapAutoReportRequest({
     technician: actor?.technician || null,
   });
   if (isTechnicianInPreviewGuard(tech, now)) {
-    return { status: 403, body: { error: 'Preview the report before sending during your first 30 days.', code: 'preview_guard_required' } };
+    return { refusal: { status: 403, body: { error: 'Preview the report before sending during your first 30 days.', code: 'preview_guard_required' } }, body };
   }
   const autoCtx = body.autoReportContext && typeof body.autoReportContext === 'object' ? body.autoReportContext : {};
   if (!require('./staged-auto-report').isAutoReportModeAllowed(autoCtx.mode, autoCtx.lane)) {
-    return { status: 400, body: { error: 'This visit requires previewing the report before sending.', code: 'one_tap_unsupported_mode' } };
+    return { refusal: unsupportedModeRefusal(), body };
   }
-  return null;
+  const derived = await resolveServerAutoReportMode(trx, svc);
+  if (!derived.allowed) return { refusal: unsupportedModeRefusal(), body };
+  const normalizedBody = {
+    ...body,
+    autoReportContext: { ...autoCtx, mode: derived.mode, lane: derived.lane },
+  };
+  return { refusal: null, body: normalizedBody };
 }
 
 function defaultPrepareAutoReportFn(input) {
   return require('./staged-auto-report').prepareStagedAutoReport(input);
 }
 
-async function resolveCommitBody({ knex, row, actor, rawBody, prepareAutoReportFn }) {
-  if (!rawBody || rawBody.autoGenerateReport !== true) return { ok: true, body: rawBody || {} };
+async function persistFrozenCommitBody({ knex, row, payload, preparedBody, nowDate }) {
+  const nextPayload = { ...(payload || {}), body: preparedBody };
+  const serialized = JSON.stringify(nextPayload);
+  const updated = await knex(TABLE)
+    .where({ id: row.id, status: 'committing', lease_token: row.lease_token })
+    .update({ payload_json: serialized, updated_at: nowDate })
+    .returning('id');
+  if (!Array.isArray(updated) || updated.length === 0) {
+    return { ok: false, result: { status: 409, body: { error: 'Stage lease lost before commit.', code: 'lease_lost' } } };
+  }
+  return { ok: true, body: preparedBody };
+}
+
+async function resolveCommitBody({ knex, row, payload, actor, nowDate, prepareAutoReportFn }) {
+  const rawBody = payload && payload.body ? payload.body : {};
+  if (rawBody.autoGenerateReport !== true) return { ok: true, body: rawBody };
   const fn = prepareAutoReportFn || defaultPrepareAutoReportFn;
   const prepared = await fn({
     knex,
@@ -89,17 +139,21 @@ async function resolveCommitBody({ knex, row, actor, rawBody, prepareAutoReportF
     actor,
     body: rawBody,
   });
-  if (prepared && prepared.ok) return { ok: true, body: prepared.body };
-  return {
-    ok: false,
-    result: {
-      status: (prepared && prepared.status) || 500,
-      body: {
-        error: (prepared && prepared.error) || 'Could not prepare report for staged closeout.',
-        code: (prepared && prepared.code) || 'auto_report_failed',
+  if (!prepared || !prepared.ok) {
+    return {
+      ok: false,
+      result: {
+        status: (prepared && prepared.status) || 500,
+        body: {
+          error: (prepared && prepared.error) || 'Could not prepare report for staged closeout.',
+          code: (prepared && prepared.code) || 'auto_report_failed',
+        },
       },
-    },
-  };
+    };
+  }
+  // Freeze the generated body under the active committing lease BEFORE the first
+  // commitFn call so any crash/recovery retry reuses the exact same request hash.
+  return persistFrozenCommitBody({ knex, row, payload, preparedBody: prepared.body, nowDate });
 }
 
 module.exports = {
@@ -107,6 +161,7 @@ module.exports = {
   oneTapContextProps,
   serializeStagedHoldSummary,
   loadActiveStagedHoldsByServiceId,
+  resolveServerAutoReportMode,
   validateOneTapAutoReportRequest,
   resolveCommitBody,
 };
