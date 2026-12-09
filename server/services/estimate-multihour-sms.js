@@ -46,7 +46,8 @@ async function resolveHoldEmailRecipients(estimate, customerId, deps, logger) {
 }
 function prefsAllowHoldEmail(prefs, hasPhone) { return Boolean(prefs.prefsKnown && prefs.confirmationOn && prefs.emailEnabled && (!hasPhone || prefs.channel === 'email' || prefs.channel === 'both')); }
 
-const isOpenOwnedEstimate = (est, ownerId) => Boolean(est && !est.archived_at && String(est.status || '').toLowerCase() === 'accepted' && (ownerId ? est.customer_id === ownerId : !est.customer_id));
+const isActiveAcceptedEstimate = (est) => Boolean(est && !est.archived_at && String(est.status).toLowerCase() === 'accepted');
+const isOpenOwnedEstimate = (est, ownerId) => isActiveAcceptedEstimate(est) && (ownerId ? est.customer_id === ownerId : !est.customer_id);
 async function isHoldRecoveryStillOpen(conn, estimateId, customerId, deps) {
   const est = typeof deps.loadEstimate === 'function' ? await deps.loadEstimate(estimateId) : await conn('estimates').where({ id: estimateId }).first('id', 'status', 'archived_at', 'customer_id', 'customer_email', 'estimate_data');
   if (!isOpenOwnedEstimate(est, customerId)) return false;
@@ -218,10 +219,10 @@ async function sendMultiHourHoldSms(args) {
   return { sent, sms: smsAttempt.res, email: emailRes, skipped: sent ? undefined : (smsAttempt.res.skipped || emailRes.skipped), body };
 }
 async function loadRecoverableHoldEstimate(conn, audit, expectedCustomerId, deps) {
-  const estimateId = audit?.estimate_id || audit?.metadata?.estimate_id || null;
+  const estimateId = audit?.estimate_id || audit?.metadata?.estimate_id;
   if (!estimateId) return { estimate: null, skipped: 'no_estimate' };
   const estimate = await conn('estimates').where({ id: estimateId }).first('id', 'status', 'archived_at', 'customer_id', 'customer_name', 'customer_email', 'service_interest', 'estimate_data');
-  if (!estimate || estimate.archived_at || String(estimate.status || '').toLowerCase() !== 'accepted') return { estimate: null, skipped: 'estimate_not_accepted' };
+  if (!isActiveAcceptedEstimate(estimate)) return { estimate: null, skipped: 'estimate_not_accepted' };
   const ownerId = expectedCustomerId || audit?.customer_id || null;
   if (!isOpenOwnedEstimate(estimate, ownerId)) return { estimate: null, skipped: 'owner_mismatch' };
   const hasVisit = deps.hasLinkedCommittedVisit || require('./estimate-first-visit-request').hasLinkedCommittedVisit;
