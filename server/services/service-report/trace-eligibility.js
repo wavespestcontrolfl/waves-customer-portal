@@ -154,6 +154,7 @@ const SERVICE_KEY_RULES = {
   // Individual-nest removal with localized residual on eaves/soffits —
   // never a property-perimeter application (codex P1 r6).
   bee_wasp_removal: { eligible: false, reason: 'localized_treatment_lane' },
+  honey_bee_removal: { eligible: false, reason: 'localized_treatment_lane' },
   mud_dauber_removal: { eligible: false, reason: 'localized_treatment_lane' },
   // mosquito programs — yard geometry (turf + landscape beds), same outline
   // overlay as lawn (owner 2026-08-11; see the mosquito_event rule above)

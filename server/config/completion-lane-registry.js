@@ -156,6 +156,7 @@ const ONE_TIME_GENERIC_BY_DESIGN = [
   'fire_ant',
   'tick_control',
   'bee_wasp_removal',
+  'honey_bee_removal',
   'mud_dauber_removal',
   // Seeded by 20260401000105 in fresh/CI catalogs (generic posture via
   // 20260730400000); ABSENT from prod (live-catalog audit 2026-09-02). Stays

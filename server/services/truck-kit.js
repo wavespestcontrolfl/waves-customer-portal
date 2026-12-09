@@ -114,7 +114,7 @@ const isTrapping = (serviceType, serviceKey) =>
   (serviceKey ? TRAP_KEYS.has(String(serviceKey).toLowerCase()) : false) || TRAP_NAME.test(String(serviceType || ''));
 // Localized nest work (bees, wasps, hornets, mud daubers, yellow jackets):
 // its gear is not keyed. By key, or by name for a legacy row.
-const NEST_KEYS = new Set(['bee_wasp_removal', 'mud_dauber_removal']);
+const NEST_KEYS = new Set(['bee_wasp_removal', 'honey_bee_removal', 'mud_dauber_removal']);
 const NEST_NAME = /\b(bee|bees|wasp|wasps|hornet|hornets|mud\s*dauber|yellow\s*jacket)s?\b/i;
 const isNestWork = (serviceType, serviceKey) =>
   (serviceKey ? NEST_KEYS.has(String(serviceKey).toLowerCase()) : false) || NEST_NAME.test(String(serviceType || ''));
