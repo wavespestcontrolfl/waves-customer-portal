@@ -248,26 +248,27 @@ async function sendHoldSmsLeg({
   if (await contactDeclinesText(null) || await contactDeclinesText('appointment_confirmation')) {
     return { sent: false, skipped: 'contact_declined' };
   }
-  const identityTrustLevel = customerId
-    ? await contactPhoneSmsTrust(customerId, acceptSmsPhone)
-    : 'estimate_token_verified';
-  const consentBasis = customerId ? undefined : {
-    status: 'transactional_allowed',
-    source: 'estimate_token_acceptance',
-    capturedAt: new Date().toISOString(),
-  };
+  const recipientOpts = customerId
+    ? {
+      audience: 'customer',
+      purpose: 'appointment_confirmation',
+      customerId,
+      identityTrustLevel: await contactPhoneSmsTrust(customerId, acceptSmsPhone),
+    }
+    : {
+      audience: 'lead',
+      purpose: 'estimate_followup',
+      identityTrustLevel: 'estimate_token_verified',
+      consentBasis: { status: 'transactional_allowed', source: 'estimate_token_acceptance', capturedAt: new Date().toISOString() },
+    };
   const sendResult = await sendCustomerMessage({
     to: acceptSmsPhone,
     body,
     channel: 'sms',
-    audience: customerId ? 'customer' : 'lead',
-    purpose: customerId ? 'appointment_confirmation' : 'estimate_followup',
-    customerId: customerId || undefined,
     estimateId: estimate.id,
-    identityTrustLevel,
-    consentBasis,
     entryPoint: 'estimate_accept_onetime_booking',
     metadata: { original_message_type: 'estimate_accepted_multihour_hold' },
+    ...recipientOpts,
   });
   if (!sendResult || sendResult.blocked || sendResult.sent === false) {
     throw new Error(`customer SMS blocked: ${sendResult?.code || sendResult?.reason || 'unknown'}`);
