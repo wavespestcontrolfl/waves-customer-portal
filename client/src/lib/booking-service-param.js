@@ -48,6 +48,11 @@ export const UNLOCKED_SPECIALTY_SERVICES = Object.freeze([
 ]);
 
 export const PACKAGE_SERVICE_IDS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
+export const hasPackageServiceId = (ids) => Array.isArray(ids) && ids.some((id) => PACKAGE_SERVICE_IDS.has(id));
+export const visibleChipServices = (selected, core) => [
+  ...selected.filter((s) => !core.some((c) => c.id === s.id)),
+  ...core,
+];
 
 export const MAX_BOOKING_SERVICES = 3;
 

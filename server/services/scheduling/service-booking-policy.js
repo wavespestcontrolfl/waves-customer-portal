@@ -92,11 +92,12 @@ function violatesPrepLeadTime(keys, dateStr, startTime, now = new Date()) {
   return { ok: false, code: 'PREP_LEAD_TIME', requiredHours: minLeadMinutes / 60, reason: `This treatment requires at least ${minLeadMinutes / 60} hours advance prep notice before your appointment.` };
 }
 
+const PACKAGE_COMBO_MSG = 'Two-visit specialty packages must be booked on their own so your included follow-up visit is scheduled automatically.';
+const hasUnsupportedPackageCombo = (keys) => keys.length > 1 && keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k));
+
 function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date, startTime, durationMinutes = null, enforceDurationCutoff = false, enforcePrepLead = true, now = new Date() } = {}) {
   const keys = normalizePolicyKeys({ serviceKeys, serviceLabels });
-  if (keys.length > 1 && keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k))) {
-    return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: 'Two-visit specialty packages must be booked on their own so your included follow-up visit is scheduled automatically.' };
-  }
+  if (hasUnsupportedPackageCombo(keys)) return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: PACKAGE_COMBO_MSG };
   if (enforceDurationCutoff && Number(durationMinutes) > SELF_BOOK_MAX_MINUTES) {
     return { ok: false, code: 'MULTI_HOUR_OFFICE_ONLY', reason: 'Jobs over 2 hours need a dedicated time block scheduled by our office.' };
   }
@@ -143,45 +144,49 @@ function opConflictError(code, message) {
   return Object.assign(new Error(message), { statusCode: 409, isOperational: true, code });
 }
 const NOT_BOOKABLE_MSG = 'This service is not currently available for online booking — call (941) 297-5749 and our team can schedule it.';
-const PACKAGE_COMBO_MSG = 'Two-visit specialty packages must be booked on their own so your included follow-up visit is scheduled automatically.';
 const splitFunnelKeys = (serviceKey) => String(serviceKey || '').split('+').map((k) => k.trim().toLowerCase()).filter(Boolean);
 const queryCatalogServiceRow = (conn, catalogKey) => conn('services').where({ service_key: catalogKey }).first('id', 'service_key', 'is_active', 'is_archived', 'booking_enabled');
 const catalogRowIsBookable = (row) => Boolean(row?.id && row.is_active === true && row.is_archived !== true && row.booking_enabled === true);
 
+async function checkCatalogKeyStatus(conn, key, catalogKeys) {
+  const catalogKey = catalogKeys?.[key];
+  if (!catalogKey) return { ok: true, row: null };
+  const strict = Boolean(UNLOCKED_FUNNEL_CATALOG_KEYS[key]);
+  try {
+    const row = await queryCatalogServiceRow(conn, catalogKey);
+    const ok = row ? catalogRowIsBookable(row) : !strict;
+    return { ok, row: ok ? row : null };
+  } catch {
+    return { ok: !strict, row: null };
+  }
+}
+
 async function isSelfBookingCatalogBookable(conn, { serviceKey, catalogKeys = UNLOCKED_FUNNEL_CATALOG_KEYS } = {}) {
   const keys = splitFunnelKeys(serviceKey);
-  if (keys.length > 1 && keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k))) return false;
+  if (hasUnsupportedPackageCombo(keys)) return false;
   for (const key of keys) {
-    const catalogKey = catalogKeys?.[key];
-    if (!catalogKey) continue;
-    const strict = Boolean(UNLOCKED_FUNNEL_CATALOG_KEYS[key]);
-    try {
-      const row = await queryCatalogServiceRow(conn, catalogKey);
-      if (row ? !catalogRowIsBookable(row) : strict) return false;
-    } catch { if (strict) return false; }
+    if (!(await checkCatalogKeyStatus(conn, key, catalogKeys)).ok) return false;
   }
   return true;
+}
+
+async function hasServiceKeySnapshotCol(trx) {
+  try { return typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false; } catch { return false; }
 }
 
 async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys }) {
   if (callbackVisit || !serviceKey) return {};
   const keys = splitFunnelKeys(serviceKey);
   if (keys.length > 1) {
-    if (keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k))) throw opConflictError('PACKAGE_COMBO_UNSUPPORTED', PACKAGE_COMBO_MSG);
+    if (hasUnsupportedPackageCombo(keys)) throw opConflictError('PACKAGE_COMBO_UNSUPPORTED', PACKAGE_COMBO_MSG);
     if (!(await isSelfBookingCatalogBookable(trx, { serviceKey, catalogKeys }))) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
     return {};
   }
-  const singleKey = keys[0];
-  const catalogKey = catalogKeys?.[singleKey];
-  if (!catalogKey) return {};
-  const strict = Boolean(UNLOCKED_FUNNEL_CATALOG_KEYS[singleKey]);
-  let row = null;
-  try { row = await queryCatalogServiceRow(trx, catalogKey); } catch { if (strict) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG); return {}; }
-  if (!row) { if (strict) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG); return {}; }
-  if (!catalogRowIsBookable(row)) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
-  let hasSnap = false;
-  try { hasSnap = typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false; } catch { /* mock trx */ }
-  return { service_id: row.id, ...(hasSnap ? { service_key_snapshot: row.service_key } : {}) };
+  const status = await checkCatalogKeyStatus(trx, keys[0], catalogKeys);
+  if (!status.ok) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
+  if (!status.row?.id) return {};
+  const hasSnap = await hasServiceKeySnapshotCol(trx);
+  return { service_id: status.row.id, ...(hasSnap ? { service_key_snapshot: status.row.service_key } : {}) };
 }
 
 function assertSelfBookingPolicy({ callbackVisit, keys = [], resolvedServiceType = '', date, startTime, duration }) {
