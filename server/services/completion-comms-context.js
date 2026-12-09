@@ -456,7 +456,7 @@ function wavesSentEmail(email) {
 const SENSITIVE_COMMS_RE = /\b(?:price|pricing|prices|quote|quoted|quotes|cost|costs|bill|billing|invoice|invoices|charge|charged|charges|refund|refunds|refunded|credit|credits|balance|past[\s-]?due|overdue|autopay|auto[\s-]?pay|payment|payments|paid|pay\s+link|credit\s+card|card\s+on\s+file|cancel|cancelled|canceled|cancelling|canceling|cancellation|switch(?:ing)?\s+compan\w*|unhappy|frustrated|disappointed|complaint|complain\w*|rip[\s-]?off|scam|lawsuit|attorney|lawyer|bbb|review\s+threat|promised|promise|guaranteed|discount|waive|waived|free\s+visit|no\s+charge|landlord|tenant|renter|lease|property\s+manager|hoa\s+board|owner\s+said|adam\s+said|office\s+said|manager)\b|\$\s*\d/i;
 // Sentences reporting what Waves staff/techs promised, committed, or scheduled
 // belong to the office record, not to customer-reported concerns (calls, SMS, emails).
-const INBOUND_STAFF_COMMITMENT_RE = /\b(?:waves\s+(?:agent|rep|staff|office|tech\w*)|(?:the|your|our)\s+(?:agent|rep|office|tech\w*)\s+(?:will|can|would|should|is\s+going\s+to|was\s+going\s+to|observed|agreed|confirmed|promised|quoted|scheduled|offered|waived|credited|said\s+(?:they|he|she|we)\s+would)|agent\s+(?:observed|agreed|confirmed|promised|quoted|scheduled)|agreed\s+to\s+check|confirmed\s+the\s+(?:visit|appointment|window)|scheduled\s+(?:for|a))\b/i;
+const INBOUND_STAFF_COMMITMENT_RE = /\b(?:waves\s+(?:agent|rep|staff|office|tech\w*)|(?:the|your|our)\s+(?:agent|rep|office|tech\w*)\s+(?:will|can|would|should|is\s+going\s+to|was\s+going\s+to|observed|agreed|confirmed|promised|quoted|scheduled|offered|waived|credited|said\s+(?:they|he|she|we)\s+would)|you\s+(?:said|promised|agreed|told\s+(?:me|us))\s+(?:that\s+)?(?:you|waves|the\s+tech\w*|someone|they)\s+(?:would|will|were\s+going\s+to)|you\s+promised\s+to|agent\s+(?:observed|agreed|confirmed|promised|quoted|scheduled)|agreed\s+to\s+check|confirmed\s+the\s+(?:visit|appointment|window)|scheduled\s+(?:for|a))\b/i;
 // Additional first-person staff-commitment patterns for legacy call_summary rows.
 const STAFF_CALL_SENTENCE_RE = /\b(?:(?:we|our\s+(?:team|tech\w*|office))\s+(?:will|can|would|should|plan\s+to|are\s+going\s+to|promised|agreed|scheduled|offered|sent)|we['’]ll\b|(?:will|going\s+to)\s+(?:be\s+)?(?:replace|spray|treat|re-?treat|return|come\s+back|send|set|check|inspect|follow\s+up|waive|credit))\b/i;
 // Persisted call_nature, recommended_disposition, triage_flags, and service_intent exclusions
@@ -599,9 +599,11 @@ function isExcludedCallClassification(row, enriched) {
   const rec = enriched || {};
   const sr = rec.service_request || {};
   const prop = rec.property || {};
+  const caller = rec.caller || {};
+  const disclaimed = caller.caller_id_disclaimed === true;
   const hasExtraProps = Array.isArray(prop.additional_properties) && prop.additional_properties.length > 0;
   const hasFlag = Array.isArray(rec.triage_flags) && rec.triage_flags.some((f) => EXCLUDED_TRIAGE_FLAGS.has(normKey(f)));
-  return hasExtraProps || hasFlag
+  return disclaimed || hasExtraProps || hasFlag
     || EXCLUDED_CALL_NATURES.has(normKey(rec.call_nature))
     || EXCLUDED_SERVICE_INTENTS.has(normKey(sr.service_intent))
     || EXCLUDED_CALL_DISPOSITIONS.has(normKey(rec.recommended_disposition))

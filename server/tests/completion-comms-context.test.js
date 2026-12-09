@@ -852,6 +852,14 @@ describe('strict customer comms allowlist & sensitive-topic guards (owner 2026-1
       v2_extraction_status: 'valid',
       ai_extraction_enriched: {
         call_nature: 'existing_customer_service',
+        caller: { caller_id_disclaimed: true },
+        service_request: { pests_observed_status: 'observed', pests_observed: [{ pest_type: 'ants_general', location_on_property: 'kitchen' }] },
+      },
+    })).toBe('');
+    expect(extractCallConcernText({
+      v2_extraction_status: 'valid',
+      ai_extraction_enriched: {
+        call_nature: 'existing_customer_service',
         property: { additional_properties: [{ address: '200 Second St' }] },
         service_request: { pests_observed_status: 'observed', pests_observed: [{ pest_type: 'ants_general', location_on_property: 'kitchen' }] },
       },
@@ -980,7 +988,7 @@ describe('strict customer comms allowlist & sensitive-topic guards (owner 2026-1
           },
         ],
         sms_log: [
-          { created_at: mk(1.5), direction: 'inbound', message_body: 'Still seeing roaches under the sink. The tech will replace the rodent traps tomorrow. Ant treatment was $185 and I want a refund!' },
+          { created_at: mk(1.5), direction: 'inbound', message_body: 'Still seeing roaches under the sink. You said you would replace the rodent traps tomorrow. The tech will replace the rodent traps tomorrow. Ant treatment was $185 and I want a refund!' },
         ],
         emails: [
           { received_at: mk(2.5), from_address: 'pat@example.com', label_ids: ['INBOX'], body_text: 'Wasps nesting by the garage soffit. The tech will replace the rodent traps tomorrow. I am frustrated about wasps and want a refund on my balance.' },
