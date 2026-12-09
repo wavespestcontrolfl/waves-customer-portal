@@ -934,7 +934,6 @@ function newBookingContext({ v2, transcript, callStartedAt }) {
   const turns = parseTurns(transcript);
   if (!turns || new Set(turns.map((t) => t.agent)).size < 2) return fail('unparseable_transcript');
   const words = scheduling.agreed_slot_words;
-  if (typeof words?.hour !== 'string') return fail('agreed_slot_words_missing');
   const evidence = Array.isArray(v2.evidence) ? v2.evidence : [];
   const pinned = (fieldPath, speaker = null) => evidence.filter((e) => e?.field_path === fieldPath && typeof e.quote === 'string' && (!speaker || e.speaker === speaker));
   // Quotes pinned to a field that appear word for word in a turn of their
@@ -1105,16 +1104,53 @@ function groundAgentProposed(ctx) {
   return verified ? { ok: true, reason: 'agreement_grounded', mode: 'agent_proposed' } : fail('agent_proposal_not_confirmed');
 }
 
-function groundNewBookingAgreement(args = {}) {
-  const ctx = newBookingContext(args);
-  if (ctx.fail) return ctx.fail;
+const { acceptedSlotDateGrounded, acceptedSlotHourGrounded, hasLaterSlotConflict } = require('./call-accepted-slot-grounding');
+
+function latestCommitTurnIndex(turns, commitments) {
+  const idxs = commitments.flatMap((q) => turnsHolding(turns, q, 'agent').map((t) => turns.indexOf(t)));
+  return idxs.length ? Math.max(...idxs) : -1;
+}
+
+const ACCEPTED_SLOT_TOOLS = { nearestDate, wordsStateSlot, joinMeridiem, businessHour, slotTokens, hourHasMinutes };
+
+function groundAcceptedNewBooking(ctx) {
+  const fail = (reason) => ({ ok: false, reason, mode: null });
+  const acceptances = ctx.grounded('/scheduling/caller_accepted_slot', 'caller')
+    .filter((q) => turnsHolding(ctx.turns, q, 'caller').every((t) => isWholeTurn(t, q) || isPlain([t], t.raw, '/scheduling/caller_accepted_slot')));
+  if (!acceptances.length) return fail('caller_acceptance_ungrounded');
+  const commitTurns = ctx.commitments.flatMap((q) => turnsHolding(ctx.turns, q, 'agent'));
+  if (!commitTurns.length || commitTurns.some((t) => !isPlain([t], t.raw, '/scheduling/agent_committed_booking'))) return fail('agent_commitment_ungrounded');
+  const commitTurnIndex = latestCommitTurnIndex(ctx.turns, ctx.commitments);
+  const err = (commitTurnIndex < 0 && 'agent_commitment_ungrounded')
+    || acceptedSlotDateGrounded(ctx, commitTurnIndex, ACCEPTED_SLOT_TOOLS)
+    || acceptedSlotHourGrounded(ctx, commitTurns, acceptances.flatMap((q) => turnsHolding(ctx.turns, q, 'caller')), commitTurnIndex, ACCEPTED_SLOT_TOOLS);
+  return err ? fail(err) : { ok: true, reason: 'accepted_slot_grounded', mode: 'accepted_slot', commitTurnIndex };
+}
+
+function groundWordAnchoredNewBooking(ctx, allowAgentProposed) {
+  if (typeof ctx.words?.hour !== 'string') return { ok: false, reason: 'agreed_slot_words_missing', mode: null };
   const commitsSlot = ctx.commitments.filter((q) => commitsToSlot(q, ctx.words, ctx.slot.hour24, ctx.turns, ctx.relative));
   if (commitsSlot.length) return groundStaffStated(ctx, commitsSlot);
   const callerProposed = groundCallerProposed(ctx);
-  // The agent-proposed shape is tried only when the caller opts in (the commercial
-  // assessment booking, GATE_CALL_COMMERCIAL_ASSESSMENT_BOOKING); every other
-  // caller reads exactly the two modes above.
-  return !callerProposed.ok && args.allowAgentProposed === true ? groundAgentProposed(ctx) : callerProposed;
+  if (callerProposed.ok || allowAgentProposed !== true) return callerProposed;
+  return groundAgentProposed(ctx);
+}
+
+function groundNewBookingAgreement(args = {}) {
+  const ctx = newBookingContext(args);
+  if (ctx.fail) return ctx.fail;
+  const commitTurnIndex = latestCommitTurnIndex(ctx.turns, ctx.commitments);
+  const anchored = groundWordAnchoredNewBooking(ctx, args.allowAgentProposed === true);
+  if (anchored.ok) {
+    if (args.acceptedSlot === true) {
+      if (commitTurnIndex < 0) return { ok: false, reason: 'agent_commitment_ungrounded', mode: null };
+      const laterErr = hasLaterSlotConflict(ctx, commitTurnIndex, ACCEPTED_SLOT_TOOLS);
+      if (laterErr) return { ok: false, reason: laterErr, mode: null };
+    }
+    return { ...anchored, commitTurnIndex };
+  }
+  if (args.acceptedSlot === true) return groundAcceptedNewBooking(ctx);
+  return anchored;
 }
 
 // Spoken amounts in a transcript turn ("a hundred forty nine", "two hundred and

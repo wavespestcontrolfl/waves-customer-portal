@@ -2553,6 +2553,24 @@ function unclearServiceAssessmentApplies(extraction, opts, avPositivelyValidated
   return avPositivelyValidated || dispatchesToOnFileAddress(extraction, opts);
 }
 
+function resolveCommercialDictatedDemotion(extraction, opts, {
+  confirmedWithStart, commitStartOnTheHour, appointmentBlockingFlags, unclearServiceDemotedFlags,
+}) {
+  if (!(opts.commercialDictatedBooking === true || opts.commercialAssessmentBooking === true)) return null;
+  if (opts.transcriptLabelsTrusted !== true || !confirmedWithStart || !commitStartOnTheHour) return null;
+  if (!appointmentBlockingFlags.includes('commercial_requires_quote')) return null;
+  if (unclearServiceDemotedFlags.includes('ambiguous_pest_or_service')) return null;
+  const res = require('./call-commercial-dictated-booking').commercialDictatedBookingGrounded({
+    v2: extraction, transcript: opts.transcript, callStartedAt: opts.callStartedAt,
+    quoteBookable: opts.commercialQuoteBookable,
+    ...(opts.commercialAssessmentBooking === true ? {
+      pricedPath: opts.commercialDictatedBooking === true,
+      assessmentBooking: { bookable: opts.commercialAssessmentBookable, outbound: opts.commercialOutbound === true, v1Views: opts.commercialAssessmentV1Views, priceRecordMissing: opts.commercialAssessmentPriceRecordMissing === true },
+    } : {}),
+  });
+  return res.ok ? res : null;
+}
+
 function canAutoRoute(extraction, opts = {}) {
   const out = {};
   const result = canAutoRouteDecision(extraction, opts, out);
@@ -2773,30 +2791,18 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
   // discussed, outbound calls included: the processor passes the catalog check
   // (commercialAssessmentBookable) and whether the call is outbound (commercialOutbound,
   // which adds the staff-identity proof). The priced path stays exactly opts.commercialDictatedBooking.
-  if ((opts.commercialDictatedBooking === true || opts.commercialAssessmentBooking === true)
-      && opts.transcriptLabelsTrusted === true
-      && confirmedWithStart
-      && commitStartOnTheHour
-      && appointmentBlockingFlags.includes('commercial_requires_quote')
-      // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT waived ambiguous_pest_or_service
-      // above, so the booking is FORCED to the Waves Assessment row and its
-      // treatment price is cleared (forcedAssessmentBooking): a quote validated
-      // against the originally resolved service would never reach the visit.
-      // Fail closed — the call holds on commercial_requires_quote for the office
-      // (codex #5377 r10 P1).
-      && !unclearServiceDemotedFlags.includes('ambiguous_pest_or_service')
-      && require('./call-commercial-dictated-booking').commercialDictatedBookingGrounded({
-        v2: extraction, transcript: opts.transcript, callStartedAt: opts.callStartedAt,
-        quoteBookable: opts.commercialQuoteBookable,
-        ...(opts.commercialAssessmentBooking === true ? {
-          pricedPath: opts.commercialDictatedBooking === true,
-          assessmentBooking: { bookable: opts.commercialAssessmentBookable, outbound: opts.commercialOutbound === true, v1Views: opts.commercialAssessmentV1Views, priceRecordMissing: opts.commercialAssessmentPriceRecordMissing === true },
-        } : {}),
-      }).ok) {
+  const commercialDemotion = resolveCommercialDictatedDemotion(extraction, opts, {
+    confirmedWithStart, commitStartOnTheHour, appointmentBlockingFlags, unclearServiceDemotedFlags,
+  });
+  let commercialRangePrice = null;
+  if (commercialDemotion) {
     appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
       if (f === 'commercial_requires_quote') { failedOpenFlags.push(f); gateDemotedFlags.push(f); return false; }
       return true;
     });
+    if (commercialDemotion.priceRange) {
+      commercialRangePrice = { ...commercialDemotion.priceRange, amount: commercialDemotion.bookedPrice };
+    }
   }
 
   if (appointmentBlockingFlags.length > 0) {
@@ -2919,6 +2925,7 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // field happened to pick (the flag said the service is unclear), and the
     // resolver's unsupported-call veto must read the full transcript.
     ...(gateDemotedFlags.length ? { gateDemotedFlags } : {}),
+    ...(commercialRangePrice ? { commercialRangePrice } : {}),
     ...(unclearServiceDemotedFlags.length ? {
       // Set whenever this gate admitted the call by waiving EITHER flag: the
       // processor's full-transcript unsupported-call veto rides this signal, not
