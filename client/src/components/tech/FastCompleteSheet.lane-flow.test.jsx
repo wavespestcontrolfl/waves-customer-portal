@@ -111,7 +111,7 @@ async function generate(note = NOTE) {
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 }
 
-const recordCard = () => screen.getByRole('region', { name: 'Bed bug record heard from you' });
+const recordCard = () => screen.getByRole('region', { name: 'Bed bug details' });
 // A field's row on the card: its label, its value, the words heard.
 const fieldRow = (label) => within(recordCard()).getByText(label).closest('.tech-lane-row');
 
@@ -287,6 +287,24 @@ describe('the lane record on the sheet', () => {
     expect(within(fieldRow('Where')).getByText('Not said')).toBeTruthy();
     expect(screen.getByText('Pick where you treated: tap Change beside Where.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+  });
+
+  test('exterior-only mosquito lane hides the record card and allows Complete & send even when no Where place was heard', async () => {
+    const request = makeRequest({
+      visit: { ...VISIT, serviceType: 'Monthly Mosquito Control Service', serviceKey: 'mosquito_control' },
+      lane: 'mosquito',
+      laneFacts: { available: true, status: 'read', lane: 'mosquito', areas: [], findings: [], unclearGroups: [] },
+    });
+    await openSheet(request, {
+      ...SERVICE,
+      serviceType: 'Monthly Mosquito Control Service',
+      laneKey: 'mosquito',
+    });
+    addProduct('Example Mosquito Concentrate', '2');
+    await generate('Misted the backyard shrubs and fence line.');
+    expect(screen.queryByRole('region', { name: /Mosquito/i })).toBeNull();
+    expect(screen.queryByText(/Pick where you treated/)).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
   });
 });
 
@@ -680,5 +698,87 @@ describe('a lane visit already invoiced from the payment flow', () => {
     await screen.findByTestId('fast-complete-sent');
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);
+  }, 20000);
+});
+
+describe('hidden exterior-only lane cards refresh extracted findings when the note is corrected', () => {
+  const FIRE_ANT_SERVICE = {
+    id: 'svc-fa', customerName: 'Pat Jones', serviceType: 'Fire Ant Control', address: '123 Main St', timeLabel: '9:00 AM',
+    reportFlow: true, laneFlow: true, laneKey: 'fire_ant', traceEligible: false, lat: 27.4, lng: -82.5, technicianName: 'Adam',
+  };
+  const FIRE_ANT_VISIT = {
+    id: 'svc-fa', customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', catalogServiceId: 'cat-fa',
+    serviceType: 'Fire Ant Control', scheduledDate: '2026-10-02', address: { line1: '123 Main St' },
+    serviceKey: 'fire_ant_treatment', status: 'confirmed',
+  };
+
+  test('replaces previously extracted areas and findings when a fire_ant note is edited and regenerated', async () => {
+    let readCount = 0;
+    const laneFacts = () => {
+      readCount += 1;
+      if (readCount === 1) {
+        return {
+          available: true, status: 'read', lane: 'fire_ant',
+          areas: [{ area: 'Fence line', quote: 'along the fence line' }],
+          findings: [{ group: 'fire_ant_evidence', value: 'Active mounds observed', quote: 'active mounds' }],
+          unclearGroups: [],
+        };
+      }
+      return {
+        available: true, status: 'read', lane: 'fire_ant',
+        areas: [{ area: 'Foundation perimeter', quote: 'around the foundation' }],
+        findings: [{ group: 'fire_ant_evidence', value: 'No active fire ants observed', quote: 'no active fire ants' }],
+        unclearGroups: [],
+      };
+    };
+    const request = makeRequest({ visit: FIRE_ANT_VISIT, lane: 'fire_ant', laneFacts });
+    await openSheet(request, FIRE_ANT_SERVICE);
+    addProduct('Temprid FX', '1');
+    await generate('Broadcast treated along the fence line where active mounds were seen.');
+    expect(screen.queryByRole('region', { name: /Fire ant/i })).toBeNull();
+
+    // Tech goes back, corrects the note, and regenerates the report.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Broadcast treated around the foundation. No active fire ants observed today.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await screen.findByTestId('fast-complete-sent');
+    const body = request.bodies('/complete')[0];
+    expect(body.areasServiced).toEqual(['Foundation perimeter']);
+    expect(body.structuredObservations).toEqual(['No active fire ants observed']);
+    expect(body.structuredObservations).not.toContain('Active mounds observed');
+  }, 20000);
+
+  test('clears stale extracted findings if a reread fails after the tech edits the note on a hidden exterior lane', async () => {
+    let readCount = 0;
+    const laneFacts = () => {
+      readCount += 1;
+      if (readCount === 1) {
+        return {
+          available: true, status: 'read', lane: 'fire_ant',
+          areas: [{ area: 'Fence line', quote: 'along the fence line' }],
+          findings: [{ group: 'fire_ant_evidence', value: 'Active mounds observed', quote: 'active mounds' }],
+          unclearGroups: [],
+        };
+      }
+      return { available: true, status: 'failed', lane: 'fire_ant', areas: [], findings: [], unclearGroups: [] };
+    };
+    const request = makeRequest({ visit: FIRE_ANT_VISIT, lane: 'fire_ant', laneFacts });
+    await openSheet(request, FIRE_ANT_SERVICE);
+    addProduct('Temprid FX', '1');
+    await generate('Broadcast treated along the fence line where active mounds were seen.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'No active fire ants observed around the property.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await screen.findByTestId('fast-complete-sent');
+    const body = request.bodies('/complete')[0];
+    expect(body.areasServiced).toEqual([]);
+    expect(body.structuredObservations).toEqual([]);
   }, 20000);
 });

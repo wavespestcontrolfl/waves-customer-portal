@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest';
 import { isSafePhotoPreset, resolveServicePhotoPrompt, resolveVisitPhotoPrompt } from './service-photo-presets';
-import { applyActivityChoice, applyFindingChip } from '../components/tech/FastCompleteSpeedParts';
 
 describe('service-photo-presets', () => {
   test('leaves clean routine pest maintenance stops completely untouched (zero nudge, zero presets)', () => {
@@ -30,16 +29,18 @@ describe('service-photo-presets', () => {
     expect(res.presets[0]).toBe('Ants activity — Lanai / patio');
     expect(res.presets.every(isSafePhotoPreset)).toBe(true);
 
-    // Real FastCompleteSheet form state uses 'yes' / 'no' strings from applyActivityChoice.
+    // Visit photo prompt accepts boolean or legacy 'yes' / 'no' strings on form state.
     const svc = { serviceType: 'Quarterly Pest Control', routedServiceKey: 'pest_general_quarterly' };
     const ctx = { visit: { serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly' } };
-    let form = applyActivityChoice({ note: '', foundPests: [], foundZones: [] }, 'no');
-    expect(resolveVisitPhotoPrompt(svc, ctx, form)).toEqual({ showNudge: false, nudgeText: null, presets: [] });
+    expect(resolveVisitPhotoPrompt(svc, ctx, { note: '', activityFound: 'no', foundPests: [], foundZones: [] }))
+      .toEqual({ showNudge: false, nudgeText: null, presets: [] });
 
-    form = applyActivityChoice(form, 'yes');
-    form = applyFindingChip(form, 'foundPests', 'Ants');
-    form = applyFindingChip(form, 'foundZones', 'Lanai / patio');
-    const fromForm = resolveVisitPhotoPrompt(svc, ctx, form);
+    const fromForm = resolveVisitPhotoPrompt(svc, ctx, {
+      note: '',
+      activityFound: 'yes',
+      foundPests: ['Ants'],
+      foundZones: ['Lanai / patio'],
+    });
     expect(fromForm.showNudge).toBe(true);
     expect(fromForm.presets[0]).toBe('Ants activity — Lanai / patio');
   });

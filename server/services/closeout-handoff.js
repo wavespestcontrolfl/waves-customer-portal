@@ -309,12 +309,16 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
   }
 }
 
-const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard\s+(?:membership|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
+const { isNonTreatmentOneTimeAddonKey } = require('./recurring-template-overrides');
+const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard_initial_setup|waveguard\s+(?:membership|initial\s+setup|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
 
 function isTreatmentAddon(row) {
   const key = String(row?.service_key_snapshot || row?.serviceKey || '').trim();
   const name = String(row?.service_name || row?.serviceName || '').trim();
-  return Boolean(key || name) && !NON_TREATMENT_ADDON_RE.test(key) && !NON_TREATMENT_ADDON_RE.test(name);
+  return Boolean(key || name)
+    && !isNonTreatmentOneTimeAddonKey(key)
+    && !NON_TREATMENT_ADDON_RE.test(key)
+    && !NON_TREATMENT_ADDON_RE.test(name);
 }
 
 async function treatmentAddonsContextField(knex, serviceId) {

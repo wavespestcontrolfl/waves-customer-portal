@@ -127,7 +127,7 @@ async function generate(note = NOTE) {
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 }
 
-const recordCard = (label = 'Cockroach Treatment') => screen.getByRole('region', { name: `${label} record heard from you` });
+const recordCard = (label = 'Cockroach Treatment') => screen.getByRole('region', { name: `${label} details` });
 // A field's row on the card: its label, its value, the words heard.
 const fieldRow = (label, card = recordCard()) => within(card).getByText(label).closest('.tech-lane-row');
 const pick = (field, option, card = recordCard()) => {

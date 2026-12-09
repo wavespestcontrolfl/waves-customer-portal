@@ -33,20 +33,6 @@ export const CUSTOMER_HOME_CHOICES = [
 export const DEFAULT_CUSTOMER_HOME = 'tech_home_spoke_with_them';
 export const customerHomeWriterLabel = (value) => CUSTOMER_HOME_CHOICES.find((choice) => choice.value === value)?.writerLabel || '';
 
-// The pest activity tracker on the full form's 0–5 scale, 1–5 here (owner
-// 2026-10-01). Labels follow the server's active scale (tech-rating-allowed
-// scaleLabels); these are only the fallback.
-export const ACTIVITY_SCALE = [1, 2, 3, 4, 5];
-const ACTIVITY_FALLBACK_LABELS = { 1: 'Very low', 2: 'Low', 3: 'Moderate', 4: 'Elevated', 5: 'High' };
-export function activityLabel(rating, scaleLabels) {
-  const label = scaleLabels?.[rating];
-  return typeof label === 'string' && label.trim() ? label.trim() : ACTIVITY_FALLBACK_LABELS[rating];
-}
-
-// The first visit on a line opens at 5, as the full form's picker does
-// (owner ruling 2026-09-24); the server re-checks it.
-export const FIRST_VISIT_RATING = 5;
-
 export function CustomerHomeSection({ value, locked, onChange }) {
   return (
     <ChoiceSection title="Customer" columns={1}>
@@ -54,36 +40,6 @@ export function CustomerHomeSection({ value, locked, onChange }) {
         <Chip disabled={locked} key={choice.value} label={choice.label} pressed={value === choice.value} onClick={() => onChange(choice.value)} />
       ))}
     </ChoiceSection>
-  );
-}
-
-export function ActivitySection({ value, scaleLabels, locked, onChange }) {
-  const legendId = useId();
-  const legend = ACTIVITY_SCALE.map((rating) => `${rating} = ${activityLabel(rating, scaleLabels).toLowerCase()}`).join(' · ');
-  return (
-    <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Pest activity</h3>
-        <span className="tech-visit-muted">1–5</span>
-      </div>
-      <div role="group" aria-label="Pest activity" aria-describedby={legendId} className="tech-visit-tile-grid tech-visit-tile-grid--5">
-        {ACTIVITY_SCALE.map((rating) => (
-          <Button
-            key={rating}
-            type="button"
-            variant="secondary"
-            className="tech-visit-action tech-visit-product"
-            aria-pressed={value === rating}
-            aria-label={`${rating}, ${activityLabel(rating, scaleLabels).toLowerCase()}`}
-            disabled={locked}
-            onClick={() => onChange(rating)}
-          >
-            {rating}
-          </Button>
-        ))}
-      </div>
-      <p id={legendId} className="tech-visit-muted">{legend}</p>
-    </section>
   );
 }
 
@@ -550,31 +506,6 @@ export function WritingView({ sources }) {
   );
 }
 
-// "Heard from you": the record facts read from the note (where product
-// went down, the pests named), fixed by talking again and writing again.
-// Shown once the note was read; it never holds the send.
-const joinAnd = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] || '');
-const FACTS_READ = new Set(['read', 'empty_note']);
-
-const SPRAY_HEARD = { perimeter: 'perimeter spray', spot: 'spot spraying' };
-
-function HeardLine({ facts }) {
-  if (!FACTS_READ.has(facts?.status)) return null;
-  const unclear = facts.unclearAreas || [];
-  const heard = [
-    facts.areas.length ? `treated ${joinAnd(facts.areas.map((area) => area.toLowerCase()))}` : (unclear.length ? '' : 'where you treated: not heard'),
-    unclear.length ? `not clear: ${joinAnd(unclear.map((area) => area.toLowerCase()))}` : '',
-    SPRAY_HEARD[facts.spray] || (facts.unclearSpray ? 'not clear: how you sprayed' : '') || (facts.noSpray ? 'no spraying' : ''),
-    facts.pests.length ? `for ${facts.pests.join(', ')}` : '',
-    (facts.unclearPests || []).length ? `not clear: whether for ${joinAnd(facts.unclearPests)}` : '',
-  ].filter(Boolean);
-  return (
-    <p className="tech-visit-muted" data-testid="fast-complete-heard">
-      Heard from you: {heard.join(' · ')}
-    </p>
-  );
-}
-
 function withLine(photoCount, traced) {
   const photos = photoCount ? `your ${photoCount} photo${photoCount === 1 ? '' : 's'}` : '';
   const items = [photos, traced ? 'the trace' : ''].filter(Boolean);
@@ -681,7 +612,7 @@ export function LaneRecordCard({ lane, preset, record, unclear = [], readFailed 
   ];
   return (
     <section className="tech-visit-card tech-lane-record" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">{`${LANE_TITLES[lane] || 'Visit'} record heard from you`}</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{`${LANE_TITLES[lane] || 'Visit'} details`}</h3>
       {readFailed && <p className="tech-visit-muted tech-visit-status--warn" role="status">Couldn’t read your note for this just now. Pick each one, or write the report again.</p>}
       {rows.map((row) => (
         <div key={row.key} className="tech-lane-row">
@@ -871,7 +802,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
   const scoreLabels = schema?.activity?.techScoreLabels || {};
   return (
     <section className="tech-visit-card tech-lane-record" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">{`${schema?.label || 'Visit'} record heard from you`}</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{`${schema?.label || 'Visit'} details`}</h3>
       {readFailed && <p className="tech-visit-muted tech-visit-status--warn" role="status">Couldn’t read your note for this just now. Pick each one, or write the report again.</p>}
       <TrapCountOutBanner schema={schema} record={record} priorTrapsSet={priorTrapsSet} />
       {fields.filter((field) => showDetail || primary(field)).map((field) => (
@@ -933,13 +864,13 @@ export function SweepChip({ on, locked, onToggle }) {
 }
 
 export function ReportCard({
-  draft, editing, stale, locked, photoCount, traced, blogPost, pestHeard = true, onEdit, onDoneEditing, onChangeText, onWriteAgain,
+  draft, editing, stale, locked, photoCount, traced, blogPost, onEdit, onDoneEditing, onChangeText, onWriteAgain,
 }) {
   const textId = useId();
   const extra = withLine(photoCount, traced);
   if (draft.reportNote) {
     return (
-      <ReportNoteCard draft={draft} textId={textId} stale={stale} locked={locked} extra={extra} blogPost={blogPost} pestHeard={pestHeard} onWriteAgain={onWriteAgain} />
+      <ReportNoteCard draft={draft} textId={textId} stale={stale} locked={locked} extra={extra} blogPost={blogPost} onWriteAgain={onWriteAgain} />
     );
   }
   const edited = draft.text.trim() !== draft.base.trim();
@@ -972,7 +903,6 @@ export function ReportCard({
       )}
       {extra && <p className="tech-visit-muted">{extra}</p>}
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
-      {pestHeard && <HeardLine facts={draft.facts} />}
       <div className="tech-visit-tile-grid">
         <Chip disabled={locked} label={editing ? 'Done editing' : 'Edit'} onClick={editing ? onDoneEditing : onEdit} />
         <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
@@ -994,7 +924,7 @@ export function fixedNoteLine(reason) {
 
 // The report card on a note visit (GATE_REPORT_OWN_NOTE): the tech's own note as the customer will read it, tidied or
 // the standard sentence. It is not edited here: the tech changes the note on the visit and writes again.
-function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, pestHeard, onWriteAgain }) {
+function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWriteAgain }) {
   const fixed = draft.reportNote.source === 'fixed';
   return (
     <section className="tech-visit-card tech-report-card" aria-labelledby={`${textId}-title`}>
@@ -1009,7 +939,6 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, pestHea
       <p className="tech-report-part-text">{draft.text}</p>
       {extra && <p className="tech-visit-muted">{extra}</p>}
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
-      {pestHeard && <HeardLine facts={draft.facts} />}
       <div className="tech-visit-tile-grid">
         <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
       </div>
