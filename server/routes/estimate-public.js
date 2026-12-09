@@ -1094,16 +1094,17 @@ const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze({
   vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
   ...Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
 });
+const itemCatalogKey = (item) => (typeof item === 'string' ? item : (item?.catalogServiceKey || item?.serviceKey || item?.service_key || ''));
 function bookingServiceFor(name, itemOrCatalogKey = null) {
   const src = Array.isArray(itemOrCatalogKey) ? itemOrCatalogKey[0] : itemOrCatalogKey;
-  const key = String(typeof src === 'string' ? src : (src?.catalogServiceKey || src?.serviceKey || src?.service_key || '')).trim().toLowerCase();
+  const key = String(itemCatalogKey(src)).trim().toLowerCase();
   if (key && BOOKING_SERVICE_BY_CATALOG_KEY[key]) return { ...BOOKING_SERVICE_BY_CATALOG_KEY[key] };
   const hit = BOOKING_SERVICE_RULES.find(([re]) => re.test(String(name || '').toLowerCase()));
   return hit ? { ...hit[1] } : { id: 'pest_control', label: 'Pest Control' };
 }
 const recoveredCatalogKey = (estData, itemOrList) => {
   const src = Array.isArray(itemOrList) ? itemOrList[0] : itemOrList;
-  const direct = typeof src === 'string' ? src : (src?.catalogServiceKey || src?.serviceKey || src?.service_key);
+  const direct = itemCatalogKey(src);
   if (direct) return direct;
   const lines = [estData?.engineResult?.lineItems, estData?.lineItems].filter(Array.isArray).flat();
   const match = lines.find((l) => l?.catalogServiceKey && (!src?.service || l.service === src.service));
