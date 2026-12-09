@@ -5156,6 +5156,24 @@ function AcceptanceModeCard({ acceptance }) {
   );
 }
 
+function AcceptanceFallbackSection({ acceptance, token, firstVisitRequestOffered, existingAppointment, pendingFirstVisitRequest, readOnlyPreview, ctaPhase, onSent }) {
+  const showMultiHourRequest = acceptance.mode === 'multi_hour_office_schedule' && firstVisitRequestOffered && !existingAppointment;
+  return (
+    <>
+      <AcceptanceModeCard acceptance={acceptance} />
+      {showMultiHourRequest ? (
+        <FirstVisitRequest
+          token={token}
+          multiHour
+          pending={pendingFirstVisitRequest}
+          disabled={readOnlyPreview || ctaPhase === 'submitting'}
+          onSent={onSent}
+        />
+      ) : null}
+    </>
+  );
+}
+
 // Rendered in place of the slot picker / accept CTA when the estimate is
 // review-before-booking (cta.reviewBeforeBooking — e.g. a priced termite
 // trenching quote): NOT a terminal state. The price cards and Ask-Waves stay
@@ -11361,16 +11379,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)}
                 />
                 {firstVisitRequestOffered && serviceMode !== 'one_time' && !selectedSlotId && !existingAppointment ? (
-                  <FirstVisitRequest
-                    token={token}
-                    pending={pendingFirstVisitRequest}
-                    disabled={readOnlyPreview || ctaPhase === 'submitting'}
-                    onSent={setSentFirstVisitRequest}
-                  />
+                  <FirstVisitRequest token={token} pending={pendingFirstVisitRequest} disabled={readOnlyPreview || ctaPhase === 'submitting'} onSent={setSentFirstVisitRequest} />
                 ) : null}
               </div>
             ) : (
-              <AcceptanceModeCard acceptance={acceptance} />
+              <AcceptanceFallbackSection acceptance={acceptance} token={token} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={setSentFirstVisitRequest} />
             )}
           </div>
   );

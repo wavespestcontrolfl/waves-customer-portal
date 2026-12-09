@@ -39,8 +39,8 @@ const NATURE_DEFAULTS = {
   billing_question: 'existing_customer_routed',
   vendor_or_partner: 'vendor_logged',
   job_applicant: 'vendor_logged',
-  spam_solicitation: 'lead_response_flow_triggered', // content alone never discards
-  robocall: 'lead_response_flow_triggered',
+  spam_solicitation: 'vendor_logged', // content alone never discards to spam_discarded, and never logs as a lead
+  robocall: 'vendor_logged',
   wrong_number: 'wrong_number_closed',
   voicemail_message: 'voicemail_processed',
   silent_or_noise: 'no_action_needed',

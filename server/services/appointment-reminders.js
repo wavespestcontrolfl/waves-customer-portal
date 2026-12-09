@@ -738,8 +738,22 @@ async function deliverMoveNoticeEmail({ kind, customerId, scheduledServiceId, ap
 // gate on, a reschedule or cancellation text owes its own. Off, a reschedule
 // text (purpose appointment_confirmation) keeps today's confirmation email and
 // a cancellation text owes nothing.
+async function handleCustomerlessBounce(kind, audit) {
+  if (kind === 'multihour_hold') await require('./estimate-multihour-sms').recoverBouncedHoldSms({ audit, customerId: null, logger });
+}
+async function handleTerminalBouncedNotice({ kind, audit, customer, customerId, scheduledServiceId }) {
+  if (kind === 'multihour_hold') {
+    await require('./estimate-multihour-sms').recoverBouncedHoldSms({ audit, customerId, logger });
+    return;
+  }
+  if (!looksLikeEmail(customer.email)) {
+    await alertNoReachableChannel({ customerId, kind, scheduledServiceId });
+  }
+}
+
 function bouncedNoticeKind(audit) {
   const mtype = audit.metadata?.original_message_type || '';
+  if (mtype === 'estimate_accepted_multihour_hold') return 'multihour_hold';
   if (MOVE_NOTICE_KINDS.has(mtype) && require('../config/feature-gates').moveNoticeEmailLive()) return MOVE_NOTICE_KINDS.get(mtype);
   return PURPOSE_TO_KIND[audit.purpose] || MTYPE_TO_KIND[mtype];
 }
@@ -5715,7 +5729,7 @@ const AppointmentReminders = {
       if (!kind) return; // not an appointment message this fallback covers
 
       const customerId = audit.customer_id;
-      if (!customerId) return;
+      if (!customerId) { await handleCustomerlessBounce(kind, audit); return; }
 
       const customer = await db('customers').where({ id: customerId }).first().catch(() => null);
       if (!customer) return;
@@ -5800,12 +5814,8 @@ const AppointmentReminders = {
         return;
       }
 
-      if (kind === 'en_route') {
-        // A late en-route ETA email is stale — don't send it. Only alert if the
-        // customer has no email either, so a human can still reach them.
-        if (!looksLikeEmail(customer.email)) {
-          await alertNoReachableChannel({ customerId, kind, scheduledServiceId });
-        }
+      if (kind === 'en_route' || kind === 'multihour_hold') {
+        await handleTerminalBouncedNotice({ kind, audit, customer, customerId, scheduledServiceId });
         return;
       }
 
@@ -7523,6 +7533,7 @@ AppointmentReminders.visitPrefsRow = visitPrefsRow;
 // GATE_DAY_ONLY_PROMISE part B2: the move-notice senders (services/day-only-move-notice.js) ask whether the customer's
 // 24-hour reminder will really be sent before promising only the day.
 AppointmentReminders.getReminderPrefs = getReminderPrefs;
+AppointmentReminders.resolveConfirmationChannel = resolveConfirmationChannel;
 AppointmentReminders.reminder24hWillSend = reminder24hWillSend;
 // GATE_DAY_ONLY_PROMISE part E: the office's bulk read of the same answer (the phone-script hint).
 AppointmentReminders.loadReminder24hAnswers = loadReminder24hAnswers;

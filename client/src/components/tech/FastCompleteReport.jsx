@@ -948,9 +948,10 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWrite
 
 // A footer for a step that is not the completion itself: the reason it is
 // held, then one full-width action (`children` go first, e.g. "Check stock").
-export function StepFooter({ reason, warn, label, onAction, busy, disabled, coverProps, children }) {
+export function StepFooter({ reason, error = '', warn, label, onAction, busy, disabled, secondaryAction = null, coverProps, children }) {
   return (
-    <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>
+    <footer className={cn('tech-visit-footer tech-visit-footer--stacked', secondaryAction && 'tech-visit-footer--one-tap')} {...coverProps}>
+      {error && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
       {reason && <p className={cn('tech-visit-muted', warn && 'tech-visit-status--warn')} role="status">{reason}</p>}
       <div className="tech-visit-actions">
         {children}
@@ -958,6 +959,20 @@ export function StepFooter({ reason, warn, label, onAction, busy, disabled, cove
           {label}
         </Button>
       </div>
+      {secondaryAction && (
+        <div className="tech-visit-secondary-row">
+          <Button
+            type="button"
+            variant="ghost"
+            className="tech-visit-action tech-visit-secondary-link"
+            loading={secondaryAction.loading}
+            disabled={secondaryAction.disabled}
+            onClick={secondaryAction.onAction}
+          >
+            {secondaryAction.label}
+          </Button>
+        </div>
+      )}
     </footer>
   );
 }

@@ -1119,7 +1119,7 @@ async function isOneTimeFunnelKeyBookable(serviceId, ctx = {}) {
   return !catalogKeys[serviceId] || policy.isSelfBookingCatalogBookable(db, { serviceKey: serviceId, catalogKeys });
 }
 const isLiveShortCode = (row) => Boolean(row?.code && (!row.expires_at || new Date(row.expires_at).getTime() > Date.now()));
-const shouldSendOneTimeAcceptSms = ({ billByInvoice, treatAsOneTime, catalogDisabled, acceptSmsPhone, customerId }) => Boolean(!billByInvoice && treatAsOneTime && !catalogDisabled && (acceptSmsPhone || customerId));
+const shouldSendOneTimeAcceptSms = ({ billByInvoice, treatAsOneTime, catalogDisabled, acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow }) => Boolean(!billByInvoice && treatAsOneTime && !catalogDisabled && require('../services/estimate-multihour-sms').hasOneTimeAcceptNoticeChannel({ acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow }));
 const withCatalogBookingFallback = (payload, catalogDisabled) => (catalogDisabled && payload.nextStep === 'book_one_time' ? { ...payload, nextStep: 'office_schedule' } : payload);
 
 // Customer-facing service name for the post-booking confirmation SMS.
@@ -12512,7 +12512,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // #3750): the authority this price carried when it was locked, read
       // from the row this CAS update locks — the pricing-authority gate
       // recognizes a LOCKED sibling only through it.
-      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase() };
+      nextEstimateData = { ...(nextEstimateData || {}), pricingAuthorityAtLock: String(estimate.pricing_authority || 'NULL').toUpperCase(), ...(multiHourOfficeSchedule ? { multiHourOfficeSchedule: true } : {}) };
       if (nextEstimateData) {
         // Freeze the RENDERED setup fee at acceptance (PR #3476, Codex
         // r10 P1): a fee-less stored snapshot is repaired WITH the fee at
@@ -16613,10 +16613,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // reaches the email. A customer-less accept has no prefs/email row to
     // resolve, so it still needs a phone to enter. (The annual-prepay
     // acceptance text lives AFTER the invoice delivery below.)
-    if (shouldSendOneTimeAcceptSms({ billByInvoice, treatAsOneTime, catalogDisabled: oneTimeCatalogDisabled, acceptSmsPhone, customerId })) {
+    if (shouldSendOneTimeAcceptSms({ billByInvoice, treatAsOneTime, catalogDisabled: oneTimeCatalogDisabled, acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })) {
       try {
-        if (treatAsOneTime) {
-          const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', oneTimeList[0]);
+          const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', recoveredCatalogKey(estData, oneTimeList[0]));
           const confirmedServiceLabel = confirmationServiceLabel(oneTimeList, estimate, acceptedOneTimeServiceLabel || primarySvc.label);
           if (bookingUrl && !acceptSmsPhone) {
             // Booking link rides SMS only; the onboarding email above
@@ -16667,6 +16666,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 logger.info(`[estimate-accept] One-time booking SMS sent for estimate ${estimate.id} - ${primarySvc.label}`);
               }
             }
+          } else if (require('../services/estimate-multihour-sms').shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })) {
+            await require('../services/estimate-multihour-sms').sendMultiHourHoldSms({ estimate, customerId, firstName, serviceLabel: confirmedServiceLabel, acceptSmsPhone, contactDeclinesText, sendCustomerMessage, contactPhoneSmsTrust: require('../services/contact-notification-prefs').contactPhoneSmsTrust, logger });
           } else {
             const scheduledDate = dateOnly(confirmedAppointmentRow?.scheduled_date);
             const serviceDate = scheduledDate
@@ -16806,7 +16807,6 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               },
             });
           }
-        }
         // Annual prepay: the acceptance text is sent AFTER the invoice
         // delivery below (post-credit amount, delivery-confirmed).
         // Standard recurring accepts no longer send a separate acceptance SMS;
@@ -19973,14 +19973,19 @@ router.post('/:token/commercial-agreement', commercialAgreementLimiter, async (r
 // acceptance: the estimate keeps its status and nothing is converted, invoiced, scheduled or charged; the office books with
 // the existing accept-on-book. services/estimate-first-visit-request.js owns the storage, the expiry hold and the one bell.
 
+function isMultiHourOneTimeRequestEligible(row, estData) {
+  const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
+  return evaluateMultiHourOfficeSchedule(row, estData, { serviceMode: 'one_time' }).multiHourOfficeSchedule === true;
+}
+
 // The row-derived half of "this estimate may take a first-visit request", the one verdict /data, the route's unlocked read and
-// the route's locked re-check all apply: a published, open standard recurring plan, not one of the frozen or manual shapes.
+// the route's locked re-check all apply: a published, open standard recurring plan or >2h multi-hour one-time job, not frozen/manual shapes.
 function firstVisitRequestRowOpen(row, estData) {
   if (!row || !['sent', 'viewed'].includes(row.status)) return false;
   return isEstimateCustomerViewable(row) && isEstimateAcceptActive(row)
     && !frozenOfferRefusal(row)
     && row.source !== 'plan_start'
-    && !isStructuralOneTimeOnlyEstimate(estData, row)
+    && (!isStructuralOneTimeOnlyEstimate(estData, row) || isMultiHourOneTimeRequestEligible(row, estData))
     && !resolveEstimateInvoiceMode(row)
     && !isCommercialAutoAcceptEstimate(row)
     && !estimateTrenchingReviewRequired(estData);
@@ -30052,6 +30057,10 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
   }
   // Multi-hour jobs (>2 hours): customer approves online without picking a
   // 1-hour arrival window, then the office calls to schedule a dedicated block.
+  const schedulingExtras = {
+    ...(preferredTime ? { preferredTime } : {}),
+    ...(multiHourByMode ? { multiHourByMode } : {}),
+  };
   if (multiHourOfficeSchedule) {
     const { multiHourMetadataFields } = require('../services/pricing-engine/service-duration');
     return {
@@ -30059,7 +30068,7 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
       ctaLabel: 'Approve estimate',
       reason: null,
       ...multiHourMetadataFields({ estimatedMinutes: multiHourMinutes, multiDay: multiHourMultiDay }),
-      ...(multiHourByMode ? { multiHourByMode } : {}),
+      ...schedulingExtras,
     };
   }
   return {
@@ -30067,8 +30076,7 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
     ctaLabel: 'Pick appointment',
     reason: null,
     // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request under the picker (absent with the gate off).
-    ...(preferredTime ? { preferredTime } : {}),
-    ...(multiHourByMode ? { multiHourByMode } : {}),
+    ...schedulingExtras,
   };
 }
 

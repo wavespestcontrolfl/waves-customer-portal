@@ -1697,7 +1697,7 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
   }
   if (waiting) return waiting.framed ? <div className="tech-visit-body">{waiting.content}</div> : waiting.content;
   return (
-    <StagedSheetBody submission={submission} driveway={service?.driveway}>
+    <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <DrivewayProgressStrip driveway={service?.driveway} />
       <div className="mb-2 flex justify-end"><SawSomethingButton service={service} disabled={locked} /></div>
       <LawnTroubleAnchorStrip anchor={troubleAnchor} />

@@ -174,8 +174,11 @@ describe('PUT /calls/:id/disposition spam guard & validation (C2-29)', () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({ success: true, disposition: 'spam', blocked: true });
     });
-    expect(tables.blocked_numbers).toHaveLength(1);
-    expect(tables.blocked_numbers[0].insert).toHaveBeenCalledWith(expect.objectContaining({ number: '+19415551234', block_type: 'hard_block' }));
+    expect(db.raw).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO blocked_numbers"),
+      expect.arrayContaining(['+19415551234', 'tech-1', 'Tagged spam from call disposition']),
+    );
+    expect(db.raw.mock.calls.some(([sql]) => String(sql).includes("blocked_numbers.block_type <> 'hard_block'"))).toBe(true);
     expect(tables.call_log.some((q) => q.del.mock.calls.length > 0)).toBe(false);
     expect(tables.call_log.some((q) => q.update.mock.calls.some((c) => (
       c[0]?.disposition === 'spam'

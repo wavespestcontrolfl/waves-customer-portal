@@ -88,8 +88,12 @@ postgres('public SMS needs-response count (PostgreSQL)', () => {
     expect(await countUnreadInboundSms()).toEqual({ conversations: 4, messages: 5 });
     await mockPg('blocked_numbers').insert({ id: randomUUID(), number: '+19415550100' });
     expect(await countUnreadInboundSms()).toEqual({ conversations: 3, messages: 3 });
-    await mockPg('blocked_numbers').insert({ id: randomUUID(), number: '+442079460958' });
+    await mockPg('blocked_numbers').insert({ id: randomUUID(), number: '+442079460958', block_type: 'hard_block' });
     expect(await countUnreadInboundSms()).toEqual({ conversations: 2, messages: 2 });
+    // Voice-only silent_voicemail entries must NEVER exclude inbound texts from unread counts or mark-all-read.
+    await seed({ phone: '+19415550177' });
+    await mockPg('blocked_numbers').insert({ id: randomUUID(), number: '+19415550177', block_type: 'silent_voicemail' });
+    expect(await countUnreadInboundSms()).toEqual({ conversations: 3, messages: 3 });
   });
 
   test.each([

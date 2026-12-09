@@ -149,20 +149,45 @@ export function UndoSendCountdownBar({ staged, onCancel, onFlush, driveway = nul
   );
 }
 
-export function StagedSheetBody({ submission, driveway = null, children }) {
-  const staged = submission?.staged || null;
+function shouldAutoCloseStage({ oneTapClose, stagedInSession, staged, closedId, driveway }) {
+  return Boolean(
+    oneTapClose
+    && stagedInSession
+    && staged
+    && staged.status === 'pending'
+    && staged.id
+    && closedId !== staged.id
+    && typeof driveway?.onOneTapStaged === 'function',
+  );
+}
+
+const isAutoCloseEnabled = (ctx, oneTapClose) => Boolean(oneTapClose || (ctx && ctx.undoSend && ctx.undoSend.oneTapSend === true));
+
+export function StagedSheetBody({ submission, driveway = null, oneTapClose = false, ctx = null, children }) {
+  const staged = submission && submission.staged ? submission.staged : null;
+  const stagedInSession = Boolean(submission && submission.stagedInSession);
+  const autoCloseEnabled = isAutoCloseEnabled(ctx, oneTapClose);
   const hadStagedRef = useRef(false);
+  const autoClosedIdRef = useRef(null);
   const drivewayRef = useRef(driveway);
   drivewayRef.current = driveway;
   useEffect(() => {
     if (staged) {
       hadStagedRef.current = true;
-      if (staged.id && (staged.status === 'pending' || staged.status === 'committing')) drivewayRef.current?.onStaged?.(staged);
-    } else if (hadStagedRef.current) {
+      const active = staged.id && (staged.status === 'pending' || staged.status === 'committing');
+      if (active) drivewayRef.current?.onStaged?.(staged);
+      if (shouldAutoCloseStage({ oneTapClose: autoCloseEnabled, stagedInSession, staged, closedId: autoClosedIdRef.current, driveway: drivewayRef.current })) {
+        autoClosedIdRef.current = staged.id;
+        drivewayRef.current.onOneTapStaged(staged);
+      }
+      return;
+    }
+    if (hadStagedRef.current) {
       hadStagedRef.current = false;
+      autoClosedIdRef.current = null;
       drivewayRef.current?.onUndoCancelled?.();
     }
-  }, [staged?.id, staged?.status]);
+  }, [staged?.id, staged?.status, autoCloseEnabled, stagedInSession]);
   const handleCancel = async () => { if (await submission.cancelStaged()) drivewayRef.current?.onUndoCancelled?.(); };
   return (
     <>

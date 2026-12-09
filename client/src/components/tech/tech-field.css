@@ -69,6 +69,12 @@
 .tf-open-row + .tf-open-row { margin-top: 6px; }
 .tf-open-row:hover { background: var(--tf-subtle); }
 .tf-open-row:disabled { opacity: .5; cursor: not-allowed; }
+.tf-hold-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 6px 14px; cursor: default; }
+.tf-hold-pill-main { flex: 1; min-width: 0; min-height: 36px; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tf-hold-pill-main:disabled { opacity: .6; cursor: not-allowed; }
+.tf-hold-pill-undo { flex-shrink: 0; min-height: 36px; padding: 6px 14px; border: 1px solid var(--tf-line-strong); border-radius: 5px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.tf-hold-pill-undo:hover:where(:not(:disabled)) { background: var(--tf-subtle); }
+.tf-hold-pill-undo:disabled { opacity: .5; cursor: not-allowed; }
 .tf-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); background: rgba(9, 9, 11, 0.52); }
 .tf-modal-card { width: 100%; max-width: 420px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); }
 .tf-input { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--tf-line-strong); border-radius: 6px; font: inherit; font-size: 14px; background: var(--tf-surface); color: var(--tf-ink); }

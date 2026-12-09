@@ -356,6 +356,12 @@
 .tech-visit-footer--stacked .tech-visit-actions { flex: none; }
 .tech-visit-footer--stacked .tech-visit-error-banner { flex-basis: auto; }
 .tech-visit-footer--stacked .tech-visit-muted { margin: 0; }
+/* PR 2A 1-tap Screen 1 footer: subtle Preview report sits below Complete & send,
+   keeping the primary send action safely buffered above the bottom thumb-slip edge. */
+.tech-visit-footer--one-tap { gap: 8px; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+.tech-visit-secondary-row { display: flex; justify-content: center; }
+.ui-action.tech-visit-secondary-link { width: 100%; min-height: 44px; border-color: transparent; background: transparent; color: var(--tech-muted); font-size: 14px; font-weight: 500; }
+.ui-action.tech-visit-secondary-link:hover:where(:not(:disabled)) { background: var(--tech-subtle); color: var(--tech-text); }
 /* The stock hold is a warning: amber like its tile. */
 .tech-visit-muted.tech-visit-status--warn { color: var(--tech-warn-text); }
 /* A product tile: name, then amount on its own line (the approved tiles). */

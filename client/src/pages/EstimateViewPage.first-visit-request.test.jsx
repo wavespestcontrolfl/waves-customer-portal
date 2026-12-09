@@ -111,4 +111,37 @@ describe('first-visit request on the estimate page', () => {
     expect(screen.queryByRole('button', { name: /None of these times work/ })).toBeNull();
     expect(screen.queryByTestId('first-visit-request-pending')).toBeNull();
   });
+
+  it('offers preferred days under multi_hour_office_schedule and shows dedicated-block wording without accepting', async () => {
+    stubLocalStorage();
+    const multiHourPayload = {
+      ...payload(),
+      estimate: {
+        ...payload().estimate,
+        defaultServiceMode: 'one_time',
+        isOneTimeOnly: true,
+        acceptance: { mode: 'multi_hour_office_schedule', ctaLabel: 'Approve estimate', estimatedMinutes: 210, preferredTime: { offered: true } },
+      },
+      pricing: {
+        ...payload().pricing,
+        defaultServiceMode: 'one_time',
+        services: [],
+        oneTimeServices: [{ key: 'bora_care', label: 'Bora-Care Wood Treatment Service', price: 1727 }],
+      },
+    };
+    const fetchMock = makeFetch(multiHourPayload);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<EstimateViewPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /Pick your preferred days/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mon' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Morning' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send my request' }));
+    const card = await screen.findByTestId('first-visit-request-pending');
+    expect(card).toHaveTextContent('Our office will call or text you to lock in your dedicated time block.');
+    expect(card).not.toHaveTextContent('pick a time above');
+    expect(fetchMock.calls.some((c) => c.url.includes('/first-visit-request'))).toBe(true);
+    expect(fetchMock.calls.some((c) => c.url.includes('/accept'))).toBe(false);
+    expect(fetchMock.calls.some((c) => c.url.includes('/reserve'))).toBe(false);
+  });
 });
