@@ -28484,6 +28484,17 @@ function reportCopyRejection(report) {
   return banned.length ? `banned:${banned.join(',')}` : null;
 }
 
+// Owner 2026-11-04 (D1 A), amended 2026-12-08 behind GATE_TECH_REPORT_CALL_COMMS:
+// technician drafts drop calls unless writer rules AND the call-comms kill switch are live,
+// and when live they read strictly structured v2 call concerns only (never legacy call_summary).
+function reportCommsOptions(req, writerRulesOn) {
+  const isTech = isTechnicianRequest(req);
+  if (!isTech) return { excludeCalls: false };
+  if (!writerRulesOn) return { excludeCalls: true };
+  const allowTechCalls = require('../config/feature-gates').techReportCallCommsLive?.() === true;
+  return { excludeCalls: !allowTechCalls, ...(allowTechCalls ? { structuredCallsOnly: true } : {}) };
+}
+
 // Completed-service report failover chain. OpenAI Sol is the primary writer;
 // Claude Opus is the independent backup. Each provider gets
 // one retry only when it returned copy that was empty or failed the customer-copy
@@ -29973,14 +29984,10 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
     if (includeCustomerComms === true && groundingCustomerId) {
       try {
         const { buildCompletionCommsContext, buildCustomerWordsContext } = require('../services/completion-comms-context');
-        // Under the writer rules only the customer's own words, labeled and
-        // scrubbed (buildCustomerWordsContext); otherwise the mixed log.
         const comms = await (writerRulesOn ? buildCustomerWordsContext : buildCompletionCommsContext)({
           customerId: groundingCustomerId,
           scheduledServiceId,
-          // Owner 2026-11-04 (D1 A): a technician's draft uses no call
-          // summaries or transcripts; texts and emails stay.
-          excludeCalls: isTechnicianRequest(req),
+          ...reportCommsOptions(req, writerRulesOn),
         });
         if (comms.text) {
           commsBlock = writerRulesOn

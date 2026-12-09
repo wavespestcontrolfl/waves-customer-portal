@@ -418,19 +418,21 @@ const PRODUCT_TALK_RE = /\b(?:spray(?:s|ed|ing)?|treat(?:s|ed|ing|ment|ments)?|c
 const CARE_TALK_RE = /\b(?:pets?|dogs?|pupp(?:y|ies)|cats?|kittens?|kids?|children|child|bab(?:y|ies)|toddlers?|infants?|pregnan\w*|allerg\w*|asthma|sick)\b/i;
 const reserviceTalk = (sentence) => pestTalk(sentence) || LAWN_TALK_RE.test(sentence)
   || PRODUCT_TALK_RE.test(sentence) || CARE_TALK_RE.test(sentence);
+function maskCredentialTokens(sentence) {
+  const shouted = shoutedSentence(sentence);
+  return sentence.replace(/\S+/g, (word) => {
+    const [, lead, token, trail] = /^([("'“‘]*)(.*?)([.,!?;:)"'”’]*)$/.exec(word);
+    return credentialShaped(token, shouted) ? `${lead}[redacted]${trail}` : word;
+  });
+}
+
 function scrub(text, { lane } = {}) {
   let relevant = pestTalk;
   if (lane === 'lawn') relevant = (sentence) => pestTalk(sentence) || LAWN_TALK_RE.test(sentence);
   else if (lane === 'reservice') relevant = reserviceTalk;
   return redactAccessCodes(String(text || '')).trim().split(/(?<=[.!?])\s+/)
     .filter((sentence) => !accessSentence(sentence) && relevant(sentence))
-    .map((sentence) => {
-      const shouted = shoutedSentence(sentence);
-      return sentence.replace(/\S+/g, (word) => {
-        const [, lead, token, trail] = /^([("'“‘]*)(.*?)([.,!?;:)"'”’]*)$/.exec(word);
-        return credentialShaped(token, shouted) ? `${lead}[redacted]${trail}` : word;
-      });
-    })
+    .map(maskCredentialTokens)
     .join(' ');
 }
 // The communication's calendar day in Eastern time (an 8 PM text is still
@@ -447,13 +449,204 @@ function wavesSentEmail(email) {
   return labels.includes('SENT') || /@wavespestcontrol\.com\s*>?\s*$/i.test(String(email?.from_address || ''));
 }
 
+// Sensitive non-service topics (prices, billing, refunds, past-due/balance,
+// complaints, cancellation threats, staff promises, landlord/tenant chatter)
+// must never leak from calls, texts, or emails into a customer service report
+// (owner 2026-12-08 "all rec" + Fable allowlist guard).
+const SENSITIVE_COMMS_RE = /\b(?:price|pricing|prices|quote|quoted|quotes|cost|costs|bill|billing|invoice|invoices|charge|charged|charges|refund|refunds|refunded|credit|credits|balance|past[\s-]?due|overdue|autopay|auto[\s-]?pay|payment|payments|paid|pay\s+link|credit\s+card|card\s+on\s+file|cancel|cancelled|canceled|cancelling|canceling|cancellation|switch(?:ing)?\s+compan\w*|unhappy|frustrated|disappointed|complaint|complain\w*|rip[\s-]?off|scam|lawsuit|attorney|lawyer|bbb|review\s+threat|promised|promise|guaranteed|discount|waive|waived|free\s+visit|no\s+charge|landlord|tenant|renter|lease|property\s+manager|hoa\s+board|owner\s+said|adam\s+said|office\s+said|manager)\b|\$\s*\d/i;
+// Sentences reporting what Waves staff/techs promised, committed, or scheduled
+// belong to the office record, not to customer-reported concerns (calls, SMS, emails).
+const INBOUND_STAFF_COMMITMENT_RE = /\b(?:waves\s+(?:agent|rep|staff|office|tech\w*)|(?:the|your|our)\s+(?:agent|rep|office|tech\w*)\s+(?:will|can|would|should|is\s+going\s+to|was\s+going\s+to|observed|agreed|confirmed|promised|quoted|scheduled|offered|waived|credited|said\s+(?:they|he|she|we)\s+would)|you\s+(?:said|promised|agreed|told\s+(?:me|us))\s+(?:that\s+)?(?:you|waves|the\s+tech\w*|someone|they)\s+(?:would|will|were\s+going\s+to)|you\s+promised\s+to|agent\s+(?:observed|agreed|confirmed|promised|quoted|scheduled)|agreed\s+to\s+check|confirmed\s+the\s+(?:visit|appointment|window)|scheduled\s+(?:for|a))\b/i;
+// Additional first-person staff-commitment patterns for legacy call_summary rows.
+const STAFF_CALL_SENTENCE_RE = /\b(?:(?:we|our\s+(?:team|tech\w*|office))\s+(?:will|can|would|should|plan\s+to|are\s+going\s+to|promised|agreed|scheduled|offered|sent)|we['’]ll\b|(?:will|going\s+to)\s+(?:be\s+)?(?:replace|spray|treat|re-?treat|return|come\s+back|send|set|check|inspect|follow\s+up|waive|credit))\b/i;
+// Persisted call_nature, recommended_disposition, triage_flags, and service_intent exclusions
+// (call-extraction.persisted.schema.json + call-disposition.js).
+const EXCLUDED_CALL_NATURES = new Set([
+  'billing_question', 'job_applicant', 'vendor_or_partner', 'spam_solicitation',
+  'spam_or_solicitation', 'robocall', 'wrong_number', 'silent_or_noise',
+  'billing', 'cancellation', 'spam',
+]);
+const EXCLUDED_CALL_DISPOSITIONS = new Set([
+  'cancellation_processed', 'complaint_escalated', 'spam_discarded',
+  'wrong_number_closed', 'vendor_logged',
+]);
+const EXCLUDED_TRIAGE_FLAGS = new Set([
+  'multi_property_call', 'prior_complaint_unresolved', 'cancellation_request',
+  'spam_or_wrong_number', 'do_not_contact_requested', 'caller_not_authorized',
+]);
+const EXCLUDED_SERVICE_INTENTS = new Set([
+  'cancellation_request', 'complaint_or_callback',
+]);
+// Exact allowlist matching call-extraction.persisted.schema.json pest_type enum
+// (omitting 'unspecified' and 'other'; unknown values fail closed to '').
+const PEST_TYPE_LABELS = Object.freeze({
+  ants_general: 'ants',
+  ants_fire: 'fire ants',
+  ants_carpenter: 'carpenter ants',
+  roaches_german: 'german cockroaches',
+  roaches_palmetto: 'palmetto bugs',
+  roaches_smokybrown: 'smokybrown cockroaches',
+  rodents_rats: 'rats',
+  rodents_mice: 'mice',
+  rodents_squirrels: 'squirrels',
+  termites_subterranean: 'subterranean termites',
+  termites_drywood: 'drywood termites',
+  mosquitoes: 'mosquitoes',
+  wasps: 'wasps',
+  yellow_jackets: 'yellow jackets',
+  hornets: 'hornets',
+  bees_honey: 'honey bees',
+  bees_carpenter: 'carpenter bees',
+  spiders_general: 'spiders',
+  spiders_widow: 'widow spiders',
+  spiders_recluse: 'recluse spiders',
+  fleas: 'fleas',
+  ticks: 'ticks',
+  bed_bugs: 'bed bugs',
+  silverfish: 'silverfish',
+  earwigs: 'earwigs',
+  millipedes: 'millipedes',
+  centipedes: 'centipedes',
+  chinch_bugs: 'chinch bugs',
+  sod_webworms: 'sod webworms',
+  armyworms: 'armyworms',
+  mole_crickets: 'mole crickets',
+  grubs: 'grubs',
+  fire_ants_lawn: 'fire ants',
+  palm_weevils: 'palm weevils',
+  scale_insects: 'scale insects',
+  whiteflies: 'whiteflies',
+  iguanas: 'iguanas',
+  snakes: 'snakes',
+  moles: 'moles',
+  bats: 'bats',
+  other_wildlife: 'wildlife',
+  no_see_ums: 'no-see-ums',
+  flies_gnats: 'flies or gnats',
+  scorpions: 'scorpions',
+  love_bugs: 'love bugs',
+});
+
+function isSensitiveCommsSentence(sentence) {
+  return SENSITIVE_COMMS_RE.test(sentence);
+}
+
+function isStaffCommitmentSentence(sentence, dropStaffCall = false) {
+  return INBOUND_STAFF_COMMITMENT_RE.test(sentence) || (dropStaffCall && STAFF_CALL_SENTENCE_RE.test(sentence));
+}
+
+// Check sensitive topics ($185, refunds, billing, complaints, cancellation, landlord)
+// and reported staff commitments on ORIGINAL sentences BEFORE scrub() masks digits.
+function scrubReportChannelText(text, { lane, dropStaffCall = false } = {}) {
+  const prefiltered = String(text || '').trim().split(/(?<=[.!?])\s+/)
+    .filter((sentence) => sentence && !isSensitiveCommsSentence(sentence) && !isStaffCommitmentSentence(sentence, dropStaffCall))
+    .join(' ');
+  return prefiltered ? scrub(prefiltered, { lane }) : '';
+}
+
+function parseJsonObject(value) {
+  if (!value) return null;
+  if (typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function humanizePestType(raw) {
+  const key = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return Object.hasOwn(PEST_TYPE_LABELS, key) ? PEST_TYPE_LABELS[key] : '';
+}
+
+// Strict canonical property-area vocabulary for structured call locations:
+// location_on_property is free text in the persisted schema, so arbitrary prose
+// ("kitchen where the technician said the next visit would be free") must fail
+// closed to empty (omitting location while keeping the canonical pest type).
+const LOCATION_PREFIX_RE = /^(?:(?:in|at|by|near|around|along|under|on|outside|inside|behind|beside|next\s+to|over|above|below)\s+)?(?:(?:the|my|our)\s+)?(?:(?:front|back|rear|side|left|right|north|south|east|west|upper|lower|top|bottom|main|master|guest|downstairs|upstairs|first\s+floor|second\s+floor|screened|covered|attached|detached|exterior|interior|outdoor|indoor|backyard|front\s+yard|side\s+yard|kitchen|bathroom|garage|patio|lanai|pool)\s+){0,2}/;
+const CANONICAL_AREA_RE = /^(?:kitchen(?:\s+(?:sink|counter|counters|cabinets?|pantry|island|floor|window|door))?|bathroom(?:\s+(?:sink|shower|tub|vanity|floor))?|bath|shower|bedroom|living\s+room|family\s+room|dining\s+room|laundry\s+room|utility\s+room|sunroom|florida\s+room|office|den|foyer|entryway|entry|hallway|closet|pantry|sink|counter|counters|cabinets?|baseboards?|wall|walls|ceiling|floor|attic(?:\s+hatch)?|crawl\s*space|basement|garage(?:\s+(?:door|soffit|eaves|wall|floor))?|carport|lanai|patio(?:\s+(?:slider|door|deck|screen))?|porch|screen\s+enclosure|pool(?:\s+(?:cage|deck|area|patio|lanai))?|cage|deck|dock|courtyard|balcony|yard|backyard|front\s+yard|side\s+yard|lawn|turf|grass|driveway|walkway|sidewalk|fence(?:\s+line)?|flower\s+beds?|mulch\s+beds?|garden(?:\s+beds?)?|landscaping|shrubs?|hedges?|trees?|palms?|eaves|soffit|soffits|roof|roofline|gutters?|foundation|perimeter|exterior|interior|outside|inside|shed|windows?|window\s+sills?|doors?|doorframes?|sliders?|trash\s+area|garbage\s+area|ac\s+unit|a\/c\s+unit|gate|gates)$/;
+
+function canonicalCallAreaPart(rawPart) {
+  const cleaned = String(rawPart || '').toLowerCase().replace(/^[^a-z]+|[^a-z]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length > 48 || /\d/.test(cleaned)) return '';
+  const stripped = cleaned.replace(LOCATION_PREFIX_RE, '').trim();
+  if (!stripped || !CANONICAL_AREA_RE.test(stripped)) return '';
+  return cleaned;
+}
+
+function scrubCallLocation(raw) {
+  const original = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!original || /\d/.test(original) || accessSentence(original) || isSensitiveCommsSentence(original) || isStaffCommitmentSentence(original, true)) return '';
+  const parts = original.split(/\s*(?:,|\/|&|\band\b)\s*/i).filter(Boolean);
+  if (!parts.length || parts.length > 2) return '';
+  const canonical = parts.map(canonicalCallAreaPart);
+  if (canonical.some((part) => !part)) return '';
+  return compactText(canonical.join(', '), 80);
+}
+
+function formatObservedPestConcern(entry) {
+  const issue = humanizePestType(entry?.pest_type);
+  if (!issue) return '';
+  const loc = scrubCallLocation(entry?.location_on_property);
+  return loc ? `${issue} (${loc})` : issue;
+}
+
+const normKey = (v) => String(v || '').trim().toLowerCase();
+
+function isExcludedCallClassification(row, enriched) {
+  const rec = enriched || {};
+  const sr = rec.service_request || {};
+  const prop = rec.property || {};
+  const caller = rec.caller || {};
+  const disclaimed = caller.caller_id_disclaimed === true;
+  const hasExtraProps = Array.isArray(prop.additional_properties) && prop.additional_properties.length > 0;
+  const hasFlag = Array.isArray(rec.triage_flags) && rec.triage_flags.some((f) => EXCLUDED_TRIAGE_FLAGS.has(normKey(f)));
+  return disclaimed || hasExtraProps || hasFlag
+    || EXCLUDED_CALL_NATURES.has(normKey(rec.call_nature))
+    || EXCLUDED_SERVICE_INTENTS.has(normKey(sr.service_intent))
+    || EXCLUDED_CALL_DISPOSITIONS.has(normKey(rec.recommended_disposition))
+    || EXCLUDED_CALL_DISPOSITIONS.has(normKey(row && row.disposition));
+}
+
+// Strict {issue, location, date} allowlist extractor for call rows (owner 2026-12-08):
+// 1. Drops lead_synopsis completely (never read).
+// 2. Requires v2_extraction_status === 'valid' AND pests_observed_status === 'observed'
+//    to emit ai_extraction_enriched pests; excludes billing_question, cancellation_processed,
+//    complaint_escalated, multi_property_call, vendor/spam/noise calls, and maps ONLY
+//    canonical persisted pest_type values + canonical property-area locations.
+// 3. When structuredOnly is true (technician drafts), omits calls lacking valid structured
+//    extraction so legacy call_summary never enters tech drafts. When false (admin drafts),
+//    legacy rows fall back to scrubbed call_summary with staff commitments dropped.
+function extractCallConcern(row, options) {
+  if (!row) return { text: '', structured: false };
+  const validV2 = row.v2_extraction_status === 'valid';
+  const enriched = validV2 ? parseJsonObject(row.ai_extraction_enriched) : null;
+  if (isExcludedCallClassification(row, enriched)) return { text: '', structured: validV2 };
+  if (enriched) {
+    const req = enriched.service_request;
+    if (!req || req.pests_observed_status !== 'observed' || !Array.isArray(req.pests_observed)) {
+      return { text: '', structured: true };
+    }
+    const items = req.pests_observed.map(formatObservedPestConcern).filter(Boolean).slice(0, 4);
+    return { text: items.length ? compactText(`Customer reported ${items.join('; ')}.`, 260) : '', structured: true };
+  }
+  if (options && options.structuredOnly) return { text: '', structured: false };
+  return { text: compactText(scrubReportChannelText(row.call_summary, { dropStaffCall: true }), 260), structured: false };
+}
+
+function extractCallConcernText(row, options = {}) {
+  return extractCallConcern(row, options).text;
+}
+
 // Only what the customer wrote: the body (an HTML-only body converted, its
 // quoted blocks dropped), quoted history and signature stripped so a quoted
 // Waves promise is never read as theirs, and scrubbed before the preview is
 // cut. Never Gmail's snippet, which can run the quoted thread into the reply
 // without the markers the stripper needs.
 function customerEmailText(email) {
-  return compactText(scrub(stripQuotedAndSignature(emailPlainText(email))), 260);
+  return compactText(scrubReportChannelText(stripQuotedAndSignature(emailPlainText(email))), 260);
 }
 
 const CALLER = { inbound: 'the customer called', outbound: 'Waves called the customer' };
@@ -472,17 +665,21 @@ const CUSTOMER_WORDS_CHANNELS = Object.freeze([
       .where({ customer_id: customerId })
       .where('created_at', '>=', floor))
       .where((q) => q.whereNull('call_outcome').orWhereNotIn('call_outcome', ['wrong_number', 'spam']))
-      .select('created_at', 'direction', 'call_summary', 'lead_synopsis', 'processing_status', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status')
+      .select('created_at', 'direction', 'call_summary', 'disposition', 'processing_status', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status')
       .orderBy('created_at', 'desc')
       .limit(50),
     keep: (row) => !ContextAggregator.isExcludedCall(row),
     max: 6,
-    // The call's AI summary (the canonical call_summary, else the lead
-    // synopsis). Never the raw transcript, which mixes both speakers, and
-    // never notes, which also hold operational text.
-    line: (row) => {
-      const summary = compactText(scrub(row.call_summary || row.lead_synopsis || ''));
-      return summary && `Call ${etDay(row.created_at)} (${CALLER[row.direction] || 'caller unknown'}; AI summary of the whole conversation, not verified): ${summary}`;
+    // Strict {issue, location, date} concern allowlist (owner 2026-12-08):
+    // never lead_synopsis, never raw transcripts, never operational notes,
+    // and never prices, billing, complaints, staff promises, or access codes.
+    line: (row, opts = {}) => {
+      const { text: summary, structured } = extractCallConcern(row, { structuredOnly: opts.structuredCallsOnly === true });
+      if (!summary) return '';
+      const provenance = structured
+        ? 'customer-reported service issue only, not verified'
+        : 'AI summary of the whole conversation, not verified';
+      return `Call ${etDay(row.created_at)} (${CALLER[row.direction] || 'caller unknown'}; ${provenance}): ${summary}`;
     },
     ts: (row) => row.created_at,
   },
@@ -501,7 +698,7 @@ const CUSTOMER_WORDS_CHANNELS = Object.freeze([
     keep: (row) => row.direction === 'inbound' && row.message_type !== 'sms_reaction' && !isSmsReaction(row.message_body),
     max: 8,
     line: (row) => {
-      const summary = compactText(scrub(row.message_body), 260);
+      const summary = compactText(scrubReportChannelText(row.message_body), 260);
       return summary && `Customer text ${etDay(row.created_at)}: ${summary}`;
     },
     ts: (row) => row.created_at,
@@ -543,6 +740,7 @@ async function buildCustomerWordsContext({
   originDate = null,
   knex = db,
   excludeCalls = false,
+  structuredCallsOnly = false,
 } = {}) {
   if (!customerId) return { text: '', promptHint: '' };
   const { floor, reason, serviceLine } = await resolveContextWindow({
@@ -553,9 +751,10 @@ async function buildCustomerWordsContext({
   const channels = excludeCalls
     ? CUSTOMER_WORDS_CHANNELS.filter((channel) => channel.name !== 'call')
     : CUSTOMER_WORDS_CHANNELS;
+  const lineOpts = { structuredCallsOnly };
   const perChannel = await Promise.all(channels.map((channel) => channel.read(knex, customerId, floor)
     .then((rows) => rows.filter(channel.keep)
-      .map((row) => ({ ts: contextTs(channel.ts(row)), line: channel.line(row) }))
+      .map((row) => ({ ts: contextTs(channel.ts(row)), line: channel.line(row, lineOpts) }))
       .filter((entry) => entry.line)
       .slice(0, channel.max))
     .catch((err) => {
@@ -582,6 +781,8 @@ module.exports = {
   // The same scrub for other customer-typed text the writer reads (why the
   // customer booked).
   scrubCustomerText: scrub,
+  // Strict call-concern allowlist helper (exported for unit tests).
+  extractCallConcernText,
   // Whether a sentence is about getting in (a code, a keypad, working a gate).
   isAccessSentence: accessSentence,
   resolveContextWindow,
