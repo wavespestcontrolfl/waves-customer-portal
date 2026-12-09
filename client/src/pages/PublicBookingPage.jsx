@@ -16,7 +16,7 @@ import { useAuth } from '../hooks/useAuth';
 import { api } from '../utils/api';
 import { ESTIMATE_QUOTE_URL } from '../lib/estimateMarketingRedirects';
 import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
-import { parseServiceParam } from '../lib/booking-service-param';
+import { parseServiceParam, UNLOCKED_SPECIALTY_SERVICES, PACKAGE_SERVICE_IDS } from '../lib/booking-service-param';
 import { etDateString, addETDays } from '../lib/timezone';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -117,6 +117,7 @@ const SERVICES = [
   { id: 'rodent', label: 'Rodent Control', duration: 60, icon: 'mouse', desc: 'Exclusion + monitoring stations' },
   { id: 'bora_care', label: 'Bora-Care Wood Treatment Service', duration: 90, icon: 'shield', desc: 'Borate treatment for termites, beetles & wood-decay fungi' },
 ];
+const ALL_SERVICES = [...SERVICES, ...UNLOCKED_SPECIALTY_SERVICES];
 
 // Keep in sync with the server's ONE_TIME_BOOKING_SOURCE_VALUES
 // (services/self-booking-plan-sync.js) — a source missing here posts a
@@ -258,7 +259,7 @@ export default function PublicBookingPage() {
   // (a+b+c) — parse every valid component; unknown parts drop.
   const initialServiceIds = serviceParam === null
     ? [SERVICES[0].id]
-    : parseServiceParam(serviceParam, SERVICES.map((s) => s.id));
+    : parseServiceParam(serviceParam, ALL_SERVICES.map((s) => s.id));
   // The link named a service we cannot read: start with nothing selected and
   // show the chips (all entries, token links included) until one is picked.
   const serviceUnreadable = initialServiceIds.length === 0;
@@ -348,7 +349,7 @@ export default function PublicBookingPage() {
   // the server's canonical key), joined label, summed duration.
   const [selectedServiceIds, setSelectedServiceIds] = useState(initialServiceIds);
   const selectedServices = selectedServiceIds
-    .map((id) => SERVICES.find((s) => s.id === id))
+    .map((id) => ALL_SERVICES.find((s) => s.id === id))
     .filter(Boolean);
   // Memoized: loadAvailability depends on `service`, so a fresh object every
   // render would re-create the callback and loop availability fetches while
@@ -370,7 +371,8 @@ export default function PublicBookingPage() {
   const step = service ? stepState : 1;
   // One service at a time when the link is token-bound, carries a quoted
   // label, or the multi-service gate is off; otherwise up to 3.
-  const singleSelect = tokenEntry || !!quotedServiceLabel || !multiServiceEnabled;
+  const singleSelect = tokenEntry || !!quotedServiceLabel || !multiServiceEnabled
+    || selectedServiceIds.some((id) => PACKAGE_SERVICE_IDS.has(id));
   const toggleService = (id) => {
     setSelectedServiceIds((prev) => {
       if (singleSelect) return [id];
@@ -1308,7 +1310,7 @@ export default function PublicBookingPage() {
                   </span>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {SERVICES.map((s) => {
+                  {[...selectedServices.filter((s) => !SERVICES.some((c) => c.id === s.id)), ...SERVICES].map((s) => {
                     const selected = selectedServiceIds.includes(s.id);
                     return (
                       <button

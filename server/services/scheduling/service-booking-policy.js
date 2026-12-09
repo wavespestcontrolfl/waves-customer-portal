@@ -28,6 +28,7 @@ const ATTIC_HEAT_SERVICE_KEYS = new Set([
 const SERVICE_PREP_LEAD_HOURS = Object.freeze({
   german_roach: 48, flea_tick: 48, flea_package: 48, bed_bug: 72, bed_bug_treatment: 72,
 });
+const PACKAGE_FOLLOWUP_FUNNEL_KEYS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
 const LABEL_TO_POLICY_KEYS = [
   [/dethatch/i, 'dethatching'], [/plugging/i, 'plugging'], [/top[- ]?dress/i, 'top_dressing'],
   [/bora[- ]?care|boracare/i, 'bora_care'], [/attic\s+sanitation|rodent.*sanitation/i, 'rodent_sanitation'],
@@ -93,6 +94,9 @@ function violatesPrepLeadTime(keys, dateStr, startTime, now = new Date()) {
 
 function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date, startTime, durationMinutes = null, enforceDurationCutoff = false, enforcePrepLead = true, now = new Date() } = {}) {
   const keys = normalizePolicyKeys({ serviceKeys, serviceLabels });
+  if (keys.length > 1 && keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k))) {
+    return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: 'Two-visit specialty packages must be booked on their own so your included follow-up visit is scheduled automatically.' };
+  }
   if (enforceDurationCutoff && Number(durationMinutes) > SELF_BOOK_MAX_MINUTES) {
     return { ok: false, code: 'MULTI_HOUR_OFFICE_ONLY', reason: 'Jobs over 2 hours need a dedicated time block scheduled by our office.' };
   }
@@ -135,18 +139,49 @@ const UNLOCKED_FUNNEL_ALIASES = Object.freeze(Object.fromEntries(
   UNLOCKED_SHORT_FUNNEL_SPECS.flatMap(([k, , , l, extra]) => [[l.toLowerCase(), k], ...extra.map((a) => [a, k])]),
 ));
 
+function opConflictError(code, message) {
+  return Object.assign(new Error(message), { statusCode: 409, isOperational: true, code });
+}
+const NOT_BOOKABLE_MSG = 'This service is not currently available for online booking — call (941) 297-5749 and our team can schedule it.';
+const PACKAGE_COMBO_MSG = 'Two-visit specialty packages must be booked on their own so your included follow-up visit is scheduled automatically.';
+const splitFunnelKeys = (serviceKey) => String(serviceKey || '').split('+').map((k) => k.trim().toLowerCase()).filter(Boolean);
+const queryCatalogServiceRow = (conn, catalogKey) => conn('services').where({ service_key: catalogKey }).first('id', 'service_key', 'is_active', 'is_archived', 'booking_enabled');
+const catalogRowIsBookable = (row) => Boolean(row?.id && row.is_active === true && row.is_archived !== true && row.booking_enabled === true);
+
+async function isSelfBookingCatalogBookable(conn, { serviceKey, catalogKeys = UNLOCKED_FUNNEL_CATALOG_KEYS } = {}) {
+  const keys = splitFunnelKeys(serviceKey);
+  if (keys.length > 1 && keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k))) return false;
+  for (const key of keys) {
+    const catalogKey = catalogKeys?.[key];
+    if (!catalogKey) continue;
+    const strict = Boolean(UNLOCKED_FUNNEL_CATALOG_KEYS[key]);
+    try {
+      const row = await queryCatalogServiceRow(conn, catalogKey);
+      if (row ? !catalogRowIsBookable(row) : strict) return false;
+    } catch { if (strict) return false; }
+  }
+  return true;
+}
+
 async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys }) {
-  if (callbackVisit || !serviceKey || String(serviceKey).includes('+')) return {};
-  const catalogKey = catalogKeys?.[serviceKey];
-  if (!catalogKey) return {};
-  try {
-    const row = await trx('services').where({ service_key: catalogKey, is_active: true }).whereRaw('is_archived IS NOT TRUE').first('id', 'service_key');
-    if (!row?.id) return {};
-    const hasSnap = typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false;
-    return { service_id: row.id, ...(hasSnap ? { service_key_snapshot: row.service_key } : {}) };
-  } catch {
+  if (callbackVisit || !serviceKey) return {};
+  const keys = splitFunnelKeys(serviceKey);
+  if (keys.length > 1) {
+    if (keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k))) throw opConflictError('PACKAGE_COMBO_UNSUPPORTED', PACKAGE_COMBO_MSG);
+    if (!(await isSelfBookingCatalogBookable(trx, { serviceKey, catalogKeys }))) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
     return {};
   }
+  const singleKey = keys[0];
+  const catalogKey = catalogKeys?.[singleKey];
+  if (!catalogKey) return {};
+  const strict = Boolean(UNLOCKED_FUNNEL_CATALOG_KEYS[singleKey]);
+  let row = null;
+  try { row = await queryCatalogServiceRow(trx, catalogKey); } catch { if (strict) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG); return {}; }
+  if (!row) { if (strict) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG); return {}; }
+  if (!catalogRowIsBookable(row)) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
+  let hasSnap = false;
+  try { hasSnap = typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', 'service_key_snapshot') : false; } catch { /* mock trx */ }
+  return { service_id: row.id, ...(hasSnap ? { service_key_snapshot: row.service_key } : {}) };
 }
 
 function assertSelfBookingPolicy({ callbackVisit, keys = [], resolvedServiceType = '', date, startTime, duration }) {
@@ -155,16 +190,13 @@ function assertSelfBookingPolicy({ callbackVisit, keys = [], resolvedServiceType
     serviceKeys: keys, serviceLabels: resolvedServiceType ? [resolvedServiceType] : [],
     date, startTime, durationMinutes: duration, enforceDurationCutoff: keys.length <= 1,
   });
-  if (!verdict.ok) {
-    throw Object.assign(new Error(verdict.reason || 'That time slot is not available for this service.'), {
-      statusCode: 409, isOperational: true, code: verdict.code || 'SLOT_UNAVAILABLE',
-    });
-  }
+  if (!verdict.ok) throw opConflictError(verdict.code || 'SLOT_UNAVAILABLE', verdict.reason || 'That time slot is not available for this service.');
 }
 
 module.exports = {
   SELF_BOOK_MAX_MINUTES, SERVICE_SEASON_WINDOWS, ATTIC_HEAT_SERVICE_KEYS, ATTIC_LATEST_START_MINUTES, SERVICE_PREP_LEAD_HOURS,
+  PACKAGE_FOLLOWUP_FUNNEL_KEYS,
   UNLOCKED_FUNNEL_CATALOG_KEYS, UNLOCKED_FUNNEL_DURATIONS, UNLOCKED_FUNNEL_CATEGORIES, UNLOCKED_FUNNEL_LABELS, UNLOCKED_FUNNEL_ALIASES,
   normalizePolicyKeys, checkServiceSeason, violatesAtticMorningRule, requiredPrepLeadMinutes, violatesPrepLeadTime,
-  evaluateBookingSlotPolicy, filterSlotsByServicePolicy, resolveSelfBookingCatalogLink, assertSelfBookingPolicy,
+  evaluateBookingSlotPolicy, filterSlotsByServicePolicy, isSelfBookingCatalogBookable, resolveSelfBookingCatalogLink, assertSelfBookingPolicy,
 };

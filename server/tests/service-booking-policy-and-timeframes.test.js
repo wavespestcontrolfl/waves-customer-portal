@@ -86,11 +86,52 @@ describe('server-side service booking policy (service-booking-policy.js)', () =>
 });
 
 describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
-  test('Bora-Care 25m/gal + 20m setup matches 7-gal Sherry/Toma job at 195m (<= 3.5h)', () => {
+  test('Bora-Care 25m/gal + 20m setup matches 7-gallon job at 195m (<= 3.5h)', () => {
     expect(durInternals.boraCareOnSiteMinutes({ gallons: 1 })).toBe(45);
     expect(durInternals.boraCareOnSiteMinutes({ gallons: 3 })).toBe(95);
     expect(durInternals.boraCareOnSiteMinutes({ gallons: 7 })).toBe(195);
     expect(durInternals.boraCareOnSiteMinutes({ gallons: 10 })).toBe(270);
+  });
+
+  test('rejects composite bookings with 2-visit packages and enforces catalog booking_enabled + active status on offer and confirm', async () => {
+    const policy = require('../services/scheduling/service-booking-policy');
+    expect(policy.evaluateBookingSlotPolicy({ serviceKeys: ['cockroach_control', 'pest_control'], date: '2026-07-15', startTime: '10:00' }))
+      .toMatchObject({ ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED' });
+
+    const makeMockDb = (row) => {
+      const conn = jest.fn(() => ({
+        where: jest.fn(() => ({ first: jest.fn(async () => row) })),
+      }));
+      conn.schema = { hasColumn: jest.fn(async () => true) };
+      return conn;
+    };
+
+    // Catalog switch off -> blocked on both offer and confirm
+    const disabledDb = makeMockDb({ id: 'svc-veh', service_key: 'vehicle_german_roach', is_active: true, is_archived: false, booking_enabled: false });
+    expect(await policy.isSelfBookingCatalogBookable(disabledDb, { serviceKey: 'vehicle_german_roach' })).toBe(false);
+    await expect(policy.resolveSelfBookingCatalogLink(disabledDb, {
+      callbackVisit: null, serviceKey: 'vehicle_german_roach', catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'SERVICE_NOT_BOOKABLE' });
+
+    // Missing/archived catalog row for package -> refused on confirm instead of silently dropping service_id
+    const missingDb = makeMockDb(null);
+    expect(await policy.isSelfBookingCatalogBookable(missingDb, { serviceKey: 'cockroach_control' })).toBe(false);
+    await expect(policy.resolveSelfBookingCatalogLink(missingDb, {
+      callbackVisit: null, serviceKey: 'cockroach_control', catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'SERVICE_NOT_BOOKABLE' });
+
+    // Composite containing a package -> refused on confirm too
+    const okDb = makeMockDb({ id: 'svc-roach', service_key: 'cockroach_control', is_active: true, is_archived: false, booking_enabled: true });
+    expect(await policy.isSelfBookingCatalogBookable(okDb, { serviceKey: 'cockroach_control+pest_control' })).toBe(false);
+    await expect(policy.resolveSelfBookingCatalogLink(okDb, {
+      callbackVisit: null, serviceKey: 'cockroach_control+pest_control', catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'PACKAGE_COMBO_UNSUPPORTED' });
+
+    // Active + booking_enabled=true -> allowed and stamped with service_id + service_key_snapshot
+    expect(await policy.isSelfBookingCatalogBookable(okDb, { serviceKey: 'cockroach_control' })).toBe(true);
+    expect(await policy.resolveSelfBookingCatalogLink(okDb, {
+      callbackVisit: null, serviceKey: 'cockroach_control', catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
+    })).toEqual({ service_id: 'svc-roach', service_key_snapshot: 'cockroach_control' });
   });
 
   test('Slab Pre-Treat sliding scale: 30m <=250 sf + 5m per 250 sf', () => {

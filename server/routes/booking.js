@@ -2919,10 +2919,12 @@ function funnelServiceLines(serviceKey) {
 // inside buildBookingAvailability. The minted offer carries a signed policy
 // tag either way, so a gate flip between this mint and /confirm can't be
 // redeemed under the wrong policy.
-function buildFunnelAvailability(args) {
+async function buildFunnelAvailability(args) {
   // Service-line map LIVE: the funnel service's lines, so /availability, /find-slots, the
   // capture-intent revalidation and both pin readers offer (and re-check) one technician set.
   // Gate off or shadow: nothing named, no query.
+  const catalogOk = await SERVICE_BOOKING_POLICY.isSelfBookingCatalogBookable(db, { serviceKey: args.serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS });
+  if (!catalogOk) return { slots: [], days: [], nearby: false, total_feasible: 0 };
   const serviceLines = funnelServiceLines(args.serviceKey);
   const allowMakeRoom = !args.verifiedOnly && !args.noCustomerReads ? true : null;
   return buildBookingAvailability({ ...args, selfServeNotice: true, allowMakeRoom, capacityPlacement: bookInsertionOffersLive(), ...(serviceLines ? { serviceLines } : {}) });

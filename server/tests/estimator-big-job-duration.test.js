@@ -221,10 +221,10 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
     const attic1554 = priceBoraCare({ atticSqFt: 1554 });
     expect(attic1554.gallons).toBe(6);
     expect(attic1554.estimatedOnSiteMinutes).toBe(170);
-    const sherrySevenGal = priceBoraCare({ atticSqFt: 1850 });
-    expect(sherrySevenGal.gallons).toBe(7);
-    expect(sherrySevenGal.estimatedOnSiteMinutes).toBe(195);
-    expect(sherrySevenGal.estimatedOnSiteMinutes).toBeLessThanOrEqual(210);
+    const sevenGalBoraCare = priceBoraCare({ atticSqFt: 1850 });
+    expect(sevenGalBoraCare.gallons).toBe(7);
+    expect(sevenGalBoraCare.estimatedOnSiteMinutes).toBe(195);
+    expect(sevenGalBoraCare.estimatedOnSiteMinutes).toBeLessThanOrEqual(210);
 
     const smallBora = priceBoraCare({ atticSqFt: 540 }, { atticV2: false });
     expect(smallBora.gallons).toBe(3);
