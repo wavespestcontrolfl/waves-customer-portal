@@ -9,7 +9,10 @@
  * Fully reversible via `system_settings` snapshot.
  */
 
+const { normalizeRequirements } = require('../../services/service-closeout-requirements');
+
 const STATE_KEY = 'migration_state:20261208120000_service_timeframes_and_honey_bee_split';
+const CLOSEOUT_SOURCE_MARKER = 'specialty_fdacs_log_v1';
 
 const CATALOG_UPDATES = Object.freeze([
   // Unlocked <=2h short services & calibrated specialties
@@ -30,7 +33,7 @@ const CATALOG_UPDATES = Object.freeze([
   { service_key: 'mosquito_misting_refill', default_duration_minutes: 20, min_duration_minutes: 15, max_duration_minutes: 30, booking_enabled: true },
 
   // Calibrated big / seasonal / inspection-first jobs (office-confirmed / preferred-date)
-  { service_key: 'bora_care', default_duration_minutes: 195, min_duration_minutes: 60, max_duration_minutes: 360 },
+  { service_key: 'bora_care', default_duration_minutes: 195, min_duration_minutes: 60, max_duration_minutes: 360, booking_enabled: false },
   { service_key: 'termite_liquid', default_duration_minutes: 270, min_duration_minutes: 180, max_duration_minutes: 480, booking_enabled: false },
   { service_key: 'termite_trenching', default_duration_minutes: 270, min_duration_minutes: 180, max_duration_minutes: 480, booking_enabled: false },
   { service_key: 'termite_installation_setup', default_duration_minutes: 90, min_duration_minutes: 60, max_duration_minutes: 240, booking_enabled: false },
@@ -103,8 +106,22 @@ async function saveState(knex, state) {
   }
 }
 
+function buildHoneyBeeCloseoutFields(svcCols) {
+  const effective = normalizeRequirements({ ...HONEY_BEE_ROW, id: 'preview' });
+  const candidates = {
+    requires_service_report: effective.requiresServiceReport,
+    requires_application_log: true,
+    required_photo_count: effective.requiredPhotoCount,
+    requires_customer_signature: effective.requiresCustomerSignature,
+    requires_customer_notice: true,
+    closeout_requirements_source: CLOSEOUT_SOURCE_MARKER,
+  };
+  return Object.fromEntries(Object.entries(candidates).filter(([col]) => Boolean(svcCols[col])));
+}
+
 exports.up = async function up(knex) {
   if (!(await knex.schema.hasTable('services'))) return;
+  const svcCols = typeof knex('services').columnInfo === 'function' ? await knex('services').columnInfo() : {};
   const existingState = (await loadState(knex)) || {};
   const previous = { ...(existingState.previous || {}) };
   for (const spec of CATALOG_UPDATES) {
@@ -131,41 +148,33 @@ exports.up = async function up(knex) {
     await knex('services').where({ id: row.id }).update(patch);
   }
 
+  const closeoutFields = buildHoneyBeeCloseoutFields(svcCols);
   let insertedHoneyBeeId = existingState.insertedHoneyBeeId || null;
-  const existingHoneyBee = await knex('services').where({ service_key: HONEY_BEE_ROW.service_key }).first('id');
+  const existingHoneyBee = await knex('services').where({ service_key: HONEY_BEE_ROW.service_key }).forUpdate().first('id', 'is_active');
   if (!existingHoneyBee) {
-    const hasAppLogCol = await knex.schema.hasColumn('services', 'requires_application_log');
-    const honeyBeePayload = hasAppLogCol ? { ...HONEY_BEE_ROW, requires_application_log: true } : HONEY_BEE_ROW;
     const inserted = await knex('services')
-      .insert(honeyBeePayload)
+      .insert({ ...HONEY_BEE_ROW, ...closeoutFields })
       .onConflict('service_key')
       .ignore()
       .returning('id');
     insertedHoneyBeeId = inserted?.[0]?.id || insertedHoneyBeeId;
+  } else if (existingState.retainedHoneyBeeId && String(existingHoneyBee.id) === String(existingState.retainedHoneyBeeId)) {
+    await knex('services').where({ id: existingHoneyBee.id }).update({
+      is_active: true,
+      is_archived: false,
+      customer_visible: true,
+      booking_enabled: false,
+      default_duration_minutes: HONEY_BEE_ROW.default_duration_minutes,
+      min_duration_minutes: HONEY_BEE_ROW.min_duration_minutes,
+      max_duration_minutes: HONEY_BEE_ROW.max_duration_minutes,
+      ...closeoutFields,
+      updated_at: knex.fn.now(),
+    });
+    insertedHoneyBeeId = existingHoneyBee.id;
   }
 
-  await saveState(knex, { previous, insertedHoneyBeeId });
+  await saveState(knex, { previous, insertedHoneyBeeId, retainedHoneyBeeId: null });
 };
-
-async function rollbackHoneyBeeRow(knex, id) {
-  const hasVisits = (await knex.schema.hasTable('scheduled_services'))
-    && Boolean(await knex('scheduled_services').where({ service_id: id }).first('id'));
-  const hasRecords = !hasVisits && (await knex.schema.hasTable('service_records'))
-    && Boolean(await knex('service_records').where({ service_id: id }).first('id'));
-  if (hasVisits || hasRecords) {
-    await knex('services').where({ id }).update({ is_active: false, booking_enabled: false, updated_at: knex.fn.now() });
-    return;
-  }
-  try {
-    if (typeof knex.transaction === 'function') {
-      await knex.transaction((sp) => sp('services').where({ id }).del());
-    } else {
-      await knex('services').where({ id }).del();
-    }
-  } catch {
-    await knex('services').where({ id }).update({ is_active: false, booking_enabled: false, updated_at: knex.fn.now() });
-  }
-}
 
 exports.down = async function down(knex) {
   if (!(await knex.schema.hasTable('services')) || !(await knex.schema.hasTable('system_settings'))) return;
@@ -175,9 +184,19 @@ exports.down = async function down(knex) {
     await knex('services').where({ service_key: serviceKey }).update({ ...prev, updated_at: knex.fn.now() });
   }
   if (state.insertedHoneyBeeId) {
-    await rollbackHoneyBeeRow(knex, state.insertedHoneyBeeId);
+    // Non-destructive deactivation avoids ON DELETE CASCADE / SET NULL across package/add-on links
+    // and preserves ownership so re-applying up() cleanly reactivates the retained row.
+    await knex('services').where({ id: state.insertedHoneyBeeId }).update({
+      is_active: false,
+      is_archived: true,
+      booking_enabled: false,
+      customer_visible: false,
+      updated_at: knex.fn.now(),
+    });
+    await saveState(knex, { previous: {}, insertedHoneyBeeId: null, retainedHoneyBeeId: state.insertedHoneyBeeId });
+    return;
   }
   await knex('system_settings').where({ key: STATE_KEY }).del();
 };
 
-exports._test = { STATE_KEY, CATALOG_UPDATES, HONEY_BEE_ROW };
+exports._test = { STATE_KEY, CLOSEOUT_SOURCE_MARKER, CATALOG_UPDATES, HONEY_BEE_ROW };

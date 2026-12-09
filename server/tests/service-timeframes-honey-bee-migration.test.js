@@ -1,8 +1,18 @@
 'use strict';
 
 const migration = require('../models/migrations/20261208120000_service_timeframes_and_honey_bee_split');
+const { normalizeRequirements } = require('../services/service-closeout-requirements');
 
-function makeFakeKnex(initialServices = [], { hasAppLogCol = true, scheduledServices = [], serviceRecords = [] } = {}) {
+const SERVICE_CLOSEOUT_COLS = {
+  requires_service_report: {},
+  requires_application_log: {},
+  required_photo_count: {},
+  requires_customer_signature: {},
+  requires_customer_notice: {},
+  closeout_requirements_source: {},
+};
+
+function makeFakeKnex(initialServices = [], { serviceCols = SERVICE_CLOSEOUT_COLS } = {}) {
   const services = initialServices.map((r) => ({ ...r }));
   const settings = new Map();
   let nextId = 1;
@@ -15,6 +25,9 @@ function makeFakeKnex(initialServices = [], { hasAppLogCol = true, scheduledServ
         return chain;
       },
       forUpdate() { return chain; },
+      columnInfo() {
+        return Promise.resolve(table === 'services' ? serviceCols : {});
+      },
       first() {
         if (table === 'services') {
           const hit = services.find((r) => Object.entries(whereObj).every(([k, v]) => r[k] === v));
@@ -23,14 +36,6 @@ function makeFakeKnex(initialServices = [], { hasAppLogCol = true, scheduledServ
         if (table === 'system_settings') {
           const hit = settings.get(whereObj.key);
           return Promise.resolve(hit ? { key: whereObj.key, value: hit } : null);
-        }
-        if (table === 'scheduled_services') {
-          const hit = scheduledServices.find((r) => Object.entries(whereObj).every(([k, v]) => r[k] === v));
-          return Promise.resolve(hit || null);
-        }
-        if (table === 'service_records') {
-          const hit = serviceRecords.find((r) => Object.entries(whereObj).every(([k, v]) => r[k] === v));
-          return Promise.resolve(hit || null);
         }
         return Promise.resolve(null);
       },
@@ -76,16 +81,11 @@ function makeFakeKnex(initialServices = [], { hasAppLogCol = true, scheduledServ
         return insertChain;
       },
       del() {
-        if (table === 'services') {
-          const idx = services.findIndex((r) => Object.entries(whereObj).every(([k, v]) => r[k] === v));
-          if (idx >= 0) services.splice(idx, 1);
-          return Promise.resolve(idx >= 0 ? 1 : 0);
-        }
         if (table === 'system_settings') {
           settings.delete(whereObj.key);
           return Promise.resolve(1);
         }
-        return Promise.resolve(0);
+        throw new Error(`Unexpected hard DELETE on ${table} — rollback must stay non-destructive`);
       },
     };
     return chain;
@@ -93,10 +93,8 @@ function makeFakeKnex(initialServices = [], { hasAppLogCol = true, scheduledServ
 
   query.fn = { now: () => new Date('2026-12-08T12:00:00Z') };
   query.schema = {
-    hasTable: async (name) => ['services', 'system_settings', 'scheduled_services', 'service_records'].includes(name),
-    hasColumn: async (table, col) => table === 'services' && col === 'requires_application_log' && hasAppLogCol,
+    hasTable: async (name) => ['services', 'system_settings'].includes(name),
   };
-  query.transaction = async (fn) => fn(query);
   query._services = services;
   query._settings = settings;
   return query;
@@ -114,9 +112,10 @@ describe('20261208120000_service_timeframes_and_honey_bee_split migration', () =
     expect(HONEY_BEE_ROW.service_key).toBe('honey_bee_removal');
     expect(HONEY_BEE_ROW.default_duration_minutes).toBe(45);
     expect(HONEY_BEE_ROW.booking_enabled).toBe(false);
+    expect(CATALOG_UPDATES.find((s) => s.service_key === 'bora_care').booking_enabled).toBe(false);
   });
 
-  test('up() calibrates catalog durations, unlocks safe short services, inserts honey_bee_removal, and is idempotent on re-run', async () => {
+  test('up() calibrates durations, sets explicit FDACS closeout requirements on honey_bee_removal, and is idempotent', async () => {
     const knex = makeFakeKnex([
       { id: 'svc-1', service_key: 'cockroach_control', default_duration_minutes: 60, min_duration_minutes: 45, max_duration_minutes: 90, booking_enabled: false },
       { id: 'svc-2', service_key: 'vehicle_german_roach', default_duration_minutes: 45, min_duration_minutes: 30, max_duration_minutes: 60, booking_enabled: false },
@@ -131,7 +130,7 @@ describe('20261208120000_service_timeframes_and_honey_bee_split migration', () =
     expect(byKey('cockroach_control')).toMatchObject({ default_duration_minutes: 45, min_duration_minutes: 30, max_duration_minutes: 90, booking_enabled: true });
     expect(byKey('vehicle_german_roach')).toMatchObject({ default_duration_minutes: 30, min_duration_minutes: 20, max_duration_minutes: 60, booking_enabled: true });
     expect(byKey('bee_wasp_removal')).toMatchObject({ default_duration_minutes: 30, min_duration_minutes: 20, max_duration_minutes: 45, booking_enabled: true });
-    expect(byKey('bora_care')).toMatchObject({ default_duration_minutes: 195, min_duration_minutes: 60, max_duration_minutes: 360, booking_enabled: true });
+    expect(byKey('bora_care')).toMatchObject({ default_duration_minutes: 195, min_duration_minutes: 60, max_duration_minutes: 360, booking_enabled: false });
     expect(byKey('termite_liquid')).toMatchObject({ default_duration_minutes: 270, booking_enabled: false });
 
     const honeyBee = byKey('honey_bee_removal');
@@ -141,6 +140,14 @@ describe('20261208120000_service_timeframes_and_honey_bee_split migration', () =
       booking_enabled: false,
       is_active: true,
       requires_application_log: true,
+      closeout_requirements_source: migration._test.CLOSEOUT_SOURCE_MARKER,
+    });
+    // normalizeRequirements honors the explicit FDACS closeout marker instead of falling back to inferred_v1.
+    expect(normalizeRequirements(honeyBee)).toMatchObject({
+      requiresServiceReport: true,
+      requiresApplicationLog: true,
+      requiresCustomerNotice: true,
+      source: migration._test.CLOSEOUT_SOURCE_MARKER,
     });
 
     // Idempotent second up() does not duplicate honey_bee_removal or overwrite rollback snapshot.
@@ -150,27 +157,37 @@ describe('20261208120000_service_timeframes_and_honey_bee_split migration', () =
     expect(savedState.previous.cockroach_control).toEqual({
       default_duration_minutes: 60, min_duration_minutes: 45, max_duration_minutes: 90, booking_enabled: false,
     });
-
-    // down() restores prior values and deletes unreferenced honey_bee_removal.
-    await migration.down(knex);
-    expect(byKey('cockroach_control')).toMatchObject({ default_duration_minutes: 60, min_duration_minutes: 45, max_duration_minutes: 90, booking_enabled: false });
-    expect(byKey('termite_liquid')).toMatchObject({ default_duration_minutes: 180, booking_enabled: true });
-    expect(byKey('honey_bee_removal')).toBeUndefined();
-    expect(knex._settings.has(migration._test.STATE_KEY)).toBe(false);
   });
 
-  test('down() deactivates honey_bee_removal instead of deleting when referenced by scheduled_services', async () => {
-    const scheduledServices = [];
+  test('up -> down -> up preserves referential integrity (never hard-deletes) and cleanly reactivates honey_bee_removal', async () => {
     const knex = makeFakeKnex([
       { id: 'svc-1', service_key: 'bee_wasp_removal', default_duration_minutes: 45, min_duration_minutes: 20, max_duration_minutes: 90, booking_enabled: true },
-    ], { scheduledServices });
+      { id: 'svc-4', service_key: 'bora_care', default_duration_minutes: 120, min_duration_minutes: 60, max_duration_minutes: 240, booking_enabled: true },
+    ]);
+    const byKey = (k) => knex._services.find((r) => r.service_key === k);
 
     await migration.up(knex);
-    const honeyBee = knex._services.find((r) => r.service_key === 'honey_bee_removal');
-    scheduledServices.push({ id: 'visit-hb-1', service_id: honeyBee.id });
+    const firstId = byKey('honey_bee_removal').id;
 
+    // down() restores durations/flags and non-destructively deactivates + archives honey_bee_removal (never DELETEs).
     await migration.down(knex);
-    const afterDown = knex._services.find((r) => r.service_key === 'honey_bee_removal');
-    expect(afterDown).toMatchObject({ id: honeyBee.id, is_active: false, booking_enabled: false });
+    expect(byKey('bee_wasp_removal')).toMatchObject({ default_duration_minutes: 45, max_duration_minutes: 90 });
+    expect(byKey('bora_care')).toMatchObject({ default_duration_minutes: 120, booking_enabled: true });
+    expect(byKey('honey_bee_removal')).toMatchObject({
+      id: firstId, is_active: false, is_archived: true, booking_enabled: false, customer_visible: false,
+    });
+
+    // Re-applying up() reactivates the retained honey_bee_removal row with the same ID and explicit closeout flags.
+    await migration.up(knex);
+    expect(knex._services.filter((r) => r.service_key === 'honey_bee_removal')).toHaveLength(1);
+    expect(byKey('honey_bee_removal')).toMatchObject({
+      id: firstId,
+      is_active: true,
+      is_archived: false,
+      customer_visible: true,
+      booking_enabled: false,
+      requires_application_log: true,
+      closeout_requirements_source: migration._test.CLOSEOUT_SOURCE_MARKER,
+    });
   });
 });
