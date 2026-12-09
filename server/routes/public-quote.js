@@ -1076,30 +1076,9 @@ function estimateBlocksBookingHandoff(estimate) {
   return engineSummaryHasMixedBilling(estimate?.summary || {}, { lineItems: estimate?.lineItems || [] });
 }
 
-// Services with no self-bookable slot shape: bed bug treatment requires 72h
-// prep + inspection first; plugging, top dressing, and dethatching are
-// seasonal multi-hour lawn renovations scheduled by the office.
-// Cockroach 2-visit and safe <=2h area add-ons now carry their exact catalog
-// identity through /book (owner 2026-12-08) and self-book directly.
-const NO_SELF_BOOK_LINE_SERVICES = new Set([
-  'bed_bug',
-  'dethatching',
-  'plugging',
-  'top_dressing',
-  'honey_bee_removal',
-]);
-function isHoneyBeeLine(line) {
-  return Boolean(line && (String(line.species || '').toUpperCase() === 'HONEY_BEE' || /honey\s*bee/i.test(`${line.name || ''} ${line.label || ''}`)));
-}
-function isKeyedOrOfficeOnlyQuote({ keyedService, serviceInterest, services }) {
-  return Boolean((keyedService && keyedService.booking_enabled === false)
-    || /honey\s*bee/i.test(String(serviceInterest || ''))
-    || String(services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE');
-}
-function estimateBlocksSelfBookLink(estimate) {
-  return estimateBlocksBookingHandoff(estimate)
-    || (estimate?.lineItems || []).some((l) => l && (NO_SELF_BOOK_LINE_SERVICES.has(l.service) || isHoneyBeeLine(l)));
-}
+// Office-only quote shapes (bed bug, seasonal lawn renovations, honey bee) share one predicate with booking-pay-at-visit.js.
+const isKeyedOrOfficeOnlyQuote = ({ keyedService, serviceInterest, services }) => Boolean((keyedService && keyedService.booking_enabled === false) || /honey\s*bee/i.test(String(serviceInterest || '')) || String(services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE');
+const estimateBlocksSelfBookLink = (estimate) => estimateBlocksBookingHandoff(estimate) || require('../services/scheduling/service-booking-policy').hasOfficeOnlyWizardQuote(estimate?.lineItems || []);
 
 function compactServiceInterestPart(value) {
   const text = String(value || '').trim();

@@ -7063,8 +7063,10 @@ off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 admit keyed instant quotes for `area_addon_fire_ant_yard` (`$129` standalone min
 up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone); self-booking
 links and direct `/api/booking/*` availability/confirmation both follow each
-row's `services.booking_enabled` switch, and confirming `area_addon_fire_ant_yard`
-(single or composite) enforces the property-locked TopChoice annual application limit.
+rows' `services.booking_enabled` switch, and confirming `area_addon_fire_ant_yard`
+(standalone only; composite bookings combining fire-ant or two-visit packages are
+refused with `409 PACKAGE_COMBO_UNSUPPORTED` before checking history) enforces the
+property-locked TopChoice annual application limit.
 `estimate-public` strips `pricingKnobs` on `plugging` rows while
 replaying saved pre-V2 and V2 plugging quotes verbatim via `pluggingReplayOverrides`.
 Dead rodent removal row & rodent inspection copy (2026-12-02, owner "skip 1050., do your picks"):

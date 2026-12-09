@@ -1101,7 +1101,18 @@ function bookingServiceFor(name, itemOrCatalogKey = null) {
   const hit = BOOKING_SERVICE_RULES.find(([re]) => re.test(String(name || '').toLowerCase()));
   return hit ? { ...hit[1] } : { id: 'pest_control', label: 'Pest Control' };
 }
-async function isOneTimeFunnelKeyBookable(serviceId) {
+const recoveredCatalogKey = (estData, itemOrList) => {
+  const src = Array.isArray(itemOrList) ? itemOrList[0] : itemOrList;
+  const direct = typeof src === 'string' ? src : (src?.catalogServiceKey || src?.serviceKey || src?.service_key);
+  if (direct) return direct;
+  const lines = [estData?.engineResult?.lineItems, estData?.lineItems].filter(Array.isArray).flat();
+  const match = lines.find((l) => l?.catalogServiceKey && (!src?.service || l.service === src.service));
+  return match?.catalogServiceKey || estData?.inputs?.pestInitialRoach?.catalogServiceKey || itemOrList;
+};
+const isHoneyBeeItem = (i) => Boolean(i && (String(i.species || '').toUpperCase() === 'HONEY_BEE' || /honey\s*bee/i.test(`${i.name || ''} ${i.label || ''} ${i.service || ''} ${i.catalogServiceKey || ''}`)));
+async function isOneTimeFunnelKeyBookable(serviceId, ctx = {}) {
+  const items = [Array.isArray(ctx.itemOrList) ? ctx.itemOrList : [ctx.itemOrList], ctx.estData?.engineResult?.lineItems, ctx.estData?.lineItems].flat();
+  if (/honey\s*bee/i.test(`${ctx.label || ''} ${ctx.estimate?.service_interest || ''}`) || items.some(isHoneyBeeItem)) return false;
   const policy = require('../services/scheduling/service-booking-policy');
   return !policy.UNLOCKED_FUNNEL_CATALOG_KEYS[serviceId] || policy.isSelfBookingCatalogBookable(db, { serviceKey: serviceId });
 }
@@ -16553,8 +16564,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     let bookingUrl = null; let oneTimeBookingService = null; let oneTimeCatalogDisabled = false;
     const confirmedAppointmentRow = reservationRow || (existingAppointmentId ? existingAppointmentRow : null);
     if (treatAsOneTime && !billByInvoice && !reservationCommitted && !multiHourOfficeSchedule) {
-      oneTimeBookingService = bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', oneTimeList[0]);
-      oneTimeCatalogDisabled = !(await isOneTimeFunnelKeyBookable(oneTimeBookingService.id));
+      oneTimeBookingService = bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', recoveredCatalogKey(estData, oneTimeList[0]));
+      oneTimeCatalogDisabled = !(await isOneTimeFunnelKeyBookable(oneTimeBookingService.id, { label: acceptedOneTimeServiceLabel, itemOrList: oneTimeList, estData, estimate }));
       const longBookingUrl = `https://portal.wavespestcontrol.com/book?service=${oneTimeBookingService.id}&source=estimate-accept&estimate_id=${estimate.id}${acceptBookingGateToken(estimate)}`;
       bookingUrl = oneTimeCatalogDisabled ? null : await shortenOrPassthrough(longBookingUrl, {
         kind: 'booking',
@@ -23664,8 +23675,8 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
   if (treatAsOneTime && !billByInvoice && !reservationCommitted && !retryMultiHourOfficeSchedule) {
     const { oneTimeList } = acceptanceServiceLists(estData);
     const retryServiceLabel = buildOneTimeInvoiceServiceLabel({ estimate, estData, pricingBundle: null, oneTimeList });
-    const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '', oneTimeList);
-    retryCatalogDisabled = !(await isOneTimeFunnelKeyBookable(bookingSvc.id));
+    const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '', recoveredCatalogKey(estData, oneTimeList));
+    retryCatalogDisabled = !(await isOneTimeFunnelKeyBookable(bookingSvc.id, { label: retryServiceLabel, itemOrList: oneTimeList, estData, estimate }));
     // estimate_id carries the estimate correlation into the /book flow so the
     // resulting scheduled_services row gets source_estimate_id stamped — the
     // exact field the committedAppointment probe above keys on. Without it a

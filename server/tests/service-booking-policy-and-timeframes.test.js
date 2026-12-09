@@ -230,5 +230,42 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
       appliedOn: '2026-07-15',
     }));
     limitSpy.mockRestore();
+
+    // Estimate-linked fire-ant confirm resolves property/address from sourceEstimateId when propertyId/address are blank.
+    const estLimitSpy = jest.spyOn(areaLimits, 'assertSelfBookingAddOnLimits').mockResolvedValueOnce(undefined);
+    const estDb = jest.fn((table) => ({
+      where: jest.fn(() => ({
+        first: jest.fn(async () => (table === 'estimates'
+          ? { property_id: '33333333-3333-4333-8333-333333333333', service_address: '456 Palm Way' }
+          : { id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
+      })),
+    }));
+    estDb.schema = { hasColumn: jest.fn(async () => true) };
+    await policy.resolveSelfBookingCatalogLink(estDb, {
+      callbackVisit: null,
+      serviceKey: 'area_addon_fire_ant_yard',
+      catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
+      customerId: '11111111-1111-4111-8111-111111111111',
+      propertyId: null,
+      sourceEstimateId: '44444444-4444-4444-8444-444444444444',
+      address: '',
+      date: '2026-07-15',
+    });
+    expect(estLimitSpy).toHaveBeenCalledWith(estDb, expect.objectContaining({
+      propertyId: '33333333-3333-4333-8333-333333333333',
+      address: '456 Palm Way',
+    }));
+    estLimitSpy.mockRestore();
+
+    // wizardDraftSelfServeBookable refuses honey bee and dethatching wizard drafts on handoff redemption.
+    const { wizardDraftSelfServeBookable } = require('../services/booking-pay-at-visit');
+    expect(wizardDraftSelfServeBookable({
+      source: 'quote_wizard', status: 'draft', service_interest: 'Honey Bee Removal',
+      estimate_data: { engineResult: { summary: { oneTimeTotal: 250 }, lineItems: [{ service: 'stinging_insect', species: 'HONEY_BEE', price: 250 }] } },
+    })).toBe(false);
+    expect(wizardDraftSelfServeBookable({
+      source: 'quote_wizard', status: 'draft', service_interest: 'Lawn Dethatching',
+      estimate_data: { engineResult: { summary: { oneTimeTotal: 300 }, lineItems: [{ service: 'dethatching', price: 300 }] } },
+    })).toBe(false);
   });
 });
