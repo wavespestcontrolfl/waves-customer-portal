@@ -1,0 +1,135 @@
+'use strict';
+
+/**
+ * Guard & calibration tests for Dec 8, 2026 owner-locked service timeframes,
+ * server-side booking policy (Florida season lock, May-Oct attic morning rule,
+ * 48h/72h prep lead, >2h cutoff), and catalog migration rollback safety.
+ */
+
+const {
+  evaluateBookingSlotPolicy,
+  filterSlotsByServicePolicy,
+} = require('../services/scheduling/service-booking-policy');
+const {
+  estimateLineOnSiteMinutes,
+  _internals: durInternals,
+} = require('../services/pricing-engine/service-duration');
+const { tableMinutes } = require('../services/scheduling/planning-minutes');
+const { sizedServiceMinutes } = require('../services/scheduling/service-time-standards');
+const { bookingServiceFor } = require('../routes/estimate-public');
+
+describe('server-side service booking policy (service-booking-policy.js)', () => {
+  test('locks Florida lawn renovations to growing season (dethatching Apr-Aug; plugging & top dressing Apr-Sep)', () => {
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['dethatching'], date: '2026-12-15', startTime: '09:00' }))
+      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON', blockedKey: 'dethatching' });
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['dethatching'], date: '2026-09-02', startTime: '09:00' }))
+      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON' });
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['dethatching'], date: '2026-06-15', startTime: '09:00' }))
+      .toEqual({ ok: true });
+
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['plugging'], date: '2026-12-10', startTime: '09:00' }))
+      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON' });
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['plugging'], date: '2026-09-15', startTime: '09:00' }))
+      .toEqual({ ok: true });
+
+    expect(evaluateBookingSlotPolicy({ serviceLabels: ['Lawn Top Dressing'], date: '2026-03-20', startTime: '09:00' }))
+      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON' });
+    expect(evaluateBookingSlotPolicy({ serviceLabels: ['Lawn Top Dressing'], date: '2026-04-10', startTime: '09:00' }))
+      .toEqual({ ok: true });
+  });
+
+  test('enforces May-Oct attic morning-only rule (start <= 09:00 ET) for Bora-Care & attic sanitation', () => {
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['bora_care'], date: '2026-07-15', startTime: '10:00' }))
+      .toMatchObject({ ok: false, code: 'ATTIC_MORNING_ONLY' });
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['bora_care'], date: '2026-07-15', startTime: '09:00' }))
+      .toEqual({ ok: true });
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['rodent_sanitation_light'], date: '2026-10-05', startTime: '13:00' }))
+      .toMatchObject({ ok: false, code: 'ATTIC_MORNING_ONLY' });
+    // November-April allows afternoon attic starts.
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['bora_care'], date: '2026-12-17', startTime: '13:00' }))
+      .toEqual({ ok: true });
+  });
+
+  test('enforces 48h prep lead for German Roach / Flea and 72h for Bed Bug', () => {
+    const now = new Date('2026-12-08T15:00:00Z'); // 10:00 AM ET
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['german_roach'], date: '2026-12-09', startTime: '14:00', now }))
+      .toMatchObject({ ok: false, code: 'PREP_LEAD_TIME', requiredHours: 48 });
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['german_roach'], date: '2026-12-10', startTime: '10:00', now }))
+      .toEqual({ ok: true });
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['flea_tick'], date: '2026-12-10', startTime: '09:00', now }))
+      .toMatchObject({ ok: false, code: 'PREP_LEAD_TIME', requiredHours: 48 });
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['bed_bug'], date: '2026-12-10', startTime: '14:00', now }))
+      .toMatchObject({ ok: false, code: 'PREP_LEAD_TIME', requiredHours: 72 });
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['bed_bug'], date: '2026-12-11', startTime: '10:00', now }))
+      .toEqual({ ok: true });
+  });
+
+  test('enforces >2h self-book cutoff when enforceDurationCutoff is true', () => {
+    expect(evaluateBookingSlotPolicy({
+      serviceKeys: ['bora_care'], date: '2026-12-17', startTime: '09:00', durationMinutes: 195, enforceDurationCutoff: true,
+    })).toMatchObject({ ok: false, code: 'MULTI_HOUR_OFFICE_ONLY' });
+    expect(evaluateBookingSlotPolicy({
+      serviceKeys: ['cockroach_control'], date: '2026-12-17', startTime: '09:00', durationMinutes: 45, enforceDurationCutoff: true,
+    })).toEqual({ ok: true });
+  });
+
+  test('filterSlotsByServicePolicy drops blocked slots cleanly', () => {
+    const slots = [
+      { date: '2026-07-15', start_time: '09:00' },
+      { date: '2026-07-15', start_time: '11:00' },
+      { date: '2026-07-15', start_time: '14:00' },
+    ];
+    expect(filterSlotsByServicePolicy(slots, { serviceKeys: ['bora_care'] })).toEqual([
+      { date: '2026-07-15', start_time: '09:00' },
+    ]);
+  });
+});
+
+describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
+  test('Bora-Care 25m/gal + 20m setup matches 7-gal Sherry/Toma job at 195m (<= 3.5h)', () => {
+    expect(durInternals.boraCareOnSiteMinutes({ gallons: 1 })).toBe(45);
+    expect(durInternals.boraCareOnSiteMinutes({ gallons: 3 })).toBe(95);
+    expect(durInternals.boraCareOnSiteMinutes({ gallons: 7 })).toBe(195);
+    expect(durInternals.boraCareOnSiteMinutes({ gallons: 10 })).toBe(270);
+  });
+
+  test('Slab Pre-Treat sliding scale: 30m <=250 sf + 5m per 250 sf', () => {
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 200 })).toBe(30);
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 250 })).toBe(30);
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 500 })).toBe(35);
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 1000 })).toBe(45);
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 2000 })).toBe(65);
+    expect(durInternals.preSlabOnSiteMinutes({ slabSqFt: 5000 })).toBe(125);
+  });
+
+  test('Rodent Exclusion sliding scale: 30m 1st pt, +20m pts 2-4, +15m pts 5-8, +12m pts 9+', () => {
+    expect(durInternals.rodentExclusionOnSiteMinutes({ quantities: { standardWireMeshPoints: 1 } })).toBe(30);
+    expect(durInternals.rodentExclusionOnSiteMinutes({ quantities: { standardWireMeshPoints: 3 } })).toBe(70);
+    expect(durInternals.rodentExclusionOnSiteMinutes({ quantities: { standardWireMeshPoints: 6 } })).toBe(120);
+    expect(durInternals.rodentExclusionOnSiteMinutes({ quantities: { standardWireMeshPoints: 10 } })).toBe(174);
+  });
+
+  test('planning-minutes splits Honey Bee (45m) from Wasp (30m) and Vehicle Roach (30m / V2 20m)', () => {
+    expect(tableMinutes({ service_type: 'Honey Bee Removal Service' })).toBe(45);
+    expect(tableMinutes({ service_type: 'Wasp Nest Removal' })).toBe(30);
+    expect(tableMinutes({ service_type: 'Vehicle German Roach Treatment' })).toBe(30);
+    expect(tableMinutes({ service_type: 'Vehicle German Roach Treatment', followup_included: true })).toBe(20);
+    expect(tableMinutes({ service_type: 'Cockroach Treatment Service' })).toBe(45);
+    expect(tableMinutes({ service_type: 'Cockroach Treatment Service', followup_included: true })).toBe(30);
+    expect(tableMinutes({ service_type: 'Flea & Tick Treatment Service' })).toBe(45);
+    expect(tableMinutes({ service_type: 'Flea & Tick Treatment Service', followup_included: true })).toBe(30);
+    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 1200 })).toBe(45);
+    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 2000 })).toBe(60);
+    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 3200 })).toBe(90);
+    expect(estimateLineOnSiteMinutes({ service: 'honey_bee_removal' })).toBe(45);
+    expect(estimateLineOnSiteMinutes({ service: 'palm_injection', palmCount: 4 })).toBe(42);
+  });
+
+  test('bookingServiceFor maps unlocked short services to their exact funnel keys', () => {
+    expect(bookingServiceFor('Cockroach Treatment Service')).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
+    expect(bookingServiceFor('Fire Ant Yard Treatment')).toEqual({ id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' });
+    expect(bookingServiceFor('Web Sweep Service')).toEqual({ id: 'area_addon_web_sweep', label: 'Web Sweep Service' });
+    expect(bookingServiceFor('Vehicle German Roach Treatment')).toEqual({ id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' });
+    expect(bookingServiceFor('WDO Inspection Service')).toEqual({ id: 'wdo_inspection', label: 'WDO Inspection Service' });
+  });
+});

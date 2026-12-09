@@ -1119,6 +1119,20 @@ Generated or saved tier selections replace the listed service cadences and
 retain omitted companion programs; choosing a tier is not a service removal.
 The existing pest-only recurring choice on eligible one-time-toggle estimates
 retains its intentional companion exclusion, using the acceptance predicate.
+Service-specific self-booking policy (`services/scheduling/service-booking-policy.js`,
+owner 2026-12-08) applies identically on `/api/booking/availability`,
+`/api/booking/find-slots`, `/api/booking/confirm`, and estimate slot offers/reservations:
+Florida lawn renovations stay locked to the warm growing season (`dethatching` Apr–Aug;
+`plugging` and `top_dressing` Apr–Sep), May–Oct attic treatments (`bora_care`,
+`rodent_sanitation*`) require starts at or before `09:00` ET, and prep-required services
+enforce advance lead times (`48h` German Roach / Flea; `72h` Bed Bug). Safe `<=2h`
+short services (`cockroach_control`, `german_roach`, `vehicle_german_roach`, `flea_tick`,
+`tick_control`, `wdo_inspection`, `mud_dauber_removal`, `rodent_dead_animal_removal`,
+`area_addon_web_sweep`, `area_addon_fire_ant_yard`, `lawn_pest_knockdown`,
+`rodent_inspection`, `mosquito_misting_service`, `mosquito_misting_refill`) are accepted
+by `/api/booking/*` with server-pinned durations and catalog `service_id` linking so
+two-treatment packages (`cockroach_control`, `flea_tick`, `vehicle_german_roach`)
+auto-pair Visit 2 at +14 days.
 With default-off `GATE_SCHEDULING_CAPACITY`, these public availability surfaces
 use whole-route feasibility, technician eligibility, existing arrival promises,
 blocked time and return-by-shift-end checks. Only evaluated whole-hour starts

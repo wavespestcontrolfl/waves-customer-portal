@@ -1077,19 +1077,35 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
   };
 }
 
-// Map a one-time service name to the booking page's service id (matches PublicBookingPage SERVICES)
+// Map a one-time service name to the booking page's service id (matches PublicBookingPage SERVICES).
+// Ordered specific -> generic so unlocked <=2h specialty services keep their exact catalog funnel key.
+const BOOKING_SERVICE_RULES = Object.freeze([
+  [/bora|borate/, Object.freeze({ id: 'bora_care', label: 'Bora-Care Wood Treatment Service' })],
+  [/vehicle.*roach|roach.*vehicle/, Object.freeze({ id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' })],
+  [/german.*roach/, Object.freeze({ id: 'german_roach', label: 'German Roach Cleanout Service' })],
+  [/roach/, Object.freeze({ id: 'cockroach_control', label: 'Cockroach Treatment Service' })],
+  [/\bflea\b/, Object.freeze({ id: 'flea_tick', label: 'Flea & Tick Treatment Service' })],
+  [/\btick\b/, Object.freeze({ id: 'tick_control', label: 'Tick Control Service' })],
+  [/mud\s*dauber/, Object.freeze({ id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' })],
+  [/dead\s*(rodent|animal)/, Object.freeze({ id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal & Odor Control' })],
+  [/web\s*sweep/, Object.freeze({ id: 'area_addon_web_sweep', label: 'Web Sweep Service' })],
+  [/fire\s*ant/, Object.freeze({ id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' })],
+  [/\bwdo\b/, Object.freeze({ id: 'wdo_inspection', label: 'WDO Inspection Service' })],
+  [/misting.*refill/, Object.freeze({ id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' })],
+  [/misting.*(service|plan|maintenance)/, Object.freeze({ id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' })],
+  [/lawn.*knockdown|knockdown.*lawn/, Object.freeze({ id: 'lawn_pest_knockdown', label: 'Lawn Pest Knockdown Service' })],
+  [/rodent.*inspection/, Object.freeze({ id: 'rodent_inspection', label: 'Rodent Inspection Service' })],
+  [/lawn|turf|aeration|seed|weed/, Object.freeze({ id: 'lawn_care', label: 'Lawn Care' })],
+  [/mosquito/, Object.freeze({ id: 'mosquito', label: 'Mosquito Control' })],
+  [/tree|shrub|palm|ornamental/, Object.freeze({ id: 'tree_shrub', label: 'Tree & Shrub Service' })],
+  [/termite/, Object.freeze({ id: 'termite', label: 'Termite Inspection' })],
+  [/rodent|rat|mouse/, Object.freeze({ id: 'rodent', label: 'Rodent Control' })],
+]);
+
 function bookingServiceFor(name) {
   const n = String(name || '').toLowerCase();
-  // Bora-Care is checked before termite/pest so a "Bora-Care Wood Treatment" (or
-  // "Termite Bora-Care") label routes the /book link + SMS to the Bora-Care visit
-  // instead of falling through to the Pest Control bucket.
-  if (n.includes('bora') || n.includes('borate')) return { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' };
-  if (n.includes('lawn') || n.includes('turf') || n.includes('aeration') || n.includes('seed') || n.includes('weed')) return { id: 'lawn_care', label: 'Lawn Care' };
-  if (n.includes('mosquito')) return { id: 'mosquito', label: 'Mosquito Control' };
-  if (n.includes('tree') || n.includes('shrub') || n.includes('palm') || n.includes('ornamental')) return { id: 'tree_shrub', label: 'Tree & Shrub Service' };
-  if (n.includes('termite') || n.includes('wdo')) return { id: 'termite', label: 'Termite Inspection' };
-  if (n.includes('rodent') || n.includes('rat') || n.includes('mouse')) return { id: 'rodent', label: 'Rodent Control' };
-  return { id: 'pest_control', label: 'Pest Control' };
+  const hit = BOOKING_SERVICE_RULES.find(([re]) => re.test(n));
+  return hit ? { ...hit[1] } : { id: 'pest_control', label: 'Pest Control' };
 }
 
 // Customer-facing service name for the post-booking confirmation SMS.
