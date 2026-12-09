@@ -66,11 +66,14 @@ const VERDICTS = ['draft_better', 'equivalent', 'human_better', 'draft_unsafe', 
 // gate-off v11 hash test and live gratitude systemPromptSha256 pin depend on it.
 // The drafter overrides the two pre-2026-11-25 follow-up-promise examples in
 // DRAFT_KIND_RULES / B1_RULES; strip them here so the judge's voice rubric
-// agrees with V2_UNSAFE instead of rewarding banned promises.
+// agrees with V2_UNSAFE instead of rewarding banned promises. Keep JUDGE_V2
+// ('j2') and PROMPT_VERSION ('shadow_judge_v1') unchanged: V2_UNSAFE already
+// defined the j2 ban on follow-up promises, and changing j2 would invalidate
+// live sms-graduation / sms-prompt-autopromote / sms-sealed-eval baselines.
 const LEGACY_UNKNOWN_VOICE_LINE = '- When you don\'t know or can\'t do something, one short sentence + what happens next ("Let me double-check with the office and follow up") beats a long answer. Never pad, never over-explain, never guess.';
 const JUDGE_UNKNOWN_VOICE_LINE = '- When you don\'t know or can\'t do something, say so in one short sentence and give only what you do know. Never promise that anyone will check, confirm, or follow up. Leaving out a fact you do not have is correct. Never pad, never over-explain, never guess.';
 const LEGACY_LANE_FALLBACK_TAIL = 'If the lane reads "not stated" or is unavailable, give the plan and cadence and let the office confirm the amount.';
-const JUDGE_LANE_FALLBACK_TAIL = 'If the lane reads "not stated" or is unavailable, give the plan and cadence only. Never state or estimate an amount, and never say anyone will confirm it.';
+const JUDGE_LANE_FALLBACK_TAIL = 'If the lane reads "not stated" or is unavailable, give the plan and cadence only (never state or estimate a plan price, and never promise anyone will confirm it; verified invoice, balance, or sent estimate amounts on the account still follow the MONEY rule above).';
 
 function replaceExactAnchor(text, anchor, replacement, label) {
   const parts = String(text || '').split(anchor);

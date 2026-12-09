@@ -162,7 +162,10 @@ describe('shadow judge — LLM response contract', () => {
     expect(cleaned).not.toMatch(/double-check with the office/i);
     expect(cleaned).not.toMatch(/let the office confirm the amount/i);
     expect(cleaned).toContain('Never promise that anyone will check, confirm, or follow up.');
-    expect(cleaned).toContain('give the plan and cadence only. Never state or estimate an amount, and never say anyone will confirm it.');
+    expect(cleaned).toContain('give the plan and cadence only (never state or estimate a plan price, and never promise anyone will confirm it; verified invoice, balance, or sent estimate amounts on the account still follow the MONEY rule above).');
+    expect(cleaned).not.toContain('Never state or estimate an amount');
+    // Grounded invoice/balance amounts remain explicitly allowed even when billing lane is unknown
+    expect(cleaned).toContain('MONEY: real amounts already on the account (balance, invoice total, a sent estimate) may be stated exactly as the facts show them.');
     // Missing or duplicated anchor fails closed rather than silently shipping stale rules
     expect(() => judgeHouseVoice('CUSTOMER SMS HOUSE VOICE\n- no anchors here')).toThrow(/anchor missing or duplicated/i);
     expect(() => judgeHouseVoice(`${CUSTOMER_SMS_HOUSE_VOICE}\n${CUSTOMER_SMS_HOUSE_VOICE}`)).toThrow(/anchor missing or duplicated/i);
