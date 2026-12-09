@@ -1120,9 +1120,24 @@ function bookingServiceFor(name, itemOrCatalogKey = null) {
   return hit ? { ...hit[1] } : { id: 'pest_control', label: 'Pest Control' };
 }
 
+async function reuseOrShortenBookingUrl({ estimate, longBookingUrl, customerId, channel, reuseShortCode }) {
+  if (reuseShortCode) {
+    const existing = await db('short_codes').where({
+      entity_type: 'estimates', entity_id: estimate.id, purpose: 'estimate_accept_booking', target_url: longBookingUrl,
+    }).orderBy('created_at', 'desc').first();
+    if (existing?.code && (!existing.expires_at || new Date(existing.expires_at).getTime() > Date.now())) {
+      const base = process.env.SHORTLINK_BASE_URL || process.env.PUBLIC_PORTAL_URL || 'https://portal.wavespestcontrol.com';
+      return `${base}/l/${existing.code}`;
+    }
+  }
+  return shortenOrPassthrough(longBookingUrl, {
+    kind: 'booking', entityType: 'estimates', entityId: estimate.id, customerId, channel, purpose: 'estimate_accept_booking',
+  });
+}
+
 async function resolveAcceptedOneTimeBookingLink({
   treatAsOneTime, billByInvoice, reservationCommitted, multiHourOfficeSchedule,
-  label, itemOrList, estimate, estData = null, customerId = null, channel = 'sms', reuseShortCode = false,
+  label, itemOrList, estimate, estData, customerId, channel, reuseShortCode,
 }) {
   if (!treatAsOneTime || billByInvoice || reservationCommitted || multiHourOfficeSchedule) {
     return { bookingUrl: null, bookingService: null, catalogDisabled: false };
@@ -1136,20 +1151,13 @@ async function resolveAcceptedOneTimeBookingLink({
     return { bookingUrl: null, bookingService, catalogDisabled: true };
   }
   const longBookingUrl = `https://portal.wavespestcontrol.com/book?service=${bookingService.id}&source=estimate-accept&estimate_id=${estimate.id}${acceptBookingGateToken(estimate)}`;
-  if (reuseShortCode) {
-    const existing = await db('short_codes').where({
-      entity_type: 'estimates', entity_id: estimate.id, purpose: 'estimate_accept_booking', target_url: longBookingUrl,
-    }).orderBy('created_at', 'desc').first();
-    if (existing?.code && (!existing.expires_at || new Date(existing.expires_at).getTime() > Date.now())) {
-      const base = process.env.SHORTLINK_BASE_URL || process.env.PUBLIC_PORTAL_URL || 'https://portal.wavespestcontrol.com';
-      return { bookingUrl: `${base}/l/${existing.code}`, bookingService, catalogDisabled: false };
-    }
-  }
-  const bookingUrl = await shortenOrPassthrough(longBookingUrl, {
-    kind: 'booking', entityType: 'estimates', entityId: estimate.id, customerId: customerId || null, channel, purpose: 'estimate_accept_booking',
-  });
+  const bookingUrl = await reuseOrShortenBookingUrl({ estimate, longBookingUrl, customerId: customerId || null, channel, reuseShortCode });
   return { bookingUrl, bookingService, catalogDisabled: false };
 }
+
+const withCatalogBookingFallback = (payload, catalogDisabled) => (
+  catalogDisabled && payload.nextStep === 'book_one_time' ? { ...payload, nextStep: 'office_schedule' } : payload
+);
 
 // Customer-facing service name for the post-booking confirmation SMS.
 // Prefer the specific one-time service the customer actually scheduled
@@ -17309,7 +17317,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     res.json({
       ...(acceptReferral ? { referral: acceptReferral } : {}),
       ...(acceptPromoCode ? { promoCode: acceptPromoCode } : {}),
-      ...buildAcceptSuccessPayload({
+      ...withCatalogBookingFallback(buildAcceptSuccessPayload({
       invoiceMode,
       invoiceLinkDelivered,
       invoiceId,
@@ -17325,7 +17333,6 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       reservationCommitted,
       siteConfirmationHold: holdFirstInvoiceForSiteConfirmation,
       multiHourOfficeSchedule,
-      catalogBookingDisabled: oneTimeBooking.catalogDisabled,
       multiHourMinutes,
       multiHourMultiDay,
       // Auto-charged prepay is settled money (an initiated ACH debit counts
@@ -17345,7 +17352,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         : null,
       prepayCoveredByCredit: prepayAutoCharge?.coveredByCredit === true,
       setupFeeAfterFirstVisit: txResult.setupFeeDeferredToFirstVisit === true,
-      }),
+      }), oneTimeBooking.catalogDisabled),
       // The agreement this customer was just issued (or, with none issued,
       // the one GATE_PAF_TERMITE would issue) charges after the station
       // installation, not at signing. Present only when true (gate-off
@@ -23416,7 +23423,6 @@ function buildAcceptSuccessPayload({
   reservationCommitted = false,
   siteConfirmationHold = false,
   multiHourOfficeSchedule = false,
-  catalogBookingDisabled = false,
   multiHourMinutes = null,
   multiHourMultiDay = false,
   invoiceSettled = false,
@@ -23470,7 +23476,7 @@ function buildAcceptSuccessPayload({
   // 'prepay_invoice' branch below could otherwise claim it (billingTerm is
   // still 'prepay_annual' here). Never 'sign_agreement' — that link is dead.
   else if (invoiceKind === 'annual_prepay_signature_expired') nextStep = 'offer_closed';
-  else if ((multiHourOfficeSchedule || catalogBookingDisabled) && !reservationCommitted) nextStep = 'office_schedule';
+  else if (multiHourOfficeSchedule && !reservationCommitted) nextStep = 'office_schedule';
   else if (treatAsOneTime && !reservationCommitted) nextStep = 'book_one_time';
   // A payer-billed annual-prepay accept also has no homeowner step — the prepay
   // invoice went to the payer AP inbox, so don't surface prepay follow-up copy.
@@ -23832,7 +23838,7 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
   const retryReferral = await estimateReferralCardFor(estimate);
   return {
     ...(retryReferral ? { referral: retryReferral } : {}),
-    ...buildAcceptSuccessPayload({
+    ...withCatalogBookingFallback(buildAcceptSuccessPayload({
       // A settled invoice is not an open payable — invoiceMode stays false so
       // no consumer (including the client's legacy invoiceMode fallback) can
       // route the customer to a pay step for it. Card-lane retries likewise
@@ -23859,7 +23865,6 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
       reservationCommitted,
       siteConfirmationHold,
       multiHourOfficeSchedule: retryMultiHourOfficeSchedule,
-      catalogBookingDisabled: retryBooking.catalogDisabled,
       multiHourMinutes: retryMultiHourMinutes,
       multiHourMultiDay: retryMultiHourMultiDay,
       setupFeeAfterFirstVisit: rawEstData?.setupFeeDeferredToFirstVisit === true,
@@ -23878,7 +23883,7 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
           // asserts neither a charge nor its absence.
           : (termiteAwaitingInstallation ? 'after_installation' : (termiteChargeStaffOwned ? 'ambiguous' : null)))),
       prepayCoveredByCredit: retryPrepayCoveredByCredit,
-    }),
+    }), retryBooking.catalogDisabled),
     ...(invoiceKind === 'annual_prepay_deferred'
       && await require('../services/termite-program-agreement').annualAgreementChargesAfterInstallation({ estimateId: estimate.id, customerId: estimate.customer_id })
       ? { annualChargeAfterInstallation: true } : {}),
@@ -24095,7 +24100,6 @@ function buildAcceptNotificationCopy({
   // Multi-hour job (>2 hours) held from self-booking: customer approved online
   // and office calls to schedule a dedicated block.
   multiHourOfficeSchedule = false,
-  catalogBookingDisabled = false,
   multiHourMinutes = null,
   multiHourMultiDay = false,
 } = {}) {
