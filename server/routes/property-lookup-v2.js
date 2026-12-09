@@ -44,7 +44,7 @@ const {
   normalizeOccupancyAnswer,
   assertScopeAnswered,
 } = require('../services/property-lookup/business-scope');
-const { applyLiveManateePixelTurf, reapplyStoredManateePixelTurf, resolvePixelTurfFieldsForEngine } = require('../services/property-lookup/manatee-pixel-turf');
+const { applyLiveManateePixelTurf, startManateePixelTurfPrefetch, reapplyStoredManateePixelTurf, resolvePixelTurfFieldsForEngine } = require('../services/property-lookup/manatee-pixel-turf');
 const {
   attachFloodZoneToCachedLookup,
   attachWaterGisToCachedLookup,
@@ -915,10 +915,8 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   // Tech-verified corrections beat every remote source — applied before the
   // satellite/vision steps so prompts see the corrected facts, and the
   // stories fallback skips entirely when a tech verified the story count.
-  if (verifiedOverrides && result.propertyRecord) {
-    applyVerifiedOverrides(result.propertyRecord, verifiedOverrides);
-  }
-
+  if (verifiedOverrides && result.propertyRecord) applyVerifiedOverrides(result.propertyRecord, verifiedOverrides);
+  const pixelTurfPrefetch = startManateePixelTurfPrefetch(result.propertyRecord);
   // ── STEP 2: Satellite Images ──
   let lat, lng;
   if (geo) try {
@@ -1207,7 +1205,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
     delete result.satellite._wideB64;
   }
 
-  await applyLiveManateePixelTurf(result); result.meta.lookupMs = Date.now() - t0;
+  await applyLiveManateePixelTurf(result, { prefetch: pixelTurfPrefetch }); result.meta.lookupMs = Date.now() - t0;
 
   // ── STEP 5: Persist ── (fail-open; never caches a failed lookup)
   if (persist) await saveLookup(address, result, attemptId);
