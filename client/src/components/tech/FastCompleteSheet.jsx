@@ -1858,8 +1858,12 @@ function useLaneRecord(service) {
   const [laneRecord, setLaneRecord] = useState(EMPTY_LANE_RECORD);
   const ref = useRef(laneRecord);
   ref.current = laneRecord;
-  // The record a read lands on: only what is empty and unpicked fills.
-  const recordFor = (facts) => (lane ? mergeLaneRecord(ref.current, facts, preset) : null);
+  const hiddenCard = Boolean(lane && EXTERIOR_ONLY_LANES.has(lane));
+  // When LaneRecordCard is hidden (exterior-only lanes), the tech cannot edit
+  // extracted fields via Change; rebuild from EMPTY_LANE_RECORD on each reread
+  // so correcting the note replaces stale areas/findings (and clears stale
+  // extracted facts if a reread fails after a note edit).
+  const recordFor = (facts) => (lane ? mergeLaneRecord(hiddenCard ? EMPTY_LANE_RECORD : ref.current, facts, preset) : null);
   return {
     lane,
     // A lane visit has no stations.
