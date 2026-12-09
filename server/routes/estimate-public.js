@@ -1078,13 +1078,11 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
 }
 
 // Map a one-time service name to the booking page's service id (matches PublicBookingPage SERVICES).
-// Ordered specific -> generic so unlocked <=2h specialty services keep their exact catalog funnel key.
+// Two-visit auto-paired packages (cockroach_control, german_roach, vehicle_german_roach, flea_tick)
+// require a verified catalog key so 1-visit add-on labels (e.g. "Vehicle Roach Add-On") never stamp
+// a two-visit package and schedule an unpurchased $0 follow-up.
 const BOOKING_SERVICE_RULES = Object.freeze([
   [/bora|borate/, Object.freeze({ id: 'bora_care', label: 'Bora-Care Wood Treatment Service' })],
-  [/vehicle.*roach|roach.*vehicle/, Object.freeze({ id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' })],
-  [/german.*roach/, Object.freeze({ id: 'german_roach', label: 'German Roach Cleanout Service' })],
-  [/roach/, Object.freeze({ id: 'cockroach_control', label: 'Cockroach Treatment Service' })],
-  [/\bflea\b/, Object.freeze({ id: 'flea_tick', label: 'Flea & Tick Treatment Service' })],
   [/\btick\b/, Object.freeze({ id: 'tick_control', label: 'Tick Control Service' })],
   [/mud\s*dauber/, Object.freeze({ id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' })],
   [/dead\s*(rodent|animal)/, Object.freeze({ id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal & Odor Control' })],
@@ -1102,9 +1100,13 @@ const BOOKING_SERVICE_RULES = Object.freeze([
   [/rodent|rat|mouse/, Object.freeze({ id: 'rodent', label: 'Rodent Control' })],
 ]);
 
-const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze(
-  Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
-);
+const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze({
+  cockroach_control: Object.freeze({ id: 'cockroach_control', label: 'Cockroach Treatment Service' }),
+  german_roach: Object.freeze({ id: 'german_roach', label: 'German Roach Cleanout Service' }),
+  vehicle_german_roach: Object.freeze({ id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' }),
+  flea_tick: Object.freeze({ id: 'flea_tick', label: 'Flea & Tick Treatment Service' }),
+  ...Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
+});
 
 function bookingServiceFor(name, itemOrCatalogKey = null) {
   const src = Array.isArray(itemOrCatalogKey) ? itemOrCatalogKey[0] : itemOrCatalogKey;
@@ -1116,6 +1118,37 @@ function bookingServiceFor(name, itemOrCatalogKey = null) {
   const n = String(name || '').toLowerCase();
   const hit = BOOKING_SERVICE_RULES.find(([re]) => re.test(n));
   return hit ? { ...hit[1] } : { id: 'pest_control', label: 'Pest Control' };
+}
+
+async function resolveAcceptedOneTimeBookingLink({
+  treatAsOneTime, billByInvoice, reservationCommitted, multiHourOfficeSchedule,
+  label, itemOrList, estimate, estData = null, customerId = null, channel = 'sms', reuseShortCode = false,
+}) {
+  if (!treatAsOneTime || billByInvoice || reservationCommitted || multiHourOfficeSchedule) {
+    return { bookingUrl: null, bookingService: null, catalogDisabled: false };
+  }
+  const list = estData ? acceptanceServiceLists(estData).oneTimeList : null;
+  const resolvedLabel = estData ? buildOneTimeInvoiceServiceLabel({ estimate, estData, pricingBundle: null, oneTimeList: list }) : label;
+  const bookingService = bookingServiceFor(resolvedLabel || list?.[0]?.name || '', list || itemOrList);
+  const policy = require('../services/scheduling/service-booking-policy');
+  if (policy.UNLOCKED_FUNNEL_CATALOG_KEYS[bookingService.id]
+      && !(await policy.isSelfBookingCatalogBookable(db, { serviceKey: bookingService.id }))) {
+    return { bookingUrl: null, bookingService, catalogDisabled: true };
+  }
+  const longBookingUrl = `https://portal.wavespestcontrol.com/book?service=${bookingService.id}&source=estimate-accept&estimate_id=${estimate.id}${acceptBookingGateToken(estimate)}`;
+  if (reuseShortCode) {
+    const existing = await db('short_codes').where({
+      entity_type: 'estimates', entity_id: estimate.id, purpose: 'estimate_accept_booking', target_url: longBookingUrl,
+    }).orderBy('created_at', 'desc').first();
+    if (existing?.code && (!existing.expires_at || new Date(existing.expires_at).getTime() > Date.now())) {
+      const base = process.env.SHORTLINK_BASE_URL || process.env.PUBLIC_PORTAL_URL || 'https://portal.wavespestcontrol.com';
+      return { bookingUrl: `${base}/l/${existing.code}`, bookingService, catalogDisabled: false };
+    }
+  }
+  const bookingUrl = await shortenOrPassthrough(longBookingUrl, {
+    kind: 'booking', entityType: 'estimates', entityId: estimate.id, customerId: customerId || null, channel, purpose: 'estimate_accept_booking',
+  });
+  return { bookingUrl, bookingService, catalogDisabled: false };
 }
 
 // Customer-facing service name for the post-booking confirmation SMS.
@@ -16559,32 +16592,14 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // via InvoiceService.sendViaSMS later (pay link, not onboarding /
     // booking link) — so skip this branch entirely when bill_by_invoice
     // is set to avoid a double-text.
-    let bookingUrl = null;
-    let oneTimeBookingService = null;
     const confirmedAppointmentRow = reservationRow || (existingAppointmentId ? existingAppointmentRow : null);
-    if (treatAsOneTime && !billByInvoice && !reservationCommitted && !multiHourOfficeSchedule) {
-      oneTimeBookingService = bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', oneTimeList[0]);
-      // estimate_id carries the estimate correlation into the /book flow so
-      // the resulting scheduled_services row gets source_estimate_id stamped —
-      // without it a booking completed through this link is invisible to the
-      // already-accepted retry rebuild, which would keep answering
-      // book_one_time and enable duplicate appointments. Identity/pricing are
-      // unaffected: /book treats a bare estimate_id (no estimate_token HMAC)
-      // as correlation only.
-      const longBookingUrl = `https://portal.wavespestcontrol.com/book?service=${oneTimeBookingService.id}&source=estimate-accept&estimate_id=${estimate.id}${acceptBookingGateToken(estimate)}`;
-      bookingUrl = await shortenOrPassthrough(longBookingUrl, {
-        kind: 'booking',
-        entityType: 'estimates',
-        entityId: estimate.id,
-        customerId,
-        // Primarily rides the accept-flow SMS below (and doubles as the
-        // accept page's scheduling link). Tagged so the click-followup
-        // candidate scan — scoped to channel='sms' outbound links — keeps
-        // chasing accepted-but-never-booked clicks on this link.
-        channel: 'sms',
-        purpose: 'estimate_accept_booking',
-      });
-    }
+    const oneTimeBooking = await resolveAcceptedOneTimeBookingLink({
+      treatAsOneTime, billByInvoice, reservationCommitted, multiHourOfficeSchedule,
+      label: acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', itemOrList: oneTimeList[0],
+      estimate, customerId, channel: 'sms',
+    });
+    const bookingUrl = oneTimeBooking.bookingUrl;
+    const oneTimeBookingService = oneTimeBooking.bookingService;
     // Accept-SMS recipient: the estimate's own phone; when the estimate has
     // none but the linked customer row does — or, for a secondary-property
     // row without one, the account primary (same person; #1995) — that
@@ -16616,7 +16631,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // reaches the email. A customer-less accept has no prefs/email row to
     // resolve, so it still needs a phone to enter. (The annual-prepay
     // acceptance text lives AFTER the invoice delivery below.)
-    if (!billByInvoice && treatAsOneTime && (acceptSmsPhone || customerId)) {
+    if (!billByInvoice && treatAsOneTime && !oneTimeBooking.catalogDisabled && (acceptSmsPhone || customerId)) {
       try {
         if (treatAsOneTime) {
           const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', oneTimeList[0]);
@@ -17310,6 +17325,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       reservationCommitted,
       siteConfirmationHold: holdFirstInvoiceForSiteConfirmation,
       multiHourOfficeSchedule,
+      catalogBookingDisabled: oneTimeBooking.catalogDisabled,
       multiHourMinutes,
       multiHourMultiDay,
       // Auto-charged prepay is settled money (an initiated ACH debit counts
@@ -23400,6 +23416,7 @@ function buildAcceptSuccessPayload({
   reservationCommitted = false,
   siteConfirmationHold = false,
   multiHourOfficeSchedule = false,
+  catalogBookingDisabled = false,
   multiHourMinutes = null,
   multiHourMultiDay = false,
   invoiceSettled = false,
@@ -23453,7 +23470,7 @@ function buildAcceptSuccessPayload({
   // 'prepay_invoice' branch below could otherwise claim it (billingTerm is
   // still 'prepay_annual' here). Never 'sign_agreement' — that link is dead.
   else if (invoiceKind === 'annual_prepay_signature_expired') nextStep = 'offer_closed';
-  else if (multiHourOfficeSchedule && !reservationCommitted) nextStep = 'office_schedule';
+  else if ((multiHourOfficeSchedule || catalogBookingDisabled) && !reservationCommitted) nextStep = 'office_schedule';
   else if (treatAsOneTime && !reservationCommitted) nextStep = 'book_one_time';
   // A payer-billed annual-prepay accept also has no homeowner step — the prepay
   // invoice went to the payer AP inbox, so don't surface prepay follow-up copy.
@@ -23676,57 +23693,11 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
   const retryMultiHourMinutes = retryMultiHourCheck.slotMinutes || retryMultiHourCheck.onSiteMinutes || null;
   const retryMultiHourMultiDay = retryMultiHourCheck.multiDay === true;
 
-  let bookingUrl = null;
-  if (treatAsOneTime && !billByInvoice && !reservationCommitted && !retryMultiHourOfficeSchedule) {
-    const { oneTimeList } = acceptanceServiceLists(estData);
-    const retryServiceLabel = buildOneTimeInvoiceServiceLabel({
-      estimate,
-      estData,
-      pricingBundle: null,
-      oneTimeList,
-    });
-    const bookingSvc = bookingServiceFor(retryServiceLabel || oneTimeList?.[0]?.name || '', oneTimeList);
-    // estimate_id carries the estimate correlation into the /book flow so the
-    // resulting scheduled_services row gets source_estimate_id stamped — the
-    // exact field the committedAppointment probe above keys on. Without it a
-    // booking completed through THIS link is invisible to later retries,
-    // which keep answering book_one_time and enable duplicate appointments.
-    const longBookingUrl = `https://portal.wavespestcontrol.com/book?service=${bookingSvc.id}&source=estimate-accept&estimate_id=${estimate.id}${acceptBookingGateToken(estimate)}`;
-    // Read-only retry contract: never stack another permanent short_codes row
-    // per retry. Reuse the code already minted for exactly this target URL
-    // (the fresh accept's, or the first retry's); mint at most once otherwise.
-    const existingShortCode = await db('short_codes')
-      .where({
-        entity_type: 'estimates',
-        entity_id: estimate.id,
-        purpose: 'estimate_accept_booking',
-        target_url: longBookingUrl,
-      })
-      .orderBy('created_at', 'desc')
-      .first();
-    if (existingShortCode?.code
-      && (!existingShortCode.expires_at || new Date(existingShortCode.expires_at).getTime() > Date.now())) {
-      // Same base-URL fallback chain as short-url.js's baseUrl() — historical
-      // codes keep resolving through /l/:code regardless of which env named
-      // the host.
-      const shortLinkBase = process.env.SHORTLINK_BASE_URL
-        || process.env.PUBLIC_PORTAL_URL
-        || 'https://portal.wavespestcontrol.com';
-      bookingUrl = `${shortLinkBase}/l/${existingShortCode.code}`;
-    } else {
-      bookingUrl = await shortenOrPassthrough(longBookingUrl, {
-        kind: 'booking',
-        entityType: 'estimates',
-        entityId: estimate.id,
-        customerId: estimate.customer_id || null,
-        // 'web', NOT 'sms': this retry link is rendered on-screen only (no
-        // re-send), and the click-followup queue chases channel='sms' links —
-        // an sms tag here would pollute that lane with a link no text carried.
-        channel: 'web',
-        purpose: 'estimate_accept_booking',
-      });
-    }
-  }
+  const retryBooking = await resolveAcceptedOneTimeBookingLink({
+    treatAsOneTime, billByInvoice, reservationCommitted, multiHourOfficeSchedule: retryMultiHourOfficeSchedule,
+    label: '', itemOrList: null, estimate, estData, customerId: estimate.customer_id || null, channel: 'web', reuseShortCode: true,
+  });
+  const bookingUrl = retryBooking.bookingUrl;
 
   const payerBilled = !!invoice?.payer_id;
   const invoiceAmount = invoice ? (Number(invoice.total) || 0) : null;
@@ -23888,6 +23859,7 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
       reservationCommitted,
       siteConfirmationHold,
       multiHourOfficeSchedule: retryMultiHourOfficeSchedule,
+      catalogBookingDisabled: retryBooking.catalogDisabled,
       multiHourMinutes: retryMultiHourMinutes,
       multiHourMultiDay: retryMultiHourMultiDay,
       setupFeeAfterFirstVisit: rawEstData?.setupFeeDeferredToFirstVisit === true,
@@ -24123,6 +24095,7 @@ function buildAcceptNotificationCopy({
   // Multi-hour job (>2 hours) held from self-booking: customer approved online
   // and office calls to schedule a dedicated block.
   multiHourOfficeSchedule = false,
+  catalogBookingDisabled = false,
   multiHourMinutes = null,
   multiHourMultiDay = false,
 } = {}) {

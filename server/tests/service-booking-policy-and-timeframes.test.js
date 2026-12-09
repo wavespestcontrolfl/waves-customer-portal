@@ -166,17 +166,21 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     expect(estimateLineOnSiteMinutes({ service: 'palm_injection', palmCount: 4 })).toBe(42);
   });
 
-  test('bookingServiceFor maps unlocked short services to their exact funnel keys and prefers verified catalogServiceKey', () => {
-    expect(bookingServiceFor('Cockroach Treatment Service')).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
+  test('bookingServiceFor requires verified catalog keys for 2-visit packages and maps non-package unlocked services cleanly', () => {
+    // 1-visit add-ons / unverified labels never route to auto-paired 2-visit packages.
+    expect(bookingServiceFor('Vehicle Roach Add-On')).toEqual({ id: 'pest_control', label: 'Pest Control' });
+    expect(bookingServiceFor('Cockroach Treatment Service')).toEqual({ id: 'pest_control', label: 'Pest Control' });
+    // Verified catalog keys route to their exact 2-visit package funnel keys.
+    expect(bookingServiceFor('Cockroach Treatment Service', { catalogServiceKey: 'cockroach_control' })).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
+    expect(bookingServiceFor('Vehicle German Roach Treatment', { catalogServiceKey: 'vehicle_german_roach' })).toEqual({ id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' });
+    expect(bookingServiceFor('Kitchen Cleanout Package', 'cockroach_control')).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
+    // Non-package unlocked <=2h services still map cleanly by label or key.
     expect(bookingServiceFor('Fire Ant Yard Treatment')).toEqual({ id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' });
     expect(bookingServiceFor('Web Sweep Service')).toEqual({ id: 'area_addon_web_sweep', label: 'Web Sweep Service' });
-    expect(bookingServiceFor('Vehicle German Roach Treatment')).toEqual({ id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' });
     expect(bookingServiceFor('WDO Inspection Service')).toEqual({ id: 'wdo_inspection', label: 'WDO Inspection Service' });
-    // Renamed display label still preserves verified catalogServiceKey.
-    expect(bookingServiceFor('Kitchen Cleanout Package', 'cockroach_control')).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
   });
 
-  test('single vehicle_german_roach passes policy (not flagged as composite), honey_bee_removal stays office-only, and fire-ant yearly limit runs on self-book confirm', async () => {
+  test('single vehicle_german_roach passes policy, fire-ant composites are blocked, honey_bee_removal stays office-only, and fire-ant yearly limit runs on self-book confirm', async () => {
     const policy = require('../services/scheduling/service-booking-policy');
     const now = new Date('2026-07-10T14:00:00Z');
     // Single vehicle_german_roach with canonical label must NOT trip PACKAGE_COMBO_UNSUPPORTED or 48h German Roach prep.
@@ -187,6 +191,14 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
       startTime: '10:00',
       now,
     })).toEqual({ ok: true });
+    // Fire ant yard (TopChoice annual limit) must book solo so service_id/snapshot is always recorded.
+    expect(policy.evaluateBookingSlotPolicy({
+      serviceKeys: ['pest_control', 'area_addon_fire_ant_yard'],
+      date: '2026-07-15',
+      startTime: '10:00',
+      now,
+    })).toMatchObject({ ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED' });
+    expect(policy.UNLOCKED_FUNNEL_DURATIONS.rodent_dead_animal_removal).toBe(90);
 
     // Honey bee estimates/labels stay office-confirmed while wasps remain allowed.
     expect(policy.evaluateBookingSlotPolicy({ serviceKeys: ['honey_bee_removal'], date: '2026-07-15', startTime: '10:00', now }))

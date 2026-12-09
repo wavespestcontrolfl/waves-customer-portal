@@ -2,10 +2,12 @@ const { confirmationServiceLabel, bookingServiceFor } = require('../routes/estim
 
 describe('post-booking confirmation SMS service label', () => {
   test('names the specific one-time service the customer scheduled', () => {
-    // Unmapped specialties collapse into the generic Pest Control bucket,
-    // while unlocked German Roach now maps to its dedicated funnel key.
+    // Unkeyed specialty labels collapse into the generic Pest Control bucket so
+    // 1-visit add-ons never auto-map to 2-visit follow-up packages; a verified
+    // catalog key routes German Roach to its dedicated funnel key.
     expect(bookingServiceFor('Pantry Moth Cleanout — 3 Visit Program').label).toBe('Pest Control');
-    expect(bookingServiceFor('German Roach Cleanout — 3 Visit Program')).toEqual({ id: 'german_roach', label: 'German Roach Cleanout Service' });
+    expect(bookingServiceFor('German Roach Cleanout — 3 Visit Program').label).toBe('Pest Control');
+    expect(bookingServiceFor('German Roach Cleanout', { catalogServiceKey: 'german_roach' })).toEqual({ id: 'german_roach', label: 'German Roach Cleanout Service' });
 
     const oneTimeList = [{ service: 'german_roach', name: 'German Roach Cleanout', price: 450 }];
     expect(confirmationServiceLabel(oneTimeList, { service_interest: 'German Roach Cleanout' }, 'Pest Control'))

@@ -1091,9 +1091,13 @@ const NO_SELF_BOOK_LINE_SERVICES = new Set([
 function isHoneyBeeLine(line) {
   return Boolean(line && (String(line.species || '').toUpperCase() === 'HONEY_BEE' || /honey\s*bee/i.test(`${line.name || ''} ${line.label || ''}`)));
 }
-function estimateBlocksSelfBookLink(estimate, extra = {}) {
-  const honeyBeeReq = /honey\s*bee/i.test(String(extra.serviceInterest || '')) || String(extra.services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE';
-  return honeyBeeReq || estimateBlocksBookingHandoff(estimate)
+function isKeyedOrOfficeOnlyQuote({ keyedService, serviceInterest, services }) {
+  return Boolean((keyedService && keyedService.booking_enabled === false)
+    || /honey\s*bee/i.test(String(serviceInterest || ''))
+    || String(services?.stinging?.species || '').toUpperCase() === 'HONEY_BEE');
+}
+function estimateBlocksSelfBookLink(estimate) {
+  return estimateBlocksBookingHandoff(estimate)
     || (estimate?.lineItems || []).some((l) => l && (NO_SELF_BOOK_LINE_SERVICES.has(l.service) || isHoneyBeeLine(l)));
 }
 
@@ -4121,7 +4125,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // one-time add-on) and bed bug (no right-sized bookable slot).
     // A keyed product the Service Library has set booking_enabled=false
     // prices instantly but never mints a self-book slot (GH codex #3585).
-    const keyedNotBookable = !!(keyedService && keyedService.booking_enabled === false);
+    const keyedNotBookable = isKeyedOrOfficeOnlyQuote({ keyedService, serviceInterest, services });
     // A house number the county roll could not vouch for gets NO self-book
     // link and no website publication: the price still shows, but the
     // visitor must not book (or publish) the bad address before the
@@ -4222,7 +4226,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         return res.status(503).json({ error: 'We could not finish checking this address. Please try again in a moment.' });
       }
     }
-    if (!quoteRequired && !commercialDetected && !estimateBlocksSelfBookLink(estimate, { serviceInterest, services }) && !keyedNotBookable && !selfBookBlockedByAddress) {
+    if (!quoteRequired && !commercialDetected && !estimateBlocksSelfBookLink(estimate) && !keyedNotBookable && !selfBookBlockedByAddress) {
       try {
         let bookingServiceId;
         let recurringServiceLabelParam = null;

@@ -14,6 +14,7 @@ const ATTIC_MORNING_START_MONTH = 5; const ATTIC_MORNING_END_MONTH = 10; const A
 const ATTIC_HEAT_SERVICE_KEYS = new Set(['bora_care', 'rodent_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation']);
 const SERVICE_PREP_LEAD_HOURS = Object.freeze({ german_roach: 48, flea_tick: 48, flea_package: 48, bed_bug: 72, bed_bug_treatment: 72 });
 const PACKAGE_FOLLOWUP_FUNNEL_KEYS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
+const SINGLE_SERVICE_ONLY_FUNNEL_KEYS = new Set([...PACKAGE_FOLLOWUP_FUNNEL_KEYS, 'area_addon_fire_ant_yard']);
 const OFFICE_CONFIRM_SERVICE_KEYS = new Set(['honey_bee_removal']);
 const LABEL_TO_POLICY_KEYS = [
   [/dethatch/i, 'dethatching'], [/plugging/i, 'plugging'], [/top[- ]?dress/i, 'top_dressing'],
@@ -56,8 +57,8 @@ function violatesPrepLeadTime(keys, dateStr, startTime, now = new Date()) {
   if (!slotAt || Number.isNaN(slotAt.getTime()) || (slotAt.getTime() - now.getTime()) / 60000 >= minLeadMinutes) return null;
   return { ok: false, code: 'PREP_LEAD_TIME', requiredHours: minLeadMinutes / 60, reason: `This treatment requires at least ${minLeadMinutes / 60} hours advance prep notice before your appointment.` };
 }
-const PACKAGE_COMBO_MSG = 'Two-visit specialty packages must be booked on their own so your included follow-up visit is scheduled automatically.';
-const hasUnsupportedPackageCombo = (keys, selectedCount = keys.length) => selectedCount > 1 && keys.some((k) => PACKAGE_FOLLOWUP_FUNNEL_KEYS.has(k));
+const PACKAGE_COMBO_MSG = 'Two-visit specialty packages and property-limited yard treatments must be booked on their own.';
+const hasUnsupportedPackageCombo = (keys, selectedCount = keys.length) => selectedCount > 1 && keys.some((k) => SINGLE_SERVICE_ONLY_FUNNEL_KEYS.has(k));
 function checkStaticServiceBlocks(keys, rawCount, durationMinutes, enforceDurationCutoff) {
   if (keys.some((k) => OFFICE_CONFIRM_SERVICE_KEYS.has(k))) return { ok: false, code: 'OFFICE_CONFIRM_ONLY', reason: 'Honey bee removals require office confirmation before scheduling.' };
   if (hasUnsupportedPackageCombo(keys, rawCount)) return { ok: false, code: 'PACKAGE_COMBO_UNSUPPORTED', reason: PACKAGE_COMBO_MSG };
@@ -84,7 +85,7 @@ const UNLOCKED_SHORT_FUNNEL_SPECS = Object.freeze([
   ['tick_control', 45, 'specialty', 'Tick Control Service', []],
   ['wdo_inspection', 60, 'inspection', 'WDO Inspection Service', []],
   ['mud_dauber_removal', 30, 'specialty', 'Mud Dauber Nest Removal', []],
-  ['rodent_dead_animal_removal', 45, 'rodent', 'Dead Rodent Removal & Odor Control', []],
+  ['rodent_dead_animal_removal', 90, 'rodent', 'Dead Rodent Removal & Odor Control', []],
   ['area_addon_web_sweep', 30, 'pest_control', 'Web Sweep Service', []],
   ['area_addon_fire_ant_yard', 30, 'lawn_care', 'Fire Ant Yard Treatment', []],
   ['lawn_pest_knockdown', 30, 'lawn_care', 'Lawn Pest Knockdown Service', []],

@@ -31,7 +31,7 @@ export const UNLOCKED_SPECIALTY_SERVICES = Object.freeze([
   ['tick_control', 'Tick Control Service', 45, 'bug', 'Targeted yard tick control treatment'],
   ['wdo_inspection', 'WDO Inspection Service', 60, 'shield', 'Wood-destroying organism inspection and report'],
   ['mud_dauber_removal', 'Mud Dauber Nest Removal', 30, 'bug', 'Targeted mud dauber nest removal'],
-  ['rodent_dead_animal_removal', 'Dead Rodent Removal & Odor Control', 45, 'mouse', 'Carcass location, removal, and odor control'],
+  ['rodent_dead_animal_removal', 'Dead Rodent Removal & Odor Control', 90, 'mouse', 'Carcass location, removal, and odor control'],
   ['area_addon_web_sweep', 'Web Sweep Service', 30, 'bug', 'Exterior eaves and spider web sweep'],
   ['area_addon_fire_ant_yard', 'Fire Ant Yard Treatment', 30, 'sprout', 'Targeted fire ant mound and yard treatment'],
   ['lawn_pest_knockdown', 'Lawn Pest Knockdown Service', 30, 'sprout', 'Targeted lawn pest knockdown treatment'],
@@ -40,7 +40,8 @@ export const UNLOCKED_SPECIALTY_SERVICES = Object.freeze([
   ['mosquito_misting_refill', 'Mosquito Misting Refill', 30, 'bug', 'Mosquito misting tank refill and check'],
 ].map(([id, label, duration, icon, desc]) => Object.freeze({ id, label, duration, icon, desc })));
 export const PACKAGE_SERVICE_IDS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
-export const isSingleSelectBooking = ({ tokenEntry, quotedServiceLabel, multiServiceEnabled, selectedServiceIds }) => Boolean(tokenEntry || quotedServiceLabel || !multiServiceEnabled || (Array.isArray(selectedServiceIds) && selectedServiceIds.some((id) => PACKAGE_SERVICE_IDS.has(id))));
+const SINGLE_SELECT_SERVICE_IDS = new Set([...PACKAGE_SERVICE_IDS, 'area_addon_fire_ant_yard']);
+export const isSingleSelectBooking = ({ tokenEntry, quotedServiceLabel, multiServiceEnabled, selectedServiceIds }) => Boolean(tokenEntry || quotedServiceLabel || !multiServiceEnabled || (Array.isArray(selectedServiceIds) && selectedServiceIds.some((id) => SINGLE_SELECT_SERVICE_IDS.has(id))));
 export const visibleChipServices = (selected, core) => [...selected.filter((s) => !core.some((c) => c.id === s.id)), ...core];
 
 export const MAX_BOOKING_SERVICES = 3;
