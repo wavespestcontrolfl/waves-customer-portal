@@ -1,5 +1,5 @@
 /**
- * IB Agent Review drafts (owner ask 2026-10-28, gap 7, GATE_IB_AGENT_REVIEW_DRAFTS): list the AI-suggested replies waiting in the
+ * IB Agent Review drafts (owner ask 2026-10-28, gap 7, platform path): list the AI-suggested replies waiting in the
  * composer, and approve / revise / ignore one behind a card. What the cards show (the exact text, the recipient name and masked
  * number, the inbound text, lint and promised actions, a newer-text warning), that approve and revise are ALWAYS carded (never
  * owner-direct), the refusals, pin drift (the draft text, the recipient, the newest inbound text), gate off, admin only, that the
@@ -84,8 +84,8 @@ function makeDb() {
 }
 
 function envGate(on) {
-  if (on) { process.env.GATE_IB_AGENT_REVIEW_DRAFTS = 'true'; process.env.GATE_IB_PLATFORM = 'true'; }
-  else { delete process.env.GATE_IB_AGENT_REVIEW_DRAFTS; delete process.env.GATE_IB_PLATFORM; }
+  if (on) process.env.GATE_IB_PLATFORM = 'true';
+  else delete process.env.GATE_IB_PLATFORM;
 }
 
 const run = (tool, input = {}, ctx = ADMIN) => executeAgentReviewTool(tool, input, ctx);
@@ -125,14 +125,12 @@ describe('registration', () => {
     }
   });
 
-  test('offered to an admin on the Communications page while on; gone with either gate off; never for a technician', () => {
+  test('offered to an admin on the Communications page on the platform path; gone with GATE_IB_PLATFORM off; never for a technician', () => {
     const names = (scope) => registry.initialTools('comms', scope).map((d) => d.name);
     expect(names({ role: 'admin' })).toEqual(expect.arrayContaining(['list_agent_review_drafts', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft']));
-    delete process.env.GATE_IB_AGENT_REVIEW_DRAFTS;
-    expect(names({ role: 'admin' })).not.toContain('approve_agent_review_draft');
-    envGate(true);
     delete process.env.GATE_IB_PLATFORM;
     expect(names({ role: 'admin' })).not.toContain('list_agent_review_drafts');
+    expect(names({ role: 'admin' })).not.toContain('approve_agent_review_draft');
     envGate(true);
     for (const name of ['list_agent_review_drafts', 'approve_agent_review_draft']) {
       expect(registry.allowed(registry.actions.get(name), { role: 'technician', context: 'tech' })).toBe(false);

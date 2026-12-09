@@ -32,7 +32,7 @@
  *                  provider boundary (the sender's providerPreSendCheck, composed with the composer's own rechecks) the newest
  *                  inbound text must still be the carded one: a customer text in the meantime stops the send.
  *
- * Dark behind GATE_IB_AGENT_REVIEW_DRAFTS (which needs GATE_IB_PLATFORM). Admin only (the Communications page's own send).
+ * Admin only (the Communications page's own send), platform path only (GATE_IB_PLATFORM).
  */
 const db = require('../../models/db');
 // The sender's own body normalization (send-customer-message.js applies this to every customer SMS before delivery): the card shows
@@ -46,8 +46,9 @@ const MAX_REPLY_CHARS = 1600;
 const LIST_DEFAULT = 10;
 const LIST_MAX = 25;
 
-function agentReviewLive() {
-  return require('../../config/feature-gates').ibAgentReviewDraftsLive() === true;
+// The tool exists only on the platform path (GATE_IB_PLATFORM), read at call time.
+function onPlatformPath() {
+  return require('../../config/feature-gates').gateEnvValue('GATE_IB_PLATFORM') === true;
 }
 
 const decisionId = { type: 'string', format: 'uuid', description: 'The Agent Review draft id (decision_id from list_agent_review_drafts)' };
@@ -510,7 +511,7 @@ async function executeAgentReviewTool(toolName, input = {}, actionContext = {}) 
   if (actionContext?.isAdmin === false || (input.confirmed === true && actionContext?.isAdmin !== true)) {
     return refusal('Reviewing Agent Review drafts is limited to admin accounts', 'permission_denied');
   }
-  if (!agentReviewLive()) return refusal('Agent Review drafts from the bar are switched off.', 'gate_off');
+  if (!onPlatformPath()) return refusal('Agent Review drafts from the bar are switched off.', 'gate_off');
   try {
     if (toolName === 'list_agent_review_drafts') return await listAgentReviewDrafts(input);
     // Only /confirm-action sets confirmed (route-derived, never a model param).
@@ -527,7 +528,6 @@ async function executeAgentReviewTool(toolName, input = {}, actionContext = {}) 
 module.exports = {
   AGENT_REVIEW_TOOLS,
   executeAgentReviewTool,
-  agentReviewLive,
   cardLines,
   pinnedDisplay,
   buildPlan,

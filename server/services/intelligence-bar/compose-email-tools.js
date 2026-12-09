@@ -21,7 +21,7 @@
  *
  * It EMAILS a person, so it is ALWAYS a confirm card (write-gates.js two-step), on every admin login, the owner's too (it is
  * not on the owner-direct list), never owner-direct. Admin only, as the Email routes (requireAdmin). Platform path only,
- * dark behind GATE_IB_COMPOSE_EMAIL (which needs GATE_IB_PLATFORM).
+ * Admin only, as the Email routes (requireAdmin). Platform path only (GATE_IB_PLATFORM).
  *
  *   unconfirmed -> a PREVIEW: nothing is sent. Its `_version` pins what the card showed: the recipient (address, and the
  *                  customer and name when there is one), the From, the subject and a digest of the exact body.
@@ -35,8 +35,9 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { UUID_RE } = require('./task-context');
 
-function composeEmailLive() {
-  return require('../../config/feature-gates').ibComposeEmailLive() === true;
+// The tool exists only on the platform path (GATE_IB_PLATFORM), read at call time.
+function onPlatformPath() {
+  return require('../../config/feature-gates').gateEnvValue('GATE_IB_PLATFORM') === true;
 }
 
 const SUBJECT_MAX = 200;
@@ -244,7 +245,7 @@ async function executeComposeEmailTool(toolName, input = {}, actionContext = {})
   if (actionContext?.isAdmin === false || (input.confirmed === true && actionContext?.isAdmin !== true)) {
     return refusal('Sending an email is limited to admin accounts', 'permission_denied');
   }
-  if (!composeEmailLive()) return refusal('Composing an email from the bar is switched off.', 'gate_off');
+  if (!onPlatformPath()) return refusal('Composing an email from the bar is switched off.', 'gate_off');
   try {
     // Only /confirm-action sets confirmed (route-derived, never a model param).
     return input.confirmed === true ? await commitCompose(input, actionContext) : await buildPlan(input);
@@ -259,7 +260,6 @@ async function executeComposeEmailTool(toolName, input = {}, actionContext = {})
 module.exports = {
   COMPOSE_EMAIL_TOOLS,
   executeComposeEmailTool,
-  composeEmailLive,
   cardLines,
   buildPlan,
 };

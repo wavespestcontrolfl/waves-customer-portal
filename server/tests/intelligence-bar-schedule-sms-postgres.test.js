@@ -26,7 +26,6 @@ jest.setTimeout(60000);
     const ok = /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname)
       || (process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname === '/waves_test');
     if (!ok) throw new Error('A dedicated waves_qa_<32 hex> database is required');
-    process.env.GATE_IB_SCHEDULE_SMS = 'true';
     process.env.GATE_IB_PLATFORM = 'true';
     db = require('../models/db');
     ({ executeScheduleSmsTool } = require('../services/intelligence-bar/schedule-sms-tools'));
@@ -36,7 +35,6 @@ jest.setTimeout(60000);
   });
 
   afterAll(async () => {
-    delete process.env.GATE_IB_SCHEDULE_SMS;
     delete process.env.GATE_IB_PLATFORM;
     if (!db) return;
     for (const id of created.customers) {

@@ -1,6 +1,6 @@
 /**
- * IB unblock_sender (IB gap #6): the Email page's blocklist Unblock run in process behind a card, dark behind
- * GATE_IB_UNBLOCK_SENDER (needs GATE_IB_PLATFORM). What the card shows (address or domain, when and why it was blocked,
+ * IB unblock_sender (IB gap #6): the Email page's blocklist Unblock run in process behind a card, platform path
+ * (GATE_IB_PLATFORM). What the card shows (address or domain, when and why it was blocked,
  * its block count, every effect), the refusals (not found, ambiguous), pin drift (before and inside the row lock),
  * gate off, admin only, and that the confirmed run goes through the SAME unblockSender the Email page route calls,
  * which removes the Gmail filter before the row and keeps the row when Gmail cannot remove the filter. The page's own
@@ -91,8 +91,8 @@ function makeDb() {
 }
 
 function envGate(on) {
-  if (on) { process.env.GATE_IB_UNBLOCK_SENDER = 'true'; process.env.GATE_IB_PLATFORM = 'true'; }
-  else { delete process.env.GATE_IB_UNBLOCK_SENDER; delete process.env.GATE_IB_PLATFORM; }
+  if (on) process.env.GATE_IB_PLATFORM = 'true';
+  else delete process.env.GATE_IB_PLATFORM;
 }
 
 const row = () => S.rows[0];
@@ -122,16 +122,14 @@ describe('registration', () => {
     expect(UNBLOCK_SENDER_TOOLS[0]._sideEffects).toBe(true);
   });
 
-  test('offered wherever block_sender is offered while on; gone with either gate off; never for a technician', () => {
+  test('offered wherever block_sender is offered on the platform path; gone with GATE_IB_PLATFORM off; never for a technician', () => {
     const offered = (context) => registry.initialTools(context, { role: 'admin', fullAccess: false }).map((d) => d.name);
     for (const context of ['email', 'comms', 'dashboard', 'customers', 'schedule']) {
       expect(offered(context).includes('unblock_sender')).toBe(offered(context).includes('block_sender'));
     }
     expect(offered('email')).toEqual(expect.arrayContaining(['block_sender', 'unblock_sender']));
-    delete process.env.GATE_IB_UNBLOCK_SENDER;
-    expect(offered('email')).not.toContain('unblock_sender');
-    envGate(true);
     delete process.env.GATE_IB_PLATFORM;
+    expect(offered('email')).not.toContain('unblock_sender');
     expect(registry.allowed(registry.actions.get('unblock_sender'), { role: 'admin', context: 'email' })).toBe(false);
     envGate(true);
     expect(registry.allowed(registry.actions.get('unblock_sender'), { role: 'technician', context: 'tech' })).toBe(false);
