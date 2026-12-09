@@ -62,7 +62,9 @@ function initialWrapUpChoice(service) {
     ...(typeof draft.requestReview === 'boolean' ? { requestReview: draft.requestReview } : {}),
     ...(draft.reviewOptOutReason ? { reviewOptOutReason: draft.reviewOptOutReason } : {}),
     ...(draft.reviewTiming ? { reviewTiming: draft.reviewTiming } : {}),
-    ...(typeof draft.nextVisitNote === 'string' ? { nextVisitNote: draft.nextVisitNote } : {}),
+    ...(typeof draft.nextVisitAdjustmentNote === 'string'
+      ? { nextVisitNote: draft.nextVisitAdjustmentNote }
+      : (typeof draft.nextVisitNote === 'string' ? { nextVisitNote: draft.nextVisitNote } : {})),
   };
 }
 

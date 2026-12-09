@@ -61,14 +61,15 @@ export function initialReportFormFromUndo(service, defaultCustomerHome) {
   };
 }
 
-function patchRestoredProductRow(row, saved) {
+function patchRestoredProductRow(row, saved, meta = null) {
+  const explicitMethod = meta ? (meta.methodInput || null) : (saved.applicationMethod || null);
   return {
     ...row,
     active: true,
     ...(saved.totalAmount != null ? { totalAmount: String(saved.totalAmount) } : {}),
     ...(saved.amountUnit ? { amountUnit: saved.amountUnit } : {}),
     ...(saved.rate != null ? { rateInput: String(saved.rate) } : {}),
-    ...(saved.applicationMethod ? { methodInput: saved.applicationMethod } : {}),
+    ...(explicitMethod ? { methodInput: explicitMethod } : {}),
   };
 }
 
@@ -76,12 +77,14 @@ export function hydrateProductRowsFromUndo(rows, draft, catalogProducts = [], bu
   if (!isEditableOneTapUndoDraft(draft) || !Array.isArray(draft.products)) return rows;
   const baseRows = Array.isArray(rows) ? rows : [];
   const byId = new Map(draft.products.map((p) => [String(p.productId), p]));
+  const metaList = Array.isArray(draft.autoReportContext?.productMeta) ? draft.autoReportContext.productMeta : [];
+  const metaById = new Map(metaList.map((m) => [String(m.productId), m]));
   const seen = new Set();
   const updated = baseRows.map((row) => {
     const id = String(row.productId);
     seen.add(id);
     const saved = byId.get(id);
-    return saved ? patchRestoredProductRow(row, saved) : { ...row, active: false };
+    return saved ? patchRestoredProductRow(row, saved, metaById.get(id) || null) : { ...row, active: false };
   });
   if (typeof buildRow !== 'function' || !Array.isArray(catalogProducts)) return updated;
   const catalogById = new Map(catalogProducts.map((p) => [String(p.id), p]));
@@ -89,7 +92,7 @@ export function hydrateProductRowsFromUndo(rows, draft, catalogProducts = [], bu
     .filter((saved) => saved?.productId != null && !seen.has(String(saved.productId)))
     .map((saved) => {
       const product = catalogById.get(String(saved.productId));
-      return product ? patchRestoredProductRow(buildRow(product, saved), saved) : null;
+      return product ? patchRestoredProductRow(buildRow(product, saved), saved, metaById.get(String(saved.productId)) || null) : null;
     })
     .filter(Boolean);
   return [...updated, ...extras];

@@ -1,14 +1,39 @@
-// Pure 1-tap dosage helpers for Fast Complete sheets. Every helper returns a
-// suggestion object ({ amount, unit, label }) for the tech to accept with one
-// tap; unconfirmed calculated chemical amounts are never forced into an input
-// automatically (owner ruling 2026-10-01 & 2026-12-03).
+// Pure dosage helpers for Fast Complete sheets.
+// When GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL is OFF: helpers return 1-tap
+// suggestion objects ({ amount, unit, label }) without auto-filling inputs.
+// When GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL is ON (owner 2026-12-08 "all rec",
+// reversing 2026-12-03 no-autofill rule): General Pest opens sized to 3/4/6/8
+// gal by home sq ft (stamping Taurus SC at 0.4 fl oz/gal = 0.03% and keeping
+// Crosscheck Plus <= 0.64 fl oz/gal), and Mosquito / Fire Ant / Tick open
+// pre-filled from verified/estimated treatable area while failing closed on
+// TopChoice EPA 432-1217 1x/12-month cap and never auto-filling bait station
+// cartridges. Every pre-filled input stays 1-tap editable.
 
-import { TSP_PER_FL_OZ, submittedAmount } from './measure-units';
+import { flOzAmount } from '@taurus-concentration';
+import { TSP_PER_FL_OZ } from './measure-units';
 
 const round1 = (value) => Math.round(value * 10) / 10;
 const roundQuarter = (value) => Math.max(0.5, Math.round(value * 4) / 4);
 const fmtNum = (value) => String(round1(value));
 const fmtSqft = (sqft) => `${Math.round(sqft).toLocaleString('en-US')} sq ft`;
+
+// General Pest FlowZone tank tiers calibrated against 60d applied history and
+// EPA label caps (Taurus SC 0.4 fl oz/gal = 0.03%; Crosscheck Plus <= 0.64 fl oz/gal).
+export const PEST_TANK_TIERS = [
+  { gal: 3, maxSqft: 1799, taurus: 1.2, crosscheck: 1.9, crosscheckRate: 0.63, surfactant: 0.2 },
+  { gal: 4, maxSqft: 2799, taurus: 1.6, crosscheck: 2.5, crosscheckRate: 0.625, surfactant: 0.25 },
+  { gal: 6, maxSqft: 4199, taurus: 2.4, crosscheck: 3.75, crosscheckRate: 0.625, surfactant: 0.375 },
+  { gal: 8, maxSqft: Infinity, taurus: 3.2, crosscheck: 5.0, crosscheckRate: 0.625, surfactant: 0.5 },
+];
+
+const HOUSE_MIX_SPECS = [
+  { key: 'taurus', match: /^taurus\s*sc\b/i, isTaurus: true },
+  { key: 'crosscheck', match: /^lesco\s*cross-?check\s*plus\b/i, isCrosscheck: true },
+  { key: 'surfactant', match: /^lesco\s*90\s*\/?\s*10\b/i },
+];
+
+const TOPCHOICE_NAME_RE = /\btop\s*choice\b/i;
+const TOPCHOICE_EPA_RE = /(?:^|[^0-9])432-1217(?:[^0-9]|$)/;
 
 const HOUSE_FOUR_GAL = [
   { match: /^taurus\s*sc\b/i, four: 1.6, six: 2.4, isTaurus: true },
@@ -31,12 +56,42 @@ function mosquitoSuggestedDose(name, dosageHints) {
   return null;
 }
 
-function fireAntSuggestedDose(name, dosageHints) {
+function fireAntSuggestedDose(row, dosageHints) {
   const sqft = Number(dosageHints?.lawnSqft);
-  if (!(sqft > 0) || !/topchoice/i.test(name)) return null;
+  if (!(sqft > 0) || !isTopchoiceProduct(row)) return null;
   const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
   const amount = Math.max(0.5, round1((sqft / 1000) * 2));
   return { amount: fmtNum(amount), unit: 'lb', label: `2 lb/1k · ${fmtSqft(sqft)}${est}` };
+}
+
+function mosquitoAutofillDose(name, dosageHints) {
+  const sqft = Number(dosageHints?.mosquitoAreaSqft);
+  if (!(sqft > 0)) return null;
+  // Use one floored carrier volume for BOTH the displayed mix label and product amounts
+  // so mixing the shown quantities never exceeds the 1.1 / 1.0 fl oz/gal card rates.
+  const gal = Math.floor((sqft / 1500) * 10 + 1e-9) / 10;
+  if (!(gal > 0)) return null;
+  const est = dosageHints?.mosquitoAreaEstimated ? ' (Estimated)' : '';
+  const suffix = `~${gal} gal · ${fmtSqft(sqft)}${est}`;
+  if (/suspend\s*polyzone/i.test(name)) {
+    const amount = Math.floor((gal * 1.1) * 10 + 1e-9) / 10;
+    return amount > 0 ? { amount: String(amount), unit: 'fl_oz', label: suffix } : null;
+  }
+  if (/tekko\s*pro/i.test(name)) {
+    const amount = Math.floor((gal * 1.0) * 10 + 1e-9) / 10;
+    return amount > 0 ? { amount: String(amount), unit: 'fl_oz', label: suffix } : null;
+  }
+  return null;
+}
+
+function fireAntAutofillDose(row, dosageHints) {
+  const sqft = Number(dosageHints?.lawnSqft);
+  if (!(sqft > 0) || !isTopchoiceProduct(row)) return null;
+  const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
+  // Floor to 0.1 lb with no minimum bump so autofill never exceeds 2 lb / 1,000 sq ft on small areas.
+  const amount = Math.floor(((sqft / 1000) * 2) * 10 + 1e-9) / 10;
+  if (!(amount > 0)) return null;
+  return { amount: String(amount), unit: 'lb', label: `2 lb/1k · ${fmtSqft(sqft)}${est}` };
 }
 
 function tickSuggestedDose(name, dosageHints) {
@@ -51,22 +106,50 @@ function tickSuggestedDose(name, dosageHints) {
   return null;
 }
 
-export function suggestedSpecialtyDose(row, { programKey, visitReason, dosageHints } = {}) {
+function tickAutofillDose(name, dosageHints) {
+  const sqft = Number(dosageHints?.lawnSqft);
+  if (!(sqft > 0) || !/cross-?check\s*plus|tekko\s*pro/i.test(name)) return null;
+  // Floor carrier volume & product amount together to 0.1 so displayed mix never exceeds 1.0 fl oz / gal.
+  const gal = Math.floor((sqft / 1000) * 10 + 1e-9) / 10;
+  if (!(gal > 0)) return null;
+  const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
+  return { amount: String(gal), unit: 'fl_oz', label: `~${gal} gal · ${fmtSqft(sqft)}${est}` };
+}
+
+function fireAntDoseFor(row, { dosageHints, topchoiceYearly, propertySizedAutofill }) {
+  if (!isTopchoiceProduct(row)) return null;
+  if (propertySizedAutofill && topchoiceYearly?.eligible !== true) return null;
+  if (topchoiceYearly && topchoiceYearly.eligible === false) return null;
+  return propertySizedAutofill
+    ? fireAntAutofillDose(row, dosageHints)
+    : fireAntSuggestedDose(row, dosageHints);
+}
+
+export function suggestedSpecialtyDose(row, {
+  programKey, visitReason, dosageHints, topchoiceYearly = null, propertySizedAutofill = false,
+} = {}) {
   const name = String(row?.name || '').trim();
   if (!name || !dosageHints) return null;
-  if (programKey === 'mosquito') return mosquitoSuggestedDose(name, dosageHints);
-  if (programKey === 'pest' && visitReason === 'fire_ant_service') return fireAntSuggestedDose(name, dosageHints);
-  if (programKey === 'pest' && visitReason === 'tick_service') return tickSuggestedDose(name, dosageHints);
+  if (programKey === 'mosquito') {
+    return propertySizedAutofill ? mosquitoAutofillDose(name, dosageHints) : mosquitoSuggestedDose(name, dosageHints);
+  }
+  if (programKey === 'pest' && visitReason === 'fire_ant_service') {
+    return fireAntDoseFor(row, { dosageHints, topchoiceYearly, propertySizedAutofill });
+  }
+  if (programKey === 'pest' && visitReason === 'tick_service') {
+    return propertySizedAutofill ? tickAutofillDose(name, dosageHints) : tickSuggestedDose(name, dosageHints);
+  }
   return null;
 }
 
-const rowFlOz = (row) => (
-  row.amountUnit === 'tsp' ? submittedAmount(row.totalAmount, 'tsp').totalAmount : Number(row.totalAmount)
-);
+const rowFlOz = (row) => flOzAmount(row?.totalAmount, row?.amountUnit, { nullUnitIsFlOz: true });
 
 const taurusAtStandardRate = ({ spec, row }) => (
   !spec.isTaurus || row.rateInput == null || Math.abs(Number(row.rateInput) - 0.4) < 0.01
 );
+
+const LEGACY_TANK_UNITS = new Set(['', 'fl_oz', 'oz', 'tsp']);
+const isLegacyTankUnit = (row) => LEGACY_TANK_UNITS.has(String(row?.amountUnit || '').trim().toLowerCase());
 
 export function largeHomePestChip(rows, homeSqft) {
   const sqft = Number(homeSqft);
@@ -75,7 +158,7 @@ export function largeHomePestChip(rows, homeSqft) {
     const row = rows.find((candidate) => spec.match.test(String(candidate?.name || '').trim()));
     return row ? { spec, row } : null;
   });
-  if (matched.some((item) => !item || !item.row.active || !taurusAtStandardRate(item))) return null;
+  if (matched.some((item) => !item || !item.row.active || !isLegacyTankUnit(item.row) || !taurusAtStandardRate(item))) return null;
 
   const isScaled = matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - spec.six) < 0.01);
   const isBase = matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - spec.four) < 0.01);
@@ -171,4 +254,149 @@ export function suggestedStationBaitDose(row, stationBait, servicedOrActiveCount
     unit: stationBait.unit || 'each',
     label: `${servicedOrActiveCount} serviced/active × ${stationBait.perStation}`,
   };
+}
+
+export function pestTankTierForHomeSqft(homeSqft) {
+  const sqft = Number(homeSqft);
+  if (!(sqft > 0)) {
+    return { ...PEST_TANK_TIERS[1], known: false, homeSqft: null };
+  }
+  const rounded = Math.round(sqft);
+  const tier = PEST_TANK_TIERS.find((item) => rounded <= item.maxSqft) || PEST_TANK_TIERS[PEST_TANK_TIERS.length - 1];
+  return { ...tier, known: true, homeSqft: rounded };
+}
+
+function formatMixAmountForUnit(flOz, amountUnit) {
+  if (amountUnit === 'tsp') return String(Math.round(flOz * TSP_PER_FL_OZ * 100) / 100);
+  return String(flOz);
+}
+
+function tierRatePatchFor(spec, tier) {
+  if (spec.isTaurus) {
+    return tier.gal === 4
+      ? { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false }
+      : { rateInput: '0.4', rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true };
+  }
+  if (spec.isCrosscheck) {
+    return tier.gal === 4
+      ? { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false }
+      : { rateInput: String(tier.crosscheckRate), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true };
+  }
+  return {};
+}
+
+export function pestTankPatchesForGallons(rows, gal) {
+  const tier = PEST_TANK_TIERS.find((item) => item.gal === Number(gal));
+  if (!tier || !Array.isArray(rows) || !rows.length) return {};
+  const patches = {};
+  for (const spec of HOUSE_MIX_SPECS) {
+    const row = rows.find((candidate) => candidate && spec.match.test(String(candidate.name || '').trim()));
+    if (!row) continue;
+    const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+    const totalAmount = formatMixAmountForUnit(tier[spec.key], amountUnit);
+    // CRITICAL EPA 53883-279 & 10404-120 guard: 3/6/8-gal Taurus & Crosscheck rows stamp
+    // per-gallon rates WITH rateUnitOverride='fl_oz/gal' (so perimeter_spray never falls back
+    // to bare 'oz' or stale 4-gal 2.5 oz), AND ALWAYS write amountUnit alongside totalAmount
+    // so a previously selected 'gal' unit can never record a 128x overdose.
+    patches[row.productId] = { totalAmount, amountUnit, ...tierRatePatchFor(spec, tier) };
+  }
+  return patches;
+}
+
+export function detectCurrentPestTankGal(rows) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const matched = HOUSE_MIX_SPECS
+    .map((spec) => {
+      const row = rows.find((candidate) => candidate?.active && spec.match.test(String(candidate.name || '').trim()));
+      return row ? { spec, row } : null;
+    })
+    .filter(Boolean);
+  if (!matched.length) return null;
+  if (matched.some((item) => !taurusAtStandardRate(item))) return null;
+  for (const tier of PEST_TANK_TIERS) {
+    if (matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - tier[spec.key]) < 0.02)) {
+      return tier.gal;
+    }
+  }
+  return null;
+}
+
+export function applyPropertySizedPestRows(rows, dosageHints) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const tier = pestTankTierForHomeSqft(dosageHints?.homeSqft);
+  if (!tier.known) return rows;
+  const patches = pestTankPatchesForGallons(rows, tier.gal);
+  return rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
+}
+
+export function isTopchoiceProduct(row) {
+  if (!row || typeof row !== 'object') return false;
+  const epa = String(row.epaRegNumber ?? row.epa_reg_number ?? row.product?.epa_reg_number ?? '').trim();
+  if (epa && TOPCHOICE_EPA_RE.test(epa)) return true;
+  return TOPCHOICE_NAME_RE.test(String(row.name || row.product?.name || '').trim());
+}
+
+export function topchoiceLimitNote(topchoiceYearly, rows = [], { programKey = null, visitReason = null } = {}) {
+  const relevant = (programKey === 'pest' && visitReason === 'fire_ant_service')
+    || (Array.isArray(rows) && rows.some((row) => row?.active !== false && isTopchoiceProduct(row)));
+  if (!relevant) return null;
+  if (topchoiceYearly && topchoiceYearly.eligible === false) {
+    const when = topchoiceYearly.lastAppliedDate ? ` on ${topchoiceYearly.lastAppliedDate}` : '';
+    return `TopChoice auto-fill skipped: already applied at this home${when} (EPA 432-1217 allows 1x per 12 months).`;
+  }
+  if (!topchoiceYearly || typeof topchoiceYearly.eligible !== 'boolean') {
+    return 'TopChoice auto-fill skipped: 12-month history is unavailable. Confirm label eligibility before applying.';
+  }
+  return null;
+}
+
+export function applyPropertySizedSpecialtyRows(rows, { programKey, visitReason, dosageHints, topchoiceYearly } = {}) {
+  if (!Array.isArray(rows) || !rows.length || !dosageHints) return rows;
+  return rows.map((row) => {
+    if (!row || String(row.totalAmount || '').trim()) return row;
+    if (isTopchoiceProduct(row) && topchoiceYearly?.eligible !== true) return row;
+    const dose = suggestedSpecialtyDose(row, { programKey, visitReason, dosageHints, topchoiceYearly, propertySizedAutofill: true });
+    if (!dose) return row;
+    return { ...row, totalAmount: dose.amount, amountUnit: dose.unit };
+  });
+}
+
+function rowMatchesSuggestedDose(row, dose) {
+  const entered = Number(row?.totalAmount);
+  const target = Number(dose?.amount);
+  if (!Number.isFinite(entered) || !(entered > 0) || Math.abs(entered - target) > 1e-6) return false;
+  const rowUnit = String(row?.amountUnit || dose.unit || '').trim().toLowerCase();
+  const targetUnit = String(dose?.unit || '').trim().toLowerCase();
+  return rowUnit === targetUnit;
+}
+
+function specialtySizingBadge({ rows, programKey, visitReason, dosageHints, topchoiceYearly }) {
+  const isSpecialty = programKey === 'mosquito'
+    || (programKey === 'pest' && (visitReason === 'fire_ant_service' || visitReason === 'tick_service'));
+  if (!isSpecialty) return null;
+  if (visitReason === 'fire_ant_service' && topchoiceYearly?.eligible !== true) return null;
+  const active = (Array.isArray(rows) ? rows : []).filter((row) => row && row.active !== false);
+  const matched = active
+    .map((row) => ({ row, dose: suggestedSpecialtyDose(row, { programKey, visitReason, dosageHints, topchoiceYearly, propertySizedAutofill: true }) }))
+    .filter((item) => item.dose);
+  if (!matched.length) return { text: 'Size unknown · enter manually', unknown: true };
+  const allMatch = matched.every(({ row, dose }) => rowMatchesSuggestedDose(row, dose));
+  const label = matched[0].dose.label;
+  if (allMatch) return { text: `Auto · ${label}`, unknown: false };
+  const anyEntered = matched.some(({ row }) => String(row.totalAmount || '').trim() !== '');
+  return anyEntered ? { text: `Custom · ${label}`, unknown: false } : null;
+}
+
+export function productSizingBadge({
+  houseMix = false, rows = [], dosageHints = null, programKey = null, visitReason = null, topchoiceYearly = null,
+} = {}) {
+  if (houseMix) {
+    const tier = pestTankTierForHomeSqft(dosageHints?.homeSqft);
+    if (!tier.known) return { text: 'Default · size unknown', unknown: true };
+    const currentGal = detectCurrentPestTankGal(rows);
+    return currentGal
+      ? { text: `Auto · ${currentGal} gal · ${fmtSqft(tier.homeSqft)}`, unknown: false }
+      : { text: `Custom · ${fmtSqft(tier.homeSqft)}`, unknown: false };
+  }
+  return specialtySizingBadge({ rows, programKey, visitReason, dosageHints, topchoiceYearly });
 }

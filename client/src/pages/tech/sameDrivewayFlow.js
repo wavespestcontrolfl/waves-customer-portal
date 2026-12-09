@@ -141,17 +141,24 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
   }, [operatorId, holdsById]);
 
   // Hydrate server-held closeouts carried on the schedule feed (survives reload / iOS app switch).
-  // Compute terminal completed drops outside React's state updater so IndexedDB cleanup runs
-  // deterministically even if React defers the updater.
+  // Verify the specific stage actually committed before clearing its local IndexedDB draft so a
+  // failed or still-committing hold is never discarded just because another submission completed the row.
   useEffect(() => {
     const { droppedCompleted } = mergeServerActiveHolds(holdsRef.current, stops);
     setHoldsById((prev) => mergeServerActiveHolds(prev, stops).next);
-    if (operatorId && droppedCompleted.length) {
-      droppedCompleted.forEach((hold) => {
-        void clearSettledBackgroundAttempt(hold.serviceId, operatorId, hold.idempotencyKey);
-      });
-    }
-  }, [stops, operatorId]);
+    if (!operatorId || !droppedCompleted.length || typeof request !== 'function') return;
+    droppedCompleted.forEach((hold) => {
+      if (!hold.stageId) return;
+      void request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`)
+        .then((res) => {
+          if (res?.staged?.status === 'committed') {
+            return clearSettledBackgroundAttempt(hold.serviceId, operatorId, res.staged.idempotencyKey || hold.idempotencyKey);
+          }
+          return null;
+        })
+        .catch(() => {});
+    });
+  }, [stops, operatorId, request]);
 
   const trackHold = useCallback((serviceRow, staged) => {
     if (!serviceRow?.id || !staged?.id) return;
@@ -256,12 +263,13 @@ async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, f
       body: JSON.stringify({ stageId: hold.stageId }),
     });
     const cancelledBody = res?.staged?.submittedBody || pre.expectedBody || null;
+    let reopenedDraft = null;
     if (cancelledBody) {
-      await persistCancelledDraft({ hold, operatorId, rawBody: cancelledBody, expectedBody: pre.expectedBody, allowKeyRotation: Boolean(pre.expectedBody) });
+      reopenedDraft = await persistCancelledDraft({ hold, operatorId, rawBody: cancelledBody, expectedBody: pre.expectedBody, allowKeyRotation: Boolean(pre.expectedBody) });
     }
     clearHold(hold.serviceId);
     fetchSchedule({ background: true });
-    reopen(cancelledBody);
+    reopen(reopenedDraft);
     return true;
   } catch (err) {
     if (err?.code === 'already_committed') {

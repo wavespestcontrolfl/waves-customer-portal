@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL=true (owner 2026-12-08 "all rec", reversing 2026-12-03 no-autofill rule, $0 extra spend, dark by default: pre-fills editable property-sized tank gallons and product amounts on Fast Complete closeout sheets — General Pest 3/4/6/8 gal tiers by home sq ft with Taurus SC always stamped at 0.4 fl oz/gal = 0.03% and Crosscheck Plus <= 0.64 fl oz/gal, plus Mosquito, Fire Ant, and Tick from verified or estimated treatable area while skipping termite/rodent bait station cartridges and failing closed on Taurus 4x/yr and TopChoice EPA 432-1217 1x/12-month caps. Unknown home size keeps editable 4 gal clearly labeled "Default · size unknown". Read at call time via propertySizedProductAutofillLive(), strict 'true'. Off = GET /api/admin/dispatch/:id/pest-recap/context and FastCompleteSheet stay byte-identical with no auto-fill. Kill = unset.)
  *   GATE_TECH_REPORT_CALL_COMMS=true (owner 2026-12-08 "all rec", amending 2026-11-04 D1 A, $0 extra spend, dark by default: when ON alongside GATE_REPORT_WRITER_RULES, allows technician report drafts in POST /api/admin/schedule/generate-report to include strictly allowlisted {issue, location, date} customer call concerns from structured extraction alongside inbound texts and emails while dropping lead_synopsis, raw transcripts, prices, billing, refunds, past-due/balance, complaints, cancellations, staff promises, landlord chatter, and access codes. Read at call time via techReportCallCommsLive(), strict 'true'. Off = technician drafts stay excludeCalls: true. Kill = unset.)
  *   GATE_FIELD_AI_SPOT_MIX=true (owner 2026-12-08 "okdo your picks", Wave 1 PR 2, est. ~$1.00-$1.75/mo once flipped, dark by default: enables POST /api/tech/spot-mix/evaluate AI spot-treatment mix governor for Lawn visits with strict base lawn fertilizer lock, owner-signed allowlist and code-owned label rates, fail-closed unconfirmed grass and curb-zoom EXIF guard, 20-stop silent shadow check before auto-load, and 3-second hands-on check before curative fungicides/insecticides. Read at call time via fieldAiSpotMixLive(), strict 'true'. Off = route answers 404 {enabled:false} with zero DB queries or AI spend. Kill = unset.)
  *   GATE_VISIT_FOLLOWUP_COMPOSER=true (owner 2026-12-07 "build thin" Option A, ~$0.35-$1.25/mo Twilio SMS once enabled / $0 AI, dark by default: enables the admin-only Follow-Up & Review composer inside Complete Service [1-part <=160 GSM-7 custom middle line + 0-30 day wait for review asks via review_sequences.ask_context, plus up to 2 independent no-link follow-up texts per customer queued in sms_log as post_visit_followup on the 5-min scheduler sweep without disabling First-Ask Lock]. Read at call time via visitFollowupComposerLive(), strict 'true'. Off = hides composer, ignores composer fields on completion, and blocks queued post_visit_followup sends at recheck. Kill = unset.)
@@ -9384,6 +9385,18 @@ function techReportCallCommsLive(env = process.env) {
 }
 // GATE_TECH_REPORT_CALL_COMMS reader, on its own line so gate PRs never conflict.
 module.exports.techReportCallCommsLive = techReportCallCommsLive;
+
+// GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL read at CALL time (owner 2026-12-08 "all rec", DARK by default).
+// Strict 'true'. Reverses 2026-12-03 no-autofill rule behind an instant kill switch: pre-fills
+// editable property-sized tank gallons & product amounts on Fast Complete sheets (General Pest
+// 3/4/6/8 gal tiers + Mosquito/Fire Ant/Tick) while enforcing Taurus SC 0.03% (0.4 fl oz/gal)
+// & 4x/yr and TopChoice EPA 432-1217 1x/12-mo compliance caps, and skipping bait station cartridges.
+// Off = byte-identical context payload & no auto-fill ($0 spend). Kill = unset.
+function propertySizedProductAutofillLive(env = process.env) {
+  return env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL === 'true';
+}
+// GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL reader, on its own line so gate PRs never conflict.
+module.exports.propertySizedProductAutofillLive = propertySizedProductAutofillLive;
 
 // GATE_FAST_COMPLETE_ONE_TAP_SEND read at CALL time (owner 2026-12-08 "all rec", DARK by default).
 // Strict 'true'. Enables 1-tap Complete & send on Screen 1 of eligible Fast Complete sheets and

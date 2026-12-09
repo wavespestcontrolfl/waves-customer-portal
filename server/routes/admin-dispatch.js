@@ -4104,6 +4104,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
+      ...await require('../services/topchoice-yearly-count').autofillContextFields(ctx),
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
       ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
