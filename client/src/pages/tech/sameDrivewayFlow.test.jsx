@@ -251,8 +251,10 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       const ok = await bridgeRef.cancelHold(bridgeRef.holds[0]);
       expect(ok).toBe(true);
       expect(getSpy).toHaveBeenCalledWith('svc-x', 'tech-1');
-      expect(putSpy).toHaveBeenCalledTimes(1);
+      // Call 0 writes stage-keyed copy before /cancel; call 1 rotates to a fresh idempotencyKey via atomic CAS after /cancel succeeds.
+      expect(putSpy).toHaveBeenCalledTimes(2);
       expect(putSpy.mock.calls[0][2].body.technicianNotes).toBe('Treated kitchen and garage perimeter for ants.');
+      expect(putSpy.mock.calls[1][2].allowKeyRotation).toBe(true);
       expect(calls[0]).toContain('/stage-complete/status');
       expect(calls[1]).toContain('/stage-complete/cancel');
       expect(openServiceReport).toHaveBeenCalledWith(expect.objectContaining({

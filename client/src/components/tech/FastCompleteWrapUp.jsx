@@ -52,6 +52,20 @@ const REENTRY_STEPS = { exterior: 5, interior: 15 };
 const NEXT_VISIT_DATE = { weekday: 'short', month: 'short', day: 'numeric' };
 const INITIAL_CHOICE = { sendSms: true, includePayLink: true, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', nextVisitNote: '', spotFlag: null };
 
+function initialWrapUpChoice(service) {
+  const draft = service?.restoredFromUndo;
+  if (!draft || draft.autoGenerateReport !== true) return INITIAL_CHOICE;
+  return {
+    ...INITIAL_CHOICE,
+    ...(typeof draft.sendCompletionSms === 'boolean' ? { sendSms: draft.sendCompletionSms } : {}),
+    ...(typeof draft.includePayLink === 'boolean' ? { includePayLink: draft.includePayLink } : {}),
+    ...(typeof draft.requestReview === 'boolean' ? { requestReview: draft.requestReview } : {}),
+    ...(draft.reviewOptOutReason ? { reviewOptOutReason: draft.reviewOptOutReason } : {}),
+    ...(draft.reviewTiming ? { reviewTiming: draft.reviewTiming } : {}),
+    ...(typeof draft.nextVisitNote === 'string' ? { nextVisitNote: draft.nextVisitNote } : {}),
+  };
+}
+
 // `gate` is the context's `wrapUp`. Without it, the section is not `enabled`: nothing is
 // read, drawn or sent, and `fields(fallback)` is the fallback the sheet always posted. `applicationsRecorded`: the sheet
 // records a product (the full form's spray evidence), which brings the re-entry steppers back on
@@ -68,7 +82,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const requestRef = useRef(request);
   requestRef.current = request;
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
-  const [choice, setChoice] = useState(INITIAL_CHOICE);
+  const [choice, setChoice] = useState(() => initialWrapUpChoice(service));
   const composer = useVisitFollowUpComposerState();
   const [notice, setNotice] = useState('');
   const [checking, setChecking] = useState(false);

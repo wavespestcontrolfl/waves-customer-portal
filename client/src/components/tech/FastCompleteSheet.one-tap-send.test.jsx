@@ -32,6 +32,7 @@ const CATALOG = [
   { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
+  { id: 'alpine', name: 'Alpine WSG', category: 'Insecticide', default_rate: '10-30', default_unit: 'g/gal' },
 ];
 const REGULAR = {
   id: 'svc-1',
@@ -59,7 +60,7 @@ const REPORT = [
   'If ants return along the patio, text or call us.',
 ].join('\n');
 
-function mockRequest({ undoSend, lane = null, stagedResponse = null } = {}) {
+function mockRequest({ undoSend, lane = null, stagedResponse = null, wrapUp = false } = {}) {
   const calls = [];
   const fn = vi.fn(async (path, opts = {}) => {
     const body = typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body;
@@ -78,6 +79,7 @@ function mockRequest({ undoSend, lane = null, stagedResponse = null } = {}) {
         pestRatingAllowed: false,
         fastCompletePhase1: true,
         oneTapReport: true,
+        ...(wrapUp ? { wrapUp: true } : {}),
         undoSend,
       };
     }
@@ -294,25 +296,35 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
     expect(result.current.holds).toHaveLength(0);
   });
 
-  test('background Undo opens populated editable ReportFlowForm instead of RecoveredCompletion and clears saved IndexedDB copy', async () => {
-    const svcId = 'svc-undo-edit';
+  test('background Undo keeps durable IndexedDB draft until resubmit, restores picker products/methods/tips/wrapUp opt-outs, and keeps RecoveredCompletion for previewed reports', async () => {
+    const svcId = 'svc-1';
     const cancelledBody = {
       visitOutcome: 'completed',
-      customerInteraction: 'spoke_with_customer',
+      customerInteraction: 'home',
       technicianNotes: 'Treated foundation and swept spider webs off back lanai.',
       autoGenerateReport: true,
       autoReportContext: { rawNote: 'Treated foundation and swept spider webs off back lanai.' },
-      products: [{ productId: 'taurus', totalAmount: 2.4, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' }],
+      sendCompletionSms: false,
+      requestReview: false,
+      techTips: { ids: [], custom: 'Keep mulch pulled back from siding.' },
+      products: [
+        { productId: 'taurus', totalAmount: 2.4, amountUnit: 'fl_oz', applicationMethod: 'perimeter_spray' },
+        { productId: 'alpine', totalAmount: 10, amountUnit: 'g', applicationMethod: 'spot_treatment' },
+      ],
     };
-    await putFastCompletionAttempt({
-      serviceId: svcId,
-      operatorId: 'tech-adam',
-      idempotencyKey: 'idem-undo-1',
-      body: cancelledBody,
-      summary: 'Taurus SC',
+    const seededOk = await putFastCompletionAttempt(svcId, 'tech-adam', {
+      body: { ...cancelledBody, idempotencyKey: 'idem-undo-1' },
+      summary: 'Taurus SC, Alpine WSG',
     });
+    expect(seededOk).toBe(true);
+    const beforeRender = await getFastCompletionAttempt(svcId, 'tech-adam');
+    expect(beforeRender.attempt?.body?.idempotencyKey).toBe('idem-undo-1');
 
-    const { request } = mockRequest({ undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, oneTapSend: true, directAllowed: true, serviceLine: 'pest', pending: null } });
+    const { request, calls } = mockRequest({
+      wrapUp: true,
+      undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, oneTapSend: true, directAllowed: true, serviceLine: 'pest', pending: null },
+    });
+    const onOneTapStaged = vi.fn();
     render(
       <FastCompleteSheet
         service={{
@@ -321,6 +333,7 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
           serviceType: 'Quarterly Pest Control',
           reportFlow: true,
           restoredFromUndo: cancelledBody,
+          driveway: { onStaged: vi.fn(), onOneTapStaged, onUndoCancelled: vi.fn() },
         }}
         request={request}
         operatorId="tech-adam"
@@ -331,12 +344,26 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
 
     const noteInput = await screen.findByLabelText(/Tell me about the visit|What you treated/i);
     expect(noteInput.value).toBe('Treated foundation and swept spider webs off back lanai.');
-    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
-    await waitFor(async () => {
-      const saved = await getFastCompletionAttempt(svcId, 'tech-adam');
-      expect(saved.attempt).toBeNull();
-    });
+    expect(noteInput.disabled).toBe(false);
+    // Durable draft MUST remain in IndexedDB while editing (never deleted on mount).
+    const duringEdit = await getFastCompletionAttempt(svcId, 'tech-adam');
+    expect(duringEdit.attempt?.body?.idempotencyKey).toBe('idem-undo-1');
+
+    // Edit note and resubmit: replaces IndexedDB atomically with fresh idempotencyKey while preserving picker product, method, tip, and wrap-up opt-outs.
+    fireEvent.change(noteInput, { target: { value: 'Treated foundation, swept webs, and spot-treated kitchen entry.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await waitFor(() => expect(onOneTapStaged).toHaveBeenCalledTimes(1));
+    const stageCall = calls.find((c) => c.path.endsWith('/stage-complete'));
+    expect(stageCall.body.idempotencyKey).not.toBe('idem-undo-1');
+    expect(stageCall.body.autoReportContext.rawNote).toBe('Treated foundation, swept webs, and spot-treated kitchen entry.');
+    expect(stageCall.body.sendCompletionSms).toBe(false);
+    expect(stageCall.body.requestReview).toBe(false);
+    expect(stageCall.body.products.find((p) => p.productId === 'taurus')?.applicationMethod).toBe('perimeter_spray');
+    expect(stageCall.body.products.find((p) => p.productId === 'alpine')).toMatchObject({ totalAmount: 10, applicationMethod: 'spot_treatment' });
+
+    // Cancelled Screen 2 previewed completion (autoGenerateReport !== true) keeps RecoveredCompletion.
     expect(shouldShowRecoveredCompletion({ restored: true }, { reportFlow: true, restoredFromUndo: null })).toBe(true);
+    expect(shouldShowRecoveredCompletion({ restored: true }, { reportFlow: true, restoredFromUndo: { technicianNotes: 'WHAT WE FOUND\nFinal report.', reportDraftBase: 'WHAT WE FOUND\nDraft.' } })).toBe(true);
     expect(shouldShowRecoveredCompletion({ restored: true }, { reportFlow: true, restoredFromUndo: cancelledBody })).toBe(false);
   });
 

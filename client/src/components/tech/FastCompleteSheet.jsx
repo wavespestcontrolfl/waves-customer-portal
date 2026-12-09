@@ -118,7 +118,7 @@ import {
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
 } from '../../lib/typed-findings-rules';
 import {
-  AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton,
+  AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, ProductTileButton,
   SavedView, SheetHeader, TipSection, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
   useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler,
 } from './FastCompleteParts';
@@ -131,7 +131,7 @@ import {
 import { Button, Field, Input, ActionFeedback } from '../ui';
 import {
   EXTERIOR_ONLY_LANES, buildVisitFooterConfig, hydrateProductRowsFromUndo, initialReportFormFromUndo,
-  shouldShowRecoveredCompletion, useReleaseRestoredUndoDraft,
+  isEditableOneTapUndoDraft, isSheetLocked, shouldShowRecoveredCompletion,
 } from './fastCompleteOneTap';
 import '../../styles/tech-workflow.css';
 
@@ -742,7 +742,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   // for good; the recap modal (Full form) can't resume a /complete attempt,
   // so it is offered only before one may have reached the server.
   // A confirmable prompt (report flow) holds the sheet until it is answered.
-  const locked = [submissionHolds(submission), submission.prompt, wrapChecking].some(Boolean);
+  const locked = isSheetLocked(submission, service, wrapChecking);
 
   return (
     <FastCompleteFrame
@@ -807,7 +807,12 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
 // first row per product); an added product's editor is open while the tech
 // sets how much and how.
 function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) {
-  const [rows, setRows] = useState(() => hydrateProductRowsFromUndo(ctx.rows, restoredFromUndo));
+  const [rows, setRows] = useState(() => hydrateProductRowsFromUndo(
+    ctx.rows,
+    restoredFromUndo,
+    ctx.products,
+    (product) => productRow(product, { serviceType, added: true, lane }),
+  ));
   const [editingId, setEditingId] = useState(null);
   const removedIdsRef = useRef(new Set());
   const commonById = useMemo(
@@ -2113,7 +2118,6 @@ function ReportFlowForm({
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, DEFAULT_CUSTOMER_HOME));
-  useReleaseRestoredUndoDraft(service, submission);
   const tips = useTipLibrary({ base, request });
   const tipsAvailable = !!tips;
   const visitPromises = useVisitPromises({ base, request });
@@ -2300,15 +2304,16 @@ function ReportFlowForm({
     traceOnReport: ctx.traceOnReport,
     visitPhotos,
   }), ...asks.field(), ...addonCheck.notDoneField() });
-  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate });
+  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
   const completeHeld = { ...baseCompleteHeld, reason: addonCheck.holdReason(baseCompleteHeld.reason) };
   const submit = async () => {
-    if (completeHeld.reason && !submission.hasPendingBody()) return;
+    const replaceRestored = Boolean(submission.restored && isEditableOneTapUndoDraft(service?.restoredFromUndo));
+    if (completeHeld.reason && (replaceRestored || !submission.hasPendingBody())) return;
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
-    submission.submit(buildBody, summary());
+    submission.submit(buildBody, summary(), replaceRestored ? { replaceRestored: true } : undefined);
   };
   // The tracer opens in the page, under the trace section (owner 2026-10-22, "should be on the same page"): no
   // cover over the sheet, and Done or × folds it away.

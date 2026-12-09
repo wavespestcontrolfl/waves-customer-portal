@@ -154,7 +154,7 @@ function visitServiceDate(svc) {
   return dateOnlyString(svc && svc.scheduled_date) || etDateString(new Date());
 }
 
-async function loadDeterministicApps({ svc, products, serviceType, writerRulesOn }) {
+async function loadDeterministicApps({ knex, svc, products, serviceType, writerRulesOn }) {
   try {
     const ctx = await buildReportCopyContext({
       customerId: svc.customer_id || null,
@@ -164,6 +164,7 @@ async function loadDeterministicApps({ svc, products, serviceType, writerRulesOn
       products,
       serviceDate: visitServiceDate(svc),
       writerRules: writerRulesOn,
+      knex,
     });
     const list = Array.isArray(ctx && ctx.deterministicApplications) ? ctx.deterministicApplications : [];
     return writerRulesOn ? list.map(({ areaValue, areaUnit, ...rest }) => rest) : list;
@@ -196,7 +197,7 @@ async function buildScreenedDeterministicSummary({
   const serviceType = svc.service_type || 'Pest Control Service';
   const writerRulesOn = require('../config/feature-gates').reportWriterRulesLive();
   const products = asList(nextBody.products);
-  const appRecords = await loadDeterministicApps({ svc, products, serviceType, writerRulesOn });
+  const appRecords = await loadDeterministicApps({ knex, svc, products, serviceType, writerRulesOn });
   const safeActions = actions.length || appRecords.length ? actions : ['Completed the scheduled service visit'];
   if (typeof buildDeterministic !== 'function') return { ok: false, reason: 'fallback_builder_unavailable' };
   const raw = buildDeterministic({

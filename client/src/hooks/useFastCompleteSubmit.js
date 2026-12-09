@@ -168,6 +168,18 @@ async function persistReopenedDraftBeforeCancel({
   };
 }
 
+function resolveNextSubmitPayload({ held, restored, replaceRestored, buildBody, summary, keyRef, invoiceFields }) {
+  if (held && !(replaceRestored && restored)) {
+    return { body: held, summary: summary.held, fromRecovered: Boolean(restored) };
+  }
+  if (replaceRestored && restored) keyRef.current = genIdempotencyKey();
+  return {
+    body: { idempotencyKey: keyRef.current, ...buildBody(), ...(invoiceFields || {}) },
+    summary: String(summary.fresh || ''),
+    fromRecovered: false,
+  };
+}
+
 export default function useFastCompleteSubmit({
   base, request, serviceId, operatorId, confirmable = false, sheet = '', invoiceFields = null, undoSend = null, serviceLine = null, stageLoading = false,
 }) {
@@ -488,12 +500,12 @@ export default function useFastCompleteSubmit({
     return removed;
   }, [clearSettled, markRefused]);
 
-  const persistPrepared = useCallback(async (scope, body, summary) => {
+  const persistPrepared = useCallback(async (scope, body, summary, allowKeyRotation = false) => {
     if (!scope.serviceId || !scope.operatorId) return 'send';
     const stored = await putFastCompletionAttempt(
       scope.serviceId,
       scope.operatorId,
-      { body, summary, expectedBody: persistedBodyRef.current, sheet },
+      { body, summary, expectedBody: persistedBodyRef.current, allowKeyRotation, sheet },
     );
     if (!sameScope(scopeRef.current, scope)) return 'stale';
     if (stored) {
@@ -656,12 +668,10 @@ async function recoverCancelledStageRetry(err, scopeRef, scope, storedBody, body
     return true;
   }, [clearStored]);
 
-  const submit = useCallback(async (buildBody, summary) => {
+  const submit = useCallback(async (buildBody, summary, opts = null) => {
     if (inFlight.current || recovering || stageLoadingRef.current) return;
     const scope = scopeRef.current;
-    const held = pendingBodyRef.current;
-    const body = held || { idempotencyKey: keyRef.current, ...buildBody(), ...(invoiceFieldsRef.current || {}) };
-    const heldSummary = held ? pendingSummaryRef.current : String(summary || '');
+    const { body, summary: heldSummary, fromRecovered } = resolveNextSubmitPayload({ held: pendingBodyRef.current, restored: restoredRef.current, replaceRestored: Boolean(opts?.replaceRestored), buildBody, summary: { held: pendingSummaryRef.current, fresh: summary }, keyRef, invoiceFields: invoiceFieldsRef.current });
     pendingBodyRef.current = body;
     pendingSummaryRef.current = heldSummary;
     inFlight.current = true;
@@ -674,11 +684,10 @@ async function recoverCancelledStageRetry(err, scopeRef, scope, storedBody, body
     try {
       if (!(await clearRejectedBeforeSend(scope))) return;
       // Persist the exact held body, including photos, before network.
-      const persistence = await persistPrepared(scope, body, heldSummary);
+      const persistence = await persistPrepared(scope, body, heldSummary, Boolean(opts?.replaceRestored && restoredRef.current));
       if (persistence !== 'send') return;
       storedBody = persistedBodyRef.current;
       if (undoStage.acceptNew) {
-        const fromRecovered = Boolean(held && restoredRef.current);
         await undoStage.stageSubmit({ body, summary: heldSummary, fromRecovered });
         if (!sameScope(scopeRef.current, scope)) return;
         stagedStoredBodyRef.current = storedBody;

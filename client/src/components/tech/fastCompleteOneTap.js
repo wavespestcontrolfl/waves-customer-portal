@@ -1,11 +1,10 @@
 // Screen 1 one-tap closeout helpers for FastCompleteSheet (PR 2A, GATE_FAST_COMPLETE_ONE_TAP_SEND).
 // Extracted out of FastCompleteSheet.jsx to keep the main sheet within the god-file growth cap.
 
-import { useEffect, useRef } from 'react';
 import { submittedAmount } from '../../lib/measure-units';
 import { heldByAsks } from './FastCompleteReserviceAsks';
 import { customerHomeWriterLabel, photoCaptionsOf } from './FastCompleteReport';
-import { techTipsOf } from './FastCompleteParts';
+import { techTipsOf, submissionHolds } from './FastCompleteParts';
 
 export const EXTERIOR_ONLY_LANES = new Set(['mosquito', 'fire_ant']);
 
@@ -14,6 +13,28 @@ const readAnswered = (read) => read.loaded === true && read.failed !== true && r
 function ratePayloadOf(resolved) {
   const n = Number(resolved?.rate);
   return n > 0 && resolved?.rateUnit ? { rate: n, rateUnit: resolved.rateUnit } : null;
+}
+
+// Only a cancelled Screen 1 one-tap closeout (autoGenerateReport === true) reopens
+// into the editable Screen 1 form. A cancelled Screen 2 previewed completion keeps
+// RecoveredCompletion so its reviewed report and edits are never flattened into the note box.
+export const isEditableOneTapUndoDraft = (draft) => (
+  Boolean(draft && typeof draft === 'object' && draft.autoGenerateReport === true)
+);
+
+export const shouldShowRecoveredCompletion = (submission, service) => (
+  Boolean(submission?.restored) && !(service?.reportFlow === true && isEditableOneTapUndoDraft(service?.restoredFromUndo))
+);
+
+export function isSheetLocked(submission, service, wrapChecking) {
+  const editingUndoDraft = Boolean(
+    submission?.restored && submission?.failure === 'retry'
+    && service?.reportFlow === true && isEditableOneTapUndoDraft(service?.restoredFromUndo),
+  );
+  const held = editingUndoDraft
+    ? (submission.recovering || submission.submitting || submission.stageBusy || Boolean(submission.staged))
+    : submissionHolds(submission);
+  return Boolean(held || submission?.prompt || wrapChecking);
 }
 
 export function initialReportFormFromUndo(service, defaultCustomerHome) {
@@ -26,48 +47,52 @@ export function initialReportFormFromUndo(service, defaultCustomerHome) {
     blogPost: null,
   };
   const draft = service && service.restoredFromUndo;
-  if (!draft) return base;
+  if (!isEditableOneTapUndoDraft(draft)) return base;
   const ctx = draft.autoReportContext || {};
   const tips = draft.techTips || {};
+  const ids = Array.isArray(tips.ids) ? tips.ids : (Array.isArray(tips.tipIds) ? tips.tipIds : []);
+  const custom = typeof tips.custom === 'string' ? tips.custom : (typeof tips.customTip === 'string' ? tips.customTip : '');
   return {
     ...base,
     note: String(ctx.rawNote != null ? ctx.rawNote : (draft.technicianNotes || '')),
     customerHome: draft.customerInteraction || base.customerHome,
-    tipId: Array.isArray(tips.tipIds) && tips.tipIds[0] ? String(tips.tipIds[0]) : '',
-    customTip: typeof tips.customTip === 'string' ? tips.customTip : '',
+    tipId: ids[0] ? String(ids[0]) : '',
+    customTip: custom,
   };
 }
 
-export function hydrateProductRowsFromUndo(rows, draft) {
-  if (!draft || !Array.isArray(draft.products) || !Array.isArray(rows) || !rows.length) return rows;
-  const byId = new Map(draft.products.map((p) => [String(p.productId), p]));
-  return rows.map((row) => {
-    const saved = byId.get(String(row.productId));
-    if (!saved) return { ...row, active: false };
-    return {
-      ...row,
-      active: true,
-      ...(saved.totalAmount != null ? { totalAmount: String(saved.totalAmount) } : {}),
-      ...(saved.amountUnit ? { amountUnit: saved.amountUnit } : {}),
-      ...(saved.rate != null ? { rateInput: String(saved.rate) } : {}),
-    };
-  });
+function patchRestoredProductRow(row, saved) {
+  return {
+    ...row,
+    active: true,
+    ...(saved.totalAmount != null ? { totalAmount: String(saved.totalAmount) } : {}),
+    ...(saved.amountUnit ? { amountUnit: saved.amountUnit } : {}),
+    ...(saved.rate != null ? { rateInput: String(saved.rate) } : {}),
+    ...(saved.applicationMethod ? { methodInput: saved.applicationMethod } : {}),
+  };
 }
 
-export const shouldShowRecoveredCompletion = (submission, service) => (
-  Boolean(submission?.restored) && !(service?.reportFlow === true && service?.restoredFromUndo)
-);
-
-// Once a background Undo opens the editable form populated from `restoredFromUndo`,
-// release the cancelled IndexedDB retry copy so the tech lands directly in the editable
-// form (fresh idempotency key) instead of the retry-only RecoveredCompletion screen.
-export function useReleaseRestoredUndoDraft(service, submission) {
-  const releasedRef = useRef(false);
-  useEffect(() => {
-    if (releasedRef.current || !service?.restoredFromUndo || !submission?.restored) return;
-    releasedRef.current = true;
-    submission.discard?.();
-  }, [service?.restoredFromUndo, submission?.restored, submission?.discard]);
+export function hydrateProductRowsFromUndo(rows, draft, catalogProducts = [], buildRow = null) {
+  if (!isEditableOneTapUndoDraft(draft) || !Array.isArray(draft.products)) return rows;
+  const baseRows = Array.isArray(rows) ? rows : [];
+  const byId = new Map(draft.products.map((p) => [String(p.productId), p]));
+  const seen = new Set();
+  const updated = baseRows.map((row) => {
+    const id = String(row.productId);
+    seen.add(id);
+    const saved = byId.get(id);
+    return saved ? patchRestoredProductRow(row, saved) : { ...row, active: false };
+  });
+  if (typeof buildRow !== 'function' || !Array.isArray(catalogProducts)) return updated;
+  const catalogById = new Map(catalogProducts.map((p) => [String(p.id), p]));
+  const extras = draft.products
+    .filter((saved) => saved?.productId != null && !seen.has(String(saved.productId)))
+    .map((saved) => {
+      const product = catalogById.get(String(saved.productId));
+      return product ? patchRestoredProductRow(buildRow(product, saved), saved) : null;
+    })
+    .filter(Boolean);
+  return [...updated, ...extras];
 }
 
 export function oneTapVisitCompletionBody({
@@ -147,7 +172,7 @@ function extraOneTapHold(trace, voiceHolds) {
 }
 
 export function buildVisitFooterConfig({
-  ctx, mode, lane, draft, submission, holdInputs, voiceHolds, generateMissing, asks, addonCheck,
+  ctx, mode, lane, draft, submission, restoredFromUndo = null, holdInputs, voiceHolds, generateMissing, asks, addonCheck,
   formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice,
   promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep,
   reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate,
@@ -176,11 +201,12 @@ export function buildVisitFooterConfig({
     ...addonCheck.notDoneField(),
   });
   const submitBusy = submission.submitting || submission.stageBusy || draftBusy;
+  const replaceRestored = Boolean(submission.restored && isEditableOneTapUndoDraft(restoredFromUndo));
   const onAction = async () => {
     if (submitBusy) return;
-    if (oneTapReason && !submission.hasPendingBody()) return;
+    if (oneTapReason && (replaceRestored || !submission.hasPendingBody())) return;
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
-    submission.submit(buildBody, summary());
+    submission.submit(buildBody, summary(), replaceRestored ? { replaceRestored: true } : undefined);
   };
   return {
     warn: !!baseHeld.stockRow,

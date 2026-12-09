@@ -206,35 +206,40 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
   return { holdsById, holds, trackHold, clearHold };
 }
 
-async function persistCancelledDraft({ hold, operatorId, rawBody, expectedBody = null }) {
-  if (!operatorId || !rawBody || typeof rawBody !== 'object') return true;
-  const restored = { ...rawBody, idempotencyKey: genIdempotencyKey() };
-  return putFastCompletionAttempt(hold.serviceId, operatorId, {
+async function persistCancelledDraft({ hold, operatorId, rawBody, expectedBody = null, idempotencyKey = null, allowKeyRotation = false }) {
+  if (!operatorId || !rawBody || typeof rawBody !== 'object') return null;
+  const restored = { ...rawBody, idempotencyKey: idempotencyKey || genIdempotencyKey() };
+  const ok = await putFastCompletionAttempt(hold.serviceId, operatorId, {
     body: restored,
     summary: hold.serviceName || '',
     expectedBody,
+    allowKeyRotation,
     sheet: hold.serviceLine || hold.serviceRow?.serviceLine || null,
   });
+  return ok ? restored : null;
 }
 
 async function ensureDurableDraftBeforeCancel({ hold, operatorId, request }) {
   // P0 #2: Never cancel a server-held closeout before operatorId is loaded;
   // without an operator scope we cannot verify or persist a durable local copy.
-  if (!operatorId) return { ok: false, preserved: false, expectedBody: null };
+  if (!operatorId) return { ok: false, preserved: false, wrotePreCancel: false, expectedBody: null };
   const current = await getFastCompletionAttempt(hold.serviceId, operatorId);
-  if (!current?.available) return { ok: false, preserved: false, expectedBody: null };
+  if (!current?.available) return { ok: false, preserved: false, wrotePreCancel: false, expectedBody: null };
   const localBody = current.attempt?.body || null;
   if (localBody) {
     // Never treat a local draft with a DIFFERENT idempotency key as covering
     // another device's held submission — abort cancel and reopen the sheet.
     const matches = Boolean(hold.idempotencyKey && localBody.idempotencyKey === hold.idempotencyKey);
-    return { ok: matches, preserved: matches, expectedBody: localBody };
+    return { ok: matches, preserved: matches, wrotePreCancel: false, expectedBody: localBody };
   }
   const statusRes = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`);
   const serverBody = statusRes?.staged?.submittedBody || null;
-  if (!serverBody) return { ok: true, preserved: false, expectedBody: null };
-  const wrote = Boolean(await persistCancelledDraft({ hold, operatorId, rawBody: serverBody, expectedBody: null }));
-  return { ok: wrote, preserved: wrote, expectedBody: wrote ? serverBody : null };
+  if (!serverBody) return { ok: true, preserved: false, wrotePreCancel: false, expectedBody: null };
+  // Keep cross-device pre-cancel copy tied to the stage's idempotencyKey until
+  // /cancel succeeds so a commit race cleanly reconciles and deletes it.
+  const preKey = hold.idempotencyKey || serverBody.idempotencyKey || null;
+  const stored = await persistCancelledDraft({ hold, operatorId, rawBody: serverBody, expectedBody: null, idempotencyKey: preKey });
+  return { ok: Boolean(stored), preserved: Boolean(stored), wrotePreCancel: Boolean(stored), expectedBody: stored };
 }
 
 async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, fetchSchedule, openServiceReport }) {
@@ -242,16 +247,17 @@ async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, f
     if (!hold.serviceRow?.id) return;
     openServiceReport(restoredFromUndo ? { ...hold.serviceRow, restoredFromUndo } : hold.serviceRow);
   };
+  let pre = null;
   try {
-    const pre = await ensureDurableDraftBeforeCancel({ hold, operatorId, request });
+    pre = await ensureDurableDraftBeforeCancel({ hold, operatorId, request });
     if (!pre.ok) { reopen(); return false; }
     const res = await request(`/admin/dispatch/${hold.serviceId}/stage-complete/cancel`, {
       method: 'POST',
       body: JSON.stringify({ stageId: hold.stageId }),
     });
     const cancelledBody = res?.staged?.submittedBody || pre.expectedBody || null;
-    if (!pre.preserved && cancelledBody) {
-      await persistCancelledDraft({ hold, operatorId, rawBody: cancelledBody, expectedBody: pre.expectedBody });
+    if (cancelledBody) {
+      await persistCancelledDraft({ hold, operatorId, rawBody: cancelledBody, expectedBody: pre.expectedBody, allowKeyRotation: Boolean(pre.expectedBody) });
     }
     clearHold(hold.serviceId);
     fetchSchedule({ background: true });
@@ -259,6 +265,9 @@ async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, f
     return true;
   } catch (err) {
     if (err?.code === 'already_committed') {
+      if (pre?.expectedBody && operatorId) {
+        await deleteFastCompletionAttempt(hold.serviceId, operatorId, { expectedBody: pre.expectedBody }).catch(() => {});
+      }
       clearHold(hold.serviceId);
       fetchSchedule({ background: true });
     } else reopen();
