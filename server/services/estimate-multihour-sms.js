@@ -7,20 +7,13 @@ const { ESTIMATE_MULTIHOUR_HOLD_CATEGORY } = require('../constants/email-replay-
 
 const TRANSACTIONAL_FROM_EMAIL = process.env.CONTACT_EMAIL || 'contact@wavespestcontrol.com';
 const TRANSACTIONAL_FROM_NAME = 'Waves Pest Control';
-const HOLD_EMAIL_TEMPLATE_META = Object.freeze({
-  template_key: ESTIMATE_MULTIHOUR_HOLD_CATEGORY, suppression_group_key: 'transactional_required', send_stream: 'transactional_required',
-});
+const HOLD_EMAIL_TEMPLATE_META = Object.freeze({ template_key: ESTIMATE_MULTIHOUR_HOLD_CATEGORY, suppression_group_key: 'transactional_required', send_stream: 'transactional_required' });
 const DELIVERED_EMAIL_STATUSES = new Set(['sent', 'delivered', 'opened', 'clicked']);
 const HOLD_EMAIL_ABORTED = Symbol('hold_email_aborted');
-
-function shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) { return Boolean(!bookingUrl && multiHourOfficeSchedule && !confirmedAppointmentRow); }
-function hasOneTimeAcceptNoticeChannel({ acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) { return Boolean(acceptSmsPhone || customerId || shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })); }
-function buildMultiHourHoldSmsBody({ firstName = '', serviceLabel = 'your service' } = {}) {
-  const cleanName = String(firstName || '').trim();
-  const cleanService = String(serviceLabel || '').trim() || 'your service';
-  return `${cleanName ? `Hi ${cleanName}, ` : 'Hi, '}Waves got your approval for ${cleanService}. Because this job needs a dedicated block of time, our office will call you to lock in your date and time.`;
-}
-function safeErrCode(err) { return String(err?.code || err?.response?.statusCode || err?.statusCode || err?.name || 'error'); }
+const shouldSendMultiHourHoldSms = ({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) => Boolean(!bookingUrl && multiHourOfficeSchedule && !confirmedAppointmentRow);
+const hasOneTimeAcceptNoticeChannel = ({ acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow } = {}) => Boolean(acceptSmsPhone || customerId || shouldSendMultiHourHoldSms({ bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow }));
+const buildMultiHourHoldSmsBody = ({ firstName = '', serviceLabel = 'your service' } = {}) => `${String(firstName || '').trim() ? `Hi ${String(firstName || '').trim()}, ` : 'Hi, '}Waves got your approval for ${String(serviceLabel || '').trim() || 'your service'}. Because this job needs a dedicated block of time, our office will call you to lock in your date and time.`;
+const safeErrCode = (err) => String(err?.code || err?.response?.statusCode || err?.statusCode || err?.name || 'error');
 
 async function resolveDeliveryPrefs(customerId, deps, logger) {
   if (!customerId) return { channel: 'sms', confirmationOn: true, emailEnabled: true, prefsKnown: true };
@@ -120,25 +113,19 @@ function holdEmailFailure(mailer, err) {
 }
 
 const CLAIM_SHORT_CIRCUIT = Object.freeze({ already_sent: 'sent', queued: 'uncertain', skip: 'not_sent' });
-
 async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, hasPhone, estimate, subject, text, html, deps, logger }) {
   const idemKey = holdEmailIdempotencyKey(estimate.id, recipient.email);
   const sendAttemptToken = crypto.randomUUID();
   const now = new Date();
   const recipientType = customerId ? 'customer' : 'lead';
-  const resolveLinks = deps.resolveEmailLinks || require('./email-lead-links').resolveEmailLinks;
-  const links = (await resolveLinks({ recipientType, recipientId: customerId || null, estimateId: estimate.id }, conn)) || {};
+  const links = (await (deps.resolveEmailLinks || require('./email-lead-links').resolveEmailLinks)({ recipientType, recipientId: customerId || null, estimateId: estimate.id }, conn)) || {};
   let claim;
   try {
     claim = await claimHoldEmailLedgerRow(conn, {
-      provider: 'sendgrid', template_key: HOLD_EMAIL_TEMPLATE_META.template_key, send_attempt_token: sendAttemptToken,
-      trigger_event_id: `estimate_multihour_hold:${estimate.id}`, recipient_type: recipientType, recipient_id: customerId || null,
-      estimate_id: links.estimate_id || null, lead_id: links.lead_id || null,
-      recipient_email_snapshot: recipient.email, from_name_snapshot: TRANSACTIONAL_FROM_NAME,
-      from_email_snapshot: TRANSACTIONAL_FROM_EMAIL, reply_to_snapshot: TRANSACTIONAL_FROM_EMAIL,
-      subject_snapshot: subject, html_snapshot: html, text_snapshot: text,
-      categories: JSON.stringify([HOLD_EMAIL_TEMPLATE_META.template_key]),
-      status: 'queued', idempotency_key: idemKey, queued_at: now, created_at: now, updated_at: now,
+      provider: 'sendgrid', template_key: HOLD_EMAIL_TEMPLATE_META.template_key, send_attempt_token: sendAttemptToken, trigger_event_id: `estimate_multihour_hold:${estimate.id}`,
+      recipient_type: recipientType, recipient_id: customerId || null, estimate_id: links.estimate_id || null, lead_id: links.lead_id || null,
+      recipient_email_snapshot: recipient.email, from_name_snapshot: TRANSACTIONAL_FROM_NAME, from_email_snapshot: TRANSACTIONAL_FROM_EMAIL, reply_to_snapshot: TRANSACTIONAL_FROM_EMAIL,
+      subject_snapshot: subject, html_snapshot: html, text_snapshot: text, categories: JSON.stringify([HOLD_EMAIL_TEMPLATE_META.template_key]), status: 'queued', idempotency_key: idemKey, queued_at: now, created_at: now, updated_at: now,
     });
   } catch (err) {
     logger.warn(`[estimate-accept] multi-hour hold email ledger claim failed for estimate ${estimate.id} (${safeErrCode(err)})`);
@@ -146,16 +133,10 @@ async function deliverSingleHoldEmail({ conn, mailer, recipient, customerId, has
   }
   if (claim.state !== 'claimed') return CLAIM_SHORT_CIRCUIT[claim.state] || 'not_sent';
   try {
-    const customArgs = { send_attempt_token: sendAttemptToken, idempotency_key: idemKey, estimate_id: String(estimate.id) };
-    if (claim.message?.id) customArgs.email_message_id = String(claim.message.id);
+    const customArgs = { send_attempt_token: sendAttemptToken, idempotency_key: idemKey, estimate_id: String(estimate.id), ...(claim.message?.id ? { email_message_id: String(claim.message.id) } : {}) };
     const result = await mailer.sendOne({
-      to: recipient.email, fromEmail: TRANSACTIONAL_FROM_EMAIL, fromName: TRANSACTIONAL_FROM_NAME, replyTo: TRANSACTIONAL_FROM_EMAIL,
-      subject, text, html, categories: [HOLD_EMAIL_TEMPLATE_META.template_key], customArgs, suppressErrorLog: true,
-      providerBoundaryCheck: async () => {
-        if (!(await recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, deps, logger }))) {
-          throw Object.assign(new Error('hold email authorization revoked'), { [HOLD_EMAIL_ABORTED]: true });
-        }
-      },
+      to: recipient.email, fromEmail: TRANSACTIONAL_FROM_EMAIL, fromName: TRANSACTIONAL_FROM_NAME, replyTo: TRANSACTIONAL_FROM_EMAIL, subject, text, html, categories: [HOLD_EMAIL_TEMPLATE_META.template_key], customArgs, suppressErrorLog: true,
+      providerBoundaryCheck: async () => { if (!(await recipientAuthorizedNow({ recipient, estimate, customerId, hasPhone, deps, logger }))) throw Object.assign(new Error('hold email authorization revoked'), { [HOLD_EMAIL_ABORTED]: true }); },
     });
     await finalizeHoldEmailLedger(conn, claim.message, sendAttemptToken, { ok: true, messageId: result?.messageId });
     return 'sent';
