@@ -9,10 +9,10 @@ const CLOSED_AMBIGUOUS_DAY_RE = /\b(?:(?:next|the\s+following|following)\s+(?:su
 const CLOSED_MONTH_DAY_RE = /\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan\.?|feb\.?|mar\.?|apr\.?|jun\.?|jul\.?|aug\.?|sep\.?|sept\.?|oct\.?|nov\.?|dec\.?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?\b/gi;
 const CLOSED_SLASH_DATE_RE = /(?<!\d)\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b(?!\d)/g;
 const CLOSED_DAY_NEGATION_RE = /\b(?:not|no|never|impossible|can'?t|cannot|won'?t|don'?t|doesn'?t|isn'?t|aren'?t|bad|unavailable|busy|cancel|skip|instead)\b/i;
-const SCHEDULING_CONTEXT_RE = /\b(?:tech(?:nician)?\s+(?:in|out|over|coming|there)|come\s+(?:out|by|over)|get\s+(?:it|you|that|someone|him|her)\s+(?:done|out|in|taken|treated|scheduled|booked)|(?:schedul|book|appoint|visit|treat|spray|servic)\w*|(?:stop|swing|drop|pop)\s+by|head\s+out|send\s+(?:a|our|some|him|her)|(?:put|punch|fit|squeeze)\s+you\s+(?:in|on|down)|see\s+you|how\s+(?:does|about)\s+(?:today|tonight|tomorrow|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d)|do\s+(?:it|that|the\s+(?:treatment|service|job)))\b/i;
-const PAST_OBSERVATION_RE = /\b(?:saw|noticed|found|spotted|started|began|happened|sprayed|moved\s+in|bought)\b/i;
+const SCHEDULING_CONTEXT_RE = /\b(?:come\s+(?:out|by|over)|get\s+(?:it|you|that|someone|him|her)\s+(?:done|out|in|taken|treated|scheduled|booked)|(?:schedul|book|put|punch|fit|squeeze)\w*\s+(?:you|us|it|that|this|your|our|my|the\s+(?:visit|appointment|treatment|service|job))|(?:you(?:'re|\s+are)|we(?:'re|\s+are)|it(?:'s|\s+is))\s+(?:booked|scheduled)|(?:your|our|my|this|that)\s+(?:appoint\w*|visit|treatment|service)|(?:stop|swing|drop|pop)\s+by|head\s+out|send\s+(?:a|our|some|him|her)|see\s+you|how\s+(?:does|about)\s+(?:today|tonight|tomorrow|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d)|do\s+(?:it|that|the\s+(?:treatment|service|job)))\b/i;
+const PAST_OBSERVATION_RE = /\b(?:saw|noticed|found|spotted|started|began|happened|sprayed|moved\s+in|bought)\b|\b(?:i|we)\s+(?:just\s+)?(?:booked|scheduled|visited|treated|serviced|had|finished|completed)\b|\b(?:another|other|someone\s+else|different|previous|earlier|prior|last)\s+(?:customer|client|account|property|job|visit|appointment|caller|person|place|house|business|one)\b/i;
 const OFFICE_HOURS_RE = /\b(?:office|store|shop|business|building|branch)\s+(?:closes?|closed|opens?|opened|hours?)\b/i;
-const LATER_WITHDRAWAL_RE = /\b(?:cancel(?:l?ed|l?ing)?|never\s*mind|forget\s+(?:it|about\s+it)|hold\s+off|don'?t\s+(?:book|schedule|send|come|put\s+us\s+down)|do\s+not\s+(?:book|schedule|send|come|put\s+us\s+down)|call\s+(?:you\s+)?back|let\s+me\s+(?:check|talk|think|ask)|need\s+to\s+(?:check|talk|think|ask)|reschedul(?:e|ed|ing)|move\s+(?:it|the\s+(?:appointment|visit|time|date))|push\s+(?:it|the\s+(?:appointment|visit|time|date)))\b/i;
+const LATER_WITHDRAWAL_RE = /\b(?:cancel(?:l?ed|l?ing)?|never\s*mind|forget\s+(?:it|about\s+it)|hold\s+off|don'?t\s+(?:book|schedule|send|come|put\s+us\s+down)|do\s+not\s+(?:book|schedule|send|come|put\s+us\s+down)|(?:can'?t|cannot|won'?t)\s+(?:do|make)\s+(?:it|that|this|\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)|call\s+(?:you\s+)?back|let\s+me\s+(?:check|talk|think|ask)|need\s+to\s+(?:check|talk|think|ask)|reschedul(?:e|ed|ing)|move\s+(?:it|the\s+(?:appointment|visit|time|date))|push\s+(?:it|the\s+(?:appointment|visit|time|date)))\b/i;
 const NEAREST_LEAD = /^\s*(?:this coming|this|coming)\s+/i;
 
 const HOUR_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
@@ -88,7 +88,7 @@ function hasLaterSlotConflict(ctx, commitTurnIdx, tools) {
     if (days.some((x) => x.date !== ctx.slot.date)) return 'conflicting_later_date';
     const hrs = clockHourReadingsInTurn(t.raw, tools, true);
     if (hrs.some((r) => r.offHour || r.hour24 !== ctx.slot.hour24)) return 'conflicting_later_hour';
-    if (LATER_WITHDRAWAL_RE.test(t.raw)) return 'booking_withdrawn';
+    if (LATER_WITHDRAWAL_RE.test(t.raw) || (hrs.length > 0 && CLOSED_DAY_NEGATION_RE.test(t.raw))) return 'booking_withdrawn';
   }
   return null;
 }

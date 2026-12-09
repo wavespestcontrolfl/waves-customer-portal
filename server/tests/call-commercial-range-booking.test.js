@@ -281,9 +281,11 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
     const sepV2 = makeRangeV2({ price: { evidence_quote: sepQuote } });
     expect(commercialDictatedBookingGrounded({ v2: sepV2, transcript: sepTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(false);
 
-    // Non-monetary, negated, waived, deposit/component, and recurring-cadence ranges must NOT pass
+    // Non-monetary, negated, waived, deposit/component, wrong-currency, and recurring-cadence ranges must NOT pass
     for (const badQuote of [
       'There are 180 to 240 square feet to treat.',
+      'If you want an estimate, we treated 180 to 240 ants there.',
+      'That costs 180 to 240 cents.',
       'We do not charge 180 to 240 dollars for that treatment.',
       'The deposit is 180 to 240 dollars for that treatment.',
       'Rough estimate is $180 to $240 per month.',
@@ -296,10 +298,12 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
       expect(commercialDictatedBookingGrounded({ v2: badV2, transcript: badTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true }).ok).toBe(false);
     }
 
-    // Later staff price correction or caller counteroffer supersedes the range
+    // Later staff price correction (with or without a new number) or caller counteroffer supersedes the range
     for (const laterLine of [
       'Agent: Actually the final total is 190 dollars.',
       "Agent: Let's make that 190.",
+      'Agent: Actually we will charge the low end.',
+      'Agent: Actually the treatment is free.',
       "Agent: Actually, we'll waive it and do it for free.",
       'Caller: Could we do it for 190?\nAgent: Sure.',
     ]) {
@@ -338,7 +342,7 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
       .replace("Agent: How does 4 o'clock sound?", "Agent: We have a staff meeting today. How does 4 o'clock sound?");
     expect(commercialDictatedBookingGrounded({ v2, transcript: staffMeetingTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'date_ungrounded' });
 
-    for (const unrelatedDay of ['Our office is open today.', 'Our office closes today at 4 pm.']) {
+    for (const unrelatedDay of ['Our office is open today.', 'Our office closes today at 4 pm.', 'I booked another customer today.']) {
       const unrelatedDayTx = BASE_TRANSCRIPT.replace(
         'We have a tech in Bradenton today, so we could get it done today if you want.',
         unrelatedDay,
@@ -405,8 +409,13 @@ describe('Layer 3 & 4: commercial range booking grounding, V1-retired catalog ch
       const conflictHourTx = `${BASE_TRANSCRIPT}\n${laterHourLine}`;
       expect(commercialDictatedBookingGrounded({ v2, transcript: conflictHourTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'conflicting_later_hour' });
     }
-    const cancelTx = `${BASE_TRANSCRIPT}\nCaller: Please cancel the appointment.\nAgent: Sure.`;
-    expect(commercialDictatedBookingGrounded({ v2, transcript: cancelTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'booking_withdrawn' });
+    for (const withdrawLine of [
+      'Caller: Please cancel the appointment.\nAgent: Sure.',
+      'Caller: Sorry, I cannot do 4.\nAgent: Okay.',
+    ]) {
+      const withdrawTx = `${BASE_TRANSCRIPT}\n${withdrawLine}`;
+      expect(commercialDictatedBookingGrounded({ v2, transcript: withdrawTx, callStartedAt: CALL_STARTED_AT, quoteBookable: qb, pricedPath: true })).toEqual({ ok: false, reason: 'booking_withdrawn' });
+    }
 
     // Non-adjacent earlier acceptance ("Oh yeah, that would be perfect" pinned from card-payment turn)
     const earlyAcceptV2 = makeRangeV2({
