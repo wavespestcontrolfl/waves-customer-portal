@@ -130,7 +130,8 @@ import {
 } from './FastCompleteVoiceFill';
 import { Button, Field, Input, ActionFeedback } from '../ui';
 import {
-  EXTERIOR_ONLY_LANES, buildVisitFooterConfig, hydrateProductRowsFromUndo, initialReportFormFromUndo, useReleaseRestoredUndoDraft,
+  EXTERIOR_ONLY_LANES, buildVisitFooterConfig, hydrateProductRowsFromUndo, initialReportFormFromUndo,
+  shouldShowRecoveredCompletion, useReleaseRestoredUndoDraft,
 } from './fastCompleteOneTap';
 import '../../styles/tech-workflow.css';
 
@@ -777,7 +778,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
     );
   }
   if (submission.recovering) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Checking for an unfinished completion…</ActionFeedback>;
-  if (submission.restored) return <RecoveredCompletion submission={submission} />;
+  if (shouldShowRecoveredCompletion(submission, service)) return <RecoveredCompletion submission={submission} />;
   const refusal = refusalWithoutContext(submission, ctx);
   if (refusal) return refusal;
   if (ctx.loading) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Loading…</ActionFeedback>;
@@ -2207,10 +2208,11 @@ function ReportFlowForm({
     ...holdInputs, stage: 'generate', productsFromNote: !!productVoice.read && noteText !== '' && readNote !== noteText,
   });
   const generateMissing = { ...baseGenerateMissing, reason: addonCheck.holdReason(baseGenerateMissing.reason) };
+  const voiceHolds = productVoice.enabled ? { confirms: productVoice.confirms.length, checks: productVoice.checks.length } : null;
   const completeMissing = reportFlowMissing({
     ...holdInputs, stage: 'complete', draft, writing, perimeterFeet, traceAvailable, traceRead: trace, lane, record, typedSchema: recordState.schema, traceOnReport: ctx.traceOnReport,
     stationSendHold: recordState.stationGate.complete, typedFeet: typedFeetValue, typedFeetText: typedFeet,
-    voiceHolds: productVoice.enabled ? { confirms: productVoice.confirms.length, checks: productVoice.checks.length } : null,
+    voiceHolds,
   });
   // The header's Full form button: a hold that sends the tech to the full
   // form, or a read this sheet can't finish without (the report, the photos,
@@ -2298,7 +2300,7 @@ function ReportFlowForm({
     traceOnReport: ctx.traceOnReport,
     visitPhotos,
   }), ...asks.field(), ...addonCheck.notDoneField() });
-  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, holdInputs, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate });
+  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
   const completeHeld = { ...baseCompleteHeld, reason: addonCheck.holdReason(baseCompleteHeld.reason) };

@@ -15,6 +15,8 @@ vi.mock('./TechServicePhotosModal', () => ({
 }));
 
 import FastCompleteSheet from './FastCompleteSheet';
+import { buildVisitFooterConfig, shouldShowRecoveredCompletion } from './fastCompleteOneTap';
+import { putFastCompletionAttempt, getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { useDrivewaySheetBridge } from '../../pages/tech/sameDrivewayFlow';
 
 beforeEach(() => {
@@ -290,5 +292,95 @@ describe('PR 2A: 1-tap Screen 1 Complete & send + quiet 60s Undo pill', () => {
     expect(request).toHaveBeenCalledWith('/admin/dispatch/svc-solo/stage-complete/cancel', expect.objectContaining({ method: 'POST' }));
     expect(openServiceReport).toHaveBeenCalledWith(singleSvc);
     expect(result.current.holds).toHaveLength(0);
+  });
+
+  test('background Undo opens populated editable ReportFlowForm instead of RecoveredCompletion and clears saved IndexedDB copy', async () => {
+    const svcId = 'svc-undo-edit';
+    const cancelledBody = {
+      visitOutcome: 'completed',
+      customerInteraction: 'spoke_with_customer',
+      technicianNotes: 'Treated foundation and swept spider webs off back lanai.',
+      autoGenerateReport: true,
+      autoReportContext: { rawNote: 'Treated foundation and swept spider webs off back lanai.' },
+      products: [{ productId: 'taurus', totalAmount: 2.4, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' }],
+    };
+    await putFastCompletionAttempt({
+      serviceId: svcId,
+      operatorId: 'tech-adam',
+      idempotencyKey: 'idem-undo-1',
+      body: cancelledBody,
+      summary: 'Taurus SC',
+    });
+
+    const { request } = mockRequest({ undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, oneTapSend: true, directAllowed: true, serviceLine: 'pest', pending: null } });
+    render(
+      <FastCompleteSheet
+        service={{
+          id: svcId,
+          customerName: 'Pat Jones',
+          serviceType: 'Quarterly Pest Control',
+          reportFlow: true,
+          restoredFromUndo: cancelledBody,
+        }}
+        request={request}
+        operatorId="tech-adam"
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    );
+
+    const noteInput = await screen.findByLabelText(/Tell me about the visit|What you treated/i);
+    expect(noteInput.value).toBe('Treated foundation and swept spider webs off back lanai.');
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+    await waitFor(async () => {
+      const saved = await getFastCompletionAttempt(svcId, 'tech-adam');
+      expect(saved.attempt).toBeNull();
+    });
+    expect(shouldShowRecoveredCompletion({ restored: true }, { reportFlow: true, restoredFromUndo: null })).toBe(true);
+    expect(shouldShowRecoveredCompletion({ restored: true }, { reportFlow: true, restoredFromUndo: cancelledBody })).toBe(false);
+  });
+
+  test('buildVisitFooterConfig blocks one-tap Complete & send when voiceHolds has pending product confirms or checks', () => {
+    const baseCfg = {
+      ctx: { undoSend: { oneTapSend: true, directAllowed: true }, houseMix: true, traceOnReport: true },
+      mode: null,
+      lane: null,
+      draft: null,
+      submission: { submitting: false, stageBusy: false, prompt: null, error: '', hasPendingBody: () => false, submit: vi.fn() },
+      holdInputs: { active: [{ productId: 'taurus', totalAmount: '1.6' }] },
+      generateMissing: { reason: '', stockRow: null },
+      asks: { field: () => ({}), holdReason: (r) => r },
+      addonCheck: { holdReason: (r) => r, notDoneField: () => ({}) },
+      formWithAddons: { note: 'Sprayed exterior.', customerHome: 'not_home' },
+      rows: [],
+      oneTap: true,
+      trace: { loaded: true, failed: false, zone: null },
+      typedFeetValue: null,
+      perimeterFeet: null,
+      tipsAvailable: false,
+      wrapUp: { fields: () => ({}), needsCheck: () => false, check: async () => true },
+      isReservice: false,
+      promiseMarks: [],
+      visitPhotos: { loaded: true, failed: false, photos: [] },
+      summary: () => 'Taurus SC',
+      action: { label: 'Preview report', fresh: false },
+      write: vi.fn(),
+      writing: false,
+      preReading: false,
+      photoHold: '',
+      traceHold: '',
+      setStep: vi.fn(),
+      reportFlowMissing: () => ({ reason: '', stockRow: null }),
+      reportCustomerText: () => ({}),
+      recordedApplication: () => ({ applicationMethod: 'spot_treatment' }),
+      followsVisitMethod: () => true,
+      rowRate: () => ({}),
+    };
+    const confirmHeld = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { confirms: 1, checks: 0 } });
+    expect(confirmHeld.footer.reason).toBe('Confirm the products I filled.');
+    const checkHeld = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { confirms: 0, checks: 1 } });
+    expect(checkHeld.footer.reason).toBe('Check what I couldn\'t fill.');
+    const clean = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { confirms: 0, checks: 0 } });
+    expect(clean.footer.reason).toBe('');
   });
 });

@@ -15,6 +15,7 @@ const {
   undoSendContextField,
   loadActiveStagedHoldsByServiceId,
 } = require('../services/staged-service-completion');
+const { resolveCommitBody } = require('../services/staged-hold-helpers');
 
 function makeStagedKnex({ service, technician, existingRows = [], profileRow = null, serviceCatalogRow = null } = {}) {
   const rows = existingRows.map((r) => ({ ...r }));
@@ -609,5 +610,50 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
     expect(map.get('svc-a').status).toBe('pending');
     expect(map.has('svc-b')).toBe(false);
     expect(map.get('svc-c')).toMatchObject({ id: 'stg-c', status: 'failed', lastError: 'Timeout' });
+  });
+
+  test('resolveCommitBody renews committing_started_at heartbeat during slow deferred report prep', async () => {
+    const initialStamp = new Date('2026-12-09T00:00:00.000Z');
+    const row = {
+      id: 'stg-hb',
+      scheduled_service_id: 'svc-hb',
+      status: 'committing',
+      lease_token: 'lease-hb-1',
+      committing_started_at: initialStamp,
+      payload_json: JSON.stringify({
+        body: { visitOutcome: 'completed', autoGenerateReport: true, autoReportContext: { rawNote: 'Slow provider run on exterior perimeter.' } },
+      }),
+    };
+    let heartbeatUpdates = 0;
+    const knex = () => {
+      const q = {
+        where() { return q; },
+        update(patch) {
+          if (patch.committing_started_at && !patch.payload_json) heartbeatUpdates += 1;
+          Object.assign(row, patch);
+          return {
+            returning: async () => [row.id],
+            then: (resolve) => resolve(1),
+          };
+        },
+      };
+      return q;
+    };
+    const res = await resolveCommitBody({
+      knex,
+      row,
+      payload: JSON.parse(row.payload_json),
+      actor: { technicianId: 'tech-1' },
+      nowDate: initialStamp,
+      leaseHeartbeatMs: 15,
+      prepareAutoReportFn: async () => {
+        await new Promise((r) => setTimeout(r, 60));
+        return { ok: true, body: { visitOutcome: 'completed', technicianNotes: 'WHAT WE FOUND\n\nAll set.' } };
+      },
+    });
+    expect(res.ok).toBe(true);
+    expect(heartbeatUpdates).toBeGreaterThanOrEqual(1);
+    expect(row.committing_started_at.getTime()).toBeGreaterThan(initialStamp.getTime());
+    expect(JSON.parse(row.payload_json).preparedBody.technicianNotes).toContain('WHAT WE FOUND');
   });
 });

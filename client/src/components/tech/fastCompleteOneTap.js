@@ -54,6 +54,10 @@ export function hydrateProductRowsFromUndo(rows, draft) {
   });
 }
 
+export const shouldShowRecoveredCompletion = (submission, service) => (
+  Boolean(submission?.restored) && !(service?.reportFlow === true && service?.restoredFromUndo)
+);
+
 // Once a background Undo opens the editable form populated from `restoredFromUndo`,
 // release the cancelled IndexedDB retry copy so the tech lands directly in the editable
 // form (fresh idempotency key) instead of the retry-only RecoveredCompletion screen.
@@ -62,8 +66,8 @@ export function useReleaseRestoredUndoDraft(service, submission) {
   useEffect(() => {
     if (releasedRef.current || !service?.restoredFromUndo || !submission?.restored) return;
     releasedRef.current = true;
-    submission.discardSaved?.();
-  }, [service?.restoredFromUndo, submission?.restored, submission?.discardSaved]);
+    submission.discard?.();
+  }, [service?.restoredFromUndo, submission?.restored, submission?.discard]);
 }
 
 export function oneTapVisitCompletionBody({
@@ -143,7 +147,7 @@ function extraOneTapHold(trace, voiceHolds) {
 }
 
 export function buildVisitFooterConfig({
-  ctx, mode, lane, draft, submission, holdInputs, generateMissing, asks, addonCheck,
+  ctx, mode, lane, draft, submission, holdInputs, voiceHolds, generateMissing, asks, addonCheck,
   formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice,
   promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep,
   reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate,
@@ -158,7 +162,7 @@ export function buildVisitFooterConfig({
     };
   }
   const baseHeld = heldByAsks(reportFlowMissing({ ...holdInputs, stage: 'generate', productsFromNote: false }), asks);
-  const oneTapReason = addonCheck.holdReason(baseHeld.reason) || extraOneTapHold(trace, holdInputs?.voiceHolds);
+  const oneTapReason = addonCheck.holdReason(baseHeld.reason) || extraOneTapHold(trace, voiceHolds || holdInputs?.voiceHolds);
   const resolvedFeet = oneTap && !trace.zone ? typedFeetValue : perimeterFeet;
   const buildBody = () => ({
     ...oneTapVisitCompletionBody({

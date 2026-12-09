@@ -115,14 +115,41 @@ function defaultPrepareAutoReportFn(input) {
   return require('./staged-auto-report').prepareStagedAutoReport(input);
 }
 
+const LEASE_HEARTBEAT_MS = 30 * 1000;
+
+async function touchCommitLease(knex, row) {
+  if (typeof knex !== 'function' || !row?.id || !row?.lease_token) return;
+  try {
+    const now = new Date();
+    await knex(TABLE)
+      .where({ id: row.id, status: 'committing', lease_token: row.lease_token })
+      .update({ committing_started_at: now, updated_at: now });
+  } catch {
+    // Best-effort heartbeat; persistFrozenCommitBody still enforces lease_token atomically.
+  }
+}
+
+async function withLeaseHeartbeat(knex, row, leaseHeartbeatMs, taskFn) {
+  const intervalMs = Number(leaseHeartbeatMs) > 0 ? Number(leaseHeartbeatMs) : LEASE_HEARTBEAT_MS;
+  const canRenew = typeof knex === 'function' && Boolean(row?.id && row?.lease_token);
+  const timer = canRenew ? setInterval(() => { void touchCommitLease(knex, row); }, intervalMs) : null;
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  try {
+    return await taskFn();
+  } finally {
+    if (timer) clearInterval(timer);
+  }
+}
+
 async function persistFrozenCommitBody({ knex, row, payload, preparedBody, nowDate }) {
   // Store the frozen commit body separately from payload.body so status / Undo
   // always retains the technician's original raw note and products until settlement.
   const nextPayload = { ...(payload || {}), preparedBody };
   const serialized = JSON.stringify(nextPayload);
+  const stamp = new Date(Math.max(Date.now(), nowDate ? nowDate.getTime() : 0));
   const updated = await knex(TABLE)
     .where({ id: row.id, status: 'committing', lease_token: row.lease_token })
-    .update({ payload_json: serialized, updated_at: nowDate })
+    .update({ payload_json: serialized, committing_started_at: stamp, updated_at: stamp })
     .returning('id');
   if (!Array.isArray(updated) || updated.length === 0) {
     return { ok: false, result: { status: 409, body: { error: 'Stage lease lost before commit.', code: 'lease_lost' } } };
@@ -146,7 +173,7 @@ function formatPrepFailure(prepared) {
   };
 }
 
-async function resolveCommitBody({ knex, row, payload, actor, nowDate, prepareAutoReportFn }) {
+async function resolveCommitBody({ knex, row, payload, actor, nowDate, prepareAutoReportFn, leaseHeartbeatMs = LEASE_HEARTBEAT_MS }) {
   const src = payload || {};
   if (src.preparedBody && typeof src.preparedBody === 'object') {
     return { ok: true, body: src.preparedBody };
@@ -154,7 +181,9 @@ async function resolveCommitBody({ knex, row, payload, actor, nowDate, prepareAu
   const rawBody = src.body || {};
   if (rawBody.autoGenerateReport !== true) return { ok: true, body: rawBody };
   const fn = prepareAutoReportFn || defaultPrepareAutoReportFn;
-  const prepared = await fn({ knex, scheduledServiceId: row.scheduled_service_id, actor, body: rawBody });
+  const prepared = await withLeaseHeartbeat(knex, row, leaseHeartbeatMs, () => fn({
+    knex, scheduledServiceId: row.scheduled_service_id, actor, body: rawBody,
+  }));
   if (!prepared || !prepared.ok) return formatPrepFailure(prepared);
   return persistFrozenCommitBody({ knex, row, payload: src, preparedBody: prepared.body, nowDate });
 }

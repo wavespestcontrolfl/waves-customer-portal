@@ -341,7 +341,10 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
   const fieldsFor = useCallback((serviceRow) => {
     if (!serviceRow?.id) return {};
     const progress = findDrivewayProgress(stops, serviceRow.id, holdsById);
-    return buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule });
+    return {
+      ...buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule }),
+      ...(serviceRow.restoredFromUndo ? { restoredFromUndo: serviceRow.restoredFromUndo } : {}),
+    };
   }, [stops, holdsById, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule]);
 
   return {
