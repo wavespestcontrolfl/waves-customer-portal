@@ -23,6 +23,21 @@
 
 const db = require('../models/db');
 const logger = require('../services/logger');
+const TWILIO_NUMBERS = require('../config/twilio-numbers');
+const { normalizePhone, isValidNanpNumber } = require('../utils/phone');
+const { knownCallerPhoneExists, customerPhoneLookupKey } = require('../utils/known-caller-phone');
+const { applyOpenLeadPredicate } = require('../services/lead-statuses');
+
+const SILENT_VOICEMAIL_TTL_DAYS = 90;
+const SILENT_VOICEMAIL_TTL_MS = SILENT_VOICEMAIL_TTL_DAYS * 86400 * 1000;
+
+function isSilentVoicemailExpired(block, now = Date.now()) {
+  if (!block || block.block_type !== 'silent_voicemail') return false;
+  if (!block.blocked_at) return false;
+  const ts = new Date(block.blocked_at).getTime();
+  if (!Number.isFinite(ts)) return false;
+  return (now - ts) > SILENT_VOICEMAIL_TTL_MS;
+}
 
 // Match the call log's mixed stored phone formats with toE164's full-country
 // identity. Recovery queries use this same key for block checks and grouping.
@@ -37,10 +52,14 @@ const PHONE_KEY_SQL = phoneKeySql('call_log.from_phone');
 
 // A rejected /voice call may still receive a /call-status fallback row.
 // Read existing block evidence without recording another blocked attempt.
+// silent_voicemail is voice-routed to voicemail (never rejected/dropped), so
+// exempt it here: unknown silent_voicemail calls reach missed-call-bell's
+// screen_quiet path (keeping Activity-only audit rows with 0 push) and a known
+// customer who bypassed silent_voicemail keeps their normal missed-call bell.
 function whereNotBlockedCall(query) {
   return query
-    .whereRaw(`NOT EXISTS (SELECT 1 FROM blocked_numbers b WHERE b.number = '+' || ${PHONE_KEY_SQL})`)
-    .whereRaw(`NOT EXISTS (SELECT 1 FROM blocked_call_attempts b WHERE b.number = '+' || ${PHONE_KEY_SQL} AND b.twilio_sid = call_log.twilio_call_sid AND b.channel = 'voice' AND b.block_type <> 'marchex_shadow')`);
+    .whereRaw(`NOT EXISTS (SELECT 1 FROM blocked_numbers b WHERE b.number = '+' || ${PHONE_KEY_SQL} AND b.block_type <> 'silent_voicemail')`)
+    .whereRaw(`NOT EXISTS (SELECT 1 FROM blocked_call_attempts b WHERE b.number = '+' || ${PHONE_KEY_SQL} AND b.twilio_sid = call_log.twilio_call_sid AND b.channel = 'voice' AND b.block_type NOT IN ('marchex_shadow', 'silent_voicemail'))`);
 }
 
 const TWIML_HARD_BLOCK_VOICE =
@@ -97,6 +116,37 @@ function parseMarchexVerdict(addOnsRaw) {
  *        logged twice (the block decision/TwiML is still returned normally).
  * @returns {Promise<{blocked: boolean, twiml?: string, blockType?: string}>}
  */
+async function recordBlockedAttempt({ from, to, channel, blockType, twilioSid, signalsJson, label = 'Audit' }) {
+  try {
+    await db('blocked_call_attempts').insert({
+      number: from,
+      our_endpoint_id: to || null,
+      channel,
+      block_type: blockType,
+      twilio_sid: twilioSid || null,
+      signals: signalsJson,
+    });
+  } catch (err) {
+    logger.error(`[spam-block] ${label} insert failed: ${err?.code || err?.name || 'error'}`);
+  }
+}
+
+async function handleSilentVoicemailBlock({ from, to, channel, twilioSid, signalsJson, recordAttempt }) {
+  if (channel !== 'voice') return { blocked: false };
+  try {
+    if (await knownCallerPhoneExists(db, from)) {
+      logger.info(`[spam-block] Bypassed silent_voicemail for known customer ${maskPhone(from)} (sid=${twilioSid || 'n/a'})`);
+      return { blocked: false };
+    }
+  } catch (err) {
+    logger.warn(`[spam-block] Known-caller check failed for silent_voicemail (failing open): ${err?.code || err?.name || 'error'}`);
+    return { blocked: false };
+  }
+  if (recordAttempt) await recordBlockedAttempt({ from, to, channel, blockType: 'silent_voicemail', twilioSid, signalsJson });
+  logger.info(`[spam-block] Routing voice from ${maskPhone(from)} → ${maskPhone(to)} to silent_voicemail (sid=${twilioSid || 'n/a'})`);
+  return { blocked: false, silentVoicemail: true, blockType: 'silent_voicemail' };
+}
+
 async function checkInboundBlock({ from, to, channel, twilioSid, addOns, signals = null, recordAttempt = true }) {
   // `signals` (optional, voice only): the caller's pre-parsed spam evidence
   // ({ stir_verstat, addons }) — persisted on the audit row because a blocked
@@ -112,6 +162,7 @@ async function checkInboundBlock({ from, to, channel, twilioSid, addOns, signals
     logger.error(`[spam-block] DB query failed (failing open): ${err.message}`);
     return { blocked: false };
   }
+  if (isSilentVoicemailExpired(block)) block = null;
   if (!block) {
     // No manual block — consult the Marchex Clean Call verdict that the
     // Marketplace add-on attaches to inbound voice webhooks.
@@ -151,6 +202,9 @@ async function checkInboundBlock({ from, to, channel, twilioSid, addOns, signals
     }
     return { blocked: false };
   }
+  if (block.block_type === 'silent_voicemail') {
+    return handleSilentVoicemailBlock({ from, to, channel, twilioSid, signalsJson, recordAttempt });
+  }
 
   // Silent audit — never notify, never create a conversation row. Skipped on
   // a redelivery (recordAttempt=false) so a retried block isn't logged twice.
@@ -188,4 +242,90 @@ async function checkInboundBlock({ from, to, channel, twilioSid, addOns, signals
   return { blocked: true, twiml, blockType: block.block_type };
 }
 
-module.exports = { checkInboundBlock, whereNotBlockedCall, PHONE_KEY_SQL, phoneKeySql };
+async function hasActiveStaffOrOpenLead(dbLike, phone) {
+  const key = customerPhoneLookupKey(phone);
+  if (!key) return { staff: false, lead: false };
+  const keys = key.length === 10 ? [key, `1${key}`] : [key];
+  const phoneDigitsExpr = dbLike.raw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g')");
+  const [tech, openLead] = await Promise.all([
+    dbLike('technicians').where({ employment_status: 'active' }).whereNotNull('phone').whereIn(phoneDigitsExpr, keys).first('id'),
+    applyOpenLeadPredicate(dbLike('leads')).whereNull('deleted_at').whereIn(phoneDigitsExpr, keys).first('id'),
+  ]);
+  return { staff: Boolean(tech), lead: Boolean(openLead) };
+}
+
+async function validateSilentVoicemailTarget(phone, dbLike) {
+  if (!isValidNanpNumber(phone)) return { ok: false, code: 'invalid_number', message: 'Not a valid US or Canada phone number.' };
+  const number = normalizePhone(phone);
+  if (!number || TWILIO_NUMBERS.isInternalNumber(number)) return { ok: false, code: 'internal_number', message: 'Waves and staff numbers cannot be marked junk.' };
+  if (await knownCallerPhoneExists(dbLike, number)) return { ok: false, code: 'customer_number', message: 'This number belongs to a customer and cannot be marked junk.' };
+  const { staff, lead } = await hasActiveStaffOrOpenLead(dbLike, number);
+  if (staff) return { ok: false, code: 'staff_number', message: 'Staff numbers cannot be marked junk.' };
+  if (lead) return { ok: false, code: 'lead_number', message: 'This number belongs to an open lead and cannot be marked junk.' };
+  return { ok: true, number };
+}
+
+function silentVoicemailUpsertSql(autoBlocked) {
+  // Never overwrite hard_block, sms_silent, or ai_screen (all are stronger
+  // restrictions, and overwriting sms_silent would silently un-block SMS).
+  const pred = autoBlocked
+    ? `blocked_numbers.block_type = 'silent_voicemail' AND (blocked_numbers.auto_blocked = true OR blocked_numbers.blocked_at < NOW() - INTERVAL '${SILENT_VOICEMAIL_TTL_DAYS} days')`
+    : `blocked_numbers.block_type = 'silent_voicemail'`;
+  return `INSERT INTO blocked_numbers (number, block_type, blocked_by, reason, auto_blocked, blocked_at)
+    VALUES (?, 'silent_voicemail', ?, ?, ?, ?)
+    ON CONFLICT (number) DO UPDATE
+      SET blocked_by = EXCLUDED.blocked_by, reason = EXCLUDED.reason,
+          auto_blocked = EXCLUDED.auto_blocked, blocked_at = EXCLUDED.blocked_at, updated_at = EXCLUDED.blocked_at
+      WHERE ${pred}
+    RETURNING block_type, auto_blocked`;
+}
+
+// Atomic manual/hard-block upsert shared by Messages inbox and Calls tab.
+async function upsertHardBlockNumber({ number, blockType = 'hard_block', blockedBy = null, reason = null, dbLike = db }) {
+  const now = new Date();
+  if (blockType === 'hard_block') {
+    const res = await dbLike.raw(
+      `INSERT INTO blocked_numbers (number, block_type, blocked_by, reason, auto_blocked, blocked_at)
+       VALUES (?, 'hard_block', ?, ?, false, ?)
+       ON CONFLICT (number) DO UPDATE
+         SET block_type = 'hard_block', blocked_by = EXCLUDED.blocked_by,
+             reason = COALESCE(EXCLUDED.reason, blocked_numbers.reason),
+             auto_blocked = false, blocked_at = EXCLUDED.blocked_at, updated_at = EXCLUDED.blocked_at
+         WHERE blocked_numbers.block_type <> 'hard_block'
+       RETURNING (xmax = 0) AS created`,
+      [number, blockedBy || null, reason || null, now],
+    );
+    const row = res?.rows?.[0];
+    return row ? { created: Boolean(row.created), upgraded: !row.created } : { alreadyBlocked: true };
+  }
+  const inserted = await dbLike('blocked_numbers').insert({
+    number, block_type: blockType, blocked_by: blockedBy || null, reason: reason || null, auto_blocked: false, blocked_at: now,
+  }).onConflict('number').ignore();
+  return { alreadyBlocked: !inserted };
+}
+
+// Shared safety-checked 90d silent-voicemail writer (1-tap Junk + verbatim bot auto-flag).
+// Fail-closed on safety checks; preserves hard_block / sms_silent / ai_screen atomically in SQL.
+async function upsertSilentVoicemailNumber({ phone, blockedBy = null, reason = null, autoBlocked = false, dbLike = db }) {
+  const checked = await validateSilentVoicemailTarget(phone, dbLike);
+  if (!checked.ok) return checked;
+  const { number } = checked;
+  const res = await dbLike.raw(silentVoicemailUpsertSql(Boolean(autoBlocked)), [
+    number, autoBlocked ? null : (blockedBy || null), reason || null, Boolean(autoBlocked), new Date(),
+  ]);
+  if (res?.rows?.length) return { ok: true, number, blockType: 'silent_voicemail', written: true };
+  const current = await dbLike('blocked_numbers').where({ number }).first('block_type');
+  const blockType = current?.block_type || 'hard_block';
+  return { ok: true, number, blockType, preservedHardBlock: blockType === 'hard_block', preservedStronger: blockType !== 'silent_voicemail', preservedManual: blockType === 'silent_voicemail' };
+}
+
+module.exports = {
+  checkInboundBlock,
+  whereNotBlockedCall,
+  upsertSilentVoicemailNumber,
+  upsertHardBlockNumber,
+  isSilentVoicemailExpired,
+  SILENT_VOICEMAIL_TTL_DAYS,
+  PHONE_KEY_SQL,
+  phoneKeySql,
+};

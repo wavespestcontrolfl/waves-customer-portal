@@ -455,11 +455,11 @@ jest.setTimeout(30000);
     });
   });
 
-  // The failed-screen push quiet (GATE_CALL_SCREEN_ALL_UNKNOWN, owner 2026-11-24 "trial").
+  // The failed-screen push quiet (GATE_CALL_PRECONNECT_SCREEN; owner 2026-12-08).
   describe('press-1 screen push quiet', () => {
     const officeCall = (fromPhone, minutesAgo, extra = {}) => call(fromPhone, minutesAgo, { to_phone: OFFICE_LINE, ...extra });
 
-    test('trial gate on: an unknown caller who failed the screen keeps the bell row, sends no push, and is stamped screen_quiet', async () => {
+    test('screen gate on: an unknown caller who failed the screen keeps the bell row, sends no push, and is stamped screen_quiet', async () => {
       const row = officeCall('+15125550101', 10, { metadata: { preconnect_screen: 'failed' } });
       await database('call_log').insert(row);
       reports({ bellWritten: true, push: { sent: 0, skipped: 'superseded_before_push' } });
@@ -469,8 +469,22 @@ jest.setTimeout(30000);
       expect((await stored(row)).metadata.missed_call_spam_wave).toBe('screen_quiet');
     });
 
-    test('trial gate off: the failed-screen call pushes as before and is stamped for the shadow read', async () => {
+    test('screen gate on with all-unknown trial off: failed and abandoned screen calls still quiet', async () => {
       isEnabled.mockImplementation((name) => name !== 'callScreenAllUnknown');
+      for (const stamp of ['failed', 'abandoned']) {
+        triggerNotification.mockClear();
+        const row = officeCall('+15125550101', 10, { metadata: { preconnect_screen: stamp } });
+        await database('call_log').insert(row);
+        reports({ bellWritten: true, push: { sent: 0, skipped: 'superseded_before_push' } });
+        expect(await ringMissedCallIfUnanswered(row.twilio_call_sid)).toBe(true);
+        const { beforePush } = triggerNotification.mock.calls[0][2];
+        expect(await beforePush({ dispatching: true })).toBe(false);
+        expect((await stored(row)).metadata.missed_call_spam_wave).toBe('screen_quiet');
+      }
+    });
+
+    test('screen gate off: the failed-screen call pushes as before and is stamped for the shadow read', async () => {
+      isEnabled.mockImplementation((name) => name !== 'callPreconnectScreen');
       const row = officeCall('+15125550101', 10, { metadata: { preconnect_screen: 'failed' } });
       await database('call_log').insert(row);
       reports({ bellWritten: true, push: { sent: 1, subscriptions: 1 } });
@@ -480,6 +494,32 @@ jest.setTimeout(30000);
       const { metadata } = await stored(row);
       expect(metadata.missed_call_spam_wave).toBeUndefined();
       expect(metadata.missed_call_screen_quiet_shadow).toBe(true);
+    });
+
+    test('silent_voicemail routed unknown call reaches missed-call-bell through actual block/audit rows and quiets with screen_quiet', async () => {
+      isEnabled.mockImplementation((name) => name !== 'callPreconnectScreen');
+      const row = officeCall('+15125550101', 10, { metadata: { spam_route: 'silent_voicemail' } });
+      await database('blocked_numbers').insert({ number: '+15125550101', block_type: 'silent_voicemail', blocked_at: new Date() });
+      await database('blocked_call_attempts').insert({ number: '+15125550101', channel: 'voice', block_type: 'silent_voicemail', twilio_sid: row.twilio_call_sid });
+      await database('call_log').insert(row);
+      reports({ bellWritten: true, push: { sent: 0, skipped: 'superseded_before_push' } });
+      expect(await ringMissedCallIfUnanswered(row.twilio_call_sid)).toBe(true);
+      const { beforePush } = triggerNotification.mock.calls[0][2];
+      expect(await beforePush({ dispatching: true })).toBe(false);
+      expect((await stored(row)).metadata.missed_call_spam_wave).toBe('screen_quiet');
+    });
+
+    test('a known customer whose number sits in blocked_numbers as silent_voicemail still gets their normal missed-call bell', async () => {
+      const custId = randomUUID();
+      await database('customers').insert({ id: custId, first_name: 'Jane', last_name: 'Sample', phone: '+15125550109' });
+      await database('blocked_numbers').insert({ number: '+15125550109', block_type: 'silent_voicemail', blocked_at: new Date() });
+      const row = officeCall('+15125550109', 10, { customer_id: custId });
+      await database('call_log').insert(row);
+      reports({ bellWritten: true, push: { sent: 1, subscriptions: 1 } });
+      expect(await ringMissedCallIfUnanswered(row.twilio_call_sid)).toBe(true);
+      const { beforePush } = triggerNotification.mock.calls[0][2];
+      expect(await beforePush({ dispatching: true })).toBe(true);
+      expect((await stored(row)).metadata.missed_call_spam_wave).toBeUndefined();
     });
 
     test('a caller who passed the screen is never quieted', async () => {

@@ -40,6 +40,23 @@ it.each([
   expect(screen.getByRole("option", { name: "Unanswered (1)" })).toBeInTheDocument();
 });
 
+it("silent_voicemail voice-only blocks do not hide SMS threads in the inbox", async () => {
+  localStorage.setItem("waves_admin_token", "synthetic-token");
+  const junkCaller = "+19415550177";
+  const messages = [
+    { id: "sv1", from: junkCaller, to: line, channel: "sms", direction: "inbound", body: "Text after voice junk tag", createdAt: "2024-01-01T12:00:00Z" },
+  ];
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    const path = new URL(String(url), "http://localhost").pathname;
+    const data = path.endsWith("/log") ? { messages }
+      : path.endsWith("/blocked-numbers") ? { numbers: [{ number: junkCaller, blockType: "silent_voicemail" }] }
+      : {};
+    return new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+  render(<SmsTab active />, { wrapper: MemoryRouter });
+  expect(await screen.findByText("Text after voice junk tag")).toBeInTheDocument();
+});
+
 // codex #4213 P2: Mark spam is a sender action. A thread the office started
 // by texting an unlinked number has nothing inbound, so blocking it would
 // reject a recipient who never sent anything.

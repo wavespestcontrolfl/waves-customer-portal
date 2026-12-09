@@ -399,7 +399,8 @@ async function markAllInboundSmsRead({ readBefore, adminUserId = null, role, exc
     })
     .whereNotExists(function blockedSender() {
       // A digitless legacy block normalizes to '' like a text with no number; it blocks nothing (as on screen).
-      this.select(1).from('blocked_numbers as b').whereRaw(`${phoneIdentitySql('b.number')} <> ''`)
+      this.select(1).from('blocked_numbers as b').whereNot('b.block_type', 'silent_voicemail')
+        .whereRaw(`${phoneIdentitySql('b.number')} <> ''`)
         .whereRaw(`${phoneIdentitySql('b.number')} = ${address.peerSql}`);
     })
     .pluck('m.id');

@@ -27,6 +27,9 @@ const {
   preconnectScreenStamps,
   screenCandidate,
   buildPreconnectChallengeTwiML,
+  buildSilentVoicemailTwiML,
+  callStatusMetadataPatch,
+  isPreconnectScreenAbandoned,
   preconnectOpening,
   knownCallerPhoneExists,
   appendVoicemailRecording,
@@ -415,5 +418,40 @@ describe('knownCallerPhoneExists (screen-bypass identity set)', () => {
     const dbLike = makeDbLike([{ id: 'c1' }]);
     await expect(knownCallerPhoneExists(dbLike, '')).resolves.toBe(false);
     expect(dbLike).not.toHaveBeenCalled();
+  });
+});
+
+describe('mid-prompt hang-up detection & silent_voicemail TwiML', () => {
+  test('isPreconnectScreenAbandoned recognizes terminal Twilio statuses and rejects live calls', () => {
+    for (const status of ['completed', 'canceled', 'no-answer', 'failed', 'busy', 'COMPLETED']) {
+      expect(isPreconnectScreenAbandoned(status)).toBe(true);
+    }
+    for (const status of ['in-progress', 'ringing', 'queued', '', null, undefined]) {
+      expect(isPreconnectScreenAbandoned(status)).toBe(false);
+    }
+  });
+
+  test('buildSilentVoicemailTwiML plays disclosure + voicemail recorder, never rings staff or hangs up', () => {
+    const xml = buildSilentVoicemailTwiML({
+      greetingUrl: 'https://example.invalid/greeting.mp3',
+      numberConfig: TWILIO_NUMBERS.findByNumber('+19412975749'),
+    });
+    expect(xml).toContain('<Play>https://example.invalid/greeting.mp3</Play>');
+    expect(xml).toContain('<Record');
+    expect(xml).not.toContain('<Dial');
+    expect(xml).not.toContain('<Hangup');
+    expect(xml).not.toContain('<Reject');
+  });
+
+  test('callStatusMetadataPatch transitions gated->abandoned on terminal inbound callbacks only', () => {
+    const trx = { raw: (sql, bindings) => ({ sql, bindings }) };
+    expect(callStatusMetadataPatch(trx, { isOutbound: false, callStatus: 'ringing', callEndedAt: null })).toEqual({});
+    expect(callStatusMetadataPatch(trx, { isOutbound: true, callStatus: 'completed', callEndedAt: null })).toEqual({});
+    const outEnded = callStatusMetadataPatch(trx, { isOutbound: true, callStatus: 'completed', callEndedAt: '2026-12-08T12:00:00.000Z' });
+    expect(outEnded.metadata.sql).not.toContain('abandoned');
+    const inTerm = callStatusMetadataPatch(trx, { isOutbound: false, callStatus: 'completed', callEndedAt: '2026-12-08T12:00:00.000Z' });
+    expect(inTerm.metadata.sql).toContain("preconnect_screen' = 'gated'");
+    expect(inTerm.metadata.sql).toContain('"abandoned"');
+    expect(inTerm.metadata.bindings).toEqual(['2026-12-08T12:00:00.000Z', '2026-12-08T12:00:00.000Z']);
   });
 });

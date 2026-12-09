@@ -236,6 +236,16 @@ describe('fail-safe', () => {
     expect(reason).toBe('ambiguous_fail_safe');
   });
 
+  test('spam_solicitation and robocall without classifier spam verdict default to vendor_logged (never lead_response_flow_triggered, never spam_discarded)', () => {
+    for (const nature of ['spam_solicitation', 'robocall']) {
+      const { disposition } = decideDisposition({
+        extraction: { call_nature: nature, recommended_disposition: 'spam_discarded', spam_verdict: { is_spam_content: true } },
+        spamVerdict: { verdict: 'insufficient_signals' },
+      });
+      expect(disposition).toBe('vendor_logged');
+    }
+  });
+
   test('an invalid model recommendation falls back safely', () => {
     const { disposition } = decideDisposition({ extraction: { recommended_disposition: 'needs_human_review' } });
     expect(TERMINAL_DISPOSITIONS).toContain(disposition);
