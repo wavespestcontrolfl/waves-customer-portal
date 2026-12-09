@@ -807,6 +807,9 @@ async function collectRepackCandidates(eligibleEntries, env, run) {
   const caches = { dayCtx: new Map(), blocks: new Map(), base: new Map(), blackout: new Map() };
   const allCandidates = [];
   for (const entry of eligibleEntries) {
+    const origDate = toDateStr(entry.service.scheduled_date);
+    const origDayCtx = await loadCachedDayContext(db, origDate, env.runNow, caches.dayCtx);
+    if (origDayCtx && origDayCtx.manualSmsLocked && origDayCtx.manualSmsLocked.has(entry.service.id)) continue;
     const found = await evaluateEntryCandidates(entry, env, run, caches);
     allCandidates.push(...found);
   }

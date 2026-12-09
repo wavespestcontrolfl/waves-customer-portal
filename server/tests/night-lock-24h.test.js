@@ -57,17 +57,23 @@ describe('constants and helpers', () => {
   });
 });
 
-// A db stub that records the selected columns and answers the owner query.
-function reminderDb({ rows = [], owners = [] } = {}) {
-  const log = { selects: [], ownerWhere: [] };
-  let call = 0;
-  const db = () => {
-    call += 1;
-    const isOwner = call > 1;
+// A db stub that records the selected columns and answers the owner + service queries.
+function reminderDb({ rows = [], owners = [], services = [] } = {}) {
+  const log = { selects: [], ownerWhere: [], ownerSelects: [] };
+  let arCall = 0;
+  const db = (table) => {
+    const isSvc = table === 'scheduled_services';
+    if (!isSvc) arCall += 1;
+    const isOwner = !isSvc && arCall > 1;
     const chain = {};
     chain.whereIn = () => chain;
     chain.where = (...args) => { if (isOwner) log.ownerWhere.push(args); return chain; };
-    chain.select = async (...cols) => { if (!isOwner) log.selects.push(cols); return isOwner ? owners : rows; };
+    chain.select = async (...cols) => {
+      if (isSvc) return services;
+      if (isOwner) { log.ownerSelects.push(cols); return owners; }
+      log.selects.push(cols);
+      return rows;
+    };
     return chain;
   };
   db.log = log;
@@ -111,13 +117,45 @@ describe('loadReminderFreeze with { lock24h: true } (the night passes)', () => {
     expect(db.log.selects[0]).not.toContain('reminder_72h_sent');
   });
 
-  test('a sibling placeholder follows its owner row\'s 24-hour send, not the 72-hour one', async () => {
-    const placeholder = row({ scheduled_service_id: 's2', suppressed_by_sibling: true });
-    const sent = reminderDb({ rows: [placeholder], owners: [{ customer_id: 'c1', appointment_time: placeholder.appointment_time }] });
+  test('a sibling placeholder follows its same-bucket owner row\'s 24-hour send, not the 72-hour one, and fails closed on sent orphans', async () => {
+    const placeholder = row({ scheduled_service_id: 's2', suppressed_by_sibling: true, reminder_24h_sent: true });
+    const svcSub = { id: 's2', status: 'confirmed', technician_id: 't1', property_id: 'p1' };
+    const svcOwner = { id: 's1', status: 'confirmed', technician_id: 't1', property_id: 'p1' };
+    const sent = reminderDb({
+      rows: [placeholder],
+      owners: [{ scheduled_service_id: 's1', customer_id: 'c1', appointment_time: placeholder.appointment_time, reminder_24h_sent: true, cancelled: false, windows_preclosed: false }],
+      services: [svcSub, svcOwner],
+    });
     expect((await loadReminderFreeze(sent, ['s2'], NOW, undefined, lock)).frozen.has('s2')).toBe(true);
-    expect(sent.log.ownerWhere).toContainEqual(['reminder_24h_sent', true]);
-    const unsent = reminderDb({ rows: [placeholder], owners: [] });
+    expect(sent.log.ownerSelects[0]).toContain('reminder_24h_sent');
+    expect(sent.log.ownerSelects[0]).not.toContain('reminder_72h_sent');
+    // Unsent deliverable same-bucket owner (even with 72h sent) leaves placeholder unfrozen
+    const unsent = reminderDb({
+      rows: [placeholder],
+      owners: [{ scheduled_service_id: 's1', customer_id: 'c1', appointment_time: placeholder.appointment_time, reminder_72h_sent: true, reminder_24h_sent: false, cancelled: false, windows_preclosed: false }],
+      services: [svcSub, svcOwner],
+    });
     expect((await loadReminderFreeze(unsent, ['s2'], NOW, undefined, lock)).frozen.has('s2')).toBe(false);
+    // Sent owner at a DIFFERENT property does not freeze this property's placeholder (when its own deliverable owner is unsent)
+    const diffProp = reminderDb({
+      rows: [placeholder],
+      owners: [
+        { scheduled_service_id: 's1', customer_id: 'c1', appointment_time: placeholder.appointment_time, reminder_24h_sent: false, cancelled: false, windows_preclosed: false },
+        { scheduled_service_id: 's3', customer_id: 'c1', appointment_time: placeholder.appointment_time, reminder_24h_sent: true, cancelled: false, windows_preclosed: false },
+      ],
+      services: [svcSub, svcOwner, { id: 's3', status: 'confirmed', technician_id: 't1', property_id: 'p2' }],
+    });
+    expect((await loadReminderFreeze(diffProp, ['s2'], NOW, undefined, lock)).frozen.has('s2')).toBe(false);
+    // Orphan placeholder with reminder_24h_sent=true and no deliverable owner fails closed (frozen)
+    const orphan = reminderDb({ rows: [placeholder], owners: [], services: [svcSub] });
+    expect((await loadReminderFreeze(orphan, ['s2'], NOW, undefined, lock)).frozen.has('s2')).toBe(true);
+    // Windowless pre-closed placeholder (windows_preclosed=true, no owner) stays eligible (NOT frozen)
+    const windowless = reminderDb({
+      rows: [{ ...placeholder, windows_preclosed: true }],
+      owners: [],
+      services: [svcSub],
+    });
+    expect((await loadReminderFreeze(windowless, ['s2'], NOW, undefined, lock)).frozen.has('s2')).toBe(false);
   });
 
   test('an explicit band (the flex tier\'s 25 h) is honored with the option', async () => {

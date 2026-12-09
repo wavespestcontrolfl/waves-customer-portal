@@ -310,69 +310,147 @@ function resolveAnchor(service, anchorMap) {
  *                  the owning sibling row for the same appointment slot), or
  *                  whose appointment sits inside `freezeHours` of `now`.
  */
+const SENDABLE_OWNER_STATUSES = new Set(['pending', 'confirmed', 'en_route', 'on_site']);
+const normBucketAddr = (v) => String(v || '').trim().toLowerCase();
+const normBucketZip = (v) => String(v || '').trim().slice(0, 5);
+
+function reminderSlotKey(row) {
+  if (!row || row.customer_id == null || !row.appointment_time) return null;
+  const t = new Date(row.appointment_time).getTime();
+  return Number.isNaN(t) ? null : `${row.customer_id}:${t}`;
+}
+
+function sameReminderBucket(targetSvc, ownerSvc) {
+  if (!targetSvc || !ownerSvc || (targetSvc.technician_id ?? null) !== (ownerSvc.technician_id ?? null)) return false;
+  if (targetSvc.property_id != null || ownerSvc.property_id != null) {
+    return (targetSvc.property_id ?? null) === (ownerSvc.property_id ?? null);
+  }
+  return normBucketAddr(targetSvc.service_address_line1) === normBucketAddr(ownerSvc.service_address_line1)
+    && normBucketAddr(targetSvc.service_address_line2) === normBucketAddr(ownerSvc.service_address_line2)
+    && normBucketZip(targetSvc.service_address_zip) === normBucketZip(ownerSvc.service_address_zip);
+}
+function ownerMatchesBucket(owner, targetSvc, svcById) {
+  return owner.scheduled_service_id == null || sameReminderBucket(targetSvc, svcById.get(String(owner.scheduled_service_id)));
+}
+function ownerCanDeliver(owner, svcById, visitHold) {
+  if (owner.cancelled === true || owner.windows_preclosed === true) return false;
+  if (owner.scheduled_service_id == null) return true;
+  const svc = svcById.get(String(owner.scheduled_service_id));
+  return Boolean(svc && !visitHold.rowIsHeld(svc) && SENDABLE_OWNER_STATUSES.has(svc.status));
+}
+
+async function addSuppressedSent24h(conn, suppressed, sent) {
+  const active = suppressed.filter((r) => r.windows_preclosed !== true);
+  if (!active.length) return;
+  const visitHold = require('../visit-hold');
+  const targetSlots = new Set(active.map((r) => reminderSlotKey(r)).filter(Boolean));
+  const customerIds = [...new Set(active.map((r) => r.customer_id).filter((id) => id != null))];
+  const apptTimes = [...new Set(active.map((r) => r.appointment_time).filter(Boolean))];
+  const rawOwners = (customerIds.length && apptTimes.length
+    ? await conn('appointment_reminders')
+      .whereIn('customer_id', customerIds)
+      .whereIn('appointment_time', apptTimes)
+      .where('suppressed_by_sibling', false)
+      .select('scheduled_service_id', 'customer_id', 'appointment_time', 'reminder_24h_sent', 'cancelled', 'windows_preclosed')
+    : []) || [];
+  const owners = rawOwners.filter((o) => targetSlots.has(reminderSlotKey(o)));
+  const svcIds = [...new Set([...active, ...owners].map((r) => r.scheduled_service_id).filter((id) => id != null))];
+  const svcRows = (svcIds.length
+    ? await conn('scheduled_services').whereIn('id', svcIds)
+      .select('id', 'status', 'technician_id', 'property_id', 'service_address_line1', 'service_address_line2', 'service_address_zip', ...visitHold.heldColumn())
+    : []) || [];
+  const svcById = new Map(svcRows.map((s) => [String(s.id), s]));
+  const ownersBySlot = new Map();
+  for (const o of owners) {
+    const key = reminderSlotKey(o);
+    ownersBySlot.set(key, [...(ownersBySlot.get(key) || []), o]);
+  }
+  for (const r of active) {
+    const targetSvc = svcById.get(String(r.scheduled_service_id));
+    const bucketOwners = (ownersBySlot.get(reminderSlotKey(r)) || []).filter((o) => ownerMatchesBucket(o, targetSvc, svcById));
+    const anySent = bucketOwners.some((o) => o.reminder_24h_sent === true);
+    const anyDeliverable = bucketOwners.some((o) => ownerCanDeliver(o, svcById, visitHold));
+    if (anySent || (!anyDeliverable && r.reminder_24h_sent === true)) sent.add(r.scheduled_service_id);
+  }
+}
+
+/** Shared 24h reminder-sent lookup: resolves suppressed placeholders via their active same-bucket owner; fails closed on orphans. */
+async function loadSentReminder24hIds(conn, serviceIds) {
+  if (!serviceIds || serviceIds.length === 0) return new Set();
+  const rows = await conn('appointment_reminders')
+    .whereIn('scheduled_service_id', serviceIds)
+    .select('scheduled_service_id', 'customer_id', 'appointment_time', 'reminder_24h_sent', 'suppressed_by_sibling', 'windows_preclosed');
+  const sent = new Set();
+  const suppressed = [];
+  for (const r of rows || []) {
+    if (r.windows_preclosed === true) continue;
+    if (r.suppressed_by_sibling === true) suppressed.push(r);
+    else if (r.reminder_24h_sent === true) sent.add(r.scheduled_service_id);
+  }
+  if (suppressed.length) await addSuppressedSent24h(conn, suppressed, sent);
+  return sent;
+}
+
+async function addSuppressedSent72h(conn, suppressed, frozen) {
+  const customerIds = [...new Set(suppressed.map((r) => r.customer_id).filter(Boolean))];
+  const owners = await conn('appointment_reminders')
+    .whereIn('customer_id', customerIds)
+    .where('suppressed_by_sibling', false)
+    .where('reminder_72h_sent', true)
+    .select('customer_id', 'appointment_time');
+  const sentSlots = new Set(owners.map((o) => reminderSlotKey(o)).filter(Boolean));
+  for (const r of suppressed) {
+    if (sentSlots.has(reminderSlotKey(r))) frozen.add(r.scheduled_service_id);
+  }
+}
+
+function isInSendableBand(apptTime, nowMs, bandMs) {
+  const t = new Date(apptTime).getTime();
+  return Number.isNaN(t) || t - nowMs <= bandMs;
+}
+
+const FREEZE_MODES = {
+  true: {
+    sentColumn: 'reminder_24h_sent',
+    select: ['scheduled_service_id', 'customer_id', 'appointment_time', 'reminder_24h_sent', 'suppressed_by_sibling', 'windows_preclosed'],
+    addSuppressed: addSuppressedSent24h,
+  },
+  false: {
+    sentColumn: 'reminder_72h_sent',
+    select: ['scheduled_service_id', 'customer_id', 'appointment_time', 'reminder_72h_sent', 'suppressed_by_sibling'],
+    addSuppressed: addSuppressedSent72h,
+  },
+};
+
 async function loadReminderFreeze(db, serviceIds, now = new Date(), freezeHours, opts = {}) {
   if (!serviceIds || serviceIds.length === 0) return { failed: false, frozen: new Set() };
-  const lock24h = !!opts && opts.lock24h === true;
-  const sentColumn = lock24h ? 'reminder_24h_sent' : 'reminder_72h_sent';
+  const lock24h = Boolean(opts && opts.lock24h === true);
+  const mode = FREEZE_MODES[lock24h];
   const toldLock = lock24h && opts.toldLock === true;
-  const bandHours = freezeHours === undefined ? sendableHoursFor(lock24h) : freezeHours;
+  const bandMs = (freezeHours ?? sendableHoursFor(lock24h)) * 3600000;
   try {
     const rows = await db('appointment_reminders')
       .whereIn('scheduled_service_id', serviceIds)
-      .select('scheduled_service_id', 'customer_id', 'appointment_time',
-        sentColumn, 'suppressed_by_sibling');
+      .select(...mode.select);
 
     // Inside the sender's claimable band ⇒ frozen regardless of flag (the row
     // may be mid-send). Unparseable appointment_time ⇒ frozen (fail closed).
-    //
-    // Timezone note (do not "fix" to AT TIME ZONE): appointment_time is
-    // timestamptz (knex `t.timestamp()` defaults useTz=true on pg — migration
-    // 20260401000078), so the driver hands back an absolute instant. More
-    // load-bearing still: this arithmetic deliberately MIRRORS the sender's
-    // own boundary math (appointment-reminders reminder72hStillReachable /
-    // reminderFlagsCoveredByNotice: `new Date(appointment_time).getTime() -
-    // now`), bit for bit — both sides must draw the band in the same frame.
-    const inSendableBand = (apptTime) => {
-      const t = new Date(apptTime).getTime();
-      if (Number.isNaN(t)) return true;
-      // Inclusive <=, matching the sender's own `hoursUntil <= 72.25` — at
-      // the exact boundary the sender may still claim the row, so the visit
-      // must already be frozen.
-      return t - now.getTime() <= bandHours * 3600000;
-    };
-
+    // Mirrors appointment-reminders.js reminder72hStillReachable / reminderFlagsCoveredByNotice
+    // inclusive <= boundary in UTC epoch ms (appointment_time is timestamptz).
+    const nowMs = now.getTime();
     const frozen = new Set();
     const suppressed = [];
     for (const r of rows) {
-      if (inSendableBand(r.appointment_time)) {
+      if (isInSendableBand(r.appointment_time, nowMs, bandMs)) {
         frozen.add(r.scheduled_service_id);
       } else if (r.suppressed_by_sibling === true) {
-        // Placeholder — its own flags never mean a send. The slot's OWNER row
-        // (checked below) decides.
         suppressed.push(r);
-      } else if (r[sentColumn] === true) {
+      } else if (r[mode.sentColumn] === true && r.windows_preclosed !== true) {
         frozen.add(r.scheduled_service_id);
       }
     }
 
-    if (suppressed.length) {
-      // Owner rows share (customer_id, appointment_time) and are the
-      // deliverable senders (suppressed_by_sibling=false). If the owner's
-      // reminder (72h, or 24h under lock24h) went out, the merged-label text
-      // covered the suppressed visit too.
-      const customerIds = [...new Set(suppressed.map((r) => r.customer_id).filter(Boolean))];
-      const owners = await db('appointment_reminders')
-        .whereIn('customer_id', customerIds)
-        .where('suppressed_by_sibling', false)
-        .where(sentColumn, true)
-        .select('customer_id', 'appointment_time');
-      const sentSlots = new Set(owners.map((o) => `${o.customer_id}:${new Date(o.appointment_time).getTime()}`));
-      for (const r of suppressed) {
-        if (sentSlots.has(`${r.customer_id}:${new Date(r.appointment_time).getTime()}`)) {
-          frozen.add(r.scheduled_service_id);
-        }
-      }
-    }
+    if (suppressed.length) await mode.addSuppressed(db, suppressed, frozen);
 
     if (toldLock) {
       const told = await require('./told-visits').loadToldVisitIds(db, serviceIds, now, ...(opts.anyPromise === true ? [{ anyPromise: true }] : []));
@@ -404,4 +482,5 @@ module.exports = {
   loadAnchorMap,
   resolveAnchor,
   loadReminderFreeze,
+  loadSentReminder24hIds,
 };

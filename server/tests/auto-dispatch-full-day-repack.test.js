@@ -611,6 +611,69 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
     expect(rescheduleSpy).not.toHaveBeenCalled();
   });
 
+  test('applyAutoDispatchFullDayRepack aborts before writes when manual SMS guard locks moving entry on origDate (even with 0 neighborMoves)', async () => {
+    const autoDispatchApply = require('../services/auto-dispatch/apply');
+    const SmartRebooker = require('../services/rebooker');
+    const dayReplanApply = require('../services/day-replan/apply');
+
+    const movingSvc = {
+      id: 'v_move', customer_id: 'c_move', technician_id: 't1', scheduled_date: '2026-12-08',
+      window_start: '09:00:00', window_end: '10:00:00', status: 'confirmed', estimated_duration_minutes: 60,
+    };
+    const neighborRow = {
+      id: 'n1', customer_id: 'c_n1', technician_id: 't1', scheduled_date: '2026-12-09',
+      window_start: '10:00:00', window_end: '11:00:00', status: 'confirmed', estimated_duration_minutes: 60,
+      auto_dispatch_locked: false, auto_dispatch_excluded: false, updated_at: '2026-11-30T00:00:00Z',
+    };
+
+    jest.spyOn(autoDispatchApply, 'revalidatePlacement').mockResolvedValue({ ok: true, fresh: movingSvc });
+    jest.spyOn(autoDispatchApply, 'buildSingleMoveSpec').mockReturnValue({
+      newWindow: { start: '10:00', end: '11:00' }, options: { expect: {} }, techChanged: false,
+    });
+    const writeMovesSpy = jest.spyOn(dayReplanApply._internals, 'writeMoves').mockResolvedValue([]);
+    const rescheduleSpy = jest.spyOn(SmartRebooker, 'reschedule').mockResolvedValue({});
+    const loadManualSmsTimePromiseIds = jest.fn(async () => new Set(['v_move']));
+
+    const deps = {
+      acquireOccupancyLock: jest.fn(async () => {}),
+      lockTechDays: jest.fn(async () => {}),
+      lockDayRows: jest.fn(async () => {}),
+      loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
+      versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
+      loadBlocks: jest.fn(async () => []),
+      loadManualSmsTimePromiseIds,
+      now: () => new Date('2026-12-01T09:10:00Z'),
+      getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
+      locationFields: [],
+      excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
+    };
+
+    await expect(applyAutoDispatchFullDayRepack({
+      entry: { service: movingSvc, prefs: {}, ctx: {} },
+      best: { date: '2026-12-09', start_time: '10:00', end_time: '11:00', technician_id: 't1' },
+      plan: {
+        origHash: 'hash:v_move',
+        destHash: 'hash:n1',
+        destBeforeRows: [neighborRow],
+        destBeforeGroups: [[neighborRow]],
+        destBlocks: [],
+        neighborMoves: [],
+        destRoute: { order: ['v_move', 'n1'], finalStarts: new Map([['v_move', 600], ['n1', 660]]) },
+        destFreshMeta: { origin: { lat: 27.35, lng: -82.5 }, blocks: [], returnByMin: null },
+      },
+      config: {},
+      runId: 'run-sms-lock',
+      runNow: new Date('2026-12-01T09:10:00Z'),
+      env: { departureMin: 8 * 60 },
+      deps,
+      conn: { transaction: async (fn) => fn({}) },
+    })).rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'manual_sms_time_promise' });
+
+    expect(loadManualSmsTimePromiseIds).toHaveBeenCalledWith(expect.anything(), [movingSvc], '2026-12-08', expect.any(Date));
+    expect(writeMovesSpy).not.toHaveBeenCalled();
+    expect(rescheduleSpy).not.toHaveBeenCalled();
+  });
+
   test('applyAutoDispatchFullDayRepack aborts cleanly before any writes if a shifted neighbor saved a narrower time preference', async () => {
     const autoDispatchApply = require('../services/auto-dispatch/apply');
     const SmartRebooker = require('../services/rebooker');
@@ -809,6 +872,17 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       expect(helpers.checkProofreader).not.toHaveBeenCalled();
       expect(helpers.commitFullDayRepack).not.toHaveBeenCalled();
       expect(run.claimedPairIds.size).toBe(0);
+
+      // Source visit locked by manualSmsLocked on origDate is screened out before ranking/savings
+      dayReplan._internals.loadDayContext.mockImplementation(async (_conn, dateStr) => {
+        if (dateStr === '2026-12-08') return { ...mkCtx(dateStr, [origSouth, vMove]), manualSmsLocked: new Set(['v_move']) };
+        if (dateStr === '2026-12-09') return mkCtx(dateStr, [destN1, destN2]);
+        return null;
+      });
+      const lockedRes = await runFullDayRepackPass(run, helpers);
+      expect(lockedRes.candidates).toBe(0);
+      expect(lockedRes.savedMinutes).toBe(0);
+      expect(lockedRes.shadowMoves).toEqual([]);
     } finally {
       if (saved === undefined) delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
       else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = saved;
