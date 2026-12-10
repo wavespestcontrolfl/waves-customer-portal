@@ -1556,12 +1556,12 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
   });
 });
 
-// Report speed plan step 4 (owner 2026-11-19): the sheet names its products before the Complete tap, so the completion's
+// Report speed plan step 4 (always on): the lawn Fast Complete sheet names its products before Complete so the
 // lawn recommendation call can run early. Regression these guard: an early call (a paid model call) for a visit the sheet
 // cannot complete or an assessment the report would not use, and product rows that differ from what the completion saves.
-describe('prepare recommendations (GATE_LAWN_REC_PREPARE)', () => {
+describe('prepare recommendations', () => {
   const CONFIRMED = uuid(61);
-  const GATES = ['GATE_LAWN_REC_PREPARE', 'GATE_LAWN_PROPERTY_HISTORY'];
+  const GATES = ['GATE_LAWN_PROPERTY_HISTORY'];
   const saved = {};
   const KnowledgeBridge = require('../services/knowledge-bridge');
   const history = require('../services/lawn-assessment-history');
@@ -1582,14 +1582,6 @@ describe('prepare recommendations (GATE_LAWN_REC_PREPARE)', () => {
   afterEach(() => {
     for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
     jest.restoreAllMocks();
-  });
-
-  test.each([undefined, '', 'false', '1', 'TRUE'])('gate %p: nothing is read and no call starts', async (value) => {
-    if (value === undefined) delete process.env.GATE_LAWN_REC_PREPARE; else process.env.GATE_LAWN_REC_PREPARE = value;
-    const knex = fakeKnex(tablesFor());
-    expect(await prepareLawnRecommendations({ serviceId: VISIT, assessmentId: CONFIRMED, productIds: [P_HERB], knex })).toEqual({ ok: false, reason: 'disabled' });
-    expect(knex).not.toHaveBeenCalled();
-    expect(prepare).not.toHaveBeenCalled();
   });
 
   test('the early call gets each product once, as the completion saves a sheet row: the catalog name and category', async () => {
@@ -1638,13 +1630,6 @@ describe('prepare recommendations (GATE_LAWN_REC_PREPARE)', () => {
     resolveCompletionProfileForScheduledService.mockResolvedValue(PROFILE({ serviceKey: 'lawn_re_service' }));
     expect(await run(tablesFor())).toEqual({ ok: false, reason: 'not_eligible' });
     expect(prepare).not.toHaveBeenCalled();
-  });
-
-  test('the context carries recPrepare only while the gate is on', async () => {
-    buildPlanForService.mockReset().mockResolvedValue(null);
-    expect((await buildLawnFastContext(VISIT, { knex: fakeKnex(tablesFor()) })).recPrepare).toBe(true);
-    delete process.env.GATE_LAWN_REC_PREPARE;
-    expect('recPrepare' in (await buildLawnFastContext(VISIT, { knex: fakeKnex(tablesFor()) }))).toBe(false);
   });
 });
 

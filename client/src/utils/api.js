@@ -920,7 +920,7 @@ export class ApiClient {
     });
   }
 
-  // ---- Pest control visit frequency (GATE_PEST_FREQUENCY_CHANGE; the My Plan
+  // ---- Pest control visit frequency (the My Plan
   // entry renders only when the read answers available:true) ----
   getPestFrequency() {
     return this.request('/pest-frequency');

@@ -71,29 +71,6 @@ describe('the version of an outcome', () => {
   });
 });
 
-describe('the first production test', () => {
-  const pestFrequency = require('../services/pest-frequency-change');
-  const TEST_CUSTOMER = '11111111-2222-4333-8444-555555555555';
-  afterEach(() => { delete process.env.PEST_FREQUENCY_CHANGE_CUSTOMER_ALLOWLIST; });
-
-  // The allowlist only narrows the gate: a customer it leaves out is answered before any read (the db here
-  // is an empty mock, so a read would throw).
-  test.each([
-    ['another customer on the list', '99999999-2222-4333-8444-555555555555'],
-    ['a list with no valid id', 'not-a-customer-id'],
-  ])('%s: this customer is not offered the change', async (_name, list) => {
-    process.env.PEST_FREQUENCY_CHANGE_CUSTOMER_ALLOWLIST = list;
-    await expect(pestFrequency.status(TEST_CUSTOMER)).resolves.toEqual({ available: false });
-    await expect(pestFrequency.preview(TEST_CUSTOMER, 'monthly')).rejects.toMatchObject({ status: 409, code: 'FREQUENCY_CHANGE_UNAVAILABLE', reason: 'allowlist' });
-    await expect(pestFrequency.confirm(TEST_CUSTOMER, 'monthly', { version: 'v' })).rejects.toMatchObject({ status: 409, reason: 'allowlist' });
-  });
-
-  test('a customer on the list is read like any other (the list offers nothing by itself)', async () => {
-    process.env.PEST_FREQUENCY_CHANGE_CUSTOMER_ALLOWLIST = TEST_CUSTOMER.toUpperCase();
-    await expect(pestFrequency.status(TEST_CUSTOMER)).rejects.toThrow();
-  });
-});
-
 describe('route contracts', () => {
   const express = require('express');
 
@@ -103,7 +80,7 @@ describe('route contracts', () => {
   });
   const serviceMock = { status: jest.fn(), preview: jest.fn(), confirm: jest.fn() };
 
-  function appWithGate(gateOn) {
+  function buildApp() {
     jest.resetModules();
     jest.doMock('../middleware/auth', () => ({
       authenticate: (req, _res, nextFn) => { req.customerId = 'cust-1'; nextFn(); },
@@ -115,11 +92,6 @@ describe('route contracts', () => {
     });
     const app = express();
     app.use(express.json());
-    // The gate reads the env at REQUEST time, so set it per request.
-    app.use((req, _res, nextFn) => {
-      process.env.GATE_PEST_FREQUENCY_CHANGE = gateOn ? 'true' : '';
-      nextFn();
-    });
     app.use('/api/pest-frequency', router);
     app.use((err, _req, res, _next) => res.status(500).json({ error: 'server error' }));
     return app;
@@ -129,26 +101,14 @@ describe('route contracts', () => {
   });
 
   afterEach(async () => {
-    delete process.env.GATE_PEST_FREQUENCY_CHANGE;
     jest.dontMock('../middleware/auth');
     jest.dontMock('../services/pest-frequency-change');
     Object.values(serviceMock).forEach((fn) => fn.mockReset());
     if (server) { await new Promise((resolve) => server.close(resolve)); server = null; }
   });
 
-  test('gate off: the card read answers not available, both writes answer 404, and the service is never asked', async () => {
-    const base = await listen(appWithGate(false));
-    const card = await fetch(`${base}/api/pest-frequency`);
-    expect([card.status, await card.json()]).toEqual([200, { available: false }]);
-    for (const path of ['preview', 'confirm']) {
-      const res = await post(base, path, { frequency: 'monthly', version: 'v' });
-      expect([res.status, await res.json()]).toEqual([404, { error: 'Not available' }]);
-    }
-    Object.values(serviceMock).forEach((fn) => expect(fn).not.toHaveBeenCalled());
-  });
-
-  test('gate on: the card, a preview and a confirm reach the service as the signed-in customer', async () => {
-    const base = await listen(appWithGate(true));
+  test('the card, a preview and a confirm reach the service as the signed-in customer', async () => {
+    const base = await listen(buildApp());
     serviceMock.status.mockResolvedValue({ available: true, options: [] });
     serviceMock.preview.mockResolvedValue({ frequency: 'monthly', version: 'v1' });
     serviceMock.confirm.mockResolvedValue({ success: true, version: 'v1' });
@@ -163,7 +123,7 @@ describe('route contracts', () => {
 
   // Fewer visits is never a one-touch choice (owner 2026-11-12, answer A): quarterly is not a frequency to post.
   test.each([['quarterly'], ['weekly'], [undefined]])('a frequency of %s is refused before the service', async (frequency) => {
-    const base = await listen(appWithGate(true));
+    const base = await listen(buildApp());
     for (const path of ['preview', 'confirm']) {
       const res = await post(base, path, { frequency, version: 'v' });
       expect([res.status, await res.json()]).toEqual([400, { error: 'frequency required' }]);
@@ -173,7 +133,7 @@ describe('route contracts', () => {
   });
 
   test('a refusal answers its status, message and code; any other failure is a server error', async () => {
-    const base = await listen(appWithGate(true));
+    const base = await listen(buildApp());
     serviceMock.preview.mockRejectedValue(Object.assign(new Error('This change is not available online for this plan.'), { status: 409, code: 'FREQUENCY_CHANGE_UNAVAILABLE', reason: 'annual_prepay' }));
     const refused = await post(base, 'preview', { frequency: 'monthly' });
     expect([refused.status, await refused.json()]).toEqual([409, { error: 'This change is not available online for this plan.', code: 'FREQUENCY_CHANGE_UNAVAILABLE' }]);

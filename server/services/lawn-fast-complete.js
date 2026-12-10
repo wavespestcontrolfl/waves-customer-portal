@@ -1129,9 +1129,6 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     // than a guide that claims a clean "no chinch rows staged".
     // GATE_LAWN_SPOT_TARGET: the context also carries the closed lists of a spot fungicide / insecticide row's target (lawn-spot-target.js).
     ...(featureGates.lawnTreatmentGuideLive() && plannedProducts.source === 'plan' && !readFailures.has('treatment_guide') ? { treatmentGuide: true, ...require('./lawn-spot-target').contextKey() } : {}),
-    // GATE_LAWN_REC_PREPARE: the sheet may start the lawn recommendation call before the Complete tap (the
-    // prepare-recommendations route). The key exists only while the gate is live, so gate off is byte-identical.
-    ...recPrepareContextKey(),
     // The sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
     wrapUp: true,
     // Grass & product label warnings (owner 2026-11-28, non-blocking): resolved for this lawn's grass profile.
@@ -1583,16 +1580,14 @@ async function assertLawnFastVisitTypeUnderLock({ trx, lockedCustomer, lockedSvc
   }
 }
 
-// GATE_LAWN_REC_PREPARE (report speed plan step 4, owner 2026-11-19): start the completion's lawn recommendation call
+// Report speed plan step 4 (always on; owner 2026-11-19): start the completion's lawn recommendation call
 // before the Complete tap, for the products the sheet is about to record. The answer stays in memory and the completion
 // uses it only when the saved rows match (knowledge-bridge.js prepareAssessmentRecommendations). The checks are the
 // treatment guide's: the visit is one the sheet can complete, and the assessment is this visit's, confirmed and usable
 // for its report. Each product reads as the completion saves a sheet row: the catalog's name and category. A product
 // the completion would refuse (not in the catalog, or inactive) fails the request. Writes nothing and sends nothing.
-const recPrepareContextKey = () => (featureGates.lawnRecPrepareLive() ? { recPrepare: true } : {});
 const MAX_PREPARE_PRODUCTS = 40;
 async function prepareLawnRecommendations({ serviceId, assessmentId, productIds, knex = db }) {
-  if (!featureGates.lawnRecPrepareLive()) return { ok: false, reason: 'disabled' };
   if (!isUuid(assessmentId)) return { ok: false, reason: 'invalid_assessment' };
   if (!Array.isArray(productIds) || productIds.length > MAX_PREPARE_PRODUCTS || !productIds.every(isUuid)) return { ok: false, reason: 'invalid_products' };
   const base = await resolveLawnFastEligibility(serviceId, knex, { withVisitType: false });
