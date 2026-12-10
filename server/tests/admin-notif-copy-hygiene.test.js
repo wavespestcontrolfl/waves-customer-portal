@@ -233,6 +233,30 @@ describe('automated gov bid portal and training webinar promo suppression for re
     }, {})).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
+      from_address: 'notices@public.govdelivery.com',
+      subject: 'Register for required training',
+      body_text: 'You must attend by Friday.',
+    }, {})).toBe(false);
+
+    expect(isGovTrainingWebinarPromo({
+      from_address: 'notices@public.govdelivery.com',
+      subject: 'Register for FREE training webinar',
+      body_text: 'You must attend by Friday.',
+    }, {})).toBe(false);
+
+    expect(isGovTrainingWebinarPromo({
+      from_address: 'E-Verify.USCIS@messages.dhs.gov',
+      subject: 'Register for FREE E-Verify webinar',
+      body_html: '<p>Action&nbsp;required for your employer account.</p>',
+    }, {})).toBe(false);
+
+    expect(isGovTrainingWebinarPromo({
+      from_address: 'E-Verify.USCIS@messages.dhs.gov',
+      subject: 'Register for FREE E-Verify webinar',
+      body_text: 'Optional webinar invite.',
+    }, { urgency: 'high' })).toBe(false);
+
+    expect(isGovTrainingWebinarPromo({
       from_address: 'E-Verify.USCIS@messages.dhs.gov',
       subject: 'Register for FREE E-Verify webinar',
       body_text: 'Join our webinar.',

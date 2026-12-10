@@ -540,17 +540,30 @@ const MFMP_ADVERTISEMENT_SUBJECT_RE = /^\s*advertisement\s+posted\s*-\s*[a-z0-9-
 const MFMP_BODY_BRAND_RE = /myfloridamarketplace|vendor\s+information\s+portal/i;
 const MFMP_BODY_NOTICE_RE = /bid\s+advertisement|commodity\s+code/i;
 const GOV_TRAINING_PROMO_DOMAINS = new Set(['messages.dhs.gov', 'public.govdelivery.com']);
-const GOV_TRAINING_PROMO_SUBJECT_RE = /\b(?:free\b[^.\n]{0,40}\b(?:trainings?|webinars?)|register\s+for\s+(?:free\s+)?[^.\n]{0,40}\b(?:trainings?|webinars?))\b/i;
+const GOV_TRAINING_PROMO_SUBJECT_RE = /\bregister\s+for\s+free\b[^.\n]{0,60}\b(?:trainings?|webinars?)\b|\bfree\b[^.\n]{0,40}\b(?:trainings?|webinars?)\b/i;
 // Exact E-Verify trademark footer copy that mentions "License Application" without being a regulatory notice.
 const EVERIFY_TRADEMARK_FOOTER_RE = /\*?\s*Apply\s+to\s+use\s+the\s+E-Verify\s+logo\.\s*Complete\s+and\s+submit\s+the\s+License\s+Application\s+for\s+the\s+Use\s+of\s+the\s+E-Verify\s+Trademark(?:\s*\[[^\]]*\])?/gi;
-const EVERIFY_EXTRA_COMPLIANCE_GUARD_RE = /\b(tentative\s+nonconfirmation|\btnc\b|final\s+nonconfirmation|notice\s+of\s+inspection|\bnoi\b|case\s+number|action\s+required|mandatory\s+action|account\s+terminat\w*)\b/i;
+const EVERIFY_EXTRA_COMPLIANCE_GUARD_RE = /\b(tentative\s+nonconfirmation|\btnc\b|final\s+nonconfirmation|notice\s+of\s+inspection|\bnoi\b|case\s+number|action\s+required|mandatory(?:\s+action)?|required\s+to\s+(?:attend|complete|register|respond|submit)|must\s+(?:attend|complete|register|respond|submit)|account\s+terminat\w*)\b/i;
+
+function decodeHtmlEntities(text) {
+  return String(text || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
 
 function combinedEmailText(email) {
   const e = email || {};
-  return [
-    String(e.body_text || '').trim(),
-    String(e.body_html || '').replace(/<[^>]+>/g, ' ').trim(),
-  ].filter(Boolean).join(' ');
+  const htmlText = decodeHtmlEntities(String(e.body_html || '').replace(/<[^>]+>/g, ' '));
+  return [String(e.body_text || ''), htmlText]
+    .map((part) => part.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join(' ');
 }
 
 function isMunicipalProcurementOutreach(email, classification = {}) {
@@ -580,6 +593,7 @@ function isAutomatedGovBidPortalNotice(email, classification = {}) {
 function isGovTrainingWebinarPromo(email, classification = {}) {
   const e = email || {};
   if (e.has_attachments === true) return false;
+  if (classification?.urgency === 'high' || classification?.urgency === 'critical') return false;
   if (!domainMatches(domainFromAddress(e.from_address), GOV_TRAINING_PROMO_DOMAINS)) return false;
   if (!GOV_TRAINING_PROMO_SUBJECT_RE.test(String(e.subject || ''))) return false;
   const combinedBody = combinedEmailText(e);
