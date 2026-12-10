@@ -10,7 +10,7 @@ const { sendInvoiceReceipt } = require('../services/invoice-receipt-resend');
 const db = require('../models/db');
 const { VALID_PAYMENT_METHODS, recordManualPayment, retireOpenPaymentIntentBeforeSettlement } = require('../services/invoice-manual-payment');
 const { undoManualPayment, describeManualPaymentUndo } = require('../services/invoice-manual-payment-undo');
-const { undoManualPaymentLive, partialPaymentsLive, techCardOnFileLive, checkoutTenderReceiptLive } = require('../config/feature-gates');
+const { techCardOnFileLive, checkoutTenderReceiptLive } = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('../services/short-url');
@@ -593,9 +593,8 @@ router.get('/', async (req, res, next) => {
       to,
       sort,
     });
-    // The Invoices page shows "Undo payment" only while GATE_UNDO_MANUAL_PAYMENT is on, and lets the amount be typed (a part payment) only
-    // while GATE_PARTIAL_PAYMENTS is on.
-    res.json({ invoices, total, page: pageNum, undoPaymentEnabled: undoManualPaymentLive(), partialPaymentsEnabled: partialPaymentsLive() });
+    // Both flags remain true in the response so cached client bundles stay enabled during deploy rollout.
+    res.json({ invoices, total, page: pageNum, undoPaymentEnabled: true, partialPaymentsEnabled: true });
   } catch (err) { next(err); }
 });
 
@@ -2984,8 +2983,8 @@ router.post('/:id/send-receipt', requireAdmin, async (req, res, next) => {
 //   sendReceipt?: boolean — fire receipt SMS/email after marking paid (default true)
 //   via?:         'email' | 'sms' | 'both'  — receipt channels (default 'both')
 //   amount?:      number  — dollars received (owner 2026-10-29). Absent = the whole balance owed, as before. Equal to the balance owed =
-//                 the same. Less = a PART payment, only behind GATE_PARTIAL_PAYMENTS (no receipt, the invoice stays open). More = 400.
-//                 Ignored for the Intelligence Bar card, which records the whole balance only.
+//                 the same. Less = a PART payment (no receipt, the invoice stays open). More = 400.
+//                 Ignored for the Intelligence Bar card unless req.ibApprovedPayment.part is set.
 //   checkoutTender?: true  — sent by the dispatch checkout's Cash / Check sheet, with totalSeen (the amount in dollars the sheet showed).
 //                 With GATE_CHECKOUT_TENDER_RECEIPT on it overrides sendReceipt (the receipt goes through the automatic receipt queue,
 //                 which honors the customer's receipt choices) and records exactly that amount as amount + owedSeen (a balance that
@@ -3041,8 +3040,8 @@ function assertPaymentPlanDates(planStartDate, nextPaymentDate, today) {
 // card's settlementFence (its invoice pin, held-report and annual-plan checks, run before the Stripe retirement and again under
 // the invoice row lock), and that the invoice is still
 // the customer's own (re-proved under the row lock, like the Zelle paths). The Invoices page never sets it, so its call is unchanged.
-// A part payment (GATE_IB_RECORD_PAYMENT_PARTIAL, owner 2026-10-29) adds `part: { amountCents, owedCentsSeen }` to the approval, built from the
-// card's own pin and never from the request body; the writer then gets the internal barApprovedPart marker (and re-checks both gates).
+// A part payment (owner 2026-10-29) adds `part: { amountCents, owedCentsSeen }` to the approval, built from the
+// card's own pin and never from the request body; the writer then gets the internal barApprovedPart marker.
 const cardPinsOf = (req) => (req.ibApprovedPayment
   ? {
     expectedAmountCents: req.ibApprovedPayment.expectedAmountCents,
@@ -3094,7 +3093,7 @@ const recordPaymentHandler = async (req, res, next) => {
     // The amount the office typed, in whole cents. Only the Invoices page sends one: the Intelligence Bar card records the whole balance,
     // fenced by its own expectedAmountCents, so a stray amount in its body is dropped here. The one exception is a part payment the card
     // priced (req.ibApprovedPayment.part, internal, built by the bar's tool only for a part card): its figures come from that approval, never
-    // from the body, and the writer refuses it (400, nothing recorded, never a whole-balance fallback) unless both part gates are on.
+    // from the body.
     let amountCents = null;
     let barOwedCentsSeen = null;
     const barPart = req.ibApprovedPayment?.part || null;
@@ -3157,10 +3156,9 @@ const recordPaymentHandler = async (req, res, next) => {
 router.post('/:id/record-payment', requireAdmin, recordPaymentHandler);
 
 // GET /:id/undo-payment — can the manual payment on this invoice be undone? The Invoices page asks before it opens the confirm, so the
-// rules live in one place (services/invoice-manual-payment-undo.js). 404 while GATE_UNDO_MANUAL_PAYMENT is off.
+// rules live in one place (services/invoice-manual-payment-undo.js).
 router.get('/:id/undo-payment', requireAdmin, async (req, res, next) => {
   try {
-    if (!undoManualPaymentLive()) return res.status(404).json({ error: 'Not found' });
     res.json(await describeManualPaymentUndo(req.params.id));
   } catch (err) {
     if (err.statusCode === 404) return res.status(404).json({ error: err.message });
@@ -3170,10 +3168,9 @@ router.get('/:id/undo-payment', requireAdmin, async (req, res, next) => {
 
 // POST /:id/undo-payment — reverse a manual payment recorded today, before any receipt or reminder went out.
 // Body: { reason: string (required, <=400 chars), paymentId: the payment id GET returned (required; a different payment now → 409) }. The writer is undoManualPayment (also the future Intelligence Bar tool's); refusals
-// arrive as statusCode-shaped errors (400 no reason, 404, 409 not eligible with a plain `error` and a `code`). 404 while the gate is off.
+// arrive as statusCode-shaped errors (400 no reason, 404, 409 not eligible with a plain `error` and a `code`).
 router.post('/:id/undo-payment', requireAdmin, async (req, res, next) => {
   try {
-    if (!undoManualPaymentLive()) return res.status(404).json({ error: 'Not found' });
     const undoneBy = req.technician?.name || req.technician?.email || req.technicianId || 'admin';
     const result = await undoManualPayment(req.params.id, {
       reason: req.body?.reason, paymentId: req.body?.paymentId, undoneBy, undoneByTechnicianId: req.technicianId || null,
@@ -4367,8 +4364,7 @@ function sendInvoiceFromBar({ invoiceId, body, actor, approvedSend }) {
 // Invoices page sends with its Send receipt switch off: the shim forces sendReceipt=false and drops via, so the bar never sends a
 // receipt from here (a receipt is a separate act: resend_receipt, or the Invoices page). The recorder is the staff member's name as
 // the page path would read it from the login; approvedPayment: { expectedAmountCents, settlementFence, part? } (part: the card's
-// { amountCents, owedCentsSeen } for a part payment; the tool builds it only while GATE_IB_RECORD_PAYMENT_PARTIAL and GATE_PARTIAL_PAYMENTS are on,
-// and the writer re-checks both).
+// { amountCents, owedCentsSeen } for a part payment; the tool builds it for any part payment).
 function recordPaymentFromBar({ invoiceId, body, actor, approvedPayment }) {
   const { via: _via, ...withoutVia } = body || {};
   return runInvoiceHandler(recordPaymentHandler, barRequest(invoiceId, { ...withoutVia, sendReceipt: false }, actor, {

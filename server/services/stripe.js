@@ -3869,7 +3869,7 @@ const StripeService = {
       );
     }
 
-    // An invoice paid partly by hand (a part payment, GATE_PARTIAL_PAYMENTS) was not covered by this one charge: a refund of it here would
+    // An invoice paid partly by hand (a part payment) was not covered by this one charge: a refund of it here would
     // settle the invoice as refunded while the part stays collected, and the refund math below assumes one payment covered the bill.
     if (refundRowMeta.invoice_id) {
       const partPayment = await db('payments')

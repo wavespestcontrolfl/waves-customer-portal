@@ -244,7 +244,7 @@ describe("Invoice foundation workflow preservation", () => {
     await dialog.findByText("Record payment failed: Payment unavailable");
     expect(dialog.getByLabelText("Note (optional)")).toHaveValue("Keep this payment note");
     expect(dialog.getByRole("checkbox", { name: /Send receipt now/ })).not.toBeChecked();
-    expect(requests.find(request => request.key === key).body).toEqual({ method: "zelle", reference: "SYNTHETIC-123", note: "Keep this payment note", sendReceipt: false });
+    expect(requests.find(request => request.key === key).body).toEqual({ method: "zelle", reference: "SYNTHETIC-123", note: "Keep this payment note", sendReceipt: false, amount: 120, owedSeen: 120 });
   });
 
   it("does not show a failed credit read as zero credit; retry restores the form and preserves a failed-save draft", async () => {
@@ -1044,21 +1044,18 @@ describe("Invoice foundation workflow preservation", () => {
   });
 });
 
-describe("Undo payment (GATE_UNDO_MANUAL_PAYMENT)", () => {
+describe("Undo payment", () => {
   const paidToday = (over = {}) => ({ ...invoice, status: "paid", payment_method: "check", payment_recorded_at: new Date().toISOString(), ...over });
   const undoKey = `/api/admin/invoices/${invoice.id}/undo-payment`;
-  const listWith = (undoPaymentEnabled) => overrides.set("GET /api/admin/invoices", () => response({ invoices: rows, total: rows.length, page: 1, undoPaymentEnabled }));
+  const listWith = () => overrides.set("GET /api/admin/invoices", () => response({ invoices: rows, total: rows.length, page: 1 }));
   async function expandPaid() {
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Avery Example.*WPC-QA-001/ })).toHaveAttribute("aria-expanded", "true"));
     await screen.findByRole("button", { name: "Send receipt", exact: true });
   }
 
-  it("shows the button only while the gate is on, and only for a recent off-card payment", async () => {
-    rows = [paidToday()]; listWith(false);
-    await openPage(); await expandPaid();
-    expect(screen.queryByRole("button", { name: "Undo payment", exact: true })).not.toBeInTheDocument();
-    cleanup(); listWith(true);
+  it("shows the button only for a recent off-card payment", async () => {
+    listWith();
     for (const over of [{ payment_method: "card" }, { payment_recorded_at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString() }]) {
       rows = [paidToday(over)];
       await openPage(); await expandPaid();
@@ -1071,7 +1068,7 @@ describe("Undo payment (GATE_UNDO_MANUAL_PAYMENT)", () => {
   });
 
   it("asks the server first and shows its refusal in plain words, with no way to submit", async () => {
-    rows = [paidToday()]; listWith(true);
+    rows = [paidToday()]; listWith();
     const message = "This payment can only be undone on the day it was recorded, before any receipt or reminder.";
     overrides.set(`GET ${undoKey}`, () => response({ eligible: false, code: "receipt", message }));
     await openPage(); await expandPaid();
@@ -1083,7 +1080,7 @@ describe("Undo payment (GATE_UNDO_MANUAL_PAYMENT)", () => {
   });
 
   it("will not undo without a reason, then sends the reason and closes", async () => {
-    rows = [paidToday()]; listWith(true);
+    rows = [paidToday()]; listWith();
     overrides.set(`GET ${undoKey}`, () => response({ eligible: true, payment: { id: "payment-a", amount: 120, method: "check", recordedAt: rows[0].payment_recorded_at } }));
     overrides.set(`POST ${undoKey}`, () => response({ ok: true, remindersRearmed: true }));
     await openPage(); await expandPaid();
@@ -1100,23 +1097,12 @@ describe("Undo payment (GATE_UNDO_MANUAL_PAYMENT)", () => {
   });
 });
 
-describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
+describe("Part payments", () => {
   const key = `POST /api/admin/invoices/${invoice.id}/record-payment`;
-  const listWith = (partialPaymentsEnabled) => overrides.set("GET /api/admin/invoices", () => response({ invoices: rows, total: rows.length, page: 1, partialPaymentsEnabled }));
-
-  it("shows no amount field while the gate is off, and the request carries no amount", async () => {
-    listWith(false);
-    await openPage(); await expand();
-    const dialog = await dialogFrom("Add payment", "Add payment");
-    expect(dialog.queryByLabelText("Amount received")).not.toBeInTheDocument();
-    overrides.set(key, () => response({ ok: true, invoice: rows[0], receipt: null }));
-    fireEvent.click(dialog.getByRole("button", { name: /Record/, exact: false }));
-    await waitFor(() => expect(requests.find(request => request.key === key)).toBeTruthy());
-    expect(requests.find(request => request.key === key).body).not.toHaveProperty("amount");
-  });
+  const listWith = () => overrides.set("GET /api/admin/invoices", () => response({ invoices: rows, total: rows.length, page: 1 }));
 
   it("starts at the amount still owed; the whole amount keeps the receipt choice and sends the amount as the figure to check", async () => {
-    rows = [{ ...invoice, amount_paid: 0 }]; listWith(true);
+    rows = [{ ...invoice, amount_paid: 0 }]; listWith();
     await openPage(); await expand();
     const dialog = await dialogFrom("Add payment", "Add payment");
     expect(dialog.getByLabelText("Amount received")).toHaveValue("120.00");
@@ -1129,7 +1115,7 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
   });
 
   it("a smaller amount is a part payment: no receipt choice, its own button and words, the amount sent, and the answer reports what is still owed", async () => {
-    listWith(true);
+    listWith();
     await openPage(); await expand();
     const dialog = await dialogFrom("Add payment", "Add payment");
     fireEvent.change(dialog.getByLabelText("Amount received"), { target: { value: "45.50" } });
@@ -1143,7 +1129,7 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
   });
 
   it("blocks an amount of zero, over the amount owed, or not money, and shows the server's refusal inline", async () => {
-    listWith(true);
+    listWith();
     await openPage(); await expand();
     const dialog = await dialogFrom("Add payment", "Add payment");
     for (const bad of ["0", "120.01", "12.345", "abc", ""]) {
@@ -1159,7 +1145,7 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
   });
 
   it("shows Paid so far beside the amount still owed on an open invoice, and starts the amount at what is left", async () => {
-    rows = [{ ...invoice, amount_paid: "45.50" }]; listWith(true);
+    rows = [{ ...invoice, amount_paid: "45.50" }]; listWith();
     await openPage();
     expect(screen.getByText("Paid so far $45.50 · $74.50 owed")).toBeInTheDocument();
     await expand();
@@ -1169,14 +1155,14 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
   });
 
   it("a paid invoice shows no Paid so far line", async () => {
-    rows = [{ ...invoice, status: "paid", amount_paid: 0 }]; listWith(true);
+    rows = [{ ...invoice, status: "paid", amount_paid: 0 }]; listWith();
     await openPage();
     expect(screen.queryByText(/Paid so far/)).not.toBeInTheDocument();
   });
 
   it("offers Undo on an open invoice with a part payment recorded today, and says what it reverses", async () => {
     rows = [{ ...invoice, amount_paid: "40.00", payment_recorded_at: new Date().toISOString() }];
-    overrides.set("GET /api/admin/invoices", () => response({ invoices: rows, total: 1, page: 1, undoPaymentEnabled: true, partialPaymentsEnabled: true }));
+    overrides.set("GET /api/admin/invoices", () => response({ invoices: rows, total: 1, page: 1 }));
     const undoKey = `/api/admin/invoices/${invoice.id}/undo-payment`;
     overrides.set(`GET ${undoKey}`, () => response({ eligible: true, payment: { id: "payment-part", amount: 40, method: "cash", part: true } }));
     overrides.set(`POST ${undoKey}`, () => response({ ok: true, remindersRearmed: true }));

@@ -216,7 +216,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await screenshot(page,report,`${name}-payment-error`);
   await submit.click();await dialog.waitFor({state:'hidden'});
   let writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);
-  assert.deepEqual(writes.map(request=>request.body),Array(2).fill({method:'zelle',reference:'SYNTHETIC-123',note:'Keep this payment note.',sendReceipt:false}));
+  assert.deepEqual(writes.map(request=>request.body),Array(2).fill({method:'zelle',reference:'SYNTHETIC-123',note:'Keep this payment note.',sendReceipt:false,amount:120,owedSeen:120}));
 
   await page.getByRole('button',{name:'Resend',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'Resend invoice',exact:true});

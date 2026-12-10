@@ -163,7 +163,7 @@ describe('the bar shim runs the same handler', () => {
     expect(args.requireSelfPay).toBe(true);
   });
 
-  describe('a part payment the card priced (GATE_IB_RECORD_PAYMENT_PARTIAL)', () => {
+  describe('a part payment the card priced', () => {
     const PART = { amountCents: 4000, owedCentsSeen: 11700 };
     const APPROVED_PART = { ...APPROVED, part: PART };
 
@@ -178,7 +178,7 @@ describe('the bar shim runs the same handler', () => {
       });
     });
 
-    test('without an approved part the bar still drops an amount (gates off or a whole-balance card): no amount, no marker', async () => {
+    test('without an approved part the bar still drops an amount (a whole-balance card): no amount, no marker', async () => {
       await viaBar({ ...BODY, amount: 10, owedSeen: 117 });
       await viaBar({ ...BODY, amount: 10, owedSeen: 117 }, { ...APPROVED, part: null });
       for (const [, args] of recordManualPayment.mock.calls) {
@@ -196,9 +196,9 @@ describe('the bar shim runs the same handler', () => {
       expect(args).not.toHaveProperty('settlementFence');
     });
 
-    test('a writer refusal of the part (gates off, an Auto Pay customer) answers its own 400 and nothing falls back to the whole balance', async () => {
-      recordManualPayment.mockRejectedValueOnce(Object.assign(new Error('Part payments from the Intelligence Bar are not turned on. Record the whole amount owed, or use the Invoices page.'), { statusCode: 400 }));
-      expect(await viaBar(BODY, APPROVED_PART)).toMatchObject({ status: 400, json: { error: expect.stringMatching(/not turned on/) } });
+    test('a writer refusal of the part (an Auto Pay customer) answers its own 400 and nothing falls back to the whole balance', async () => {
+      recordManualPayment.mockRejectedValueOnce(Object.assign(new Error('This customer is on Auto Pay, so a part payment cannot be recorded on this invoice yet.'), { statusCode: 400 }));
+      expect(await viaBar(BODY, APPROVED_PART)).toMatchObject({ status: 400, json: { error: expect.stringMatching(/Auto Pay/) } });
       expect(recordManualPayment).toHaveBeenCalledTimes(1);
       expect(recordManualPayment.mock.calls[0][1].amountCents).toBe(4000);
     });

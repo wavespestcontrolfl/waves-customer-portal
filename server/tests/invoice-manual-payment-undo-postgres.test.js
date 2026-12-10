@@ -1,7 +1,7 @@
 // Real migrated PostgreSQL, synthetic records, deleted after every test.
 // Runs in the existing DB-gated CI step or the owning worktree's private QA DB.
 //
-// Undo last manual payment (GATE_UNDO_MANUAL_PAYMENT). recordManualPayment is the REAL writer, so the marker, the ledger row, the
+// Undo last manual payment. recordManualPayment is the REAL writer, so the marker, the ledger row, the
 // follow-up stop and the closed admin bell are exactly what production writes; the unit suites mock all of that and cannot show
 // that Undo reads it back. Committed rows (not one rolled-back transaction) because the double-click case needs two connections
 // racing for the invoice row lock.
@@ -45,10 +45,7 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
     ({ undoManualPayment, describeManualPaymentUndo } = require('../services/invoice-manual-payment-undo'));
   });
 
-  beforeEach(() => { process.env.GATE_UNDO_MANUAL_PAYMENT = 'true'; });
-
   afterEach(async () => {
-    delete process.env.GATE_UNDO_MANUAL_PAYMENT;
     const ids = customerIds.splice(0);
     if (!ids.length) return;
     const invoiceIds = (await database('invoices').whereIn('customer_id', ids).pluck('id'));
@@ -270,12 +267,10 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
     await expect(undo(invoice.id)).rejects.toMatchObject({ statusCode: 409, code: 'not_recorded_by_office' });
   });
 
-  it('refuses an empty reason and a dark gate, and writes nothing', async () => {
+  it('refuses an empty reason, and writes nothing', async () => {
     const invoice = await makeInvoice();
     await record(invoice.id);
     await expect(undo(invoice.id, { reason: '   ' })).rejects.toMatchObject({ statusCode: 400 });
-    delete process.env.GATE_UNDO_MANUAL_PAYMENT;
-    await expect(undo(invoice.id)).rejects.toMatchObject({ statusCode: 403 });
     expect((await row(invoice.id)).status).toBe('paid');
   });
 

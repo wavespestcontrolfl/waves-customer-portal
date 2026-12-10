@@ -2,7 +2,7 @@
  * Partial payments, the writer (owner 2026-10-29): recordManualPayment takes an explicit amount.
  *   more than owed  -> 400, nothing opened
  *   the whole owed  -> today's paid flip, now fenced to that figure; resets amount_paid and books the REMAINDER
- *   less than owed  -> a part payment: behind GATE_PARTIAL_PAYMENTS, person-entered, never for Auto Pay, a plan, an annual prepay
+ *   less than owed  -> a part payment: person-entered, never for Auto Pay, a plan, an annual prepay
  *                      invoice or a payer-billed invoice; no paid flip, no receipt, no reminder stop
  * The real-Postgres suite (invoice-partial-payment-postgres.test.js) shows the same rules against the real tables.
  */
@@ -129,14 +129,12 @@ function harness({ pre = openInvoice(), locked = pre, after = null, plan = null,
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.GATE_PARTIAL_PAYMENTS = 'true';
   customerOnAutopay.mockResolvedValue(false);
   resolveInvoiceTermId.mockResolvedValue(null);
   rowIsSelfPayDue.mockResolvedValue(true);
   db.mockImplementation((table) => { throw new Error(`unexpected table ${table}`); });
   db.transaction.mockReset();
 });
-afterAll(() => { delete process.env.GATE_PARTIAL_PAYMENTS; });
 
 describe('the amount against what is owed', () => {
   test('more than owed is refused before anything opens', async () => {
@@ -229,8 +227,6 @@ describe('a part payment', () => {
   });
 
   test.each([
-    ['the gate is off', () => { process.env.GATE_PARTIAL_PAYMENTS = 'false'; }, {}, 400, /Part payments are not turned on/],
-    ['the gate is unset', () => { delete process.env.GATE_PARTIAL_PAYMENTS; }, {}, 400, /Part payments are not turned on/],
     ['the caller is the Zelle reconciler', () => {}, { automated: true }, 400, /entered by hand on the Invoices page/],
     ['the caller carries an expected figure (notice Apply, Intelligence Bar)', () => {}, { expectedAmountCents: 10000 }, 400, /entered by hand/],
     ['the caller carries a settlement fence', () => {}, { settlementFence: async () => true }, 400, /entered by hand/],
@@ -356,11 +352,9 @@ describe('an open card dispute (pre-push P0)', () => {
   });
 });
 
-// The Intelligence Bar card's part payment (owner 2026-10-29, GATE_IB_RECORD_PAYMENT_PARTIAL): the same writer, a bar-only internal marker
-// (barApprovedPart, set by admin-invoices.js cardPinsOf from the card's own approval, never a request body), both gates, the card's fence.
+// The Intelligence Bar card's part payment (owner 2026-10-29): the same writer, a bar-only internal marker
+// (barApprovedPart, set by admin-invoices.js cardPinsOf from the card's own approval, never a request body), the card's fence.
 describe('a part payment approved on the Intelligence Bar card', () => {
-  beforeEach(() => { process.env.GATE_IB_RECORD_PAYMENT_PARTIAL = 'true'; });
-  afterAll(() => { delete process.env.GATE_IB_RECORD_PAYMENT_PARTIAL; });
 
   // What the route hands the writer for a bar part: the card's amount owed is both owedCentsSeen and expectedAmountCents.
   const barPart = (over = {}) => ({
@@ -385,9 +379,6 @@ describe('a part payment approved on the Intelligence Bar card', () => {
   });
 
   test.each([
-    ['this bar part gate is off', () => { process.env.GATE_IB_RECORD_PAYMENT_PARTIAL = 'false'; }, {}, /from the Intelligence Bar are not turned on/],
-    ['this bar part gate is unset', () => { delete process.env.GATE_IB_RECORD_PAYMENT_PARTIAL; }, {}, /from the Intelligence Bar are not turned on/],
-    ['the Invoices page part gate is off', () => { process.env.GATE_PARTIAL_PAYMENTS = 'false'; }, {}, /Part payments are not turned on/],
     ['the caller is automated', () => {}, { automated: true }, /entered by hand/],
     ['the card carries no settlement fence', () => {}, { settlementFence: null }, /entered by hand/],
     ['the self-pay fence is missing', () => {}, { requireSelfPay: false }, /entered by hand/],
@@ -403,7 +394,7 @@ describe('a part payment approved on the Intelligence Bar card', () => {
     expect(recordAuditEvent).not.toHaveBeenCalled();
   });
 
-  test('without the bar marker a fenced caller is still refused, with both gates on (the Zelle notice and any other caller)', async () => {
+  test('without the bar marker a fenced caller is still refused (the Zelle notice and any other caller)', async () => {
     harness();
     for (const extra of [{ barApprovedPart: false }, { barApprovedPart: undefined }]) {
       const err = await refusalOf(recordManualPayment('inv-1', barPart(extra)));

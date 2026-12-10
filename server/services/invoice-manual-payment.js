@@ -15,18 +15,18 @@
  *
  * amountCents (optional, the Invoices page, owner 2026-10-29): the cents the office received. Under the invoice row lock the amount is
  * compared with what is still owed (invoiceAmountDue of the LOCKED row): equal = the whole balance, today's paid flip, unchanged;
- * more = refused; less = a PART PAYMENT (only behind GATE_PARTIAL_PAYMENTS, and only for a person at the Invoices page). A part payment
+ * more = refused; less = a PART PAYMENT (for a person at the Invoices page, or a card-approved Intelligence Bar payment). A part payment
  * inserts the same off-gateway payments row, adds the amount to invoices.amount_paid, leaves the status alone, stamps
  * payment_recorded_at (the "money is on this invoice" signal every void/edit/settle guard already reads), writes the recorded and the
  * completion markers Undo works from, and retires an open Stripe session exactly as a full payment does. It skips the paid flip, the
  * receipt, the reminder stop, the review ask, the closeout, the pause clear, the prepay activation and the plan completion: reminders
  * continue for the remainder. The paid flip of a part-paid invoice resets amount_paid to 0 (the column holds money received on an
  * invoice that is still open), books the REMAINDER as the payments row, and the receipt reads the whole bill.
- * Refused for a part: gate off; Auto Pay customer (fail closed); an active payment plan; an annual prepay invoice; a payer-billed
+ * Refused for a part: Auto Pay customer (fail closed); an active payment plan; an annual prepay invoice; a payer-billed
  * invoice; any caller carrying expectedAmountCents / settlementFence / requireSelfPay / automated (the Zelle paths).
  * ONE exception, the Intelligence Bar's record_payment card (owner 2026-10-29): `barApprovedPart: true`, an internal argument only the bar
- * shim sets (admin-invoices.js cardPinsOf, from the card's own approval; never read from a request body). It needs GATE_PARTIAL_PAYMENTS AND
- * GATE_IB_RECORD_PAYMENT_PARTIAL, the card's settlementFence and requireSelfPay, never `automated`, and expectedAmountCents must equal
+ * shim sets (admin-invoices.js cardPinsOf, from the card's own approval; never read from a request body). It needs the card's
+ * settlementFence and requireSelfPay, never `automated`, and expectedAmountCents must equal
  * owedCentsSeen (the amount owed the card showed): the under-lock amount fence then compares the live amount owed with the card's, not with
  * the part. Every other part refusal above applies to it unchanged.
  * owedCentsSeen (required with amountCents): the amount owed the page showed. It must still be what is owed, before the lock and on
@@ -105,7 +105,6 @@ const { guardOpenPaymentIntentForPrepaid } = require('./prepaid-pi-guard');
 const { etDateString } = require('../utils/datetime-et');
 const { recordAuditEvent } = require('./audit-log');
 const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, invoiceDepositCreditCents, visitRefusesSettlement, lockVisitForSettlement } = require('./invoice-helpers');
-const { partialPaymentsLive, ibRecordPaymentPartialLive } = require('../config/feature-gates');
 const { customerOnAutopay } = require('./autopay-eligibility');
 
 // Append the operator note to the invoice notes (don't clobber existing notes). Built from the LOCKED row's notes inside the
@@ -338,12 +337,10 @@ async function recordManualPayment(id, {
     if (amountCents === owedCents) {
       if (expectedAmountCents == null) expectedAmountCents = amountCents;
     } else {
-      if (!partialPaymentsLive()) throw refusal(400, 'Part payments are not turned on. Record the whole amount owed, or ask for help.');
       if (barApprovedPart) {
-        // The Intelligence Bar card (owner 2026-10-29), behind its own gate too. The card carries its fence and the self-pay re-proof, and the
+        // The Intelligence Bar card (owner 2026-10-29). The card carries its fence and the self-pay re-proof, and the
         // figure it priced from (expectedAmountCents) must be the amount owed it showed (owedCentsSeen, already matched above), so the
         // under-lock re-checks compare against the card's amount owed, never the part. Nothing automated ever takes this door.
-        if (!ibRecordPaymentPartialLive()) throw refusal(400, 'Part payments from the Intelligence Bar are not turned on. Record the whole amount owed, or use the Invoices page.');
         if (automated || !settlementFence || !requireSelfPay || expectedAmountCents !== owedCentsSeen) {
           throw refusal(400, 'A part payment can only be entered by hand on the Invoices page, or approved on the Intelligence Bar card.');
         }

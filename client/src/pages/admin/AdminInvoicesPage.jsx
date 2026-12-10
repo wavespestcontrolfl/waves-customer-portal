@@ -1796,10 +1796,6 @@ function InvoiceList({
   const [receiptModalInvoice, setReceiptModalInvoice] = useState(null);
   const [addressModalInvoice, setAddressModalInvoice] = useState(null);
   const [paymentModalInvoice, setPaymentModalInvoice] = useState(null);
-  // Undo payment: the list answer says whether GATE_UNDO_MANUAL_PAYMENT is on; the confirm asks the server whether THIS payment can still be undone.
-  const [undoPaymentEnabled, setUndoPaymentEnabled] = useState(false);
-  // GATE_PARTIAL_PAYMENTS: the Add payment amount can be typed (a smaller amount records a part payment).
-  const [partialPaymentsEnabled, setPartialPaymentsEnabled] = useState(false);
   const [undoPaymentInvoice, setUndoPaymentInvoice] = useState(null);
   const [paymentPlanModalInvoice, setPaymentPlanModalInvoice] = useState(null);
   const [cancellingPlanInvoiceId, setCancellingPlanInvoiceId] = useState(null);
@@ -1902,8 +1898,6 @@ function InvoiceList({
       );
       setTotal(Number(data.total ?? rows.length) || 0);
       setPage(Number(data.page || pageNo));
-      setUndoPaymentEnabled(data.undoPaymentEnabled === true);
-      setPartialPaymentsEnabled(data.partialPaymentsEnabled === true);
       if (!append) setSelected(new Set());
     },
     [
@@ -3232,7 +3226,7 @@ function InvoiceList({
                               Reverse prepaid
                             </Button>
                           )}
-                          {isAdminUser && undoPaymentEnabled && offersUndoPayment(inv) && (
+                          {isAdminUser && offersUndoPayment(inv) && (
                             <Button
                               onClick={() => setUndoPaymentInvoice(inv)}
                               title="Reverse this payment if it was recorded today and no receipt or reminder has gone out"
@@ -3536,7 +3530,6 @@ function InvoiceList({
       {paymentModalInvoice && (
         <RecordPaymentModal
           invoice={paymentModalInvoice}
-          partialPaymentsEnabled={partialPaymentsEnabled}
           isMobile={isMobile}
           onClose={() => setPaymentModalInvoice(null)}
           onRecorded={(msg) => {
@@ -5268,7 +5261,6 @@ function invoicePaidSoFar(inv) {
 
 function RecordPaymentModal({
   invoice,
-  partialPaymentsEnabled = false,
   isMobile,
   onClose,
   onRecorded,
@@ -5351,15 +5343,14 @@ function RecordPaymentModal({
     hasEmail && `email to ${receiptEmail}`,
     hasPhone && "SMS",
   ].filter(Boolean);
-  // The typed amount in cents (NaN when it is not a dollar amount). Only read while the part-payment gate is on.
+  // The typed amount in cents (NaN when it is not a dollar amount).
   const typedAmount = amountText.trim();
   const typedCents = /^\d+(\.\d{1,2})?$/.test(typedAmount)
     ? Math.round(Number(typedAmount) * 100)
     : NaN;
   const owedCents = Math.round(owed * 100);
-  const amountInvalid =
-    partialPaymentsEnabled && !(typedCents > 0 && typedCents <= owedCents);
-  const isPart = partialPaymentsEnabled && !amountInvalid && typedCents < owedCents;
+  const amountInvalid = !(typedCents > 0 && typedCents <= owedCents);
+  const isPart = !amountInvalid && typedCents < owedCents;
   const recordDisabled =
     saving || amountInvalid || (!isPart && sendReceipt && recipientsLoading);
   const handleRecord = async () => {
@@ -5381,9 +5372,9 @@ function RecordPaymentModal({
             sendReceipt: !isPart && sendReceipt && hasContact,
             via: !isPart && sendReceipt && hasContact ? receiptVia : undefined,
             // The server compares this with what is owed right now: equal records the whole balance, smaller a part payment.
-            amount: partialPaymentsEnabled ? typedCents / 100 : undefined,
+            amount: typedCents / 100,
             // The amount owed this page showed: a repeat of the same submit meets a smaller amount owed and is refused, not booked twice.
-            owedSeen: partialPaymentsEnabled ? owedCents / 100 : undefined,
+            owedSeen: owedCents / 100,
           }),
         },
       );
@@ -5451,24 +5442,22 @@ function RecordPaymentModal({
             </div>
           )}
         </div>
-        {partialPaymentsEnabled && (
-          <Field
-            label={<>Amount received</>}
-            className="min-w-0"
-            error={
-              amountInvalid
-                ? `Enter an amount above $0.00, up to $${owed.toFixed(2)}`
-                : undefined
-            }
-          >
-            <Input
-              value={amountText}
-              onChange={(e) => setAmountText(e.target.value.slice(0, 12))}
-              inputMode="decimal"
-              disabled={saving}
-            />
-          </Field>
-        )}
+        <Field
+          label={<>Amount received</>}
+          className="min-w-0"
+          error={
+            amountInvalid
+              ? `Enter an amount above $0.00, up to $${owed.toFixed(2)}`
+              : undefined
+          }
+        >
+          <Input
+            value={amountText}
+            onChange={(e) => setAmountText(e.target.value.slice(0, 12))}
+            inputMode="decimal"
+            disabled={saving}
+          />
+        </Field>
         <label
           style={{
             display: "block",
