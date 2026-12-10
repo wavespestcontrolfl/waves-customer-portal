@@ -1,4 +1,4 @@
-// The Messages thread's own turn of the portal assistant (ai-assistant/thread-lane.js, GATE_PORTAL_MESSAGES_NIGHT_AI):
+// The Messages thread's own turn of the portal assistant (ai-assistant/thread-lane.js):
 // which messages need no answer and no model call, which tool results let the model's words reach the customer,
 // and which tools the prompt names. Pure: no database and no mocks.
 const threadLane = require('../services/ai-assistant/thread-lane');
@@ -81,7 +81,7 @@ describe('the thread prompt', () => {
   });
 });
 
-describe('the day wording of the thread prompt (GATE_PORTAL_MESSAGES_DAY_AI)', () => {
+describe('the day wording of the thread prompt', () => {
   const crypto = require('crypto');
   const { THREAD_PROMPT, THREAD_DAY_PROMPT, STAY_SILENT_TOOL, STAY_SILENT_DAY_TOOL } = threadLane;
   // The text between two headings of the prompt: the moves and the RULES.

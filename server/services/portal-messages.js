@@ -23,7 +23,7 @@
  * - A thread is an open Portal-tab item while its newest message is the customer's and is newer than the
  *   thread's handledAt stamp (portal-inbox.js openMessageScope; Mark handled).
  *
- * With GATE_PORTAL_MESSAGES_NIGHT_AI on, a customer message written outside 8 AM to 8 PM Eastern is also answered
+ * Outside 8 AM to 8 PM Eastern, a customer message is also answered inline by Waves AI
  * by the Ask Waves assistant in the same thread (portal-messages-night-ai.js): an outbound row of author_type
  * 'agent', message_type AI_MESSAGE_TYPE, labelled Waves AI. It is not an answer by the office: the thread stays
  * an open Portal-tab item until a staff answer or Mark handled.
@@ -780,12 +780,11 @@ async function ringOffice(customer, threadId, message) {
   }
 }
 
-// GATE_PORTAL_MESSAGES_NIGHT_AI: the after-hours AI answer, started after the message is saved and the office
-// rung, and never awaited, so the customer's POST does not wait for the model. Gate off: nothing is loaded or
-// read. Never throws.
+// After-hours AI answer, started after the message is saved and the office
+// rung, and never awaited, so the customer's POST does not wait for the model.
+// Never throws.
 function startNightAi(customer, threadId, message) {
   try {
-    if (!featureGates.portalMessagesNightAiLive?.()) return;
     void require('./portal-messages-night-ai').answerAfterHours({ customer, threadId, message });
   } catch (err) {
     logger.warn(`[portal-messages] after-hours AI answer not started for message ${message.id}: ${err.message}`);

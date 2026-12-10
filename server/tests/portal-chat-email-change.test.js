@@ -14,9 +14,10 @@ jest.mock('../models/db', () => {
   const db = require('knex')({ client: 'pg' });
   db.__rows = () => [];
   db.__queries = [];
-  db.client.acquireConnection = async () => ({});
-  db.client.releaseConnection = async () => {};
-  db.client._query = async (_, query) => {
+  const Dialect = Object.getPrototypeOf(db.client);
+  Dialect.acquireConnection = async () => ({});
+  Dialect.releaseConnection = async () => {};
+  Dialect._query = async (_, query) => {
     db.__queries.push(query.sql);
     query.response = { command: 'SELECT', rows: db.__rows(query) };
     return query;
@@ -61,7 +62,11 @@ beforeEach(() => {
       return [...chat];
     }
     if (q.sql.includes('from "customers"')) return [customer];
-    if (q.sql.includes('insert into "ai_escalations"')) { db.__bindings.push(q.bindings); return [{ id: 'esc-1' }]; }
+    if (q.sql.includes('insert into "ai_escalations"')) {
+      db.__bindings.push(q.bindings);
+      const columns = (q.sql.match(/\(([^)]*)\) values/)?.[1] || '').split(',').map((c) => c.replace(/"/g, '').trim());
+      return [{ id: 'esc-1', ...Object.fromEntries(columns.map((c, i) => [c, q.bindings[i]])) }];
+    }
     return [];
   };
   NotificationService.notifyAdmin.mockResolvedValue({ id: 'n-1', deduped: false });
@@ -85,8 +90,8 @@ const afterReadBack = (answer, reply = `I have ${NEW} as your new email. Is that
   return answer;
 };
 
-test('the tool sits before escalate on non-replay turns, refuses execution outside the email-change lane, and first reads the address back as typed', async () => {
-  expect(portalToolsFor({}).map((t) => t.name).slice(-2)).toEqual(['request_email_change', 'escalate']);
+test('the tool sits before quote/move/escalate on non-replay turns, refuses execution outside the email-change lane, and first reads the address back as typed', async () => {
+  expect(portalToolsFor({}).map((t) => t.name).slice(-4)).toEqual(['request_email_change', 'request_quote', 'request_move', 'escalate']);
   expect(portalToolsFor({ emailChange: false }).map((t) => t.name)).not.toContain('request_email_change');
   expect(await executeToolCall('request_email_change', { new_email: NEW, customer_confirmed: true }, 'cust-1', [], null, { conversationId: 'conv-1' }))
     .toEqual({ error: 'Unknown tool: request_email_change' });
@@ -99,7 +104,7 @@ test('the tool sits before escalate on non-replay turns, refuses execution outsi
 
   const prompt = mockCreate.mock.calls[0][0].system[0].text;
   expect(prompt).toMatch(/EMAIL CHANGE:/);
-  expect(prompt).toMatch(/Changes to the account: phone, address/);
+  expect(prompt).toMatch(/Changes to account details the team makes: phone, address/);
   // The address is passed through as given: nothing is stripped or re-cased.
   expect(toolResult()).toEqual(expect.objectContaining({ sent: false, read_back: NEW.toLowerCase() }));
   // The address on file never reaches the model.
@@ -170,7 +175,7 @@ test('a confirmation the portal sent twice still finds the read-back, and both l
 });
 
 test('a keyword hand-off that answers a read-back carries the address, marked not yet confirmed', async () => {
-  const message = afterReadBack('Yes that is right, and cancel my service');
+  const message = afterReadBack('Yes that is right, and my lawyer will call');
 
   const result = await say(message);
 
@@ -185,11 +190,11 @@ test('a keyword hand-off that answers a read-back carries the address, marked no
 });
 
 test('a keyword hand-off with no read-back waiting is the plain hand-off', async () => {
-  chat = [{ role: 'user', content: 'cancel my service' }];
+  chat = [{ role: 'user', content: 'my lawyer will call' }];
 
-  await say('cancel my service');
+  await say('my lawyer will call');
 
-  expect(NotificationService.notifyAdmin.mock.calls[0][3].detail).toBe('cancel my service');
+  expect(NotificationService.notifyAdmin.mock.calls[0][3].detail).toBe("Sensitive topic detected in customer message\n\nCustomer's message: my lawyer will call");
 });
 
 test('an address typed right before a comma or a slash is still the address', async () => {
@@ -404,14 +409,14 @@ test('a failed read of the chat hands off instead of sending', async () => {
   expect(result.instruction).toMatch(/escalate tool with topic account_change/);
 });
 
-test('an address the customer types is not read as asking for the owner', async () => {
-  const message = 'My new email is homeowner.adam@example.com';
+test('an address the customer types is not read as a legal trigger', async () => {
+  const message = 'My new email is homeowner.lawyer@example.com';
   expect(assistant.matchedEscalationTrigger(message, 'portal_chat')).toBeNull();
-  expect(assistant.matchedEscalationTrigger(`${message}, and I want to cancel`, 'portal_chat')).toBe('cancel');
+  expect(assistant.matchedEscalationTrigger(`${message}, and my lawyer will call`, 'portal_chat')).toBe('lawyer');
   // Only the address is left out, not words that touch it.
-  expect(assistant.matchedEscalationTrigger('use pat.new@example.com,cancel my service', 'portal_chat')).toBe('cancel');
-  expect(assistant.matchedEscalationTrigger('use pat.new@example.com/cancel my service', 'portal_chat')).toBe('cancel');
-  expect(assistant.matchedEscalationTrigger(message, 'sms')).toBe('owner');
+  expect(assistant.matchedEscalationTrigger('use pat.new@example.com,lawyer will call', 'portal_chat')).toBe('lawyer');
+  expect(assistant.matchedEscalationTrigger('use pat.new@example.com/lawyer will call', 'portal_chat')).toBe('lawyer');
+  expect(assistant.matchedEscalationTrigger('My new email is homeowner.adam@example.com', 'sms')).toBe('owner');
 });
 
 

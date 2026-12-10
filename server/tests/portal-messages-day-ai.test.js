@@ -1,5 +1,5 @@
-// GATE_PORTAL_MESSAGES_DAY_AI (portal-messages-day-ai.js), the parts that need no database: the gate reads strictly
-// at call time, the sweep does nothing while it is off or outside office hours, only a message that waited 120
+// Office-hours Waves AI step-in (portal-messages-day-ai.js), the parts that need no database: enabled() reads
+// GATE_PORTAL_MESSAGES and PORTAL_CHAT_SELF_SERVE, the sweep does nothing while disabled or outside office hours, only a message that waited 120
 // open minutes is taken, once, and a hand-off sends nothing. The claim, the turn, the save and the notice are the
 // night step's own (scripted here); the candidate query runs against real rows in the postgres suite.
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
@@ -46,10 +46,9 @@ jest.mock('../services/followup-sla-watcher', () => ({
   loadSlaCalendar: (...a) => mockCalendar(...a),
 }));
 
-const gates = require('../config/feature-gates');
 const DayAi = require('../services/portal-messages-day-ai');
 
-const GATE_KEYS = ['GATE_PORTAL_MESSAGES_DAY_AI', 'GATE_PORTAL_MESSAGES', 'PORTAL_CHAT_SELF_SERVE'];
+const GATE_KEYS = ['GATE_PORTAL_MESSAGES', 'PORTAL_CHAT_SELF_SERVE'];
 const kept = {};
 beforeAll(() => { for (const key of GATE_KEYS) kept[key] = process.env[key]; });
 afterAll(() => { for (const key of GATE_KEYS) { if (kept[key] === undefined) delete process.env[key]; else process.env[key] = kept[key]; } });
@@ -66,26 +65,13 @@ beforeEach(() => {
   mockTaken.clear();
   mockClosedDays.clear();
   mockRows = [row()];
-  process.env.GATE_PORTAL_MESSAGES_DAY_AI = 'true';
   process.env.GATE_PORTAL_MESSAGES = 'true';
   delete process.env.PORTAL_CHAT_SELF_SERVE;
   mockSave.mockResolvedValue({ id: 'ai-1' });
 });
 
-describe('GATE_PORTAL_MESSAGES_DAY_AI', () => {
-  it('is dark unless exactly true, read at call time', () => {
-    delete process.env.GATE_PORTAL_MESSAGES_DAY_AI;
-    expect(gates.portalMessagesDayAiLive()).toBe(false);
-    for (const value of ['1', 'TRUE', 'yes', 'false', '']) {
-      process.env.GATE_PORTAL_MESSAGES_DAY_AI = value;
-      expect(gates.portalMessagesDayAiLive()).toBe(false);
-    }
-    process.env.GATE_PORTAL_MESSAGES_DAY_AI = 'true';
-    expect(gates.portalMessagesDayAiLive()).toBe(true);
-  });
-
-  it('needs the portal messages and Ask Waves on, and not the night gate', () => {
-    delete process.env.GATE_PORTAL_MESSAGES_NIGHT_AI;
+describe('portal-messages-day-ai enabled()', () => {
+  it('needs the portal messages and Ask Waves on', () => {
     expect(DayAi.enabled()).toBe(true);
     process.env.GATE_PORTAL_MESSAGES = 'false';
     expect(DayAi.enabled()).toBe(false);
@@ -96,8 +82,8 @@ describe('GATE_PORTAL_MESSAGES_DAY_AI', () => {
 });
 
 describe('answerWaitingMessages', () => {
-  it('reads nothing and sends nothing with the gate off', async () => {
-    delete process.env.GATE_PORTAL_MESSAGES_DAY_AI;
+  it('reads nothing and sends nothing when portal messages is off', async () => {
+    process.env.GATE_PORTAL_MESSAGES = 'false';
     expect(await DayAi.answerWaitingMessages({ now: DUE })).toEqual(ZERO);
     expect(mockQuery).not.toHaveBeenCalled();
     expect(mockClaim).not.toHaveBeenCalled();

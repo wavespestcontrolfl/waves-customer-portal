@@ -145,7 +145,7 @@ router.post('/chat', authenticate, async (req, res, next) => {
       propertyId: req.propertyId || null,
       channelIdentifier,
       processTurn: async (turn) => {
-        // GATE_PORTAL_CHAT_CUSTOMER_CAP: per-customer minute and daily limits.
+        // Per-customer minute and daily limits.
         // Checked here, once the turn is claimed and under its deadline: a
         // replay of a finished requestId returns its saved result without
         // spending a slot, and a slow counter cannot outlive the turn. Over a
@@ -181,8 +181,8 @@ router.post('/chat', authenticate, async (req, res, next) => {
           turn,
         });
       },
-      // GATE_PORTAL_CHAT_OPEN: a turn that fails or times out files the
-      // customer's message as a hand-off item (null with the gate off).
+      // Portal chat rescue: a turn that fails or times out files the
+      // customer's message as a hand-off item.
       rescueTurn: (rescue) => WavesAssistant.rescueFailedTurn({
         message, channel: 'portal_chat', channelIdentifier, customerId, customerPhone, turn: rescue,
       }),

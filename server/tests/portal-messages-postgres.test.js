@@ -73,6 +73,9 @@ jest.mock('../services/portal-ask-push', () => ({
   pushPortalAsk: jest.fn(async () => ({ sent: true })),
   shortName: (first, last) => [first, last ? `${last[0]}.` : ''].filter(Boolean).join(' '),
 }));
+jest.mock('../services/portal-messages-night-ai', () => ({
+  answerAfterHours: jest.fn(async () => null),
+}));
 
 // The photo bucket: a stored photo gets a key under the customer's folder, a view link names its lifetime.
 const mockBucket = { stored: [], deleted: [] };
@@ -780,17 +783,11 @@ maybeDescribe('portal messages (live Postgres)', () => {
 
   test('the after-hours assistant is started for words alone, never for a message with a photo', async () => {
     const pat = await customer();
-    process.env.GATE_PORTAL_MESSAGES_NIGHT_AI = 'true';
-    const answer = jest.spyOn(require('../services/portal-messages-night-ai'), 'answerAfterHours').mockResolvedValue(null);
-    try {
-      await PortalMessages.customerPost({ customer: pat, body: 'What is this?', files: [await jpeg()] });
-      expect(answer).not.toHaveBeenCalled();
-      await PortalMessages.customerPost({ customer: pat, body: 'Hello?' });
-      expect(answer).toHaveBeenCalledTimes(1);
-    } finally {
-      answer.mockRestore();
-      delete process.env.GATE_PORTAL_MESSAGES_NIGHT_AI;
-    }
+    const { answerAfterHours } = require('../services/portal-messages-night-ai');
+    await PortalMessages.customerPost({ customer: pat, body: 'What is this?', files: [await jpeg()] });
+    expect(answerAfterHours).not.toHaveBeenCalled();
+    await PortalMessages.customerPost({ customer: pat, body: 'Hello?' });
+    expect(answerAfterHours).toHaveBeenCalledTimes(1);
   });
 
   test('an answer to a portal message closes its bell, and the customer sees both sides in order', async () => {

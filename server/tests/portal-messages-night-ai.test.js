@@ -1,7 +1,8 @@
-// GATE_PORTAL_MESSAGES_NIGHT_AI, the parts that need no database: the gate reads strictly at call time, the
-// assistant's hold seam files nothing (and only when a caller sets it), the thread's turn has its four tools
-// (stay_silent answers only there), and the message type SQL in portal-inbox.js matches the one
-// portal-messages.js writes.
+// After-hours Waves AI on portal Messages, the parts that need no database:
+// enabled() reads GATE_PORTAL_MESSAGES and PORTAL_CHAT_SELF_SERVE, the
+// assistant's hold seam files nothing (and only when a caller sets it), the
+// thread's turn has its four tools (stay_silent answers only there), and the
+// message type SQL in portal-inbox.js matches the one portal-messages.js writes.
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 process.env.ANTHROPIC_API_KEY = 'test-key';
 
@@ -17,31 +18,17 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('@anthropic-ai/sdk', () => jest.fn());
 
-const gates = require('../config/feature-gates');
 const NightAi = require('../services/portal-messages-night-ai');
 const PortalMessages = require('../services/portal-messages');
 const assistant = require('../services/ai-assistant/assistant');
 const { THREAD_TOOLS, executeToolCall } = require('../services/ai-assistant/tools');
 
-afterEach(() => { delete process.env.GATE_PORTAL_MESSAGES_NIGHT_AI; mockDbUse.mockClear(); });
+afterEach(() => { mockDbUse.mockClear(); });
 
-describe('GATE_PORTAL_MESSAGES_NIGHT_AI', () => {
-  it('is dark unless exactly true, read at call time', () => {
-    expect(gates.portalMessagesNightAiLive()).toBe(false);
-    for (const value of ['1', 'TRUE', 'yes', 'false', '']) {
-      process.env.GATE_PORTAL_MESSAGES_NIGHT_AI = value;
-      expect(gates.portalMessagesNightAiLive()).toBe(false);
-    }
-    process.env.GATE_PORTAL_MESSAGES_NIGHT_AI = 'true';
-    expect(gates.portalMessagesNightAiLive()).toBe(true);
-    delete process.env.GATE_PORTAL_MESSAGES_NIGHT_AI;
-    expect(gates.portalMessagesNightAiLive()).toBe(false);
-  });
-
-  it('needs the portal messages and Ask Waves on as well', () => {
+describe('portal-messages-night-ai enabled()', () => {
+  it('needs the portal messages and Ask Waves on', () => {
     const keep = { ...process.env };
     try {
-      process.env.GATE_PORTAL_MESSAGES_NIGHT_AI = 'true';
       process.env.GATE_PORTAL_MESSAGES = 'true';
       expect(NightAi.enabled()).toBe(true);
       process.env.PORTAL_CHAT_SELF_SERVE = 'off';
@@ -50,7 +37,7 @@ describe('GATE_PORTAL_MESSAGES_NIGHT_AI', () => {
       process.env.GATE_PORTAL_MESSAGES = 'false';
       expect(NightAi.enabled()).toBe(false);
     } finally {
-      for (const key of ['GATE_PORTAL_MESSAGES_NIGHT_AI', 'GATE_PORTAL_MESSAGES', 'PORTAL_CHAT_SELF_SERVE']) {
+      for (const key of ['GATE_PORTAL_MESSAGES', 'PORTAL_CHAT_SELF_SERVE']) {
         if (keep[key] === undefined) delete process.env[key]; else process.env[key] = keep[key];
       }
     }

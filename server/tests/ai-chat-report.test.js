@@ -52,6 +52,7 @@ const jwt = require('jsonwebtoken');
 const db = require('../models/db');
 const WavesAssistant = require('../services/ai-assistant/assistant');
 const aiRouter = require('../routes/ai-assistant');
+const { resetPortalChatMinuteWindows } = require('../middleware/portal-chat-customer-cap');
 
 function appServer() {
   const app = express();
@@ -132,6 +133,7 @@ function customerToken(customerId = 'cust-1', claims = {}) {
 describe('POST /ai/chat/report', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetPortalChatMinuteWindows();
     delete process.env.GATE_AI_CONTENT_REPORT;
     delete process.env.GATE_APP_PROPERTY_SCOPE;
   });
@@ -493,6 +495,7 @@ describe('POST /ai/chat canReport flag', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetPortalChatMinuteWindows();
     delete process.env.GATE_AI_CONTENT_REPORT;
     delete process.env.GATE_APP_PROPERTY_SCOPE;
   });

@@ -1,5 +1,5 @@
 /**
- * After-hours Waves AI answer on the portal Messages page (GATE_PORTAL_MESSAGES_NIGHT_AI, owner 2026-11-05
+ * After-hours Waves AI answer on the portal Messages page (owner 2026-11-05
  * "we first respond with a human, after hours Waves AI"; build ok 2026-11-12).
  *
  * A customer's message in their portal thread (portal-messages.js customerPost) is saved and rings the office
@@ -27,14 +27,14 @@
  *   model's own text ('answered'): only when a schedule tool returned something in that turn (`grounded`),
  *   so it states a visit's date and window or points to the Reschedule button on the Visits tab. Every other
  *   turn is the fixed reply ('handoff'), text the model wrote with no such result included.
- * - The per-customer cap (GATE_PORTAL_CHAT_CUSTOMER_CAP) counts these turns too. Over it: no AI answer and
+ * - The per-customer cap (middleware/portal-chat-customer-cap.js) counts these turns too. Over it: no AI answer and
  *   nothing else.
  * - The answer is an outbound message of author_type 'agent' (a value the table's own comment lists; the
  *   column has no CHECK), agent_name 'Waves AI', message_type 'portal_ai_reply'. It is NOT an answer by the
  *   office: saveReply restores the thread's last_message_at after the insert, so openMessageScope (which
  *   compares it with last_inbound_at) keeps the thread open for every reader (Portal tab, counts, Mark
  *   handled, the late re-ring, the lead staleness sweep). Only a staff answer or Mark handled closes it.
- * - The office-hours step-in (portal-messages-day-ai.js, GATE_PORTAL_MESSAGES_DAY_AI) takes the same turn on a
+ * - The office-hours step-in (portal-messages-day-ai.js) takes the same turn on a
  *   message that waited 120 open minutes with no answer from a person. It shares the claim, the outcome record,
  *   the turn, the save and the notice below (exported under __private), with its own metadata key, and sends
  *   nothing for a hand-off.
@@ -57,11 +57,10 @@ const HAND_OFF_REPLY = 'Thanks for your message. A member of our team will answe
 const OFFICE_OPEN_HOUR = 8;
 const OFFICE_CLOSE_HOUR = 20;
 
-// Needs the portal messages on, and Ask Waves on (the portal assistant's own switch), as well as the gate. Read at call time. The office-hours step-in
-// (portal-messages-day-ai.js) asks the same question of its own gate.
-function enabled(gate = featureGates.portalMessagesNightAiLive) {
-  return Boolean(gate?.())
-    && Boolean(featureGates.portalMessagesLive?.())
+// Needs portal messages on and Ask Waves on (the portal assistant's own switch). Read at call time. The
+// office-hours step-in (portal-messages-day-ai.js) shares this check.
+function enabled() {
+  return Boolean(featureGates.portalMessagesLive?.())
     && Boolean(featureGates.portalChatSelfServeLive?.());
 }
 

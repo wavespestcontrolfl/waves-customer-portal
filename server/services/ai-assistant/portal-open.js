@@ -1,13 +1,10 @@
 'use strict';
 
 /**
- * GATE_PORTAL_CHAT_OPEN: the portal chat assistant answers more and files
- * quote and moving requests itself (owner 2026-11-01, after a replay of 38
- * real chats). Everything here is reached only when that gate is live; with
- * it off the prompt, the tools and the keyword pre-check are the ones
- * assistant.js and tools.js already had, byte for byte.
+ * Portal chat assistant capabilities: answers more and files quote and moving
+ * requests itself (owner 2026-11-01, after a replay of 38 real chats).
  *
- *  - withOpen(): the gated prompt segments, applied on top of whichever other
+ *  - withOpen(): the prompt segments, applied on top of whichever other
  *    portal prompt gates are live.
  *  - request_quote / request_move tool definitions and the quote writer.
  *  - the `say` sentence a hand-off may add, and the text helpers the single
@@ -105,8 +102,7 @@ function withOpenEscalateList(prompt) {
   return `${prompt.slice(0, from)}${OPEN_ESCALATE_LIST}${prompt.slice(to)}`;
 }
 
-// GATE_PORTAL_CHAT_OPEN on top of any portal prompt.
-// `cancelFlow`: GATE_CANCEL_FLOW_V2 is live (default true: the all-gates-live prompt).
+// GATE_CANCEL_FLOW_V2 is live by default (`cancelFlow: true`).
 function withOpen(prompt, { cancelFlow = true } = {}) {
   const sections = insertBefore(
     insertBefore(prompt, '- Hand the conversation to the Waves team (escalate)', OPEN_CAN_DO)
@@ -150,7 +146,7 @@ const SAY_PROPERTY = {
   type: 'string',
   description: 'Optional. One short sentence the fixed hand-off reply adds, saying what the team will do (for example: The team will turn our emails back on for you). Never say a visit is cancelled or moved, or promise a refund or credit: say the team will confirm it. No times, prices or promises beyond that.',
 };
-// The escalate tool with the optional `say` field (this gate only).
+// The escalate tool with the optional `say` field.
 function escalateToolWithSay(tool) {
   return {
     ...tool,

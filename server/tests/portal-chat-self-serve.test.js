@@ -235,17 +235,20 @@ describe('portal tools', () => {
   });
 });
 
-describe('reschedule asks reach the model on the portal only', () => {
-  test('the pill text no longer hard-escalates in portal chat; SMS and the other triggers are unchanged', () => {
+describe('legal words hand off pre-model on portal while SMS keeps all triggers', () => {
+  test('only legal words hard-escalate in portal chat; SMS and self-serve-off keep all triggers', () => {
     expect(assistant.checkEscalationTriggers('Reschedule my visit', 'portal_chat')).toBe(false);
+    expect(assistant.checkEscalationTriggers('I want to cancel', 'portal_chat')).toBe(false);
+    expect(assistant.checkEscalationTriggers('I want a refund', 'portal_chat')).toBe(false);
+    expect(assistant.checkEscalationTriggers('My lawyer will call', 'portal_chat')).toBe(true);
     expect(assistant.checkEscalationTriggers('Reschedule my visit', 'sms')).toBe(true);
-    expect(assistant.checkEscalationTriggers('I want to cancel', 'portal_chat')).toBe(true);
-    expect(assistant.checkEscalationTriggers('I want a refund', 'portal_chat')).toBe(true);
+    expect(assistant.checkEscalationTriggers('I want to cancel', 'sms')).toBe(true);
   });
 
   test('kill switch off restores the hard escalation', () => {
     process.env[ENV] = 'off';
     expect(assistant.checkEscalationTriggers('Reschedule my visit', 'portal_chat')).toBe(true);
+    expect(assistant.checkEscalationTriggers('I want to cancel', 'portal_chat')).toBe(true);
   });
 });
 
