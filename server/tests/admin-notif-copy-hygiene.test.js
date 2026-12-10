@@ -193,6 +193,13 @@ describe('automated gov bid portal and training webinar promo suppression for re
       subject: 'Advertisement Posted - RFP-99999',
       body_html: '<p>MyFloridaMarketPlace bid advertisement commodity code. Vendor registration violation notice.</p>',
     }, {})).toBe(false);
+
+    expect(regulatoryAlertSuppressionReason({
+      from_address: 'MFMP.NoReply@dms.myflorida.com',
+      subject: 'Advertisement Posted - RFP-99999',
+      body_html: '<p>MyFloridaMarketPlace Vendor Information Portal bid advertisement Commodity Code: 70111706.</p>',
+      has_attachments: false,
+    }, { is_urgent: true })).toBeNull();
   });
 
   test('suppresses DHS/GovDelivery free training webinar promos even with trademark license footer copy', () => {
@@ -208,71 +215,72 @@ describe('automated gov bid portal and training webinar promo suppression for re
   });
 
   test('preserves real DHS/E-Verify/agency compliance, TNC, inspection, license renewal, or attachment notices', () => {
-    expect(isGovTrainingWebinarPromo({
+    const basePromo = {
       from_address: 'E-Verify.USCIS@messages.dhs.gov',
-      subject: 'Register for FREE E-Verify webinar',
-      body_text: 'Tentative Nonconfirmation action required for case number 12345.',
+      from_name: 'E-Verify',
+      subject: "Reminder: There's Still Time to Register for FREE December E-Verify & Form I-9 Trainings!",
+      body_text: 'Grab your FREE spot in our upcoming webinar.',
+      has_attachments: false,
+    };
+    expect(isGovTrainingWebinarPromo(basePromo, {})).toBe(true);
+
+    expect(isGovTrainingWebinarPromo({
+      ...basePromo,
+      body_text: `${basePromo.body_text} Tentative Nonconfirmation action required for case number 12345.`,
     }, {})).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
-      from_address: 'E-Verify.USCIS@messages.dhs.gov',
-      subject: 'Register for FREE E-Verify webinar',
-      body_text: 'Notice of Inspection scheduled for next week.',
+      ...basePromo,
+      body_text: `${basePromo.body_text} Notice of Inspection scheduled for next week.`,
     }, {})).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
-      from_address: 'E-Verify.USCIS@messages.dhs.gov',
-      subject: 'Register for FREE E-Verify webinar',
-      body_text: 'Mandatory license renewal notice.',
+      ...basePromo,
+      body_text: `${basePromo.body_text} Mandatory license renewal notice.`,
     }, {})).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
+      ...basePromo,
       from_address: 'notices@public.govdelivery.com',
-      subject: 'Register for FREE training webinar',
-      body_text: 'Your annual filing is due Friday and tax compliance audit starts Monday.',
+      body_text: `${basePromo.body_text} Your annual filing is due Friday and tax compliance audit starts Monday.`,
     }, {})).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
+      ...basePromo,
       from_address: 'notices@public.govdelivery.com',
       subject: 'Register for required training',
       body_text: 'You must attend by Friday.',
     }, {})).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
+      ...basePromo,
       from_address: 'notices@public.govdelivery.com',
-      subject: 'Register for FREE training webinar',
-      body_text: 'You must attend by Friday.',
+      body_text: `${basePromo.body_text} You must attend by Friday.`,
     }, {})).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
-      from_address: 'E-Verify.USCIS@messages.dhs.gov',
-      subject: 'Register for FREE E-Verify webinar',
-      body_html: '<p>Action&nbsp;required for your employer account.</p>',
+      ...basePromo,
+      body_text: undefined,
+      body_html: '<p>Grab your FREE spot in our upcoming webinar. Action&nbsp;required for your employer account.</p>',
     }, {})).toBe(false);
 
-    expect(isGovTrainingWebinarPromo({
-      from_address: 'E-Verify.USCIS@messages.dhs.gov',
-      subject: 'Register for FREE E-Verify webinar',
-      body_text: 'Grab your free spot in our optional webinar.',
-    }, { is_urgent: true })).toBe(false);
+    expect(isGovTrainingWebinarPromo(basePromo, { is_urgent: true })).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
+      ...basePromo,
       from_address: 'notices@public.govdelivery.com',
       subject: 'Free training webinar',
-      body_text: 'Attendance is required by Friday.',
+      body_text: `${basePromo.body_text} Attendance is required by Friday.`,
     }, {})).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
-      from_address: 'E-Verify.USCIS@messages.dhs.gov',
-      subject: 'Register for FREE E-Verify webinar',
-      body_text: 'Join our webinar.',
+      ...basePromo,
       has_attachments: true,
     }, {})).toBe(false);
 
     expect(isGovTrainingWebinarPromo({
+      ...basePromo,
       from_address: 'licensing@fdacs.gov',
-      subject: 'Register for FREE training webinar',
-      body_text: 'Join our webinar.',
     }, {})).toBe(false);
   });
 

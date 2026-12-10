@@ -599,9 +599,12 @@ function isAutomatedGovBidPortalNotice(email, classification = {}) {
   return !REAL_REGULATORY_GUARD_RE.test(emailRegulatoryHaystack(e, classification, combinedBody));
 }
 
+function isUrgentClassification(classification) {
+  return Boolean(classification?.is_urgent === true || ['high', 'critical'].includes(classification?.urgency));
+}
+
 function isGovTrainingWebinarPromo(email, classification = {}) {
-  if (!email || email.has_attachments === true) return false;
-  if (classification.is_urgent === true || ['high', 'critical'].includes(classification.urgency)) return false;
+  if (!email || email.has_attachments === true || isUrgentClassification(classification)) return false;
   if (!domainMatches(domainFromAddress(email.from_address), GOV_TRAINING_PROMO_DOMAINS)) return false;
   if (!GOV_TRAINING_PROMO_SUBJECT_RE.test(String(email.subject || ''))) return false;
   const scrubbedBody = combinedEmailText(email).replace(EVERIFY_TRADEMARK_FOOTER_RE, ' ').trim();
@@ -611,6 +614,7 @@ function isGovTrainingWebinarPromo(email, classification = {}) {
 }
 
 function regulatoryAlertSuppressionReason(email, classification = {}) {
+  if (isUrgentClassification(classification)) return null;
   if (isMunicipalProcurementOutreach(email, classification)) return 'municipal procurement outreach';
   if (isAutomatedGovBidPortalNotice(email, classification)) return 'automated gov bid portal notice';
   if (isGovTrainingWebinarPromo(email, classification)) return 'gov training webinar promo';
