@@ -122,9 +122,9 @@ async function activeAutomationSuppressionFor(template, email, database = db) {
   return rows.find((row) => automationSuppressionMatches(template, row)) || null;
 }
 
-// Retry provenance (call-email-spelling-retry.js, GATE_CALL_BOUNCE_OTHER_SPELLING, owner 2026-11-05): an enrollment the
+// Retry provenance (call-email-spelling-retry.js, owner 2026-11-05): an enrollment the
 // webhook pointed at the other spelling of a bounced call-captured address carries metadata.spelling_retry_email. A send to that
-// address is allowed only while retrySendVerdict says so (gate on, claim still resending, the customer's primary email still
+// address is allowed only while retrySendVerdict says so (claim still resending, the customer's primary email still
 // the bounced address, the retry address not suppressed or owned by someone else). Any other answer sends nothing and ends
 // the retry through stopRetry, which releases the customer's provenance enrollments (cancel as a hard bounce would, or retarget
 // them to a hand-set primary email). Read only for enrollments with provenance: no cost for any other send.

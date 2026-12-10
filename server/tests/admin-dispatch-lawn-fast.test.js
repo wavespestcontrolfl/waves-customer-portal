@@ -619,12 +619,11 @@ describe('the sheet names its spot products after a refused place', () => {
   });
 });
 
-// POST lawn-fast/prepare-recommendations (GATE_LAWN_REC_PREPARE, report speed plan step 4): the sheet names its products
-// before the Complete tap. Regression these guard: a paid model call started with the gate off, or for another
-// technician's visit.
+// POST lawn-fast/prepare-recommendations (always on behind GATE_LAWN_FAST_COMPLETE; report speed plan step 4):
+// the sheet names its products before the Complete tap. Regression this guards: a request for another technician's visit.
 describe('POST lawn-fast/prepare-recommendations', () => {
   const PREPARE = '/:lawnFastServiceId/lawn-fast/prepare-recommendations';
-  const GATES = ['GATE_LAWN_FAST_COMPLETE', 'GATE_LAWN_REC_PREPARE'];
+  const GATES = ['GATE_LAWN_FAST_COMPLETE'];
   const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
   const ASSESSMENT = '00000000-0000-4000-8000-0000000000c3';
   const PRODUCT = '00000000-0000-4000-8000-0000000000a1';
@@ -647,7 +646,7 @@ describe('POST lawn-fast/prepare-recommendations', () => {
   });
 
   test.each([
-    ['GATE_LAWN_REC_PREPARE', undefined], ['GATE_LAWN_REC_PREPARE', 'false'], ['GATE_LAWN_REC_PREPARE', '1'], ['GATE_LAWN_FAST_COMPLETE', undefined],
+    ['GATE_LAWN_FAST_COMPLETE', undefined],
   ])('%s = %p answers 404 {enabled:false} and reads nothing', async (name, value) => {
     if (value === undefined) delete process.env[name]; else process.env[name] = value;
     const calls = [];

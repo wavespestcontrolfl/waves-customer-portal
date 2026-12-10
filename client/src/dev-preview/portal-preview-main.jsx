@@ -45,11 +45,10 @@ const PREVIEW_MESSAGES = [
   { id: 'msg-demo-3', from: 'waves', body: 'Tell us if you see ants inside and we will add a quick look at the next stop.', createdAt: hoursAgo(25) },
 ];
 
-// ── "Change how often we visit" (GATE_PEST_FREQUENCY_CHANGE) ───────────────
+// ── "Change how often we visit" ────────────────────────────────────────────
 // ?frequency=1 offers the change on the Plan tab's pest row (quarterly, both
 // choices); =monthly is the plan with no choice left; =unavailable refuses the
-// look, so the office path shows. Without the param the entry stays hidden,
-// as with the gate off.
+// look, so the office path shows. Without the param the entry stays hidden.
 const FREQUENCY_MODE = new URLSearchParams(window.location.search).get('frequency');
 const FREQUENCY_PLANS = {
   quarterly: { frequency: 'quarterly', visitsPerYear: 4, perVisit: 147, perYear: 588 },

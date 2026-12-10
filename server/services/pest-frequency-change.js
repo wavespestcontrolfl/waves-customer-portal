@@ -1,5 +1,5 @@
 /**
- * A customer changes how often we visit for pest control, in one touch (GATE_PEST_FREQUENCY_CHANGE, dark).
+ * A customer changes how often we visit for pest control, in one touch (always on).
  * Owner 2026-11-12, decision page "Frequency Change and Night Chat", answers A A:
  *   - price: the customer's own per-visit price along the pricing engine's frequency curve
  *     (PEST.frequencyDiscounts v2: every two months 0.88, monthly 0.78 of the quarterly price);
@@ -36,7 +36,6 @@ const { PEST } = require('./pricing-engine/constants');
 const { resolveBillingLane } = require('./billing-lane');
 const PlanRateLedger = require('./plan-rate-ledger');
 const { auditPestFrequencyChange } = require('./audit-log');
-const { pestFrequencyChangeAllowlist } = require('../config/feature-gates');
 
 // Each cadence's catalog service, and the one-touch choices from it (more visits only).
 const CATALOG_KEY = { quarterly: 'pest_general_quarterly', bimonthly: 'pest_general_bimonthly', monthly: 'pest_general_monthly' };
@@ -160,10 +159,7 @@ async function officePathReason(conn, customerId, visits) {
 
 // The customer's general pest plan as the button reads it, with its choices, or the reason it has none.
 // `conn` is db for a look, or the change's transaction once its locks are held.
-// PEST_FREQUENCY_CHANGE_CUSTOMER_ALLOWLIST only ever narrows the gate (the first production test).
 async function readPlan(conn, customerId) {
-  const allowlist = pestFrequencyChangeAllowlist();
-  if (allowlist && !allowlist.has(String(customerId).toLowerCase())) return { plan: null, reason: 'allowlist' };
   const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at')
     .first('id', 'first_name', 'last_name', 'active', 'billing_mode', 'waveguard_tier', 'monthly_rate', 'per_application_fee');
   if (!customer || customer.active === false) return { plan: null, reason: 'customer' };

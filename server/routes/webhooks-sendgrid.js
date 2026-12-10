@@ -217,7 +217,7 @@ router.post('/events', express.raw({ type: '*/*', limit: '1mb' }), async (req, r
 });
 
 /**
- * GATE_CALL_BOUNCE_OTHER_SPELLING (owner 2026-11-05), the route side of an automation hard bounce. True = the other-spelling
+ * Route side of an automation hard bounce (always on; owner 2026-11-05): True = the other-spelling
  * retry owns this bounce and nothing else is raised for it (no untracked alert, no transcript rescue, no read-back card):
  * the bounced step was re-queued to the call's other spelling, or that other spelling bounced too, in which case the
  * office gets the one existing bounced-contact alert for the address on file, and still no rescue or card.
@@ -232,16 +232,15 @@ function settleSpellingOutcome(spelling, ev) {
 }
 
 /**
- * GATE_CALL_BOUNCE_OTHER_SPELLING: is this event retry-critical, i.e. may it be the DELIVERY that commits an other-spelling retry?
- * Decided before the event's lookups and transaction, narrowly: the gate is on, the event is `delivered`, and the send it names is
+ * Is this event retry-critical, i.e. may it be the DELIVERY that commits an other-spelling retry?
+ * Decided before the event's lookups and transaction, narrowly: the event is `delivered`, and the send it names is
  * bound by `retry_send_id` to a claim still `resending` -- or this pre-check itself fails (we cannot rule it out). Then ANY failure of
  * the event (the message lookups, the event-ledger insert, the delivery update, the retry hook, the COMMIT) answers non-2xx so
- * SendGrid redelivers it; the redelivery is idempotent through the event ledger and the claim. Gate off, a non-delivered event, or a
- * send provably not bound: today's contract, unchanged. Never throws.
+ * SendGrid redelivers it; the redelivery is idempotent through the event ledger and the claim. A non-delivered event or a
+ * send provably not bound keeps today's contract unchanged. Never throws.
  */
 async function isRetryCriticalEvent(ev) {
   try {
-    if (!require('../config/feature-gates').callBounceOtherSpellingLive()) return false;
     if (String(ev?.event || '').toLowerCase() !== 'delivered') return false;
     const messageId = ev.sg_message_id ? String(ev.sg_message_id).split('.')[0] : null;
     if (!messageId) return false;
@@ -280,7 +279,7 @@ async function processAutomationEvent(ev, messageId, email, automationSend) {
 }
 
 /**
- * Fallback (GATE_CALL_BOUNCE_OTHER_SPELLING): a BOUND retry send carries its own row id as custom arg `automation_step_send_id`, so
+ * Fallback: a BOUND retry send carries its own row id as custom arg `automation_step_send_id`, so
  * an event that beats the runner's post-send message-id write still finds it. Trusted only for that send, to its own recipient,
  * while unbound or bound to this message id; the id is then saved so the runner's later write changes nothing. Null = not found.
  */
@@ -1227,8 +1226,8 @@ async function handleAutomationEvent(ev, sendRow, client = db) {
       // bad, just that we already knew. Cancelling on either was destructive
       // since enrollment.status='cancelled' is terminal.
       if (ev.type === 'bounce') {
-        // GATE_CALL_BOUNCE_OTHER_SPELLING (owner 2026-11-05): a call-captured address whose other spelling the call
-        // settled is retried once instead of cancelling; the caller then raises no alert, rescue or card.
+        // Call-captured address whose other spelling the call settled is retried once instead of cancelling (owner 2026-11-05);
+        // the caller then raises no alert, rescue or card.
         const spelling = await require('../services/call-email-spelling-retry').onAutomationHardBounce({ ev, sendRow }, client);
         if (spelling.retried) return spelling;
         await cancelActiveEnrollments({ email: ev.email, reason: 'hard_bounce' }, client);

@@ -23586,7 +23586,7 @@ async function registerExtensionReminders(conn, spawnedVisits, logContext) {
 // ---- Frequency change of an ongoing series --------------------------------
 //
 // A customer changes how often we visit (services/pest-frequency-change.js,
-// GATE_PEST_FREQUENCY_CHANGE; owner 2026-11-12). No writer could do this for
+// owner 2026-11-12). No writer could do this for
 // a plan whose first visit is long past: the Edit-appointment cadence rewrite
 // runs only from the series root and re-dates from the root's own date. This
 // one re-books the plan with the pieces that exist:

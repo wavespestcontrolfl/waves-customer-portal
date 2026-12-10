@@ -1,5 +1,5 @@
 /**
- * Automation path of the resend to the other spelling (owner 2026-11-05, GATE_CALL_BOUNCE_OTHER_SPELLING): the first email a
+ * Automation path of the resend to the other spelling (always on; owner 2026-11-05): the first email a
  * new lead gets goes out through automation-runner (automation_step_sends). On a true hard bounce of a call-captured
  * address whose other spelling the call settled, the webhook re-queues the bounced step to the other spelling instead of
  * cancelling, with no alert, no transcript rescue and no read-back card; a DELIVERED send to that address replaces the
@@ -58,7 +58,6 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
   let reverify;
   let NotificationService;
   let ctx;
-  const priorGate = process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
   const created = { customers: [], templates: [], leads: [] };
 
   // The retry drip is the template KEY `new_lead` (RETRY_TEMPLATE_KEYS), a newsletter-group template. The suite never writes the
@@ -104,8 +103,6 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
   });
 
   afterAll(async () => {
-    if (priorGate === undefined) delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
-    else process.env.GATE_CALL_BOUNCE_OTHER_SPELLING = priorGate;
     await cleanup();
     await db.destroy();
   });
@@ -195,20 +192,7 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
 
   beforeEach(() => {
     jest.clearAllMocks();
-    process.env.GATE_CALL_BOUNCE_OTHER_SPELLING = 'true';
     sendgrid.sendOne.mockImplementation(async () => ({ messageId: `retry-${randomUUID()}` }));
-  });
-
-  test('gate off: the bounce cancels the enrollment, alerts and runs the rescue exactly as before', async () => {
-    delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
-    ctx = await setup({ sent: 1 });
-    await webhook.handleEvent(bounce(ctx.send));
-    await flush();
-    expect(await enrollmentRow(ctx.enrollment.id)).toMatchObject({ status: 'cancelled', email: BOUNCED });
-    expect(await ledger(ctx.customerId)).toEqual([]);
-    expect(bounceRecovery.alertBouncedContactAddress).toHaveBeenCalledTimes(1);
-    // new_lead is a newsletter-group template: today's path never runs the contact-rewriting rescue for it.
-    expect(bounceRescue.rescueBouncedAddress).not.toHaveBeenCalled();
   });
 
   test('a settled other spelling: the enrollment is repointed and the same step is sent again once; no cancel, no alert, no rescue, no card', async () => {
@@ -304,18 +288,6 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
     await webhook.handleEvent({ event: 'delivered', email: OTHER, sg_event_id: `ev-${randomUUID()}`, sg_message_id: 'retry-delivered-2.filter0' });
     expect((await db('customers').where({ id: ctx.customerId }).first()).email).toBe('jonny.doe@example.com');
     expect((await ledger(ctx.customerId))[0]).toMatchObject({ status: 'skipped', reason: 'email_changed', retry_send_id: retrySend.id });
-  });
-
-  test('delivered with the gate off (kill switch): nothing is replaced', async () => {
-    ctx = await setup({ sent: 1 });
-    await webhook.handleEvent(bounce(ctx.send));
-    delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
-    await db('automation_step_sends').insert({
-      enrollment_id: ctx.enrollment.id, step_id: ctx.last.id, step_order: 1, email: OTHER, status: 'sent', sendgrid_message_id: 'retry-delivered-3',
-    });
-    await webhook.handleEvent({ event: 'delivered', email: OTHER, sg_event_id: `ev-${randomUUID()}`, sg_message_id: 'retry-delivered-3.filter0' });
-    expect((await db('customers').where({ id: ctx.customerId }).first()).email).toBe(BOUNCED);
-    expect((await ledger(ctx.customerId))[0]).toMatchObject({ status: 'resending' });
   });
 
   test('the other spelling bounces too: the enrollment is cancelled, the row fails, the one existing alert fires for the address on file, no rescue and no card', async () => {
@@ -420,72 +392,9 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
     expect((await ledger(ctx.customerId))[0]).toMatchObject({ status: 'skipped', reason: 'sequence_cursor_moved' });
   });
 
-  // ── Kill switch at the runner's send boundary (P1-A, pre-push audit) ─────────────────────────────────────────────────
+  // ── Serialized with the runner's prep-send lock (P1-B, pre-push audit) ───────────────────────────────────────────────
   const dueNow = (enrollmentId) => db('automation_enrollments').where({ id: enrollmentId }).update({ next_send_at: new Date(Date.now() - 1000) });
   const cancelReason = async (id) => (await enrollmentRow(id)).metadata.cancel_reason;
-
-  test('gate switched off after the rewind and before the next tick: the rewound enrollment sends nothing, is cancelled like a hard bounce, the claim is skipped', async () => {
-    ctx = await setup({ sent: 1 });
-    await webhook.handleEvent(bounce(ctx.send));
-    expect(await enrollmentRow(ctx.enrollment.id)).toMatchObject({ status: 'active', email: OTHER });
-    delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
-
-    await runner.sendStep(ctx.enrollment.id);
-
-    expect(sendgrid.sendOne).not.toHaveBeenCalled();
-    expect(await enrollmentRow(ctx.enrollment.id)).toMatchObject({ status: 'cancelled' });
-    expect(await cancelReason(ctx.enrollment.id)).toBe('hard_bounce');
-    expect((await ledger(ctx.customerId))[0]).toMatchObject({ status: 'skipped', reason: 'gate_off', retry_send_id: null }); // gate off: never bound
-    expect((await db('automation_step_sends').where({ enrollment_id: ctx.enrollment.id, email: OTHER }))[0]).toMatchObject({ status: 'blocked' });
-  });
-
-  test('gate switched off: a repointed sibling enrollment is stopped too (whichever is reached first ends both)', async () => {
-    ctx = await setup({ sent: 1 });
-    await webhook.handleEvent(bounce(ctx.send));
-    const sibling = await followingSibling();
-    expect(await enrollmentRow(sibling.enrollment.id)).toMatchObject({ status: 'active', email: OTHER });
-    delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
-
-    await runner.sendStep(sibling.enrollment.id);
-
-    expect(sendgrid.sendOne).not.toHaveBeenCalled();
-    for (const id of [sibling.enrollment.id, ctx.enrollment.id]) {
-      expect(await enrollmentRow(id)).toMatchObject({ status: 'cancelled' });
-      expect(await cancelReason(id)).toBe('hard_bounce');
-    }
-    expect((await ledger(ctx.customerId))[0]).toMatchObject({ status: 'skipped', reason: 'gate_off' });
-  });
-
-  test('gate off after a COMMIT: the enrollment kept the retry address (now the profile email), lost its provenance, and its next step goes out', async () => {
-    ctx = await setup({ sent: 1 });
-    await webhook.handleEvent(bounce(ctx.send));
-    await runner.sendStep(ctx.enrollment.id); // step 1 to the other spelling
-    await retrySendOf(ctx.enrollment.id, 'commit-clears-1');
-    await delivered('commit-clears-1');
-    expect((await ledger(ctx.customerId))[0].status).toBe('committed');
-    const after = await enrollmentRow(ctx.enrollment.id);
-    expect(after).toMatchObject({ status: 'active', email: OTHER });
-    expect(after.metadata.spelling_retry_email).toBeUndefined();
-    delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
-    await runner.sendStep(ctx.enrollment.id);
-    expect(sendgrid.sendOne).toHaveBeenLastCalledWith(expect.objectContaining({ to: OTHER, subject: 'Step 2' }));
-  });
-
-  test('gate switched off at the provider boundary itself (after the early check): nothing is sent, the retry ends', async () => {
-    ctx = await setup({ sent: 1 });
-    await webhook.handleEvent(bounce(ctx.send));
-    sendgrid.sendOne.mockImplementationOnce(async (args) => {
-      delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING; // flipped while the request was being prepared
-      await args.providerBoundaryCheck(); // the real sendOne awaits this immediately before the request and lets a throw escape
-      return { messageId: 'must-not-send' };
-    });
-    await runner.sendStep(ctx.enrollment.id);
-    expect(await enrollmentRow(ctx.enrollment.id)).toMatchObject({ status: 'cancelled' });
-    expect((await ledger(ctx.customerId))[0]).toMatchObject({ status: 'skipped', reason: 'gate_off' });
-    expect((await db('automation_step_sends').where({ enrollment_id: ctx.enrollment.id, email: OTHER }))[0]).toMatchObject({ status: 'blocked' });
-  });
-
-  // ── Serialized with the runner's prep-send lock (P1-B, pre-push audit) ───────────────────────────────────────────────
   const until = async (check, ms = 4000) => {
     const end = Date.now() + ms;
     while (!(await check())) {
@@ -916,16 +825,18 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
     return { release, done: holder };
   }
 
-  test('race, automation: a gate-off stop settling the claim while the delivery commit waits on the customer row cannot leave the email replaced and the claim skipped', async () => {
+  test('race, automation: a stop settling the claim while the delivery commit waits on the customer row cannot leave the email replaced and the claim skipped', async () => {
     ctx = await setup({ sent: 1 });
     await webhook.handleEvent(bounce(ctx.send));
     await runner.sendStep(ctx.enrollment.id);
     await retrySendOf(ctx.enrollment.id, 'race-1');
+    // Age the claim before the delivery locks it, so stopRetry would see a live 'stale' verdict if it won the lock first.
+    await db('call_email_spelling_retries').where({ customer_id: ctx.customerId }).update({ created_at: new Date(Date.now() - 80 * 3600 * 1000) });
     const holder = await holdCustomerRow(ctx.customerId);
 
     const commit = delivered('race-1'); // locks the claim row, then waits for the customer row
     await sleepMs(500);
-    const stop = require('../services/call-email-spelling-retry').stopRetry({ customerId: ctx.customerId, retryEmail: OTHER, reason: 'gate_off' });
+    const stop = require('../services/call-email-spelling-retry').stopRetry({ customerId: ctx.customerId, retryEmail: OTHER, reason: 'stale' });
     await sleepMs(400);
     holder.release();
     await Promise.all([holder.done, commit, stop]);
@@ -970,7 +881,7 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
     expect((await db('customers').where({ id: ctx.customerId }).first()).email).toBe(OTHER);
   });
 
-  test('a committed claim whose address IS the customer\'s current primary email never stops a send, even with a stale marker and the gate off', async () => {
+  test('a committed claim whose address IS the customer\'s current primary email never stops a send, even with a stale marker', async () => {
     ctx = await setup({ sent: 1 });
     await webhook.handleEvent(bounce(ctx.send));
     await runner.sendStep(ctx.enrollment.id);
@@ -979,7 +890,6 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
     await db('automation_enrollments').where({ id: ctx.enrollment.id }).update({
       metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ spelling_retry_email: OTHER })]), // a stale marker
     });
-    delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
     await runner.sendStep(ctx.enrollment.id);
     expect(sendgrid.sendOne).toHaveBeenLastCalledWith(expect.objectContaining({ to: OTHER, subject: 'Step 2' }));
     expect(await enrollmentRow(ctx.enrollment.id)).not.toMatchObject({ status: 'cancelled' });
@@ -1485,19 +1395,6 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
     expect((await ledger(ctx.customerId))[0].status).toBe('resending');
   });
 
-  test('gate off: a custom arg settles nothing', async () => {
-    await queuedRetry();
-    let status;
-    sendOneDuring(async (args) => {
-      delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
-      status = await post([argEvent(args.customArgs[SEND_ID_ARG], 'ev-gateoff-arg')]);
-    });
-    await runner.sendStep(ctx.enrollment.id);
-    expect(status).toBe(200);
-    expect((await ledger(ctx.customerId))[0].status).toBe('resending');
-    expect(await eventLedger('ev-gateoff-arg')).toEqual([]);
-  });
-
   // ── Ambiguous outcomes of the bound retry send stay settleable by the delivery webhook (round 14 P1) ────────────────────────
   // The request left (the provider boundary passed) and then failed: SendGrid may hold the message.
   const afterRequestLeft = (err) => sendgrid.sendOne.mockImplementationOnce(async (args) => {
@@ -1848,16 +1745,5 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
     afterRequestLeft(timeoutError());
     expect(await runner.sendStep(ctx.enrollment.id)).toMatchObject({ sent: false });
     expect(await enrollmentRow(ctx.enrollment.id)).toMatchObject({ status: 'failed' });
-  });
-
-  test('gate off: the same ledger-insert failure on a delivery of the bound retry send keeps today\'s 200', async () => {
-    await boundRetryDelivery('gateoff-1');
-    delete process.env.GATE_CALL_BOUNCE_OTHER_SPELLING;
-    const undo = await failStatementWhen('sendgrid_webhook_events', 'INSERT', "NEW.event_id = 'ev-gateoff-1'");
-    try {
-      expect(await post([deliveredEvent('gateoff-1', 'ev-gateoff-1')])).toBe(200);
-    } finally {
-      await undo();
-    }
   });
 });

@@ -1,6 +1,6 @@
 /**
  * settledOtherSpelling: the reader of what the call pipeline writes (ai_extraction.email_spelling_settled) for the drip-path
- * resend to the other spelling (GATE_CALL_BOUNCE_OTHER_SPELLING). Pure; the DB behavior is in call-email-spelling-retry-postgres.test.js.
+ * resend to the other spelling. Pure; the DB behavior is in call-email-spelling-retry-postgres.test.js.
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));

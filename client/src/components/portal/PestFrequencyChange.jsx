@@ -1,6 +1,5 @@
 // client/src/components/portal/PestFrequencyChange.jsx
-// "Change how often we visit" on My Plan (pest control visit frequency; the
-// server side is gated by GATE_PEST_FREQUENCY_CHANGE). The entry renders only
+// "Change how often we visit" on My Plan (pest control visit frequency). The entry renders only
 // when GET /api/pest-frequency answers { available: true }; any failure, a
 // missing route or any other body renders nothing and logs nothing.
 //

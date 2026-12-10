@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-// The lawn Fast Complete sheet names its products before the Complete tap (GATE_LAWN_REC_PREPARE, the context's
-// `recPrepare`; report speed plan step 4, owner 2026-11-19), so the server can run the completion's lawn recommendation
-// call early.
+// The lawn Fast Complete sheet names its products before the Complete tap (report speed plan step 4, owner 2026-11-19),
+// so the server can run the completion's lawn recommendation call early.
 // Behavior: once the sheet can be completed it posts the assessment and its product ids to
 // lawn-fast/prepare-recommendations, and posts again after the product list changes.
-// Regression these guard: a request (a paid model call on the server) with the key absent, before the assessment is
-// confirmed, or after the Complete tap; and a failed request that stops the sheet.
+// Regression these guard: a request (a paid model call on the server) before the assessment is confirmed, or after the
+// Complete tap; and a failed request that stops the sheet.
 // Gap in existing proof: no other suite reads this request. Synthetic data only.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -32,22 +31,21 @@ const SERVICE = {
   findingsType: null, routedCustomerId: 'cust-1', routedScheduledDate: '2026-10-04', routedPropertyId: 'prop-1', routedAddress: '123 Main St',
 };
 const planned = (productId, name) => ({ productId, name, applicationMethod: 'spot_treatment', amount: 2, amountUnit: 'fl_oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null });
-const context = (recPrepare) => ({
+const context = () => ({
   enabled: true, eligible: true, reason: null, visitType: 'recurring', findingsType: null, service: VISIT, visitDate: '2026-10-04', turfHeightCapture: false,
   plannedProducts: { source: 'plan', items: [planned(P_TALAK, 'Talak 7.9%'), planned(P_IRON, 'Iron Plus')] }, plannedProductsUnavailable: null,
   methods: [{ value: 'spot_treatment', label: 'Spot treatment', common: true, requiresSqft: false }],
   assessment: { exists: false, id: null, confirmed: false }, photoStatus: null, previousFrontPhoto: null, readFailures: [],
-  ...(recPrepare ? { recPrepare: true } : {}),
 });
 const SCORES = { turf_density: 80, weed_suppression: 70, color_health: 60, stress_damage: 50 };
 const ASSESSED = { id: 'assessment-1', confirmed_by_tech: false, ...SCORES };
 const REVIEW = { status: 'complete', findings: [{ finding_id: 'f-1', name: 'Dollarweed', confidence: 'high' }], photoQuality: [] };
 
 let requests;
-function makeRequest({ recPrepare = true, prepareFails = false } = {}) {
+function makeRequest({ prepareFails = false } = {}) {
   return vi.fn(async (path, options = {}) => {
     requests.push({ path, options, body: options.body ? JSON.parse(options.body) : null });
-    if (path.split('?')[0].endsWith('/lawn-fast/context')) return context(recPrepare);
+    if (path.split('?')[0].endsWith('/lawn-fast/context')) return context();
     if (path.endsWith('/lawn-fast/prepare-recommendations')) {
       if (prepareFails) throw Object.assign(new Error('Server error'), { status: 500 });
       return { enabled: true, started: true };
@@ -118,13 +116,6 @@ async function confirmAssessment() {
 }
 
 describe('the sheet names its products before the Complete tap', () => {
-  test('without the recPrepare key nothing is sent', async () => {
-    await openSheet(makeRequest({ recPrepare: false }));
-    await confirmAssessment();
-    await pastSettle();
-    expect(prepareCalls()).toEqual([]);
-  });
-
   test('nothing is sent before the assessment is confirmed; then the confirmed assessment and the product ids are sent once', async () => {
     await openSheet(makeRequest());
     await analyze();

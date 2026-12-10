@@ -5,16 +5,14 @@
  *   POST /api/pest-frequency/preview  → the outcome of one choice: prices, the visit kept, the dates booked
  *   POST /api/pest-frequency/confirm  → the change, for the outcome the customer was shown (`version`)
  *
- * DARK behind GATE_PEST_FREQUENCY_CHANGE, read at request time. Off, the card's read answers
- * { available: false } (the card never renders) and both writes answer 404. Rules, money and the
- * re-booking live in services/pest-frequency-change.js; a refusal there keeps the office path.
+ * Always on (owner 2026-11-12). Rules, money and the re-booking live in services/pest-frequency-change.js;
+ * when a plan does not qualify, GET answers { available: false } and POST answers 409 (the office path stays).
  */
 
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const { authenticate } = require('../middleware/auth');
-const { pestFrequencyChangeLive } = require('../config/feature-gates');
 const pestFrequency = require('../services/pest-frequency-change');
 
 router.use(authenticate);
@@ -48,14 +46,12 @@ function chosenFrequency(req, res) {
 
 router.get('/', async (req, res, next) => {
   try {
-    if (!pestFrequencyChangeLive()) return res.json({ available: false });
     return res.json(await pestFrequency.status(req.customerId));
   } catch (err) { return next(err); }
 });
 
 router.post('/preview', previewLimiter, async (req, res, next) => {
   try {
-    if (!pestFrequencyChangeLive()) return res.status(404).json({ error: 'Not available' });
     const frequency = chosenFrequency(req, res);
     if (!frequency) return undefined;
     return res.json(await pestFrequency.preview(req.customerId, frequency));
@@ -64,7 +60,6 @@ router.post('/preview', previewLimiter, async (req, res, next) => {
 
 router.post('/confirm', confirmLimiter, async (req, res, next) => {
   try {
-    if (!pestFrequencyChangeLive()) return res.status(404).json({ error: 'Not available' });
     const frequency = chosenFrequency(req, res);
     if (!frequency) return undefined;
     return res.json(await pestFrequency.confirm(req.customerId, frequency, {

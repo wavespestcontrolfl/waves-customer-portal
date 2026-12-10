@@ -1,7 +1,6 @@
 /**
- * Resend of the FIRST EMAIL A NEW LEAD GETS to the other spelling of a call-captured address (owner 2026-11-05,
- * GATE_CALL_BOUNCE_OTHER_SPELLING): "if first email fails, then second email tries; if email goes through, we replace the email
- * that worked into the customer profile". Drip path only (automation_step_sends, sent by automation-runner); tracked
+ * Resend of the FIRST EMAIL A NEW LEAD GETS to the other spelling of a call-captured address (always on; owner 2026-11-05):
+ * "if first email fails, then second email tries; if email goes through, we replace the email that worked into the customer profile". Drip path only (automation_step_sends, sent by automation-runner); tracked
  * email_messages bounces keep their existing path (domain corrector, alert, call-audio re-verify card). No read-back card and
  * no ACT email on this path.
  *
@@ -25,11 +24,10 @@
  * Safety: a positive link (the enrollment's customer is the source call's customer and holds the bounced address as primary
  * email), not the same Gmail inbox, no active suppression on the other spelling, not owned by another customer or lead, never
  * tried before for this customer + address, fail closed (any error before the first write returns "no retry" and the webhook
- * does what it does today). Gate off = today's behavior.
+ * does what it does today).
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { callBounceOtherSpellingLive } = require('../config/feature-gates');
 const { gmailCanonicalMailbox, sameGmailInbox } = require('../utils/email-equivalence');
 
 const TABLE = 'call_email_spelling_retries';
@@ -197,25 +195,23 @@ async function claimForSend({ sendId, customerId }, client = db) {
 
 /**
  * Bind the automation retry send to its claim, in the same transaction that creates the send row (sendStepLocked), only
- * while the claim is still `resending` and unbound, the gate is on, and the send is the rewound step itself: the claim's
+ * while the claim is still `resending` and unbound, and the send is the rewound step itself: the claim's
  * origin send belongs to THIS enrollment and THIS step. A sibling repointed without a resend, a later step, or any other
  * enrollment never binds ('not_origin'). One UPDATE, so exactly one send can win the bind. Returns 'bound', 'not_origin', or, for the
- * originating step whose bind failed, 'refused' / 'gate_off': that send must not be dispatched.
+ * originating step whose bind failed, 'refused': that send must not be dispatched.
  */
 async function bindAutomationRetrySend({ enrollment, step, sendId, recipient }, client = db) {
   const where = [enrollment.customer_id, norm(recipient), CHANNEL, enrollment.id, step.id];
-  if (gateLive()) {
-    // Unbound, or bound to a row that no longer exists (a deferred step deletes its queued row: nothing was sent).
-    const res = await client.raw(
-      `UPDATE ${TABLE} c SET retry_send_id = ?, updated_at = now()
-         FROM automation_step_sends o
-        WHERE c.customer_id = ? AND c.retry_email = ? AND c.channel = ? AND c.status = 'resending'
-          AND (c.retry_send_id IS NULL OR NOT EXISTS (SELECT 1 FROM automation_step_sends b WHERE b.id = c.retry_send_id))
-          AND o.id = c.origin_send_id AND o.enrollment_id = ? AND o.step_id = ?`,
-      [sendId, ...where],
-    );
-    if (res.rowCount === 1) return 'bound';
-  }
+  // Unbound, or bound to a row that no longer exists (a deferred step deletes its queued row: nothing was sent).
+  const res = await client.raw(
+    `UPDATE ${TABLE} c SET retry_send_id = ?, updated_at = now()
+       FROM automation_step_sends o
+      WHERE c.customer_id = ? AND c.retry_email = ? AND c.channel = ? AND c.status = 'resending'
+        AND (c.retry_send_id IS NULL OR NOT EXISTS (SELECT 1 FROM automation_step_sends b WHERE b.id = c.retry_send_id))
+        AND o.id = c.origin_send_id AND o.enrollment_id = ? AND o.step_id = ?`,
+    [sendId, ...where],
+  );
+  if (res.rowCount === 1) return 'bound';
   // Not bound. Is this the claim's originating retry step at all? A sibling or a later step legitimately never binds.
   const origin = await client.raw(
     `SELECT 1 FROM ${TABLE} c JOIN automation_step_sends o ON o.id = c.origin_send_id
@@ -225,19 +221,19 @@ async function bindAutomationRetrySend({ enrollment, step, sendId, recipient }, 
   if (origin.rows.length === 0) return 'not_origin';
   // The originating step but the bind failed (the claim is already bound to an earlier queued row that was never dispatched, e.g.
   // the process stopped after the bind committed). Fail closed: the caller must not dispatch it.
-  return gateLive() ? 'refused' : 'gate_off';
+  return 'refused';
 }
 
 /**
  * The BOUND retry send an event names by its custom arg, for an event whose X-Message-Id the runner has not saved yet. Trusted only
- * when ALL hold: the gate is live; the arg is a uuid; the send row exists and a claim is bound to it by `retry_send_id`; the event's
+ * when ALL hold: the arg is a uuid; the send row exists and a claim is bound to it by `retry_send_id`; the event's
  * recipient is the send row's recipient AND the claim's retry address (case-insensitive, an event with no recipient never
  * matches); and the row is unbound or already bound to THIS event's message id (a different saved id means another send).
  * `resendingOnly` also requires that claim to be `resending` (the retry-critical pre-check). A query, no write; null = not trusted.
  */
 async function findRetrySendByCustomArg({ ev, messageId, email, resendingOnly = false }, client = db) {
   const id = ev && ev[SEND_ID_ARG] ? String(ev[SEND_ID_ARG]) : '';
-  if (!gateLive() || !UUID_RE.test(id) || !messageId || !norm(email)) return null;
+  if (!UUID_RE.test(id) || !messageId || !norm(email)) return null;
   const q = client(`automation_step_sends as s`)
     .join(`${TABLE} as c`, 'c.retry_send_id', 's.id')
     .where('s.id', id)
@@ -294,11 +290,6 @@ function retryStepMarker(enrollment) {
   }
   const marker = meta && typeof meta === 'object' ? meta[RETRY_STEP_KEY] : null;
   return marker && typeof marker === 'object' ? marker : null;
-}
-
-/** GATE_CALL_BOUNCE_OTHER_SPELLING, read at call time: the one gate recheck every retry boundary goes through. */
-function gateLive() {
-  return callBounceOtherSpellingLive();
 }
 
 /**
@@ -379,7 +370,7 @@ async function retryAddressProblem(address, customerId, client) {
  * The verdict for a claim row and its customer, read on `client` (a locked claim inside a transaction, or a plain read).
  * null = the send goes. A committed claim whose address IS the customer's CURRENT primary email is a normal send, never
  * stopped (a delivery that commits while the runner already holds its enrollment must not cancel a recovered enrollment).
- * Otherwise the reason it must not go: the gate is off; the claim is no longer `resending` (a settled claim is never a pass);
+ * Otherwise the reason it must not go: the claim is no longer `resending` (a settled claim is never a pass);
  * the customer's primary email is no longer the bounced address (staff changed it); or the retry address is now suppressed or
  * belongs to someone else.
  */
@@ -387,7 +378,6 @@ async function verdictFor({ claim, customerId, retryEmail, enrollment = null }, 
   const address = norm(retryEmail);
   const customer = await liveCustomer(client, customerId).first('email');
   if (claim && claim.status === 'committed' && customer && norm(customer.email) === address) return null;
-  if (!gateLive()) return 'gate_off';
   if (!claim || claim.status !== 'resending') return 'claim_settled';
   if (isStale(claim)) return 'stale';
   // The enrollment about to send must itself be the allowlisted drip of the call's episode (only the retried enrollment carries provenance).
@@ -564,7 +554,6 @@ async function enrollmentCustomerId(sendRow, client) {
  * false } (today's behavior). Never throws: a failure before the first write returns "no retry".
  */
 async function onAutomationHardBounce({ ev, sendRow }, client = db) {
-  if (!callBounceOtherSpellingLive()) return NO_RETRY;
   const bounced = norm(ev?.email || sendRow?.email);
   if (!bounced || !sendRow?.enrollment_id || norm(sendRow.email) !== bounced) return NO_RETRY;
   // An EXISTING claim is being acted on here (failed, or found in flight): a database failure propagates, the event transaction
@@ -592,7 +581,7 @@ async function onAutomationHardBounce({ ev, sendRow }, client = db) {
  * bound retry send, is left to the webhook as before.
  */
 async function onAutomationDeadDomain({ ev, sendRow }, client = db) {
-  if (!gateLive() || !sendRow?.enrollment_id) return NO_RETRY;
+  if (!sendRow?.enrollment_id) return NO_RETRY;
   if (!require('./email-bounce-recovery').isNoMailServerEvent(ev)) return NO_RETRY;
   // Failing an existing claim: a database failure propagates (a blocked event is redelivered by the route), never swallowed.
   return (await settleRetryBounce({ sendRow, customerId: await enrollmentCustomerId(sendRow, client), reason: 'retry_address_no_mail_server' }, client)) || NO_RETRY;
@@ -602,7 +591,7 @@ async function onAutomationDeadDomain({ ev, sendRow }, client = db) {
  * A send DELIVERED. When it went to a retry address that is still `resending`, replace the customer email that held
  * the bounced address (only if it still does: a hand edit wins) through the canonical fanout with the narrowed review
  * scope, so an automated correction never settles a read-back card. Runs in the event transaction; an error rolls
- * the event back and SendGrid redelivers it. Gated like the start: unsetting the gate stops the commit too.
+ * the event back and SendGrid redelivers it.
  */
 async function onAutomationDelivered(args, client = db) {
   try {
@@ -618,7 +607,6 @@ async function onAutomationDelivered(args, client = db) {
 }
 
 async function commitDeliveredRetry({ sendRow }, client) {
-  if (!callBounceOtherSpellingLive()) return { committed: false }; // gate off = today's behavior (the kill switch stops the commit too)
   const address = norm(sendRow?.email);
   if (!address || !sendRow?.enrollment_id) return { committed: false };
   // Customer first, then the claim bound to THIS send: a delivery of any other send to this address settles nothing.
@@ -667,6 +655,6 @@ async function commitDeliveredRetry({ sendRow }, client) {
 }
 
 module.exports = {
-  onAutomationHardBounce, onAutomationDelivered, claimRetry, settleClaim, claimForSend, bindAutomationRetrySend, gateLive,
+  onAutomationHardBounce, onAutomationDelivered, claimRetry, settleClaim, claimForSend, bindAutomationRetrySend,
   findRetrySendByCustomArg, adoptRetrySendMessageId, handedOffRetrySend, SEND_ID_ARG, retrySendVerdict, stopRetry, abandonRetry, releaseRetryEnrollments, onAutomationDeadDomain, settledOtherSpelling, lockPrepSend, CLAIM_STALE_MS, CHANNEL, TABLE, RETRY_PROVENANCE_KEY, RETRY_STEP_KEY, RETRY_TEMPLATE_KEYS, inCallEpisode,
 };
