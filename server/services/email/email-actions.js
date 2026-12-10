@@ -543,7 +543,8 @@ const GOV_TRAINING_PROMO_DOMAINS = new Set(['messages.dhs.gov', 'public.govdeliv
 const GOV_TRAINING_PROMO_SUBJECT_RE = /\bregister\s+for\s+free\b[^.\n]{0,60}\b(?:trainings?|webinars?)\b|\bfree\b[^.\n]{0,40}\b(?:trainings?|webinars?)\b/i;
 // Exact E-Verify trademark footer copy that mentions "License Application" without being a regulatory notice.
 const EVERIFY_TRADEMARK_FOOTER_RE = /\*?\s*Apply\s+to\s+use\s+the\s+E-Verify\s+logo\.\s*Complete\s+and\s+submit\s+the\s+License\s+Application\s+for\s+the\s+Use\s+of\s+the\s+E-Verify\s+Trademark(?:\s*\[[^\]]*\])?/gi;
-const EVERIFY_EXTRA_COMPLIANCE_GUARD_RE = /\b(tentative\s+nonconfirmation|\btnc\b|final\s+nonconfirmation|notice\s+of\s+inspection|\bnoi\b|case\s+number|action\s+required|mandatory(?:\s+action)?|required\s+to\s+(?:attend|complete|register|respond|submit)|must\s+(?:attend|complete|register|respond|submit)|account\s+terminat\w*)\b/i;
+const EVERIFY_EXTRA_COMPLIANCE_GUARD_RE = /\b(tentative\s+nonconfirmation|\btnc\b|final\s+nonconfirmation|notice\s+of\s+inspection|\bnoi\b|case\s+number|action\s+required|mandatory|required|must\s+(?:attend|complete|register|respond|submit)|account\s+terminat\w*)\b/i;
+const GOV_TRAINING_PROMO_BODY_RE = /\b(?:grab\s+your\s+free\s+spot|free\s+(?:training|webinar|spot)|training\s+calendar|view\s+our\s+training|optional\s+(?:training|webinar)|register\s+today)\b/i;
 
 function decodeHtmlEntities(text) {
   return String(text || '')
@@ -593,12 +594,13 @@ function isAutomatedGovBidPortalNotice(email, classification = {}) {
 function isGovTrainingWebinarPromo(email, classification = {}) {
   const e = email || {};
   if (e.has_attachments === true) return false;
-  if (classification?.urgency === 'high' || classification?.urgency === 'critical') return false;
+  if (classification?.is_urgent === true || classification?.urgency === 'high' || classification?.urgency === 'critical') return false;
   if (!domainMatches(domainFromAddress(e.from_address), GOV_TRAINING_PROMO_DOMAINS)) return false;
   if (!GOV_TRAINING_PROMO_SUBJECT_RE.test(String(e.subject || ''))) return false;
   const combinedBody = combinedEmailText(e);
   if (!combinedBody) return false;
   const scrubbedBody = combinedBody.replace(EVERIFY_TRADEMARK_FOOTER_RE, ' ');
+  if (!GOV_TRAINING_PROMO_BODY_RE.test(scrubbedBody)) return false;
   const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
   const content = [e.subject, classification.summary].filter(Boolean).join(' ');
   const haystack = `${sender} ${content} ${scrubbedBody}`;
