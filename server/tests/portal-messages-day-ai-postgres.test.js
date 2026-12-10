@@ -74,8 +74,15 @@ maybeDescribe('portal messages: office-hours Waves AI step-in (live Postgres)', 
   }
 
   // A customer message in the thread, moved back in time to `at`: the message and the thread's stamps.
+  // Suppress NightAi during the seed POST so wall-clock night runs never claim the row before DayAi.
   async function written(c, body, at = WRITTEN) {
-    const sent = await PortalMessages.customerPost({ customer: c, body });
+    const nightSpy = jest.spyOn(NightAi, 'answerAfterHours').mockResolvedValue(null);
+    let sent;
+    try {
+      sent = await PortalMessages.customerPost({ customer: c, body });
+    } finally {
+      nightSpy.mockRestore();
+    }
     await db('messages').where({ id: sent.id }).update({ created_at: at });
     await db('conversations').where({ customer_id: c.id, channel: 'portal' }).update({ last_message_at: at, last_inbound_at: at });
     return sent;
