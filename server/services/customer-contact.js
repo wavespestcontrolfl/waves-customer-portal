@@ -456,7 +456,7 @@ function phoneKeyOf(value) {
 }
 
 // The on-location contact slot a phone key occupies on this customer row
-// (contact login, GATE_CONTACT_LOGIN): the FIRST slot whose phone matches,
+// (contact login): the FIRST slot whose phone matches,
 // never a slot whose phone is the account holder's own number (that person
 // signs in as the holder). Null when the key is not a contact here.
 // `slot` is 1-based (the column family), `role` the slot's sender label.
@@ -474,7 +474,7 @@ function findServiceContactSlotByPhoneKey(customer, phoneKey) {
   return null;
 }
 
-// Contact login (GATE_CONTACT_LOGIN): may the person at this slot phone sign
+// Contact login: may the person at this slot phone sign
 // in as a contact? Only a number the account holder put there and attested
 // to (service_contacts_consent_at) — the same boundary every text resolver
 // applies. A phone the call pipeline inferred and filed as unconsented
@@ -485,12 +485,12 @@ function findServiceContactSlotByPhoneKey(customer, phoneKey) {
 // that helper honors DISABLE_CONTACT_CONSENT_GATE=1, the SMS fan-out rollback
 // switch, which must not open the login to unstamped numbers (codex r6 P1).
 //
-// GATE_CONTACT_LOGIN_HOLDER_ONLY (security audit run 3, dark): the stamp alone
-// stops being enough. The call pipeline stamps a number from an unauthenticated
+// Holder-only contact login attestation: the account-level consent stamp alone
+// is never enough. The call pipeline stamps a number from an unauthenticated
 // caller's words ('call_pipeline_request'), and a recipient's own YES can lift
 // the unconsented hold while an older holder stamp stays, so neither the stamp
-// nor its source says the HOLDER approved THIS phone. With the gate on, a slot
-// may sign in only when the holder's own portal save listed that phone
+// nor its source says the HOLDER approved THIS phone. A slot may sign in only
+// when the holder's own portal save listed that phone
 // (service_preferences.login_attested_phone_keys, written only by
 // loginAttestedPrefs below). Texts are untouched.
 function parsedServicePrefs(customer = {}) {
@@ -546,7 +546,6 @@ function contactSlotMayLogIn(customer, phoneKey) {
   const key = phoneKeyOf(phoneKey);
   if (!customer || !key) return false;
   if (!customer.service_contacts_consent_at || unconsentedSlotPhoneKeys(customer).has(key)) return false;
-  if (!require('../config/feature-gates').contactLoginHolderOnlyLive()) return true;
   return loginAttestedPhoneKeys(customer).has(key);
 }
 

@@ -9818,8 +9818,8 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
     </div>
   );
 }
-// On-location contacts' OWN notification choices (contact login,
-// GATE_CONTACT_LOGIN): what each contact chose in the app, overlaid on the
+// On-location contacts' OWN notification choices (contact login):
+// what each contact chose in the app, overlaid on the
 // account's settings (a purpose the holder turned off reads "Off at account
 // level" and cannot be changed here — choices only narrow). Staff may turn
 // a contact's notice off or pick its delivery; turning texts ON is the
@@ -9894,9 +9894,6 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
       <div className="text-ui-caption ui-label text-ink-tertiary mb-1.5">On-location contacts&apos; own notification choices</div>
       {state.loading && <div className="text-ui-label text-ink-secondary">Loading…</div>}
       {state.error && <div className="text-ui-label text-alert-fg">{state.error}</div>}
-      {state.data && state.data.live === false && (
-        <div className="text-ui-label text-ink-secondary mb-1.5">Contact login is off, so these choices are stored but not applied to sends.</div>
-      )}
       {contacts.map((contact) => {
         const open = openSlot === contact.slot;
         return (

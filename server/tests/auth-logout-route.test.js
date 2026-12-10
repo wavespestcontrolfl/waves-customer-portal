@@ -110,7 +110,7 @@ describe('POST /auth/refresh', () => {
 
     expect(rotateRefreshSession).toHaveBeenCalledWith('old-refresh-token');
     // The rotated pair forwards the saved-property claim (GATE_APP_PROPERTY_SCOPE) — null when the family carries none.
-    // The contact-session claim (GATE_CONTACT_LOGIN) forwards the same way.
+    // The contact-session claim forwards the same way.
     expect(generateToken).toHaveBeenCalledWith('customer-1', 'account-1', 'family-1', { propertyId: null, contactKey: null });
   });
 

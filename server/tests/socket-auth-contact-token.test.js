@@ -1,4 +1,4 @@
-// Contact session (GATE_CONTACT_LOGIN, codex #6363 r8 security P2): a
+// Contact session (codex #6363 r8 security P2): a
 // contact's JWT carries the HOLDER's customerId. Socket.io's customer room
 // has no per-socket revalidation when the holder removes the contact, so a
 // contact token gets no live channel at all — rejected before any lookup.

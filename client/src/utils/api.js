@@ -707,7 +707,7 @@ export class ApiClient {
     return this.request('/notifications/property-preferences');
   }
 
-  // Contact session (GATE_CONTACT_LOGIN): the on-location contact's own choices.
+  // Contact session: the on-location contact's own choices.
   getContactNotificationPrefs() {
     return this.request('/notifications/contact-preferences');
   }

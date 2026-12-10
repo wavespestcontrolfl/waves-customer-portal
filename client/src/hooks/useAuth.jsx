@@ -7,7 +7,7 @@ import { endVisitCards } from '../native/visitCard';
 import { clearSavedHome, homeIdentityKey, readHomeSnapshot, refreshHomeSnapshotCustomer, snapshotEligible, writeHomeSnapshot } from '../lib/homeSnapshot';
 
 
-// Contact session (GATE_CONTACT_LOGIN): /auth/me names an on-location contact
+// Contact session: /auth/me names an on-location contact
 // signed in with their own number as actor.kind 'contact'. One reader for the
 // loader's effects and the context's `isContact`.
 export function isContactSession(customer) {
@@ -41,8 +41,7 @@ export function tokenCustomerId(token) {
   }
 }
 
-// Who the token acts as on that customer row (contact login,
-// GATE_CONTACT_LOGIN): the `contactKey` claim names an on-location contact's
+// Who the token acts as on that customer row (contact login): the `contactKey` claim names an on-location contact's
 // session, absent for the account holder's. A holder tab adopting a contact
 // token for the SAME row (or the reverse) is an identity change — the
 // holder's loaded customer and its surface must not stay rendered under the
@@ -789,7 +788,7 @@ export function AuthProvider({ children }) {
       customerSaved,
       error,
       isAuthenticated: !!customer,
-      // Contact session (GATE_CONTACT_LOGIN): an on-location contact signed
+      // Contact session: an on-location contact signed
       // in with their own number — the shell narrows to Visits + Documents.
       isContact: isContactSession(customer),
       sendCode,

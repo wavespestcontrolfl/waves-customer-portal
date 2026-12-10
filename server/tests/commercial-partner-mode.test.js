@@ -857,11 +857,8 @@ describe('Phase 3 Commercial Partner Mode', () => {
   });
 
   test('GET /reports/:token/data layers canManage strictly for owning holder/contact and keeps inspector & PDF read-only', async () => {
-    const prevContactGate = process.env.GATE_CONTACT_LOGIN;
     process.env.GATE_COMMERCIAL_REPORT_MODE = 'true';
-    process.env.GATE_CONTACT_LOGIN = 'true';
-    try {
-      const reportToken = '1a2b3c4d5e6f708192a3b4c5d6e7f809';
+    const reportToken = '1a2b3c4d5e6f708192a3b4c5d6e7f809';
       const inspectorToken = 'f'.repeat(64);
       const ownerCustomer = {
         id: 'cust-owner',
@@ -873,6 +870,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
         contact_role: 'general_manager',
         phone: '+19415550100',
         service_contacts_consent_at: '2026-10-01T00:00:00Z',
+        service_preferences: JSON.stringify({ login_attested_phone_keys: ['9415550200', '9415550300'] }),
         service_contact_name: 'Carlos Vega',
         service_contact_phone: '+19415550200',
         service_contact_role: 'facility_manager',
@@ -977,7 +975,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
         })).json();
         expect(sib.commercialPartner.capa.canManage).toBe(true);
 
-        // 5. Contact sessions (GATE_CONTACT_LOGIN, owner 2026-10-20 view-only) -> strictly read-only on GET
+        // 5. Contact sessions (owner 2026-10-20 view-only) -> strictly read-only on GET
         const contactJwt = generateToken(ownerCustomer.id, ownerCustomer.account_id, 'fam-live', { contactKey: '9415550200' });
         const contactRes = await (await fetch(`${baseUrl}/reports/${reportToken}/data`, {
           headers: { ...ipHdr, Authorization: `Bearer ${contactJwt}` },
@@ -1016,10 +1014,6 @@ describe('Phase 3 Commercial Partner Mode', () => {
         })).json();
         expect(pdfPayload.commercialPartner).toBeUndefined();
       });
-    } finally {
-      if (prevContactGate === undefined) delete process.env.GATE_CONTACT_LOGIN;
-      else process.env.GATE_CONTACT_LOGIN = prevContactGate;
-    }
   });
 
   test('POST /reports/:token/capa enforces auth, ownership, validation, lock order, derived materialization, double-click safety, undo, 409 lock, and rate limit', async () => {
@@ -1336,11 +1330,8 @@ describe('Phase 3 Commercial Partner Mode', () => {
   });
 
   test('CAPA enforces view-only contact 403 ACCOUNT_HOLDER_ONLY, technician-clear reconciliation, source drift 409, 12-item visible cap, and sorted lock order', async () => {
-    const prevContactGate = process.env.GATE_CONTACT_LOGIN;
     process.env.GATE_COMMERCIAL_REPORT_MODE = 'true';
-    process.env.GATE_CONTACT_LOGIN = 'true';
-    try {
-      const holder = {
+    const holder = {
         id: 'cust-scope',
         account_id: 'cust-scope',
         is_primary_profile: true,
@@ -1349,6 +1340,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
         last_name: 'One',
         phone: '+19415550111',
         service_contacts_consent_at: '2026-10-01T00:00:00Z',
+        service_preferences: JSON.stringify({ login_attested_phone_keys: ['9415550222'] }),
         service_contact_name: 'Carlos Vega',
         service_contact_phone: '+19415550222',
         service_contact_role: 'facility_manager',
@@ -1366,7 +1358,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
       });
 
       await withServer(async (baseUrl) => {
-        // Case 1: GATE_CONTACT_LOGIN sessions are view-only (owner 2026-10-20) -> GET canManage:false, POST 403 ACCOUNT_HOLDER_ONLY before service_records lookup
+        // Case 1: contact sessions are view-only (owner 2026-10-20) -> GET canManage:false, POST 403 ACCOUNT_HOLDER_ONLY before service_records lookup
         let srTouched = false;
         let activeFamily = { family_id: 'fam-scope' };
         db.mockImplementation((table) => {
@@ -1633,9 +1625,5 @@ describe('Phase 3 Commercial Partner Mode', () => {
         expect(capStore).toHaveLength(13);
         expect((await cap12Res.json()).capa.items).toHaveLength(12);
       });
-    } finally {
-      if (prevContactGate === undefined) delete process.env.GATE_CONTACT_LOGIN;
-      else process.env.GATE_CONTACT_LOGIN = prevContactGate;
-    }
   });
 });

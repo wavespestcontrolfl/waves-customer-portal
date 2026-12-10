@@ -599,7 +599,7 @@ async function redirectToStoredDocument(doc, res) {
   }
 }
 
-// Contact session (GATE_CONTACT_LOGIN): the report rule decides what the
+// Contact session: the report rule decides what the
 // contact's OWN session may read (services/contact-session-projection.js —
 // the same verdict GET /api/services applies).
 const {
@@ -878,7 +878,7 @@ function groupDocumentsByType(allDocs) {
   return grouped;
 }
 
-// GET /api/documents for a CONTACT session (GATE_CONTACT_LOGIN): the primary
+// GET /api/documents for a CONTACT session: the primary
 // property's completed visit reports only — no stored documents (agreements,
 // invoices), no inspection or compliance reports, and no project reports
 // either (those live only behind their public /report/project bearer, which

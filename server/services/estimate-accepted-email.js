@@ -300,8 +300,7 @@ async function resolveRecipient({ customerId, estimateId }) {
   let email = clean(own ? own.customer_email : customer?.email);
   // The estimate's own address under a linked row may be an on-location
   // contact's — any slot's: the occupant who requested it under the holder's
-  // record — and that contact's email master switch (contact login,
-  // GATE_CONTACT_LOGIN) governs this send like every other (codex #6363 r15
+  // record — and that contact's email master switch (contact login) governs this send like every other (codex #6363 r15
   // P2, r16 security P2: every slot, deny wins). A declined address is
   // dropped, and the account-primary step below applies as it would for an
   // empty estimate address (the row's own address is unusable here by

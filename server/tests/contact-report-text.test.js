@@ -534,7 +534,8 @@ describe('summarySmsRecipient: who gets the combined-stop summary text', () => {
   });
 
   test('account holder with no phone: the slot-1 contact rule is asked with the caller options', async () => {
-    const opts = { dbh: {} };
+    db.mockState.queue.service_contact_notification_prefs = [[]];
+    const opts = { dbh: db };
     expect((await summarySmsRecipient({ ...CUSTOMER, phone: null }, opts)).phone).toBe('(941) 555-0123');
     expect(resolveServiceContactSmsRecipient).toHaveBeenCalledWith({ ...CUSTOMER, phone: null }, opts);
   });

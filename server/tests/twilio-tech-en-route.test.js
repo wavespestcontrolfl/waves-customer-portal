@@ -158,6 +158,9 @@ describe("TwilioService.sendTechEnRoute", () => {
       firstQuery({ id: "cust-1", first_name: "Chris", phone: "+15551112222" }),
     ).mockReturnValueOnce(
       firstQuery({ tech_en_route: true, sms_enabled: true }),
+    ).mockReturnValueOnce(
+      // The contact's own choices (service_contact_notification_prefs): none stored.
+      { where: () => ({ select: async () => [] }) },
     );
 
     // Distinct on-location service contact whose stored name is a full name.

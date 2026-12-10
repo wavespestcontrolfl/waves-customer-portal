@@ -14,7 +14,7 @@ const { resolveFreshTechPosition } = require('../services/tracking-vehicle-locat
 const { computeStopsAhead } = require('../services/stops-ahead');
 const { listPortalServiceHistory } = require('../services/portal-service-history');
 const { completionSummarySentence } = require('../services/service-report/technician-report-copy');
-// Contact session (GATE_CONTACT_LOGIN): no public /track bearer, the
+// Contact session: no public /track bearer, the
 // holder's primary property's visits only (whatever GATE_APP_PROPERTY_SCOPE
 // says — codex #6363 r16 security P1), and the scope echo the contact app
 // expects.
@@ -552,7 +552,7 @@ router.get('/active', async (req, res, next) => {
           } catch { /* map is best-effort; the count renders without it */ }
         }
       }
-      // A contact session (GATE_CONTACT_LOGIN) gets the tracker without the
+      // A contact session gets the tracker without the
       // public /track bearer (services/contact-session-projection.js).
       return res.json({ tracker: req.contactSession ? withoutTrackBearers(formatted) : formatted, propertyScope: scopeEcho(req, scope) });
     }
@@ -630,7 +630,7 @@ router.get('/today', async (req, res, next) => {
           } catch { /* map is best-effort; the count renders without it */ }
         }
       }
-      // A contact session (GATE_CONTACT_LOGIN) gets the tracker without the
+      // A contact session gets the tracker without the
       // public /track bearer (services/contact-session-projection.js).
       return res.json({ tracker: req.contactSession ? withoutTrackBearers(formatted) : formatted, propertyScope: scopeEcho(req, scope) });
     }

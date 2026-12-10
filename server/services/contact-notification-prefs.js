@@ -1,6 +1,6 @@
 'use strict';
 
-// Per-contact notification choices (contact login, GATE_CONTACT_LOGIN):
+// Per-contact notification choices (contact login):
 // what an on-location contact chose for THEMSELVES in the app, stored in
 // service_contact_notification_prefs keyed by (customer, phone key).
 //
@@ -160,14 +160,6 @@ function contactPushPurpose(messageType) {
   return { allowed: true, column: CONTACT_PUSH_COLUMN[type] };
 }
 
-function contactPrefsLive() {
-  try {
-    return require('../config/feature-gates').contactLoginLive();
-  } catch {
-    return false;
-  }
-}
-
 function phoneKey(value) {
   return String(value || '').replace(/\D/g, '').slice(-10);
 }
@@ -217,11 +209,10 @@ async function getContactPrefRow(customerId, phone, { dbh = db, failClosed = fal
 
 // Send-path filter: drops service-contact-role recipients (customer-contact.js
 // isServiceContactRole) whose own row declines `column` on `channel`. Primary
-// / billing recipients pass through untouched. Fail CLOSED: with the gate on,
-// an unreadable table holds every service contact; on a transaction handle
+// / billing recipients pass through untouched. Fail CLOSED: an unreadable table holds every service contact; on a transaction handle
 // the error is rethrown (Postgres has already aborted that transaction).
 async function filterContactsByOwnPrefs(contacts = [], customerId = null, column = null, { channel = 'sms', dbh = db } = {}) {
-  if (!contactPrefsLive() || !contacts.length) return contacts;
+  if (!contacts.length) return contacts;
   const { isServiceContactRole } = require('./customer-contact');
   if (!contacts.some((c) => isServiceContactRole(c.role))) return contacts;
   let rows;
@@ -261,22 +252,24 @@ function declinedEmailsOf(slots, rows, column) {
 // The addresses (lower-cased) a contact declined for an appointment EMAIL
 // event, read now — the recipient resolution reads them through
 // declinedEmailSlotRoles below; the dispatch boundary re-reads per address
-// through contactAddressStillAllowed (codex #6363 r21 / r27 P2). Empty with
-// the gate off; throws on an unreadable table (the caller holds).
+// through contactAddressStillAllowed (codex #6363 r21 / r27 P2). Throws on an
+// unreadable table (the caller holds).
 async function declinedEmailAddresses(customer, eventType, { dbh = db } = {}) {
-  if (!contactPrefsLive() || !customer) return new Set();
+  if (!customer) return new Set();
   const { getServiceContactSlots } = require('./customer-contact');
+  const slots = getServiceContactSlots(customer);
+  if (!slots.some((s) => phoneKey(s.phone) && emailKey(s.email))) return new Set();
   const rows = await loadContactPrefRows(customer.id, { dbh });
-  return declinedEmailsOf(getServiceContactSlots(customer), rows, columnForEmailEvent(eventType));
+  return declinedEmailsOf(slots, rows, columnForEmailEvent(eventType));
 }
 
 // The slot roles (service_contact, service_contact_2, …) whose phone declined
 // an appointment EMAIL event (appointment-email.js resolveRecipients), plus
-// every slot sharing a declining slot's address. Empty with the gate off;
-// throws on an unreadable table (the caller holds).
+// every slot sharing a declining slot's address. Throws on an
+// unreadable table (the caller holds).
 async function declinedEmailSlotRoles(customer, eventType, { dbh = db } = {}) {
   const declined = new Set();
-  if (!contactPrefsLive() || !customer) return declined;
+  if (!customer) return declined;
   const slots = require('./customer-contact').getServiceContactSlots(customer);
   const declinedEmails = await declinedEmailAddresses(customer, eventType, { dbh });
   for (const slot of slots) {
@@ -310,7 +303,7 @@ function textPathsOpened(accountRow, existingRow, patch = {}) {
 // may travel without its phone — so the row is found through the slot's
 // phone, and an email-only slot (no phone, no row) passes through.
 async function filterReportEmailRecipientsByContactPrefs(recipients = [], customer = null, { dbh = db } = {}) {
-  if (!contactPrefsLive() || !customer || !recipients.length) return recipients;
+  if (!customer || !recipients.length) return recipients;
   const { isServiceContactRole, getServiceContactSlots } = require('./customer-contact');
   if (!recipients.some((r) => isServiceContactRole(r.role))) return recipients;
   let rows;
@@ -339,7 +332,7 @@ async function filterReportEmailRecipientsByContactPrefs(recipients = [], custom
 // `channel` through their own master switch? Review outreach (review-
 // request.js) resolves ONE recipient rather than a list, so it asks here
 // instead of filterContactsByOwnPrefs. Primary / billing recipients never
-// decline here; gate off = never. Fail CLOSED on an unreadable table: a
+// decline here. Fail CLOSED on an unreadable table: a
 // contact whose choices cannot be read is treated as declining.
 // `requireSlot` (the dispatch-boundary re-checks, codex #6363 r27 P2): the
 // contact was resolved when the send was prepared — the customer row is
@@ -370,7 +363,7 @@ function contactStillListed(customer, contact, channel) {
 
 // failClosed: a read error throws instead of holding the contact (a caller that must not act on a guess).
 async function contactDeclinesChannel(customerId, contact, channel = 'sms', { dbh = db, requireSlot = false, failClosed = false } = {}) {
-  if (!contactPrefsLive() || !contact || !contact.phone) return false;
+  if (!contact || !contact.phone) return false;
   if (!require('./customer-contact').isServiceContactRole(contact.role)) return false;
   if (requireSlot) {
     let customer;
@@ -402,7 +395,7 @@ async function contactDeclinesChannel(customerId, contact, channel = 'sms', { db
 // Throws on an unreadable row or table (the caller holds).
 async function contactAddressStillAllowed(customer, email, eventType, { dbh = db } = {}) {
   const address = emailKey(email);
-  if (!contactPrefsLive() || !customer || !address) return true;
+  if (!customer || !address) return true;
   const { getServiceContactSlots } = require('./customer-contact');
   const live = await dbh('customers').where({ id: customer.id }).first();
   if (!live) return false;
@@ -418,7 +411,7 @@ async function contactAddressStillAllowed(customer, email, eventType, { dbh = db
 // texts the ESTIMATE's own phone, which may be a contact's — the tenant who
 // requested it under the landlord's row — and dispatches outside the
 // recipient fan-out the other seams filter (codex #6363 r10 P2). The holder's
-// own number, a number in no slot, and the gate off never decline. Fail
+// own number and a number in no slot never decline. Fail
 // CLOSED on an unreadable row or table, as every other seam here.
 // `requireSlot` (the provider-boundary re-check in send-customer-message.js,
 // codex #6363 r25 P2): the leg was classified a service-contact text when the
@@ -426,7 +419,7 @@ async function contactAddressStillAllowed(customer, email, eventType, { dbh = db
 // customer row that is gone) is a FORMER contact and declines too.
 async function contactPhoneDeclinesText(customerId, phone, column = null, { dbh = db, requireSlot = false } = {}) {
   const key = phoneKey(phone);
-  if (!contactPrefsLive() || !customerId || !key) return false;
+  if (!customerId || !key) return false;
   let customer;
   try {
     customer = await dbh('customers').where({ id: customerId }).first();
@@ -446,12 +439,12 @@ async function contactPhoneDeclinesText(customerId, phone, column = null, { dbh 
 // phone (estimate-public.js accept flow; codex #6363 r35 P2): a slot
 // contact's number is 'service_contact_authorized', so the sender's provider
 // boundary re-reads that contact's choices at the handoff; the holder's own
-// number, a number in no slot, or the gate off is 'phone_matches_customer'.
+// number, or a number in no slot is 'phone_matches_customer'.
 // An unreadable row classifies as a contact — the boundary then re-asks (and
 // holds if that read fails too) instead of skipping the re-check.
 async function contactPhoneSmsTrust(customerId, phone, { dbh = db } = {}) {
   const key = phoneKey(phone);
-  if (!contactPrefsLive() || !customerId || !key) return 'phone_matches_customer';
+  if (!customerId || !key) return 'phone_matches_customer';
   let customer;
   try {
     customer = await dbh('customers').where({ id: customerId }).first();
@@ -469,10 +462,10 @@ async function contactPhoneSmsTrust(customerId, phone, { dbh = db } = {}) {
 // whose address the holder has since removed from every slot (or a customer
 // row that is gone) is a former contact and is held, and a kept address is
 // re-judged by the choices row of the slot that carries it today. Holder and
-// billing recipients always pass; gate off = pass-through. Throws on an
+// billing recipients always pass. Throws on an
 // unreadable customer row (the caller holds).
 async function reportEmailRecipientStillAllowed(customer, recipient, { dbh = db } = {}) {
-  if (!contactPrefsLive() || !customer || !recipient) return true;
+  if (!customer || !recipient) return true;
   const { isServiceContactRole, getServiceContactSlots, SERVICE_CONTACT_COLUMNS } = require('./customer-contact');
   if (!isServiceContactRole(recipient.role)) return true;
   const live = await dbh('customers').where({ id: customer.id }).first();
@@ -490,8 +483,8 @@ async function reportEmailRecipientStillAllowed(customer, recipient, { dbh = db 
 // back to the ESTIMATE's own address, which may be ANY slot's — the tenant
 // in slot 2 who requested it (codex #6363 r16 security P2) — so every slot
 // carrying the address is checked and deny wins; the matched slot's phone
-// keys the contact's row. The holder's own address, an address in no slot,
-// and the gate off never decline. Fail CLOSED on an unreadable row or table.
+// keys the contact's row. The holder's own address, and an address in no slot
+// never decline. Fail CLOSED on an unreadable row or table.
 // `requireSlot` (the project-email handoff for a recipient RESOLVED as a
 // service contact, codex #6363 r26 security P2): an address the holder has
 // since removed from every slot (or a customer row that is gone) is a former
@@ -499,7 +492,7 @@ async function reportEmailRecipientStillAllowed(customer, recipient, { dbh = db 
 async function contactEmailDeclines(customerId, email, { dbh = db, requireSlot = false } = {}) {
   const addr = (v) => String(v || '').trim().toLowerCase();
   const current = addr(email);
-  if (!contactPrefsLive() || !customerId || !current) return false;
+  if (!customerId || !current) return false;
   let customer;
   try {
     customer = await dbh('customers').where({ id: customerId }).first();
@@ -526,7 +519,7 @@ async function contactEmailDeclines(customerId, email, { dbh = db, requireSlot =
 // rather than offering a cadence the sender refuses.
 async function contactEmailOffPhoneKeys(customerIds = [], { dbh = db } = {}) {
   const byCustomer = new Map();
-  if (!contactPrefsLive() || !customerIds.length) return byCustomer;
+  if (!customerIds.length) return byCustomer;
   let found;
   try {
     found = await dbh(TABLE).whereIn('customer_id', customerIds).where({ email_enabled: false }).select('customer_id', 'phone_key');
@@ -550,7 +543,7 @@ async function contactEmailOffPhoneKeys(customerIds = [], { dbh = db } = {}) {
 // _claimInlineEmailDispatch) is the last fence before the provider and
 // re-applies every consent it read earlier as of that write — a contact who
 // turns their email off while the template resolves is not emailed. Adds
-// nothing with the gate off or for a recipient with no phone (the holder's
+// nothing for a recipient with no phone (the holder's
 // own address never carries a contact row).
 // `requireSlot` (codex #6363 r27 P2): the claim also requires, as of the
 // same write, that the contact's number still occupies a slot of the customer
@@ -561,7 +554,7 @@ async function contactEmailOffPhoneKeys(customerIds = [], { dbh = db } = {}) {
 const SLOT_PHONE_SQL = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(customers.${column}, ''), '[^0-9]', '', 'g'), 10) = ?`;
 function whereContactEmailAllowed(query, customerIdColumn, contact, { requireSlot = false } = {}) {
   const key = phoneKey(contact && contact.phone);
-  if (!contactPrefsLive() || !key) return query;
+  if (!key) return query;
   query.whereNotExists(function contactEmailConsent() {
     this.select(db.raw('1')).from(TABLE)
       .whereRaw(`${TABLE}.customer_id = ${customerIdColumn}`)
@@ -591,7 +584,7 @@ function whereContactEmailAllowed(query, customerIdColumn, contact, { requireSlo
 // email off, the mail goes to the account holder instead — or nowhere when
 // the holder has no address (codex #6363 r7 P1). Returns the address to use
 // (null = hold) and whether it moved. Holder / unmatched addresses pass
-// through; gate off = pass-through.
+// through.
 //
 // WHOSE address it is comes from the enqueue, not from matching: a send the
 // enqueue stamped as the slot-1 contact's (`recipientRole`, kept on the
@@ -606,7 +599,7 @@ function whereContactEmailAllowed(query, customerIdColumn, contact, { requireSlo
 // is somebody else's mail and passes through untouched (codex r10 P1).
 async function rerouteForContactEmailOptOut(customerId, email, { dbh = db, recipientRole = null } = {}) {
   const current = String(email || '').trim().toLowerCase();
-  if (!contactPrefsLive() || !customerId || !current) return { email: email || null, rerouted: false };
+  if (!customerId || !current) return { email: email || null, rerouted: false };
   // The lookup's failure propagates (codex #6363 r8 P1): the callers' own
   // error handling retries or holds the send; a swallowed error here would
   // mail a contact whose switch may be off.
@@ -704,7 +697,6 @@ module.exports = {
   effectiveContactPreferences,
   contactPrefPatchFromBody,
   contactPushPurpose,
-  contactPrefsLive,
   columnForEmailEvent,
   contactAllows,
   loadContactPrefRows,

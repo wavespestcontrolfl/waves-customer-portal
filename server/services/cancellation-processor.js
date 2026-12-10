@@ -851,7 +851,7 @@ async function disarmCustomerBillingFields(dbh, customerId, { preserveActive = f
     updated_at: new Date(),
   });
   // Deactivation or archival ends the row's on-location CONTACT app sessions
-  // (contact login, GATE_CONTACT_LOGIN): a kept token must not rotate again
+  // (contact login): a kept token must not rotate again
   // once the account is restored/reactivated (codex #6363 r12 P2, P2-E2).
   await require('../middleware/auth').revokeContactRefreshFamilies(dbh, customerId);
 }

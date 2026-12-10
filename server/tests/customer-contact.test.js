@@ -396,7 +396,7 @@ describe('customer contact recipient routing', () => {
   });
 });
 
-describe('contactSlotMayLogIn — GATE_CONTACT_LOGIN_HOLDER_ONLY', () => {
+describe('contactSlotMayLogIn — holder portal attestation required', () => {
   const { contactSlotMayLogIn, loginAttestedPrefs } = require('../services/customer-contact');
   const KEY = '5552220000';
   const withPrefs = (prefs, source = 'portal_account_holder') => ({
@@ -404,16 +404,7 @@ describe('contactSlotMayLogIn — GATE_CONTACT_LOGIN_HOLDER_ONLY', () => {
   });
   const listed = (keys) => JSON.stringify({ login_attested_phone_keys: keys });
 
-  afterEach(() => { delete process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY; });
-
-  test('gate off: the stamp alone authorizes login whatever wrote it (unchanged)', () => {
-    for (const source of ['call_pipeline_request', 'portal_account_holder', null]) {
-      expect(contactSlotMayLogIn(withPrefs(null, source), KEY)).toBe(true);
-    }
-  });
-
-  test('gate on: only a phone the holder\'s portal save listed authorizes login, whatever the stamp source', () => {
-    process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = 'true';
+  test('only a phone the holder\'s portal save listed authorizes login, whatever the stamp source', () => {
     expect(contactSlotMayLogIn(withPrefs(listed([KEY])), KEY)).toBe(true);
     expect(contactSlotMayLogIn(withPrefs({ login_attested_phone_keys: [KEY] }, 'call_pipeline_request'), KEY)).toBe(true);
     for (const source of ['call_pipeline_request', 'legacy_grandfathered_backfill', 'recipient_optin_confirmed', 'portal_account_holder', null]) {
@@ -422,14 +413,12 @@ describe('contactSlotMayLogIn — GATE_CONTACT_LOGIN_HOLDER_ONLY', () => {
     }
   });
 
-  test('gate on: an unstamped account or an unconsented slot phone is still refused', () => {
-    process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = 'true';
+  test('an unstamped account or an unconsented slot phone is still refused', () => {
     expect(contactSlotMayLogIn({ ...withPrefs(listed([KEY])), service_contacts_consent_at: null }, KEY)).toBe(false);
     expect(contactSlotMayLogIn(withPrefs(JSON.stringify({ login_attested_phone_keys: [KEY], unconsented_slot_phone_keys: [KEY] })), KEY)).toBe(false);
   });
 
-  test('a call-stamped contact still receives texts with the gate on (only login changes)', () => {
-    process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = 'true';
+  test('a call-stamped contact still receives texts (only login requires attestation)', () => {
     expect(getAppointmentContacts(withPrefs(null, 'call_pipeline_request'), { appointment_notify_primary: false })).toEqual([
       expect.objectContaining({ phone: '+15552220000', role: 'service_contact' }),
     ]);

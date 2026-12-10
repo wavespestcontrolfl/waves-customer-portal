@@ -1,6 +1,6 @@
 'use strict';
 
-// Contact login (GATE_CONTACT_LOGIN), codex #6363 r15 P2 + r16 security P2:
+// Contact login (codex #6363 r15 P2 + r16 security P2:
 // the accept onboarding email's fallback to the ESTIMATE's own address asks
 // whether that address is an on-location contact's who turned their email
 // off — any slot, deny wins (contact-notification-prefs contactEmailDeclines,

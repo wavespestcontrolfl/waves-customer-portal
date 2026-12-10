@@ -1,6 +1,6 @@
 'use strict';
 
-// Contact login (GATE_CONTACT_LOGIN): an on-location contact signs in with
+// Contact login: an on-location contact signs in with
 // their OWN number through the SMS code login and holds a CONTACT session on
 // the account holder's row — exactly the routes in CONTACT_SESSION_ROUTES
 // (403 ACCOUNT_HOLDER_ONLY elsewhere, never a 401 that reads as a dead
@@ -139,6 +139,7 @@ const HOLDER = {
   service_contact2_name: 'Terry Tenant', service_contact2_phone: TENANT_PHONE, service_contact2_email: null, service_contact2_role: 'tenant',
   service_contact3_name: null, service_contact3_phone: null, service_contact3_email: null, service_contact3_role: null,
   service_contacts_consent_at: '2026-07-23T00:00:00Z',
+  service_preferences: JSON.stringify({ login_attested_phone_keys: ['9415550202', '9415550303'] }),
 };
 
 // ── app: real /api/auth + stand-in routers ───────────────────────────────
@@ -186,9 +187,7 @@ beforeEach(() => {
   };
   installDb();
   TwilioService.sendVerificationCode.mockClear();
-  process.env.GATE_CONTACT_LOGIN = 'true';
 });
-afterEach(() => { delete process.env.GATE_CONTACT_LOGIN; delete process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY; });
 
 async function call(method, path, headers = {}, body) {
   const res = await fetch(`${baseUrl}${path}`, {
@@ -305,7 +304,7 @@ describe('contact login — who a number signs in as', () => {
   test('only a number the holder attested to logs in: an inferred, unconsented slot phone (or an unstamped account) is unknown (codex r4 security)', async () => {
     // The call pipeline filed this number without the holder's attestation
     // covering it (#5467): held out of texts until their own YES, and out of login.
-    tables.customers[0].service_preferences = JSON.stringify({ unconsented_slot_phone_keys: ['9415550202'] });
+    tables.customers[0].service_preferences = JSON.stringify({ unconsented_slot_phone_keys: ['9415550202'], login_attested_phone_keys: ['9415550303'] });
     await call('POST', '/api/auth/send-code', {}, { phone: CONTACT_PHONE });
     expect(TwilioService.sendVerificationCode).not.toHaveBeenCalled();
     expect((await login(CONTACT_PHONE)).status).toBe(401);
@@ -329,16 +328,16 @@ describe('contact login — who a number signs in as', () => {
   test('a live contact session ends when its number becomes unconsented (401), like a removed slot', async () => {
     const { body } = await login(CONTACT_PHONE);
     expect((await call('GET', '/api/auth/me', bearerOf(body.token))).status).toBe(200);
-    tables.customers[0].service_preferences = JSON.stringify({ unconsented_slot_phone_keys: ['9415550202'] });
+    tables.customers[0].service_preferences = JSON.stringify({ unconsented_slot_phone_keys: ['9415550202'], login_attested_phone_keys: ['9415550202', '9415550303'] });
     expect((await call('GET', '/api/auth/me', bearerOf(body.token))).status).toBe(401);
   });
 
-  // Security audit run 3 (GATE_CONTACT_LOGIN_HOLDER_ONLY): the call pipeline stamps a
+  // Security audit run 3: the call pipeline stamps a
   // number named by an unauthenticated caller (source 'call_pipeline_request'), and a
   // recipient's own YES can lift the unconsented hold while an older holder stamp
   // stays. Neither may open a contact sign-in; only a phone the holder's own portal
   // save listed (service_preferences.login_attested_phone_keys) does.
-  describe('GATE_CONTACT_LOGIN_HOLDER_ONLY', () => {
+  describe('holder portal attestation required', () => {
     const ATTESTED = JSON.stringify({ login_attested_phone_keys: ['9415550202', '9415550303'] });
     const callStamp = () => Object.assign(tables.customers[0], {
       service_contact2_name: null, service_contact2_phone: null,
@@ -348,17 +347,7 @@ describe('contact login — who a number signs in as', () => {
       service_preferences: null,
     });
 
-    test('gate off: a call-pipeline stamp still opens the login, exactly as before', async () => {
-      callStamp();
-      await call('POST', '/api/auth/send-code', {}, { phone: CONTACT_PHONE });
-      expect(TwilioService.sendVerificationCode).toHaveBeenCalledWith(CONTACT_PHONE);
-      const res = await login(CONTACT_PHONE);
-      expect(res.status).toBe(200);
-      expect(res.body.actor.kind).toBe('contact');
-    });
-
-    test('gate on: a call-pipeline stamp sends no code and mints no session', async () => {
-      process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = 'true';
+    test('a call-pipeline stamp sends no code and mints no session', async () => {
       callStamp();
       await call('POST', '/api/auth/send-code', {}, { phone: CONTACT_PHONE });
       expect(TwilioService.sendVerificationCode).not.toHaveBeenCalled();
@@ -367,8 +356,7 @@ describe('contact login — who a number signs in as', () => {
       expect((await login(HOLDER_PHONE)).status).toBe(200);
     });
 
-    test('gate on: a holder stamp kept while the call pipeline adds an inferred phone, then that person\'s YES lifts the hold: still no login', async () => {
-      process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = 'true';
+    test('a holder stamp kept while the call pipeline adds an inferred phone, then that person\'s YES lifts the hold: still no login', async () => {
       Object.assign(tables.customers[0], {
         service_contact3_name: 'Stranger', service_contact3_phone: '+19415550404',
         service_contacts_consent_source: 'portal_account_holder',
@@ -379,8 +367,7 @@ describe('contact login — who a number signs in as', () => {
       expect((await login(CONTACT_PHONE)).status).toBe(200);
     });
 
-    test('gate on: without a saved attestation list (or with a recipient YES / backfill stamp) nobody signs in', async () => {
-      process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = 'true';
+    test('without a saved attestation list (or with a recipient YES / backfill stamp) nobody signs in', async () => {
       for (const source of ['legacy_grandfathered_backfill', 'recipient_optin_confirmed', 'portal_account_holder', null]) {
         tables.customers[0].service_contacts_consent_source = source;
         tables.customers[0].service_preferences = null;
@@ -388,8 +375,7 @@ describe('contact login — who a number signs in as', () => {
       }
     });
 
-    test('gate on: a phone the holder\'s portal save listed still signs in, whatever source a later call stamp left', async () => {
-      process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = 'true';
+    test('a phone the holder\'s portal save listed still signs in, whatever source a later call stamp left', async () => {
       tables.customers[0].service_preferences = ATTESTED;
       for (const source of ['portal_account_holder', 'call_pipeline_request']) {
         tables.customers[0].service_contacts_consent_source = source;
@@ -399,8 +385,7 @@ describe('contact login — who a number signs in as', () => {
       }
     });
 
-    test('gate on: a listed phone on an unstamped account, or on the unconsented hold, is still refused', async () => {
-      process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = 'true';
+    test('a listed phone on an unstamped account, or on the unconsented hold, is still refused', async () => {
       tables.customers[0].service_preferences = JSON.stringify({ login_attested_phone_keys: ['9415550202'], unconsented_slot_phone_keys: ['9415550202'] });
       expect((await login(CONTACT_PHONE)).status).toBe(401);
       tables.customers[0].service_preferences = ATTESTED;
@@ -408,10 +393,9 @@ describe('contact login — who a number signs in as', () => {
       expect((await login(CONTACT_PHONE)).status).toBe(401);
     });
 
-    test('gate on: a live contact session ends at its next request once the phone leaves the holder\'s list (401)', async () => {
+    test('a live contact session ends at its next request once the phone leaves the holder\'s list (401)', async () => {
       tables.customers[0].service_preferences = ATTESTED;
       const { body } = await login(CONTACT_PHONE);
-      process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = 'true';
       expect((await call('GET', '/api/auth/me', bearerOf(body.token))).status).toBe(200);
       tables.customers[0].service_preferences = JSON.stringify({ login_attested_phone_keys: ['9415550303'] });
       expect((await call('GET', '/api/auth/me', bearerOf(body.token))).status).toBe(401);
@@ -451,13 +435,6 @@ describe('contact login — who a number signs in as', () => {
     }
   });
 
-  test('gate off: a contact number is unknown at send-code and refused at verify-code; the holder still logs in', async () => {
-    delete process.env.GATE_CONTACT_LOGIN;
-    await call('POST', '/api/auth/send-code', {}, { phone: CONTACT_PHONE });
-    expect(TwilioService.sendVerificationCode).not.toHaveBeenCalled();
-    expect((await login(CONTACT_PHONE)).status).toBe(401);
-    expect((await login(HOLDER_PHONE)).status).toBe(200);
-  });
 });
 
 describe('contact session — route allow-list', () => {
@@ -642,15 +619,6 @@ describe('contact session — lifecycle', () => {
     const me = await call('GET', '/api/auth/me', bearerOf(first.body.token));
     expect(me.status).toBe(200);
     expect(me.body.actor.slot).toBe(2);
-  });
-
-  test('gate off: an existing contact token is refused (401) and cannot refresh; a holder token is untouched', async () => {
-    const contact = await login(CONTACT_PHONE);
-    const holder = await login(HOLDER_PHONE);
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect((await call('GET', '/api/auth/me', bearerOf(contact.body.token))).status).toBe(401);
-    expect((await call('POST', '/api/auth/refresh', {}, { refreshToken: contact.body.refreshToken })).status).toBe(401);
-    expect((await call('GET', '/api/auth/me', bearerOf(holder.body.token))).status).toBe(200);
   });
 
   test('a contact on two rows lists both and can switch between them; a row that does not list them is refused', async () => {

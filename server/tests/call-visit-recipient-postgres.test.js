@@ -23,7 +23,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({
   sendCustomerMessage: jest.fn(),
 }));
 // A service contact's own text choices need the contact-login tables; pass through (the module reads the person's choices
-// row directly: getContactPrefRow + contactAllows, whatever GATE_CONTACT_LOGIN says), with a hook to force a decline.
+// row directly: getContactPrefRow + contactAllows), with a hook to force a decline.
 jest.mock('../services/contact-notification-prefs', () => {
   const actual = jest.requireActual('../services/contact-notification-prefs');
   return {
@@ -1410,8 +1410,7 @@ const extraction = (...entries) => ({ secondary_contacts: entries });
       }
     });
 
-    test('a decline SAVED in the choices table binds the link and the text with GATE_CONTACT_LOGIN off (the default)', async () => {
-      expect(process.env.GATE_CONTACT_LOGIN).toBeUndefined();
+    test('a decline SAVED in the choices table binds the link and the text', async () => {
       await db('scheduled_services').where({ id: visitId }).update({ track_token_expires_at: new Date(Date.now() + 86400000) });
       const [{ id }] = await rows();
       const token = await VisitRecipient.ensureTrackToken(id, customerId);
@@ -1751,27 +1750,17 @@ const extraction = (...entries) => ({ secondary_contacts: entries });
   });
 
   describe('durable tenant_at markers, lock-race safety, and Give app access', () => {
-    const loginGate = 'GATE_CONTACT_LOGIN';
-    const otherGate = 'GATE_CONTACT_LOGIN_HOLDER_ONLY';
     let savedVisitGate;
-    let savedLoginGate;
-    let savedHolderGate;
     let extraCustomerIds = [];
 
     beforeEach(() => {
       savedVisitGate = process.env[GATE];
-      savedLoginGate = process.env[loginGate];
-      savedHolderGate = process.env[otherGate];
       process.env[GATE] = 'true';
     });
 
     afterEach(async () => {
       if (savedVisitGate === undefined) delete process.env[GATE];
       else process.env[GATE] = savedVisitGate;
-      if (savedLoginGate === undefined) delete process.env[loginGate];
-      else process.env[loginGate] = savedLoginGate;
-      if (savedHolderGate === undefined) delete process.env[otherGate];
-      else process.env[otherGate] = savedHolderGate;
       if (extraCustomerIds.length) {
         await db('customers').whereIn('id', extraCustomerIds.splice(0)).del();
       }
@@ -1848,7 +1837,6 @@ const extraction = (...entries) => ({ secondary_contacts: entries });
       expect(byKey.get(phone(6).slice(-10))).toMatchObject({ listed_for_visits: false, role: 'tenant' });
 
       // listed_for_visits=false rows are hidden from listReminderContacts, materializeForVisit, and setReminderContactStopped
-      process.env[loginGate] = 'true';
       const listed = await VisitRecipient.listReminderContacts(customerId);
       expect(listed.map((r) => r.phone)).toEqual([phone(3)]);
       expect(listed[0].canGiveAppAccess).toBe(false);
@@ -1951,7 +1939,7 @@ const extraction = (...entries) => ({ secondary_contacts: entries });
         service_contact_phone: accessNum,
         service_contact2_name: 'Held Guest',
         service_contact2_phone: heldNum,
-        service_preferences: JSON.stringify({ unconsented_slot_phone_keys: [heldNum.slice(-10)] }),
+        service_preferences: JSON.stringify({ unconsented_slot_phone_keys: [heldNum.slice(-10)], login_attested_phone_keys: [accessNum.slice(-10)] }),
       });
 
       const baseRow = (p, extra = {}) => ({
@@ -1968,14 +1956,7 @@ const extraction = (...entries) => ({ secondary_contacts: entries });
         baseRow(accessNum, { role: 'spouse_partner' }),
       ]);
 
-      // Gate off -> both false
-      delete process.env[loginGate];
-      const whenOff = await VisitRecipient.listReminderContacts(customerId);
-      expect(whenOff.every((r) => r.hasAppAccess === false && r.canGiveAppAccess === false)).toBe(true);
-
-      // Gate on (holder-only off so consent stamp alone gives slot login)
-      process.env[loginGate] = 'true';
-      delete process.env[otherGate];
+      // Holder attestation listed accessNum in login_attested_phone_keys
       const list = await VisitRecipient.listReminderContacts(customerId);
       const byPhone = new Map(list.map((r) => [r.phone, r]));
       expect(byPhone.get(eligible)).toMatchObject({ inContacts: false, hasAppAccess: false, canGiveAppAccess: true });

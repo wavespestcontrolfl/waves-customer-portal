@@ -118,7 +118,7 @@ function cancelledReadRoute(req) {
   return routeListed(req, CANCELLED_READ_ROUTES);
 }
 
-// Contact login (GATE_CONTACT_LOGIN): an on-location contact signed in with
+// Contact login: an on-location contact signed in with
 // their own number holds a CONTACT session on the account holder's row. The
 // ONLY routes it may reach — every one a read the Visits / Documents tabs
 // render from, plus the contact's own notification choices and the activity
@@ -172,19 +172,11 @@ function contactSessionRoute(req) {
   return routeListed(req, CONTACT_SESSION_ROUTES);
 }
 
-function contactLoginLive() {
-  try {
-    return require('../config/feature-gates').contactLoginLive();
-  } catch {
-    return false;
-  }
-}
-
 // The contact slot a session claim names on this customer row, or null when
-// the claim no longer holds (gate off, contact removed or replaced, the
-// number now the holder's own). Pure apart from the gate read.
+// the claim no longer holds (contact removed or replaced, the
+// number now the holder's own).
 function contactSessionFor(customer, contactKey) {
-  if (!contactKey || !contactLoginLive()) return null;
+  if (!contactKey) return null;
   const { findServiceContactSlotByPhoneKey, contactSlotMayLogIn } = require('../services/customer-contact');
   // The holder's attestation covers this number (customer-contact.js
   // contactSlotMayLogIn): an inferred, still-unconsented slot phone is no
@@ -222,7 +214,7 @@ async function admitContactAccessToken(req, customer, decoded) {
 }
 
 // Admission of a CONTACT access token on this request. Fail closed on every
-// request: gate off, an inactive row (no cancelled allowance), or a number
+// request: an inactive row (no cancelled allowance), or a number
 // that no longer occupies a contact slot all end the session (401); a route
 // outside CONTACT_SESSION_ROUTES answers 403 so the client keeps the session
 // and simply never shows that surface. Returns { contact } or { status, body }.
@@ -273,7 +265,7 @@ async function insertRefreshRecord(
     token_hash: hashRefreshToken(refreshToken),
     parent_jti: parentJti,
     expires_at: expiresAt,
-    // The contact phone a CONTACT family was minted for (GATE_CONTACT_LOGIN):
+    // The contact phone a CONTACT family was minted for:
     // the holder's contact save revokes the families of phones it removed
     // (revokeRemovedContactRefreshSessions), so re-adding the number later
     // never revives a removed device's session (codex #6363 r6 P2).
@@ -361,7 +353,7 @@ async function createRefreshSession(customerId, accountId = null, { contactKey =
   });
 }
 
-// The first family of a CONTACT session (GATE_CONTACT_LOGIN). The slot check
+// The first family of a CONTACT session. The slot check
 // verify-code ran on its lookup is re-run on the customers row under its
 // lock, in the transaction that inserts the family: the holder's contact
 // save locks the same row before it revokes the removed phones' families,
@@ -378,18 +370,16 @@ async function createContactRefreshSession(customerId, accountId, contactKey) {
   });
 }
 
-// A CONTACT family (GATE_CONTACT_LOGIN) stays bound to the phone it was
-// minted for. It rotates only while the gate is on, the row is ACTIVE (no
+// A CONTACT family stays bound to the phone it was
+// minted for. It rotates only while the row is ACTIVE (no
 // cancelled allowance: a churned account's contacts have nothing to see) and
 // the number still occupies a contact slot; a profile switch is never a
 // contact's to make. The number gone from the row (or the row inactive) ends
 // the FAMILY, not just this exchange — a later re-add of the same phone must
-// not revive it (codex #6363 r6 P2); a gate flip only refuses, so sessions
-// survive it. Returns the refusal, or null when the rotation may proceed.
+// not revive it (codex #6363 r6 P2). Returns the refusal, or null when the rotation may proceed.
 async function contactRotationRefusal(trx, customer, decoded, options) {
   if (!decoded.contactKey) return null;
   const refused = { ok: false, code: 'INVALID_REFRESH_TOKEN' };
-  if (!contactLoginLive()) return refused;
   if (!customer || customer.active !== true || !contactSessionFor(customer, decoded.contactKey)) {
     if (decoded.familyId) {
       const now = new Date();
@@ -531,7 +521,7 @@ async function rotateRefreshSession(refreshToken, options = {}) {
     // read-only allowance (sessionCustomerAdmitted); every other inactive
     // row is rejected exactly as before.
     const customer = await rotationCustomerRead(trx, decoded, options);
-    // Contact session (GATE_CONTACT_LOGIN): may this contact family rotate?
+    // Contact session: may this contact family rotate?
     // Decided BEFORE the generic admission below, so an inactive row ends
     // the contact family (revoked here) instead of merely refusing this
     // exchange — a token kept through a deactivation must not rotate again
@@ -775,7 +765,7 @@ async function authenticateCore(req, res, next, { allowInactive = false, allowCa
       return res.status(401).json({ error: 'Invalid token account' });
     }
 
-    // Contact session (GATE_CONTACT_LOGIN) — see admitContactSession.
+    // Contact session — see admitContactSession.
     req.contactSession = null;
     if (decoded.contactKey) {
       const admission = await admitContactAccessToken(req, customer, decoded);
@@ -861,7 +851,7 @@ function generateToken(customerId, accountId = null, sessionId = null, { propert
       sessionId: sessionId || undefined,
       // Selected saved property (customer_properties.id) — absent = primary.
       propertyId: propertyId || undefined,
-      // Contact session (GATE_CONTACT_LOGIN): the last-10 phone key of the
+      // Contact session: the last-10 phone key of the
       // on-location contact this session belongs to — absent = the holder.
       contactKey: contactKey || undefined,
     },

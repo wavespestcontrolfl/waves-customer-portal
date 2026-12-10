@@ -23,7 +23,11 @@ function optinReader(rows, { isTransaction = false, error = null } = {}) {
     const q = {
       whereIn(col, ids) { calls.push({ table, col, ids }); return q; },
       whereNot(cond) { calls.push({ whereNot: cond }); return q; },
-      select() { return error ? Promise.reject(error) : Promise.resolve(rows); },
+      where() { return q; },
+      select() {
+        if (table === 'service_contact_notification_prefs') return Promise.resolve([]);
+        return error ? Promise.reject(error) : Promise.resolve(rows);
+      },
     };
     return q;
   });
@@ -120,18 +124,18 @@ describe('resolveServiceContactSmsRecipient', () => {
     expect((await resolveServiceContactSmsRecipient(CONTACT, { dbh })).phone).toBe('(941) 555-0123');
   });
 
-  test('gate off: the contact is the recipient and the table is not read', async () => {
+  test('opt-in gate off: the contact is the recipient and the opt-in table is not read', async () => {
     mockGateOn = false;
     const dbh = optinReader([{ customer_id: 'cust-1', phone_key: '9415550123' }]);
     expect((await resolveServiceContactSmsRecipient(CONTACT, { dbh })).phone).toBe('(941) 555-0123');
-    expect(dbh).not.toHaveBeenCalled();
+    expect(dbh.calls).toEqual([]);
   });
 
   test('no slot-1 phone: the account holder, with no read', async () => {
     const dbh = optinReader([]);
     const recipient = await resolveServiceContactSmsRecipient({ id: 'cust-1', first_name: 'Dana', phone: '+19415550100' }, { dbh });
     expect(recipient.phone).toBe('+19415550100');
-    expect(dbh).not.toHaveBeenCalled();
+    expect(dbh.calls).toEqual([]);
   });
 
   test('a lookup error holds the contact (fail closed)', async () => {

@@ -1,6 +1,6 @@
 'use strict';
 
-// GET /api/documents for a contact session (GATE_CONTACT_LOGIN), codex #6363
+// GET /api/documents for a contact session (codex #6363
 // r4 P1 + P2: every completed visit's report is listed (a holder's linked
 // stored copy does not hide it) and reached ONLY through the authenticated,
 // contact-safe PDF route — never the public /report or /api/reports bearers,

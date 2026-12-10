@@ -169,7 +169,7 @@ function tellDelivered(onDelivered, sub) {
   }
 }
 
-// Contact devices (contact login, GATE_CONTACT_LOGIN): push_subscriptions
+// Contact devices (contact login): push_subscriptions
 // rows stamped with contact_phone_key belong to an on-location contact's
 // phone. They are EXCLUDED from every customer push unless the purpose is
 // one a contact may receive (contact-notification-prefs.js
@@ -187,7 +187,7 @@ async function contactDevicesAllowed(subs, purpose, customerId, database = db) {
   const holderSubs = subs.filter((s) => !s.contact_phone_key);
   if (!contactSubs.length) return holderSubs;
   const ContactPrefs = require('./contact-notification-prefs');
-  if (!purpose.allowed || !ContactPrefs.contactPrefsLive()) return holderSubs;
+  if (!purpose.allowed) return holderSubs;
   const {
     findServiceContactSlotByPhoneKey, contactSlotMayLogIn, slotWithheldFromReports, withAccountPrimaryContact,
     getServiceContactSlots, phoneKeyOf,

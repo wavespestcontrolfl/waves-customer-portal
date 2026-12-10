@@ -2230,8 +2230,7 @@ async function repointPinSuggestions(trx, _table, _column, winnerId, loserId) {
 }
 
 // service_contact_notification_prefs: PK (customer_id, phone_key) — an
-// on-location contact's OWN notification choices (contact login,
-// GATE_CONTACT_LOGIN). Both duplicate profiles holding a row for the SAME
+// on-location contact's OWN notification choices (contact login). Both duplicate profiles holding a row for the SAME
 // phone is one person's choices recorded twice, so they fold MOST
 // RESTRICTIVELY — the table's posture everywhere (a choice only narrows;
 // notification_prefs folds with 'and' for the same reason): a purpose or
@@ -5508,7 +5507,7 @@ const REVERT_FINANCIAL_TABLES = new Set([
 // declined contact would start receiving texts after the split). Count-only
 // journal records for these tables REFUSE the undo exactly like the
 // financial set. Add future composite-PK consent tables here.
-// service_contact_notification_prefs (contact login, GATE_CONTACT_LOGIN) is the
+// service_contact_notification_prefs (contact login) is the
 // same shape: PK (customer_id, phone_key), and a missing row means "whatever
 // the account sends" — a contact's declined purpose would resume after a
 // split that skipped the row (codex #6363 r12 P1).

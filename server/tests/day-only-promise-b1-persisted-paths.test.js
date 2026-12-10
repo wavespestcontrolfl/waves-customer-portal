@@ -12,7 +12,9 @@ jest.mock('../models/db', () => {
     q.insert = jest.fn(async (row) => { inserts.push(row); return [{ id: 'audit-1' }]; });
     return q;
   };
-  const mockDb = jest.fn(() => chain());
+  const mockDb = jest.fn((table) => (table === 'service_contact_notification_prefs'
+    ? { where: () => ({ select: async () => [] }) }
+    : chain()));
   mockDb.raw = jest.fn((sql) => sql);
   mockDb._inserts = inserts;
   return mockDb;

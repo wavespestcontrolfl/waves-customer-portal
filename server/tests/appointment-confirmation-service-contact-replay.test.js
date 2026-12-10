@@ -79,6 +79,7 @@ let lastSmsLog = null;
 function wire({ svc = SVC, reminder = { cancelled: false, service_type: null, confirmation_sent: true }, dup = null, dupRejects = false, prefsRow, prefsFail = false, acct = ACCT, optin = { status: 'confirmed' }, optinRejects = false } = {}) {
   db.mockImplementation((table) => {
     if (table === 'customers') return chain(acct);
+    if (table === 'service_contact_notification_prefs') return { where: () => ({ select: async () => [] }) }; // no per-contact choices stored
     if (table === 'recipient_optin') return chain(optin, { rejects: optinRejects });
     if (table === 'scheduled_services') return chain(svc);
     if (table === 'notification_prefs') return chain(prefsRow, { rejects: prefsFail });

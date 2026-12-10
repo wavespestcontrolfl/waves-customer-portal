@@ -618,7 +618,7 @@ async function sendServiceReportV1Email(recordId, {
     // The account's role decides who may read the findings: retry, never guess.
     return { ok: false, transient: true, reason: 'account_role_unavailable', error: `Account role unavailable: ${err.message}` };
   }
-  // The contact's own choices (contact login, GATE_CONTACT_LOGIN) narrow the
+  // The contact's own choices (contact login) narrow the
   // slot emails further; an unreadable choices table is the same transient
   // non-decision as an unreadable prefs row (retry, never a terminal skip).
   let recipients;

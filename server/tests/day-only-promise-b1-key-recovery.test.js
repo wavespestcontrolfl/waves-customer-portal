@@ -94,6 +94,7 @@ describe('the keys a day-only email is sent under', () => {
       if (table === 'notification_prefs' || table === 'appointment_reminders') return { where: () => ({ first: async () => null }) };
       if (table === 'customer_interactions') return { insert: async () => [1] };
       if (table === 'scheduled_services') return { where: () => ({ first: async () => ({ scheduled_date: '2026-11-15', window_start: '09:00' }), leftJoin: () => ({ first: async () => ({ tech_name: 'Sam' }) }) }) };
+      if (table === 'service_contact_notification_prefs') return { where: () => ({ select: async () => [] }) };
       throw new Error(`unexpected db table ${table}`);
     });
   });

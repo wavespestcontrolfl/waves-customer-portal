@@ -4,7 +4,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/email-template-library', () => ({
   sendTemplate: jest.fn(async () => ({ sent: true, message: { provider_message_id: 'sg-1', sent_at: '2026-06-16T00:00:00.000Z' } })),
 }));
-// The contact's OWN email declines (contact login, GATE_CONTACT_LOGIN): empty
+// The contact's OWN email declines (contact login): empty
 // unless a test says otherwise.
 const mockDeclinedRoles = new Set();
 // …and the addresses re-read at the dispatch boundary (codex r21 / r27): an

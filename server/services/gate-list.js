@@ -44,7 +44,6 @@ const NON_FLIPPABLE_CORE_GATES = new Set([
   'STAFF_GOOGLE_SIGNIN',
   'TECH_LOGIN_PRIVACY',
   'TECH_STAFF_GUARDS',
-  'CONTACT_LOGIN_HOLDER_ONLY',
   'CRON_JOBS',
 ].map((suffix) => `GATE_${suffix}`));
 const CORE_GATE_REASON = 'Core security and runtime switches must be changed directly in Railway.';

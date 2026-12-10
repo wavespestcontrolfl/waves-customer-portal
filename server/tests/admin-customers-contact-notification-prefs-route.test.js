@@ -2,7 +2,7 @@
  * GET /api/admin/customers/:id/contact-notification-prefs and
  * PUT /api/admin/customers/:id/contact-notification-prefs/:slot — the
  * Customer 360 read-out and edit of an on-location contact's OWN
- * notification choices (contact login, GATE_CONTACT_LOGIN). Staff may
+ * notification choices (contact login). Staff may
  * narrow (turn a purpose off, pick a delivery) but never turn texts on for a
  * contact who has not agreed in the app, and never stamp the attestation.
  * Same harness as admin-customers-property-preferences-route.test.js.
@@ -84,7 +84,6 @@ const put = (slot, body) => run('put', '/:id/contact-notification-prefs/:slot', 
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.GATE_CONTACT_LOGIN = 'true';
   mockState.customer = {
     id: 'cust-1', phone: '+19415550101', is_primary_profile: true, account_id: 'cust-1', contact_role: null,
     service_contact_name: 'Sam Spouse', service_contact_phone: '+19415550202', service_contact_email: 'sam@example.com', service_contact_role: null,
@@ -97,14 +96,12 @@ beforeEach(() => {
   mockState.locked = [];
   mockState.onLock = null;
 });
-afterEach(() => { delete process.env.GATE_CONTACT_LOGIN; });
 
 describe('GET /:id/contact-notification-prefs', () => {
   test('lists every filled slot with effective choices, the holder\'s account-wide off, withheld reports and the opt-in state', async () => {
     mockState.contactRows = [{ customer_id: 'cust-1', phone_key: '9415550202', tech_en_route: false, en_route_channel: 'email', consent_attested_at: '2026-10-20T00:00:00Z' }];
     const res = await get();
     expect(res.status).toBe(200);
-    expect(res.body.live).toBe(true);
     expect(res.body.contacts).toHaveLength(2);
     const [sam, terry] = res.body.contacts;
     expect(sam).toMatchObject({ slot: 1, name: 'Sam Spouse', phone: '+19415550202', hasOwnChoices: true, emailAvailable: true, reportsWithheld: false, consentAttestedAt: '2026-10-20T00:00:00Z', smsOptin: 'none' });
@@ -112,13 +109,6 @@ describe('GET /:id/contact-notification-prefs', () => {
     expect(sam.accountOff.serviceReminder72h).toBe(true);
     expect(terry).toMatchObject({ slot: 2, hasOwnChoices: false, emailAvailable: false, reportsWithheld: true, contactRole: 'tenant', smsOptin: 'pending', consentAttestedAt: null });
     expect(terry.preferences.enRouteChannel).toBe('both');
-  });
-
-  test('gate off: the rows are still shown, flagged as not applied', async () => {
-    delete process.env.GATE_CONTACT_LOGIN;
-    const res = await get();
-    expect(res.body.live).toBe(false);
-    expect(res.body.contacts).toHaveLength(2);
   });
 
   test('unknown customer is a 404', async () => {

@@ -158,7 +158,7 @@ function resolveProjectEmailRecipient(customer = {}, { applyReportRule = false }
 }
 
 // The recipient a SEND uses: the rule above, then the slot-1 contact's own
-// email master switch (contact login, GATE_CONTACT_LOGIN —
+// email master switch (contact login —
 // contact-notification-prefs.js): a contact who turned their email off is
 // skipped for the account holder, prep guides and invoice-bearing reports
 // alike (codex #6363 r6 P1). Fail closed on an unreadable table (the holder

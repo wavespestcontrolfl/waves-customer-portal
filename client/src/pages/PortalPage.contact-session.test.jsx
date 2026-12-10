@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Contact session (GATE_CONTACT_LOGIN): /auth/me reports actor.kind
+// Contact session: /auth/me reports actor.kind
 // 'contact' for an on-location contact signed in with their own number. The
 // Visits tab keeps the schedule READ but renders no Confirm / Reschedule /
 // Request control (owner 2026-10-20: view only), never reads the holder's

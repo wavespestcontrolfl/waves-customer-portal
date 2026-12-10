@@ -68,7 +68,7 @@ beforeEach(() => {
   customerPhone = input.to;
   db.mockImplementation((table) => {
     const q = {
-      where: jest.fn(() => q), whereIn: jest.fn(() => q),
+      where: jest.fn(() => q), whereIn: jest.fn(() => q), select: jest.fn(async () => []), // no per-contact choices stored
       first: jest.fn(async () => {
         if (table === 'customers') return { id: customerId, account_id: customerId, phone: customerPhone, is_primary_profile: true };
         if (table === 'notification_prefs') {

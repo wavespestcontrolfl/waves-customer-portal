@@ -1,12 +1,11 @@
 'use strict';
 
-// Per-contact notification choices (contact login, GATE_CONTACT_LOGIN):
+// Per-contact notification choices (contact login):
 // services/contact-notification-prefs.js. The one rule every sender seam
 // applies after the opt-in filter: a contact's stored choice only NARROWS —
 // it holds that contact's text or email for a purpose they declined, never
 // adds a recipient, and never touches the primary / billing recipients.
-// Fail closed on an unreadable table; a missing table is the absent state;
-// gate off = pass-through.
+// Fail closed on an unreadable table; a missing table is the absent state.
 
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -57,9 +56,7 @@ beforeEach(() => {
   savepoints = 0;
   devices = [];
   db.mockImplementation((table) => builder(table));
-  process.env.GATE_CONTACT_LOGIN = 'true';
 });
-afterEach(() => { delete process.env.GATE_CONTACT_LOGIN; });
 
 describe('contactAllows (pure)', () => {
   test('no row = allowed; an explicit false on the purpose holds it', () => {
@@ -135,13 +132,6 @@ describe('filterContactsByOwnPrefs (send-path seam)', () => {
     expect(await ContactPrefs.filterContactsByOwnPrefs([], 'cust-1', 'tech_en_route')).toEqual([]);
   });
 
-  test('gate off: pass-through, the table is not even read', async () => {
-    delete process.env.GATE_CONTACT_LOGIN;
-    rows = [{ customer_id: 'cust-1', phone_key: '9415550202', tech_en_route: false }];
-    db.mockImplementation(() => { throw new Error('must not read'); });
-    expect(await ContactPrefs.filterContactsByOwnPrefs([SAM, PRIMARY], 'cust-1', 'tech_en_route')).toEqual([SAM, PRIMARY]);
-  });
-
   test('fails CLOSED: an unreadable table holds every service contact and keeps the holder', async () => {
     failWith = new Error('connection reset');
     const kept = await ContactPrefs.filterContactsByOwnPrefs([SAM, TERRY, PRIMARY], 'cust-1', 'tech_en_route');
@@ -214,6 +204,14 @@ describe('declinedEmailSlotRoles (appointment email)', () => {
     const declined = await ContactPrefs.declinedEmailSlotRoles(customer, 'appointment.confirmation');
     expect([...declined].sort()).toEqual(['service_contact_2', 'service_contact_3']);
   });
+
+  test('skips the preference table query when no slot has both a phone key and an email address (so a DB failure cannot block the holder)', async () => {
+    failWith = new Error('timeout');
+    const phoneOnlySlots = { ...CUSTOMER, service_contact_email: '', service_contact2_email: null };
+    const emailOnlySlots = { ...CUSTOMER, service_contact_phone: null, service_contact2_phone: '' };
+    expect([...await ContactPrefs.declinedEmailSlotRoles(phoneOnlySlots, 'appointment.confirmation')]).toEqual([]);
+    expect([...await ContactPrefs.declinedEmailSlotRoles(emailOnlySlots, 'appointment.confirmation')]).toEqual([]);
+  });
 });
 
 describe('contactDeclinesChannel (single-recipient resolvers: review outreach)', () => {
@@ -226,11 +224,8 @@ describe('contactDeclinesChannel (single-recipient resolvers: review outreach)',
     expect(await ContactPrefs.contactDeclinesChannel('cust-1', null, 'sms')).toBe(false);
   });
 
-  test('gate off never declines; an unreadable table declines (fail closed) except on a transaction, which rethrows', async () => {
+  test('an unreadable table declines (fail closed) except on a transaction, which rethrows', async () => {
     rows = [{ customer_id: 'cust-1', phone_key: '9415550202', sms_enabled: false }];
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(await ContactPrefs.contactDeclinesChannel('cust-1', SAM, 'sms')).toBe(false);
-    process.env.GATE_CONTACT_LOGIN = 'true';
     failWith = new Error('boom');
     expect(await ContactPrefs.contactDeclinesChannel('cust-1', SAM, 'sms')).toBe(true);
     const trx = Object.assign(() => builder(), { isTransaction: true });
@@ -284,9 +279,6 @@ describe('contactDeclinesChannel (single-recipient resolvers: review outreach)',
     expect(await ContactPrefs.contactDeclinesChannel('cust-1', SAM, 'email', opts)).toBe(true);
     const trx = Object.assign((table) => db(table), { isTransaction: true });
     await expect(ContactPrefs.contactDeclinesChannel('cust-1', SAM, 'email', { ...opts, dbh: trx })).rejects.toThrow('timeout');
-    failWith = null;
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(await ContactPrefs.contactDeclinesChannel('cust-1', { phone: '+19415559999', role: 'service_contact' }, 'email', opts)).toBe(false);
   });
 });
 
@@ -312,14 +304,11 @@ describe('contactAddressStillAllowed (appointment email, as of the provider hand
     expect(await ContactPrefs.contactAddressStillAllowed(CUSTOMER, 'sam@example.com', 'appointment.confirmation')).toBe(false);
   });
 
-  test('an unreadable row throws (the sender holds); the gate off and an empty address pass', async () => {
+  test('an unreadable row throws (the sender holds); an empty address passes', async () => {
     failWith = new Error('timeout');
     await expect(ContactPrefs.contactAddressStillAllowed(CUSTOMER, 'sam@example.com', 'appointment.confirmation')).rejects.toThrow('timeout');
     failWith = null;
     expect(await ContactPrefs.contactAddressStillAllowed(CUSTOMER, '', 'appointment.confirmation')).toBe(true);
-    live = null;
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(await ContactPrefs.contactAddressStillAllowed(CUSTOMER, 'sam@example.com', 'appointment.confirmation')).toBe(true);
   });
 });
 
@@ -369,15 +358,12 @@ describe('rerouteForContactEmailOptOut (deferred sends: automation steps, queued
     expect(await ContactPrefs.rerouteForContactEmailOptOut('cust-1', 'sam@example.com')).toEqual({ email: 'sam@example.com', rerouted: false });
   });
 
-  test('passes through: the holder\'s own address, another slot\'s address, a contact with email on, and the gate off', async () => {
+  test('passes through: the holder\'s own address, another slot\'s address, and a contact with email on', async () => {
     rows = [{ customer_id: 'cust-1', phone_key: '9415550202', email_enabled: false }];
     wireCustomer(CUSTOMER);
     expect(await ContactPrefs.rerouteForContactEmailOptOut('cust-1', 'pat@example.com')).toEqual({ email: 'pat@example.com', rerouted: false });
     expect(await ContactPrefs.rerouteForContactEmailOptOut('cust-1', 'terry@example.com')).toEqual({ email: 'terry@example.com', rerouted: false });
     rows = [];
-    expect(await ContactPrefs.rerouteForContactEmailOptOut('cust-1', 'sam@example.com')).toEqual({ email: 'sam@example.com', rerouted: false });
-    rows = [{ customer_id: 'cust-1', phone_key: '9415550202', email_enabled: false }];
-    delete process.env.GATE_CONTACT_LOGIN;
     expect(await ContactPrefs.rerouteForContactEmailOptOut('cust-1', 'sam@example.com')).toEqual({ email: 'sam@example.com', rerouted: false });
   });
 });
@@ -403,14 +389,11 @@ describe('contactPhoneDeclinesText (single-number texts addressed to the estimat
     expect(await ContactPrefs.contactPhoneDeclinesText(null, '+19415550202', null)).toBe(false);
   });
 
-  test('fails closed on an unreadable row; the gate off never declines', async () => {
+  test('fails closed on an unreadable row', async () => {
     rows = [];
     failWith = new Error('timeout');
     expect(await ContactPrefs.contactPhoneDeclinesText('cust-1', '+19415550202', null)).toBe(true);
     failWith = null;
-    rows = [{ customer_id: 'cust-1', phone_key: '9415550202', sms_enabled: false }];
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(await ContactPrefs.contactPhoneDeclinesText('cust-1', '+19415550202', null)).toBe(false);
   });
 
   // The provider-boundary re-check (send-customer-message.js) asks with
@@ -425,14 +408,12 @@ describe('contactPhoneDeclinesText (single-number texts addressed to the estimat
     expect(await ContactPrefs.contactPhoneDeclinesText('cust-1', '+19415550101', 'tech_en_route', opts)).toBe(false);
     customer = null;
     expect(await ContactPrefs.contactPhoneDeclinesText('cust-1', '+19415550202', 'tech_en_route', opts)).toBe(true);
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(await ContactPrefs.contactPhoneDeclinesText('cust-1', '+19415559999', 'tech_en_route', opts)).toBe(false);
   });
 
   // The accept flow's booking-link text labels its trust from the same read
   // (codex r35): a slot contact's number is service_contact_authorized, so the
   // sender's provider boundary re-reads that contact's switch at the handoff.
-  test('contactPhoneSmsTrust: a slot number is service_contact_authorized; the holder\'s, an unknown number, no customer and the gate off are phone_matches_customer; an unreadable row classifies as a contact', async () => {
+  test('contactPhoneSmsTrust: a slot number is service_contact_authorized; the holder\'s, an unknown number and no customer are phone_matches_customer; an unreadable row classifies as a contact', async () => {
     expect(await ContactPrefs.contactPhoneSmsTrust('cust-1', '+19415550202')).toBe('service_contact_authorized');
     expect(await ContactPrefs.contactPhoneSmsTrust('cust-1', '(941) 555-0303')).toBe('service_contact_authorized');
     expect(await ContactPrefs.contactPhoneSmsTrust('cust-1', '+19415550101')).toBe('phone_matches_customer');
@@ -445,8 +426,6 @@ describe('contactPhoneDeclinesText (single-number texts addressed to the estimat
     failWith = new Error('timeout');
     expect(await ContactPrefs.contactPhoneSmsTrust('cust-1', '+19415550202')).toBe('service_contact_authorized');
     failWith = null;
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(await ContactPrefs.contactPhoneSmsTrust('cust-1', '+19415550202')).toBe('phone_matches_customer');
   });
 });
 
@@ -484,13 +463,10 @@ describe('reportEmailRecipientStillAllowed (service-report email, as of the prov
     expect(await ContactPrefs.reportEmailRecipientStillAllowed(CUSTOMER, samRecipient)).toBe(true);
   });
 
-  test('an unreadable customer row throws (the sender holds); the gate off passes everyone through', async () => {
+  test('an unreadable customer row throws (the sender holds)', async () => {
     failWith = new Error('timeout');
     await expect(ContactPrefs.reportEmailRecipientStillAllowed(CUSTOMER, samRecipient)).rejects.toThrow('timeout');
     failWith = null;
-    live = null;
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(await ContactPrefs.reportEmailRecipientStillAllowed(CUSTOMER, samRecipient)).toBe(true);
   });
 });
 
@@ -514,7 +490,7 @@ describe('contactEmailDeclines (single-recipient emails addressed to the estimat
     expect(await ContactPrefs.contactEmailDeclines('cust-1', '')).toBe(false);
   });
 
-  test('deny wins when two slots carry the address; fails closed on an unreadable row; the gate off never declines', async () => {
+  test('deny wins when two slots carry the address; fails closed on an unreadable row', async () => {
     customer = { ...CUSTOMER, service_contact3_name: 'Terry', service_contact3_phone: '+19415550404', service_contact3_email: 'terry@example.com' };
     rows = [{ customer_id: 'cust-1', phone_key: '9415550404', email_enabled: false }];
     expect(await ContactPrefs.contactEmailDeclines('cust-1', 'terry@example.com')).toBe(true);
@@ -523,9 +499,6 @@ describe('contactEmailDeclines (single-recipient emails addressed to the estimat
     failWith = new Error('timeout');
     expect(await ContactPrefs.contactEmailDeclines('cust-1', 'terry@example.com')).toBe(true);
     failWith = null;
-    rows = [{ customer_id: 'cust-1', phone_key: '9415550303', email_enabled: false }];
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(await ContactPrefs.contactEmailDeclines('cust-1', 'terry@example.com')).toBe(false);
   });
 
   // The project-email handoff asks with requireSlot for a recipient resolved
@@ -544,13 +517,11 @@ describe('contactEmailDeclines (single-recipient emails addressed to the estimat
     expect(await ContactPrefs.contactEmailDeclines('cust-1', 'terry@example.com', opts)).toBe(true);
     customer = null;
     expect(await ContactPrefs.contactEmailDeclines('cust-1', 'sam@example.com', opts)).toBe(true);
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(await ContactPrefs.contactEmailDeclines('cust-1', 'stranger@example.com', opts)).toBe(false);
   });
 });
 
 describe('contactEmailOffPhoneKeys / whereContactEmailAllowed (review candidates + the inline email dispatch claim, codex r20)', () => {
-  test('the batch read groups the email-off phone keys by customer; gate off or a missing table reads empty; another read error throws', async () => {
+  test('the batch read groups the email-off phone keys by customer; a missing table reads empty; another read error throws', async () => {
     rows = [
       { customer_id: 'cust-1', phone_key: '9415550202', email_enabled: false },
       { customer_id: 'cust-1', phone_key: '9415550303', email_enabled: false },
@@ -566,11 +537,9 @@ describe('contactEmailOffPhoneKeys / whereContactEmailAllowed (review candidates
     failWith = new Error('timeout');
     await expect(ContactPrefs.contactEmailOffPhoneKeys(['cust-1'])).rejects.toThrow('timeout');
     failWith = null;
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect((await ContactPrefs.contactEmailOffPhoneKeys(['cust-1'])).size).toBe(0);
   });
 
-  test('the predicate excludes a row whose contact has email off as of the write; nothing is added with the gate off or for a recipient with no phone', () => {
+  test('the predicate excludes a row whose contact has email off as of the write; nothing is added for a recipient with no phone', () => {
     db.raw = (sql) => sql;
     const sub = { select: jest.fn(() => sub), from: jest.fn(() => sub), whereRaw: jest.fn(() => sub), where: jest.fn(() => sub) };
     const query = { whereNotExists: jest.fn(function (fn) { fn.call(sub); return this; }) };
@@ -581,8 +550,6 @@ describe('contactEmailOffPhoneKeys / whereContactEmailAllowed (review candidates
     expect(sub.where).toHaveBeenCalledWith({ 'service_contact_notification_prefs.phone_key': '9415550202', 'service_contact_notification_prefs.email_enabled': false });
     query.whereNotExists.mockClear();
     expect(ContactPrefs.whereContactEmailAllowed(query, 'review_requests.customer_id', { email: 'x@example.com' })).toBe(query);
-    delete process.env.GATE_CONTACT_LOGIN;
-    expect(ContactPrefs.whereContactEmailAllowed(query, 'review_requests.customer_id', SAM)).toBe(query);
     expect(query.whereNotExists).not.toHaveBeenCalled();
   });
 });

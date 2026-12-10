@@ -936,9 +936,9 @@ async function resolveServiceContactSmsRecipient(customer, { dbh = db, failClose
     }
     resolved = getServiceContactSmsRecipient(customer, { heldPhoneKeys });
   }
-  // The contact's OWN texts master switch (contact login, GATE_CONTACT_LOGIN)
+  // The contact's OWN texts master switch (contact login)
   // holds them the way an unconfirmed opt-in does: the account holder takes
-  // the text instead (codex #6363 r4 P1). Gate off = pass-through.
+  // the text instead (codex #6363 r4 P1).
   if (customer && await require('./contact-notification-prefs').contactDeclinesChannel(customer.id, resolved, 'sms', { dbh, failClosed })) {
     return primary();
   }

@@ -856,7 +856,7 @@ const PREF_KEY_TO_COLUMN = Object.fromEntries(
 const PREF_COLUMN_TO_KEY = Object.fromEntries(Object.entries(PREF_KEY_TO_COLUMN).map(([key, col]) => [col, key]));
 
 // =========================================================================
-// Contact session (GATE_CONTACT_LOGIN): the on-location contact's OWN
+// Contact session: the on-location contact's OWN
 // notification choices — the six purposes the account texts contacts about,
 // each with a delivery choice, plus text / email master switches. Effective
 // values overlay the contact's row on the account's: a purpose the holder
@@ -1467,7 +1467,7 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
             trx,
           });
         }
-        // Contact login (GATE_CONTACT_LOGIN_HOLDER_ONLY): this signed-in holder
+        // Contact login: this signed-in holder
         // save is the only writer of the per-phone login attestation. Also prune
         // removed phone keys from unconsented_slot_phone_keys (P1-E2).
         const CustomerContact = require('../services/customer-contact');
@@ -1482,7 +1482,7 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
         });
         // A removed contact's own notification choices and portal sessions
         // go with them; a kept contact who lost their email loses their
-        // email-only choices (contact login, GATE_CONTACT_LOGIN).
+        // email-only choices (contact login).
         await require('../services/contact-notification-prefs')
           .pruneContactNotificationPrefs(trx, req.params.customerId, contacts);
         await require('../middleware/auth')
@@ -1557,7 +1557,7 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
             trx,
           });
         }
-        // Per-phone login attestation (GATE_CONTACT_LOGIN_HOLDER_ONLY) +
+        // Per-phone login attestation +
         // pruning removed phones from unconsented_slot_phone_keys (P1-E2).
         const CustomerContact = require('../services/customer-contact');
         const { loginAttestedPrefs, loginAttestedPhoneKeys, phoneKeyOf, pruneRemovedUnconsentedSlotKeys } = CustomerContact;

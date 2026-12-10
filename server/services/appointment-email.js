@@ -204,7 +204,7 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // mislabels the email (phone-only buyer/tenant slots made this common).
   const primary = getPrimaryContact(customer);
   const slotEmailByRole = new Map(getServiceContactSlots(customer).map((s) => [s.role, s.email]));
-  // The contact's OWN choices (contact login, GATE_CONTACT_LOGIN): a slot
+  // The contact's OWN choices (contact login): a slot
   // whose phone declined this purpose by email is left out of BOTH loops
   // below. Same fail-closed posture as an unreadable prefs row: hold.
   const declinedSlotRoles = await require('./contact-notification-prefs')
