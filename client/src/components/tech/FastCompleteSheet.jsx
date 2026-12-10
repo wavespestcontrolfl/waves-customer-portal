@@ -676,11 +676,12 @@ function sheetTitle(reportFlow, visit, done) {
 // Whether the header shows Full form: always on the older short form (a
 // re-service outside the report flow); in the report flow only while the form
 // says the visit needs it or the sheet could not open the visit. A bait station
-// visit (`stationsFlow`, GATE_STATION_FAST_COMPLETE) always offers it: adding,
-// moving or retiring a station and the inspection-only outcome are the full
-// form's alone, and the visit routes here whenever it is eligible.
-function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow = false }) {
-  if (!reportFlow || fullFormNeeded || stationsFlow) return true;
+// visit (`stationsFlow`, GATE_STATION_FAST_COMPLETE) and a rodent trapping
+// visit (`typedType === 'rodent_trapping'`, owner 2026-12-04) always offer it:
+// adding, moving or retiring a station/trap pin and the inspection-only outcome
+// stay on the full form, while the visit routes here whenever it is eligible.
+function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow = false, typedType = null }) {
+  if (!reportFlow || fullFormNeeded || stationsFlow || typedType === 'rodent_trapping') return true;
   return !!(ctx.loadError || ctx.blockedReason);
 }
 
@@ -737,7 +738,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   const [tracing, setTracing] = useState(false);
   // The form's own word that this visit needs the full form (see the header).
   const [fullFormNeeded, setFullFormNeeded] = useState(false);
-  const fullFormOffered = fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow: routedStationsOf(service) });
+  const fullFormOffered = fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow: routedStationsOf(service), typedType: routedTypedOf(service) });
 
   // Dismissing a saved sheet refreshes the schedule like "Next stop" does,
   // so a missed socket update can't leave the visit showing as open.

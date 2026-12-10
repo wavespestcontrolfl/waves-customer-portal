@@ -404,13 +404,13 @@ const heldOnOtherInvoice = (held, invoiceId) => Boolean(held) && String(held.id)
 // alone (reportAfterPayHeldVisitIds).
 // The resolver asks this, and the payment's closeout asks it again under the
 // visit's mint lock when it records the hold.
-// Owner ruling 2026-12-02 (*close quick calls*): quick/non-chemical visits
-// (Bee/Wasp, Trapping, Exclusion, Sanitation, Web Sweep) close right away
-// on same-day payment instead of holding overnight under GATE_REPORT_AFTER_PAY.
-// Chemical pest, lawn, tree & shrub, termite, rodent bait, and inspection
-// visits keep holding for their technician's service report.
+// Owner ruling 2026-12-02 (*close quick calls*), updated 2026-12-04 (*all rec*):
+// quick/non-chemical visits (Bee/Wasp, Exclusion, Sanitation, Wildlife, Web Sweep)
+// close right away on same-day payment instead of holding overnight under
+// GATE_REPORT_AFTER_PAY. Rodent trapping visits now hold for their ~1-minute
+// Fast Complete trap count-out and customer report (alongside chemical pest,
+// lawn, tree & shrub, termite, rodent bait, and inspection visits).
 const REPORT_AFTER_PAY_SKIP_FINDINGS_TYPES = new Set([
-  'rodent_trapping',
   'rodent_exclusion',
   'rodent_sanitation',
   'wildlife_trapping',
@@ -420,11 +420,6 @@ const REPORT_AFTER_PAY_SKIP_SERVICE_KEYS = new Set([
   'honey_bee_removal',
   'mud_dauber_removal',
   'area_addon_web_sweep',
-  'rodent_trapping',
-  'rodent_trapping_followup',
-  'rodent_trapping_exclusion',
-  'rodent_trapping_sanitation',
-  'rodent_trapping_exclusion_sanitation',
   'rodent_exclusion',
   'rodent_exclusion_only',
   'rodent_wire_mesh',
@@ -433,10 +428,6 @@ const REPORT_AFTER_PAY_SKIP_SERVICE_KEYS = new Set([
   'rodent_sanitation_light',
   'rodent_sanitation_standard',
   'rodent_sanitation_heavy',
-  'rodent_trap_check_additional',
-  'trap_only_retainer_monthly',
-  'trap_only_retainer_plus',
-  'trap_only_retainer_standard',
   'wildlife_trapping',
 ]);
 const REPORT_AFTER_PAY_SKIP_NAME_RE = /^(?:bee\s*\/\s*wasp\s+nest\s+removal|honey\s+bee\s+removal|mud\s+dauber\s+nest\s+removal|web\s+sweep)(?:\s+service)?$/i;
