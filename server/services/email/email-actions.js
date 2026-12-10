@@ -567,6 +567,16 @@ function combinedEmailText(email) {
     .join(' ');
 }
 
+function emailRegulatoryHaystack(email, classification, bodyText) {
+  return [
+    email?.from_address,
+    email?.from_name,
+    email?.subject,
+    classification?.summary,
+    bodyText,
+  ].filter(Boolean).join(' ');
+}
+
 function isMunicipalProcurementOutreach(email, classification = {}) {
   const e = email || {};
   if (e.has_attachments === true) return false;
@@ -586,24 +596,17 @@ function isAutomatedGovBidPortalNotice(email, classification = {}) {
   const combinedBody = combinedEmailText(e);
   if (!combinedBody) return false;
   if (!MFMP_BODY_BRAND_RE.test(combinedBody) || !MFMP_BODY_NOTICE_RE.test(combinedBody)) return false;
-  const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
-  const content = [e.subject, classification.summary].filter(Boolean).join(' ');
-  return !REAL_REGULATORY_GUARD_RE.test(`${sender} ${content} ${combinedBody}`);
+  return !REAL_REGULATORY_GUARD_RE.test(emailRegulatoryHaystack(e, classification, combinedBody));
 }
 
 function isGovTrainingWebinarPromo(email, classification = {}) {
-  const e = email || {};
-  if (e.has_attachments === true) return false;
-  if (classification?.is_urgent === true || classification?.urgency === 'high' || classification?.urgency === 'critical') return false;
-  if (!domainMatches(domainFromAddress(e.from_address), GOV_TRAINING_PROMO_DOMAINS)) return false;
-  if (!GOV_TRAINING_PROMO_SUBJECT_RE.test(String(e.subject || ''))) return false;
-  const combinedBody = combinedEmailText(e);
-  if (!combinedBody) return false;
-  const scrubbedBody = combinedBody.replace(EVERIFY_TRADEMARK_FOOTER_RE, ' ');
-  if (!GOV_TRAINING_PROMO_BODY_RE.test(scrubbedBody)) return false;
-  const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
-  const content = [e.subject, classification.summary].filter(Boolean).join(' ');
-  const haystack = `${sender} ${content} ${scrubbedBody}`;
+  if (!email || email.has_attachments === true) return false;
+  if (classification.is_urgent === true || ['high', 'critical'].includes(classification.urgency)) return false;
+  if (!domainMatches(domainFromAddress(email.from_address), GOV_TRAINING_PROMO_DOMAINS)) return false;
+  if (!GOV_TRAINING_PROMO_SUBJECT_RE.test(String(email.subject || ''))) return false;
+  const scrubbedBody = combinedEmailText(email).replace(EVERIFY_TRADEMARK_FOOTER_RE, ' ').trim();
+  if (!scrubbedBody || !GOV_TRAINING_PROMO_BODY_RE.test(scrubbedBody)) return false;
+  const haystack = emailRegulatoryHaystack(email, classification, scrubbedBody);
   return !REAL_REGULATORY_GUARD_RE.test(haystack) && !EVERIFY_EXTRA_COMPLIANCE_GUARD_RE.test(haystack);
 }
 
