@@ -12,7 +12,13 @@
 const { _internals: { residentialVerificationLabel } } = require('../routes/public-quote');
 const { digestRowFields } = require('../services/ops-digest');
 const { buildDetailText, formatBriefWhy } = require('../services/ceo-brief');
-const { isMunicipalProcurementOutreach } = require('../services/email/email-actions');
+const {
+  handleRegulatoryEmail,
+  isMunicipalProcurementOutreach,
+  isAutomatedGovBidPortalNotice,
+  isGovTrainingWebinarPromo,
+  regulatoryAlertSuppressionReason,
+} = require('../services/email/email-actions');
 const { _test: planOfferTest } = require('../services/onetime-plan-offer');
 
 describe('public-quote residential verification plain-English labels', () => {
@@ -145,6 +151,123 @@ describe('municipal procurement outreach suppression for regulatory alerts', () 
       subject: 'Sales Tax Filing Reminder',
       body_text: 'Sales tax filing reminder.',
     }, {})).toBe(false);
+  });
+});
+
+describe('automated gov bid portal and training webinar promo suppression for regulatory alerts', () => {
+  test('suppresses automated MFMP bid advertisement HTML-only emails when no attachments or compliance terms exist', () => {
+    const email = {
+      from_address: 'MFMP.NoReply@dms.myflorida.com',
+      from_name: 'MFMP.NoReply@dms.myflorida.com',
+      subject: 'Advertisement Posted - RFP-99999',
+      body_text: '',
+      body_html: '<p>A bid advertisement was posted to the MyFloridaMarketPlace (MFMP) Vendor Information Portal (VIP). Advertisement Type: Request for Proposals. Commodity Code: 70111706.</p>',
+      has_attachments: false,
+    };
+    expect(isAutomatedGovBidPortalNotice(email, {})).toBe(true);
+    expect(regulatoryAlertSuppressionReason(email, {})).toBe('automated gov bid portal notice');
+  });
+
+  test('preserves MFMP alert when attachments, missing body, non-MFMP domain, or compliance terms are present', () => {
+    expect(isAutomatedGovBidPortalNotice({
+      from_address: 'MFMP.NoReply@dms.myflorida.com',
+      subject: 'Advertisement Posted - RFP-99999',
+      body_html: '<p>MyFloridaMarketPlace bid advertisement commodity code 70111706.</p>',
+      has_attachments: true,
+    }, {})).toBe(false);
+
+    expect(isAutomatedGovBidPortalNotice({
+      from_address: 'alerts@example-agency.gov',
+      subject: 'Advertisement Posted - RFP-99999',
+      body_html: '<p>MyFloridaMarketPlace bid advertisement commodity code.</p>',
+    }, {})).toBe(false);
+
+    expect(isAutomatedGovBidPortalNotice({
+      from_address: 'MFMP.NoReply@dms.myflorida.com',
+      subject: 'Notice of Vendor Suspension - RFP-99999',
+      body_html: '<p>MyFloridaMarketPlace bid advertisement commodity code.</p>',
+    }, {})).toBe(false);
+
+    expect(isAutomatedGovBidPortalNotice({
+      from_address: 'MFMP.NoReply@dms.myflorida.com',
+      subject: 'Advertisement Posted - RFP-99999',
+      body_html: '<p>MyFloridaMarketPlace bid advertisement commodity code. Vendor registration violation notice.</p>',
+    }, {})).toBe(false);
+  });
+
+  test('suppresses DHS/GovDelivery free training webinar promos even with trademark license footer copy', () => {
+    const email = {
+      from_address: 'E-Verify.USCIS@messages.dhs.gov',
+      from_name: 'E-Verify',
+      subject: "Reminder: There's Still Time to Register for FREE December E-Verify & Form I-9 Trainings!",
+      body_text: 'Grab your FREE spot in our upcoming webinar. Apply to use the E-Verify logo. Complete and submit the License Application for the Use of the E-Verify Trademark.',
+      has_attachments: false,
+    };
+    expect(isGovTrainingWebinarPromo(email, {})).toBe(true);
+    expect(regulatoryAlertSuppressionReason(email, {})).toBe('gov training webinar promo');
+  });
+
+  test('preserves real DHS/E-Verify/agency compliance, TNC, inspection, license renewal, or attachment notices', () => {
+    expect(isGovTrainingWebinarPromo({
+      from_address: 'E-Verify.USCIS@messages.dhs.gov',
+      subject: 'Register for FREE E-Verify webinar',
+      body_text: 'Tentative Nonconfirmation action required for case number 12345.',
+    }, {})).toBe(false);
+
+    expect(isGovTrainingWebinarPromo({
+      from_address: 'E-Verify.USCIS@messages.dhs.gov',
+      subject: 'Register for FREE E-Verify webinar',
+      body_text: 'Notice of Inspection scheduled for next week.',
+    }, {})).toBe(false);
+
+    expect(isGovTrainingWebinarPromo({
+      from_address: 'E-Verify.USCIS@messages.dhs.gov',
+      subject: 'Register for FREE E-Verify webinar',
+      body_text: 'Mandatory license renewal notice.',
+    }, {})).toBe(false);
+
+    expect(isGovTrainingWebinarPromo({
+      from_address: 'E-Verify.USCIS@messages.dhs.gov',
+      subject: 'Register for FREE E-Verify webinar',
+      body_text: 'Join our webinar.',
+      has_attachments: true,
+    }, {})).toBe(false);
+
+    expect(isGovTrainingWebinarPromo({
+      from_address: 'licensing@fdacs.gov',
+      subject: 'Register for FREE training webinar',
+      body_text: 'Join our webinar.',
+    }, {})).toBe(false);
+  });
+
+  test('handleRegulatoryEmail suppresses non-regulatory MFMP/training promos without calling triggerNotification', async () => {
+    const triggers = require('../services/notification-triggers');
+    const spy = jest.spyOn(triggers, 'triggerNotification').mockResolvedValue({ bellWritten: true });
+    const updateCalls = [];
+    const mockDatabase = jest.fn(() => ({
+      where: jest.fn(() => ({
+        update: jest.fn(async (patch) => {
+          updateCalls.push(patch);
+          return 1;
+        }),
+      })),
+    }));
+
+    try {
+      await handleRegulatoryEmail({
+        id: 'email-mfmp-synthetic',
+        from_address: 'MFMP.NoReply@dms.myflorida.com',
+        subject: 'Advertisement Posted - IN-99999',
+        body_html: '<p>MyFloridaMarketPlace Vendor Information Portal bid advertisement Commodity Code: 70141603.</p>',
+        has_attachments: false,
+      }, {}, { database: mockDatabase });
+
+      expect(spy).not.toHaveBeenCalled();
+      expect(updateCalls).toHaveLength(1);
+      expect(updateCalls[0].auto_action).toBe('regulatory_alert_suppressed');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

@@ -535,28 +535,78 @@ function regulatoryAlertActionFor(result) {
 const REAL_REGULATORY_GUARD_RE = /\b(fdacs|epa|dep|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|permit|hearing|violation|citation|enforcement|compliance|audit|inspection|penalty|fine|subpoena|cease\s+and\s+desist|revocation|revoked|suspension|suspended|licens\w*|renewal|tax|filing|complaint|notice\s+of)\b/i;
 const MUNICIPAL_OUTREACH_SENDER_RE = /(\bosd@stpete\.org\b|supplier\s+diversity|procurement|economic\s+development)/i;
 const MUNICIPAL_OUTREACH_INVITE_RE = /(outreach\s+event|vendor\s+(outreach|fair|workshop|expo)|business\s+outreach|invit\w*[^.\n]{0,60}(event|workshop|fair|expo))/i;
+const MFMP_PORTAL_DOMAINS = new Set(['dms.myflorida.com']);
+const MFMP_ADVERTISEMENT_SUBJECT_RE = /^\s*advertisement\s+posted\s*-\s*[a-z0-9-]+/i;
+const MFMP_BODY_BRAND_RE = /myfloridamarketplace|vendor\s+information\s+portal/i;
+const MFMP_BODY_NOTICE_RE = /bid\s+advertisement|commodity\s+code/i;
+const GOV_TRAINING_PROMO_DOMAINS = new Set(['messages.dhs.gov', 'public.govdelivery.com']);
+const GOV_TRAINING_PROMO_SUBJECT_RE = /\b(?:free\b[^.\n]{0,40}\b(?:trainings?|webinars?)|register\s+for\s+(?:free\s+)?[^.\n]{0,40}\b(?:trainings?|webinars?))\b/i;
+// Separate compliance/enforcement guard for gov training promo bulletins so generic
+// trademark footer copy ("License Application for the Use of the E-Verify Trademark")
+// does not mask real compliance/enforcement notices.
+const GOV_TRAINING_COMPLIANCE_GUARD_RE = /\b(fdacs|epa|dep|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|violation|citation|enforcement|penalty|fine|subpoena|cease\s+and\s+desist|revocation|revoked|suspension|suspended|tentative\s+nonconfirmation|\btnc\b|final\s+nonconfirmation|notice\s+of\s+inspection|\bnoi\b|case\s+number|action\s+required|mandatory\s+action|account\s+terminat\w*|audit\s+notice|compliance\s+audit|permit\s+hearing|license\s+(?:renewal|revoked|suspended|violation))\b/i;
+
+function combinedEmailText(email) {
+  const e = email || {};
+  return [
+    String(e.body_text || '').trim(),
+    String(e.body_html || '').replace(/<[^>]+>/g, ' ').trim(),
+  ].filter(Boolean).join(' ');
+}
 
 function isMunicipalProcurementOutreach(email, classification = {}) {
   const e = email || {};
   if (e.has_attachments === true) return false;
   const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
   const content = [e.subject, classification.summary].filter(Boolean).join(' ');
-  const combinedBody = [String(e.body_text || '').trim(), String(e.body_html || '').replace(/<[^>]+>/g, ' ').trim()]
-    .filter(Boolean).join(' ');
+  const combinedBody = combinedEmailText(e);
   if (!combinedBody) return false;
   if (REAL_REGULATORY_GUARD_RE.test(`${sender} ${content} ${combinedBody}`)) return false;
   return MUNICIPAL_OUTREACH_SENDER_RE.test(sender) && MUNICIPAL_OUTREACH_INVITE_RE.test(content);
 }
 
+function isAutomatedGovBidPortalNotice(email, classification = {}) {
+  const e = email || {};
+  if (e.has_attachments === true) return false;
+  if (!domainMatches(domainFromAddress(e.from_address), MFMP_PORTAL_DOMAINS)) return false;
+  if (!MFMP_ADVERTISEMENT_SUBJECT_RE.test(String(e.subject || ''))) return false;
+  const combinedBody = combinedEmailText(e);
+  if (!combinedBody) return false;
+  if (!MFMP_BODY_BRAND_RE.test(combinedBody) || !MFMP_BODY_NOTICE_RE.test(combinedBody)) return false;
+  const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
+  const content = [e.subject, classification.summary].filter(Boolean).join(' ');
+  return !REAL_REGULATORY_GUARD_RE.test(`${sender} ${content} ${combinedBody}`);
+}
+
+function isGovTrainingWebinarPromo(email, classification = {}) {
+  const e = email || {};
+  if (e.has_attachments === true) return false;
+  if (!domainMatches(domainFromAddress(e.from_address), GOV_TRAINING_PROMO_DOMAINS)) return false;
+  if (!GOV_TRAINING_PROMO_SUBJECT_RE.test(String(e.subject || ''))) return false;
+  const combinedBody = combinedEmailText(e);
+  if (!combinedBody) return false;
+  const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
+  const content = [e.subject, classification.summary].filter(Boolean).join(' ');
+  return !GOV_TRAINING_COMPLIANCE_GUARD_RE.test(`${sender} ${content} ${combinedBody}`);
+}
+
+function regulatoryAlertSuppressionReason(email, classification = {}) {
+  if (isMunicipalProcurementOutreach(email, classification)) return 'municipal procurement outreach';
+  if (isAutomatedGovBidPortalNotice(email, classification)) return 'automated gov bid portal notice';
+  if (isGovTrainingWebinarPromo(email, classification)) return 'gov training webinar promo';
+  return null;
+}
+
 async function handleRegulatoryEmail(email, classification = {}, { database = db } = {}) {
   if (!email?.id) return;
   if (email.auto_action === REGULATORY_ALERTED || email.auto_action === REGULATORY_ALERT_SUPPRESSED) return;
-  if (isMunicipalProcurementOutreach(email, classification)) {
+  const suppressReason = regulatoryAlertSuppressionReason(email, classification);
+  if (suppressReason) {
     await database('emails').where({ id: email.id }).update({
       auto_action: REGULATORY_ALERT_SUPPRESSED,
       updated_at: new Date(),
     });
-    logger.info(`[email-actions] Regulatory alert suppressed (municipal procurement outreach) for email ${email.id}`);
+    logger.info(`[email-actions] Regulatory alert suppressed (${suppressReason}) for email ${email.id}`);
     return;
   }
   const { triggerNotification } = require('../notification-triggers');
@@ -2584,7 +2634,11 @@ async function handleVendorComm(email) {
 module.exports = {
   executeAutoAction,
   sweepPendingRegulatoryAlerts,
+  handleRegulatoryEmail,
   isMunicipalProcurementOutreach,
+  isAutomatedGovBidPortalNotice,
+  isGovTrainingWebinarPromo,
+  regulatoryAlertSuppressionReason,
   // Exported for unit testing the operational-sender guard
   shouldSkipAutoAction,
   // Exported for unit testing the lead-creation guards

@@ -543,8 +543,8 @@ describe('bell write', () => {
     // brevity scope) — the check-map's own area ("e22-schedule-integrity" ->
     // Schedule) fills the fallback `${area} — ${subject}`.
     expect(title).toBe('Schedule — schedule integrity — 3 overlapping visits');
-    // No caller summary -> no bell body; the whole report is in `detail`.
-    expect(body).toBeNull();
+    // Omitted summary on an owner Main Bell digest derives a 1-line preview from detail.
+    expect(body).toBe('visit 0b9fce27 overlaps 11425c5f');
     expect(opts.detail).toBe('visit 0b9fce27 overlaps 11425c5f\nvisit 1a7f3f9a overlaps 1b0544b8');
     expect(opts).toEqual({
       // The caller's own link was the Activity feed itself, so the
@@ -591,6 +591,39 @@ describe('bell write', () => {
     mockNotifyAdmin.mockResolvedValue({ id: 'n-lock', deduped: false });
     await post(good());
     expect(mockLockCalls).toEqual([['admin:ops-crons:e22-schedule-integrity:overlaps-2026-09-11']]);
+  });
+
+  test('owner ingest derives clean preview from body when summary is omitted; engineering stays null; forceActivityOnly keeps activity', async () => {
+    mockNotifyAdmin.mockResolvedValue({ id: 'n-preview-1', deduped: false });
+    await post({
+      ...good(),
+      summary: undefined,
+      body: '  • First line of digest detail\n• Second line of digest detail',
+    });
+    expect(mockNotifyAdmin.mock.calls[0][2]).toBe('First line of digest detail');
+    expect(mockNotifyAdmin.mock.calls[0][3].metadata.feed).toBeNull();
+
+    mockNotifyAdmin.mockClear();
+    mockNotifyAdmin.mockResolvedValue({ id: 'n-preview-eng', deduped: false });
+    await post({
+      ...good(),
+      audience: 'engineering',
+      summary: undefined,
+      body: '• Internal stack detail line 1',
+    });
+    expect(mockNotifyAdmin.mock.calls[0][2]).toBeNull();
+    expect(mockNotifyAdmin.mock.calls[0][3].metadata.feed).toBe('activity');
+
+    mockNotifyAdmin.mockClear();
+    mockNotifyAdmin.mockResolvedValue({ id: 'n-preview-zero', deduped: false });
+    await post({
+      ...good(),
+      summary: '0 new items found.',
+      newCount: 0,
+      body: 'Standing details only.',
+    });
+    expect(mockNotifyAdmin.mock.calls[0][2]).toBe('0 new items found.');
+    expect(mockNotifyAdmin.mock.calls[0][3].metadata.feed).toBe('activity');
   });
 
   test('a DELAYED re-post cannot replace newer content or re-bell it', async () => {

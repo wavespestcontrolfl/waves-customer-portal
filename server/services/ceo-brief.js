@@ -780,9 +780,23 @@ async function buildCeoBrief({ database = db, now = new Date() } = {}) {
   return brief;
 }
 
+const CEO_BRIEF_KEY_PREFIX = 'ceo-brief:';
+
+async function closePriorCeoBriefs(database, keepKey, now) {
+  const { openAdminAlertKeys, closeAdminAlertKeys } = require('./admin-alert-episodes');
+  const openKeys = await openAdminAlertKeys(database, CEO_BRIEF_KEY_PREFIX);
+  const olderKeys = openKeys.filter((key) => key && key !== keepKey);
+  if (!olderKeys.length) return 0;
+  return closeAdminAlertKeys(database, olderKeys, 'next_morning_replaces', {
+    now,
+    resolution: "A newer morning's CEO brief replaced it.",
+  });
+}
+
 async function postMorningCeoBrief({ database = db, now = new Date() } = {}) {
   const brief = await buildCeoBrief({ database, now });
   const why = formatBriefWhy(brief);
+  const dedupeKey = `${CEO_BRIEF_KEY_PREFIX}${brief.briefDate}`;
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const alert = await raiseAdminAlert('system', {
     area: 'System',
@@ -790,17 +804,24 @@ async function postMorningCeoBrief({ database = db, now = new Date() } = {}) {
     why,
     severity: 'fyi',
     link: '/admin/agents',
-    subject: { type: 'check', id: `ceo-brief:${brief.briefDate}` },
+    subject: { type: 'check', id: dedupeKey },
     doneWhen: 'ceo_brief_reviewed',
     who: 'person',
   }, {
     fyiRow: true,
     bellDefault: true,
     detail: brief.detailText,
-    dedupeKey: `ceo-brief:${brief.briefDate}`,
+    dedupeKey,
     dedupeOpenOnly: false,
     metadata: { source: 'ceo-brief', briefDate: brief.briefDate },
   });
+  if (alert && !alert.suppressed && (alert.id != null || alert.deduped)) {
+    try {
+      await closePriorCeoBriefs(database, dedupeKey, now);
+    } catch (err) {
+      logger.warn(`[ceo-brief] failed to close prior CEO brief bells: ${err.message}`);
+    }
+  }
   return { brief, alert };
 }
 
