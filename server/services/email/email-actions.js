@@ -546,35 +546,23 @@ const EVERIFY_TRADEMARK_FOOTER_RE = /\*?\s*Apply\s+to\s+use\s+the\s+E-Verify\s+l
 const EVERIFY_EXTRA_COMPLIANCE_GUARD_RE = /\b(tentative\s+nonconfirmation|\btnc\b|final\s+nonconfirmation|notice\s+of\s+inspection|\bnoi\b|case\s+number|action\s+required|mandatory|required|must\s+(?:attend|complete|register|respond|submit)|account\s+terminat\w*)\b/i;
 const GOV_TRAINING_PROMO_BODY_RE = /\b(?:grab\s+your\s+free\s+spot|free\s+(?:training|webinar|spot)|training\s+calendar|view\s+our\s+training|optional\s+(?:training|webinar)|register\s+today)\b/i;
 
+const HTML_ENTITY_MAP = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 function decodeHtmlEntities(text) {
-  return String(text || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  return String(text || '').replace(/&(#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi, (match, code) => {
+    const lower = code.toLowerCase();
+    if (HTML_ENTITY_MAP[lower]) return HTML_ENTITY_MAP[lower];
+    if (lower.startsWith('#x')) return String.fromCharCode(parseInt(lower.slice(2), 16));
+    return lower.startsWith('#') ? String.fromCharCode(Number(lower.slice(1))) : match;
+  });
 }
 
 function combinedEmailText(email) {
-  const e = email || {};
-  const htmlText = decodeHtmlEntities(String(e.body_html || '').replace(/<[^>]+>/g, ' '));
-  return [String(e.body_text || ''), htmlText]
-    .map((part) => part.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .join(' ');
+  const htmlText = decodeHtmlEntities(String(email?.body_html || '').replace(/<[^>]+>/g, ' '));
+  return [String(email?.body_text || ''), htmlText].map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ');
 }
 
 function emailRegulatoryHaystack(email, classification, bodyText) {
-  return [
-    email?.from_address,
-    email?.from_name,
-    email?.subject,
-    classification?.summary,
-    bodyText,
-  ].filter(Boolean).join(' ');
+  return [email?.from_address, email?.from_name, email?.subject, classification?.summary, bodyText].filter(Boolean).join(' ');
 }
 
 function isMunicipalProcurementOutreach(email, classification = {}) {
@@ -583,20 +571,17 @@ function isMunicipalProcurementOutreach(email, classification = {}) {
   const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
   const content = [e.subject, classification.summary].filter(Boolean).join(' ');
   const combinedBody = combinedEmailText(e);
-  if (!combinedBody) return false;
-  if (REAL_REGULATORY_GUARD_RE.test(`${sender} ${content} ${combinedBody}`)) return false;
+  if (!combinedBody || REAL_REGULATORY_GUARD_RE.test(`${sender} ${content} ${combinedBody}`)) return false;
   return MUNICIPAL_OUTREACH_SENDER_RE.test(sender) && MUNICIPAL_OUTREACH_INVITE_RE.test(content);
 }
 
 function isAutomatedGovBidPortalNotice(email, classification = {}) {
-  const e = email || {};
-  if (e.has_attachments === true) return false;
-  if (!domainMatches(domainFromAddress(e.from_address), MFMP_PORTAL_DOMAINS)) return false;
-  if (!MFMP_ADVERTISEMENT_SUBJECT_RE.test(String(e.subject || ''))) return false;
-  const combinedBody = combinedEmailText(e);
-  if (!combinedBody) return false;
-  if (!MFMP_BODY_BRAND_RE.test(combinedBody) || !MFMP_BODY_NOTICE_RE.test(combinedBody)) return false;
-  return !REAL_REGULATORY_GUARD_RE.test(emailRegulatoryHaystack(e, classification, combinedBody));
+  if (!email || email.has_attachments === true) return false;
+  if (!domainMatches(domainFromAddress(email.from_address), MFMP_PORTAL_DOMAINS)) return false;
+  if (!MFMP_ADVERTISEMENT_SUBJECT_RE.test(String(email.subject || ''))) return false;
+  const combinedBody = combinedEmailText(email);
+  if (!combinedBody || !MFMP_BODY_BRAND_RE.test(combinedBody) || !MFMP_BODY_NOTICE_RE.test(combinedBody)) return false;
+  return !REAL_REGULATORY_GUARD_RE.test(emailRegulatoryHaystack(email, classification, combinedBody));
 }
 
 function isUrgentClassification(classification) {
@@ -615,10 +600,13 @@ function isGovTrainingWebinarPromo(email, classification = {}) {
 
 function regulatoryAlertSuppressionReason(email, classification = {}) {
   if (isUrgentClassification(classification)) return null;
-  if (isMunicipalProcurementOutreach(email, classification)) return 'municipal procurement outreach';
-  if (isAutomatedGovBidPortalNotice(email, classification)) return 'automated gov bid portal notice';
-  if (isGovTrainingWebinarPromo(email, classification)) return 'gov training webinar promo';
-  return null;
+  const rules = [
+    [isMunicipalProcurementOutreach, 'municipal procurement outreach'],
+    [isAutomatedGovBidPortalNotice, 'automated gov bid portal notice'],
+    [isGovTrainingWebinarPromo, 'gov training webinar promo'],
+  ];
+  const hit = rules.find(([fn]) => fn(email, classification));
+  return hit ? hit[1] : null;
 }
 
 async function handleRegulatoryEmail(email, classification = {}, { database = db } = {}) {
