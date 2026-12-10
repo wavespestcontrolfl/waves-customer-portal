@@ -1,5 +1,5 @@
 /**
- * Office-hours Waves AI step-in on the portal Messages page (GATE_PORTAL_MESSAGES_DAY_AI, owner 2026-11-13 "Let
+ * Office-hours Waves AI step-in on the portal Messages page (owner 2026-11-13 "Let
  * Waves AI answer during office hours when no person answers in time").
  *
  * The night step (portal-messages-night-ai.js) answers a message written outside 8 AM to 8 PM Eastern. This step
@@ -10,8 +10,8 @@
  * counts for nothing. There is no second clock. On a closed day the sweep takes up nothing, and a calendar that
  * cannot be read means nothing is sent that run.
  *
- * - When: a sweep every five minutes (scheduler.js) calls answerWaitingMessages. It does nothing while the gate or
- *   its inputs are off, and nothing while the clock is outside office hours, so this step never sends at night.
+ * - When: a sweep every five minutes (scheduler.js) calls answerWaitingMessages. It does nothing while
+ *   Messages or Ask Waves is off, and nothing while the clock is outside office hours, so this step never sends at night.
  *   The clock is read again before each message is taken up and before each answer is saved: a sweep that
  *   starts at 7:59 PM takes up no further message once the office has closed, and an answer whose turn ended
  *   after the close is not saved (outcome `after_close`; the message stays the office's open item).
@@ -23,7 +23,7 @@
  *   claimMessage with its own key), so a second sweep or a second process does nothing with it.
  * - The same steps as the night step, on the same turn: thanks or a reaction is silent with no model call
  *   (needsNoReply); otherwise the Ask Waves assistant takes the thread lane's turn (ai-assistant/thread-lane.js,
- *   its day wording), and the per-customer cap (GATE_PORTAL_CHAT_CUSTOMER_CAP) counts it. A grounded answer is
+ *   its day wording), and the per-customer cap (middleware/portal-chat-customer-cap.js) counts it. A grounded answer is
  *   saved as Waves AI's (saveReply refuses when the office or the customer wrote after the message, or Mark
  *   handled covered it) and the customer gets the in-app bell plus an app push.
  * - One difference: a hand-off sends NOTHING. The night sentence promises an answer "after 8 AM", which is false
@@ -35,7 +35,6 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const featureGates = require('../config/feature-gates');
 const NightAi = require('./portal-messages-night-ai');
 const { needsNoReply } = require('./ai-assistant/thread-lane');
 const { etDateString } = require('../utils/datetime-et');
@@ -49,7 +48,7 @@ const SWEEP_LIMIT = 20;
 // Rows one sweep reads before the open-minutes clock picks the due ones (oldest first, so due ones come first).
 const READ_LIMIT = 200;
 
-const enabled = () => NightAi.enabled(featureGates.portalMessagesDayAiLive);
+const enabled = () => NightAi.enabled();
 
 // The newest customer message of each open thread, written in the lookback and at least WAIT_OPEN_MINUTES of
 // plain time ago (open minutes are never more than that, so a younger message is never due), that neither step
@@ -117,7 +116,7 @@ const COUNT_KEYS = { answered: 'answered', silent: 'silent', left_for_team: 'lef
 
 /**
  * One sweep. `scanned` is the number of due messages it took up (at most 20), the other counts say what became of
- * them. Returns all zeros while the gate is off or the clock is outside 8 AM to 8 PM Eastern. Never throws.
+ * them. Returns all zeros while disabled or outside 8 AM to 8 PM Eastern. Never throws.
  * @param {{ now?: Date }} [input]
  */
 async function answerWaitingMessages({ now = new Date() } = {}) {

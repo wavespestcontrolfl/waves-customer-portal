@@ -258,25 +258,17 @@ const ESCALATION_TRIGGERS = [
   'manager', 'supervisor', 'owner', 'adam',
 ];
 
-// Portal chat keeps every trigger except the reschedule ones: the portal can
-// hand the customer the visit's own self-serve reschedule page, so a
-// reschedule ask goes to the model and its offer_reschedule_link tool. (The
-// AI bar's "Reschedule my visit" pill hit this list on every tap.)
 const RESCHEDULE_TRIGGERS = ['reschedule', 'change my appointment', 'move my service'];
-const PORTAL_ESCALATION_TRIGGERS = ESCALATION_TRIGGERS.filter((t) => !RESCHEDULE_TRIGGERS.includes(t));
 
 const PORTAL_CHAT = 'portal_chat';
 // Portal chat with its kill switch on (PORTAL_CHAT_SELF_SERVE, default on).
 // Off, portal chat runs exactly as the other channels do.
 const portalSelfServe = (channel) => channel === PORTAL_CHAT
   && require('../../config/feature-gates').portalChatSelfServeLive();
-// The opened-up portal chat (GATE_PORTAL_CHAT_OPEN, default off).
 // GATE_CANCEL_FLOW_V2, read at call time as the cancel-resolution endpoints do.
 const cancelFlowLive = () => {
   try { return require('../cancellation-resolution').cancelFlowV2Enabled(); } catch { return false; }
 };
-const portalOpenFor = (channel) => portalSelfServe(channel)
-  && require('../../config/feature-gates').portalChatOpenLive();
 // Prompt, tools and the reply extras a channel gets. Portal chat gets its
 // own prompt and button tools, plus the payment card under
 // GATE_PORTAL_CHAT_FACTS; every other channel (and the portal with its
@@ -332,11 +324,11 @@ const isDayThread = (turn) => turn?.threadDay === true;
 // `secondaryProperty`: the portal session is scoped to a non-primary saved
 // property (the route decides; anything but false withholds the re-service
 // button, which books at the primary address).
-// `thread` (GATE_PORTAL_MESSAGES_NIGHT_AI, portal-messages-night-ai.js): the turn answers inside the
+// `thread` (portal-messages-night-ai.js): the turn answers inside the
 // customer's Messages thread, which shows text only and is itself the office's item. That turn has its own
 // short prompt and four tools (thread-lane.js), builds no button or card, and writes no hand-off item of its
 // own (see turn.holdHandOff). None of the portal chat's gates changes it. `day`: the same lane in its
-// office-hours wording (GATE_PORTAL_MESSAGES_DAY_AI, thread-lane.js THREAD_DAY_PROMPT).
+// office-hours wording (thread-lane.js THREAD_DAY_PROMPT).
 function portalLane(channel, { secondaryProperty = true, replay = false, thread = false, day = false } = {}) {
   if (!portalSelfServe(channel)) return { prompt: SYSTEM_PROMPT, tools: TOOLS, actions: null, cards: null, context: {} };
   if (thread) {
@@ -356,13 +348,11 @@ function portalLane(channel, { secondaryProperty = true, replay = false, thread 
   // A crashed turn cannot confirm an address from a later transcript read-back.
   // Recover its original ask through the ordinary account-change handoff instead.
   const emailChange = !replay;
-  // The opened-up chat: its own gate, on top of the self-serve switch.
-  const open = gates.portalChatOpenLive();
-  // The open prompt's cancel options exist only in the GATE_CANCEL_FLOW_V2 flow.
-  const cancelFlow = open && cancelFlowLive();
+  // The cancel options in the prompt exist only in the GATE_CANCEL_FLOW_V2 flow.
+  const cancelFlow = cancelFlowLive();
   return {
-    prompt: portalPrompt({ payments, reservice, emailChange, open, cancelFlow }),
-    tools: portalToolsFor({ payments, reservice, emailChange, open }),
+    prompt: portalPrompt({ payments, reservice, emailChange, cancelFlow }),
+    tools: portalToolsFor({ payments, reservice, emailChange }),
     actions: [],
     cards: [],
     portal: true,
@@ -370,8 +360,8 @@ function portalLane(channel, { secondaryProperty = true, replay = false, thread 
     payments,
     reservice,
     emailChange,
-    open,
-    context: { secondaryProperty: secondaryProperty !== false, emailChange, open },
+    open: true,
+    context: { secondaryProperty: secondaryProperty !== false, emailChange, open: true },
   };
 }
 
@@ -573,13 +563,13 @@ WHAT YOU MUST ESCALATE (use the escalate tool):`);
 // model for a combination never varies between requests (it carries the
 // cache breakpoint).
 const PORTAL_PROMPTS = new Map();
-function portalPrompt({ payments, reservice, emailChange = true, open, cancelFlow = true }) {
-  const key = `${payments ? 'payments' : 'base'}${reservice ? '+reservice' : ''}${emailChange ? '+email' : ''}${open ? `+open${cancelFlow ? '' : '-legacycancel'}` : ''}`;
+function portalPrompt({ payments, reservice, emailChange = true, cancelFlow = true }) {
+  const key = `${payments ? 'payments' : 'base'}${reservice ? '+reservice' : ''}${emailChange ? '+email' : ''}${cancelFlow ? '' : '-legacycancel'}`;
   if (!PORTAL_PROMPTS.has(key)) {
     let prompt = withVisitFacts(payments ? PORTAL_FACTS_PROMPT : PORTAL_SYSTEM_PROMPT);
     if (reservice) prompt = withReservice(prompt);
     if (emailChange) prompt = withEmailChange(prompt);
-    if (open) prompt = portalOpen.withOpen(prompt, { cancelFlow });
+    prompt = portalOpen.withOpen(prompt, { cancelFlow });
     PORTAL_PROMPTS.set(key, prompt);
   }
   return PORTAL_PROMPTS.get(key);
@@ -733,7 +723,7 @@ class WavesAssistant {
       );
     } catch (convErr) {
       logger.error(`[ai-assistant] getOrCreateConversation failed: ${convErr.message}`, { stack: convErr.stack });
-      // GATE_PORTAL_CHAT_OPEN: the message is filed as a hand-off item when it can be.
+      // The message is filed as a hand-off item when it can be.
       return this.rescueFailedTurn({ message, channel, channelIdentifier, customerId, customerPhone, turn, error: convErr },
         { reply: `I'm having a brief connection issue. Please try again in a moment, or call us at ${WAVES_SUPPORT_PHONE_DISPLAY}.`, escalated: false });
     }
@@ -830,17 +820,17 @@ class WavesAssistant {
   }
 
   /**
-   * GATE_PORTAL_CHAT_OPEN safety net: a portal turn that ends without a model
+   * Portal chat safety net: a portal turn that ends without a model
    * reply (an error, an empty tool loop, a failed conversation read, or the
    * coordinator's timeout) files the customer's message as the chat's hand-off
    * item (topic other, reason "chat turn failed") and answers with the fixed
    * hand-off text, instead of the call-us fallback. Returns that reply, or
-   * `fallback` (today's reply; gate off, no customer, a cancelled turn, or
+   * `fallback` (self-serve off, no customer, a cancelled turn, or
    * filing failed). Never throws.
    */
   async rescueFailedTurn({ conversation = null, message, channel, channelIdentifier, customerId, customerPhone, lane = null, turn = null, error = null }, fallback = null) {
     try {
-      if (!portalOpenFor(channel) || !customerId || portalOpen.isCancellation(error)) return fallback;
+      if (!portalSelfServe(channel) || !customerId || portalOpen.isCancellation(error)) return fallback;
       const found = conversation || await this.resolveConversation(channel, channelIdentifier, customerId, customerPhone, turn);
       const handOff = await this.escalate(found, message, 'chat turn failed', { topic: 'other', open: true, turn });
       return { ...handOff, ...(lane ? laneExtras(lane) : {}) };
@@ -1195,11 +1185,9 @@ class WavesAssistant {
     // In portal chat an address the customer types is not their words:
     // "homeowner@…" or "adam@…" must not read as asking for the owner.
     // Only the address itself is left out, never the words around it.
-    // The opened-up chat keeps only the legal words (GATE_PORTAL_CHAT_OPEN).
-    const open = portalOpenFor(channel);
+    // Portal chat keeps only the legal words pre-model; SMS keeps the full list.
     if (portal) lower = withoutEmails(lower);
-    let triggers = portal ? PORTAL_ESCALATION_TRIGGERS : ESCALATION_TRIGGERS;
-    if (open) triggers = portalOpen.PORTAL_OPEN_TRIGGERS;
+    const triggers = portal ? portalOpen.PORTAL_OPEN_TRIGGERS : ESCALATION_TRIGGERS;
     return triggers.find(trigger => lower.includes(trigger)) || null;
   }
 
@@ -1385,7 +1373,7 @@ class WavesAssistant {
     return persisted.handoff;
   }
 
-  // ── GATE_PORTAL_CHAT_OPEN: one hand-off item per chat ───────────────────
+  // ── One hand-off item per chat ─────────────────────────────────────────
   // While a chat already has a pending hand-off row, a further escalate or
   // request_move updates that row (its summary and the customer's words) and
   // refreshes its bell, instead of adding a row and a bell. The chat also

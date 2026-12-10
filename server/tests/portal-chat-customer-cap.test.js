@@ -1,6 +1,6 @@
-// Security audit run 3 (2026-11-05): POST /api/ai/chat had no per-customer
-// limit. GATE_PORTAL_CHAT_CUSTOMER_CAP adds 10 turns a minute (memory) and 60 a
-// day (Postgres counter), keyed on the authenticated customer id.
+// Security audit run 3 (2026-11-05): POST /api/ai/chat per-customer limits:
+// 10 turns a minute (memory) and 60 a day (Postgres counter), keyed on the
+// authenticated customer id.
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
 const mockCounts = new Map();
@@ -47,8 +47,6 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (req, res, next) => next(),
 }));
 
-const fs = require('fs');
-const path = require('path');
 const express = require('express');
 const WavesAssistant = require('../services/ai-assistant/assistant');
 const aiRouter = require('../routes/ai-assistant');
@@ -84,31 +82,15 @@ describe('portal chat per-customer cap', () => {
     mockCounts.clear();
     mockRawError = null;
     resetPortalChatMinuteWindows();
-    delete process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP;
     delete process.env.PORTAL_CHAT_DAILY_CAP_PER_CUSTOMER;
     WavesAssistant.processMessage.mockResolvedValue({ reply: 'Hi there', escalated: false, generated: true });
   });
 
   afterAll(() => {
-    delete process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP;
     delete process.env.PORTAL_CHAT_DAILY_CAP_PER_CUSTOMER;
   });
 
-  test('gate off (default): no limit, no counter call', async () => {
-    const db = require('../models/db');
-    await withServer(async (baseUrl) => {
-      for (let i = 0; i < 15; i += 1) {
-        const res = await post(baseUrl, 'cust-a');
-        expect(res.status).toBe(200);
-        expect((await res.json()).reply).toBe('Hi there');
-      }
-    });
-    expect(WavesAssistant.processMessage).toHaveBeenCalledTimes(15);
-    expect(db.raw).not.toHaveBeenCalled();
-  });
-
-  test('gate on: the 11th turn in a minute is answered without a model call', async () => {
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = 'true';
+  test('the 11th turn in a minute is answered without a model call', async () => {
     await withServer(async (baseUrl) => {
       for (let i = 0; i < 10; i += 1) {
         expect((await (await post(baseUrl, 'cust-a')).json()).reply).toBe('Hi there');
@@ -125,8 +107,7 @@ describe('portal chat per-customer cap', () => {
     expect(mockPortalTurn).toHaveBeenCalledTimes(12); // the refused turn still goes through the coordinator
   });
 
-  test('gate on: a minute-refused turn does not burn the daily budget', async () => {
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = 'true';
+  test('a minute-refused turn does not burn the daily budget', async () => {
     const db = require('../models/db');
     await withServer(async (baseUrl) => {
       for (let i = 0; i < 13; i += 1) await post(baseUrl, 'cust-a');
@@ -134,8 +115,7 @@ describe('portal chat per-customer cap', () => {
     expect(db.raw).toHaveBeenCalledTimes(10);
   });
 
-  test('gate on: the 61st turn of the day is refused, keyed on the customer not the sessionId', async () => {
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = 'true';
+  test('the 61st turn of the day is refused, keyed on the customer not the sessionId', async () => {
     const now = Date.now();
     for (let i = 0; i < 60; i += 1) {
       // spread over time so the minute window never trips
@@ -147,8 +127,7 @@ describe('portal chat per-customer cap', () => {
     expect((await checkPortalChatCustomerCap('cust-b', now)).allowed).toBe(true);
   });
 
-  test('gate on: the daily cap answers over the route with no model call', async () => {
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = 'true';
+  test('the daily cap answers over the route with no model call', async () => {
     process.env.PORTAL_CHAT_DAILY_CAP_PER_CUSTOMER = '3';
     await withServer(async (baseUrl) => {
       for (let i = 0; i < 3; i += 1) await post(baseUrl, 'cust-a');
@@ -158,8 +137,7 @@ describe('portal chat per-customer cap', () => {
     expect(WavesAssistant.processMessage).toHaveBeenCalledTimes(3);
   });
 
-  test('gate on: a counter error fails open (minute window still applies)', async () => {
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = 'true';
+  test('a counter error fails open (minute window still applies)', async () => {
     mockRawError = new Error('db down');
     await withServer(async (baseUrl) => {
       const res = await post(baseUrl, 'cust-a');
@@ -168,7 +146,6 @@ describe('portal chat per-customer cap', () => {
   });
 
   test('a replayed requestId (turn returns its saved result) spends no slot', async () => {
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = 'true';
     const db = require('../models/db');
     mockPortalTurn.mockImplementationOnce(async (args) => ({
       reply: 'saved answer', escalated: false, generated: true, requestId: args.requestId,
@@ -181,8 +158,7 @@ describe('portal chat per-customer cap', () => {
     expect(WavesAssistant.processMessage).not.toHaveBeenCalled();
   });
 
-  test('gate on: a counter that hangs fails open after 2 s', async () => {
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = 'true';
+  test('a counter that hangs fails open after 2 s', async () => {
     const db = require('../models/db');
     db.raw.mockImplementationOnce(() => new Promise(() => {}));
     jest.useFakeTimers();
@@ -196,7 +172,6 @@ describe('portal chat per-customer cap', () => {
   });
 
   test('a validation failure is refused before it can count', async () => {
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = 'true';
     const db = require('../models/db');
     await withServer(async (baseUrl) => {
       const res = await post(baseUrl, 'cust-a', { message: '' });
@@ -205,13 +180,13 @@ describe('portal chat per-customer cap', () => {
     expect(db.raw).not.toHaveBeenCalled();
   });
 
-  test('the gate is strict true and the shared-cap gate does not drive it', () => {
-    const gates = require('../config/feature-gates');
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = '1';
-    expect(gates.portalChatCustomerCapLive()).toBe(false);
-    process.env.GATE_PORTAL_CHAT_CUSTOMER_CAP = 'true';
-    expect(gates.portalChatCustomerCapLive()).toBe(true);
-    const src = fs.readFileSync(path.join(__dirname, '../config/feature-gates.js'), 'utf8');
-    expect(src).toMatch(/^module\.exports\.portalChatCustomerCapLive = portalChatCustomerCapLive;$/m);
+  test('the shared-cap gate off does not disable the per-customer cap', async () => {
+    delete process.env.GATE_PUBLIC_LLM_SHARED_CAP;
+    const db = require('../models/db');
+    await withServer(async (baseUrl) => {
+      const res = await post(baseUrl, 'cust-a');
+      expect((await res.json()).reply).toBe('Hi there');
+    });
+    expect(db.raw).toHaveBeenCalledTimes(1);
   });
 });

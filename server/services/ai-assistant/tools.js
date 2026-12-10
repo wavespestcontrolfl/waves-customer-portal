@@ -214,10 +214,8 @@ const REQUEST_EMAIL_CHANGE_TOOL = {
   },
 };
 // The portal tool set for the gates that are live: the four base tools, the
-// fact and action tools, then escalate last.
-// GATE_PORTAL_CHAT_OPEN adds request_quote and request_move, and gives
-// escalate its optional `say` field.
-function portalToolsFor({ payments = false, reservice = false, emailChange = true, open = false } = {}) {
+// fact and action tools, request_quote, request_move, then escalate last.
+function portalToolsFor({ payments = false, reservice = false, emailChange = true } = {}) {
   return [
     ...PORTAL_TOOLS.slice(0, 4),
     ...(payments ? [SHOW_RECENT_PAYMENTS_TOOL] : []),
@@ -225,15 +223,16 @@ function portalToolsFor({ payments = false, reservice = false, emailChange = tru
     UPDATE_ACCESS_CODE_TOOL,
     ...(reservice ? [OFFER_RESERVICE_TOOL] : []),
     ...(emailChange ? [REQUEST_EMAIL_CHANGE_TOOL] : []),
-    ...(open ? [portalOpen.REQUEST_QUOTE_TOOL, portalOpen.REQUEST_MOVE_TOOL] : []),
-    open ? portalOpen.escalateToolWithSay(PORTAL_TOOLS[4]) : PORTAL_TOOLS[4],
+    portalOpen.REQUEST_QUOTE_TOOL,
+    portalOpen.REQUEST_MOVE_TOOL,
+    portalOpen.escalateToolWithSay(PORTAL_TOOLS[4]),
   ];
 }
 const PORTAL_FACTS_TOOLS = portalToolsFor({ payments: true });
-// The Messages thread's turn (GATE_PORTAL_MESSAGES_NIGHT_AI, thread-lane.js): the visit read, the reschedule
+// The Messages thread's turn (thread-lane.js): the visit read, the reschedule
 // check, the no-reply move and escalate. Nothing that builds a button or a card, gives advice or files an item.
 const THREAD_TOOLS = [TOOLS[0], threadLane.RESCHEDULE_TOOL, threadLane.STAY_SILENT_TOOL, PORTAL_TOOLS[4]];
-// The same four for the office-hours turn (GATE_PORTAL_MESSAGES_DAY_AI): only stay_silent's description differs.
+// The same four for the office-hours turn: only stay_silent's description differs.
 const THREAD_DAY_TOOLS = THREAD_TOOLS.map((tool) => (tool === threadLane.STAY_SILENT_TOOL ? threadLane.STAY_SILENT_DAY_TOOL : tool));
 
 const CUSTOMER_SCOPED_TOOLS = new Set(['get_upcoming_services', 'offer_reschedule_link', 'show_recent_payments', 'get_recent_visits', 'update_access_code', 'offer_reservice', 'request_email_change', 'request_quote', 'request_move']);
@@ -279,7 +278,7 @@ function addAction(actions, action) {
 // `context.customerMessage`: the customer's message this turn;
 // `context.emailChange` / `context.conversationId`: the email-change lane is
 // live, and the chat whose messages it checks. `context.open` /
-// `context.recordMove`: GATE_PORTAL_CHAT_OPEN is live, and the writer of the
+// `context.recordMove`: portal chat lane flag, and the writer of the
 // chat's moving hand-off item.
 // `turn` belongs to authenticated portal chat. SMS uses this same dispatcher
 // without the portal coordinator and keeps its existing execution policy.

@@ -1,9 +1,9 @@
 /**
- * Office-hours Waves AI step-in on the portal Messages page (GATE_PORTAL_MESSAGES_DAY_AI) against live Postgres,
+ * Office-hours Waves AI step-in on the portal Messages page against live Postgres,
  * with the model call scripted (no network, no cost). Pins the candidate query on real rows: an open thread whose
  * newest customer message waited 120 open minutes is taken (answered in the thread as Waves AI, still the office's
  * open item, the customer's bell and push); a staff answer, Mark handled, an AI reply that already answers it, a
- * night claim, an older message of the thread, a message not yet due and the gate off are not taken; a hand-off
+ * night claim, an older message of the thread, a message not yet due and disabled inputs are not taken; a hand-off
  * sends nothing and records left_for_team; a second sweep takes nothing twice. Every row is synthetic and tagged
  * with this run's id. It refuses any database but a private QA one or CI's.
  */
@@ -39,7 +39,7 @@ afterAll(async () => { if (!SKIP) await require('../models/db').destroy(); });
 maybeDescribe('portal messages: office-hours Waves AI step-in (live Postgres)', () => {
   const RUN = randomUUID().slice(0, 8);
   const ids = { customers: [], visits: [] };
-  const GATES = ['GATE_PORTAL_MESSAGES', 'GATE_PORTAL_MESSAGES_DAY_AI'];
+  const GATES = ['GATE_PORTAL_MESSAGES'];
   // 2026-11-12 is a Thursday in EST (UTC-5). A message written at 10:00 AM ET is due at 12:00 PM ET.
   const WRITTEN = new Date('2026-11-12T15:00:00Z');
   const DUE = new Date('2026-11-12T17:30:00Z');
@@ -108,7 +108,8 @@ maybeDescribe('portal messages: office-hours Waves AI step-in (live Postgres)', 
   }, 60000);
 
   afterAll(async () => {
-    for (const gate of [...GATES, 'GATE_PORTAL_MESSAGES_NIGHT_AI']) delete process.env[gate];
+    for (const gate of GATES) delete process.env[gate];
+    delete process.env.PORTAL_CHAT_SELF_SERVE;
     if (!db) return;
     const threads = await db('conversations').whereIn('customer_id', ids.customers).where({ channel: 'portal' }).pluck('id');
     await db('notifications').whereRaw("title like ? or metadata->>'portalConversationId' = any(?) or recipient_id = any(?)", [`%${RUN}%`, threads, ids.customers]).del();
@@ -127,7 +128,7 @@ maybeDescribe('portal messages: office-hours Waves AI step-in (live Postgres)', 
     mockCap.mockResolvedValue({ allowed: true });
     mockPushResult.sent = 0;
     for (const gate of GATES) process.env[gate] = 'true';
-    delete process.env.GATE_PORTAL_MESSAGES_NIGHT_AI;
+    delete process.env.PORTAL_CHAT_SELF_SERVE;
   });
 
   test('a message that waited 120 open minutes is answered in the thread on the day prompt, and the thread stays the office\'s open item', async () => {
@@ -165,15 +166,16 @@ maybeDescribe('portal messages: office-hours Waves AI step-in (live Postgres)', 
     expect(await aiRows(pat.id)).toHaveLength(1);
   }, 60000);
 
-  test('a message not yet 120 open minutes old, or any message with the gate off or an input gate off, is not taken', async () => {
+  test('a message not yet 120 open minutes old, or any message with an input switch off, is not taken', async () => {
     const pat = await customer('Early');
     const sent = await written(pat, 'Is anyone there?');
     await DayAi.answerWaitingMessages({ now: NOT_YET });
     expect((await metaOf(sent.id)).dayAi).toBeUndefined();
 
-    for (const arrange of [() => { delete process.env.GATE_PORTAL_MESSAGES_DAY_AI; }, () => { process.env.GATE_PORTAL_MESSAGES = 'false'; }]) {
+    for (const arrange of [() => { process.env.PORTAL_CHAT_SELF_SERVE = 'off'; }, () => { process.env.GATE_PORTAL_MESSAGES = 'false'; }]) {
       arrange();
       expect(await DayAi.answerWaitingMessages({ now: DUE })).toEqual({ scanned: 0, answered: 0, silent: 0, leftForTeam: 0, capped: 0, superseded: 0, failed: 0 });
+      delete process.env.PORTAL_CHAT_SELF_SERVE;
       for (const gate of GATES) process.env[gate] = 'true';
     }
     expect((await metaOf(sent.id)).dayAi).toBeUndefined();

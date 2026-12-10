@@ -1,8 +1,6 @@
-// GATE_PORTAL_CHAT_OPEN: the opened-up portal assistant (owner 2026-11-01).
-// Gate off, the prompt, the tools and the keyword pre-check are the ones the
-// chat had before (fixtures taken from the live lane). Gate on, the chat has
-// the wider prompt, request_quote and request_move, only the legal words
-// still hand off before the model, and a chat keeps ONE hand-off item.
+// Portal chat opened-up behavior (owner 2026-11-01).
+// The portal assistant has the opened prompt, request_quote and request_move,
+// only legal words hand off before the model, and a chat keeps ONE hand-off item.
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 process.env.ANTHROPIC_API_KEY = 'test-key';
 
@@ -40,7 +38,6 @@ const { triggerNotification } = require('../services/notification-triggers');
 const assistant = require('../services/ai-assistant/assistant');
 const { portalToolsFor, executeToolCall } = require('../services/ai-assistant/tools');
 const portalOpen = require('../services/ai-assistant/portal-open');
-const gates = require('../config/feature-gates');
 const { CTA_REQUEST_SOURCES } = require('../services/cta-service-request');
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'portal-chat-open');
@@ -49,7 +46,6 @@ const OTHER_GATES = [
   'GATE_PORTAL_CHAT_FACTS', 'GATE_PORTAL_CHAT_RESERVICE', 'GATE_RESERVICE_SELF_SERVE', 'GATE_RESERVICE_STREAMLINE',
   'GATE_VISIT_PREP_PHOTOS', 'GATE_AI_CONTENT_REPORT', 'GATE_CANCEL_FLOW_V2',
 ];
-const OPEN = 'GATE_PORTAL_CHAT_OPEN';
 const conversation = {
   id: 'conv-1', channel: 'portal_chat', channel_identifier: 'sess-1', customer_id: 'cust-1',
   status: 'active', message_count: 0, context_snapshot: { version: 2, firstName: 'Pat' },
@@ -65,7 +61,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockCreate.mockReset();
   for (const gate of OTHER_GATES) process.env[gate] = 'true';
-  process.env[OPEN] = 'true';
   standing = null;
   openRequest = null;
   chat = [];
@@ -90,7 +85,6 @@ beforeEach(() => {
   NotificationService.notifyAdmin.mockResolvedValue({ id: 'n-1', deduped: false });
 });
 afterAll(() => {
-  delete process.env[OPEN];
   for (const gate of OTHER_GATES) delete process.env[gate];
 });
 
@@ -112,46 +106,14 @@ async function firstCall(message = 'Hi') {
   return mockCreate.mock.calls[0][0];
 }
 
-describe('gate off: today\'s chat, byte for byte', () => {
-  beforeEach(() => { delete process.env[OPEN]; });
-
-  test('the prompt and the tool list are the live lane\'s', async () => {
-    const call = await firstCall();
-    expect(call.system[0].text).toBe(read('live-prompt.txt'));
-    expect(JSON.stringify(call.tools)).toBe(JSON.stringify(JSON.parse(read('live-tools.json'))));
-    expect(call.tools.map((t) => t.name)).not.toEqual(expect.arrayContaining(['request_quote', 'request_move']));
-    expect(call.tools.find((t) => t.name === 'escalate').input_schema.properties).not.toHaveProperty('say');
-  });
-
-  test('every old keyword still hands off before the model, except the reschedule ones', async () => {
-    for (const word of ['cancel', 'adam', 'owner', 'manager', 'refund', 'lawsuit', 'bbb', 'complaint', 'dispute', 'not happy']) {
-      expect(assistant.matchedEscalationTrigger(`please ${word} thanks`, 'portal_chat')).toBe(word);
-    }
-    expect(assistant.matchedEscalationTrigger('can you reschedule me', 'portal_chat')).toBe(null);
-    expect(assistant.matchedEscalationTrigger('an attorney or a lawyer', 'portal_chat')).toBe(null);
-  });
-
-  test('the new tools do not run, and a hand-off still ends the chat', async () => {
-    expect(await executeToolCall('request_quote', { service: 'mosquito', note: 'x' }, 'cust-1', [], null, {})).toEqual({ error: 'Unknown tool: request_quote' });
-    expect(await executeToolCall('request_move', {}, 'cust-1', [], null, {})).toEqual({ error: 'Unknown tool: request_move' });
-    mockCreate.mockResolvedValueOnce(calls(tool('escalate', { reason: 'complaint', topic: 'complaint', say: 'The team will call you.' })));
-
-    const result = await say('The tech was rude');
-
-    expect(result.reply).toBe("Thanks Pat. I've sent this to our team, and they'll reply by text or email, usually within one business hour between 8 AM and 8 PM. Is there anything else you'd like me to pass along?");
-    expect(NotificationService.notifyAdmin.mock.calls[0][1]).toBe('Comms — Reply to a portal chat request');
-    expect(writes(/update "agent_sessions"/).some((q) => q.bindings.includes('escalated'))).toBe(true);
-  });
-});
-
-describe('gate on: the prompt and the tools', () => {
+describe('the opened prompt and tools', () => {
   test('with every other gate live the prompt is the replayed target prompt', async () => {
     const call = await firstCall();
     expect(call.system[0].text).toBe(read('opened-v4-prompt.txt'));
   });
 
   test('the new sections and facts are in the prompt', () => {
-    const prompt = portalOpen.withOpen(read('live-prompt.txt'));
+    const prompt = read('opened-v4-prompt.txt');
     for (const heading of ['CANCEL OR PAUSE:', 'ADDING A SERVICE:', 'MOVING:']) expect(prompt).toContain(heading);
     expect(prompt).toContain('request_quote');
     expect(prompt).toContain('request_move');
@@ -170,19 +132,16 @@ describe('gate on: the prompt and the tools', () => {
   });
 
   test('without GATE_CANCEL_FLOW_V2 the prompt promises no one-service cancel, Away Mode or hold, and hands off a pause', async () => {
-    const live = read('live-prompt.txt');
-    const off = portalOpen.withOpen(live, { cancelFlow: false });
+    delete process.env.GATE_CANCEL_FLOW_V2;
+    const lane = await firstCall();
+    const off = lane.system[0].text;
     expect(off).not.toMatch(/Away Mode|one service, when they have more|hold of up to six months/);
     expect(off).toContain('call escalate: the My Plan page cannot do that');
     expect(off).toContain('Account Options on the My Plan page lets them cancel the whole plan');
     expect(off).toContain('Never offer a discount, a pause, a hold or any option the page does not show.');
     expect(off.replace(/If the customer wants to cancel or pause[^\n]*\n/, '')).toBe(
-      portalOpen.withOpen(live).replace(/If the customer wants to cancel or pause[^\n]*\n/, ''),
+      read('opened-v4-prompt.txt').replace(/If the customer wants to cancel or pause[^\n]*\n/, ''),
     );
-    // The live lane follows the gate, with its own prompt-cache key.
-    delete process.env.GATE_CANCEL_FLOW_V2;
-    const lane = await firstCall();
-    expect(lane.system[0].text).toBe(off);
     process.env.GATE_CANCEL_FLOW_V2 = 'true';
     mockCreate.mockClear();
     expect((await firstCall()).system[0].text).toBe(read('opened-v4-prompt.txt'));
@@ -200,27 +159,18 @@ describe('gate on: the prompt and the tools', () => {
 
   test('the tool list adds request_quote and request_move before escalate, and escalate gains say', () => {
     const names = (flags) => portalToolsFor(flags).map((t) => t.name);
-    expect(names({ open: true }).slice(-3)).toEqual(['request_quote', 'request_move', 'escalate']);
-    expect(names({})).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'request_email_change', 'escalate']);
-    const escalate = portalToolsFor({ open: true }).at(-1);
+    expect(names({}).slice(-3)).toEqual(['request_quote', 'request_move', 'escalate']);
+    expect(names({})).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'request_email_change', 'request_quote', 'request_move', 'escalate']);
+    const escalate = portalToolsFor({}).at(-1);
     expect(escalate.input_schema.properties.say.type).toBe('string');
     expect(escalate.input_schema.required).toEqual(['reason', 'topic']);
-    const quote = portalToolsFor({ open: true }).find((t) => t.name === 'request_quote');
+    const quote = portalToolsFor({}).find((t) => t.name === 'request_quote');
     expect(quote.input_schema.properties.service.enum).toEqual(['pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'termite', 'other', 'not_stated']);
-    expect(portalToolsFor({ open: true }).find((t) => t.name === 'request_move').input_schema.required).toEqual([]);
-  });
-
-  test('the reader is its own export and reads at call time', () => {
-    delete process.env[OPEN];
-    expect(gates.portalChatOpenLive()).toBe(false);
-    process.env[OPEN] = 'yes';
-    expect(gates.portalChatOpenLive()).toBe(false);
-    process.env[OPEN] = 'true';
-    expect(gates.portalChatOpenLive()).toBe(true);
+    expect(portalToolsFor({}).find((t) => t.name === 'request_move').input_schema.required).toEqual([]);
   });
 });
 
-describe('gate on: only the legal words hand off before the model', () => {
+describe('only the legal words hand off before the model', () => {
   test('owner, adam, cancel, refund and the rest reach the model', async () => {
     for (const word of ['cancel', 'adam', 'owner', 'manager', 'refund', 'complaint', 'dispute', 'not happy', 'supervisor']) {
       expect(assistant.matchedEscalationTrigger(`please ${word} thanks`, 'portal_chat')).toBe(null);
@@ -815,52 +765,20 @@ describe('a turn that ends without a model reply', () => {
     expect(rescue.persistCommittedResult).toHaveBeenCalledTimes(1);
     expect(rowFromInsert(writes(/insert into "ai_escalations"/)[0]).portal_chat_request_id).toBe('req-row-1');
   });
-
-  describe('gate off', () => {
-    beforeEach(() => { delete process.env[OPEN]; });
-
-    test('a model error keeps the call-us fallback and files nothing', async () => {
-      mockCreate.mockRejectedValueOnce(new Error('provider down'));
-
-      const result = await say(MESSAGE);
-
-      expect(result).toEqual({ reply: FALLBACK, escalated: false });
-      expect(writes(/ai_escalations/)).toHaveLength(0);
-      expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
-    });
-
-    test('a failed conversation read keeps the connection-issue fallback', async () => {
-      db.__rows = (q) => {
-        if (q.sql.includes('from "agent_sessions"')) throw new Error('db blip');
-        return [];
-      };
-
-      const result = await say(MESSAGE);
-
-      expect(result).toEqual({ reply: `I'm having a brief connection issue. Please try again in a moment, or call us at ${WAVES_SUPPORT_PHONE_DISPLAY}.`, escalated: false });
-    });
-
-    test('the rescue does nothing', async () => {
-      expect(await assistant.rescueFailedTurn({ message: MESSAGE, channel: 'portal_chat', customerId: 'cust-1' })).toBe(null);
-      expect(db.__queries).toHaveLength(0);
-    });
-  });
 });
 
 describe('the price rule', () => {
-  test('the rule is in the gate-on prompt, and only there', () => {
+  test('the rule is in the prompt', () => {
     const rule = 'Never state a price, a percentage or a discount, even if a tool result or an article gives one; prices are on the estimate and the My Plan page.';
-    expect(portalOpen.withOpen(read('live-prompt.txt'))).toContain(`- Do not quote account-specific pricing\n- ${rule}\n`);
-    expect(read('live-prompt.txt')).not.toContain(rule);
+    expect(read('opened-v4-prompt.txt')).toContain(`- Do not quote account-specific pricing\n- ${rule}\n`);
   });
 });
 
 describe('promises the chat may make (final replay review)', () => {
-  const opened = () => portalOpen.withOpen(read('live-prompt.txt'));
+  const opened = () => read('opened-v4-prompt.txt');
   test('the chat never says a change is done or that the customer is all set unless a tool reported it', () => {
     const rule = '- Never say a change is done, or that the customer is all set, unless a tool reported the change.\n';
     expect(opened()).toContain(`prices are on the estimate and the My Plan page.\n${rule}`);
-    expect(read('live-prompt.txt')).not.toContain(rule);
   });
 
   test('a visit the customer says nobody came to is a complaint hand-off', () => {
@@ -869,7 +787,7 @@ describe('promises the chat may make (final replay review)', () => {
 
   test('a cancelled visit is confirmed by the team, never promised as cancelled', () => {
     expect(opened()).toContain('call escalate at once with topic schedule_change, with say telling them the team will confirm by text before the visit.');
-    const say = portalToolsFor({ open: true }).find((t) => t.name === 'escalate').input_schema.properties.say.description;
+    const say = portalToolsFor({}).find((t) => t.name === 'escalate').input_schema.properties.say.description;
     expect(say).toContain('Never say a visit is cancelled or moved, or promise a refund or credit: say the team will confirm it.');
   });
 });
@@ -1036,17 +954,6 @@ describe('the hand-off bell also rings the phones', () => {
       mockCreate.mockResolvedValueOnce(calls(tool('escalate', { reason: 'Customer is unhappy', topic: 'complaint', say: 'The team will look.' })));
       await assistant.processMessage({ message: 'The tech was rude', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1', turn });
       expect(pushes()).toHaveLength(1);
-      expect(committedAtPush).toEqual([true]);
-    });
-
-    test('the keyword/legacy turn path (chat not opened up) pushes once, after the commit', async () => {
-      delete process.env[OPEN];
-      const turn = fakeTurn();
-      mockCreate.mockResolvedValueOnce(calls(tool('escalate', { reason: 'Customer is unhappy', topic: 'complaint' })));
-      const result = await assistant.processMessage({ message: 'The tech was rude', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1', turn });
-      expect(result.escalated).toBe(true);
-      expect(pushes()).toHaveLength(1);
-      expect(pushes()[0][1].body).toBe('Pat S. asked about a complaint');
       expect(committedAtPush).toEqual([true]);
     });
 

@@ -4,16 +4,15 @@
  * Security audit run 3 (2026-11-05): the route's only limit was the broad
  * global /api limiter (1,500 requests per 15 minutes per process, in memory,
  * reset by every deploy), so one customer login could start thousands of
- * flagship-model turns. Behind GATE_PORTAL_CHAT_CUSTOMER_CAP the route checks,
- * keyed on the authenticated customer id (never the body sessionId):
+ * flagship-model turns. The route checks, keyed on the authenticated customer id
+ * (never the body sessionId):
  *   1. a short window, 10 turns per minute, in memory (per process), then
  *   2. a daily cap, 60 turns per Eastern day, counted in Postgres through the
  *      shared consumeSharedDailyCap counter (bucket portal-chat:<customerId>),
  *      so it survives deploys and holds across processes.
  * The minute check runs first and costs no database call, so a request refused
  * for speed never burns the day's budget. A counter error fails open (the
- * minute window still applies; one that hangs fails open after 2 s). Gate off:
- * allowed at once, nothing counted.
+ * minute window still applies; one that hangs fails open after 2 s).
  * The route calls this inside the claimed turn (after replay resolution, under
  * the turn deadline). Over a limit it answers with a canned reply and makes no
  * model call.
@@ -32,9 +31,7 @@ const DAILY_LIMIT_REPLY = "You've reached today's chat limit. Please try again t
 
 const recentTurns = new Map(); // customerId -> ascending array of turn timestamps (ms)
 
-function portalChatCustomerCapLive() {
-  return require('../config/feature-gates').portalChatCustomerCapLive();
-}
+const ALWAYS_LIVE = () => true;
 
 // Drop customers whose newest turn is outside the window so the map stays small.
 function sweep(now) {
@@ -57,11 +54,7 @@ function takeMinuteSlot(customerId, now) {
 
 // { allowed: true } or { allowed: false, reply }. Never throws.
 async function checkPortalChatCustomerCap(customerId, now = Date.now()) {
-  try {
-    if (!portalChatCustomerCapLive() || !customerId) return { allowed: true };
-  } catch {
-    return { allowed: true };
-  }
+  if (!customerId) return { allowed: true };
   if (!takeMinuteSlot(String(customerId), now)) return { allowed: false, reply: MINUTE_LIMIT_REPLY };
   // A counter that hangs (not just errors) fails open after COUNTER_TIMEOUT_MS.
   let timer;
@@ -73,7 +66,7 @@ async function checkPortalChatCustomerCap(customerId, now = Date.now()) {
       bucket: `portal-chat:${customerId}`,
       envVar: DAILY_ENV_VAR,
       defaultMax: DAILY_DEFAULT_MAX,
-      gate: portalChatCustomerCapLive,
+      gate: ALWAYS_LIVE,
     }),
     failOpen,
   ]).finally(() => clearTimeout(timer));

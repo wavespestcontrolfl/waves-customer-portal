@@ -780,7 +780,6 @@ maybeDescribe('portal messages (live Postgres)', () => {
 
   test('the after-hours assistant is started for words alone, never for a message with a photo', async () => {
     const pat = await customer();
-    process.env.GATE_PORTAL_MESSAGES_NIGHT_AI = 'true';
     const answer = jest.spyOn(require('../services/portal-messages-night-ai'), 'answerAfterHours').mockResolvedValue(null);
     try {
       await PortalMessages.customerPost({ customer: pat, body: 'What is this?', files: [await jpeg()] });
@@ -789,7 +788,6 @@ maybeDescribe('portal messages (live Postgres)', () => {
       expect(answer).toHaveBeenCalledTimes(1);
     } finally {
       answer.mockRestore();
-      delete process.env.GATE_PORTAL_MESSAGES_NIGHT_AI;
     }
   });
 

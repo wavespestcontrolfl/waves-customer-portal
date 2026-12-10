@@ -6434,14 +6434,14 @@ function initScheduledJobs() {
   // =========================================================================
   // EVERY 5 MIN (offset four minutes) — Portal Messages: Waves AI step-in
   // A portal message that waited 120 open minutes with no answer from a person gets the night step's turn
-  // (portal-messages-day-ai.js, GATE_PORTAL_MESSAGES_DAY_AI read at call time). Gate off: nothing is loaded
+  // (portal-messages-day-ai.js). Returns early when Portal Messages or Ask Waves is off
   // or read. No cron lease: the claim on each message is one conditional UPDATE, so a second process does
   // nothing with a message the first took; the in-process guard only skips an overlapping tick.
   // =========================================================================
   let portalDayAiRunning = false;
   // An explicit list: node-cron 3 reads `4-59/5` as minutes divisible by 5.
   cron.schedule('4,9,14,19,24,29,34,39,44,49,54,59 * * * *', async () => {
-    if (!require('../config/feature-gates').portalMessagesDayAiLive?.() || portalDayAiRunning) return;
+    if (portalDayAiRunning) return;
     portalDayAiRunning = true;
     try {
       const counts = await require('./portal-messages-day-ai').answerWaitingMessages();

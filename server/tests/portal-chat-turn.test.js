@@ -95,7 +95,7 @@ test('a billing ask in the portal returns the reply with an Open Billing button'
   const result = await assistant.processMessage({ message: 'Explain my last charge', channel: 'portal_chat', channelIdentifier: 'sess-1' });
 
   const first = mockCreate.mock.calls[0][0];
-  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'request_email_change', 'escalate']);
+  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'request_email_change', 'request_quote', 'request_move', 'escalate']);
   expect(first.system[0].text).toMatch(/inside the customer portal/);
   expect(result.escalated).toBe(false);
   expect(result.reply).toBe('Your Billing page lists every payment with its receipt.');
@@ -108,10 +108,10 @@ test('a hand-off carries its topic: from the model on an escalate call, from the
   mockCreate.mockResolvedValue({ content: [{ type: 'tool_use', id: 't1', name: 'escalate', input: { reason: 'wants a new email on file', topic: 'account_change' } }] });
 
   await assistant.processMessage({ message: 'Please change my email', channel: 'portal_chat', channelIdentifier: 'sess-1' });
-  await assistant.processMessage({ message: 'I want to cancel', channel: 'portal_chat', channelIdentifier: 'sess-1' });
+  await assistant.processMessage({ message: 'My lawyer will call', channel: 'portal_chat', channelIdentifier: 'sess-1' });
 
-  expect(escalate.mock.calls[0][3]).toEqual({ gap: false, topic: 'account_change' });
-  expect(escalate.mock.calls[1][3]).toEqual({ topic: 'cancellation' });
+  expect(escalate.mock.calls[0][3]).toEqual({ gap: false, topic: 'account_change', open: true, say: '' });
+  expect(escalate.mock.calls[1][3]).toEqual({ topic: 'complaint', open: true });
   expect(mockCreate).toHaveBeenCalledTimes(1);
   const escalateTool = mockCreate.mock.calls[0][0].tools.find((t) => t.name === 'escalate');
   expect(escalateTool.input_schema.required).toEqual(['reason', 'topic']);
@@ -250,12 +250,11 @@ test('a billing keyword hand-off ("refund") still shows the card under the facts
   wire('portal_chat', 'cust-1');
   const escalate = jest.spyOn(assistant, 'escalate').mockResolvedValue({ reply: 'sent', escalated: true, teamNotified: true });
 
-  const result = await assistant.processMessage({ message: 'Please refund my last payment', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
+  const result = await assistant.processMessage({ message: 'My lawyer said to refund my last payment', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
 
   expect(mockCreate).not.toHaveBeenCalled();
-  expect(escalate.mock.calls[0][3]).toEqual({ topic: 'billing' });
-  expect(result.cards).toHaveLength(1);
-  expect(result.actions).toEqual([{ type: 'tab', label: 'Open Billing', tab: 'billing' }]);
+  expect(escalate.mock.calls[0][3]).toEqual({ topic: 'complaint', open: true });
+  expect(result.cards).toBeUndefined();
   escalate.mockRestore();
 });
 
@@ -509,7 +508,7 @@ test('visit facts in portal chat: structured facts to the model, the summary on 
   const result = await assistant.processMessage({ message: 'What was done last visit?', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
 
   const first = mockCreate.mock.calls[0][0];
-  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'request_email_change', 'escalate']);
+  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'request_email_change', 'request_quote', 'request_move', 'escalate']);
   expect(first.system[0].text).toMatch(/PAST VISITS:/);
   expect(first.system[0].text).toMatch(/COMPANY FACTS \(owner-approved/);
   // Payments gate off: the billing section is still the page-button one.
@@ -530,11 +529,11 @@ test('visit facts in portal chat: structured facts to the model, the summary on 
   expect(both.system[0].text).toMatch(/PAST VISITS:/);
 });
 
-test('a billing keyword hand-off shows no payment card while the payment gate is off', async () => {
+test('a legal keyword hand-off shows no payment card while the payment gate is off', async () => {
   wire('portal_chat', 'cust-1');
   const escalate = jest.spyOn(assistant, 'escalate').mockResolvedValue({ reply: 'sent', escalated: true, teamNotified: true });
 
-  const result = await assistant.processMessage({ message: 'Please refund my last payment', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
+  const result = await assistant.processMessage({ message: 'My lawyer is calling about a refund', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
 
   expect(mockListPayments).not.toHaveBeenCalled();
   expect(result).not.toHaveProperty('cards');
@@ -572,7 +571,7 @@ describe('GATE_PORTAL_CHAT_RESERVICE', () => {
     const result = await pestTurn({ secondaryProperty: false });
 
     const first = mockCreate.mock.calls[0][0];
-    expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'offer_reservice', 'request_email_change', 'escalate']);
+    expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'offer_reservice', 'request_email_change', 'request_quote', 'request_move', 'escalate']);
     expect(first.system[0].text).toMatch(/PESTS BACK BETWEEN VISITS:/);
     expect(first.system[0].text).toMatch(/\(offer_reservice\)/);
     expect(mockPageState).toHaveBeenCalledWith('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', db);
@@ -716,7 +715,7 @@ describe('GATE_PORTAL_CHAT_RESERVICE', () => {
   });
 });
 
-test('gates off: the portal prompt has no payment card or re-service tool while keeping visit facts and email change', async () => {
+test('gates off: the portal prompt has no payment card or re-service tool while keeping visit facts, email change, and open tools', async () => {
   wire('portal_chat');
   mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Hi.' }] });
   await assistant.processMessage({ message: 'Hi', channel: 'portal_chat', channelIdentifier: 'sess-1' });
@@ -725,8 +724,9 @@ test('gates off: the portal prompt has no payment card or re-service tool while 
   expect(toolNames(call)).not.toContain('offer_reservice');
   expect(toolNames(call)).toContain('get_recent_visits');
   expect(toolNames(call)).toContain('request_email_change');
-  expect(call.system[0].text).toMatch(/BILLING, PLAN, REPORTS/);
-  expect(call.system[0].text).not.toMatch(/CHARGES AND PAYMENTS:|PESTS BACK BETWEEN VISITS/);
+  expect(toolNames(call)).toContain('request_quote');
+  expect(toolNames(call)).toContain('request_move');
+  expect(call.system[0].text).not.toMatch(/CHARGES AND PAYMENTS:|PESTS BACK BETWEEN VISITS:/);
 });
 
 test('a portal reply with no button tool carries no actions field', async () => {

@@ -1,6 +1,6 @@
 /**
- * After-hours Waves AI on the portal Messages page (GATE_PORTAL_MESSAGES_NIGHT_AI) against live Postgres, with the
- * model call scripted (no network, no cost). Pins: gate off or inside 8 AM to 8 PM nothing changes; at night the
+ * After-hours Waves AI on the portal Messages page against live Postgres, with the
+ * model call scripted (no network, no cost). Pins: inside 8 AM to 8 PM or with Ask Waves off nothing changes; at night the
  * answer comes after the POST returned, is saved as Waves AI's, and the thread stays an open Portal-tab item
  * (count, item, Mark handled, staff answer, the late "still waiting" ring); a hand-off is the thread's one fixed
  * reply with no second item, bell or page; at most one answer per customer message; the cap; a staff answer that
@@ -49,7 +49,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
   const ids = { customers: [], visits: [] };
   const NIGHT = 23;
   const DAY = 10;
-  const GATES = ['GATE_PORTAL_MESSAGES', 'GATE_PORTAL_MESSAGES_NIGHT_AI'];
+  const GATES = ['GATE_PORTAL_MESSAGES'];
   let db;
   let PortalMessages;
   let PortalInbox;
@@ -135,7 +135,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
   }, 60000);
 
   afterAll(async () => {
-    for (const gate of [...GATES, 'GATE_PORTAL_CHAT_OPEN']) delete process.env[gate];
+    for (const gate of GATES) delete process.env[gate];
     if (!db) return;
     const threads = await db('conversations').whereIn('customer_id', ids.customers).where({ channel: 'portal' }).pluck('id');
     await db('notifications').whereRaw("title like ? or metadata->>'portalConversationId' = any(?) or recipient_id = any(?)", [`%${RUN}%`, threads, ids.customers]).del();
@@ -155,7 +155,6 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
     mockHour = null;
     mockPushResult.sent = 0;
     for (const gate of GATES) process.env[gate] = 'true';
-    delete process.env.GATE_PORTAL_CHAT_OPEN;
   });
 
   test('the fixed hand-off sentence is one exported constant', () => {
@@ -269,10 +268,10 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
     expect(staff.map((m) => [m.direction, m.ai === true])).toEqual([['inbound', false], ['outbound', true], ['outbound', false]]);
   }, 60000);
 
-  test('between 8 AM and 8 PM, or with the gate off, nothing changes: no model call, no extra row, no session', async () => {
+  test('between 8 AM and 8 PM, or with Ask Waves off, nothing changes: no model call, no extra row, no session', async () => {
     const cases = [
       ['daytime', () => {}, DAY],
-      ['gate off', () => { delete process.env.GATE_PORTAL_MESSAGES_NIGHT_AI; }, NIGHT],
+      ['self-serve off', () => { process.env.PORTAL_CHAT_SELF_SERVE = 'off'; }, NIGHT],
     ];
     for (const [label, arrange, hour] of cases) {
       arrange();
@@ -286,6 +285,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
       expect(await db('agent_sessions').where({ customer_id: pat.id })).toHaveLength(0);
       expect(await openAdminBells('portalConversationId', (await thread(pat.id)).id)).toHaveLength(1);
       expect(PushService.sendToCustomer).not.toHaveBeenCalled();
+      delete process.env.PORTAL_CHAT_SELF_SERVE;
       for (const gate of GATES) process.env[gate] = 'true';
     }
   }, 60000);
@@ -389,7 +389,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
 
   test('a keyword hand-off and a failed model call are the fixed reply, with nothing filed', async () => {
     const keyword = await customer('Key');
-    const sentKeyword = await post(keyword, 'I want to cancel my service.');
+    const sentKeyword = await post(keyword, 'My lawyer will be in touch.');
     expect(await settled(sentKeyword.id)).toBe('handoff');
     expect(mockCreate).not.toHaveBeenCalled();
     expect((await aiRows(keyword.id))[0].body).toBe(NightAi.HAND_OFF_REPLY);
@@ -404,8 +404,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
   }, 60000);
 
   test('a tool outside the thread\'s four is refused and files nothing: the turn ends as the fixed reply', async () => {
-    // The opened-up chat's request_quote files a service request and a bell in the chat; the thread's turn does not have it.
-    process.env.GATE_PORTAL_CHAT_OPEN = 'true';
+    // The portal chat's request_quote files a service request and a bell in the chat; the thread's turn does not have it.
     const quote = await customer('Quote');
     mockCreate
       .mockResolvedValueOnce(toolUse('request_quote', { service: 'mosquito', note: 'backyard' }))
@@ -423,7 +422,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
   test('the thread\'s turn has its own prompt and exactly four tools, whatever other portal chat gates are on', async () => {
     const { THREAD_PROMPT } = require('../services/ai-assistant/thread-lane');
     const FOUR = ['get_upcoming_services', 'offer_reschedule_link', 'stay_silent', 'escalate'];
-    const others = ['GATE_PORTAL_CHAT_OPEN', 'GATE_PORTAL_CHAT_FACTS', 'GATE_PORTAL_CHAT_RESERVICE'];
+    const others = ['GATE_PORTAL_CHAT_FACTS', 'GATE_PORTAL_CHAT_RESERVICE'];
     try {
       for (const on of [false, true]) {
         for (const gate of others) { if (on) process.env[gate] = 'true'; else delete process.env[gate]; }

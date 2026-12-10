@@ -1,6 +1,6 @@
 /**
- * The Messages thread's own turn of the portal assistant (GATE_PORTAL_MESSAGES_NIGHT_AI,
- * portal-messages-night-ai.js): what Waves AI may do when it answers a customer's message in their thread
+ * The Messages thread's own turn of the portal assistant (portal-messages-night-ai.js):
+ * what Waves AI may do when it answers a customer's message in their thread
  * with the office, outside office hours. Owner 2026-11-12 ("A": tighten it), after a replay of 82 past night
  * texts in which 9 of the 11 answers the model wrote on its own were wrong for a thread nobody watches at
  * night (a treatment claim, plan coverage, a promise about the technician, replies to thank-yous).
@@ -14,7 +14,7 @@
  * that turn (`grounds`). An answer with no such result is a hand-off, whatever it says, so no reply explains
  * how a treatment works, what a plan covers or what a technician will do.
  *
- * The same lane serves the office-hours step-in (GATE_PORTAL_MESSAGES_DAY_AI, portal-messages-day-ai.js) on a
+ * The same lane serves the office-hours step-in (portal-messages-day-ai.js) on a
  * day wording of the same prompt (THREAD_DAY_PROMPT) and the same tools, with the silence tool's description made
  * time-neutral; there a hand-off sends the customer nothing.
  *
@@ -53,7 +53,7 @@ RULES
 - Do not offer more help and do not ask a question.
 - Keep it short, plain and warm. Use the customer's first name only when it is given to you.`;
 
-// The day wording of the same prompt (GATE_PORTAL_MESSAGES_DAY_AI, portal-messages-day-ai.js): the customer wrote
+// The day wording of the same prompt (portal-messages-day-ai.js): the customer wrote
 // during office hours and nobody has answered yet, and a hand-off sends the customer nothing. Derived from
 // THREAD_PROMPT, so the four moves and the RULES cannot drift apart; a phrase that stops matching throws at load.
 // THREAD_PROMPT itself is the text the owner approved after the replay and does not change.

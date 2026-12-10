@@ -44,7 +44,7 @@ function storedRevisionMatches(stored, snapshot) {
 }
 
 // Sources that share one open-request slot per (customer, requested service).
-// portal_chat: the portal chat assistant's request_quote (GATE_PORTAL_CHAT_OPEN).
+// portal_chat: the portal chat assistant's request_quote.
 const CTA_REQUEST_SOURCES = ['service_report', 'portal_home', 'portal_chat'];
 
 // One transaction, serialized per customer (the row lock makes

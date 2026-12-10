@@ -12,7 +12,7 @@
  * With GATE_PORTAL_MESSAGES on, a fourth kind (4): a customer's own message in their portal thread
  * (portal-messages.js) that nobody answered: the thread's newest message is the customer's and is newer than
  * its handledAt stamp. An answer in the portal (a newer outbound row) or Mark handled closes it. The Waves AI's
- * after-hours answer (GATE_PORTAL_MESSAGES_NIGHT_AI, portal-messages-night-ai.js) is NOT an answer: it is an
+ * after-hours answer (portal-messages-night-ai.js) is NOT an answer: it is an
  * outbound row that leaves the thread's last_message_at where it was, so the thread stays open for this scope
  * and every reader of it, and the item shows what the AI said (aiReply).
  * The Communications Portal tab lists the last 14 days (`items`). Open items at
