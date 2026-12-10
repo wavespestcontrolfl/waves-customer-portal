@@ -12,7 +12,7 @@ const {
 } = require('./write-gates');
 const { threadsEnabled } = require('./threads');
 const { mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('./customer-lifecycle-tools');
-const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
+const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibPrepaySwitchLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibSetBillToLive } = require('../../config/feature-gates');
 const { invoiceActionsLive } = require('./invoice-action-tools');
 const { repriceVisitsLive } = require('./reprice-visits-tools');
 const { adminReadLive, ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL } = require('./admin-read-tools');
@@ -162,7 +162,8 @@ const GATED_ACTIONS = {
   convert_lead: () => ibLeadConvertLive(),
   void_invoice: () => ibVoidInvoiceLive(),
   switch_visit_to_annual_prepay: () => ibPrepaySwitchLive(),
-  schedule_sms: () => ibScheduleSmsLive(),
+  // No gate of its own; like create_invoice below it exists only on the platform path.
+  schedule_sms: () => gateEnvValue('GATE_IB_PLATFORM'),
   edit_invoice: () => ibInvoiceEditsLive(),
   archive_invoice: () => ibInvoiceEditsLive(),
   unarchive_invoice: () => ibInvoiceEditsLive(),
@@ -174,23 +175,26 @@ const GATED_ACTIONS = {
   schedule_invoice_send: () => ibInvoiceRemindersLive(),
   create_payment_plan: () => ibPaymentPlanLive(),
   cancel_payment_plan: () => ibPaymentPlanLive(),
-  compose_email: () => ibComposeEmailLive(),
+  // No gate of its own; like create_invoice below it exists only on the platform path.
+  compose_email: () => gateEnvValue('GATE_IB_PLATFORM'),
   // No gate of its own; like the gated tools above it exists only on the platform path.
   create_invoice: () => gateEnvValue('GATE_IB_PLATFORM'),
   set_customer_bill_to: () => ibSetBillToLive(),
   // No gate of its own (IB gap #28): like create_invoice it exists only on the platform path.
   set_customer_service_contact: () => gateEnvValue('GATE_IB_PLATFORM'),
-  list_agent_review_drafts: () => ibAgentReviewDraftsLive(),
-  approve_agent_review_draft: () => ibAgentReviewDraftsLive(),
-  revise_agent_review_draft: () => ibAgentReviewDraftsLive(),
-  ignore_agent_review_draft: () => ibAgentReviewDraftsLive(),
+  // No gate of its own; exists only on the platform path.
+  list_agent_review_drafts: () => gateEnvValue('GATE_IB_PLATFORM'),
+  approve_agent_review_draft: () => gateEnvValue('GATE_IB_PLATFORM'),
+  revise_agent_review_draft: () => gateEnvValue('GATE_IB_PLATFORM'),
+  ignore_agent_review_draft: () => gateEnvValue('GATE_IB_PLATFORM'),
   // No gate of its own; like the gated tools above it exists only on the platform path.
   resolve_dispatch_alert: () => gateEnvValue('GATE_IB_PLATFORM'),
   // No gate of its own (IB gap #27): the customer page's Same family Link / Unlink; platform path only. The link names two
   // customers and a task establishes one, so it is offered only while owner-direct is on too (it carries both).
   link_customer_family: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_IB_OWNER_DIRECT'),
   unlink_customer_family: () => gateEnvValue('GATE_IB_PLATFORM'),
-  unblock_sender: () => ibUnblockSenderLive(),
+  // No gate of its own; exists only on the platform path.
+  unblock_sender: () => gateEnvValue('GATE_IB_PLATFORM'),
   find_admin_reads: () => adminReadLive(),
   read_admin_data: () => adminReadLive(),
   find_admin_edits: () => adminWriteLive(),
@@ -244,14 +248,22 @@ function discover(input, scope) {
   // "customers", so a "schedule" search used to return every schedule tool
   // and not the one that books (owner IB history 10-12). A matching tool in
   // the named domain ranks one point higher and wins ties.
+  const termSet = new Set(terms);
   const inDomain = a => (input.domain && a.domain === input.domain ? 1 : 0);
   const ranked = [...actions.values()].filter(a => allowed(a, scope))
     .map(a => {
+      const idTerms = (a.id.toLowerCase().match(/[a-z0-9]+/g) || []).filter(t => !DISCOVERY_STOPWORDS.has(t));
+      const idWords = new Set(idTerms);
+      const idScore = terms.reduce((n, word) => n + (idWords.has(word) ? 1 : 0), 0);
+      const idExact = idTerms.length > 0 && idTerms.every(t => termSet.has(t)) ? 1 : 0;
+      const idBonus = idExact || idScore >= 2 ? 1 : 0;
       const words = new Set(`${a.id.replace(/_/g, ' ')} ${a.domain} ${a.definition.description}`.toLowerCase().match(/[a-z0-9]+/g) || []);
-      return { action: a, score: terms.reduce((n, word) => n + (words.has(word) ? 1 : 0), 0) };
+      return { action: a, score: terms.reduce((n, word) => n + (words.has(word) ? 1 : 0), 0), idBonus, idExact };
     }).filter(r => r.score > 0)
-    .sort((a, b) => (b.score + inDomain(b.action)) - (a.score + inDomain(a.action))
-      || inDomain(b.action) - inDomain(a.action) || a.action.id.localeCompare(b.action.id));
+    .sort((a, b) => (b.score + inDomain(b.action) + b.idBonus) - (a.score + inDomain(a.action) + a.idBonus)
+      || b.idExact - a.idExact
+      || inDomain(b.action) - inDomain(a.action)
+      || a.action.id.localeCompare(b.action.id));
   const selected = ranked.slice(0, 12).map(r => r.action);
   return {
     definitions: selected.filter(a => a.approval !== 'confirmed_endpoint').map(a => a.definition),

@@ -17,7 +17,7 @@
  * email or call.
  *
  * Always a confirm card (write-gates.js two-step), admin only (the Email routes are requireAdmin), never
- * owner-direct, platform path only, dark behind GATE_IB_UNBLOCK_SENDER (which needs GATE_IB_PLATFORM).
+ * owner-direct, platform path only (GATE_IB_PLATFORM).
  *
  *   unconfirmed -> a PREVIEW: nothing is written. Its `_version` pins the blocklist row the card showed (id,
  *                  address, domain, reason, when it was blocked, its block count, the Gmail filter). The model
@@ -29,8 +29,9 @@ const logger = require('../logger');
 const db = require('../../models/db');
 const { UUID_RE } = require('./task-context');
 
-function unblockSenderLive() {
-  return require('../../config/feature-gates').ibUnblockSenderLive() === true;
+// The tool exists only on the platform path (GATE_IB_PLATFORM), read at call time.
+function onPlatformPath() {
+  return require('../../config/feature-gates').gateEnvValue('GATE_IB_PLATFORM') === true;
 }
 
 const UNBLOCK_SENDER_TOOLS = [
@@ -263,7 +264,7 @@ async function executeUnblockSenderTool(toolName, input = {}, actionContext = {}
   if (actionContext?.isAdmin === false || (input.confirmed === true && actionContext?.isAdmin !== true)) {
     return refusal('Unblocking a sender is limited to admin accounts', 'permission_denied');
   }
-  if (!unblockSenderLive()) return refusal('Unblocking a sender from the bar is switched off.', 'gate_off');
+  if (!onPlatformPath()) return refusal('Unblocking a sender from the bar is switched off.', 'gate_off');
   try {
     // Only /confirm-action sets confirmed (route-derived, never a model param).
     return input.confirmed === true ? await commitUnblock(input) : await buildPlan(input);
@@ -278,7 +279,6 @@ async function executeUnblockSenderTool(toolName, input = {}, actionContext = {}
 module.exports = {
   UNBLOCK_SENDER_TOOLS,
   executeUnblockSenderTool,
-  unblockSenderLive,
   cardLines,
   versionOf,
 };

@@ -38,7 +38,6 @@ const TEXT = 'Yes, Thursday works. See you then!';
   let providerHook = null;
 
   beforeAll(() => {
-    process.env.GATE_IB_AGENT_REVIEW_DRAFTS = 'true';
     process.env.GATE_IB_PLATFORM = 'true';
     // The composer route is a large module: load it before the first test's clock starts.
     require('../routes/admin-communications');
@@ -68,7 +67,6 @@ const TEXT = 'Yes, Thursday works. See you then!';
   }
   afterEach(async () => { jest.restoreAllMocks(); await cleanUp(); });
   afterAll(async () => {
-    delete process.env.GATE_IB_AGENT_REVIEW_DRAFTS;
     delete process.env.GATE_IB_PLATFORM;
     await cleanUp();
     await db.destroy();

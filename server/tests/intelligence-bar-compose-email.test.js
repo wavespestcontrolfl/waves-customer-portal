@@ -1,6 +1,6 @@
 /**
- * IB compose_email (IB gap #9): the Email page's Compose + Send for a NEW email, run in process behind a card, dark behind
- * GATE_IB_COMPOSE_EMAIL (needs GATE_IB_PLATFORM). What the card shows (To with name and address, From, subject, the exact
+ * IB compose_email (IB gap #9): the Email page's Compose + Send for a NEW email, run in process behind a card, platform path
+ * (GATE_IB_PLATFORM). What the card shows (To with name and address, From, subject, the exact
  * body, every effect), what it refuses (bad or several addresses, no email on file, empty or over-long text, a portal link
  * in the body), pin drift, gate off, admin only, always a card (the owner's login too), that the confirmed run sends
  * exactly the carded fields once through the shared sendEmailMessage, and the outcomes (accepted, unknown, not accepted).
@@ -60,8 +60,8 @@ function makeTable() {
 }
 
 function envGate(on) {
-  if (on) { process.env.GATE_IB_COMPOSE_EMAIL = 'true'; process.env.GATE_IB_PLATFORM = 'true'; }
-  else { delete process.env.GATE_IB_COMPOSE_EMAIL; delete process.env.GATE_IB_PLATFORM; }
+  if (on) process.env.GATE_IB_PLATFORM = 'true';
+  else delete process.env.GATE_IB_PLATFORM;
 }
 
 let op = 0;
@@ -94,16 +94,14 @@ describe('registration', () => {
     expect(mayExecuteWithoutCard('compose_email', input)).toBe(false);
   });
 
-  test('offered wherever send_email_reply is offered while on; gone with either gate off; never for a technician', () => {
+  test('offered wherever send_email_reply is offered on the platform path; gone with GATE_IB_PLATFORM off; never for a technician', () => {
     const offered = (context) => registry.initialTools(context, { role: 'admin', fullAccess: false }).map((d) => d.name);
     for (const context of ['email', 'comms', 'dashboard', 'customers', 'schedule']) {
       expect(offered(context).includes('compose_email')).toBe(offered(context).includes('send_email_reply'));
     }
     expect(offered('email')).toEqual(expect.arrayContaining(['send_email_reply', 'compose_email']));
-    delete process.env.GATE_IB_COMPOSE_EMAIL;
-    expect(offered('email')).not.toContain('compose_email');
-    envGate(true);
     delete process.env.GATE_IB_PLATFORM;
+    expect(offered('email')).not.toContain('compose_email');
     expect(registry.allowed(registry.actions.get('compose_email'), { role: 'admin', context: 'email' })).toBe(false);
     envGate(true);
     expect(registry.allowed(registry.actions.get('compose_email'), { role: 'technician', context: 'tech' })).toBe(false);

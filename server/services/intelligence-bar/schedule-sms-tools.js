@@ -25,8 +25,7 @@
  * may schedule any minute); "send now" at night is not part of this tool. The card says "goes out on the first
  * five-minute check on or after" the time, never "at that exact minute".
  *
- * Always a confirm card, on every login (it texts a customer): never owner-direct, admin only, dark behind
- * GATE_IB_SCHEDULE_SMS (which needs GATE_IB_PLATFORM).
+ * Always a confirm card, on every login (it texts a customer): never owner-direct, admin only, platform path only (GATE_IB_PLATFORM).
  *
  *   unconfirmed -> a PREVIEW: nothing is written. Its `_version` pins what the card showed: the customer id, the
  *                  number the text goes to, the From number, a digest of the exact text, and the send time.
@@ -47,8 +46,9 @@ const { UUID_RE } = require('./task-context');
 const TWILIO_NUMBERS = require('../../config/twilio-numbers');
 const { parseETDateTime, validCalendarDate, formatETDay, formatETDate, formatETTime, etParts } = require('../../utils/datetime-et');
 
-function scheduleSmsLive() {
-  return require('../../config/feature-gates').ibScheduleSmsLive() === true;
+// The tool exists only on the platform path (GATE_IB_PLATFORM), read at call time.
+function onPlatformPath() {
+  return require('../../config/feature-gates').gateEnvValue('GATE_IB_PLATFORM') === true;
 }
 
 const MESSAGE_MAX_CHARS = 1600;
@@ -289,7 +289,7 @@ async function executeScheduleSmsTool(toolName, input = {}, actionContext = {}) 
   if (actionContext?.isAdmin === false || (input.confirmed === true && actionContext?.isAdmin !== true)) {
     return refusal('Scheduling a customer text is limited to admin accounts', 'permission_denied');
   }
-  if (!scheduleSmsLive()) return refusal('Scheduling a text from the bar is switched off.', 'gate_off');
+  if (!onPlatformPath()) return refusal('Scheduling a text from the bar is switched off.', 'gate_off');
   try {
     // Only /confirm-action sets confirmed (route-derived, never a model param).
     return input.confirmed === true ? await commitSchedule(input, actionContext) : await buildPlan(input);
@@ -304,7 +304,6 @@ async function executeScheduleSmsTool(toolName, input = {}, actionContext = {}) 
 module.exports = {
   SCHEDULE_SMS_TOOLS,
   executeScheduleSmsTool,
-  scheduleSmsLive,
   cardLines,
   sendTimeInWords,
   NIGHT_TIME_REFUSAL,

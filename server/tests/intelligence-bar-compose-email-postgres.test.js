@@ -26,7 +26,6 @@ const LOCAL = (() => { try { return ['localhost', '127.0.0.1', '[::1]'].includes
   const ACTOR = `fixture-admin-${randomUUID().slice(0, 8)}`;
 
   beforeAll(() => {
-    process.env.GATE_IB_COMPOSE_EMAIL = 'true';
     process.env.GATE_IB_PLATFORM = 'true';
     db = require('../models/db');
     PendingActions = require('../services/intelligence-bar/pending-actions');
@@ -34,7 +33,6 @@ const LOCAL = (() => { try { return ['localhost', '127.0.0.1', '[::1]'].includes
   });
 
   afterAll(async () => {
-    delete process.env.GATE_IB_COMPOSE_EMAIL;
     delete process.env.GATE_IB_PLATFORM;
     if (!db) return;
     if (created.actions.length) await db('ib_pending_actions').whereIn('id', created.actions).del();

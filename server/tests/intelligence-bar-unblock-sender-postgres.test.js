@@ -25,7 +25,6 @@ const LOCAL = (() => { try { return ['localhost', '127.0.0.1', '[::1]'].includes
   const created = [];
 
   beforeAll(() => {
-    process.env.GATE_IB_UNBLOCK_SENDER = 'true';
     process.env.GATE_IB_PLATFORM = 'true';
     db = require('../models/db');
     ({ executeUnblockSenderTool } = require('../services/intelligence-bar/unblock-sender-tools'));
@@ -33,7 +32,6 @@ const LOCAL = (() => { try { return ['localhost', '127.0.0.1', '[::1]'].includes
   });
 
   afterAll(async () => {
-    delete process.env.GATE_IB_UNBLOCK_SENDER;
     delete process.env.GATE_IB_PLATFORM;
     if (!db) return;
     if (created.length) await db('blocked_email_senders').whereIn('id', created).del();

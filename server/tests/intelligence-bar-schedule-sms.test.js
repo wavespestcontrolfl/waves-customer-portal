@@ -1,7 +1,6 @@
 /**
  * IB schedule_sms (owner ruling 2026-10-28, gap 5 and B1): one plain customer text queued for a later day and time
- * through the shared writer the Communications page route also calls, dark behind GATE_IB_SCHEDULE_SMS (needs
- * GATE_IB_PLATFORM). What the card shows (exact text, customer, number last four, From number, send time in words in
+ * through the shared writer the Communications page route also calls, platform path (GATE_IB_PLATFORM). What the card shows (exact text, customer, number last four, From number, send time in words in
  * Eastern Time), the B1 night rule at its exact boundary, the pins and their drift refusals, gate off, admin only,
  * always a card (never owner-direct), and that the commit runs the shared writer once with the card's own values and a
  * lock-time re-check. The writer itself is mocked here (the route suites and the real-Postgres suite cover it); nothing
@@ -67,8 +66,8 @@ function makeDb() {
 }
 
 function envGate(on) {
-  if (on) { process.env.GATE_IB_SCHEDULE_SMS = 'true'; process.env.GATE_IB_PLATFORM = 'true'; }
-  else { delete process.env.GATE_IB_SCHEDULE_SMS; delete process.env.GATE_IB_PLATFORM; }
+  if (on) process.env.GATE_IB_PLATFORM = 'true';
+  else delete process.env.GATE_IB_PLATFORM;
 }
 
 const preview = (input = {}, ctx = ADMIN) => executeScheduleSmsTool('schedule_sms', { ...base, ...input }, ctx);
@@ -105,12 +104,10 @@ describe('registration', () => {
     expect(OwnerDirect.executesWithoutCard('schedule_sms', base, { preview: true, tool: 'schedule_sms' }, {}, null)).toBe(false);
   });
 
-  test('offered only while the gate and the platform are on, and never to a technician', () => {
+  test('offered only while the platform is on, and never to a technician', () => {
     const offered = (scope) => registry.allowed(registry.actions.get('schedule_sms'), scope);
     expect(offered({ role: 'admin', context: 'comms' })).toBe(true);
     envGate(false);
-    expect(offered({ role: 'admin', context: 'comms' })).toBe(false);
-    process.env.GATE_IB_SCHEDULE_SMS = 'true'; // the platform gate is still off
     expect(offered({ role: 'admin', context: 'comms' })).toBe(false);
     envGate(true);
     expect(offered({ role: 'technician', context: 'tech' })).toBe(false);

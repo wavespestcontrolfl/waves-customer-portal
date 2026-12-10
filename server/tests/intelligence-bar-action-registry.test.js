@@ -590,6 +590,23 @@ test('a tool in the named domain outranks an equal match from another domain', (
   expect(ids[0]).toBe('switch_appointment_property');
 });
 
+test('tool-id token matches outrank description-only matches in top-12 discovery', () => {
+  const prev = process.env.GATE_IB_PLATFORM;
+  process.env.GATE_IB_PLATFORM = 'true';
+  try {
+    const scope = { role: 'admin', context: 'estimates' };
+    const topIds = (query) => registry.discover({ query }, scope).result.capabilities.map(c => c.id);
+    expect(topIds('send sms')[0]).toBe('send_sms');
+    expect(topIds('search messages')[0]).toBe('search_messages');
+    expect(topIds('update customer send sms bulk update')).toEqual(
+      expect.arrayContaining(['update_customer', 'send_sms', 'bulk_update_customers'])
+    );
+  } finally {
+    if (prev === undefined) delete process.env.GATE_IB_PLATFORM;
+    else process.env.GATE_IB_PLATFORM = prev;
+  }
+});
+
 // Full-access logins receive the ordinary page list and reach other tools via discover_capabilities.
 describe('full-access login uses ordinary page list and discover_capabilities', () => {
   const names = list => list.map(t => t.name);
