@@ -781,11 +781,18 @@ async function buildCeoBrief({ database = db, now = new Date() } = {}) {
 }
 
 const CEO_BRIEF_KEY_PREFIX = 'ceo-brief:';
+const CEO_BRIEF_DATE_KEY_RE = /^ceo-brief:(\d{4}-\d{2}-\d{2})$/;
 
 async function closePriorCeoBriefs(database, keepKey, now) {
+  const match = CEO_BRIEF_DATE_KEY_RE.exec(String(keepKey || ''));
+  if (!match) return 0;
+  const keepDate = match[1];
   const { openAdminAlertKeys, closeAdminAlertKeys } = require('./admin-alert-episodes');
   const openKeys = await openAdminAlertKeys(database, CEO_BRIEF_KEY_PREFIX);
-  const olderKeys = openKeys.filter((key) => key && key !== keepKey);
+  const olderKeys = openKeys.filter((key) => {
+    const keyMatch = CEO_BRIEF_DATE_KEY_RE.exec(String(key || ''));
+    return keyMatch && keyMatch[1] < keepDate;
+  });
   if (!olderKeys.length) return 0;
   return closeAdminAlertKeys(database, olderKeys, 'next_morning_replaces', {
     now,

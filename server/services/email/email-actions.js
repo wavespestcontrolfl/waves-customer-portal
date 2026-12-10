@@ -541,10 +541,9 @@ const MFMP_BODY_BRAND_RE = /myfloridamarketplace|vendor\s+information\s+portal/i
 const MFMP_BODY_NOTICE_RE = /bid\s+advertisement|commodity\s+code/i;
 const GOV_TRAINING_PROMO_DOMAINS = new Set(['messages.dhs.gov', 'public.govdelivery.com']);
 const GOV_TRAINING_PROMO_SUBJECT_RE = /\b(?:free\b[^.\n]{0,40}\b(?:trainings?|webinars?)|register\s+for\s+(?:free\s+)?[^.\n]{0,40}\b(?:trainings?|webinars?))\b/i;
-// Separate compliance/enforcement guard for gov training promo bulletins so generic
-// trademark footer copy ("License Application for the Use of the E-Verify Trademark")
-// does not mask real compliance/enforcement notices.
-const GOV_TRAINING_COMPLIANCE_GUARD_RE = /\b(fdacs|epa|dep|floridadep|irs|floridarevenue|osha|usda|ftc|attorney\s+general|violation|citation|enforcement|penalty|fine|subpoena|cease\s+and\s+desist|revocation|revoked|suspension|suspended|tentative\s+nonconfirmation|\btnc\b|final\s+nonconfirmation|notice\s+of\s+inspection|\bnoi\b|case\s+number|action\s+required|mandatory\s+action|account\s+terminat\w*|audit\s+notice|compliance\s+audit|permit\s+hearing|license\s+(?:renewal|revoked|suspended|violation))\b/i;
+// Exact E-Verify trademark footer copy that mentions "License Application" without being a regulatory notice.
+const EVERIFY_TRADEMARK_FOOTER_RE = /\*?\s*Apply\s+to\s+use\s+the\s+E-Verify\s+logo\.\s*Complete\s+and\s+submit\s+the\s+License\s+Application\s+for\s+the\s+Use\s+of\s+the\s+E-Verify\s+Trademark(?:\s*\[[^\]]*\])?/gi;
+const EVERIFY_EXTRA_COMPLIANCE_GUARD_RE = /\b(tentative\s+nonconfirmation|\btnc\b|final\s+nonconfirmation|notice\s+of\s+inspection|\bnoi\b|case\s+number|action\s+required|mandatory\s+action|account\s+terminat\w*)\b/i;
 
 function combinedEmailText(email) {
   const e = email || {};
@@ -585,9 +584,11 @@ function isGovTrainingWebinarPromo(email, classification = {}) {
   if (!GOV_TRAINING_PROMO_SUBJECT_RE.test(String(e.subject || ''))) return false;
   const combinedBody = combinedEmailText(e);
   if (!combinedBody) return false;
+  const scrubbedBody = combinedBody.replace(EVERIFY_TRADEMARK_FOOTER_RE, ' ');
   const sender = [e.from_address, e.from_name].filter(Boolean).join(' ');
   const content = [e.subject, classification.summary].filter(Boolean).join(' ');
-  return !GOV_TRAINING_COMPLIANCE_GUARD_RE.test(`${sender} ${content} ${combinedBody}`);
+  const haystack = `${sender} ${content} ${scrubbedBody}`;
+  return !REAL_REGULATORY_GUARD_RE.test(haystack) && !EVERIFY_EXTRA_COMPLIANCE_GUARD_RE.test(haystack);
 }
 
 function regulatoryAlertSuppressionReason(email, classification = {}) {

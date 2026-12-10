@@ -53,11 +53,17 @@ function lane(on) {
   process.env.GATE_AGENT_ACTIVITY = on ? 'true' : '';
 }
 
-function appServer() {
+function listenLocalhost(app) {
+  return new Promise((resolve) => {
+    const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+}
+
+async function appServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
   app.use('/api/ops/digest', router);
-  const server = app.listen(0);
+  const server = await listenLocalhost(app);
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   return { server, baseUrl };
 }
@@ -72,7 +78,7 @@ const good = () => ({
 });
 
 let server; let baseUrl;
-beforeEach(() => {
+beforeEach(async () => {
   mockNotifyAdmin.mockReset();
   mockResolve.mockReset();
   mockLockCalls.length = 0;
@@ -83,7 +89,7 @@ beforeEach(() => {
   process.env.NODE_ENV = 'test';
   process.env.OPS_DIGEST_INGEST_TOKEN = TOKEN;
   lane(true);
-  ({ server, baseUrl } = appServer());
+  ({ server, baseUrl } = await appServer());
 });
 afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
@@ -824,7 +830,7 @@ describe('dark 404 body equals the app-level unknown-route body', () => {
     app.use('/api/ops/digest', ...router.ingestPreParsers);
     app.use('/api/ops/digest', router);
     app.use(notFound);
-    const s2 = app.listen(0); const base = `http://127.0.0.1:${s2.address().port}`;
+    const s2 = await listenLocalhost(app); const base = `http://127.0.0.1:${s2.address().port}`;
     try {
       const dark = await (await fetch(`${base}/api/ops/digest`, { method: 'POST' })).json();
       const unknown = await (await fetch(`${base}/api/ops/nothing`, { method: 'POST' })).json();
@@ -835,12 +841,12 @@ describe('dark 404 body equals the app-level unknown-route body', () => {
 });
 
 describe('pre-parser chain (mounted ahead of the global JSON parser, like server/index.js)', () => {
-  function chainServer() {
+  async function chainServer() {
     const app = express();
     app.use('/api/ops/digest', ...router.ingestPreParsers);
     app.use(express.json({ limit: '1mb' })); // the "global" parser comes AFTER
     app.use('/api/ops/digest', router);
-    const server = app.listen(0);
+    const server = await listenLocalhost(app);
     return { server, baseUrl: `http://127.0.0.1:${server.address().port}` };
   }
   async function raw(baseUrl, body, token) {
@@ -851,7 +857,7 @@ describe('pre-parser chain (mounted ahead of the global JSON parser, like server
 
   test('token unset + malformed body → generic 404, never 400', async () => {
     delete process.env.OPS_DIGEST_INGEST_TOKEN;
-    const { server: s2, baseUrl } = chainServer();
+    const { server: s2, baseUrl } = await chainServer();
     try {
       const out = await raw(baseUrl, '{not json', 'anything');
       expect(out.status).toBe(404);
@@ -860,7 +866,7 @@ describe('pre-parser chain (mounted ahead of the global JSON parser, like server
   });
 
   test('token set + wrong bearer + malformed body → 401 (auth before parse)', async () => {
-    const { server: s2, baseUrl } = chainServer();
+    const { server: s2, baseUrl } = await chainServer();
     try {
       expect((await raw(baseUrl, '{not json', 'nope')).status).toBe(401);
       expect((await raw(baseUrl, '{not json', null)).status).toBe(401);
@@ -868,7 +874,7 @@ describe('pre-parser chain (mounted ahead of the global JSON parser, like server
   });
 
   test('token set + right bearer + malformed body → 400 JSON from the chain handler', async () => {
-    const { server: s2, baseUrl } = chainServer();
+    const { server: s2, baseUrl } = await chainServer();
     try {
       const out = await raw(baseUrl, '{not json', TOKEN);
       expect(out.status).toBe(400);

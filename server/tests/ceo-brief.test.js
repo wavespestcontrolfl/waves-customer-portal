@@ -523,8 +523,14 @@ describe('ceo-brief service and route', () => {
     const fakeDb = Object.assign(jest.fn(() => makeChain([])), { raw: jest.fn((sql) => sql) });
     const raiseAdminAlert = jest.fn()
       .mockResolvedValueOnce({ id: 'brief-today', deduped: false })
+      .mockResolvedValueOnce({ id: 'brief-replay', deduped: true })
       .mockResolvedValueOnce({ id: null, suppressed: true });
-    const openAdminAlertKeys = jest.fn(async () => ['ceo-brief:2026-12-07', 'ceo-brief:2026-12-08', 'ceo-brief:2026-12-09']);
+    const openAdminAlertKeys = jest.fn(async () => [
+      'ceo-brief:2026-12-07',
+      'ceo-brief:2026-12-08',
+      'ceo-brief:2026-12-09',
+      'ceo-brief:2026-12-10',
+    ]);
     const closeAdminAlertKeys = jest.fn(async () => 2);
 
     jest.doMock('../services/admin-alert-compose', () => ({ raiseAdminAlert }));
@@ -541,6 +547,13 @@ describe('ceo-brief service and route', () => {
       'next_morning_replaces',
       { now, resolution: "A newer morning's CEO brief replaced it." },
     );
+
+    // Replaying an earlier date must leave newer briefs open.
+    openAdminAlertKeys.mockClear();
+    closeAdminAlertKeys.mockClear();
+    openAdminAlertKeys.mockResolvedValueOnce(['ceo-brief:2026-12-08', 'ceo-brief:2026-12-09']);
+    await postMorningCeoBrief({ database: fakeDb, now: new Date('2026-12-08T12:10:00Z') });
+    expect(closeAdminAlertKeys).not.toHaveBeenCalled();
 
     openAdminAlertKeys.mockClear();
     closeAdminAlertKeys.mockClear();
