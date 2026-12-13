@@ -19,6 +19,7 @@ jest.mock('../services/appointment-card-request', () => ({
   replaceSecureCardIntent: (...a) => mockReplace(...a),
 }));
 jest.mock('../config/stripe-config', () => ({ publishableKey: 'pk_test' }));
+jest.mock('../services/in-person-handoff', () => ({ buildTermsPayload: jest.fn(async () => null) }));
 
 const router = require('../routes/secure-card-public');
 const { CONSENT_VERSION } = require('../services/payment-method-consent-text');
