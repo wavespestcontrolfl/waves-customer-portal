@@ -1,5 +1,5 @@
 /**
- * Book at the Table hand-off (GATE_IN_PERSON_CARD): the Florida consumer notice
+ * Book at the Table hand-off: the Florida consumer notice
  * for a TERMITE estimate. The cancel-anytime acceptance terms exclude termite/WDO
  * estimates (acceptanceTermsApplyTo), but those are exactly the estimates that need
  * the separate-signature notice, so the notice must ride the GET's handoff block on
@@ -7,7 +7,6 @@
  * service with real estimate_data shapes; only the database is faked.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-process.env.GATE_IN_PERSON_CARD = 'true';
 process.env.GATE_ESTIMATE_ACCEPTANCE_TERMS = 'true';
 
 jest.mock('../models/db', () => jest.fn());

@@ -8003,8 +8003,8 @@ returns empty lists, never an error, because the jti is already burned. No
 contact field, address, note or other invoice rides this reply.
 `POST /api/stripe/terminal/validate-save-card-handoff` (machine-to-machine
 burn of the 60s single-use Tap to Pay CARD-SAVE handoff JWT — the token IS the
-auth; no charge ever happens on this surface). Minted by the admin-only,
-`GATE_TAP_SAVE_CARD`-gated `POST /save-card-handoff` (404 while dark; body
+auth; no charge ever happens on this surface). Minted by the admin-only
+`POST /save-card-handoff` (always on; body
 `{ secure_token, consent_text_version, agreed }`; admin session and two-step
 rules as `/handoff`; same advisory-locked, per-tech `HANDOFF_MINTS_PER_HOUR`
 budget). Same secret, `iss` `waves-portal`, `aud` `waves-pay-ios` and 60s TTL as
@@ -8040,7 +8040,7 @@ secret and a terminal bearer token, so `/validate-save-card-handoff` (and
 the saved card's brand, last four and funding) answer with the shared `noStore`
 middleware (`Cache-Control: no-store, no-cache, must-revalidate`, `Pragma:
 no-cache`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`)
-on every outcome, success and refusal: it is mounted at those three exact paths in `server/index.js` BEFORE the global `/api` limiter and the body parsers (so a 429, a malformed-JSON 400 or a 413 carries it) and ahead of the mint's dark-gate 404 (answered in `server/index.js` for the mint path only, before the limiter and parsers), and the router re-stamps it. WEBHOOK RECOVERY: a `setup_intent.succeeded`
+on every outcome, success and refusal: it is mounted at those three exact paths in `server/index.js` BEFORE the global `/api` limiter and the body parsers (so a 429, a malformed-JSON 400 or a 413 carries it), and the router re-stamps it. WEBHOOK RECOVERY: a `setup_intent.succeeded`
 event whose SetupIntent metadata has `source: 'admin_tap_to_pay'` and an
 `appointment_card_request_id` (no `purpose`) runs the SAME verify and completion
 tail as `/complete-setup` (`completeTerminalSetupForRequest`), so a save the app
@@ -10059,12 +10059,12 @@ request's own capture family, and a broken/canceled chain walks the
 generation salt as before. Treat the token, the verification
 gates, the selection/mint transaction, the replacement lock, and the
 claim mechanics as security-critical.
-**Estimate terms at the table (Book at the Table, `GATE_IN_PERSON_CARD`, owner
+**Estimate terms at the table (Book at the Table, always on, owner
 2026-11-02):** when staff open the in-person card step for a visit whose estimate
 they accepted but that records no acceptance terms, the visit's pending request is
 marked `appointment_card_requests.in_person_terms_required` (additive boolean, default
 false; texted requests are never marked). For a marked request that is `ready` or
-`prepay_selected`, while the gate is live, the GET payload gains, on ANY device (the customer's own phone or
+`prepay_selected`, the GET payload gains, on ANY device (the customer's own phone or
 the owner's in hand-off mode; no query param, no sign-in), `terms: { estimateRef,
 version, scope, lines }` (`scope` = `'plan' | 'base'`; `lines` = the current terms for
 the estimate's scope, verbatim) until they are recorded, and `consumerNotice: { text }`
@@ -10072,12 +10072,11 @@ when the accepted estimate needs the Florida consumer notice (a termite/WDO line
 separately, no tick; independent of `terms`, which exclude termite/WDO estimates).
 While `terms` rides a `prepay_selected` payload, its `payUrl` is `null` (the customer may
 have chosen prepay before the request was marked; the pay link returns once the terms are
-recorded). No internal ids ride either key. Unmarked requests, a dark gate or nothing to show leave the
+recorded). No internal ids ride either key. Unmarked requests or nothing to show leave the
 payload byte-identical to before. `POST /api/public/secure-card/:token/accept-terms`
 `{ terms_version, terms_scope, consumer_notice_shown }` (same token contract, same
 privacy headers on every outcome: `Cache-Control: private, no-store`,
-`Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex`; while the gate is dark it is
-a uniform 404 answered in `server/index.js` BEFORE the global limiter and body parsers)
+`Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex`)
 answers `200 { success: true, recorded }` and stamps the fields an online accept stamps
 (`estimate_acceptances` row with `method = 'card_page_terms'`, the request ip and
 agent, `estimates.terms_version`, `customers.accepted_terms_version` never lowered, the
@@ -10089,7 +10088,7 @@ attested version and scope are compared with the estimate's own under that lock:
 applies and was not shown; `409 request_closed` when the request (re-read under its row
 lock) is no longer pending or the visit no longer needs a card (the card save's own check:
 past, cancelled, unpriced, payer-covered); `503 try_again` when that check cannot run; an
-unknown token, an unmarked request, a standalone Auto Pay link or a dark gate are the same
+unknown token, an unmarked request, or a standalone Auto Pay link are the same
 `404 { error: 'Not found' }`. ENFORCEMENT: while a marked request's terms are not recorded,
 `/select-plan` with `prepay_annual` and `/complete` (and the Stripe `setup_intent.succeeded`
 backstop, which leaves the row pending) refuse with `409 { error: 'Please accept the
@@ -10101,11 +10100,11 @@ like an online accept. Hand-off mode itself (inside the Waves Admin app's isolat
 web view: URL `handoff=1` AND the `wavesCustomer` message handler) only changes the page: it
 hides every contact and outside link, never offers Apple Pay / Google Pay, and shows a QR
 code instead of the pay page for "Prepay the year". No new request is made in normal mode.
-While `GATE_TAP_SAVE_CARD` is on, a `ready` payload for a priced visit request the tap mint would
+A `ready` payload for a priced visit request the tap mint would
 accept (a recurring visit, or a one-time visit whose price this render displayed and froze as
 `accepted_amount`) also carries `tapSaveCard: true` and, when a fee is shown, `cancelFeeAmount`
 (the number behind `cancelFeeNote`, sent back as the fee the customer saw); hand-off mode uses
-them to offer Tap to Pay. Gate off, or a request the mint would refuse: neither key rides.
+them to offer Tap to Pay. For a request the mint would refuse: neither key rides.
 **One-time visits only (owner ruling 2026-10-29):** the late-cancel /
 no-show fee never applies to a recurring-lineage visit
 (`isRecurringLineageVisit`: `is_recurring`, `recurring_parent_id` or

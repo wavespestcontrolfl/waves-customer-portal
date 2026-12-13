@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Booked sheet for "Book at the Table" (GATE_IN_PERSON_CARD, owner 2026-11-02).
+// Booked sheet for "Book at the Table" (owner 2026-11-02).
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

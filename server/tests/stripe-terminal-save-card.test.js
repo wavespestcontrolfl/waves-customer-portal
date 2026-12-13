@@ -4,7 +4,7 @@
 // are fakes. Synthetic data only.
 process.env.TERMINAL_HANDOFF_SECRET = 'h'.repeat(40);
 
-const mockState = { tables: {}, gateOn: true };
+const mockState = { tables: {} };
 const mockStripe = {
   setupIntents: { create: jest.fn(), retrieve: jest.fn() },
   terminal: { connectionTokens: { create: jest.fn(async () => ({ secret: 'pst_test' })) } },
@@ -76,7 +76,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../config', () => ({ jwt: { secret: 'staff-jwt-secret' } }));
 jest.mock('../config/stripe-config', () => ({ secretKey: 'sk_test_placeholder' }));
-jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => mockState.gateOn) }));
+jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => true) }));
 jest.mock('../services/audit-log', () => ({
   ...mockAudit,
   ipFromReq: jest.fn(() => '203.0.113.9'),
@@ -147,7 +147,6 @@ const ADMIN = { 'x-test-role': 'admin' };
 const mintBody = (extra = {}) => ({ secure_token: SECURE_TOKEN, consent_text_version: CONSENT_VERSION, agreed: true, ...extra });
 
 function seed(overrides = {}) {
-  mockState.gateOn = true;
   mockState.tables = {
     appointment_card_requests: [{
       id: 'req-1', token: SECURE_TOKEN, status: 'pending', kind: 'visit', customer_id: 'cust-1',
@@ -189,15 +188,6 @@ beforeEach(() => {
 });
 
 describe('POST /save-card-handoff', () => {
-  test('is a 404 while the gate is off, before auth and before any Stripe call', async () => {
-    mockState.gateOn = false;
-    await withServer(async (base) => {
-      const res = await post(base, '/save-card-handoff', mintBody());
-      expect(res.status).toBe(404);
-    });
-    expect(mockStripe.setupIntents.create).not.toHaveBeenCalled();
-  });
-
   test('refuses a non-admin', async () => {
     await withServer(async (base) => {
       const res = await post(base, '/save-card-handoff', mintBody(), { 'x-test-role': 'technician' });
@@ -490,47 +480,31 @@ describe('privacy headers', () => {
   });
 });
 
-describe('privacy headers ahead of the limiter, parsers and dark gate', () => {
+describe('privacy headers ahead of the limiter and parsers', () => {
   const fs = require('fs');
   const path = require('path');
   const rateLimit = require('express-rate-limit');
   const { noStore } = require('../middleware/no-store');
   const PATHS = ['/save-card-handoff', '/validate-save-card-handoff', '/complete-setup'];
 
-  test('server/index.js mounts noStore for exactly the three paths, then the mint-only dark guard, before the limiter and every body parser', () => {
+  test('server/index.js mounts noStore for all three paths before the limiter and every body parser', () => {
     const src = fs.readFileSync(path.join(__dirname, '../index.js'), 'utf8');
     const mount = src.indexOf("'/api/stripe/terminal/save-card-handoff',");
     expect(mount).toBeGreaterThan(0);
     const block = src.slice(mount - 40, src.indexOf('.noStore);', mount) + 10);
     PATHS.forEach((p) => expect(block).toContain(`'/api/stripe/terminal${p}'`));
     expect(block).toContain("require('./middleware/no-store').noStore");
-    const guard = src.indexOf("app.use('/api/stripe/terminal/save-card-handoff', (req, res, next) => {");
-    expect(guard).toBeGreaterThan(mount);
-    const guardBody = src.slice(guard, guard + 400);
-    expect(guardBody).toContain("isEnabled('tapSaveCard')");
-    expect(guardBody).toContain('notFoundBody(req)');
-    // Only the mint is gated: validation and completion stay open.
-    expect(src).not.toContain("app.use('/api/stripe/terminal/validate-save-card-handoff', (req");
-    expect(src).not.toContain("app.use('/api/stripe/terminal/complete-setup', (req");
     const limiter = src.indexOf("app.use('/api/', limiter);");
     const parser = src.indexOf('app.use(express.json(');
     const mountedRouter = src.indexOf("app.use('/api/stripe/terminal', require('./routes/stripe-terminal'));");
-    [mount, guard].forEach((at) => {
-      expect(at).toBeLessThan(limiter);
-      expect(at).toBeLessThan(parser);
-      expect(at).toBeLessThan(mountedRouter);
-    });
+    expect(mount).toBeLessThan(limiter);
+    expect(mount).toBeLessThan(parser);
+    expect(mount).toBeLessThan(mountedRouter);
   });
 
-  test('mounted that way, the dark mint 404s even with malformed JSON and an exhausted limiter; the rest answer 400/429 with headers', async () => {
+  test('mounted that way, parser 400 and limiter 429 answers still carry noStore headers', async () => {
     const app = express();
     app.use(PATHS.map((p) => `/api/stripe/terminal${p}`), noStore);
-    app.use('/api/stripe/terminal/save-card-handoff', (req, res, next) => {
-      if (!require('../config/feature-gates').isEnabled('tapSaveCard')) {
-        return res.status(404).json(require('../middleware/errors').notFoundBody(req));
-      }
-      return next();
-    });
     app.use('/api/', rateLimit({ windowMs: 60000, max: 1, standardHeaders: true, legacyHeaders: false }));
     app.use(express.json());
     app.use('/api/stripe/terminal', router);
@@ -544,25 +518,14 @@ describe('privacy headers ahead of the limiter, parsers and dark gate', () => {
       expect(res.headers.get('referrer-policy')).toBe('no-referrer');
     };
     try {
-      mockState.gateOn = false;
-      // Malformed JSON on the dark mint: the guard answers before the parser.
-      const darkMalformed = await send('/save-card-handoff', '{nope');
-      expect(darkMalformed.status).toBe(404);
-      noStoreHeaders(darkMalformed);
       // A parser 400 on an open path still carries the headers.
       const malformed = await send('/validate-save-card-handoff', '{nope');
       expect(malformed.status).toBe(400);
       noStoreHeaders(malformed);
-      // The budget (1) is spent: other paths now get the limiter's 429 ...
+      // The budget (1) is spent: other paths now get the limiter's 429 with headers.
       const limited = await send('/complete-setup', '{}');
       expect(limited.status).toBe(429);
       noStoreHeaders(limited);
-      // ... but the dark mint still answers its 404, not 429.
-      for (let i = 0; i < 3; i += 1) {
-        const dark = await send('/save-card-handoff', '{}');
-        expect(dark.status).toBe(404);
-        noStoreHeaders(dark);
-      }
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

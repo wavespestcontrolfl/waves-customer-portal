@@ -880,12 +880,6 @@ router.post('/validate-handoff', async (req, res) => {
 // carries save_card:true and terminalAuthenticate refuses it everywhere else.
 // ===========================================================================
 
-// The 404-when-off gate sits BEFORE auth so a dark gate is unobservable.
-function tapSaveCardGate(req, res, next) {
-  if (!isEnabled('tapSaveCard')) return res.status(404).json(require('../middleware/errors').notFoundBody(req));
-  return next();
-}
-
 function saveCardMintRefusal(body) {
   if (body?.agreed !== true) {
     return { status: 400, body: { error: 'The customer must agree before the card is saved', code: 'consent_required' } };
@@ -988,7 +982,7 @@ async function resolveSaveCardMintTarget(secureToken) {
 // (fee_terms_agreed, fee_terms_amount_cents, disclosure_version), which is the
 // only place completion (the app or the webhook) reads them from.
 // Returns: { token, deep_link, jti, expires_at }
-router.post('/save-card-handoff', tapSaveCardGate, noStore, adminAuthenticate, requireAdmin, async (req, res) => {
+router.post('/save-card-handoff', noStore, adminAuthenticate, requireAdmin, async (req, res) => {
   try {
     const secret = getHandoffSecret();
     if (!secret) {

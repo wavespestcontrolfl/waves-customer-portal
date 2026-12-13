@@ -1,5 +1,5 @@
 /**
- * Book at the Table, estimate terms at the table (GATE_IN_PERSON_CARD, owner 2026-11-02)
+ * Book at the Table, estimate terms at the table (owner 2026-11-02)
  * — services/in-person-handoff.js:
  *   - markTermsRequired flags the visit's pending card request when its estimate still
  *     needs the acceptance terms (or the Florida notice).
@@ -13,7 +13,7 @@
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const mockGates = { inPersonCardLive: jest.fn(), isEnabled: jest.fn() };
+const mockGates = { isEnabled: jest.fn() };
 jest.mock('../config/feature-gates', () => mockGates);
 const mockRoute = {
   acceptanceTermsApplyTo: jest.fn(),
@@ -64,7 +64,6 @@ beforeEach(() => {
   };
   lockedEstimate = { id: 'est-1', customer_id: 'cust-1', status: 'accepted', terms_version: null };
   writes = [];
-  mockGates.inPersonCardLive.mockReturnValue(true);
   mockGates.isEnabled.mockImplementation((gate) => gate === 'estimateAcceptanceTerms');
   mockRoute.acceptanceTermsApplyTo.mockReturnValue(true);
   mockRoute.acceptanceTermsScopeFor.mockReturnValue('plan');
@@ -96,7 +95,6 @@ describe('buildTermsPayload (GET /api/public/secure-card/:token)', () => {
 
   test.each([
     ['an unmarked request (the texted flow)', () => { rows.appointment_card_requests = { kind: 'visit', scheduled_service_id: 'visit-1', in_person_terms_required: false }; return block(); }],
-    ['a dark gate', () => { mockGates.inPersonCardLive.mockReturnValue(false); return block(); }],
     ['a closed page', () => block({ state: 'closed' })],
     ['a secured page', () => block({ state: 'secured' })],
     ['the acceptance-terms gate off', () => { mockGates.isEnabled.mockReturnValue(false); return block(); }],
@@ -107,12 +105,6 @@ describe('buildTermsPayload (GET /api/public/secure-card/:token)', () => {
     ['a standalone Auto Pay link', () => { rows.appointment_card_requests = { kind: 'customer', scheduled_service_id: null }; return block(); }],
   ])('adds nothing for %s', async (_name, run) => {
     expect(await run()).toBeNull();
-  });
-
-  test('with a dark gate nothing is read', async () => {
-    mockGates.inPersonCardLive.mockReturnValue(false);
-    await block();
-    expect(db).not.toHaveBeenCalled();
   });
 
   test('a prepay_selected page carries the terms and withholds its pay link until they are recorded', async () => {
@@ -284,12 +276,6 @@ describe('who may record: only a flagged, open request', () => {
     expect(writes).toEqual([]);
   });
 
-  test('a dark gate is the same 404', async () => {
-    mockGates.inPersonCardLive.mockReturnValue(false);
-    expect(await run({ ...REQUEST })).toMatchObject({ ok: false, status: 404 });
-    expect(writes).toEqual([]);
-  });
-
   test('a completed or closed request is a 409 request_closed', async () => {
     expect(await run({ ...REQUEST, status: 'completed' })).toMatchObject({ ok: false, status: 409, code: 'request_closed' });
     expect(writes).toEqual([]);
@@ -372,12 +358,6 @@ describe('markTermsRequired (the in-person route)', () => {
     expect(await markTermsRequired('visit-1')).toEqual({ marked: false });
     expect(marked()).toEqual([]);
   });
-
-  test('a dark gate does nothing', async () => {
-    mockGates.inPersonCardLive.mockReturnValue(false);
-    expect(await markTermsRequired('visit-1')).toEqual({ marked: false });
-    expect(db).not.toHaveBeenCalled();
-  });
 });
 
 describe('assertTermsRecorded (the enforcement)', () => {
@@ -393,14 +373,11 @@ describe('assertTermsRecorded (the enforcement)', () => {
     });
   });
 
-  test('and let through once the terms are recorded, the terms no longer apply, or the gate is dark', async () => {
+  test('and let through once the terms are recorded or the terms no longer apply', async () => {
     rows.estimates = { ...ESTIMATE, terms_version: VERSION };
     expect(await assertTermsRecorded({ ...REQUEST })).toBeNull();
     rows.estimates = { ...ESTIMATE };
     mockRoute.acceptanceTermsApplyTo.mockReturnValue(false);
-    expect(await assertTermsRecorded({ ...REQUEST })).toBeNull();
-    mockRoute.acceptanceTermsApplyTo.mockReturnValue(true);
-    mockGates.inPersonCardLive.mockReturnValue(false);
     expect(await assertTermsRecorded({ ...REQUEST })).toBeNull();
   });
 

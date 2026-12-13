@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 /**
- * Book at the Table (GATE_IN_PERSON_CARD, owner 2026-11-02). The card choice in the
- * booking window: gate off keeps today's checkbox; gate on shows the "Card for Auto Pay"
- * radio group (default "No card ask"). "Text them the link" is today's sendCardOnFileLink;
- * "Customer saves it here, now" sends no link with the booking and, once it saves, shows the
- * Booked sheet instead of closing (callers close on a non-background report).
+ * Book at the Table (owner 2026-11-02). The card choice in the booking window:
+ * shows the "Card for Auto Pay" radio group (default "No card ask") when the card
+ * lane is enabled. "Text them the link" is sendCardOnFileLink; "Customer saves it
+ * here, now" sends no link with the booking and, once it saves, shows the Booked
+ * sheet instead of closing (callers close on a non-background report).
  */
 import "@testing-library/jest-dom/vitest";
 import React from "react";
@@ -93,24 +93,16 @@ async function submit() {
 }
 
 describe("card choice in the booking window", () => {
-  it("inPerson absent: today's checkbox and its copy, no radio group", async () => {
-    installFetch({ availability: { enabled: true } });
-    await mountWithService(handlers());
-    expect(await screen.findByLabelText("Text card-on-file link (Auto Pay setup)")).toBeInTheDocument();
-    expect(screen.queryByText("Card for Auto Pay")).toBeNull();
-    expect(screen.queryAllByRole("radio")).toHaveLength(0);
-  });
-
   it("lane dark: no card control at all", async () => {
     const fetcher = installFetch({ availability: { enabled: false } });
     await mountWithService(handlers());
     await waitFor(() => expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/card-request-availability"))).toBe(true));
-    expect(screen.queryByText("Text card-on-file link (Auto Pay setup)")).toBeNull();
+    expect(screen.queryByText("Card for Auto Pay")).toBeNull();
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
   });
 
-  it("inPerson true: radio group, default No card ask, three labelled choices", async () => {
-    installFetch({ availability: { enabled: true, inPerson: true } });
+  it("lane enabled: radio group, default No card ask, three labelled choices", async () => {
+    installFetch({ availability: { enabled: true } });
     await mountWithService(handlers());
     expect(await screen.findByText("Card for Auto Pay")).toBeInTheDocument();
     const radios = screen.getAllByRole("radio", { name: /Customer saves it here, now|Text them the link|No card ask/ });

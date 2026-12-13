@@ -496,16 +496,10 @@ app.use('/api/public/secure-card', (req, res, next) => {
   res.set('X-Robots-Tag', 'noindex');
   next();
 });
-// Book at the Table (GATE_IN_PERSON_CARD): while dark, POST /:token/accept-terms (and POST /:token/select-plan
-// while GATE_SECURE_PLAN_CHOICE is off) is a uniform 404 before the global limiter and the body parsers, never a 429/413/400
-// (privacy headers are already set above). Call-time gate read. Case-insensitive, as
-// Express routing is: /ACCEPT-TERMS reaches the same route.
+// Plan choice (GATE_SECURE_PLAN_CHOICE): while off, POST /:token/select-plan
+// is a uniform 404 before the global limiter and the body parsers, never a 429/413/400
+// (privacy headers are already set above).
 app.use('/api/public/secure-card', (req, res, next) => {
-  if (req.method === 'POST' && /^\/[^/]+\/accept-terms\/?$/i.test(req.path)
-    && !require('./config/feature-gates').inPersonCardLive()) {
-    return res.status(404).json({ error: 'Not found' });
-  }
-  // Plan choice (GATE_SECURE_PLAN_CHOICE): same reason, same body.
   if (req.method === 'POST' && /^\/[^/]+\/select-plan\/?$/i.test(req.path)
     && !require('./config/feature-gates').isEnabled('securePlanChoice')) {
     return res.status(404).json({ error: 'Not found' });
@@ -616,27 +610,16 @@ app.use('/api/visit-summary', require('./middleware/no-store').noStore);
 // /api limiter (429) and rejectUndecodablePath (404) so bearer tokens are never cached.
 app.use('/api/rate', require('./middleware/no-store').noStore);
 app.use('/api/review', require('./middleware/no-store').noStore);
-// Tap to Pay card save (GATE_TAP_SAVE_CARD): these three answers carry a
-// SetupIntent client secret, a terminal bearer token, a customer name or the
-// saved card's details. Privacy headers land BEFORE the mint's dark-gate 404,
-// the global /api limiter (429) and the body parsers (400/413), so no outcome
-// is cacheable. The router re-stamps them (docs/public-route-contracts.md).
+// Tap to Pay card save: these three answers carry a SetupIntent client
+// secret, a terminal bearer token, a customer name or the saved card's
+// details. Privacy headers land BEFORE the global /api limiter (429) and the
+// body parsers (400/413), so no outcome is cacheable. The router re-stamps
+// them (docs/public-route-contracts.md).
 app.use([
   '/api/stripe/terminal/save-card-handoff',
   '/api/stripe/terminal/validate-save-card-handoff',
   '/api/stripe/terminal/complete-setup',
 ], require('./middleware/no-store').noStore);
-// The mint alone is dark behind GATE_TAP_SAVE_CARD: the generic unknown-route
-// 404 lands here, after the privacy headers and BEFORE the global limiter (429)
-// and the body parsers (400/413), so a probe never sees a revealing status.
-// Validation and completion stay open for handoffs already issued. The route
-// re-runs the same gate.
-app.use('/api/stripe/terminal/save-card-handoff', (req, res, next) => {
-  if (!require('./config/feature-gates').isEnabled('tapSaveCard')) {
-    return res.status(404).json(require('./middleware/errors').notFoundBody(req));
-  }
-  return next();
-});
 
 // Estimate map-image proxy: privacy headers + the dark overlay 404 must land
 // BEFORE the global limiter, or an over-budget IP gets a 429 (and no

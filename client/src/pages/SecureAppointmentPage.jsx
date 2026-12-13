@@ -15,7 +15,7 @@
  * against Stripe before saving anything. A 3DS redirect returns here with
  * ?setup_intent=...&redirect_status=succeeded — completed on mount.
  *
- * Estimate terms (Book at the Table, GATE_IN_PERSON_CARD): when the office marked the
+ * Estimate terms (Book at the Table): when the office marked the
  * request, the payload carries `terms` (and `consumerNotice` for a termite estimate).
  * The customer ticks "I accept estimate {ref} and its terms", the page records it with
  * POST /accept-terms, and only then saves the card or shows the annual-prepay hand-off;
@@ -29,7 +29,7 @@
  * "Prepay the year" instead of a pay page. The app draws its own hand-back bar. Without
  * the bridge the page is unchanged.
  *
- * Tap to Pay (GATE_TAP_SAVE_CARD): in hand-off mode only, when the payload says
+ * Tap to Pay: in hand-off mode only, when the payload says
  * `tapSaveCard` AND the app answers `saveCard` to its capabilities ask, a "Tap your card on
  * this phone" button sits under the typed save. It rides the SAME consent checkbox, the same
  * consent text version, the fee number the page showed (`cancelFeeAmount`) and the same

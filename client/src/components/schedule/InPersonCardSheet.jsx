@@ -1,4 +1,4 @@
-// Booked sheet for "Book at the Table" (GATE_IN_PERSON_CARD, owner 2026-11-02).
+// Booked sheet for "Book at the Table" (owner 2026-11-02).
 //
 // Shown by CreateAppointmentModal after a booking saved with "Customer saves
 // it here, now". On open it asks POST /admin/schedule/:id/card-request/in-person

@@ -120,9 +120,9 @@ router.get('/:token', async (req, res) => {
       // instead" fallback), so it needs the key too.
       data.publishableKey = require('../config/stripe-config').publishableKey;
     }
-    // Book at the Table (GATE_IN_PERSON_CARD): a request marked for the estimate terms
+    // Book at the Table: a request marked for the estimate terms
     // adds `terms` (and `consumerNotice` for a termite estimate) on every device, until
-    // the terms are recorded. An unmarked request, a dark gate or nothing to show leaves
+    // the terms are recorded. An unmarked request or nothing to show leaves
     // the payload untouched.
     const inPerson = await require('../services/in-person-handoff').buildTermsPayload({ token, data });
     if (inPerson) Object.assign(data, inPerson);
@@ -224,12 +224,11 @@ router.post('/:token/replace-intent', async (req, res) => {
   }
 });
 
-// Book at the Table (GATE_IN_PERSON_CARD, owner 2026-11-02): the customer ticks
+// Book at the Table (owner 2026-11-02): the customer ticks
 // "I accept estimate {ref} and its terms" on the secure page, on their own phone or on
 // the owner's in hand-off mode. Only for a request marked in_person_terms_required;
-// anything else (unknown token, unmarked row, dark gate) is the uniform 404. A stale
-// terms version or scope is a reloadable 409. The dark gate is also answered before the
-// limiter and body parsers (server/index.js).
+// anything else (unknown token, unmarked row) is the uniform 404. A stale
+// terms version or scope is a reloadable 409.
 router.post('/:token/accept-terms', async (req, res) => {
   const token = String(req.params.token || '');
   if (!TOKEN_RE.test(token)) return res.status(404).json({ error: 'Not found' });

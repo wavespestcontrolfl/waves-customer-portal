@@ -1150,8 +1150,8 @@ export function firstGroupSendFlags({ resultsCount, createdCount, sendSms, cardL
   };
 }
 
-function inPersonCardBookingField({ inPersonAvailable, cardHere, resultsCount, createdCount }) {
-  return (inPersonAvailable && cardHere && resultsCount === 0 && createdCount === 0)
+function inPersonCardBookingField({ cardLinkAvailable, cardHere, resultsCount, createdCount }) {
+  return (cardLinkAvailable && cardHere && resultsCount === 0 && createdCount === 0)
     ? { collectCardInPerson: true }
     : {};
 }
@@ -2666,13 +2666,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // failure keeps it hidden for the same reason.
   const [sendCardLink, setSendCardLink] = useState(false);
   const [cardLinkAvailable, setCardLinkAvailable] = useState(false);
-  // Book at the Table (GATE_IN_PERSON_CARD, owner 2026-11-02): the availability
-  // read also says `inPerson` while that gate is on. Then the checkbox below
-  // becomes a three-way "Card for Auto Pay" choice; `cardHere` is the
-  // "Customer saves it here, now" pick. "Text them the link" is exactly
-  // today's sendCardLink, so firstGroupSendFlags is untouched. Off or a failed
-  // read keeps today's checkbox.
-  const [inPersonAvailable, setInPersonAvailable] = useState(false);
+  // Book at the Table (owner 2026-11-02): when the card lane is ready, the
+  // booking window shows the three-way "Card for Auto Pay" choice; `cardHere`
+  // is the "Customer saves it here, now" pick and "Text them the link" is
+  // `sendCardLink`.
   const [cardHere, setCardHere] = useState(false);
   // Set after a "here, now" booking saves: the Booked sheet replaces the form.
   const [bookedSheet, setBookedSheet] = useState(null);
@@ -2682,7 +2679,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       .then(r => {
         if (cancelled) return;
         setCardLinkAvailable(!!r?.enabled);
-        setInPersonAvailable(!!r?.enabled && r?.inPerson === true);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -5004,7 +5000,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               sendCardLink,
             }),
             ...inPersonCardBookingField({
-              inPersonAvailable,
+              cardLinkAvailable,
               cardHere,
               resultsCount: results.length,
               createdCount: createdGroupKeysRef.current.size,
@@ -5327,7 +5323,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       // from the same group, held across retries in createdGroupKeysRef.
       const firstGroup = groups[0];
       const firstCommitted = firstGroup ? createdGroupKeysRef.current.get(groupKey(firstGroup)) : null;
-      if (inPersonAvailable && cardHere && firstCommitted?.id && submitIsCurrent()) {
+      if (cardLinkAvailable && cardHere && firstCommitted?.id && submitIsCurrent()) {
         const bookedEstimateAccepted = Array.from(createdGroupKeysRef.current.values()).some((r) => r?.estimateAccepted);
         createdGroupKeysRef.current = new Map();
         committedGroupPricesRef.current = new Map();
@@ -7623,7 +7619,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               <input type="checkbox" checked={sendSms} onChange={e => setSendSms(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.green }} />
               <span style={{ fontSize: 13, color: D.text }}>Send confirmation SMS</span>
             </label>
-            {cardLinkAvailable && (inPersonAvailable ? (
+            {cardLinkAvailable && (
               <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <legend style={{ ...labelStyle, fontSize: 14, padding: 0, marginBottom: 2 }}>Card for Auto Pay</legend>
                 {[
@@ -7647,17 +7643,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   </label>
                 ))}
               </fieldset>
-            ) : (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-                <input type="checkbox" checked={sendCardLink} onChange={e => setSendCardLink(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.green }} />
-                <span style={{ fontSize: 13, color: D.text }}>Text card-on-file link (Auto Pay setup)</span>
-              </label>
-            ))}
-            {cardLinkAvailable && !inPersonAvailable && sendCardLink && (
-              <div style={{ fontSize: 12, color: D.muted, paddingLeft: 26 }}>
-                Texts a secure link to save a card — nothing charged today, Auto Pay enrolls on save.
-                Skipped automatically if a card is already on file or the visit bills a third-party payer.
-              </div>
             )}
           </div>
           )}

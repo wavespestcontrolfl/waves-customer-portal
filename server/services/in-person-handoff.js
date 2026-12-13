@@ -1,5 +1,5 @@
 /**
- * Book at the Table, estimate terms at the table (owner 2026-11-02, GATE_IN_PERSON_CARD).
+ * Book at the Table, estimate terms at the table (owner 2026-11-02).
  *
  * A staff accept-on-book records no acceptance terms (estimate-manual-acceptance), so
  * when staff open the in-person card step for a visit whose estimate still needs them,
@@ -112,7 +112,6 @@ async function noticeAppliesFor(estimate) {
 // needed but the request can no longer be held: the customer already saved a card (or
 // is saving one) or chose prepay on their own phone through an earlier link.
 async function markTermsRequired(visitId) {
-  if (!featureGates.inPersonCardLive()) return { marked: false };
   const { estimate } = await linkedEstimateFor(visitId);
   const needed = (await termsContextFor(estimate)) || (await noticeAppliesFor(estimate));
   if (!needed) return { marked: false };
@@ -127,12 +126,12 @@ async function markTermsRequired(visitId) {
 const TERMS_PAGE_STATES = new Set(['ready', 'prepay_selected']);
 
 // The `terms` and `consumerNotice` keys for GET /api/public/secure-card/:token, or
-// null. Only a ready or prepay_selected page of a marked request, while the gate is
-// live. `terms` leaves once recorded. The customer may have chosen prepay on their own
-// phone before the office marked the request, so a prepay_selected page also withholds
-// its pay link (`payUrl: null`) while the terms are outstanding.
+// null. Only a ready or prepay_selected page of a marked request. `terms` leaves once
+// recorded. The customer may have chosen prepay on their own phone before the office
+// marked the request, so a prepay_selected page also withholds its pay link
+// (`payUrl: null`) while the terms are outstanding.
 async function buildTermsPayload({ token, data }) {
-  if (!data || !TERMS_PAGE_STATES.has(data.state) || !featureGates.inPersonCardLive()) return null;
+  if (!data || !TERMS_PAGE_STATES.has(data.state)) return null;
   const request = await db('appointment_card_requests').where({ token }).first('kind', 'scheduled_service_id', 'in_person_terms_required');
   if (!request || request.kind === 'customer' || !request.scheduled_service_id || !request.in_person_terms_required) return null;
   const { estimate } = await linkedEstimateFor(request.scheduled_service_id);
@@ -147,11 +146,10 @@ async function buildTermsPayload({ token, data }) {
 }
 
 // The enforcement. null = fine; else a refusal ({ status: 409, code: 'terms_required' }).
-// Applies only to a marked request while the gate is live and the estimate's terms are
-// still outstanding; a read error propagates (fail closed).
+// Applies only to a marked request while the estimate's terms are still outstanding;
+// a read error propagates (fail closed).
 async function assertTermsRecorded(request) {
   if (!request?.in_person_terms_required || !request.scheduled_service_id) return null;
-  if (!featureGates.inPersonCardLive()) return null;
   const { estimate } = await linkedEstimateFor(request.scheduled_service_id);
   return (await termsContextFor(estimate)) ? refusal(409, 'terms_required', TERMS_REQUIRED_MESSAGE) : null;
 }
@@ -161,7 +159,7 @@ async function assertTermsRecorded(request) {
 // `request` is the appointment_card_requests row the token names.
 async function recordCardPageTerms({ request, termsVersion, termsScope, consumerNoticeShown, ip = null, userAgent = null }) {
   // Not a marked request: the same answer as an unknown token (no oracle).
-  if (!request || request.kind === 'customer' || !request.in_person_terms_required || !featureGates.inPersonCardLive()) {
+  if (!request || request.kind === 'customer' || !request.in_person_terms_required) {
     return refusal(404, 'not_found', 'Not found');
   }
   if (request.status !== 'pending') return refusal(409, 'request_closed', REQUEST_CLOSED_MESSAGE);

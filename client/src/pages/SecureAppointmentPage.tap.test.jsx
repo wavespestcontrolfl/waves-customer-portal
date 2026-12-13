@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// /secure/:token in hand-off mode: the Tap to Pay option (GATE_TAP_SAVE_CARD, "Book at the
+// /secure/:token in hand-off mode: the Tap to Pay option ("Book at the
 // Table" PR 4). The page offers it only in the Waves Admin app's customer view, when the
 // payload says `tapSaveCard` AND the app answers `saveCard` to its capabilities ask. The
 // tap rides the typed save's consent: the same ticked checkbox, consent text version, fee

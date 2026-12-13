@@ -26314,13 +26314,8 @@ router.get('/card-request-availability', async (req, res, next) => {
   try {
     const { isSecureCardLaneReady } = require('../services/appointment-card-request');
     const enabled = await isSecureCardLaneReady();
-    // Book at the Table (owner 2026-11-02, GATE_IN_PERSON_CARD): `inPerson`
-    // is present ONLY while that gate is on, so a dark gate answers the
-    // exact body it always did. It follows the same lane readiness.
-    if (require('../config/feature-gates').inPersonCardLive()) {
-      return res.json({ enabled, inPerson: enabled });
-    }
-    res.json({ enabled });
+    // Book at the Table (owner 2026-11-02): `inPerson` follows the same lane readiness.
+    res.json({ enabled, inPerson: enabled });
   } catch (err) { next(err); }
 });
 
@@ -28172,14 +28167,12 @@ router.post('/:id/card-request', requireAdmin, async (req, res, next) => {
 });
 
 // POST /api/admin/schedule/:id/card-request/in-person — Book at the Table
-// (owner 2026-11-02, GATE_IN_PERSON_CARD): the customer is at the table and
-// saves the card on the owner's phone. Same funnel as the text route, with
-// inline delivery (no text, no one-text claim) and the first-time-customers-
-// only ask rule lifted for this trigger alone; every other card rule still
-// applies. Dark gate answers 404 {enabled:false} like the other dark routes.
+// (owner 2026-11-02): the customer is at the table and saves the card on the
+// owner's phone. Same funnel as the text route, with inline delivery (no text,
+// no one-text claim) and the first-time-customers-only ask rule lifted for
+// this trigger alone; every other card rule still applies.
 router.post('/:id/card-request/in-person', requireAdmin, async (req, res, next) => {
   try {
-    if (!require('../config/feature-gates').inPersonCardLive()) return res.status(404).json({ enabled: false });
     const visit = await db('scheduled_services')
       .where({ id: req.params.id })
       .first('id');

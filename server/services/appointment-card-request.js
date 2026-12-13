@@ -1961,7 +1961,7 @@ async function finishVerifiedSecureCapture({ request, stripePaymentMethodId, set
   const stillNeeded = await secureVisitStillNeedsCard(request);
   if (!stillNeeded.ok) return stillNeeded;
 
-  // Book at the Table (GATE_IN_PERSON_CARD): a request marked for the estimate terms
+  // Book at the Table: a request marked for the estimate terms
   // saves no card until the customer's acceptance is recorded. Covers the page POST and
   // the Stripe webhook backstop (the intent stays succeeded; /complete finishes it once
   // the terms are in). Unmarked requests are untouched.
@@ -2668,16 +2668,16 @@ async function loadSecureCardPageData(token, { consentTextVersion = null } = {})
     }
   }
 
-  // Book at the Table (GATE_TAP_SAVE_CARD): the hand-off page offers Tap to Pay only when
-  // the mint would take it (disclosedCapEligibility, services/terminal-save-card.js): a
+  // Book at the Table: the hand-off page offers Tap to Pay only when the mint
+  // would take it (disclosedCapEligibility, services/terminal-save-card.js): a
   // recurring visit, or a one-time visit whose price THIS render displayed and froze as
   // accepted_amount above (a row pinned to the 0 sentinel never qualifies again). Otherwise
   // the typed save stays the only option. It echoes the fee NUMBER behind `cancelFeeNote` as
-  // the amount the customer was shown. Neither key rides while the gate is dark.
+  // the amount the customer was shown.
   const tapCapFrozen = isRecurringLineageVisit(visit)
     || (planContext != null && Number(planContext.perVisit) > 0
       && !(request.accepted_amount != null && Number(request.accepted_amount) === 0));
-  if (visitPriced && tapCapFrozen && require('../config/feature-gates').isEnabled('tapSaveCard')) {
+  if (visitPriced && tapCapFrozen) {
     readyEcho.tapSaveCard = true;
     if (feeDisclosure) readyEcho.cancelFeeAmount = feeDisclosure.feeAmount;
   }

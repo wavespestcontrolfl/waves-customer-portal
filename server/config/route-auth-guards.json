@@ -91,8 +91,6 @@
       "what": "404 while GATE mcpPublic is off (unobservable-when-dark) ahead of parse/limits" },
     { "name": "publicA2aGate", "module": "server/routes/public-a2a.js", "local": true,
       "what": "404 while GATE a2aPublic is off (unobservable-when-dark) ahead of parse/limits" },
-    { "name": "tapSaveCardGate", "module": "server/routes/stripe-terminal.js", "local": true,
-      "what": "404 while GATE_TAP_SAVE_CARD is off (unobservable-when-dark) ahead of noStore, adminAuthenticate and requireAdmin on the save-card mint; always next() or 404" },
     { "name": "commitmentsGate", "module": "server/routes/integrations-commitments-worker.js", "local": true,
       "what": "404 while GATE_HERMES_COMMITMENTS is off ahead of auth, limiter, and reads" },
     { "name": "watchdogGate", "module": "server/routes/integrations-watchdog-worker.js", "local": true,
