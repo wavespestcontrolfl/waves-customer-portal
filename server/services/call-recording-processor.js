@@ -38,6 +38,8 @@ const {
   projectBuyerContact,
   shouldSkipCrossCustomerSlotCheck,
   effectiveSecondarySmsConsent,
+  explicitOptinEligibleForSecondary,
+  maybeQueueExplicitOptinAsk,
 } = require('./call-realtor-buyer');
 const {
   REBINDABLE_PENDING_SQL,
@@ -18017,16 +18019,15 @@ const CallRecordingProcessor = {
           const existing = newKey ? await db('recipient_optin').where({ customer_id: customerId, phone_key: newKey }).first('status') : null;
           onSiteAlreadyConfirmed = existing?.status === 'confirmed';
         }
-        const isPromotedCaller = secondaryEntry?.caller_own_consent === true;
         const result = await persistSecondaryWithExplicitOptinHold({
           persistCallSecondaryContact, customerId, secondaryEntry, db,
-          v2SmsConsentExplicit: !isPromotedCaller && v2SmsConsentExplicit, onSitePreAsk, v2DoNotContact, isOnSiteRole: onSiteOptinAskTrigger(secondaryEntry),
+          v2SmsConsentExplicit: explicitOptinEligibleForSecondary(v2SmsConsentExplicit, secondaryEntry), onSitePreAsk, v2DoNotContact, isOnSiteRole: onSiteOptinAskTrigger(secondaryEntry),
           persistOpts: {
             smsConsentExplicit: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent),
             onSiteAskEligible: onSitePreAsk,
             keepConsentStamp: onSiteBlockedBeforeWrite,
             holdPhone: onSiteBlockedBeforeWrite && !onSiteAlreadyConfirmed,
-            callerPromotedArranger: isPromotedCaller,
+            callerPromotedArranger: secondaryEntry?.caller_own_consent === true,
           },
         });
         await confirmPromotedCallerServiceContactOptin(db, { customerId, secondaryEntry, persistResult: result, v2DoNotContact, canSmsCaller: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent), logger });
@@ -18069,7 +18070,7 @@ const CallRecordingProcessor = {
         const explicitOptinResultEligible = isExplicitOptinPersistResult(result);
         if (explicitOptinResultEligible && secondaryEntry?.phone && v2SmsConsentExplicit && !onSiteDecision.ask && !v2DoNotContact
           && onSiteDecision.reason !== 'phone_not_from_v2') {
-          const explicitQ = isPromotedCaller ? { queued: false } : await queueExplicitOptinAsk({
+          const explicitQ = await maybeQueueExplicitOptinAsk(secondaryEntry, queueExplicitOptinAsk, {
             customerId, secondaryEntry, persistResult: result, optinClaimFailedPhones, pendingExplicitOptinAsks, callSid, maskSid, safeErrorToken, db, logger,
           });
           if (explicitQ.queued) optinAskState = 'awaiting_booking';

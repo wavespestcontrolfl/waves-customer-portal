@@ -445,6 +445,8 @@ function projectBuyerContact(promotedBuyer, extracted, phone) {
 
 const shouldSkipCrossCustomerSlotCheck = (contact, callerPromotedArranger) => !contact?.phone || callerPromotedArranger === true;
 const effectiveSecondarySmsConsent = (v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent) => Boolean(v2SmsConsentExplicit || (secondaryEntry?.caller_own_consent === true && v2SmsClearedByImpliedConsent));
+const explicitOptinEligibleForSecondary = (v2SmsConsentExplicit, secondaryEntry) => Boolean(v2SmsConsentExplicit && secondaryEntry?.caller_own_consent !== true);
+const maybeQueueExplicitOptinAsk = (secondaryEntry, queueFn, opts) => (secondaryEntry?.caller_own_consent === true ? { queued: false } : queueFn(opts));
 
 module.exports = {
   BUYER_PROPERTY_CONFLICT_FLAG, CALLER_REALTOR_OPTIN_SOURCE, callRealtorBuyerBookingActive,
@@ -452,4 +454,5 @@ module.exports = {
   findConflictingPropertyOwner, resolveRealtorBuyerCustomerTarget, createOrLinkPromotedBuyerCustomer,
   confirmPromotedCallerServiceContactOptin, ensureBuyerPrimaryNotifyPrefs, resolveImpliedSmsRouting,
   projectBuyerContact, shouldSkipCrossCustomerSlotCheck, effectiveSecondarySmsConsent,
+  explicitOptinEligibleForSecondary, maybeQueueExplicitOptinAsk,
 };
