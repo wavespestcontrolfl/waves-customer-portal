@@ -76,6 +76,7 @@
  *   GATE_CALL_SCREEN_ALL_UNKNOWN=true (owner 2026-11-24 "trial", 14-day trial; needs GATE_CALL_PRECONNECT_SCREEN: every caller not on a customer record hears the press-1 prompt on any attestation, except a staff phone, a number on a live lead, or a remembered caller who talked with the office 30 s or more or left a message over 10 s on an earlier call; a failed-screen call writes its missed-call bell without a push. Named risk: a real caller who does not press 1 goes to voicemail. Kill = unset, instant off. Off = today's behavior, no extra read.)
  *   GATE_CALL_SCREEN_SMART_SIGNALS=true (owner 2026-12-08 "smart lookup"; needs GATE_CALL_PRECONNECT_SCREEN: expands safe bypasses across all press-1 screening including STIR-B — customers across 5 slots, live leads, staff/active techs, Google Ask Maps 833, remembered callers, and staff-replied SMS threads — and screens risky unknowns via $0 behavioral/network signals: active 7-digit spam blocks, repeat/cross-line silent callers, prior undelivered non-landline SMS, toll-free lines, and 180-day cached nonFixedVoip; fails open on timeout/error. Read at call time via callScreenSmartSignalsLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOIP_LOOKUP=true (owner 2026-12-08 "smart lookup", ~$0.48-$0.80/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: runs Twilio Lookup v2 line_type_intelligence on cache miss/expiry with a hard 800 ms fail-open timeout and 180-day cache in phone_line_types, screening only nonFixedVoip and never landline/fixedVoip or broken-cache reads. Read at call time via callScreenVoipLookupLive(); dark by default. Kill = unset.)
+ *   GATE_CALL_SCREEN_VOICE_KEY=true (owner 2026-12-14 "OK DO THIS — Hands-free Press 1 or Say Hello", ~$1.95/mo at ~95 screened calls/mo; needs GATE_CALL_PRECONNECT_SCREEN: plays opening + FL §934.03 recording/transcription disclosure before a single <Gather input="dtmf speech"> ("press 1 or say hello", 1-5 spoken words or any key passes; Gather #2 stays $0 DTMF-only fallback and retries failed/over-cap speech; disclosed=1 prevents double disclosure). Read at call time via callScreenVoiceKeyLive(); dark by default. Kill = unset.)
  *   GATE_CUSTOMER_APP_NOTIFICATIONS=true (customer App first preferences, account device resolution; strict opt-in via gateEnvValue)
  *   GATE_CARD_DETAILS_SYNC=true (owner 2026-11-05, Stripe audit: Stripe's card account updater renews saved cards and the portal never heard, so Auto Pay skipped a renewed card it read as expired. On, the payment_method.automatically_updated webhook and a daily 8:31 AM ET job re-read the card from Stripe and refresh the stored expiry, last four, brand and funding (services/card-details-sync.js). Sends nothing to a customer. Read at boot; dark by default in production; off = nothing is read or written. Kill switch: unset.)
  *   GATE_CALL_LIVE_ASSIST=true (owner 2026-11-16 "ok build all, use haiku", live-call suite parts 13 and 14: on the Live call panel, each call shows what the caller is asking for, the price and the next open times. While someone watches the panel, a Claude Haiku 5.5 read of the last 3 minutes runs at most once per 45 seconds and 12 times per call. The price is the pricing engine's own text; the open times come from the booking engine at the customer's account address or the address the caller said, and can call the paid Google geocoder. Text on the staff screen only; nothing reaches a customer. Off = no model call, no lookup, panel unchanged. Kill: unset)
@@ -1964,6 +1965,12 @@ const gates = {
   // Needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS; read at call
   // time via callScreenVoipLookupLive(). Kill = unset (falls back to $0 smart signals).
   callScreenVoipLookup: process.env.GATE_CALL_SCREEN_VOIP_LOOKUP === 'true',
+  // Hands-free "Press 1 or Say Hello" pre-connect challenge (owner 2026-12-14,
+  // ~$1.95/mo at ~95 screened calls/mo; needs GATE_CALL_PRECONNECT_SCREEN; read
+  // at call time via callScreenVoiceKeyLive()). Plays opening + FL §934.03
+  // disclosure before a single <Gather input="dtmf speech"> (1-5 words or any
+  // key passes; Gather #2 stays $0 DTMF-only fallback). Kill = unset.
+  callScreenVoiceKey: process.env.GATE_CALL_SCREEN_VOICE_KEY === 'true',
 
   // Live call transcription (live-call suite PR 1, owner 2026-11-16 "ok build all"): after a staff
   // press 1, Twilio Real-Time Transcription runs on the caller's call and posts each final utterance to
@@ -9461,3 +9468,13 @@ function newsletterTurnstileLive(env = process.env) {
 }
 // GATE_NEWSLETTER_TURNSTILE reader, on its own line so gate PRs never conflict.
 module.exports.newsletterTurnstileLive = newsletterTurnstileLive;
+
+// GATE_CALL_SCREEN_VOICE_KEY read at CALL time (owner 2026-12-14, DARK by default).
+// Strict 'true'. Upgrades pre-connect screen to hands-free "Press 1 or Say Hello"
+// (single <Gather input="dtmf speech"> after opening + FL §934.03 disclosure; Gather #2
+// stays $0 DTMF-only; requires GATE_CALL_PRECONNECT_SCREEN). Est. ~$1.95/mo. Kill = unset.
+function callScreenVoiceKeyLive(env = process.env) {
+  return env.GATE_CALL_SCREEN_VOICE_KEY === 'true';
+}
+// GATE_CALL_SCREEN_VOICE_KEY reader, on its own line so gate PRs never conflict.
+module.exports.callScreenVoiceKeyLive = callScreenVoiceKeyLive;
