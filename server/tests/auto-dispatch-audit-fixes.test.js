@@ -975,4 +975,63 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(rawClauses).toHaveLength(0);
     expect(dryOnly.rainBlocks).toEqual([]);
   });
+
+  test('handles Pass-1 search_budget, PROOFREADER_NOT_ASKED, per-run defect counts, and catch-up refusals cleanly', () => {
+    const pass1Budget = {
+      auto_dispatch_run_id: 'run-1',
+      scheduled_service_id: 'svc-p1-budget',
+      first_name: 'Sample',
+      last_name: 'BudgetPass1',
+      action: 'no_change',
+      reason_code: 'NO_SCORE_IMPROVEMENT',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, reason: 'search_budget' } },
+    };
+    const proofNotAsked = {
+      auto_dispatch_run_id: 'run-1',
+      scheduled_service_id: 'svc-not-asked',
+      first_name: 'Sample',
+      last_name: 'NotAsked',
+      action: 'no_change',
+      reason_code: 'PROOFREADER_NOT_ASKED',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'proofreader_blocked', wet_date: '2026-12-15' } },
+    };
+    const earlierRunFail = { auto_dispatch_run_id: 'run-1', scheduled_service_id: 'svc-catchup', action: 'failed' };
+    const laterCatchupRefusal = {
+      auto_dispatch_run_id: 'run-2',
+      scheduled_service_id: 'svc-catchup',
+      first_name: 'Sample',
+      last_name: 'CatchupRefused',
+      action: 'no_change',
+      reason_code: 'ROUTE_ORDER_CHANGED',
+      old_scheduled_date: '2026-12-15',
+      new_scheduled_date: '2026-12-16',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'refused', wet_date: '2026-12-15' } },
+    };
+    const run1SingleRefusal = {
+      ...laterCatchupRefusal,
+      auto_dispatch_run_id: 'run-1',
+      scheduled_service_id: 'svc-run1-only',
+      last_name: 'RunOneRefused',
+    };
+
+    const extracted = nightlyAuditEmail._private.extractRainBlocks(
+      [pass1Budget, proofNotAsked, earlierRunFail, run1SingleRefusal, laterCatchupRefusal],
+      [],
+      [earlierRunFail],
+      [],
+      new Set(['run-1', 'run-2']),
+    );
+    expect(extracted.map((r) => r.scheduled_service_id)).toEqual([
+      'svc-p1-budget', 'svc-not-asked', 'svc-run1-only', 'svc-catchup',
+    ]);
+
+    // 1 lead-4 refusal in run-1 + 1 lead-4 refusal in run-2 do NOT combine across runs into a 2-defect HIGH alert.
+    const issues = nightlyAuditEmail._private.buildRainIssues(extracted);
+    expect(issues).toHaveLength(4);
+    expect(issues.every((i) => i.severity === 'medium')).toBe(true);
+    expect(issues.some((i) => i.text.includes('nightly rain search budget reached'))).toBe(true);
+    expect(issues.some((i) => i.text.includes('move check ran out of time or calls'))).toBe(true);
+  });
 });

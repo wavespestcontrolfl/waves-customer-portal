@@ -210,7 +210,7 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart) {
         this.orWhere(function () {
           this.whereIn('l.auto_dispatch_run_id', applyIdList)
             .whereRaw(
-              "l.constraints_checked->'rain_term'->>'mode' = 'true' AND (l.constraints_checked->'rain_term'->>'apply_status' IS NOT NULL OR (l.constraints_checked->'rain_term'->>'reason' = 'no_drier_date' AND l.constraints_checked->'rain_term'->>'lead_days' = '3'))",
+              "l.constraints_checked->'rain_term'->>'mode' = 'true' AND (l.constraints_checked->'rain_term'->>'apply_status' IS NOT NULL OR l.constraints_checked->'rain_term'->>'reason' = 'search_budget' OR (l.constraints_checked->'rain_term'->>'reason' = 'no_drier_date' AND l.constraints_checked->'rain_term'->>'lead_days' = '3'))",
             );
         });
       }
@@ -376,7 +376,9 @@ async function loadNightAuditData(conn, nowDate) {
 }
 
 const RAIN_DEFECT_CODES = new Set(['ROUTE_ORDER_CHANGED', 'APPROVED_SLOT_TAKEN', 'STALE_PLACEMENT', 'RAIN_TERM_ERROR']);
-const RAIN_CAPACITY_STATUSES = new Set(['slot_taken', 'cap_held', 'sunday_cap_held', 'move_limit', 'search_budget']);
+const RAIN_CAPACITY_STATUSES = new Set([
+  'slot_taken', 'cap_held', 'sunday_cap_held', 'move_limit', 'search_budget', 'occupancy_unverified',
+]);
 const RAIN_BENIGN_STATUSES = new Set(['superseded', 'grouped', 'window_changed', 'guard_skip', 'preferences_changed']);
 const RAIN_REASON_TEXT = {
   ROUTE_ORDER_CHANGED: 'destination route order changed before save',
@@ -386,11 +388,14 @@ const RAIN_REASON_TEXT = {
   MAX_CHANGES_REACHED: 'nightly move cap reached',
   SUNDAY_CAP_REACHED: 'Sunday move cap reached',
   RAIN_TERM_SEARCH_BUDGET: 'nightly rain search budget reached',
+  RAIN_TERM_OCCUPANCY_UNVERIFIED: 'could not verify destination slot occupancy',
+  PROOFREADER_NOT_ASKED: 'move check ran out of time or calls',
   cap_held: 'nightly move cap reached',
   sunday_cap_held: 'Sunday move cap reached',
   slot_taken: 'no open dry slot left',
   move_limit: 'visit reached its auto-move limit',
   search_budget: 'nightly rain search budget reached',
+  occupancy_unverified: 'could not verify destination slot occupancy',
 };
 
 function isLiveRainBlockRow(row) {
@@ -399,13 +404,15 @@ function isLiveRainBlockRow(row) {
   if (row.action === 'changed' || row.action === 'failed') return false;
   if (PROOFREADER_HOLD_CODES.includes(row.reason_code)) return false;
   if (rt.apply_status) {
-    return rt.apply_status !== 'applied' && rt.apply_status !== 'error' && rt.apply_status !== 'proofreader_blocked';
+    if (rt.apply_status === 'proofreader_blocked') return row.reason_code === 'PROOFREADER_NOT_ASKED';
+    return rt.apply_status !== 'applied' && rt.apply_status !== 'error';
   }
-  return rt.reason === 'no_drier_date' && Number(rt.lead_days) === 3;
+  return rt.reason === 'search_budget' || (rt.reason === 'no_drier_date' && Number(rt.lead_days) === 3);
 }
 
 function shouldReplaceRainRow(prev, next) {
   if (!prev) return true;
+  if (prev.auto_dispatch_run_id !== next.auto_dispatch_run_id) return true;
   return Boolean(next.constraints_checked?.rain_term?.apply_status)
     || !prev.constraints_checked?.rain_term?.apply_status;
 }
@@ -416,12 +423,16 @@ function isApplyRunRow(row, applyRunIds) {
   return row.auto_dispatch_run_id != null && applyRunIds.has(String(row.auto_dispatch_run_id));
 }
 
+function runVisitKey(row) {
+  return `${row.auto_dispatch_run_id != null ? String(row.auto_dispatch_run_id) : ''}:${String(row.scheduled_service_id)}`;
+}
+
 function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreaderHolds = [], applyRunIds = null) {
-  const handled = new Set(
-    [...moves, ...failures, ...proofreaderHolds]
-      .map((r) => r.scheduled_service_id)
-      .filter((id) => id != null)
-      .map(String),
+  const movedVisits = new Set(
+    moves.map((r) => r.scheduled_service_id).filter((id) => id != null).map(String),
+  );
+  const handledInRun = new Set(
+    [...failures, ...proofreaderHolds].filter((r) => r.scheduled_service_id != null).map(runVisitKey),
   );
   const byVisit = new Map();
   let anonIdx = 0;
@@ -429,7 +440,7 @@ function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreade
     if (!isApplyRunRow(row, applyRunIds) || !isLiveRainBlockRow(row)) continue;
     const hasId = row.scheduled_service_id != null;
     const key = hasId ? String(row.scheduled_service_id) : `anon:${anonIdx++}`;
-    if (hasId && handled.has(key)) continue;
+    if (hasId && (movedVisits.has(key) || handledInRun.has(runVisitKey(row)))) continue;
     if (shouldReplaceRainRow(byVisit.get(key), row)) byVisit.set(key, row);
   }
   return [...byVisit.values()];
@@ -438,7 +449,8 @@ function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreade
 function classifyRainBlock(row) {
   const rt = row?.constraints_checked?.rain_term || {};
   if (RAIN_DEFECT_CODES.has(row.reason_code) || rt.apply_status === 'refused') return 'defect';
-  if (RAIN_CAPACITY_STATUSES.has(rt.apply_status)) return 'capacity';
+  if (RAIN_CAPACITY_STATUSES.has(rt.apply_status) || row.reason_code === 'PROOFREADER_NOT_ASKED') return 'capacity';
+  if (!rt.apply_status && rt.reason === 'search_budget') return 'capacity';
   if (!rt.apply_status && rt.reason === 'no_drier_date' && Number(rt.lead_days) === 3) return 'last_night_no_dry';
   if (RAIN_BENIGN_STATUSES.has(rt.apply_status)) return 'benign';
   return 'ignore';
@@ -448,28 +460,41 @@ function rainBlockReason(row) {
   const rt = row?.constraints_checked?.rain_term || {};
   return RAIN_REASON_TEXT[row.reason_code]
     || RAIN_REASON_TEXT[rt.apply_status]
+    || RAIN_REASON_TEXT[rt.reason]
     || row.reason_description
     || 'blocked before save';
 }
 
+function rainRunKey(row) {
+  return row.auto_dispatch_run_id != null ? String(row.auto_dispatch_run_id) : '__default__';
+}
+
+function rainIssueFor(row, kind, defectsByRun) {
+  const rt = row?.constraints_checked?.rain_term || {};
+  const wetDate = fmtDate(rt.wet_date || rt.current?.date || row.old_scheduled_date);
+  if (kind === 'defect') {
+    const dest = row.new_scheduled_date ? ` → ${fmtDate(row.new_scheduled_date)}` : '';
+    const severity = ((defectsByRun.get(rainRunKey(row)) || 0) >= 2 || Number(rt.lead_days) === 3) ? 'high' : 'medium';
+    return { severity, text: `Rain move blocked for ${customerLabel(row)} (wet ${wetDate}${dest}): ${rainBlockReason(row)}.` };
+  }
+  if (kind === 'last_night_no_dry') {
+    return { severity: 'medium', text: `Wet outdoor stop stayed on ${wetDate} (last night before 72h lock) for ${customerLabel(row)}: no dry date inside flex window.` };
+  }
+  if (kind === 'capacity') {
+    return { severity: 'medium', text: `Rain move held for ${customerLabel(row)} (wet ${wetDate}): ${rainBlockReason(row)}.` };
+  }
+  return null;
+}
+
 function buildRainIssues(rainBlocks = []) {
   const items = rainBlocks.map((row) => ({ row, kind: classifyRainBlock(row) }));
-  const defectCount = items.filter((x) => x.kind === 'defect').length;
-  const out = [];
+  const defectsByRun = new Map();
   for (const { row, kind } of items) {
-    const rt = row?.constraints_checked?.rain_term || {};
-    const wetDate = fmtDate(rt.wet_date || rt.current?.date || row.old_scheduled_date);
-    if (kind === 'defect') {
-      const dest = row.new_scheduled_date ? ` → ${fmtDate(row.new_scheduled_date)}` : '';
-      const severity = (defectCount >= 2 || Number(rt.lead_days) === 3) ? 'high' : 'medium';
-      out.push({ severity, text: `Rain move blocked for ${customerLabel(row)} (wet ${wetDate}${dest}): ${rainBlockReason(row)}.` });
-    } else if (kind === 'last_night_no_dry') {
-      out.push({ severity: 'medium', text: `Wet outdoor stop stayed on ${wetDate} (last night before 72h lock) for ${customerLabel(row)}: no dry date inside flex window.` });
-    } else if (kind === 'capacity') {
-      out.push({ severity: 'medium', text: `Rain move held for ${customerLabel(row)} (wet ${wetDate}): ${rainBlockReason(row)}.` });
-    }
+    if (kind !== 'defect') continue;
+    const rk = rainRunKey(row);
+    defectsByRun.set(rk, (defectsByRun.get(rk) || 0) + 1);
   }
-  return out;
+  return items.map(({ row, kind }) => rainIssueFor(row, kind, defectsByRun)).filter(Boolean);
 }
 
 function isTodayOrLockedOverlap(o, todayEt) {

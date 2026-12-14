@@ -1227,26 +1227,33 @@ describe('live mode (true)', () => {
     expect(options.map((o) => o.date)).toEqual(['2026-12-02']);
   });
 
-  test('uses revalidated ctx.tierWindow/tierMeta for live refresh and counts refreshes against reserved search budget', async () => {
+  test('uses revalidated ctx.tierWindow/tierMeta for live refresh, preserves block reasons, and reserves budget for apply runs only', async () => {
     const { state } = await liveStateWith();
-    // Pass 1 in live mode reserves LIVE_REFRESH_RESERVE searches for Pass-2 refreshes.
+    const applyRun = { ...run, config: { ...run.config, mode: 'apply' } };
+    const dryRun = { ...run, config: { ...run.config, mode: 'dry_run' } };
+    // Pass 1 reserves LIVE_REFRESH_RESERVE only in apply mode; dry_run keeps all MAX_SEARCHES_PER_RUN searches.
     state.searches = rainTerm.MAX_SEARCHES_PER_RUN - rainTerm.LIVE_REFRESH_RESERVE;
     const cappedSvc = visit({ id: 'v-pass1-cap' });
     const cappedEval = freshEval();
-    await rainTerm.note(state, { service: cappedSvc, prefs: {}, ctx: {}, guard: flexGuard(cappedSvc), evalResult: cappedEval, run });
+    await rainTerm.note(state, { service: cappedSvc, prefs: {}, ctx: {}, guard: flexGuard(cappedSvc), evalResult: cappedEval, run: applyRun });
     expect(cappedEval.audit.constraints.rain_term.reason).toBe('search_budget');
     expect(rainTerm.hasLiveCandidate(state, cappedSvc)).toBe(false);
 
-    // Reset searches and verify revalidated ctx.tierWindow narrows out an older Pass-1 date.
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02', 't1', '10:00')] });
+    const drySvc = visit({ id: 'v-dry-budget' });
+    const dryEval = freshEval();
+    await rainTerm.note(state, { service: drySvc, prefs: {}, ctx: {}, guard: flexGuard(drySvc), evalResult: dryEval, run: dryRun });
+    expect(dryEval.audit.constraints.rain_term.reason).toBe('drier_date_found');
+
+    // Reset searches/candidates and verify narrowed revalidated ctx.tierWindow logs RAIN_TERM_WINDOW_CHANGED (not SLOT_TAKEN).
+    state.liveCandidates.clear();
     state.searches = 0;
     const s1 = visit({ id: 'v-reval-1' });
     const guard = flexGuard(s1);
     const ctx = { tierWindow: guard.window, tierMeta: guard.meta };
-    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02', 't1', '10:00')] });
-    await rainTerm.note(state, { service: s1, prefs: {}, ctx, guard, evalResult: freshEval(), run });
+    await rainTerm.note(state, { service: s1, prefs: {}, ctx, guard, evalResult: freshEval(), run: applyRun });
     const searchesAfterPass1 = state.searches;
 
-    // Narrow the window during recheckPlannedMove so 2026-12-02 is no longer admitted.
     const narrowed = { dateFrom: '2026-12-01', dateTo: '2026-12-01' };
     const r = liveRun({ rainTerm: state });
     const helpers = liveHelpers({
@@ -1261,13 +1268,40 @@ describe('live mode (true)', () => {
     expect(helpers.applyMove).not.toHaveBeenCalled();
     expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
       action: 'no_change',
-      reason_code: 'SLOT_TAKEN',
+      reason_code: 'RAIN_TERM_WINDOW_CHANGED',
+      constraints: expect.objectContaining({
+        rain_term: expect.objectContaining({ apply_status: 'window_changed' }),
+      }),
     }));
+
+    // Unreadable occupancy probe during refresh logs RAIN_TERM_OCCUPANCY_UNVERIFIED (not SLOT_TAKEN).
+    const prevSharedGate = process.env.GATE_AUTO_DISPATCH_SHARED_MODEL;
+    delete process.env.GATE_AUTO_DISPATCH_SHARED_MODEL;
+    const probe = candidateSlots._internals.filterAndScoreSharedModelCandidates;
+    try {
+      const sProbe = visit({ id: 'v-probe-unv' });
+      state.searches = 0;
+      await rainTerm.note(state, { service: sProbe, prefs: {}, ctx: {}, guard: flexGuard(sProbe), evalResult: freshEval(), run: applyRun });
+      probe.mockRejectedValueOnce(new Error('probe down'));
+      const rProbe = liveRun({ rainTerm: state });
+      const helpersProbe = liveHelpers();
+      await rainTerm.applyLiveMoves(rProbe, helpersProbe);
+      expect(helpersProbe.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+        action: 'no_change',
+        reason_code: 'RAIN_TERM_OCCUPANCY_UNVERIFIED',
+        constraints: expect.objectContaining({
+          rain_term: expect.objectContaining({ apply_status: 'occupancy_unverified' }),
+        }),
+      }));
+    } finally {
+      probe.mockReset().mockImplementation(async (_svc, _geo, slots) => slots);
+      if (prevSharedGate !== undefined) process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = prevSharedGate;
+    }
 
     // Exhausting MAX_SEARCHES_PER_RUN before refresh records RAIN_TERM_SEARCH_BUDGET separately from SLOT_TAKEN.
     const s2 = visit({ id: 'v-budget-2' });
     state.searches = 0;
-    await rainTerm.note(state, { service: s2, prefs: {}, ctx: {}, guard: flexGuard(s2), evalResult: freshEval(), run });
+    await rainTerm.note(state, { service: s2, prefs: {}, ctx: {}, guard: flexGuard(s2), evalResult: freshEval(), run: applyRun });
     state.searches = rainTerm.MAX_SEARCHES_PER_RUN;
     const r2 = liveRun({ rainTerm: state });
     const helpers2 = liveHelpers();
