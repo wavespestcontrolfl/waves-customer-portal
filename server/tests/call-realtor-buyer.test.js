@@ -18,6 +18,7 @@ const {
   createOrLinkPromotedBuyerCustomer,
   confirmPromotedCallerServiceContactOptin,
   resolveImpliedSmsRouting,
+  rodentArrangerBookingBlocked,
   projectBuyerContact,
   shouldSkipCrossCustomerSlotCheck,
   effectiveSecondarySmsConsent,
@@ -186,6 +187,7 @@ describe('selectSinglePayingBuyerCandidate', () => {
       { last_name: '' },
       { email: 'not-an-email' },
       { phone_e164: '+11205550199' },
+      { phone_e164: '+442079460958' },
       { phone_e164: '+15550111111' },
       { email: 'realtor@example.com' },
       { first_name: 'Sample', last_name: 'Realtor' },
@@ -301,6 +303,18 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
       db, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111', extracted: { address_line1: '100 Sample Ln' },
     })).toEqual({ promoted: false, conflict: true, reason: 'buyer_phone_ambiguous' });
 
+    const { db: conflictBuyerDb, triageInserts: buyerConflictCards } = makeConflictDb({
+      buyerRows: [{ id: 'unrelated-1', first_name: 'Different', last_name: 'Person', email: 'other@example.com' }],
+    });
+    expect(await resolveRealtorBuyerCustomerTarget({
+      db: conflictBuyerDb, call: { id: 'call-9' }, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111', extracted: { address_line1: '100 Sample Ln' },
+    })).toMatchObject({ promoted: false, conflict: true, reason: 'buyer_phone_identity_conflict', conflictCustomerIds: ['unrelated-1'] });
+    expect(buyerConflictCards).toHaveLength(1);
+
+    const { db: truncatedDb } = makeConflictDb({ ownerCandidates: Array.from({ length: 500 }, (_, i) => ({ id: `c-${i}` })) });
+    expect(await findConflictingPropertyOwner(truncatedDb, { address: { address_line1: '100 Sample Ln' } }))
+      .toEqual({ conflict: true, conflictCustomerIds: [], reason: 'owner_lookup_truncated' });
+
     const errDb = jest.fn(() => { throw new Error('db down'); });
     expect(await resolveRealtorBuyerCustomerTarget({
       db: errDb, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111', extracted: { address_line1: '100 Sample Ln' },
@@ -346,7 +360,7 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
 
     const baseOpts = () => ({
       db: makeCreateDb(),
-      call: { id: 'call-1', to_phone: '+15550100001' },
+      call: { id: 'call-1', to_phone: '+15550100001', from_phone: '+15550111111', direction: 'inbound' },
       procToken: 'tok-1',
       customerId: 'realtor-existing-1',
       extracted: { first_name: 'Sample', last_name: 'Realtor', email: 'realtor@example.com', address_line1: '100 Sample Ln', city: 'Sarasota', state: 'FL', zip: '34232' },
@@ -374,6 +388,20 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
 
     callLogUpdateReturn = 0;
     expect(await createOrLinkPromotedBuyerCustomer(baseOpts())).toEqual({ promoted: false, conflict: false, claimLost: true });
+
+    // Dictated callback number differing from inbound ANI does NOT receive caller_own_consent.
+    callLogUpdateReturn = 1;
+    const dictatedOpts = baseOpts();
+    dictatedOpts.call.from_phone = '+15550122222';
+    const dictatedRes = await createOrLinkPromotedBuyerCustomer(dictatedOpts);
+    expect(dictatedRes.secondaryContacts[0].caller_own_consent).toBe(false);
+
+    // Realtor Rodent Inspection MUST block booking if promotion failed or catalog resolved to non-rodent/Waves Assessment.
+    const ext = makeRodentExtraction();
+    expect(rodentArrangerBookingBlocked({ extraction: ext, buyerPromotedAsCustomer: false, catalogRow: { name: 'Rodent Inspection Service' } })).toBe(true);
+    expect(rodentArrangerBookingBlocked({ extraction: ext, buyerPromotedAsCustomer: true, catalogRow: { name: 'Waves Assessment' } })).toBe(true);
+    expect(rodentArrangerBookingBlocked({ extraction: ext, buyerPromotedAsCustomer: true, catalogRow: { name: 'Rodent Inspection Service' }, forceAssessment: true })).toBe(true);
+    expect(rodentArrangerBookingBlocked({ extraction: ext, buyerPromotedAsCustomer: true, catalogRow: { name: 'Rodent Inspection Service' } })).toBe(false);
   });
 
   test('confirms promoted realtor caller opt-in without overwriting declined, routes buyer SMS directly, and wires processor guards', async () => {

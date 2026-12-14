@@ -1,7 +1,7 @@
 // Buyer-as-Customer & Realtor/Lender/Buyer Rodent Inspection helpers
 // (owner ruling 2026-12-14 "build direct", dark behind GATE_CALL_REALTOR_BUYER_BOOKING).
 
-const { toE164, isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
+const { toE164, isLikelyE164, isValidNanpNumber, isImpossibleNanpPhone } = require('../utils/phone');
 const { EMAIL_RE } = require('./newsletter-subscribers');
 const { mapSecondaryContactToLegacy, mapSecondaryContactsToLegacy } = require('../utils/extraction-compat');
 
@@ -117,7 +117,7 @@ function buildCallerPhoneSet(opts) {
 
 function parseDistinctBuyerPhone(rawPhone, callerPhones) {
   const raw = trimOrNull(rawPhone);
-  if (!raw) return null;
+  if (!raw || !isValidNanpNumber(raw)) return null;
   const phoneE164 = toE164(raw);
   const phoneKey = phoneKey10(phoneE164 || raw);
   if (!phoneE164 || !isLikelyE164(phoneE164) || isImpossibleNanpPhone(phoneE164) || !phoneKey) return null;
@@ -193,6 +193,7 @@ async function findConflictingPropertyOwner(db, params) {
     .where((qb) => qb.whereNull('pipeline_stage').orWhereNotIn('pipeline_stage', INACTIVE_PIPELINE_STAGES))
     .whereRaw('address_line1 ~ ?', [`(^|[^0-9])${houseNum}([^0-9]|$)`]).limit(500)
     .select('id', 'first_name', 'last_name', 'phone', 'address_line1', 'address_line2', 'city', 'zip');
+  if ((candidates || []).length >= 500) return { conflict: true, conflictCustomerIds: [], reason: 'owner_lookup_truncated' };
   const stated = buildStatedAddress(address, street);
   const conflicts = (candidates || []).filter((c) => (!buyerCustomerId || String(c.id) !== String(buyerCustomerId)) && statedAddressCorroborates(stated, c));
   return { conflict: conflicts.length > 0, conflictCustomerIds: conflicts.map((c) => c.id) };
@@ -203,15 +204,22 @@ function resolveDistinctCallerEmail(extracted, v2Caller, buyerEmail) {
   return raw && raw !== normEmail(buyerEmail) && EMAIL_RE.test(raw) ? raw : null;
 }
 
-function buildCallerAsServiceContact({ extracted, v2Extraction, contactPhone, buyerEmail }) {
+function isVerifiedInboundCallerLeg(call, phone) {
+  const key = phoneKey10(phone);
+  const aniKey = phoneKey10(call?.from_phone);
+  return Boolean(key && aniKey && key === aniKey && String(call?.direction || '').toLowerCase() !== 'outbound');
+}
+
+function buildCallerAsServiceContact({ call, extracted, v2Extraction, contactPhone, buyerEmail }) {
   const v2Caller = v2Extraction?.caller || {};
+  const phone = contactPhone || v2Caller.phone_e164 || null;
   return {
     first_name: trimOrNull(extracted?.first_name) || trimOrNull(v2Caller.first_name),
     last_name: trimOrNull(extracted?.last_name) || trimOrNull(v2Caller.last_name),
-    phone: contactPhone || v2Caller.phone_e164 || null,
+    phone,
     email: resolveDistinctCallerEmail(extracted, v2Caller, buyerEmail),
     role: String(v2Caller.relationship_to_property || '').trim().toLowerCase() || 'real_estate_agent',
-    wants_notifications: true, is_billing_party: false, caller_own_consent: true,
+    wants_notifications: true, is_billing_party: false, caller_own_consent: isVerifiedInboundCallerLeg(call, phone),
   };
 }
 
@@ -255,20 +263,33 @@ async function canReplacePrelinkedCustomer(db, opts, existingBuyerCustomer) {
   return callerPhones.has(phoneKey10(linked.phone));
 }
 
+function existingBuyerMatchesCandidate(existing, candidate) {
+  if (!existing) return true;
+  if (distinctPersonName(existing.first_name, existing.last_name, candidate.firstName, candidate.lastName)) return false;
+  const exEmail = normEmail(existing.email);
+  return !exEmail || exEmail === candidate.email;
+}
+
 async function lookupAndVerifyBuyerTarget(opts, candidate) {
   const buyerMatches = await opts.db('customers').whereNull('deleted_at')
     .whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [candidate.phoneKey]).select('*');
   if (buyerMatches.length > 1) return { promoted: false, conflict: true, reason: 'buyer_phone_ambiguous' };
   const existingBuyerCustomer = buyerMatches[0] || null;
+  if (existingBuyerCustomer && !existingBuyerMatchesCandidate(existingBuyerCustomer, candidate)) {
+    await fileBuyerPropertyConflictCard(opts.db, {
+      call: opts.call, v2Extraction: opts.v2Extraction, conflictCustomerIds: [existingBuyerCustomer.id], buyerCandidate: candidate, logger: opts.logger,
+    });
+    return { promoted: false, conflict: true, reason: 'buyer_phone_identity_conflict', conflictCustomerIds: [existingBuyerCustomer.id] };
+  }
   if (!(await canReplacePrelinkedCustomer(opts.db, opts, existingBuyerCustomer))) return { promoted: false, conflict: false };
   const ownerCheck = await findConflictingPropertyOwner(opts.db, { buyerCustomerId: existingBuyerCustomer?.id || null, address: opts.extracted || {} });
   if (ownerCheck.conflict) {
     await fileBuyerPropertyConflictCard(opts.db, {
       call: opts.call, v2Extraction: opts.v2Extraction, conflictCustomerIds: ownerCheck.conflictCustomerIds, buyerCandidate: candidate, logger: opts.logger,
     });
-    return { promoted: false, conflict: true, reason: 'existing_property_owner_conflict', conflictCustomerIds: ownerCheck.conflictCustomerIds };
+    return { promoted: false, conflict: true, reason: ownerCheck.reason || 'existing_property_owner_conflict', conflictCustomerIds: ownerCheck.conflictCustomerIds };
   }
-  const callerContact = buildCallerAsServiceContact({ extracted: opts.extracted, v2Extraction: opts.v2Extraction, contactPhone: opts.contactPhone, buyerEmail: candidate.email });
+  const callerContact = buildCallerAsServiceContact({ call: opts.call, extracted: opts.extracted, v2Extraction: opts.v2Extraction, contactPhone: opts.contactPhone, buyerEmail: candidate.email });
   return {
     promoted: true, conflict: false, buyer: candidate, existingBuyerCustomer, callerContact,
     secondaryContacts: buildPromotedSecondaryContacts(opts.secondaryContacts, candidate, callerContact),
@@ -333,11 +354,11 @@ async function insertPromotedBuyerCustomer(opts, target) {
   const loc = opts.resolveLocation(addr.addrCity || '');
   const numberConfig = opts.twilioNumbers.findByNumber(call.to_phone);
   const leadSource = numberConfig ? opts.twilioNumbers.getLeadSourceFromNumber(call.to_phone) : { source: 'phone_call' };
-  const account = await require('../routes/admin-customers').ensureCustomerAccount(db, {
-    firstName: buyer.firstName, lastName: buyer.lastName, phone: buyer.phoneE164, email: buyer.email,
-  });
   let newCust;
   await db.transaction(async (trx) => {
+    const account = await require('../routes/admin-customers').ensureCustomerAccount(trx, {
+      firstName: buyer.firstName, lastName: buyer.lastName, phone: buyer.phoneE164, email: buyer.email,
+    });
     [newCust] = await trx('customers').insert(opts.applyContactNormalization({
       account_id: account.accountId, is_primary_profile: !account.existingCustomer,
       profile_label: account.existingCustomer ? 'Additional property' : 'Primary',
@@ -425,13 +446,27 @@ async function confirmPromotedCallerServiceContactOptin(db, args) {
   }
 }
 
+// Owner ruling 2026-12-14 ("build direct", dark behind GATE_CALL_REALTOR_BUYER_BOOKING):
+// When a realtor/lender books for a promoted buyer with full buyer contact info, confirmation
+// and AutoPay texts route directly to the buyer (bearer estimate links remain excluded).
 function resolveImpliedSmsRouting({ v2SmsClearedByImpliedConsent, smsPhone, contactPhone, buyerPromotedAsCustomer }) {
   const targetKey = phoneKey10(smsPhone);
   const callerKey = phoneKey10(contactPhone);
+  const directBuyerCleared = Boolean(buyerPromotedAsCustomer && callRealtorBuyerBookingActive());
   const smsTargetIsInboundAni = Boolean(targetKey && targetKey === callerKey);
-  const redirectImpliedToAni = Boolean(!buyerPromotedAsCustomer && v2SmsClearedByImpliedConsent && !smsTargetIsInboundAni && callerKey);
-  const holdImpliedSmsLeg = Boolean(!buyerPromotedAsCustomer && v2SmsClearedByImpliedConsent && !smsTargetIsInboundAni && !redirectImpliedToAni);
+  const redirectImpliedToAni = Boolean(!directBuyerCleared && v2SmsClearedByImpliedConsent && !smsTargetIsInboundAni && callerKey);
+  const holdImpliedSmsLeg = Boolean(!directBuyerCleared && v2SmsClearedByImpliedConsent && !smsTargetIsInboundAni && !redirectImpliedToAni);
   return { smsTargetIsInboundAni, redirectImpliedToAni, holdImpliedSmsLeg, smsRecipient: redirectImpliedToAni ? contactPhone : smsPhone };
+}
+
+function rodentArrangerBookingBlocked({ extraction, buyerPromotedAsCustomer, catalogRow, serviceResolution, forceAssessment }) {
+  if (!callRealtorBuyerBookingActive()) return false;
+  const rel = String(extraction?.caller?.relationship_to_property || '').trim().toLowerCase();
+  if (!INSPECTION_ARRANGER_ROLES.has(rel) || !isRodentInspectionRequest(extraction?.service_request)) return false;
+  if (REALTOR_LENDER_ROLES.has(rel) && !buyerPromotedAsCustomer) return true;
+  if (forceAssessment) return true;
+  const finalName = catalogRow?.name || serviceResolution?.service || '';
+  return !isRodentInspectionRequest({ service_intent: 'inspection_only', specific_service_name: finalName });
 }
 
 function projectBuyerContact(promotedBuyer, extracted, phone) {
@@ -448,11 +483,17 @@ const effectiveSecondarySmsConsent = (v2SmsConsentExplicit, secondaryEntry, v2Sm
 const explicitOptinEligibleForSecondary = (v2SmsConsentExplicit, secondaryEntry) => Boolean(v2SmsConsentExplicit && secondaryEntry?.caller_own_consent !== true);
 const maybeQueueExplicitOptinAsk = (secondaryEntry, queueFn, opts) => (secondaryEntry?.caller_own_consent === true ? { queued: false } : queueFn(opts));
 
+const resolveEffectiveRoutingBlocked = (alreadyBlocked, opts) => Boolean(alreadyBlocked || rodentArrangerBookingBlocked(opts));
+const canAttachConfirmationEstimateLink = ({ smsBody, redirectImpliedToAni, buyerPromotedAsCustomer, recipientIsSavedCustomerPhone, estimateLinkGateOn, estimateLinkPrereqOn }) => (
+  Boolean(smsBody && !redirectImpliedToAni && !buyerPromotedAsCustomer && recipientIsSavedCustomerPhone && estimateLinkGateOn && estimateLinkPrereqOn)
+);
+
 module.exports = {
   BUYER_PROPERTY_CONFLICT_FLAG, CALLER_REALTOR_OPTIN_SOURCE, callRealtorBuyerBookingActive,
   isRodentInspectionRequest, selectSinglePayingBuyerCandidate, isAuthorizedRodentInspectionArrangerBooking,
   findConflictingPropertyOwner, resolveRealtorBuyerCustomerTarget, createOrLinkPromotedBuyerCustomer,
   confirmPromotedCallerServiceContactOptin, ensureBuyerPrimaryNotifyPrefs, resolveImpliedSmsRouting,
+  rodentArrangerBookingBlocked, resolveEffectiveRoutingBlocked, canAttachConfirmationEstimateLink,
   projectBuyerContact, shouldSkipCrossCustomerSlotCheck, effectiveSecondarySmsConsent,
   explicitOptinEligibleForSecondary, maybeQueueExplicitOptinAsk,
 };

@@ -35,6 +35,8 @@ const {
   createOrLinkPromotedBuyerCustomer,
   confirmPromotedCallerServiceContactOptin,
   resolveImpliedSmsRouting,
+  resolveEffectiveRoutingBlocked,
+  canAttachConfirmationEstimateLink,
   projectBuyerContact,
   shouldSkipCrossCustomerSlotCheck,
   effectiveSecondarySmsConsent,
@@ -20881,8 +20883,8 @@ const CallRecordingProcessor = {
     const outboundCanCreate = outboundAutoBooking
       && !!callBookingCatalogRow
       && (serviceResolution.ok || serviceResolution.noMatch === true);
-    const canCreateAppointmentFromCall = !genericBookingUnbookable
-      && (inboundCanCreate || outboundCanCreate);
+    const canCreateAppointmentFromCall = !genericBookingUnbookable && (inboundCanCreate || outboundCanCreate);
+    v2RoutingBlocked = resolveEffectiveRoutingBlocked(v2RoutingBlocked, { extraction: v2CanonicalExtraction, buyerPromotedAsCustomer, catalogRow: callBookingCatalogRow, serviceResolution, forceAssessment: v2ForceAssessmentService });
     if (require('../config/feature-gates').callFlexTimeAutoBookLive()
       && v2FlexTimeCandidate && !v2RoutingBlocked && customerId && !extracted.is_spam
       && canCreateAppointmentFromCall && !isMarinTranscriptOnlyCall) {
@@ -24657,8 +24659,7 @@ const CallRecordingProcessor = {
               if (estimateLinkGateOn && !estimateLinkPrereqOn) {
                 logger.warn(`[call-proc] GATE_CALL_CONFIRMATION_ESTIMATE_LINK is on but GATE_ESTIMATE_EXISTING_APPT_CUSTOMER_WIDE is off — the accept page could not adopt visit ${scheduledServiceId}, so no estimate link is sent`);
               }
-              if (smsBody && !redirectImpliedToAni && recipientIsSavedCustomerPhone
-                && estimateLinkGateOn && estimateLinkPrereqOn) {
+              if (canAttachConfirmationEstimateLink({ smsBody, redirectImpliedToAni, buyerPromotedAsCustomer, recipientIsSavedCustomerPhone, estimateLinkGateOn, estimateLinkPrereqOn })) {
                 try {
                   const { resolveConfirmationEstimate } = require('./composer-customer-links');
                   estimateForConfirmationLink = await resolveConfirmationEstimate({ customerId, scheduledServiceId });
@@ -25528,7 +25529,7 @@ const CallRecordingProcessor = {
     if (isMarinTranscriptOnlyCall) {
       logger.info(`[call-proc] Skipping new_lead automation enroll for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
       beehiivResult = { skipped: 'marin_post_process_no_comms' };
-    } else if (customerId && extracted.email && v2EmailBlocked) {
+    } else if (customerId && customerExtracted.email && v2EmailBlocked) {
       logger.info(`[call-proc] Skipping new_lead automation enroll for ${callSid}: v2 TCPA gate blocked all outbound (do_not_contact)`);
       beehiivResult = { skipped: 'v2_tcpa_gate' };
     } else if (customerId && customerExtracted.email
