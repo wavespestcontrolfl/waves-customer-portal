@@ -48,21 +48,16 @@ function collectAllSecondaryContacts(input) {
   const list = Array.isArray(input.secondaryContacts) ? [...input.secondaryContacts] : [];
   const v2 = input.v2Extraction || input.v2CanonicalExtraction;
   if (v2) {
-    const raw = [
-      mapSecondaryContactToLegacy(v2.secondary_contact),
-      ...mapSecondaryContactsToLegacy(v2.secondary_contacts),
-    ].filter(Boolean);
-    const cleaned = typeof input.withoutAnsweringStaffName === 'function' ? input.withoutAnsweringStaffName(raw, input.call || {}) : raw;
-    list.push(...cleaned);
+    const raw = [mapSecondaryContactToLegacy(v2.secondary_contact), ...mapSecondaryContactsToLegacy(v2.secondary_contacts)].filter(Boolean);
+    list.push(...(typeof input.withoutAnsweringStaffName === 'function' ? input.withoutAnsweringStaffName(raw, input.call || {}) : raw));
   }
   return list;
 }
 
-function isOwnedByDistinctSecondary(preEmail, input, caller) {
-  const list = collectAllSecondaryContacts(input);
-  const matches = list.filter((c) => c && normEmail(c.email) === preEmail);
+const isOwnedByDistinctSecondary = (preEmail, input, caller) => {
+  const matches = collectAllSecondaryContacts(input).filter((c) => c && normEmail(c.email) === preEmail);
   return matches.length > 0 && matches.every((sec) => isDistinctFromCaller(sec, caller));
-}
+};
 
 function extractCallerForPayerCheck(input) {
   const ext = input.extracted || {};
@@ -81,17 +76,13 @@ function resolveCallerEmailsForPayerCheck(opts) {
   const v2CallerEmail = input.v2CallerEmail ?? input.v2CanonicalExtraction?.caller?.email ?? null;
   const emails = [extractedEmail, v2CallerEmail].filter(Boolean);
   const pre = normEmail(input.callerEmailPreScrub);
-  if (!pre) return emails;
-  if (pre === normEmail(extractedEmail) || pre === normEmail(v2CallerEmail) || !isOwnedByDistinctSecondary(pre, input, extractCallerForPayerCheck(input))) {
+  if (pre && (pre === normEmail(extractedEmail) || pre === normEmail(v2CallerEmail) || !isOwnedByDistinctSecondary(pre, input, extractCallerForPayerCheck(input)))) {
     emails.push(input.callerEmailPreScrub);
   }
   return emails;
 }
 
-function collectBillingCandidates(input) {
-  return collectAllSecondaryContacts(input).filter((c) => c && c.is_billing_party === true);
-}
-
+const collectBillingCandidates = (input) => collectAllSecondaryContacts(input).filter((c) => c && c.is_billing_party === true);
 const hasIdentitySignal = (cand) => Boolean(normName(cand.first_name) || normName(cand.last_name) || phoneKey10(cand.phone) || normEmail(cand.email));
 const formatPartyName = (cand) => [cand.first_name, cand.last_name].map((v) => String(v || '').trim()).filter(Boolean).join(' ') || null;
 
@@ -130,11 +121,13 @@ function findDistinctUnresolvedBillingParty(opts) {
 async function resolveActiveEffectivePayerId(opts) {
   if (!opts.customer?.id || !opts.scheduledServiceId) return null;
   const resolveForInvoice = opts.resolveForInvoice || ((args) => require('./payer').resolveForInvoice(args));
+  const query = (database) => resolveForInvoice({
+    ...(database ? { database } : {}), customerId: String(opts.customer.id), scheduledServiceId: String(opts.scheduledServiceId), throwOnError: true,
+  });
   try {
-    const resolved = await resolveForInvoice({
-      ...(opts.database ? { database: opts.database } : {}),
-      customerId: String(opts.customer.id), scheduledServiceId: String(opts.scheduledServiceId), throwOnError: true,
-    });
+    const resolved = opts.useSavepoint && typeof opts.database?.transaction === 'function'
+      ? await opts.database.transaction((sp) => query(sp))
+      : await query(opts.database);
     return resolved?.payerId || null;
   } catch (err) {
     if (opts.logger) opts.logger.warn(`[call-proc] effective payer lookup failed for visit ${opts.scheduledServiceId} (${safeErrTag(err, opts.safeErrorToken)}) — failing closed`);
@@ -174,7 +167,7 @@ async function persistHoldRowsOrAbort(conn, opts, unresolved, useTrx) {
 async function persistUnresolvedBillingHoldInTrx(opts) {
   if (!opts.scheduledServiceId || opts.skip || opts.isMarinTranscriptOnlyCall) return false;
   const unresolved = findDistinctUnresolvedBillingParty({ ...opts, effectivePayerId: null });
-  if (!unresolved || await resolveActiveEffectivePayerId({ ...opts, database: opts.trx })) return false;
+  if (!unresolved || await resolveActiveEffectivePayerId({ ...opts, database: opts.trx, useSavepoint: true })) return false;
   await persistHoldRowsOrAbort(opts.trx, opts, unresolved, false);
   if (opts.holdState) { opts.holdState.persistedInTrx = true; opts.holdState.unresolved = unresolved; }
   return true;
@@ -263,6 +256,14 @@ async function assertInvoiceVisitNotBillingHeld(conn, invoice, alreadyCheckedVis
   await assertSelfPayVisitNotBillingHeld(conn, invoice.scheduled_service_id, false, logger);
 }
 
+async function isPacketMemberLiveSelfPay(trx, customer, member) {
+  const payer = await require('./payer').resolveForInvoice({
+    database: trx, customerId: customer.id, customer, scheduledServiceId: member.id, throwOnError: true,
+  });
+  if (payer?.payerId) return false;
+  return !(await checkOpenUnresolvedBillingPartyHold(trx, member, null, { throwOnError: true }));
+}
+
 async function isVisitLiveSelfPayForCharge(conn, svc, logger) {
   const boundaryPayer = await require('./payer').resolveForInvoice({
     customerId: String(svc.customer_id), scheduledServiceId: String(svc.id), throwOnError: true,
@@ -294,6 +295,6 @@ async function runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldFor
 module.exports = {
   UNRESOLVED_BILLING_PARTY_FLAG, rethrowIfAbort, resolveCallerEmailsForPayerCheck, findDistinctUnresolvedBillingParty,
   persistUnresolvedBillingHoldInTrx, holdCardRequestIfBillingPartyUnresolved, checkOpenUnresolvedBillingPartyHold,
-  assertSelfPayVisitNotBillingHeld, assertInvoiceVisitNotBillingHeld, isVisitLiveSelfPayForCharge,
+  assertSelfPayVisitNotBillingHeld, assertInvoiceVisitNotBillingHeld, isPacketMemberLiveSelfPay, isVisitLiveSelfPayForCharge,
   stampCallSmsClearanceAndRequestCard, runSuppressedDeliveryCardAutoSecure,
 };

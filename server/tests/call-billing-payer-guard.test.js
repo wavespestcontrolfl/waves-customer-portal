@@ -26,6 +26,7 @@ const {
   checkOpenUnresolvedBillingPartyHold,
   assertSelfPayVisitNotBillingHeld,
   assertInvoiceVisitNotBillingHeld,
+  isPacketMemberLiveSelfPay,
   isVisitLiveSelfPayForCharge,
 } = require('../services/call-billing-payer-guard');
 const proc = require('../services/call-recording-processor');
@@ -229,10 +230,30 @@ describe('persistUnresolvedBillingHoldInTrx + holdCardRequestIfBillingPartyUnres
       spy.mockRestore();
     }
 
+    const packetSpy = jest.spyOn(payerMod, 'resolveForInvoice').mockResolvedValueOnce({ payerId: null });
+    try {
+      expect(await isPacketMemberLiveSelfPay(sqlDb, { id: 'c1' }, { id: 'v1', source_call_log_id: 'call-9' })).toBe(false);
+    } finally {
+      packetSpy.mockRestore();
+    }
+
+    let savepointUsed = false;
+    const spDb = makePersistDb();
+    spDb.db.transaction = async (fn) => { savepointUsed = true; return fn(spDb.db); };
+    expect(await persistUnresolvedBillingHoldInTrx({
+      ...baseArgs(), trx: spDb.db, resolveForInvoice: jest.fn(async () => { throw new Error('statement timeout'); }),
+    })).toBe(true);
+    expect(savepointUsed).toBe(true);
+    expect(spDb.triageInserts).toHaveLength(1);
+
     const fs = require('fs');
     expect(fs.readFileSync(require.resolve('../services/stripe'), 'utf8')).toContain('assertSelfPayVisitNotBillingHeld(trx, lockedSvc, selfPayAccountScope, logger)');
     expect(fs.readFileSync(require.resolve('../services/customer-credit'), 'utf8')).toContain('assertSelfPayVisitNotBillingHeld(t, lockedSvc, false, logger)');
     expect(fs.readFileSync(require.resolve('../services/customer-credit'), 'utf8')).toContain('assertInvoiceVisitNotBillingHeld(t, invoice, requireSelfPayScheduledServiceId, logger)');
     expect(fs.readFileSync(require.resolve('../services/complete-scheduled-service'), 'utf8')).toContain('isVisitLiveSelfPayForCharge(db, svc, logger)');
+    expect(fs.readFileSync(require.resolve('../services/visit-completion-payment'), 'utf8')).toContain('isPacketMemberLiveSelfPay(trx, customer, member)');
+    const triageSrc = fs.readFileSync(require.resolve('../routes/admin-triage'), 'utf8');
+    expect(triageSrc).toContain("'call_prepay_choice', 'unresolved_billing_party'");
+    expect(triageSrc).toContain('unresolved_billing_party:');
   });
 });
