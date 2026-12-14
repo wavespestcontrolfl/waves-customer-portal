@@ -1,0 +1,395 @@
+jest.mock('../services/customer-default-rows', () => ({ createDefaultCustomerRows: jest.fn(async () => {}) }));
+jest.mock('../services/call-created-customer-line-type', () => ({ flagNonMobileCallCustomer: jest.fn(async () => {}) }));
+jest.mock('../services/stripe', () => ({ ensureStripeCustomer: jest.fn(async () => {}) }));
+jest.mock('../routes/admin-customers', () => ({
+  ensureCustomerAccount: jest.fn(async () => ({ accountId: 'acct-buyer-1', existingCustomer: null })),
+}));
+
+const fs = require('fs');
+const {
+  BUYER_PROPERTY_CONFLICT_FLAG,
+  CALLER_REALTOR_OPTIN_SOURCE,
+  callRealtorBuyerBookingActive,
+  isRodentInspectionRequest,
+  selectSinglePayingBuyerCandidate,
+  isAuthorizedRodentInspectionArrangerBooking,
+  findConflictingPropertyOwner,
+  resolveRealtorBuyerCustomerTarget,
+  createOrLinkPromotedBuyerCustomer,
+  confirmPromotedCallerServiceContactOptin,
+  resolveImpliedSmsRouting,
+  shouldSkipCrossCustomerSlotCheck,
+  effectiveSecondarySmsConsent,
+} = require('../services/call-realtor-buyer');
+const { canAutoRoute, deriveCallReviewBridge } = require('../services/call-triage-flags');
+
+const AV_CLEAN = {
+  status: 'validated_accept',
+  inServiceArea: true,
+  county: 'Sarasota County',
+  validatedAddress: { streetLine1: '100 Sample Ln', city: 'Sarasota', state: 'FL', zip: '34232' },
+};
+
+function makeRodentExtraction(overrides = {}) {
+  return {
+    meta: { schema_version: '2.0', is_voicemail: false, is_spam: false, call_nature: 'customer_service' },
+    caller: {
+      first_name: 'Sample',
+      last_name: 'Realtor',
+      phone_e164: '+15550111111',
+      email: 'realtor@example.com',
+      relationship_to_property: 'real_estate_agent',
+      on_site_authorization: false,
+      ...(overrides.caller || {}),
+    },
+    property: {
+      service_address: { street_line_1: '100 Sample Ln', city: 'Sarasota', state: 'FL', postal_code: '34232', county: 'Sarasota' },
+      property_type: 'residential',
+      ...(overrides.property || {}),
+    },
+    service_request: {
+      service_intent: 'inspection_only',
+      specific_service_name: 'Rodent Inspection Service',
+      primary_service_category: 'rodents',
+      pests_observed: [],
+      pests_observed_status: 'not_discussed',
+      ...(overrides.service_request || {}),
+    },
+    scheduling: {
+      status: 'confirmed',
+      confirmed_start_at: '2026-12-16T15:00:00-05:00',
+      ...(overrides.scheduling || {}),
+    },
+    confidence: { overall: 0.9, service_address: 0.9 },
+    consent: {},
+    secondary_contacts: overrides.secondary_contacts !== undefined ? overrides.secondary_contacts : [
+      {
+        first_name: 'Sample',
+        last_name: 'Buyer',
+        phone_e164: '+15550199999',
+        email: 'buyer@example.com',
+        role: 'home_buyer',
+        is_billing_party: true,
+        wants_notifications: true,
+      },
+      {
+        first_name: 'Listing',
+        last_name: 'Agent',
+        phone_e164: '+15550177777',
+        email: 'listing@example.com',
+        role: 'real_estate_agent',
+        is_billing_party: false,
+        wants_notifications: true,
+      },
+    ],
+    triage_flags: overrides.triage_flags !== undefined ? overrides.triage_flags : ['caller_not_authorized'],
+  };
+}
+
+function makeConflictDb({ buyerRows = [], ownerCandidates = [], linkedCustomer = null, existingVisit = null, triageInserts = [] } = {}) {
+  const db = jest.fn((table) => {
+    if (table === 'customers') {
+      return {
+        whereNull: () => ({
+          whereRaw: () => ({ select: async () => buyerRows }),
+        }),
+        where: (w) => {
+          if (w === 'active') {
+            return {
+              whereNull: () => ({
+                where: () => ({
+                  whereRaw: () => ({
+                    limit: () => ({ select: async () => ownerCandidates }),
+                  }),
+                }),
+              }),
+            };
+          }
+          return { first: async () => linkedCustomer };
+        },
+      };
+    }
+    if (table === 'scheduled_services') {
+      return { where: () => ({ whereNot: () => ({ first: async () => existingVisit }) }) };
+    }
+    if (table === 'triage_items') {
+      return {
+        insert: (row) => {
+          triageInserts.push(row);
+          return { onConflict: () => ({ ignore: async () => 1 }) };
+        },
+      };
+    }
+    throw new Error(`unexpected table ${table}`);
+  });
+  db.raw = (sql) => sql;
+  return { db, triageInserts };
+}
+
+describe('GATE_CALL_REALTOR_BUYER_BOOKING gate default & strict activation', () => {
+  const savedEnv = process.env.GATE_CALL_REALTOR_BUYER_BOOKING;
+  afterEach(() => {
+    if (savedEnv === undefined) delete process.env.GATE_CALL_REALTOR_BUYER_BOOKING;
+    else process.env.GATE_CALL_REALTOR_BUYER_BOOKING = savedEnv;
+  });
+
+  test('stays dark by default and flips on only when explicitly true', async () => {
+    delete process.env.GATE_CALL_REALTOR_BUYER_BOOKING;
+    expect(callRealtorBuyerBookingActive()).toBe(false);
+    const { db } = makeConflictDb();
+    expect(await resolveRealtorBuyerCustomerTarget({
+      db, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111', extracted: { address_line1: '100 Sample Ln' },
+    })).toEqual({ promoted: false, conflict: false });
+
+    process.env.GATE_CALL_REALTOR_BUYER_BOOKING = 'false';
+    expect(callRealtorBuyerBookingActive()).toBe(false);
+    process.env.GATE_CALL_REALTOR_BUYER_BOOKING = 'true';
+    expect(callRealtorBuyerBookingActive()).toBe(true);
+  });
+});
+
+describe('selectSinglePayingBuyerCandidate', () => {
+  test('selects ONE unambiguous paying home_buyer on realtor/lender calls', () => {
+    const ext = makeRodentExtraction();
+    const res = selectSinglePayingBuyerCandidate({ extraction: ext, callerPhone: '+15550111111' });
+    expect(res).toMatchObject({
+      firstName: 'Sample', lastName: 'Buyer', phoneE164: '+15550199999', phoneKey: '5550199999', email: 'buyer@example.com',
+    });
+
+    const lender = selectSinglePayingBuyerCandidate({
+      extraction: makeRodentExtraction({ caller: { relationship_to_property: 'lender' } }),
+      callerPhone: '+15550111111',
+    });
+    expect(lender?.phoneKey).toBe('5550199999');
+  });
+
+  test('fails closed on non-realtor callers, 0 or 2 billing parties, wrong role, missing/invalid fields, or caller collisions', () => {
+    expect(selectSinglePayingBuyerCandidate({
+      extraction: makeRodentExtraction({ caller: { relationship_to_property: 'homeowner' } }), callerPhone: '+15550111111',
+    })).toBeNull();
+    expect(selectSinglePayingBuyerCandidate({
+      extraction: makeRodentExtraction({ secondary_contacts: [] }), callerPhone: '+15550111111',
+    })).toBeNull();
+    expect(selectSinglePayingBuyerCandidate({
+      extraction: makeRodentExtraction({
+        secondary_contacts: [
+          { first_name: 'Buyer', last_name: 'One', phone_e164: '+15550199999', email: 'one@example.com', role: 'home_buyer', is_billing_party: true },
+          { first_name: 'Buyer', last_name: 'Two', phone_e164: '+15550188888', email: 'two@example.com', role: 'home_buyer', is_billing_party: true },
+        ],
+      }),
+      callerPhone: '+15550111111',
+    })).toBeNull();
+
+    const invalidCases = [
+      { role: 'spouse_partner' },
+      { last_name: '' },
+      { email: 'not-an-email' },
+      { phone_e164: '+11205550199' },
+      { phone_e164: '+15550111111' },
+      { email: 'realtor@example.com' },
+      { first_name: 'Sample', last_name: 'Realtor' },
+    ];
+    for (const patch of invalidCases) {
+      const ext = makeRodentExtraction({
+        secondary_contacts: [{
+          first_name: 'Sample', last_name: 'Buyer', phone_e164: '+15550199999',
+          email: 'buyer@example.com', role: 'home_buyer', is_billing_party: true, ...patch,
+        }],
+      });
+      expect(selectSinglePayingBuyerCandidate({ extraction: ext, callerPhone: '+15550111111' })).toBeNull();
+    }
+  });
+});
+
+describe('Rodent Inspection arranger authorization & routing integration', () => {
+  test('strictly allowlists inspection_only rodent inspection names and rejects treatment/exclusion/trapping', () => {
+    for (const name of ['Rodent Inspection Service', 'Rodent Inspection', 'Rat Inspection', 'Mouse Inspection Report']) {
+      expect(isRodentInspectionRequest({ service_intent: 'inspection_only', specific_service_name: name })).toBe(true);
+    }
+    for (const sr of [
+      { service_intent: 'treatment', specific_service_name: 'Rodent Inspection Service' },
+      { service_intent: 'inspection_only', specific_service_name: 'Rodent Exclusion' },
+      { service_intent: 'inspection_only', specific_service_name: 'Rodent Trapping' },
+      { service_intent: 'inspection_only', specific_service_name: 'Rodent Bait Station' },
+      { service_intent: 'inspection_only', specific_service_name: '' },
+    ]) {
+      expect(isRodentInspectionRequest(sr)).toBe(false);
+    }
+  });
+
+  test('gate OFF keeps caller_not_authorized blocked; gate ON clears it for buyer or realtor with complete paying buyer, never without buyer', () => {
+    const ext = makeRodentExtraction();
+    expect(isAuthorizedRodentInspectionArrangerBooking(ext, { realtorBuyerBooking: false, contactPhone: '+15550111111' })).toBe(false);
+    expect(canAutoRoute(ext, { addressValidation: AV_CLEAN, contactPhone: '+15550111111', realtorBuyerBooking: false }).allowed).toBe(false);
+
+    expect(isAuthorizedRodentInspectionArrangerBooking(ext, { realtorBuyerBooking: true, contactPhone: '+15550111111' })).toBe(true);
+    expect(canAutoRoute(ext, { addressValidation: AV_CLEAN, contactPhone: '+15550111111', realtorBuyerBooking: true }).allowed).toBe(true);
+    expect(deriveCallReviewBridge({
+      addressValidation: AV_CLEAN, extracted: { address_line1: '100 Sample Ln' }, v2TriageFlags: ['caller_not_authorized'],
+      callerRelationship: 'real_estate_agent', v2Extraction: ext, realtorBuyerBooking: true, contactPhone: '+15550111111',
+    }).needsConfirmation).not.toContain('caller_not_authorized');
+
+    const noBuyerExt = makeRodentExtraction({ secondary_contacts: [] });
+    expect(isAuthorizedRodentInspectionArrangerBooking(noBuyerExt, { realtorBuyerBooking: true, contactPhone: '+15550111111' })).toBe(false);
+    expect(canAutoRoute(noBuyerExt, { addressValidation: AV_CLEAN, contactPhone: '+15550111111', realtorBuyerBooking: true }).allowed).toBe(false);
+
+    const selfBuyerExt = makeRodentExtraction({
+      caller: { relationship_to_property: 'home_buyer', on_site_authorization: false }, secondary_contacts: [],
+    });
+    expect(isAuthorizedRodentInspectionArrangerBooking(selfBuyerExt, { realtorBuyerBooking: true, contactPhone: '+15550111111' })).toBe(true);
+    expect(canAutoRoute(selfBuyerExt, { addressValidation: AV_CLEAN, contactPhone: '+15550111111', realtorBuyerBooking: true }).allowed).toBe(true);
+
+    const unconfirmedExt = makeRodentExtraction({ scheduling: { status: 'requested', confirmed_start_at: null } });
+    expect(isAuthorizedRodentInspectionArrangerBooking(unconfirmedExt, { realtorBuyerBooking: true, contactPhone: '+15550111111' })).toBe(false);
+  });
+});
+
+describe('Property-owner collision guard, buyer creation/linking, opt-in preservation, and direct SMS routing', () => {
+  const savedEnv = process.env.GATE_CALL_REALTOR_BUYER_BOOKING;
+  beforeEach(() => { process.env.GATE_CALL_REALTOR_BUYER_BOOKING = 'true'; });
+  afterEach(() => {
+    if (savedEnv === undefined) delete process.env.GATE_CALL_REALTOR_BUYER_BOOKING;
+    else process.env.GATE_CALL_REALTOR_BUYER_BOOKING = savedEnv;
+  });
+
+  test('blocks promotion and files buyer_property_owner_conflict when an unrelated active owner exists at the property', async () => {
+    const { db, triageInserts } = makeConflictDb({
+      ownerCandidates: [{ id: 'seller-1', first_name: 'Current', last_name: 'Seller', address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' }],
+    });
+    const res = await resolveRealtorBuyerCustomerTarget({
+      db, call: { id: 'call-1' }, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111',
+      extracted: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
+    });
+    expect(res).toMatchObject({ promoted: false, conflict: true, reason: 'existing_property_owner_conflict', conflictCustomerIds: ['seller-1'] });
+    expect(triageInserts[0]).toMatchObject({ call_log_id: 'call-1', reason_code: BUYER_PROPERTY_CONFLICT_FLAG, category: 'customer_field_conflict' });
+
+    const selfCheck = await findConflictingPropertyOwner(db, {
+      buyerCustomerId: 'seller-1', address: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
+    });
+    expect(selfCheck).toEqual({ conflict: false, conflictCustomerIds: [] });
+  });
+
+  test('fails closed on ambiguous buyer phone or DB lookup error', async () => {
+    const { db } = makeConflictDb({ buyerRows: [{ id: 'b1' }, { id: 'b2' }] });
+    expect(await resolveRealtorBuyerCustomerTarget({
+      db, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111', extracted: { address_line1: '100 Sample Ln' },
+    })).toEqual({ promoted: false, conflict: true, reason: 'buyer_phone_ambiguous' });
+
+    const errDb = jest.fn(() => { throw new Error('db down'); });
+    expect(await resolveRealtorBuyerCustomerTarget({
+      db: errDb, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111', extracted: { address_line1: '100 Sample Ln' },
+      logger: { warn: jest.fn() },
+    })).toEqual({ promoted: false, conflict: true, reason: 'lookup_failed' });
+  });
+
+  test('creates buyer customer with primary notify prefs, puts realtor in slot 1 and listing agent in slot 2, and handles repeat realtor & claimLost', async () => {
+    const insertedCustomers = [];
+    const prefUpdates = [];
+    let callLogUpdateReturn = 1;
+    const makeCreateDb = () => {
+      const trx = jest.fn((table) => {
+        if (table === 'customers') {
+          return {
+            insert: (row) => {
+              const created = { id: 'buyer-new-1', ...row };
+              insertedCustomers.push(created);
+              return { returning: async () => [created] };
+            },
+          };
+        }
+        if (table === 'call_log') return { where: () => ({ update: async () => callLogUpdateReturn }) };
+        throw new Error(`unexpected trx table ${table}`);
+      });
+      trx.raw = (sql) => sql;
+      const db = jest.fn((table) => {
+        if (table === 'customers') {
+          return {
+            whereNull: () => ({ whereRaw: () => ({ select: async () => [] }) }),
+            where: (w) => (w === 'active'
+              ? { whereNull: () => ({ where: () => ({ whereRaw: () => ({ limit: () => ({ select: async () => [] }) }) }) }) }
+              : { first: async () => ({ id: 'realtor-existing-1', phone: '+15550111111' }) }),
+          };
+        }
+        if (table === 'scheduled_services') return { where: () => ({ whereNot: () => ({ first: async () => null }) }) };
+        if (table === 'notification_prefs') return { where: (w) => ({ update: async (p) => { prefUpdates.push({ w, p }); return 1; } }) };
+        throw new Error(`unexpected table ${table}`);
+      });
+      db.transaction = async (fn) => fn(trx);
+      return db;
+    };
+
+    const baseOpts = () => ({
+      db: makeCreateDb(),
+      call: { id: 'call-1', to_phone: '+15550100001' },
+      procToken: 'tok-1',
+      customerId: 'realtor-existing-1',
+      extracted: { first_name: 'Sample', last_name: 'Realtor', email: 'realtor@example.com', address_line1: '100 Sample Ln', city: 'Sarasota', state: 'FL', zip: '34232' },
+      v2Extraction: makeRodentExtraction(),
+      secondaryContacts: [
+        { first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com', role: 'home_buyer', is_billing_party: true, wants_notifications: true },
+        { first_name: 'Listing', last_name: 'Agent', phone: '+15550177777', email: 'listing@example.com', role: 'real_estate_agent', is_billing_party: false, wants_notifications: true },
+      ],
+      contactPhone: '+15550111111',
+      backfillLinkedCustomerFromExtraction: jest.fn(),
+      resolveLocation: () => ({ id: 1 }),
+      twilioNumbers: { findByNumber: () => null },
+      applyContactNormalization: (x) => x,
+      capitalizeName: (s) => s,
+      logger: { info: jest.fn(), warn: jest.fn() },
+    });
+
+    const res = await createOrLinkPromotedBuyerCustomer(baseOpts());
+    expect(res).toMatchObject({ promoted: true, conflict: false, customerId: 'buyer-new-1', createdCustomerFromCall: true });
+    expect(insertedCustomers[0]).toMatchObject({ first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com' });
+    expect(prefUpdates[0]).toMatchObject({ w: { customer_id: 'buyer-new-1' }, p: expect.objectContaining({ appointment_notify_primary: true, service_report_notify_primary: true }) });
+    expect(res.secondaryContacts).toHaveLength(2);
+    expect(res.secondaryContacts[0]).toMatchObject({ first_name: 'Sample', last_name: 'Realtor', phone: '+15550111111', caller_own_consent: true, is_billing_party: false });
+    expect(res.secondaryContacts[1]).toMatchObject({ first_name: 'Listing', last_name: 'Agent', phone: '+15550177777' });
+
+    callLogUpdateReturn = 0;
+    expect(await createOrLinkPromotedBuyerCustomer(baseOpts())).toEqual({ promoted: false, conflict: false, claimLost: true });
+  });
+
+  test('confirms promoted realtor caller opt-in without overwriting declined, routes buyer SMS directly, and wires processor guards', async () => {
+    const upserts = [];
+    const makeOptinDb = (existingStatus) => {
+      const db = jest.fn(() => ({
+        where: () => ({ first: async () => (existingStatus ? { status: existingStatus } : null) }),
+        insert: (row) => { upserts.push(row); return { onConflict: () => ({ merge: async () => 1 }) }; },
+      }));
+      db.raw = (sql) => sql;
+      return db;
+    };
+
+    const callerEntry = { phone: '+15550111111', caller_own_consent: true };
+    expect(await confirmPromotedCallerServiceContactOptin(makeOptinDb(null), {
+      customerId: 'buyer-1', secondaryEntry: callerEntry, persistResult: 'written', v2DoNotContact: false, canSmsCaller: true,
+    })).toBe(true);
+    expect(upserts[0]).toMatchObject({ customer_id: 'buyer-1', phone_key: '5550111111', status: 'confirmed', requested_by: CALLER_REALTOR_OPTIN_SOURCE });
+
+    expect(await confirmPromotedCallerServiceContactOptin(makeOptinDb('declined'), {
+      customerId: 'buyer-1', secondaryEntry: callerEntry, persistResult: 'written', v2DoNotContact: false, canSmsCaller: true,
+    })).toBe(false);
+    expect(await confirmPromotedCallerServiceContactOptin(makeOptinDb(null), {
+      customerId: 'buyer-1', secondaryEntry: callerEntry, persistResult: 'written', v2DoNotContact: true, canSmsCaller: true,
+    })).toBe(false);
+
+    expect(resolveImpliedSmsRouting({
+      v2SmsClearedByImpliedConsent: true, smsPhone: '+15550199999', contactPhone: '+15550111111', buyerPromotedAsCustomer: true,
+    })).toEqual({ smsTargetIsInboundAni: false, redirectImpliedToAni: false, holdImpliedSmsLeg: false, smsRecipient: '+15550199999' });
+    expect(resolveImpliedSmsRouting({
+      v2SmsClearedByImpliedConsent: true, smsPhone: '+15550199999', contactPhone: '+15550111111', buyerPromotedAsCustomer: false,
+    })).toEqual({ smsTargetIsInboundAni: false, redirectImpliedToAni: true, holdImpliedSmsLeg: false, smsRecipient: '+15550111111' });
+
+    expect(shouldSkipCrossCustomerSlotCheck({ phone: '+15550111111' }, true)).toBe(true);
+    expect(shouldSkipCrossCustomerSlotCheck({ phone: '+15550111111' }, false)).toBe(false);
+    expect(effectiveSecondarySmsConsent(false, callerEntry, true)).toBe(true);
+    expect(effectiveSecondarySmsConsent(false, { phone: '+15550177777' }, true)).toBe(false);
+
+    const procSrc = fs.readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
+    expect(procSrc).toContain('if (promotedBuyer.claimLost) return abandonToPeer(\'promoted buyer creation\');');
+    expect(procSrc).toContain('buyerPromotedAsCustomer ? null : await resolveCallBillingPayer');
+    expect(procSrc).toContain('confirmPromotedCallerServiceContactOptin(db,');
+    expect(procSrc).toContain('resolveImpliedSmsRouting({');
+  });
+});

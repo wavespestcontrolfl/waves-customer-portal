@@ -30,6 +30,14 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
+const {
+  callRealtorBuyerBookingActive,
+  createOrLinkPromotedBuyerCustomer,
+  confirmPromotedCallerServiceContactOptin,
+  resolveImpliedSmsRouting,
+  shouldSkipCrossCustomerSlotCheck,
+  effectiveSecondarySmsConsent,
+} = require('./call-realtor-buyer');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
 const { callStartedAt, callEndedAt, callDurationSeconds } = require('../utils/call-timeline');
 const { resolveLocation } = require('../config/locations');
@@ -4549,7 +4557,7 @@ async function resolveCallBillingPayer(secondaryContacts, v2Extraction = null, c
 //   A customer who already had service contacts keeps their existing
 //   notify-primary choice: that was an explicit admin decision.
 // Returns a short status string for logging/tests.
-async function persistCallSecondaryContact(customerId, contact, { smsConsentExplicit = false, onSiteAskEligible = false, keepConsentStamp = false, holdPhone = keepConsentStamp, operatorAttach = false, officeConfirmedBy = null, conn = db } = {}) {
+async function persistCallSecondaryContact(customerId, contact, { smsConsentExplicit = false, onSiteAskEligible = false, keepConsentStamp = false, holdPhone = keepConsentStamp, operatorAttach = false, officeConfirmedBy = null, callerPromotedArranger, conn = db } = {}) {
   // An on-site contact the opt-in ask will actually go to (the caller's
   // onSiteAskEligible: trigger + no do-not-contact + live rail) is saved too,
   // unstamped: the slot is where the ask's phone and the later YES stamp live.
@@ -4628,7 +4636,7 @@ async function persistCallSecondaryContact(customerId, contact, { smsConsentExpl
   // customer B would start receiving customer A's appointment texts at
   // service_contact_authorized trust. The call site escalates this to its own
   // review flag so the office adjudicates the collision.
-  if (contact.phone) {
+  if (!shouldSkipCrossCustomerSlotCheck(contact, callerPromotedArranger)) {
     const otherCustomer = await conn('customers')
       .whereNull('deleted_at')
       .whereNot('id', customerId)
@@ -14695,6 +14703,7 @@ const CallRecordingProcessor = {
             property: v2Result?.extraction?.property,
             v2Extraction: v2Result?.extraction,
             unclearServiceAssessment: unclearServiceAssessmentActive(),
+            realtorBuyerBooking: callRealtorBuyerBookingActive(),
           });
           if (wsAv === v2AddressValidation && isEnabled('callBusinessWholeBuildingNoUnit')) {
             wsAv = businessWholeBuildingUnitWaiverForCall({
@@ -14971,6 +14980,7 @@ const CallRecordingProcessor = {
             // Assessment fallback below books it (both directions, same as
             // the fallback itself). Off = today.
             unclearServiceAssessment: unclearServiceAssessmentActive(),
+            realtorBuyerBooking: callRealtorBuyerBookingActive(),
           });
           // Address fail-open is only safe when the on-file address really is
           // the booking address — V1-captured address evidence that conflicts
@@ -15000,7 +15010,7 @@ const CallRecordingProcessor = {
           // canonical record. It must be consulted for the unit ask: the
           // adoption retains a V1 unit V2 dropped, so the AV verdict can
           // report a missing subpremise the record already has.
-          const deterministicFlags = computeDeterministicTriageFlags(v2Extraction, { contactPhone, addressValidation, canonicalRecord: extracted, transcript: transcription });
+          const deterministicFlags = computeDeterministicTriageFlags(v2Extraction, { contactPhone, addressValidation, canonicalRecord: extracted, transcript: transcription, realtorBuyerBooking: callRealtorBuyerBookingActive() });
           // Strip model address flags too when AV accepted/corrected — otherwise
           // a stale model out_of_service_area would hard-veto a verified address.
           // The same model-flag suppression canAutoRoute applies (codex #4890
@@ -15008,7 +15018,7 @@ const CallRecordingProcessor = {
           // verdict dropped (unsupported relationship, or an authorized
           // lender/realtor WDO arranger) must not survive into the persisted
           // flags, cards and route_decisions audit either.
-          const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(v2Extraction.triage_flags, v2Extraction), addressValidation);
+          const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(v2Extraction.triage_flags, v2Extraction, { contactPhone, realtorBuyerBooking: callRealtorBuyerBookingActive() }), addressValidation);
           // Address flags the routing verdict found satisfied by the linked
           // customer's on-file address file no card either — the verdict
           // (persisted in ai_validation.routing) is the audit trail.
@@ -15462,7 +15472,7 @@ const CallRecordingProcessor = {
           try {
             bridgeTriageFlags = mergeTriageFlags(
               bridgeTriageFlags,
-              computeDeterministicTriageFlags(v2Ext, { contactPhone, addressValidation: v2AddressValidation, transcript: transcription })
+              computeDeterministicTriageFlags(v2Ext, { contactPhone, addressValidation: v2AddressValidation, transcript: transcription, realtorBuyerBooking: callRealtorBuyerBookingActive() })
             );
           } catch (_e) { /* fall back to model flags only */ }
         }
@@ -15507,18 +15517,7 @@ const CallRecordingProcessor = {
         // routing gate (shared with enforce mode); the bridge receives the
         // ORIGINAL AV verdict plus the recovery result and applies its own
         // exactly-one-confirmed-premise adoption rule.
-        const { normalizedAddress, normalizedEmail, needsConfirmation } = deriveCallReviewBridge({
-          addressValidation: v2AddressValidation,
-          extracted,
-          v2TriageFlags: bridgeTriageFlags,
-          callerRelationship: v2Ext?.caller?.relationship_to_property,
-          // Only a schema-VALID extraction may clear an authorization card
-          // (codex #4890 r1 P1): schema_failed / normalization_failed keep the
-          // untrusted parsed object on v2Result, and the enforce gate rejects
-          // every non-valid extraction too.
-          v2Extraction: v2Result?.status === 'valid' ? v2Ext : null,
-          addressRecovery,
-        });
+        const { normalizedAddress, normalizedEmail, needsConfirmation } = deriveCallReviewBridge({ addressValidation: v2AddressValidation, extracted, v2TriageFlags: bridgeTriageFlags, callerRelationship: v2Ext?.caller?.relationship_to_property, v2Extraction: v2Result?.status === 'valid' ? v2Ext : null, addressRecovery, realtorBuyerBooking: callRealtorBuyerBookingActive(), contactPhone });
         // Shadow posture gets the same whole-structure rule as the enforce
         // card filter: no "which unit?" card or unit ask on a slab, trench or
         // WDO job (owner 2026-10-07).
@@ -15986,7 +15985,7 @@ const CallRecordingProcessor = {
     const { quoteRequested: callQuoteRequested, quotePromised: callQuotePromised } =
       resolveCallQuoteSignals(extracted, v2CanonicalExtraction);
     const callAgreedPrice = resolveCallAgreedPrice(v2CanonicalExtraction);
-    const callSecondaryContacts = withoutAnsweringStaffName(resolveCallSecondaryContacts(extracted, v2CanonicalExtraction), call);
+    let callSecondaryContacts = withoutAnsweringStaffName(resolveCallSecondaryContacts(extracted, v2CanonicalExtraction), call);
     // The caller asked not to be contacted: no on-site opt-in ask for any
     // contact on this call (the slot may still be written).
     // Either extractor hearing a do-not-contact request blocks the on-site
@@ -16107,8 +16106,13 @@ const CallRecordingProcessor = {
     };
     // fileFamilyAccountCard never throws; it reports a failed card write here, and a callback match whose
     // card could not be written retries the call instead of finalizing it (callbackSpokenNumberSuggested).
+    const promotedBuyer = await createOrLinkPromotedBuyerCustomer({ db, call, procToken, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, contactPhone: phone, customerId, explicitUnlink, customerLinkOverride, v2NonCustomerCallNature, withoutAnsweringStaffName, backfillLinkedCustomerFromExtraction, resolveLocation, twilioNumbers: TWILIO_NUMBERS, applyContactNormalization, capitalizeName, logger });
+    if (promotedBuyer.claimLost) return abandonToPeer('promoted buyer creation');
+    const buyerPromotedAsCustomer = promotedBuyer.promoted;
+    if (buyerPromotedAsCustomer) { customerId = promotedBuyer.customerId; createdCustomerFromCall = promotedBuyer.createdCustomerFromCall; callSecondaryContacts = promotedBuyer.secondaryContacts; }
+    if (promotedBuyer.conflict) v2RoutingBlocked = true;
     const familyCardReport = {};
-    if (!customerLinkOverride) {
+    if (!customerLinkOverride && !buyerPromotedAsCustomer) {
       await require('./call-family-name-link').fileFamilyAccountCard({
         call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, phone, isOutbound: isOutboundCall(call), contactLookupOpts, report: familyCardReport,
       });
@@ -17998,13 +18002,15 @@ const CallRecordingProcessor = {
           onSiteAlreadyConfirmed = existing?.status === 'confirmed';
         }
         const result = await persistCallSecondaryContact(customerId, secondaryEntry, {
-          smsConsentExplicit: v2SmsConsentExplicit,
+          smsConsentExplicit: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent),
           onSiteAskEligible: onSitePreAsk,
           // Model-inferred on-site contact behind a blocking opt-in row: the
           // account's existing consent (other people's) is not cleared.
           keepConsentStamp: onSiteBlockedBeforeWrite,
           holdPhone: onSiteBlockedBeforeWrite && !onSiteAlreadyConfirmed,
+          callerPromotedArranger: secondaryEntry?.caller_own_consent === true,
         });
+        await confirmPromotedCallerServiceContactOptin(db, { customerId, secondaryEntry, persistResult: result, v2DoNotContact, canSmsCaller: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent), logger });
         logger.info(`[call-proc] secondary contact for ${maskSid(callSid)}: ${result}`);
         // Re-added phone that already confirmed its own opt-in here: restore
         // the account stamp a contact edit may have cleared (same coverage
@@ -21294,11 +21300,7 @@ const CallRecordingProcessor = {
             // non-consenting third party, and not held either: the caller DID
             // consent by calling. Held only when the ANI itself is undialable.
             const smsLast10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
-            const smsTargetIsInboundAni = smsLast10(smsPhone).length === 10
-              && smsLast10(smsPhone) === smsLast10(contactPhone);
-            const redirectImpliedToAni = v2SmsClearedByImpliedConsent && !smsTargetIsInboundAni
-              && smsLast10(contactPhone).length === 10;
-            const smsRecipient = redirectImpliedToAni ? contactPhone : smsPhone;
+            const { smsTargetIsInboundAni, redirectImpliedToAni, holdImpliedSmsLeg, smsRecipient } = resolveImpliedSmsRouting({ v2SmsClearedByImpliedConsent, smsPhone, contactPhone, buyerPromotedAsCustomer });
             if (redirectImpliedToAni) {
               logger.info(`[call-proc] Implied-consent confirmation for ${maskSid(callSid)} goes to the inbound caller's number (resolved customer phone differs)`);
             }
@@ -21639,7 +21641,7 @@ const CallRecordingProcessor = {
               // booking's atomicity), for the fresh insert + fresh follow-up
               // child to stamp. Reused rows are left as-is (see the note below).
               const v2CallerForPayer = v2CanonicalExtraction?.caller || {};
-              const callBookingPayerId = await resolveCallBillingPayer(
+              const callBookingPayerId = buyerPromotedAsCustomer ? null : await resolveCallBillingPayer(
                 callSecondaryContacts, v2CanonicalExtraction,
                 {
                   emails: [callerEmailPreScrub, extracted.email, v2CallerForPayer.email],
@@ -24438,7 +24440,7 @@ const CallRecordingProcessor = {
           // (A dialable ANI redirects to the caller instead — see
           // smsRecipient. Sends cleared by explicit sms_consent_given or by
           // the legacy V2-off path go to the resolved customer phone.)
-          const holdImpliedSmsLeg = v2SmsClearedByImpliedConsent && !smsTargetIsInboundAni && !redirectImpliedToAni;
+          // holdImpliedSmsLeg resolved above alongside smsRecipient (keeps buyer direct on promoted accounts).
           if (scheduledServiceId && !v2SmsBlocked && holdImpliedSmsLeg) {
             logger.info(`[call-proc] Holding confirmation SMS leg for ${callSid}: implied consent doesn't cover non-ANI recipient and the ANI is undialable (email leg unaffected)`);
             appointmentResult = { ...(appointmentResult || {}), smsSent: false, smsBlockedReason: 'implied_consent_non_ani_recipient' };
@@ -26092,15 +26094,9 @@ const CallRecordingProcessor = {
 
       if (v2ExtractionForAudit) {
         // Same suppression as canAutoRoute and the enforce lane (codex #4890 r1 P1).
-        const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(v2ExtractionForAudit.triage_flags, v2ExtractionForAudit), v2AddressValidation);
+        const modelFlags = suppressAddressFlagsForAV(suppressUnsupportedModelFlags(v2ExtractionForAudit.triage_flags, v2ExtractionForAudit, { contactPhone, realtorBuyerBooking: callRealtorBuyerBookingActive() }), v2AddressValidation);
         const deterministicFlags = computeDeterministicTriageFlags(v2ExtractionForAudit, {
-          contactPhone,
-          transcript: transcription,
-          addressValidation: v2AddressValidation,
-          // Same merged record the live lane consulted — the reconstruction
-          // must agree with it, or the shadow metrics count a unit ask the
-          // live pass suppressed.
-          canonicalRecord: extracted,
+          contactPhone, transcript: transcription, addressValidation: v2AddressValidation, canonicalRecord: extracted, realtorBuyerBooking: callRealtorBuyerBookingActive(),
         });
         finalFlags = mergeTriageFlags(modelFlags, deterministicFlags);
         // Direction-independent, mirroring the enforce path (owner directive
@@ -26134,6 +26130,7 @@ const CallRecordingProcessor = {
           callStartedAt: callStartedAt(call) || call.created_at,
           // Mirrors the enforce lane (GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT).
           unclearServiceAssessment: unclearServiceAssessmentActive(),
+          realtorBuyerBooking: callRealtorBuyerBookingActive(),
         });
         // Same on-file satisfaction the live merge point applies to its card set.
         if (routingResult?.onFileAddressSatisfiedFlags?.length) {

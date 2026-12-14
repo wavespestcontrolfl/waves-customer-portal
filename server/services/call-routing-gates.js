@@ -1062,7 +1062,7 @@ function buildTriageItem({
     address_recovered: 'address_review',
     address_readback: 'address_review',
     secondary_contact_captured: 'customer_field_conflict',
-    secondary_contact_is_existing_customer: 'customer_field_conflict',
+    secondary_contact_is_existing_customer: 'customer_field_conflict', buyer_property_owner_conflict: 'customer_field_conflict',
     // A family caller named an account holder: live accounts with that exact name, for the office
     // to confirm and link the call to (call-family-name-link.js). Suggest-only.
     family_account_candidates: 'customer_field_conflict',
