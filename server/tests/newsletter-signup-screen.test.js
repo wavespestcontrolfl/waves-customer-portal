@@ -245,6 +245,17 @@ describe('POST /subscribe Cloudflare Turnstile guard (owner 2026-12-14)', () => 
     expect(subscribeOrResubscribe).not.toHaveBeenCalled();
     const originLogs = JSON.stringify([...logger.info.mock.calls, ...logger.warn.mock.calls]);
     expect(originLogs).not.toContain('secret-origin');
+
+    jest.clearAllMocks();
+    const untrustedHostOrigin = await post(
+      { ...person, turnstile_token: 'tok_ok' },
+      'https://jane-doe-9415551234.evil.example',
+    );
+    expect(untrustedHostOrigin.status).toBe(403);
+    expect(subscribeOrResubscribe).not.toHaveBeenCalled();
+    const untrustedLogs = JSON.stringify([...logger.info.mock.calls, ...logger.warn.mock.calls]);
+    expect(untrustedLogs).not.toContain('jane-doe-9415551234');
+    expect(untrustedLogs).not.toContain('evil.example');
   });
 
   test('allows verified turnstile_token and cf-turnstile-response fallback for hub, spoke, and portal hosts', async () => {

@@ -23,6 +23,7 @@ const {
 } = require('../services/newsletter-subscribers');
 const { sendConfirmationEmail } = require('../services/newsletter-confirm');
 const { screenPublicSignup, sourceLabel } = require('../services/newsletter-signup-screen');
+const { allowedOrigins } = require('../config/cors-origins');
 const { newsletterTurnstileLive } = require('../config/feature-gates');
 const { verifyTurnstileToken } = require('../utils/turnstile');
 const AutomationRunner = require('../services/automation-runner');
@@ -489,15 +490,22 @@ router.post('/feedback/:token/:reaction', feedbackLimiter, async (req, res) => {
 //    token failure when enforced; shadow-logged while off; fails open on
 //    Cloudflare outage or misconfiguration). Submitting host comes strictly
 //    from browser-set Origin/Referer headers — never raw request-body fields.
+const KNOWN_NEWSLETTER_HOSTS = new Set(
+  allowedOrigins.map((origin) => {
+    try { return new URL(origin).hostname.toLowerCase(); } catch { return ''; }
+  }).filter(Boolean)
+);
+
 function newsletterSubmitHost(req) {
   const headers = (req && req.headers) || {};
   for (const raw of [headers.origin, headers.referer]) {
     if (typeof raw !== 'string') continue;
     try {
       const parsed = new URL(raw);
+      const host = parsed.hostname.toLowerCase();
       if ((parsed.protocol === 'https:' || parsed.protocol === 'http:')
-          && !parsed.username && !parsed.password && parsed.hostname) {
-        return parsed.hostname.toLowerCase();
+          && !parsed.username && !parsed.password && KNOWN_NEWSLETTER_HOSTS.has(host)) {
+        return host;
       }
     } catch { /* ignore malformed header */ }
   }

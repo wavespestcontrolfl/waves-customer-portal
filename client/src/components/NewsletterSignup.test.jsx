@@ -20,14 +20,20 @@ vi.mock('../lib/useTurnstile', () => ({
   }),
 }));
 
+let lastTurnstileProps = null;
+
 vi.mock('./TurnstileWidget', () => ({
-  default: ({ theme }) => <div data-testid="turnstile-widget" data-theme={theme} />,
+  default: (props) => {
+    lastTurnstileProps = props;
+    return <div data-testid="turnstile-widget" data-theme={props.theme} />;
+  },
 }));
 
 import NewsletterSignup from './NewsletterSignup';
 
 describe('NewsletterSignup Turnstile integration', () => {
   beforeEach(() => {
+    lastTurnstileProps = null;
     mockNonce = 0;
     mockGetToken.mockReset();
     mockReset.mockReset();
@@ -115,5 +121,27 @@ describe('NewsletterSignup Turnstile integration', () => {
       source: 'public_form',
     });
     expect(mockReset).not.toHaveBeenCalled();
+  });
+
+  it('disables email input during verification wait and retries Turnstile mount after script load failure', async () => {
+    let resolveToken;
+    mockGetToken.mockImplementation(() => new Promise((r) => { resolveToken = r; }));
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, pending: true }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<NewsletterSignup source="public_form" />);
+    lastTurnstileProps.onLoadError();
+    const input = screen.getByLabelText('Email address');
+    fireEvent.change(input, { target: { value: 'reader@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }));
+
+    expect(input).toBeDisabled();
+    expect(mockReset).toHaveBeenCalledTimes(1);
+    resolveToken('tok_recovered');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/check your inbox/i));
   });
 });

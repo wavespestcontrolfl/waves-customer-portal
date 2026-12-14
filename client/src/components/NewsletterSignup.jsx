@@ -25,7 +25,7 @@
 // can never land at status='active' directly. 'already' still happens
 // for grandfathered rows that confirmed under the old flow.
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { COLORS as B, FONTS } from '../theme-brand';
 import { useTurnstile } from '../lib/useTurnstile';
 import TurnstileWidget from './TurnstileWidget';
@@ -116,16 +116,15 @@ function NewsletterNotice({ state, error, palette }) {
 }
 
 export default function NewsletterSignup({
-  variant = 'light',
-  source = 'public_form',
+  variant = 'light', source = 'public_form', compact = false,
   heading = 'Get the Waves newsletter',
   blurb = 'Local SWFL events, seasonal pest tips, and the occasional deal — straight from the truck.',
-  compact = false,
 }) {
   const [email, setEmail] = useState('');
   const [company, setCompany] = useState(''); // honeypot
   const [state, setState] = useState('idle');
   const [error, setError] = useState('');
+  const loadFailedRef = useRef(false);
   const turnstile = useTurnstile();
 
   const onDark = variant === 'dark';
@@ -145,6 +144,7 @@ export default function NewsletterSignup({
       return;
     }
     setState('loading');
+    if (loadFailedRef.current) { loadFailedRef.current = false; turnstile.reset(); }
     let turnstileToken = '';
     try {
       turnstileToken = await turnstile.getToken(5000);
@@ -175,7 +175,7 @@ export default function NewsletterSignup({
         </label>
         <input
           id={`newsletter-email-${source}`} name="email" type="email" required autoComplete="email" inputMode="email"
-          placeholder="you@example.com" aria-label="Email address" value={email} onChange={(e) => setEmail(e.target.value)} disabled={locked}
+          placeholder="you@example.com" aria-label="Email address" value={email} onChange={(e) => setEmail(e.target.value)} disabled={busyOrLocked}
           style={{ flex: '1 1 240px', minWidth: 0, height: 44, padding: '0 14px', fontFamily: FONTS.body, fontSize: 16, color: B.navy, background: palette.fieldBg, border: `1px solid ${palette.fieldBorder}`, borderRadius: 10, outline: 'none' }}
         />
         <button
@@ -185,7 +185,11 @@ export default function NewsletterSignup({
           {state === 'loading' ? 'Subscribing…' : 'Subscribe'}
         </button>
       </form>
-      <TurnstileWidget key={turnstile.nonce} onToken={turnstile.onToken} theme={onDark ? 'dark' : 'light'} style={{ display: 'flex', justifyContent: 'center' }} />
+      <TurnstileWidget
+        key={turnstile.nonce} onToken={turnstile.onToken} theme={onDark ? 'dark' : 'light'}
+        onLoadError={() => { loadFailedRef.current = true; }} onReady={() => { loadFailedRef.current = false; }}
+        style={{ display: 'flex', justifyContent: 'center' }}
+      />
       <NewsletterNotice state={state} error={error} palette={palette} />
     </div>
   );

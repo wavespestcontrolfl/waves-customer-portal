@@ -14,17 +14,25 @@ function measureAvailableWidth(el) {
 // Cloudflare Turnstile widget for public portal forms (e.g. NewsletterSignup).
 // Renders nothing when VITE_TURNSTILE_SITE_KEY is unset (local dev / tests).
 // Uses appearance='interaction-only' so most real visitors see no box at all.
-export default function TurnstileWidget({ onToken, theme = 'light', style }) {
+export default function TurnstileWidget({ onToken, onLoadError, onReady, theme = 'light', style }) {
   const containerRef = useRef(null);
   const widgetIdRef = useRef(null);
   const onTokenRef = useRef(onToken);
+  const onLoadErrorRef = useRef(onLoadError);
+  const onReadyRef = useRef(onReady);
   onTokenRef.current = onToken;
+  onLoadErrorRef.current = onLoadError;
+  onReadyRef.current = onReady;
 
   useEffect(() => {
     if (!TURNSTILE_SITE_KEY) return undefined;
     let cancelled = false;
     loadTurnstile().then((turnstile) => {
-      if (cancelled || !turnstile || !containerRef.current || widgetIdRef.current) return;
+      if (cancelled || !containerRef.current || widgetIdRef.current) return;
+      if (!turnstile) {
+        onLoadErrorRef.current?.();
+        return;
+      }
       const width = measureAvailableWidth(containerRef.current);
       widgetIdRef.current = turnstile.render(containerRef.current, {
         sitekey: TURNSTILE_SITE_KEY,
@@ -35,6 +43,7 @@ export default function TurnstileWidget({ onToken, theme = 'light', style }) {
         'expired-callback': () => onTokenRef.current(''),
         'error-callback': () => onTokenRef.current(''),
       });
+      onReadyRef.current?.();
     });
     return () => {
       cancelled = true;
