@@ -2,7 +2,7 @@ jest.mock('../services/customer-default-rows', () => ({ createDefaultCustomerRow
 jest.mock('../services/call-created-customer-line-type', () => ({ flagNonMobileCallCustomer: jest.fn(async () => {}) }));
 jest.mock('../services/stripe', () => ({ ensureStripeCustomer: jest.fn(async () => {}) }));
 jest.mock('../routes/admin-customers', () => ({
-  ensureCustomerAccount: jest.fn(async () => ({ accountId: 'acct-buyer-1', existingCustomer: null })),
+  ensureCustomerAccount: jest.fn(async () => ({ accountId: 'acct-buyer-1', existingCustomer: null, matchType: null, created: true })),
 }));
 
 const fs = require('fs');
@@ -20,6 +20,7 @@ const {
   resolveImpliedSmsRouting,
   rodentArrangerBookingBlocked,
   projectBuyerContact,
+  buildSecondarySlotServicePrefsPatch,
   shouldSkipCrossCustomerSlotCheck,
   effectiveSecondarySmsConsent,
 } = require('../services/call-realtor-buyer');
@@ -293,10 +294,16 @@ describe('Rodent Inspection arranger authorization & routing integration', () =>
 
 describe('Property-owner collision guard, buyer creation/linking, opt-in preservation, and direct SMS routing', () => {
   const savedEnv = process.env.GATE_CALL_REALTOR_BUYER_BOOKING;
-  beforeEach(() => { process.env.GATE_CALL_REALTOR_BUYER_BOOKING = 'true'; });
+  const savedSecEnv = process.env.GATE_CALL_SECONDARY_CONTACT;
+  beforeEach(() => {
+    process.env.GATE_CALL_REALTOR_BUYER_BOOKING = 'true';
+    process.env.GATE_CALL_SECONDARY_CONTACT = 'true';
+  });
   afterEach(() => {
     if (savedEnv === undefined) delete process.env.GATE_CALL_REALTOR_BUYER_BOOKING;
     else process.env.GATE_CALL_REALTOR_BUYER_BOOKING = savedEnv;
+    if (savedSecEnv === undefined) delete process.env.GATE_CALL_SECONDARY_CONTACT;
+    else process.env.GATE_CALL_SECONDARY_CONTACT = savedSecEnv;
   });
 
   test('blocks promotion and files buyer_property_owner_conflict when an unrelated active owner exists at the property', async () => {
@@ -355,19 +362,36 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     });
     expect(retryRes).toMatchObject({ promoted: true, conflict: false, existingBuyerCustomer: existingBuyer });
 
-    // Repeat call from an already-consented service contact on the buyer account links cleanly.
+    // Repeat call from an already-consented service contact on the buyer account links ONLY when the telecom leg matches (never a dictated number).
     const consentedBuyer = {
       ...existingBuyer,
       service_contact_phone: '+15550111111',
       service_contacts_consent_at: '2026-12-14T12:00:00Z',
       service_preferences: { no_login_slot_phone_keys: ['5550111111'] },
     };
+    const { db: dictatedCallerDb, triageInserts: dictatedCards } = makeConflictDb({ buyerRows: [consentedBuyer] });
+    const dictatedRejected = await resolveRealtorBuyerCustomerTarget({
+      db: dictatedCallerDb, call: { id: 'call-spoof', direction: 'inbound', from_phone: '+15550166666' },
+      v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111',
+      extracted: { phone: '+15550111111', address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
+    });
+    expect(dictatedRejected).toMatchObject({ promoted: false, conflict: true, reason: 'existing_buyer_requires_review', conflictCustomerIds: ['buyer-existing-1'] });
+    expect(dictatedCards).toHaveLength(1);
+
     const { db: repeatDb } = makeConflictDb({ buyerRows: [consentedBuyer] });
     const repeatRes = await resolveRealtorBuyerCustomerTarget({
-      db: repeatDb, call: { id: 'call-2' }, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111',
+      db: repeatDb, call: { id: 'call-2', direction: 'inbound', from_phone: '+15550111111' }, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111',
       extracted: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
     });
     expect(repeatRes).toMatchObject({ promoted: true, conflict: false, existingBuyerCustomer: consentedBuyer });
+
+    // Promotion stays inactive when GATE_CALL_SECONDARY_CONTACT is off so arranger/listing contacts are never discarded.
+    process.env.GATE_CALL_SECONDARY_CONTACT = 'false';
+    expect(await resolveRealtorBuyerCustomerTarget({
+      db: repeatDb, call: { id: 'call-2', direction: 'inbound', from_phone: '+15550111111' }, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111',
+      extracted: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
+    })).toEqual({ promoted: false, conflict: false });
+    process.env.GATE_CALL_SECONDARY_CONTACT = 'true';
 
     // Third-party slot phone with no_login_slot_phone_keys CANNOT log in via contactSlotMayLogIn unless holder-attested.
     expect(contactSlotMayLogIn(consentedBuyer, '5550111111')).toBe(false);
@@ -377,6 +401,22 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     }, '5550111111')).toBe(true);
     expect(withServerOwnedPrefs({ no_login_slot_phone_keys: ['5550111111'] }, { interior_spray: true }))
       .toEqual({ interior_spray: true, no_login_slot_phone_keys: ['5550111111'] });
+
+    // Later promoted calls atomically append no_login_slot_phone_keys on slot write (with or without holdPhone).
+    const rawMock = { raw: (sql, bindings) => ({ sql, bindings }) };
+    const slotPatch = buildSecondarySlotServicePrefsPatch({
+      conn: rawMock, customer: consentedBuyer, contact: { phone: '+15550177777' },
+      serviceContactSlots: [{ phone: 'service_contact_phone' }], holdPhone: false, clearConsent: false, blockContactLogin: true,
+    });
+    expect(slotPatch.service_preferences.sql).toContain("'{no_login_slot_phone_keys}'");
+    expect(slotPatch.service_preferences.bindings).toEqual(['5550177777']);
+    const heldSlotPatch = buildSecondarySlotServicePrefsPatch({
+      conn: rawMock, customer: consentedBuyer, contact: { phone: '+15550177777' },
+      serviceContactSlots: [{ phone: 'service_contact_phone' }], holdPhone: true, clearConsent: false, blockContactLogin: true,
+    });
+    expect(heldSlotPatch.service_preferences.sql).toContain("'{unconsented_slot_phone_keys}'");
+    expect(heldSlotPatch.service_preferences.sql).toContain("'{no_login_slot_phone_keys}'");
+    expect(heldSlotPatch.service_preferences.bindings).toEqual(['5550177777', '["5550111111"]', '5550177777']);
   });
 
   test('fails closed on ambiguous buyer phone or DB lookup error', async () => {
@@ -479,14 +519,26 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
 
     const res = await createOrLinkPromotedBuyerCustomer(baseOpts());
     expect(res).toMatchObject({ promoted: true, conflict: false, customerId: 'buyer-new-1', createdCustomerFromCall: true });
-    expect(lockCalls).toHaveLength(1);
-    expect(lockCalls[0].bindings).toEqual(['5550199999']);
+    expect(lockCalls.map((l) => l.sql)).toEqual([
+      expect.stringContaining("hashtext('twilio_21610')"),
+      expect.stringContaining("hashtext('call-realtor-buyer-property')"),
+    ]);
+    expect(lockCalls[0].bindings).toEqual(['+15550199999']);
+    expect(lockCalls[1].bindings[0]).toBe('100samplelane34232');
     expect(insertedCustomers[0]).toMatchObject({ first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com' });
     expect(JSON.parse(insertedCustomers[0].service_preferences)).toEqual({ no_login_slot_phone_keys: ['5550111111', '5550177777'] });
     expect(prefUpdates[0]).toMatchObject({ w: { customer_id: 'buyer-new-1' }, p: expect.objectContaining({ appointment_notify_primary: true, service_report_notify_primary: true }) });
     expect(res.secondaryContacts).toHaveLength(2);
     expect(res.secondaryContacts[0]).toMatchObject({ first_name: 'Sample', last_name: 'Realtor', phone: '+15550111111', caller_own_consent: true, is_billing_party: false });
     expect(res.secondaryContacts[1]).toMatchObject({ first_name: 'Listing', last_name: 'Agent', phone: '+15550177777' });
+
+    // Concurrent admin/email account match inside ensureCustomerAccount fails closed without inserting.
+    const adminCustomers = require('../routes/admin-customers');
+    const insertCountBeforeAcct = insertedCustomers.length;
+    adminCustomers.ensureCustomerAccount.mockRejectedValueOnce(Object.assign(new Error('match'), { statusCode: 409, code: 'EMAIL_MATCH_CONFIRM', match: { id: 'existing-email-cust' } }));
+    const emailConflictRes = await createOrLinkPromotedBuyerCustomer(baseOpts());
+    expect(emailConflictRes).toMatchObject({ promoted: false, conflict: true, reason: 'existing_buyer_requires_review', conflictCustomerIds: ['existing-email-cust'] });
+    expect(insertedCustomers).toHaveLength(insertCountBeforeAcct);
 
     // Concurrent worker inserting the same buyer between lookup and lock prevents duplicate profile creation.
     const insertCountBeforeRace = insertedCustomers.length;

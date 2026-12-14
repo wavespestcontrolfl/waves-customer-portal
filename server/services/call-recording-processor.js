@@ -38,6 +38,7 @@ const {
   resolveEffectiveRoutingBlocked,
   canAttachConfirmationEstimateLink,
   projectBuyerContact,
+  buildSecondarySlotServicePrefsPatch,
   shouldSkipCrossCustomerSlotCheck,
   effectiveSecondarySmsConsent,
   explicitOptinEligibleForSecondary,
@@ -4572,7 +4573,7 @@ async function resolveCallBillingPayer(secondaryContacts, v2Extraction = null, c
 //   A customer who already had service contacts keeps their existing
 //   notify-primary choice: that was an explicit admin decision.
 // Returns a short status string for logging/tests.
-async function persistCallSecondaryContact(customerId, contact, { smsConsentExplicit = false, onSiteAskEligible = false, keepConsentStamp = false, holdPhone = keepConsentStamp, operatorAttach = false, officeConfirmedBy = null, callerPromotedArranger, conn = db } = {}) {
+async function persistCallSecondaryContact(customerId, contact, { smsConsentExplicit = false, onSiteAskEligible = false, keepConsentStamp = false, holdPhone = keepConsentStamp, operatorAttach = false, officeConfirmedBy = null, callerPromotedArranger, blockContactLogin = false, conn = db } = {}) {
   // An on-site contact the opt-in ask will actually go to (the caller's
   // onSiteAskEligible: trigger + no do-not-contact + live rail) is saved too,
   // unstamped: the slot is where the ask's phone and the later YES stamp live.
@@ -4762,29 +4763,16 @@ async function persistCallSecondaryContact(customerId, contact, { smsConsentExpl
     // link (owner 2026-10-24; that is how the duplicate stops). That is recorded as an explicit, separate fact,
     // service_preferences.office_confirmed_slot_phones [{ phone_key, by, at, source }], read by
     // slotOnlyLinkAllowed. It is NOT texting consent: the phone stays on the unconsented list above.
-    ...((contact.phone && holdPhone) ? {
-      service_preferences: conn.raw(
-        officeConfirmedBy
-          ? "jsonb_set(jsonb_set(jsonb_set(COALESCE(service_preferences, '{}'::jsonb), '{unconsented_slot_phone_keys}', COALESCE(service_preferences -> 'unconsented_slot_phone_keys', '[]'::jsonb) || to_jsonb(?::text)), '{consent_covered_phone_keys}', COALESCE(service_preferences -> 'consent_covered_phone_keys', '[]'::jsonb) || ?::jsonb), '{office_confirmed_slot_phones}', COALESCE(service_preferences -> 'office_confirmed_slot_phones', '[]'::jsonb) || ?::jsonb)"
-          : "jsonb_set(jsonb_set(COALESCE(service_preferences, '{}'::jsonb), '{unconsented_slot_phone_keys}', COALESCE(service_preferences -> 'unconsented_slot_phone_keys', '[]'::jsonb) || to_jsonb(?::text)), '{consent_covered_phone_keys}', COALESCE(service_preferences -> 'consent_covered_phone_keys', '[]'::jsonb) || ?::jsonb)",
-        [last10(contact.phone), JSON.stringify(customer.service_contacts_consent_at
-          ? SERVICE_CONTACT_SLOTS.map((sl) => last10(customer[sl.phone])).filter(Boolean)
-          : []),
-        ...(officeConfirmedBy ? [JSON.stringify([{ phone_key: last10(contact.phone), by: String(officeConfirmedBy), at: new Date().toISOString(), source: 'family_card_attach' }])] : [])],
-      ),
-    } : {}),
     ...((contact.phone && !smsConsentExplicit && !keepConsentStamp && customer.service_contacts_consent_at) ? {
       service_contacts_consent_at: null,
       service_contacts_consent_source: null,
       service_contacts_consent_text_version: null,
-      // The phones the cleared stamp DID cover (pre-double-opt-in slots have
-      // no recipient_optin row): kept so the new recipient's YES can restore
-      // the account stamp instead of being blocked by them forever.
-      service_preferences: conn.raw(
-        "jsonb_set(COALESCE(service_preferences, '{}'::jsonb), '{consent_covered_phone_keys}', ?::jsonb)",
-        [JSON.stringify(SERVICE_CONTACT_SLOTS.map((sl) => last10(customer[sl.phone])).filter(Boolean))],
-      ),
     } : {}),
+    ...buildSecondarySlotServicePrefsPatch({
+      conn, customer, contact, serviceContactSlots: SERVICE_CONTACT_SLOTS, holdPhone, officeConfirmedBy,
+      clearConsent: Boolean(!smsConsentExplicit && !keepConsentStamp && customer.service_contacts_consent_at),
+      blockContactLogin,
+    }),
   };
   const updated = await write.update(slotWrite);
   // Stamp taken AFTER the UPDATE resolves: if it blocked behind a concurrent
@@ -18030,6 +18018,7 @@ const CallRecordingProcessor = {
             keepConsentStamp: onSiteBlockedBeforeWrite,
             holdPhone: onSiteBlockedBeforeWrite && !onSiteAlreadyConfirmed,
             callerPromotedArranger: secondaryEntry?.caller_own_consent === true,
+            blockContactLogin: buyerPromotedAsCustomer,
           },
         });
         await confirmPromotedCallerServiceContactOptin(db, { customerId, secondaryEntry, persistResult: result, v2DoNotContact, canSmsCaller: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent), logger });

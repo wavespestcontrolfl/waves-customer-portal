@@ -262,7 +262,8 @@ async function fileBuyerPropertyConflictCard(db, { call, v2Extraction, conflictC
 }
 
 function isEligibleForBuyerPromotion(opts) {
-  if (!callRealtorBuyerBookingActive() || opts.explicitUnlink || opts.customerLinkOverride) return false;
+  if (!callRealtorBuyerBookingActive() || process.env.GATE_CALL_SECONDARY_CONTACT !== 'true') return false;
+  if (opts.explicitUnlink || opts.customerLinkOverride) return false;
   return !(opts.extracted?.is_voicemail || opts.v2NonCustomerCallNature);
 }
 
@@ -302,15 +303,18 @@ function callerIsConsentedSlotOnCustomer(customer, callerPhones) {
   });
 }
 
+function verifiedCallLegPhoneKey(call) {
+  if (!call) return '';
+  const isOutbound = String(call.direction || '').toLowerCase() === 'outbound';
+  return phoneKey10(isOutbound ? call.to_phone : call.from_phone);
+}
+
 function canLinkExistingBuyerCustomer(existing, opts) {
   if (!existing) return true;
   const callMeta = parseCallMetadata(opts.call);
   if (callMeta.created_customer_id && String(callMeta.created_customer_id) === String(existing.id)) return true;
-  const callerPhones = buildCallerPhoneSet({
-    extraction: opts.v2Extraction, callerPhone: opts.contactPhone,
-    callerPhones: [opts.contactPhone, opts.extracted?.phone],
-  });
-  return callerIsConsentedSlotOnCustomer(existing, callerPhones);
+  const legKey = verifiedCallLegPhoneKey(opts.call);
+  return legKey ? callerIsConsentedSlotOnCustomer(existing, new Set([legKey])) : false;
 }
 
 async function checkExistingBuyerConflicts(opts, candidate, buyerMatches) {
@@ -407,8 +411,18 @@ function generateBuyerReferralCode() {
   return 'WAVES-' + Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
 }
 
+function resolvePropertyLockKey(opts) {
+  const addr = parseBuyerAddressFields(opts.extracted, opts.capitalizeName || ((s) => s));
+  if (!addr.addrLine) return null;
+  const { addressKey } = require('./customer-property-address-keys');
+  return addressKey({ address_line1: addr.addrLine, address_line2: addr.addrLine2, city: addr.addrCity, zip: addr.addrZip }) || null;
+}
+
 async function verifyBuyerCreationUnderLock(trx, opts, buyer) {
-  await trx.raw("SELECT pg_advisory_xact_lock(hashtext('call-realtor-buyer-phone'), hashtext(?))", [buyer.phoneKey]);
+  const { lockSmsPhone } = require('../utils/customer-comms-lock');
+  await lockSmsPhone(trx, buyer.phoneE164);
+  const propKey = resolvePropertyLockKey(opts);
+  if (propKey) await trx.raw("SELECT pg_advisory_xact_lock(hashtext('call-realtor-buyer-property'), hashtext(?))", [propKey]);
   const existingUnderLock = await trx('customers').whereNull('deleted_at')
     .whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [buyer.phoneKey]).select('*');
   const buyerConflict = await checkExistingBuyerConflicts(opts, buyer, existingUnderLock);
@@ -422,6 +436,31 @@ async function verifyBuyerCreationUnderLock(trx, opts, buyer) {
     };
   }
   return { outcome: 'insert' };
+}
+
+const ACCOUNT_CONFLICT_CODES = new Set(['PHONE_MATCH_CONFIRM', 'EMAIL_MATCH_CONFIRM', 'EMAIL_MATCH_AMBIGUOUS']);
+const existingBuyerReviewConflict = (id) => ({
+  conflict: {
+    outcome: 'conflict', reason: 'existing_buyer_requires_review',
+    conflictCustomerIds: id ? [id] : [], fileCard: true,
+  },
+});
+
+const isExistingAccountMatch = (account) => Boolean(account && (account.existingCustomer || account.matchType || account.created === false));
+
+async function ensureFreshBuyerAccountInTrx(trx, buyer) {
+  try {
+    const account = await require('../routes/admin-customers').ensureCustomerAccount(trx, {
+      firstName: buyer.firstName, lastName: buyer.lastName, phone: buyer.phoneE164, email: buyer.email,
+    });
+    if (isExistingAccountMatch(account)) return existingBuyerReviewConflict(account.existingCustomer && account.existingCustomer.id);
+    return { account };
+  } catch (err) {
+    if (err && err.statusCode === 409 && ACCOUNT_CONFLICT_CODES.has(err.code)) {
+      return existingBuyerReviewConflict(err.match && err.match.id);
+    }
+    throw err;
+  }
 }
 
 function buildPromotedBuyerInsertRow(opts, target, account) {
@@ -449,20 +488,24 @@ async function insertPromotedBuyerCustomer(opts, target) {
   const { buyer } = target;
   let newCust = null;
   let lockResult = null;
-  await db.transaction(async (trx) => {
-    lockResult = await verifyBuyerCreationUnderLock(trx, opts, buyer);
-    if (lockResult.outcome !== 'insert') return;
-    const account = await require('../routes/admin-customers').ensureCustomerAccount(trx, {
-      firstName: buyer.firstName, lastName: buyer.lastName, phone: buyer.phoneE164, email: buyer.email,
+  try {
+    await db.transaction(async (trx) => {
+      lockResult = await verifyBuyerCreationUnderLock(trx, opts, buyer);
+      if (lockResult.outcome !== 'insert') return;
+      const ensured = await ensureFreshBuyerAccountInTrx(trx, buyer);
+      if (ensured.conflict) throw Object.assign(new Error('buyer account conflict under lock'), { lockConflict: ensured.conflict });
+      [newCust] = await trx('customers').insert(buildPromotedBuyerInsertRow(opts, target, ensured.account)).returning('*');
+      const linked = await trx('call_log').where({ id: call.id, processing_token: procToken }).update({
+        customer_id: newCust.id,
+        metadata: trx.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{created_customer_id}', ?::jsonb, true)", [JSON.stringify(String(newCust.id))]),
+        updated_at: new Date(),
+      });
+      if (!linked) throw Object.assign(new Error('processing claim lost during promoted buyer creation — rolled back'), { claimLost: true });
     });
-    [newCust] = await trx('customers').insert(buildPromotedBuyerInsertRow(opts, target, account)).returning('*');
-    const linked = await trx('call_log').where({ id: call.id, processing_token: procToken }).update({
-      customer_id: newCust.id,
-      metadata: trx.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{created_customer_id}', ?::jsonb, true)", [JSON.stringify(String(newCust.id))]),
-      updated_at: new Date(),
-    });
-    if (!linked) throw Object.assign(new Error('processing claim lost during promoted buyer creation — rolled back'), { claimLost: true });
-  });
+  } catch (err) {
+    if (!err?.lockConflict) throw err;
+    lockResult = err.lockConflict;
+  }
   if (lockResult?.outcome === 'conflict') {
     if (lockResult.fileCard) {
       await fileBuyerPropertyConflictCard(db, {
@@ -580,6 +623,30 @@ function projectBuyerContact(promotedBuyer, extracted, phone) {
   };
 }
 
+function buildSecondarySlotServicePrefsPatch({ conn, customer, contact, serviceContactSlots, holdPhone, officeConfirmedBy, clearConsent, blockContactLogin }) {
+  const key = phoneKey10(contact?.phone);
+  if (!key) return {};
+  let expr = "COALESCE(service_preferences, '{}'::jsonb)";
+  const bindings = [];
+  const coveredKeys = serviceContactSlots.map((sl) => phoneKey10(customer[sl.phone])).filter(Boolean);
+  if (holdPhone) {
+    expr = `jsonb_set(jsonb_set(${expr}, '{unconsented_slot_phone_keys}', COALESCE(service_preferences -> 'unconsented_slot_phone_keys', '[]'::jsonb) || to_jsonb(?::text)), '{consent_covered_phone_keys}', COALESCE(service_preferences -> 'consent_covered_phone_keys', '[]'::jsonb) || ?::jsonb)`;
+    bindings.push(key, JSON.stringify(customer.service_contacts_consent_at ? coveredKeys : []));
+    if (officeConfirmedBy) {
+      expr = `jsonb_set(${expr}, '{office_confirmed_slot_phones}', COALESCE(service_preferences -> 'office_confirmed_slot_phones', '[]'::jsonb) || ?::jsonb)`;
+      bindings.push(JSON.stringify([{ phone_key: key, by: String(officeConfirmedBy), at: new Date().toISOString(), source: 'family_card_attach' }]));
+    }
+  } else if (clearConsent) {
+    expr = `jsonb_set(${expr}, '{consent_covered_phone_keys}', ?::jsonb)`;
+    bindings.push(JSON.stringify(coveredKeys));
+  }
+  if (blockContactLogin) {
+    expr = `jsonb_set(${expr}, '{no_login_slot_phone_keys}', COALESCE(service_preferences -> 'no_login_slot_phone_keys', '[]'::jsonb) || to_jsonb(?::text))`;
+    bindings.push(key);
+  }
+  return bindings.length ? { service_preferences: conn.raw(expr, bindings) } : {};
+}
+
 const shouldSkipCrossCustomerSlotCheck = (contact, callerPromotedArranger) => !contact?.phone || callerPromotedArranger === true;
 const effectiveSecondarySmsConsent = (v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent) => Boolean(v2SmsConsentExplicit || (secondaryEntry?.caller_own_consent === true && v2SmsClearedByImpliedConsent));
 const explicitOptinEligibleForSecondary = (v2SmsConsentExplicit, secondaryEntry) => Boolean(v2SmsConsentExplicit && secondaryEntry?.caller_own_consent !== true);
@@ -596,6 +663,6 @@ module.exports = {
   findConflictingPropertyOwner, resolveRealtorBuyerCustomerTarget, createOrLinkPromotedBuyerCustomer,
   confirmPromotedCallerServiceContactOptin, ensureBuyerPrimaryNotifyPrefs, resolveImpliedSmsRouting,
   rodentArrangerBookingBlocked, resolveEffectiveRoutingBlocked, canAttachConfirmationEstimateLink,
-  projectBuyerContact, shouldSkipCrossCustomerSlotCheck, effectiveSecondarySmsConsent,
-  explicitOptinEligibleForSecondary, maybeQueueExplicitOptinAsk,
+  projectBuyerContact, buildSecondarySlotServicePrefsPatch, shouldSkipCrossCustomerSlotCheck,
+  effectiveSecondarySmsConsent, explicitOptinEligibleForSecondary, maybeQueueExplicitOptinAsk,
 };
