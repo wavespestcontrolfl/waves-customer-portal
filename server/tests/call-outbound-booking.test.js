@@ -283,7 +283,9 @@ describe('auto-secure — enrollment serialized with cancellation (Codex r26 P1)
     // Window sized for the function body — #3591 grew it past 5000 chars.
     const fnSlice = card.slice(fnAt, fnAt + 9000);
     expect(fnSlice).toContain('const secured = await db.transaction(async (trx) => {');
-    expect(fnSlice).toContain('.forUpdate()');
+    expect(fnSlice).toContain('lockedVisitCardBlockReason(trx, visit.id)');
+    const lockHelperAt = card.indexOf('async function lockedVisitCardBlockReason');
+    expect(card.slice(lockHelperAt, lockHelperAt + 600)).toContain('.forUpdate()');
     expect(fnSlice).toContain('dbh: trx,');
     expect(fnSlice).toContain("await trx('appointment_card_requests')");
     const enroll = fs.readFileSync(path.join(__dirname, '../services/autopay-enrollment.js'), 'utf8');

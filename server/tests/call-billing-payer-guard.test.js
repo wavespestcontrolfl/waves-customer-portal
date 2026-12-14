@@ -175,11 +175,11 @@ describe('persistUnresolvedBillingHoldInTrx + holdCardRequestIfBillingPartyUnres
     });
     brokenDb.raw = (sql) => sql;
     await expect(persistUnresolvedBillingHoldInTrx({ ...baseArgs(), trx: brokenDb, resolveForInvoice: jest.fn(async () => null) })).rejects.toMatchObject({ abortProcessing: true });
-    await expect(holdCardRequestIfBillingPartyUnresolved({ ...baseArgs(), db: brokenDb, notifyAdmin: jest.fn(), resolveForInvoice: jest.fn(async () => null) })).rejects.toMatchObject({ abortProcessing: true });
+    await expect(holdCardRequestIfBillingPartyUnresolved({ ...baseArgs(), db: brokenDb, raiseAdminAlert: jest.fn(), resolveForInvoice: jest.fn(async () => null) })).rejects.toMatchObject({ abortProcessing: true });
 
-    const notifyAdmin = jest.fn(async () => {});
-    expect(await holdCardRequestIfBillingPartyUnresolved({ ...baseArgs(), db, notifyAdmin, resolveForInvoice: jest.fn(async () => ({ payerId: 77 })) })).toBe(false);
-    expect(notifyAdmin).not.toHaveBeenCalled();
+    const raiseAdminAlert = jest.fn(async () => {});
+    expect(await holdCardRequestIfBillingPartyUnresolved({ ...baseArgs(), db, raiseAdminAlert, resolveForInvoice: jest.fn(async () => ({ payerId: 77 })) })).toBe(false);
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
   });
 
   test('checkOpenUnresolvedBillingPartyHold matches visit or deferred source_call_log_id lookup and fails closed on DB error', async () => {
@@ -203,7 +203,7 @@ describe('persistUnresolvedBillingHoldInTrx + holdCardRequestIfBillingPartyUnres
       const q = {
         where: (arg) => {
           if (typeof arg === 'function') {
-            arg({ whereRaw: (sql, vals) => rawClauses.push({ sql, vals }), orWhere: (w) => orWheres.push(w) });
+            arg.call({ whereRaw: (sql, vals) => rawClauses.push({ sql, vals }), orWhere: (w) => orWheres.push(w) });
           }
           return q;
         },
@@ -253,7 +253,7 @@ describe('persistUnresolvedBillingHoldInTrx + holdCardRequestIfBillingPartyUnres
     expect(fs.readFileSync(require.resolve('../services/complete-scheduled-service'), 'utf8')).toContain('isVisitLiveSelfPayForCharge(db, svc, logger)');
     expect(fs.readFileSync(require.resolve('../services/visit-completion-payment'), 'utf8')).toContain('isPacketMemberLiveSelfPay(trx, customer, member)');
     const triageSrc = fs.readFileSync(require.resolve('../routes/admin-triage'), 'utf8');
-    expect(triageSrc).toContain("'call_prepay_choice', 'unresolved_billing_party'");
+    expect(triageSrc).toContain("'missing_first_name', 'unresolved_billing_party'");
     expect(triageSrc).toContain('unresolved_billing_party:');
   });
 });

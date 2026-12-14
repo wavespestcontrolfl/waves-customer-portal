@@ -5531,7 +5531,12 @@ with no `formMs` whose Origin header is not on the CORS allowlist (`config/cors-
 built before the check send no `formMs`, and a browser on a fleet page always sends its Origin)
 writes no row, sends no email, logs one line with the reason and the known source only (never the
 address), and answers the same `{ success: true, pending: true }`; every other source needs no
-`formMs`;
+`formMs`; next, Cloudflare Turnstile (`server/utils/turnstile.js` + header-only Origin/Referer host
+extraction, never raw request-body fields, owner 2026-12-14) verifies `turnstile_token` /
+`cf-turnstile-response` across all sources before any row or confirmation email — dark by default
+behind `GATE_NEWSLETTER_TURNSTILE` (shadow-logged when off, returning `403` on definitive token
+failure with `enforced: true` when `GATE_NEWSLETTER_TURNSTILE=true`, and failing open on Cloudflare
+outage or misconfiguration; never logging the email address);
 and ONLY `source: "out_of_area_waitlist"` also reads the optional body `zip` / `city`
 strings (newer sites; they win) and the optional `tags` array (older sites send only
 `["out_of_area_waitlist", "zip:NNNNN", "city:slug"]`), keeping at most one `zip:` tag that is exactly 5 digits and one `city:` tag normalized to a

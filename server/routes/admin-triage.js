@@ -2772,7 +2772,7 @@ router.post('/:id/verdict', async (req, res) => {
         // it in would resolve (and release the hold of) evidence the
         // operator never saw. It survives for its own click instead.
         .whereNotIn('reason_code', [
-          'email_bounce_reverify', 'property_role_confirm', 'reschedule_link_promise', 'attached_booking_followup_unbooked', 'missing_first_name',
+          'email_bounce_reverify', 'property_role_confirm', 'reschedule_link_promise', 'attached_booking_followup_unbooked', 'missing_first_name', 'unresolved_billing_party',
           // …and the phone-yes card, settled by the office's accept on the estimate (or Resolve / Dismiss).
           'call_phone_yes',
           // …and a family-account suggestion, which only a link (or its own Resolve / Dismiss) settles.
@@ -2782,7 +2782,7 @@ router.post('/:id/verdict', async (req, res) => {
           // …and a name-spelling check, settled by its own Resolve / Dismiss.
           'name_spelling_differs',
           // …and the annual-prepay offer, settled by its own accept (or Resolve / Dismiss): a call verdict must never accept an estimate.
-          'call_prepay_choice', 'unresolved_billing_party',
+          'call_prepay_choice',
           ...(item.reason_code !== 'auto_booking_skipped_after_approval' ? ['auto_booking_skipped_after_approval'] : []),
           ...(emailReviewCard ? [] : EMAIL_REVIEW_REASON_CODES),
         ])

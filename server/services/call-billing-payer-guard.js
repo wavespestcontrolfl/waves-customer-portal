@@ -120,8 +120,8 @@ function findDistinctUnresolvedBillingParty(opts) {
 
 async function resolveActiveEffectivePayerId(opts) {
   if (!opts.customer?.id || !opts.scheduledServiceId) return null;
-  const resolveForInvoice = opts.resolveForInvoice || ((args) => require('./payer').resolveForInvoice(args));
-  const query = (database) => resolveForInvoice({
+  const payerResolver = opts.resolveForInvoice || ((args) => require('./payer').resolveForInvoice(args));
+  const query = (database) => payerResolver({
     ...(database ? { database } : {}), customerId: String(opts.customer.id), scheduledServiceId: String(opts.scheduledServiceId), throwOnError: true,
   });
   try {
@@ -174,12 +174,18 @@ async function persistUnresolvedBillingHoldInTrx(opts) {
 }
 
 async function alertUnresolvedBillingParty(opts, unresolved) {
-  const notifyAdmin = opts.notifyAdmin || ((...args) => require('./notification-service').notifyAdmin(...args));
+  const raiseAlert = opts.raiseAdminAlert || ((...args) => require('./admin-alert-compose').raiseAdminAlert(...args));
   try {
-    const partyLabel = unresolved.displayName || 'a third party';
-    await notifyAdmin('billing', 'Call booking billing party needs review',
-      `A phone-booked visit named ${partyLabel} as the paying party, but no active third-party payer was linked. AutoPay card request to the booked account was held — check billing on the schedule.`,
-      { link: '/admin/schedule', metadata: { scheduledServiceId: opts.scheduledServiceId, callSid: opts.callSid, reason: unresolved.reason } });
+    await raiseAlert('billing', {
+      area: 'Billing',
+      action: 'Check third-party payer for booked visit',
+      why: 'A call named a third-party payer without linking one, so AutoPay card setup is on hold.',
+      severity: 'needs-you',
+      who: 'person',
+      subject: { type: 'visit', id: String(opts.scheduledServiceId) },
+      doneWhen: 'billing_party_confirmed',
+      link: '/admin/schedule',
+    }, { metadata: { scheduledServiceId: opts.scheduledServiceId, callSid: opts.callSid, reason: unresolved.reason } });
   } catch (alertErr) {
     opts.logger.warn(`[call-proc] unresolved billing-party admin alert failed for ${opts.maskSid(opts.callSid)}: ${safeErrTag(alertErr, opts.safeErrorToken)}`);
   }
@@ -221,9 +227,9 @@ async function loadVisitForBillingHoldCheck(conn, visitOrId) {
 async function queryOpenBillingHoldForVisit(conn, visit) {
   const q = conn('triage_items').where({ reason_code: UNRESOLVED_BILLING_PARTY_FLAG }).whereIn('status', ['open', 'in_progress']);
   if (typeof q.whereRaw === 'function') {
-    return Boolean(await q.where((qb) => {
-      qb.whereRaw("payload->>'scheduled_service_id' = ?", [String(visit.id)]);
-      if (visit.source_call_log_id) qb.orWhere({ call_log_id: visit.source_call_log_id });
+    return Boolean(await q.where(function filterVisitOrCall() {
+      this.whereRaw("payload->>'scheduled_service_id' = ?", [String(visit.id)]);
+      if (visit.source_call_log_id && typeof this.orWhere === 'function') this.orWhere({ call_log_id: visit.source_call_log_id });
     }).first('id'));
   }
   const rows = await q.select('id', 'call_log_id', 'payload');

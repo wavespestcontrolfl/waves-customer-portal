@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_NEWSLETTER_TURNSTILE=true (owner 2026-12-14 "ADD TUNSTILE", $0/mo existing free Cloudflare Turnstile tier, dark by default: enforces Cloudflare Turnstile token verification on POST /api/public/newsletter/subscribe across all public signup sources after honeypot/rate-limit/email-validation checks, using strict Origin/Referer header host extraction with zero raw body fields or PII in logs and fail-open on Turnstile network/5xx errors. Separate from GATE_LEAD_TURNSTILE so Astro newsletter forms deploy first before enforcement flips on, and acts as an instant kill switch. Read at call time via newsletterTurnstileLive(), strict 'true'. Off = shadow verification logs only, zero 403 blocks. Kill = unset.)
  *   GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL=true (owner 2026-12-08 "all rec", reversing 2026-12-03 no-autofill rule, $0 extra spend, dark by default: pre-fills editable property-sized tank gallons and product amounts on Fast Complete closeout sheets — General Pest 3/4/6/8 gal tiers by home sq ft with Taurus SC always stamped at 0.4 fl oz/gal = 0.03% and Crosscheck Plus <= 0.64 fl oz/gal, plus Mosquito, Fire Ant, and Tick from verified or estimated treatable area while skipping termite/rodent bait station cartridges and failing closed on Taurus 4x/yr and TopChoice EPA 432-1217 1x/12-month caps. Unknown home size keeps editable 4 gal clearly labeled "Default · size unknown". Read at call time via propertySizedProductAutofillLive(), strict 'true'. Off = GET /api/admin/dispatch/:id/pest-recap/context and FastCompleteSheet stay byte-identical with no auto-fill. Kill = unset.)
  *   GATE_TECH_REPORT_CALL_COMMS=true (owner 2026-12-08 "all rec", amending 2026-11-04 D1 A, $0 extra spend, dark by default: when ON alongside GATE_REPORT_WRITER_RULES, allows technician report drafts in POST /api/admin/schedule/generate-report to include strictly allowlisted {issue, location, date} customer call concerns from structured extraction alongside inbound texts and emails while dropping lead_synopsis, raw transcripts, prices, billing, refunds, past-due/balance, complaints, cancellations, staff promises, landlord chatter, and access codes. Read at call time via techReportCallCommsLive(), strict 'true'. Off = technician drafts stay excludeCalls: true. Kill = unset.)
  *   GATE_FIELD_AI_SPOT_MIX=true (owner 2026-12-08 "okdo your picks", Wave 1 PR 2, est. ~$1.00-$1.75/mo once flipped, dark by default: enables POST /api/tech/spot-mix/evaluate AI spot-treatment mix governor for Lawn visits with strict base lawn fertilizer lock, owner-signed allowlist and code-owned label rates, fail-closed unconfirmed grass and curb-zoom EXIF guard, 20-stop silent shadow check before auto-load, and 3-second hands-on check before curative fungicides/insecticides. Read at call time via fieldAiSpotMixLive(), strict 'true'. Off = route answers 404 {enabled:false} with zero DB queries or AI spend. Kill = unset.)
@@ -1878,6 +1879,12 @@ const gates = {
   // but never block; a missing secret or a Cloudflare error always fails OPEN so
   // real leads never break. Flip GATE_LEAD_TURNSTILE=true to begin blocking.
   leadTurnstile: process.env.GATE_LEAD_TURNSTILE === 'true',
+
+  // Newsletter Turnstile — enforce Cloudflare Turnstile on POST /api/public/newsletter/subscribe
+  // across all sources (owner 2026-12-14 "ADD TUNSTILE", $0). Dark by default so the Astro fleet
+  // ships the widget and shadow verification runs before enforcement flips on; read at call time
+  // via newsletterTurnstileLive(). Kill = unset.
+  newsletterTurnstile: process.env.GATE_NEWSLETTER_TURNSTILE === 'true',
 
   // Unverified lead hold (owner 2026-10-04). While leadTurnstile enforces, a
   // lead form that posts with NO token (the visitor's background check never
@@ -9444,3 +9451,13 @@ function callScreenVoipLookupLive(env = process.env) {
 }
 // GATE_CALL_SCREEN_VOIP_LOOKUP reader, on its own line so gate PRs never conflict.
 module.exports.callScreenVoipLookupLive = callScreenVoipLookupLive;
+
+// GATE_NEWSLETTER_TURNSTILE read at CALL time (owner 2026-12-14 "ADD TUNSTILE", DARK by default).
+// Strict 'true'. Enforces Cloudflare Turnstile on POST /api/public/newsletter/subscribe across all
+// sources after Astro fleet rollout + shadow verification ($0 spend). Off = shadow-verify + log only.
+// Kill = unset.
+function newsletterTurnstileLive(env = process.env) {
+  return env.GATE_NEWSLETTER_TURNSTILE === 'true';
+}
+// GATE_NEWSLETTER_TURNSTILE reader, on its own line so gate PRs never conflict.
+module.exports.newsletterTurnstileLive = newsletterTurnstileLive;
