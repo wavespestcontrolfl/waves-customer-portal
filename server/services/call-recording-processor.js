@@ -5229,7 +5229,7 @@ const resolveSavePhoneCustomerForVoicemail = (call, vmAlertCustomer) => (
 function voicemailCallerSpokenContent(transcript) {
   let inAgentTurn = false;
   const callerLines = [];
-  for (const line of String(transcript || '').split(/\r?\n/)) {
+  for (const line of String(transcript || '').split(/\r?\n|\s+(?=(?:Agent|Caller)\s*:)/i)) {
     if (/^\s*Agent\s*:/i.test(line)) { inAgentTurn = true; continue; }
     if (/^\s*Caller\s*:/i.test(line)) {
       inAgentTurn = false;

@@ -241,6 +241,8 @@ describe('voicemailCallbackAlertPlan', () => {
     expect(voicemailCallerSpokenContent(null)).toBe('');
     expect(voicemailCallerSpokenContent('')).toBe('');
     expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nCaller: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Agent: Hello. Caller: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Caller: Hi. Agent: Thanks, bye.')).toBe('Hi.');
     expect(voicemailCallerSpokenContent('Caller: Hi, call me back')).toBe('Hi, call me back');
     expect(voicemailCallerSpokenContent('hey Sam, call me back')).toBe('hey Sam, call me back');
   });
@@ -271,6 +273,15 @@ describe('voicemailCallbackAlertPlan', () => {
       vmPhone: TEST_PHONE,
       knownCustomer: true,
       transcript: 'Agent: Waves Pest Control, this is Sam.\nCaller: Please call me back.',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Hello. Caller: Please call me back.',
     })).toEqual({ name: null, service: null, phone: TEST_PHONE });
   });
 
