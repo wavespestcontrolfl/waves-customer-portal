@@ -1455,9 +1455,8 @@ function trackingKey({ visitId, startAt, stage, type, recipient }) {
   return `tracking:${visitId}:${startAt}:${stage}:${type}:${recipient || 'unassigned'}`;
 }
 
-// A legacy tech_late/unassigned_overdue row (the older tech-late-detector.js
-// / unassigned-overdue-detector.js cron, or any other future non-detector
-// source) for this exact (type, job_id) blocks createAlertOnce's insert:
+// A legacy tech_late/unassigned_overdue row (older non-detector
+// crons, or any other future non-detector source) for this exact (type, job_id) blocks createAlertOnce's insert:
 // the partial unique index (idx_dispatch_alerts_tech_late_one_unresolved /
 // ..._unassigned_overdue_one_unresolved) is scoped to (job_id) WHERE type=…
 // AND resolved_at IS NULL, with no payload.source condition, and

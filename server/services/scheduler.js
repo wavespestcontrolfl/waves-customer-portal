@@ -5523,9 +5523,8 @@ function initScheduledJobs() {
   // collection (owner ruling, 2026-09-27 redesign of #5021 — see
   // first-application-sibling-split.js; supersedes the per-writer
   // in-transaction alert that design used through round 9). No dedicated
-  // gate: same always-on shape as tech-late-detector/unassigned-overdue-
-  // detector above (an internal, idempotent, dedupe-keyed alert, no
-  // customer-facing side effect). runExclusive lives INSIDE
+  // gate: same always-on shape as tech-late-detector above (an internal,
+  // idempotent, dedupe-keyed alert, no customer-facing side effect). runExclusive lives INSIDE
   // runFirstApplicationSiblingSplitSweep itself, and this tick runs as a
   // SCHEDULED tick (registered through utils/scheduled-cron, not node-cron
   // directly), so runExclusive always takes runScheduled's waitForSlot
@@ -11039,27 +11038,6 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`[tech-out] sweep tick failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // EVERY 5 MIN — Unassigned-overdue detector (second alert generator)
-  //
-  // Same shape as tech-late-detector but scopes to jobs with
-  // technician_id IS NULL. Fires unassigned_overdue alerts when an
-  // unassigned job's promised arrival due time (at least window_start
-  // + 2 hours, or later window_end) has passed by ≥ 30 min and the
-  // job is still pre-terminal. Severity bands: 30–59 → warn, ≥ 60 →
-  // critical. Partial unique index closes the cross-process race
-  // (migration 20260427000003).
-  cron.schedule('*/5 * * * *', async () => {
-    try {
-      await runExclusive('unassigned-overdue-detector', async () => {
-        const { runUnassignedOverdueCheck } = require('./unassigned-overdue-detector');
-        const result = await runUnassignedOverdueCheck();
-        if (result?.error) throw new Error(result.error);
-      });
-    } catch (err) {
-      logger.error(`[unassigned-overdue-detector] tick failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

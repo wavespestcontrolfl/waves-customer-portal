@@ -2,7 +2,7 @@
 
 // Unassigned timed visits, reported ahead of the day (census M13, owner 2026-10-25,
 // GATE_UNASSIGNED_VISIT_GUARD). The only earlier alert for a visit with no technician,
-// services/unassigned-overdue-detector.js, fires 30 minutes AFTER the promised window.
+// `no-show-detector.js` `unassigned_overdue`, fires AFTER the promised window.
 // A visit with no technician is on no field app, so with two technicians nobody hears
 // about it until the customer is already waiting.
 //
