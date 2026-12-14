@@ -5194,6 +5194,88 @@ function isSilentOrNoiseVoicemail(v2Result, { v2Primary = callExtractionV2Primar
   const v2 = v2Result?.status === 'valid' ? v2Result.extraction : null;
   return v2?.call_nature === 'silent_or_noise' && v2?.recommended_disposition === 'no_action_needed';
 }
+
+async function resolveSilentVoicemailCallbackAlert({
+  callId,
+  procGeneration = null,
+  database = db,
+  notificationService = require('./notification-service'),
+} = {}) {
+  if (!callId || procGeneration == null || typeof notificationService?.supersedeVoicemailCallbackAdmin !== 'function') {
+    return 0;
+  }
+  return database.transaction(async (trx) => {
+    const owned = await trx('call_log')
+      .where({ id: callId, processing_generation: procGeneration })
+      .forUpdate()
+      .first('id');
+    if (!owned) return 0;
+    return notificationService.supersedeVoicemailCallbackAdmin({ callLogId: callId, conn: trx });
+  });
+}
+
+async function deliverVoicemailCallbackAlert({ call, callSid, vmAlertPhone, vmAlertCustomer, alertPlan }) {
+  // One alert per call even across reprocessing (retranscription backfill
+  // re-runs terminal voicemails through this path). Claim-then-deliver on
+  // call_log so preference-gated bell rows cannot cause duplicate pushes.
+  const claimed = await db('call_log')
+    .where({ id: call.id })
+    .whereNull('voicemail_callback_alerted_at')
+    .update({ voicemail_callback_alerted_at: new Date() });
+  if (!claimed) return;
+  await require('./notification-service').supersedeMissedCallAdmin({ callLogId: call.id })
+    .catch((err) => logger.warn(`[call-proc] missed-call supersede failed for ${callSid}: ${err.message}`));
+  const vmCustomerName = [vmAlertCustomer?.first_name, vmAlertCustomer?.last_name].filter(Boolean).join(' ') || null;
+  const fallbackName = await require('./admin-alert-names').nameOnFileForPhone(db, vmAlertPhone).catch(() => null);
+  await require('./notification-triggers').triggerNotification('customer_voicemail_callback', {
+    ...alertPlan,
+    name: alertPlan.name || vmCustomerName || fallbackName,
+    customerId: vmAlertCustomer?.id || null,
+    savePhoneCustomerId: resolveSavePhoneCustomerForVoicemail(call, vmAlertCustomer),
+    savePhoneCustomerName: vmCustomerName,
+    callLogId: call.id,
+    repeatCount: await countRecentUnansweredVoicemails({ phone: vmAlertPhone, customer: vmAlertCustomer, callId: call.id, callCreatedAt: call.created_at }),
+  });
+}
+
+async function handleVoicemailCallbackAlertStep({
+  call,
+  callSid,
+  extracted,
+  v2Result,
+  voicemailChannel,
+  voicemailLeadPath,
+  transcription,
+  procGeneration,
+}) {
+  if (!isEnabled('voicemailCallbackAlert')) return;
+  try {
+    const vmAlertPhone = resolveCallContactPhone(call, extracted.phone);
+    const vmAlertCustomer = call.customer_id
+      ? (await db('customers').where({ id: call.customer_id }).first().catch(() => null)) || { id: call.customer_id }
+      : await findCustomerForCallContact(vmAlertPhone, extracted).catch(() => null);
+    const silentOrNoise = isSilentOrNoiseVoicemail(v2Result);
+    const outbound = isOutboundCall(call);
+    const alertPlan = voicemailCallbackAlertPlan({
+      extracted,
+      voicemailChannel,
+      voicemailLeadPath,
+      vmPhone: vmAlertPhone,
+      outbound,
+      knownCustomer: Boolean(vmAlertCustomer?.id),
+      transcript: transcription,
+      callbackAsked: voicemailCallbackAsked(v2Result, { extracted }),
+      silentOrNoise,
+    });
+    if (alertPlan) {
+      await deliverVoicemailCallbackAlert({ call, callSid, vmAlertPhone, vmAlertCustomer, alertPlan });
+    } else if (silentOrNoise && voicemailChannel && !voicemailLeadPath && !outbound) {
+      await resolveSilentVoicemailCallbackAlert({ callId: call.id, procGeneration });
+    }
+  } catch (alertErr) {
+    logger.warn(`[call-proc] voicemail callback alert failed for ${callSid}: ${alertErr.message}`);
+  }
+}
 // A voicemail landing on the TERMINAL skip path despite concrete service
 // intent — the workable-lead gate declined it (existing customer matched, or
 // a non-lead call_type veto), so no lead, no bell, nothing but a comms-inbox
@@ -14189,61 +14271,18 @@ const CallRecordingProcessor = {
 
       // Service-request voicemail that the workable-lead gate declined
       // (existing customer, or non-lead call_type veto): surface a callback
-      // bell instead of ending silent. Bell only — never customer comms.
-      // Best-effort: an alert failure must never break call processing.
-      if (isEnabled('voicemailCallbackAlert')) {
-        try {
-          const vmAlertPhone = resolveCallContactPhone(call, extracted.phone);
-          // Customer lookup moved ahead of the plan: known-customer identity
-          // is now an alert basis of its own (owner ruling 2026-07-30), not
-          // just payload enrichment. Pre-linked calls fetch the full row —
-          // the banner needs the customer's NAME when the caller doesn't say
-          // theirs (the typical known-customer "call me back" voicemail).
-          const vmAlertCustomer = call.customer_id
-            ? (await db('customers').where({ id: call.customer_id }).first().catch(() => null)) || { id: call.customer_id }
-            : await findCustomerForCallContact(vmAlertPhone, extracted).catch(() => null);
-          const alertPlan = voicemailCallbackAlertPlan({
-            extracted,
-            voicemailChannel,
-            voicemailLeadPath,
-            vmPhone: vmAlertPhone,
-            outbound: isOutboundCall(call),
-            knownCustomer: Boolean(vmAlertCustomer?.id),
-            transcript: transcription,
-            callbackAsked: voicemailCallbackAsked(v2Result, { extracted }), silentOrNoise: isSilentOrNoiseVoicemail(v2Result),
-          });
-          if (alertPlan) {
-            // One alert per call even across reprocessing (retranscription
-            // backfill re-runs terminal voicemails through this path). The
-            // claim is a single atomic UPDATE on the call row — deliberately
-            // NOT a notifications-row check, because bell rows are
-            // preference-gated and pushes are delivered independently, so a
-            // delivery-dependent dedupe re-alerts whenever the bell row is
-            // missing. Claim-then-deliver: a delivery failure after the
-            // claim stays best-effort (triggerNotification never throws).
-            const claimed = await db('call_log')
-              .where({ id: call.id })
-              .whereNull('voicemail_callback_alerted_at')
-              .update({ voicemail_callback_alerted_at: new Date() });
-            if (claimed) {
-              // The missed-call lane may have rung for this call before the
-              // recording landed (hook P1): the voicemail alert supersedes it.
-              await require('./notification-service').supersedeMissedCallAdmin({ callLogId: call.id })
-                .catch((err) => logger.warn(`[call-proc] missed-call supersede failed for ${callSid}: ${err.message}`));
-              const vmCustomerName = [vmAlertCustomer?.first_name, vmAlertCustomer?.last_name].filter(Boolean).join(' ') || null;
-              await require('./notification-triggers').triggerNotification('customer_voicemail_callback', {
-                ...alertPlan,
-                name: alertPlan.name || vmCustomerName || await require('./admin-alert-names').nameOnFileForPhone(db, vmAlertPhone).catch(() => null),
-                customerId: vmAlertCustomer?.id || null, savePhoneCustomerId: resolveSavePhoneCustomerForVoicemail(call, vmAlertCustomer), savePhoneCustomerName: vmCustomerName,
-                callLogId: call.id,
-                repeatCount: await countRecentUnansweredVoicemails({ phone: vmAlertPhone, customer: vmAlertCustomer, callId: call.id, callCreatedAt: call.created_at }),
-              });
-            }
-          }
-        } catch (alertErr) {
-          logger.warn(`[call-proc] voicemail callback alert failed for ${callSid}: ${alertErr.message}`);
-        }
-      }
+      // bell instead of ending silent, or close a prior callback bell when
+      // reprocessing confirms silence. Bell only — never customer comms.
+      await handleVoicemailCallbackAlertStep({
+        call,
+        callSid,
+        extracted,
+        v2Result,
+        voicemailChannel,
+        voicemailLeadPath,
+        transcription,
+        procGeneration,
+      });
 
       // Reconcile-only draft-linkage pass on the TERMINAL path too (codex
       // P1, PR #3304 GH r8): a forced retry can reclassify a call that
@@ -27790,6 +27829,7 @@ CallRecordingProcessor._test = {
   countRecentUnansweredVoicemails,
   voicemailCallbackAsked,
   isSilentOrNoiseVoicemail,
+  resolveSilentVoicemailCallbackAlert,
   shouldHoldLeadEmailEnrollment,
   mintEmailReviewCardsFenced,
   emailCardSignature,
