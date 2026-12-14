@@ -6,7 +6,9 @@ const OVERDUE_BUSINESS_MINUTES = 30, BIZ_START_MIN = 480, BIZ_END_MIN = 1080, LO
 const TERMINAL_CALL_STATUSES = new Set(['completed', 'busy', 'no-answer', 'failed', 'canceled']);
 const PRIORITY_RANK = Object.freeze({ urgent: 3, booked_needs_confirm: 2, standard: 1 });
 const PRIORITY_ACTION = Object.freeze({ urgent: 'Call back urgent caller', booked_needs_confirm: 'Confirm voice booking callback', standard: 'Call back voice caller' });
-const URGENT_RE = /\b(swarm|emergency|infest|biting|stung|wasps?|hornet|bed\s*bug|flea)\b/i;
+const URGENT_TERMS = 'swarm\\w*|emergenc\\w*|infest\\w*|bit(?:ing|ten|es?)|stung|stings?|stinging|wasps?|hornets?|bed[-\\s]?bugs?|fleas?';
+const URGENT_RE = new RegExp(`\\b(?:${URGENT_TERMS})\\b`, 'i');
+const NEGATED_URGENT_RE = new RegExp(`\\b(?:no|not|zero|none|without|prevent(?:ing|ion)?)\\s+(?:(?:a|an|the|active|current|live|ongoing|known|visible|reported|any|signs?\\s+of|evidence\\s+of)\\s+){0,3}(?:${URGENT_TERMS})\\b(?:\\s+(?:or|nor)\\s+(?:(?:a|an|the)\\s+)?(?:${URGENT_TERMS})\\b)*`, 'gi');
 const NEGATED_STOP_RE = /\b(?:don'?t|do not|never|not)\s+(?:(?:ever|really|actually|want(?:ed)?|wanna|wish(?:ed)?|liked?|intend(?:ed)?|plan(?:ned)?|meant?|need(?:ed)?|cared?|going|trying|tried|to)\s+){0,4}(?:stop|quit|cease|unsubscribe|remove|opt\s+(?:me|us)?\s*out)\b/gi;
 const STOP_HEAD_RE = /\b(?:don'?t|do not|stop|never|no more|no longer|quit|cease|remove|unsubscribe|opt(?:\s+(?:me|us))?\s*out|take\s+(?:me|us|[^,;.!?]{0,20}?)\s+off|leave\s+(?:me|us)\s+alone)\b/i;
 const PHONE_CH_RE = /\b(?:calls?|calling|phone(?!\s+number)|telephone|llam\w*)\b/i, OTHER_CH_RE = /\b(?:text\w*|sms|messag\w*|e-?mail\w*)\b/i;
@@ -46,8 +48,12 @@ function isCallbackEligible({ closeState, liveMeta = {}, fromPhone = null } = {}
   if (liveMeta.contact_restricted === true || liveMeta.callback_eligible !== true) return false;
   return ['callback_owed', 'no_action'].includes(closeState) && Boolean(normalizeCallbackPhone(fromPhone) || normalizeCallbackPhone(liveMeta.callback_phone));
 }
+function hasUrgentSummary(summary) {
+  const cleaned = String(summary || '').replace(NEGATED_URGENT_RE, ' ');
+  return URGENT_RE.test(cleaned);
+}
 function classifyCallbackPriority({ closeState, urgent = false, bookedNeedsConfirm = false, summary = '' } = {}) {
-  if (urgent === true || URGENT_RE.test(String(summary || ''))) return { priority: 'urgent', rank: PRIORITY_RANK.urgent };
+  if (urgent === true || hasUrgentSummary(summary)) return { priority: 'urgent', rank: PRIORITY_RANK.urgent };
   if (bookedNeedsConfirm === true || closeState === 'booked') return { priority: 'booked_needs_confirm', rank: PRIORITY_RANK.booked_needs_confirm };
   return { priority: 'standard', rank: PRIORITY_RANK.standard };
 }

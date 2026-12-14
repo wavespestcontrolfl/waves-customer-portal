@@ -66,6 +66,12 @@ describe('realtime-v2-callbacks & canonical 30-business-minute SLA handoff', () 
 
   test('carries customer_id into new_lead bell, respects callback-cards gate, and stamps suppressed test-customer bells', async () => {
     expect(classifyCallbackPriority({ summary: 'Wasp swarm inside eaves' })).toEqual({ priority: 'urgent', rank: 3 });
+    for (const urgentSummary of ['Termite swarmers in kitchen', 'Active infestation under sink', 'Hornets nesting by garage', 'Bed-bugs in guest bedroom', 'Fleas biting our dog', 'Caller stung on porch', 'No ants but wasps inside', 'Caller cannot enter without getting stung', 'No relief from wasps', 'No fleas, wasps are nesting by the door', 'No fleas, and wasps are nesting by the door', 'Caller cannot avoid wasps at the entrance']) {
+      expect([urgentSummary, classifyCallbackPriority({ summary: urgentSummary }).priority]).toEqual([urgentSummary, 'urgent']);
+    }
+    for (const routineSummary of ['No active infestation, routine WDO inspection', 'No signs of an infestation', 'Wants to prevent swarmers before spring', 'No bed bugs or fleas, just requesting a quote', 'Quarterly pest quote']) {
+      expect([routineSummary, classifyCallbackPriority({ summary: routineSummary }).priority]).toEqual([routineSummary, 'standard']);
+    }
     expect(classifyCallbackPriority({ closeState: 'booked', bookedNeedsConfirm: true })).toEqual({ priority: 'booked_needs_confirm', rank: 2 });
 
     const { db, updates } = makeMockDb();
