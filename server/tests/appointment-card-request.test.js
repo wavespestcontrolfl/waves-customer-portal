@@ -325,6 +325,16 @@ describe('check 1 — policy exemption (before any capture machinery)', () => {
     const res = await requestCardForAppointment({ scheduledServiceId: 'svc-1' });
     expect(res.reason).toBe('autopay_already_active');
   });
+
+  test('open unresolved_billing_party triage hold blocks messaging AND saved-card auto-secure across all triggers', async () => {
+    mockTableHandlers.triage_items = {
+      select: () => [{ id: 'tri-1', call_log_id: 'call-1', payload: JSON.stringify({ scheduled_service_id: 'svc-1' }) }],
+    };
+    const res = await requestCardForAppointment({ scheduledServiceId: 'svc-1', trigger: 'outbound_review_confirm' });
+    expect(res.reason).toBe('unresolved_billing_party_hold');
+    expect(mockFindConsentedChargeableCard).not.toHaveBeenCalled();
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+  });
 });
 
 describe('check 2 — saved method auto-secures instead of texting', () => {

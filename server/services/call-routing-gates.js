@@ -1100,8 +1100,8 @@ function buildTriageItem({
     // one admin-only card with a one-tap accept of the open estimate as annual prepay.
     call_prepay_choice: 'billing_review',
     // A call booked a pest visit while the customer had an open estimate (call-phone-yes-accept.js,
-    // GATE_CALL_PHONE_YES_ACCEPT): one admin card, so the office accepts the estimate.
-    call_phone_yes: 'billing_review',
+    // GATE_CALL_PHONE_YES_ACCEPT), or named a distinct paying party without an active payer_id.
+    call_phone_yes: 'billing_review', unresolved_billing_party: 'billing_review',
   };
 
   const synopsis = extraction?.meta?.call_summary || null;

@@ -299,15 +299,24 @@ async function planInviteApplies(visitId, request = null) {
 // payer); the autopay-active check fails toward REQUIRING the card (a
 // wrongly sent link is recoverable, a wrongly skipped one loses the
 // protection) — both directions copied from recurring-card-on-file.
-async function resolveExemption({ customerId, scheduledServiceId }) {
+async function resolveVisitPayerOrHold({ database = db, customerId, scheduledServiceId, visit = null }) {
+  const resolved = await require('./payer').resolveForInvoice({
+    database,
+    customerId: String(customerId),
+    scheduledServiceId: String(scheduledServiceId),
+    throwOnError: true,
+  });
+  if (resolved?.payerId) return { payerId: resolved.payerId, billingHold: null };
+  const billingHold = await require('./call-billing-payer-guard')
+    .checkOpenUnresolvedBillingPartyHold(database, visit || { id: scheduledServiceId }, logger, { throwOnError: true });
+  return { payerId: null, billingHold };
+}
+
+async function resolveExemption({ customerId, scheduledServiceId, visit = null }) {
   try {
-    const PayerService = require('./payer');
-    const resolved = await PayerService.resolveForInvoice({
-      customerId: String(customerId),
-      scheduledServiceId: String(scheduledServiceId),
-      throwOnError: true,
-    });
-    if (resolved?.payerId) return { exempt: true, reason: 'payer_billed' };
+    const resolved = await resolveVisitPayerOrHold({ customerId, scheduledServiceId, visit });
+    if (resolved.payerId) return { exempt: true, reason: 'payer_billed' };
+    if (resolved.billingHold) return { exempt: true, reason: resolved.billingHold };
   } catch (err) {
     logger.warn(`[appt-card-request] payer check failed — exempting (never risk the wrong party): ${err.message}`);
     return { exempt: true, reason: 'payer_check_uncertain' };
@@ -641,7 +650,7 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
 
     const visit = await db('scheduled_services')
       .where({ id: scheduledServiceId })
-      .first('id', 'customer_id', 'status', 'scheduled_date', 'window_display', 'service_type', 'service_id', 'card_link_sent_at', 'estimated_price', 'is_recurring', 'recurring_parent_id', 'recurring_pattern');
+      .first('id', 'customer_id', 'status', 'scheduled_date', 'window_display', 'service_type', 'service_id', 'source_call_log_id', 'card_link_sent_at', 'estimated_price', 'is_recurring', 'recurring_parent_id', 'recurring_pattern');
     if (!visit) return skip('visit_not_found');
     if (!visit.customer_id) return skip('no_customer');
     const closedReason = visitCardLinkClosedReason(visit);
@@ -667,8 +676,8 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
     const templateActive = !!(await renderTemplate({ first_name: 'x', service_type: 'x', date_line: '', secure_link: 'x', cancel_fee_line: '' }));
     if (!templateActive) return skip('template_inactive');
 
-    // 1. Policy exemption.
-    const exemption = await resolveExemption({ customerId: visit.customer_id, scheduledServiceId: visit.id });
+    // 1. Policy exemption (includes durable unresolved third-party billing hold).
+    const exemption = await resolveExemption({ customerId: visit.customer_id, scheduledServiceId: visit.id, visit });
     if (exemption.exempt) return skip(exemption.reason);
 
     // 2. Chargeable saved method → skip + auto-secure. Lookup failure keeps
@@ -1933,14 +1942,12 @@ async function secureVisitStillNeedsCard(request, { database = db } = {}) {
     return { ok: false, code: 'no_longer_needed' };
   }
   try {
-    const PayerService = require('./payer');
-    const resolved = await PayerService.resolveForInvoice({
+    const resolved = await resolveVisitPayerOrHold({
       database,
       customerId: String(request.customer_id),
       scheduledServiceId: String(request.scheduled_service_id),
-      throwOnError: true,
     });
-    if (resolved?.payerId) return { ok: false, code: 'no_longer_needed' };
+    if (resolved.payerId || resolved.billingHold) return { ok: false, code: 'no_longer_needed' };
   } catch (err) {
     logger.warn(`[appt-card-request] payer re-check failed — refusing for request ${request.id}: ${err.message}`);
     return { ok: false, code: 'completion_failed' };
@@ -2416,13 +2423,11 @@ async function loadSecureCardPageData(token, { consentTextVersion = null } = {})
   // enter a card that completion will refuse. Lookup failure renders the
   // form (completion's own re-check is the enforcement point).
   try {
-    const PayerService = require('./payer');
-    const resolved = await PayerService.resolveForInvoice({
+    const resolved = await resolveVisitPayerOrHold({
       customerId: String(request.customer_id),
       scheduledServiceId: String(request.scheduled_service_id),
-      throwOnError: true,
     });
-    if (resolved?.payerId) return { state: 'closed', ...base };
+    if (resolved.payerId || resolved.billingHold) return { state: 'closed', ...base };
   } catch (err) {
     logger.warn(`[appt-card-request] page payer re-check failed — rendering the form (completion enforces): ${err.message}`);
   }
@@ -2782,13 +2787,12 @@ async function feeEligibleRequestForVisit(scheduledServiceId) {
   // again AT the claim boundary in chargeAppointmentNoShowFee (r8 P1) —
   // this early resolve also keeps the cancel preview honest.
   try {
-    const PayerService = require('./payer');
-    const resolved = await PayerService.resolveForInvoice({
+    const resolved = await resolveVisitPayerOrHold({
       customerId: String(request.customer_id),
       scheduledServiceId: String(scheduledServiceId),
-      throwOnError: true,
     });
-    if (resolved?.payerId) return { request: null, reason: 'payer_billed' };
+    if (resolved.payerId) return { request: null, reason: 'payer_billed' };
+    if (resolved.billingHold) return { request: null, reason: resolved.billingHold, unresolved: true };
   } catch (err) {
     logger.error(`[appt-card-request] payer re-check failed for visit ${scheduledServiceId} — fee rail fails closed: ${err.message}`);
     return { request: null, reason: 'payer_check_failed', unresolved: true };
@@ -3081,20 +3085,19 @@ async function chargeAppointmentNoShowFee({ scheduledServiceId, reason = 'no_sho
       }
       let resolvedPayer;
       try {
-        resolvedPayer = await require('./payer').resolveForInvoice({
+        resolvedPayer = await resolveVisitPayerOrHold({
           database: trx,
           customerId: String(request.customer_id),
           scheduledServiceId: String(scheduledServiceId),
-          throwOnError: true,
         });
       } catch (payerErr) {
         const e = new Error(`payer re-check failed: ${payerErr.message}`);
         e.apptFeeSkip = 'charge_review';
         throw e;
       }
-      if (resolvedPayer?.payerId) {
-        const e = new Error('payer assigned');
-        e.apptFeeSkip = 'payer_billed';
+      if (resolvedPayer.payerId || resolvedPayer.billingHold) {
+        const e = new Error(resolvedPayer.payerId ? 'payer assigned' : 'unresolved billing party hold');
+        e.apptFeeSkip = resolvedPayer.payerId ? 'payer_billed' : 'charge_review';
         throw e;
       }
       const pi = await StripeService.chargeSavedPaymentMethodOffSession({
@@ -3749,14 +3752,14 @@ async function chargeAppointmentCardForRecapCompletion({ scheduledServiceId, ser
     // present → the payer flows own the bill (office alert, no delivery
     // path here); lookup failure → fail closed, alert.
     try {
-      const boundaryPayer = await require('./payer').resolveForInvoice({
+      const boundaryPayer = await resolveVisitPayerOrHold({
         customerId: String(svc.customer_id),
         scheduledServiceId: String(scheduledServiceId),
-        throwOnError: true,
       });
-      if (boundaryPayer?.payerId) {
-        await alertRecapApptCardNeedsReview({ scheduledServiceId, customerId: svc.customer_id, reason: 'payer_billed' });
-        return { charged: false, reason: 'payer_billed' };
+      const blockReason = boundaryPayer.payerId ? 'payer_billed' : boundaryPayer.billingHold;
+      if (blockReason) {
+        await alertRecapApptCardNeedsReview({ scheduledServiceId, customerId: svc.customer_id, reason: blockReason });
+        return { charged: false, reason: blockReason };
       }
     } catch (payerRecheckErr) {
       logger.warn(`[appt-card-request] charge-boundary payer re-check failed for visit ${scheduledServiceId} — not charging: ${payerRecheckErr.message}`);
