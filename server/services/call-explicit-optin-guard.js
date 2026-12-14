@@ -138,6 +138,18 @@ async function markSafe(markOptinAsk, entry, state) {
   if (typeof markOptinAsk === 'function') await markOptinAsk(entry, state);
 }
 
+async function resolveExplicitDispatchStatus(out, db, { customerId, phoneKey, visitId }) {
+  const sent = typeof out === 'number' ? out : Number(out?.requested || 0);
+  if (sent > 0) return 'sent';
+  try {
+    const row = await db('recipient_optin')
+      .where({ customer_id: customerId, phone_key: phoneKey, visit_id: visitId })
+      .first('status', 'dispatched_at');
+    if (row?.status === 'pending' && !row.dispatched_at) return 'not_sent:deferred_send_window';
+  } catch { /* fall back to dispatch_failed */ }
+  return 'not_sent:dispatch_failed';
+}
+
 async function dispatchOneExplicitOptinAsk(opts) {
   const { entry, customerId, visitId, visitState, visitAddress, callSid, maskSid, safeErrorToken, db, logger, recipientOptin, markOptinAsk } = opts;
   const phoneKey = phoneKey10(entry?.phone);
@@ -168,7 +180,8 @@ async function dispatchOneExplicitOptinAsk(opts) {
     await markSafe(markOptinAsk, entry, 'dispatching');
     void recipientOptin.dispatchRecipientOptins(claims, custRow)
       .catch((err) => { logger.warn(`[call-proc] recipient opt-in dispatch failed for ${maskSid(callSid)}: ${safeErrTag(err, safeErrorToken)}`); return 0; })
-      .then((out) => markSafe(markOptinAsk, entry, (typeof out === 'number' ? out : Number(out?.requested || 0)) > 0 ? 'sent' : 'not_sent:dispatch_failed'));
+      .then((out) => resolveExplicitDispatchStatus(out, db, { customerId, phoneKey, visitId }))
+      .then((status) => markSafe(markOptinAsk, entry, status));
     return true;
   } catch (optErr) {
     logger.warn(`[call-proc] deferred explicit recipient opt-in claim failed for ${maskSid(callSid)}: ${safeErrTag(optErr, safeErrorToken)}`);
@@ -183,14 +196,31 @@ async function dispatchOneExplicitOptinAsk(opts) {
   }
 }
 
+async function markAllExplicitOptinAsks(pendingExplicitOptinAsks, markOptinAsk, state) {
+  for (const { entry } of (pendingExplicitOptinAsks || [])) {
+    await markSafe(markOptinAsk, entry, state);
+  }
+}
+
+async function markUnhandledExplicitOptinAsks(pendingExplicitOptinAsks, handled, markOptinAsk) {
+  if (handled || !pendingExplicitOptinAsks?.length) return;
+  await markAllExplicitOptinAsks(pendingExplicitOptinAsks, markOptinAsk, 'not_sent:no_booking');
+}
+
 async function dispatchPendingExplicitOptinAsks(opts) {
   const { svc, customerId, callSid, maskSid, safeErrorToken, db, logger, markOptinAsk } = opts;
   const pendingExplicitOptinAsks = opts.pendingExplicitOptinAsks || [];
   const recipientOptin = opts.recipientOptin || require('./recipient-optin');
-  if (!pendingExplicitOptinAsks.length || !svc?.id || !customerId) return { dispatched: 0, state: 'skipped' };
-  if (opts.disputeHeldReuse || opts.houseNumberDisputed === true) return { dispatched: 0, state: 'dispute_held' };
+  if (!pendingExplicitOptinAsks.length || !svc?.id || !customerId) return { dispatched: 0, state: 'skipped', handled: false };
+  if (opts.disputeHeldReuse || opts.houseNumberDisputed === true) {
+    await markAllExplicitOptinAsks(pendingExplicitOptinAsks, markOptinAsk, 'not_sent:dispute_held');
+    return { dispatched: 0, state: 'dispute_held', handled: true };
+  }
   const visitState = await recipientOptin.visitAskState(svc.id, customerId).then((r) => r.state).catch(() => 'unknown');
-  if (visitState === 'dead') return { dispatched: 0, state: 'dead' };
+  if (visitState === 'dead') {
+    await markAllExplicitOptinAsks(pendingExplicitOptinAsks, markOptinAsk, 'not_sent:visit_dead');
+    return { dispatched: 0, state: 'dead', handled: true };
+  }
   const visitAddress = [svc.service_address_line1, svc.service_address_city].filter(Boolean).join(', ');
   let dispatched = 0;
   for (const { entry } of pendingExplicitOptinAsks) {
@@ -198,7 +228,7 @@ async function dispatchPendingExplicitOptinAsks(opts) {
       dispatched += 1;
     }
   }
-  return { dispatched, state: visitState };
+  return { dispatched, state: visitState, handled: true };
 }
 
 module.exports = {
@@ -210,4 +240,5 @@ module.exports = {
   persistSecondaryWithExplicitOptinHold,
   queueExplicitOptinAsk,
   dispatchPendingExplicitOptinAsks,
+  markUnhandledExplicitOptinAsks,
 };

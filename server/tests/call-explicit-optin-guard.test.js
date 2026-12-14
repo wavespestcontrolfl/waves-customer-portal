@@ -6,6 +6,7 @@ const {
   persistSecondaryWithExplicitOptinHold,
   queueExplicitOptinAsk,
   dispatchPendingExplicitOptinAsks,
+  markUnhandledExplicitOptinAsks,
 } = require('../services/call-explicit-optin-guard');
 
 describe('persistSecondaryWithExplicitOptinHold + dispatchPendingExplicitOptinAsks (Dec 14 stray opt-in live miss)', () => {
@@ -80,7 +81,7 @@ describe('persistSecondaryWithExplicitOptinHold + dispatchPendingExplicitOptinAs
       customerId: 'c1', callSid: 'CA123', maskSid: (s) => s, db, logger,
       recipientOptin: { visitAskState: jest.fn(async () => ({ state: 'dead' })), claimRecipientOptins, dispatchRecipientOptins },
     });
-    expect(deadRes).toEqual({ dispatched: 0, state: 'dead' });
+    expect(deadRes).toEqual({ dispatched: 0, state: 'dead', handled: true });
     expect(claimRecipientOptins).not.toHaveBeenCalled();
 
     for (const state of ['wait', 'unknown']) {
@@ -91,7 +92,7 @@ describe('persistSecondaryWithExplicitOptinHold + dispatchPendingExplicitOptinAs
         customerId: 'c1', callSid: 'CA123', maskSid: (s) => s, db, logger,
         recipientOptin: { visitAskState: jest.fn(async () => ({ state })), claimRecipientOptins, dispatchRecipientOptins },
       });
-      expect(res).toEqual({ dispatched: 0, state });
+      expect(res).toEqual({ dispatched: 0, state, handled: true });
       expect(claimRecipientOptins).toHaveBeenCalledWith(expect.objectContaining({
         visitId: 'v1',
         requestedBy: EXPLICIT_OPTIN_NO_DEMOTE_SOURCE,
@@ -115,7 +116,7 @@ describe('persistSecondaryWithExplicitOptinHold + dispatchPendingExplicitOptinAs
       customerId: 'c1', callSid: 'CA123', maskSid: (s) => s, db, logger,
       recipientOptin: { visitAskState: jest.fn(async () => ({ state: 'live' })), claimRecipientOptins, dispatchRecipientOptins },
     });
-    expect(res).toEqual({ dispatched: 1, state: 'live' });
+    expect(res).toEqual({ dispatched: 1, state: 'live', handled: true });
     expect(claimRecipientOptins).toHaveBeenCalledWith(expect.objectContaining({
       customer: custRow, priorPhones: ['+15550166666', null], propertyAddress: '200 Visit Rd, Sarasota',
       visitId: 'v1', requestedBy: EXPLICIT_OPTIN_NO_DEMOTE_SOURCE,
@@ -136,7 +137,7 @@ describe('persistSecondaryWithExplicitOptinHold + dispatchPendingExplicitOptinAs
         dispatchRecipientOptins: jest.fn(),
       },
     });
-    expect(res).toEqual({ dispatched: 0, state: 'live' });
+    expect(res).toEqual({ dispatched: 0, state: 'live', handled: true });
     expect(upserts).toHaveLength(1);
     expect(upserts[0]).toMatchObject({ phone_key: '5550177777', status: 'pending', visit_id: 'v1', requested_by: EXPLICIT_OPTIN_NO_DEMOTE_SOURCE });
     expect(REBINDABLE_PENDING_SQL).toContain('recipient_optin.dispatched_at IS NULL');
@@ -244,5 +245,58 @@ describe('queueExplicitOptinAsk (pre-booking durable hold without sending SMS)',
     })).rejects.toMatchObject({ abortProcessing: true });
     expect(errInserts).toHaveLength(1);
     expect(logger.warn.mock.calls.map((c) => c[0]).join(' ')).not.toContain('5550177777');
+  });
+
+  test('marks quiet-hours deferral, dead/disputed visits, and explicit-only no-booking cards accurately', async () => {
+    const entry = { first_name: 'Listing', last_name: 'Agent', phone: '+15550177777' };
+    const marks = [];
+    const markOptinAsk = async (_e, status) => { marks.push(status); };
+
+    const quietDb = jest.fn((table) => {
+      if (table === 'customers') {
+        return { where: () => ({ first: async () => ({ id: 'c1', service_contact_phone: '+15550177777', address_line1: '100 Sample Ln', city: 'Sarasota' }) }) };
+      }
+      return { where: () => ({ first: async () => ({ status: 'pending', dispatched_at: null }) }) };
+    });
+    const resQuiet = await dispatchPendingExplicitOptinAsks({
+      pendingExplicitOptinAsks: [{ entry }],
+      svc: { id: 'svc-1', service_address_line1: '100 Sample Ln', service_address_city: 'Sarasota' },
+      customerId: 'c1', callSid: 'CA1', maskSid: (s) => s, db: quietDb, logger: { warn: jest.fn(), error: jest.fn() }, markOptinAsk,
+      recipientOptin: {
+        visitAskState: async () => ({ state: 'live' }),
+        claimRecipientOptins: async () => [{ key: '5550177777', customerId: 'c1', visitId: 'svc-1' }],
+        dispatchRecipientOptins: async () => 0,
+      },
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(resQuiet.handled).toBe(true);
+    expect(marks).toEqual(['dispatching', 'not_sent:deferred_send_window']);
+
+    marks.length = 0;
+    const resDisputed = await dispatchPendingExplicitOptinAsks({
+      pendingExplicitOptinAsks: [{ entry }],
+      svc: { id: 'svc-1' }, disputeHeldReuse: true,
+      customerId: 'c1', callSid: 'CA1', maskSid: (s) => s, db: quietDb, logger: { warn: jest.fn() }, markOptinAsk,
+      recipientOptin: { visitAskState: async () => ({ state: 'live' }) },
+    });
+    expect(resDisputed).toEqual({ dispatched: 0, state: 'dispute_held', handled: true });
+    expect(marks).toEqual(['not_sent:dispute_held']);
+
+    marks.length = 0;
+    const resDead = await dispatchPendingExplicitOptinAsks({
+      pendingExplicitOptinAsks: [{ entry }],
+      svc: { id: 'svc-1' },
+      customerId: 'c1', callSid: 'CA1', maskSid: (s) => s, db: quietDb, logger: { warn: jest.fn() }, markOptinAsk,
+      recipientOptin: { visitAskState: async () => ({ state: 'dead' }) },
+    });
+    expect(resDead).toEqual({ dispatched: 0, state: 'dead', handled: true });
+    expect(marks).toEqual(['not_sent:visit_dead']);
+
+    marks.length = 0;
+    await markUnhandledExplicitOptinAsks([{ entry }], false, markOptinAsk);
+    expect(marks).toEqual(['not_sent:no_booking']);
+    marks.length = 0;
+    await markUnhandledExplicitOptinAsks([{ entry }], true, markOptinAsk);
+    expect(marks).toEqual([]);
   });
 });

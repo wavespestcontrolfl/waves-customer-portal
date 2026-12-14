@@ -38,6 +38,7 @@ const {
   persistSecondaryWithExplicitOptinHold,
   queueExplicitOptinAsk,
   dispatchPendingExplicitOptinAsks,
+  markUnhandledExplicitOptinAsks,
 } = require('./call-explicit-optin-guard');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
 const { callStartedAt, callEndedAt, callDurationSeconds } = require('../utils/call-timeline');
@@ -17934,6 +17935,7 @@ const CallRecordingProcessor = {
         .map((c) => ten(c.phone)).filter(Boolean));
     })();
     let onSiteAsksHandled = false;
+    let explicitOptinHandled = false;
     // Review-card breadcrumb (secondary_contact_captured payload.optin_ask) for
     // the card's own contact: awaiting_booking | dispatching | sent |
     // not_sent:<reason>.
@@ -23700,8 +23702,8 @@ const CallRecordingProcessor = {
                       status: db.raw("CASE WHEN recipient_optin.status IN ('ask_failed', 'pending') THEN 'pending' ELSE recipient_optin.status END"),
                       // Reset requested_by when rebinding an ask_failed or undispatched pending row to an on-site visit.
                       requested_by: db.raw(`CASE WHEN ${REBINDABLE_PENDING_SQL} THEN 'call_pipeline' ELSE recipient_optin.requested_by END`),
-                      // A pending ask mid-dispatch (live lease) keeps its visit.
-                      visit_id: db.raw("CASE WHEN recipient_optin.status = 'ask_failed' OR (recipient_optin.status = 'pending' AND (recipient_optin.dispatch_lease_at IS NULL OR recipient_optin.dispatch_lease_at < now() - interval '10 minutes')) THEN EXCLUDED.visit_id ELSE recipient_optin.visit_id END"),
+                      // Keep an already-dispatched or mid-dispatch ask bound to its original visit.
+                      visit_id: db.raw(`CASE WHEN ${REBINDABLE_PENDING_SQL} THEN EXCLUDED.visit_id ELSE recipient_optin.visit_id END`),
                       // Only a FAILED ask restarts as undispatched; a pending ask
                       // that already went out keeps its marker (never re-sent).
                       dispatched_at: db.raw("CASE WHEN recipient_optin.status = 'ask_failed' THEN NULL ELSE recipient_optin.dispatched_at END"),
@@ -23718,9 +23720,10 @@ const CallRecordingProcessor = {
                   }
                 }
               }
-              await dispatchPendingExplicitOptinAsks({
+              const explicitDispatch = await dispatchPendingExplicitOptinAsks({
                 pendingExplicitOptinAsks, svc, disputeHeldReuse, houseNumberDisputed, customerId, callSid, maskSid, safeErrorToken, db, logger, markOptinAsk,
               });
+              if (explicitDispatch.handled) explicitOptinHandled = true;
               // GATE_CALL_GIVEN_VISIT_TEXTS (owner 2026-11-24, "yes, visit only"): a person the caller named for
               // THIS visit ("my husband Bob will be home, text him too") is recorded on the visit's own row
               // (visit_text_recipients). That row, not the account's slots or consent stamp, is what lets the
@@ -26236,8 +26239,8 @@ const CallRecordingProcessor = {
     // On-site asks that never reached a landed, active visit: nothing was sent.
     if (pendingOnSiteAsks.length && !onSiteAsksHandled) {
       for (const { entry } of pendingOnSiteAsks) await markOptinAsk(entry, 'not_sent:no_booking');
-      for (const { entry } of pendingExplicitOptinAsks) await markOptinAsk(entry, 'not_sent:no_booking');
     }
+    await markUnhandledExplicitOptinAsks(pendingExplicitOptinAsks, explicitOptinHandled, markOptinAsk);
 
     await recordPreCommitSanityCourt(db, {
       call, procToken, extracted, v2Result, appointmentResult, customerId, knownCaller, bookableCallServices, v2ThirdPartyCallNature,
