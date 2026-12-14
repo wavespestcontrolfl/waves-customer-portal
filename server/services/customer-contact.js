@@ -506,6 +506,11 @@ function loginAttestedPhoneKeys(customer = {}) {
   return new Set((Array.isArray(keys) ? keys : []).map((k) => phoneKeyOf(k)).filter(Boolean));
 }
 
+function noLoginSlotPhoneKeys(customer = {}) {
+  const keys = parsedServicePrefs(customer).no_login_slot_phone_keys;
+  return new Set((Array.isArray(keys) ? keys : []).map((k) => phoneKeyOf(k)).filter(Boolean));
+}
+
 // The service_preferences value a holder's portal contacts save writes, from
 // the LOCKED row and the phones that save leaves stored. `attested` is true
 // only when the signed-in holder confirmed the consent statement on this save
@@ -546,6 +551,7 @@ function contactSlotMayLogIn(customer, phoneKey) {
   const key = phoneKeyOf(phoneKey);
   if (!customer || !key) return false;
   if (!customer.service_contacts_consent_at || unconsentedSlotPhoneKeys(customer).has(key)) return false;
+  if (noLoginSlotPhoneKeys(customer).has(key) && !loginAttestedPhoneKeys(customer).has(key)) return false;
   if (!require('../config/feature-gates').contactLoginHolderOnlyLive()) return true;
   return loginAttestedPhoneKeys(customer).has(key);
 }
@@ -601,6 +607,7 @@ module.exports = {
   contactSlotMayLogIn,
   loginAttestedPrefs,
   loginAttestedPhoneKeys,
+  noLoginSlotPhoneKeys,
   unconsentedSlotPhoneKeys,
   pruneRemovedUnconsentedSlotKeys,
   findServiceContactSlotByPhoneKey,

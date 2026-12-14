@@ -24,6 +24,8 @@ const {
   effectiveSecondarySmsConsent,
 } = require('../services/call-realtor-buyer');
 const { canAutoRoute, deriveCallReviewBridge } = require('../services/call-triage-flags');
+const { contactSlotMayLogIn } = require('../services/customer-contact');
+const { withServerOwnedPrefs } = require('../utils/service-preferences-server-keys');
 
 const AV_CLEAN = {
   status: 'validated_accept',
@@ -88,7 +90,7 @@ function makeRodentExtraction(overrides = {}) {
   };
 }
 
-function makeConflictDb({ buyerRows = [], ownerCandidates = [], linkedCustomer = null, existingVisit = null, triageInserts = [] } = {}) {
+function makeConflictDb({ buyerRows = [], ownerCandidates = [], propOwnerCandidates = [], linkedCustomer = null, existingVisit = null, triageInserts = [] } = {}) {
   const db = jest.fn((table) => {
     if (table === 'customers') {
       return {
@@ -109,6 +111,23 @@ function makeConflictDb({ buyerRows = [], ownerCandidates = [], linkedCustomer =
           }
           return { first: async () => linkedCustomer };
         },
+      };
+    }
+    if (table === 'customer_properties as cp') {
+      return {
+        join: () => ({
+          where: () => ({
+            where: () => ({
+              whereNull: () => ({
+                where: () => ({
+                  whereRaw: () => ({
+                    limit: () => ({ select: async () => propOwnerCandidates }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
       };
     }
     if (table === 'scheduled_services') {
@@ -295,6 +314,69 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
       buyerCustomerId: 'seller-1', address: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
     });
     expect(selfCheck).toEqual({ conflict: false, conflictCustomerIds: [] });
+
+    // Missing street/house number fails CLOSED so unchecked properties cannot auto-promote.
+    expect(await findConflictingPropertyOwner(db, { address: { address_line1: '' } }))
+      .toEqual({ conflict: true, conflictCustomerIds: [], reason: 'missing_property_address' });
+    expect(await findConflictingPropertyOwner(db, { address: { address_line1: 'Sample Lane' } }))
+      .toEqual({ conflict: true, conflictCustomerIds: [], reason: 'missing_property_address' });
+
+    // Secondary property in customer_properties owned by another active customer also blocks promotion.
+    const { db: propConflictDb, triageInserts: propCards } = makeConflictDb({
+      propOwnerCandidates: [{ id: 'landlord-2', address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' }],
+    });
+    const propRes = await resolveRealtorBuyerCustomerTarget({
+      db: propConflictDb, call: { id: 'call-prop-1' }, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111',
+      extracted: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
+    });
+    expect(propRes).toMatchObject({ promoted: false, conflict: true, reason: 'existing_property_owner_conflict', conflictCustomerIds: ['landlord-2'] });
+    expect(propCards).toHaveLength(1);
+  });
+
+  test('blocks unverified realtor promotion onto a pre-existing buyer account, while allowing same-call retry or already-consented caller slot', async () => {
+    const existingBuyer = {
+      id: 'buyer-existing-1', first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com',
+      service_contacts_consent_at: null,
+    };
+    const { db: blockDb, triageInserts: blockCards } = makeConflictDb({ buyerRows: [existingBuyer] });
+    const blocked = await resolveRealtorBuyerCustomerTarget({
+      db: blockDb, call: { id: 'call-stranger' }, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111',
+      extracted: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
+    });
+    expect(blocked).toMatchObject({ promoted: false, conflict: true, reason: 'existing_buyer_requires_review', conflictCustomerIds: ['buyer-existing-1'] });
+    expect(blockCards).toHaveLength(1);
+
+    // Same-call retry (call_log.metadata.created_customer_id matches) links cleanly.
+    const { db: retryDb } = makeConflictDb({ buyerRows: [existingBuyer] });
+    const retryRes = await resolveRealtorBuyerCustomerTarget({
+      db: retryDb, call: { id: 'call-1', metadata: { created_customer_id: 'buyer-existing-1' } },
+      v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111',
+      extracted: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
+    });
+    expect(retryRes).toMatchObject({ promoted: true, conflict: false, existingBuyerCustomer: existingBuyer });
+
+    // Repeat call from an already-consented service contact on the buyer account links cleanly.
+    const consentedBuyer = {
+      ...existingBuyer,
+      service_contact_phone: '+15550111111',
+      service_contacts_consent_at: '2026-12-14T12:00:00Z',
+      service_preferences: { no_login_slot_phone_keys: ['5550111111'] },
+    };
+    const { db: repeatDb } = makeConflictDb({ buyerRows: [consentedBuyer] });
+    const repeatRes = await resolveRealtorBuyerCustomerTarget({
+      db: repeatDb, call: { id: 'call-2' }, v2Extraction: makeRodentExtraction(), contactPhone: '+15550111111',
+      extracted: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
+    });
+    expect(repeatRes).toMatchObject({ promoted: true, conflict: false, existingBuyerCustomer: consentedBuyer });
+
+    // Third-party slot phone with no_login_slot_phone_keys CANNOT log in via contactSlotMayLogIn unless holder-attested.
+    expect(contactSlotMayLogIn(consentedBuyer, '5550111111')).toBe(false);
+    expect(contactSlotMayLogIn({
+      ...consentedBuyer,
+      service_preferences: { no_login_slot_phone_keys: ['5550111111'], login_attested_phone_keys: ['5550111111'] },
+    }, '5550111111')).toBe(true);
+    expect(withServerOwnedPrefs({ no_login_slot_phone_keys: ['5550111111'] }, { interior_spray: true }))
+      .toEqual({ interior_spray: true, no_login_slot_phone_keys: ['5550111111'] });
   });
 
   test('fails closed on ambiguous buyer phone or DB lookup error', async () => {
@@ -325,11 +407,17 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
   test('creates buyer customer with primary notify prefs, puts realtor in slot 1 and listing agent in slot 2, and handles repeat realtor & claimLost', async () => {
     const insertedCustomers = [];
     const prefUpdates = [];
+    const lockCalls = [];
     let callLogUpdateReturn = 1;
+    let underLockBuyerRows = [];
     const makeCreateDb = () => {
       const trx = jest.fn((table) => {
         if (table === 'customers') {
           return {
+            whereNull: () => ({ whereRaw: () => ({ select: async () => underLockBuyerRows }) }),
+            where: (w) => (w === 'active'
+              ? { whereNull: () => ({ where: () => ({ whereRaw: () => ({ limit: () => ({ select: async () => [] }) }) }) }) }
+              : { first: async () => null }),
             insert: (row) => {
               const created = { id: 'buyer-new-1', ...row };
               insertedCustomers.push(created);
@@ -337,10 +425,16 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
             },
           };
         }
+        if (table === 'customer_properties as cp') {
+          return { join: () => ({ where: () => ({ where: () => ({ whereNull: () => ({ where: () => ({ whereRaw: () => ({ limit: () => ({ select: async () => [] }) }) }) }) }) }) }) };
+        }
         if (table === 'call_log') return { where: () => ({ update: async () => callLogUpdateReturn }) };
         throw new Error(`unexpected trx table ${table}`);
       });
-      trx.raw = (sql) => sql;
+      trx.raw = (sql, bindings) => {
+        if (String(sql).includes('pg_advisory_xact_lock')) lockCalls.push({ sql, bindings });
+        return sql;
+      };
       const db = jest.fn((table) => {
         if (table === 'customers') {
           return {
@@ -350,10 +444,15 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
               : { first: async () => ({ id: 'realtor-existing-1', phone: '+15550111111' }) }),
           };
         }
+        if (table === 'customer_properties as cp') {
+          return { join: () => ({ where: () => ({ where: () => ({ whereNull: () => ({ where: () => ({ whereRaw: () => ({ limit: () => ({ select: async () => [] }) }) }) }) }) }) }) };
+        }
         if (table === 'scheduled_services') return { where: () => ({ whereNot: () => ({ first: async () => null }) }) };
         if (table === 'notification_prefs') return { where: (w) => ({ update: async (p) => { prefUpdates.push({ w, p }); return 1; } }) };
+        if (table === 'triage_items') return { insert: () => ({ onConflict: () => ({ ignore: async () => 1 }) }) };
         throw new Error(`unexpected table ${table}`);
       });
+      db.raw = (sql) => sql;
       db.transaction = async (fn) => fn(trx);
       return db;
     };
@@ -380,11 +479,22 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
 
     const res = await createOrLinkPromotedBuyerCustomer(baseOpts());
     expect(res).toMatchObject({ promoted: true, conflict: false, customerId: 'buyer-new-1', createdCustomerFromCall: true });
+    expect(lockCalls).toHaveLength(1);
+    expect(lockCalls[0].bindings).toEqual(['5550199999']);
     expect(insertedCustomers[0]).toMatchObject({ first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com' });
+    expect(JSON.parse(insertedCustomers[0].service_preferences)).toEqual({ no_login_slot_phone_keys: ['5550111111', '5550177777'] });
     expect(prefUpdates[0]).toMatchObject({ w: { customer_id: 'buyer-new-1' }, p: expect.objectContaining({ appointment_notify_primary: true, service_report_notify_primary: true }) });
     expect(res.secondaryContacts).toHaveLength(2);
     expect(res.secondaryContacts[0]).toMatchObject({ first_name: 'Sample', last_name: 'Realtor', phone: '+15550111111', caller_own_consent: true, is_billing_party: false });
     expect(res.secondaryContacts[1]).toMatchObject({ first_name: 'Listing', last_name: 'Agent', phone: '+15550177777' });
+
+    // Concurrent worker inserting the same buyer between lookup and lock prevents duplicate profile creation.
+    const insertCountBeforeRace = insertedCustomers.length;
+    underLockBuyerRows = [{ id: 'buyer-concurrent-1', first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com' }];
+    const raceRes = await createOrLinkPromotedBuyerCustomer(baseOpts());
+    expect(raceRes).toMatchObject({ promoted: false, conflict: true, reason: 'existing_buyer_requires_review', conflictCustomerIds: ['buyer-concurrent-1'] });
+    expect(insertedCustomers).toHaveLength(insertCountBeforeRace);
+    underLockBuyerRows = [];
 
     callLogUpdateReturn = 0;
     expect(await createOrLinkPromotedBuyerCustomer(baseOpts())).toEqual({ promoted: false, conflict: false, claimLost: true });
@@ -460,6 +570,7 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     const procSrc = fs.readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
     expect(procSrc).toContain('if (promotedBuyer.claimLost) return abandonToPeer(\'promoted buyer creation\');');
     expect(procSrc).toContain('projectBuyerContact(promotedBuyer, extracted, phone)');
+    expect(procSrc).toContain('phoneReuseStillValidOnLockedRow(lockedLead, { phone: customerPhone, ...sameCallEligibility })');
     expect(procSrc).toContain('email: customerExtracted.email,');
     expect(procSrc).toContain('buyerPromotedAsCustomer ? null : await resolveCallBillingPayer');
     expect(procSrc).toContain('confirmPromotedCallerServiceContactOptin(db,');

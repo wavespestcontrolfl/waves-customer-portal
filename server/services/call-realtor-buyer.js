@@ -181,22 +181,38 @@ function buildStatedAddress(address, street) {
   };
 }
 
+async function queryActiveOwnerCandidates(db, houseRe) {
+  const customers = await db('customers')
+    .where('active', true).whereNull('deleted_at')
+    .where(function filterActiveStage() { this.whereNull('pipeline_stage').orWhereNotIn('pipeline_stage', INACTIVE_PIPELINE_STAGES); })
+    .whereRaw('address_line1 ~ ?', [houseRe]).limit(500)
+    .select('id', 'first_name', 'last_name', 'phone', 'address_line1', 'address_line2', 'city', 'zip');
+  if ((customers || []).length >= 500) return { truncated: true, rows: [] };
+  const props = await db('customer_properties as cp')
+    .join('customers as c', 'c.id', 'cp.customer_id')
+    .where('cp.active', true).where('c.active', true).whereNull('c.deleted_at')
+    .where(function filterActivePropStage() { this.whereNull('c.pipeline_stage').orWhereNotIn('c.pipeline_stage', INACTIVE_PIPELINE_STAGES); })
+    .whereRaw('cp.address_line1 ~ ?', [houseRe]).limit(500)
+    .select('c.id', 'cp.address_line1', 'cp.address_line2', 'cp.city', 'cp.zip');
+  if ((props || []).length >= 500) return { truncated: true, rows: [] };
+  return { truncated: false, rows: [...(customers || []), ...(props || [])] };
+}
+
 async function findConflictingPropertyOwner(db, params) {
   const buyerCustomerId = params?.buyerCustomerId || null;
   const address = params?.address || null;
   const street = trimOrNull(address?.address_line1 || address?.street_line_1);
   const houseNum = extractLeadingHouseNumber(street);
-  if (!houseNum) return { conflict: false, conflictCustomerIds: [] };
+  if (!street || !houseNum) return { conflict: true, conflictCustomerIds: [], reason: 'missing_property_address' };
   const { statedAddressCorroborates } = require('./call-family-name-link');
-  const candidates = await db('customers')
-    .where('active', true).whereNull('deleted_at')
-    .where((qb) => qb.whereNull('pipeline_stage').orWhereNotIn('pipeline_stage', INACTIVE_PIPELINE_STAGES))
-    .whereRaw('address_line1 ~ ?', [`(^|[^0-9])${houseNum}([^0-9]|$)`]).limit(500)
-    .select('id', 'first_name', 'last_name', 'phone', 'address_line1', 'address_line2', 'city', 'zip');
-  if ((candidates || []).length >= 500) return { conflict: true, conflictCustomerIds: [], reason: 'owner_lookup_truncated' };
+  const { truncated, rows } = await queryActiveOwnerCandidates(db, `(^|[^0-9])${houseNum}([^0-9]|$)`);
+  if (truncated) return { conflict: true, conflictCustomerIds: [], reason: 'owner_lookup_truncated' };
   const stated = buildStatedAddress(address, street);
-  const conflicts = (candidates || []).filter((c) => (!buyerCustomerId || String(c.id) !== String(buyerCustomerId)) && statedAddressCorroborates(stated, c));
-  return { conflict: conflicts.length > 0, conflictCustomerIds: conflicts.map((c) => c.id) };
+  const conflictIds = [...new Set(
+    rows.filter((c) => (!buyerCustomerId || String(c.id) !== String(buyerCustomerId)) && statedAddressCorroborates(stated, c))
+      .map((c) => c.id),
+  )];
+  return { conflict: conflictIds.length > 0, conflictCustomerIds: conflictIds };
 }
 
 function resolveDistinctCallerEmail(extracted, v2Caller, buyerEmail) {
@@ -270,23 +286,67 @@ function existingBuyerMatchesCandidate(existing, candidate) {
   return !exEmail || exEmail === candidate.email;
 }
 
+function parseCallMetadata(call) {
+  if (!call?.metadata) return {};
+  if (typeof call.metadata === 'object') return call.metadata;
+  try { return JSON.parse(call.metadata); } catch { return {}; }
+}
+
+function callerIsConsentedSlotOnCustomer(customer, callerPhones) {
+  if (!customer?.service_contacts_consent_at || !callerPhones?.size) return false;
+  const { SERVICE_CONTACT_SLOTS, unconsentedSlotPhoneKeys } = require('./customer-contact');
+  const unconsented = unconsentedSlotPhoneKeys(customer);
+  return SERVICE_CONTACT_SLOTS.some((s) => {
+    const k = phoneKey10(customer[s.phone]);
+    return Boolean(k && callerPhones.has(k) && !unconsented.has(k));
+  });
+}
+
+function canLinkExistingBuyerCustomer(existing, opts) {
+  if (!existing) return true;
+  const callMeta = parseCallMetadata(opts.call);
+  if (callMeta.created_customer_id && String(callMeta.created_customer_id) === String(existing.id)) return true;
+  const callerPhones = buildCallerPhoneSet({
+    extraction: opts.v2Extraction, callerPhone: opts.contactPhone,
+    callerPhones: [opts.contactPhone, opts.extracted?.phone],
+  });
+  return callerIsConsentedSlotOnCustomer(existing, callerPhones);
+}
+
+async function checkExistingBuyerConflicts(opts, candidate, buyerMatches) {
+  if (buyerMatches.length > 1) return { reason: 'buyer_phone_ambiguous', conflictCustomerIds: [], fileCard: false };
+  const existing = buyerMatches[0] || null;
+  if (!existing) return null;
+  if (!existingBuyerMatchesCandidate(existing, candidate)) {
+    return { reason: 'buyer_phone_identity_conflict', conflictCustomerIds: [existing.id], fileCard: true };
+  }
+  if (!canLinkExistingBuyerCustomer(existing, opts)) {
+    return { reason: 'existing_buyer_requires_review', conflictCustomerIds: [existing.id], fileCard: true };
+  }
+  return null;
+}
+
 async function lookupAndVerifyBuyerTarget(opts, candidate) {
   const buyerMatches = await opts.db('customers').whereNull('deleted_at')
     .whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [candidate.phoneKey]).select('*');
-  if (buyerMatches.length > 1) return { promoted: false, conflict: true, reason: 'buyer_phone_ambiguous' };
-  const existingBuyerCustomer = buyerMatches[0] || null;
-  if (existingBuyerCustomer && !existingBuyerMatchesCandidate(existingBuyerCustomer, candidate)) {
-    await fileBuyerPropertyConflictCard(opts.db, {
-      call: opts.call, v2Extraction: opts.v2Extraction, conflictCustomerIds: [existingBuyerCustomer.id], buyerCandidate: candidate, logger: opts.logger,
-    });
-    return { promoted: false, conflict: true, reason: 'buyer_phone_identity_conflict', conflictCustomerIds: [existingBuyerCustomer.id] };
+  const buyerConflict = await checkExistingBuyerConflicts(opts, candidate, buyerMatches);
+  if (buyerConflict) {
+    if (buyerConflict.fileCard) {
+      await fileBuyerPropertyConflictCard(opts.db, {
+        call: opts.call, v2Extraction: opts.v2Extraction, conflictCustomerIds: buyerConflict.conflictCustomerIds, buyerCandidate: candidate, logger: opts.logger,
+      });
+    }
+    return { promoted: false, conflict: true, reason: buyerConflict.reason, ...(buyerConflict.conflictCustomerIds.length ? { conflictCustomerIds: buyerConflict.conflictCustomerIds } : {}) };
   }
+  const existingBuyerCustomer = buyerMatches[0] || null;
   if (!(await canReplacePrelinkedCustomer(opts.db, opts, existingBuyerCustomer))) return { promoted: false, conflict: false };
   const ownerCheck = await findConflictingPropertyOwner(opts.db, { buyerCustomerId: existingBuyerCustomer?.id || null, address: opts.extracted || {} });
   if (ownerCheck.conflict) {
-    await fileBuyerPropertyConflictCard(opts.db, {
-      call: opts.call, v2Extraction: opts.v2Extraction, conflictCustomerIds: ownerCheck.conflictCustomerIds, buyerCandidate: candidate, logger: opts.logger,
-    });
+    if (ownerCheck.reason !== 'missing_property_address') {
+      await fileBuyerPropertyConflictCard(opts.db, {
+        call: opts.call, v2Extraction: opts.v2Extraction, conflictCustomerIds: ownerCheck.conflictCustomerIds, buyerCandidate: candidate, logger: opts.logger,
+      });
+    }
     return { promoted: false, conflict: true, reason: ownerCheck.reason || 'existing_property_owner_conflict', conflictCustomerIds: ownerCheck.conflictCustomerIds };
   }
   const callerContact = buildCallerAsServiceContact({ call: opts.call, extracted: opts.extracted, v2Extraction: opts.v2Extraction, contactPhone: opts.contactPhone, buyerEmail: candidate.email });
@@ -347,27 +407,55 @@ function generateBuyerReferralCode() {
   return 'WAVES-' + Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
 }
 
-async function insertPromotedBuyerCustomer(opts, target) {
-  const { db, call, procToken, extracted, logger } = opts;
+async function verifyBuyerCreationUnderLock(trx, opts, buyer) {
+  await trx.raw("SELECT pg_advisory_xact_lock(hashtext('call-realtor-buyer-phone'), hashtext(?))", [buyer.phoneKey]);
+  const existingUnderLock = await trx('customers').whereNull('deleted_at')
+    .whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [buyer.phoneKey]).select('*');
+  const buyerConflict = await checkExistingBuyerConflicts(opts, buyer, existingUnderLock);
+  if (buyerConflict) return { outcome: 'conflict', ...buyerConflict };
+  if (existingUnderLock.length === 1) return { outcome: 'existing', existingBuyerCustomer: existingUnderLock[0] };
+  const ownerCheck = await findConflictingPropertyOwner(trx, { buyerCustomerId: null, address: opts.extracted || {} });
+  if (ownerCheck.conflict) {
+    return {
+      outcome: 'conflict', reason: ownerCheck.reason || 'existing_property_owner_conflict',
+      conflictCustomerIds: ownerCheck.conflictCustomerIds, fileCard: ownerCheck.reason !== 'missing_property_address',
+    };
+  }
+  return { outcome: 'insert' };
+}
+
+function buildPromotedBuyerInsertRow(opts, target, account) {
+  const { call, extracted } = opts;
   const { buyer } = target;
   const addr = parseBuyerAddressFields(extracted, opts.capitalizeName);
   const loc = opts.resolveLocation(addr.addrCity || '');
   const numberConfig = opts.twilioNumbers.findByNumber(call.to_phone);
   const leadSource = numberConfig ? opts.twilioNumbers.getLeadSourceFromNumber(call.to_phone) : { source: 'phone_call' };
-  let newCust;
+  const noLoginKeys = [...new Set((target.secondaryContacts || []).map((c) => phoneKey10(c?.phone)).filter(Boolean))];
+  return opts.applyContactNormalization({
+    account_id: account.accountId, is_primary_profile: !account.existingCustomer,
+    profile_label: account.existingCustomer ? 'Additional property' : 'Primary',
+    first_name: buyer.firstName, last_name: buyer.lastName, phone: buyer.phoneE164, email: buyer.email,
+    address_line1: addr.addrLine, address_line2: addr.addrLine2, city: addr.addrCity, state: addr.addrState, zip: addr.addrZip,
+    ...(noLoginKeys.length ? { service_preferences: JSON.stringify({ no_login_slot_phone_keys: noLoginKeys }) } : {}),
+    referral_code: generateBuyerReferralCode(), lead_source: leadSource.source || 'phone_call',
+    lead_source_detail: leadSource.detail || numberConfig?.domain || 'inbound call',
+    pipeline_stage: 'new_lead', pipeline_stage_changed_at: new Date(), nearest_location_id: loc.id,
+  });
+}
+
+async function insertPromotedBuyerCustomer(opts, target) {
+  const { db, call, procToken, logger } = opts;
+  const { buyer } = target;
+  let newCust = null;
+  let lockResult = null;
   await db.transaction(async (trx) => {
+    lockResult = await verifyBuyerCreationUnderLock(trx, opts, buyer);
+    if (lockResult.outcome !== 'insert') return;
     const account = await require('../routes/admin-customers').ensureCustomerAccount(trx, {
       firstName: buyer.firstName, lastName: buyer.lastName, phone: buyer.phoneE164, email: buyer.email,
     });
-    [newCust] = await trx('customers').insert(opts.applyContactNormalization({
-      account_id: account.accountId, is_primary_profile: !account.existingCustomer,
-      profile_label: account.existingCustomer ? 'Additional property' : 'Primary',
-      first_name: buyer.firstName, last_name: buyer.lastName, phone: buyer.phoneE164, email: buyer.email,
-      address_line1: addr.addrLine, address_line2: addr.addrLine2, city: addr.addrCity, state: addr.addrState, zip: addr.addrZip,
-      referral_code: generateBuyerReferralCode(), lead_source: leadSource.source || 'phone_call',
-      lead_source_detail: leadSource.detail || numberConfig?.domain || 'inbound call',
-      pipeline_stage: 'new_lead', pipeline_stage_changed_at: new Date(), nearest_location_id: loc.id,
-    })).returning('*');
+    [newCust] = await trx('customers').insert(buildPromotedBuyerInsertRow(opts, target, account)).returning('*');
     const linked = await trx('call_log').where({ id: call.id, processing_token: procToken }).update({
       customer_id: newCust.id,
       metadata: trx.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{created_customer_id}', ?::jsonb, true)", [JSON.stringify(String(newCust.id))]),
@@ -375,6 +463,15 @@ async function insertPromotedBuyerCustomer(opts, target) {
     });
     if (!linked) throw Object.assign(new Error('processing claim lost during promoted buyer creation — rolled back'), { claimLost: true });
   });
+  if (lockResult?.outcome === 'conflict') {
+    if (lockResult.fileCard) {
+      await fileBuyerPropertyConflictCard(db, {
+        call, v2Extraction: opts.v2Extraction, conflictCustomerIds: lockResult.conflictCustomerIds, buyerCandidate: buyer, logger,
+      });
+    }
+    return lockResult;
+  }
+  if (lockResult?.outcome === 'existing') return lockResult;
   await require('./customer-default-rows').createDefaultCustomerRows(db, newCust.id)
     .catch((e) => logger.warn(`[call-proc] buyer default rows create failed for ${newCust.id}: ${e.code || e.name || 'db_error'}`));
   await ensureBuyerPrimaryNotifyPrefs(db, newCust.id, logger);
@@ -382,7 +479,7 @@ async function insertPromotedBuyerCustomer(opts, target) {
   if (require('../config/feature-gates').callLeadLazyStripeLive?.() !== true) {
     await require('./stripe').ensureStripeCustomer(newCust.id).catch((e) => logger.warn(`[call-proc] Stripe customer create failed for ${newCust.id}: ${e.code || e.name || 'error'}`));
   }
-  return newCust;
+  return { outcome: 'created', customer: newCust };
 }
 
 async function linkExistingPromotedBuyer(opts, target) {
@@ -401,10 +498,15 @@ async function linkExistingPromotedBuyer(opts, target) {
 
 async function createOrLinkPromotedBuyerCustomer(opts) {
   const target = await resolveRealtorBuyerCustomerTarget(opts);
-  if (!target.promoted) return { promoted: false, conflict: Boolean(target.conflict), reason: target.reason || null };
+  if (!target.promoted) return { promoted: false, conflict: Boolean(target.conflict), reason: target.reason || null, ...(target.conflictCustomerIds ? { conflictCustomerIds: target.conflictCustomerIds } : {}) };
   if (target.existingBuyerCustomer) return linkExistingPromotedBuyer(opts, target);
   try {
-    const newCust = await insertPromotedBuyerCustomer(opts, target);
+    const result = await insertPromotedBuyerCustomer(opts, target);
+    if (result.outcome === 'conflict') {
+      return { promoted: false, conflict: true, reason: result.reason, ...(result.conflictCustomerIds?.length ? { conflictCustomerIds: result.conflictCustomerIds } : {}) };
+    }
+    if (result.outcome === 'existing') return linkExistingPromotedBuyer(opts, { ...target, existingBuyerCustomer: result.existingBuyerCustomer });
+    const newCust = result.customer;
     if (opts.logger) opts.logger.info(`[call-proc] Created buyer customer ${newCust.id} from realtor/lender call`);
     return { promoted: true, conflict: false, customerId: newCust.id, createdCustomerFromCall: true, ...target };
   } catch (err) {

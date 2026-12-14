@@ -18631,7 +18631,7 @@ const CallRecordingProcessor = {
 
         if (existingLead) {
           leadId = existingLead.id;
-          logger.info(`[call-proc] Found existing lead ${leadId} for ${maskPhone(phone)}`);
+          logger.info(`[call-proc] Found existing lead ${leadId} for ${maskPhone(customerPhone)}`);
         } else {
           const [newLead] = await db('leads').insert({
             lead_source_id: leadSourceId,
@@ -19073,7 +19073,7 @@ const CallRecordingProcessor = {
               // reconciliation below.
               enrichmentWrite = applySameCallLeadEligibility(enrichmentWrite, sameCallWriteEligibility);
             }
-            if (!phone && existingLead && !sameCallLeadReuse) {
+            if (!customerPhone && existingLead && !sameCallLeadReuse) {
               // Email-matched REUSE revalidation (phone-less caller): weak
               // identity, so the write repeats the FULL lookup eligibility —
               // email + not-deleted + status/conversion + name corroboration
@@ -19095,7 +19095,7 @@ const CallRecordingProcessor = {
               if (!customerId) enrichmentWrite = enrichmentWrite.whereNull('customer_id');
               enrichmentWrite = enrichmentWrite
                 .whereNull('deleted_at')
-                .whereRaw('LOWER(TRIM(email)) = ?', [String(extracted.email || '').trim().toLowerCase()]);
+                .whereRaw('LOWER(TRIM(email)) = ?', [String(customerExtracted.email || '').trim().toLowerCase()]);
               if (workableUnnamedLead) {
                 enrichmentWrite = enrichmentWrite
                   .whereNotIn('status', TERMINAL_LEAD_STATUSES)
@@ -19105,9 +19105,9 @@ const CallRecordingProcessor = {
               // matching, so the equality predicate is well-defined here.
               enrichmentWrite = enrichmentWrite.whereRaw(
                 'LOWER(TRIM(first_name)) = ?',
-                [String(extracted.first_name || '').trim().toLowerCase()],
+                [String(customerExtracted.first_name || '').trim().toLowerCase()],
               );
-              const statedLastLc = String(extracted.last_name || '').trim().toLowerCase();
+              const statedLastLc = String(customerExtracted.last_name || '').trim().toLowerCase();
               if (statedLastLc) {
                 enrichmentWrite = enrichmentWrite.whereRaw(
                   "(last_name IS NULL OR TRIM(last_name) = '' OR LOWER(TRIM(last_name)) = ?)",
@@ -19241,7 +19241,7 @@ const CallRecordingProcessor = {
                 // write repeats it) and the email arm's write enforces its
                 // full predicate set in SQL already.
                 if (existingLeadVia === 'phone') {
-                  const lockBaseValid = phoneReuseStillValidOnLockedRow(lockedLead, { phone, ...sameCallEligibility });
+                  const lockBaseValid = phoneReuseStillValidOnLockedRow(lockedLead, { phone: customerPhone, ...sameCallEligibility });
                   if (!lockBaseValid) {
                     phoneReuseRevokedUnderLock = true;
                     return 0;
@@ -19253,10 +19253,10 @@ const CallRecordingProcessor = {
                   // (GH codex P1 on #3627); route to the recovery mint
                   // below instead, analogous to the email claim race.
                   if (!phoneReuseStillValidOnLockedRow(lockedLead, {
-                    phone,
+                    phone: customerPhone,
                     ...sameCallEligibility,
-                    firstName: extracted.first_name || null,
-                    lastName: extracted.last_name || null,
+                    firstName: customerExtracted.first_name || null,
+                    lastName: customerExtracted.last_name || null,
                   })) {
                     phoneNameConflictUnderLock = true;
                     return 0;
@@ -19466,12 +19466,12 @@ const CallRecordingProcessor = {
                         String(leadId), JSON.stringify(written), JSON.stringify(written),
                         String(leadId), nextSeq, nextSeq,
                         JSON.stringify(deriveStampLinkAuthority({
-                          phone,
+                          phone: customerPhone,
                           existingLeadVia,
                           priorStampedLeadVia,
                           lockedLeadPhone: lockedLead?.phone,
                           writesPhone: Object.prototype.hasOwnProperty.call(effectiveUpdates, 'phone')
-                            && String(effectiveUpdates.phone || '') === String(phone),
+                            && String(effectiveUpdates.phone || '') === String(customerPhone),
                         })),
                       ],
                     ),
@@ -19617,7 +19617,7 @@ const CallRecordingProcessor = {
                 sameCallOwnershipRejected = true;
               }
             }
-            if (!enriched && !sameCallLeadReuse && phone && existingLead && !raceRecovered
+            if (!enriched && !sameCallLeadReuse && customerPhone && existingLead && !raceRecovered
               && leadId && currentStampedLeadId === String(leadId)) {
               // Stamped phone-bearing reuse whose guarded write landed 0
               // rows: beyond the row id, the plain phone write carries only
@@ -19703,7 +19703,7 @@ const CallRecordingProcessor = {
                 leadId = null;
               }
             }
-            if (!enriched && existingLead && !sameCallLeadReuse && !phone && !raceRecovered) {
+            if (!enriched && existingLead && !sameCallLeadReuse && !customerPhone && !raceRecovered) {
               // sameCallLeadReuse is EXCLUDED from the remint (codex P2
               // r16): a same-call row claimed between the lookup and the
               // anonymous unclaimed backstop is still THIS call's lead —
