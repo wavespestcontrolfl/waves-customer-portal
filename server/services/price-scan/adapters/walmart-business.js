@@ -87,13 +87,22 @@ async function throttle(deps = {}) {
   nextAllowedAt = (deps.now || Date.now)() + MIN_INTERVAL_MS;
 }
 
-async function timedFetch(url, init, deps = {}) {
+async function fetchWithDeadline(url, init, deps = {}) {
   const fetchImpl = deps.fetch || fetch;
   const timeoutMs = Number(deps.timeoutMs) || HTTP_TIMEOUT_MS;
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(new Error(`walmart http timeout after ${timeoutMs}ms`)), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, signal: ac.signal });
+    const res = await fetchImpl(url, { ...init, signal: ac.signal });
+    const finalUrl = String((res && res.url) || url);
+    if (BLOCKED_URL_RE.test(finalUrl) || res.status === 404 || BLOCKED_STATUSES.has(res.status) || !res.ok) {
+      if (res && res.body && typeof res.body.cancel === 'function') {
+        await res.body.cancel().catch(() => {});
+      }
+      return { status: res.status, ok: !!res.ok, finalUrl, html: null };
+    }
+    const html = await res.text();
+    return { status: res.status, ok: true, finalUrl, html };
   } finally {
     clearTimeout(timer);
   }
@@ -137,14 +146,38 @@ function classifyCondition(product) {
 }
 
 // Shipping availability takes precedence over top-level availabilityStatus so an
-// in-store pickup-only item cannot be ranked as shippable to the shop.
+// in-store pickup-only item cannot be ranked as shippable to the shop. When
+// fulfillmentOptions is present with only non-SHIPPING methods (e.g. PICKUP/DELIVERY),
+// treat the listing as not shippable ('out_of_stock') rather than inheriting IN_STOCK.
 function resolveAvailability(product) {
   const opts = Array.isArray(product && product.fulfillmentOptions) ? product.fulfillmentOptions : [];
-  const shipping = opts.find((o) => o && String(o.type || '').toUpperCase() === 'SHIPPING');
-  if (shipping && shipping.availabilityStatus) {
-    return mapAvailability(shipping.availabilityStatus);
+  if (opts.length) {
+    const shipping = opts.find((o) => o && String(o.type || '').toUpperCase() === 'SHIPPING');
+    if (!shipping) return 'out_of_stock';
+    if (shipping.availabilityStatus) return mapAvailability(shipping.availabilityStatus);
   }
   return mapAvailability(product && product.availabilityStatus);
+}
+
+const SPECIAL_FREIGHT_RE = /\b(?:hazmat|hazardous|oversize[d]?|ltl|truck\s*freight|freight\s*shipping|non-?returnable\s*hazmat)\b/i;
+// True when the listing indicates hazardous/oversized/freight shipping or lacks an
+// explicit parcel SHIPPING fulfillment option (fail closed so Walmart-sold hazmat
+// or oversize items under 40 lb cannot receive a $0 parcel estimate).
+function isSpecialFreight(product, idml) {
+  if (!product || typeof product !== 'object') return true;
+  if (product.isHazmat || product.hazmat || product.isFreight) return true;
+  const opts = Array.isArray(product.fulfillmentOptions) ? product.fulfillmentOptions : [];
+  const shipping = opts.find((o) => o && String(o.type || '').toUpperCase() === 'SHIPPING');
+  if (!shipping) return true;
+  const specs = idml && Array.isArray(idml.specifications) ? idml.specifications : [];
+  const signals = [
+    product.fulfillmentType,
+    product.shippingOption && product.shippingOption.shipMethod,
+    shipping.fulfillmentType,
+    shipping.shipMethod,
+    ...specs.map((s) => s && `${s.name || ''} ${s.value || ''}`),
+  ];
+  return signals.some((v) => v && SPECIAL_FREIGHT_RE.test(String(v)));
 }
 
 function resolveSellerName(product) {
@@ -264,6 +297,7 @@ function parseProductPayload(nextData, requestedItemId, vendor) {
     price_type: 'public',
     seller_name: resolveSellerName(product),
     fulfillment_type: product.fulfillmentType ? String(product.fulfillmentType).trim() : null,
+    special_freight: isSpecialFreight(product, idml),
     vendor_id: (vendor && (vendor.vendor_id || vendor.id)) || null,
     vendor: (vendor && vendor.name) || 'Walmart Business',
   };
@@ -277,7 +311,7 @@ async function fetchItemPage(itemId, deps = {}) {
 
   await throttle(deps);
   const url = `${WALMART_BASE_URL}/ip/${encodeURIComponent(itemId)}`;
-  const res = await timedFetch(url, {
+  const res = await fetchWithDeadline(url, {
     method: 'GET',
     redirect: 'follow',
     headers: {
@@ -287,8 +321,7 @@ async function fetchItemPage(itemId, deps = {}) {
     },
   }, deps);
 
-  const finalUrl = String((res && res.url) || url);
-  if (BLOCKED_URL_RE.test(finalUrl)) {
+  if (BLOCKED_URL_RE.test(res.finalUrl)) {
     blockedUntil = now() + BLOCK_COOLDOWN_MS;
     throw vendorBlockedError(`HTTP ${res.status} /blocked`);
   }
@@ -301,14 +334,13 @@ async function fetchItemPage(itemId, deps = {}) {
     throw new Error(`walmart http ${res.status}`);
   }
 
-  const html = await res.text();
   // Parse __NEXT_DATA__ BEFORE scanning HTML for bot-challenge strings: real
   // Walmart 200 product pages embed PerimeterX JS beacons even when unblocked.
-  const nextData = extractNextData(html);
+  const nextData = extractNextData(res.html);
   if (nextData) return nextData;
 
   blockedUntil = now() + BLOCK_COOLDOWN_MS;
-  throw vendorBlockedError(BLOCKED_BODY_RE.test(html) ? 'bot challenge page' : 'missing __NEXT_DATA__ payload');
+  throw vendorBlockedError(BLOCKED_BODY_RE.test(res.html) ? 'bot challenge page' : 'missing __NEXT_DATA__ payload');
 }
 
 // Fetch one curated Walmart Business product page and return a candidate in the
@@ -345,6 +377,7 @@ module.exports = {
   extractNextData,
   classifyCondition,
   resolveAvailability,
+  isSpecialFreight,
   resolveSellerName,
   resolvePrice,
   canonicalProofUrl,

@@ -57,6 +57,11 @@ const SCRAPABLE_ADAPTER_KEYS = ['domyown', 'solutions', 'keystone', 'veseris', '
 // decrypts the vendor's stored credentials and attaches them to the scan spec.
 const LOGIN_ADAPTER_KEYS = new Set(['veseris']);
 
+// Adapters that only run on curated product URLs (no keyword search). Exclude them
+// from product specs lacking a curated URL so they never emit synthetic no_candidate
+// skips that would mask real fetch_error outages in fetchFailureOf().
+const CURATED_URL_ONLY_ADAPTER_KEYS = new Set(['walmart']);
+
 const hostOf = (url) => {
   try { return new URL(String(url)).hostname.toLowerCase(); } catch { return null; }
 };
@@ -162,12 +167,14 @@ function toScanSpec(row, vendors = [], urlByVendorId = null, spend = 0) {
       quantity: siteonePack || quantity,
     },
   };
-  const vlist = (vendors || []).map((v) => ({
-    vendor_id: v.id,
-    name: v.name,
-    website: v.website || null, // storefront base — the generic Shopify adapter needs it
-    url: (urlByVendorId && urlByVendorId.get && urlByVendorId.get(v.id)) || null,
-  }));
+  const vlist = (vendors || [])
+    .map((v) => ({
+      vendor_id: v.id,
+      name: v.name,
+      website: v.website || null, // storefront base — the generic Shopify adapter needs it
+      url: (urlByVendorId && urlByVendorId.get && urlByVendorId.get(v.id)) || null,
+    }))
+    .filter((v) => v.url || !CURATED_URL_ONLY_ADAPTER_KEYS.has(selectAdapterKey({ name: v.name, website: v.website })));
   return { product, vendors: vlist, spend: Number(spend) || 0 };
 }
 

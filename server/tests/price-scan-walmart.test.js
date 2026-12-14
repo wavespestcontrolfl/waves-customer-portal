@@ -185,16 +185,72 @@ describe('walmart-business adapter', () => {
       expect(c2.quantity).toBe('1 gal');
     });
 
-    test('maps pickup-only items with SHIPPING NOT_AVAILABLE to out_of_stock', () => {
-      const payload = makeProductPayload({
+    test('maps pickup-only items (SHIPPING NOT_AVAILABLE or SHIPPING omitted) to out_of_stock', () => {
+      const shippingOff = makeProductPayload({
         availabilityStatus: 'IN_STOCK',
         fulfillmentOptions: [
           { type: 'SHIPPING', availabilityStatus: 'NOT_AVAILABLE' },
           { type: 'PICKUP', availabilityStatus: 'IN_STOCK' },
         ],
       });
-      const cand = walmart.parseProductPayload(payload, '284082140', vendor);
+      expect(walmart.parseProductPayload(shippingOff, '284082140', vendor).availability).toBe('out_of_stock');
+
+      const shippingOmitted = makeProductPayload({
+        availabilityStatus: 'IN_STOCK',
+        fulfillmentOptions: [
+          { type: 'PICKUP', availabilityStatus: 'IN_STOCK' },
+        ],
+      });
+      const cand = walmart.parseProductPayload(shippingOmitted, '284082140', vendor);
       expect(cand.availability).toBe('out_of_stock');
+      expect(cand.special_freight).toBe(true);
+    });
+
+    test('sets special_freight on hazmat/freight listings so Walmart.com $35+ does not estimate $0 shipping', () => {
+      const hazmat = makeProductPayload({
+        sellerDisplayName: 'Walmart.com',
+        fulfillmentType: 'FC',
+        isHazmat: true,
+      });
+      const cand = walmart.parseProductPayload(hazmat, '284082140', vendor);
+      expect(cand.special_freight).toBe(true);
+
+      const standardParcel = makeProductPayload({
+        sellerDisplayName: 'Walmart.com',
+        fulfillmentType: 'FC',
+      });
+      expect(walmart.parseProductPayload(standardParcel, '284082140', vendor).special_freight).toBe(false);
+    });
+
+    test('keeps HTTP abort deadline active while reading the response body', async () => {
+      const stalledBodyFetch = jest.fn((_url, init) => Promise.resolve({
+        ok: true,
+        status: 200,
+        url: vendor.url,
+        text: () => new Promise((_, reject) => {
+          init.signal.addEventListener('abort', () => reject(init.signal.reason || new Error('aborted')));
+        }),
+      }));
+      await expect(walmart.fetchCandidate(null, vendor, boracare, {
+        walmartDeps: { fetch: stalledBodyFetch, sleep: noSleep, timeoutMs: 25 },
+      })).rejects.toThrow(/timeout/i);
+    });
+
+    test('weekly-scan toScanSpec omits Walmart from products without a curated URL so fetchFailureOf is never masked', () => {
+      const { toScanSpec } = require('../services/price-scan/weekly-scan');
+      const row = {
+        id: 'p1', name: 'Bora-Care', epa_reg_number: '64405-1', container_size: '1 gal', unit_size_oz: 128,
+        siteone_price: 88.75, siteone_quantity: '1 gal',
+      };
+      const allVendors = [
+        { id: 'sol', name: 'Solutions Pest & Lawn', website: 'https://www.solutionsstores.com' },
+        { id: 'wm', name: 'Walmart Business', website: 'https://www.walmart.com' },
+      ];
+      const withoutUrl = toScanSpec(row, allVendors, new Map());
+      expect(withoutUrl.vendors.map((v) => v.vendor_id)).toEqual(['sol']);
+
+      const withUrl = toScanSpec(row, allVendors, new Map([['wm', 'https://business.walmart.com/ip/284082140']]));
+      expect(withUrl.vendors.map((v) => v.vendor_id)).toEqual(['sol', 'wm']);
     });
 
     test('rejects dead-item redirects when returned usItemId differs from requested ID', () => {
