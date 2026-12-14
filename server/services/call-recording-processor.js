@@ -5222,14 +5222,57 @@ const resolveSavePhoneCustomerForVoicemail = (call, vmAlertCustomer) => (
   vmAlertCustomer?.id && isUnlistedCustomerCallPhone(call, vmAlertCustomer) ? vmAlertCustomer.id : null
 );
 
-function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
-  if (!voicemailChannel || voicemailLeadPath) return null;
+// Extract only caller-spoken text from a voicemail transcript: drop Agent:
+// turns (including continuation lines until a Caller:/Customer: label) and
+// strip Caller:/Customer:/Speaker N: prefixes and [VOICEMAIL]/[NO SPEECH]
+// markers. Numbered-only Speaker N: transcripts mark unidentifiedOnly so a
+// staff-only greeting from the fallback transcriber does not count as caller
+// speech without callback or service-request evidence.
+function parseVoicemailSpokenSpeech(transcript) {
+  let inAgentTurn = false;
+  let hasNumberedSpeaker = false;
+  const namedCallerLines = [];
+  const callerLines = [];
+  for (const line of String(transcript || '').split(/\r?\n|\s+(?=(?:Agent|Caller|Customer|Speaker\s*\d+)\s*:)/i)) {
+    if (/^\s*Agent\s*:/i.test(line)) { inAgentTurn = true; continue; }
+    if (/^\s*(?:Caller|Customer)\s*:/i.test(line)) {
+      inAgentTurn = false;
+      const text = line.replace(/^\s*(?:Caller|Customer)\s*:\s*/i, '');
+      namedCallerLines.push(text);
+      callerLines.push(text);
+      continue;
+    }
+    if (/^\s*Speaker\s*\d+\s*:/i.test(line)) {
+      inAgentTurn = false;
+      hasNumberedSpeaker = true;
+    }
+    if (!inAgentTurn) callerLines.push(line.replace(/^\s*Speaker\s*\d+\s*:\s*/i, ''));
+  }
+  const strip = (lines) => lines.join('\n').replace(/\[(?:VOICEMAIL|NO SPEECH)\]/gi, '').trim();
+  const spokenContent = strip(callerLines);
+  const hasNamedCallerSpeech = Boolean(strip(namedCallerLines));
+  return { spokenContent, unidentifiedOnly: hasNumberedSpeaker && !hasNamedCallerSpeech };
+}
+
+function voicemailCallerSpokenContent(transcript) {
+  return parseVoicemailSpokenSpeech(transcript).spokenContent;
+}
+
+function voicemailCallbackAlertPlan(options = {}) {
+  const {
+    extracted = {},
+    voicemailChannel,
+    voicemailLeadPath,
+    vmPhone,
+    outbound,
+    knownCustomer,
+    transcript,
+    callbackAsked,
+  } = options;
   // An OUTBOUND call reaching the customer's voicemail records OUR message —
   // a staff recording that names the service would otherwise satisfy the
   // service-signal test and ring a bogus callback bell.
-  if (outbound) return null;
-  if (extracted.is_spam) return null;
-  if (!vmPhone) return null;
+  if (!voicemailChannel || voicemailLeadPath || outbound || extracted.is_spam || !vmPhone) return null;
   // Owner ruling (Adam, 2026-07-30): a voicemail from a KNOWN customer rings
   // the callback bell even without concrete service intent — plain "call me
   // back" customer messages were ending terminal and silent. Unknown callers
@@ -5242,9 +5285,11 @@ function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, 
   // no lead. The basis is the V2 verdict (callbackAsked: not spam + a callback
   // disposition or a left message), so a solicitor or robocall voicemail still
   // stays bell-free.
+  const rawTranscript = String(transcript || '').trim();
+  const { spokenContent, unidentifiedOnly } = parseVoicemailSpokenSpeech(rawTranscript);
+  if (rawTranscript && !spokenContent) return null;
   const workable = hasWorkableLeadSignal({ extracted, phone: vmPhone, voicemail: true });
-  const spokenContent = String(transcript || '').replace(/\[(?:VOICEMAIL|NO SPEECH)\]/gi, '').trim();
-  if (!workable && !((knownCustomer || callbackAsked) && spokenContent)) return null;
+  if (!workable && !(((knownCustomer && !unidentifiedOnly) || callbackAsked) && spokenContent)) return null;
   const name = [capitalizeName(extracted.first_name), capitalizeName(extracted.last_name || '')]
     .filter(Boolean)
     .join(' ');
@@ -27772,6 +27817,7 @@ CallRecordingProcessor._test = {
   leadContactCompleteness,
   hasWorkableLeadSignal,
   voicemailCallbackAlertPlan,
+  voicemailCallerSpokenContent,
   countRecentUnansweredVoicemails,
   voicemailCallbackAsked,
   shouldHoldLeadEmailEnrollment,
