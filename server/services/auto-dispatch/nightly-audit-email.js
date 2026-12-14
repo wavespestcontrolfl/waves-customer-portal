@@ -428,19 +428,20 @@ function runVisitKey(row) {
 }
 
 function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreaderHolds = [], applyRunIds = null) {
-  const movedVisits = new Set(
-    moves.map((r) => r.scheduled_service_id).filter((id) => id != null).map(String),
-  );
   const handledInRun = new Set(
-    [...failures, ...proofreaderHolds].filter((r) => r.scheduled_service_id != null).map(runVisitKey),
+    [...moves, ...failures, ...proofreaderHolds].filter((r) => r.scheduled_service_id != null).map(runVisitKey),
   );
   const byVisit = new Map();
   let anonIdx = 0;
   for (const row of auditRows) {
-    if (!isApplyRunRow(row, applyRunIds) || !isLiveRainBlockRow(row)) continue;
     const hasId = row.scheduled_service_id != null;
     const key = hasId ? String(row.scheduled_service_id) : `anon:${anonIdx++}`;
-    if (hasId && (movedVisits.has(key) || handledInRun.has(runVisitKey(row)))) continue;
+    if (hasId && row.action === 'changed') {
+      byVisit.delete(key);
+      continue;
+    }
+    if (!isApplyRunRow(row, applyRunIds) || !isLiveRainBlockRow(row)) continue;
+    if (hasId && handledInRun.has(runVisitKey(row))) continue;
     if (shouldReplaceRainRow(byVisit.get(key), row)) byVisit.set(key, row);
   }
   return [...byVisit.values()];
@@ -448,6 +449,7 @@ function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreade
 
 function classifyRainBlock(row) {
   const rt = row?.constraints_checked?.rain_term || {};
+  if (row.reason_code === 'SLOT_TAKEN') return 'capacity';
   if (RAIN_DEFECT_CODES.has(row.reason_code) || rt.apply_status === 'refused') return 'defect';
   if (RAIN_CAPACITY_STATUSES.has(rt.apply_status) || row.reason_code === 'PROOFREADER_NOT_ASKED') return 'capacity';
   if (!rt.apply_status && rt.reason === 'search_budget') return 'capacity';

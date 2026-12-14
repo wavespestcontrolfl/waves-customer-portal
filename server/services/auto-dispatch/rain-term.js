@@ -792,6 +792,7 @@ async function pickAvailableSlot(entry, state, run, claimedSlots) {
     }
     if (free === null) unverified = true;
   }
+  if (distinct.length > MAX_OCCUPANCY_CHECKS) unverified = true;
   return emptyRefreshBlock(entry, run, unverified);
 }
 

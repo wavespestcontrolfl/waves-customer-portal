@@ -1033,5 +1033,26 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(issues.every((i) => i.severity === 'medium')).toBe(true);
     expect(issues.some((i) => i.text.includes('nightly rain search budget reached'))).toBe(true);
     expect(issues.some((i) => i.text.includes('move check ran out of time or calls'))).toBe(true);
+
+    // Commit-time SLOT_TAKEN (apply_status: 'refused') classifies as capacity (medium), not defect (high).
+    const commitSlotTaken = {
+      auto_dispatch_run_id: 'run-1',
+      scheduled_service_id: 'svc-st',
+      first_name: 'Sample',
+      last_name: 'SlotTaken',
+      action: 'no_change',
+      reason_code: 'SLOT_TAKEN',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 3, apply_status: 'refused', wet_date: '2026-12-15' } },
+    };
+    expect(nightlyAuditEmail._private.classifyRainBlock(commitSlotTaken)).toBe('capacity');
+    expect(nightlyAuditEmail._private.buildRainIssues([commitSlotTaken])[0].severity).toBe('medium');
+
+    // A later catch-up block after an earlier move is preserved (only a same-run or later move clears it).
+    const earlierMove = { auto_dispatch_run_id: 'run-1', scheduled_service_id: 'svc-reblocked', action: 'changed' };
+    const laterBlock = { ...laterCatchupRefusal, auto_dispatch_run_id: 'run-2', scheduled_service_id: 'svc-reblocked' };
+    expect(
+      nightlyAuditEmail._private.extractRainBlocks([earlierMove, laterBlock], [earlierMove], [], [], new Set(['run-1', 'run-2'])).map((r) => r.scheduled_service_id),
+    ).toEqual(['svc-reblocked']);
   });
 });
