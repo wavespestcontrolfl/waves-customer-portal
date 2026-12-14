@@ -21653,7 +21653,7 @@ const CallRecordingProcessor = {
                 callSecondaryContacts, v2CanonicalExtraction,
                 {
                   emails: resolveCallerEmailsForPayerCheck({
-                    callerEmailPreScrub, extracted, v2CanonicalExtraction, contactPhone, callerPhones: callerPhonesForPayer, secondaryContacts: callSecondaryContacts,
+                    callerEmailPreScrub, extracted, v2CanonicalExtraction, contactPhone, callerPhones: callerPhonesForPayer, secondaryContacts: callSecondaryContacts, call, withoutAnsweringStaffName,
                   }),
                   phones: callerPhonesForPayer,
                 },

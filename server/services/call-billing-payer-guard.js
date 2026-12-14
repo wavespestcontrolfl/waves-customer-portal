@@ -8,18 +8,9 @@ const normEmail = (v) => String(v || '').trim().toLowerCase();
 const normName = (v) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 const last10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 
-function phoneKey10(v) {
-  const d = last10(v);
-  return d.length === 10 ? d : '';
-}
-
-function phoneSet(primary, list) {
-  return new Set([primary, ...(Array.isArray(list) ? list : [])].map(phoneKey10).filter(Boolean));
-}
-
-function emailSet(primary, list) {
-  return new Set([primary, ...(Array.isArray(list) ? list : [])].map(normEmail).filter(Boolean));
-}
+function phoneKey10(v) { const d = last10(v); return d.length === 10 ? d : ''; }
+const phoneSet = (primary, list) => new Set([primary, ...(Array.isArray(list) ? list : [])].map(phoneKey10).filter(Boolean));
+const emailSet = (primary, list) => new Set([primary, ...(Array.isArray(list) ? list : [])].map(normEmail).filter(Boolean));
 
 function safeErrTag(err, safeErrorToken) {
   const fn = typeof safeErrorToken === 'function' ? safeErrorToken : (v) => (typeof v === 'string' && /^[A-Za-z0-9_:-]{1,64}$/.test(v) ? v : null);
@@ -27,15 +18,9 @@ function safeErrTag(err, safeErrorToken) {
 }
 
 function makeAbortError(code, cause) {
-  const err = new Error(code);
-  err.code = cause?.code || code;
-  err.abortProcessing = true;
-  return err;
+  return Object.assign(new Error(code), { code: cause?.code || code, abortProcessing: true });
 }
-
-function rethrowIfAbort(err) {
-  if (err?.abortProcessing) throw err;
-}
+const rethrowIfAbort = (err) => { if (err?.abortProcessing) throw err; };
 
 function samePersonName(aFirst, aLast, bFirst, bLast) {
   const [af, al, bf, bl] = [normName(aFirst), normName(aLast), normName(bFirst), normName(bLast)];
@@ -67,8 +52,22 @@ function isDistinctFromCaller(contact, caller) {
   return distinctPersonName(contact.first_name, contact.last_name, caller.firstName, caller.lastName);
 }
 
-function isOwnedByDistinctSecondary(preEmail, secondaryContacts, caller) {
-  const list = Array.isArray(secondaryContacts) ? secondaryContacts : [];
+function collectAllSecondaryContacts(input) {
+  const list = Array.isArray(input.secondaryContacts) ? [...input.secondaryContacts] : [];
+  const v2 = input.v2Extraction || input.v2CanonicalExtraction;
+  if (v2) {
+    const raw = [
+      mapSecondaryContactToLegacy(v2.secondary_contact),
+      ...mapSecondaryContactsToLegacy(v2.secondary_contacts),
+    ].filter(Boolean);
+    const cleaned = typeof input.withoutAnsweringStaffName === 'function' ? input.withoutAnsweringStaffName(raw, input.call || {}) : raw;
+    list.push(...cleaned);
+  }
+  return list;
+}
+
+function isOwnedByDistinctSecondary(preEmail, input, caller) {
+  const list = collectAllSecondaryContacts(input);
   const matches = list.filter((c) => c && normEmail(c.email) === preEmail);
   return matches.length > 0 && matches.every((sec) => isDistinctFromCaller(sec, caller));
 }
@@ -91,32 +90,18 @@ function resolveCallerEmailsForPayerCheck(opts) {
   const emails = [extractedEmail, v2CallerEmail].filter(Boolean);
   const pre = normEmail(input.callerEmailPreScrub);
   if (!pre) return emails;
-  if (pre === normEmail(extractedEmail) || pre === normEmail(v2CallerEmail)) {
-    emails.push(input.callerEmailPreScrub);
-    return emails;
-  }
-  if (!isOwnedByDistinctSecondary(pre, input.secondaryContacts, extractCallerForPayerCheck(input))) {
+  if (pre === normEmail(extractedEmail) || pre === normEmail(v2CallerEmail) || !isOwnedByDistinctSecondary(pre, input, extractCallerForPayerCheck(input))) {
     emails.push(input.callerEmailPreScrub);
   }
   return emails;
 }
 
 function collectBillingCandidates(input) {
-  const candidates = Array.isArray(input.secondaryContacts) ? [...input.secondaryContacts] : [];
-  if (input.v2Extraction) {
-    const raw = [
-      mapSecondaryContactToLegacy(input.v2Extraction.secondary_contact),
-      ...mapSecondaryContactsToLegacy(input.v2Extraction.secondary_contacts),
-    ].filter(Boolean);
-    const cleaned = typeof input.withoutAnsweringStaffName === 'function' ? input.withoutAnsweringStaffName(raw, input.call || {}) : raw;
-    candidates.push(...cleaned);
-  }
-  return candidates.filter((c) => c && c.is_billing_party === true);
+  return collectAllSecondaryContacts(input).filter((c) => c && c.is_billing_party === true);
 }
 
-function hasIdentitySignal(cand) {
-  return Boolean(normName(cand.first_name) || normName(cand.last_name) || phoneKey10(cand.phone) || normEmail(cand.email));
-}
+const hasIdentitySignal = (cand) => Boolean(normName(cand.first_name) || normName(cand.last_name) || phoneKey10(cand.phone) || normEmail(cand.email));
+const formatPartyName = (cand) => [cand.first_name, cand.last_name].map((v) => String(v || '').trim()).filter(Boolean).join(' ') || null;
 
 // Conflicting names stay unresolved even if sharing a callback phone or email.
 // Without a matching contact identifier, require a complete first+last name match.
@@ -137,10 +122,6 @@ function buildIdentity(person) {
     firstName: person?.firstName ?? person?.first_name ?? null,
     lastName: person?.lastName ?? person?.last_name ?? null,
   };
-}
-
-function formatPartyName(cand) {
-  return [cand.first_name, cand.last_name].map((v) => String(v || '').trim()).filter(Boolean).join(' ') || null;
 }
 
 function findDistinctUnresolvedBillingParty(opts) {

@@ -299,6 +299,32 @@ async function planInviteApplies(visitId, request = null) {
 // payer); the autopay-active check fails toward REQUIRING the card (a
 // wrongly sent link is recoverable, a wrongly skipped one loses the
 // protection) — both directions copied from recurring-card-on-file.
+async function assertNoUnresolvedBillingPartyHoldInTrx(trx, scheduledServiceId) {
+  const hold = await require('./call-billing-payer-guard')
+    .checkOpenUnresolvedBillingPartyHold(trx, { id: scheduledServiceId }, logger, { throwOnError: true });
+  if (hold) {
+    const err = new Error('unresolved_billing_party_hold');
+    err.code = 'UNRESOLVED_BILLING_PARTY_HOLD';
+    throw err;
+  }
+}
+
+async function lockedVisitCardBlockReason(trx, visitId) {
+  const lockedVisit = await trx('scheduled_services')
+    .where({ id: visitId })
+    .forUpdate()
+    .first('id', 'status', 'source_call_log_id');
+  if (!lockedVisit || !LIVE_VISIT_STATUSES.includes(lockedVisit.status)) {
+    return { blocked: 'visit_not_live', status: lockedVisit ? lockedVisit.status : 'missing' };
+  }
+  const holdRow = await trx('estimate_card_holds').where({ scheduled_service_id: visitId }).first('id');
+  if (holdRow) return { blocked: 'card_hold_lane' };
+  const billingHold = await require('./call-billing-payer-guard')
+    .checkOpenUnresolvedBillingPartyHold(trx, lockedVisit, logger, { throwOnError: true });
+  if (billingHold) return { blocked: billingHold };
+  return null;
+}
+
 async function resolveVisitPayerOrHold({ database = db, customerId, scheduledServiceId, visit = null }) {
   const resolved = await require('./payer').resolveForInvoice({
     database,
@@ -408,25 +434,10 @@ async function autoSecureFromSavedMethod({ visit, savedMethod, trigger }) {
     // email announcing that rolled-back enrollment would be a lie.
     let deferredEnrollmentEmail = null;
     const secured = await db.transaction(async (trx) => {
-      const live = await trx('scheduled_services')
-        .where({ id: visit.id })
-        .forUpdate()
-        .first('status');
-      if (!live || !LIVE_VISIT_STATUSES.includes(live.status)) {
-        return skip(`visit_not_live_at_secure:${live ? live.status : 'missing'}`);
+      const lockBlock = await lockedVisitCardBlockReason(trx, visit.id);
+      if (lockBlock) {
+        return skip(lockBlock.blocked === 'visit_not_live' ? `visit_not_live_at_secure:${lockBlock.status}` : lockBlock.blocked);
       }
-      // Hold-lane exclusion UNDER THE VISIT LOCK (PR #3496 review P0): the
-      // stranded-hold repair script repoints estimate holds while holding
-      // this same scheduled_services row FOR UPDATE, so checking here —
-      // not before the transaction — is what makes the two mechanisms
-      // serialize instead of race. A hold row in ANY status marks the
-      // visit as the hold rail's; auto-securing would mint a second
-      // competing card consent. A thrown lookup rolls back and skips
-      // (fail closed).
-      const holdLane = await trx('estimate_card_holds')
-        .where({ scheduled_service_id: visit.id })
-        .first('id');
-      if (holdLane) return skip('card_hold_lane');
       // A DIRECT rodent bait series that owes the non-member $99 setup is
       // never auto-secured from a saved card (pre-push codex P0 on r30): this
       // path renders no page, so nothing here disclosed the fee — and the
@@ -1022,15 +1033,8 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
       // the hold rail immediately before the row lands, serialized on the
       // same scheduled_services row the repair script locks to repoint.
       const inserted = await db.transaction(async (trx) => {
-        // Liveness re-read UNDER the lock (Codex r9 on #5244): a cancel that
-        // took this row lock first and committed while this waited must
-        // not get a fresh request (or, on the SMS branch, a text) after it.
-        const lockedVisit = await trx('scheduled_services').where({ id: visit.id }).forUpdate().first('id', 'status');
-        if (!lockedVisit || !LIVE_VISIT_STATUSES.includes(lockedVisit.status)) return 'visit_not_live';
-        const holdRow = await trx('estimate_card_holds')
-          .where({ scheduled_service_id: visit.id })
-          .first('id');
-        if (holdRow) return 'card_hold_lane';
+        const lockBlock = await lockedVisitCardBlockReason(trx, visit.id);
+        if (lockBlock) return lockBlock.blocked;
         return trx('appointment_card_requests')
           .insert({
             scheduled_service_id: visit.id,
@@ -1043,8 +1047,7 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
           .ignore()
           .returning('id');
       });
-      if (inserted === 'card_hold_lane') return skip('card_hold_lane');
-      if (inserted === 'visit_not_live') return skip('visit_not_live');
+      if (typeof inserted === 'string') return skip(inserted);
       if (!inserted || !inserted.length) {
         const raced = await db('appointment_card_requests')
           .where({ scheduled_service_id: visit.id })
@@ -1143,12 +1146,8 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
         // the row must not land after a repoint that committed since the
         // fast-path check — serialize on the visit row the script locks.
         const inserted = await db.transaction(async (trx) => {
-          const lockedVisit = await trx('scheduled_services').where({ id: visit.id }).forUpdate().first('id', 'status');
-          if (!lockedVisit || !LIVE_VISIT_STATUSES.includes(lockedVisit.status)) return 'visit_not_live';
-          const holdRow = await trx('estimate_card_holds')
-            .where({ scheduled_service_id: visit.id })
-            .first('id');
-          if (holdRow) return 'card_hold_lane';
+          const lockBlock = await lockedVisitCardBlockReason(trx, visit.id);
+          if (lockBlock) return lockBlock.blocked;
           return trx('appointment_card_requests')
             .insert({
               scheduled_service_id: visit.id,
@@ -1161,13 +1160,9 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
             .ignore()
             .returning('id');
         });
-        if (inserted === 'card_hold_lane') {
+        if (typeof inserted === 'string') {
           await releaseClaim();
-          return skip('card_hold_lane');
-        }
-        if (inserted === 'visit_not_live') {
-          await releaseClaim();
-          return skip('visit_not_live');
+          return skip(inserted);
         }
         if (!inserted || !inserted.length) {
           // A row landed between check 3 and the claim — funnel already ran.
@@ -1180,13 +1175,10 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
         // visit lock before texting the link (Fable review on #5309: a
         // cancel committed after the fast-path read would otherwise still get
         // a card text pointing at a dead /secure page).
-        const live = await db.transaction(async (trx) => {
-          const lockedVisit = await trx('scheduled_services').where({ id: visit.id }).forUpdate().first('id', 'status');
-          return Boolean(lockedVisit && LIVE_VISIT_STATUSES.includes(lockedVisit.status));
-        });
-        if (!live) {
+        const lockBlock = await db.transaction((trx) => lockedVisitCardBlockReason(trx, visit.id));
+        if (lockBlock) {
           await releaseClaim();
-          return skip('visit_not_live');
+          return skip(lockBlock.blocked);
         }
       }
     } catch (insertErr) {
@@ -3778,6 +3770,7 @@ async function chargeAppointmentCardForRecapCompletion({ scheduledServiceId, ser
         requireAutopayForCustomerId: svc.customer_id,
         requireSelfPayScheduledServiceId: scheduledServiceId,
         requireOneTimeLane: true,
+        assertBeforeMoneyMoves: (trx) => assertNoUnresolvedBillingPartyHoldInTrx(trx, scheduledServiceId),
         // The charge primitive refuses an active collections dispute hold BY
         // DEFAULT (B10) -> collection_hold office review.
       });

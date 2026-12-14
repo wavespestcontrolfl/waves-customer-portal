@@ -77,6 +77,16 @@ describe('resolveCallerEmailsForPayerCheck + resolveCallBillingPayer (Dec 10 liv
       callerPhone: '+15550101234', callerFirstName: 'Caller', callerLastName: 'One',
       secondaryContacts: [{ ...cand, email: 'shared@example.com' }],
     })).toContain('shared@example.com');
+
+    // A raw V2 contact identifying the caller at the same email keeps the self-pay veto even if merged list dropped it.
+    expect(resolveCallerEmailsForPayerCheck({
+      callerEmailPreScrub: 'self@example.com', extractedEmail: null, v2CallerEmail: null,
+      callerPhone: '+15550101234', callerFirstName: 'Caller', callerLastName: 'One',
+      secondaryContacts: [{ first_name: 'Other', last_name: 'Person', phone: '+15550199999', email: 'self@example.com', is_billing_party: true }],
+      v2CanonicalExtraction: {
+        secondary_contacts: [{ first_name: 'Caller', last_name: 'One', phone_e164: '+15550101234', email: 'self@example.com', is_billing_party: true }],
+      },
+    })).toContain('self@example.com');
   });
 });
 
