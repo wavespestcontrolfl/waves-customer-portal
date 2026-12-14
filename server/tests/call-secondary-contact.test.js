@@ -876,10 +876,10 @@ describe('on-site contact opt-in ask', () => {
     expect(src).toContain('onSiteAskEligible: onSitePreAsk,');
     // Either extractor's do-not-contact request blocks the ask.
     expect(src).toMatch(/const v2DoNotContact = v2CanonicalExtraction\?\.consent\?\.do_not_contact_request === true\s*\|\| extracted\.do_not_contact_request === true;/);
-    // Explicit V2 consent keeps the original claim path (fresh slot only).
-    // ...but never for an entry queued for the booking site; that phone is also
-    // kept out of the same-call fan-out until it has an opt-in row.
-    expect(src).toMatch(/if \(result === 'written' && secondaryEntry\?\.phone && v2SmsConsentExplicit && !onSiteDecision\.ask && !v2DoNotContact\s*&& onSiteDecision\.reason !== 'phone_not_from_v2'\) \{/);
+    // Explicit V2 consent now defers to the booking site too (owner 2026-12-14)
+    // and retries ask_failed on follow-up calls — never for an on-site entry
+    // or a phone not captured by V2; kept out of same-call fan-out until opt-in.
+    expect(src).toMatch(/if \(explicitOptinResultEligible && secondaryEntry\?\.phone && v2SmsConsentExplicit && !onSiteDecision\.ask && !v2DoNotContact\s*&& onSiteDecision\.reason !== 'phone_not_from_v2'\) \{/);
     expect(src).toContain('if (!onSiteAlreadyConfirmed) optinClaimFailedPhones.add(lastTen(secondaryEntry.phone));');
     // A re-added phone that already confirmed here gets the account stamp back.
     expect(src).toContain("await require('./recipient-optin').restoreConfirmedPhone(customerId, lastTen(secondaryEntry.phone));");

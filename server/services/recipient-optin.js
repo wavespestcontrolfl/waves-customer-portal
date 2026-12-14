@@ -451,10 +451,16 @@ function callStillSettling(row) {
   return asked > 0 && Date.now() - asked < CALL_CONFIRMATION_SETTLE_MS;
 }
 
+// Explicit-consent non-on-site call opt-in asks (listing agent, PM, etc.) bind
+// to visit_id for liveness/replay/sweep checks, while skipping on-site caller
+// demotion when they reply YES.
+const EXPLICIT_OPTIN_NO_DEMOTE_SOURCE = 'call_explicit_no_demote';
+
 // Stage 2 — the caller's demotion for a ready row: 'demoted' / 'already' /
 // 'not_applicable' (settled), 'deferred' (the booking call is still settling)
 // or 'error' (retry).
 async function demotionStage(row, customer) {
+  if (row.requested_by === EXPLICIT_OPTIN_NO_DEMOTE_SOURCE) return 'not_applicable';
   if (row.caller_demoted_at) return 'already';
   if (callStillSettling(row)) return 'deferred';
   return demoteCallerForPhone(customer, row.phone_key).catch((err) => {
@@ -492,7 +498,7 @@ async function settleCustomerFollowUps(customerId, { replyPhoneKey = null } = {}
     .whereNull('followup_done_at')
     .where((q) => q.whereNull('followup_claimed_at').orWhere('followup_claimed_at', '<', new Date(Date.now() - FOLLOWUP_CLAIM_TTL_MS)))
     .update({ followup_claimed_at: claimedAt })
-    .returning(['phone_key', 'visit_id', 'confirmed_at', 'dispatched_at', 'followup_armed_at', 'caller_demoted_at', 'fanout_confirmed_at']);
+    .returning(['phone_key', 'visit_id', 'requested_by', 'confirmed_at', 'dispatched_at', 'followup_armed_at', 'caller_demoted_at', 'fanout_confirmed_at']);
   let settled = 0;
   for (const row of claimed || []) {
     // End (done) or release (retry later) THIS claim; bound to its visit.
@@ -633,7 +639,13 @@ async function rearmOnSiteFollowUp(customerId, phoneKey, visitId) {
       // claim is never cleared here; an older visit's worker finishes bound
       // to its own visit_id and cannot touch this one.
       .whereRaw('visit_id IS DISTINCT FROM ?', [visitId])
-      .update({ visit_id: visitId, followup_armed_at: new Date(), followup_done_at: null, fanout_confirmed_at: null });
+      .update({
+        visit_id: visitId,
+        requested_by: 'call_pipeline',
+        followup_armed_at: new Date(),
+        followup_done_at: null,
+        fanout_confirmed_at: null,
+      });
     return armed ? 'armed' : 'skipped';
   } catch (err) {
     logger.warn(`[recipient-optin] booking-time follow-up re-arm failed (${err.code || err.name || 'error'})`);
@@ -1005,7 +1017,11 @@ function prepareUnconsentedClaimScope(contacts, priorKeys, customer, unconsented
   });
 }
 
-async function claimRecipientOptins({ customer, contacts = [], priorPhones = [], unconsentedOverridePhones, propertyAddress = '', trx = null, visitId = null }) {
+function optinRequestedBy(requestedBy) {
+  return requestedBy || 'portal_contact_save';
+}
+
+async function claimRecipientOptins({ customer, contacts = [], priorPhones = [], unconsentedOverridePhones, propertyAddress = '', trx = null, visitId = null, requestedBy }) {
   if (!isDoubleOptinEnabled()) return [];
   const dbc = trx || db;
   const accountKey = recipientPhoneKey(customer?.phone);
@@ -1071,6 +1087,7 @@ async function claimRecipientOptins({ customer, contacts = [], priorPhones = [],
         })
         .update({
           status: 'pending', requested_at: new Date(), dispatched_at: null, dispatch_lease_at: null, provider_sid: null, updated_at: new Date(),
+          requested_by: optinRequestedBy(requestedBy),
           visit_id: visitId || null,
         });
       const retryClaim = reclaimed > 0;
@@ -1090,7 +1107,7 @@ async function claimRecipientOptins({ customer, contacts = [], priorPhones = [],
           phone_e164: String(contact.phone || '').trim(),
           status: 'pending',
           customer_id: customer?.id || null,
-          requested_by: 'portal_contact_save',
+          requested_by: optinRequestedBy(requestedBy),
           template_version: OPTIN_TEMPLATE_VERSION,
           visit_id: visitId || null,
           requested_at: new Date(),
@@ -1512,6 +1529,7 @@ async function sweepUndispatchedOptins({ limit = 25 } = {}) {
 }
 
 module.exports = {
+  EXPLICIT_OPTIN_NO_DEMOTE_SOURCE,
   OPTIN_TEMPLATE_KEY,
   OPTIN_TEMPLATE_VERSION,
   isDoubleOptinEnabled,
