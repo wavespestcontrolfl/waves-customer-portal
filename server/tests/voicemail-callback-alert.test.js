@@ -7,16 +7,9 @@
  */
 
 const { _test } = require('../services/call-recording-processor');
-const NotificationService = require('../services/notification-service');
 const { TRIGGER_REGISTRY } = require('../services/notification-triggers');
 
-const {
-  voicemailCallbackAlertPlan,
-  voicemailCallbackAsked,
-  isSilentOrNoiseVoicemail,
-  resolveSilentVoicemailCallbackAlert,
-  countRecentUnansweredVoicemails,
-} = _test;
+const { voicemailCallbackAlertPlan, voicemailCallerSpokenContent, voicemailCallbackAsked, countRecentUnansweredVoicemails } = _test;
 
 // Synthetic caller only — no real customer data in fixtures (AGENTS.md).
 const TEST_PHONE = '+15005550006';
@@ -239,24 +232,20 @@ describe('voicemailCallbackAlertPlan', () => {
     })).toBeNull();
   });
 
-  test('isSilentOrNoiseVoicemail detects valid V2 silent_or_noise / no_action_needed verdicts', () => {
-    const v2 = (extraction, status = 'valid') => ({ status, extraction });
-    const silent = { call_nature: 'silent_or_noise', recommended_disposition: 'no_action_needed' };
-    expect(isSilentOrNoiseVoicemail(v2(silent), { v2Primary: true })).toBe(true);
-    expect(isSilentOrNoiseVoicemail(v2(silent), { v2Primary: false })).toBe(false);
-    expect(isSilentOrNoiseVoicemail(v2(silent, 'invalid'), { v2Primary: true })).toBe(false);
-    expect(isSilentOrNoiseVoicemail(null, { v2Primary: true })).toBe(false);
-    expect(isSilentOrNoiseVoicemail(v2({ call_nature: 'voicemail_message', recommended_disposition: 'no_action_needed' }), { v2Primary: true })).toBe(false);
-    expect(isSilentOrNoiseVoicemail(v2({ call_nature: 'existing_customer_scheduling', recommended_disposition: 'no_action_needed' }), { v2Primary: true })).toBe(false);
-    expect(isSilentOrNoiseVoicemail(v2({ call_nature: 'silent_or_noise', recommended_disposition: 'callback_task_created' }), { v2Primary: true })).toBe(false);
-    expect(isSilentOrNoiseVoicemail(v2({ call_nature: 'silent_or_noise', recommended_disposition: 'voicemail_processed' }), { v2Primary: true })).toBe(false);
+  test('voicemailCallerSpokenContent keeps only caller speech and ignores agent-only greetings', () => {
+    expect(voicemailCallerSpokenContent('Agent: Waves Pest Control, this is Sam.')).toBe('');
+    expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nThis is Sam.')).toBe('');
+    expect(voicemailCallerSpokenContent('Agent: Hello?\nCaller: [NO SPEECH]')).toBe('');
+    expect(voicemailCallerSpokenContent('Caller: ')).toBe('');
+    expect(voicemailCallerSpokenContent('[VOICEMAIL] [NO SPEECH]')).toBe('');
+    expect(voicemailCallerSpokenContent(null)).toBe('');
+    expect(voicemailCallerSpokenContent('')).toBe('');
+    expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nCaller: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Caller: Hi, call me back')).toBe('Hi, call me back');
+    expect(voicemailCallerSpokenContent('hey Sam, call me back')).toBe('hey Sam, call me back');
   });
 
-  test('known customer agent-only greeting with silentOrNoise never rings', () => {
-    const silentV2 = {
-      status: 'valid',
-      extraction: { call_nature: 'silent_or_noise', recommended_disposition: 'no_action_needed' },
-    };
+  test('known customer agent-only greeting never rings, while caller speech after greeting still rings', () => {
     expect(voicemailCallbackAlertPlan({
       extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
       voicemailChannel: true,
@@ -264,16 +253,24 @@ describe('voicemailCallbackAlertPlan', () => {
       vmPhone: TEST_PHONE,
       knownCustomer: true,
       transcript: 'Agent: Waves Pest Control, this is Sam.',
-      silentOrNoise: isSilentOrNoiseVoicemail(silentV2, { v2Primary: true }),
     })).toBeNull();
+
     expect(voicemailCallbackAlertPlan({
       extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
       voicemailChannel: true,
       voicemailLeadPath: false,
       vmPhone: TEST_PHONE,
       knownCustomer: true,
-      transcript: 'Agent: Waves Pest Control, this is Sam.',
-      silentOrNoise: false,
+      transcript: 'Agent: Hello?\nCaller: [NO SPEECH]',
+    })).toBeNull();
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Waves Pest Control, this is Sam.\nCaller: Please call me back.',
     })).toEqual({ name: null, service: null, phone: TEST_PHONE });
   });
 
@@ -420,107 +417,5 @@ describe('customer_voicemail_callback trigger registry entry', () => {
     expect(tagA).toContain('call-a');
     // Same call re-push keeps a stable tag (replaces itself, not others).
     expect(__private.pushTagFor('customer_voicemail_callback', { callLogId: 'call-a' })).toBe(tagA);
-  });
-
-  test('two-pass reprocessing resolves open callback alert when current generation confirms silence', async () => {
-    const callId = '00000000-0000-4000-8000-0000000000f1';
-    const greeting = 'Agent: Waves Pest Control, this is Sam.';
-    const pass1V2 = null;
-    const pass2V2 = {
-      status: 'valid',
-      extraction: { call_nature: 'silent_or_noise', recommended_disposition: 'no_action_needed' },
-    };
-
-    const pass1Plan = voicemailCallbackAlertPlan({
-      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
-      voicemailChannel: true,
-      voicemailLeadPath: false,
-      vmPhone: TEST_PHONE,
-      knownCustomer: true,
-      transcript: greeting,
-      silentOrNoise: isSilentOrNoiseVoicemail(pass1V2, { v2Primary: true }),
-    });
-    expect(pass1Plan).toEqual({ name: null, service: null, phone: TEST_PHONE });
-
-    const pass2Plan = voicemailCallbackAlertPlan({
-      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
-      voicemailChannel: true,
-      voicemailLeadPath: false,
-      vmPhone: TEST_PHONE,
-      knownCustomer: true,
-      transcript: greeting,
-      silentOrNoise: isSilentOrNoiseVoicemail(pass2V2, { v2Primary: true }),
-    });
-    expect(pass2Plan).toBeNull();
-
-    const makeTrx = (ownedRow) => {
-      const builder = {
-        where: jest.fn(() => builder),
-        forUpdate: jest.fn(() => builder),
-        first: jest.fn(async () => ownedRow),
-      };
-      const trx = jest.fn(() => builder);
-      return { trx, builder };
-    };
-
-    const active = makeTrx({ id: callId });
-    const supersede = jest.fn(async () => 1);
-    const activeDb = { transaction: jest.fn(async (fn) => fn(active.trx)) };
-    const closed = await resolveSilentVoicemailCallbackAlert({
-      callId,
-      procGeneration: 2,
-      database: activeDb,
-      notificationService: { supersedeVoicemailCallbackAdmin: supersede },
-    });
-    expect(closed).toBe(1);
-    expect(active.builder.where).toHaveBeenCalledWith({ id: callId, processing_generation: 2 });
-    expect(supersede).toHaveBeenCalledWith({ callLogId: callId, conn: active.trx });
-
-    // Stale or missing processing generation must not close the alert.
-    const stale = makeTrx(null);
-    const staleSupersede = jest.fn(async () => 1);
-    const staleDb = { transaction: jest.fn(async (fn) => fn(stale.trx)) };
-    expect(await resolveSilentVoicemailCallbackAlert({
-      callId,
-      procGeneration: 1,
-      database: staleDb,
-      notificationService: { supersedeVoicemailCallbackAdmin: staleSupersede },
-    })).toBe(0);
-    expect(staleSupersede).not.toHaveBeenCalled();
-
-    expect(await resolveSilentVoicemailCallbackAlert({
-      callId,
-      procGeneration: null,
-      database: activeDb,
-      notificationService: { supersedeVoicemailCallbackAdmin: staleSupersede },
-    })).toBe(0);
-    expect(staleSupersede).not.toHaveBeenCalled();
-  });
-
-  test('NotificationService.supersedeVoicemailCallbackAdmin closes only matching customer_voicemail_callback rows', async () => {
-    const callLogId = '00000000-0000-4000-8000-0000000000f2';
-    let updatedPayload = null;
-    const query = {
-      where: jest.fn(() => query),
-      whereNull: jest.fn(() => query),
-      whereRaw: jest.fn(() => query),
-      orWhereRaw: jest.fn(() => query),
-      update: jest.fn(async (payload) => {
-        updatedPayload = payload;
-        return 1;
-      }),
-    };
-    const fakeConn = jest.fn(() => query);
-    fakeConn.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
-
-    const updated = await NotificationService.supersedeVoicemailCallbackAdmin({ callLogId, conn: fakeConn });
-    expect(updated).toBe(1);
-    expect(fakeConn).toHaveBeenCalledWith('notifications');
-    expect(query.where).toHaveBeenCalledWith({ recipient_type: 'admin', category: 'voicemail_callback' });
-    expect(query.whereRaw).toHaveBeenCalledWith("metadata->>'triggerKey' = ?", ['customer_voicemail_callback']);
-    expect(query.whereRaw).toHaveBeenCalledWith("metadata->'payload'->>'callLogId' = ?", [callLogId]);
-    expect(updatedPayload).toMatchObject({
-      done_by: 'supersede',
-    });
   });
 });

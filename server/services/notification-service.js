@@ -1489,15 +1489,6 @@ const NotificationService = {
       .update(doneColumns({ by: 'supersede', resolution, keepExisting: true }));
   },
 
-  async supersedeVoicemailCallbackAdmin({ callLogId, resolution = 'Reprocessed voicemail confirmed silent or noise', conn = db } = {}) {
-    if (!callLogId) return 0;
-    return openToCloser(conn('notifications')
-      .where({ recipient_type: 'admin', category: 'voicemail_callback' })
-      .whereRaw("metadata->>'triggerKey' = ?", ['customer_voicemail_callback']), 'supersede')
-      .whereRaw("metadata->'payload'->>'callLogId' = ?", [String(callLogId)])
-      .update(doneColumns({ by: 'supersede', resolution, keepExisting: true, conn }));
-  },
-
   // Mark all read for customer
   async markAllReadCustomer(customerId) {
     await db('notifications').where({ recipient_type: 'customer', recipient_id: customerId }).whereNull('read_at').update({ read_at: new Date() });
