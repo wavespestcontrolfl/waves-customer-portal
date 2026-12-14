@@ -669,6 +669,18 @@ function buildSecondarySlotServicePrefsPatch({ conn, customer, contact, serviceC
   return bindings.length ? { service_preferences: conn.raw(expr, bindings) } : {};
 }
 
+function selectSameCallConfirmationExtraContacts({ contacts, v2SmsConsentExplicit, promotedCallerConfirmedKey, smsPhone, optinClaimFailedPhones }) {
+  const smsKey = phoneKey10(smsPhone);
+  const allowExplicit = Boolean(v2SmsConsentExplicit);
+  const allowCallerKey = phoneKey10(promotedCallerConfirmedKey);
+  if (!allowExplicit && !allowCallerKey) return [];
+  return (Array.isArray(contacts) ? contacts : []).filter((c) => {
+    const k = phoneKey10(c?.phone);
+    if (!k || k === smsKey || optinClaimFailedPhones?.has(k)) return false;
+    return allowExplicit || k === allowCallerKey;
+  });
+}
+
 const shouldSkipCrossCustomerSlotCheck = (contact, callerPromotedArranger) => !contact?.phone || callerPromotedArranger === true;
 const effectiveSecondarySmsConsent = (v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent) => Boolean(v2SmsConsentExplicit || (secondaryEntry?.caller_own_consent === true && v2SmsClearedByImpliedConsent));
 const explicitOptinEligibleForSecondary = (v2SmsConsentExplicit, secondaryEntry) => Boolean(v2SmsConsentExplicit && secondaryEntry?.caller_own_consent !== true);
@@ -685,6 +697,7 @@ module.exports = {
   findConflictingPropertyOwner, resolveRealtorBuyerCustomerTarget, createOrLinkPromotedBuyerCustomer,
   confirmPromotedCallerServiceContactOptin, ensureBuyerPrimaryNotifyPrefs, resolveImpliedSmsRouting,
   rodentArrangerBookingBlocked, resolveEffectiveRoutingBlocked, canAttachConfirmationEstimateLink,
-  projectBuyerContact, buildSecondarySlotServicePrefsPatch, shouldSkipCrossCustomerSlotCheck,
-  effectiveSecondarySmsConsent, explicitOptinEligibleForSecondary, maybeQueueExplicitOptinAsk,
+  projectBuyerContact, buildSecondarySlotServicePrefsPatch, selectSameCallConfirmationExtraContacts,
+  shouldSkipCrossCustomerSlotCheck, effectiveSecondarySmsConsent, explicitOptinEligibleForSecondary,
+  maybeQueueExplicitOptinAsk,
 };

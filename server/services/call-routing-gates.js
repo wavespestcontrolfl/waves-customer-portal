@@ -1100,8 +1100,8 @@ function buildTriageItem({
     // one admin-only card with a one-tap accept of the open estimate as annual prepay.
     call_prepay_choice: 'billing_review',
     // A call booked a pest visit while the customer had an open estimate (call-phone-yes-accept.js,
-    // GATE_CALL_PHONE_YES_ACCEPT): one admin card, so the office accepts the estimate.
-    call_phone_yes: 'billing_review',
+    // GATE_CALL_PHONE_YES_ACCEPT), or named a distinct paying party without an active payer_id.
+    call_phone_yes: 'billing_review', unresolved_billing_party: 'billing_review',
   };
 
   const synopsis = extraction?.meta?.call_summary || null;
@@ -1150,6 +1150,8 @@ const SUPERSEDE_KEPT_REASON_CODES = Object.freeze([
   // The phone-yes card belongs to the booked visit and the open estimate, not to the transcript (also in
   // SUPERSEDE_KEPT_CARD_SQL below, which the implausible-transcript rejection reads).
   'call_phone_yes',
+  // Billing-party card holds survive recording replacement/rejection until billing is resolved.
+  'unresolved_billing_party',
 ]);
 
 // Owner ruling 2026-09-30: a street-level address hold's review card (the
@@ -1166,7 +1168,7 @@ const SUPERSEDE_KEPT_REASON_CODES = Object.freeze([
 // because a terminal card blocks re-filing it (codex #5559 r13).
 // The phone-yes card (GATE_CALL_PHONE_YES_ACCEPT) belongs to the booked visit and the open estimate, for the same
 // reason: its sweep re-reads the yes from the new read, and closes it when the visit or the estimate is gone.
-const SUPERSEDE_KEPT_CARD_SQL = "NOT ((reason_code = 'outbound_booking_review' AND COALESCE(payload->>'street_level_address', '') = 'true') OR (reason_code = 'attached_booking_followup_unbooked' AND COALESCE(payload->>'skipped_reason', '') = 'street_level_address_confirmed_follow_up_unbooked') OR reason_code = 'call_phone_yes' OR reason_code = 'missing_first_name')";
+const SUPERSEDE_KEPT_CARD_SQL = "NOT ((reason_code = 'outbound_booking_review' AND COALESCE(payload->>'street_level_address', '') = 'true') OR (reason_code = 'attached_booking_followup_unbooked' AND COALESCE(payload->>'skipped_reason', '') = 'street_level_address_confirmed_follow_up_unbooked') OR reason_code = 'call_phone_yes' OR reason_code = 'unresolved_billing_party' OR reason_code = 'missing_first_name')";
 
 module.exports = {
   SUPERSEDE_KEPT_CARD_SQL,

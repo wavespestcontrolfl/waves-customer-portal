@@ -21,6 +21,7 @@ const {
   rodentArrangerBookingBlocked,
   projectBuyerContact,
   buildSecondarySlotServicePrefsPatch,
+  selectSameCallConfirmationExtraContacts,
   shouldSkipCrossCustomerSlotCheck,
   effectiveSecondarySmsConsent,
 } = require('../services/call-realtor-buyer');
@@ -669,9 +670,38 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(effectiveSecondarySmsConsent(false, callerEntry, true)).toBe(true);
     expect(effectiveSecondarySmsConsent(false, { phone: '+15550177777' }, true)).toBe(false);
 
+    // Same-call confirmation fan-out includes ONLY the verified, consented promoted caller under implied consent (never other secondary contacts).
+    const fanoutCandidates = [
+      { phone: '+15550199999', role: 'primary' },
+      { phone: '+15550111111', role: 'service_contact' },
+      { phone: '+15550177777', role: 'service_contact_2' },
+    ];
+    expect(selectSameCallConfirmationExtraContacts({
+      contacts: fanoutCandidates, v2SmsConsentExplicit: false, promotedCallerConfirmedKey: '5550111111',
+      smsPhone: '+15550199999', optinClaimFailedPhones: new Set(),
+    })).toEqual([{ phone: '+15550111111', role: 'service_contact' }]);
+    expect(selectSameCallConfirmationExtraContacts({
+      contacts: fanoutCandidates, v2SmsConsentExplicit: false, promotedCallerConfirmedKey: null,
+      smsPhone: '+15550199999', optinClaimFailedPhones: new Set(),
+    })).toEqual([]);
+    expect(selectSameCallConfirmationExtraContacts({
+      contacts: fanoutCandidates, v2SmsConsentExplicit: true, promotedCallerConfirmedKey: null,
+      smsPhone: '+15550199999', optinClaimFailedPhones: new Set(['5550177777']),
+    })).toEqual([{ phone: '+15550111111', role: 'service_contact' }]);
+
+    // PR 1A compatibility: when buyer IS the promoted customer, findDistinctUnresolvedBillingParty returns null (never false-holds buyer's own AutoPay).
+    const { findDistinctUnresolvedBillingParty } = require('../services/call-billing-payer-guard');
+    expect(findDistinctUnresolvedBillingParty({
+      effectivePayerId: null,
+      v2Extraction: makeRodentExtraction(),
+      secondaryContacts: [{ first_name: 'Sample', last_name: 'Realtor', phone: '+15550111111', is_billing_party: false }],
+      customer: { first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com' },
+    })).toBeNull();
+
     const procSrc = fs.readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
     expect(procSrc).toContain('if (promotedBuyer.claimLost) return abandonToPeer(\'promoted buyer creation\');');
     expect(procSrc).toContain('projectBuyerContact(promotedBuyer, extracted, phone)');
+    expect(procSrc).toContain('selectSameCallConfirmationExtraContacts({');
     expect(procSrc).toContain('phoneReuseStillValidOnLockedRow(lockedLead, { phone: customerPhone, ...sameCallEligibility })');
     expect(procSrc).toContain("beehiivResult = { skipped: 'promoted_buyer_no_marketing' }");
     expect(procSrc).toContain('!isMarinTranscriptOnlyCall && !buyerPromotedAsCustomer && !newsletterCandidate');

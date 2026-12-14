@@ -145,10 +145,7 @@ async function assertVisitCompletionCharge(trx, invoice, packetId) {
     if (member.status !== 'completed' || member.record_status !== 'completed'
         || ['inspection_only', 'customer_declined', 'incomplete'].includes(member.record_notes?.visitOutcome)
         || member.prepaid_method || Number(member.prepaid_amount) > 0) refuse('member_coverage_changed');
-    const payer = await require('./payer').resolveForInvoice({
-      database: trx, customerId: customer.id, customer, scheduledServiceId: member.id, throwOnError: true,
-    });
-    if (payer.payerId) refuse('member_payer_changed');
+    if (!(await require('./call-billing-payer-guard').isPacketMemberLiveSelfPay(trx, customer, member))) refuse('member_payer_changed');
     if (await require('./annual-prepay-renewals').annualPrepayCoversVisit(member, trx, { throwOnError: true })) {
       refuse('member_prepaid');
     }

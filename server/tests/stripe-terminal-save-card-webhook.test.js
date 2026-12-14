@@ -30,8 +30,10 @@ jest.mock('../models/db', () => {
         return api;
       },
       whereNull(k) { filters.push((r) => r[k] == null); return api; },
+      whereIn(k, vals) { filters.push((r) => Array.isArray(vals) && vals.includes(r[k])); return api; },
       forUpdate() { return api; },
       async first() { const hit = find()[0]; return hit ? { ...hit } : undefined; },
+      async select() { return find().map((r) => ({ ...r })); },
       update(patch) {
         const hit = find();
         hit.forEach((r) => Object.assign(r, patch));

@@ -39,11 +39,19 @@ const {
   canAttachConfirmationEstimateLink,
   projectBuyerContact,
   buildSecondarySlotServicePrefsPatch,
+  selectSameCallConfirmationExtraContacts,
   shouldSkipCrossCustomerSlotCheck,
   effectiveSecondarySmsConsent,
   explicitOptinEligibleForSecondary,
   maybeQueueExplicitOptinAsk,
 } = require('./call-realtor-buyer');
+const {
+  resolveCallerEmailsForPayerCheck,
+  persistUnresolvedBillingHoldInTrx,
+  holdCardRequestIfBillingPartyUnresolved,
+  stampCallSmsClearanceAndRequestCard,
+  runSuppressedDeliveryCardAutoSecure,
+} = require('./call-billing-payer-guard');
 const {
   REBINDABLE_PENDING_SQL,
   rethrowIfAbort,
@@ -17961,6 +17969,7 @@ const CallRecordingProcessor = {
       && callSecondaryContacts.some(onSiteOptinAskTrigger))
       ? await require('./recipient-optin').isOptinRailLive()
       : false;
+    let promotedCallerConfirmedKey = null;
     if (process.env.GATE_CALL_SECONDARY_CONTACT === 'true' && customerId && callSecondaryContacts.length) {
       // Every extracted party (up to 3), in notification-centrality order —
       // each entry passes the SAME per-contact gates (wants_notifications,
@@ -18021,7 +18030,9 @@ const CallRecordingProcessor = {
             blockContactLogin: buyerPromotedAsCustomer,
           },
         });
-        await confirmPromotedCallerServiceContactOptin(db, { customerId, secondaryEntry, persistResult: result, v2DoNotContact, canSmsCaller: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent), logger });
+        if (await confirmPromotedCallerServiceContactOptin(db, { customerId, secondaryEntry, persistResult: result, v2DoNotContact, canSmsCaller: effectiveSecondarySmsConsent(v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent), logger })) {
+          promotedCallerConfirmedKey = lastTen(secondaryEntry.phone);
+        }
         logger.info(`[call-proc] secondary contact for ${maskSid(callSid)}: ${result}`);
         // Re-added phone that already confirmed its own opt-in here: restore
         // the account stamp a contact edit may have cleared (same coverage
@@ -21061,6 +21072,7 @@ const CallRecordingProcessor = {
       // was already inserted when a later confirmation/SMS step threw — the
       // insert-first contract means the booking can be real even on error.
       let scheduledServiceId = null;
+      const billingHoldState = {};
       try {
         let customer = await db('customers').where({ id: customerId }).first();
         if (customer) {
@@ -21616,11 +21628,14 @@ const CallRecordingProcessor = {
               // booking's atomicity), for the fresh insert + fresh follow-up
               // child to stamp. Reused rows are left as-is (see the note below).
               const v2CallerForPayer = v2CanonicalExtraction?.caller || {};
+              const callerPhonesForPayer = [contactPhone, extracted.phone, v2CallerForPayer.phone_e164, v2CallerForPayer.phone_raw_spoken];
               const callBookingPayerId = buyerPromotedAsCustomer ? null : await resolveCallBillingPayer(
                 callSecondaryContacts, v2CanonicalExtraction,
                 {
-                  emails: [callerEmailPreScrub, extracted.email, v2CallerForPayer.email],
-                  phones: [contactPhone, extracted.phone, v2CallerForPayer.phone_e164, v2CallerForPayer.phone_raw_spoken],
+                  emails: resolveCallerEmailsForPayerCheck({
+                    callerEmailPreScrub, extracted, v2CanonicalExtraction, contactPhone, callerPhones: callerPhonesForPayer, secondaryContacts: callSecondaryContacts, call, withoutAnsweringStaffName,
+                  }),
+                  phones: callerPhonesForPayer,
                 },
                 call,
               );
@@ -21680,6 +21695,11 @@ const CallRecordingProcessor = {
                 resolveLinkage: () => resolveCallBookingPropertyLinkage(customerId, callBookingLinkageInput, db, onFileAuthority),
               });
               const svc = await db.transaction(async (trx) => {
+                const commitBillingHoldInTrx = (row) => persistUnresolvedBillingHoldInTrx({
+                  trx, scheduledServiceId: row?.id, isMarinTranscriptOnlyCall,
+                  secondaryContacts: callSecondaryContacts, v2Extraction: v2CanonicalExtraction, customer,
+                  call, withoutAnsweringStaffName, safeErrorToken, logger, holdState: billingHoldState,
+                });
                 await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['call-recording-schedule', callSid]);
                 // Rung 6 (scheduling/occupancy.js ORDERING CONTRACT — r25):
                 // every scheduled_services insert in this transaction (the
@@ -22469,6 +22489,7 @@ const CallRecordingProcessor = {
                         .first('id'));
                     if (!followUpOwned) disputeSkippedFollowUpPlan = true;
                   }
+                  await commitBillingHoldInTrx(primaryRow);
                   return primaryRow;
                 }
                 // Which property is this visit FOR? Resolved BEFORE the
@@ -22689,6 +22710,7 @@ const CallRecordingProcessor = {
                   // child here risks exactly the double-booking this guard
                   // exists to prevent. A promised visit 2 surfaces as an
                   // advisory review card instead (post-commit below).
+                  await commitBillingHoldInTrx(primaryRow);
                   return primaryRow;
                 }
                 if (attachable.ambiguous.length) {
@@ -23379,6 +23401,7 @@ const CallRecordingProcessor = {
                   }
                   followUpCreated = await ensureCallFollowUpVisit(created, { fresh: true });
                   await stampCallbackNumberHoldForCall();
+                  await commitBillingHoldInTrx(created);
                   await placeCallBookingInRoute(trx, created, { streetLevelPending });
                   return created;
                 }
@@ -23431,6 +23454,7 @@ const CallRecordingProcessor = {
                     followUpCreated = await ensureCallFollowUpVisit(existingByKey);
                   }
                   await stampCallbackNumberHoldForCall();
+                  await commitBillingHoldInTrx(existingByKey);
                   return existingByKey;
                 }
                 throw new Error('Idempotency conflict but no existing row found by key — unexpected state');
@@ -24470,72 +24494,19 @@ const CallRecordingProcessor = {
           // Neither card-request path runs for a dispute-held reuse: no
           // "secure your appointment" link and no auto-secure while the
           // address is unresolved (codex r11 P1).
+          const heldForBillingParty = await holdCardRequestIfBillingPartyUnresolved({
+            scheduledServiceId, isMarinTranscriptOnlyCall, holdState: billingHoldState,
+            secondaryContacts: callSecondaryContacts, v2Extraction: v2CanonicalExtraction, customer,
+            call, withoutAnsweringStaffName, callSid, maskSid, safeErrorToken, db, logger,
+          });
           if (scheduledServiceId && isMarinTranscriptOnlyCall) {
             logger.info(`[call-proc] Skipping card-request SMS for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg) {
-            // Durable clearance record (codex #3234 r3): this exact guard IS
-            // the call-level SMS clearance decision, and nothing else
-            // persists it — the pre-visit card backstop keys on this stamp
-            // so a hold honored here stays honored days later. Covers fresh,
-            // reused, and attached rows alike (the guard runs for all of
-            // them). Best-effort: a failed stamp only makes the backstop
-            // more conservative, never less.
-            try {
-              await db('scheduled_services')
-                .where({ id: scheduledServiceId })
-                .whereNull('call_sms_cleared_at')
-                .update({
-                  call_sms_cleared_at: new Date(),
-                  // The number this clearance covers (codex r4): an
-                  // implied-consent redirect points at the caller's ANI,
-                  // not necessarily customers.phone — the backstop must
-                  // reuse exactly this recipient.
-                  call_sms_cleared_recipient: (smsRecipient || null),
-                });
-            } catch (clearErr) {
-              logger.warn(`[call-proc] call-sms clearance stamp failed for visit ${scheduledServiceId}: ${clearErr.message}`);
-            }
-            try {
-              const { requestCardForAppointment } = require('./appointment-card-request');
-              await requestCardForAppointment({
-                scheduledServiceId,
-                trigger: 'ai_call_pipeline',
-                recipientPhone: smsRecipient || null,
-                // Owner ruling 2026-09-30 / 2026-12-04: inbound calls bypass 8 AM quiet hours,
-                // tightened to <= 10 min from call end once GATE_UNIFIED_CARD_ADD_TRIGGER is live.
-                customerInitiated: cardAddCustomerInitiated(call),
-              });
-            } catch (cardErr) {
-              logger.warn(`[call-proc] card-request funnel failed for visit ${scheduledServiceId}: ${cardErr.message}`);
-            }
+            await stampCallSmsClearanceAndRequestCard({
+              db, scheduledServiceId, smsRecipient, customerInitiated: cardAddCustomerInitiated(call), heldForBillingParty, logger,
+            });
           } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview) {
-            // No call-level SMS clearance (TCPA gate blocked, or the
-            // implied-consent leg is held): run ONLY the funnel's
-            // non-messaging side — the policy exemption + saved-card
-            // auto-secure (appointment-card-request step 2). delivery 'none'
-            // exits before any token mint or send, so the call-level verdict
-            // that just blocked messaging cannot be bypassed on stored
-            // consent (Codex #3361 r1+r3 P1). Deliberately NO
-            // call_sms_cleared_at stamp and NO call-recipient override:
-            // call-level clearance was not given, so the stamp the pre-visit
-            // backstop keys on must not assert it.
-            // SCOPED OUT of the callback_number_needed email-fallback ruling
-            // (2026-09-25): requestCardForAppointment has no email-only
-            // delivery mode today — its invitation email is a companion
-            // that only fires AFTER a CONFIRMED SMS dispatch (see
-            // startInvitationEmailLeg in appointment-card-request.js), so
-            // there is no clean way to reach an email-only recipient here
-            // without a real change to that (payment-adjacent, bearer-token)
-            // funnel. Staying 'none' is the SAFE default: no card link goes
-            // anywhere rather than risk one on the disclaimed ANI. Follow-up:
-            // build an email-only delivery mode there if the office wants
-            // the card ask to go out automatically for this case.
-            try {
-              const { requestCardForAppointment } = require('./appointment-card-request');
-              await requestCardForAppointment({ scheduledServiceId, trigger: 'ai_call_pipeline', delivery: 'none' });
-            } catch (cardErr) {
-              logger.warn(`[call-proc] card-request funnel (auto-secure-only path) failed for visit ${scheduledServiceId}: ${cardErr.message}`);
-            }
+            await runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldForBillingParty, logger });
           }
           // Only send the confirmation if the schedule row landed. A
           // v2-TCPA-blocked call (SMS consent not captured) still routes
@@ -24888,13 +24859,13 @@ const CallRecordingProcessor = {
                       const fanLast10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
                       const { filterRecipientsByOptin } = require('./recipient-optin');
                       // …then the contact's own choices (contact login, GATE_CONTACT_LOGIN) narrow further.
-                      const extraContacts = !v2SmsConsentExplicit ? [] : (await filterRecipientsByOptin(
-                        getAppointmentContacts(freshCustomer || {}, prefsRow), customerId
-                      ).then((optedIn) => require('./contact-notification-prefs')
-                        .filterContactsByOwnPrefs(optedIn, customerId, 'appointment_confirmation', { channel: 'sms' }))
-                      ).filter((c) => c.phone && fanLast10(c.phone) !== fanLast10(smsPhone)
-                        // Claim-failed phones fail CLOSED (no row ≠ grandfathered here).
-                        && !optinClaimFailedPhones.has(fanLast10(c.phone)));
+                      const extraContacts = (!v2SmsConsentExplicit && !promotedCallerConfirmedKey) ? [] : selectSameCallConfirmationExtraContacts({
+                        contacts: await filterRecipientsByOptin(
+                          getAppointmentContacts(freshCustomer || {}, prefsRow), customerId
+                        ).then((optedIn) => require('./contact-notification-prefs')
+                          .filterContactsByOwnPrefs(optedIn, customerId, 'appointment_confirmation', { channel: 'sms' })),
+                        v2SmsConsentExplicit, promotedCallerConfirmedKey, smsPhone, optinClaimFailedPhones,
+                      });
                       for (const contact of extraContacts) {
                         // Re-armed sweep owns the WHOLE phone fan-out
                         // (codex r47): once the primary's MOVE_HOLD re-armed
