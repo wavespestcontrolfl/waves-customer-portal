@@ -3074,15 +3074,10 @@ const StripeService = {
           }
           // selfPayAccountScope (opt-in): annual prepay follows account payer only.
           const resolvedPayer = await require('./payer').resolveForInvoice({
-            database: trx,
-            customerId: String(lockedSvc.customer_id),
-            scheduledServiceId: selfPayAccountScope ? null : String(lockedSvc.id),
-            throwOnError: true,
+            database: trx, customerId: String(lockedSvc.customer_id), scheduledServiceId: selfPayAccountScope ? null : String(lockedSvc.id), throwOnError: true,
           });
           if (resolvedPayer?.payerId) {
-            const payerErr = new Error('This appointment is payer-billed. The saved card must not be charged.');
-            payerErr.code = 'PAYER_BILLED_GUARD';
-            throw payerErr;
+            throw Object.assign(new Error('This appointment is payer-billed. The saved card must not be charged.'), { code: 'PAYER_BILLED_GUARD' });
           }
           await require('./call-billing-payer-guard').assertSelfPayVisitNotBillingHeld(trx, lockedSvc, selfPayAccountScope, logger);
         }
