@@ -243,9 +243,11 @@ function assembleScanSpecs(baselineRows, urlByProduct, { limit = DEFAULT_LIMIT, 
     spendOf(b) - spendOf(a)
     || (Number(b.siteone_price) || 0) - (Number(a.siteone_price) || 0)
   ));
-  return ranked.slice(0, Math.max(0, limit)).map((r) => toScanSpec(
+  const specs = ranked.map((r) => toScanSpec(
     r, vendors, urlByProduct && urlByProduct.get ? urlByProduct.get(r.id) : null, spendOf(r),
   ));
+  const eligible = vendors.length ? specs.filter((s) => s.vendors.length > 0) : specs;
+  return eligible.slice(0, Math.max(0, limit));
 }
 
 // Fetch the products that have an APPROVED SiteOne baseline, their booked spend + each
@@ -361,7 +363,7 @@ function isBrowserUnavailable(err) {
 //   unverified    a price came back but failed the name / EPA / size gate
 //   non_usd       a price came back in another currency
 //   no_proof_url  a price came back without a product URL
-const FETCH_CLASS_SKIP_REASONS = Object.freeze(['fetch_error']);
+const FETCH_CLASS_SKIP_REASONS = Object.freeze(['fetch_error', 'shape_changed']);
 
 // A run is degraded when at least this share of the evaluated products got no
 // usable vendor answer because of fetch / browser failures.

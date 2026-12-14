@@ -115,6 +115,9 @@ describe('walmart-business adapter', () => {
     test('extracts usItemId from curated /ip/ URLs and rejects search or foreign URLs', () => {
       expect(walmart.itemIdFromUrl('https://business.walmart.com/ip/284082140')).toBe('284082140');
       expect(walmart.itemIdFromUrl('https://www.walmart.com/ip/Boracare-128oz/284082140?athbdg=L1100')).toBe('284082140');
+      expect(walmart.itemIdFromUrl('https://business.walmart.com/ip/284082140?selectedSellerId=10101')).toBeNull();
+      expect(walmart.itemIdFromUrl('https://business.walmart.com/ip/284082140?sellerId=123')).toBeNull();
+      expect(walmart.itemIdFromUrl('https://business.walmart.com/ip/284082140?offerId=ABC')).toBeNull();
       expect(walmart.itemIdFromUrl('https://business.walmart.com/search?q=Bora-Care')).toBeNull();
       expect(walmart.itemIdFromUrl('https://www.walmart.com.mx/ip/284082140')).toBeNull();
       expect(walmart.itemIdFromUrl('https://notwalmart.com/ip/284082140')).toBeNull();
@@ -231,6 +234,19 @@ describe('walmart-business adapter', () => {
         { specifications: [{ name: 'Hazardous', value: 'Yes' }] },
       );
       expect(walmart.parseProductPayload(positiveHazmatSpec, '284082140', vendor).special_freight).toBe(true);
+
+      const freightShipMethod = makeProductPayload({
+        sellerDisplayName: 'Walmart.com',
+        fulfillmentType: 'FC',
+        shippingOption: { shipMethod: 'TRUCK_FREIGHT' },
+      });
+      expect(walmart.parseProductPayload(freightShipMethod, '284082140', vendor).special_freight).toBe(true);
+      const standaloneFreight = makeProductPayload({
+        sellerDisplayName: 'Walmart.com',
+        fulfillmentType: 'FC',
+        shippingOption: { shipMethod: 'FREIGHT' },
+      });
+      expect(walmart.parseProductPayload(standaloneFreight, '284082140', vendor).special_freight).toBe(true);
     });
 
     test('keeps HTTP abort deadline active while reading the response body', async () => {
@@ -265,6 +281,22 @@ describe('walmart-business adapter', () => {
 
       const withUrl = toScanSpec(row, allVendors, new Map([['wm', 'https://business.walmart.com/ip/284082140']]));
       expect(withUrl.vendors.map((v) => v.vendor_id)).toEqual(['sol', 'wm']);
+    });
+
+    test('weekly-scan assembleScanSpecs skips products with no eligible curated vendor before applying limit and degrades on all shape_changed', () => {
+      const { assembleScanSpecs, classifyFetchFailures } = require('../services/price-scan/weekly-scan');
+      const rows = [
+        { id: 'p1', name: 'Top No URL', container_size: '1 gal', unit_size_oz: 128, siteone_price: 90, siteone_quantity: '1 gal' },
+        { id: 'p2', name: 'Second With URL', container_size: '1 gal', unit_size_oz: 128, siteone_price: 80, siteone_quantity: '1 gal' },
+      ];
+      const wmOnly = [{ id: 'wm', name: 'Walmart Business', website: 'https://www.walmart.com' }];
+      const urls = new Map([['p2', new Map([['wm', 'https://business.walmart.com/ip/284082140']])]]);
+      const spend = new Map([['p1', 500], ['p2', 100]]);
+      const specs = assembleScanSpecs(rows, urls, { limit: 1, vendors: wmOnly, spendByProduct: spend });
+      expect(specs.map((s) => s.product.product_id)).toEqual(['p2']);
+
+      const drifted = [{ product: { name: 'Bora-Care' }, scan: { verified: [], skipped: [{ vendor: 'Walmart Business', reason: 'shape_changed', detail: 'missing condition' }] } }];
+      expect(classifyFetchFailures(drifted, 1).degraded).toBe(true);
     });
 
     test('rejects dead-item redirects when returned usItemId differs from requested ID', () => {

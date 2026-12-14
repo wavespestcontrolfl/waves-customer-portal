@@ -284,8 +284,8 @@ describe('fetch-failure classification', () => {
   const prod = (name) => ({ name });
   const okScan = (skipped = []) => ({ product: prod('A'), scan: { verified: [{ vendor: 'DoMyOwn' }], skipped } });
 
-  test('the fetch-class reason is exactly the one scanProduct writes when an adapter throws', () => {
-    expect(FETCH_CLASS_SKIP_REASONS).toEqual(['fetch_error']);
+  test('the fetch-class reasons are exactly the non-block adapter throw reasons scanProduct writes', () => {
+    expect(FETCH_CLASS_SKIP_REASONS).toEqual(['fetch_error', 'shape_changed']);
   });
 
   test('"blocked" is not fetch-class: a vendor that always blocks never degrades a run', () => {

@@ -55,12 +55,18 @@ function isWalmartHost(url) {
   }
 }
 
+const SELLER_SELECTOR_PARAMS = new Set(['sellerid', 'selectedsellerid', 'offerid']);
 // Extract the numeric usItemId from a curated Walmart /ip/ product URL, or null.
+// Rejects URLs carrying seller/offer selectors (sellerId/selectedSellerId/offerId)
+// so rebuilding the canonical /ip/<id> URL never attributes another seller's price.
 function itemIdFromUrl(url) {
   if (!isWalmartHost(url)) return null;
   try {
-    const pathname = new URL(String(url)).pathname;
-    const m = pathname.match(/^\/ip\/(?:[^/]+\/)?(\d{5,15})\/?$/i);
+    const parsed = new URL(String(url));
+    for (const k of parsed.searchParams.keys()) {
+      if (SELLER_SELECTOR_PARAMS.has(k.toLowerCase())) return null;
+    }
+    const m = parsed.pathname.match(/^\/ip\/(?:[^/]+\/)?(\d{5,15})\/?$/i);
     return m ? m[1] : null;
   } catch {
     return null;
@@ -158,7 +164,7 @@ function resolveAvailability(product) {
   return mapAvailability(product && product.availabilityStatus);
 }
 
-const SPECIAL_FREIGHT_RE = /\b(?:hazmat|hazardous|oversize[d]?|ltl|truck\s*freight|freight\s*shipping|non-?returnable\s*hazmat)\b/i;
+const SPECIAL_FREIGHT_RE = /(?:^|[\s_-])(?:hazmat|hazardous|oversize[d]?|ltl|freight)(?:$|[\s_-])/i;
 const NEGATIVE_SPEC_VALUE_RE = /^(?:no|false|none|n\/a|0|non-?hazmat|not\s+(?:hazardous|applicable))$/i;
 function isSpecialFreight(product, idml) {
   if (!product || typeof product !== 'object') return true;
