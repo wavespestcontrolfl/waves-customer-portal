@@ -780,6 +780,15 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       old_scheduled_date: '2026-12-15',
       constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'superseded' } },
     };
+    const prefChangedRow = {
+      scheduled_service_id: 'svc-pref-changed',
+      first_name: 'Sample',
+      last_name: 'PrefChanged',
+      action: 'no_change',
+      reason_code: 'SUPERSEDED_DURING_RUN',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'preferences_changed' } },
+    };
 
     // 1. Deduplication + shadow exclusion + already-moved exclusion + NULL reason_code preservation
     const movedRow = { scheduled_service_id: 'svc-moved', action: 'changed' };
@@ -790,21 +799,21 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       constraints_checked: { rain_term: { mode: 'true', lead_days: 3, reason: 'no_drier_date' } },
     };
     const extracted = nightlyAuditEmail._private.extractRainBlocks(
-      [stalePass1ForMoved, lastNightNoDryNullCode, refusedLead4, shadowRow, benignRow],
+      [stalePass1ForMoved, lastNightNoDryNullCode, refusedLead4, shadowRow, benignRow, prefChangedRow],
       [movedRow],
       [],
       [],
     );
-    expect(extracted.map((r) => r.scheduled_service_id)).toEqual(['svc-nodry', 'svc-r1', 'svc-benign']);
+    expect(extracted.map((r) => r.scheduled_service_id)).toEqual(['svc-nodry', 'svc-r1', 'svc-benign', 'svc-pref-changed']);
 
-    // 2. Single lead-4 defect refusal = MEDIUM (no FIX: escalation); benign stays out of Bugs & Issues
+    // 2. Single lead-4 defect refusal = MEDIUM (no FIX: escalation); benign + preferences_changed stay out of Bugs & Issues
     const singleDefect = nightlyAuditEmail._private.composeNightlyAuditEmail({
       todayEt: '2026-12-10',
       run: { status: 'completed', total_evaluated: 50, total_skipped: 5, total_failed: 0 },
       moves: [],
       failures: [],
       proofreaderHolds: [],
-      rainBlocks: [refusedLead4, lastNightNoDryNullCode, benignRow],
+      rainBlocks: [refusedLead4, lastNightNoDryNullCode, benignRow, prefChangedRow],
       unexpectedSms: [],
       overlaps: [],
       splitVisits: [],
@@ -814,7 +823,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(singleDefect.subject).not.toMatch(/^FIX:/);
     expect(singleDefect.text).toContain('[MEDIUM] Rain move blocked for Sample RainOne');
     expect(singleDefect.text).toContain('[MEDIUM] Wet outdoor stop stayed on 2026-12-15 (last night before 72h lock)');
-    expect(singleDefect.text).toContain('Rain moves skipped (schedule changed / grouped / guard): 1.');
+    expect(singleDefect.text).toContain('Rain moves skipped (schedule changed / grouped / guard): 2.');
 
     // 3. Two defect refusals in one run -> HIGH (FIX: subject)
     const multiDefect = nightlyAuditEmail._private.composeNightlyAuditEmail({
@@ -872,10 +881,11 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(capReport.subject).not.toMatch(/^FIX:/);
   });
 
-  test('loadNightAuditData queries live rain_term blocks and populates rainBlocks cleanly', async () => {
+  test('loadNightAuditData queries live rain_term blocks for apply runs only and excludes dry_run rows', async () => {
     const rawClauses = [];
     const sampleAuditRows = [
       {
+        auto_dispatch_run_id: 'run-1',
         scheduled_service_id: 'svc-live-refused',
         action: 'no_change',
         reason_code: 'ROUTE_ORDER_CHANGED',
@@ -887,6 +897,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
         constraints_checked: { rain_term: { mode: 'true', lead_days: 3, apply_status: 'refused', wet_date: '2026-12-15' } },
       },
       {
+        auto_dispatch_run_id: 'run-1',
         scheduled_service_id: 'svc-live-null',
         action: 'no_change',
         reason_code: null,
@@ -897,38 +908,71 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
         city: 'ZoneNorth',
         constraints_checked: { rain_term: { mode: 'true', lead_days: 3, reason: 'no_drier_date', current: { date: '2026-12-15' } } },
       },
+      {
+        auto_dispatch_run_id: 'run-dry',
+        scheduled_service_id: 'svc-dry-only',
+        action: 'no_change',
+        reason_code: null,
+        old_scheduled_date: '2026-12-15',
+        new_scheduled_date: null,
+        first_name: 'Sample',
+        last_name: 'DryRunStop',
+        city: 'ZoneSouth',
+        constraints_checked: { rain_term: { mode: 'true', lead_days: 3, reason: 'no_drier_date', current: { date: '2026-12-15' } } },
+      },
     ];
-    const makeTable = (name) => {
-      const chain = {
-        leftJoin: () => chain,
-        whereIn: () => chain,
-        whereNotNull: () => chain,
-        where(arg) {
-          if (typeof arg === 'function') arg.call(chain);
-          return chain;
-        },
-        orWhereIn: () => chain,
-        orWhereRaw(sql) {
-          rawClauses.push(sql);
-          return chain;
-        },
-        orderBy() {
-          if (name === 'auto_dispatch_runs') return Promise.resolve([{ id: 'run-1', status: 'completed', started_at: '2026-12-12T09:10:00Z' }]);
-          if (name === 'auto_dispatch_audit_logs as l') return Promise.resolve(sampleAuditRows);
-          return chain;
-        },
-        select() {
-          if (name === 'reschedule_log as rl') return Promise.resolve([]);
-          return chain;
-        },
+    const makeConn = (runsList) => {
+      const makeTable = (name) => {
+        const chain = {
+          leftJoin: () => chain,
+          whereIn: () => chain,
+          whereNotNull: () => chain,
+          where(arg) {
+            if (typeof arg === 'function') arg.call(chain);
+            return chain;
+          },
+          orWhere(arg) {
+            if (typeof arg === 'function') arg.call(chain);
+            return chain;
+          },
+          orWhereIn: () => chain,
+          whereRaw(sql) {
+            rawClauses.push(sql);
+            return chain;
+          },
+          orderBy() {
+            if (name === 'auto_dispatch_runs') return Promise.resolve(runsList);
+            if (name === 'auto_dispatch_audit_logs as l') return Promise.resolve(sampleAuditRows);
+            return chain;
+          },
+          select() {
+            if (name === 'reschedule_log as rl') return Promise.resolve([]);
+            return chain;
+          },
+        };
+        return chain;
       };
-      return chain;
+      return Object.assign((tbl) => makeTable(tbl), {
+        raw: jest.fn(async () => ({ rows: [] })),
+      });
     };
-    const conn = Object.assign((tbl) => makeTable(tbl), {
-      raw: jest.fn(async () => ({ rows: [] })),
-    });
-    const data = await nightlyAuditEmail._private.loadNightAuditData(conn, new Date('2026-12-12T09:25:00Z'));
+
+    const data = await nightlyAuditEmail._private.loadNightAuditData(
+      makeConn([
+        { id: 'run-1', mode: 'apply', status: 'completed', started_at: '2026-12-12T09:10:00Z' },
+        { id: 'run-dry', mode: 'dry_run', status: 'completed', started_at: '2026-12-12T09:05:00Z' },
+      ]),
+      new Date('2026-12-12T09:25:00Z'),
+    );
     expect(rawClauses.some((s) => s.includes("rain_term'->>'mode' = 'true'") && s.includes('apply_status'))).toBe(true);
     expect(data.rainBlocks.map((r) => r.scheduled_service_id)).toEqual(['svc-live-refused', 'svc-live-null']);
+
+    rawClauses.length = 0;
+    const dryOnly = await nightlyAuditEmail._private.loadNightAuditData(
+      makeConn([{ id: 'run-dry', mode: 'dry_run', status: 'completed', started_at: '2026-12-12T09:05:00Z' }]),
+      new Date('2026-12-12T09:25:00Z'),
+    );
+    expect(rawClauses).toHaveLength(0);
+    expect(dryOnly.rainBlocks).toEqual([]);
   });
 });

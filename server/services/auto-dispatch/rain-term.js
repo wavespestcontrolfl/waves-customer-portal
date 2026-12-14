@@ -79,6 +79,8 @@ const POP_SPAN = 50;
 const FLOOR_HOURS_PENDING = 73;
 // At most this many drier-date searches per run: each is a read-only slot search.
 const MAX_SEARCHES_PER_RUN = 60;
+// Searches reserved for Pass-2 live refreshes in apply mode so Pass 1 cannot starve live moves.
+const LIVE_REFRESH_RESERVE = 10;
 // Occupancy probes asked per answer before the rest stay unverified.
 const MAX_OCCUPANCY_CHECKS = 4;
 // The search lifts the legacy first-80 cap (candidate-slots.js SCORE_CAP) to this; reaching it means the list may be cut.
@@ -533,7 +535,8 @@ async function searchVerdict({
 }, state, base, area, grouped) {
   const bands = bandsFor(service, guard, run);
   if (!bands) return { row: { ...base, reason: REASONS.NO_BAND }, bestSlot: null };
-  if (state.searches >= MAX_SEARCHES_PER_RUN) return { row: { ...base, reason: REASONS.BUDGET }, bestSlot: null };
+  const pass1Limit = state.mode === MODE_LIVE ? Math.max(0, MAX_SEARCHES_PER_RUN - LIVE_REFRESH_RESERVE) : MAX_SEARCHES_PER_RUN;
+  if (state.searches >= pass1Limit) return { row: { ...base, reason: REASONS.BUDGET }, bestSlot: null };
   await closedDays(state, run);
   state.searches += 1;
   const { slots, capped } = await filteredFreeSlots(service, prefs, ctx, bands, state, run);
@@ -680,41 +683,70 @@ function sortLiveCandidates(candidates) {
     || (((a.row.best_5day && a.row.best_5day.expected) || 0) - ((b.row.best_5day && b.row.best_5day.expected) || 0)));
 }
 
+function liveGuardFor(entry) {
+  const ctx = entry && entry.ctx;
+  if (ctx && ctx.tierWindow && ctx.tierMeta) {
+    return { window: ctx.tierWindow, meta: ctx.tierMeta };
+  }
+  return entry && entry.guard;
+}
+
+function liveRunFor(entry, run) {
+  const nowDate = entry && entry.ctx && entry.ctx.nowDate;
+  return nowDate ? { ...run, nowDate } : run;
+}
+
 function activeWindowFor(entry, run) {
+  const effectiveRun = liveRunFor(entry, run);
+  const guard = liveGuardFor(entry);
   if (entry.use73h) {
-    const bands = bandsFor(entry.service, entry.guard, run);
+    const bands = bandsFor(entry.service, guard, effectiveRun);
     return bands ? bands.pending73h : (entry.ctx && entry.ctx.tierWindow);
   }
-  return entry.ctx && entry.ctx.tierWindow;
+  return (guard && guard.window) || (entry.ctx && entry.ctx.tierWindow);
 }
 
 function slotAllowedByBand(entry, slot, run) {
-  const win = activeWindowFor(entry, run);
+  const effectiveRun = liveRunFor(entry, run);
+  const win = activeWindowFor(entry, effectiveRun);
   if (win && !flexTier.flexWindowAdmits(win, toDateStr(entry.service.scheduled_date), toDateStr(slot.date))) {
     return false;
   }
-  if (entry.use73h && !startsAfterFloor(slot, run)) return false;
+  if (entry.use73h && !startsAfterFloor(slot, effectiveRun)) return false;
   return true;
 }
 
 async function refreshCandidatePool(entry, state, run) {
-  const bands = bandsFor(entry.service, entry.guard, run);
+  const effectiveRun = liveRunFor(entry, run);
+  const bands = bandsFor(entry.service, liveGuardFor(entry), effectiveRun);
   const area = entry.row && entry.row.area;
   const wetByDate = area && state.forecast ? state.forecast.get(area) : null;
   const currentWet = wetByDate ? wetByDate.get(toDateStr(entry.service.scheduled_date)) : null;
-  if (!bands || !wetByDate || !Number.isFinite(currentWet)) return [];
-  const { slots } = await filteredFreeSlots(entry.service, entry.prefs, entry.ctx, bands, state, run);
+  if (!bands || !wetByDate || !Number.isFinite(currentWet)) return { pool: [], budgetExhausted: false };
+  if (state.searches >= MAX_SEARCHES_PER_RUN) return { pool: [], budgetExhausted: true };
+  await closedDays(state, effectiveRun);
+  state.searches += 1;
+  const { slots } = await filteredFreeSlots(entry.service, entry.prefs, entry.ctx, bands, state, effectiveRun);
   const band = entry.use73h ? bands.pending73h : bands.current;
   const opts = drierOptions(slots, {
-    service: entry.service, band, run, currentWet, wetByDate, afterFloor: entry.use73h === true,
+    service: entry.service, band, run: effectiveRun, currentWet, wetByDate, afterFloor: entry.use73h === true,
   });
-  return opts.slice(0, MAX_CANDIDATE_SLOTS).map((o) => o.slot);
+  return { pool: opts.slice(0, MAX_CANDIDATE_SLOTS).map((o) => o.slot), budgetExhausted: false };
 }
 
 // Re-reads live candidate slots (same zero-paid-API finder + filter chain as Pass 1) before
 // proofreader/apply so route_order_ids reflect earlier Pass-2 and rain moves on the destination day.
 async function pickAvailableSlot(entry, state, run, claimedSlots) {
-  const pool = await refreshCandidatePool(entry, state, run);
+  const { pool, budgetExhausted } = await refreshCandidatePool(entry, state, run);
+  if (budgetExhausted) {
+    return {
+      block: {
+        reason_code: 'RAIN_TERM_SEARCH_BUDGET',
+        reason_description: 'Per-run rain search budget reached before live refresh',
+        apply_status: 'search_budget',
+      },
+    };
+  }
   const seen = new Set();
   const distinct = [];
   for (const slot of pool) {
@@ -724,19 +756,23 @@ async function pickAvailableSlot(entry, state, run, claimedSlots) {
     if (!slotAllowedByBand(entry, slot, run)) continue;
     distinct.push(slot);
   }
-  if (!distinct.length) return { chosen: null, alternates: [] };
   const memo = new Map();
   let probes = 0;
-  for (let i = 0; i < distinct.length; i += 1) {
+  for (let i = 0; i < distinct.length && probes < MAX_OCCUPANCY_CHECKS; i += 1) {
     const slot = distinct[i];
-    if (probes >= MAX_OCCUPANCY_CHECKS) break;
     probes += 1;
     const free = await slotFree(slot, { service: entry.service, ctx: entry.ctx, run, memo });
     if (free === true) {
       return { chosen: slot, alternates: distinct.slice(i + 1, i + 1 + MAX_FALLBACK_ALTERNATES) };
     }
   }
-  return { chosen: null, alternates: [] };
+  return {
+    block: {
+      reason_code: 'SLOT_TAKEN',
+      reason_description: 'All drier candidate slots were already claimed earlier in this run',
+      apply_status: 'slot_taken',
+    },
+  };
 }
 
 async function precheckVisitState(entry, run, helpers) {
@@ -896,14 +932,7 @@ async function applyOneLiveMove(entry, state, run, helpers, claimedSlots = new S
     const visitCheck = await precheckVisitState(entry, run, helpers);
     if (!visitCheck.ok) { await logLiveBlocked(entry, state, run, helpers, visitCheck); return; }
     const picked = await pickAvailableSlot(entry, state, run, claimedSlots);
-    if (!picked.chosen) {
-      await logLiveBlocked(entry, state, run, helpers, {
-        reason_code: 'SLOT_TAKEN',
-        reason_description: 'All drier candidate slots were already claimed earlier in this run',
-        apply_status: 'slot_taken',
-      });
-      return;
-    }
+    if (picked.block) { await logLiveBlocked(entry, state, run, helpers, picked.block); return; }
     const targetEntry = { ...entry, bestSlot: picked.chosen, alternateCandidates: picked.alternates };
     activeEntry = targetEntry;
     const slotCheck = await precheckSlotMove(targetEntry, run, helpers);
@@ -1025,5 +1054,5 @@ async function finish(state, run) {
 
 module.exports = {
   start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf, isForecastWetDestination,
-  _test: { drierOptions, dayReading, hasSameHouseDatePartner }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, REASONS,
+  _test: { drierOptions, dayReading, hasSameHouseDatePartner }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, LIVE_REFRESH_RESERVE, REASONS,
 };

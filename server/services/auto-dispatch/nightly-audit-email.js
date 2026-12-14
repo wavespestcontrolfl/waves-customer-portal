@@ -194,23 +194,29 @@ async function stampSentToday(conn, nowDate) {
   }
 }
 
-async function loadRunAuditActivity(conn, runIds, earliestStart) {
+async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart) {
   if (!runIds.length) {
     return { moves: [], failures: [], proofreaderHolds: [], rainBlocks: [], unexpectedSms: [] };
   }
+  const applyIdList = applyRunIds || [];
   const auditRows = await conn('auto_dispatch_audit_logs as l')
     .leftJoin('customers as c', 'c.id', 'l.customer_id')
     .leftJoin('scheduled_services as ss', 'ss.id', 'l.scheduled_service_id')
     .whereIn('l.auto_dispatch_run_id', runIds)
     .where(function () {
       this.whereIn('l.action', ['changed', 'failed'])
-        .orWhereIn('l.reason_code', PROOFREADER_HOLD_CODES)
-        .orWhereRaw(
-          "l.constraints_checked->'rain_term'->>'mode' = 'true' AND (l.constraints_checked->'rain_term'->>'apply_status' IS NOT NULL OR (l.constraints_checked->'rain_term'->>'reason' = 'no_drier_date' AND l.constraints_checked->'rain_term'->>'lead_days' = '3'))",
-        );
+        .orWhereIn('l.reason_code', PROOFREADER_HOLD_CODES);
+      if (applyIdList.length > 0) {
+        this.orWhere(function () {
+          this.whereIn('l.auto_dispatch_run_id', applyIdList)
+            .whereRaw(
+              "l.constraints_checked->'rain_term'->>'mode' = 'true' AND (l.constraints_checked->'rain_term'->>'apply_status' IS NOT NULL OR (l.constraints_checked->'rain_term'->>'reason' = 'no_drier_date' AND l.constraints_checked->'rain_term'->>'lead_days' = '3'))",
+            );
+        });
+      }
     })
     .select(
-      'l.scheduled_service_id', 'l.action', 'l.reason_code', 'l.reason_description',
+      'l.auto_dispatch_run_id', 'l.scheduled_service_id', 'l.action', 'l.reason_code', 'l.reason_description',
       'l.old_scheduled_date', 'l.old_window_start', 'l.new_scheduled_date', 'l.new_window_start',
       'l.route_metrics_snapshot', 'l.constraints_checked', 'l.error_message',
       'c.first_name', 'c.last_name', 'c.city', 'ss.service_type',
@@ -220,7 +226,8 @@ async function loadRunAuditActivity(conn, runIds, earliestStart) {
   const moves = auditRows.filter((r) => r.action === 'changed');
   const failures = auditRows.filter((r) => r.action === 'failed');
   const proofreaderHolds = auditRows.filter((r) => PROOFREADER_HOLD_CODES.includes(r.reason_code));
-  const rainBlocks = extractRainBlocks(auditRows, moves, failures, proofreaderHolds);
+  const applyIdSet = new Set(applyIdList.map(String));
+  const rainBlocks = extractRainBlocks(auditRows, moves, failures, proofreaderHolds, applyIdSet);
 
   const unexpectedSms = await conn('reschedule_log as rl')
     .leftJoin('customers as c', 'c.id', 'rl.customer_id')
@@ -336,9 +343,10 @@ async function loadNightAuditData(conn, nowDate) {
     .orderBy('started_at', 'desc');
   const run = runs[0] || null;
   const runIds = runs.map((r) => r.id);
+  const applyRunIds = runs.filter((r) => r.mode === 'apply').map((r) => r.id);
   const earliestStart = runs.length ? runs[runs.length - 1].started_at : null;
 
-  const { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms } = await loadRunAuditActivity(conn, runIds, earliestStart);
+  const { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms } = await loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart);
   const overlapsRes = await queryScheduledOverlaps(conn, todayEt, horizonEnd);
   const splitVisitsRes = await querySplitSameHouseVisits(conn, todayEt, horizonEnd);
 
@@ -368,8 +376,8 @@ async function loadNightAuditData(conn, nowDate) {
 }
 
 const RAIN_DEFECT_CODES = new Set(['ROUTE_ORDER_CHANGED', 'APPROVED_SLOT_TAKEN', 'STALE_PLACEMENT', 'RAIN_TERM_ERROR']);
-const RAIN_CAPACITY_STATUSES = new Set(['slot_taken', 'cap_held', 'sunday_cap_held', 'move_limit']);
-const RAIN_BENIGN_STATUSES = new Set(['superseded', 'grouped', 'window_changed', 'guard_skip']);
+const RAIN_CAPACITY_STATUSES = new Set(['slot_taken', 'cap_held', 'sunday_cap_held', 'move_limit', 'search_budget']);
+const RAIN_BENIGN_STATUSES = new Set(['superseded', 'grouped', 'window_changed', 'guard_skip', 'preferences_changed']);
 const RAIN_REASON_TEXT = {
   ROUTE_ORDER_CHANGED: 'destination route order changed before save',
   APPROVED_SLOT_TAKEN: 'approved dry slot was taken before save',
@@ -377,10 +385,12 @@ const RAIN_REASON_TEXT = {
   STALE_PLACEMENT: 'visit changed during the run',
   MAX_CHANGES_REACHED: 'nightly move cap reached',
   SUNDAY_CAP_REACHED: 'Sunday move cap reached',
+  RAIN_TERM_SEARCH_BUDGET: 'nightly rain search budget reached',
   cap_held: 'nightly move cap reached',
   sunday_cap_held: 'Sunday move cap reached',
   slot_taken: 'no open dry slot left',
   move_limit: 'visit reached its auto-move limit',
+  search_budget: 'nightly rain search budget reached',
 };
 
 function isLiveRainBlockRow(row) {
@@ -400,7 +410,13 @@ function shouldReplaceRainRow(prev, next) {
     || !prev.constraints_checked?.rain_term?.apply_status;
 }
 
-function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreaderHolds = []) {
+function isApplyRunRow(row, applyRunIds) {
+  if (!applyRunIds) return true;
+  if (applyRunIds.size === 0) return false;
+  return row.auto_dispatch_run_id != null && applyRunIds.has(String(row.auto_dispatch_run_id));
+}
+
+function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreaderHolds = [], applyRunIds = null) {
   const handled = new Set(
     [...moves, ...failures, ...proofreaderHolds]
       .map((r) => r.scheduled_service_id)
@@ -410,7 +426,7 @@ function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreade
   const byVisit = new Map();
   let anonIdx = 0;
   for (const row of auditRows) {
-    if (!isLiveRainBlockRow(row)) continue;
+    if (!isApplyRunRow(row, applyRunIds) || !isLiveRainBlockRow(row)) continue;
     const hasId = row.scheduled_service_id != null;
     const key = hasId ? String(row.scheduled_service_id) : `anon:${anonIdx++}`;
     if (hasId && handled.has(key)) continue;
