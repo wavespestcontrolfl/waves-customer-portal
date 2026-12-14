@@ -5223,22 +5223,33 @@ const resolveSavePhoneCustomerForVoicemail = (call, vmAlertCustomer) => (
 );
 
 // Extract only caller-spoken text from a voicemail transcript: drop Agent:
-// turns (including continuation lines until a Caller: label) and strip
-// Caller: / numbered Speaker N: prefixes and [VOICEMAIL]/[NO SPEECH] markers.
-// Unlabeled transcripts pass through unchanged minus markers.
-function voicemailCallerSpokenContent(transcript) {
+// turns (including continuation lines until a Caller:/Customer: label) and
+// strip Caller:/Customer:/Speaker N: prefixes and [VOICEMAIL]/[NO SPEECH]
+// markers. Numbered-only Speaker N: transcripts mark unidentifiedOnly so a
+// staff-only greeting from the fallback transcriber does not count as caller
+// speech without callback or service-request evidence.
+function parseVoicemailSpokenSpeech(transcript) {
   let inAgentTurn = false;
+  let hasNamedCaller = false;
+  let hasNumberedSpeaker = false;
   const callerLines = [];
-  for (const line of String(transcript || '').split(/\r?\n|\s+(?=(?:Agent|Caller|Speaker\s*\d+)\s*:)/i)) {
+  for (const line of String(transcript || '').split(/\r?\n|\s+(?=(?:Agent|Caller|Customer|Speaker\s*\d+)\s*:)/i)) {
     if (/^\s*Agent\s*:/i.test(line)) { inAgentTurn = true; continue; }
-    if (/^\s*Caller\s*:/i.test(line)) {
+    if (/^\s*(?:Caller|Customer)\s*:/i.test(line)) {
       inAgentTurn = false;
-      callerLines.push(line.replace(/^\s*Caller\s*:\s*/i, ''));
+      hasNamedCaller = true;
+      callerLines.push(line.replace(/^\s*(?:Caller|Customer)\s*:\s*/i, ''));
       continue;
     }
+    if (/^\s*Speaker\s*\d+\s*:/i.test(line)) hasNumberedSpeaker = true;
     if (!inAgentTurn) callerLines.push(line.replace(/^\s*Speaker\s*\d+\s*:\s*/i, ''));
   }
-  return callerLines.join('\n').replace(/\[(?:VOICEMAIL|NO SPEECH)\]/gi, '').trim();
+  const spokenContent = callerLines.join('\n').replace(/\[(?:VOICEMAIL|NO SPEECH)\]/gi, '').trim();
+  return { spokenContent, unidentifiedOnly: hasNumberedSpeaker && !hasNamedCaller };
+}
+
+function voicemailCallerSpokenContent(transcript) {
+  return parseVoicemailSpokenSpeech(transcript).spokenContent;
 }
 
 function voicemailCallbackAlertPlan(options = {}) {
@@ -5269,10 +5280,10 @@ function voicemailCallbackAlertPlan(options = {}) {
   // disposition or a left message), so a solicitor or robocall voicemail still
   // stays bell-free.
   const rawTranscript = String(transcript || '').trim();
-  const spokenContent = voicemailCallerSpokenContent(rawTranscript);
+  const { spokenContent, unidentifiedOnly } = parseVoicemailSpokenSpeech(rawTranscript);
   if (rawTranscript && !spokenContent) return null;
   const workable = hasWorkableLeadSignal({ extracted, phone: vmPhone, voicemail: true });
-  if (!workable && !((knownCustomer || callbackAsked) && spokenContent)) return null;
+  if (!workable && !(((knownCustomer && !unidentifiedOnly) || callbackAsked) && spokenContent)) return null;
   const name = [capitalizeName(extracted.first_name), capitalizeName(extracted.last_name || '')]
     .filter(Boolean)
     .join(' ');

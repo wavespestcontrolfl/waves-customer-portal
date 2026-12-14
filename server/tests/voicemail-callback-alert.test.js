@@ -243,6 +243,8 @@ describe('voicemailCallbackAlertPlan', () => {
     expect(voicemailCallerSpokenContent(null)).toBe('');
     expect(voicemailCallerSpokenContent('')).toBe('');
     expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nCaller: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nCustomer: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Agent: Hello. Customer: Please call me back.')).toBe('Please call me back.');
     expect(voicemailCallerSpokenContent('Agent: Hello. Caller: Please call me back.')).toBe('Please call me back.');
     expect(voicemailCallerSpokenContent('Caller: Hi. Agent: Thanks, bye.')).toBe('Hi.');
     expect(voicemailCallerSpokenContent('Speaker 1: Please call me back.')).toBe('Please call me back.');
@@ -303,6 +305,37 @@ describe('voicemailCallbackAlertPlan', () => {
       vmPhone: TEST_PHONE,
       knownCustomer: true,
       transcript: 'Agent: Hello. Caller: Please call me back.',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Waves Pest Control.\nCustomer: Please call me back.',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
+
+    // Numbered Speaker N: fallback without callback/service evidence stays silent.
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      callbackAsked: false,
+      transcript: 'Speaker 1: Waves Pest Control, this is Sam.',
+    })).toBeNull();
+
+    // Numbered Speaker N: fallback with callback evidence still rings.
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      callbackAsked: true,
+      transcript: 'Speaker 1: Please call me back.',
     })).toEqual({ name: null, service: null, phone: TEST_PHONE });
   });
 
