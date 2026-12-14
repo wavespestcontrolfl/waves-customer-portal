@@ -185,7 +185,7 @@ async function alertUnresolvedBillingParty(opts, unresolved) {
       subject: { type: 'visit', id: String(opts.scheduledServiceId) },
       doneWhen: 'billing_party_confirmed',
       link: '/admin/schedule',
-    }, { metadata: { scheduledServiceId: opts.scheduledServiceId, callSid: opts.callSid, reason: unresolved.reason } });
+    }, { dedupeKey: `unresolved-billing-party:${opts.scheduledServiceId}`, metadata: { scheduledServiceId: opts.scheduledServiceId, callSid: opts.callSid, reason: unresolved.reason } });
   } catch (alertErr) {
     opts.logger.warn(`[call-proc] unresolved billing-party admin alert failed for ${opts.maskSid(opts.callSid)}: ${safeErrTag(alertErr, opts.safeErrorToken)}`);
   }
