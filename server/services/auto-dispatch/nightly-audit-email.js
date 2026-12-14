@@ -194,57 +194,46 @@ async function stampSentToday(conn, nowDate) {
   }
 }
 
-async function loadNightAuditData(conn, nowDate) {
-  const todayEt = etDateString(nowDate);
-  const tomorrowEt = etDateString(addETDays(nowDate, 1));
-  const horizonEnd = etDateString(addETDays(nowDate, 30));
-  const dayStart = parseETDateTime(`${todayEt}T00:00`);
-  const dayEnd = parseETDateTime(`${tomorrowEt}T00:00`);
-
-  const runs = await conn('auto_dispatch_runs')
-    .whereIn('triggered_by', ['cron', 'catch_up'])
-    .where('started_at', '>=', dayStart)
-    .where('started_at', '<', dayEnd)
-    .orderBy('started_at', 'desc');
-  const run = runs[0] || null;
-  const runIds = runs.map((r) => r.id);
-  const earliestStart = runs.length ? runs[runs.length - 1].started_at : null;
-
-  let moves = [];
-  let failures = [];
-  let proofreaderHolds = [];
-  let unexpectedSms = [];
-
-  if (runIds.length > 0) {
-    const auditRows = await conn('auto_dispatch_audit_logs as l')
-      .leftJoin('customers as c', 'c.id', 'l.customer_id')
-      .leftJoin('scheduled_services as ss', 'ss.id', 'l.scheduled_service_id')
-      .whereIn('l.auto_dispatch_run_id', runIds)
-      .where(function () {
-        this.whereIn('l.action', ['changed', 'failed'])
-          .orWhereIn('l.reason_code', PROOFREADER_HOLD_CODES);
-      })
-      .select(
-        'l.scheduled_service_id', 'l.action', 'l.reason_code', 'l.reason_description',
-        'l.old_scheduled_date', 'l.old_window_start', 'l.new_scheduled_date', 'l.new_window_start',
-        'l.route_metrics_snapshot', 'l.constraints_checked', 'l.error_message',
-        'c.first_name', 'c.last_name', 'c.city', 'ss.service_type',
-      )
-      .orderBy('l.created_at', 'asc');
-
-    moves = auditRows.filter((r) => r.action === 'changed');
-    failures = auditRows.filter((r) => r.action === 'failed');
-    proofreaderHolds = auditRows.filter((r) => PROOFREADER_HOLD_CODES.includes(r.reason_code));
-
-    unexpectedSms = await conn('reschedule_log as rl')
-      .leftJoin('customers as c', 'c.id', 'rl.customer_id')
-      .where('rl.created_at', '>=', earliestStart)
-      .whereIn('rl.reason_code', ['auto_dispatch', 'auto_dispatch_repack'])
-      .whereNotNull('rl.sms_sent_at')
-      .select('rl.scheduled_service_id', 'rl.sms_sent_at', 'c.first_name', 'c.last_name');
+async function loadRunAuditActivity(conn, runIds, earliestStart) {
+  if (!runIds.length) {
+    return { moves: [], failures: [], proofreaderHolds: [], rainBlocks: [], unexpectedSms: [] };
   }
+  const auditRows = await conn('auto_dispatch_audit_logs as l')
+    .leftJoin('customers as c', 'c.id', 'l.customer_id')
+    .leftJoin('scheduled_services as ss', 'ss.id', 'l.scheduled_service_id')
+    .whereIn('l.auto_dispatch_run_id', runIds)
+    .where(function () {
+      this.whereIn('l.action', ['changed', 'failed'])
+        .orWhereIn('l.reason_code', PROOFREADER_HOLD_CODES)
+        .orWhereRaw(
+          "l.constraints_checked->'rain_term'->>'mode' = 'true' AND (l.constraints_checked->'rain_term'->>'apply_status' IS NOT NULL OR (l.constraints_checked->'rain_term'->>'reason' = 'no_drier_date' AND l.constraints_checked->'rain_term'->>'lead_days' = '3'))",
+        );
+    })
+    .select(
+      'l.scheduled_service_id', 'l.action', 'l.reason_code', 'l.reason_description',
+      'l.old_scheduled_date', 'l.old_window_start', 'l.new_scheduled_date', 'l.new_window_start',
+      'l.route_metrics_snapshot', 'l.constraints_checked', 'l.error_message',
+      'c.first_name', 'c.last_name', 'c.city', 'ss.service_type',
+    )
+    .orderBy('l.created_at', 'asc');
 
-  const overlapsRes = await conn.raw(`
+  const moves = auditRows.filter((r) => r.action === 'changed');
+  const failures = auditRows.filter((r) => r.action === 'failed');
+  const proofreaderHolds = auditRows.filter((r) => PROOFREADER_HOLD_CODES.includes(r.reason_code));
+  const rainBlocks = extractRainBlocks(auditRows, moves, failures, proofreaderHolds);
+
+  const unexpectedSms = await conn('reschedule_log as rl')
+    .leftJoin('customers as c', 'c.id', 'rl.customer_id')
+    .where('rl.created_at', '>=', earliestStart)
+    .whereIn('rl.reason_code', ['auto_dispatch', 'auto_dispatch_repack'])
+    .whereNotNull('rl.sms_sent_at')
+    .select('rl.scheduled_service_id', 'rl.sms_sent_at', 'c.first_name', 'c.last_name');
+
+  return { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms };
+}
+
+function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
+  return conn.raw(`
     SELECT a.scheduled_date, a.technician_id, t.name AS tech,
            a.id AS id_a, a.visit_id AS visit_id_a, a.status AS status_a,
            a.window_start AS start_a, a.window_end AS end_a, a.estimated_duration_minutes AS dur_a,
@@ -272,8 +261,10 @@ async function loadNightAuditData(conn, nowDate) {
       ${heldSqlGuard('b')}
     ORDER BY a.scheduled_date, a.window_start
   `, [todayEt, horizonEnd]);
+}
 
-  const splitVisitsRes = await conn.raw(`
+function querySplitSameHouseVisits(conn, todayEt, horizonEnd) {
+  return conn.raw(`
     SELECT a.scheduled_date, t.name AS tech,
            c.first_name || ' ' || c.last_name AS customer, c.city,
            a.window_start AS start_a, b.window_start AS start_b
@@ -329,6 +320,27 @@ async function loadNightAuditData(conn, nowDate) {
     ORDER BY a.scheduled_date
     LIMIT 15
   `, [todayEt, horizonEnd]);
+}
+
+async function loadNightAuditData(conn, nowDate) {
+  const todayEt = etDateString(nowDate);
+  const tomorrowEt = etDateString(addETDays(nowDate, 1));
+  const horizonEnd = etDateString(addETDays(nowDate, 30));
+  const dayStart = parseETDateTime(`${todayEt}T00:00`);
+  const dayEnd = parseETDateTime(`${tomorrowEt}T00:00`);
+
+  const runs = await conn('auto_dispatch_runs')
+    .whereIn('triggered_by', ['cron', 'catch_up'])
+    .where('started_at', '>=', dayStart)
+    .where('started_at', '<', dayEnd)
+    .orderBy('started_at', 'desc');
+  const run = runs[0] || null;
+  const runIds = runs.map((r) => r.id);
+  const earliestStart = runs.length ? runs[runs.length - 1].started_at : null;
+
+  const { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms } = await loadRunAuditActivity(conn, runIds, earliestStart);
+  const overlapsRes = await queryScheduledOverlaps(conn, todayEt, horizonEnd);
+  const splitVisitsRes = await querySplitSameHouseVisits(conn, todayEt, horizonEnd);
 
   const rawOverlaps = overlapsRes.rows || [];
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
@@ -347,11 +359,101 @@ async function loadNightAuditData(conn, nowDate) {
     moves,
     failures,
     proofreaderHolds,
+    rainBlocks,
     unexpectedSms,
     overlaps,
     splitVisits: splitVisitsRes.rows || [],
     ownerBrief,
   };
+}
+
+const RAIN_DEFECT_CODES = new Set(['ROUTE_ORDER_CHANGED', 'APPROVED_SLOT_TAKEN', 'STALE_PLACEMENT', 'RAIN_TERM_ERROR']);
+const RAIN_CAPACITY_STATUSES = new Set(['slot_taken', 'cap_held', 'sunday_cap_held', 'move_limit']);
+const RAIN_BENIGN_STATUSES = new Set(['superseded', 'grouped', 'window_changed', 'guard_skip']);
+const RAIN_REASON_TEXT = {
+  ROUTE_ORDER_CHANGED: 'destination route order changed before save',
+  APPROVED_SLOT_TAKEN: 'approved dry slot was taken before save',
+  SLOT_TAKEN: 'no open dry slot left',
+  STALE_PLACEMENT: 'visit changed during the run',
+  MAX_CHANGES_REACHED: 'nightly move cap reached',
+  SUNDAY_CAP_REACHED: 'Sunday move cap reached',
+  cap_held: 'nightly move cap reached',
+  sunday_cap_held: 'Sunday move cap reached',
+  slot_taken: 'no open dry slot left',
+  move_limit: 'visit reached its auto-move limit',
+};
+
+function isLiveRainBlockRow(row) {
+  const rt = row?.constraints_checked?.rain_term;
+  if (!rt || rt.mode !== 'true') return false;
+  if (row.action === 'changed' || row.action === 'failed') return false;
+  if (PROOFREADER_HOLD_CODES.includes(row.reason_code)) return false;
+  if (rt.apply_status) {
+    return rt.apply_status !== 'applied' && rt.apply_status !== 'error' && rt.apply_status !== 'proofreader_blocked';
+  }
+  return rt.reason === 'no_drier_date' && Number(rt.lead_days) === 3;
+}
+
+function shouldReplaceRainRow(prev, next) {
+  if (!prev) return true;
+  return Boolean(next.constraints_checked?.rain_term?.apply_status)
+    || !prev.constraints_checked?.rain_term?.apply_status;
+}
+
+function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreaderHolds = []) {
+  const handled = new Set(
+    [...moves, ...failures, ...proofreaderHolds]
+      .map((r) => r.scheduled_service_id)
+      .filter((id) => id != null)
+      .map(String),
+  );
+  const byVisit = new Map();
+  let anonIdx = 0;
+  for (const row of auditRows) {
+    if (!isLiveRainBlockRow(row)) continue;
+    const hasId = row.scheduled_service_id != null;
+    const key = hasId ? String(row.scheduled_service_id) : `anon:${anonIdx++}`;
+    if (hasId && handled.has(key)) continue;
+    if (shouldReplaceRainRow(byVisit.get(key), row)) byVisit.set(key, row);
+  }
+  return [...byVisit.values()];
+}
+
+function classifyRainBlock(row) {
+  const rt = row?.constraints_checked?.rain_term || {};
+  if (RAIN_DEFECT_CODES.has(row.reason_code) || rt.apply_status === 'refused') return 'defect';
+  if (RAIN_CAPACITY_STATUSES.has(rt.apply_status)) return 'capacity';
+  if (!rt.apply_status && rt.reason === 'no_drier_date' && Number(rt.lead_days) === 3) return 'last_night_no_dry';
+  if (RAIN_BENIGN_STATUSES.has(rt.apply_status)) return 'benign';
+  return 'ignore';
+}
+
+function rainBlockReason(row) {
+  const rt = row?.constraints_checked?.rain_term || {};
+  return RAIN_REASON_TEXT[row.reason_code]
+    || RAIN_REASON_TEXT[rt.apply_status]
+    || row.reason_description
+    || 'blocked before save';
+}
+
+function buildRainIssues(rainBlocks = []) {
+  const items = rainBlocks.map((row) => ({ row, kind: classifyRainBlock(row) }));
+  const defectCount = items.filter((x) => x.kind === 'defect').length;
+  const out = [];
+  for (const { row, kind } of items) {
+    const rt = row?.constraints_checked?.rain_term || {};
+    const wetDate = fmtDate(rt.wet_date || rt.current?.date || row.old_scheduled_date);
+    if (kind === 'defect') {
+      const dest = row.new_scheduled_date ? ` → ${fmtDate(row.new_scheduled_date)}` : '';
+      const severity = (defectCount >= 2 || Number(rt.lead_days) === 3) ? 'high' : 'medium';
+      out.push({ severity, text: `Rain move blocked for ${customerLabel(row)} (wet ${wetDate}${dest}): ${rainBlockReason(row)}.` });
+    } else if (kind === 'last_night_no_dry') {
+      out.push({ severity: 'medium', text: `Wet outdoor stop stayed on ${wetDate} (last night before 72h lock) for ${customerLabel(row)}: no dry date inside flex window.` });
+    } else if (kind === 'capacity') {
+      out.push({ severity: 'medium', text: `Rain move held for ${customerLabel(row)} (wet ${wetDate}): ${rainBlockReason(row)}.` });
+    }
+  }
+  return out;
 }
 
 function isTodayOrLockedOverlap(o, todayEt) {
@@ -397,7 +499,8 @@ function buildIssuesList(data) {
     .map((o) => ({ severity: 'high', text: overlapLineText(o) }));
   return [
     ...runStatusIssues(data), ...buildFailureIssues(data.failures), ...smsIssues,
-    ...overlapIssues, ...buildSplitIssues(data.splitVisits), ...buildUnsureHoldIssues(data.proofreaderHolds),
+    ...overlapIssues, ...buildSplitIssues(data.splitVisits), ...buildRainIssues(data.rainBlocks),
+    ...buildUnsureHoldIssues(data.proofreaderHolds),
   ];
 }
 
@@ -408,7 +511,11 @@ function buildInformationalSections(data) {
   const protectedHolds = (data.proofreaderHolds || [])
     .filter((h) => h.reason_code === 'PROOFREADER_HOLD')
     .map((h) => `Proofreader held (rule) ${customerLabel(h)} (${fmtDate(h.old_scheduled_date)}): ${h.constraints_checked?.proofreader?.why || h.reason_description || 'customer promise protected'}.`);
-  return { manualOverlaps, protectedHolds };
+  const rainSkippedCount = (data.rainBlocks || []).filter((r) => classifyRainBlock(r) === 'benign').length;
+  const rainSkippedNote = rainSkippedCount > 0
+    ? `Rain moves skipped (schedule changed / grouped / guard): ${rainSkippedCount}.`
+    : null;
+  return { manualOverlaps, protectedHolds, rainSkippedNote };
 }
 
 function formatSavings({ netMin, estDollars, measuredCount, totalCount }, forSubject) {
@@ -442,7 +549,7 @@ function formatSummaryLine(data, { moveCount, netMin, estDollars, measuredCount,
   return `Run status: ${data.run.status}${durTag} · Evaluated: ${data.run.total_evaluated || 0} · Skipped: ${data.run.total_skipped || 0} · Moved: ${moveCount} · Failed: ${data.run.total_failed || 0} · Net drive saved: ${savings}.`;
 }
 
-function renderAuditText({ summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, ownerSection }) {
+function renderAuditText({ summaryLine, issues, issueCount, manualOverlaps, protectedHolds, rainSkippedNote, moveCount, moveLines, ownerSection }) {
   return [
     summaryLine,
     '',
@@ -450,6 +557,7 @@ function renderAuditText({ summaryLine, issues, issueCount, manualOverlaps, prot
     ...(issues.length ? issues.map((i) => `- [${i.severity.toUpperCase()}] ${i.text}`) : ['- None found.']),
     ...(manualOverlaps.length ? ['', `Today / Staff-Locked Overlaps — Needs Person (${manualOverlaps.length}):`, ...manualOverlaps.map((l) => `- ${l}`)] : []),
     ...(protectedHolds.length ? ['', `Protected / Held by Proofreader (${protectedHolds.length}):`, ...protectedHolds.map((l) => `- ${l}`)] : []),
+    ...(rainSkippedNote ? ['', rainSkippedNote] : []),
     '',
     `Moves Applied (${moveCount}):`,
     ...(moveLines.length ? moveLines.map((l) => `- ${l}`) : ['- No moves applied.']),
@@ -459,7 +567,7 @@ function renderAuditText({ summaryLine, issues, issueCount, manualOverlaps, prot
   ].join('\n');
 }
 
-function renderAuditHtml({ summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, ownerSection }) {
+function renderAuditHtml({ summaryLine, issues, issueCount, manualOverlaps, protectedHolds, rainSkippedNote, moveCount, moveLines, ownerSection }) {
   const issueList = issues.length
     ? `<ul>${issues.map((i) => `<li style="${i.severity === 'high' ? 'color:#b91c1c;font-weight:600;' : ''}">[${esc(i.severity.toUpperCase())}] ${esc(i.text)}</li>`).join('')}</ul>`
     : '<p>None found.</p>';
@@ -469,6 +577,7 @@ function renderAuditHtml({ summaryLine, issues, issueCount, manualOverlaps, prot
   const holdSection = protectedHolds.length
     ? [`<h3>Protected / Held by Proofreader (${protectedHolds.length})</h3>`, `<ul>${protectedHolds.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`]
     : [];
+  const rainSkippedSection = rainSkippedNote ? [`<p>${esc(rainSkippedNote)}</p>`] : [];
   const moveList = moveLines.length
     ? `<ul>${moveLines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
     : '<p>No moves applied.</p>';
@@ -478,6 +587,7 @@ function renderAuditHtml({ summaryLine, issues, issueCount, manualOverlaps, prot
     issueList,
     ...overlapSection,
     ...holdSection,
+    ...rainSkippedSection,
     `<h3>Moves Applied (${moveCount})</h3>`,
     moveList,
     ...(ownerSection ? [ownerSection.html] : []),
@@ -489,7 +599,7 @@ function composeNightlyAuditEmail(data) {
   const issues = buildIssuesList(data);
   const issueCount = issues.length;
   const highCount = issues.filter((i) => i.severity === 'high').length;
-  const { manualOverlaps, protectedHolds } = buildInformationalSections(data);
+  const { manualOverlaps, protectedHolds, rainSkippedNote } = buildInformationalSections(data);
   const moves = data.moves || [];
   const { netMin, measuredCount, totalCount } = summarizeDriveSavings(moves);
   const estDollars = Math.round(netMin * DRIVE_DOLLARS_PER_MIN);
@@ -500,10 +610,10 @@ function composeNightlyAuditEmail(data) {
     `${customerLabel(m)} (${m.service_type || 'Visit'}): ${fmtDate(m.old_scheduled_date)} ${fmtTime(m.old_window_start)} → ${fmtDate(m.new_scheduled_date)} ${fmtTime(m.new_window_start)} (${formatMoveDetail(m)}).`
   ));
   const ownerSection = renderOwnerExceptionSection(data.ownerBrief, adminPortalUrl());
-  const sections = { summaryLine, issues, issueCount, manualOverlaps, protectedHolds, moveCount, moveLines, ownerSection };
+  const sections = { summaryLine, issues, issueCount, manualOverlaps, protectedHolds, rainSkippedNote, moveCount, moveLines, ownerSection };
   return {
     subject, text: renderAuditText(sections), html: renderAuditHtml(sections),
-    issues, issueCount, highCount, manualOverlaps, protectedHolds, moveCount,
+    issues, issueCount, highCount, manualOverlaps, protectedHolds, rainSkippedNote, moveCount,
     measuredMoveCount: measuredCount, netMin, estDollars,
   };
 }
@@ -614,10 +724,14 @@ async function runAutoDispatchAuditEmail(opts = {}) {
 module.exports = {
   SEND_MARKER_KEY,
   runAutoDispatchAuditEmail,
+  isApprovedSharedOverlap,
   _private: {
     composeNightlyAuditEmail,
     buildIssuesList,
     buildInformationalSections,
+    buildRainIssues,
+    extractRainBlocks,
+    classifyRainBlock,
     isTodayOrLockedOverlap,
     formatMoveDetail,
     driveSavedMinutes,

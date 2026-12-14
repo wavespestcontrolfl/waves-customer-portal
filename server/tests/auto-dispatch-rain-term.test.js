@@ -1128,6 +1128,104 @@ describe('live mode (true)', () => {
     expect(rainTerm.hasLiveCandidate(state, keptSvc)).toBe(false);
     db.mockReset();
   });
+
+  test('refreshes destination route_order_ids between moves so multiple wet stops land on the same dry day', async () => {
+    const { state } = await liveStateWith();
+    const s1 = visit({ id: 'v-chain-1' });
+    const s2 = visit({ id: 'v-chain-2' });
+    // Simulated live DB route on dry day 2026-12-02: starts with ['stop-0'].
+    const liveTail = ['stop-0'];
+    const callOrder = [];
+    candidateSlots.findValidCandidateSlots.mockImplementation(async () => {
+      callOrder.push('findSlots');
+      const tailCopy = [...liveTail];
+      const nextHour = liveTail.length === 1 ? '15:00' : '16:00';
+      return {
+        candidates: [
+          {
+            ...cand('2026-12-02', 't1', nextHour),
+            route_order_ids: [...tailCopy, '__candidate__'],
+          },
+        ],
+      };
+    });
+    for (const s of [s1, s2]) {
+      await rainTerm.note(state, { service: s, prefs: {}, ctx: {}, guard: flexGuard(s), evalResult: freshEval(), run });
+    }
+    callOrder.length = 0;
+
+    const r = liveRun({ rainTerm: state });
+    const helpers = liveHelpers({
+      revalidatePlacement: jest.fn(async () => {
+        callOrder.push('revalidate');
+        return { ok: true };
+      }),
+      applyMove: jest.fn(async (entry, slot) => {
+        const expectedPrev = slot.route_order_ids[slot.route_order_ids.length - 2];
+        const actualPrev = liveTail[liveTail.length - 1];
+        if (expectedPrev !== actualPrev) {
+          throw Object.assign(new Error(`Expected neighbors (${expectedPrev}, home), got (${actualPrev}, home)`), { code: 'ROUTE_ORDER_CHANGED' });
+        }
+        liveTail.push(entry.service.id);
+        return { ok: true, movedCount: 1, pre_status: 'confirmed', post_status: 'confirmed', applied: slot };
+      }),
+    });
+
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(helpers.applyMove).toHaveBeenCalledTimes(2);
+    expect(r.totals.changed).toBe(2);
+    expect(state.counts.applied).toBe(2);
+    expect(state.counts.apply_skipped || 0).toBe(0);
+    // Second stop received the refreshed route_order_ids naming v-chain-1 as neighbor and proofreader saw 16:00.
+    expect(helpers.checkProofreader.mock.calls.map((c) => c[1].start_time)).toEqual(['15:00', '16:00']);
+    expect(helpers.applyMove.mock.calls[1][1].route_order_ids).toEqual(['stop-0', 'v-chain-1', '__candidate__']);
+    // revalidatePlacement ran BEFORE refreshing slots for each move.
+    expect(callOrder.slice(0, 4)).toEqual(['revalidate', 'findSlots', 'revalidate', 'findSlots']);
+  });
+
+  test('logs the actual refreshed slot (not stale Pass-1 slot) when applyMove refuses', async () => {
+    const { state } = await liveStateWith();
+    const s1 = visit({ id: 'v-refuse-1' });
+    candidateSlots.findValidCandidateSlots
+      .mockResolvedValueOnce({ candidates: [cand('2026-12-02', 't1', '15:00')] })
+      .mockResolvedValueOnce({ candidates: [cand('2026-12-02', 't1', '16:00')] });
+    await rainTerm.note(state, { service: s1, prefs: {}, ctx: {}, guard: flexGuard(s1), evalResult: freshEval(), run });
+
+    const r = liveRun({ rainTerm: state });
+    const helpers = liveHelpers({
+      applyMove: jest.fn().mockRejectedValueOnce(Object.assign(new Error('route changed'), { code: 'ROUTE_ORDER_CHANGED' })),
+      rainRefusal: jest.fn((_c, err) => (err.code === 'ROUTE_ORDER_CHANGED'
+        ? { reason_code: 'ROUTE_ORDER_CHANGED', reason_description: err.message }
+        : null)),
+    });
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
+      action: 'no_change',
+      reason_code: 'ROUTE_ORDER_CHANGED',
+      newPlacement: expect.objectContaining({ date: '2026-12-02', window_start: '16:00' }),
+    }));
+  });
+
+  test('drierOptions rejects forecast-wet destinations (wet >= WET_SCORE), missing wetness, and accepts dry (< WET_SCORE)', () => {
+    const band = { dateFrom: '2026-11-29', dateTo: '2026-12-04' };
+    const wetByDate = new Map([
+      ['2026-11-30', 0.56], // wet day (lead 4, gap 0.44 >= 0.25) -> MUST reject
+      ['2026-12-01', 0.35], // exact WET_SCORE boundary -> MUST reject
+      ['2026-12-02', 0.34], // just below WET_SCORE -> accept
+      ['2026-12-03', Number.NaN], // malformed -> reject
+    ]);
+    const slots = [
+      cand('2026-11-30'),
+      cand('2026-12-01'),
+      cand('2026-12-02'),
+      cand('2026-12-03'),
+      cand('2026-12-04'), // missing from map -> reject
+    ];
+    const options = rainTerm._test.drierOptions(slots, {
+      service: visit(), band, run, currentWet: 1, wetByDate,
+    });
+    expect(options.map((o) => o.date)).toEqual(['2026-12-02']);
+  });
 });
 
 describe('no paid road call', () => {
