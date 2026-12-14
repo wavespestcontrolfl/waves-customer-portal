@@ -822,7 +822,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(singleDefect.highCount).toBe(0);
     expect(singleDefect.subject).not.toMatch(/^FIX:/);
     expect(singleDefect.text).toContain('[MEDIUM] Rain move blocked for Sample RainOne');
-    expect(singleDefect.text).toContain('[MEDIUM] Wet outdoor stop stayed on 2026-12-15 (last night before 72h lock)');
+    expect(singleDefect.text).toContain('[MEDIUM] Wet outdoor stop stayed on 2026-12-15 (final automatic rain check)');
     expect(singleDefect.text).toContain('Rain moves skipped (schedule changed / grouped / guard): 2.');
 
     // 3. Two defect refusals in one run -> HIGH (FIX: subject)
@@ -1047,6 +1047,16 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     };
     expect(nightlyAuditEmail._private.classifyRainBlock(commitSlotTaken)).toBe('capacity');
     expect(nightlyAuditEmail._private.buildRainIssues([commitSlotTaken])[0].severity).toBe('medium');
+
+    // Operator edit during proofreading (SUPERSEDED_DURING_RUN with apply_status: 'refused') is benign, not a defect.
+    const supersededRefusal = {
+      ...commitSlotTaken,
+      scheduled_service_id: 'svc-sup',
+      reason_code: 'SUPERSEDED_DURING_RUN',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 3, apply_status: 'refused', wet_date: '2026-12-15' } },
+    };
+    expect(nightlyAuditEmail._private.classifyRainBlock(supersededRefusal)).toBe('benign');
+    expect(nightlyAuditEmail._private.buildRainIssues([supersededRefusal])).toEqual([]);
 
     // A later catch-up block after an earlier move is preserved (only a same-run or later move clears it).
     const earlierMove = { auto_dispatch_run_id: 'run-1', scheduled_service_id: 'svc-reblocked', action: 'changed' };

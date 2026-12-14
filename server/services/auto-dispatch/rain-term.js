@@ -726,28 +726,46 @@ async function refreshCandidatePool(entry, state, run) {
   const area = entry.row && entry.row.area;
   const wetByDate = area && state.forecast ? state.forecast.get(area) : null;
   const currentWet = wetByDate ? wetByDate.get(toDateStr(entry.service.scheduled_date)) : null;
-  if (!bands || !wetByDate || !Number.isFinite(currentWet)) return { pool: [], budgetExhausted: false };
-  if (state.searches >= MAX_SEARCHES_PER_RUN) return { pool: [], budgetExhausted: true };
+  if (!bands || !wetByDate || !Number.isFinite(currentWet)) return { pool: [], budgetExhausted: false, capped: false, unread: false };
+  if (state.searches >= MAX_SEARCHES_PER_RUN) return { pool: [], budgetExhausted: true, capped: false, unread: false };
   await closedDays(state, effectiveRun);
   state.searches += 1;
-  const { slots } = await filteredFreeSlots(entry.service, entry.prefs, entry.ctx, bands, state, effectiveRun);
+  const { slots, capped } = await filteredFreeSlots(entry.service, entry.prefs, entry.ctx, bands, state, effectiveRun);
   const band = entry.use73h ? bands.pending73h : bands.current;
+  const afterFloor = entry.use73h === true;
   const opts = drierOptions(slots, {
-    service: entry.service, band, run: effectiveRun, currentWet, wetByDate, afterFloor: entry.use73h === true,
+    service: entry.service, band, run: effectiveRun, currentWet, wetByDate, afterFloor,
   });
-  return { pool: opts.slice(0, MAX_CANDIDATE_SLOTS).map((o) => o.slot), budgetExhausted: false };
+  const unread = !opts.length && forecastGap(slots, {
+    service: entry.service, run: effectiveRun, wetByDate, zone: area, state, band, afterFloor,
+  });
+  return { pool: opts.slice(0, MAX_CANDIDATE_SLOTS).map((o) => o.slot), budgetExhausted: false, capped, unread };
 }
 
 function rainSlotBlock(reasonCode, reasonDescription, applyStatus) {
   return { block: { reason_code: reasonCode, reason_description: reasonDescription, apply_status: applyStatus } };
 }
 
-function emptyRefreshBlock(entry, run, unverified) {
+function emptyRefreshBlock(entry, run, { unverified, capped, unread }) {
   if (unverified) {
     return rainSlotBlock(
       'RAIN_TERM_OCCUPANCY_UNVERIFIED',
       'Could not verify destination slot occupancy during live refresh',
       'occupancy_unverified',
+    );
+  }
+  if (capped) {
+    return rainSlotBlock(
+      'RAIN_TERM_UNCERTAIN_CAPPED',
+      'Live refresh hit the candidate slot cap without finding an open dry slot',
+      'uncertain_capped',
+    );
+  }
+  if (unread) {
+    return rainSlotBlock(
+      'RAIN_TERM_UNCERTAIN_FORECAST',
+      'Live refresh found open slots only on dates with incomplete weather forecasts',
+      'uncertain_forecast',
     );
   }
   if (entry.bestSlot && !slotAllowedByBand(entry, entry.bestSlot, run)) {
@@ -767,7 +785,7 @@ function emptyRefreshBlock(entry, run, unverified) {
 // Re-reads live candidate slots (same zero-paid-API finder + filter chain as Pass 1) before
 // proofreader/apply so route_order_ids reflect earlier Pass-2 and rain moves on the destination day.
 async function pickAvailableSlot(entry, state, run, claimedSlots) {
-  const { pool, budgetExhausted } = await refreshCandidatePool(entry, state, run);
+  const { pool, budgetExhausted, capped, unread } = await refreshCandidatePool(entry, state, run);
   if (budgetExhausted) {
     return rainSlotBlock('RAIN_TERM_SEARCH_BUDGET', 'Per-run rain search budget reached before live refresh', 'search_budget');
   }
@@ -793,7 +811,7 @@ async function pickAvailableSlot(entry, state, run, claimedSlots) {
     if (free === null) unverified = true;
   }
   if (distinct.length > MAX_OCCUPANCY_CHECKS) unverified = true;
-  return emptyRefreshBlock(entry, run, unverified);
+  return emptyRefreshBlock(entry, run, { unverified, capped, unread });
 }
 
 async function precheckVisitState(entry, run, helpers) {

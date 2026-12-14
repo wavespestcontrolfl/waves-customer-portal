@@ -375,9 +375,18 @@ async function loadNightAuditData(conn, nowDate) {
   };
 }
 
-const RAIN_DEFECT_CODES = new Set(['ROUTE_ORDER_CHANGED', 'APPROVED_SLOT_TAKEN', 'STALE_PLACEMENT', 'RAIN_TERM_ERROR']);
+const RAIN_CODE_KIND = {
+  SUPERSEDED_DURING_RUN: 'benign',
+  SLOT_TAKEN: 'capacity',
+  PROOFREADER_NOT_ASKED: 'capacity',
+  ROUTE_ORDER_CHANGED: 'defect',
+  APPROVED_SLOT_TAKEN: 'defect',
+  STALE_PLACEMENT: 'defect',
+  RAIN_TERM_ERROR: 'defect',
+};
 const RAIN_CAPACITY_STATUSES = new Set([
-  'slot_taken', 'cap_held', 'sunday_cap_held', 'move_limit', 'search_budget', 'occupancy_unverified',
+  'slot_taken', 'cap_held', 'sunday_cap_held', 'move_limit', 'search_budget',
+  'occupancy_unverified', 'uncertain_capped', 'uncertain_forecast',
 ]);
 const RAIN_BENIGN_STATUSES = new Set(['superseded', 'grouped', 'window_changed', 'guard_skip', 'preferences_changed']);
 const RAIN_REASON_TEXT = {
@@ -389,6 +398,8 @@ const RAIN_REASON_TEXT = {
   SUNDAY_CAP_REACHED: 'Sunday move cap reached',
   RAIN_TERM_SEARCH_BUDGET: 'nightly rain search budget reached',
   RAIN_TERM_OCCUPANCY_UNVERIFIED: 'could not verify destination slot occupancy',
+  RAIN_TERM_UNCERTAIN_CAPPED: 'candidate search cap reached without an open dry slot',
+  RAIN_TERM_UNCERTAIN_FORECAST: 'remaining open dates had incomplete weather forecasts',
   PROOFREADER_NOT_ASKED: 'move check ran out of time or calls',
   cap_held: 'nightly move cap reached',
   sunday_cap_held: 'Sunday move cap reached',
@@ -396,6 +407,8 @@ const RAIN_REASON_TEXT = {
   move_limit: 'visit reached its auto-move limit',
   search_budget: 'nightly rain search budget reached',
   occupancy_unverified: 'could not verify destination slot occupancy',
+  uncertain_capped: 'candidate search cap reached without an open dry slot',
+  uncertain_forecast: 'remaining open dates had incomplete weather forecasts',
 };
 
 function isLiveRainBlockRow(row) {
@@ -427,35 +440,45 @@ function runVisitKey(row) {
   return `${row.auto_dispatch_run_id != null ? String(row.auto_dispatch_run_id) : ''}:${String(row.scheduled_service_id)}`;
 }
 
+function noteRunDefect(defectsPerRun, row, key) {
+  if (classifyRainBlock(row) !== 'defect') return;
+  const rk = rainRunKey(row);
+  const set = defectsPerRun.get(rk) || new Set();
+  set.add(key);
+  defectsPerRun.set(rk, set);
+}
+
 function extractRainBlocks(auditRows = [], moves = [], failures = [], proofreaderHolds = [], applyRunIds = null) {
   const handledInRun = new Set(
     [...moves, ...failures, ...proofreaderHolds].filter((r) => r.scheduled_service_id != null).map(runVisitKey),
   );
   const byVisit = new Map();
+  const defectsPerRun = new Map();
   let anonIdx = 0;
   for (const row of auditRows) {
     const hasId = row.scheduled_service_id != null;
     const key = hasId ? String(row.scheduled_service_id) : `anon:${anonIdx++}`;
-    if (hasId && row.action === 'changed') {
-      byVisit.delete(key);
-      continue;
-    }
+    if (hasId && row.action === 'changed') { byVisit.delete(key); continue; }
     if (!isApplyRunRow(row, applyRunIds) || !isLiveRainBlockRow(row)) continue;
     if (hasId && handledInRun.has(runVisitKey(row))) continue;
+    noteRunDefect(defectsPerRun, row, key);
     if (shouldReplaceRainRow(byVisit.get(key), row)) byVisit.set(key, row);
   }
-  return [...byVisit.values()];
+  return [...byVisit.values()].map((row) => {
+    const count = defectsPerRun.get(rainRunKey(row))?.size || 0;
+    return count >= 2 ? { ...row, _runDefectCount: count } : row;
+  });
 }
 
 function classifyRainBlock(row) {
+  if (RAIN_CODE_KIND[row?.reason_code]) return RAIN_CODE_KIND[row.reason_code];
   const rt = row?.constraints_checked?.rain_term || {};
-  if (row.reason_code === 'SLOT_TAKEN') return 'capacity';
-  if (RAIN_DEFECT_CODES.has(row.reason_code) || rt.apply_status === 'refused') return 'defect';
-  if (RAIN_CAPACITY_STATUSES.has(rt.apply_status) || row.reason_code === 'PROOFREADER_NOT_ASKED') return 'capacity';
-  if (!rt.apply_status && rt.reason === 'search_budget') return 'capacity';
-  if (!rt.apply_status && rt.reason === 'no_drier_date' && Number(rt.lead_days) === 3) return 'last_night_no_dry';
+  if (rt.apply_status === 'refused') return 'defect';
+  if (RAIN_CAPACITY_STATUSES.has(rt.apply_status)) return 'capacity';
   if (RAIN_BENIGN_STATUSES.has(rt.apply_status)) return 'benign';
-  return 'ignore';
+  if (rt.apply_status) return 'ignore';
+  if (rt.reason === 'search_budget') return 'capacity';
+  return (rt.reason === 'no_drier_date' && Number(rt.lead_days) === 3) ? 'last_night_no_dry' : 'ignore';
 }
 
 function rainBlockReason(row) {
@@ -476,11 +499,12 @@ function rainIssueFor(row, kind, defectsByRun) {
   const wetDate = fmtDate(rt.wet_date || rt.current?.date || row.old_scheduled_date);
   if (kind === 'defect') {
     const dest = row.new_scheduled_date ? ` → ${fmtDate(row.new_scheduled_date)}` : '';
-    const severity = ((defectsByRun.get(rainRunKey(row)) || 0) >= 2 || Number(rt.lead_days) === 3) ? 'high' : 'medium';
+    const runDefects = Math.max(defectsByRun.get(rainRunKey(row)) || 0, Number(row._runDefectCount) || 0);
+    const severity = (runDefects >= 2 || Number(rt.lead_days) === 3) ? 'high' : 'medium';
     return { severity, text: `Rain move blocked for ${customerLabel(row)} (wet ${wetDate}${dest}): ${rainBlockReason(row)}.` };
   }
   if (kind === 'last_night_no_dry') {
-    return { severity: 'medium', text: `Wet outdoor stop stayed on ${wetDate} (last night before 72h lock) for ${customerLabel(row)}: no dry date inside flex window.` };
+    return { severity: 'medium', text: `Wet outdoor stop stayed on ${wetDate} (final automatic rain check) for ${customerLabel(row)}: no dry date inside flex window.` };
   }
   if (kind === 'capacity') {
     return { severity: 'medium', text: `Rain move held for ${customerLabel(row)} (wet ${wetDate}): ${rainBlockReason(row)}.` };
