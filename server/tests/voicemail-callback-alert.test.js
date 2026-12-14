@@ -328,6 +328,17 @@ describe('voicemailCallbackAlertPlan', () => {
       transcript: 'Speaker 1: Waves Pest Control, this is Sam.',
     })).toBeNull();
 
+    // Mixed Speaker N: + empty/marker-only Caller: without callback evidence stays silent.
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      callbackAsked: false,
+      transcript: 'Speaker 1: Waves Pest Control.\nCaller: [NO SPEECH]',
+    })).toBeNull();
+
     // Numbered Speaker N: fallback after an agent greeting with callback evidence rings.
     expect(voicemailCallbackAlertPlan({
       extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),

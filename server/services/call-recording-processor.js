@@ -5230,15 +5230,16 @@ const resolveSavePhoneCustomerForVoicemail = (call, vmAlertCustomer) => (
 // speech without callback or service-request evidence.
 function parseVoicemailSpokenSpeech(transcript) {
   let inAgentTurn = false;
-  let hasNamedCaller = false;
   let hasNumberedSpeaker = false;
+  const namedCallerLines = [];
   const callerLines = [];
   for (const line of String(transcript || '').split(/\r?\n|\s+(?=(?:Agent|Caller|Customer|Speaker\s*\d+)\s*:)/i)) {
     if (/^\s*Agent\s*:/i.test(line)) { inAgentTurn = true; continue; }
     if (/^\s*(?:Caller|Customer)\s*:/i.test(line)) {
       inAgentTurn = false;
-      hasNamedCaller = true;
-      callerLines.push(line.replace(/^\s*(?:Caller|Customer)\s*:\s*/i, ''));
+      const text = line.replace(/^\s*(?:Caller|Customer)\s*:\s*/i, '');
+      namedCallerLines.push(text);
+      callerLines.push(text);
       continue;
     }
     if (/^\s*Speaker\s*\d+\s*:/i.test(line)) {
@@ -5247,8 +5248,10 @@ function parseVoicemailSpokenSpeech(transcript) {
     }
     if (!inAgentTurn) callerLines.push(line.replace(/^\s*Speaker\s*\d+\s*:\s*/i, ''));
   }
-  const spokenContent = callerLines.join('\n').replace(/\[(?:VOICEMAIL|NO SPEECH)\]/gi, '').trim();
-  return { spokenContent, unidentifiedOnly: hasNumberedSpeaker && !hasNamedCaller };
+  const strip = (lines) => lines.join('\n').replace(/\[(?:VOICEMAIL|NO SPEECH)\]/gi, '').trim();
+  const spokenContent = strip(callerLines);
+  const hasNamedCallerSpeech = Boolean(strip(namedCallerLines));
+  return { spokenContent, unidentifiedOnly: hasNumberedSpeaker && !hasNamedCallerSpeech };
 }
 
 function voicemailCallerSpokenContent(transcript) {
