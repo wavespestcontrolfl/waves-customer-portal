@@ -147,47 +147,50 @@ async function resolveActiveEffectivePayerId(opts) {
   try {
     const resolved = await resolveForInvoice({
       ...(opts.database ? { database: opts.database } : {}),
-      customerId: String(opts.customer.id),
-      scheduledServiceId: String(opts.scheduledServiceId),
-      throwOnError: true,
+      customerId: String(opts.customer.id), scheduledServiceId: String(opts.scheduledServiceId), throwOnError: true,
     });
     return resolved?.payerId || null;
   } catch (err) {
-    if (opts.logger) {
-      opts.logger.warn(`[call-proc] effective payer lookup failed for visit ${opts.scheduledServiceId} (${safeErrTag(err, opts.safeErrorToken)}) — failing closed`);
-    }
+    if (opts.logger) opts.logger.warn(`[call-proc] effective payer lookup failed for visit ${opts.scheduledServiceId} (${safeErrTag(err, opts.safeErrorToken)}) — failing closed`);
     return null;
   }
 }
 
 async function writeUnresolvedBillingHoldRows(conn, opts, unresolved) {
   if (!conn) return;
-  await conn('scheduled_services')
-    .where({ id: opts.scheduledServiceId })
-    .update({ call_sms_cleared_at: null, call_sms_cleared_recipient: null });
+  await conn('scheduled_services').where({ id: opts.scheduledServiceId }).update({ call_sms_cleared_at: null, call_sms_cleared_recipient: null });
   if (!opts.call?.id) return;
   const { buildTriageItem } = require('./call-routing-gates');
-  await conn('triage_items')
-    .insert(buildTriageItem({
-      callLogId: opts.call.id,
-      flag: UNRESOLVED_BILLING_PARTY_FLAG,
-      extraction: opts.v2Extraction || undefined,
-      extraPayload: { scheduled_service_id: String(opts.scheduledServiceId), billing_party_name: unresolved.displayName, reason: unresolved.reason },
-    }))
-    .onConflict(conn.raw("(call_log_id, reason_code) WHERE status IN ('open', 'in_progress')"))
-    .ignore();
+  const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
+  if (typeof conn.raw === 'function') await lockTriageCall(conn, opts.call.id);
+  await conn('triage_items').insert(buildTriageItem({
+    callLogId: opts.call.id, flag: UNRESOLVED_BILLING_PARTY_FLAG, extraction: opts.v2Extraction || undefined,
+    extraPayload: { scheduled_service_id: String(opts.scheduledServiceId), billing_party_name: unresolved.displayName, reason: unresolved.reason },
+  })).onConflict(conn.raw("(call_log_id, reason_code) WHERE status IN ('open', 'in_progress')")).ignore();
+  if (typeof conn.raw === 'function') await syncCallReviewStatus(conn, opts.call.id);
+}
+
+async function persistHoldRowsOrAbort(conn, opts, unresolved, useTrx) {
+  try {
+    if (useTrx && typeof conn?.transaction === 'function') {
+      await conn.transaction((trx) => writeUnresolvedBillingHoldRows(trx, opts, unresolved));
+    } else {
+      await writeUnresolvedBillingHoldRows(conn, opts, unresolved);
+    }
+  } catch (persistErr) {
+    if (opts.logger) {
+      opts.logger.error(`[call-proc] unresolved billing-party hold write failed for visit ${opts.scheduledServiceId}: ${safeErrTag(persistErr, opts.safeErrorToken)}`);
+    }
+    throw makeAbortError('unresolved_billing_hold_write_failed', persistErr);
+  }
 }
 
 async function persistUnresolvedBillingHoldInTrx(opts) {
   if (!opts.scheduledServiceId || opts.skip || opts.isMarinTranscriptOnlyCall) return false;
   const unresolved = findDistinctUnresolvedBillingParty({ ...opts, effectivePayerId: null });
-  if (!unresolved) return false;
-  if (await resolveActiveEffectivePayerId({ ...opts, database: opts.trx })) return false;
-  await writeUnresolvedBillingHoldRows(opts.trx, opts, unresolved);
-  if (opts.holdState) {
-    opts.holdState.persistedInTrx = true;
-    opts.holdState.unresolved = unresolved;
-  }
+  if (!unresolved || await resolveActiveEffectivePayerId({ ...opts, database: opts.trx })) return false;
+  await persistHoldRowsOrAbort(opts.trx, opts, unresolved, false);
+  if (opts.holdState) { opts.holdState.persistedInTrx = true; opts.holdState.unresolved = unresolved; }
   return true;
 }
 
@@ -195,12 +198,9 @@ async function alertUnresolvedBillingParty(opts, unresolved) {
   const notifyAdmin = opts.notifyAdmin || ((...args) => require('./notification-service').notifyAdmin(...args));
   try {
     const partyLabel = unresolved.displayName || 'a third party';
-    await notifyAdmin(
-      'billing',
-      'Call booking billing party needs review',
+    await notifyAdmin('billing', 'Call booking billing party needs review',
       `A phone-booked visit named ${partyLabel} as the paying party, but no active third-party payer was linked. AutoPay card request to the booked account was held — check billing on the schedule.`,
-      { link: '/admin/schedule', metadata: { scheduledServiceId: opts.scheduledServiceId, callSid: opts.callSid, reason: unresolved.reason } },
-    );
+      { link: '/admin/schedule', metadata: { scheduledServiceId: opts.scheduledServiceId, callSid: opts.callSid, reason: unresolved.reason } });
   } catch (alertErr) {
     opts.logger.warn(`[call-proc] unresolved billing-party admin alert failed for ${opts.maskSid(opts.callSid)}: ${safeErrTag(alertErr, opts.safeErrorToken)}`);
   }
@@ -208,24 +208,13 @@ async function alertUnresolvedBillingParty(opts, unresolved) {
 
 async function holdCardRequestIfBillingPartyUnresolved(opts) {
   if (!opts.scheduledServiceId || opts.skip || opts.isMarinTranscriptOnlyCall) return false;
-  if (opts.holdState?.persistedInTrx) {
-    const u = opts.holdState.unresolved;
-    opts.logger.warn(`[call-proc] Holding card-request for ${opts.maskSid(opts.callSid)} (visit ${opts.scheduledServiceId}): distinct billing party unresolved (${u?.reason || 'unresolved'})`);
-    await alertUnresolvedBillingParty(opts, u || {});
-    return true;
+  let unresolved = opts.holdState?.persistedInTrx ? (opts.holdState.unresolved || {}) : null;
+  if (!unresolved) {
+    unresolved = findDistinctUnresolvedBillingParty({ ...opts, effectivePayerId: null });
+    if (!unresolved || await resolveActiveEffectivePayerId({ ...opts, database: opts.db })) return false;
+    await persistHoldRowsOrAbort(opts.db, opts, unresolved, true);
   }
-  const unresolved = findDistinctUnresolvedBillingParty({ ...opts, effectivePayerId: null });
-  if (!unresolved) return false;
-  if (await resolveActiveEffectivePayerId({ ...opts, database: opts.db })) return false;
-  try {
-    await writeUnresolvedBillingHoldRows(opts.db, opts, unresolved);
-  } catch (persistErr) {
-    if (opts.logger) {
-      opts.logger.error(`[call-proc] unresolved billing-party hold write failed for visit ${opts.scheduledServiceId}: ${safeErrTag(persistErr, opts.safeErrorToken)}`);
-    }
-    throw makeAbortError('unresolved_billing_hold_write_failed', persistErr);
-  }
-  opts.logger.warn(`[call-proc] Holding card-request for ${opts.maskSid(opts.callSid)} (visit ${opts.scheduledServiceId}): distinct billing party unresolved (${unresolved.reason})`);
+  opts.logger.warn(`[call-proc] Holding card-request for ${opts.maskSid(opts.callSid)} (visit ${opts.scheduledServiceId}): distinct billing party unresolved (${unresolved.reason || 'unresolved'})`);
   await alertUnresolvedBillingParty(opts, unresolved);
   return true;
 }
@@ -251,18 +240,27 @@ async function loadVisitForBillingHoldCheck(conn, visitOrId) {
   return row ? { ...visit, source_call_log_id: row.source_call_log_id ?? null } : visit;
 }
 
+async function queryOpenBillingHoldForVisit(conn, visit) {
+  const q = conn('triage_items')
+    .where({ reason_code: UNRESOLVED_BILLING_PARTY_FLAG })
+    .whereIn('status', ['open', 'in_progress']);
+  if (typeof q.whereRaw === 'function') {
+    const row = await q.where((qb) => {
+      qb.whereRaw("payload->>'scheduled_service_id' = ?", [String(visit.id)]);
+      if (visit.source_call_log_id) qb.orWhere({ call_log_id: visit.source_call_log_id });
+    }).first('id');
+    return Boolean(row);
+  }
+  const rows = await q.select('id', 'call_log_id', 'payload');
+  return Array.isArray(rows) && rows.some((r) => triageHoldMatchesVisit(r, visit));
+}
+
 async function checkOpenUnresolvedBillingPartyHold(conn, visitOrId, logger, opts = {}) {
   const visitId = typeof visitOrId === 'object' ? visitOrId?.id : visitOrId;
   if (!visitId) return null;
   try {
     const visit = await loadVisitForBillingHoldCheck(conn, visitOrId);
-    const rows = await conn('triage_items')
-      .where({ reason_code: UNRESOLVED_BILLING_PARTY_FLAG })
-      .whereIn('status', ['open', 'in_progress'])
-      .select('id', 'call_log_id', 'payload');
-    return Array.isArray(rows) && rows.some((r) => triageHoldMatchesVisit(r, visit))
-      ? 'unresolved_billing_party_hold'
-      : null;
+    return (await queryOpenBillingHoldForVisit(conn, visit)) ? 'unresolved_billing_party_hold' : null;
   } catch (err) {
     if (logger) logger.error(`[appt-card-request] unresolved billing-party hold check failed for visit ${visitId} — failing closed (${safeErrTag(err)})`);
     if (opts.throwOnError) throw err;
@@ -270,44 +268,50 @@ async function checkOpenUnresolvedBillingPartyHold(conn, visitOrId, logger, opts
   }
 }
 
+async function assertSelfPayVisitNotBillingHeld(conn, visitOrId, selfPayAccountScope, logger) {
+  if (selfPayAccountScope || !visitOrId) return;
+  const hold = await checkOpenUnresolvedBillingPartyHold(conn, visitOrId, logger, { throwOnError: true });
+  if (hold) {
+    throw Object.assign(new Error('This appointment has an unresolved third-party billing hold. Review before charging.'), { code: 'UNRESOLVED_BILLING_PARTY_HOLD' });
+  }
+}
+
+async function assertInvoiceVisitNotBillingHeld(conn, invoice, alreadyCheckedVisitId, logger) {
+  if (alreadyCheckedVisitId != null || !invoice?.scheduled_service_id) return;
+  await assertSelfPayVisitNotBillingHeld(conn, invoice.scheduled_service_id, false, logger);
+}
+
+async function isVisitLiveSelfPayForCharge(conn, svc, logger) {
+  const boundaryPayer = await require('./payer').resolveForInvoice({
+    customerId: String(svc.customer_id), scheduledServiceId: String(svc.id), throwOnError: true,
+  });
+  if (boundaryPayer?.payerId) return false;
+  return !(await checkOpenUnresolvedBillingPartyHold(conn, svc, logger, { throwOnError: true }));
+}
+
 async function stampCallSmsClearanceAndRequestCard({ db, scheduledServiceId, smsRecipient, customerInitiated, heldForBillingParty, logger }) {
   if (heldForBillingParty) return;
   try {
-    await db('scheduled_services')
-      .where({ id: scheduledServiceId })
-      .whereNull('call_sms_cleared_at')
+    await db('scheduled_services').where({ id: scheduledServiceId }).whereNull('call_sms_cleared_at')
       .update({ call_sms_cleared_at: new Date(), call_sms_cleared_recipient: (smsRecipient || null) });
-  } catch (clearErr) {
-    logger.warn(`[call-proc] call-sms clearance stamp failed for visit ${scheduledServiceId}: ${safeErrTag(clearErr)}`);
-  }
+  } catch (clearErr) { logger.warn(`[call-proc] call-sms clearance stamp failed for visit ${scheduledServiceId}: ${safeErrTag(clearErr)}`); }
   try {
-    const { requestCardForAppointment } = require('./appointment-card-request');
-    await requestCardForAppointment({
+    await require('./appointment-card-request').requestCardForAppointment({
       scheduledServiceId, trigger: 'ai_call_pipeline', recipientPhone: smsRecipient || null, customerInitiated,
     });
-  } catch (cardErr) {
-    logger.warn(`[call-proc] card-request funnel failed for visit ${scheduledServiceId}: ${safeErrTag(cardErr)}`);
-  }
+  } catch (cardErr) { logger.warn(`[call-proc] card-request funnel failed for visit ${scheduledServiceId}: ${safeErrTag(cardErr)}`); }
 }
 
 async function runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldForBillingParty, logger }) {
   if (heldForBillingParty) return;
   try {
-    const { requestCardForAppointment } = require('./appointment-card-request');
-    await requestCardForAppointment({ scheduledServiceId, trigger: 'ai_call_pipeline', delivery: 'none' });
-  } catch (cardErr) {
-    logger.warn(`[call-proc] card-request funnel (auto-secure-only path) failed for visit ${scheduledServiceId}: ${safeErrTag(cardErr)}`);
-  }
+    await require('./appointment-card-request').requestCardForAppointment({ scheduledServiceId, trigger: 'ai_call_pipeline', delivery: 'none' });
+  } catch (cardErr) { logger.warn(`[call-proc] card-request funnel (auto-secure-only path) failed for visit ${scheduledServiceId}: ${safeErrTag(cardErr)}`); }
 }
 
 module.exports = {
-  UNRESOLVED_BILLING_PARTY_FLAG,
-  rethrowIfAbort,
-  resolveCallerEmailsForPayerCheck,
-  findDistinctUnresolvedBillingParty,
-  persistUnresolvedBillingHoldInTrx,
-  holdCardRequestIfBillingPartyUnresolved,
-  checkOpenUnresolvedBillingPartyHold,
-  stampCallSmsClearanceAndRequestCard,
-  runSuppressedDeliveryCardAutoSecure,
+  UNRESOLVED_BILLING_PARTY_FLAG, rethrowIfAbort, resolveCallerEmailsForPayerCheck, findDistinctUnresolvedBillingParty,
+  persistUnresolvedBillingHoldInTrx, holdCardRequestIfBillingPartyUnresolved, checkOpenUnresolvedBillingPartyHold,
+  assertSelfPayVisitNotBillingHeld, assertInvoiceVisitNotBillingHeld, isVisitLiveSelfPayForCharge,
+  stampCallSmsClearanceAndRequestCard, runSuppressedDeliveryCardAutoSecure,
 };

@@ -24,6 +24,9 @@ const {
   persistUnresolvedBillingHoldInTrx,
   holdCardRequestIfBillingPartyUnresolved,
   checkOpenUnresolvedBillingPartyHold,
+  assertSelfPayVisitNotBillingHeld,
+  assertInvoiceVisitNotBillingHeld,
+  isVisitLiveSelfPayForCharge,
 } = require('../services/call-billing-payer-guard');
 const proc = require('../services/call-recording-processor');
 const PayerService = require('../services/payer');
@@ -130,13 +133,21 @@ describe('persistUnresolvedBillingHoldInTrx + holdCardRequestIfBillingPartyUnres
   const makePersistDb = () => {
     const updates = [];
     const triageInserts = [];
+    const callLogUpdates = [];
+    const rawCalls = [];
     const db = jest.fn((table) => {
       if (table === 'scheduled_services') return { where: (w) => ({ update: async (patch) => { updates.push({ where: w, patch }); return 1; } }) };
-      if (table === 'triage_items') return { insert: (row) => { triageInserts.push(row); return { onConflict: () => ({ ignore: async () => 1 }) }; } };
+      if (table === 'triage_items') {
+        return {
+          insert: (row) => { triageInserts.push(row); return { onConflict: () => ({ ignore: async () => 1 }) }; },
+          where: () => ({ whereIn: () => ({ count: () => ({ first: async () => ({ n: triageInserts.length }) }) }) }),
+        };
+      }
+      if (table === 'call_log') return { where: (w) => ({ update: async (patch) => { callLogUpdates.push({ where: w, patch }); return 1; } }) };
       throw new Error(`unexpected table ${table}`);
     });
-    db.raw = (sql) => sql;
-    return { db, updates, triageInserts };
+    db.raw = (...args) => { rawCalls.push(args); return args[0]; };
+    return { db, updates, triageInserts, callLogUpdates, rawCalls };
   };
 
   const baseArgs = () => ({
@@ -147,12 +158,14 @@ describe('persistUnresolvedBillingHoldInTrx + holdCardRequestIfBillingPartyUnres
   });
 
   test('persists durable hold atomically when effective payer is inactive/overridden or lookup fails, and propagates write errors', async () => {
-    const { db, updates, triageInserts } = makePersistDb();
+    const { db, updates, triageInserts, callLogUpdates, rawCalls } = makePersistDb();
     const holdState = {};
     expect(await persistUnresolvedBillingHoldInTrx({ ...baseArgs(), trx: db, resolveForInvoice: jest.fn(async () => null), holdState })).toBe(true);
     expect(holdState.persistedInTrx).toBe(true);
     expect(updates).toEqual([{ where: { id: 'v1' }, patch: { call_sms_cleared_at: null, call_sms_cleared_recipient: null } }]);
     expect(triageInserts[0]).toMatchObject({ call_log_id: 'call-1', reason_code: UNRESOLVED_BILLING_PARTY_FLAG, category: 'billing_review' });
+    expect(rawCalls.some((c) => String(c[0]).includes('pg_advisory_xact_lock'))).toBe(true);
+    expect(callLogUpdates[0]).toMatchObject({ where: { id: 'call-1' }, patch: expect.objectContaining({ review_status: 'open' }) });
 
     const brokenDb = jest.fn((table) => {
       if (table === 'scheduled_services') return { where: () => ({ update: async () => 1 }) };
@@ -160,7 +173,7 @@ describe('persistUnresolvedBillingHoldInTrx + holdCardRequestIfBillingPartyUnres
       throw new Error(`unexpected table ${table}`);
     });
     brokenDb.raw = (sql) => sql;
-    await expect(persistUnresolvedBillingHoldInTrx({ ...baseArgs(), trx: brokenDb, resolveForInvoice: jest.fn(async () => null) })).rejects.toThrow('triage write failed');
+    await expect(persistUnresolvedBillingHoldInTrx({ ...baseArgs(), trx: brokenDb, resolveForInvoice: jest.fn(async () => null) })).rejects.toMatchObject({ abortProcessing: true });
     await expect(holdCardRequestIfBillingPartyUnresolved({ ...baseArgs(), db: brokenDb, notifyAdmin: jest.fn(), resolveForInvoice: jest.fn(async () => null) })).rejects.toMatchObject({ abortProcessing: true });
 
     const notifyAdmin = jest.fn(async () => {});
@@ -180,5 +193,46 @@ describe('persistUnresolvedBillingHoldInTrx + holdCardRequestIfBillingPartyUnres
 
     const failDb = jest.fn(() => ({ where: () => ({ whereIn: () => ({ select: async () => { throw new Error('timeout'); } }) }) }));
     expect(await checkOpenUnresolvedBillingPartyHold(failDb, { id: 'v1', source_call_log_id: null }, { error: jest.fn() })).toBe('unresolved_billing_party_lookup_failed');
+  });
+
+  test('SQL-filters billing hold by visit/source_call_log_id and enforces hold across charge and credit boundaries', async () => {
+    const rawClauses = [];
+    const orWheres = [];
+    const sqlDb = jest.fn(() => {
+      const q = {
+        where: (arg) => {
+          if (typeof arg === 'function') {
+            arg({ whereRaw: (sql, vals) => rawClauses.push({ sql, vals }), orWhere: (w) => orWheres.push(w) });
+          }
+          return q;
+        },
+        whereIn: () => q,
+        whereRaw: () => q,
+        first: async () => ({ id: 't1' }),
+      };
+      return q;
+    });
+    await expect(assertSelfPayVisitNotBillingHeld(sqlDb, { id: 'v1', source_call_log_id: 'call-9' }, false, { error: jest.fn() }))
+      .rejects.toMatchObject({ code: 'UNRESOLVED_BILLING_PARTY_HOLD' });
+    expect(rawClauses).toEqual([{ sql: "payload->>'scheduled_service_id' = ?", vals: ['v1'] }]);
+    expect(orWheres).toEqual([{ call_log_id: 'call-9' }]);
+    await expect(assertSelfPayVisitNotBillingHeld(sqlDb, { id: 'v1', source_call_log_id: null }, true)).resolves.toBeUndefined();
+    await expect(assertInvoiceVisitNotBillingHeld(sqlDb, { scheduled_service_id: 'v1' }, null, { error: jest.fn() }))
+      .rejects.toMatchObject({ code: 'UNRESOLVED_BILLING_PARTY_HOLD' });
+    await expect(assertInvoiceVisitNotBillingHeld(sqlDb, { scheduled_service_id: 'v1' }, 'v1')).resolves.toBeUndefined();
+
+    const payerMod = require('../services/payer');
+    const spy = jest.spyOn(payerMod, 'resolveForInvoice').mockResolvedValueOnce({ payerId: null });
+    try {
+      expect(await isVisitLiveSelfPayForCharge(sqlDb, { id: 'v1', customer_id: 'c1', source_call_log_id: 'call-9' }, { error: jest.fn() })).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const fs = require('fs');
+    expect(fs.readFileSync(require.resolve('../services/stripe'), 'utf8')).toContain('assertSelfPayVisitNotBillingHeld(trx, lockedSvc, selfPayAccountScope, logger)');
+    expect(fs.readFileSync(require.resolve('../services/customer-credit'), 'utf8')).toContain('assertSelfPayVisitNotBillingHeld(t, lockedSvc, false, logger)');
+    expect(fs.readFileSync(require.resolve('../services/customer-credit'), 'utf8')).toContain('assertInvoiceVisitNotBillingHeld(t, invoice, requireSelfPayScheduledServiceId, logger)');
+    expect(fs.readFileSync(require.resolve('../services/complete-scheduled-service'), 'utf8')).toContain('isVisitLiveSelfPayForCharge(db, svc, logger)');
   });
 });

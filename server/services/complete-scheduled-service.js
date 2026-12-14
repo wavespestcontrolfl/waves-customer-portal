@@ -14754,12 +14754,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // a missing chargeable method; the payer flows own the bill.
         let liveSelfPay = false;
         try {
-          const boundaryPayer = await require('../services/payer').resolveForInvoice({
-            customerId: String(svc.customer_id),
-            scheduledServiceId: String(svc.id),
-            throwOnError: true,
-          });
-          liveSelfPay = !boundaryPayer?.payerId;
+          liveSelfPay = await require('../services/call-billing-payer-guard').isVisitLiveSelfPayForCharge(db, svc, logger);
         } catch (payerRecheckErr) {
           logger.warn(`[dispatch] charge-boundary payer re-check failed for visit ${svc.id} — not charging: ${payerRecheckErr.message}`);
         }

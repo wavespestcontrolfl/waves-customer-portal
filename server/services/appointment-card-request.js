@@ -299,16 +299,6 @@ async function planInviteApplies(visitId, request = null) {
 // payer); the autopay-active check fails toward REQUIRING the card (a
 // wrongly sent link is recoverable, a wrongly skipped one loses the
 // protection) — both directions copied from recurring-card-on-file.
-async function assertNoUnresolvedBillingPartyHoldInTrx(trx, scheduledServiceId) {
-  const hold = await require('./call-billing-payer-guard')
-    .checkOpenUnresolvedBillingPartyHold(trx, { id: scheduledServiceId }, logger, { throwOnError: true });
-  if (hold) {
-    const err = new Error('unresolved_billing_party_hold');
-    err.code = 'UNRESOLVED_BILLING_PARTY_HOLD';
-    throw err;
-  }
-}
-
 async function lockedVisitCardBlockReason(trx, visitId) {
   const lockedVisit = await trx('scheduled_services')
     .where({ id: visitId })
@@ -3744,10 +3734,7 @@ async function chargeAppointmentCardForRecapCompletion({ scheduledServiceId, ser
     // present → the payer flows own the bill (office alert, no delivery
     // path here); lookup failure → fail closed, alert.
     try {
-      const boundaryPayer = await resolveVisitPayerOrHold({
-        customerId: String(svc.customer_id),
-        scheduledServiceId: String(scheduledServiceId),
-      });
+      const boundaryPayer = await resolveVisitPayerOrHold({ customerId: String(svc.customer_id), scheduledServiceId: String(scheduledServiceId) });
       const blockReason = boundaryPayer.payerId ? 'payer_billed' : boundaryPayer.billingHold;
       if (blockReason) {
         await alertRecapApptCardNeedsReview({ scheduledServiceId, customerId: svc.customer_id, reason: blockReason });
@@ -3770,7 +3757,6 @@ async function chargeAppointmentCardForRecapCompletion({ scheduledServiceId, ser
         requireAutopayForCustomerId: svc.customer_id,
         requireSelfPayScheduledServiceId: scheduledServiceId,
         requireOneTimeLane: true,
-        assertBeforeMoneyMoves: (trx) => assertNoUnresolvedBillingPartyHoldInTrx(trx, scheduledServiceId),
         // The charge primitive refuses an active collections dispute hold BY
         // DEFAULT (B10) -> collection_hold office review.
       });
