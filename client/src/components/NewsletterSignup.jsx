@@ -27,10 +27,93 @@
 
 import { useState } from 'react';
 import { COLORS as B, FONTS } from '../theme-brand';
+import { useTurnstile } from '../lib/useTurnstile';
+import TurnstileWidget from './TurnstileWidget';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const LOCKED_STATES = new Set(['pending', 'resent', 'already']);
+
+const STATUS_MESSAGES = {
+  pending: 'Almost there — check your inbox for a confirmation email.',
+  resent: 'We re-sent the confirmation. Check your inbox (and spam folder).',
+  already: "You're already on the list — thanks for sticking with us.",
+};
+
+const PALETTES = {
+  dark: {
+    heading: '#fff',
+    blurb: 'rgba(255,255,255,0.78)',
+    fieldBg: 'rgba(255,255,255,0.95)',
+    fieldBorder: 'transparent',
+    success: B.yellow,
+    error: '#FFB4B4',
+    buttonBg: B.wavesBlue,
+  },
+  light: {
+    heading: B.glassNavy,
+    blurb: B.slate600,
+    fieldBg: '#fff',
+    fieldBorder: B.grayLight,
+    success: B.green,
+    error: B.red,
+    buttonBg: B.glassNavy,
+  },
+};
+
+async function postNewsletterSignup({ email, source, turnstileToken }) {
+  const res = await fetch(`${API_BASE}/public/newsletter/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email,
+      source,
+      ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: res.status === 403
+        ? 'Verification failed. Please try again.'
+        : 'Something went wrong. Please try again in a moment.',
+    };
+  }
+  const nextState = data.alreadySubscribed ? 'already' : (data.resent ? 'resent' : 'pending');
+  return { ok: true, nextState };
+}
+
+function NewsletterHeader({ heading, blurb, compact, palette }) {
+  return (
+    <>
+      {heading && (
+        <div style={{ fontFamily: FONTS.heading, fontSize: compact ? 14 : 16, fontWeight: 700, color: palette.heading, marginBottom: 6, letterSpacing: 0 }}>
+          {heading}
+        </div>
+      )}
+      {blurb && !compact && (
+        <div style={{ fontFamily: FONTS.body, fontSize: 14, color: palette.blurb, lineHeight: 1.5, marginBottom: 12 }}>
+          {blurb}
+        </div>
+      )}
+    </>
+  );
+}
+
+function NewsletterNotice({ state, error, palette }) {
+  const isError = state === 'error';
+  const text = isError ? error : STATUS_MESSAGES[state];
+  if (!text) return null;
+  return (
+    <div role={isError ? 'alert' : 'status'} aria-live="polite" style={{ marginTop: 10, fontSize: 14, fontFamily: FONTS.body, color: isError ? palette.error : palette.success }}>
+      {text}
+    </div>
+  );
+}
 
 export default function NewsletterSignup({
   variant = 'light',
@@ -43,186 +126,67 @@ export default function NewsletterSignup({
   const [company, setCompany] = useState(''); // honeypot
   const [state, setState] = useState('idle');
   const [error, setError] = useState('');
+  const turnstile = useTurnstile();
 
   const onDark = variant === 'dark';
-  const headingColor = onDark ? '#fff' : B.glassNavy;
-  const blurbColor = onDark ? 'rgba(255,255,255,0.78)' : B.slate600;
-  const fieldBg = onDark ? 'rgba(255,255,255,0.95)' : '#fff';
-  const fieldBorder = onDark ? 'transparent' : B.grayLight;
-  const fieldText = B.navy;
-  const successFg = onDark ? B.yellow : B.green;
-  const errorFg = onDark ? '#FFB4B4' : B.red;
-  const buttonBg = onDark ? B.wavesBlue : B.glassNavy;
+  const palette = onDark ? PALETTES.dark : PALETTES.light;
+  const locked = LOCKED_STATES.has(state);
+  const busyOrLocked = state === 'loading' || locked;
 
   const submit = async (e) => {
     e.preventDefault();
-    if (state === 'loading' || state === 'pending' || state === 'resent' || state === 'already') return;
+    if (busyOrLocked) return;
     setError('');
-
-    if (company.trim()) {
-      // Bot tripped the honeypot — pretend pending, drop the request.
-      // Same lock state as legitimate pending so the bot can't
-      // distinguish.
-      setState('pending');
-      return;
-    }
+    if (company.trim()) { setState('pending'); return; }
     const trimmed = email.trim();
     if (!EMAIL_RE.test(trimmed)) {
       setError('Enter a valid email address.');
       setState('error');
       return;
     }
-
     setState('loading');
+    let turnstileToken = '';
     try {
-      const res = await fetch(`${API_BASE}/public/newsletter/subscribe`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmed, source }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error('signup_failed');
-      if (data.alreadySubscribed) setState('already');
-      else if (data.resent) setState('resent');
-      else setState('pending');
+      turnstileToken = await turnstile.getToken(5000);
+      const outcome = await postNewsletterSignup({ email: trimmed, source, turnstileToken });
+      if (!outcome.ok) {
+        if (turnstileToken) turnstile.reset();
+        setError(!turnstileToken && outcome.status === 403
+          ? 'Please complete the verification check and try again.'
+          : outcome.error);
+        setState('error');
+        return;
+      }
+      setState(outcome.nextState);
     } catch {
-      // Server codes / proxy bodies ('HTTP 502', raw HTML) are not customer
-      // copy — always show the curated message.
+      if (turnstileToken) turnstile.reset();
       setError('Something went wrong. Please try again in a moment.');
       setState('error');
     }
   };
 
-  const message = {
-    pending: "Almost there — check your inbox for a confirmation email.",
-    resent: "We re-sent the confirmation. Check your inbox (and spam folder).",
-    already: "You're already on the list — thanks for sticking with us.",
-  }[state];
-
-  const locked = state === 'pending' || state === 'resent' || state === 'already';
-  const emailInputId = `newsletter-email-${source}`;
-
   return (
-    <div style={{
-      textAlign: 'center',
-      maxWidth: compact ? 480 : 560,
-      margin: '0 auto',
-      padding: compact ? '4px 0' : '8px 0',
-    }}>
-      {heading && (
-        <div style={{
-          fontFamily: FONTS.heading,
-          fontSize: compact ? 14 : 16,
-          fontWeight: 700,
-          color: headingColor,
-          marginBottom: 6,
-          letterSpacing: 0,
-        }}>{heading}</div>
-      )}
-      {blurb && !compact && (
-        <div style={{
-          fontFamily: FONTS.body,
-          fontSize: 14,
-          color: blurbColor,
-          lineHeight: 1.5,
-          marginBottom: 12,
-        }}>{blurb}</div>
-      )}
-
-      <form
-        onSubmit={submit}
-        style={{
-          display: 'flex',
-          gap: 8,
-          flexWrap: 'wrap',
-          justifyContent: 'center',
-          alignItems: 'stretch',
-        }}
-      >
-        {/* honeypot — hidden from humans, attractive to bots */}
+    <div style={{ textAlign: 'center', maxWidth: compact ? 480 : 560, margin: '0 auto', padding: compact ? '4px 0' : '8px 0' }}>
+      <NewsletterHeader heading={heading} blurb={blurb} compact={compact} palette={palette} />
+      <form onSubmit={submit} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', alignItems: 'stretch' }}>
         <label style={{ display: 'none' }} aria-hidden="true">
           Company
-          <input
-            id={`newsletter-company-${source}`}
-            name="company"
-            type="text"
-            tabIndex={-1}
-            autoComplete="off"
-            value={company}
-            onChange={(e) => setCompany(e.target.value)}
-          />
+          <input id={`newsletter-company-${source}`} name="company" type="text" tabIndex={-1} autoComplete="off" value={company} onChange={(e) => setCompany(e.target.value)} />
         </label>
-
         <input
-          id={emailInputId}
-          name="email"
-          type="email"
-          required
-          autoComplete="email"
-          inputMode="email"
-          placeholder="you@example.com"
-          aria-label="Email address"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          disabled={locked}
-          style={{
-            flex: '1 1 240px',
-            minWidth: 0,
-            height: 44,
-            padding: '0 14px',
-            fontFamily: FONTS.body,
-            fontSize: 16,
-            color: fieldText,
-            background: fieldBg,
-            border: `1px solid ${fieldBorder}`,
-            borderRadius: 10,
-            outline: 'none',
-          }}
+          id={`newsletter-email-${source}`} name="email" type="email" required autoComplete="email" inputMode="email"
+          placeholder="you@example.com" aria-label="Email address" value={email} onChange={(e) => setEmail(e.target.value)} disabled={locked}
+          style={{ flex: '1 1 240px', minWidth: 0, height: 44, padding: '0 14px', fontFamily: FONTS.body, fontSize: 16, color: B.navy, background: palette.fieldBg, border: `1px solid ${palette.fieldBorder}`, borderRadius: 10, outline: 'none' }}
         />
         <button
-          type="submit"
-          disabled={state === 'loading' || locked}
-          data-glass-accent=""
-          style={{
-            minHeight: 44,
-            padding: '0 20px',
-            borderRadius: 8,
-            border: `1px solid ${buttonBg}`,
-            background: buttonBg,
-            color: '#fff',
-            fontFamily: FONTS.ui,
-            fontWeight: 700,
-            fontSize: 14,
-            letterSpacing: 0,
-            cursor: state === 'loading' || locked ? 'default' : 'pointer',
-            opacity: state === 'loading' || locked ? 0.7 : 1,
-            whiteSpace: 'nowrap',
-            transition: 'opacity 150ms ease-out',
-          }}
+          type="submit" disabled={busyOrLocked} data-glass-accent=""
+          style={{ minHeight: 44, padding: '0 20px', borderRadius: 8, border: `1px solid ${palette.buttonBg}`, background: palette.buttonBg, color: '#fff', fontFamily: FONTS.ui, fontWeight: 700, fontSize: 14, letterSpacing: 0, cursor: busyOrLocked ? 'default' : 'pointer', opacity: busyOrLocked ? 0.7 : 1, whiteSpace: 'nowrap', transition: 'opacity 150ms ease-out' }}
         >
           {state === 'loading' ? 'Subscribing…' : 'Subscribe'}
         </button>
       </form>
-
-      {(message || error) && (() => {
-        const notice = state === 'error'
-          ? { role: 'alert', color: errorFg, text: error }
-          : { role: 'status', color: successFg, text: message };
-        return (
-          <div
-            role={notice.role}
-            aria-live="polite"
-            style={{
-              marginTop: 10,
-              fontSize: 14,
-              fontFamily: FONTS.body,
-              color: notice.color,
-            }}
-          >
-            {notice.text}
-          </div>
-        );
-      })()}
+      <TurnstileWidget key={turnstile.nonce} onToken={turnstile.onToken} theme={onDark ? 'dark' : 'light'} style={{ display: 'flex', justifyContent: 'center' }} />
+      <NewsletterNotice state={state} error={error} palette={palette} />
     </div>
   );
 }

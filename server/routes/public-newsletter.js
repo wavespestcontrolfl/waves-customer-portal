@@ -23,6 +23,8 @@ const {
 } = require('../services/newsletter-subscribers');
 const { sendConfirmationEmail } = require('../services/newsletter-confirm');
 const { screenPublicSignup, sourceLabel } = require('../services/newsletter-signup-screen');
+const { newsletterTurnstileLive } = require('../config/feature-gates');
+const { verifyTurnstileToken } = require('../utils/turnstile');
 const AutomationRunner = require('../services/automation-runner');
 const { resolveAnswer, recordQuizResponse, getQuiz, quizBookingUrl } = require('../services/newsletter-quiz');
 const {
@@ -474,63 +476,97 @@ router.post('/feedback/:token/:reaction', feedbackLimiter, async (req, res) => {
 // subscribeLimiter above to cap signup-spam without affecting other
 // public endpoints.
 //
-// Bot check (services/newsletter-signup-screen.js): a signup that fills the
-// website form's hidden field, a website-form signup with too-short form
-// timing, or one with no form timing that does not come from a fleet page's
-// browser (Origin), is dropped before any row or email. It gets the same
-// answer as a real signup so a bot cannot tell; a missing or malformed address
-// is refused first, with the same 400 the signup itself gives.
+// Bot checks (owner 2026-11-20 + Turnstile 2026-12-14):
+// 1. Honeypot/timing screen (services/newsletter-signup-screen.js): a signup
+//    that fills the website form's hidden field, a website-form signup with
+//    too-short form timing, or one with no form timing that does not come from
+//    a fleet page's browser (Origin), is dropped silently before any row,
+//    Turnstile call, or email. A missing or malformed address is refused first
+//    with the same 400 the signup itself gives.
+// 2. Cloudflare Turnstile (utils/turnstile.js): verified server-side across
+//    every public subscribe source under GATE_NEWSLETTER_TURNSTILE (dark by
+//    default until the Astro fleet rolls out the widget; 403 on definitive
+//    token failure when enforced; shadow-logged while off; fails open on
+//    Cloudflare outage or misconfiguration). Submitting host comes strictly
+//    from browser-set Origin/Referer headers — never raw request-body fields.
+function newsletterSubmitHost(req) {
+  const headers = (req && req.headers) || {};
+  for (const raw of [headers.origin, headers.referer]) {
+    if (typeof raw !== 'string') continue;
+    try {
+      const parsed = new URL(raw);
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:')
+          && !parsed.username && !parsed.password && parsed.hostname) {
+        return parsed.hostname.toLowerCase();
+      }
+    } catch { /* ignore malformed header */ }
+  }
+  return '';
+}
+
+async function guardPublicSubscribe(req, body) {
+  const emailError = signupEmailError(body.email);
+  if (emailError) return { status: 400, body: { error: emailError.message } };
+  const screen = screenPublicSignup(body, { origin: req.headers?.origin });
+  if (screen.drop) {
+    logger.info(`[newsletter] public signup dropped reason=${screen.reason} source=${sourceLabel(body)}`);
+    return { status: 200, body: { success: true, pending: true } };
+  }
+  const token = (typeof body.turnstile_token === 'string' && body.turnstile_token.trim())
+    ? body.turnstile_token
+    : body['cf-turnstile-response'];
+  const turnstile = await verifyTurnstileToken(token, req.ip, newsletterSubmitHost(req));
+  if (turnstile.ok) return null;
+  const enforcedGate = newsletterTurnstileLive();
+  logger.info(
+    `[newsletter] turnstile ${turnstile.reason} ` +
+      `(enforced=${turnstile.enforced}, gate=${enforcedGate}, source=${sourceLabel(body)})`
+  );
+  if (enforcedGate && turnstile.enforced) {
+    return { status: 403, body: { error: 'Verification failed. Please try again.' } };
+  }
+  return null;
+}
+
+async function runSubscribeFollowUps(body, result) {
+  const shouldSend = result.action === 'confirmation_sent' || result.action === 'confirmation_resent';
+  if (!shouldSend) return;
+  // Out-of-area waitlist signups carry zip/city tags so the office can see
+  // where waitlisters live. Best-effort and never logged (PII): a failure
+  // here must not fail the signup. Other sources are untouched.
+  if (body.source === WAITLIST_SOURCE) {
+    try {
+      await applyWaitlistTags(result.subscriber, body.tags, { zip: body.zip, city: body.city });
+    } catch (e) {
+      logger.error(`[newsletter] waitlist tags not saved for subscriber id=${result.subscriber?.id} code=${e.code || 'unknown'}`);
+    }
+  }
+  // Send (or resend) the confirmation email when the row is pending. Errors
+  // are best-effort so we never leak provider status to the public form.
+  try {
+    await sendConfirmationEmail(result.subscriber);
+  } catch (e) {
+    logger.error(`[newsletter] confirmation email failed for subscriber id=${result.subscriber?.id}: ${e.message}`);
+  }
+}
+
 router.post('/subscribe', subscribeLimiter, async (req, res) => {
   try {
-    const emailError = signupEmailError(req.body.email);
-    if (emailError) return res.status(400).json({ error: emailError.message });
-    const screen = screenPublicSignup(req.body, { origin: req.headers?.origin });
-    if (screen.drop) {
-      logger.info(`[newsletter] public signup dropped reason=${screen.reason} source=${sourceLabel(req.body)}`);
-      return res.json({ success: true, pending: true });
-    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const blocked = await guardPublicSubscribe(req, body);
+    if (blocked) return res.status(blocked.status).json(blocked.body);
     const result = await subscribeOrResubscribe({
-      email: req.body.email,
-      firstName: req.body.firstName || null,
-      lastName: req.body.lastName || null,
-      source: req.body.source || 'public_form',
+      email: body.email,
+      firstName: body.firstName || null,
+      lastName: body.lastName || null,
+      source: body.source || 'public_form',
       strict: true,
       requireConfirmation: true,
       // Anonymous form: repeat submits are throttled and an opted-out row
       // stays opted out until the emailed link is clicked (sweep #7765 B5).
       publicSignup: true,
     });
-
-    // Out-of-area waitlist signups carry zip/city tags so the office can see
-    // where waitlisters live. Best-effort and never logged (PII): a failure
-    // here must not fail the signup. Other sources are untouched.
-    if (req.body.source === WAITLIST_SOURCE
-        && (result.action === 'confirmation_sent' || result.action === 'confirmation_resent')) {
-      try {
-        await applyWaitlistTags(result.subscriber, req.body.tags, { zip: req.body.zip, city: req.body.city });
-      } catch (e) {
-        logger.error(`[newsletter] waitlist tags not saved for subscriber id=${result.subscriber?.id} code=${e.code || 'unknown'}`);
-      }
-    }
-
-    // Send (or resend) the confirmation email when the row is in the
-    // pending state. Errors here are best-effort: we still return 200
-    // because the row is queued and the operator can resend manually,
-    // and we don't want to leak SendGrid status to the public form.
-    // Uniform response across new / pending / already-active so the endpoint
-    // can't be used as an enumeration oracle to learn which addresses are
-    // confirmed subscribers. We still only SEND a confirmation email when the
-    // row is genuinely pending; an already-active address is a silent no-op
-    // and an attacker can't tell the two apart from the response. A repeat
-    // submit inside the resend cooldown ('confirmation_throttled') sends
-    // nothing and answers the same way.
-    if (result.action === 'confirmation_sent' || result.action === 'confirmation_resent') {
-      try {
-        await sendConfirmationEmail(result.subscriber);
-      } catch (e) {
-        logger.error(`[newsletter] confirmation email failed for subscriber id=${result.subscriber?.id}: ${e.message}`);
-      }
-    }
+    await runSubscribeFollowUps(body, result);
     res.json({ success: true, pending: true });
   } catch (err) {
     if (err.code === 'INVALID_EMAIL' || err.code === 'EMAIL_REQUIRED') {

@@ -26,6 +26,7 @@ jest.mock('../services/newsletter-subscribers', () => ({
 }));
 
 const logger = require('../services/logger');
+const { gates } = require('../config/feature-gates');
 const { sendConfirmationEmail } = require('../services/newsletter-confirm');
 const { subscribeOrResubscribe } = require('../services/newsletter-subscribers');
 const { screenPublicSignup, sourceLabel, MIN_FORM_MS } = require('../services/newsletter-signup-screen');
@@ -36,10 +37,10 @@ function subscribeHandler() {
   return layer.route.stack[layer.route.stack.length - 1].handle;
 }
 const HUB = 'https://www.wavespestcontrol.com';
-function post(body, origin = HUB) {
+function post(body, origin = HUB, ip = '203.0.113.10') {
   return new Promise((resolve, reject) => {
     const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { resolve({ status: this.statusCode, body: b }); } };
-    subscribeHandler()({ body, headers: origin ? { origin } : {} }, res, reject);
+    subscribeHandler()({ body, ip, headers: origin ? { origin } : {} }, res, reject);
   });
 }
 
@@ -157,5 +158,152 @@ describe('POST /subscribe with the bot check', () => {
     const r = await post({ email: 'reader@example.com', source: 'public_form' }, null);
     expect(r.body).toEqual({ success: true, pending: true });
     expect(subscribeOrResubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('POST /subscribe Cloudflare Turnstile guard (owner 2026-12-14)', () => {
+  const ORIG_SECRET = process.env.TURNSTILE_SECRET_KEY;
+  const ORIG_GATE = process.env.GATE_NEWSLETTER_TURNSTILE;
+  const ORIG_FETCH = global.fetch;
+
+  const WIDGETS = JSON.stringify([
+    { secret: 'secret-hub', domains: ['wavespestcontrol.com', 'parrishpestcontrol.com'] },
+    { secret: 'secret-spoke', domains: ['sarasotaflpestcontrol.com'] },
+  ]);
+
+  beforeEach(() => {
+    process.env.TURNSTILE_SECRET_KEY = WIDGETS;
+    process.env.GATE_NEWSLETTER_TURNSTILE = 'true';
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, hostname: 'www.wavespestcontrol.com' }),
+    }));
+  });
+
+  afterEach(() => {
+    if (ORIG_SECRET === undefined) delete process.env.TURNSTILE_SECRET_KEY;
+    else process.env.TURNSTILE_SECRET_KEY = ORIG_SECRET;
+    if (ORIG_GATE === undefined) delete process.env.GATE_NEWSLETTER_TURNSTILE;
+    else process.env.GATE_NEWSLETTER_TURNSTILE = ORIG_GATE;
+    global.fetch = ORIG_FETCH;
+  });
+
+  test('blocks missing token with 403 and sends no row or confirmation email (website + portal sources)', async () => {
+    for (const [body, origin] of [
+      [person, HUB],
+      [{ email: 'reader@example.com', source: 'public_form' }, 'https://portal.wavespestcontrol.com'],
+      [{ email: 'reader@example.com', source: 'newsletter_archive' }, 'https://portal.wavespestcontrol.com'],
+      [{ email: 'reader@example.com' }, HUB],
+    ]) {
+      jest.clearAllMocks();
+      const r = await post(body, origin);
+      expect(r).toEqual({ status: 403, body: { error: 'Verification failed. Please try again.' } });
+      expect(subscribeOrResubscribe).not.toHaveBeenCalled();
+      expect(sendConfirmationEmail).not.toHaveBeenCalled();
+      expect(global.fetch).not.toHaveBeenCalled();
+      const line = logger.info.mock.calls[0][0];
+      expect(line).toContain('turnstile missing_token');
+      expect(line).not.toContain('reader@example.com');
+    }
+  });
+
+  test('blocks rejected, malformed, and unmapped-host tokens with 403 and never logs raw body.domain PII', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: false, 'error-codes': ['invalid-input-response'] }),
+    }));
+    const rejected = await post({ ...person, turnstile_token: 'bad_tok' }, HUB);
+    expect(rejected.status).toBe(403);
+    expect(subscribeOrResubscribe).not.toHaveBeenCalled();
+    expect(sendConfirmationEmail).not.toHaveBeenCalled();
+
+    const oversized = await post({ ...person, turnstile_token: 'x'.repeat(2049) }, HUB);
+    expect(oversized.status).toBe(403);
+    expect(subscribeOrResubscribe).not.toHaveBeenCalled();
+
+    jest.clearAllMocks();
+    const bodyDomainSpoof = await post(
+      { ...person, domain: 'secret-customer@example.com', turnstile_token: 'tok_ok' },
+      null,
+    );
+    expect(bodyDomainSpoof.status).toBe(403);
+    expect(subscribeOrResubscribe).not.toHaveBeenCalled();
+    const allLogs = JSON.stringify([
+      ...logger.info.mock.calls,
+      ...logger.warn.mock.calls,
+      ...logger.error.mock.calls,
+    ]);
+    expect(allLogs).not.toContain('secret-customer@example.com');
+    expect(allLogs).not.toContain('reader@example.com');
+
+    jest.clearAllMocks();
+    const userinfoOrigin = await post(
+      { ...person, turnstile_token: 'tok_ok' },
+      'https://secret-origin@wavespestcontrol.com',
+    );
+    expect(userinfoOrigin.status).toBe(403);
+    expect(subscribeOrResubscribe).not.toHaveBeenCalled();
+    const originLogs = JSON.stringify([...logger.info.mock.calls, ...logger.warn.mock.calls]);
+    expect(originLogs).not.toContain('secret-origin');
+  });
+
+  test('allows verified turnstile_token and cf-turnstile-response fallback for hub, spoke, and portal hosts', async () => {
+    const r1 = await post({ ...person, turnstile_token: 'valid_hub_tok' }, HUB);
+    expect(r1).toEqual({ status: 200, body: { success: true, pending: true } });
+    expect(subscribeOrResubscribe).toHaveBeenCalledTimes(1);
+    expect(sendConfirmationEmail).toHaveBeenCalledTimes(1);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(String(global.fetch.mock.calls[0][1].body)).toContain('secret=secret-hub');
+
+    jest.clearAllMocks();
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, hostname: 'portal.wavespestcontrol.com' }),
+    }));
+    const r2 = await post(
+      { email: 'reader@example.com', source: 'newsletter_archive', turnstile_token: '   ', 'cf-turnstile-response': 'valid_portal_tok' },
+      'https://portal.wavespestcontrol.com',
+    );
+    expect(r2).toEqual({ status: 200, body: { success: true, pending: true } });
+    expect(subscribeOrResubscribe).toHaveBeenCalledTimes(1);
+    expect(String(global.fetch.mock.calls[0][1].body)).toContain('response=valid_portal_tok');
+
+    jest.clearAllMocks();
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, hostname: 'sarasotaflpestcontrol.com' }),
+    }));
+    const r3 = await post({ ...person, turnstile_token: 'valid_spoke_tok' }, 'https://sarasotaflpestcontrol.com');
+    expect(r3).toEqual({ status: 200, body: { success: true, pending: true } });
+    expect(String(global.fetch.mock.calls[0][1].body)).toContain('secret=secret-spoke');
+  });
+
+  test('fails open on Cloudflare siteverify outage (enforced=false) so real visitors are not blocked', async () => {
+    global.fetch = jest.fn(async () => ({ ok: false, status: 503 }));
+    const r = await post({ ...person, turnstile_token: 'tok_during_outage' }, HUB);
+    expect(r).toEqual({ status: 200, body: { success: true, pending: true } });
+    expect(subscribeOrResubscribe).toHaveBeenCalledTimes(1);
+    expect(sendConfirmationEmail).toHaveBeenCalledTimes(1);
+  });
+
+  test('shadow-logs without blocking when GATE_NEWSLETTER_TURNSTILE is off (even if GATE_LEAD_TURNSTILE is on)', async () => {
+    delete process.env.GATE_NEWSLETTER_TURNSTILE;
+    const prevLead = gates.leadTurnstile;
+    gates.leadTurnstile = true;
+    try {
+      const r = await post(person, HUB);
+      expect(r).toEqual({ status: 200, body: { success: true, pending: true } });
+      expect(subscribeOrResubscribe).toHaveBeenCalledTimes(1);
+      expect(logger.info.mock.calls.some(([msg]) => String(msg).includes('turnstile missing_token') && String(msg).includes('gate=false'))).toBe(true);
+    } finally {
+      gates.leadTurnstile = prevLead;
+    }
+  });
+
+  test('honeypot drop short-circuits before calling Turnstile siteverify', async () => {
+    const r = await post({ ...person, website: 'http://bot.example', turnstile_token: 'tok_x' }, HUB);
+    expect(r).toEqual({ status: 200, body: { success: true, pending: true } });
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(subscribeOrResubscribe).not.toHaveBeenCalled();
   });
 });
