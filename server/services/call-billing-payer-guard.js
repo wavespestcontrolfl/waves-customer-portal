@@ -7,19 +7,11 @@ const UNRESOLVED_BILLING_PARTY_FLAG = 'unresolved_billing_party';
 const normEmail = (v) => String(v || '').trim().toLowerCase();
 const normName = (v) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 const last10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
-
-function phoneKey10(v) { const d = last10(v); return d.length === 10 ? d : ''; }
+const phoneKey10 = (v) => { const d = last10(v); return d.length === 10 ? d : ''; };
 const phoneSet = (primary, list) => new Set([primary, ...(Array.isArray(list) ? list : [])].map(phoneKey10).filter(Boolean));
 const emailSet = (primary, list) => new Set([primary, ...(Array.isArray(list) ? list : [])].map(normEmail).filter(Boolean));
-
-function safeErrTag(err, safeErrorToken) {
-  const fn = typeof safeErrorToken === 'function' ? safeErrorToken : (v) => (typeof v === 'string' && /^[A-Za-z0-9_:-]{1,64}$/.test(v) ? v : null);
-  return fn(err?.code) || fn(err?.name) || 'db_error';
-}
-
-function makeAbortError(code, cause) {
-  return Object.assign(new Error(code), { code: cause?.code || code, abortProcessing: true });
-}
+const safeErrTag = (err, fn) => (typeof fn === 'function' ? fn : (v) => (typeof v === 'string' && /^[A-Za-z0-9_:-]{1,64}$/.test(v) ? v : null))(err?.code) || (typeof fn === 'function' ? fn(err?.name) : err?.name) || 'db_error';
+const makeAbortError = (code, cause) => Object.assign(new Error(code), { code: cause?.code || code, abortProcessing: true });
 const rethrowIfAbort = (err) => { if (err?.abortProcessing) throw err; };
 
 function samePersonName(aFirst, aLast, bFirst, bLast) {
@@ -117,10 +109,8 @@ function matchesIdentity(cand, identity) {
 
 function buildIdentity(person) {
   return {
-    phones: phoneSet(person?.phone, person?.phones),
-    emails: emailSet(person?.email, person?.emails),
-    firstName: person?.firstName ?? person?.first_name ?? null,
-    lastName: person?.lastName ?? person?.last_name ?? null,
+    phones: phoneSet(person?.phone, person?.phones), emails: emailSet(person?.email, person?.emails),
+    firstName: person?.firstName ?? person?.first_name ?? null, lastName: person?.lastName ?? person?.last_name ?? null,
   };
 }
 
@@ -132,11 +122,7 @@ function findDistinctUnresolvedBillingParty(opts) {
   const custId = buildIdentity(input.customer);
   for (const cand of billingCandidates) {
     if (!hasIdentitySignal(cand) || matchesIdentity(cand, custId)) continue;
-    return {
-      party: cand,
-      displayName: formatPartyName(cand),
-      reason: normEmail(cand.email) ? 'payer_not_linked' : 'billing_party_missing_email',
-    };
+    return { party: cand, displayName: formatPartyName(cand), reason: normEmail(cand.email) ? 'payer_not_linked' : 'billing_party_missing_email' };
   }
   return null;
 }
@@ -234,22 +220,18 @@ function triageHoldMatchesVisit(row, visit) {
 
 async function loadVisitForBillingHoldCheck(conn, visitOrId) {
   const visit = typeof visitOrId === 'object' ? visitOrId : { id: visitOrId };
-  if (!visit?.id) return null;
-  if (Object.prototype.hasOwnProperty.call(visit, 'source_call_log_id')) return visit;
+  if (!visit?.id || Object.prototype.hasOwnProperty.call(visit, 'source_call_log_id')) return visit?.id ? visit : null;
   const row = await conn('scheduled_services').where({ id: visit.id }).first('id', 'source_call_log_id');
   return row ? { ...visit, source_call_log_id: row.source_call_log_id ?? null } : visit;
 }
 
 async function queryOpenBillingHoldForVisit(conn, visit) {
-  const q = conn('triage_items')
-    .where({ reason_code: UNRESOLVED_BILLING_PARTY_FLAG })
-    .whereIn('status', ['open', 'in_progress']);
+  const q = conn('triage_items').where({ reason_code: UNRESOLVED_BILLING_PARTY_FLAG }).whereIn('status', ['open', 'in_progress']);
   if (typeof q.whereRaw === 'function') {
-    const row = await q.where((qb) => {
+    return Boolean(await q.where((qb) => {
       qb.whereRaw("payload->>'scheduled_service_id' = ?", [String(visit.id)]);
       if (visit.source_call_log_id) qb.orWhere({ call_log_id: visit.source_call_log_id });
-    }).first('id');
-    return Boolean(row);
+    }).first('id'));
   }
   const rows = await q.select('id', 'call_log_id', 'payload');
   return Array.isArray(rows) && rows.some((r) => triageHoldMatchesVisit(r, visit));
