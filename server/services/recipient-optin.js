@@ -639,13 +639,7 @@ async function rearmOnSiteFollowUp(customerId, phoneKey, visitId) {
       // claim is never cleared here; an older visit's worker finishes bound
       // to its own visit_id and cannot touch this one.
       .whereRaw('visit_id IS DISTINCT FROM ?', [visitId])
-      .update({
-        visit_id: visitId,
-        requested_by: 'call_pipeline',
-        followup_armed_at: new Date(),
-        followup_done_at: null,
-        fanout_confirmed_at: null,
-      });
+      .update({ visit_id: visitId, requested_by: 'call_pipeline', followup_armed_at: new Date(), followup_done_at: null, fanout_confirmed_at: null });
     return armed ? 'armed' : 'skipped';
   } catch (err) {
     logger.warn(`[recipient-optin] booking-time follow-up re-arm failed (${err.code || err.name || 'error'})`);
@@ -1021,6 +1015,10 @@ function optinRequestedBy(requestedBy) {
   return requestedBy || 'portal_contact_save';
 }
 
+function scopeVisitlessReclaim(query, visitId) {
+  return visitId ? query : query.where((qb) => qb.whereNull('requested_by').orWhereNot({ requested_by: EXPLICIT_OPTIN_NO_DEMOTE_SOURCE }));
+}
+
 async function claimRecipientOptins({ customer, contacts = [], priorPhones = [], unconsentedOverridePhones, propertyAddress = '', trx = null, visitId = null, requestedBy }) {
   if (!isDoubleOptinEnabled()) return [];
   const dbc = trx || db;
@@ -1061,8 +1059,10 @@ async function claimRecipientOptins({ customer, contacts = [], priorPhones = [],
       // later step failed before the ask went out). dispatched_at is the
       // durable marker — an asked-but-unanswered recipient is never
       // re-texted.
-      const reclaimed = templateDark ? 0 : await dbc('recipient_optin')
-        .where({ phone_key: key, customer_id: customer?.id || null })
+      const reclaimed = templateDark ? 0 : await scopeVisitlessReclaim(
+        dbc('recipient_optin').where({ phone_key: key, customer_id: customer?.id || null }),
+        visitId,
+      )
         .where(function retryable() {
           this.where({ status: 'ask_failed' })
             .orWhere(function stalePending() {

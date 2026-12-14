@@ -270,7 +270,7 @@ describe('queueExplicitOptinAsk (pre-booking durable hold without sending SMS)',
     });
     await new Promise((r) => setImmediate(r));
     expect(resQuiet.handled).toBe(true);
-    expect(marks).toEqual(['dispatching', 'not_sent:deferred_send_window']);
+    expect(marks).toEqual(['dispatching', 'not_sent:deferred_retry']);
 
     marks.length = 0;
     const resDisputed = await dispatchPendingExplicitOptinAsks({
@@ -291,6 +291,30 @@ describe('queueExplicitOptinAsk (pre-booking durable hold without sending SMS)',
     });
     expect(resDead).toEqual({ dispatched: 0, state: 'dead', handled: true });
     expect(marks).toEqual(['not_sent:visit_dead']);
+
+    marks.length = 0;
+    const uncertainDb = jest.fn((table) => {
+      if (table === 'customers') {
+        return { where: () => ({ first: async () => ({ id: 'c1', service_contact_phone: '+15550177777', address_line1: '100 Sample Ln', city: 'Sarasota' }) }) };
+      }
+      return { where: () => ({ first: async () => ({ status: 'pending', dispatched_at: new Date() }) }) };
+    });
+    await dispatchPendingExplicitOptinAsks({
+      pendingExplicitOptinAsks: [{ entry }],
+      svc: { id: 'svc-1', service_address_line1: '100 Sample Ln', service_address_city: 'Sarasota' },
+      customerId: 'c1', callSid: 'CA1', maskSid: (s) => s, db: uncertainDb, logger: { warn: jest.fn(), error: jest.fn() }, markOptinAsk,
+      recipientOptin: {
+        visitAskState: async () => ({ state: 'live' }),
+        claimRecipientOptins: async () => [{ key: '5550177777', customerId: 'c1', visitId: 'svc-1' }],
+        dispatchRecipientOptins: async () => 0,
+      },
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(marks).toEqual(['dispatching', 'sent_uncertain']);
+
+    const optinSrc = require('fs').readFileSync(require.resolve('../services/recipient-optin'), 'utf8');
+    expect(optinSrc).toContain('function scopeVisitlessReclaim(query, visitId)');
+    expect(optinSrc).toContain('orWhereNot({ requested_by: EXPLICIT_OPTIN_NO_DEMOTE_SOURCE })');
 
     marks.length = 0;
     await markUnhandledExplicitOptinAsks([{ entry }], false, markOptinAsk);

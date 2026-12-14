@@ -145,7 +145,8 @@ async function resolveExplicitDispatchStatus(out, db, { customerId, phoneKey, vi
     const row = await db('recipient_optin')
       .where({ customer_id: customerId, phone_key: phoneKey, visit_id: visitId })
       .first('status', 'dispatched_at');
-    if (row?.status === 'pending' && !row.dispatched_at) return 'not_sent:deferred_send_window';
+    if (row?.status === 'pending' && row.dispatched_at) return 'sent_uncertain';
+    if (row?.status === 'pending' && !row.dispatched_at) return 'not_sent:deferred_retry';
   } catch { /* fall back to dispatch_failed */ }
   return 'not_sent:dispatch_failed';
 }
