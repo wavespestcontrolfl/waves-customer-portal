@@ -41,6 +41,44 @@ function samePersonName(aFirst, aLast, bFirst, bLast) {
   return Boolean((af && bf) || (al && bl));
 }
 
+function distinctPersonName(aFirst, aLast, bFirst, bLast) {
+  const [af, al, bf, bl] = [normName(aFirst), normName(aLast), normName(bFirst), normName(bLast)];
+  if (!(af || al) || !(bf || bl)) return false;
+  if (af && bf && af !== bf) return true;
+  return Boolean(al && bl && al !== bl);
+}
+
+function contactsConflictOnIdentity(a, b) {
+  const [ap, bp] = [phoneKey10(a.phone), phoneKey10(b.phone)];
+  const [ae, be] = [normEmail(a.email), normEmail(b.email)];
+  if (ap && bp && ap !== bp) return true;
+  if (ae && be && ae !== be) return true;
+  return distinctPersonName(a.first_name, a.last_name, b.first_name, b.last_name);
+}
+
+function sharesContactAnchor(a, b) {
+  const [ap, bp] = [phoneKey10(a.phone), phoneKey10(b.phone)];
+  if (ap && bp && ap === bp) return true;
+  const [ae, be] = [normEmail(a.email), normEmail(b.email)];
+  if (ae && be && ae === be) return true;
+  const [af, al, bf, bl] = [normName(a.first_name), normName(a.last_name), normName(b.first_name), normName(b.last_name)];
+  return Boolean(af && al && af === bf && al === bl);
+}
+
+function isBuyerOrBillingEntry(c) {
+  return c?.is_billing_party === true || String(c?.role || '').trim().toLowerCase() === 'home_buyer';
+}
+
+function hasBuyerIdentityConflict(raw) {
+  for (let i = 0; i < raw.length; i += 1) {
+    for (let j = i + 1; j < raw.length; j += 1) {
+      if ((isBuyerOrBillingEntry(raw[i]) || isBuyerOrBillingEntry(raw[j]))
+        && sharesContactAnchor(raw[i], raw[j]) && contactsConflictOnIdentity(raw[i], raw[j])) return true;
+    }
+  }
+  return false;
+}
+
 function mergeContactCopy(a, b) {
   return {
     ...a,
@@ -55,20 +93,20 @@ function mergeContactCopy(a, b) {
 }
 
 function collectNormalizedContacts({ extraction, secondaryContacts, call, withoutAnsweringStaffName }) {
-  const raw = Array.isArray(secondaryContacts) ? [...secondaryContacts] : [];
+  const raw = Array.isArray(secondaryContacts) ? secondaryContacts.filter((c) => c && typeof c === 'object') : [];
   if (extraction) {
     const mapped = [mapSecondaryContactToLegacy(extraction.secondary_contact), ...mapSecondaryContactsToLegacy(extraction.secondary_contacts)].filter(Boolean);
     raw.push(...(typeof withoutAnsweringStaffName === 'function' ? withoutAnsweringStaffName(mapped, call || {}) : mapped));
   }
+  if (hasBuyerIdentityConflict(raw)) return { contacts: [], identityConflict: true };
   const byKey = new Map();
   for (const c of raw) {
-    if (!c || typeof c !== 'object') continue;
     const key = phoneKey10(c.phone) || normEmail(c.email) || `${normName(c.first_name)}|${normName(c.last_name)}`;
     if (!key || key === '|') continue;
     const prev = byKey.get(key);
     byKey.set(key, prev ? mergeContactCopy(prev, c) : { ...c });
   }
-  return [...byKey.values()];
+  return { contacts: [...byKey.values()], identityConflict: false };
 }
 
 function buildCallerPhoneSet(opts) {
@@ -112,7 +150,9 @@ function selectSinglePayingBuyerCandidate(opts) {
   const input = opts || {};
   const rel = String(input.extraction?.caller?.relationship_to_property || input.callerRelationship || '').trim().toLowerCase();
   if (!REALTOR_LENDER_ROLES.has(rel)) return null;
-  const billingParties = collectNormalizedContacts(input).filter((c) => c.is_billing_party === true);
+  const collected = collectNormalizedContacts(input);
+  if (collected.identityConflict) return null;
+  const billingParties = collected.contacts.filter((c) => c.is_billing_party === true);
   if (billingParties.length !== 1) return null;
   return validatePayingBuyerCandidate(billingParties[0], input);
 }
@@ -374,6 +414,10 @@ async function confirmPromotedCallerServiceContactOptin(db, args) {
       confirmed_at: db.raw("CASE WHEN recipient_optin.status = 'declined' THEN recipient_optin.confirmed_at ELSE COALESCE(recipient_optin.confirmed_at, EXCLUDED.confirmed_at) END"),
       updated_at: now,
     });
+    const after = await db('recipient_optin').where({ customer_id: customerId, phone_key: key }).first('status');
+    if (after?.status === 'declined') return false;
+    const restore = args.restoreConfirmedPhone || ((cid, pk) => require('./recipient-optin').restoreConfirmedPhone(cid, pk));
+    await restore(customerId, key);
     return true;
   } catch (err) {
     if (logger) logger.warn(`[call-proc] promoted realtor opt-in confirm failed: ${err.code || err.name || 'db_error'}`);
@@ -390,6 +434,15 @@ function resolveImpliedSmsRouting({ v2SmsClearedByImpliedConsent, smsPhone, cont
   return { smsTargetIsInboundAni, redirectImpliedToAni, holdImpliedSmsLeg, smsRecipient: redirectImpliedToAni ? contactPhone : smsPhone };
 }
 
+function projectBuyerContact(promotedBuyer, extracted, phone) {
+  if (!promotedBuyer?.promoted || !promotedBuyer.buyer) return { contactExtracted: extracted, contactPhone: phone };
+  const b = promotedBuyer.buyer;
+  return {
+    contactExtracted: { ...extracted, first_name: b.firstName, last_name: b.lastName, phone: b.phoneE164, email: b.email },
+    contactPhone: b.phoneE164,
+  };
+}
+
 const shouldSkipCrossCustomerSlotCheck = (contact, callerPromotedArranger) => !contact?.phone || callerPromotedArranger === true;
 const effectiveSecondarySmsConsent = (v2SmsConsentExplicit, secondaryEntry, v2SmsClearedByImpliedConsent) => Boolean(v2SmsConsentExplicit || (secondaryEntry?.caller_own_consent === true && v2SmsClearedByImpliedConsent));
 
@@ -398,5 +451,5 @@ module.exports = {
   isRodentInspectionRequest, selectSinglePayingBuyerCandidate, isAuthorizedRodentInspectionArrangerBooking,
   findConflictingPropertyOwner, resolveRealtorBuyerCustomerTarget, createOrLinkPromotedBuyerCustomer,
   confirmPromotedCallerServiceContactOptin, ensureBuyerPrimaryNotifyPrefs, resolveImpliedSmsRouting,
-  shouldSkipCrossCustomerSlotCheck, effectiveSecondarySmsConsent,
+  projectBuyerContact, shouldSkipCrossCustomerSlotCheck, effectiveSecondarySmsConsent,
 };

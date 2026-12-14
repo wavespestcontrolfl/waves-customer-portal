@@ -18,6 +18,7 @@ const {
   createOrLinkPromotedBuyerCustomer,
   confirmPromotedCallerServiceContactOptin,
   resolveImpliedSmsRouting,
+  projectBuyerContact,
   shouldSkipCrossCustomerSlotCheck,
   effectiveSecondarySmsConsent,
 } = require('../services/call-realtor-buyer');
@@ -198,6 +199,31 @@ describe('selectSinglePayingBuyerCandidate', () => {
       });
       expect(selectSinglePayingBuyerCandidate({ extraction: ext, callerPhone: '+15550111111' })).toBeNull();
     }
+
+    // Conflicting buyer contact copies sharing a phone or email MUST fail closed (never merge or transfer billing flag).
+    expect(selectSinglePayingBuyerCandidate({
+      extraction: makeRodentExtraction({
+        secondary_contacts: [{
+          first_name: 'Sample', last_name: 'Buyer', phone_e164: '+15550199999', email: 'buyer-a@example.com', role: 'home_buyer', is_billing_party: true,
+        }],
+      }),
+      secondaryContacts: [{
+        first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer-b@example.com', role: 'home_buyer', is_billing_party: false,
+      }],
+      callerPhone: '+15550111111',
+    })).toBeNull();
+
+    expect(selectSinglePayingBuyerCandidate({
+      extraction: makeRodentExtraction({
+        secondary_contacts: [{
+          first_name: 'Alice', last_name: 'Buyer', phone_e164: '+15550199999', email: 'buyer@example.com', role: 'home_buyer', is_billing_party: true,
+        }],
+      }),
+      secondaryContacts: [{
+        first_name: 'Bob', last_name: 'Other', phone: '+15550199999', email: 'buyer@example.com', role: 'home_buyer', is_billing_party: true,
+      }],
+      callerPhone: '+15550111111',
+    })).toBeNull();
   });
 });
 
@@ -362,14 +388,31 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     };
 
     const callerEntry = { phone: '+15550111111', caller_own_consent: true };
+    const restoreConfirmedPhone = jest.fn(async () => {});
     expect(await confirmPromotedCallerServiceContactOptin(makeOptinDb(null), {
-      customerId: 'buyer-1', secondaryEntry: callerEntry, persistResult: 'written', v2DoNotContact: false, canSmsCaller: true,
+      customerId: 'buyer-1', secondaryEntry: callerEntry, persistResult: 'skipped_phone_on_record', v2DoNotContact: false, canSmsCaller: true, restoreConfirmedPhone,
     })).toBe(true);
     expect(upserts[0]).toMatchObject({ customer_id: 'buyer-1', phone_key: '5550111111', status: 'confirmed', requested_by: CALLER_REALTOR_OPTIN_SOURCE });
+    expect(restoreConfirmedPhone).toHaveBeenCalledWith('buyer-1', '5550111111');
 
+    restoreConfirmedPhone.mockClear();
     expect(await confirmPromotedCallerServiceContactOptin(makeOptinDb('declined'), {
-      customerId: 'buyer-1', secondaryEntry: callerEntry, persistResult: 'written', v2DoNotContact: false, canSmsCaller: true,
+      customerId: 'buyer-1', secondaryEntry: callerEntry, persistResult: 'written', v2DoNotContact: false, canSmsCaller: true, restoreConfirmedPhone,
     })).toBe(false);
+    expect(restoreConfirmedPhone).not.toHaveBeenCalled();
+
+    const projected = projectBuyerContact(
+      { promoted: true, buyer: { firstName: 'Sample', lastName: 'Buyer', phoneE164: '+15550199999', email: 'buyer@example.com' } },
+      { first_name: 'Sample', last_name: 'Realtor', phone: '+15550111111', email: 'realtor@example.com', city: 'Sarasota' },
+      '+15550111111',
+    );
+    expect(projected).toEqual({
+      contactExtracted: { first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com', city: 'Sarasota' },
+      contactPhone: '+15550199999',
+    });
+    expect(projectBuyerContact({ promoted: false }, { email: 'realtor@example.com' }, '+15550111111')).toEqual({
+      contactExtracted: { email: 'realtor@example.com' }, contactPhone: '+15550111111',
+    });
     expect(await confirmPromotedCallerServiceContactOptin(makeOptinDb(null), {
       customerId: 'buyer-1', secondaryEntry: callerEntry, persistResult: 'written', v2DoNotContact: true, canSmsCaller: true,
     })).toBe(false);
@@ -388,6 +431,8 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
 
     const procSrc = fs.readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
     expect(procSrc).toContain('if (promotedBuyer.claimLost) return abandonToPeer(\'promoted buyer creation\');');
+    expect(procSrc).toContain('projectBuyerContact(promotedBuyer, extracted, phone)');
+    expect(procSrc).toContain('email: customerExtracted.email,');
     expect(procSrc).toContain('buyerPromotedAsCustomer ? null : await resolveCallBillingPayer');
     expect(procSrc).toContain('confirmPromotedCallerServiceContactOptin(db,');
     expect(procSrc).toContain('resolveImpliedSmsRouting({');

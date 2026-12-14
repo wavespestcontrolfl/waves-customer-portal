@@ -128,7 +128,7 @@ describe('secondary contacts: an impossible number is never saved or asked', () 
     const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
     const loop = src.indexOf('for (const resolvedEntry of callSecondaryContacts) {');
     const clean = src.indexOf('isImpossibleNanpPhone(resolvedEntry.phone)', loop);
-    const persist = src.indexOf('persistCallSecondaryContact(', loop);
+    const persist = src.indexOf('persistSecondaryWithExplicitOptinHold({', loop);
     const claim = src.indexOf('claimRecipientOptins({', loop);
     expect(loop).toBeGreaterThan(-1);
     expect(clean).toBeGreaterThan(loop);
