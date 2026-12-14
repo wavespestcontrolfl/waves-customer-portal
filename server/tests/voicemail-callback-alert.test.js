@@ -248,6 +248,7 @@ describe('voicemailCallbackAlertPlan', () => {
     expect(voicemailCallerSpokenContent('Agent: Hello. Caller: Please call me back.')).toBe('Please call me back.');
     expect(voicemailCallerSpokenContent('Caller: Hi. Agent: Thanks, bye.')).toBe('Hi.');
     expect(voicemailCallerSpokenContent('Speaker 1: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Agent: Hello. Speaker 2: Please call me back.')).toBe('Please call me back.');
     expect(voicemailCallerSpokenContent('Caller: Hi, call me back')).toBe('Hi, call me back');
     expect(voicemailCallerSpokenContent('hey Sam, call me back')).toBe('hey Sam, call me back');
   });
@@ -326,6 +327,17 @@ describe('voicemailCallbackAlertPlan', () => {
       callbackAsked: false,
       transcript: 'Speaker 1: Waves Pest Control, this is Sam.',
     })).toBeNull();
+
+    // Numbered Speaker N: fallback after an agent greeting with callback evidence rings.
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      callbackAsked: true,
+      transcript: 'Agent: Hello. Speaker 2: Please call me back.',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
 
     // Numbered Speaker N: fallback with callback evidence still rings.
     expect(voicemailCallbackAlertPlan({

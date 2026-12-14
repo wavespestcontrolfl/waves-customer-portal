@@ -5241,7 +5241,10 @@ function parseVoicemailSpokenSpeech(transcript) {
       callerLines.push(line.replace(/^\s*(?:Caller|Customer)\s*:\s*/i, ''));
       continue;
     }
-    if (/^\s*Speaker\s*\d+\s*:/i.test(line)) hasNumberedSpeaker = true;
+    if (/^\s*Speaker\s*\d+\s*:/i.test(line)) {
+      inAgentTurn = false;
+      hasNumberedSpeaker = true;
+    }
     if (!inAgentTurn) callerLines.push(line.replace(/^\s*Speaker\s*\d+\s*:\s*/i, ''));
   }
   const spokenContent = callerLines.join('\n').replace(/\[(?:VOICEMAIL|NO SPEECH)\]/gi, '').trim();
