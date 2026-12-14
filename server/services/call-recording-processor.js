@@ -5189,6 +5189,11 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
   return VOICEMAIL_CALLBACK_CUSTOMER_NATURES.has(v2.call_nature)
     && !VOICEMAIL_CALLBACK_EXCLUDED_DISPOSITIONS.has(v2.recommended_disposition);
 }
+function isSilentOrNoiseVoicemail(v2Result, { v2Primary = callExtractionV2PrimaryEnabled() } = {}) {
+  if (!v2Primary) return false;
+  const v2 = v2Result?.status === 'valid' ? v2Result.extraction : null;
+  return v2?.call_nature === 'silent_or_noise' && v2?.recommended_disposition === 'no_action_needed';
+}
 // A voicemail landing on the TERMINAL skip path despite concrete service
 // intent — the workable-lead gate declined it (existing customer matched, or
 // a non-lead call_type veto), so no lead, no bell, nothing but a comms-inbox
@@ -5222,14 +5227,24 @@ const resolveSavePhoneCustomerForVoicemail = (call, vmAlertCustomer) => (
   vmAlertCustomer?.id && isUnlistedCustomerCallPhone(call, vmAlertCustomer) ? vmAlertCustomer.id : null
 );
 
-function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
-  if (!voicemailChannel || voicemailLeadPath) return null;
+function voicemailCallbackAlertPlan(options = {}) {
+  const {
+    extracted = {},
+    voicemailChannel,
+    voicemailLeadPath,
+    vmPhone,
+    outbound,
+    knownCustomer,
+    transcript,
+    callbackAsked,
+    silentOrNoise,
+  } = options;
   // An OUTBOUND call reaching the customer's voicemail records OUR message —
   // a staff recording that names the service would otherwise satisfy the
-  // service-signal test and ring a bogus callback bell.
-  if (outbound) return null;
-  if (extracted.is_spam) return null;
-  if (!vmPhone) return null;
+  // service-signal test and ring a bogus callback bell. Valid V2
+  // silent_or_noise / no_action_needed recordings (e.g. an agent-only greeting
+  // with no caller speech) also never ring the callback bell.
+  if (!voicemailChannel || voicemailLeadPath || outbound || extracted.is_spam || silentOrNoise || !vmPhone) return null;
   // Owner ruling (Adam, 2026-07-30): a voicemail from a KNOWN customer rings
   // the callback bell even without concrete service intent — plain "call me
   // back" customer messages were ending terminal and silent. Unknown callers
@@ -14195,7 +14210,7 @@ const CallRecordingProcessor = {
             outbound: isOutboundCall(call),
             knownCustomer: Boolean(vmAlertCustomer?.id),
             transcript: transcription,
-            callbackAsked: voicemailCallbackAsked(v2Result, { extracted }),
+            callbackAsked: voicemailCallbackAsked(v2Result, { extracted }), silentOrNoise: isSilentOrNoiseVoicemail(v2Result),
           });
           if (alertPlan) {
             // One alert per call even across reprocessing (retranscription
@@ -27774,6 +27789,7 @@ CallRecordingProcessor._test = {
   voicemailCallbackAlertPlan,
   countRecentUnansweredVoicemails,
   voicemailCallbackAsked,
+  isSilentOrNoiseVoicemail,
   shouldHoldLeadEmailEnrollment,
   mintEmailReviewCardsFenced,
   emailCardSignature,

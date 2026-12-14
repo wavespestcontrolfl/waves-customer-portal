@@ -9,7 +9,7 @@
 const { _test } = require('../services/call-recording-processor');
 const { TRIGGER_REGISTRY } = require('../services/notification-triggers');
 
-const { voicemailCallbackAlertPlan, voicemailCallbackAsked, countRecentUnansweredVoicemails } = _test;
+const { voicemailCallbackAlertPlan, voicemailCallbackAsked, isSilentOrNoiseVoicemail, countRecentUnansweredVoicemails } = _test;
 
 // Synthetic caller only — no real customer data in fixtures (AGENTS.md).
 const TEST_PHONE = '+15005550006';
@@ -230,6 +230,44 @@ describe('voicemailCallbackAlertPlan', () => {
       knownCustomer: true,
       transcript: '[VOICEMAIL] [NO SPEECH]',
     })).toBeNull();
+  });
+
+  test('isSilentOrNoiseVoicemail detects valid V2 silent_or_noise / no_action_needed verdicts', () => {
+    const v2 = (extraction, status = 'valid') => ({ status, extraction });
+    const silent = { call_nature: 'silent_or_noise', recommended_disposition: 'no_action_needed' };
+    expect(isSilentOrNoiseVoicemail(v2(silent), { v2Primary: true })).toBe(true);
+    expect(isSilentOrNoiseVoicemail(v2(silent), { v2Primary: false })).toBe(false);
+    expect(isSilentOrNoiseVoicemail(v2(silent, 'invalid'), { v2Primary: true })).toBe(false);
+    expect(isSilentOrNoiseVoicemail(null, { v2Primary: true })).toBe(false);
+    expect(isSilentOrNoiseVoicemail(v2({ call_nature: 'voicemail_message', recommended_disposition: 'no_action_needed' }), { v2Primary: true })).toBe(false);
+    expect(isSilentOrNoiseVoicemail(v2({ call_nature: 'existing_customer_scheduling', recommended_disposition: 'no_action_needed' }), { v2Primary: true })).toBe(false);
+    expect(isSilentOrNoiseVoicemail(v2({ call_nature: 'silent_or_noise', recommended_disposition: 'callback_task_created' }), { v2Primary: true })).toBe(false);
+    expect(isSilentOrNoiseVoicemail(v2({ call_nature: 'silent_or_noise', recommended_disposition: 'voicemail_processed' }), { v2Primary: true })).toBe(false);
+  });
+
+  test('known customer agent-only greeting with silentOrNoise never rings', () => {
+    const silentV2 = {
+      status: 'valid',
+      extraction: { call_nature: 'silent_or_noise', recommended_disposition: 'no_action_needed' },
+    };
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Waves Pest Control, this is Sam.',
+      silentOrNoise: isSilentOrNoiseVoicemail(silentV2, { v2Primary: true }),
+    })).toBeNull();
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Waves Pest Control, this is Sam.',
+      silentOrNoise: false,
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
   });
 
   test('no alert for an outbound call that reached the customer voicemail', () => {
