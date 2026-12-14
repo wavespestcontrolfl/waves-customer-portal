@@ -870,16 +870,16 @@ describe('on-site contact opt-in ask', () => {
     expect(src).toMatch(/const optinRailLive = \(process\.env\.GATE_CALL_SECONDARY_CONTACT === 'true' && customerId\s*&& callSecondaryContacts\.some\(onSiteOptinAskTrigger\)\)/);
     expect(src).toContain('const onSitePhoneFromV2 = onSiteV2PhoneKeys.has(lastTen(secondaryEntry.phone));');
     expect(src).toContain('pendingOnSiteAsks.push({ entry: secondaryEntry });');
-    expect(src).toContain("const optinAskState = onSiteDecision.ask ? 'awaiting_booking' : `not_sent:${onSiteDecision.reason}`;");
+    expect(src).toContain("let optinAskState = onSiteDecision.ask ? 'awaiting_booking' : `not_sent:${onSiteDecision.reason}`;");
     expect(src).toContain('JSON.stringify({ optin_ask: value })');
     // The save only admits an on-site-only contact when the ask can go out.
     expect(src).toContain('onSiteAskEligible: onSitePreAsk,');
     // Either extractor's do-not-contact request blocks the ask.
     expect(src).toMatch(/const v2DoNotContact = v2CanonicalExtraction\?\.consent\?\.do_not_contact_request === true\s*\|\| extracted\.do_not_contact_request === true;/);
-    // Explicit V2 consent keeps the original claim path (fresh slot only).
-    // ...but never for an entry queued for the booking site; that phone is also
-    // kept out of the same-call fan-out until it has an opt-in row.
-    expect(src).toMatch(/if \(result === 'written' && secondaryEntry\?\.phone && v2SmsConsentExplicit && !onSiteDecision\.ask && !v2DoNotContact\s*&& onSiteDecision\.reason !== 'phone_not_from_v2'\) \{/);
+    // Explicit V2 consent now defers to the booking site too (owner 2026-12-14)
+    // and retries ask_failed on follow-up calls — never for an on-site entry
+    // or a phone not captured by V2; kept out of same-call fan-out until opt-in.
+    expect(src).toMatch(/if \(explicitOptinResultEligible && secondaryEntry\?\.phone && v2SmsConsentExplicit && !onSiteDecision\.ask && !v2DoNotContact\s*&& onSiteDecision\.reason !== 'phone_not_from_v2'\) \{/);
     expect(src).toContain('if (!onSiteAlreadyConfirmed) optinClaimFailedPhones.add(lastTen(secondaryEntry.phone));');
     // A re-added phone that already confirmed here gets the account stamp back.
     expect(src).toContain("await require('./recipient-optin').restoreConfirmedPhone(customerId, lastTen(secondaryEntry.phone));");
@@ -900,7 +900,7 @@ describe('on-site contact opt-in ask', () => {
     const pre = src.slice(src.indexOf('if (newKey && !knownKeys.includes(newKey)) {'));
     expect(pre.indexOf("onSiteAlreadyConfirmed = existing?.status === 'confirmed';")).toBeGreaterThan(pre.indexOf('onSiteBlockedBeforeWrite = true;\n          }'));
     const block = src.indexOf('if (newKey && !knownKeys.includes(newKey)) {');
-    expect(block).toBeLessThan(src.indexOf('const result = await persistCallSecondaryContact(customerId, secondaryEntry, {', block));
+    expect(block).toBeLessThan(src.indexOf('const result = await persistSecondaryWithExplicitOptinHold({', block));
     // The same-call fan-out gate is the original one.
     expect(src).toContain('const extraContacts = !v2SmsConsentExplicit ? [] : (await filterRecipientsByOptin(');
     // No booking landed: the card says so.
@@ -923,7 +923,7 @@ describe('on-site contact opt-in ask', () => {
     // unreadable visit is NOT read as gone: 'unknown'.
     expect(gate).toContain("await require('./recipient-optin').visitAskState(svc.id, customerId)");
     expect(gate).toContain(".then((r) => r.state).catch(() => 'unknown')");
-    const block = src.slice(site, site + 6400);
+    const block = src.slice(site, site + 6700);
     // The ask quotes the booked visit's address.
     expect(block).toContain("const visitAddress = [svc.service_address_line1, svc.service_address_city].filter(Boolean).join(', ');");
     expect(block).toContain('propertyAddress: visitAddress ||');
