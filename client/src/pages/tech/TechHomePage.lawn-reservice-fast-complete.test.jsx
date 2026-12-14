@@ -83,7 +83,7 @@ it('opens the lawn re-service Fast Complete sheet for an eligible open visit', a
   expect(assign).not.toHaveBeenCalled();
 });
 
-// GATE_RESERVICE_ASKS rides the same schedule row (GitHub Codex P1 on #7500): only an exact true reaches the sheet.
+// reserviceAsksEnabled rides the same schedule row (GitHub Codex P1 on #7500): only an exact true reaches the sheet.
 it.each([
   [true, 'true'],
   [undefined, 'false'],

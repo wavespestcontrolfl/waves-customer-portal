@@ -338,7 +338,7 @@ function lawnReserviceSheetService(row) {
     // Already invoiced from the payment flow: the sheet posts the full form's
     // invoiceAlreadySent (lib/completion-invoice-fields.js).
     completionInvoiceAlreadySent: !!row.completionInvoiceAlreadySent,
-    // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
+    // Per-visit eligibility on the schedule row: only an exact true shows "They told us" on the sheet.
     reserviceAsksEnabled: row.reserviceAsksEnabled === true,
   };
 }
@@ -1174,7 +1174,7 @@ export default function DispatchPageV2({
     // to the full form (Codex P2 on #6140).
     ...reportFlowFields(row, { stationMapOff, stationSheetOn }),
     noteBoxPhotosEnabled: row.noteBoxPhotosEnabled === true,
-    // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
+    // Per-visit eligibility on the schedule row: only an exact true shows "They told us" on the sheet.
     reserviceAsksEnabled: row.reserviceAsksEnabled === true,
     technicianName: pickOf(row, 'technicianName', 'technician_name') || null,
     lat: row.lat ?? null,

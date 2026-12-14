@@ -39,20 +39,13 @@ const ContextAggregator = require('./context-aggregator');
 const { etDateString } = require('../utils/datetime-et');
 const { isSmsReaction } = require('./sms-intent');
 const { PEST_TARGET_SUGGESTIONS } = require('../config/treatment-target-vocabulary');
-const featureGates = require('../config/feature-gates');
-
-// GATE_RESERVICE_ASKS, read at call time. A partial feature-gates mock (many suites mock the module) lacks the
-// reader, so it reads as off rather than throwing inside every report draft.
-function reserviceAsksLive() {
-  return typeof featureGates.reserviceAsksLive === 'function' && featureGates.reserviceAsksLive() === true;
-}
 
 const { redactAccessCodes } = ContextAggregator;
 
 const RECURRING_CAP_DAYS = 120;
 const ONE_TIME_CAP_DAYS = 180;
 const MAX_CONTEXT_LINES = 8;
-// GATE_RESERVICE_ASKS: a re-service's writer window opens this many days before the booking.
+// Re-service asks: a re-service's writer window opens this many days before the booking.
 const RESERVICE_LOOKBACK_DAYS = 10;
 const RESERVICE_SERVICE_KEYS = new Set(['pest_re_service', 'lawn_re_service']);
 
@@ -83,12 +76,11 @@ function asDate(value) {
 }
 
 // A pest or lawn re-service visit: a callback, or the catalog's re-service
-// key. Only asked while GATE_RESERVICE_ASKS is live; a failed catalog lookup
-// reads as "not a re-service" (the window stays as it was).
-// The rodent trapping follow-up is a callback too (is_callback, re-service.js), but it is a trap check, never a
-// re-service the customer described: its catalog key is checked first, so its flag never widens the window.
+// key. A failed catalog lookup reads as "not a re-service" (the window stays
+// as it was). The rodent trapping follow-up is a callback too (is_callback,
+// re-service.js), but it is a trap check, never a re-service the customer
+// described: its catalog key is checked first, so its flag never widens the window.
 async function isReserviceVisit(svc, knex) {
-  if (!reserviceAsksLive()) return false;
   let serviceKey = null;
   if (svc.service_id) {
     try {
@@ -102,14 +94,12 @@ async function isReserviceVisit(svc, knex) {
   return svc.is_callback === true || RESERVICE_SERVICE_KEYS.has(serviceKey);
 }
 
-// The visit columns the window reads. GATE_RESERVICE_ASKS adds is_callback;
-// off, the select is as it always was.
+// The visit columns the window reads.
 function visitColumns() {
-  const columns = ['id', 'customer_id', 'service_type', 'service_id', 'recurring_parent_id', 'is_recurring', 'source_estimate_id', 'created_at', 'scheduled_date'];
-  return reserviceAsksLive() ? [...columns, 'is_callback'] : columns;
+  return ['id', 'customer_id', 'service_type', 'service_id', 'recurring_parent_id', 'is_recurring', 'source_estimate_id', 'created_at', 'scheduled_date', 'is_callback'];
 }
 
-// GATE_RESERVICE_ASKS: a customer describes the problem before the re-service
+// Re-service asks: a customer describes the problem before the re-service
 // is booked, so its booking origin moves 10 days earlier. Any other case
 // returns the origin and label unchanged.
 async function widenReserviceOrigin(svc, origin, label, knex) {

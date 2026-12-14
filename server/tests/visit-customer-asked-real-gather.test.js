@@ -36,8 +36,6 @@ function fakeKnex({ visit = VISIT, smsRows = [], prefs = [] } = {}) {
 }
 
 const filler = 'The ants keep coming in by the back door. '.repeat(8); // well past 280 characters
-beforeEach(() => { process.env.GATE_RESERVICE_ASKS = 'true'; });
-afterAll(() => { delete process.env.GATE_RESERVICE_ASKS; });
 
 test('a link past character 280 holds the whole text; an ordinary text still shows', async () => {
   const late = `Ants are back in the kitchen. ${filler}Photos are at photos.example.dev/yard`;

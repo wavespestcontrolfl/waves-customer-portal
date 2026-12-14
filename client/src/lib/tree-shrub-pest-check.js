@@ -1,9 +1,9 @@
 // client/src/lib/tree-shrub-pest-check.js
 //
 // The rules behind the Tree & Shrub Fast Complete "Live insects found?" block
-// (GATE_TS_PEST_CHECK, owner 2026-10-05). Pure functions: the sheet reads the
-// gate through the fast-context `pestCheck` key, and the server validates and
-// freezes the answer (server/services/tree-shrub-pest-check.js).
+// (owner 2026-10-05). Pure functions: the sheet reads `ctx.pestCheck` from the
+// fast-context response, and the server validates and freezes the answer
+// (server/services/tree-shrub-pest-check.js).
 //
 // Agronomy: Merit 2F (imidacloprid, IRAC 4A) does not control ARMORED scale; it
 // is for soft scale, whitefly and borers. Distance scale use is on hold; oil

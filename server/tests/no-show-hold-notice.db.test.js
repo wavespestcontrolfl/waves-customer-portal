@@ -1,5 +1,5 @@
 /**
- * Codex #5506 r5 P2: with GATE_NOSHOW_DETECTOR on, a missing-tracking technician notice raised for a visit
+ * Codex #5506 r5 P2: a missing-tracking technician notice raised for a visit
  * that LATER became a street-level address hold must be dismissed by the detector's own reconciliation
  * (noticeStillCurrent treats a live hold as not current), not left on the technician's screen. Real
  * PostgreSQL, the real sweep: first tick raises the notice, the hold is promoted, the next tick dismisses it
@@ -23,13 +23,10 @@ jest.setTimeout(30000);
 postgres('the no-show detector dismisses a tracking notice for a visit that became an address hold (real sweep)', () => {
   let knex;
   const made = { customers: [], techs: [], visits: [], calls: [] };
-  let savedGate;
   let savedPing;
 
   beforeAll(() => {
-    savedGate = process.env.GATE_NOSHOW_DETECTOR;
     savedPing = process.env.NOSHOW_TECH_PING_ENABLED;
-    process.env.GATE_NOSHOW_DETECTOR = 'true';
     // This suite exercises the stage-1 tech notice, which is off by default (office cards only).
     process.env.NOSHOW_TECH_PING_ENABLED = 'true';
     knex = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 6 } });
@@ -48,7 +45,6 @@ postgres('the no-show detector dismisses a tracking notice for a visit that beca
     Object.assign(made, { customers: [], techs: [], visits: [], calls: [] });
   });
   afterAll(async () => {
-    if (savedGate === undefined) delete process.env.GATE_NOSHOW_DETECTOR; else process.env.GATE_NOSHOW_DETECTOR = savedGate;
     if (savedPing === undefined) delete process.env.NOSHOW_TECH_PING_ENABLED; else process.env.NOSHOW_TECH_PING_ENABLED = savedPing;
     await knex.destroy();
     await require('../models/db').destroy();

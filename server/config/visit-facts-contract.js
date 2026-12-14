@@ -1028,7 +1028,7 @@ function typedFieldReaders(field, builder, extraReaders) {
     }
     readers.push({
       file: ACTIVITY_INDICATORS,
-      section: `Served typed schema projects pesticideComplianceWhen=${clientWhen} for primary and companion forms${delegatedEvidence ? '; GATE_TS_PEST_CHECK off omits this evidence field in both contexts' : ''}`,
+      section: `Served typed schema projects pesticideComplianceWhen=${clientWhen} for primary and companion forms`,
       readerSymbol: 'pesticideComplianceWhen',
     });
     readers.push({

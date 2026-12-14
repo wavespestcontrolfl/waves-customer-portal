@@ -4342,13 +4342,6 @@ function findingsSchemaForType(projectType, { serviceKey = null, companion = fal
     copyMapVersion: COPY_MAP_VERSION,
     fields: (config.findingsFields || [])
       .filter((f) => {
-        // The three delegated insect-evidence fields mirror
-        // validatePestTreatmentEvidence, which is dark when its gate is off.
-        // Do not ask a technician for evidence the backend will ignore.
-        if (
-          ['insect_target', 'insect_life_stage', 'insect_preventive_reason'].includes(f.key)
-          && require('../../config/feature-gates').tsPestCheckLive?.() !== true
-        ) return false;
         // companionOnly fields exist for COMPANION sections only (combined
         // visits run no per-line AI assessment, so hand capture stays the
         // condition source there) — the primary slice never serves them.

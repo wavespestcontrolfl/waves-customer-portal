@@ -277,9 +277,7 @@ function activityLabelFor(service, block, scoreRow) {
 // gates). Snapshot before the
 // payload, compare after the render; null (unreadable) never matches.
 async function reserviceCardRenderFence(service, knex) {
-  // The asks report's own gates (GATE_RESERVICE_ASKS and the approved product
-  // wording gate) ride the same snapshot; '' while GATE_RESERVICE_ASKS is dark,
-  // so a dark gate leaves the fence value as it was.
+  // The asks report's approved product wording gate rides the same snapshot.
   const asks = require('./reservice-asks-report').reserviceAsksFenceStamp();
   if (!reserviceReportCardGateOn()) return `off${asks}`;
   try {

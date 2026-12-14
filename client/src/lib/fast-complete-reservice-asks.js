@@ -1,7 +1,7 @@
 // client/src/lib/fast-complete-reservice-asks.js
 //
 // The pure rules of the "They told us" block on the re-service Fast Complete sheets (step S2b of the
-// consolidated re-service report, owner 2026-11-02, GATE_RESERVICE_ASKS): how an item is labeled and worded,
+// consolidated re-service report, owner 2026-11-02): how an item is labeled and worded,
 // which answers it offers, when an answer is complete, and the `reserviceAnswers` body field.
 // The server's rules are server/services/reservice-answers.js; this file mirrors its length, web-link and
 // phone rules so the tech sees a problem before Complete. The server's copy screen is NOT mirrored: a wording

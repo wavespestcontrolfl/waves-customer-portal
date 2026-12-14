@@ -570,7 +570,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
     setField('issues', toggleInSet(form.issues, label));
   };
   const { rows } = products;
-  // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
+  // Per-visit eligibility (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet.
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState({ note: '', issues: new Set(), pressure: '', condition: '' });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);

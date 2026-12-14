@@ -35,7 +35,6 @@ const PhotoService = require('./photos');
 const { normalizeTreeShrubPhotoSlot } = require('../config/tree-shrub-photo-slots');
 const { watchListForMonth } = require('../config/tree-shrub-watch-list');
 const { tsWatchListLive, visitWatchMonth } = require('./tree-shrub-watch-items');
-const { tsPestCheckLive } = require('./tree-shrub-pest-check');
 const {
   isNutriRootName, nutriRootPickerEvidence,
 } = require('./tree-shrub-fertilizer-evidence');
@@ -619,9 +618,8 @@ async function buildTreeShrubFastContext(serviceId, knex = db) {
     // GATE_TS_WATCH_LIST: this visit's month on the seasonal watch list. Gate
     // off = no key at all.
     ...(tsWatchListLive() && { watchList: watchListForVisit(svc.scheduled_date) }),
-    // GATE_TS_PEST_CHECK: the "Live insects found?" block and its insect types.
-    // Gate off = no key at all.
-    ...(tsPestCheckLive() && { pestCheck: { insectTypes: PEST_CHECK_TYPES } }),
+    // "Live insects found?" block and its insect types.
+    pestCheck: { insectTypes: PEST_CHECK_TYPES },
     // What is left of each capped product at this property this year. The year is today's (ET), the day an
     // ordinary completion records and /complete judges, not the scheduled day: a December visit closed in
     // January spends January's allowance. A backfill is chosen at submit, after this read; /complete judges

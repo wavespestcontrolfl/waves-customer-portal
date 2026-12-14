@@ -1,4 +1,4 @@
-// GATE_TS_PEST_CHECK freeze: the technician's "Live insects found?" answer and
+// Tree & Shrub live-insect check freeze: the technician's "Live insects found?" answer and
 // insect types are validated against the enum and frozen on the service record
 // (structured_notes.treeShrubPestCheck). Tech-facing storage only. Synthetic data.
 const fs = require('fs');
@@ -6,11 +6,6 @@ const path = require('path');
 const {
   INSECT_TYPE_KEYS, LIFE_STAGE_KEYS, normalizePestCheck, typedPestCheck, validatePestTreatmentEvidence, freezePestCheck,
 } = require('../services/tree-shrub-pest-check');
-
-const saved = process.env.GATE_TS_PEST_CHECK;
-afterEach(() => {
-  if (saved === undefined) delete process.env.GATE_TS_PEST_CHECK; else process.env.GATE_TS_PEST_CHECK = saved;
-});
 
 const NOW = new Date('2026-10-05T15:00:00.000Z');
 
@@ -48,8 +43,6 @@ describe('normalizePestCheck', () => {
 });
 
 describe('treatment evidence', () => {
-  beforeEach(() => { process.env.GATE_TS_PEST_CHECK = 'true'; });
-
   test('scout-only needs no evidence, while an insect treatment needs target plus stage or a preventive reason', () => {
     expect(validatePestTreatmentEvidence(null, { hasInsectProduct: false })).toEqual([]);
     expect(validatePestTreatmentEvidence(null, { hasInsectProduct: true })[0].code).toBe('tree_shrub_treatment_evidence_required');
@@ -107,16 +100,7 @@ describe('treatment evidence', () => {
 describe('freezePestCheck', () => {
   const review = { pestCheck: { liveInsectsFound: true, insectTypes: ['armored_scale', 'whitefly'] } };
 
-  test('gate off: nothing is stored and the body field is ignored', () => {
-    delete process.env.GATE_TS_PEST_CHECK;
-    expect(freezePestCheck(review, { now: NOW })).toBeNull();
-    process.env.GATE_TS_PEST_CHECK = 'false';
-    expect(freezePestCheck(review, { now: NOW })).toBeNull();
-    process.env.GATE_TS_PEST_CHECK = '1';
-    expect(freezePestCheck(review, { now: NOW })).toBeNull();
-  });
-  test('gate on: the structured_notes fields', () => {
-    process.env.GATE_TS_PEST_CHECK = 'true';
+  test('returns the structured_notes fields', () => {
     expect(freezePestCheck(review, { now: NOW })).toEqual({
       treeShrubPestCheck: { liveInsectsFound: true, insectTypes: ['armored_scale', 'whitefly'] },
       treeShrubPestCheckDecidedAt: NOW.toISOString(),
@@ -124,14 +108,12 @@ describe('freezePestCheck', () => {
     expect(freezePestCheck({ pestCheck: { liveInsectsFound: false } }, { now: NOW }).treeShrubPestCheck)
       .toEqual({ liveInsectsFound: false, insectTypes: [] });
   });
-  test('gate on: unanswered or garbage = null, never a throw', () => {
-    process.env.GATE_TS_PEST_CHECK = 'true';
+  test('unanswered or garbage = null, never a throw', () => {
     for (const bad of [undefined, null, {}, 'garbage', { pestCheck: null }, { pestCheck: { insectTypes: ['mites'] } }]) {
       expect(freezePestCheck(bad)).toBeNull();
     }
   });
   test('it rides a review that was never signed (no scores, no signature)', () => {
-    process.env.GATE_TS_PEST_CHECK = 'true';
     expect(freezePestCheck({ pestCheck: review.pestCheck }, { now: NOW }).treeShrubPestCheck.insectTypes).toHaveLength(2);
   });
 });

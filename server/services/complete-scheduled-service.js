@@ -3714,8 +3714,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // Set by the Fast Complete Wrap-up beside requestReview:true on the re-service sheets (owner 2026-10-10):
       // honored below unless the fixed text was asked for and not honored. Absent on the full form.
       wrapUpReviewAsk,
-      // The tech's answer to each thing the customer told us on a pest / lawn re-service (GATE_RESERVICE_ASKS,
-      // services/reservice-answers.js). Read only below, once the gate, the visit and the outcome are known.
+      // The tech's answer to each thing the customer told us on a pest / lawn re-service
+      // (services/reservice-answers.js). Read only below, once the visit and outcome are known.
       reserviceAnswers,
       reviewTiming,
       reviewScheduledFor,
@@ -4420,14 +4420,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
       fixedRequested: reserviceFixedRecapRequested,
       fixedHonored: reserviceFixedRecap,
     });
-    // Re-service asks (GATE_RESERVICE_ASKS): a pest / lawn re-service completed as performed (visitOutcome exactly
+    // Re-service asks: a pest / lawn re-service completed as performed (visitOutcome exactly
     // 'completed', what every Fast Complete sheet posts) on a live (not backdated) closeout carries the tech's answers
     // and freezes what the customer told us. An inspection, a decline or any other outcome ignores the field, so no
     // record can say "We treated it" for a visit that treated nothing. One predicate (reservice-asks
-    // isReserviceVisit) decides "a re-service", never the rodent trapping follow-up. Gate off: the field is never read.
+    // isReserviceVisit) decides "a re-service", never the rodent trapping follow-up.
     // The answers are checked after the attempt claim, beside the tips check (see below).
-    const reserviceAsksWanted = require('../config/feature-gates').reserviceAsksLive()
-      && visitOutcome === 'completed' && !isIncompleteVisit && !isBackfillCompletion
+    const reserviceAsksWanted = visitOutcome === 'completed' && !isIncompleteVisit && !isBackfillCompletion
       && require('./reservice-asks').isReserviceVisit({
         is_callback: svc.is_callback === true, service_key: completionProfile?.serviceKey,
       });
@@ -5200,10 +5199,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
         month: visitWatchMonth(backfillPlan.active ? backfillPlan.serviceDate : svc.scheduled_date),
       })
       : null;
-    // T&S live-insect check (GATE_TS_PEST_CHECK): the technician's "Live insects
-    // found?" answer and insect types, validated against the enum and frozen
-    // the same way. Tech-facing storage only; gate off or no valid answer =
-    // null = nothing written.
+    // T&S live-insect check: the technician's "Live insects found?" answer and
+    // insect types, validated against the enum and frozen the same way. Tech-facing
+    // storage only; no valid answer = null = nothing written.
     const treeShrubPestCheckFreeze = (reportServiceLine === 'tree_shrub' || typedFindingsType === 'tree_shrub')
       ? freezePestCheck(completionInput.body?.treeShrubReview)
       : null;
@@ -8353,9 +8351,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
             : require('../services/service-report/reservice-report-card')
               .freezeReserviceRequest(lockedSvcRow || svc);
           if (frozenReserviceRequest) serviceData.reserviceRequest = frozenReserviceRequest;
-          // Re-service asks (GATE_RESERVICE_ASKS): what the customer told us, as gathered before this transaction, and the
+          // Re-service asks: what the customer told us, as gathered before this transaction, and the
           // tech's checked answers freeze together, even with no answers (the record keeps what the customer said). Same
-          // backfill rule as above; gate off, or a failed gather: no key.
+          // backfill rule as above; a failed gather: no key.
           if (reserviceAsksGathered && !isBackfillCompletion) {
             const asksFreeze = require('./reservice-answers').buildReserviceAsksFreeze({
               gathered: reserviceAsksGathered, answers: reserviceAnswersChecked, gatheredAt: reserviceAsksGatheredAt,
@@ -10132,7 +10130,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // on resume we skip those already-committed/operational side paths and
     // continue the customer-visible billing/SMS/review side effects below.
 
-    // The re-service office bell (GATE_RESERVICE_ASKS, step S3b): one bell for what the tech marked "Not today" and the
+    // The re-service office bell (step S3b): one bell for what the tech marked "Not today" and the
     // customer messages that belong to the office. It reads the freeze the completion COMMITTED: this run's own on a
     // fresh run, or the saved record's on a resume. A resume is how a packet's effects phase runs, and how a fresh run
     // that returned early before this point (a street-level hold that failed to release) is retried, so every
@@ -10140,7 +10138,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // after the commit, ahead of the resumable early returns below. Fire and forget: the bell never throws, and nothing
     // here waits on it, so it cannot fail, delay or change the completion.
     const committedReserviceAsks = reserviceAsksFrozen
-      || (resumingCommittedCompletion && require('../config/feature-gates').reserviceAsksLive()
+      || (resumingCommittedCompletion
         ? parseJsonObject(record?.service_data)?.reserviceAsks || null
         : null);
     if (committedReserviceAsks) {

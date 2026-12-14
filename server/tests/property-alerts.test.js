@@ -81,7 +81,6 @@ beforeEach(() => {
   getAreaRainfall.mockImplementation(async () => null);
   NotificationService.notifyCustomer.mockImplementation(async () => ({ id: 'note-1' }));
   delete process.env.GATE_PROPERTY_ALERTS;
-  delete process.env.GATE_WATERING_CATCHUP;
   appPlanEnabled.mockReturnValue(false);
 });
 
@@ -499,10 +498,10 @@ describe('saved weekly watering plan delivery', () => {
     expect((await runPropertyAlertsSweep({ now: MONDAY, knex })).delivered).toBe(1);
   });
 
-  // GATE_WATERING_CATCHUP (owner 2026-11-06 "jobs 1-6"): the daily 10:05 run may
-  // deliver the week's push Tuesday or Wednesday, only for a plan that cannot name a
-  // watering day that has passed. The ledger key blocks a second push.
-  describe('late delivery (GATE_WATERING_CATCHUP)', () => {
+  // Owner 2026-11-06 "jobs 1-6": the daily 10:05 run may deliver the week's
+  // push Tuesday or Wednesday, only for a plan that cannot name a watering day
+  // that has passed. The ledger key blocks a second push.
+  describe('late delivery (Tuesday / Wednesday)', () => {
     const TUESDAY = new Date('2026-09-08T14:05:00Z');
     const WEDNESDAY = new Date('2026-09-09T14:05:00Z');
     const THURSDAY = new Date('2026-09-10T14:05:00Z');
@@ -511,16 +510,7 @@ describe('saved weekly watering plan delivery', () => {
     // Irrigation not permitted: "no lawn watering", names no day.
     const NO_WATERING_PLAN = { ...PLAN, legalMaxEvents: 0, events: 0, title: 'This week: no lawn watering' };
 
-    test('gate off: a Tuesday run still never delivers, even a plan that names no day', async () => {
-      loadCustomerWateringPlan.mockResolvedValue(NO_WATERING_PLAN);
-      const knex = knexFor(tables);
-      expect((await runPropertyAlertsSweep({ now: TUESDAY, knex })).delivered).toBe(0);
-      expect(NotificationService.notifyCustomer).not.toHaveBeenCalled();
-      expect(knex.__inserts).toHaveLength(0);
-    });
-
-    test('gate on: a one-day-order plan is not pushed on Tuesday (its day may be gone), and no cap is used', async () => {
-      process.env.GATE_WATERING_CATCHUP = 'true';
+    test('a one-day-order plan is not pushed on Tuesday (its day may be gone), and no cap is used', async () => {
       loadCustomerWateringPlan.mockResolvedValue(ONE_DAY_PLAN);
       const knex = knexFor(tables);
       const summary = await runPropertyAlertsSweep({ now: TUESDAY, knex });
@@ -531,8 +521,7 @@ describe('saved weekly watering plan delivery', () => {
       expect((await runPropertyAlertsSweep({ now: MONDAY, knex: knexFor(tables) })).delivered).toBe(1);
     });
 
-    test('gate on: a plan that names no day goes out once on Tuesday; Wednesday\'s run finds the ledger row and sends nothing', async () => {
-      process.env.GATE_WATERING_CATCHUP = 'true';
+    test('a plan that names no day goes out once on Tuesday; Wednesday\'s run finds the ledger row and sends nothing', async () => {
       jest.setSystemTime(TUESDAY);
       loadCustomerWateringPlan.mockResolvedValue(NO_WATERING_PLAN);
       const knex = knexFor(tables);
@@ -556,8 +545,7 @@ describe('saved weekly watering plan delivery', () => {
       expect(NotificationService.notifyCustomer).toHaveBeenCalledTimes(1);
     });
 
-    test('gate on: Thursday never delivers', async () => {
-      process.env.GATE_WATERING_CATCHUP = 'true';
+    test('Thursday never delivers', async () => {
       loadCustomerWateringPlan.mockResolvedValue(NO_WATERING_PLAN);
       const knex = knexFor(tables);
       expect((await runPropertyAlertsSweep({ now: THURSDAY, knex })).delivered).toBe(0);

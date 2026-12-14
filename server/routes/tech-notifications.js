@@ -34,18 +34,6 @@ router.get('/', async (req, res, next) => {
       // The geofence notice types are retired (no card renders them): an old
       // unread row must not take a slot under the feed limit.
       .whereRaw("type NOT LIKE 'geofence\\_%'");
-    // GATE_NOSHOW_DETECTOR is the feature's kill switch, and turning it off
-    // stops the sweep — which is the only thing that dismisses a tracking
-    // notice when its visit completes, moves or is reassigned. Undismissed
-    // rows would otherwise keep showing (and, since round 8, leading the
-    // window) with no reconciliation behind them, so a disabled feature
-    // would leave stale cards on techs' phones indefinitely (codex P1, PR
-    // #4403 round 9). Read at request time, like every other gate here: a
-    // flip needs no redeploy, and re-enabling hands the rows straight back
-    // to the sweep, which reconciles them on its next tick.
-    if (!require('../config/feature-gates').gateEnvValue('GATE_NOSHOW_DETECTOR')) {
-      q = q.whereNot({ type: 'follow_through_tracking' });
-    }
     // Photo cards point at the Visit Brief's customer photos, which 404
     // while either visit-prep gate is off: hide them at request time the
     // same way (Codex #5303 r2). Re-enabling brings undismissed ones back.

@@ -25,7 +25,6 @@ const isAssignable = (...args) => require('./technician-eligibility').isAssignab
 // on that call (applied reschedule; make-up of a missed recurring visit).
 const CALL_MOVE_ACTIONS = ['call_reschedule_applied', 'call_makeup_move_applied'];
 
-const enabled = () => gateEnvValue('GATE_NOSHOW_DETECTOR');
 // Office-card-only by default (owner approved 2026-10-27, gate audit 10-25): the stage-1 ping to an
 // ASSIGNED tech at 45 minutes was mostly noise, so with the gate on it is not sent unless this is
 // exactly 'true'. Read at call time. Stage 2 (the 150-minute card) and every card for a visit with
@@ -100,11 +99,6 @@ const ARRIVAL_STAMPS = ['arrived_at', 'actual_start_time', 'check_in_time'];
 // (see the ignoreHorizon note on promisedStartAt) — an ancient, presumably
 // already-handled promise must not surface as news.
 const HORIZON_MS = 48 * 3600000;
-// How recently a tracking row must have been created for the disabled-state
-// cleanup to conclude the feature is still running on another replica. Long
-// enough to cover a rolling deploy, in which one replica can still read the
-// gate as off while another creates rows under it.
-const DISABLED_CLEANUP_GRACE_MS = 15 * 60000;
 
 // Pure, exported for tests and for the replay's coverage measure: the
 // evidence-validity half of the rule. Returns the promised start instant the
@@ -1366,7 +1360,6 @@ function unclearedHold() {
 }
 
 async function listNoShows(conn, { now = new Date(), limit = 100 } = {}) {
-  if (!enabled()) return [];
   // Candidates by SCHEDULE DATE (the indexed scan) OR by PROMISED WINDOW: a
   // still-live visit that staff moved far out of the date window without
   // telling the customer would otherwise drop out before its immutable
@@ -1674,54 +1667,6 @@ async function lockedStop(trx, serviceId, { now = new Date(), ignoreHorizon = fa
   return { visit, members, promise, representative, live: stale || require('./visit-hold').rowIsHeld(visit) ? null : live };
 }
 
-// The kill switch has to CLEAN UP, not just stop creating: sweep() is the
-// only pass that resolves a detector office alert or dismisses a tracking
-// notice when the visit arrives, completes, moves or is reassigned. Flipping
-// GATE_NOSHOW_DETECTOR off used to freeze both — /api/admin/dispatch/alerts
-// keeps serving unresolved rows, so a stale critical card could sit on the
-// board indefinitely, and an unresolved detector row also suppresses the
-// legacy scanner the gate just handed back (codex P1 round 10). Runs from the
-// same cron as the legacy scan, so a disabled feature clears itself within one
-// tick. Every resolve is stamped automatic, so nothing here reads later as a
-// dispatcher's own acknowledgement.
-async function cleanupAfterDisable(conn) {
-  if (enabled()) return { resolved: 0, dismissed: 0 };
-  const dispatch = require('./dispatch-alerts');
-  // Is the DETECTOR still running anywhere? This decision is process-local,
-  // so during a zero-downtime deploy an old replica still carrying the gate
-  // as OFF runs alongside a new one that has it ON. The durable fleet signal
-  // is the sweep's own cron health row: runExclusive('no-show-detector', …)
-  // stamps last_started_at on EVERY enabled tick, whether or not that tick
-  // had anything to create — which is exactly the case row-recency probes
-  // missed, an enabled replica maintaining unchanged rows without making new
-  // ones (codex P2 round 22, refining the round-20 fix). Newly created rows
-  // are still honoured as a second signal, for the first ticks after a flip
-  // when health may not have been written yet.
-  const settled = new Date(Date.now() - DISABLED_CLEANUP_GRACE_MS);
-  const sweepRan = await conn('job_health').where({ job_name: 'no-show-detector' })
-    .where('last_started_at', '>=', settled).first('job_name').catch(() => null);
-  const recentAlert = sweepRan ? null
-    : await conn('dispatch_alerts').whereRaw("payload->>'source' = 'no_show_detector'")
-      .where('created_at', '>=', settled).first('id');
-  const recentNotice = sweepRan || recentAlert ? null
-    : await conn('tech_notifications').where({ type: 'follow_through_tracking' })
-      .where('created_at', '>=', settled).first('id');
-  if (sweepRan || recentAlert || recentNotice) return { resolved: 0, dismissed: 0, deferred: true };
-  const open = await conn('dispatch_alerts').whereIn('type', dispatch.OVERDUE_ALERT_TYPES)
-    .whereNull('resolved_at').whereRaw("payload->>'source' = 'no_show_detector'")
-    .select('id');
-  for (const alert of open) await dispatch.resolveAlert({ id: alert.id, auto: true });
-  const dismissedAt = new Date();
-  const dismissed = await conn('tech_notifications').where({ type: 'follow_through_tracking' })
-    .whereNull('dismissed_at')
-    .update({ dismissed_at: dismissedAt, read: true, updated_at: dismissedAt,
-      payload: conn.raw("COALESCE(payload, '{}'::jsonb) || jsonb_build_object('superseded_at', ?::text)", [dismissedAt.toISOString()]) });
-  if (open.length || dismissed) {
-    require('./logger').info(`[no-show-detector] gate off — cleared ${open.length} office alert(s) and ${dismissed} tracking notice(s)`);
-  }
-  return { resolved: open.length, dismissed: Number(dismissed) || 0 };
-}
-
 // Is this notice's stop still overdue, and still this technician's? Checked
 // between the committed card and the push, which is the one effect the next
 // sweep cannot undo (codex P2 round 24). On a clock taken NOW, not the
@@ -1755,7 +1700,6 @@ async function withRow(id, run) {
 }
 
 async function sweep(conn, { now = new Date() } = {}) {
-  if (!enabled()) return { alerted: 0 };
   const rows = await listNoShows(conn, { now, limit: 10000 });
   const dispatch = require('./dispatch-alerts');
   const techNotices = require('./tech-visit-notifications');
@@ -1803,7 +1747,7 @@ async function sweep(conn, { now = new Date() } = {}) {
       // eagerly.
       const at = new Date();
       const { visit, live } = await lockedStop(trx, card.id, { now: at });
-      if (!enabled() || !visit) return null;
+      if (!visit) return null;
       // lockedStop holds the visit's row lock FOR UPDATE (the promoter's own lock): a street-level hold
       // promoted after the candidate scan is seen here, atomically, and gets no card or notice.
       if (await require('./street-level-hold').isStreetLevelHoldVisit(card.id, trx)) return null;
@@ -1853,7 +1797,6 @@ async function sweep(conn, { now = new Date() } = {}) {
   }
   // The same rows the evidence preload above was built from.
   for (const alert of openAlerts) await withRow(alert.job_id, () => conn.transaction(async (trx) => {
-    if (!enabled()) return;
     const { live } = await lockedStop(trx, alert.job_id, { now, ignoreHorizon: true, promises: tickPromises });
     // ignoreHorizon: true — past the 48h horizon this alert's own visit
     // would no longer appear in listNoShows' candidate set at all (the
@@ -1886,7 +1829,6 @@ async function sweep(conn, { now = new Date() } = {}) {
   // later stage (dedupeKey differs per stage, so the old stage-1 row would
   // otherwise sit next to the new stage-2 one forever) all dismiss it.
   for (const notice of activeNotices) await withRow(notice.payload?.visit_id, () => conn.transaction(async (trx) => {
-    if (!enabled()) return;
     const visitId = notice.payload?.visit_id;
     const { visit, live } = visitId ? await lockedStop(trx, visitId, { now, ignoreHorizon: true, promises: tickPromises })
       : { visit: null, live: null };
@@ -1922,4 +1864,4 @@ async function sweep(conn, { now = new Date() } = {}) {
   return { alerted, active: rows.length };
 }
 
-module.exports = { textActuallyWentOut, enabled, techPingEnabled, skipsTechPing, cleanupAfterDisable, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent, officeAlertBell };
+module.exports = { textActuallyWentOut, techPingEnabled, skipsTechPing, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent, officeAlertBell };

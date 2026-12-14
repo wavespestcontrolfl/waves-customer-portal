@@ -1,5 +1,5 @@
 /**
- * Re-service answers (step S2a, GATE_RESERVICE_ASKS): the pure checker for the
+ * Re-service answers (step S2a): the pure checker for the
  * tech's answer to each thing the customer told us, and the builder of the block
  * that freezes onto the service record. No database.
  */

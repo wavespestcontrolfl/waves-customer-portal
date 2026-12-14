@@ -36,7 +36,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { gateEnvValue, wateringCatchupLive } = require('../config/feature-gates');
+const { gateEnvValue } = require('../config/feature-gates');
 const { getAreaRainfall } = require('./lawn-water-area');
 const { CUSTOMER_STAGES } = require('./customer-stages');
 const { etParts, etDateString, addETDays } = require('../utils/datetime-et');
@@ -214,18 +214,16 @@ async function weeklyPlanCandidates({ now = new Date() } = {}) {
 }
 
 // Keep a valid weekly plan authoritative all week. Candidates are read daily
-// to suppress competing advisories, but only Monday can deliver the push
-// (Tuesday and Wednesday too with GATE_WATERING_CATCHUP, for a safe plan).
+// to suppress competing advisories, and Monday–Wednesday can deliver the push.
 const RULES = [weeklyPlanCandidates, rainRuleCandidates, reassuranceRuleCandidates];
 
 const DAY_MS = 24 * 3600 * 1000;
 
-// ET days the weekly-plan push may go out on the daily 10:05 run. Monday always.
-// GATE_WATERING_CATCHUP (owner 2026-11-06 "jobs 1-6"): Tuesday and Wednesday too, so
-// a lost Monday tick does not lose the week's push. The ledger key blocks a repeat.
+// ET days the weekly-plan push may go out on the daily 10:05 run: Monday–Wednesday,
+// so a lost Monday tick does not lose the week's push. The ledger key blocks a repeat.
 function weeklyPlanDeliveryDay(now) {
   const { dayOfWeek } = etParts(now);
-  return dayOfWeek === 1 || ((dayOfWeek === 2 || dayOfWeek === 3) && wateringCatchupLive());
+  return dayOfWeek >= 1 && dayOfWeek <= 3;
 }
 
 // A push after Monday must never tell a customer to water on a day that has passed.
@@ -280,8 +278,8 @@ async function candidatePassesCaps(candidate, { now = new Date(), knex = db } = 
   const capMs = CROSS_RULE_CAP_DAYS * 24 * 3600 * 1000;
   const cooldownMs = candidate.cooldownDays * 24 * 3600 * 1000;
   for (const row of recent) {
-    // Monday's execution can drift by seconds (or cross a DST change), and with
-    // GATE_WATERING_CATCHUP a week's push can go out Tuesday or Wednesday. A push
+    // Monday's execution can drift by seconds (or cross a DST change), and a
+    // week's push can go out Tuesday or Wednesday. A push
     // fired before this plan week began (on or before its weekEnding Sunday) belongs
     // to an earlier week and must not cancel this one. On a Monday this is the same
     // test as the old "on or before 7 days ago" for any Monday push.

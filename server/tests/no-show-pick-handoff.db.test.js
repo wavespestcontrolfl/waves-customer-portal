@@ -1,5 +1,5 @@
 /**
- * GATE_NOSHOW_DETECTOR and Quick Move's "let the customer pick a day" text (rain-out.js handOffToCustomer,
+ * No-show detector and Quick Move's "let the customer pick a day" text (rain-out.js handOffToCustomer,
  * rain_out_customer_pick_v1): the hand-off tells the customer the visit is moved and parks it windowless until they
  * pick. The detector must read that text as the newest promise (an unknown window), so it raises no "promised
  * arrival" card for the old window, and it resolves a card it raised before the text went out. A time the customer
@@ -30,12 +30,9 @@ jest.setTimeout(30000);
 postgres('the no-show detector reads the pick-a-day hand-off text as the newest promise (real sweep)', () => {
   let knex;
   const made = { customers: [], techs: [], visits: [] };
-  let savedGate;
   let sid = 0;
 
   beforeAll(() => {
-    savedGate = process.env.GATE_NOSHOW_DETECTOR;
-    process.env.GATE_NOSHOW_DETECTOR = 'true';
     knex = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 6 } });
   });
   afterEach(async () => {
@@ -50,7 +47,6 @@ postgres('the no-show detector reads the pick-a-day hand-off text as the newest 
     Object.assign(made, { customers: [], techs: [], visits: [] });
   });
   afterAll(async () => {
-    if (savedGate === undefined) delete process.env.GATE_NOSHOW_DETECTOR; else process.env.GATE_NOSHOW_DETECTOR = savedGate;
     await knex.destroy();
     await require('../models/db').destroy();
   });

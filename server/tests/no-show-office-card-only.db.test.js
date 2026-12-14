@@ -1,5 +1,5 @@
 /**
- * GATE_NOSHOW_DETECTOR, office cards only (owner approved 2026-10-27): with the gate on and
+ * Office cards only (owner approved 2026-10-27): with
  * NOSHOW_TECH_PING_ENABLED unset, the 45-minute stage-1 ping to an ASSIGNED tech is not sent. The
  * 150-minute card (tech notice + office alert) and the no-tech office card are unchanged. Setting
  * NOSHOW_TECH_PING_ENABLED=true brings the stage-1 ping back. Real PostgreSQL, the real sweep.
@@ -24,13 +24,10 @@ jest.setTimeout(30000);
 postgres('the no-show detector sends no stage-1 tech ping unless NOSHOW_TECH_PING_ENABLED=true (real sweep)', () => {
   let knex;
   const made = { customers: [], techs: [], visits: [], calls: [] };
-  let savedGate;
   let savedPing;
 
   beforeAll(() => {
-    savedGate = process.env.GATE_NOSHOW_DETECTOR;
     savedPing = process.env.NOSHOW_TECH_PING_ENABLED;
-    process.env.GATE_NOSHOW_DETECTOR = 'true';
     knex = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 6 } });
   });
   beforeEach(() => { delete process.env.NOSHOW_TECH_PING_ENABLED; });
@@ -47,7 +44,6 @@ postgres('the no-show detector sends no stage-1 tech ping unless NOSHOW_TECH_PIN
     Object.assign(made, { customers: [], techs: [], visits: [], calls: [] });
   });
   afterAll(async () => {
-    if (savedGate === undefined) delete process.env.GATE_NOSHOW_DETECTOR; else process.env.GATE_NOSHOW_DETECTOR = savedGate;
     if (savedPing === undefined) delete process.env.NOSHOW_TECH_PING_ENABLED; else process.env.NOSHOW_TECH_PING_ENABLED = savedPing;
     await knex.destroy();
     await require('../models/db').destroy();

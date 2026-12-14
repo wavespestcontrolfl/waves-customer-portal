@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// Tree & Shrub Fast Complete, GATE_TS_PEST_CHECK: the "Live insects found?"
+// Tree & Shrub Fast Complete pest check: the "Live insects found?"
 // block (only when the context carries pestCheck), the insect chips, the Merit
 // block with its Remove button, the treatment-evidence hold, and the
-// treeShrubReview.pestCheck payload. Gate off: nothing rendered, nothing sent.
+// treeShrubReview.pestCheck payload. Context absent: nothing rendered, nothing sent.
 // Synthetic data only.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';

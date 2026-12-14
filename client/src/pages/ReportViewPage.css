@@ -746,7 +746,7 @@
 .reservice-card-cta {
   margin-top: 4px;
 }
-/* "Your re-service" (GATE_RESERVICE_ASKS): numbered cards, one soft
+/* "Your re-service": numbered cards, one soft
    row per item, stacked full width so a long line wraps on a phone. */
 .reservice-card-title {
   display: flex;

@@ -756,11 +756,7 @@ describe('the fast-context wrapUp', () => {
   });
 });
 
-describe('GATE_TS_PEST_CHECK: the fast-context pestCheck', () => {
-  const saved = process.env.GATE_TS_PEST_CHECK;
-  afterEach(() => {
-    if (saved === undefined) delete process.env.GATE_TS_PEST_CHECK; else process.env.GATE_TS_PEST_CHECK = saved;
-  });
+describe('the fast-context pestCheck', () => {
   const catalog = [cat('snapshot', 'Snapshot 2.5TG', { category: 'herbicide' })];
   const build = () => buildTreeShrubFastContext('visit-1', fakeKnex({
     scheduled_services: visit({ scheduled_date: '2026-10-01' }), products_catalog: catalog,
@@ -770,15 +766,7 @@ describe('GATE_TS_PEST_CHECK: the fast-context pestCheck', () => {
     resolveCompletionProfileForScheduledService.mockResolvedValue(TS_PROFILE);
   });
 
-  test('gate off: the key is absent', async () => {
-    delete process.env.GATE_TS_PEST_CHECK;
-    const ctx = await build();
-    expect(ctx.eligible).toBe(true);
-    expect('pestCheck' in ctx).toBe(false);
-  });
-
-  test('gate on: the six insect types, key and label', async () => {
-    process.env.GATE_TS_PEST_CHECK = 'true';
+  test('returns the six insect types, key and label', async () => {
     const ctx = await build();
     expect(ctx.pestCheck.insectTypes.map((type) => type.key)).toEqual([
       'armored_scale', 'soft_scale', 'whitefly', 'caterpillars', 'mites', 'other',
@@ -786,8 +774,7 @@ describe('GATE_TS_PEST_CHECK: the fast-context pestCheck', () => {
     expect(ctx.pestCheck.insectTypes[0]).toEqual({ key: 'armored_scale', label: 'Armored scale' });
   });
 
-  test('an ineligible visit carries no pestCheck even with the gate on', async () => {
-    process.env.GATE_TS_PEST_CHECK = 'true';
+  test('an ineligible visit carries no pestCheck', async () => {
     resolveCompletionProfileForScheduledService.mockResolvedValue({ ...TS_PROFILE, findingsType: 'pest' });
     const ctx = await build();
     expect(ctx.eligible).toBe(false);

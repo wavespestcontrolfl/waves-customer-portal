@@ -19,14 +19,12 @@
  *    retires the digest (resolveOpsDigest, the in-process fall-off; a failed retire fails the tick).
  *
  * A source that cannot be read changes nothing: its row stays as it is until a run can read it, and the run throws
- * at the end so job_health shows the failed tick. GATE_ADS_HEALTH_ALERTS (adsHealthAlertsMode()): off = no query;
- * 'shadow' = the same reads, and one audit_log row (ads_health_alert.shadow) when either set changes, naming the
- * keys that joined and a set that emptied, with no alert written; 'true' = raise and close. It only reads Google:
- * it changes no ad or budget and sends nothing to a customer.
+ * at the end so job_health shows the failed tick. It only reads Google: it changes no ad or budget and sends nothing
+ * to a customer.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
-const { adsHealthAlertsMode, alertEpisodesLive } = require('../../config/feature-gates');
+const { alertEpisodesLive } = require('../../config/feature-gates');
 const { composeAdminAlert, raiseAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { fitAction } = require('../admin-alert-names');
 const { hasNewItemKeys } = require('../ops-digest');
@@ -38,7 +36,6 @@ const CATEGORY = 'system'; // the ads advisor's bell category (negative-keyword-
 const AREA = 'Leads';
 const GOOGLE_KEY = 'ads-health:google';
 const UPLOAD_KEY = 'ads-upload-health';
-const SHADOW_ACTION = 'ads_health_alert.shadow';
 const LINK = '/admin/ppc'; // Ads -> Dashboard, where the Ad health card shows the same facts
 const UPLOAD_WINDOW_HOURS = 48; // the uploads run daily (6:40 and 6:45 AM ET): one missed run still shows
 const CANNOT_SERVE = new Set(['NOT_ELIGIBLE', 'MISCONFIGURED']);
@@ -348,50 +345,14 @@ async function applyUploads(composed) {
 // ---------------------------------------------------------------------------
 // Shadow: what would ring or close, in audit_log, only when it changes
 // ---------------------------------------------------------------------------
-
-const parseMeta = (raw) => {
-  if (raw && typeof raw === 'object') return raw;
-  try { return JSON.parse(raw || '{}'); } catch { return {}; }
-};
-
-// One set's change since the last shadow row. A set this run could not read keeps the last row's keys.
-function shadowSection(prior, current) {
-  const before = Array.isArray(prior?.itemKeys) ? prior.itemKeys : [];
-  if (!current) return { itemKeys: before, joined: [], emptied: false, changed: false, unread: true };
-  const seen = new Set(before);
-  const joined = current.itemKeys.filter((key) => !seen.has(key));
-  return {
-    itemKeys: current.itemKeys,
-    joined,
-    emptied: before.length > 0 && current.itemKeys.length === 0,
-    changed: joined.length > 0 || current.itemKeys.length !== before.length,
-  };
-}
-
-async function recordShadow({ google, uploads }, now) {
-  const prior = await db('audit_log').where({ action: SHADOW_ACTION }).orderBy('created_at', 'desc').first('metadata');
-  const before = parseMeta(prior?.metadata);
-  const sections = { google: shadowSection(before.google, google), uploads: shadowSection(before.uploads, uploads) };
-  if (!sections.google.changed && !sections.uploads.changed) return { recorded: false };
-  // critical: a failed insert throws (the plain write only logs it), so a lost shadow row fails the tick instead of
-  // reading as recorded, and the next run sees the change again.
-  await require('../audit-log').recordAuditEvent({
-    actor_type: 'system', action: SHADOW_ACTION, resource_type: 'notifications', metadata: { at: now.toISOString(), ...sections },
-    critical: true,
-  });
-  return { recorded: true, google: sections.google.joined.length, uploads: sections.uploads.joined.length };
-}
-
-// ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
 /**
- * Every 2 hours. Returns { skipped } when the gate is off, else { mode, ... } with each row's outcome. A read or
- * write that fails leaves that row as it was and makes the run throw at the end, after the other row's work.
+ * Every 2 hours. Returns `{ google, uploads }` with each row's outcome. A read or write that fails leaves that row as
+ * it was and makes the run throw at the end, after the other row's work.
  */
-async function runAdsHealthAlerts({ now = new Date(), mode = adsHealthAlertsMode() } = {}) {
-  if (mode !== 'shadow' && mode !== 'true') return { skipped: 'off' };
+async function runAdsHealthAlerts({ now = new Date() } = {}) {
   const failures = [];
   const guard = async (label, work) => {
     try {
@@ -406,16 +367,10 @@ async function runAdsHealthAlerts({ now = new Date(), mode = adsHealthAlertsMode
   const uploads = await guard('upload read', () => readUploads(now));
   const googleSet = google ? composeGoogle(googleProblems(google)) : null;
   const uploadSet = uploads ? composeUploads(uploads) : null;
-  let result;
-  if (mode === 'shadow') {
-    result = { mode, ...(await guard('shadow record', () => recordShadow({ google: googleSet, uploads: uploadSet }, now))) };
-  } else {
-    result = {
-      mode,
-      google: googleSet ? await guard('Google Ads alert', () => applyGoogle(googleSet, now)) : null,
-      uploads: uploadSet ? await guard('upload alert', () => applyUploads(uploadSet)) : null,
-    };
-  }
+  const result = {
+    google: googleSet ? await guard('Google Ads alert', () => applyGoogle(googleSet, now)) : null,
+    uploads: uploadSet ? await guard('upload alert', () => applyUploads(uploadSet)) : null,
+  };
   logger.info(`[ads-health-alerts] ${JSON.stringify(result)}`);
   if (failures.length) throw new Error(`ads health alerts: ${failures.join('; ')}`);
   return result;
@@ -425,6 +380,5 @@ module.exports = {
   runAdsHealthAlerts,
   GOOGLE_KEY,
   UPLOAD_KEY,
-  SHADOW_ACTION,
-  _private: { readGoogle, readUploads, googleProblems, composeGoogle, composeUploads, shadowSection },
+  _private: { readGoogle, readUploads, googleProblems, composeGoogle, composeUploads },
 };

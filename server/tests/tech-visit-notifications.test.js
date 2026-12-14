@@ -1808,9 +1808,6 @@ describe('recordTrackingNotice (dedupe_key revival for an auto-superseded row)',
   const { recordTrackingNotice } = notices;
   const techRow = { id: 'tech-a', employment_status: 'active', field_dispatchable: true };
 
-  beforeAll(() => { process.env.GATE_NOSHOW_DETECTOR = 'true'; });
-  afterAll(() => { delete process.env.GATE_NOSHOW_DETECTOR; });
-
   // A -> B -> A across sweeps: trackingKey is deterministic (no-show-detector.js),
   // so A's third-tick notice reuses the EXACT dedupe_key its own first-tick
   // notice used. dedupe_key is a GLOBAL unique index (unlike dispatch_alerts'

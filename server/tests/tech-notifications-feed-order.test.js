@@ -57,35 +57,21 @@ test('buckets: tracking (0) → fresh others (2) → fresh storms (3) → visit 
   expect(res.json).toHaveBeenCalledWith({ notifications: [] });
 });
 
-// GATE_NOSHOW_DETECTOR is the feature's kill switch, and turning it off stops
-// the sweep that dismisses tracking notices when their visit completes, moves
-// or is reassigned — so the feed must stop serving them too, or a disabled
-// feature leaves stale cards leading every tech's window (codex P1, PR #4403
-// round 9).
-test('tracking notices are served only while GATE_NOSHOW_DETECTOR is on', async () => {
-  const run = async () => {
-    const notCalls = [];
-    const chain = {};
-    for (const m of ['where', 'whereNull', 'orWhereRaw', 'whereRaw', 'whereNotIn', 'orWhere']) {
-      chain[m] = jest.fn(function (arg) { if (typeof arg === 'function') arg.call(chain, chain); return chain; });
-    }
-    chain.whereNot = jest.fn((arg) => { notCalls.push(arg); return chain; });
-    chain.orderByRaw = jest.fn(() => chain);
-    chain.orderBy = jest.fn(() => chain);
-    chain.limit = jest.fn(() => chain);
-    chain.then = (res, rej) => Promise.resolve([]).then(res, rej);
-    db.mockImplementation(() => chain);
-    const res = { json: jest.fn(), status: jest.fn().mockReturnThis() };
-    await getHandler()({ technicianId: 't-1', query: {} }, res, jest.fn());
-    return notCalls;
-  };
-
-  delete process.env.GATE_NOSHOW_DETECTOR;
-  expect(await run()).toContainEqual({ type: 'follow_through_tracking' });
-
-  process.env.GATE_NOSHOW_DETECTOR = 'true';
-  expect(await run()).not.toContainEqual({ type: 'follow_through_tracking' });
-  delete process.env.GATE_NOSHOW_DETECTOR;
+test('tracking notices are always served in the feed', async () => {
+  const notCalls = [];
+  const chain = {};
+  for (const m of ['where', 'whereNull', 'orWhereRaw', 'whereRaw', 'whereNotIn', 'orWhere']) {
+    chain[m] = jest.fn(function (arg) { if (typeof arg === 'function') arg.call(chain, chain); return chain; });
+  }
+  chain.whereNot = jest.fn((arg) => { notCalls.push(arg); return chain; });
+  chain.orderByRaw = jest.fn(() => chain);
+  chain.orderBy = jest.fn(() => chain);
+  chain.limit = jest.fn(() => chain);
+  chain.then = (res, rej) => Promise.resolve([]).then(res, rej);
+  db.mockImplementation(() => chain);
+  const res = { json: jest.fn(), status: jest.fn().mockReturnThis() };
+  await getHandler()({ technicianId: 't-1', query: {} }, res, jest.fn());
+  expect(notCalls).not.toContainEqual({ type: 'follow_through_tracking' });
 });
 
 describe('customer_visit_photos cards follow the visit-prep photos gate at request time', () => {

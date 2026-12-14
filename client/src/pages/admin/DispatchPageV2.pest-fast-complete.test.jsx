@@ -93,7 +93,7 @@ describe('Dispatch completion routing for regular pest visits', () => {
     expect(await screen.findByText(/Pest sheet for svc-pest-re \(flow true, trace false, key pest_re_service/)).toBeInTheDocument();
   });
 
-  // GATE_RESERVICE_ASKS rides the same schedule row (GitHub Codex P1 on #7500): only an exact true reaches the sheet.
+  // reserviceAsksEnabled rides the same schedule row (GitHub Codex P1 on #7500): only an exact true reaches the sheet.
   it.each([
     [true, 'true'],
     [undefined, 'false'],

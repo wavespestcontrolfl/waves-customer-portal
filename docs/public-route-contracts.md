@@ -254,9 +254,8 @@ The PDF prints `youToldUs` and `whatWeDid`; its cache key gains `-rcd1` only
 when the card is present.
 
 Re-service asks report (owner-approved design 2026-11-02, consolidated re-service
-report step S3a; `GATE_RESERVICE_ASKS` — dark, off unless exactly `'true'`, read
-at call time): on the same service-report payload (`/api/reports/:token/data` and
-the PDF, which share `buildReportV1Data`), gate on adds an optional
+report step S3a; always on): on the same service-report payload (`/api/reports/:token/data` and
+the PDF, which share `buildReportV1Data`), adds an optional
 `data.reserviceAsksReport` when the record carries a version-2
 `service_records.service_data.reserviceAsks` block (version 2 is the first
 to mark account-wide items; a version-1 freeze never renders) (frozen at completion: pest /
@@ -264,7 +263,7 @@ lawn re-services completed as performed on a live closeout), the report's
 `reserviceReport` copy block, when composed, reads a performed (`treated`)
 outcome, and at least one item shows. When the key is present
 `data.reserviceReportCard` is omitted: the block replaces the card on the web
-page and the PDF. Gate off, no freeze, a not-performed outcome, or nothing to
+page and the PDF. No freeze, a not-performed outcome, or nothing to
 show: the key is omitted (never `null`), and the payload, the card and every PDF
 key are byte-identical to before.
 `server/services/service-report/reservice-asks-report.js` is the pure builder.
@@ -318,8 +317,7 @@ words, quoted }], did: [{ chip, subject, line }], products: [{ name, where, how
 The PDF prints the four cards (no button). Its cache key part `-ras1` (`-ras1p`
 with `GATE_REPORT_PRODUCT_COPY` on) takes the card's `-rcd1` place, and stands
 alone when the copy block is `null`; the render fence
-(`reserviceCardRenderFence`) appends `|asks:0` / `|asks:1` only while the gate
-is on.
+(`reserviceCardRenderFence`) always appends `|asks:0` / `|asks:1`.
 
 **Owner 2026-10-05: the `rain` key and the `pestWeekWeatherUncacheable` /
 `pestWeekWeatherPendingReason` markers are no longer emitted.** The "Rain and

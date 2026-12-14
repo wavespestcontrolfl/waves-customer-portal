@@ -1,10 +1,10 @@
 // client/src/components/tech/FastCompleteTreeShrubPestCheck.jsx
 //
 // The "Live insects found?" block on the Tree & Shrub Fast Complete sheet
-// (GATE_TS_PEST_CHECK, owner 2026-10-05). The block shows only when the fast
-// context carries `pestCheck` (gate on). Unanswered is allowed and never
-// blocks Complete. The one block: Yes with armored scale and no soft scale or
-// whitefly, while Merit is on the visit. Rules live in lib/tree-shrub-pest-check.js.
+// (owner 2026-10-05). The block shows when the fast context carries `pestCheck`.
+// Unanswered is allowed and never blocks Complete. The one block: Yes with armored
+// scale and no soft scale or whitefly, while Merit is on the visit. Rules live
+// in lib/tree-shrub-pest-check.js.
 import React, { useCallback, useMemo, useState } from 'react';
 import { Button, Input } from '../ui';
 import { Chip, ChoiceSection, toggleInSet } from './FastCompleteParts';

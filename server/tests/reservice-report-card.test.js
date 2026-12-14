@@ -596,7 +596,7 @@ describe('Codex r8 (#5542)', () => {
     const spy = jest.spyOn(store, 'loadScoreForServiceRecord');
     try {
       delete process.env.GATE_RESERVICE_REPORT_CARD;
-      expect(await reserviceCardRenderFence({ id: 'rec-1' }, {})).toBe('off');
+      expect(await reserviceCardRenderFence({ id: 'rec-1' }, {})).toBe('off|asks:0');
       process.env.GATE_RESERVICE_REPORT_CARD = 'true';
       spy.mockResolvedValueOnce({ displayed_score: '2.0', label_name: 'Low' });
       const before = await reserviceCardRenderFence({ id: 'rec-1' }, {});

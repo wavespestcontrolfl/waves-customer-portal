@@ -382,65 +382,6 @@ describe('candidates come from the promise as well as the schedule (deferred P2,
   });
 });
 
-describe('cleanupAfterDisable stands down while the feature runs elsewhere (round-20 P1)', () => {
-  const { cleanupAfterDisable } = require('../services/no-show-detector');
-  // The gate is read per process, so during a zero-downtime deploy an old
-  // replica can still see it as OFF while a new one creates rows under it.
-  // Judging each row by its own age was not enough — a long-standing alert
-  // the enabled replica is still maintaining is old — so the signal is
-  // detector ACTIVITY anywhere in the fleet.
-  function fakeConn({ sweepRan = null, recentAlert = null, recentNotice = null } = {}) {
-    const calls = { updated: 0, probed: [] };
-    const conn = (table) => {
-      const chain = {};
-      for (const m of ['whereIn', 'whereRaw', 'whereNull', 'where']) chain[m] = () => chain;
-      chain.first = async () => {
-        calls.probed.push(table);
-        if (table === 'job_health') return sweepRan;
-        return table === 'dispatch_alerts' ? recentAlert : recentNotice;
-      };
-      chain.first.catch = undefined;
-      chain.select = async () => [];
-      chain.update = async () => { calls.updated += 1; return 0; };
-      return chain;
-    };
-    conn.raw = (sql) => ({ sql });
-    return { conn, calls };
-  }
-
-  afterEach(() => { delete process.env.GATE_NOSHOW_DETECTOR; });
-
-  // The durable fleet signal is the sweep's own cron health row: an enabled
-  // replica stamps last_started_at every tick, including ticks that create
-  // nothing — which is exactly what row-recency probes missed (round-22 P2).
-  test('a recent sweep run defers the pass, without needing any new rows', async () => {
-    const { conn, calls } = fakeConn({ sweepRan: { job_name: 'no-show-detector' } });
-    expect(await cleanupAfterDisable(conn)).toMatchObject({ deferred: true });
-    expect(calls.updated).toBe(0);
-    expect(calls.probed).toEqual(['job_health']);
-  });
-
-  test('a tracking row created inside the grace window defers the whole pass', async () => {
-    const { conn, calls } = fakeConn({ recentAlert: { id: 'a1' } });
-    expect(await cleanupAfterDisable(conn)).toMatchObject({ resolved: 0, dismissed: 0, deferred: true });
-    expect(calls.updated).toBe(0);
-  });
-
-  test('no recent activity -> the pass clears everything, whatever its age', async () => {
-    const { conn, calls } = fakeConn();
-    const result = await cleanupAfterDisable(conn);
-    expect(result.deferred).toBeUndefined();
-    expect(calls.updated).toBe(1);
-  });
-
-  test('the gate being ON is still the first thing checked', async () => {
-    process.env.GATE_NOSHOW_DETECTOR = 'true';
-    const { conn, calls } = fakeConn();
-    expect(await cleanupAfterDisable(conn)).toMatchObject({ resolved: 0, dismissed: 0 });
-    expect(calls.updated).toBe(0);
-  });
-});
-
 describe('grouped stops are evaluated as one visit (round-10 P1)', () => {
   const { groupedStops, stopState, stopPromise } = require('../services/no-show-detector');
   // A service_visits row is ONE physical stop shared by N scheduled_services:
@@ -2053,11 +1994,9 @@ describe('loadPromiseEvents: no fixed lookback — confirmations older than 100 
 
 describe('office cards only: the 45-minute tech ping is off unless NOSHOW_TECH_PING_ENABLED is exactly true', () => {
   const detector = require('../services/no-show-detector');
-  const saved = { ping: process.env.NOSHOW_TECH_PING_ENABLED, gate: process.env.GATE_NOSHOW_DETECTOR };
+  const savedPing = process.env.NOSHOW_TECH_PING_ENABLED;
   afterEach(() => {
-    for (const [key, value] of [['NOSHOW_TECH_PING_ENABLED', saved.ping], ['GATE_NOSHOW_DETECTOR', saved.gate]]) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
+    if (savedPing === undefined) delete process.env.NOSHOW_TECH_PING_ENABLED; else process.env.NOSHOW_TECH_PING_ENABLED = savedPing;
   });
 
   test('default: only the stage-1 card for an assigned tech is silenced', () => {
@@ -2085,13 +2024,5 @@ describe('office cards only: the 45-minute tech ping is off unless NOSHOW_TECH_P
     const at = (time) => evaluateNoShow({ visit, promise, now: new Date(`2026-09-10T${time}:00-04:00`) });
     expect(at('09:45')?.stage).toBe(1);
     expect(at('11:30')?.stage).toBe(2);
-  });
-
-  test('gate off: the sweep does nothing and never touches the database, whatever the setting says', async () => {
-    delete process.env.GATE_NOSHOW_DETECTOR;
-    process.env.NOSHOW_TECH_PING_ENABLED = 'true';
-    const conn = jest.fn(() => { throw new Error('database touched with the gate off'); });
-    await expect(detector.sweep(conn)).resolves.toEqual({ alerted: 0 });
-    expect(conn).not.toHaveBeenCalled();
   });
 });

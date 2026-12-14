@@ -869,7 +869,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
 
   const photoList = photos.list;
   const previewCurrent = !!photos.preview && sameSet(photos.preview.photos, photoList);
-  // GATE_TS_PEST_CHECK: gate off (no ctx.pestCheck) = no block, nothing sent.
+  // Live-insect check: no ctx.pestCheck while loading = no block, nothing sent.
   const pestCheck = usePestCheck({ context: ctx.pestCheck, rows });
   const removeBlocked = (blockedRows) => blockedRows.forEach((row) => products.updateRow(row.productId, { active: false }));
   // Yearly neonicotinoid cap: no ctx.neonicCap (not loaded, or the read failed) = no line and no warning. Warning only — /complete does not refuse.

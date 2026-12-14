@@ -1,5 +1,5 @@
 /**
- * Monday catch-up for the irrigation weekly email sweep (GATE_WATERING_CATCHUP).
+ * Monday catch-up for the irrigation weekly email sweep.
  * job_health.last_success_at says whether this ET week's sweep finished; the
  * catch-up runs the same sweep only when it did not, re-checks under the lock
  * (a failed read there throws, so the run is never recorded as done), and asks

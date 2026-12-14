@@ -3,14 +3,10 @@
  * built from the frozen `service_records.service_data.reserviceAsks`
  * (step S3a of the consolidated re-service report, owner-approved 2026-11-02).
  *
- * Dark behind GATE_RESERVICE_ASKS (exact 'true', read at CALL time via
- * reserviceAsksLive(), so a Railway flip changes the next render and the next
- * PDF cache key without a deploy). The block shows only when the gate is on,
- * the record carries a version-1 reserviceAsks block, and at least one item
- * has something to show. Then report-data.js adds the `reserviceAsksReport`
- * key and DROPS today's "You told us" / "What we did" card from that payload
- * (web and PDF both read the payload). Otherwise nothing changes: no new key,
- * today's card, and the PDF signature and fence strings stay as they were.
+ * The block shows when the record carries a version-2 reserviceAsks block,
+ * the visit was performed, and at least one item has something to show. Then
+ * report-data.js adds the `reserviceAsksReport` key and DROPS today's "You told
+ * us" / "What we did" card from that payload (web and PDF both read the payload).
  *
  * What the block says (all wording is fixed here, nothing is invented):
  *  - Title, a summary line, then four cards: what you told us, what we did
@@ -29,7 +25,6 @@
  */
 'use strict';
 
-const featureGates = require('../../config/feature-gates');
 const { customerCopyViolations } = require('./technician-report-copy');
 const { officeOnlyReason } = require('../reservice-office-only');
 const { pestsOf } = require('../reservice-fixed-recap');
@@ -65,10 +60,6 @@ function productCopyGateOn() {
   return require('./report-product-copy').reportProductCopyGateOn();
 }
 
-function asksGateOn() {
-  return typeof featureGates.reserviceAsksLive === 'function' && featureGates.reserviceAsksLive() === true;
-}
-
 function readFrozenReserviceAsks(service) {
   const data = parseMaybeJson(service?.service_data);
   const frozen = data && typeof data === 'object' ? data.reserviceAsks : null;
@@ -101,9 +92,9 @@ function shownEntries(frozen) {
 // (GATE_RESERVICE_REPORT_COPY off): the freeze rule alone decides.
 const performed = (block) => !block || !block.outcome || block.outcome === 'treated';
 
-/** True when this record's report carries the asks block (gate on, performed, v1 freeze, something to show). */
+/** True when this record's report carries the asks block (performed, v2 freeze, something to show). */
 function reserviceAsksReportApplies(service, block = null) {
-  if (!asksGateOn() || !performed(block)) return false;
+  if (!performed(block)) return false;
   const frozen = readFrozenReserviceAsks(service);
   return Boolean(frozen) && shownEntries(frozen).length > 0;
 }
@@ -118,7 +109,6 @@ function reserviceAsksPdfPart(service, block = null) {
 
 // Same, from the payload the render ACTUALLY used (store side).
 function reserviceAsksRenderedPdfPart(data) {
-  if (!asksGateOn()) return '';
   const block = data?.reserviceAsksReport;
   if (!block || typeof block !== 'object') return '';
   return productCopyGateOn() ? '-ras1p' : '-ras1';
@@ -126,7 +116,7 @@ function reserviceAsksRenderedPdfPart(data) {
 
 // Render fence part: what outside the record can change what the block prints.
 function reserviceAsksFenceStamp() {
-  return asksGateOn() ? `|asks:${productCopyGateOn() ? 1 : 0}` : '';
+  return `|asks:${productCopyGateOn() ? 1 : 0}`;
 }
 
 function naturalJoin(items) {
@@ -299,7 +289,7 @@ function productCards(rows, lane, city) {
  * @param {string} [args.city]       the visit's own city (approved product wording)
  */
 function buildReserviceAsksReport(service = {}, { block = null, products = [], city } = {}) {
-  if (!asksGateOn() || !performed(block)) return null;
+  if (!performed(block)) return null;
   const frozen = readFrozenReserviceAsks(service);
   if (!frozen) return null;
   const entries = shownEntries(frozen);

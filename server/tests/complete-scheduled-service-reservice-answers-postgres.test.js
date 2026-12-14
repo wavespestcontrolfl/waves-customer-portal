@@ -1,5 +1,5 @@
 /**
- * Re-service answers frozen onto the record (step S2a, GATE_RESERVICE_ASKS), through the real completeScheduledService
+ * Re-service answers frozen onto the record (step S2a), through the real completeScheduledService
  * transaction: gate on, a pest re-service freezes `service_data.reserviceAsks` (what the customer told us, the tech's
  * checked answers, the office-only reasons apart); a wrong answer is a 400 with nothing written; gate off, a visit that
  * is not a re-service, and a backdated backlog closeout carry no key. Runs against a migrated, private Postgres
@@ -126,19 +126,16 @@ const savedServiceData = async (f) => {
 };
 
 postgres('re-service answers frozen on /complete', () => {
-  const gateWas = process.env.GATE_RESERVICE_ASKS;
   beforeAll(async () => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     mockPg = knex({ client: 'pg', connection: testUrl, pool: { min: 0, max: 4 } });
   });
   beforeEach(() => { mockRaiseOfficeBell.mockClear(); });
-  afterEach(() => { if (gateWas === undefined) delete process.env.GATE_RESERVICE_ASKS; else process.env.GATE_RESERVICE_ASKS = gateWas; });
   afterAll(async () => { if (mockPg) await mockPg.destroy(); });
 
   // One completion on a fresh fixture; returns the result, the service_data the record stored (null: no record), the
   // visit's status and its completion attempt.
-  async function run({ gate = true, seed, body, actor }) {
-    if (gate) process.env.GATE_RESERVICE_ASKS = 'true'; else delete process.env.GATE_RESERVICE_ASKS;
+  async function run({ seed, body, actor }) {
     const f = await seedVisit(seed);
     try {
       const result = await complete(f, body, actor);
@@ -151,8 +148,7 @@ postgres('re-service answers frozen on /complete', () => {
     { itemId: 'ignored-in-assert', answer: 'noted' },
   ] };
 
-  test('gate on, valid answers: the asks, the answers and the office reasons freeze apart', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test('valid answers: the asks, the answers and the office reasons freeze apart', async () => {
     const f = await seedVisit();
     try {
       const gather = require('../services/reservice-asks');
@@ -201,21 +197,14 @@ postgres('re-service answers frozen on /complete', () => {
     } finally { await cleanup(f); }
   });
 
-  test('gate off: the field is ignored and the record has no key', async () => {
-    const { result, data } = await run({ gate: false, body: { reserviceAnswers: { items: [{ itemId: 'x', answer: 'treated', productIds: ['not-on-this-visit'] }] } } });
-    expect(result.status).toBe(200);
-    expect(data).not.toHaveProperty('reserviceAsks');
-    expect(mockRaiseOfficeBell).not.toHaveBeenCalled();
-  });
-
-  test('gate on, a visit that is not a re-service: the field is ignored and the record has no key', async () => {
+  test('a visit that is not a re-service: the field is ignored and the record has no key', async () => {
     const { result, data } = await run({ seed: { ordinary: true }, body: { reserviceAnswers: ANSWERS } });
     expect(result.status).toBe(200);
     expect(data).not.toHaveProperty('reserviceAsks');
     expect(mockRaiseOfficeBell).not.toHaveBeenCalled();
   });
 
-  test('gate on, a backdated backlog closeout never freezes', async () => {
+  test('a backdated backlog closeout never freezes', async () => {
     const { result, data } = await run({ seed: { daysAgo: 5 }, body: { backfill: true, reserviceAnswers: ANSWERS } });
     expect(result.status).toBe(200);
     expect(data).not.toHaveProperty('reserviceAsks');
@@ -223,8 +212,7 @@ postgres('re-service answers frozen on /complete', () => {
   });
 
   // The office bell (step S3b): one call after the completion commits, with the block the record stored.
-  test('gate on, a not-today answer: the office bell is called once, after the commit, with the frozen block', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test('a not-today answer: the office bell is called once, after the commit, with the frozen block', async () => {
     const f = await seedVisit();
     try {
       const gathered = await require('../services/reservice-asks').gatherReserviceAsks(f.serviceId);
@@ -245,7 +233,6 @@ postgres('re-service answers frozen on /complete', () => {
   });
 
   test('a resume of a committed completion (a packet\'s effects phase, a retry after an early return) rings from the saved record', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
     const f = await seedVisit();
     try {
       const key = randomUUID();
@@ -263,17 +250,10 @@ postgres('re-service answers frozen on /complete', () => {
       expect((await call()).status).toBe(200);
       expect(mockRaiseOfficeBell).toHaveBeenCalledTimes(1);
       expect(mockRaiseOfficeBell.mock.calls[0][0].freeze).toEqual((await savedServiceData(f)).reserviceAsks);
-      // The gate turned off before the resume: the saved freeze is not read, nothing rings.
-      await mockPg('service_completion_attempts').where('service_id', f.serviceId).update({ status: 'side_effects_pending', updated_at: new Date() });
-      mockRaiseOfficeBell.mockClear();
-      delete process.env.GATE_RESERVICE_ASKS;
-      expect((await call()).status).toBe(200);
-      expect(mockRaiseOfficeBell).not.toHaveBeenCalled();
     } finally { await cleanup(f); }
   });
 
   test('a replay of the same completion raises no second bell', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
     const f = await seedVisit();
     try {
       const key = randomUUID();

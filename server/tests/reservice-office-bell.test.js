@@ -1,4 +1,4 @@
-// The re-service office bell (step S3b, GATE_RESERVICE_ASKS, services/reservice-office-bell.js). The split of a frozen
+// The re-service office bell (step S3b, services/reservice-office-bell.js). The split of a frozen
 // block into "office only" and "not today" is pure. The bell goes through the REAL raiseAdminAlert, which throws under
 // test on any rule break in the headline, why, link, subject or done-when, so a passing raise proves the spec is valid.
 // Only the final write (NotificationService.notifyAdmin) is stubbed. Synthetic names only.

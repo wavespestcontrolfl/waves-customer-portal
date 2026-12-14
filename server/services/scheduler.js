@@ -2725,7 +2725,7 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // Catch-up for the Monday 7:00 sweep above (GATE_WATERING_CATCHUP, owner 2026-11-06
+  // Catch-up for the Monday 7:00 sweep above (owner 2026-11-06
   // "jobs 1-6": "Monday catch-up runs from 8:00 to 11:00. The send key blocks repeats."):
   // Monday 8:01, 9:01, 10:01 and 11:01. A lost 7:00 tick, or a deploy that killed the
   // sweep, left every customer it had not reached without that week's email. Runs only
@@ -2736,7 +2736,6 @@ function initScheduledJobs() {
   // Not registered with deploy-kill-retry: that retry can fire up to 2 h after a killed run
   // started, outside the approved window; the next hourly tick here covers a killed run.
   cron.schedule('1 8-11 * * 1', async () => {
-    if (!require('../config/feature-gates').wateringCatchupLive()) return;
     try {
       const catchUp = require('./irrigation-weekly-catchup');
       if (!(await catchUp.sweepWeekIsMissing())) return;
@@ -8859,8 +8858,7 @@ function initScheduledJobs() {
   // EVERY 2 HOURS at :20 — Ads health alerts (owner 2026-11-05, "ALERT"). One
   // standing Leads bell for a person while an enabled Google Ads campaign cannot
   // serve or an enabled ad is disapproved, and one engineering row in Claude's
-  // queue while ad conversion uploads fail. Each clears itself. Dark behind
-  // GATE_ADS_HEALTH_ALERTS (off = no query; shadow = audit_log only). runExclusive
+  // queue while ad conversion uploads fail. Each clears itself. runExclusive
   // records job_health and keeps a deploy overlap from running two; a source that
   // cannot be read fails the tick. See server/services/ads/ads-health-alerts.js.
   // =========================================================================
@@ -11015,17 +11013,8 @@ function initScheduledJobs() {
   cron.schedule('*/5 * * * *', async () => {
     try {
       const { runTechLateCheck } = require('./tech-late-detector');
-      // When no-show-detector is live, runTechLateCheck acquires its own
-      // runExclusive('no-show-detector') lease; otherwise wrap here so legacy
-      // ticks also serialize across deploys and record job_health (P1-18).
-      if (require('./no-show-detector').enabled()) {
-        await runTechLateCheck();
-      } else {
-        await runExclusive('tech-late-detector', async () => {
-          const result = await runTechLateCheck();
-          if (result?.error) throw new Error(result.error);
-        });
-      }
+      // runTechLateCheck acquires its own runExclusive('no-show-detector') lease.
+      await runTechLateCheck();
     } catch (err) {
       logger.error(`[tech-late-detector] tick failed: ${err.message}`);
     }

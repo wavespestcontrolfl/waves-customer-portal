@@ -1,10 +1,9 @@
 /**
  * Monday catch-up ticks for the irrigation weekly email sweep in
- * server/services/scheduler.js (GATE_WATERING_CATCHUP, owner 2026-11-06).
- * Gate off: the tick does nothing at all. Gate on: it runs the sweep under the
- * 7:00 tick's own lock only when this week's sweep has not finished. The 7:00
- * tick is unchanged. The catch-up module is faked here; its decisions are
- * tested in irrigation-weekly-catchup.test.js.
+ * server/services/scheduler.js (owner 2026-11-06).
+ * It runs the sweep under the 7:00 tick's own lock only when this week's sweep
+ * has not finished. The 7:00 tick is unchanged. The catch-up module is faked
+ * here; its decisions are tested in irrigation-weekly-catchup.test.js.
  *
  * Mock baseline copied from scheduler-report-catchup-cron.test.js.
  */
@@ -22,7 +21,6 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn(), gateEnvValue: jest.fn(() => false), logGateStatus: jest.fn(),
   recurringSeriesTopUpLive: jest.fn(() => false),
-  wateringCatchupLive: jest.fn(() => false),
 }));
 jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn(async (_key, task) => task()), settleDeadRunningJobs: jest.fn(async () => []), recordMissedTick: jest.fn(async () => {}) }));
 jest.mock('../services/auto-dispatch', () => ({ runAutoDispatch: jest.fn() }));
@@ -45,7 +43,7 @@ jest.mock('../services/irrigation-weekly-email', () => ({
 
 const cron = require('../utils/scheduled-cron');
 const { runExclusive } = require('../utils/cron-lock');
-const { isEnabled, wateringCatchupLive } = require('../config/feature-gates');
+const { isEnabled } = require('../config/feature-gates');
 const logger = require('../services/logger');
 const catchUp = require('../services/irrigation-weekly-catchup');
 const { runWeeklyIrrigationEmailSweep } = require('../services/irrigation-weekly-email');
@@ -68,30 +66,19 @@ beforeEach(() => {
   jest.clearAllMocks();
   runExclusive.mockImplementation(async (_key, task) => task());
   isEnabled.mockImplementation((name) => name === 'cronJobs');
-  wateringCatchupLive.mockReturnValue(false);
 });
 
 describe('irrigation weekly email catch-up (Monday 8:01, 9:01, 10:01, 11:01)', () => {
   const runCatchUp = () => tick('1 8-11 * * 1', 'runWeeklyIrrigationEmailCatchUp')();
 
-  test('gate off: the tick returns before any check, lock or sweep', async () => {
-    catchUp.sweepWeekIsMissing.mockResolvedValue(true);
-    await runCatchUp();
-    expect(catchUp.sweepWeekIsMissing).not.toHaveBeenCalled();
-    expect(runExclusive).not.toHaveBeenCalled();
-    expect(catchUp.runWeeklyIrrigationEmailCatchUp).not.toHaveBeenCalled();
-  });
-
-  test('gate on, this week\'s sweep finished: no lock, no run', async () => {
-    wateringCatchupLive.mockReturnValue(true);
+  test('this week\'s sweep finished: no lock, no run', async () => {
     catchUp.sweepWeekIsMissing.mockResolvedValue(false);
     await runCatchUp();
     expect(runExclusive).not.toHaveBeenCalled();
     expect(catchUp.runWeeklyIrrigationEmailCatchUp).not.toHaveBeenCalled();
   });
 
-  test('gate on, this week missing: runs under the 7:00 tick\'s own lock name', async () => {
-    wateringCatchupLive.mockReturnValue(true);
+  test('this week missing: runs under the 7:00 tick\'s own lock name', async () => {
     catchUp.sweepWeekIsMissing.mockResolvedValue(true);
     await runCatchUp();
     expect(runExclusive).toHaveBeenCalledTimes(1);
@@ -100,7 +87,6 @@ describe('irrigation weekly email catch-up (Monday 8:01, 9:01, 10:01, 11:01)', (
   });
 
   test('a 7:00 sweep still holding the lock: the catch-up body never runs', async () => {
-    wateringCatchupLive.mockReturnValue(true);
     catchUp.sweepWeekIsMissing.mockResolvedValue(true);
     runExclusive.mockResolvedValueOnce({ skipped: true, reason: 'lease_held' });
     await runCatchUp();
@@ -108,16 +94,14 @@ describe('irrigation weekly email catch-up (Monday 8:01, 9:01, 10:01, 11:01)', (
   });
 
   test('a failed catch-up is logged, never thrown out of the tick', async () => {
-    wateringCatchupLive.mockReturnValue(true);
     catchUp.sweepWeekIsMissing.mockResolvedValue(true);
     catchUp.runWeeklyIrrigationEmailCatchUp.mockRejectedValueOnce(new Error('boom'));
     await expect(runCatchUp()).resolves.toBeUndefined();
     expect(logger.error).toHaveBeenCalledWith('Weekly irrigation email catch-up failed: boom');
   });
 
-  test('the Monday 7:00 tick is unchanged: plain sweep, no gate read, no pre-check', async () => {
+  test('the Monday 7:00 tick is unchanged: plain sweep, no pre-check', async () => {
     await tick('0 7 * * 1', 'runWeeklyIrrigationEmailSweep')();
-    expect(wateringCatchupLive).not.toHaveBeenCalled();
     expect(catchUp.sweepWeekIsMissing).not.toHaveBeenCalled();
     expect(runExclusive).toHaveBeenCalledWith('irrigation-weekly-email', expect.any(Function));
     expect(runWeeklyIrrigationEmailSweep).toHaveBeenCalledWith();

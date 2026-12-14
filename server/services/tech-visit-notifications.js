@@ -1341,7 +1341,7 @@ async function flushBundledPushes({ now = new Date() } = {}) {
 // Follow-through shares the staff notification and push paths. Its live
 // card is rendered by the shared feed, so it needs no separate Got it tap.
 async function recordTrackingNotice(trx, { visitId, technicianId, stage, dedupeKey, message, payload }) {
-  if (!gateEnvValue('GATE_NOSHOW_DETECTOR') || !technicianId) return null;
+  if (!technicianId) return null;
   const tech = await trx('technicians').where({ id: technicianId }).first('id', 'employment_status', 'field_dispatchable');
   if (!isAssignable(tech)) return null;
   const [inserted] = await trx('tech_notifications').insert({ technician_id: technicianId,

@@ -1,7 +1,7 @@
-// Ads health alerts (services/ads/ads-health-alerts.js, GATE_ADS_HEALTH_ALERTS, owner 2026-11-05 "ALERT"): which
+// Ads health alerts (services/ads/ads-health-alerts.js, owner 2026-11-05 "ALERT"): which
 // Google problems count, the copy passes the admin notification rule, the Google bell rings only when a campaign or
-// ad joins and closes itself at zero, upload faults go to Claude's queue and retire on a clean run, a source that
-// cannot be read (or a row that cannot be written) changes nothing and fails the tick, and shadow writes no alert.
+// ad joins and closes itself at zero, upload faults go to Claude's queue and retire on a clean run, and a source that
+// cannot be read (or a row that cannot be written) changes nothing and fails the tick.
 // The 2-hour cron is in scheduler-ads-budget-job.test.js.
 const mockTables = {};
 jest.mock('../models/db', () => {
@@ -19,7 +19,7 @@ jest.mock('../models/db', () => {
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../config/feature-gates', () => ({ adsHealthAlertsMode: jest.fn(() => 'off'), alertEpisodesLive: jest.fn(() => true) }));
+jest.mock('../config/feature-gates', () => ({ alertEpisodesLive: jest.fn(() => true) }));
 jest.mock('../services/ads/google-ads', () => ({ getCustomer: jest.fn() }));
 jest.mock('../services/ads/ads-health', () => ({
   servingSection: jest.fn(),
@@ -38,15 +38,11 @@ jest.mock('../services/ops-digest', () => ({
   deliverOpsDigest: jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'd1' })),
   resolveOpsDigest: jest.fn(async () => 1),
 }));
-jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn(async () => {}) }));
 
-const db = require('../models/db');
-const gates = require('../config/feature-gates');
 const { getCustomer } = require('../services/ads/google-ads');
 const Health = require('../services/ads/ads-health');
 const Episodes = require('../services/admin-alert-episodes');
 const OpsDigest = require('../services/ops-digest');
-const AuditLog = require('../services/audit-log');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
 const { runAdsHealthAlerts, _private } = require('../services/ads/ads-health-alerts');
 
@@ -85,14 +81,6 @@ beforeEach(() => {
   getCustomer.mockReturnValue(mockCustomer);
   google();
   uploads();
-});
-
-test('off: reads nothing and writes nothing', async () => {
-  gates.adsHealthAlertsMode.mockReturnValue('off');
-  await expect(runAdsHealthAlerts({ now: NOW })).resolves.toEqual({ skipped: 'off' });
-  expect(Health.servingSection).not.toHaveBeenCalled();
-  expect(mockCustomer.query).not.toHaveBeenCalled();
-  expect(db).not.toHaveBeenCalled();
 });
 
 test('only an enabled campaign Google says cannot serve for a reason nobody chose counts; a pause or an end date never does', () => {
@@ -161,9 +149,7 @@ describe('the Google bell copy passes the admin notification rule', () => {
   });
 });
 
-describe('true', () => {
-  beforeEach(() => { gates.adsHealthAlertsMode.mockReturnValue('true'); });
-
+describe('runAdsHealthAlerts', () => {
   test('a problem raises one standing bell that rings again only when a campaign or ad joins', async () => {
     google({ campaigns: [campaign({ primaryStatus: 'NOT_ELIGIBLE', reasons: ['HAS_ADS_DISAPPROVED'] })] });
     const result = await runAdsHealthAlerts({ now: NOW });
@@ -303,34 +289,4 @@ describe('true', () => {
     expect(OpsDigest.deliverOpsDigest.mock.calls[0][0].itemKeys).toEqual(['meta:m1']);
     expect(result.google).toBeNull();
   });
-});
-
-test('shadow writes no alert, and one audit row only when the problems change', async () => {
-  gates.adsHealthAlertsMode.mockReturnValue('shadow');
-  google({ campaigns: [campaign({ primaryStatus: 'MISCONFIGURED' })] });
-  await expect(runAdsHealthAlerts({ now: NOW })).resolves.toMatchObject({ mode: 'shadow', recorded: true, google: 1, uploads: 0 });
-  expect(AuditLog.recordAuditEvent).toHaveBeenCalledTimes(1);
-  const first = AuditLog.recordAuditEvent.mock.calls[0][0];
-  expect(first).toMatchObject({ actor_type: 'system', action: 'ads_health_alert.shadow', resource_type: 'notifications', critical: true });
-  expect(first.metadata.google).toMatchObject({ itemKeys: ['campaign:111'], joined: ['campaign:111'], emptied: false });
-
-  mockTables.audit_log = { metadata: first.metadata };
-  await expect(runAdsHealthAlerts({ now: NOW })).resolves.toMatchObject({ recorded: false });
-  expect(AuditLog.recordAuditEvent).toHaveBeenCalledTimes(1);
-
-  google({ campaigns: [campaign()] });
-  await runAdsHealthAlerts({ now: NOW });
-  expect(AuditLog.recordAuditEvent).toHaveBeenCalledTimes(2);
-  expect(AuditLog.recordAuditEvent.mock.calls[1][0].metadata.google).toMatchObject({ itemKeys: [], joined: [], emptied: true });
-
-  for (const write of [Episodes.raiseAdminAlertWithReopen, Episodes.closeAdminAlertKeys, OpsDigest.deliverOpsDigest, OpsDigest.resolveOpsDigest]) {
-    expect(write).not.toHaveBeenCalled();
-  }
-});
-
-test('a shadow row that cannot be written fails the tick, so the next run records the change again', async () => {
-  gates.adsHealthAlertsMode.mockReturnValue('shadow');
-  google({ campaigns: [campaign({ primaryStatus: 'MISCONFIGURED' })] });
-  AuditLog.recordAuditEvent.mockRejectedValueOnce(new Error('synthetic insert failure'));
-  await expect(runAdsHealthAlerts({ now: NOW })).rejects.toThrow('ads health alerts: shadow record: synthetic insert failure');
 });

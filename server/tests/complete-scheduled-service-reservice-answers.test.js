@@ -1,5 +1,5 @@
 /**
- * Re-service answers on /complete (step S2a, GATE_RESERVICE_ASKS): the tech's answer to each thing the customer told us.
+ * Re-service answers on /complete (step S2a): the tech's answer to each thing the customer told us.
  * Checked on a fresh attempt only, after the attempt claim and like the tips check: a wrong answer is a 400
  * `reservice_answer_invalid`, the attempt is marked failed and nothing else is read or written. A replay or a resume keeps
  * its stored result. Gathered once before the completion transaction, and only on a fresh run. Mocked database: this suite proves the refusal, the gate and the visit
@@ -49,13 +49,11 @@ const SERVICE_ID = '00000000-0000-4000-8000-000000000601';
 const TECH_ID = '00000000-0000-4000-8000-000000000602';
 const CUSTOMER_ID = '00000000-0000-4000-8000-000000000603';
 const actor = { techRole: 'technician', technicianId: TECH_ID };
-const gateWas = process.env.GATE_RESERVICE_ASKS;
 let service;
 let builder;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.GATE_RESERVICE_ASKS = 'true';
   service = {
     id: SERVICE_ID, customer_id: CUSTOMER_ID, technician_id: TECH_ID,
     service_type: 'Pest Control Re-Service', is_callback: true, scheduled_date: etDateString(), status: 'on_site',
@@ -74,9 +72,6 @@ beforeEach(() => {
   db.mockImplementation(() => builder);
   attempts.claimCompletionAttempt.mockResolvedValue({ action: 'proceed', attempt: { id: 'fixture-attempt' } });
 });
-afterAll(() => {
-  if (gateWas === undefined) delete process.env.GATE_RESERVICE_ASKS; else process.env.GATE_RESERVICE_ASKS = gateWas;
-});
 
 // A run that gets past the answers check meets the next refusal down the line (the lawn observations posted here are
 // not a pest visit's, a 422 raised before any write), which proves the request went on.
@@ -89,7 +84,7 @@ const GOOD = { items: [{ itemId: 'booking:1', answer: 'noted' }] };
 const refused = { status: 400, body: { error: expect.any(String), code: 'reservice_answer_invalid' } };
 
 describe('the reserviceAnswers field on /complete', () => {
-  test('gate on, a re-service, a wrong answer: 400 in plain words, the attempt marked failed, nothing gathered or written', async () => {
+  test('a re-service with a wrong answer: 400 in plain words, the attempt marked failed, nothing gathered or written', async () => {
     const result = await complete({ reserviceAnswers: BAD });
 
     expect(result).toEqual(refused);
@@ -124,23 +119,6 @@ describe('the reserviceAnswers field on /complete', () => {
     service.is_callback = false;
 
     expect(await complete({ reserviceAnswers: BAD })).toEqual(refused);
-  });
-
-  test('gate off: the field is ignored whatever it holds', async () => {
-    delete process.env.GATE_RESERVICE_ASKS;
-
-    const result = await complete({ reserviceAnswers: BAD });
-
-    expect(result).toMatchObject({ status: 422 });
-    expect(result.body.code).not.toBe('reservice_answer_invalid');
-    expect(gatherReserviceAsks).not.toHaveBeenCalled();
-    expect(mockRaiseOfficeBell).not.toHaveBeenCalled();
-  });
-
-  test('gate set to anything but true is off', async () => {
-    process.env.GATE_RESERVICE_ASKS = '1';
-
-    expect(await complete({ reserviceAnswers: BAD })).toMatchObject({ status: 422 });
   });
 
   test('a visit that is not a re-service ignores the field', async () => {
@@ -250,7 +228,7 @@ describe('the reserviceAnswers field on /complete', () => {
 
 // This suite's fake database stops at an early refusal, before the completion transaction, so the bell's wiring is
 // pinned in the source here; the real completion runs it in complete-scheduled-service-reservice-answers-postgres.test.js.
-describe('the re-service office bell wiring (GATE_RESERVICE_ASKS, step S3b)', () => {
+describe('the re-service office bell wiring (step S3b)', () => {
   const source = require('fs').readFileSync(require.resolve('../services/complete-scheduled-service'), 'utf8');
   const setAt = source.indexOf('reserviceAsksFrozen = asksFreeze.freeze;');
   const commitAt = source.indexOf('// The durable completion artifacts are committed.');
@@ -269,8 +247,8 @@ describe('the re-service office bell wiring (GATE_RESERVICE_ASKS, step S3b)', ()
     expect(callAt).toBeGreaterThan(commitAt);
     expect(commitAt).toBeGreaterThan(setAt);
     // A fresh run's own freeze, or (a resume: a packet's effects phase, a retry after an early return) the saved
-    // record's, read only while the gate is live.
-    expect(block).toMatch(/reserviceAsksFrozen\s*\|\|\s*\(resumingCommittedCompletion && require\('\.\.\/config\/feature-gates'\)\.reserviceAsksLive\(\)/);
+    // record's.
+    expect(block).toMatch(/reserviceAsksFrozen\s*\|\|\s*\(resumingCommittedCompletion/);
     expect(block).toContain('parseJsonObject(record?.service_data)?.reserviceAsks');
     expect(block).toContain('freeze: committedReserviceAsks');
     expect(block).toContain('.catch(');

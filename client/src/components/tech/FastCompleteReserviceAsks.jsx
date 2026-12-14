@@ -1,16 +1,16 @@
 // client/src/components/tech/FastCompleteReserviceAsks.jsx
 //
 // The "They told us" block on the re-service Fast Complete sheets (step S2b of the consolidated re-service
-// report, owner 2026-11-02, GATE_RESERVICE_ASKS): everything the customer said about the problem, one card per
-// item, one tap each to say what the tech did about it. The schedule row's `reserviceAsksEnabled` turns it on;
-// off, `useReserviceAsks` reads nothing, draws nothing and adds nothing to the /complete body.
+// report, owner 2026-11-02): everything the customer said about the problem, one card per
+// item, one tap each to say what the tech did about it. The schedule row's `reserviceAsksEnabled` turns it on
+// for pest/lawn re-services; off, `useReserviceAsks` reads nothing, draws nothing and adds nothing to /complete.
 //
 // useReserviceAsks reads GET /admin/dispatch/:id/reservice-asks and holds the answers. The sheet spreads
 // `asks.field()` into its /complete body, shows `asks.hold` as the reason Complete waits, and draws the block
 // with <FastCompleteReserviceAsks asks={asks} />. The rules (labels, wording, what is a complete answer, the body
 // field) are lib/fast-complete-reservice-asks.js, mirroring server/services/reservice-answers.js.
 //
-// A read that fails for any reason but "gate off" (404) or "not a re-service" (409) shows a notice with Retry and
+// A read that fails for any reason but 404 or "not a re-service" (409) shows a notice with Retry and
 // never holds Complete: the server gathers the asks again at Complete and the answers are optional there. A read
 // still out after ASKS_READ_TIMEOUT_MS (a stalled phone connection; the sheets' request helper has no timeout of its
 // own) counts as failed the same way, and its late answer is ignored.

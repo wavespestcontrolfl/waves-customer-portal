@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The pest Fast Complete sheet with the "They told us" block (GATE_RESERVICE_ASKS, step S2b of the consolidated
+// The pest Fast Complete sheet with the "They told us" block (step S2b of the consolidated
 // re-service report; owner 2026-11-02), on both of its forms: the short re-service form and the report flow.
 // Flag absent: no read, no block, today's /complete body. Flag on: the block reads the asks, Complete waits for
 // every answer, and the answers ride the body as `reserviceAnswers`. A failed read never holds Complete.

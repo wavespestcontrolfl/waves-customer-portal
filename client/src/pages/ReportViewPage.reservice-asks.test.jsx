@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// "Your re-service" (GATE_RESERVICE_ASKS): the four numbered glass cards on the
+// "Your re-service" answers: the four numbered glass cards on the
 // live report and the same four cards in the PDF document. The server decides
 // every phrase; these tests pin that the client renders what it is given, that
 // the block replaces today's card, and that no payload key means nothing new.

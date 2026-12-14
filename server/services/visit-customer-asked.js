@@ -125,7 +125,6 @@ async function safely(name, read) {
 // skipCalls is the technician route's own rule: no call-derived item is returned, the booking paraphrase of a call
 // included.
 async function reserviceItems(svc, dbh, codes) {
-  if (!require('../config/feature-gates').reserviceAsksLive()) return [];
   // holdText: the body screen and the office-only screen run on each message's ORIGINAL text, before the gather scrubs and caps it.
   const gathered = await require('./reservice-asks').gatherReserviceAsks(svc.id, { knex: dbh, skipCalls: true, holdText: (text) => !screenOk(compact(text), codes) || officeOnly(compact(text)) });
   if (!gathered?.ok) return [];

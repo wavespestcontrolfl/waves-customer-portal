@@ -1,4 +1,4 @@
-// "Your re-service" report block (GATE_RESERVICE_ASKS, step S3a): the pure
+// "Your re-service" report block (step S3a): the pure
 // builder, the PDF cache-key parts and the real buildReportV1Data payload.
 // Synthetic names and addresses only.
 
@@ -17,7 +17,7 @@ const {
 const { reserviceReportPdfSignature, reserviceReportRenderedSignature } = require('../services/service-report/reservice-report');
 const { reserviceCardRenderFence } = require('../services/service-report/reservice-report-card');
 
-const ENV = ['GATE_RESERVICE_ASKS', 'GATE_RESERVICE_REPORT_COPY', 'GATE_RESERVICE_REPORT_CARD', 'GATE_REPORT_PRODUCT_COPY'];
+const ENV = ['GATE_RESERVICE_REPORT_COPY', 'GATE_RESERVICE_REPORT_CARD', 'GATE_REPORT_PRODUCT_COPY'];
 const ORIGINAL = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
 afterEach(() => {
   for (const k of ENV) {
@@ -65,15 +65,12 @@ const PRODUCTS = [
 ];
 const BLOCK = { serviceLine: 'pest', outcome: 'treated', expectation: 'Treatments can take several days to knock activity down fully.' };
 
-function on() { process.env.GATE_RESERVICE_ASKS = 'true'; }
+function on() {}
 
 describe('reserviceAsksReport builder', () => {
   const treatedAsk = frozen([item()], { 'text:1': { answer: 'treated', productIds: ['prod-1', 'prod-2'] } });
 
-  test('gate off, no freeze, a version-2 freeze, or nothing to show: null', () => {
-    delete process.env.GATE_RESERVICE_ASKS;
-    expect(buildReserviceAsksReport(service(treatedAsk), { block: BLOCK, products: PRODUCTS })).toBeNull();
-    on();
+  test('no freeze, a non-version-2 freeze, or nothing to show: null', () => {
     expect(buildReserviceAsksReport(service(null), { block: BLOCK, products: PRODUCTS })).toBeNull();
     // A version-1 freeze predates the property marker, so it never renders (it may hold another property's texts).
     expect(buildReserviceAsksReport(service({ ...treatedAsk, version: 1 }), { block: BLOCK, products: PRODUCTS })).toBeNull();
@@ -314,39 +311,28 @@ describe('PDF cache key and render fence', () => {
   const plain = service(null, { service_tier: 'Gold', service_tier_source: 'manual' });
   const block = { serviceLine: 'pest', outcome: 'treated', includedWithWaveGuard: false };
 
-  test('gate dark: every key and the fence are exactly what they were, the card still counts', async () => {
-    delete process.env.GATE_RESERVICE_ASKS;
-    process.env.GATE_RESERVICE_REPORT_COPY = 'true';
-    process.env.GATE_RESERVICE_REPORT_CARD = 'true';
-    expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-rs2nt-rcd1');
-    expect(reserviceReportRenderedSignature({ reserviceReport: block, reserviceReportCard: { version: 1 } }, member)).toBe('-rs2nt-rcd1');
-    expect(reserviceAsksPdfPart(member)).toBe('');
-    expect(reserviceAsksFenceStamp()).toBe('');
-    delete process.env.GATE_RESERVICE_REPORT_CARD;
-    expect(await reserviceCardRenderFence(member, null)).toBe('off');
-  });
-
-  test('gate on with something to show: lookup and store agree, and the block takes the card\'s place', async () => {
-    on();
+  test('with something to show: lookup and store agree, and the block takes the card\'s place', async () => {
     process.env.GATE_RESERVICE_REPORT_COPY = 'true';
     process.env.GATE_RESERVICE_REPORT_CARD = 'true';
     expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-rs2nt-ras1');
     expect(reserviceReportRenderedSignature({ reserviceReport: block, reserviceAsksReport: { version: 1 } }, member)).toBe('-rs2nt-ras1');
+    expect(reserviceAsksPdfPart(member)).toBe('-ras1');
+    expect(reserviceAsksFenceStamp()).toBe('|asks:0');
     process.env.GATE_REPORT_PRODUCT_COPY = 'true';
     expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-rs2nt-ras1p');
     expect(reserviceReportRenderedSignature({ reserviceReport: block, reserviceAsksReport: { version: 1 } }, member)).toBe('-rs2nt-ras1p');
+    expect(reserviceAsksFenceStamp()).toBe('|asks:1');
   });
 
-  test('gate on but this record has no freeze: the card keys are untouched', async () => {
-    on();
+  test('record has no freeze: the card keys are untouched', async () => {
     process.env.GATE_RESERVICE_REPORT_COPY = 'true';
     process.env.GATE_RESERVICE_REPORT_CARD = 'true';
     expect(await reserviceReportPdfSignature(plain, { knex: null })).toBe('-rs2nt-rcd1');
     expect(reserviceReportRenderedSignature({ reserviceReport: block, reserviceReportCard: { version: 1 } }, plain)).toBe('-rs2nt-rcd1');
+    expect(reserviceAsksPdfPart(plain)).toBe('');
   });
 
-  test('gate on, an inspection-only record: no asks part, the card keys stay, lookup and store agree', async () => {
-    on();
+  test('an inspection-only record: no asks part, the card keys stay, lookup and store agree', async () => {
     process.env.GATE_RESERVICE_REPORT_COPY = 'true';
     process.env.GATE_RESERVICE_REPORT_CARD = 'true';
     const inspected = service(asks, { service_tier: 'Gold', service_tier_source: 'manual', visit_outcome: 'inspection_only' });
@@ -358,22 +344,21 @@ describe('PDF cache key and render fence', () => {
   });
 
   test('copy gate off: the asks part stands alone on both sides', async () => {
-    on();
     delete process.env.GATE_RESERVICE_REPORT_COPY;
     expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-ras1');
     expect(reserviceReportRenderedSignature({ reserviceAsksReport: { version: 1 } }, member)).toBe('-ras1');
     expect(reserviceReportRenderedSignature({}, member)).toBe('');
   });
 
-  test('a gate flip changes the fence without a deploy', async () => {
+  test('product copy gate flip changes the fence without a deploy', async () => {
     process.env.GATE_RESERVICE_REPORT_COPY = 'true';
-    delete process.env.GATE_RESERVICE_ASKS;
+    delete process.env.GATE_RESERVICE_REPORT_CARD;
     const before = await reserviceCardRenderFence(member, null);
-    on();
-    const after = await reserviceCardRenderFence(member, null);
-    expect(after).not.toBe(before);
+    expect(before).toBe('off|asks:0');
     process.env.GATE_REPORT_PRODUCT_COPY = 'true';
-    expect(await reserviceCardRenderFence(member, null)).not.toBe(after);
+    const after = await reserviceCardRenderFence(member, null);
+    expect(after).toBe('off|asks:1');
+    expect(after).not.toBe(before);
   });
 });
 
@@ -448,18 +433,8 @@ describe('payload through buildReportV1Data', () => {
     process.env.GATE_RESERVICE_REPORT_CARD = 'true';
   }
 
-  test('gate off: today\'s card, no new key, and the payload is the same as before', async () => {
+  test('the block replaces the card; the office-only line and the office reason never reach the payload', async () => {
     gates();
-    delete process.env.GATE_RESERVICE_ASKS;
-    const data = await buildReportV1Data(record(), 'tok-asks-off', makeKnex(fixtures()));
-    expect('reserviceAsksReport' in data).toBe(false);
-    expect(data.reserviceReportCard).toBeTruthy();
-    expect(data.reserviceReportCard.youToldUs.text).toBe('Ants are back in the kitchen.');
-  });
-
-  test('gate on: the block replaces the card; the office-only line and the office reason never reach the payload', async () => {
-    gates();
-    on();
     const data = await buildReportV1Data(record(), 'tok-asks-on', makeKnex(fixtures()));
     expect('reserviceReportCard' in data).toBe(false);
     const block = data.reserviceAsksReport;
@@ -478,15 +453,17 @@ describe('payload through buildReportV1Data', () => {
     // The hero and every other key are unchanged by the block.
     const rest = { ...data };
     delete rest.reserviceAsksReport;
-    delete process.env.GATE_RESERVICE_ASKS;
-    const off = await buildReportV1Data(record(), 'tok-asks-on', makeKnex(fixtures()));
+    const svcWithoutAsks = record();
+    svcWithoutAsks.service_data = JSON.stringify({
+      reserviceRequest: { version: 1, text: 'Ants are back in the kitchen.', source: 'picker', pests: ['ants'] },
+    });
+    const off = await buildReportV1Data(svcWithoutAsks, 'tok-asks-on', makeKnex(fixtures()));
     delete off.reserviceReportCard;
     expect(JSON.parse(JSON.stringify(rest))).toEqual(JSON.parse(JSON.stringify(off)));
   });
 
-  test('gate on, record without a freeze: today\'s card stays', async () => {
+  test('record without a freeze: today\'s card stays', async () => {
     gates();
-    on();
     const svc = record();
     svc.service_data = JSON.stringify({ reserviceRequest: { version: 1, text: 'Ants are back.', source: 'picker', pests: [] } });
     const data = await buildReportV1Data(svc, 'tok-asks-nofreeze', makeKnex(fixtures()));

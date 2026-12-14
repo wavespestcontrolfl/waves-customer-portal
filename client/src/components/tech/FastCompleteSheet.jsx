@@ -922,7 +922,7 @@ const VOICE_SHEET_OPS = {
 function FastCompleteForm({ service, request, ctx, submission, locked, photos, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled, onVoiceBusy, onWrapChecking }) {
   const products = useProductRows(ctx, service?.serviceType);
   const { rows, addProduct, clearFollowingRates } = products;
-  // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
+  // Per-visit eligibility (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet.
   const asks = useReserviceAsks({ service, request, rows });
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
   const [form, setForm] = useState(() => ({
@@ -2136,7 +2136,7 @@ function ReportFlowForm({
   const active = rows.filter((row) => row.active);
   const isReservice = isReserviceVisit(ctx.visit);
   const phase1 = ctx.fastCompletePhase1 === true;
-  // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
+  // Per-visit eligibility (the schedule row's reserviceAsksEnabled): "They told us" on the visit step.
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, DEFAULT_CUSTOMER_HOME));
   const tips = useTipLibrary({ base, request });

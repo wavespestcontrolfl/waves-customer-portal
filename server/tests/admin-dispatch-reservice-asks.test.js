@@ -1,12 +1,10 @@
 /**
- * GET /admin/dispatch/:reserviceAsksServiceId/reservice-asks (re-service asks, dark behind
- * GATE_RESERVICE_ASKS).
+ * GET /admin/dispatch/:reserviceAsksServiceId/reservice-asks (re-service asks).
  *
- *  - Gate off answers 404 {enabled:false} without touching the database.
  *  - The path param is not :serviceId, so router.param('serviceId') never runs
  *    its lookup first; a malformed id is a 404 before any read.
  *  - A technician only reads their own visit; admins read any.
- *  - Gate on returns the gatherer's body under {enabled:true}; a visit that is
+ *  - Returns the gatherer's body under {enabled:true}; a visit that is
  *    not a re-service is a 409, a missing visit is 404.
  *  - The route is registered behind the router-level tech-or-admin auth.
  */
@@ -77,9 +75,7 @@ const dbWithOwner = (technician_id, calls = []) => (table) => {
 };
 
 describe('GET reservice-asks', () => {
-  const savedGate = process.env.GATE_RESERVICE_ASKS;
   afterEach(() => {
-    if (savedGate === undefined) delete process.env.GATE_RESERVICE_ASKS; else process.env.GATE_RESERVICE_ASKS = savedGate;
     mockDbCurrent = null;
     gatherReserviceAsks.mockReset();
   });
@@ -92,14 +88,13 @@ describe('GET reservice-asks', () => {
     expect(router.stack.indexOf(layer)).toBeGreaterThan(authIdx);
   });
 
-  test("its param is not :serviceId, so router.param('serviceId') never runs a lookup before the gate", () => {
+  test("its param is not :serviceId, so router.param('serviceId') never runs a lookup", () => {
     const layer = routeLayer('get', ASKS);
     expect(layer.keys.map((k) => k.name)).toEqual(['reserviceAsksServiceId']);
     expect(ASKS.includes(':serviceId')).toBe(false);
   });
 
-  test.each(['not-a-uuid', 'visit-1', "1' or '1'='1"])('gate on: a malformed id %p answers 404 not_found and reads nothing', async (id) => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test.each(['not-a-uuid', 'visit-1', "1' or '1'='1"])('a malformed id %p answers 404 not_found and reads nothing', async (id) => {
     const calls = [];
     mockDbCurrent = dbWithOwner('tech-1', calls);
     const res = await invoke('get', ASKS, { params: { reserviceAsksServiceId: id }, actor: { techRole: 'technician', technicianId: 'tech-1' } });
@@ -109,19 +104,7 @@ describe('GET reservice-asks', () => {
     expect(gatherReserviceAsks).not.toHaveBeenCalled();
   });
 
-  test.each([undefined, '', 'false', '1', 'TRUE', 'on'])('gate %p answers 404 {enabled:false} and reads nothing', async (value) => {
-    if (value === undefined) delete process.env.GATE_RESERVICE_ASKS; else process.env.GATE_RESERVICE_ASKS = value;
-    const calls = [];
-    mockDbCurrent = dbWithOwner('tech-1', calls);
-    const res = await invoke('get', ASKS, { params });
-    expect(res.statusCode).toBe(404);
-    expect(res.body).toEqual({ enabled: false });
-    expect(calls).toEqual([]);
-    expect(gatherReserviceAsks).not.toHaveBeenCalled();
-  });
-
-  test('gate on: the owning technician gets the asks under {enabled:true}, without ok', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test('the owning technician gets the asks under {enabled:true}, without ok', async () => {
     mockDbCurrent = dbWithOwner('tech-1');
     gatherReserviceAsks.mockResolvedValue(BODY);
     const res = await invoke('get', ASKS, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
@@ -131,24 +114,21 @@ describe('GET reservice-asks', () => {
     expect(gatherReserviceAsks).toHaveBeenCalledWith(VISIT, { skipCalls: true });
   });
 
-  test('gate on: an admin read keeps the call channel (the gatherer gets no options)', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test('an admin read keeps the call channel (the gatherer gets no options)', async () => {
     mockDbCurrent = dbWithOwner('tech-2');
     gatherReserviceAsks.mockResolvedValue(BODY);
     await invoke('get', ASKS, { params });
     expect(gatherReserviceAsks).toHaveBeenCalledWith(VISIT);
   });
 
-  test("gate on: a technician cannot read another technician's visit", async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test("a technician cannot read another technician's visit", async () => {
     mockDbCurrent = dbWithOwner('tech-2');
     const res = await invoke('get', ASKS, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
     expect(res.statusCode).toBe(403);
     expect(gatherReserviceAsks).not.toHaveBeenCalled();
   });
 
-  test('gate on: an admin reads any visit', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test('an admin reads any visit', async () => {
     mockDbCurrent = dbWithOwner('tech-2');
     gatherReserviceAsks.mockResolvedValue({ ...BODY, items: [] });
     const res = await invoke('get', ASKS, { params });
@@ -156,8 +136,7 @@ describe('GET reservice-asks', () => {
     expect(res.body.items).toEqual([]);
   });
 
-  test('gate on: a visit that is not a re-service is refused with a 409', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test('a visit that is not a re-service is refused with a 409', async () => {
     mockDbCurrent = dbWithOwner('tech-1');
     gatherReserviceAsks.mockResolvedValue({ ok: false, reason: 'not_reservice' });
     const res = await invoke('get', ASKS, { params });
@@ -165,8 +144,7 @@ describe('GET reservice-asks', () => {
     expect(res.body).toEqual({ error: 'not_reservice', code: 'not_reservice' });
   });
 
-  test('gate on: a visit that disappears is 404', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test('a visit that disappears is 404', async () => {
     mockDbCurrent = dbWithOwner('tech-1');
     gatherReserviceAsks.mockResolvedValue({ ok: false, reason: 'not_found' });
     const res = await invoke('get', ASKS, { params });
@@ -174,8 +152,7 @@ describe('GET reservice-asks', () => {
     expect(res.body).toEqual({ error: 'not_found', code: 'not_found' });
   });
 
-  test('gate on: a read failure goes to the error handler', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'true';
+  test('a read failure goes to the error handler', async () => {
     mockDbCurrent = dbWithOwner('tech-1');
     gatherReserviceAsks.mockRejectedValue(new Error('db down'));
     await expect(invoke('get', ASKS, { params })).rejects.toThrow('db down');

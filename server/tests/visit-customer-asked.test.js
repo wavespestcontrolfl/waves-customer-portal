@@ -80,10 +80,8 @@ beforeEach(() => {
   mockGather.mockResolvedValue({ ok: false, reason: 'not_reservice' });
   mockSingle.mockReset();
   mockSingle.mockResolvedValue(true);
-  process.env.GATE_RESERVICE_ASKS = 'true';
   logger.warn.mockClear();
 });
-afterAll(() => { delete process.env.GATE_RESERVICE_ASKS; });
 
 describe('customerAskedFacts: the sources', () => {
   test('shows all four sources, newest first', async () => {
@@ -113,14 +111,6 @@ describe('customerAskedFacts: the sources', () => {
     expect(facts.items).toHaveLength(1);
     expect(facts.items[0]).toMatchObject({ kind: 'reservice_reason', text: 'Ants in the kitchen.' });
     expect(JSON.stringify(facts)).not.toMatch(/refund/);
-  });
-
-  test('with the gate off the re-service gather never runs; no money keys', async () => {
-    process.env.GATE_RESERVICE_ASKS = 'false';
-    const facts = await customerAskedFacts({ ...SVC, self_booking_id: 'sb-1', notes: 'Self-booked. Notes: Gate is open' }, fakeDbh());
-    expect(mockGather).not.toHaveBeenCalled();
-    expect(Object.keys(facts.items[0]).sort()).toEqual(['at', 'kind', 'text']);
-    expect(JSON.stringify(facts)).not.toMatch(/price|total|amount|discount|invoice|pricing/i);
   });
 });
 

@@ -200,7 +200,7 @@ it.each([
   expect(sheet.getAttribute('data-voice-fill-enabled')).toBe(expected);
 });
 
-// GATE_RESERVICE_ASKS rides the same schedule row: the sheet's service carries it, and only an exact true turns
+// reserviceAsksEnabled rides the same schedule row: the sheet's service carries it, and only an exact true turns
 // "They told us" on (GitHub Codex P1 on #7500: the builder must forward it, or the block never shows).
 it.each([
   [true, 'true'],

@@ -23,7 +23,7 @@ const areaAddOnGovernedRate = require('../services/area-addon-governed-rate');
 const { callAnthropic, callOpenAI } = require('../services/llm/call');
 const { isEnabled, discountStackingLive, reportPhotoContentLive, reportWriterRulesLive, visitPrepPhotosLive } = require('../config/feature-gates');
 const { techWorkDaysLive } = require('../config/feature-gates');
-const { lawnFastCompleteLive, fastCompleteVoiceFillLive, reserviceAsksLive } = require('../config/feature-gates');
+const { lawnFastCompleteLive, fastCompleteVoiceFillLive } = require('../config/feature-gates');
 const { isReserviceVisit } = require('../services/reservice-asks');
 const { percentageDiscountDollars, stackGroupConflict: discountStackGroupConflict } = require('../services/discount-stack');
 const { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } = require('../../shared/legacy-visit-money-submission.cjs');
@@ -6486,10 +6486,9 @@ async function loadProjectCompletionContextByServiceId(services) {
       // Every tech opens the one-screen lawn re-service sheet (instead of the
       // typed Dispatch form); constant true for pre-deploy client tabs.
       lawnReserviceFastCompleteEnabled: true,
-      // GATE_RESERVICE_ASKS (step S2a): the Fast Complete sheet asks the tech to answer each thing the customer told us.
+      // Re-service asks (step S2a): the Fast Complete sheet asks the tech to answer each thing the customer told us.
       // A pest or lawn re-service only (never the rodent trapping follow-up); the catalog key is the completion profile's.
-      reserviceAsksEnabled: reserviceAsksLive()
-        && isReserviceVisit({ is_callback: service.is_callback === true, service_key: completionProfile?.serviceKey }),
+      reserviceAsksEnabled: isReserviceVisit({ is_callback: service.is_callback === true, service_key: completionProfile?.serviceKey }),
       // GATE_ASSESSMENT_FAST_COMPLETE: Dispatch opens the Waves Assessment's one-screen sheet; only an assessment profile.
       assessmentFastCompleteEnabled: require('../config/feature-gates').assessmentFastCompleteLive()
         && completionProfile?.serviceKey === require('../services/assessment-booking').ASSESSMENT_SERVICE_KEY,

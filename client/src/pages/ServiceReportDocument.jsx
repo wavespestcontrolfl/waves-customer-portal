@@ -597,7 +597,7 @@ export default function ServiceReportDocument({ data, token }) {
   // document too, so the permanent PDF agrees with the live page. Null while
   // the gate is dark — no payload key, nothing printed, cache key unchanged.
   const reserviceCard = reservice ? reserviceCardView(data.reserviceReportCard) : null;
-  // "Your re-service" (GATE_RESERVICE_ASKS): the server's four-card block, which
+  // "Your re-service": the server's four-card block, which
   // replaces the card above (the payload carries one or the other).
   const reserviceAsks = reserviceAsksView(data.reserviceAsksReport);
   // A non-performed callback (inspection_only / customer_declined /

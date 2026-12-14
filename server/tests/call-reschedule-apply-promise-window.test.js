@@ -13,7 +13,6 @@
  * still returns the applied result, and no promise write happens here.
  */
 process.env.GATE_CALL_RESCHEDULE_APPLY = 'true';
-process.env.GATE_NOSHOW_DETECTOR = 'true';
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/call-reschedule-apply', () => ({ applyCallReschedule: jest.fn() }));

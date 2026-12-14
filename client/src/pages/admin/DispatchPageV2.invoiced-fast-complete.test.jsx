@@ -106,7 +106,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
-// GATE_RESERVICE_ASKS rides the same schedule row (GitHub Codex P1 on #7500): only an exact true reaches the lawn
+// reserviceAsksEnabled rides the same schedule row (GitHub Codex P1 on #7500): only an exact true reaches the lawn
 // re-service sheet Dispatch opens.
 describe('the lawn re-service sheet on admin Dispatch gets reserviceAsksEnabled', () => {
   it.each([

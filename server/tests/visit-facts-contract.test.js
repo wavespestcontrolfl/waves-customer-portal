@@ -565,10 +565,6 @@ describe('visit facts contract registry', () => {
         if (!submitReader?.section.includes('Primary and companion')) {
           problems.push(`${line}.${field.key}: pre-submit reader does not cover primary and companion forms`);
         }
-        const evidence = ['insect_target', 'insect_life_stage', 'insect_preventive_reason'].includes(field.key);
-        if (evidence && !schemaReader?.section.includes('GATE_TS_PEST_CHECK off omits')) {
-          problems.push(`${line}.${field.key}: served-schema reader does not pin the gate-off omission`);
-        }
       }
     }
     expect(problems).toEqual([]);

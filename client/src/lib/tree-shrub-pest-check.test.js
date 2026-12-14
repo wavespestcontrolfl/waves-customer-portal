@@ -1,4 +1,4 @@
-// GATE_TS_PEST_CHECK rules (pure). Synthetic data only.
+// Tree & Shrub pest check rules (pure). Synthetic data only.
 import { describe, expect, test } from 'vitest';
 import {
   DISTANCE_SCALE_BLOCK_MESSAGE, MERIT_BLOCK_MESSAGE, MERIT_TRISTAR_BLOCK_MESSAGE, TRISTAR_BLOCK_MESSAGE, evaluatePestCheck, isDistanceProduct, isMeritProduct, isTristarProduct,

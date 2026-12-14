@@ -2,8 +2,8 @@
 
 /**
  * Missed-tick catch-up for the Monday 7:00 ET irrigation weekly email sweep
- * (GATE_WATERING_CATCHUP, owner 2026-11-06 "jobs 1-6": "Monday catch-up runs
- * from 8:00 to 11:00. The send key blocks repeats.").
+ * (owner 2026-11-06 "jobs 1-6": "Monday catch-up runs from 8:00 to 11:00. The
+ * send key blocks repeats.").
  *
  * The 7:00 tick is the sweep's only caller. A deploy restart on that minute,
  * node-cron dropping the tick, or a deploy killing the long sweep mid-run left

@@ -1,13 +1,13 @@
 /**
  * Tree & Shrub live-insect check: the technician's "Live insects found?" answer
- * and the insect types they picked (GATE_TS_PEST_CHECK, owner 2026-10-05).
+ * and the insect types they picked (owner 2026-10-05).
  *
  * Tech-facing and storage only. The answers ride the /complete body as
  * treeShrubReview.pestCheck ({ liveInsectsFound, insectTypes, lifeStage | preventiveReason })
  * and are frozen on the service record (structured_notes.treeShrubPestCheck).
  * No customer report, PDF, SMS or email reads them. Everything here is
- * tolerant: an invalid answer or type is dropped, never a completion failure,
- * and the gate off stores nothing. No migration: structured_notes is jsonb.
+ * tolerant: an invalid answer or type is dropped, never a completion failure.
+ * No migration: structured_notes is jsonb.
  */
 const PEST_CHECK = require('../../shared/tree-shrub-pest-check.json');
 
@@ -18,11 +18,6 @@ const LIFE_STAGE_BY_LABEL = new Map(PEST_CHECK.lifeStages.map((stage) => [stage.
 const LIVE_FINDS_ONLY_PRODUCT = /\b(tristar|distance|dipel|conserve|mainspring|acelepryn(?!\s+xtra\b)|floramite|tritek)\b/i;
 const DISTANCE_PRODUCT = /\bdistance\s+igr\b/i;
 const SCALE_TARGETS = new Set(['armored_scale', 'soft_scale']);
-
-function tsPestCheckLive() {
-  const gates = require('../config/feature-gates');
-  return typeof gates.tsPestCheckLive === 'function' && gates.tsPestCheckLive() === true;
-}
 
 // Wire answer -> the durable shape, or null when there is no answer. The answer
 // must be a real boolean. Types count only on a Yes, only from the enum, once
@@ -59,12 +54,12 @@ function typedPestCheck(values) {
   return preventiveReason ? { liveInsectsFound: false, insectTypes: [], preventiveReason } : null;
 }
 
-// The fast sheet's evidence prompt is backed at the closeout boundary while
-// its gate is live. With no insect product, a scout-only visit remains valid.
+// The fast sheet's evidence prompt is backed at the closeout boundary.
+// With no insect product, a scout-only visit remains valid.
 // Product names are the frozen catalog/record names already loaded for the
 // compliance check; this helper never reclassifies a non-insect product.
 function validatePestTreatmentEvidence(review, { hasInsectProduct = false, productNames = [], fallbackValues = null } = {}) {
-  if (!tsPestCheckLive() || !hasInsectProduct) return [];
+  if (!hasInsectProduct) return [];
   const fallback = typedPestCheck(fallbackValues);
   const answer = normalizePestCheck(review && review.pestCheck) || normalizePestCheck(fallback);
   const block = (code, message) => ({ code, message, field: 'treeShrubReview.pestCheck' });
@@ -92,10 +87,9 @@ function validatePestTreatmentEvidence(review, { hasInsectProduct = false, produ
   return [];
 }
 
-// The structured_notes fields for a completion, or null when there is nothing
-// to freeze (gate off, no valid answer).
+// The structured_notes fields for a completion, or null when there is no
+// valid answer.
 function freezePestCheck(review, { now = new Date() } = {}) {
-  if (!tsPestCheckLive()) return null;
   const answer = normalizePestCheck(review && review.pestCheck);
   if (!answer) return null;
   return {
@@ -107,7 +101,6 @@ function freezePestCheck(review, { now = new Date() } = {}) {
 module.exports = {
   INSECT_TYPE_KEYS,
   LIFE_STAGE_KEYS,
-  tsPestCheckLive,
   normalizePestCheck,
   typedPestCheck,
   validatePestTreatmentEvidence,

@@ -818,8 +818,8 @@ describe('runWeeklyIrrigationEmailSweep', () => {
     }
   });
 
-  // GATE_WATERING_CATCHUP: the Monday catch-up run (irrigation-weekly-catchup.js)
-  // passes skipDeliveredBeforeFetch. The customer-week record (email_messages
+  // The Monday catch-up run (irrigation-weekly-catchup.js) passes
+  // skipDeliveredBeforeFetch. The customer-week record (email_messages
   // trigger_event_id irrigation.weekly:<customer>:<weekEnding>) blocks every repeat.
   describe('Monday catch-up run (skipDeliveredBeforeFetch)', () => {
     const CATCH_UP_NOW = new Date('2026-07-06T09:01:00-04:00');

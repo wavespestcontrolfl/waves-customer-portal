@@ -5,7 +5,7 @@
  * unit). This file scales them to the property's bed area, adds up what the property already had
  * put down this calendar year (property_application_history), and answers one reader: the Fast
  * Complete sheet, which shows how much is left and holds Complete on an amount over it. Like the
- * live-insect check (GATE_TS_PEST_CHECK), the hold is the sheet's; /complete does not refuse. An
+ * live-insect check, the hold is the sheet's; /complete does not refuse. An
  * application that was made is always recorded.
  *
  * Products that share an active ingredient share one cap: an application is a share of its own
