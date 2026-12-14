@@ -174,7 +174,12 @@ function toScanSpec(row, vendors = [], urlByVendorId = null, spend = 0) {
       website: v.website || null, // storefront base — the generic Shopify adapter needs it
       url: (urlByVendorId && urlByVendorId.get && urlByVendorId.get(v.id)) || null,
     }))
-    .filter((v) => v.url || !CURATED_URL_ONLY_ADAPTER_KEYS.has(selectAdapterKey({ name: v.name, website: v.website })));
+    .filter((v) => {
+      const key = selectAdapterKey({ name: v.name, website: v.website });
+      if (!CURATED_URL_ONLY_ADAPTER_KEYS.has(key)) return true;
+      const adapter = getAdapter(key);
+      return typeof adapter.hasUsableUrl === 'function' ? adapter.hasUsableUrl(v.url) : Boolean(v.url);
+    });
   return { product, vendors: vlist, spend: Number(spend) || 0 };
 }
 

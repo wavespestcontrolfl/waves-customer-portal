@@ -150,9 +150,8 @@ function classifyCondition(product) {
 // fulfillmentOptions is present with only non-SHIPPING methods (e.g. PICKUP/DELIVERY),
 // treat the listing as not shippable ('out_of_stock') rather than inheriting IN_STOCK.
 function resolveAvailability(product) {
-  const opts = Array.isArray(product && product.fulfillmentOptions) ? product.fulfillmentOptions : [];
-  if (opts.length) {
-    const shipping = opts.find((o) => o && String(o.type || '').toUpperCase() === 'SHIPPING');
+  if (Array.isArray(product && product.fulfillmentOptions)) {
+    const shipping = product.fulfillmentOptions.find((o) => o && String(o.type || '').toUpperCase() === 'SHIPPING');
     if (!shipping) return 'out_of_stock';
     if (shipping.availabilityStatus) return mapAvailability(shipping.availabilityStatus);
   }
@@ -160,9 +159,7 @@ function resolveAvailability(product) {
 }
 
 const SPECIAL_FREIGHT_RE = /\b(?:hazmat|hazardous|oversize[d]?|ltl|truck\s*freight|freight\s*shipping|non-?returnable\s*hazmat)\b/i;
-// True when the listing indicates hazardous/oversized/freight shipping or lacks an
-// explicit parcel SHIPPING fulfillment option (fail closed so Walmart-sold hazmat
-// or oversize items under 40 lb cannot receive a $0 parcel estimate).
+const NEGATIVE_SPEC_VALUE_RE = /^(?:no|false|none|n\/a|0|non-?hazmat|not\s+(?:hazardous|applicable))$/i;
 function isSpecialFreight(product, idml) {
   if (!product || typeof product !== 'object') return true;
   if (product.isHazmat || product.hazmat || product.isFreight) return true;
@@ -170,12 +167,15 @@ function isSpecialFreight(product, idml) {
   const shipping = opts.find((o) => o && String(o.type || '').toUpperCase() === 'SHIPPING');
   if (!shipping) return true;
   const specs = idml && Array.isArray(idml.specifications) ? idml.specifications : [];
+  const activeSpecs = specs
+    .filter((s) => s && !NEGATIVE_SPEC_VALUE_RE.test(String(s.value || '').trim()))
+    .map((s) => `${s.name || ''} ${s.value || ''}`);
   const signals = [
     product.fulfillmentType,
     product.shippingOption && product.shippingOption.shipMethod,
     shipping.fulfillmentType,
     shipping.shipMethod,
-    ...specs.map((s) => s && `${s.name || ''} ${s.value || ''}`),
+    ...activeSpecs,
   ];
   return signals.some((v) => v && SPECIAL_FREIGHT_RE.test(String(v)));
 }
@@ -374,6 +374,7 @@ module.exports = {
   // exposed for unit tests
   isWalmartHost,
   itemIdFromUrl,
+  hasUsableUrl: (url) => Boolean(itemIdFromUrl(url)),
   extractNextData,
   classifyCondition,
   resolveAvailability,

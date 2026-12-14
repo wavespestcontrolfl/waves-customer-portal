@@ -204,22 +204,33 @@ describe('walmart-business adapter', () => {
       const cand = walmart.parseProductPayload(shippingOmitted, '284082140', vendor);
       expect(cand.availability).toBe('out_of_stock');
       expect(cand.special_freight).toBe(true);
+
+      const emptyFulfillment = makeProductPayload({
+        availabilityStatus: 'IN_STOCK',
+        fulfillmentOptions: [],
+      });
+      expect(walmart.parseProductPayload(emptyFulfillment, '284082140', vendor).availability).toBe('out_of_stock');
     });
 
-    test('sets special_freight on hazmat/freight listings so Walmart.com $35+ does not estimate $0 shipping', () => {
+    test('sets special_freight on hazmat/freight listings and ignores negative spec values like Hazardous: No', () => {
       const hazmat = makeProductPayload({
         sellerDisplayName: 'Walmart.com',
         fulfillmentType: 'FC',
         isHazmat: true,
       });
-      const cand = walmart.parseProductPayload(hazmat, '284082140', vendor);
-      expect(cand.special_freight).toBe(true);
+      expect(walmart.parseProductPayload(hazmat, '284082140', vendor).special_freight).toBe(true);
 
-      const standardParcel = makeProductPayload({
-        sellerDisplayName: 'Walmart.com',
-        fulfillmentType: 'FC',
-      });
-      expect(walmart.parseProductPayload(standardParcel, '284082140', vendor).special_freight).toBe(false);
+      const negativeHazmatSpec = makeProductPayload(
+        { sellerDisplayName: 'Walmart.com', fulfillmentType: 'FC' },
+        { specifications: [{ name: 'Hazardous', value: 'No' }, { name: 'Hazmat', value: 'False' }] },
+      );
+      expect(walmart.parseProductPayload(negativeHazmatSpec, '284082140', vendor).special_freight).toBe(false);
+
+      const positiveHazmatSpec = makeProductPayload(
+        { sellerDisplayName: 'Walmart.com', fulfillmentType: 'FC' },
+        { specifications: [{ name: 'Hazardous', value: 'Yes' }] },
+      );
+      expect(walmart.parseProductPayload(positiveHazmatSpec, '284082140', vendor).special_freight).toBe(true);
     });
 
     test('keeps HTTP abort deadline active while reading the response body', async () => {
@@ -248,6 +259,9 @@ describe('walmart-business adapter', () => {
       ];
       const withoutUrl = toScanSpec(row, allVendors, new Map());
       expect(withoutUrl.vendors.map((v) => v.vendor_id)).toEqual(['sol']);
+
+      const withSearchUrl = toScanSpec(row, allVendors, new Map([['wm', 'https://business.walmart.com/search?q=Bora-Care']]));
+      expect(withSearchUrl.vendors.map((v) => v.vendor_id)).toEqual(['sol']);
 
       const withUrl = toScanSpec(row, allVendors, new Map([['wm', 'https://business.walmart.com/ip/284082140']]));
       expect(withUrl.vendors.map((v) => v.vendor_id)).toEqual(['sol', 'wm']);
