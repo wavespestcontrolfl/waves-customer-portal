@@ -142,7 +142,7 @@ describe('the suggestion has its own resolution (a verdict must not close it or 
     expect(triage.slice(at, at + 700)).toContain("'family_account_candidates'");
   });
   test('techs: the card is hidden from the list and counts and refused on every transition (admin-only reasons)', () => {
-    expect(triage).toContain("const ADMIN_ONLY_REASONS = ['property_role_confirm', 'family_account_candidates', 'name_spelling_differs', 'call_prepay_choice', 'call_phone_yes'];");
+    expect(triage).toContain("const ADMIN_ONLY_REASONS = ['property_role_confirm', 'family_account_candidates', 'name_spelling_differs', 'call_prepay_choice', 'call_phone_yes', 'unresolved_billing_party'];");
     expect(triage).toContain("q.whereNotIn('triage_items.reason_code', ADMIN_ONLY_REASONS)");
     expect(triage).toContain("q.whereNotIn('reason_code', ADMIN_ONLY_REASONS)");
     expect(triage).toContain('if (guarded && ADMIN_ONLY_REASONS.includes(guarded.reason_code)) {');
