@@ -38,8 +38,8 @@ function shouldRethrowSecondaryError(onSitePath, err) {
   return Boolean(onSitePath || err?.abortProcessing);
 }
 
-async function insertAskFailedOptinRow(db, customerId, phoneKey, phoneRaw) {
-  await db('recipient_optin').insert({
+async function insertAskFailedOptinRow(conn, customerId, phoneKey, phoneRaw) {
+  await conn('recipient_optin').insert({
     phone_key: phoneKey,
     phone_e164: String(phoneRaw || '').trim(),
     status: 'ask_failed',
@@ -49,24 +49,32 @@ async function insertAskFailedOptinRow(db, customerId, phoneKey, phoneRaw) {
   }).onConflict(['customer_id', 'phone_key']).ignore();
 }
 
-// Durably block a new explicit-consent non-on-site phone BEFORE exposing the slot.
-async function prepareExplicitOptinBeforeSlotWrite(opts) {
-  if (!opts.v2SmsConsentExplicit || opts.onSitePreAsk || opts.v2DoNotContact || opts.isOnSiteRole) return false;
-  if (opts.secondaryEntry?.wants_notifications !== true) return false;
-  const newKey = phoneKey10(opts.secondaryEntry?.phone);
-  if (!newKey) return false;
+// Atomically commit the slot write AND the blocking ask_failed opt-in row in
+// one transaction for brand-new explicit-consent non-on-site contacts, after
+// persistCallSecondaryContact's own eligibility checks (cross-customer, slots
+// full, dedup). Propagates DB/template errors as abortProcessing so the call
+// retries cleanly without losing the contact or leaving an orphaned hold row.
+async function persistSecondaryWithExplicitOptinHold(opts) {
+  const {
+    persistCallSecondaryContact, customerId, secondaryEntry, persistOpts, db,
+    v2SmsConsentExplicit, onSitePreAsk, v2DoNotContact, isOnSiteRole,
+  } = opts;
+  const eligible = v2SmsConsentExplicit && !onSitePreAsk && !v2DoNotContact && !isOnSiteRole
+    && secondaryEntry?.wants_notifications === true && Boolean(phoneKey10(secondaryEntry?.phone));
+  if (!eligible) return persistCallSecondaryContact(customerId, secondaryEntry, persistOpts);
   try {
     const recipientOptin = opts.recipientOptin || require('./recipient-optin');
-    if (!(await recipientOptin.isOptinRailLive())) return false;
-    const { SERVICE_CONTACT_SLOTS } = require('./customer-contact');
-    const before = await opts.db('customers').where({ id: opts.customerId }).first();
-    if (!before) return false;
-    const knownKeys = [before.phone, ...SERVICE_CONTACT_SLOTS.map((s) => before[s.phone])].map(phoneKey10).filter(Boolean);
-    if (knownKeys.includes(newKey)) return false;
-    await insertAskFailedOptinRow(opts.db, opts.customerId, newKey, opts.secondaryEntry.phone);
-    return true;
+    const railLive = await recipientOptin.isOptinRailLive();
+    if (!railLive) return persistCallSecondaryContact(customerId, secondaryEntry, persistOpts);
+    return await db.transaction(async (trx) => {
+      const result = await persistCallSecondaryContact(customerId, secondaryEntry, { ...persistOpts, conn: trx });
+      if (result === 'written') {
+        await insertAskFailedOptinRow(trx, customerId, phoneKey10(secondaryEntry.phone), secondaryEntry.phone);
+      }
+      return result;
+    });
   } catch (err) {
-    throw makeAbortError('explicit_optin_setup_failed', err);
+    throw makeAbortError('explicit_optin_slot_write_failed', err);
   }
 }
 
@@ -126,14 +134,21 @@ async function persistPendingVisitBoundExplicitAsk(db, { customerId, phoneKey, p
   });
 }
 
-async function dispatchOneExplicitOptinAsk({ entry, customerId, visitId, visitState, visitAddress, callSid, maskSid, safeErrorToken, db, logger, recipientOptin }) {
+async function markSafe(markOptinAsk, entry, state) {
+  if (typeof markOptinAsk === 'function') await markOptinAsk(entry, state);
+}
+
+async function dispatchOneExplicitOptinAsk(opts) {
+  const { entry, customerId, visitId, visitState, visitAddress, callSid, maskSid, safeErrorToken, db, logger, recipientOptin, markOptinAsk } = opts;
   const phoneKey = phoneKey10(entry?.phone);
   if (!phoneKey) return false;
   try {
     const custRow = await db('customers').where({ id: customerId }).first();
-    if (!custRow) return false;
-    const slotPhones = [custRow.service_contact_phone, custRow.service_contact2_phone, custRow.service_contact3_phone];
-    if (!slotPhones.some((ph) => phoneKey10(ph) === phoneKey)) return false;
+    const slotPhones = custRow ? [custRow.service_contact_phone, custRow.service_contact2_phone, custRow.service_contact3_phone] : [];
+    if (!custRow || !slotPhones.some((ph) => phoneKey10(ph) === phoneKey)) {
+      await markSafe(markOptinAsk, entry, 'not_sent:not_in_slot');
+      return false;
+    }
     const claims = await recipientOptin.claimRecipientOptins({
       customer: custRow,
       contacts: [{ name: formatPartyName(entry) || '', firstName: entry.first_name || '', phone: entry.phone }],
@@ -142,14 +157,24 @@ async function dispatchOneExplicitOptinAsk({ entry, customerId, visitId, visitSt
       visitId,
       requestedBy: EXPLICIT_OPTIN_NO_DEMOTE_SOURCE,
     });
-    if (!claims.length || visitState !== 'live') return false;
+    if (!claims.length) {
+      await markSafe(markOptinAsk, entry, 'not_sent:no_new_ask');
+      return false;
+    }
+    if (visitState !== 'live') {
+      await markSafe(markOptinAsk, entry, visitState === 'wait' ? 'not_sent:awaiting_office_review' : 'not_sent:visit_check_retry');
+      return false;
+    }
+    await markSafe(markOptinAsk, entry, 'dispatching');
     void recipientOptin.dispatchRecipientOptins(claims, custRow)
-      .catch((err) => logger.warn(`[call-proc] recipient opt-in dispatch failed for ${maskSid(callSid)}: ${safeErrTag(err, safeErrorToken)}`));
+      .catch((err) => { logger.warn(`[call-proc] recipient opt-in dispatch failed for ${maskSid(callSid)}: ${safeErrTag(err, safeErrorToken)}`); return 0; })
+      .then((out) => markSafe(markOptinAsk, entry, (typeof out === 'number' ? out : Number(out?.requested || 0)) > 0 ? 'sent' : 'not_sent:dispatch_failed'));
     return true;
   } catch (optErr) {
     logger.warn(`[call-proc] deferred explicit recipient opt-in claim failed for ${maskSid(callSid)}: ${safeErrTag(optErr, safeErrorToken)}`);
     try {
       await persistPendingVisitBoundExplicitAsk(db, { customerId, phoneKey, phoneRaw: entry.phone, visitId });
+      await markSafe(markOptinAsk, entry, 'not_sent:claim_failed_retrying');
     } catch (persistErr) {
       logger.error(`[call-proc] deferred explicit recipient opt-in recovery write failed for ${maskSid(callSid)}: ${safeErrTag(persistErr, safeErrorToken)}`);
       throw makeAbortError('deferred_explicit_optin_persist_failed', persistErr);
@@ -159,7 +184,7 @@ async function dispatchOneExplicitOptinAsk({ entry, customerId, visitId, visitSt
 }
 
 async function dispatchPendingExplicitOptinAsks(opts) {
-  const { svc, customerId, callSid, maskSid, safeErrorToken, db, logger } = opts;
+  const { svc, customerId, callSid, maskSid, safeErrorToken, db, logger, markOptinAsk } = opts;
   const pendingExplicitOptinAsks = opts.pendingExplicitOptinAsks || [];
   const recipientOptin = opts.recipientOptin || require('./recipient-optin');
   if (!pendingExplicitOptinAsks.length || !svc?.id || !customerId) return { dispatched: 0, state: 'skipped' };
@@ -169,7 +194,7 @@ async function dispatchPendingExplicitOptinAsks(opts) {
   const visitAddress = [svc.service_address_line1, svc.service_address_city].filter(Boolean).join(', ');
   let dispatched = 0;
   for (const { entry } of pendingExplicitOptinAsks) {
-    if (await dispatchOneExplicitOptinAsk({ entry, customerId, visitId: svc.id, visitState, visitAddress, callSid, maskSid, safeErrorToken, db, logger, recipientOptin })) {
+    if (await dispatchOneExplicitOptinAsk({ entry, customerId, visitId: svc.id, visitState, visitAddress, callSid, maskSid, safeErrorToken, db, logger, recipientOptin, markOptinAsk })) {
       dispatched += 1;
     }
   }
@@ -182,7 +207,7 @@ module.exports = {
   rethrowIfAbort,
   isExplicitOptinPersistResult,
   shouldRethrowSecondaryError,
-  prepareExplicitOptinBeforeSlotWrite,
+  persistSecondaryWithExplicitOptinHold,
   queueExplicitOptinAsk,
   dispatchPendingExplicitOptinAsks,
 };

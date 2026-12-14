@@ -31,10 +31,11 @@ const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
 const {
+  REBINDABLE_PENDING_SQL,
   rethrowIfAbort,
   isExplicitOptinPersistResult,
   shouldRethrowSecondaryError,
-  prepareExplicitOptinBeforeSlotWrite,
+  persistSecondaryWithExplicitOptinHold,
   queueExplicitOptinAsk,
   dispatchPendingExplicitOptinAsks,
 } = require('./call-explicit-optin-guard');
@@ -18008,17 +18009,15 @@ const CallRecordingProcessor = {
           const existing = newKey ? await db('recipient_optin').where({ customer_id: customerId, phone_key: newKey }).first('status') : null;
           onSiteAlreadyConfirmed = existing?.status === 'confirmed';
         }
-        await prepareExplicitOptinBeforeSlotWrite({
-          customerId, secondaryEntry, v2SmsConsentExplicit, onSitePreAsk, v2DoNotContact,
-          isOnSiteRole: onSiteOptinAskTrigger(secondaryEntry), db,
-        });
-        const result = await persistCallSecondaryContact(customerId, secondaryEntry, {
-          smsConsentExplicit: v2SmsConsentExplicit,
-          onSiteAskEligible: onSitePreAsk,
-          // Model-inferred on-site contact behind a blocking opt-in row: the
-          // account's existing consent (other people's) is not cleared.
-          keepConsentStamp: onSiteBlockedBeforeWrite,
-          holdPhone: onSiteBlockedBeforeWrite && !onSiteAlreadyConfirmed,
+        const result = await persistSecondaryWithExplicitOptinHold({
+          persistCallSecondaryContact, customerId, secondaryEntry, db,
+          v2SmsConsentExplicit, onSitePreAsk, v2DoNotContact, isOnSiteRole: onSiteOptinAskTrigger(secondaryEntry),
+          persistOpts: {
+            smsConsentExplicit: v2SmsConsentExplicit,
+            onSiteAskEligible: onSitePreAsk,
+            keepConsentStamp: onSiteBlockedBeforeWrite,
+            holdPhone: onSiteBlockedBeforeWrite && !onSiteAlreadyConfirmed,
+          },
         });
         logger.info(`[call-proc] secondary contact for ${maskSid(callSid)}: ${result}`);
         // Re-added phone that already confirmed its own opt-in here: restore
@@ -18051,7 +18050,7 @@ const CallRecordingProcessor = {
           if (!onSiteAlreadyConfirmed) optinClaimFailedPhones.add(lastTen(secondaryEntry.phone));
           // (Durably blocked before the slot write — see onSiteBlockedBeforeWrite.)
         }
-        const optinAskState = onSiteDecision.ask ? 'awaiting_booking' : `not_sent:${onSiteDecision.reason}`;
+        let optinAskState = onSiteDecision.ask ? 'awaiting_booking' : `not_sent:${onSiteDecision.reason}`;
         // Either extractor's do-not-contact request suppresses every opt-in
         // dispatch, this legacy explicit-consent path included.
         // ...and never for an on-site candidate refused because its phone is
@@ -18059,9 +18058,10 @@ const CallRecordingProcessor = {
         const explicitOptinResultEligible = isExplicitOptinPersistResult(result);
         if (explicitOptinResultEligible && secondaryEntry?.phone && v2SmsConsentExplicit && !onSiteDecision.ask && !v2DoNotContact
           && onSiteDecision.reason !== 'phone_not_from_v2') {
-          await queueExplicitOptinAsk({
+          const explicitQ = await queueExplicitOptinAsk({
             customerId, secondaryEntry, persistResult: result, optinClaimFailedPhones, pendingExplicitOptinAsks, callSid, maskSid, safeErrorToken, db, logger,
           });
+          if (explicitQ.queued) optinAskState = 'awaiting_booking';
         }
         await markOptinAsk(secondaryEntry, optinAskState);
         if (result === 'skipped_phone_belongs_to_other_customer') {
@@ -23698,6 +23698,8 @@ const CallRecordingProcessor = {
                       visit_id: svc.id,
                     }).onConflict(['customer_id', 'phone_key']).merge({
                       status: db.raw("CASE WHEN recipient_optin.status IN ('ask_failed', 'pending') THEN 'pending' ELSE recipient_optin.status END"),
+                      // Reset requested_by when rebinding an ask_failed or undispatched pending row to an on-site visit.
+                      requested_by: db.raw(`CASE WHEN ${REBINDABLE_PENDING_SQL} THEN 'call_pipeline' ELSE recipient_optin.requested_by END`),
                       // A pending ask mid-dispatch (live lease) keeps its visit.
                       visit_id: db.raw("CASE WHEN recipient_optin.status = 'ask_failed' OR (recipient_optin.status = 'pending' AND (recipient_optin.dispatch_lease_at IS NULL OR recipient_optin.dispatch_lease_at < now() - interval '10 minutes')) THEN EXCLUDED.visit_id ELSE recipient_optin.visit_id END"),
                       // Only a FAILED ask restarts as undispatched; a pending ask
@@ -23717,7 +23719,7 @@ const CallRecordingProcessor = {
                 }
               }
               await dispatchPendingExplicitOptinAsks({
-                pendingExplicitOptinAsks, svc, disputeHeldReuse, houseNumberDisputed, customerId, callSid, maskSid, safeErrorToken, db, logger,
+                pendingExplicitOptinAsks, svc, disputeHeldReuse, houseNumberDisputed, customerId, callSid, maskSid, safeErrorToken, db, logger, markOptinAsk,
               });
               // GATE_CALL_GIVEN_VISIT_TEXTS (owner 2026-11-24, "yes, visit only"): a person the caller named for
               // THIS visit ("my husband Bob will be home, text him too") is recorded on the visit's own row
@@ -26234,6 +26236,7 @@ const CallRecordingProcessor = {
     // On-site asks that never reached a landed, active visit: nothing was sent.
     if (pendingOnSiteAsks.length && !onSiteAsksHandled) {
       for (const { entry } of pendingOnSiteAsks) await markOptinAsk(entry, 'not_sent:no_booking');
+      for (const { entry } of pendingExplicitOptinAsks) await markOptinAsk(entry, 'not_sent:no_booking');
     }
 
     await recordPreCommitSanityCourt(db, {

@@ -3,44 +3,55 @@
 const {
   EXPLICIT_OPTIN_NO_DEMOTE_SOURCE,
   REBINDABLE_PENDING_SQL,
-  prepareExplicitOptinBeforeSlotWrite,
+  persistSecondaryWithExplicitOptinHold,
   queueExplicitOptinAsk,
   dispatchPendingExplicitOptinAsks,
 } = require('../services/call-explicit-optin-guard');
 
-describe('prepareExplicitOptinBeforeSlotWrite + dispatchPendingExplicitOptinAsks (Dec 14 stray opt-in live miss)', () => {
-  test('writes blocking ask_failed row BEFORE slot write and propagates setup failure as abortProcessing', async () => {
+describe('persistSecondaryWithExplicitOptinHold + dispatchPendingExplicitOptinAsks (Dec 14 stray opt-in live miss)', () => {
+  test('commits slot write and blocking ask_failed row in ONE transaction, skips orphan row when slot rejected, and propagates failures as abortProcessing', async () => {
     const inserts = [];
-    const db = jest.fn((table) => {
-      if (table === 'customers') return { where: () => ({ first: async () => ({ id: 'c1', phone: '+15550101234', service_contact_phone: null }) }) };
+    const trx = jest.fn((table) => {
       if (table === 'recipient_optin') {
         return { insert: (row) => { inserts.push(row); return { onConflict: () => ({ ignore: async () => 1 }) }; } };
       }
       throw new Error(`unexpected table ${table}`);
     });
-    const blocked = await prepareExplicitOptinBeforeSlotWrite({
+    const db = jest.fn();
+    db.transaction = async (cb) => cb(trx);
+
+    const written = await persistSecondaryWithExplicitOptinHold({
+      persistCallSecondaryContact: jest.fn(async (_id, _entry, opts) => { expect(opts.conn).toBe(trx); return 'written'; }),
       customerId: 'c1',
       secondaryEntry: { first_name: 'Listing', last_name: 'Agent', phone: '+15550177777', wants_notifications: true },
-      v2SmsConsentExplicit: true,
-      onSitePreAsk: false,
-      v2DoNotContact: false,
-      isOnSiteRole: false,
-      db,
-      recipientOptin: { isOptinRailLive: async () => true },
+      persistOpts: { smsConsentExplicit: true },
+      v2SmsConsentExplicit: true, onSitePreAsk: false, v2DoNotContact: false, isOnSiteRole: false,
+      db, recipientOptin: { isOptinRailLive: async () => true },
     });
-    expect(blocked).toBe(true);
+    expect(written).toBe('written');
     expect(inserts).toHaveLength(1);
     expect(inserts[0]).toMatchObject({ phone_key: '5550177777', status: 'ask_failed', requested_by: EXPLICIT_OPTIN_NO_DEMOTE_SOURCE });
 
-    await expect(prepareExplicitOptinBeforeSlotWrite({
+    // Rejected slot write (e.g. cross-customer collision) writes NO orphan ask_failed row.
+    inserts.length = 0;
+    const skipped = await persistSecondaryWithExplicitOptinHold({
+      persistCallSecondaryContact: jest.fn(async () => 'skipped_phone_belongs_to_other_customer'),
       customerId: 'c1',
       secondaryEntry: { first_name: 'Listing', last_name: 'Agent', phone: '+15550177777', wants_notifications: true },
-      v2SmsConsentExplicit: true,
-      onSitePreAsk: false,
-      v2DoNotContact: false,
-      isOnSiteRole: false,
-      db,
-      recipientOptin: { isOptinRailLive: async () => { throw new Error('template glitch'); } },
+      persistOpts: { smsConsentExplicit: true },
+      v2SmsConsentExplicit: true, onSitePreAsk: false, v2DoNotContact: false, isOnSiteRole: false,
+      db, recipientOptin: { isOptinRailLive: async () => true },
+    });
+    expect(skipped).toBe('skipped_phone_belongs_to_other_customer');
+    expect(inserts).toHaveLength(0);
+
+    await expect(persistSecondaryWithExplicitOptinHold({
+      persistCallSecondaryContact: jest.fn(async () => { throw new Error('db write glitch'); }),
+      customerId: 'c1',
+      secondaryEntry: { first_name: 'Listing', last_name: 'Agent', phone: '+15550177777', wants_notifications: true },
+      persistOpts: { smsConsentExplicit: true },
+      v2SmsConsentExplicit: true, onSitePreAsk: false, v2DoNotContact: false, isOnSiteRole: false,
+      db, recipientOptin: { isOptinRailLive: async () => true },
     })).rejects.toMatchObject({ abortProcessing: true });
   });
 

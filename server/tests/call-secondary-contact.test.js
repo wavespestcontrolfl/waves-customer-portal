@@ -870,7 +870,7 @@ describe('on-site contact opt-in ask', () => {
     expect(src).toMatch(/const optinRailLive = \(process\.env\.GATE_CALL_SECONDARY_CONTACT === 'true' && customerId\s*&& callSecondaryContacts\.some\(onSiteOptinAskTrigger\)\)/);
     expect(src).toContain('const onSitePhoneFromV2 = onSiteV2PhoneKeys.has(lastTen(secondaryEntry.phone));');
     expect(src).toContain('pendingOnSiteAsks.push({ entry: secondaryEntry });');
-    expect(src).toContain("const optinAskState = onSiteDecision.ask ? 'awaiting_booking' : `not_sent:${onSiteDecision.reason}`;");
+    expect(src).toContain("let optinAskState = onSiteDecision.ask ? 'awaiting_booking' : `not_sent:${onSiteDecision.reason}`;");
     expect(src).toContain('JSON.stringify({ optin_ask: value })');
     // The save only admits an on-site-only contact when the ask can go out.
     expect(src).toContain('onSiteAskEligible: onSitePreAsk,');
@@ -900,7 +900,7 @@ describe('on-site contact opt-in ask', () => {
     const pre = src.slice(src.indexOf('if (newKey && !knownKeys.includes(newKey)) {'));
     expect(pre.indexOf("onSiteAlreadyConfirmed = existing?.status === 'confirmed';")).toBeGreaterThan(pre.indexOf('onSiteBlockedBeforeWrite = true;\n          }'));
     const block = src.indexOf('if (newKey && !knownKeys.includes(newKey)) {');
-    expect(block).toBeLessThan(src.indexOf('const result = await persistCallSecondaryContact(customerId, secondaryEntry, {', block));
+    expect(block).toBeLessThan(src.indexOf('const result = await persistSecondaryWithExplicitOptinHold({', block));
     // The same-call fan-out gate is the original one.
     expect(src).toContain('const extraContacts = !v2SmsConsentExplicit ? [] : (await filterRecipientsByOptin(');
     // No booking landed: the card says so.
@@ -923,7 +923,7 @@ describe('on-site contact opt-in ask', () => {
     // unreadable visit is NOT read as gone: 'unknown'.
     expect(gate).toContain("await require('./recipient-optin').visitAskState(svc.id, customerId)");
     expect(gate).toContain(".then((r) => r.state).catch(() => 'unknown')");
-    const block = src.slice(site, site + 6400);
+    const block = src.slice(site, site + 6700);
     // The ask quotes the booked visit's address.
     expect(block).toContain("const visitAddress = [svc.service_address_line1, svc.service_address_city].filter(Boolean).join(', ');");
     expect(block).toContain('propertyAddress: visitAddress ||');
