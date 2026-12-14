@@ -11,6 +11,7 @@ const { planOfferOf } = require('./plan-offer-estimate');
 const { hasFixedBidValidity, FIXED_BID_VALIDITY_ABSENT_SQL } = require('./proposal-bid');
 const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
 const { personSentFilter, extractEmailAddresses } = require('./email/email-customer-link');
+const { isDeclineOrNoHoldReply } = require('./estimate-reply-decline');
 
 const EMAIL_PAGE_SIZE = 50;
 const THREAD_SCAN_LIMIT = 50;
@@ -101,10 +102,10 @@ function canExtendExplicitExpiry(est, now) {
   return extended !== null && extended.getTime() > now.getTime();
 }
 
-async function hasInboundSmsReply(conn, est, cutoff) {
+async function latestInboundSmsReply(conn, est, cutoff) {
   const { forms, nanpTen, intlDigits } = phoneMatchInfo(est.customer_phone);
-  if (!est.customer_id && !forms.length) return false;
-  const row = await conn('messages')
+  if (!est.customer_id && !forms.length) return null;
+  const query = conn('messages')
     .join('conversations', 'messages.conversation_id', 'conversations.id')
     .where('messages.direction', 'inbound')
     .where('messages.channel', 'sms')
@@ -123,8 +124,13 @@ async function hasInboundSmsReply(conn, est, cutoff) {
         this.orWhereRaw("regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') = ?", [intlDigits]);
       }
     })
-    .first('messages.id');
-  return Boolean(row);
+    .orderBy('messages.created_at', 'desc')
+    .orderBy('messages.id', 'desc')
+    .first('messages.id', 'messages.body', 'messages.created_at');
+  const latest = await query;
+  if (!latest) return null;
+  const active = !(latest.body && isDeclineOrNoHoldReply({ channel: 'sms', bodyText: latest.body }));
+  return { at: validMs(latest.created_at) ?? 0, active };
 }
 
 async function expectedEmails(conn, est) {
@@ -182,26 +188,49 @@ function buildEmailCandidatePage(conn, { cutoff, addresses, slug, cursor }) {
   return q.select(
     'emails.id', 'emails.gmail_thread_id', 'emails.received_at',
     'emails.from_address', 'emails.subject', 'emails.authentication_results',
+    'emails.body_text', 'emails.body_html', 'emails.snippet', 'emails.classification',
   );
 }
 
-async function hasInboundEmailReply(conn, est, cutoff) {
+function emailReplyResult(row) {
+  const isNoHold = isDeclineOrNoHoldReply({
+    channel: 'email',
+    bodyText: row.body_text || (!row.body_html ? (row.snippet || '') : ''),
+    bodyHtml: row.body_html || '',
+    subject: row.subject || '',
+    classifierCategory: row.classification || null,
+  });
+  return { at: validMs(row.received_at) ?? 0, active: !isNoHold };
+}
+
+function nextEmailCursor(rows) {
+  if (rows.length < EMAIL_PAGE_SIZE) return null;
+  const last = rows[rows.length - 1];
+  return last?.id && last?.received_at ? { receivedAt: last.received_at, id: last.id } : null;
+}
+
+async function latestInboundEmailReply(conn, est, cutoff) {
   const addresses = await expectedEmails(conn, est);
   const rawSlug = String(est.estimate_slug || '').trim();
   const slug = SLUG_RE.test(rawSlug) ? rawSlug : '';
-  if (!addresses.length) return false;
+  if (!addresses.length) return null;
 
   let cursor = null;
   for (;;) {
     const rows = (await buildEmailCandidatePage(conn, { cutoff, addresses, slug, cursor })) || [];
     for (const row of rows) {
-      if (await qualifiesEmailReply(conn, row, addresses, slug)) return true;
+      if (await qualifiesEmailReply(conn, row, addresses, slug)) return emailReplyResult(row);
     }
-    if (rows.length < EMAIL_PAGE_SIZE) return false;
-    const last = rows[rows.length - 1];
-    if (!last?.id || !last?.received_at) return false;
-    cursor = { receivedAt: last.received_at, id: last.id };
+    cursor = nextEmailCursor(rows);
+    if (!cursor) return null;
   }
+}
+
+function newestReplyActive(sms, email) {
+  if (!sms && !email) return false;
+  if (!email) return sms.active;
+  if (!sms) return email.active;
+  return email.at >= sms.at ? email.active : sms.active;
 }
 
 async function estimateHasInboundReply(conn, est, { now = new Date() } = {}) {
@@ -211,8 +240,11 @@ async function estimateHasInboundReply(conn, est, { now = new Date() } = {}) {
   if (await hasReceivedEstimateDeposit(conn, est.id)) return false;
   const cutoff = replyAnchorDate(est);
   if (!cutoff) return false;
-  if (await hasInboundSmsReply(conn, est, cutoff)) return true;
-  return hasInboundEmailReply(conn, est, cutoff);
+  const [sms, email] = await Promise.all([
+    latestInboundSmsReply(conn, est, cutoff),
+    latestInboundEmailReply(conn, est, cutoff),
+  ]);
+  return newestReplyActive(sms, email);
 }
 
 async function runIsolatedCheck(conn, fn) {
