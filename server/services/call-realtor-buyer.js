@@ -93,8 +93,9 @@ function mergeContactCopy(a, b) {
 }
 
 function collectNormalizedContacts({ extraction, secondaryContacts, call, withoutAnsweringStaffName }) {
-  const raw = Array.isArray(secondaryContacts) ? secondaryContacts.filter((c) => c && typeof c === 'object') : [];
-  if (extraction) {
+  const hasResolved = Array.isArray(secondaryContacts);
+  const raw = hasResolved ? secondaryContacts.filter((c) => c && typeof c === 'object') : [];
+  if (!hasResolved && extraction) {
     const mapped = [mapSecondaryContactToLegacy(extraction.secondary_contact), ...mapSecondaryContactsToLegacy(extraction.secondary_contacts)].filter(Boolean);
     raw.push(...(typeof withoutAnsweringStaffName === 'function' ? withoutAnsweringStaffName(mapped, call || {}) : mapped));
   }
@@ -109,9 +110,23 @@ function collectNormalizedContacts({ extraction, secondaryContacts, call, withou
   return { contacts: [...byKey.values()], identityConflict: false };
 }
 
+function verifiedCallLegPhone(call) {
+  if (!call) return null;
+  const isOutbound = String(call.direction || '').toLowerCase() === 'outbound';
+  return isOutbound ? (call.to_phone || null) : (call.from_phone || null);
+}
+
+function verifiedCallLegPhoneKey(call) {
+  return phoneKey10(verifiedCallLegPhone(call));
+}
+
 function buildCallerPhoneSet(opts) {
   const v2Caller = opts.extraction?.caller || {};
-  const list = [opts.callerPhone, opts.callerAni, ...(Array.isArray(opts.callerPhones) ? opts.callerPhones : []), v2Caller.phone_e164, v2Caller.phone_raw_spoken];
+  const list = [
+    opts.callerPhone, opts.callerAni, verifiedCallLegPhone(opts.call),
+    ...(Array.isArray(opts.callerPhones) ? opts.callerPhones : []),
+    v2Caller.phone_e164, v2Caller.phone_raw_spoken,
+  ];
   return new Set(list.map(phoneKey10).filter(Boolean));
 }
 
@@ -172,7 +187,14 @@ function isAuthorizedRodentInspectionArrangerBooking(extraction, opts) {
   }));
 }
 
-const extractLeadingHouseNumber = (street) => { const m = String(street || '').trim().match(/\d+/); return m ? m[0] : null; };
+function extractLeadingHouseNumber(street) {
+  const raw = trimOrNull(street);
+  if (!raw) return null;
+  const { splitUnitFirstLine } = require('../utils/address-normalizer');
+  const unitFirst = splitUnitFirstLine(raw);
+  const m = String(unitFirst ? unitFirst.rest : raw).trim().match(/\d+/);
+  return m ? m[0] : null;
+}
 
 function buildStatedAddress(address, street) {
   return {
@@ -303,12 +325,6 @@ function callerIsConsentedSlotOnCustomer(customer, callerPhones) {
   });
 }
 
-function verifiedCallLegPhoneKey(call) {
-  if (!call) return '';
-  const isOutbound = String(call.direction || '').toLowerCase() === 'outbound';
-  return phoneKey10(isOutbound ? call.to_phone : call.from_phone);
-}
-
 function canLinkExistingBuyerCustomer(existing, opts) {
   if (!existing) return true;
   const callMeta = parseCallMetadata(opts.call);
@@ -414,8 +430,14 @@ function generateBuyerReferralCode() {
 function resolvePropertyLockKey(opts) {
   const addr = parseBuyerAddressFields(opts.extracted, opts.capitalizeName || ((s) => s));
   if (!addr.addrLine) return null;
+  const { splitUnitFirstLine } = require('../utils/address-normalizer');
+  const unitFirst = splitUnitFirstLine(addr.addrLine);
   const { addressKey } = require('./customer-property-address-keys');
-  return addressKey({ address_line1: addr.addrLine, address_line2: addr.addrLine2, city: addr.addrCity, zip: addr.addrZip }) || null;
+  return addressKey({
+    address_line1: unitFirst ? unitFirst.rest : addr.addrLine,
+    address_line2: addr.addrLine2 || (unitFirst ? unitFirst.unit : null),
+    city: addr.addrCity, zip: addr.addrZip,
+  }) || null;
 }
 
 async function verifyBuyerCreationUnderLock(trx, opts, buyer) {
@@ -427,15 +449,15 @@ async function verifyBuyerCreationUnderLock(trx, opts, buyer) {
     .whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [buyer.phoneKey]).select('*');
   const buyerConflict = await checkExistingBuyerConflicts(opts, buyer, existingUnderLock);
   if (buyerConflict) return { outcome: 'conflict', ...buyerConflict };
-  if (existingUnderLock.length === 1) return { outcome: 'existing', existingBuyerCustomer: existingUnderLock[0] };
-  const ownerCheck = await findConflictingPropertyOwner(trx, { buyerCustomerId: null, address: opts.extracted || {} });
+  const matchedExisting = existingUnderLock.length === 1 ? existingUnderLock[0] : null;
+  const ownerCheck = await findConflictingPropertyOwner(trx, { buyerCustomerId: matchedExisting ? matchedExisting.id : null, address: opts.extracted || {} });
   if (ownerCheck.conflict) {
     return {
       outcome: 'conflict', reason: ownerCheck.reason || 'existing_property_owner_conflict',
       conflictCustomerIds: ownerCheck.conflictCustomerIds, fileCard: ownerCheck.reason !== 'missing_property_address',
     };
   }
-  return { outcome: 'insert' };
+  return matchedExisting ? { outcome: 'existing', existingBuyerCustomer: matchedExisting } : { outcome: 'insert' };
 }
 
 const ACCOUNT_CONFLICT_CODES = new Set(['PHONE_MATCH_CONFIRM', 'EMAIL_MATCH_CONFIRM', 'EMAIL_MATCH_AMBIGUOUS']);
@@ -451,7 +473,7 @@ const isExistingAccountMatch = (account) => Boolean(account && (account.existing
 async function ensureFreshBuyerAccountInTrx(trx, buyer) {
   try {
     const account = await require('../routes/admin-customers').ensureCustomerAccount(trx, {
-      firstName: buyer.firstName, lastName: buyer.lastName, phone: buyer.phoneE164, email: buyer.email,
+      firstName: buyer.firstName, lastName: buyer.lastName, phone: buyer.phoneE164, email: buyer.email, matchEmail: true,
     });
     if (isExistingAccountMatch(account)) return existingBuyerReviewConflict(account.existingCustomer && account.existingCustomer.id);
     return { account };

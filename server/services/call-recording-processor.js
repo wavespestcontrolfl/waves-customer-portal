@@ -25518,6 +25518,8 @@ const CallRecordingProcessor = {
     if (isMarinTranscriptOnlyCall) {
       logger.info(`[call-proc] Skipping new_lead automation enroll for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
       beehiivResult = { skipped: 'marin_post_process_no_comms' };
+    } else if (buyerPromotedAsCustomer) {
+      beehiivResult = { skipped: 'promoted_buyer_no_marketing' };
     } else if (customerId && customerExtracted.email && v2EmailBlocked) {
       logger.info(`[call-proc] Skipping new_lead automation enroll for ${callSid}: v2 TCPA gate blocked all outbound (do_not_contact)`);
       beehiivResult = { skipped: 'v2_tcpa_gate' };
@@ -25585,7 +25587,7 @@ const CallRecordingProcessor = {
     // unguarded timeline insert below is not idempotent — each replay
     // would duplicate the interaction entry, so the only throwing recovery
     // step sits ahead of it.
-    if (!isMarinTranscriptOnlyCall && !newsletterCandidate && customerId && !createdCustomerFromCall
+    if (!isMarinTranscriptOnlyCall && !buyerPromotedAsCustomer && !newsletterCandidate && customerId && !createdCustomerFromCall
         && ['extraction_failed', 'processing'].includes(call.processing_status)) {
       try {
         // ACTUAL call-creation provenance, not timestamps (Codex #3084

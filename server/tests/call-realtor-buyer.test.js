@@ -91,7 +91,7 @@ function makeRodentExtraction(overrides = {}) {
   };
 }
 
-function makeConflictDb({ buyerRows = [], ownerCandidates = [], propOwnerCandidates = [], linkedCustomer = null, existingVisit = null, triageInserts = [] } = {}) {
+function makeConflictDb({ buyerRows = [], ownerCandidates = [], propOwnerCandidates = [], linkedCustomer = null, existingVisit = null, triageInserts = [], ownerQueries = [] } = {}) {
   const db = jest.fn((table) => {
     if (table === 'customers') {
       return {
@@ -103,9 +103,10 @@ function makeConflictDb({ buyerRows = [], ownerCandidates = [], propOwnerCandida
             return {
               whereNull: () => ({
                 where: () => ({
-                  whereRaw: () => ({
-                    limit: () => ({ select: async () => ownerCandidates }),
-                  }),
+                  whereRaw: (sql, bindings) => {
+                    ownerQueries.push({ table, sql, bindings });
+                    return { limit: () => ({ select: async () => ownerCandidates }) };
+                  },
                 }),
               }),
             };
@@ -224,26 +225,34 @@ describe('selectSinglePayingBuyerCandidate', () => {
 
     // Conflicting buyer contact copies sharing a phone or email MUST fail closed (never merge or transfer billing flag).
     expect(selectSinglePayingBuyerCandidate({
-      extraction: makeRodentExtraction({
-        secondary_contacts: [{
-          first_name: 'Sample', last_name: 'Buyer', phone_e164: '+15550199999', email: 'buyer-a@example.com', role: 'home_buyer', is_billing_party: true,
-        }],
-      }),
-      secondaryContacts: [{
-        first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer-b@example.com', role: 'home_buyer', is_billing_party: false,
-      }],
+      extraction: makeRodentExtraction(),
+      secondaryContacts: [
+        { first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer-a@example.com', role: 'home_buyer', is_billing_party: true },
+        { first_name: 'Sample', last_name: 'Buyer', phone: '+15550199999', email: 'buyer-b@example.com', role: 'home_buyer', is_billing_party: false },
+      ],
       callerPhone: '+15550111111',
     })).toBeNull();
 
     expect(selectSinglePayingBuyerCandidate({
-      extraction: makeRodentExtraction({
-        secondary_contacts: [{
-          first_name: 'Alice', last_name: 'Buyer', phone_e164: '+15550199999', email: 'buyer@example.com', role: 'home_buyer', is_billing_party: true,
-        }],
-      }),
-      secondaryContacts: [{
-        first_name: 'Bob', last_name: 'Other', phone: '+15550199999', email: 'buyer@example.com', role: 'home_buyer', is_billing_party: true,
-      }],
+      extraction: makeRodentExtraction(),
+      secondaryContacts: [
+        { first_name: 'Alice', last_name: 'Buyer', phone: '+15550199999', email: 'buyer@example.com', role: 'home_buyer', is_billing_party: true },
+        { first_name: 'Bob', last_name: 'Other', phone: '+15550199999', email: 'buyer@example.com', role: 'home_buyer', is_billing_party: true },
+      ],
+      callerPhone: '+15550111111',
+    })).toBeNull();
+
+    // When resolveCallSecondaryContacts already rejected a V2 contact (secondaryContacts: []), do NOT resurrect it from extraction.
+    expect(selectSinglePayingBuyerCandidate({
+      extraction: makeRodentExtraction(),
+      secondaryContacts: [],
+      callerPhone: '+15550111111',
+    })).toBeNull();
+
+    // Actual external telecom call leg is excluded from buyer candidates even when contactPhone is a different callback number.
+    expect(selectSinglePayingBuyerCandidate({
+      extraction: makeRodentExtraction(),
+      call: { direction: 'inbound', from_phone: '+15550199999' },
       callerPhone: '+15550111111',
     })).toBeNull();
   });
@@ -321,6 +330,17 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
       buyerCustomerId: 'seller-1', address: { address_line1: '100 Sample Ln', city: 'Sarasota', zip: '34232' },
     });
     expect(selfCheck).toEqual({ conflict: false, conflictCustomerIds: [] });
+
+    // Unit-first address ("Apt 4, 100 Sample Ln") extracts street house number 100 (not unit 4) and catches existing owner with Apt 4.
+    const unitFirstQueries = [];
+    const unitFirstDb = makeConflictDb({
+      ownerCandidates: [{ id: 'seller-u4', first_name: 'Current', last_name: 'Seller', address_line1: '100 Sample Ln', address_line2: 'Apt 4', city: 'Sarasota', zip: '34232' }],
+      ownerQueries: unitFirstQueries,
+    });
+    expect(await findConflictingPropertyOwner(unitFirstDb.db, {
+      address: { address_line1: 'Apt 4, 100 Sample Ln', city: 'Sarasota', zip: '34232' },
+    })).toMatchObject({ conflict: true, conflictCustomerIds: ['seller-u4'] });
+    expect(unitFirstQueries[0].bindings).toEqual(['(^|[^0-9])100([^0-9]|$)']);
 
     // Missing street/house number fails CLOSED so unchecked properties cannot auto-promote.
     expect(await findConflictingPropertyOwner(db, { address: { address_line1: '' } }))
@@ -519,6 +539,11 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
 
     const res = await createOrLinkPromotedBuyerCustomer(baseOpts());
     expect(res).toMatchObject({ promoted: true, conflict: false, customerId: 'buyer-new-1', createdCustomerFromCall: true });
+    const adminCustomersMod = require('../routes/admin-customers');
+    expect(adminCustomersMod.ensureCustomerAccount).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ phone: '+15550199999', email: 'buyer@example.com', matchEmail: true }),
+    );
     expect(lockCalls.map((l) => l.sql)).toEqual([
       expect.stringContaining("hashtext('twilio_21610')"),
       expect.stringContaining("hashtext('call-realtor-buyer-property')"),
@@ -531,6 +556,31 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(res.secondaryContacts).toHaveLength(2);
     expect(res.secondaryContacts[0]).toMatchObject({ first_name: 'Sample', last_name: 'Realtor', phone: '+15550111111', caller_own_consent: true, is_billing_party: false });
     expect(res.secondaryContacts[1]).toMatchObject({ first_name: 'Listing', last_name: 'Agent', phone: '+15550177777' });
+
+    // Real ensureCustomerAccount with matchEmail:true rejects an existing email paired with a different phone (409 EMAIL_MATCH_CONFIRM).
+    const realAdminCustomers = jest.requireActual('../routes/admin-customers');
+    const existingByEmail = { id: 'cust-email-owner', account_id: 'acct-existing-email', first_name: 'Other', last_name: 'Person', phone: '+15550133333', email: 'buyer@example.com' };
+    const emailLookupTrx = jest.fn((table) => {
+      if (table === 'customers') {
+        return {
+          whereRaw: (sql) => {
+            const isEmail = String(sql).includes('email');
+            return {
+              whereNull: () => ({
+                orderBy: () => ({
+                  orderBy: () => (isEmail ? Promise.resolve([existingByEmail]) : ({ first: async () => null })),
+                }),
+              }),
+            };
+          },
+        };
+      }
+      if (table === 'customer_accounts') return { whereRaw: () => ({ first: async () => null }) };
+      throw new Error(`unexpected real lookup table ${table}`);
+    });
+    await expect(realAdminCustomers.ensureCustomerAccount(emailLookupTrx, {
+      firstName: 'Sample', lastName: 'Buyer', phone: '+15550199999', email: 'buyer@example.com', matchEmail: true,
+    })).rejects.toMatchObject({ statusCode: 409, code: 'EMAIL_MATCH_CONFIRM', match: expect.objectContaining({ accountId: 'acct-existing-email' }) });
 
     // Concurrent admin/email account match inside ensureCustomerAccount fails closed without inserting.
     const adminCustomers = require('../routes/admin-customers');
@@ -623,6 +673,8 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(procSrc).toContain('if (promotedBuyer.claimLost) return abandonToPeer(\'promoted buyer creation\');');
     expect(procSrc).toContain('projectBuyerContact(promotedBuyer, extracted, phone)');
     expect(procSrc).toContain('phoneReuseStillValidOnLockedRow(lockedLead, { phone: customerPhone, ...sameCallEligibility })');
+    expect(procSrc).toContain("beehiivResult = { skipped: 'promoted_buyer_no_marketing' }");
+    expect(procSrc).toContain('!isMarinTranscriptOnlyCall && !buyerPromotedAsCustomer && !newsletterCandidate');
     expect(procSrc).toContain('email: customerExtracted.email,');
     expect(procSrc).toContain('buyerPromotedAsCustomer ? null : await resolveCallBillingPayer');
     expect(procSrc).toContain('confirmPromotedCallerServiceContactOptin(db,');
