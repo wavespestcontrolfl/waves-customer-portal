@@ -5224,19 +5224,19 @@ const resolveSavePhoneCustomerForVoicemail = (call, vmAlertCustomer) => (
 
 // Extract only caller-spoken text from a voicemail transcript: drop Agent:
 // turns (including continuation lines until a Caller: label) and strip
-// Caller: prefixes and [VOICEMAIL]/[NO SPEECH] markers. Unlabeled
-// transcripts pass through unchanged minus markers.
+// Caller: / numbered Speaker N: prefixes and [VOICEMAIL]/[NO SPEECH] markers.
+// Unlabeled transcripts pass through unchanged minus markers.
 function voicemailCallerSpokenContent(transcript) {
   let inAgentTurn = false;
   const callerLines = [];
-  for (const line of String(transcript || '').split(/\r?\n|\s+(?=(?:Agent|Caller)\s*:)/i)) {
+  for (const line of String(transcript || '').split(/\r?\n|\s+(?=(?:Agent|Caller|Speaker\s*\d+)\s*:)/i)) {
     if (/^\s*Agent\s*:/i.test(line)) { inAgentTurn = true; continue; }
     if (/^\s*Caller\s*:/i.test(line)) {
       inAgentTurn = false;
       callerLines.push(line.replace(/^\s*Caller\s*:\s*/i, ''));
       continue;
     }
-    if (!inAgentTurn) callerLines.push(line);
+    if (!inAgentTurn) callerLines.push(line.replace(/^\s*Speaker\s*\d+\s*:\s*/i, ''));
   }
   return callerLines.join('\n').replace(/\[(?:VOICEMAIL|NO SPEECH)\]/gi, '').trim();
 }
@@ -5268,8 +5268,10 @@ function voicemailCallbackAlertPlan(options = {}) {
   // no lead. The basis is the V2 verdict (callbackAsked: not spam + a callback
   // disposition or a left message), so a solicitor or robocall voicemail still
   // stays bell-free.
+  const rawTranscript = String(transcript || '').trim();
+  const spokenContent = voicemailCallerSpokenContent(rawTranscript);
+  if (rawTranscript && !spokenContent) return null;
   const workable = hasWorkableLeadSignal({ extracted, phone: vmPhone, voicemail: true });
-  const spokenContent = voicemailCallerSpokenContent(transcript);
   if (!workable && !((knownCustomer || callbackAsked) && spokenContent)) return null;
   const name = [capitalizeName(extracted.first_name), capitalizeName(extracted.last_name || '')]
     .filter(Boolean)

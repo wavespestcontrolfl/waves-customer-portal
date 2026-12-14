@@ -236,6 +236,8 @@ describe('voicemailCallbackAlertPlan', () => {
     expect(voicemailCallerSpokenContent('Agent: Waves Pest Control, this is Sam.')).toBe('');
     expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nThis is Sam.')).toBe('');
     expect(voicemailCallerSpokenContent('Agent: Hello?\nCaller: [NO SPEECH]')).toBe('');
+    expect(voicemailCallerSpokenContent('Speaker 1: [NO SPEECH]')).toBe('');
+    expect(voicemailCallerSpokenContent('Speaker 1: [VOICEMAIL]\nSpeaker 2: [NO SPEECH]')).toBe('');
     expect(voicemailCallerSpokenContent('Caller: ')).toBe('');
     expect(voicemailCallerSpokenContent('[VOICEMAIL] [NO SPEECH]')).toBe('');
     expect(voicemailCallerSpokenContent(null)).toBe('');
@@ -243,6 +245,7 @@ describe('voicemailCallbackAlertPlan', () => {
     expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nCaller: Please call me back.')).toBe('Please call me back.');
     expect(voicemailCallerSpokenContent('Agent: Hello. Caller: Please call me back.')).toBe('Please call me back.');
     expect(voicemailCallerSpokenContent('Caller: Hi. Agent: Thanks, bye.')).toBe('Hi.');
+    expect(voicemailCallerSpokenContent('Speaker 1: Please call me back.')).toBe('Please call me back.');
     expect(voicemailCallerSpokenContent('Caller: Hi, call me back')).toBe('Hi, call me back');
     expect(voicemailCallerSpokenContent('hey Sam, call me back')).toBe('hey Sam, call me back');
   });
@@ -264,6 +267,24 @@ describe('voicemailCallbackAlertPlan', () => {
       vmPhone: TEST_PHONE,
       knownCustomer: true,
       transcript: 'Agent: Hello?\nCaller: [NO SPEECH]',
+    })).toBeNull();
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Speaker 1: [NO SPEECH]',
+    })).toBeNull();
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail(),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Waves Pest Control, this is Sam.',
     })).toBeNull();
 
     expect(voicemailCallbackAlertPlan({
