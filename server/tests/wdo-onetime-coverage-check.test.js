@@ -11,7 +11,9 @@ const knexFactory = require('knex');
 const opsDigest = require('../services/ops-digest');
 const notificationService = require('../services/notification-service');
 const paymentConsents = require('../services/payment-method-consents');
-const appointmentCardRequest = require('../services/appointment-card-request');
+const payerService = require('../services/payer');
+const billingPartyGuard = require('../services/call-billing-payer-guard');
+const autopayEligibility = require('../services/autopay-eligibility');
 const disclaimedNumberHolds = require('../services/disclaimed-number-holds');
 const {
   runWdoOneTimeCardCoverageCheck,
@@ -26,6 +28,26 @@ function makeCheckDb(rows = []) {
   const topWhereCalls = [];
   const whereRawCalls = [];
   const topWhereNullCols = [];
+  const whereNotExistsSql = [];
+  const subChain = {
+    select() { return subChain; },
+    from(tbl) { whereNotExistsSql.push(`from:${tbl}`); return subChain; },
+    join(tbl) { whereNotExistsSql.push(`join:${tbl}`); return subChain; },
+    where(...args) {
+      if (typeof args[0] === 'function') args[0](subChain);
+      else whereNotExistsSql.push(`where:${args.join(':')}`);
+      return subChain;
+    },
+    orWhere(...args) {
+      if (typeof args[0] === 'function') args[0](subChain);
+      else whereNotExistsSql.push(`orWhere:${args.join(':')}`);
+      return subChain;
+    },
+    whereRaw(s) { whereNotExistsSql.push(`raw:${s}`); return subChain; },
+    whereNotIn(col) { whereNotExistsSql.push(`notIn:${col}`); return subChain; },
+    whereNotNull(col) { whereNotExistsSql.push(`notNull:${col}`); return subChain; },
+    orWhereNotNull(col) { whereNotExistsSql.push(`orNotNull:${col}`); return subChain; },
+  };
   let depth = 0;
   const chain = {
     join() { return chain; },
@@ -47,7 +69,7 @@ function makeCheckDb(rows = []) {
     whereBetween() { return chain; },
     whereRaw(...args) { whereRawCalls.push(args); return chain; },
     orWhereRaw(...args) { whereRawCalls.push(args); return chain; },
-    whereNotExists() { return chain; },
+    whereNotExists(fn) { if (typeof fn === 'function') fn.call(subChain); return chain; },
     orderBy() { return chain; },
     select() { return chain; },
     limit() { return Promise.resolve(rows); },
@@ -59,6 +81,7 @@ function makeCheckDb(rows = []) {
   dbh._topWhereCalls = topWhereCalls;
   dbh._whereRawCalls = whereRawCalls;
   dbh._topWhereNullCols = topWhereNullCols;
+  dbh._whereNotExistsSql = whereNotExistsSql;
   return dbh;
 }
 
@@ -118,9 +141,32 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     expect(dbh._whereCalls.some((c) => c[0] === 'svc.base_price' && c[1] === '>' && c[2] === 0)).toBe(true);
     // Card-coverage exclusions (like s.card_link_sent_at) must stay inside the priced branch, not top-level (so blank-price WDOs still surface).
     expect(dbh._topWhereNullCols).not.toContain('s.card_link_sent_at');
+    // Unsent pending card requests and cancelled visits must not suppress coverage findings.
+    expect(dbh._whereNotExistsSql).toContain('notNull:r.sent_at');
+    expect(dbh._whereNotExistsSql).toContain('notNull:r2.sent_at');
+    expect(dbh._whereNotExistsSql).toContain('notIn:v2.status');
     const wdoRaw = dbh._whereRawCalls.find((c) => String(c[0]).includes('~* ?') && Array.isArray(c[1]) && c[1][0] === WDO_LABEL_SQL_REGEX);
     expect(wdoRaw).toBeTruthy();
     expect(WDO_LABEL_SQL_REGEX).not.toContain('\\b');
+  });
+
+  test('throws when in-app ops digest gates are disabled and findings exist (surfaces job-health failure without emailing)', async () => {
+    process.env.GATE_OPS_DIGESTS_IN_APP = 'false';
+    process.env.GATE_AGENT_ACTIVITY = 'true';
+    const blankWdo = {
+      id: 'visit-wdo-undelivered',
+      customer_id: 'cust-u',
+      scheduled_date: '2026-12-10',
+      service_type: 'WDO Inspection Service',
+      estimated_price: null,
+      booking_source: 'portal',
+      call_sms_cleared_at: null,
+      customer_phone: '+19415550101',
+    };
+    await expect(runWdoOneTimeCardCoverageCheck(makeCheckDb([blankWdo]), {
+      now: new Date('2026-12-10T13:17:00Z'),
+      apptTimeLookup: async () => new Date('2026-12-10T18:00:00Z'),
+    })).rejects.toThrow(/in-app ops digest disabled/);
   });
 
   test('mixed findings + lookup failure writes companion partial digest without overwriting or retiring the standing alert', async () => {
@@ -190,17 +236,21 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
 
     jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockResolvedValueOnce(null);
     jest.spyOn(disclaimedNumberHolds, 'disclaimedNumberHeld').mockResolvedValueOnce(false);
-    jest.spyOn(appointmentCardRequest, 'resolveExemption').mockResolvedValueOnce({ exempt: true, reason: 'payer_check_uncertain' });
-    const dbPayerErr = makeCheckDb([visit]);
-    dbPayerErr.mockImplementation((table) => (table === 'triage_items as t'
-      ? { join() { return this; }, where() { return this; }, whereIn() { return this; }, first() { return Promise.resolve(null); } }
-      : dbPayerErr._baseChain));
-    const errPayer = await runWdoOneTimeCardCoverageCheck(dbPayerErr, {
+    jest.spyOn(payerService, 'resolveForInvoice').mockResolvedValueOnce({ payerId: null });
+    jest.spyOn(billingPartyGuard, 'checkOpenUnresolvedBillingPartyHold').mockResolvedValueOnce(null);
+    jest.spyOn(autopayEligibility, 'customerOnAutopay').mockRejectedValueOnce(new Error('autopay db down'));
+    const dbAutopayErr = makeCheckDb([visit]);
+    dbAutopayErr.mockImplementation((table) => {
+      if (table === 'triage_items as t') return { join() { return this; }, where() { return this; }, whereIn() { return this; }, first() { return Promise.resolve(null); } };
+      if (table === 'customers') return { where() { return this; }, first() { return Promise.resolve({ id: 'cust-1', autopay_enabled: true }); } };
+      return dbAutopayErr._baseChain;
+    });
+    const errAutopay = await runWdoOneTimeCardCoverageCheck(dbAutopayErr, {
       now: new Date('2026-12-10T13:17:00Z'),
       retire,
       apptTimeLookup: async () => new Date('2026-12-10T18:00:00Z'),
     });
-    expect(errPayer).toEqual({ total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 1, truncated: false, retired: false });
+    expect(errAutopay).toEqual({ total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 1, truncated: false, retired: false });
     expect(retire).not.toHaveBeenCalled();
 
     const overflowRows = Array.from({ length: QUERY_LIMIT + 1 }, (_, i) => ({ ...visit, id: `visit-over-${i}` }));

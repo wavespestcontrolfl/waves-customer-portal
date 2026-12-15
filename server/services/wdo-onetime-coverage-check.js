@@ -38,10 +38,21 @@ function applyPricedCardCoverageFilters(qb, dbh, oneHourAgo) {
         .where((recQb) => recQb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereNotNull('rec.recurring_pattern'));
     })
     .whereNotExists(function ch() { this.select(dbh.raw('1')).from('estimate_card_holds as h').whereRaw('h.scheduled_service_id = s.id'); })
-    .whereNotExists(function hr() { this.select(dbh.raw('1')).from('appointment_card_requests as r').whereRaw('r.scheduled_service_id = s.id'); })
+    .whereNotExists(function hr() {
+      this.select(dbh.raw('1')).from('appointment_card_requests as r').whereRaw('r.scheduled_service_id = s.id')
+        .where((req) => req.whereNotNull('r.sent_at').orWhere('r.status', 'satisfied'));
+    })
     .whereNotExists(function pc() { this.select(dbh.raw('1')).from('scheduled_services as done').whereRaw('done.customer_id = s.customer_id').where('done.status', 'completed'); })
-    .whereNotExists(function hrCust() { this.select(dbh.raw('1')).from('appointment_card_requests as r2').join('scheduled_services as v2', 'r2.scheduled_service_id', 'v2.id').whereRaw('v2.customer_id = s.customer_id'); })
-    .whereNotExists(function hsCust() { this.select(dbh.raw('1')).from('scheduled_services as v3').whereRaw('v3.customer_id = s.customer_id').whereNotNull('v3.card_link_sent_at'); });
+    .whereNotExists(function hrCust() {
+      this.select(dbh.raw('1')).from('appointment_card_requests as r2').join('scheduled_services as v2', 'r2.scheduled_service_id', 'v2.id')
+        .whereRaw('v2.customer_id = s.customer_id').whereNotIn('v2.status', TERMINAL_STATUSES)
+        .where((req) => req.whereNotNull('r2.sent_at').orWhere('r2.status', 'satisfied'));
+    })
+    .whereNotExists(function hsCust() {
+      this.select(dbh.raw('1')).from('scheduled_services as v3')
+        .whereRaw('v3.customer_id = s.customer_id').whereNotIn('v3.status', TERMINAL_STATUSES)
+        .whereNotNull('v3.card_link_sent_at');
+    });
 }
 
 function queryWdoBlankPriceAndCoverageRows(dbh, { now = new Date(), todayEt, horizonEt }) {
@@ -107,6 +118,21 @@ function isCallClearancePending(visit) {
   return requiresClearance && !visit.call_sms_cleared_at;
 }
 
+async function isVisitExemptStrict(dbh, visit) {
+  const resolved = await require('./payer').resolveForInvoice({
+    database: dbh, customerId: String(visit.customer_id), scheduledServiceId: String(visit.id), throwOnError: true,
+  });
+  if (resolved?.payerId) return true;
+  const billingHold = await require('./call-billing-payer-guard')
+    .checkOpenUnresolvedBillingPartyHold(dbh, visit, logger, { throwOnError: true });
+  if (billingHold) return true;
+  const customer = await dbh('customers').where({ id: visit.customer_id }).first();
+  if (customer && await require('./autopay-eligibility').customerOnAutopay(customer, { db: dbh, failClosed: true })) {
+    return true;
+  }
+  return false;
+}
+
 // Tri-state: 'uncovered' | 'covered' | 'error' (errors prevent false retireIfClean).
 async function classifyPricedCoverageVisit(dbh, visit, savedCardCache) {
   if (isCallClearancePending(visit)) return 'covered';
@@ -118,9 +144,7 @@ async function classifyPricedCoverageVisit(dbh, visit, savedCardCache) {
       customerId: visit.customer_id, phone: visit.call_sms_cleared_recipient || visit.customer_phone, throwOnError: true,
     });
     if (held) return 'covered';
-    const ex = await require('./appointment-card-request').resolveExemption({ customerId: visit.customer_id, scheduledServiceId: visit.id });
-    if (ex?.reason === 'payer_check_uncertain') return 'error';
-    return ex?.exempt ? 'covered' : 'uncovered';
+    return (await isVisitExemptStrict(dbh, visit)) ? 'covered' : 'uncovered';
   } catch (err) {
     logger.warn(`[wdo-onetime-coverage] consent/exemption lookup failed for ${visit.id}: ${err.message}`);
     return 'error';
@@ -159,8 +183,7 @@ async function deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors
   const summary = `${blankPrice.length} blank-price WDO/fixed booking(s), ${uncoveredPriced.length} priced cardless one-time booking(s) in the next 48h.${partialNote}`;
   const opsDigest = require('./ops-digest');
   if (!deliver && !opsDigest.inAppEnabled()) {
-    logger.warn(`[wdo-onetime-coverage] in-app ops digest disabled; skipping delivery (${total} finding(s))`);
-    return { total, blankPrice: blankPrice.length, uncoveredPriced: uncoveredPriced.length, lookupErrors, truncated, itemKeys, outcome: 'in_app_disabled' };
+    throw new Error(`${digestKey} in-app ops digest disabled (${total} finding(s) undelivered)`);
   }
   const delivered = await (deliver || opsDigest.deliverOpsDigest)({
     key: digestKey, dedupeKey: digestKey, audience: 'engineering',
