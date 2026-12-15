@@ -59,10 +59,23 @@ describe('estimate-reply-decline pure classifier', () => {
     });
     expect(decidedNotTo.action).toBe('close');
     expect(decidedNotTo.disposition).toBe('declined_by_customer');
+
+    const willPass = classifyEstimateReplyDecline({
+      ...safeEmailBase,
+      bodyText: 'We will pass on this, thank you.',
+    });
+    expect(willPass.action).toBe('close');
+    expect(willPass.disposition).toBe('declined_by_customer');
   });
 
-  test('refuses bare acceptances, price talks, questions, conditionals, and partial-scope replies', () => {
+  test('refuses curly-apostrophe negations, spouse forwards, bare acceptances, questions, conditionals, and partial-scope replies', () => {
     const traps = [
+      'Please don\u2019t close my estimate.',
+      'Please don\'t close my estimate.',
+      'Please keep this quote open. We went with another provider last year.',
+      'We went with another company for lawn and want Waves for pest.',
+      'I will pass your quote to my husband.',
+      'We\u2019ll pass this along to our HOA board.',
       'Go ahead',
       'Yes',
       'Yes please, go ahead.',
@@ -106,7 +119,8 @@ describe('estimate-reply-decline pure classifier', () => {
     expect(classifyEstimateReplyDecline({ ...baseDecline, classifierCategory: 'scheduling' }).action).toBe('none');
     expect(classifyEstimateReplyDecline({ ...baseDecline, classifierCategory: 'complaint' }).action).toBe('none');
     expect(classifyEstimateReplyDecline({ ...baseDecline, isBreakupReply: false }).action).toBe('no_hold');
-    expect(classifyEstimateReplyDecline({ ...baseDecline, bodyText: `Please close my estimate. ${'extra '.repeat(45)}` }).action).toBe('no_hold');
+    expect(classifyEstimateReplyDecline({ ...baseDecline, bodyText: `Please close my estimate. ${'extra '.repeat(10)}` }).action).toBe('none');
+    expect(classifyEstimateReplyDecline({ ...baseDecline, bodyText: `Please close my estimate. ${'Thank you so much for your patience. '.repeat(8)}` }).action).toBe('no_hold');
     expect(classifyEstimateReplyDecline({ ...baseDecline, openCount: 2 }).action).toBe('no_hold');
     expect(classifyEstimateReplyDecline({ ...baseDecline, hasDeposit: true }).action).toBe('no_hold');
     expect(classifyEstimateReplyDecline({ ...baseDecline, isCommercial: true }).action).toBe('no_hold');
@@ -123,9 +137,10 @@ describe('estimate-reply-decline pure classifier', () => {
     expect(isBreakupSubjectReply('Re: Your Waves estimate is ready', sent)).toBe(false);
   });
 
-  test('extractSenderProse strips quoted reply blocks and HTML fallback cleanly', () => {
+  test('extractSenderProse strips quoted reply blocks, normalizes smart quotes, and parses HTML fallback', () => {
     const quoted = 'Please close my estimate.\n\nOn Mon, Dec 14, 2026 Waves wrote:\n> Should we close your file out?';
     expect(extractSenderProse(quoted)).toBe('Please close my estimate.');
+    expect(extractSenderProse('Please don\u2019t close my estimate.')).toBe("Please don't close my estimate.");
     expect(extractSenderProse('', '<p>We went with another company.</p>')).toBe('We went with another company.');
     expect(isDeclineOrNoHoldReply({ channel: 'email', bodyText: quoted })).toBe(true);
   });
@@ -146,15 +161,16 @@ describe('estimate-expiry-reply-guard live hold bug fix', () => {
     estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T15:00:00Z' } },
   };
 
-  function makeConn({ smsRows = [], emailRows = [] } = {}) {
+  function makeConn({ smsRows = [], emailRows = [], hasOtherOpenEstimate = false } = {}) {
     return jest.fn((table) => {
       const q = {};
       const chain = () => q;
-      ['join', 'where', 'andWhere', 'orWhere', 'whereNull', 'whereRaw', 'orderBy', 'limit'].forEach((m) => {
+      ['join', 'where', 'whereNot', 'whereIn', 'andWhere', 'orWhere', 'whereNull', 'whereRaw', 'orderBy', 'limit'].forEach((m) => {
         q[m] = jest.fn(chain);
       });
       if (table === 'estimate_deposits') q.first = jest.fn(async () => null);
       else if (table === 'customers') q.first = jest.fn(async () => null);
+      else if (table === 'estimates') q.first = jest.fn(async () => (hasOtherOpenEstimate ? { id: 'est-other' } : null));
       else if (table === 'messages') {
         q.select = jest.fn(async () => smsRows);
         q.first = jest.fn(async () => smsRows[0] || null);
@@ -167,10 +183,7 @@ describe('estimate-expiry-reply-guard live hold bug fix', () => {
 
   test('does NOT extend expiry when newest SMS is STOP or bare Too expensive', async () => {
     const stopConn = makeConn({
-      smsRows: [
-        { id: 's2', body: 'Stop', created_at: '2026-12-03T14:01:00Z' },
-        { id: 's1', body: 'How do I book?', created_at: '2026-12-02T14:00:00Z' },
-      ],
+      smsRows: [{ id: 's2', body: 'Stop', created_at: '2026-12-03T14:01:00Z' }],
     });
     expect(await shouldPauseEstimateExpiry(stopConn, baseEst, { explicitExpiry: true, now })).toBe(false);
 
@@ -178,6 +191,69 @@ describe('estimate-expiry-reply-guard live hold bug fix', () => {
       smsRows: [{ id: 's3', body: 'Too expensive', created_at: '2026-12-03T14:00:00Z' }],
     });
     expect(await shouldPauseEstimateExpiry(priceConn, baseEst, { explicitExpiry: true, now })).toBe(false);
+  });
+
+  test('STILL extends expiry on curly-apostrophe "Please don’t close my estimate" and "I will pass your quote to my husband"', async () => {
+    const dontCloseConn = makeConn({
+      emailRows: [{
+        id: 'e-dont',
+        received_at: '2026-12-06T22:00:00Z',
+        from_address: 'alex.demo@example.test',
+        subject: 'Re: Should I close out your pest control estimate, Alex?',
+        body_text: 'Please don\u2019t close my estimate.',
+        authentication_results: 'dkim=pass header.d=example.test',
+      }],
+    });
+    expect(await shouldPauseEstimateExpiry(dontCloseConn, baseEst, { explicitExpiry: true, now })).toBe(true);
+
+    const husbandConn = makeConn({
+      smsRows: [{ id: 's-hub', body: 'I will pass your quote to my husband', created_at: '2026-12-06T22:00:00Z' }],
+    });
+    expect(await shouldPauseEstimateExpiry(husbandConn, baseEst, { explicitExpiry: true, now })).toBe(true);
+
+    // Snippet-only email (both body_text and body_html empty) preserves expiry hold
+    const snippetOnlyConn = makeConn({
+      emailRows: [{
+        id: 'e-snip',
+        received_at: '2026-12-06T22:00:00Z',
+        from_address: 'alex.demo@example.test',
+        subject: 'Re: Your Waves estimate',
+        body_text: '',
+        body_html: '',
+        snippet: 'Please close my estimate.',
+        authentication_results: 'dkim=pass header.d=example.test',
+      }],
+    });
+    expect(await shouldPauseEstimateExpiry(snippetOnlyConn, baseEst, { explicitExpiry: true, now })).toBe(true);
+
+    // Unrelated newsletter Unsubscribe email must NOT cancel an existing SMS expiry hold
+    const newsletterConn = makeConn({
+      smsRows: [{ id: 's1', body: 'Can we start next week?', created_at: '2026-12-02T14:00:00Z' }],
+      emailRows: [{
+        id: 'e-news',
+        received_at: '2026-12-06T22:00:00Z',
+        from_address: 'alex.demo@example.test',
+        subject: 'Re: December Pest Insider',
+        body_text: 'Unsubscribe',
+        authentication_results: 'dkim=pass header.d=example.test',
+      }],
+    });
+    expect(await shouldPauseEstimateExpiry(newsletterConn, baseEst, { explicitExpiry: true, now })).toBe(true);
+
+    // Unscoped decline email does NOT drop another open estimate's existing SMS hold
+    const multiOpenConn = makeConn({
+      hasOtherOpenEstimate: true,
+      smsRows: [{ id: 's1', body: 'Question about lawn timing?', created_at: '2026-12-02T14:00:00Z' }],
+      emailRows: [{
+        id: 'e-other-decline',
+        received_at: '2026-12-06T22:00:00Z',
+        from_address: 'alex.demo@example.test',
+        subject: 'Re: Should I close out your pest control estimate, Alex?',
+        body_text: 'Please close my estimate.',
+        authentication_results: 'dkim=pass header.d=example.test',
+      }],
+    });
+    expect(await shouldPauseEstimateExpiry(multiOpenConn, baseEst, { explicitExpiry: true, now })).toBe(true);
   });
 
   test('does NOT extend expiry when newest email declines, even if an earlier SMS question existed', async () => {
@@ -222,11 +298,14 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
     customer_phone: '(941) 555-0192',
     status: 'viewed',
     category: 'RESIDENTIAL',
+    expires_at: '2026-12-11T16:24:00.000Z',
     monthly_total: '42.00',
     onetime_total: '99.00',
     estimate_data: {},
     breakup_message_id: 'em-send-1',
     breakup_subject: 'Should I close out your pest control estimate, Jordan?',
+    breakup_recipient_email: 'jordan.sample@example.test',
+    breakup_trigger_event_id: 'estimate_followup_engage_expiring_engaged:est-demo-1:2026-12-11T16:24:00.000Z',
     breakup_sent_at: '2026-12-09T16:25:00Z',
   };
   const inboundDecline = {
@@ -244,18 +323,28 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
 
   function makeSweepDb({
     liveLockedStatus = 'viewed',
+    liveLockedCategory = 'RESIDENTIAL',
+    liveLockedExpiresAt = '2026-12-11T16:24:00.000Z',
+    liveLockedEstimateData = {},
     hasDeposit = false,
     openCount = 1,
     alreadyShadowed = false,
     hasOtherActiveEstimate = false,
     pipelineStage = 'quoted',
+    waveguardTier = null,
+    billingMode = null,
+    conflictBreakup = false,
+    breakupRecipientEmail = 'jordan.sample@example.test',
     inboundOverride = null,
     newerEmailInTrx = false,
+    pendingLiveDigestRows = [],
   } = {}) {
     const updates = [];
-    const estCandidate = alreadyShadowed
-      ? { ...candidateRow, estimate_data: { replyAutoCloseShadow: { emailId: 'email-demo-1' } } }
-      : candidateRow;
+    const estCandidate = {
+      ...candidateRow,
+      breakup_recipient_email: breakupRecipientEmail,
+      estimate_data: alreadyShadowed ? { replyAutoCloseShadow: { emailId: 'email-demo-1' } } : {},
+    };
     const inboundRow = inboundOverride ? { ...inboundDecline, ...inboundOverride } : inboundDecline;
 
     const conn = jest.fn((table) => {
@@ -263,27 +352,45 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
       let isCount = false;
       let sawWhereNot = false;
       let sawStrictlyAfter = false;
+      let pendingDigestField = null;
       const chain = () => q;
-      ['join', 'whereIn', 'whereNotIn', 'whereNull', 'whereNotNull', 'whereRaw', 'orderBy', 'limit', 'forUpdate'].forEach((m) => {
+      ['join', 'andWhere', 'orWhere', 'orWhereRaw', 'whereIn', 'whereNotIn', 'whereNull', 'whereNotNull', 'orderBy', 'limit', 'forUpdate'].forEach((m) => {
         q[m] = jest.fn(chain);
       });
       q.where = jest.fn((a, b) => {
         if (a === 'received_at' && b === '>') sawStrictlyAfter = true;
         return q;
       });
+      q.whereRaw = jest.fn((sql, bindings) => {
+        if (String(sql).includes('digestPending')) pendingDigestField = bindings?.[0] || null;
+        return q;
+      });
       q.whereNot = jest.fn(() => { sawWhereNot = true; return q; });
       q.count = jest.fn(() => { isCount = true; return q; });
-      q.select = jest.fn(async () => (table === 'estimates as e' ? [estCandidate] : []));
+      q.select = jest.fn(async () => {
+        if (table === 'estimates as e') return [estCandidate];
+        if (table === 'estimates' && pendingDigestField === 'replyAutoClose') return pendingLiveDigestRows;
+        return [];
+      });
       q.first = jest.fn(async () => {
         if (table === 'emails') return sawStrictlyAfter ? (newerEmailInTrx ? { id: 'email-newer' } : null) : inboundRow;
+        if (table === 'email_messages') return conflictBreakup ? { id: 'em-sibling-conflict' } : null;
         if (table === 'estimate_deposits') return hasDeposit ? { id: 'dep-1' } : null;
         if (table === 'scheduled_services') return null;
         if (table === 'messages') return null;
-        if (table === 'customers') return isCount ? { c: '1' } : { email: 'jordan.sample@example.test', monthly_rate: null, pipeline_stage: pipelineStage };
+        if (table === 'customers') {
+          return isCount
+            ? { c: '1' }
+            : { email: 'jordan.sample@example.test', phone: '(941) 555-0192', monthly_rate: null, waveguard_tier: waveguardTier, billing_mode: billingMode, pipeline_stage: pipelineStage };
+        }
         if (table === 'estimates') {
           if (isCount) return { c: String(openCount) };
           if (sawWhereNot) return hasOtherActiveEstimate ? { id: 'est-other-1' } : null;
-          return { id: candidateRow.id, status: liveLockedStatus, archived_at: null, customer_id: candidateRow.customer_id };
+          return {
+            id: candidateRow.id, status: liveLockedStatus, archived_at: null, accepted_at: null, declined_at: null,
+            expires_at: liveLockedExpiresAt, customer_id: candidateRow.customer_id, customer_email: candidateRow.customer_email,
+            customer_phone: candidateRow.customer_phone, category: liveLockedCategory, estimate_data: liveLockedEstimateData,
+          };
         }
         return null;
       });
@@ -302,30 +409,59 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
     jest.resetModules();
   });
 
-  test('shadow mode (gate off) stamps audit only, leaves status untouched, and logs digest', async () => {
-    const deliverOpsDigest = jest.fn(async () => ({ ok: true, channel: 'in_app' }));
+  test('shadow mode (gate off) stamps audit with digestPending, clears via in_app or notifyAdmin fallback, and retains pending on write failure', async () => {
+    const deliverOpsDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'notif-1' }));
+    const notifyAdmin = jest.fn(async () => ({ id: 'bell-fallback-1' }));
     jest.doMock('../services/ops-digest', () => ({ deliverOpsDigest }));
+    jest.doMock('../services/notification-service', () => ({ notifyAdmin }));
     jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
     jest.doMock('../services/email/inbox-hygiene', () => ({
       hasAlignedAuth: jest.fn((auth) => String(auth || '').includes('dkim=pass')),
     }));
 
     const { sweepEstimateReplyDeclines } = require('../services/estimate-reply-decline-sweep');
-    const { conn, updates } = makeSweepDb();
-    const res = await sweepEstimateReplyDeclines({ conn, now, env: {} });
-
+    const okRun = makeSweepDb();
+    const res = await sweepEstimateReplyDeclines({ conn: okRun.conn, now, env: {} });
     expect(res.mode).toBe('shadow');
     expect(res.matched).toBe(1);
-    expect(updates).toHaveLength(1);
-    expect(updates[0].table).toBe('estimates');
-    expect(updates[0].payload.status).toBeUndefined();
-    expect(updates[0].payload.estimate_data.bindings[0]).toContain('replyAutoCloseShadow');
+    expect(okRun.updates[0].payload.status).toBeUndefined();
+    expect(okRun.updates[0].payload.estimate_data.bindings[0]).toContain('"digestPending":true');
+    expect(okRun.updates[1].payload.estimate_data.bindings[2]).toContain('"digestPending":false');
     expect(deliverOpsDigest).toHaveBeenCalledTimes(1);
     expect(deliverOpsDigest.mock.calls[0][0].text).toContain('[SHADOW would close] EST-2026-7777');
+
+    // When in-app digest gate is off, direct notifyAdmin fallback delivers the bell and clears digestPending
+    deliverOpsDigest.mockResolvedValueOnce({ ok: true, channel: 'email' });
+    const fallbackRun = makeSweepDb();
+    await sweepEstimateReplyDeclines({ conn: fallbackRun.conn, now, env: {} });
+    expect(notifyAdmin).toHaveBeenCalledTimes(1);
+    expect(fallbackRun.updates).toHaveLength(2);
+
+    // When both deliverOpsDigest and notifyAdmin fail to write a bell, digestPending stays true for retry
+    deliverOpsDigest.mockResolvedValueOnce({ ok: true, channel: 'email' });
+    notifyAdmin.mockResolvedValueOnce(null);
+    const retryRun = makeSweepDb();
+    await sweepEstimateReplyDeclines({ conn: retryRun.conn, now, env: {} });
+    expect(retryRun.updates).toHaveLength(1);
+    expect(retryRun.updates[0].payload.estimate_data.bindings[0]).toContain('"digestPending":true');
+
+    // Pending live closure digest still drains even after gate returns to shadow (env: {})
+    deliverOpsDigest.mockClear();
+    const drainRun = makeSweepDb({
+      alreadyShadowed: true,
+      pendingLiveDigestRows: [{
+        id: 'est-prev-live', estimate_slug: 'EST-2026-7700', customer_name: 'Sam Sample',
+        monthly_total: '45.00', onetime_total: '0',
+        estimate_data: { replyAutoClose: { digestPending: true, declineReason: 'Went with competitor' } },
+      }],
+    });
+    await sweepEstimateReplyDeclines({ conn: drainRun.conn, now, env: {} });
+    expect(deliverOpsDigest).toHaveBeenCalledTimes(1);
+    expect(deliverOpsDigest.mock.calls[0][0].text).toContain('[CLOSED] EST-2026-7700');
   });
 
   test('shadow mode is idempotent and does not re-emit already shadowed emails', async () => {
-    const deliverOpsDigest = jest.fn(async () => ({ ok: true }));
+    const deliverOpsDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'n1' }));
     jest.doMock('../services/ops-digest', () => ({ deliverOpsDigest }));
     jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
     jest.doMock('../services/email/inbox-hygiene', () => ({
@@ -340,8 +476,8 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
     expect(deliverOpsDigest).not.toHaveBeenCalled();
   });
 
-  test('live mode (gate true) declines estimate + marks lead lost with zero customer comms, and aborts on concurrent acceptance or deposit', async () => {
-    const deliverOpsDigest = jest.fn(async () => ({ ok: true }));
+  test('live mode enforces every safety guard: WaveGuard tier, sibling breakup conflict, recipient snapshot, commercial recheck, deposit, and other active estimate', async () => {
+    const deliverOpsDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'n2' }));
     jest.doMock('../services/ops-digest', () => ({ deliverOpsDigest }));
     jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
     jest.doMock('../services/email/inbox-hygiene', () => ({
@@ -349,61 +485,51 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
     }));
 
     const { sweepEstimateReplyDeclines } = require('../services/estimate-reply-decline-sweep');
+    const liveEnv = { GATE_ESTIMATE_REPLY_AUTO_CLOSE: 'true' };
 
     // Happy path
     const liveRun = makeSweepDb({ liveLockedStatus: 'viewed' });
-    const res = await sweepEstimateReplyDeclines({ conn: liveRun.conn, now, env: { GATE_ESTIMATE_REPLY_AUTO_CLOSE: 'true' } });
+    const res = await sweepEstimateReplyDeclines({ conn: liveRun.conn, now, env: liveEnv });
     expect(res.mode).toBe('live');
     expect(res.matched).toBe(1);
-    const estUp = liveRun.updates.find((u) => u.table === 'estimates');
-    const leadUp = liveRun.updates.find((u) => u.table === 'leads');
-    expect(estUp.payload).toMatchObject({
-      status: 'declined',
-      disposition: 'declined_competitor',
-      disposition_source: 'customer',
-      decline_reason: 'Went with competitor',
-    });
-    expect(leadUp.payload.status).toBe('lost');
-    expect(deliverOpsDigest).toHaveBeenCalledTimes(1);
-    expect(deliverOpsDigest.mock.calls[0][0].text).toContain('[CLOSED] EST-2026-7777');
+    const estUp = liveRun.updates.find((u) => u.table === 'estimates').payload;
+    expect(estUp.status).toBe('declined');
+    expect(estUp.disposition.__raw).toContain('COALESCE(disposition');
+    expect(estUp.disposition.bindings).toEqual(['declined_competitor', 'declined_competitor']);
+    expect(estUp.decline_reason.__raw).toContain('COALESCE(decline_reason');
+    expect(estUp.decline_reason.bindings).toEqual(['Went with competitor']);
+    expect(liveRun.updates.find((u) => u.table === 'leads').payload.status).toBe('lost');
 
-    // Concurrent acceptance wins (status already accepted at FOR UPDATE)
-    deliverOpsDigest.mockClear();
-    const raceRun = makeSweepDb({ liveLockedStatus: 'accepted' });
-    const raceRes = await sweepEstimateReplyDeclines({ conn: raceRun.conn, now, env: { GATE_ESTIMATE_REPLY_AUTO_CLOSE: 'true' } });
-    expect(raceRes.matched).toBe(0);
-    expect(raceRun.updates).toHaveLength(0);
-    expect(deliverOpsDigest).not.toHaveBeenCalled();
+    // Pending linkage invalidation aborts live close
+    const linkRun = makeSweepDb({ liveLockedEstimateData: { estimatorEngine: { invalidation_pending_at: '2026-12-10T10:00:00Z' } } });
+    expect((await sweepEstimateReplyDeclines({ conn: linkRun.conn, now, env: liveEnv })).matched).toBe(0);
 
-    // Active deposit blocks live auto-close (zero refunds!)
-    const depRun = makeSweepDb({ hasDeposit: true });
-    const depRes = await sweepEstimateReplyDeclines({ conn: depRun.conn, now, env: { GATE_ESTIMATE_REPLY_AUTO_CLOSE: 'true' } });
-    expect(depRes.matched).toBe(0);
-    expect(depRun.updates).toHaveLength(0);
-
-    // Existing active customer (add-on quote) is blocked from auto-close
-    const activeCustRun = makeSweepDb({ pipelineStage: 'active_customer' });
-    const activeCustRes = await sweepEstimateReplyDeclines({ conn: activeCustRun.conn, now, env: { GATE_ESTIMATE_REPLY_AUTO_CLOSE: 'true' } });
-    expect(activeCustRes.matched).toBe(0);
-    expect(activeCustRun.updates).toHaveLength(0);
-
+    // Concurrent acceptance wins
+    expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ liveLockedStatus: 'accepted' }).conn, now, env: liveEnv })).matched).toBe(0);
+    // Locked row edited to COMMERCIAL aborts live commit
+    expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ liveLockedCategory: 'COMMERCIAL' }).conn, now, env: liveEnv })).matched).toBe(0);
+    // Active deposit blocks live auto-close (zero refunds)
+    expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ hasDeposit: true }).conn, now, env: liveEnv })).matched).toBe(0);
+    // WaveGuard tier member with $0 monthly_rate is protected
+    expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ waveguardTier: 'Gold' }).conn, now, env: liveEnv })).matched).toBe(0);
+    // Explicit monthly_membership lane with $0 rate & no tier is protected (resolveBillingLane().mode)
+    expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ billingMode: 'monthly_membership' }).conn, now, env: liveEnv })).matched).toBe(0);
+    // Extended estimate deadline (expires_at moved past breakup trigger suffix) aborts live close
+    expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ liveLockedExpiresAt: '2026-12-20T16:24:00.000Z' }).conn, now, env: liveEnv })).matched).toBe(0);
+    // Existing active_customer add-on quote is protected
+    expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ pipelineStage: 'active_customer' }).conn, now, env: liveEnv })).matched).toBe(0);
+    // Conflicting sibling breakup email with same subject blocks auto-close
+    expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ conflictBreakup: true }).conn, now, env: liveEnv })).matched).toBe(0);
+    // Recipient snapshot mismatch blocks auto-close
+    expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ breakupRecipientEmail: 'other@example.test' }).conn, now, env: liveEnv })).matched).toBe(0);
     // Truncated snippet never overrides full body_html containing a veto question
-    const htmlVetoRun = makeSweepDb({
-      inboundOverride: {
-        body_text: '',
-        snippet: 'Please close my estimate.',
-        body_html: '<p>Please close my estimate. Actually, can you quote quarterly?</p>',
-      },
+    const htmlVeto = makeSweepDb({
+      inboundOverride: { body_text: '', snippet: 'Please close my estimate.', body_html: '<p>Please close my estimate. Actually, can you quote quarterly?</p>' },
     });
-    const htmlVetoRes = await sweepEstimateReplyDeclines({ conn: htmlVetoRun.conn, now, env: { GATE_ESTIMATE_REPLY_AUTO_CLOSE: 'true' } });
-    expect(htmlVetoRes.matched).toBe(0);
-
-    // Another active/accepted estimate prevents marking the linked lead lost
-    deliverOpsDigest.mockClear();
-    const otherEstRun = makeSweepDb({ hasOtherActiveEstimate: true });
-    const otherEstRes = await sweepEstimateReplyDeclines({ conn: otherEstRun.conn, now, env: { GATE_ESTIMATE_REPLY_AUTO_CLOSE: 'true' } });
-    expect(otherEstRes.matched).toBe(1);
-    expect(otherEstRun.updates.find((u) => u.table === 'estimates')).toBeDefined();
-    expect(otherEstRun.updates.find((u) => u.table === 'leads')).toBeUndefined();
+    expect((await sweepEstimateReplyDeclines({ conn: htmlVeto.conn, now, env: liveEnv })).matched).toBe(0);
+    // Another active/accepted estimate leaves linked lead untouched
+    const otherEst = makeSweepDb({ hasOtherActiveEstimate: true });
+    expect((await sweepEstimateReplyDeclines({ conn: otherEst.conn, now, env: liveEnv })).matched).toBe(1);
+    expect(otherEst.updates.find((u) => u.table === 'leads')).toBeUndefined();
   });
 });

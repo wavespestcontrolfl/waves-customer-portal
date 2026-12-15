@@ -102,35 +102,79 @@ function canExtendExplicitExpiry(est, now) {
   return extended !== null && extended.getTime() > now.getTime();
 }
 
+function applyCustomerSmsMatch(qb, customerId, phones) {
+  const list = Array.isArray(phones) ? phones : [phones];
+  const infos = list.map((p) => phoneMatchInfo(p));
+  const forms = [...new Set(infos.flatMap((i) => i.forms))];
+  const nanpTens = [...new Set(infos.map((i) => i.nanpTen).filter(Boolean))];
+  const intlList = [...new Set(infos.map((i) => i.intlDigits).filter(Boolean))];
+  if (!customerId && !forms.length) return false;
+  qb.andWhere(function () {
+    if (customerId) this.where('conversations.customer_id', customerId);
+    for (const phone of forms) this.orWhere('conversations.contact_phone', phone);
+    for (const nanpTen of nanpTens) {
+      this.orWhereRaw(
+        "(COALESCE(conversations.contact_phone, '') NOT LIKE '+%' OR conversations.contact_phone LIKE '+1%') "
+          + "AND regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') IN (?, ?)",
+        [nanpTen, `1${nanpTen}`],
+      );
+    }
+    for (const intlDigits of intlList) {
+      this.orWhereRaw("regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') = ?", [intlDigits]);
+    }
+  });
+  return true;
+}
+
+async function customerHasOtherOpenEstimate(conn, est) {
+  if (!est?.customer_id || !est?.id) return false;
+  const q = conn('estimates');
+  if (!q || typeof q.whereNot !== 'function' || typeof q.first !== 'function') return false;
+  const other = await q.where({ customer_id: est.customer_id }).whereNot({ id: est.id })
+    .whereNull('archived_at').whereIn('status', ['sent', 'viewed']).first('id');
+  return Boolean(other);
+}
+
+const ESTIMATE_SUBJECT_RE = /\b(?:estimate|quote)\b/i;
+
+function smsCandidatePage(conn, est, cutoff, cursor) {
+  const q = conn('messages').join('conversations', 'messages.conversation_id', 'conversations.id')
+    .where('messages.direction', 'inbound').where('messages.channel', 'sms')
+    .where((sub) => { sub.whereNull('messages.message_type').orWhere('messages.message_type', 'not like', 'job\\_%'); })
+    .where('messages.created_at', '>=', cutoff);
+  if (!applyCustomerSmsMatch(q, est.customer_id, est.customer_phone)) return null;
+  if (cursor) q.whereRaw('(messages.created_at, messages.id) < (?, ?)', [cursor.createdAt, cursor.id]);
+  return q.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc');
+}
+
+async function fetchSmsPageRows(ordered) {
+  if (typeof ordered.select === 'function') return ordered.limit(20).select('messages.id', 'messages.body', 'messages.created_at');
+  const first = await ordered.first('messages.id', 'messages.body', 'messages.created_at');
+  return first ? [first] : [];
+}
+
+function nextSmsCursor(ordered, rows) {
+  if (typeof ordered.select !== 'function' || rows.length < 20) return null;
+  const last = rows[rows.length - 1];
+  return last?.id && last?.created_at ? { createdAt: last.created_at, id: last.id } : null;
+}
+
 async function latestInboundSmsReply(conn, est, cutoff) {
-  const { forms, nanpTen, intlDigits } = phoneMatchInfo(est.customer_phone);
-  if (!est.customer_id && !forms.length) return null;
-  const query = conn('messages')
-    .join('conversations', 'messages.conversation_id', 'conversations.id')
-    .where('messages.direction', 'inbound')
-    .where('messages.channel', 'sms')
-    .where((q) => { q.whereNull('messages.message_type').orWhere('messages.message_type', 'not like', 'job\\_%'); })
-    .where('messages.created_at', '>=', cutoff)
-    .andWhere(function () {
-      if (est.customer_id) this.where('conversations.customer_id', est.customer_id);
-      for (const phone of forms) this.orWhere('conversations.contact_phone', phone);
-      if (nanpTen) {
-        this.orWhereRaw(
-          "(COALESCE(conversations.contact_phone, '') NOT LIKE '+%' OR conversations.contact_phone LIKE '+1%') "
-            + "AND regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') IN (?, ?)",
-          [nanpTen, `1${nanpTen}`],
-        );
-      } else if (intlDigits) {
-        this.orWhereRaw("regexp_replace(COALESCE(conversations.contact_phone, ''), '[^0-9]', '', 'g') = ?", [intlDigits]);
-      }
-    })
-    .orderBy('messages.created_at', 'desc')
-    .orderBy('messages.id', 'desc')
-    .first('messages.id', 'messages.body', 'messages.created_at');
-  const latest = await query;
-  if (!latest) return null;
-  const active = !(latest.body && isDeclineOrNoHoldReply({ channel: 'sms', bodyText: latest.body }));
-  return { at: validMs(latest.created_at) ?? 0, active };
+  let cursor = null;
+  let otherOpen = null;
+  for (;;) {
+    const ordered = smsCandidatePage(conn, est, cutoff, cursor);
+    if (!ordered) return null;
+    const rows = await fetchSmsPageRows(ordered);
+    if (!rows.length) return null;
+    for (const row of rows) {
+      if (!(row?.body && isDeclineOrNoHoldReply({ channel: 'sms', bodyText: row.body }))) return { at: validMs(row.created_at) ?? 0, active: true };
+      if (otherOpen === null) otherOpen = await customerHasOtherOpenEstimate(conn, est);
+      if (!otherOpen) return { at: validMs(row.created_at) ?? 0, active: false };
+    }
+    cursor = nextSmsCursor(ordered, rows);
+    if (!cursor) return null;
+  }
 }
 
 async function expectedEmails(conn, est) {
@@ -193,12 +237,11 @@ function buildEmailCandidatePage(conn, { cutoff, addresses, slug, cursor }) {
 }
 
 function emailReplyResult(row) {
+  const hasFullBody = Boolean(String(row.body_text || '').trim() || String(row.body_html || '').trim());
+  if (!hasFullBody) return { at: validMs(row.received_at) ?? 0, active: true };
   const isNoHold = isDeclineOrNoHoldReply({
-    channel: 'email',
-    bodyText: row.body_text || (!row.body_html ? (row.snippet || '') : ''),
-    bodyHtml: row.body_html || '',
-    subject: row.subject || '',
-    classifierCategory: row.classification || null,
+    channel: 'email', bodyText: row.body_text || '', bodyHtml: row.body_html || '',
+    subject: row.subject || '', classifierCategory: row.classification || null,
   });
   return { at: validMs(row.received_at) ?? 0, active: !isNoHold };
 }
@@ -216,10 +259,16 @@ async function latestInboundEmailReply(conn, est, cutoff) {
   if (!addresses.length) return null;
 
   let cursor = null;
+  let otherOpen = null;
   for (;;) {
     const rows = (await buildEmailCandidatePage(conn, { cutoff, addresses, slug, cursor })) || [];
     for (const row of rows) {
-      if (await qualifiesEmailReply(conn, row, addresses, slug)) return emailReplyResult(row);
+      if (!(await qualifiesEmailReply(conn, row, addresses, slug))) continue;
+      const res = emailReplyResult(row);
+      if (res.active || subjectMentionsSlug(row.subject, slug)) return res;
+      if (!ESTIMATE_SUBJECT_RE.test(String(row.subject || ''))) continue;
+      if (otherOpen === null) otherOpen = await customerHasOtherOpenEstimate(conn, est);
+      if (!otherOpen) return res;
     }
     cursor = nextEmailCursor(rows);
     if (!cursor) return null;
@@ -278,6 +327,7 @@ module.exports = {
   subjectMentionsSlug,
   canExtendExplicitExpiry,
   hasBindingOfferDeadline,
+  applyCustomerSmsMatch,
   estimateHasInboundReply,
   evaluateReplyExpiryPause,
   shouldPauseEstimateExpiry,
