@@ -63,8 +63,21 @@ import SaveCardConsent from './SaveCardConsent';
 import WalletCardSaveButton, { bindPaymentTabChange } from './WalletCardSaveButton';
 import { annualPrepayRenewalLine } from '../../lib/annualPrepayRenewal';
 import Icon from '../Icon';
+import { useBiometricLock } from '../BiometricGate';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
+
+const MAX_AUTOPAY_PAUSE_DAYS = 60;
+
+function pauseUntilValidationError(until) {
+  if (!until) return 'Pick a date';
+  const now = new Date();
+  if (until <= etDateString(now)) return 'Date must be in the future';
+  if (until > etDateString(addETDays(now, MAX_AUTOPAY_PAUSE_DAYS))) {
+    return `Auto Pay can be paused for up to ${MAX_AUTOPAY_PAUSE_DAYS} days.`;
+  }
+  return '';
+}
 
 // Bank rows arrive under BOTH aliases — the server guards handle 'ach'
 // and 'us_bank_account' equally (Codex #2706 r6), and the portal UI must
@@ -222,6 +235,59 @@ function isAutopaySaveBlocked(saving, stripeReady, walletCtx) {
   return saving || !stripeReady || (walletCtx.enabled && !walletCtx.agreed);
 }
 
+function useResetOnBiometricLock(active, onReset) {
+  const locked = useBiometricLock();
+  const resetRef = useRef(onReset);
+  resetRef.current = onReset;
+  useEffect(() => {
+    if (locked && active) resetRef.current();
+  }, [locked, active]);
+}
+
+async function initializeAutopayCardElement({
+  seq, addCardSeqRef, addCardTimerRef, mountRef, stripeRef, elementsRef,
+  paymentElementRef, setAchOffered, setAddMethodType, setWalletCtx,
+  setStripeReady, setErr, setAddingCard,
+}) {
+  try {
+    // card_or_bank is a REQUEST — the server downgrades to card-only
+    // while GATE_PORTAL_ACH_AUTOPAY is off; the echoed paymentMethodTypes
+    // decides the bank affordances.
+    const setupData = await api.createSetupIntent('card_or_bank');
+    if (seq !== addCardSeqRef.current) return;
+    const bankOffered = (setupData.paymentMethodTypes || []).includes('us_bank_account');
+    setAchOffered(bankOffered);
+    // Bank first (owner 2026-11-01): the Payment Element lists the bank tab
+    // first, so the authorization shown at mount must be the bank (ACH) one
+    // — never rely on Stripe firing a 'change' event at mount.
+    setAddMethodType(bankOffered ? 'us_bank_account' : 'card');
+    const stripe = await getStripe(setupData.publishableKey);
+    if (seq !== addCardSeqRef.current) return;
+    stripeRef.current = stripe;
+    const elements = stripe.elements({ clientSecret: setupData.clientSecret, appearance: { theme: 'stripe' } });
+    elementsRef.current = elements;
+    setWalletCtx({ enabled: Boolean(setupData.walletCardSave), stripe, elements, agreed: false });
+    addCardTimerRef.current = setTimeout(() => {
+      addCardTimerRef.current = null;
+      if (seq !== addCardSeqRef.current || !mountRef.current) return;
+      const pe = elements.create('payment', {
+        layout: { type: 'tabs' },
+        paymentMethodOrder: ['us_bank_account', 'card', 'apple_pay', 'google_pay'],
+      });
+      pe.mount(mountRef.current);
+      paymentElementRef.current = pe;
+      pe.on('ready', () => { if (seq === addCardSeqRef.current) setStripeReady(true); });
+      // Consent copy follows the selected tab — the box the customer
+      // sees must be the text that gets snapshotted.
+      bindPaymentTabChange(pe, bankOffered ? 'us_bank_account' : 'card', setAddMethodType, () => setWalletCtx((p) => (p.agreed ? { ...p, agreed: false } : p)));
+    }, 100);
+  } catch (e) {
+    if (seq !== addCardSeqRef.current) return;
+    setErr(e.message || 'Failed to initialize payment form');
+    setAddingCard(false);
+  }
+}
+
 export default function AutopayCard({
   onStateChange, openRequest = null, onOpenRequestHandled, embedded = false, customer,
 }) {
@@ -256,6 +322,8 @@ export default function AutopayCard({
   const paymentElementRef = useRef(null);
   const mountRef = useRef(null);
   const processedReturnRef = useRef(false);
+  const addCardSeqRef = useRef(0);
+  const addCardTimerRef = useRef(null);
 
   // Monotonic sequence: the setup-return effect's load() races the mount
   // load() — a slow pre-save response resolving last would repaint the card
@@ -321,6 +389,19 @@ export default function AutopayCard({
       })
       .finally(() => setSaving(false));
   }, []);
+
+  const resetAddCard = () => {
+    addCardSeqRef.current += 1;
+    if (addCardTimerRef.current) { clearTimeout(addCardTimerRef.current); addCardTimerRef.current = null; }
+    if (paymentElementRef.current) { try { paymentElementRef.current.unmount(); } catch { /* already unmounted */ } }
+    paymentElementRef.current = null;
+    elementsRef.current = null;
+    stripeRef.current = null;
+    setWalletCtx({ enabled: false, stripe: null, elements: null, agreed: false });
+    setAddingCard(false);
+    setStripeReady(false);
+  };
+  useResetOnBiometricLock(addingCard, resetAddCard);
 
   const retryLoad = () => {
     setLoading(true);
@@ -444,13 +525,11 @@ export default function AutopayCard({
   };
 
   const submitPause = async () => {
-    if (!pauseUntil) { setErr('Pick a date'); return; }
+    const errMsg = pauseUntilValidationError(pauseUntil);
+    if (errMsg) { setErr(errMsg); return; }
     setSaving(true); setErr('');
-    try {
-      await api.pauseAutopay(pauseUntil, pauseReason || null);
-      await load();
-      setModal(null); setPauseUntil(''); setPauseReason('');
-    } catch (e) { setErr(e.message || 'Pause failed'); }
+    try { await api.pauseAutopay(pauseUntil, pauseReason || null); await load(); setModal(null); setPauseUntil(''); setPauseReason(''); }
+    catch (e) { setErr(e.message || 'Pause failed'); }
     setSaving(false);
   };
 
@@ -460,55 +539,19 @@ export default function AutopayCard({
     setSaving(false);
   };
 
-  const resetAddCard = () => {
-    paymentElementRef.current = null;
-    elementsRef.current = null;
-    stripeRef.current = null;
-    setWalletCtx({ enabled: false, stripe: null, elements: null, agreed: false });
-    setAddingCard(false);
-    setStripeReady(false);
-  };
-
-  const startAddCard = async () => {
+  const startAddCard = () => {
+    const seq = ++addCardSeqRef.current;
+    if (addCardTimerRef.current) { clearTimeout(addCardTimerRef.current); addCardTimerRef.current = null; }
     setErr('');
     setAddingCard(true);
     setStripeReady(false);
     setAddMethodType('card');
     setBankPending(false);
-    try {
-      // card_or_bank is a REQUEST — the server downgrades to card-only
-      // while GATE_PORTAL_ACH_AUTOPAY is off; the echoed paymentMethodTypes
-      // decides the bank affordances.
-      const setupData = await api.createSetupIntent('card_or_bank');
-      const bankOffered = (setupData.paymentMethodTypes || []).includes('us_bank_account');
-      setAchOffered(bankOffered);
-      // Bank first (owner 2026-11-01): the Payment Element lists the bank tab
-      // first, so the authorization shown at mount must be the bank (ACH) one
-      // — never rely on Stripe firing a 'change' event at mount.
-      setAddMethodType(bankOffered ? 'us_bank_account' : 'card');
-      const stripe = await getStripe(setupData.publishableKey);
-      stripeRef.current = stripe;
-      const elements = stripe.elements({ clientSecret: setupData.clientSecret, appearance: { theme: 'stripe' } });
-      elementsRef.current = elements;
-      setWalletCtx({ enabled: Boolean(setupData.walletCardSave), stripe, elements, agreed: false });
-      setTimeout(() => {
-        if (mountRef.current) {
-          const pe = elements.create('payment', {
-            layout: { type: 'tabs' },
-            paymentMethodOrder: ['us_bank_account', 'card', 'apple_pay', 'google_pay'],
-          });
-          pe.mount(mountRef.current);
-          paymentElementRef.current = pe;
-          pe.on('ready', () => setStripeReady(true));
-          // Consent copy follows the selected tab — the box the customer
-          // sees must be the text that gets snapshotted.
-          bindPaymentTabChange(pe, bankOffered ? 'us_bank_account' : 'card', setAddMethodType, () => setWalletCtx((p) => (p.agreed ? { ...p, agreed: false } : p)));
-        }
-      }, 100);
-    } catch (e) {
-      setErr(e.message || 'Failed to initialize payment form');
-      setAddingCard(false);
-    }
+    return initializeAutopayCardElement({
+      seq, addCardSeqRef, addCardTimerRef, mountRef, stripeRef, elementsRef,
+      paymentElementRef, setAchOffered, setAddMethodType, setWalletCtx,
+      setStripeReady, setErr, setAddingCard,
+    });
   };
 
   const finishSavedSetupIntent = (setupIntent) => persistAutopaySetupIntent({
@@ -690,8 +733,9 @@ export default function AutopayCard({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <label htmlFor="autopay-pause-until" style={{ fontSize: 14, color: PORTAL_BILLING.body, fontWeight: 600 }}>Pause until</label>
               <input id="autopay-pause-until" type="date" value={pauseUntil} onChange={(e) => setPauseUntil(e.target.value)}
-                min={etDateString(addETDays(new Date(), 1))}
+                min={etDateString(addETDays(new Date(), 1))} max={etDateString(addETDays(new Date(), MAX_AUTOPAY_PAUSE_DAYS))}
                 style={{ padding: 10, fontSize: 16, border: `1px solid ${PORTAL_BILLING.borderStrong}`, borderRadius: 8 }} />
+              <div style={{ fontSize: 14, color: PORTAL_BILLING.muted }}>Up to 60 days</div>
               <label htmlFor="autopay-pause-reason" style={{ fontSize: 14, color: PORTAL_BILLING.body, fontWeight: 600 }}>Reason (optional)</label>
               <textarea id="autopay-pause-reason" value={pauseReason} onChange={(e) => setPauseReason(e.target.value)} rows={2}
                 placeholder="e.g. Out of town for the month"
@@ -837,14 +881,17 @@ export default function AutopayCard({
 // hid the result while the save went on (UI audit 2026-11-02, UI-06).
 // Escape is still captured, so it cannot reach a handler behind the dialog.
 function Modal({ title, children, onClose, dismissible = true }) {
+  const biometricLocked = useBiometricLock();
   const close = dismissible ? onClose : () => {};
-  // Mounted only while open, so lock unconditionally — the page behind the
-  // scrim shouldn't scroll on iOS while the dialog is up.
-  useLockBodyScroll(true);
+  // Mounted only while open, so lock unconditionally except while Face ID lock
+  // covers the screen — portals mount under document.body, outside the lock's
+  // inert container.
+  useLockBodyScroll(!biometricLocked);
   // Dialog contract for keyboard/AT users: focus is trapped, Escape closes,
   // and the overlay announces as a modal — click-the-scrim alone left
   // keyboard users stranded behind an unlabeled layer.
-  const dialogRef = useModalFocus(true, close);
+  const dialogRef = useModalFocus(!biometricLocked, close);
+  if (biometricLocked || typeof document === 'undefined') return null;
   // Portaled to <body>: under glass the host card carries backdrop-filter
   // (and a hover transform), which turns it into the containing block for
   // position:fixed children — the scrim would cover only the card.

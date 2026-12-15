@@ -472,14 +472,15 @@ async function enrichScheduledWithTechStatus(tracker, service, customer) {
 }
 
 // =========================================================================
-// GET /api/tracking/maps-key — public Google Maps key for the live
-// en-route map. Safe to expose in-browser: Google Maps JS API keys are
-// restricted at the Cloud Console by HTTP referrer, not treated as
-// secret. Separate endpoint so we don't pepper every tracker response
-// with it when the customer isn't in the en_route state.
+// GET /api/tracking/maps-key — public Google Maps browser key for the live
+// en-route map. Only serves an HTTP-referrer-restricted browser key
+// (GOOGLE_MAPS_BROWSER_KEY or VITE_GOOGLE_MAPS_API_KEY) — never falls back
+// to unrestricted server keys (GOOGLE_MAPS_API_KEY / GOOGLE_API_KEY).
+// Separate endpoint so we don't pepper every tracker response with it when
+// the customer isn't in the en_route state.
 // =========================================================================
 router.get('/maps-key', (req, res) => {
-  const key = process.env.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_API_KEY || '';
+  const key = process.env.GOOGLE_MAPS_BROWSER_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || '';
   res.json({ key });
 });
 
