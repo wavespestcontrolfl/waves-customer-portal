@@ -7,8 +7,8 @@ import { TraceSection } from './FastCompleteReport';
 
 afterEach(cleanup);
 
-function OneTapTraceHarness({ trace, onTrace }) {
-  const outlineReuse = useOutlineReuseSkip(trace);
+function OneTapTraceHarness({ trace, onTrace, service = null }) {
+  const outlineReuse = useOutlineReuseSkip(trace, true, service);
   return (
     <div>
       <span data-testid="skip-payload">{JSON.stringify(outlineReuse.field())}</span>
@@ -93,5 +93,48 @@ describe('OptionalOutlineReuseBanner', () => {
       />,
     );
     expect(screen.getByTestId('tracer-modes').textContent).toBe('true|true');
+
+    // Removing the saved trace without an active reuse offer clears stickyFamily back to default
+    rerender(
+      <OneTapTraceHarness
+        trace={{ enabled: true, zone: null, reusableOutline: null }}
+        onTrace={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('tracer-modes').textContent).toBe('false|false');
+  });
+
+  it('does not trap tracer mode from an existing non-reuse zone when no reuse offer is present', () => {
+    render(
+      <OneTapTraceHarness
+        trace={{ enabled: true, zone: { id: 'z-existing', capture_mode: 'yard' }, reusableOutline: null }}
+        onTrace={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('tracer-modes').textContent).toBe('false|false');
+  });
+
+  it('preserves skipOutlineReuse across Undo restore and binds sourceId/sourceUpdatedAt when un-skipped', () => {
+    const offer = {
+      available: true,
+      family: 'pest',
+      linearFt: 245,
+      sourceId: 'tz-1',
+      sourceUpdatedAt: '2026-10-01T14:22:33.000Z',
+    };
+    render(
+      <OneTapTraceHarness
+        trace={{ enabled: true, zone: null, reusableOutline: offer }}
+        service={{ id: 'svc-1', restoredFromUndo: { skipOutlineReuse: true } }}
+        onTrace={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Skipped for this visit \(optional\)/)).toBeTruthy();
+    expect(screen.getByTestId('skip-payload').textContent).toBe('{"skipOutlineReuse":true}');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use outline' }));
+    expect(screen.getByTestId('skip-payload').textContent).toBe(
+      '{"allowOutlineReuse":true,"reusableOutlineSourceId":"tz-1","reusableOutlineUpdatedAt":"2026-10-01T14:22:33.000Z"}',
+    );
   });
 });

@@ -7,24 +7,57 @@ const BANNER_STYLE = {
   border: '1px solid #e5e5e5', background: '#fafafa', fontSize: 14, color: '#111111',
 };
 
-const familyFromTrace = (trace) => trace?.reusableOutline?.family
-  || (trace?.zone?.capture_mode === 'yard' ? 'mosquito' : (['lawn', 'lawn_highlight'].includes(trace?.zone?.capture_mode) ? 'lawn' : null));
+function buildAllowPayload(reusableOutline) {
+  return {
+    allowOutlineReuse: true,
+    ...(reusableOutline.sourceId != null ? { reusableOutlineSourceId: reusableOutline.sourceId } : {}),
+    ...(reusableOutline.sourceUpdatedAt != null ? { reusableOutlineUpdatedAt: reusableOutline.sourceUpdatedAt } : {}),
+  };
+}
 
-export function useOutlineReuseSkip(trace = null, available = true) {
-  const [skipped, setSkipped] = useState(false);
+export function useOutlineReuseSkip(trace, available, service) {
+  const serviceId = service ? service.id : null;
+  const restoredSkipped = Boolean(service?.restoredFromUndo?.skipOutlineReuse);
+  const [skipped, setSkipped] = useState(() => restoredSkipped);
   const [stickyFamily, setStickyFamily] = useState(null);
-  const detectedFamily = familyFromTrace(trace);
-  useEffect(() => { if (detectedFamily && detectedFamily !== stickyFamily) setStickyFamily(detectedFamily); }, [detectedFamily, stickyFamily]);
+  const hasZone = Boolean(trace && trace.zone);
+  const offer = trace ? (trace.reusableOutline || null) : null;
+  const offeredFamily = offer ? offer.family : null;
+
+  useEffect(() => {
+    setSkipped(restoredSkipped);
+  }, [serviceId, restoredSkipped]);
+
+  useEffect(() => {
+    setStickyFamily(offeredFamily);
+  }, [serviceId]);
+
+  useEffect(() => {
+    if (offeredFamily) setStickyFamily(offeredFamily);
+    else if (!hasZone) setStickyFamily(null);
+  }, [offeredFamily, hasZone]);
+
   const toggle = useCallback(() => setSkipped((v) => !v), []);
-  const reusableOutline = available && trace && !trace.zone ? (trace.reusableOutline || null) : null;
-  const field = useCallback(() => (!reusableOutline?.available ? {} : (skipped ? { skipOutlineReuse: true } : { allowOutlineReuse: true })), [reusableOutline, skipped]);
-  const activeFamily = detectedFamily || stickyFamily;
-  return { skipped, toggle, field, reusableOutline, lawnMode: activeFamily === 'mosquito' || activeFamily === 'lawn', yardMode: activeFamily === 'mosquito' };
+  const reusableOutline = available !== false && !hasZone ? offer : null;
+  const field = useCallback(() => {
+    if (!reusableOutline?.available) return {};
+    return skipped ? { skipOutlineReuse: true } : buildAllowPayload(reusableOutline);
+  }, [reusableOutline, skipped]);
+
+  const activeFamily = offeredFamily || (hasZone ? stickyFamily : null);
+  return {
+    skipped,
+    toggle,
+    field,
+    reusableOutline,
+    lawnMode: activeFamily === 'mosquito' || activeFamily === 'lawn',
+    yardMode: activeFamily === 'mosquito',
+  };
 }
 
 export function useLawnOutlineReuseSkip(ctx, traced, service) {
   const trace = { zone: traced || ctx?.hasCurrentTreatmentZone, reusableOutline: ctx?.reusableOutline || null };
-  return useOutlineReuseSkip(trace, service?.traceEligible !== false);
+  return useOutlineReuseSkip(trace, service?.traceEligible !== false, service);
 }
 
 // Quiet 1-line optional reuse strip shown inside Fast Complete sheets ONLY when
