@@ -926,7 +926,9 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2(), { transcription: 'Caller: We need a WDO for unit PH1.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We need a WDO for the left unit of the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I need a WDO for the left unit only.' })).toBe(AV_UNIT_MISSING);
-    expect(run(baseV2(), { transcription: 'Agent: Do you have a unit number?\nCaller: 2B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Please inspect the unit on the right.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need a WDO for the unit on the second floor.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Agent: Do you have a unit number?\nCaller: 2B' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Agent: What is the unit number?\nCaller: It’s 2B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Agent: Is there a unit or suite number?\nCaller: Yes, B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: Just one of the two units needs the WDO.' })).toBe(AV_UNIT_MISSING);
@@ -951,6 +953,8 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     }))).toBe(AV_UNIT_MISSING);
     for (const embeddedLine of [
       '100 Example Loop Apt2B',
+      '100 Example Loop Unit: 2B',
+      '100 Example Loop Lot: 12',
       '100 Example Loop UnitB',
       '100 Example Loop Ste12',
       '100 Example Loop Lot B Parrish FL 34219',

@@ -8844,7 +8844,7 @@ function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, pr
         addr.raw_text,
         addr.street_line_1,
         line2,
-      ].filter(Boolean).join(' '),
+      ].filter(Boolean).join('\n'),
     });
     return { waived, service: row?.service_key || null };
   });
