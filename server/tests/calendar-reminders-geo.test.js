@@ -193,10 +193,11 @@ describe('calendar-reminders-geo ($0 free pin resolution + CAS guard)', () => {
     expect(sentAddress).toBe('904 301 Blvd W, Bradenton, FL 34205');
     expect(sentAddress).not.toMatch(/4821|gate|code|adam/i);
 
-    // Un-ZIPped strings with garage combos, reverse-order codes, or lock box instructions MUST NOT hit Census at all
+    // Un-ZIPped strings with garage combos, reverse-order 5-digit codes, or lock box instructions MUST NOT hit Census at all
     for (const unsafe of [
       '123 Example St, garage combo 4821',
       '123 Example St, 4821 garage combo',
+      '123 Example St, 48219 gate code',
       '123 Example St, lock box 9912',
       '123 Example St, side gate pin 7744',
       'Gate #4821 behind oak tree',
@@ -209,6 +210,14 @@ describe('calendar-reminders-geo ($0 free pin resolution + CAS guard)', () => {
       expect(res).toEqual({ pin: null, definitive: true });
     }
     expect(fetchedUrls).toHaveLength(1);
+
+    // Comma-free addresses must not duplicate city/state/ZIP
+    const commaFree = cleanReminderAddressForGeocode('12345 Main St Bradenton FL 34202');
+    expect(commaFree).toEqual({
+      full: '12345 Main St, Bradenton, FL 34202',
+      line1: '12345 Main St',
+      zip: '34202',
+    });
   });
 
   test('scheduleReminderGeocode retries transient failures with address-equality CAS guard', async () => {

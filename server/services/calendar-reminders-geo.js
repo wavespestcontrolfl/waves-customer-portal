@@ -23,7 +23,7 @@ const { parseRawAddress } = require('../utils/address-normalizer');
 const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
 const DEFAULT_TIMEOUT_MS = 3000;
 const RETRY_DELAYS_MS = [15_000, 60_000];
-const ACCESS_NOTE_SPLIT_RE = /\s*(?:[;|—–]|\s--\s|\b(?:gate|code|pin|combo|combination|garage|lock\s?box|alarm|keypad|buzzer|passcode|password|call|text|ask\s+for|ring)\b)/i;
+const ACCESS_NOTE_SPLIT_RE = /\s*(?:\[redacted\]|[;|—–]|\s--\s|\b(?:gate|code|pin|combo|combination|garage|lock\s?box|alarm|keypad|buzzer|passcode|password|call|text|ask\s+for|ring)\b)/i;
 const STREET_NUMBER_RE = /^\d+[A-Za-z]?\s+\S/;
 const CITY_WORDS_RE = /^[A-Za-z][A-Za-z.\s'-]{1,40}$/;
 
@@ -51,12 +51,23 @@ function formatStructuredAddress(line1, parsed, zip) {
   return [line1, city, tail].filter(Boolean).join(', ');
 }
 
+const STATE_ZIP_RE = /\b(?:FL|Florida)\.?,?\s+(\d{5})(?:-\d{4})?\b/i;
+
+function trimToStateZipOrFull(text) {
+  const m = text.match(STATE_ZIP_RE);
+  if (!m) return text;
+  return text.slice(0, m.index + m[0].length).trim();
+}
+
 function cleanReminderAddressForGeocode(raw) {
   if (!raw || typeof raw !== 'string') return null;
-  // Strip parentheticals, brackets, and trailing gate/access instructions so
-  // private notes or gate codes never reach an external geocoder.
+  // Slice at an explicit FL+ZIP boundary first so a real ZIP is not mistaken
+  // for a reverse-order code before trailing notes, then redact any remaining
+  // access codes BEFORE splitting so "48219 gate code" can never become a ZIP.
   const noParens = raw.replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ');
-  const beforeNote = noParens.split(ACCESS_NOTE_SPLIT_RE)[0] || '';
+  const bounded = trimToStateZipOrFull(noParens);
+  const redacted = redactAccessCodes(bounded);
+  const beforeNote = redacted.split(ACCESS_NOTE_SPLIT_RE)[0] || '';
   const compact = beforeNote
     .replace(/\s+/g, ' ')
     .replace(/,\s*,+/g, ',')
@@ -67,9 +78,9 @@ function cleanReminderAddressForGeocode(raw) {
   if (!candidate || candidate.length < 5 || !STREET_NUMBER_RE.test(candidate) || hasPrivateAccessCode(candidate)) {
     return null;
   }
-  const line1 = candidate.split(',')[0].trim();
-  if (!STREET_NUMBER_RE.test(line1) || hasPrivateAccessCode(line1)) return null;
   const parsed = parseRawAddress(candidate);
+  const line1 = String(parsed?.line1 || candidate.split(',')[0] || '').trim();
+  if (!STREET_NUMBER_RE.test(line1) || hasPrivateAccessCode(line1)) return null;
   const full = formatStructuredAddress(line1, parsed, zip);
   if (!full || hasPrivateAccessCode(full)) return null;
   return { full, line1, zip };
