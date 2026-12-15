@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CUSTOMER_GPS_VISIT_TIMES=true (owner 2026-12-15 "gps when matching", $0/mo, dark by default: allows customer-facing visit-proof drafts from server/services/visit-gps-proof.js to state technician arrival and departure clock times ONLY when Bouncie GPS stops and the visit record agree within 15 minutes; disagreement returns a "checking with the tech" fallback and raises a deduped Schedule admin alert, and coordinates, IMEIs, live truck location, and other customers' stops are never exposed. Read at call time via customerGpsVisitTimesLive(), strict 'true'. Off = returns {enabled:false,status:'gate_off'} with zero DB or Bouncie queries. Kill = unset.)
  *   GATE_COLD_TEXT_AUTO_REPLY=true (owner 2026-12-14 "do auto text", ~$0.06/mo Twilio SMS, dark by default: sends one immediate 1-segment GSM-7 auto-reply asking for name and street address [plus wavespestcontrol.com/quote only when the texter asked for a quote/price] to verified clean unknown US/NANP non-toll-free service inquiries on non-spoke Waves lines [all 16 spoke domains, lawn spokes, AI chat, tech, and internal lines excluded; daily cap 5/ET day; thread stays unread/needs-reply with bell intact]. Read at call time via coldTextAutoReplyLive(), strict 'true'. Off = no-op [$0 spend]. Owner-flip only. Kill = unset.)
  *   GATE_SMS_HOUSEHOLD_AUTO_LINK=true (owner 2026-12-14 "ok do your picks,m i want auto for all thiugh", $0/mo, dark by default [modes: off | shadow | true]: enables deterministic non-LLM 2-factor household SMS contact auto-linking when an unknown inbound SMS matches exactly 1 active customer by exact unique street address [sameHouseNumberStreet] AND account-holder name agreement with zero unit/ZIP/directional conflicts; shadow logs activity_log only, true stores the unconfirmed link ONLY in server-owned service_preferences.auto_linked_sms_contacts [for admin inbox/bell attribution only — never touches service_contact*_phone, service_contacts_consent_at, conversations.customer_id, voice screening, portal preferences, login, emails, or visit-tech relay until staff confirm]. Read at call time via smsHouseholdAutoLinkMode(). Kill = unset.)
  *   GATE_ESTIMATE_REPLY_AUTO_CLOSE=true (owner 2026-12-14 "BUILD SHAWDOWN", $0/mo, dark by default: enables auto-closing residential estimates in the 6 AM sweep when a strict-authenticated customer email reply to the final close-out email [estimate.engage_expiring] is <=40 words, carries an unambiguous close-out or competitor-chosen decline with zero veto/question/conditional/template-leak tokens, and passes single-open-quote, zero-deposit, non-commercial, non-recurring, non-shared-email, zero-future-visit, and zero-newer-SMS guards; marks linked lead lost when no other active quote exists, sends zero customer messages, and logs every close to the owner ops digest. Read at call time via estimateReplyAutoCloseLive(), strict 'true'. Off = shadow mode only [stamps replyAutoCloseShadow audit + logs "would close" digest entries, mutates zero quote/lead statuses]. Kill = unset.)
@@ -9557,3 +9558,13 @@ function smsHouseholdAutoLinkShadow(env = process.env) {
 module.exports.smsHouseholdAutoLinkMode = smsHouseholdAutoLinkMode;
 module.exports.smsHouseholdAutoLinkLive = smsHouseholdAutoLinkLive;
 module.exports.smsHouseholdAutoLinkShadow = smsHouseholdAutoLinkShadow;
+
+// GATE_CUSTOMER_GPS_VISIT_TIMES read at CALL time (owner 2026-12-15 "gps when matching", DARK by default).
+// Strict 'true'. States technician arrival and departure clock times ONLY when Bouncie GPS and the visit
+// record agree within tolerance; mismatch falls back to "checking with the tech" + raises a deduped Schedule
+// admin alert; never exposes coordinates, IMEIs, live truck position, or other stops. $0/mo. Kill = unset.
+function customerGpsVisitTimesLive(env = process.env) {
+  return env.GATE_CUSTOMER_GPS_VISIT_TIMES === 'true';
+}
+// GATE_CUSTOMER_GPS_VISIT_TIMES reader, on its own line so gate PRs never conflict.
+module.exports.customerGpsVisitTimesLive = customerGpsVisitTimesLive;
