@@ -6,6 +6,8 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CARD_ASK_RETURNING_ONETIME=true (owner 2026-12-15 "ok do your piocks", est. ~$0.10-$0.18/mo Twilio SMS, dark by default [modes: off | shadow | live], paired with GATE_CARD_ASK_RETURNING_ONETIME_SINCE ISO cutoff: lets returning self-pay cardless customers receive a card-on-file link on priced one-time bookings created at/after the cutoff, skipping recurring visits, active plan/recurring members, callbacks/always-free services, payer/Auto Pay/hold visits, saved-card lookup errors [fail closed], and any customer invited in the last 30 days. Off = legacy July 30 first-timer-only rule byte-identically. Kill = unset.)
+ *   GATE_CARD_ASK_RETURNING_ONETIME_SINCE=true (ISO timestamp cutoff paired with GATE_CARD_ASK_RETURNING_ONETIME so flip day skips pre-flip backlog; missing/invalid fails closed. Owner 2026-12-15. Kill: unset GATE_CARD_ASK_RETURNING_ONETIME.)
  *   GATE_CUSTOMER_DOC_UPLOAD_EMAIL=true (owner 2026-12-15 "EMAIL TOO", $0/mo existing SendGrid plan, dark by default: enables the admin-only manual email endpoint POST /api/admin/customers/:customerId/documents/:docId/email for already-uploaded customer_documents rows [backend API PR 1; Customer 360 UI ships in follow-up PR 2] — uploads stay silent, wdo_inspection/service_report/invoice stay blocked, requires expectedEmail match under customer-comms + email locks, fail-closed suppression check, <=7 MB attachment cap, and atomic send-once claim. Read at call time via customerDocUploadEmailLive(), strict 'true'. Off = email route returns 403 [$0 spend]. Owner-flip only after sample email review. Kill = unset.)
  *   GATE_OUTLINE_REUSE=true (owner 2026-12-15 "PACK, MAKE THEM ALL OPTIONAL FOR NOW", $0/mo, dark by default: when enabled alongside GATE_TREATMENT_ZONE_MAP=true, optionally freezes a property's prior hand-saved same-service outline [pest->perimeter, lawn->lawn/lawn_highlight, mosquito->yard] onto future completed visits with confirmed exterior treatment unless the tech draws a fresh trace or taps "Skip this visit"; property-scoped with strict single-home address match on legacy property_id IS NULL rows, hard-excludes callbacks/re-services/interior-only/locked-gate/inspection-only visits, never carries capture_mode='interior' wash, never backfills historical reports at read time, and guards shared S3 snapshot/mask deletes with a DB ref-count check. Read at call time via outlineReuseLive(), strict 'true'. Off = zero DB reads/writes and byte-identical completion payloads. Kill = unset.)
  *   GATE_CHECK_DEPOSIT_RECEIPTS=true (owner 2026-12-15 "do your picks", est. ~$0.07-$0.13/mo Twilio SMS at ~6.6 checks/mo, dark by default [modes: off | shadow | true]: controls whether check-deposit-reconciler enqueues paid invoice receipts via receipt-delivery-queue when a recorded paper check matches a posted Capital One Mobile Deposit in Plaid; off = match/GL only with zero receipts [$0 spend], shadow = log matched checks only with zero receipts [$0 spend], true = enqueue self-pay paid invoice receipts. Owner-flip only. Kill = unset.)
@@ -9660,3 +9662,34 @@ function outlineReuseLive(env = process.env) {
 }
 // GATE_OUTLINE_REUSE reader, on its own line so gate PRs never conflict.
 module.exports.outlineReuseLive = outlineReuseLive;
+
+// GATE_CARD_ASK_RETURNING_ONETIME read at CALL time (owner 2026-12-15 "ok do your piocks", DARK by default).
+// Modes: 'off' | 'shadow' | 'live'. Requires GATE_CARD_ASK_RETURNING_ONETIME_SINCE (valid ISO timestamp
+// with offset) so flip day never blasts pre-flip backlog. Admits returning self-pay cardless customers
+// on priced one-time bookings only (30-day per-customer cooldown, fail-closed on card/plan lookup errors).
+// Off = byte-identical July 30 first-timer-only card ask. Kill = unset.
+function cardAskReturningOneTimeMode(env = process.env) {
+  const value = String(env.GATE_CARD_ASK_RETURNING_ONETIME || '').trim().toLowerCase();
+  return value === 'shadow' || value === 'live' ? value : 'off';
+}
+function cardAskReturningOneTimeEnabled(env = process.env) {
+  return cardAskReturningOneTimeMode(env) !== 'off';
+}
+function cardAskReturningOneTimeLive(env = process.env) {
+  return cardAskReturningOneTimeMode(env) === 'live';
+}
+function cardAskReturningOneTimeSinceDate(env = process.env) {
+  const raw = String(env.GATE_CARD_ASK_RETURNING_ONETIME_SINCE || '').trim();
+  if (!STRICT_ISO_WITH_OFFSET_RE.test(raw)) return null;
+  const parsed = new Date(raw);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const [y, m, d] = raw.slice(0, 10).split('-').map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) return null;
+  return parsed;
+}
+// GATE_CARD_ASK_RETURNING_ONETIME readers, on their own lines so gate PRs never conflict.
+module.exports.cardAskReturningOneTimeMode = cardAskReturningOneTimeMode;
+module.exports.cardAskReturningOneTimeEnabled = cardAskReturningOneTimeEnabled;
+module.exports.cardAskReturningOneTimeLive = cardAskReturningOneTimeLive;
+module.exports.cardAskReturningOneTimeSinceDate = cardAskReturningOneTimeSinceDate;

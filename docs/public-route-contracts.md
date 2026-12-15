@@ -10072,7 +10072,12 @@ reverts so the row stays pending, one Billing bell per intent for the office
 to re-collect; the route answers the same 409, the webhook acks). The page
 prompts a refresh, which re-mints under the current text. The visit lane below is unchanged — dark until `APPOINTMENT_CARD_REQUEST`
 AND the `secure_appointment_card` SMS template are both enabled, and
-unreachable until the funnel mints links. Bearer token
+unreachable until the funnel mints links (returning cardless self-pay
+one-time bookings are additionally dark-gated behind
+`GATE_CARD_ASK_RETURNING_ONETIME` + `GATE_CARD_ASK_RETURNING_ONETIME_SINCE`,
+with fail-closed saved-card/plan checks and a 30-day per-customer cooldown;
+the `/secure/:token` token auth, headers, and verification contract are
+unchanged). Bearer token
 (`appointment_card_requests.token` — 22-char base64url / 128-bit since
 2026-08-12 so the SMS link fits 2 GSM segments; legacy 64-hex rows stay
 accepted) with format gate + generic 404 (no existence oracle); its own 60 req/min limiter on top of the global /api
