@@ -255,6 +255,227 @@ function resolveSelfPayCustInLock(locked, prelocked) {
   throw ownerErr;
 }
 
+function buildManualPaymentLedgerRow(row, locked, opts) {
+  const ref = opts.trimmedReference ? ` (${opts.trimmedReference})` : '';
+  const paymentRow = {
+    customer_id: row.customer_id,
+    amount: invoiceAmountDue(locked),
+    status: 'paid',
+    description: `Invoice ${row.invoice_number} — ${opts.method}${ref}`,
+    payment_date: opts.paymentDate || etDateString(),
+  };
+  if (row.payer_id) paymentRow.payer_id = row.payer_id;
+  const partBefore = Number(locked.amount_paid);
+  if (row.payer_id || Number(row.credit_applied) > 0 || partBefore > 0 || opts.checkDepositId || opts.settledEventAt) {
+    const meta = { invoice_id: row.id };
+    if (opts.checkDepositId) meta.check_deposit_id = opts.checkDepositId;
+    if (opts.settledEventAt) meta.settled_event_at = opts.settledEventAt.toISOString();
+    if (partBefore > 0) { meta.completes_part_payments = true; meta.amount_paid_before = partBefore; }
+    if (row.payer_id) meta.payer_id = row.payer_id;
+    paymentRow.metadata = JSON.stringify(meta);
+  }
+  return paymentRow;
+}
+
+async function maybeEnqueueSettledReceipt(trx, locked, paymentId, opts) {
+  if (!opts.queueReceipt) return false;
+  if (opts.checkoutTender && !(await checkoutTenderIsSoleMoney(trx, locked, paymentId))) return false;
+  const enqueued = await require('./receipt-delivery-queue').enqueueReceiptDelivery({
+    invoiceId: locked.id,
+    source: opts.automated ? 'zelle_notice_reconciler' : 'dispatch_checkout',
+    customerInitiated: Boolean(opts.automated),
+    database: trx,
+  });
+  return Boolean(opts.automated) || enqueued?.enqueued === true;
+}
+
+// Canonical full-payment transition inside a caller-held invoice row lock.
+// Shared by recordManualPayment (single invoice) and check-deposits (atomic multi-invoice batch).
+async function settleLockedInvoiceInTransaction(trx, locked, opts) {
+  const ref = opts.trimmedReference || '';
+  const recordedBy = opts.recordedBy || 'admin';
+  const techId = opts.recordedByTechnicianId || null;
+  const patch = {
+    status: 'paid',
+    amount_paid: 0,
+    paid_at: opts.paidAt || trx.fn.now(),
+    payment_method: opts.method,
+    payment_reference: ref || null,
+    payment_recorded_by: recordedBy,
+    payment_recorded_at: trx.fn.now(),
+    stripe_payment_intent_id: null,
+    processor: null,
+    updated_at: trx.fn.now(),
+  };
+  if (opts.appendNoteToInvoice !== false) {
+    patch.notes = appendOperatorNote(locked.notes, { method: opts.method, reference: ref, note: opts.trimmedNote || '' });
+  }
+  const [row] = await trx('invoices').where({ id: locked.id }).whereNotIn('status', INVOICE_UNCOLLECTIBLE_STATUSES).update(patch).returning('*');
+  if (!row) return null;
+
+  const pinFn = opts.recordCloseoutPinFn || require('./invoice-issued-closeout').recordApprovedPaidCloseoutTarget;
+  await pinFn(locked.id, opts.approvedCloseoutTarget, { conn: trx, actorTechnicianId: techId, approvedVisit: opts.approvedCloseoutVisit });
+
+  const paymentRow = buildManualPaymentLedgerRow(row, locked, opts);
+  const [{ id: paymentId }] = await trx('payments').insert(paymentRow).returning('id');
+
+  const auditMeta = {
+    paymentId,
+    method: opts.method,
+    amount: paymentRow.amount,
+    automated: Boolean(opts.automated),
+    recordedBy,
+    previous: Object.fromEntries(PAID_FIELDS.map((field) => [field, locked[field] ?? null])),
+  };
+  if (opts.checkDepositId) auditMeta.checkDepositId = opts.checkDepositId;
+  await recordAuditEvent({
+    actor_type: techId ? 'admin' : 'system',
+    actor_id: techId,
+    action: MANUAL_PAYMENT_RECORDED_ACTION,
+    resource_type: 'invoices',
+    resource_id: row.id,
+    metadata: auditMeta,
+    critical: true,
+    trx,
+  });
+
+  await PaymentPlans.completeActivePlansForInvoice(row.id, trx);
+  const receiptQueued = await maybeEnqueueSettledReceipt(trx, locked, paymentId, opts);
+  return { invoice: row, paymentId, settledAmount: paymentRow.amount, receiptQueued };
+}
+
+async function enrollPaidInvoiceReviewWithAlert(updatedInvoice) {
+  if (updatedInvoice.status !== 'paid') return;
+  try {
+    const outcome = await require('./review-request').enrollForPaidInvoice(updatedInvoice, { source: 'record_payment' });
+    if (outcome && outcome.recorded === false) {
+      logger.error(`[admin-invoices:record-payment] review enrollment for invoice ${updatedInvoice.id} is UNRECORDED — no retry marker exists`);
+      await require('./dispatch-alerts').createAlert({
+        type: 'visit_closeout_review',
+        severity: 'warn',
+        payload: {
+          reason: 'review_enrollment_unrecorded',
+          source: 'record_payment',
+          invoiceIds: [updatedInvoice.id],
+          detail: 'This manually settled invoice owes a review ask that could not be recorded — re-run the enrollment or ask manually.',
+        },
+      }).catch((alertErr) => logger.error(`[admin-invoices:record-payment] could not raise the unrecorded-enrollment alert: ${alertErr.message}`));
+    }
+  } catch (err) {
+    logger.warn(`[admin-invoices:record-payment] review enrollment failed: ${err.message}`);
+  }
+}
+
+function classifyReceiptClaim(claim) {
+  if (claim.inFlight && !claim.byOperator) return { queued: true, canSend: false, error: null };
+  if (claim.inFlight) return { queued: false, canSend: false, error: 'another receipt send for this invoice is in progress — resend from the Invoices page' };
+  if (claim.alreadySent) return { queued: false, canSend: false, error: 'receipt already sent' };
+  if (claim.error) return { queued: false, canSend: false, error: `receipt claim failed: ${claim.error}` };
+  return { queued: false, canSend: true, error: null };
+}
+
+async function sendInlineReceiptChannels(id, claim, via, database) {
+  const { sendReceiptEmail } = require('./invoice-email');
+  const { recordOperatorReceiptDelivered, releaseOperatorReceiptClaim } = require('./receipt-delivery-queue');
+  const emailLeg = via === 'email' || via === 'both';
+  const smsLeg = via === 'sms' || via === 'both';
+  let emailResult = null;
+  let smsResult = null;
+  let emailDelivered = false;
+  let smsDelivered = false;
+  try {
+    if (emailLeg) {
+      emailResult = await sendReceiptEmail(id).catch((err) => ({ ok: false, error: err.message }));
+      emailDelivered = emailResult.ok === true;
+      if (emailDelivered) await recordOperatorReceiptDelivered(claim, 'email');
+    }
+    if (smsLeg) {
+      const r = await InvoiceService.sendReceipt(id, { force: true, recordActivity: false, hasEmailLeg: emailLeg, operatorInitiated: true })
+        .catch((err) => ({ sent: false, reason: err.message }));
+      smsDelivered = r.sent === true;
+      smsResult = smsDelivered ? { ok: true } : { ok: false, error: r.reason || r.code || 'not-sent' };
+      if (smsDelivered) await recordOperatorReceiptDelivered(claim, 'sms');
+    }
+    if (emailDelivered || smsDelivered) await database('invoices').where({ id }).update({ receipt_sent_at: database.fn.now() });
+  } finally {
+    await releaseOperatorReceiptClaim(claim, { emailDelivered, smsDelivered, smsResult, emailResult });
+  }
+  return { emailResult, smsResult };
+}
+
+async function deliverInlineManualReceipt(id, updatedInvoice, via, database) {
+  const { claimReceiptJobForOperatorSend } = require('./receipt-delivery-queue');
+  const claim = await claimReceiptJobForOperatorSend(id, { sawUnsent: !updatedInvoice.receipt_sent_at }).catch((err) => ({ error: err.message }));
+  const state = classifyReceiptClaim(claim);
+  if (!state.canSend) {
+    return { queued: state.queued, emailResult: state.error ? { ok: false, error: state.error } : null, smsResult: null };
+  }
+  const { emailResult, smsResult } = await sendInlineReceiptChannels(id, claim, via, database);
+  const channels = [];
+  if (emailResult && emailResult.ok) channels.push('email');
+  if (smsResult && smsResult.ok) channels.push('sms');
+  if (channels.length) {
+    await database('activity_log').insert({
+      customer_id: updatedInvoice.customer_id,
+      action: 'invoice_receipt_sent',
+      description: `Receipt sent for invoice ${updatedInvoice.invoice_number} (${channels.join(' + ')}) — auto after manual payment`,
+    }).catch((err) => logger.warn(`[admin-invoices:record-payment] activity_log insert failed: ${err.message}`));
+  }
+  return { queued: false, emailResult, smsResult };
+}
+
+function formatReceiptOutcome(opts, delivery) {
+  if (!opts.sendReceipt) return null;
+  if (opts.queueReceipt && !opts.receiptQueued) return { manual: true };
+  if (delivery.queued) return { queued: true };
+  return { email: delivery.emailResult, sms: delivery.smsResult };
+}
+
+// Canonical post-commit side effects after a full off-gateway settlement commits.
+// Shared by recordManualPayment and check-deposits (which passes sendReceipt=false).
+async function runManualPaymentPostCommitEffects(updatedInvoice, opts) {
+  const id = updatedInvoice.id;
+  const database = opts.database || db;
+  const techId = opts.recordedByTechnicianId || null;
+  await require('./invoice-followups').stopOnPayment(id).catch((err) => logger.warn(`[admin-invoices:record-payment] stopOnPayment failed: ${err.message}`));
+  if (!updatedInvoice.payer_id) {
+    const pauseSettledAt = opts.settledAt !== undefined ? opts.settledAt : new Date();
+    await require('./billing-pause').maybeResumeBillingPauseOnPayment(updatedInvoice.customer_id, {
+      paymentIntentId: null, source: 'admin_record_payment', settledAt: pauseSettledAt,
+    }).catch((pauseErr) => logger.warn(`[admin-invoices:record-payment] billing-pause auto-clear failed: ${pauseErr.message}`));
+  }
+  await enrollPaidInvoiceReviewWithAlert(updatedInvoice);
+  await require('./annual-prepay-renewals').syncTermForInvoicePayment(updatedInvoice)
+    .catch((err) => logger.warn(`[admin-invoices:record-payment] annual prepay activation failed: ${err.message}`));
+
+  const ref = opts.trimmedReference ? ` · ref ${opts.trimmedReference}` : '';
+  const desc = opts.activityDescription
+    || `Manual payment recorded for ${updatedInvoice.invoice_number} ($${opts.settledAmount.toFixed(2)} via ${opts.method}${ref}) — ${opts.recordedBy || 'admin'}`;
+  await database('activity_log').insert({ customer_id: updatedInvoice.customer_id, action: 'invoice_payment_recorded', description: desc })
+    .catch((err) => logger.warn(`[admin-invoices:record-payment] activity_log insert failed: ${err.message}`));
+
+  let delivery = { queued: false, emailResult: null, smsResult: null };
+  if (opts.receiptQueued) {
+    require('./receipt-delivery-queue').scheduleReceiptDeliveryDrain({ delayMs: 3000, limit: 5 });
+    delivery.queued = true;
+  } else if (opts.sendReceipt && !opts.queueReceipt) {
+    delivery = await deliverInlineManualReceipt(id, updatedInvoice, opts.via || 'both', database);
+  }
+
+  const closeout = await require('./invoice-issued-closeout').closeOutVisitForIssuedInvoice({
+    invoiceId: id, trigger: 'paid', actorTechnicianId: techId,
+    approvedTarget: opts.approvedCloseoutTarget, approvedVisit: opts.approvedCloseoutVisit,
+  }).catch((err) => { logger.warn(`[admin-invoices:record-payment] closeout failed: ${err.message}`); return null; });
+
+  const doneMeta = { paymentId: opts.settledPaymentId };
+  if (opts.checkDepositId) doneMeta.checkDepositId = opts.checkDepositId;
+  await recordAuditEvent({
+    actor_type: techId ? 'admin' : 'system', actor_id: techId,
+    action: MANUAL_PAYMENT_EFFECTS_DONE_ACTION, resource_type: 'invoices', resource_id: id, metadata: doneMeta,
+  });
+  return { receipt: formatReceiptOutcome(opts, delivery), closeout };
+}
+
 async function recordManualPayment(id, {
   method,
   reference,
@@ -568,111 +789,23 @@ async function recordManualPayment(id, {
       });
       return partRow;
     }
-    const [row] = await trx('invoices')
-      .where({ id })
-      .whereNotIn('status', INVOICE_UNCOLLECTIBLE_STATUSES)
-      .update({
-        status: 'paid',
-        // The money received so far is this payment's now: the column holds money received on a still-open invoice. The remainder is the
-        // ledger row below (read from the locked row); the receipt reads the whole bill off total and credit.
-        amount_paid: 0,
-        paid_at: trx.fn.now(),
-        payment_method: method,
-        payment_reference: trimmedReference || null,
-        payment_recorded_by: recordedBy,
-        payment_recorded_at: trx.fn.now(),
-        // The pay-page PI was retired above (or never existed) and this
-        // invoice is settling OFF-gateway: drop the stamp and the stale
-        // 'stripe' processor tag (codex #3610 r3 P1) — otherwise the tax
-        // export's gap-revenue synthesis (admin-tax: paid + processor=stripe
-        // + PI with no payments row) double-counts it beside the manual
-        // ledger row inserted below. The ID was needed only for the locked
-        // seam comparison, which already ran.
-        stripe_payment_intent_id: null,
-        processor: null,
-        notes: appendOperatorNote(locked.notes, { method, reference: trimmedReference, note: trimmedNote }),
-        updated_at: trx.fn.now(),
-      })
-      .returning('*');
-    if (!row) return null;
-    // The card's closeout target as a pin, in this transaction: it commits with the payment or not at all.
-    await require('./invoice-issued-closeout').recordApprovedPaidCloseoutTarget(id, approvedCloseoutTarget, { conn: trx, actorTechnicianId: recordedByTechnicianId, approvedVisit: approvedCloseoutVisit });
-
-    // Payments-ledger row so revenue dashboards (admin-dashboard, monthly
-    // reports) sum manual cash/check/Zelle alongside Stripe collections.
-    // No `processor` set — that column is reserved for actual gateways
-    // (`stripe`); leaving it null is the existing convention for off-
-    // gateway money (see admin-payments-reconcile.js manual branch).
-    const paymentRow = {
-      customer_id: row.customer_id,
-      // Record the CASH actually received — amount due (total − applied account
-      // credit) — not the full total, or manual cash/check/Zelle over-states
-      // revenue by the applied credit (which isn't cash).
-      amount: invoiceAmountDue(locked),
-      status: 'paid',
-      description: `Invoice ${row.invoice_number} — ${method}`
-        + `${trimmedReference ? ` (${trimmedReference})` : ''}`,
-      payment_date: etDateString(),
-    };
-    // Third-party Bill-To: link a payer-billed manual payment to its invoice so
-    // the customer-facing billing history/balance can filter it out. Self-pay
-    // rows normally stay unlinked to use the receipt-total fallback — BUT when
-    // account credit was applied the recorded cash (amount due) differs from
-    // invoice.total, so they MUST be linked or the receipt falls back to the
-    // pre-credit total instead of the amount actually received.
-    if (row.payer_id || Number(row.credit_applied) > 0 || Number(locked.amount_paid) > 0) {
-      paymentRow.metadata = JSON.stringify({
-        invoice_id: row.id,
-        // This payment is the last of a part-paid invoice; the earlier parts are their own ledger rows.
-        ...(Number(locked.amount_paid) > 0 ? { completes_part_payments: true, amount_paid_before: Number(locked.amount_paid) } : {}),
-        // Payer ownership rides the ledger row itself: billing-cron's
-        // pause veto and the webhook auto-clear both exclude payer-funded
-        // money by metadata.payer_id — without this stamp a manually
-        // recorded third-party payment would read as the homeowner's own
-        // tender and veto a pause their dead card earned.
-        ...(row.payer_id ? { payer_id: row.payer_id } : {}),
-      });
-    }
-    const [{ id: paymentId }] = await trx('payments').insert(paymentRow).returning('id');
-    settledPaymentId = paymentId;
-    settledAmount = paymentRow.amount;
-    // The marker Undo (invoice-manual-payment-undo.js) works from, in the SAME transaction: which ledger row backs this payment, how the
-    // invoice looked before it, and whether a person or the Zelle reconciler recorded it. The marker's created_at is this transaction's
-    // now(), the same instant payment_recorded_at carries, which is how Undo proves the marker belongs to the payment still on the invoice.
-    await recordAuditEvent({
-      actor_type: recordedByTechnicianId ? 'admin' : 'system',
-      actor_id: recordedByTechnicianId,
-      action: MANUAL_PAYMENT_RECORDED_ACTION,
-      resource_type: 'invoices',
-      resource_id: id,
-      metadata: {
-        paymentId,
-        method,
-        amount: paymentRow.amount,
-        automated: Boolean(automated),
-        recordedBy,
-        previous: Object.fromEntries(PAID_FIELDS.map((field) => [field, locked[field] ?? null])),
-      },
-      critical: true,
-      trx,
+    const settled = await settleLockedInvoiceInTransaction(trx, locked, {
+      method,
+      trimmedReference,
+      trimmedNote,
+      recordedBy,
+      recordedByTechnicianId,
+      automated,
+      checkoutTender,
+      queueReceipt,
+      approvedCloseoutTarget,
+      approvedCloseoutVisit,
     });
-    // The invoice is settled — an active payment plan has nothing left to
-    // collect. Complete it on the SAME trx so a paid invoice never keeps
-    // an `active` plan that blocks edits / credit reversal.
-    await PaymentPlans.completeActivePlansForInvoice(row.id, trx);
-    if (queueReceipt && (!checkoutTender || await checkoutTenderIsSoleMoney(trx, locked, paymentId))) {
-      // Same transaction as the paid flip: the receipt job is durable the
-      // moment the payment is. A Zelle transfer is the customer's own act
-      // minutes ago (customer-initiated for the send-window decision); a
-      // checkout tender is recorded by staff, so its text keeps the window.
-      const enqueued = await require('./receipt-delivery-queue').enqueueReceiptDelivery({
-        invoiceId: id, source: automated ? 'zelle_notice_reconciler' : 'dispatch_checkout', customerInitiated: Boolean(automated), database: trx,
-      });
-      // A checkout tender counts only a job it wrote: a deduped enqueue (an older job holds the invoice, from the earlier
-      // payment) queued nothing for this one. The Zelle path reports as it always did.
-      receiptQueued = Boolean(automated) || enqueued?.enqueued === true;
-    }
-    return row;
+    if (!settled) return null;
+    settledPaymentId = settled.paymentId;
+    settledAmount = settled.settledAmount;
+    receiptQueued = settled.receiptQueued;
+    return settled.invoice;
   });
 
   if (updatedInvoice?.racedNewPaymentIntent) {
@@ -740,169 +873,23 @@ async function recordManualPayment(id, {
     };
   }
 
-  // Stop the follow-up sequence the same way the Stripe webhook does.
-  try {
-    const FollowUps = require('./invoice-followups');
-    await FollowUps.stopOnPayment(id);
-  } catch (err) {
-    logger.warn(`[admin-invoices:record-payment] stopOnPayment failed: ${err.message}`);
-  }
-
-  // The automatic-clear contract does not stop at Stripe: a check/cash/
-  // Zelle payment recorded here is the customer paying, and the Customer
-  // 360 banner promises the pause clears when a payment succeeds. NOT for
-  // payer-funded rows — the payer's tender proves nothing about the
-  // homeowner's card. The settlement moment is NOW (a human recorded
-  // money they are holding). The helper owns every other rule (reason
-  // gate, causality, locking); a failure logs — the operator who just
-  // recorded the payment sees the banner still up and has the button.
-  if (!updatedInvoice.payer_id) {
-    try {
-      const { maybeResumeBillingPauseOnPayment } = require('./billing-pause');
-      await maybeResumeBillingPauseOnPayment(updatedInvoice.customer_id, {
-        paymentIntentId: null,
-        source: 'admin_record_payment',
-        settledAt: new Date(),
-      });
-    } catch (pauseErr) {
-      logger.warn(`[admin-invoices:record-payment] billing-pause auto-clear failed: ${pauseErr.message}`);
-    }
-  }
-
-  // A completion invoice delivered unpaid deferred its review ask to
-  // payment — an off-Stripe settlement (cash/check/Zelle) never reaches the
-  // Stripe webhook, so trigger the same shared enrollment here (Codex P2,
-  // PR #3104 r2). Guards (completion opt-out, visit outcome, dedupe,
-  // cap/cooldown) all live in the helper; standalone invoices no-op.
-  if (updatedInvoice.status === 'paid') {
-    try {
-      const ReviewService = require('./review-request');
-      const outcome = await ReviewService.enrollForPaidInvoice(updatedInvoice, { source: 'record_payment' });
-      // No webhook redelivers this rail (Codex #4311 r32 P1): when the
-      // enrollment AND its recovery marker both failed, nothing durable says
-      // the ask is still owed, so the office is told instead of the outcome
-      // being discarded.
-      if (outcome && outcome.recorded === false) {
-        logger.error(`[admin-invoices:record-payment] review enrollment for invoice ${updatedInvoice.id} is UNRECORDED — no retry marker exists`);
-        await require('./dispatch-alerts').createAlert({
-          type: 'visit_closeout_review',
-          severity: 'warn',
-          payload: {
-            reason: 'review_enrollment_unrecorded',
-            source: 'record_payment',
-            invoiceIds: [updatedInvoice.id],
-            detail: 'This manually settled invoice owes a review ask that could not be recorded — re-run the enrollment or ask manually.',
-          },
-        }).catch((alertErr) => logger.error(`[admin-invoices:record-payment] could not raise the unrecorded-enrollment alert: ${alertErr.message}`));
-      }
-    } catch (err) {
-      logger.warn(`[admin-invoices:record-payment] review enrollment failed: ${err.message}`);
-    }
-  }
-
-  try {
-    const AnnualPrepayRenewals = require('./annual-prepay-renewals');
-    await AnnualPrepayRenewals.syncTermForInvoicePayment(updatedInvoice);
-  } catch (err) {
-    logger.warn(`[admin-invoices:record-payment] annual prepay activation failed: ${err.message}`);
-  }
-
-  await db('activity_log').insert({
-    customer_id: updatedInvoice.customer_id,
-    action: 'invoice_payment_recorded',
-    description: `Manual payment recorded for ${updatedInvoice.invoice_number}`
-      + ` ($${settledAmount.toFixed(2)} via ${method}`
-      + `${trimmedReference ? ` · ref ${trimmedReference}` : ''})`
-      + ` — ${recordedBy}`,
-  }).catch((err) => logger.warn(`[admin-invoices:record-payment] activity_log insert failed: ${err.message}`));
-
-  // Optional inline receipt — same pipeline as /:id/send-receipt.
-  let emailResult = null;
-  let smsResult = null;
-  let queued = false;
-  if (receiptQueued) {
-    // The job row committed with the payment above; just nudge the drain.
-    require('./receipt-delivery-queue').scheduleReceiptDeliveryDrain({ delayMs: 3000, limit: 5 });
-    queued = true;
-  } else if (sendReceipt && !queueReceipt) {
-    const { sendReceiptEmail } = require('./invoice-email');
-    const { claimReceiptJobForOperatorSend, recordOperatorReceiptDelivered, releaseOperatorReceiptClaim } = require('./receipt-delivery-queue');
-    // The payment is already recorded: a claim failure only skips the
-    // receipt (reported back), never fails the payment.
-    const claim = await claimReceiptJobForOperatorSend(id, { sawUnsent: !updatedInvoice.receipt_sent_at })
-      .catch((err) => ({ error: err.message }));
-    if (claim.inFlight && !claim.byOperator) {
-      // A queued job for this invoice is delivering the receipt right now.
-      queued = true;
-    } else if (claim.inFlight) {
-      // Another operator send holds it and delivers only what that operator
-      // chose — no promise this payment's receipt goes out: report it unsent.
-      emailResult = { ok: false, error: 'another receipt send for this invoice is in progress — resend from the Invoices page' };
-    } else if (claim.alreadySent) {
-      emailResult = { ok: false, error: 'receipt already sent' };
-    } else if (claim.error) {
-      emailResult = { ok: false, error: `receipt claim failed: ${claim.error}` };
-    }
-    const canSend = !claim.inFlight && !claim.alreadySent && !claim.error;
-    const emailLeg = via === 'email' || via === 'both';
-    const smsLeg = via === 'sms' || via === 'both';
-    if (canSend) {
-      try {
-        if (emailLeg) {
-          emailResult = await sendReceiptEmail(id).catch((err) => ({ ok: false, error: err.message }));
-          if (emailResult?.ok) await recordOperatorReceiptDelivered(claim, 'email');
-        }
-        const r = smsLeg
-          ? await InvoiceService.sendReceipt(id, { force: true, recordActivity: false, hasEmailLeg: emailLeg, operatorInitiated: true })
-            .catch((err) => ({ sent: false, reason: err.message }))
-          : null;
-        if (r) smsResult = r.sent ? { ok: true } : { ok: false, error: r.reason || r.code || 'not-sent' };
-        if (smsResult?.ok) await recordOperatorReceiptDelivered(claim, 'sms');
-        if (emailResult?.ok || smsResult?.ok) {
-          await db('invoices').where({ id }).update({ receipt_sent_at: db.fn.now() });
-        }
-      } finally {
-        await releaseOperatorReceiptClaim(claim, { emailDelivered: emailResult?.ok === true, smsDelivered: smsResult?.ok === true, smsResult, emailResult });
-      }
-    }
-    if (emailResult?.ok || smsResult?.ok) {
-      await db('activity_log').insert({
-        customer_id: updatedInvoice.customer_id,
-        action: 'invoice_receipt_sent',
-        description: `Receipt sent for invoice ${updatedInvoice.invoice_number}`
-          + ` (${[emailResult?.ok && 'email', smsResult?.ok && 'sms'].filter(Boolean).join(' + ')})`
-          + ' — auto after manual payment',
-      }).catch((err) => logger.warn(`[admin-invoices:record-payment] activity_log insert failed: ${err.message}`));
-    }
-  }
-
-  // Invoice issued ⇒ visit completed (owner ruling 2026-09-07, dark behind
-  // GATE_INVOICE_ISSUED_CLOSES_VISIT): money received by hand proves the
-  // visit happened — close it out quietly. Best-effort after the payment
-  // is recorded.
-  const { closeOutVisitForIssuedInvoice } = require('./invoice-issued-closeout');
-  const closeout = await closeOutVisitForIssuedInvoice({ invoiceId: id, trigger: 'paid', actorTechnicianId: recordedByTechnicianId, approvedTarget: approvedCloseoutTarget, approvedVisit: approvedCloseoutVisit });
-
-  // Every post-commit effect has finished: Undo may now consider this payment. Best-effort by design (recordAuditEvent logs and swallows):
-  // the payment is committed, so a lost marker only leaves it un-undoable, the safe direction. A crash before this line does the same.
-  await recordAuditEvent({
-    actor_type: recordedByTechnicianId ? 'admin' : 'system',
-    actor_id: recordedByTechnicianId,
-    action: MANUAL_PAYMENT_EFFECTS_DONE_ACTION,
-    resource_type: 'invoices',
-    resource_id: id,
-    metadata: { paymentId: settledPaymentId },
+  const { receipt, closeout } = await runManualPaymentPostCommitEffects(updatedInvoice, {
+    method,
+    settledAmount,
+    settledPaymentId,
+    trimmedReference,
+    recordedBy,
+    recordedByTechnicianId,
+    sendReceipt,
+    queueReceipt,
+    receiptQueued,
+    via,
+    approvedCloseoutTarget,
+    approvedCloseoutVisit,
   });
 
   const final = await db('invoices').where({ id }).first();
-  return {
-    invoice: final,
-    // A checkout tender whose receipt the settlement did not queue (part-paid, or deduped) reads { manual: true }: nothing was
-    // sent or queued, and the sheet says so.
-    receipt: !sendReceipt ? null : (queueReceipt && !receiptQueued) ? { manual: true } : queued ? { queued: true } : { email: emailResult, sms: smsResult },
-    // What the post-payment closeout did (the Intelligence Bar card reports it; the Invoices page route does not forward it).
-    closeout,
-  };
+  return { invoice: final, receipt, closeout };
 }
 
 module.exports = {
@@ -913,6 +900,9 @@ module.exports = {
   PART_FIELDS,
   refusal,
   recordManualPayment,
+  settleLockedInvoiceInTransaction,
+  runManualPaymentPostCommitEffects,
+  enrollPaidInvoiceReviewWithAlert,
   partPaymentRefusal,
   retireOpenPaymentIntentBeforeSettlement,
 };

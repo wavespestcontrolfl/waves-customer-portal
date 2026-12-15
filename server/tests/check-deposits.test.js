@@ -25,11 +25,11 @@ const {
   detectedPhotoMime,
   validateCheckPhoto,
   resolveCheckSettlementAt,
-  enrollReviewForCheckInvoice,
   recordCheckDeposit,
   listCheckDeposits,
   dismissOrphanDeposit,
 } = require('../services/check-deposits');
+const { enrollPaidInvoiceReviewWithAlert } = require('../services/invoice-manual-payment');
 const { closeAdminAlertKeys } = require('../services/admin-alert-episodes');
 const { recordAuditEvent } = require('../services/audit-log');
 
@@ -518,13 +518,13 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
     expect(deletePhotoFn).toHaveBeenCalledTimes(1);
   });
 
-  test('enrollReviewForCheckInvoice raises visit_closeout_review alert when enrollment returns recorded:false', async () => {
+  test('shared enrollPaidInvoiceReviewWithAlert raises visit_closeout_review alert when enrollment returns recorded:false', async () => {
     const ReviewService = require('../services/review-request');
     const DispatchAlerts = require('../services/dispatch-alerts');
     const enrollSpy = jest.spyOn(ReviewService, 'enrollForPaidInvoice').mockResolvedValueOnce({ recorded: false });
     const alertSpy = jest.spyOn(DispatchAlerts, 'createAlert').mockResolvedValueOnce({ id: 'alert-1' });
     try {
-      await enrollReviewForCheckInvoice({ id: 'inv-unrec-1' });
+      await enrollPaidInvoiceReviewWithAlert({ id: 'inv-unrec-1', status: 'paid' });
       expect(alertSpy).toHaveBeenCalledWith(expect.objectContaining({
         type: 'visit_closeout_review',
         severity: 'warn',

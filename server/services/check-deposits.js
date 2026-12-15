@@ -10,13 +10,13 @@ const config = require('../config');
 const logger = require('./logger');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
-const { recordAuditEvent } = require('./audit-log');
-const PaymentPlans = require('./payment-plans');
 const { guardOpenPaymentIntentForPrepaid } = require('./prepaid-pi-guard');
 const { assertInvoiceDepositSettlementReady } = require('./estimate-deposits');
 const { planChoicePairKey, lockPlanChoicePair, assertPlanChoiceCounterpartPayable, prepayNoteFirstInvoiceNumber } = require('./pay-plan-choice');
-const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, visitRefusesSettlement } = require('./invoice-helpers');
-const { MANUAL_PAYMENT_RECORDED_ACTION, MANUAL_PAYMENT_EFFECTS_DONE_ACTION, PAID_FIELDS, retireOpenPaymentIntentBeforeSettlement } = require('./invoice-manual-payment');
+const { assertInvoiceCollectible, invoiceAmountDue, visitRefusesSettlement } = require('./invoice-helpers');
+const {
+  retireOpenPaymentIntentBeforeSettlement, settleLockedInvoiceInTransaction, runManualPaymentPostCommitEffects,
+} = require('./invoice-manual-payment');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
 
 const CHECK_PHOTO_PREFIX = 'check-photos/';
@@ -169,71 +169,24 @@ async function assertLockedInvoiceGuards(trx, locked, ctx) {
   await ctx.planChoiceGuardFn(trx, locked, { inspectStripe: true, retireConfirmable: true });
 }
 
-async function settleOneLockedInvoice(trx, locked, dueCents, ctx) {
-  const [updated] = await trx('invoices')
-    .where({ id: locked.id })
-    .whereNotIn('status', INVOICE_UNCOLLECTIBLE_STATUSES)
-    .update({
-      status: 'paid', amount_paid: 0, paid_at: ctx.settlementAt || trx.fn.now(),
-      payment_method: 'check', payment_reference: ctx.checkNumber || null,
-      payment_recorded_by: ctx.recordedBy, payment_recorded_at: trx.fn.now(),
-      stripe_payment_intent_id: null, processor: null, updated_at: trx.fn.now(),
-    })
-    .returning('*');
-  if (!updated) throw serviceError(409, `Invoice ${locked.invoice_number} changed before payment could be recorded`);
-
-  await ctx.recordCloseoutPinFn(locked.id, undefined, { conn: trx, actorTechnicianId: ctx.recordedByTechId });
-  const dueDollars = dueCents / 100;
-  const payMeta = {
-    invoice_id: updated.id, check_deposit_id: ctx.checkDepositId,
-    ...(ctx.settlementAt ? { settled_event_at: ctx.settlementAt.toISOString() } : {}),
-    ...(updated.payer_id ? { payer_id: updated.payer_id } : {}),
-    ...(Number(locked.amount_paid) > 0 ? { completes_part_payments: true, amount_paid_before: Number(locked.amount_paid) } : {}),
-  };
-  const [{ id: paymentId }] = await trx('payments').insert({
-    customer_id: updated.customer_id, ...(updated.payer_id ? { payer_id: updated.payer_id } : {}),
-    amount: dueDollars, status: 'paid',
-    description: `Invoice ${updated.invoice_number} — check${ctx.checkNumber ? ` (${ctx.checkNumber})` : ''}`,
-    payment_date: ctx.recDate, metadata: JSON.stringify(payMeta),
-  }).returning('id');
-  await recordAuditEvent({
-    actor_type: ctx.recordedByTechId ? 'admin' : 'system', actor_id: ctx.recordedByTechId,
-    action: MANUAL_PAYMENT_RECORDED_ACTION, resource_type: 'invoices', resource_id: updated.id,
-    metadata: {
-      paymentId, method: 'check', amount: dueDollars, automated: false, checkDepositId: ctx.checkDepositId,
-      recordedBy: ctx.recordedBy, previous: Object.fromEntries(PAID_FIELDS.map((f) => [f, locked[f] ?? null])),
-    },
-    critical: true, trx,
-  });
-  await PaymentPlans.completeActivePlansForInvoice(updated.id, trx);
-  return { invoice: updated, paymentId, amountCents: dueCents };
-}
-
-async function enrollReviewForCheckInvoice(inv) {
-  const outcome = await require('./review-request').enrollForPaidInvoice(inv, { source: 'record_payment' })
-    .catch((e) => { logger.warn(`[check-deposits] review enrollment failed: ${e.message}`); return null; });
-  if (!outcome || outcome.recorded !== false) return;
-  logger.error(`[check-deposits] review enrollment for invoice ${inv.id} is UNRECORDED — no retry marker exists`);
-  await require('./dispatch-alerts').createAlert({
-    type: 'visit_closeout_review', severity: 'warn',
-    payload: { reason: 'review_enrollment_unrecorded', source: 'record_payment', invoiceIds: [inv.id], detail: 'This manually settled invoice owes a review ask that could not be recorded — re-run the enrollment or ask manually.' },
-  }).catch((ae) => logger.error(`[check-deposits] unrecorded-enrollment alert failed: ${ae.message}`));
-}
-
-async function runPostCommitEffects(settledItems, { checkNumber, settlementAt, recordedBy, recordedByTechId, database }) {
-  const FollowUps = require('./invoice-followups');
-  const { maybeResumeBillingPauseOnPayment } = require('./billing-pause');
-  const AnnualPrepayRenewals = require('./annual-prepay-renewals');
-  const { closeOutVisitForIssuedInvoice } = require('./invoice-issued-closeout');
+async function runCheckPostCommitEffects(settledItems, { checkNumber, settlementAt, recordedBy, recordedByTechId, database }) {
   for (const item of settledItems) {
     const inv = item.invoice;
-    await FollowUps.stopOnPayment(inv.id).catch((e) => logger.warn(`[check-deposits] stopOnPayment failed: ${e.message}`));
-    if (!inv.payer_id) await maybeResumeBillingPauseOnPayment(inv.customer_id, { paymentIntentId: null, source: 'admin_record_payment', settledAt: settlementAt || null }).catch((e) => logger.warn(`[check-deposits] billing-pause clear failed: ${e.message}`));
-    await enrollReviewForCheckInvoice(inv);
-    await AnnualPrepayRenewals.syncTermForInvoicePayment(inv).catch((e) => logger.warn(`[check-deposits] annual prepay sync failed: ${e.message}`));
-    await database('activity_log').insert({ customer_id: inv.customer_id, action: 'invoice_payment_recorded', description: `Check payment recorded for ${inv.invoice_number} ($${(item.amountCents / 100).toFixed(2)}${checkNumber ? ` · ref ${checkNumber}` : ''}) — ${recordedBy}` }).catch((e) => logger.warn(`[check-deposits] activity_log insert failed: ${e.message}`));
-    await closeOutVisitForIssuedInvoice({ invoiceId: inv.id, trigger: 'paid', actorTechnicianId: recordedByTechId }).catch((e) => logger.warn(`[check-deposits] closeout failed: ${e.message}`));
-    await recordAuditEvent({ actor_type: recordedByTechId ? 'admin' : 'system', actor_id: recordedByTechId, action: MANUAL_PAYMENT_EFFECTS_DONE_ACTION, resource_type: 'invoices', resource_id: inv.id, metadata: { paymentId: item.paymentId, checkDepositId: item.checkDepositId } });
+    await runManualPaymentPostCommitEffects(inv, {
+      method: 'check',
+      settledAmount: item.amountCents / 100,
+      settledPaymentId: item.paymentId,
+      trimmedReference: checkNumber || '',
+      recordedBy,
+      recordedByTechnicianId: recordedByTechId,
+      sendReceipt: false,
+      queueReceipt: false,
+      receiptQueued: false,
+      settledAt: settlementAt || null,
+      checkDepositId: item.checkDepositId,
+      activityDescription: `Check payment recorded for ${inv.invoice_number} ($${(item.amountCents / 100).toFixed(2)}${checkNumber ? ` · ref ${checkNumber}` : ''}) — ${recordedBy}`,
+      database,
+    });
   }
 }
 
@@ -284,13 +237,27 @@ async function lockAndSettleCheckTransaction(database, ctx) {
       for (const { invoice } of targets) await assertLockedInvoiceGuards(trx, invoice, ctx);
       const settledItems = [];
       for (const { invoice, dueCents } of targets) {
-        settledItems.push({ ...(await settleOneLockedInvoice(trx, invoice, dueCents, ctx)), checkDepositId: ctx.checkDepositId });
+        const settled = await settleLockedInvoiceInTransaction(trx, invoice, {
+          method: 'check',
+          trimmedReference: ctx.checkNumber,
+          appendNoteToInvoice: false,
+          recordedBy: ctx.recordedBy,
+          recordedByTechnicianId: ctx.recordedByTechId,
+          recordCloseoutPinFn: ctx.recordCloseoutPinFn,
+          paymentDate: ctx.recDate,
+          paidAt: ctx.settlementAt,
+          settledEventAt: ctx.settlementAt,
+          checkDepositId: ctx.checkDepositId,
+        });
+        if (!settled) throw serviceError(409, `Invoice ${invoice.invoice_number} changed before payment could be recorded`);
+        settledItems.push({ invoice: settled.invoice, paymentId: settled.paymentId, amountCents: dueCents, checkDepositId: ctx.checkDepositId });
       }
+      const photo = ctx.uploaded || {};
       const [checkRow] = await trx('check_deposits').insert({
         id: ctx.checkDepositId, customer_id: ctx.customerId, check_number: ctx.checkNumber,
         amount_cents: ctx.amountCents, received_date: ctx.recDate, status: 'received',
-        photo_s3_key: ctx.uploaded?.key || null, photo_mime_type: ctx.uploaded?.mimeType || null,
-        photo_file_name: ctx.uploaded?.fileName || null, photo_size_bytes: ctx.uploaded?.sizeBytes || null,
+        photo_s3_key: photo.key || null, photo_mime_type: photo.mimeType || null,
+        photo_file_name: photo.fileName || null, photo_size_bytes: photo.sizeBytes || null,
         recorded_by_tech_id: ctx.recordedByTechId, notes: ctx.note,
       }).returning('*');
       await trx('check_deposit_invoices').insert(settledItems.map((s) => ({
@@ -331,7 +298,7 @@ function resolveCheckRuntime(opts) {
   return {
     database: opts.database || db, uploadPhotoFn: opts.uploadPhotoFn || uploadCheckPhoto, deletePhotoFn: opts.deletePhotoFn || defaultDeletePhoto,
     inspectPiFn: opts.inspectPiFn || ((inv) => guardOpenPaymentIntentForPrepaid(inv, { inspectOnly: true })),
-    retirePiFn: opts.retirePiFn || retireOpenPaymentIntentBeforeSettlement, runEffectsFn: opts.runEffectsFn || runPostCommitEffects,
+    retirePiFn: opts.retirePiFn || retireOpenPaymentIntentBeforeSettlement, runEffectsFn: opts.runEffectsFn || runCheckPostCommitEffects,
     depositReadyFn: opts.depositReadyFn || assertInvoiceDepositSettlementReady,
     planChoiceGuardFn: opts.planChoiceGuardFn || assertPlanChoiceCounterpartPayable,
     lockPlanChoiceFn: opts.lockPlanChoiceFn || lockPlanChoicePair,
@@ -417,6 +384,6 @@ async function dismissOrphanDeposit(orphanId, { techId = null, database = db } =
 
 module.exports = {
   CHECK_PHOTO_PREFIX, MAX_CHECK_PHOTO_BYTES, CHECK_PHOTO_URL_TTL_SECONDS, toDateStr, normalizeCheckNumber,
-  detectedPhotoMime, validateCheckPhoto, signedCheckPhotoUrl, resolveCheckSettlementAt, enrollReviewForCheckInvoice,
+  detectedPhotoMime, validateCheckPhoto, signedCheckPhotoUrl, resolveCheckSettlementAt,
   recordCheckDeposit, listCheckDeposits, dismissOrphanDeposit,
 };
