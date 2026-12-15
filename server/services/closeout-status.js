@@ -158,6 +158,17 @@ function reportDeliverySkipFact(reasonText, ctx) {
   return fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), ...ctx.evidence });
 }
 
+function reportDeliveryCommsFact(projectBacked, reportDelivery) {
+  if (projectBacked) return fact('done', 'project_report_delivered', { channel: null });
+  if (reportDelivery.reason === 'delivery_sent_via_sms') {
+    return fact('done', 'report_sms_delivered', {
+      channel: reportDelivery.channel || 'sms',
+      ...(reportDelivery.sentAt ? { deliveredAt: reportDelivery.sentAt } : {}),
+    });
+  }
+  return fact('done', 'report_email_delivered', { channel: 'email' });
+}
+
 function emailDeliverySkippedNoRecipient(inputs, tokenRecord, tokenNotes) {
   const deliveryRows = (Array.isArray(inputs.deliveries) ? inputs.deliveries : []).filter((r) => !tokenRecord?.id || r.service_record_id === tokenRecord.id);
   const delivery = deliveryRows.find((r) => String(r.status) === 'sent') || deliveryRows[0] || null;
@@ -1242,7 +1253,7 @@ function deriveCloseoutFacts(inputs) {
   else if (smsStatus === 'sending') comms = fact('pending', 'completion_sms_sending', { completionSmsStatus: smsStatus });
   else if (smsStatus === 'failed') comms = fact('failed', 'completion_sms_failed', { completionSmsStatus: smsStatus });
   else if (smsStatus === 'blocked') comms = fact('not_required', 'completion_sms_blocked_consent', { ruleSource: 'consent', completionSmsStatus: smsStatus });
-  else if (reportDelivery.state === 'done') comms = fact('done', projectBacked ? 'project_report_delivered' : 'report_email_delivered', { channel: projectBacked ? null : 'email' });
+  else if (reportDelivery.state === 'done') comms = reportDeliveryCommsFact(projectBacked, reportDelivery);
   // Explicit catalog rule: this service owes no customer notice (evidence
   // above still wins when it exists).
   else if (requirements && requirements.requiresCustomerNotice === false) comms = fact('not_required', 'catalog_no_customer_notice', { ruleSource: requirementsRuleSource, requirementsSource: requirements.source, completionSmsStatus: smsStatus });

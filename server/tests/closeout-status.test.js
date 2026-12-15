@@ -530,6 +530,90 @@ describe('closeout-status: report + report delivery', () => {
     expect(withSmsReport({ sentSmsChannel: 'email' }).facts.reportDelivery)
       .toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
 
+    // Production deployment aliases (CLIENT_URL alongside PUBLIC_PORTAL_URL) verify direct + short links; preview stays isolated
+    const prevProdEnv = {
+      SHORTLINK_BASE_URL: process.env.SHORTLINK_BASE_URL,
+      PUBLIC_PORTAL_URL: process.env.PUBLIC_PORTAL_URL,
+      PORTAL_URL: process.env.PORTAL_URL,
+      CLIENT_URL: process.env.CLIENT_URL,
+      PORTAL_DOMAIN: process.env.PORTAL_DOMAIN,
+      RAILWAY_ENVIRONMENT_NAME: process.env.RAILWAY_ENVIRONMENT_NAME,
+      RAILWAY_DEPLOYMENT_ID: process.env.RAILWAY_DEPLOYMENT_ID,
+    };
+    delete process.env.SHORTLINK_BASE_URL;
+    delete process.env.PORTAL_URL;
+    delete process.env.PORTAL_DOMAIN;
+    process.env.PUBLIC_PORTAL_URL = 'https://portal.wavespestcontrol.com';
+    process.env.CLIENT_URL = 'https://waves-prod.up.railway.app';
+    process.env.RAILWAY_ENVIRONMENT_NAME = 'production';
+    process.env.RAILWAY_DEPLOYMENT_ID = 'dep-prod-1';
+    try {
+      expect(withSmsReport({
+        sentSmsBody: `Report: https://waves-prod.up.railway.app/report/${token}`,
+      }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms', channel: 'sms' });
+      expect(withSmsReport({
+        sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
+      }, {
+        reportShortCodes: [{ code: shortCode, target_url: `https://waves-prod.up.railway.app/report/${token}` }],
+      }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms', channel: 'sms' });
+      // Preview deployment does not accept a production alias not configured as its own base
+      process.env.RAILWAY_ENVIRONMENT_NAME = 'pr-123';
+      expect(withSmsReport({
+        sentSmsBody: `Report: https://waves-prod.up.railway.app/report/${token}`,
+      }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    } finally {
+      Object.entries(prevProdEnv).forEach(([k, v]) => {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      });
+    }
+
+    // Sibling record owning the token + MMS fallback preserves MMS channel on comms instead of reporting report_email_delivered
+    const primaryNoMarker = {
+      ...closedOutInputs().record,
+      id: 'rec-new',
+      report_view_token: null,
+      report_generated_at: null,
+      structured_notes: {},
+    };
+    const siblingWithMms = {
+      ...closedOutInputs().record,
+      id: 'rec-old',
+      report_view_token: token,
+      report_generated_at: '2026-08-30T18:05:00Z',
+      structured_notes: {
+        completionSmsStatus: 'sent',
+        sentSmsChannel: 'mms',
+        sentSmsType: 'service_report_v1',
+        sentSmsBody: `Report: https://portal.wavespestcontrol.com/report/${token}`,
+        sentSmsAt: '2026-08-30T18:06:00Z',
+      },
+    };
+    const siblingOut = deriveCloseoutFacts(closedOutInputs({
+      record: primaryNoMarker,
+      records: [primaryNoMarker, siblingWithMms],
+      delivery: null,
+      deliveries: [{
+        service_record_id: 'rec-old',
+        channel: 'email',
+        status: 'skipped',
+        attempts: 1,
+        max_attempts: 5,
+        last_error: 'No service report recipient email',
+      }],
+    }));
+    expect(siblingOut.facts.reportDelivery).toMatchObject({
+      state: 'done',
+      reason: 'delivery_sent_via_sms',
+      channel: 'mms',
+    });
+    expect(siblingOut.facts.comms).toMatchObject({
+      state: 'done',
+      reason: 'report_sms_delivered',
+      channel: 'mms',
+      deliveredAt: '2026-08-30T18:06:00.000Z',
+    });
+
     // Short-code lookup failure returns unknown ONLY when body has a candidate portal short link
     expect(withSmsReport({
       sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,

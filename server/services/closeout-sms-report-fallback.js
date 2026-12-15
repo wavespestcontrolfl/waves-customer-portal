@@ -1,22 +1,22 @@
 'use strict';
 
-const { shortLinkBaseUrl, isLegacyShortCode, normalizeShortCode } = require('./short-url');
-const { publicPortalUrl } = require('../utils/portal-url');
+const { isLegacyShortCode, normalizeShortCode } = require('./short-url');
+const { ownedPortalHosts } = require('./composer-customer-links');
 const { shortlinkLegacyExpireLive } = require('../config/feature-gates');
 
 const SENT_REPORT_CHANNELS = new Set(['sms', 'mms']);
 const URL_IN_TEXT_RE = /(?:^|[\s<>"'(])((?:[a-z][a-z0-9+.-]*:\/\/)?[a-z0-9.-]+(?::\d+)?[/?][^\s<>"')]*)/gi;
 
+function hostKey(host) {
+  return String(host || '').toLowerCase().replace(/\.$/, '');
+}
+
 function configuredPortalHosts() {
-  const hosts = new Set();
-  for (const raw of [shortLinkBaseUrl(), publicPortalUrl()]) {
-    if (!raw) continue;
-    try {
-      const s = String(raw).trim();
-      hosts.add(new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`).host.toLowerCase());
-    } catch { /* ignore malformed URL env */ }
+  try {
+    return new Set(ownedPortalHosts());
+  } catch {
+    return new Set();
   }
-  return hosts;
 }
 
 function parsePortalUrls(text, hosts) {
@@ -27,7 +27,7 @@ function parsePortalUrls(text, hosts) {
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && !/^https:\/\//i.test(raw)) continue;
     try {
       const u = new URL(/^https:\/\//i.test(raw) ? raw : `https://${raw}`);
-      if (hosts.has(u.host.toLowerCase())) out.push(u);
+      if (hosts.has(hostKey(u.host))) out.push(u);
     } catch { /* ignore non-URL */ }
   }
   return out;
@@ -65,7 +65,7 @@ function shortUrlRedirectsToReport(shortUrl, sc, token, hosts, sentAtMs) {
     // Match browser redirect resolution verbatim from /l/:code instead of assuming a scheme.
     const resolved = new URL(target, shortUrl);
     return resolved.protocol === 'https:'
-      && hosts.has(resolved.host.toLowerCase())
+      && hosts.has(hostKey(resolved.host))
       && isDirectReportPathname(resolved.pathname, token);
   } catch { return false; }
 }
