@@ -1207,34 +1207,42 @@ async function findExistingOpenLeadForEmail(email, dedupEmailNormalized, leadPho
   return existingLead;
 }
 
+function buildNewLeadBellArgs(email, lead, classification, fullNameLabel, emailDraft) {
+  const drafted = emailDraft && emailDraft.created === true;
+  const estId = drafted ? emailDraft.estimateId : null;
+  const summary = classification.summary || email.subject;
+  const title = drafted ? `New lead from email: ${fullNameLabel} — draft estimate ready` : `New lead from email: ${fullNameLabel}`;
+  const body = drafted ? `${summary} Draft estimate created — review and send.` : summary;
+  const link = drafted ? (estId ? `/admin/estimates?estimateId=${estId}` : '/admin/estimates') : '/admin/email';
+  return {
+    title,
+    body,
+    opts: {
+      icon: '\uD83D\uDCE7',
+      link,
+      metadata: { emailId: email.id, leadId: lead.id, ...(estId ? { estimateId: estId } : {}) },
+      ...ringNewLeadEmailOpts(email.id, 'lead'),
+    },
+  };
+}
+
 async function notifyNewLeadEmailBell(email, lead, classification, fullNameLabel, emailDraft) {
-  const drafted = emailDraft?.created === true;
+  const lease = new Date();
+  const { claimEmailBellLease, settleOrReleaseClaim } = require('./unlinked-email-bell');
+  let claimed = false;
   try {
-    const bellResult = await require('../notification-service').notifyAdmin(
-      'new_lead',
-      drafted
-        ? `New lead from email: ${fullNameLabel} — draft estimate ready`
-        : `New lead from email: ${fullNameLabel}`,
-      drafted
-        ? `${classification.summary || email.subject} Draft estimate created — review and send.`
-        : (classification.summary || email.subject),
-      {
-        icon: '\uD83D\uDCE7',
-        link: drafted ? (emailDraft.estimateId ? `/admin/estimates?estimateId=${emailDraft.estimateId}` : '/admin/estimates') : '/admin/email',
-        metadata: {
-          emailId: email.id,
-          leadId: lead.id,
-          ...(drafted ? { estimateId: emailDraft.estimateId } : {}),
-        },
-        ...ringNewLeadEmailOpts(email.id, 'lead'),
-      },
-    );
-    if (bellResult) {
-      const stampedAt = new Date();
-      await db('emails').where({ id: email.id }).whereNull('customer_bell_claimed_at')
-        .update({ customer_bell_claimed_at: stampedAt, customer_bell_settled_at: stampedAt });
+    if (email && email.id) {
+      claimed = Boolean(await claimEmailBellLease(email.id, lease, false, lease.getTime()));
+      if (!claimed) return;
     }
-  } catch (e) { /* non-critical */ }
+    const { title, body, opts } = buildNewLeadBellArgs(email, lead, classification, fullNameLabel, emailDraft);
+    const bellResult = await require('../notification-service').notifyAdmin('new_lead', title, body, opts);
+    if (claimed) {
+      await settleOrReleaseClaim(email.id, lease, bellResult ? { customer_bell_settled_at: new Date() } : { customer_bell_claimed_at: null });
+    }
+  } catch (e) {
+    if (claimed) await settleOrReleaseClaim(email.id, lease, { customer_bell_claimed_at: null });
+  }
 }
 
 async function handleLeadInquiry(email, classification) {

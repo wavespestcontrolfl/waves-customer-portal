@@ -273,7 +273,7 @@ describe('rescueSpamFolder', () => {
   test('moves a known customer out of SPAM, marks important, rings the allowlisted inbound_email bell', async () => {
     const state = setupDb(
       { customers: [{ id: 'cust-1', email: 'jane@customer.example' }] },
-      { technicians: [[{ id: 'admin-1', role: 'admin' }]] },
+      { customers: [[{ id: 'cust-1', email: 'jane@customer.example' }]], technicians: [[{ id: 'admin-1', role: 'admin' }]] },
     );
     gmailClient.listAllMessages.mockResolvedValueOnce({ messages: [{ id: 'spam-1' }], truncated: false });
     gmailClient.getMessage.mockResolvedValueOnce({

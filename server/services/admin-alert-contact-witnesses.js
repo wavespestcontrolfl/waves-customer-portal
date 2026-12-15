@@ -463,13 +463,15 @@ function staffActionFields(found, item) {
   return { staffActionAt: action ? action.at : null, staffActionKind: action ? action.kind : null };
 }
 
-// True when a Gmail SENT row actually addressed the inbound sender (or their
-// reply_to), preventing internal forwards from closing unanswered unlinked bells.
+// True when a Gmail SENT row actually addressed the inbound external sender (or
+// non-internal reply_to), preventing internal forwards or attacker-set internal
+// Reply-To headers from closing unanswered unlinked bells.
 function sentReachesInboundSender(sentRow, inboundEmail) {
+  const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
   const targets = new Set([
     ...extractEmailAddresses(inboundEmail?.from_address || ''),
     ...extractEmailAddresses(inboundEmail?.reply_to || ''),
-  ]);
+  ].filter((addr) => !isInternalEmailRecipient(addr)));
   if (!targets.size) return false;
   const recipients = [
     ...extractEmailAddresses(sentRow.to_address || ''),

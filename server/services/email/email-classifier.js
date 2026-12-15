@@ -272,7 +272,8 @@ function validateClassificationResult(result, emailId) {
 async function persistClassificationUpdate(email, validated, stageRegulatoryPending, nowDate) {
   const ownedDeferred = isDeferredProcessing(email?.auto_action);
   const nextAction = stageRegulatoryPending ? 'regulatory_alert_pending' : (ownedDeferred ? null : undefined);
-  const storedExtracted = JSON.stringify(mergePreservedDigestMeta(email.extracted_data, validated));
+  const { preserveSpamRescueMeta } = require('./unlinked-email-bell');
+  const storedExtracted = JSON.stringify(preserveSpamRescueMeta(email.extracted_data, mergePreservedDigestMeta(email.extracted_data, validated)));
   let q = db('emails').where({ id: email.id });
   if (ownedDeferred) q = q.where({ auto_action: email.auto_action, is_archived: false });
   const updated = await q.update({

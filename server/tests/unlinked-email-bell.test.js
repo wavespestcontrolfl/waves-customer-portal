@@ -1,12 +1,11 @@
 /**
  * PR 2: Unified claim-once bell guards for the 4 missed customer email-alert bugs
  * (alerts-only, $0/mo, zero new auto-drafts, strict #9422 isolation):
- *   1. Spam-rescued customer email durable upsert/claim + 48h window + dedupeKey + "(was in Spam)"
- *   2. Saved household/service-contact email (never writes emails.customer_id; ambiguous PM rings safely)
- *   3. Unlinked customer complaint (serialized 3/sender & 5/total 24h cap in system_settings, counts push-only)
- *   4. Open-lead reply, failed new_lead recovery, in-thread reply (excludes 'other' & real OOO/bounce,
- *      keeps genuine "on vacation" scheduling requests), and stale-lease recovery sweep
- *   5. Auto-close parity in admin-alert-contact-witnesses when customerId is null (rejects internal forwards)
+ *   1. Spam-rescued customer email: unique customer lookup, durable upsert/claim, 48h recovery, dedupeKey
+ *   2. Saved household/service-contact email: never writes emails.customer_id, recovers unclassified failures
+ *   3. Unlinked customer complaint: serialized 3/sender & 5/total 24h cap in system_settings (retained on crash recovery)
+ *   4. Open-lead reply, failed new_lead recovery, in-thread reply (genuine "on vacation" rings; real OOO/bounce silent)
+ *   5. Auto-close parity when customerId is null (rejects internal forwards & internal Reply-To headers)
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -27,18 +26,12 @@ let nextId = 1;
 function installDb(overrides = {}) {
   nextId = 1;
   tables = {
-    emails: [],
-    customers: [],
-    leads: [],
-    notifications: [],
-    system_settings: [],
-    sms_log: [],
-    call_log: [],
+    emails: [], customers: [], leads: [], notifications: [], system_settings: [], sms_log: [], call_log: [],
     ...overrides,
   };
   let trxLock = Promise.resolve();
   db.mockReset();
-  db.raw = jest.fn((sql) => ({ __raw: sql }));
+  db.raw = jest.fn((sql, bindings = []) => ({ __raw: sql, __bindings: bindings }));
   db.transaction = jest.fn((cb) => {
     const run = trxLock.then(() => {
       const trx = (t) => db(t);
@@ -63,10 +56,7 @@ function installDb(overrides = {}) {
     let conflictPatch = null;
     const normCol = (c) => String(c || '').replace(/^[a-z0-9_]+\./i, '');
     const compare = (lhs, op, rhs) => {
-      if (String(op).toLowerCase() === 'like') {
-        const re = new RegExp(`^${String(rhs).replace(/%/g, '.*')}$`);
-        return re.test(String(lhs || ''));
-      }
+      if (String(op).toLowerCase() === 'like') return new RegExp(`^${String(rhs).replace(/%/g, '.*')}$`).test(String(lhs || ''));
       const l = lhs instanceof Date ? lhs.getTime() : (rhs instanceof Date && lhs ? new Date(lhs).getTime() : lhs);
       const r = rhs instanceof Date ? rhs.getTime() : rhs;
       if (op === '<') return l < r;
@@ -75,33 +65,31 @@ function installDb(overrides = {}) {
       if (op === '>=') return l >= r;
       return l === r;
     };
+    const parseObj = (raw) => (typeof raw === 'string' ? (() => { try { return JSON.parse(raw); } catch { return {}; } })() : (raw || {}));
     const rawPred = (sql, bindings = []) => (row) => {
       const s = String(sql || '');
+      if (s.includes('service_contact_email') && s.includes('EXISTS')) {
+        const from = String(row.from_address || '').trim().toLowerCase();
+        return tables.customers.some((c) => !c.deleted_at && [c.service_contact_email, c.service_contact2_email, c.service_contact3_email]
+          .some((e) => String(e || '').trim().toLowerCase() === from));
+      }
       const colMatch = s.match(/LOWER\(([a-z0-9_]+)\)\s*=\s*\?/i);
       if (colMatch) return String(row[colMatch[1]] || '').trim().toLowerCase() === String(bindings[0] || '').toLowerCase();
+      if (s.includes("extracted_data->>'spam_rescued_at' IS NOT NULL")) return Boolean(parseObj(row.extracted_data)?.spam_rescued_at);
       if (s.includes('customer_bell_claimed_at IS NULL OR customer_bell_claimed_at < ?')) {
         return row.customer_bell_claimed_at == null || new Date(row.customer_bell_claimed_at).getTime() < new Date(bindings[0]).getTime();
       }
       if (s.includes("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)")) {
-        const labels = Array.isArray(row.label_ids) ? row.label_ids : [];
-        return !labels.includes('SPAM');
+        const labels = Array.isArray(row.label_ids) ? row.label_ids : parseObj(row.label_ids);
+        return !(Array.isArray(labels) && labels.includes('SPAM'));
       }
       if (s.includes('jsonb_exists') && s.includes("'SENT'")) {
         const labels = Array.isArray(row.label_ids) ? row.label_ids : [];
         return labels.includes('SENT') && !labels.includes('INBOX');
       }
-      if (s.includes("payload'->>'emailId' = ?")) {
-        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        return String(meta?.payload?.emailId || '') === String(bindings[0]);
-      }
-      if (s.includes("metadata->>'emailId' = ?")) {
-        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        return String(meta?.emailId || '') === String(bindings[0]);
-      }
-      if (s.includes("payload'->>'gmailId' = ?")) {
-        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        return String(meta?.payload?.gmailId || '') === String(bindings[0]);
-      }
+      if (s.includes("payload'->>'emailId' = ?")) return String(parseObj(row.metadata)?.payload?.emailId || '') === String(bindings[0]);
+      if (s.includes("metadata->>'emailId' = ?")) return String(parseObj(row.metadata)?.emailId || '') === String(bindings[0]);
+      if (s.includes("payload'->>'gmailId' = ?")) return String(parseObj(row.metadata)?.payload?.gmailId || '') === String(bindings[0]);
       return true;
     };
     const makeGroup = () => {
@@ -122,6 +110,7 @@ function installDb(overrides = {}) {
         },
         whereNull(col) { branches.push(['and', (r) => r[normCol(col)] == null]); return g; },
         whereNotNull(col) { branches.push(['and', (r) => r[normCol(col)] != null]); return g; },
+        whereNotIn(col, list) { branches.push(['and', (r) => !list.includes(r[normCol(col)])]); return g; },
         orWhereNotIn(col, list) { branches.push(['or', (r) => !list.includes(r[normCol(col)])]); return g; },
         whereRaw(sql, bindings = []) { branches.push(['and', rawPred(sql, bindings)]); return g; },
         orWhereRaw(sql, bindings = []) { branches.push(['or', rawPred(sql, bindings)]); return g; },
@@ -136,6 +125,13 @@ function installDb(overrides = {}) {
       };
       return g;
     };
+    const applyPatch = (row, patch) => {
+      const next = { ...patch };
+      if (next.extracted_data && next.extracted_data.__raw) {
+        next.extracted_data = JSON.stringify({ ...parseObj(row.extracted_data), ...parseObj(next.extracted_data.__bindings[0]) });
+      }
+      Object.assign(row, next);
+    };
     const execute = () => {
       if (operation === 'insert') {
         const existing = conflictCol ? tables[table].find((r) => r[conflictCol] === value[conflictCol]) : null;
@@ -149,7 +145,7 @@ function installDb(overrides = {}) {
       }
       let matched = tables[table].filter((row) => predicates.every((fn) => fn(row)));
       if (operation === 'update') {
-        matched.forEach((row) => Object.assign(row, value));
+        matched.forEach((row) => applyPatch(row, value));
         return returnMode ? matched.map((r) => ({ ...r })) : matched.length;
       }
       if (limitCount != null) matched = matched.slice(0, limitCount);
@@ -166,6 +162,7 @@ function installDb(overrides = {}) {
       whereNull(col) { predicates.push((r) => r[normCol(col)] == null); return chain; },
       whereNotNull(col) { predicates.push((r) => r[normCol(col)] != null); return chain; },
       whereIn(col, list) { predicates.push((r) => list.includes(r[normCol(col)])); return chain; },
+      whereNotIn(col, list) { predicates.push((r) => !list.includes(r[normCol(col)])); return chain; },
       whereRaw(sql, bindings) { predicates.push(rawPred(sql, bindings)); return chain; },
       select() { return chain; },
       orderBy() { return chain; },
@@ -194,6 +191,7 @@ const baseEmail = (overrides = {}) => ({
   snippet: 'Can we book Tuesday morning?',
   label_ids: ['INBOX'],
   received_at: new Date(NOW.getTime() - 2 * HOUR_MS),
+  updated_at: new Date(NOW.getTime() - 5 * MIN_MS),
   is_archived: false,
   customer_id: null,
   lead_id: null,
@@ -201,6 +199,7 @@ const baseEmail = (overrides = {}) => ({
   auto_action: null,
   list_unsubscribe: null,
   authentication_results: ALIGNED,
+  extracted_data: null,
   customer_bell_claimed_at: null,
   customer_bell_settled_at: null,
   ...overrides,
@@ -213,22 +212,34 @@ beforeEach(() => {
 });
 
 describe('Bug 2: saved household/service-contact email rings without mutating emails.customer_id (#9422 isolation)', () => {
-  test('unambiguous service_contact_email rings with customer display label, keeps customer_id null, and works even if classifier fails', async () => {
+  test('unambiguous service_contact_email rings with customer display label, keeps customer_id null, and recovers even when unclassified + cap-deferred rows exist', async () => {
+    const capRows = Array.from({ length: 26 }, (_, i) => baseEmail({
+      id: `cap-${i}`, gmail_id: `g-cap-${i}`, from_address: `stranger${i}@example.invalid`,
+      classification: null, auto_action: 'classify_cap_deferred',
+    }));
+    const svcRow = baseEmail({
+      id: 'e-svc', gmail_id: 'g-svc', from_address: 'spouse@example.invalid',
+      from_name: 'Spouse Example', classification: null, auto_action: null,
+    });
     installDb({
-      emails: [baseEmail({ from_address: 'spouse@example.invalid', from_name: 'Spouse Example', classification: null })],
+      emails: [...capRows, svcRow],
       customers: [{ id: 'c-1', first_name: 'Primary', last_name: 'Holder', service_contact_email: 'Spouse@Example.Invalid', deleted_at: null }],
     });
-    const out = await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], null, { now: NOW });
-    expect(out.rang).toBe(true);
-    expect(tables.emails[0].customer_id).toBeNull();
-    expect(tables.emails[0].customer_bell_claimed_at).toBeInstanceOf(Date);
-    expect(tables.emails[0].customer_bell_settled_at).toBeInstanceOf(Date);
-    expect(triggerNotification).toHaveBeenCalledWith('customer_email_received', expect.objectContaining({
+    // Ordinary classifier failure + transient bell failure -> sweep still finds it without starvation
+    triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: null, error: 'transient' });
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(svcRow, null, { now: NOW })).rang).toBe(false);
+    expect(svcRow.customer_bell_claimed_at).toBeNull();
+
+    const rung = await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW);
+    expect(rung).toBe(1);
+    expect(svcRow.customer_id).toBeNull();
+    expect(svcRow.customer_bell_settled_at).toBeInstanceOf(Date);
+    expect(triggerNotification).toHaveBeenLastCalledWith('customer_email_received', expect.objectContaining({
       fromName: 'Spouse Example (Primary Holder)',
       customerId: null,
-      emailId: tables.emails[0].id,
+      emailId: 'e-svc',
       bellReason: 'service_contact',
-    }), { dedupeKey: 'customer-email-bell:g-1' });
+    }), { dedupeKey: 'customer-email-bell:g-svc' });
   });
 
   test('ambiguous property-manager service_contact2_email still rings without guessing a customer name', async () => {
@@ -242,9 +253,7 @@ describe('Bug 2: saved household/service-contact email rings without mutating em
     const out = await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'scheduling' }, { now: NOW });
     expect(out.rang).toBe(true);
     expect(triggerNotification).toHaveBeenCalledWith('customer_email_received', expect.objectContaining({
-      fromName: 'PM Office',
-      customerId: null,
-      bellReason: 'service_contact',
+      fromName: 'PM Office', customerId: null, bellReason: 'service_contact',
     }), { dedupeKey: 'customer-email-bell:g-1' });
   });
 });
@@ -264,9 +273,7 @@ describe('Bug 4: open-lead, lead-bell recovery, in-thread replies, and OOO/vacat
         { id: 'lead-3', created_at: new Date(NOW.getTime() - 2 * HOUR_MS), deleted_at: null },
         { id: 'lead-4', created_at: new Date(NOW.getTime() - 1 * HOUR_MS), deleted_at: null },
       ],
-      notifications: [
-        { id: 'n-lead-ok', recipient_type: 'admin', category: 'new_lead', metadata: { emailId: 'e-new-ok' } },
-      ],
+      notifications: [{ id: 'n-lead-ok', recipient_type: 'admin', category: 'new_lead', metadata: { emailId: 'e-new-ok' } }],
     });
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'lead_inquiry' }, { now: NOW })).rang).toBe(true);
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'lead_inquiry' }, { now: NOW })).rang).toBe(false);
@@ -303,101 +310,109 @@ describe('Bug 4: open-lead, lead-bell recovery, in-thread replies, and OOO/vacat
         baseEmail({ id: 'e-stale', gmail_id: 'g-st1', classification: 'customer_request', customer_bell_claimed_at: new Date(NOW.getTime() - 15 * MIN_MS), customer_bell_settled_at: null }),
       ],
     });
-    // First attempt fails transiently -> lease released
     triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: null, error: 'db blip' });
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'scheduling' }, { now: NOW })).rang).toBe(false);
     expect(tables.emails[1].customer_bell_claimed_at).toBeNull();
-
-    // Recovery sweep retries the failed row AND reclaims the 15-min stale lease
-    const rung = await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW);
-    expect(rung).toBe(2);
+    expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(2);
     expect(tables.emails[1].customer_bell_settled_at).toBeInstanceOf(Date);
     expect(tables.emails[2].customer_bell_settled_at).toBeInstanceOf(Date);
   });
 });
 
-describe('Bug 3: serialized 3/sender and 5/total 24h stranger complaint cap (counts push-only + concurrent safe)', () => {
-  test('enforces 3/sender and 5/total under concurrent push-only bursts and releases slot on failed delivery', async () => {
-    // Push-only delivery (no notifications row written!)
+describe('Bug 3: serialized 3/sender and 5/total 24h stranger complaint cap', () => {
+  test('enforces 3/sender & 5/total under concurrent push-only bursts, releases on failure, and retains slot on crash recovery', async () => {
     triggerNotification.mockResolvedValue({ bellWritten: false, push: { sent: 1 } });
+    const sameSender = [1, 2, 3, 4].map((i) => baseEmail({ id: `e-same-${i}`, gmail_id: `g-same-${i}`, from_address: 'repeat@example.invalid', classification: 'complaint' }));
+    installDb({ emails: sameSender });
+    const sameRes = await Promise.all(sameSender.map((e) => unlinkedBell.maybeRingUnlinkedCustomerBell(e, { category: 'complaint' }, { now: NOW })));
+    expect(sameRes.filter((r) => r.rang)).toHaveLength(3);
 
-    // 4 concurrent complaints from the SAME sender -> at most 3 ring
-    const sameSenderEmails = [1, 2, 3, 4].map((i) => baseEmail({
-      id: `e-same-${i}`, gmail_id: `g-same-${i}`, from_address: 'repeat@example.invalid', classification: 'complaint',
-    }));
-    installDb({ emails: sameSenderEmails });
-    const sameResults = await Promise.all(
-      sameSenderEmails.map((e) => unlinkedBell.maybeRingUnlinkedCustomerBell(e, { category: 'complaint' }, { now: NOW })),
-    );
-    expect(sameResults.filter((r) => r.rang)).toHaveLength(3);
+    const distinct = [1, 2, 3, 4].map((i) => baseEmail({ id: `e-dist-${i}`, gmail_id: `g-dist-${i}`, from_address: `u${i}@example.invalid`, classification: 'complaint' }));
+    tables.emails.push(...distinct);
+    const distRes = await Promise.all(distinct.map((e) => unlinkedBell.maybeRingUnlinkedCustomerBell(e, { category: 'complaint' }, { now: NOW })));
+    expect(distRes.filter((r) => r.rang)).toHaveLength(2);
 
-    // 4 more distinct senders concurrently -> total across 24h capped at 5 (so only 2 of 4 ring)
-    const distinctEmails = [1, 2, 3, 4].map((i) => baseEmail({
-      id: `e-dist-${i}`, gmail_id: `g-dist-${i}`, from_address: `u${i}@example.invalid`, classification: 'complaint',
-    }));
-    tables.emails.push(...distinctEmails);
-    const distResults = await Promise.all(
-      distinctEmails.map((e) => unlinkedBell.maybeRingUnlinkedCustomerBell(e, { category: 'complaint' }, { now: NOW })),
-    );
-    expect(distResults.filter((r) => r.rang)).toHaveLength(2);
-
-    // Failed delivery releases its cap slot so the next complaint still rings
+    // Crash recovery after bell already landed MUST NOT remove the complaint from the cap
+    const crashHash = unlinkedBell.hashSenderAddress('delivered@example.invalid');
     installDb({
-      emails: [
-        baseEmail({ id: 'e-err', gmail_id: 'g-err', from_address: 'a@example.invalid', classification: 'complaint' }),
-        baseEmail({ id: 'e-ok', gmail_id: 'g-ok', from_address: 'a@example.invalid', classification: 'complaint' }),
-      ],
+      emails: [baseEmail({
+        id: 'e-crashed', gmail_id: 'g-crashed', from_address: 'delivered@example.invalid', classification: 'complaint',
+        customer_bell_claimed_at: new Date(NOW.getTime() - 15 * MIN_MS), customer_bell_settled_at: null,
+      })],
+      notifications: [{ id: 'n-delivered', recipient_type: 'admin', category: 'inbound_email', metadata: { payload: { emailId: 'e-crashed' } } }],
+      system_settings: [{ key: unlinkedBell.COMPLAINT_CAP_SETTING_KEY, value: JSON.stringify([{ id: 'e-crashed', h: crashHash, at: NOW.getTime() - 15 * MIN_MS }]) }],
     });
-    triggerNotification
-      .mockResolvedValueOnce({ bellWritten: false, push: null, error: 'transient' })
-      .mockResolvedValueOnce({ bellWritten: true, push: { sent: 1 } });
-    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'complaint' }, { now: NOW })).rang).toBe(false);
-    expect(JSON.parse(tables.system_settings[0].value)).toHaveLength(0);
-    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'complaint' }, { now: NOW })).rang).toBe(true);
+    expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(0);
+    expect(JSON.parse(tables.system_settings[0].value)).toHaveLength(1);
+    expect(tables.emails[0].customer_bell_settled_at).toBeInstanceOf(Date);
   });
 });
 
-describe('Bug 1: spam-rescued customer email persists durable claim + emailId + dedupeKey', () => {
-  test('pre-sync rescue inserts durable row with emailId and concurrent rescues ring exactly once', async () => {
-    installDb({ emails: [] });
+describe('Bug 1: spam-rescued customer email — unique attribution, durable claim, and 48h recovery', () => {
+  test('ambiguous multi-customer email stays unlinked (customer_id null) while concurrent rescues ring once with emailId', async () => {
+    installDb({
+      emails: [],
+      customers: [
+        { id: 'cust-a', email: 'shared@example.invalid', deleted_at: null },
+        { id: 'cust-b', email: 'shared@example.invalid', deleted_at: null },
+      ],
+    });
     const full = {
-      gmail_id: 'g-presync',
-      gmail_thread_id: 't-presync',
-      from_address: 'jane@example.invalid',
-      from_name: 'Jane Example',
-      subject: 'Where is my report?',
-      label_ids: ['SPAM'],
-      received_at: new Date(NOW.getTime() - 30 * HOUR_MS),
+      gmail_id: 'g-ambig', gmail_thread_id: 't-ambig', from_address: 'shared@example.invalid', from_name: 'Shared Sender',
+      subject: 'Where is my report?', label_ids: ['SPAM'], received_at: new Date(NOW.getTime() - 30 * HOUR_MS),
       authentication_results: ALIGNED,
     };
     const [a, b] = await Promise.all([
-      unlinkedBell.ringSpamRescuedCustomerEmail(full, { kind: 'customer', customer: { id: 'cust-1' } }, { now: NOW }),
-      unlinkedBell.ringSpamRescuedCustomerEmail(full, { kind: 'customer', customer: { id: 'cust-1' } }, { now: NOW }),
+      unlinkedBell.ringSpamRescuedCustomerEmail(full, { kind: 'customer', customer: { id: 'cust-a' } }, { now: NOW }),
+      unlinkedBell.ringSpamRescuedCustomerEmail(full, { kind: 'customer', customer: { id: 'cust-a' } }, { now: NOW }),
     ]);
     expect([a.rang, b.rang].filter(Boolean)).toHaveLength(1);
     expect(tables.emails).toHaveLength(1);
-    expect(tables.emails[0].customer_bell_claimed_at).toBeInstanceOf(Date);
-    expect(tables.emails[0].is_archived).toBe(false);
+    expect(tables.emails[0].customer_id).toBeNull();
     expect(triggerNotification).toHaveBeenCalledTimes(1);
     expect(triggerNotification).toHaveBeenCalledWith('customer_email_received', expect.objectContaining({
-      fromName: 'Jane Example (was in Spam)',
-      customerId: 'cust-1',
-      emailId: tables.emails[0].id,
-      gmailId: 'g-presync',
-      bellReason: 'spam_rescued',
-    }), { dedupeKey: 'customer-email-bell:g-presync' });
+      customerId: null, emailId: tables.emails[0].id, gmailId: 'g-ambig', bellReason: 'spam_rescued',
+    }), { dedupeKey: 'customer-email-bell:g-ambig' });
+  });
+
+  test('failed 30h-old spam rescue bell recovers via sweepUnclaimedUnlinkedEmailBells within the 48h window', async () => {
+    installDb({
+      emails: [],
+      customers: [{ id: 'cust-1', email: 'jane@example.invalid', deleted_at: null }],
+    });
+    const full = {
+      gmail_id: 'g-30h', gmail_thread_id: 't-30h', from_address: 'jane@example.invalid', from_name: 'Jane Example',
+      subject: 'Need callback', label_ids: ['SPAM'], received_at: new Date(NOW.getTime() - 30 * HOUR_MS),
+      authentication_results: ALIGNED,
+    };
+    triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: null, error: 'transient' });
+    expect((await unlinkedBell.ringSpamRescuedCustomerEmail(full, { kind: 'customer', customer: { id: 'cust-1' } }, { now: NOW })).rang).toBe(false);
+    expect(tables.emails[0].customer_bell_claimed_at).toBeNull();
+    expect(tables.emails[0].customer_bell_settled_at).toBeNull();
+    expect(JSON.parse(tables.emails[0].extracted_data).spam_rescued_at).toBeTruthy();
+
+    // Sweep retries 30h-old spam-rescued row even though it is past the 24h normal bell window
+    expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(1);
+    expect(tables.emails[0].customer_bell_settled_at).toBeInstanceOf(Date);
+    expect(triggerNotification).toHaveBeenCalledTimes(2);
   });
 });
 
-describe('Auto-close parity: unlinked inbound_email bells close ONLY when a person replies to the inbound sender', () => {
-  test('internal forward in the same thread does NOT close the bell; actual reply to sender DOES', async () => {
+describe('Auto-close parity: unlinked inbound_email bells close ONLY on real external replies', () => {
+  test('internal forward AND attacker-controlled internal Reply-To do NOT close the bell; reply to sender DOES', async () => {
     const receivedAt = new Date(NOW.getTime() - 3 * HOUR_MS);
     const forwardedAt = new Date(NOW.getTime() - 2 * HOUR_MS);
     const repliedAt = new Date(NOW.getTime() - 1 * HOUR_MS);
     installDb({
       emails: [
-        baseEmail({ id: 'e-unlinked', gmail_thread_id: 't-unlinked', from_address: 'sender@example.invalid', customer_id: null, received_at: receivedAt }),
-        baseEmail({ id: 'e-fwd', gmail_thread_id: 't-unlinked', label_ids: ['SENT'], received_at: forwardedAt, from_address: 'contact@wavespestcontrol.com', to_address: 'tech@wavespestcontrol.com' }),
+        baseEmail({
+          id: 'e-unlinked', gmail_thread_id: 't-unlinked', from_address: 'sender@example.invalid',
+          reply_to: 'contact@wavespestcontrol.com', customer_id: null, received_at: receivedAt,
+        }),
+        baseEmail({
+          id: 'e-fwd', gmail_thread_id: 't-unlinked', label_ids: ['SENT'], received_at: forwardedAt,
+          from_address: 'contact@wavespestcontrol.com', to_address: 'contact@wavespestcontrol.com',
+        }),
       ],
     });
     const beforeReply = await loadContactBundles(

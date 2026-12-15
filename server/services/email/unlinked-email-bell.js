@@ -2,7 +2,7 @@
 
 // Unified claim-once bell helper for the 4 missed customer email-alert lanes
 // (owner approved "build bells" 2026-12-15, alerts-only $0/mo, 0 auto-drafts):
-//   1. Spam-rescued customer email (durable DB upsert/claim + 48h window + dedupeKey)
+//   1. Spam-rescued customer email (unique customer lookup, durable upsert/claim, 48h recovery, dedupeKey)
 //   2. Saved household/service-contact email (#9422 isolation: never writes emails.customer_id)
 //   3. Unlinked customer complaint (serialized 3/sender & 5/total 24h cap in system_settings)
 //   4. Open-lead reply, lead-bell failure recovery, & in-thread reply to Waves SENT
@@ -16,6 +16,7 @@ const { personSentFilter } = require('./email-customer-link');
 const BELL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const RESCUE_BELL_MAX_AGE_MS = 48 * 60 * 60 * 1000;
 const UNLINKED_BELL_LEASE_MS = 10 * 60 * 1000;
+const LEAD_RECOVERY_GRACE_MS = 2 * 60 * 1000;
 const COMPLAINT_CAP_WINDOW_MS = 24 * 60 * 60 * 1000;
 const COMPLAINT_MAX_PER_SENDER_24H = 3;
 const COMPLAINT_MAX_TOTAL_24H = 5;
@@ -29,7 +30,15 @@ const AUTO_SENDER_PREFIX_RE = /^(mailer-daemon|postmaster|noreply|no-reply|donot
 const SUBJECT_AUTO_REPLY_RE = /^(automatic reply|auto[- ]?reply|autoreply|out of office|ooo:|vacation reply|undeliverable|delivery status notification|mail delivery failed|returned mail)\b|\b(automatic reply|auto[- ]?reply|autoreply|out of office|delivery status notification|mail delivery failed|undeliverable:)\b/i;
 const SNIPPET_AUTO_REPLY_RE = /^\s*(this is an automatic|i am currently out of (?:the )?office|thank you for your email\.?\s+i am (?:currently )?(?:out of|away from) (?:the )?office|delivery has failed|your message wasn['’]t delivered|address not found)\b/i;
 
-// Non-PII opaque id ending in `Id` so notification-triggers passes it verbatim.
+const SERVICE_CONTACT_EXISTS_SQL = `EXISTS (
+  SELECT 1 FROM customers c
+  WHERE c.deleted_at IS NULL AND (
+    LOWER(c.service_contact_email) = LOWER(emails.from_address)
+    OR LOWER(c.service_contact2_email) = LOWER(emails.from_address)
+    OR LOWER(c.service_contact3_email) = LOWER(emails.from_address)
+  )
+)`;
+
 function hashSenderAddress(address) {
   const normalized = normalizeAddress(address);
   return normalized ? crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 16) : null;
@@ -41,6 +50,22 @@ function isAutoReplyOrBounce(email) {
   const subject = String(email?.subject || '');
   const snippet = String(email?.snippet || email?.body_text || '').slice(0, 200);
   return SUBJECT_AUTO_REPLY_RE.test(subject) || SNIPPET_AUTO_REPLY_RE.test(snippet);
+}
+
+function parseJsonObject(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try { const p = JSON.parse(raw); return p && typeof p === 'object' && !Array.isArray(p) ? p : null; } catch { return null; }
+  }
+  return null;
+}
+
+function preserveSpamRescueMeta(rawExtracted, nextPayload) {
+  const clean = { ...(nextPayload && typeof nextPayload === 'object' ? nextPayload : {}) };
+  delete clean.spam_rescued_at;
+  const prev = parseJsonObject(rawExtracted);
+  if (prev && typeof prev.spam_rescued_at === 'string') clean.spam_rescued_at = prev.spam_rescued_at;
+  return clean;
 }
 
 function parseLabelIds(raw) {
@@ -191,8 +216,8 @@ async function finalizeBellClaim(emailId, { lease, reason, delivered, nowMs }) {
 async function ringClaimedEmailBell(email, { fromName, customerId = null, reason, lease = null, senderAddress = null, nowMs = Date.now() }) {
   const emailId = email ? email.id : null;
   if (await hasPriorBellForEmail({ emailId, gmailId: email ? email.gmail_id : null })) {
+    // Keep any complaint cap slot intact — the bell WAS already delivered.
     await settleOrReleaseClaim(emailId, lease, { customer_bell_settled_at: new Date() });
-    if (reason === 'unlinked_complaint') await releaseStrangerComplaintSlot(emailId, nowMs);
     return { rang: false, reason: 'already_rung' };
   }
   const { triggerNotification } = require('../notification-triggers');
@@ -280,35 +305,67 @@ async function maybeRingUnlinkedCustomerBell(email, classification, { now = new 
   return claimAndRingUnlinkedBell(row, { ...match, nowMs, allowReclaim });
 }
 
-// Durable recovery sweep for failed or crashed unlinked email bells (runs on
-// email-sync cadence; settles terminally non-qualifying classified rows so
-// they never starve the oldest-25 page).
+function applyCommonSweepFilters(q, nowMs) {
+  return q.whereNull('customer_bell_settled_at')
+    .whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - UNLINKED_BELL_LEASE_MS)])
+    .where({ is_archived: false })
+    .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)")
+    .whereNull('list_unsubscribe');
+}
+
+async function settleTerminalRow(rowId, nowMs) {
+  try { await db('emails').where({ id: rowId }).whereNull('customer_bell_settled_at').update({ customer_bell_settled_at: new Date(nowMs) }); }
+  catch { /* non-critical */ }
+}
+
+async function sweepActionableRow(row, now, nowMs) {
+  if (parseJsonObject(row.extracted_data)?.spam_rescued_at) {
+    const out = await ringSpamRescuedCustomerEmail(row, null, { now, allowReclaim: true }).catch(() => ({ rang: false, reason: 'error' }));
+    if (out.reason === 'rescue_ineligible') await settleTerminalRow(row.id, nowMs);
+    return out.rang ? 1 : 0;
+  }
+  if (row.auto_action === 'lead_created' && row.updated_at && nowMs - new Date(row.updated_at).getTime() < LEAD_RECOVERY_GRACE_MS) {
+    return 0;
+  }
+  const out = await maybeRingUnlinkedCustomerBell(row, row.classification ? { category: row.classification } : null, { now, allowReclaim: true })
+    .catch(() => ({ rang: false, reason: 'error' }));
+  if (!out.rang && (out.reason === 'no_rule_match' || out.reason === 'base_ineligible')) {
+    if (row.classification || out.reason === 'base_ineligible') await settleTerminalRow(row.id, nowMs);
+  }
+  return out.rang ? 1 : 0;
+}
+
+// Durable recovery sweep split into two non-starving pages:
+//   1. Classified unlinked rows (24h) + spam-rescued rows (48h)
+//   2. Unclassified saved service-contact rows (24h, covers ordinary classifier failures & cap deferrals)
 async function sweepUnclaimedUnlinkedEmailBells(now = new Date()) {
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
-  const rows = await db('emails').whereNull('customer_id').whereNull('customer_bell_settled_at')
-    .whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - UNLINKED_BELL_LEASE_MS)])
-    .where('received_at', '>', new Date(nowMs - BELL_MAX_AGE_MS)).where({ is_archived: false })
-    .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)").whereNull('list_unsubscribe')
-    .where((b) => b.whereNull('classification').orWhereNotIn('classification', [...NEVER_RING_CLASSES]))
-    .where((b) => b.whereNotNull('classification').orWhere('auto_action', 'like', 'classify_cap_%'))
+  const classifiedOrRescued = await applyCommonSweepFilters(db('emails'), nowMs)
+    .where((w) => w
+      .where((c) => c.whereNull('customer_id').whereNotNull('classification').whereNotIn('classification', [...NEVER_RING_CLASSES]).where('received_at', '>', new Date(nowMs - BELL_MAX_AGE_MS)))
+      .orWhere((r) => r.whereRaw("extracted_data->>'spam_rescued_at' IS NOT NULL").where('received_at', '>', new Date(nowMs - RESCUE_BELL_MAX_AGE_MS))))
     .orderBy('received_at', 'asc').limit(25);
+  const unclassifiedServiceContacts = await applyCommonSweepFilters(db('emails'), nowMs)
+    .whereNull('customer_id').whereNull('classification').where('received_at', '>', new Date(nowMs - BELL_MAX_AGE_MS))
+    .whereRaw(SERVICE_CONTACT_EXISTS_SQL).orderBy('received_at', 'asc').limit(25);
   let rung = 0;
-  for (const row of rows || []) {
-    const out = await maybeRingUnlinkedCustomerBell(row, row.classification ? { category: row.classification } : null, { now, allowReclaim: true })
-      .catch(() => ({ rang: false, reason: 'error' }));
-    if (out.rang) rung += 1;
-    else if (row.classification && (out.reason === 'no_rule_match' || out.reason === 'base_ineligible')) {
-      await db('emails').where({ id: row.id }).whereNull('customer_bell_settled_at')
-        .update({ customer_bell_settled_at: new Date(nowMs) }).catch(() => {});
-    }
+  const seen = new Set();
+  for (const row of [...(classifiedOrRescued || []), ...(unclassifiedServiceContacts || [])]) {
+    if (!row?.id || seen.has(row.id)) continue;
+    seen.add(row.id);
+    rung += await sweepActionableRow(row, now, nowMs);
   }
   return rung;
 }
 
 const rescuedLabelIds = (raw) => [...new Set([...parseLabelIds(raw).filter((l) => l !== 'SPAM'), 'INBOX', 'IMPORTANT'])];
-const resolveRescuedCustomerId = (claimed, verdict) => (claimed && claimed.customer_id) || (verdict && verdict.customer && verdict.customer.id) || null;
 
-function buildSpamRescuedInsertRow(src, verdict, labelIds, lease) {
+function spamRescueMetaExpr(lease) {
+  const patch = JSON.stringify({ spam_rescued_at: lease.toISOString() });
+  return db.raw("COALESCE(extracted_data, '{}'::jsonb) || ?::jsonb", [patch]);
+}
+
+function buildSpamRescuedInsertRow(src, uniqueCustomerId, labelIds, lease) {
   return {
     gmail_id: src.gmail_id, gmail_thread_id: src.gmail_thread_id || src.gmail_id,
     from_address: src.from_address, from_name: src.from_name || null, to_address: src.to_address || null,
@@ -319,51 +376,66 @@ function buildSpamRescuedInsertRow(src, verdict, labelIds, lease) {
     message_id: src.message_id || null, reply_to: src.reply_to || null,
     authentication_results: src.authentication_results || null, received_at: new Date(src.received_at),
     is_read: Boolean(src.is_read), is_starred: Boolean(src.is_starred), is_archived: false,
-    customer_id: resolveRescuedCustomerId(null, verdict), customer_bell_claimed_at: lease, updated_at: lease,
+    customer_id: uniqueCustomerId || null, extracted_data: JSON.stringify({ spam_rescued_at: lease.toISOString() }),
+    customer_bell_claimed_at: lease, customer_bell_settled_at: null, updated_at: lease,
   };
 }
 
-async function claimExistingSpamRow(gmailId, labelIds, lease) {
-  const rows = await db('emails').where({ gmail_id: gmailId }).whereNull('customer_bell_claimed_at')
-    .update({ is_archived: false, label_ids: JSON.stringify(labelIds), customer_bell_claimed_at: lease, updated_at: lease })
-    .returning('*');
+async function claimExistingSpamRow(gmailId, labelIds, lease, allowReclaim, nowMs) {
+  let q = db('emails').where({ gmail_id: gmailId });
+  q = allowReclaim
+    ? q.whereNull('customer_bell_settled_at').whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - UNLINKED_BELL_LEASE_MS)])
+    : q.whereNull('customer_bell_claimed_at');
+  const rows = await q.update({
+    is_archived: false, label_ids: JSON.stringify(labelIds), customer_bell_claimed_at: lease,
+    customer_bell_settled_at: null, extracted_data: spamRescueMetaExpr(lease), updated_at: lease,
+  }).returning('*');
   return Array.isArray(rows) && rows.length ? rows[0] : null;
 }
 
-async function claimSpamRescuedRow(src, verdict, labelIds, lease) {
+async function claimSpamRescuedRow(src, uniqueCustomerId, labelIds, lease, allowReclaim, nowMs) {
   const gmailId = src.gmail_id;
   if (!gmailId) return { claimed: null, alreadyClaimed: true };
-  const updated = await claimExistingSpamRow(gmailId, labelIds, lease);
+  const updated = await claimExistingSpamRow(gmailId, labelIds, lease, allowReclaim, nowMs);
   if (updated) return { claimed: updated, alreadyClaimed: false };
+  if (allowReclaim) return { claimed: null, alreadyClaimed: true };
   const existing = await db('emails').where({ gmail_id: gmailId }).first('id', 'customer_bell_claimed_at');
   if (existing?.customer_bell_claimed_at) return { claimed: null, alreadyClaimed: true };
-  const inserted = await db('emails').insert(buildSpamRescuedInsertRow(src, verdict, labelIds, lease))
+  const inserted = await db('emails').insert(buildSpamRescuedInsertRow(src, uniqueCustomerId, labelIds, lease))
     .onConflict('gmail_id').ignore().returning('*');
   if (Array.isArray(inserted) && inserted.length) return { claimed: inserted[0], alreadyClaimed: false };
-  const retried = await claimExistingSpamRow(gmailId, labelIds, lease);
+  const retried = await claimExistingSpamRow(gmailId, labelIds, lease, false, nowMs);
   return retried ? { claimed: retried, alreadyClaimed: false } : { claimed: null, alreadyClaimed: true };
 }
 
+async function resolveUniqueSpamCustomerId(src) {
+  if (src.customer_id) return src.customer_id;
+  const unique = await require('./email-actions').findUniqueLiveCustomerByEmail(src.from_address).catch(() => null);
+  return unique ? unique.id : null;
+}
+
 // Atomic DB upsert/refresh + claim + bell for a customer email rescued out of Gmail Spam.
-async function ringSpamRescuedCustomerEmail(full, verdict, { now = new Date() } = {}) {
+async function ringSpamRescuedCustomerEmail(full, _verdict, { now = new Date(), allowReclaim = false } = {}) {
   const src = full || {};
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
   const labelIds = rescuedLabelIds(src.label_ids);
   const candidate = { ...src, label_ids: labelIds, is_archived: false };
   if (!isBellBaseEligible(candidate, { maxAgeMs: RESCUE_BELL_MAX_AGE_MS, nowMs })) return { rang: false, reason: 'rescue_ineligible' };
+  const uniqueCustomerId = await resolveUniqueSpamCustomerId(src);
   const lease = new Date(nowMs);
-  const { claimed, alreadyClaimed } = await claimSpamRescuedRow(src, verdict, labelIds, lease);
+  const { claimed, alreadyClaimed } = await claimSpamRescuedRow(src, uniqueCustomerId, labelIds, lease, allowReclaim, nowMs);
   if (alreadyClaimed || !claimed) return { rang: false, reason: 'already_claimed' };
   return ringClaimedEmailBell(claimed, {
     fromName: `${src.from_name || src.from_address} (was in Spam)`,
-    customerId: resolveRescuedCustomerId(claimed, verdict), reason: 'spam_rescued', lease, nowMs,
+    customerId: claimed.customer_id || uniqueCustomerId || null, reason: 'spam_rescued', lease, nowMs,
   });
 }
 
 module.exports = {
   hashSenderAddress, isAutoReplyOrBounce, isBellBaseEligible, isBellDelivered, emailBellDedupeKey,
+  preserveSpamRescueMeta, claimEmailBellLease, settleOrReleaseClaim,
   findSavedServiceContactMatch, maybeRingUnlinkedCustomerBell, sweepUnclaimedUnlinkedEmailBells,
   ringSpamRescuedCustomerEmail, hasPriorBellForEmail,
-  BELL_MAX_AGE_MS, RESCUE_BELL_MAX_AGE_MS, UNLINKED_BELL_LEASE_MS,
+  BELL_MAX_AGE_MS, RESCUE_BELL_MAX_AGE_MS, UNLINKED_BELL_LEASE_MS, LEAD_RECOVERY_GRACE_MS,
   COMPLAINT_MAX_PER_SENDER_24H, COMPLAINT_MAX_TOTAL_24H, COMPLAINT_CAP_SETTING_KEY,
 };

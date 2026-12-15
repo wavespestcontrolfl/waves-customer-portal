@@ -450,6 +450,14 @@ function resolveReplyToFields(existing, parsed) {
   };
 }
 
+function shouldScheduleExistingClassify(existing, { skipLiveAutomation, isArchived, bellRecovery }) {
+  if (skipLiveAutomation || isArchived || existing.auto_action) return false;
+  if (existing.classification && existing.classification !== 'vendor') return false;
+  // A pre-sync spam rescue settles the bell before email-sync runs — keep
+  // background classification running for settled unclassified rows.
+  return bellRecovery === 'ineligible' || (bellRecovery === 'claimed' && Boolean(existing.customer_bell_settled_at));
+}
+
 async function upsertEmail(parsed, { backfill = false } = {}) {
   const skipLiveAutomation = backfill || isStaleInboundEmail(parsed);
   const existing = await db('emails').where('gmail_id', parsed.gmail_id).first();
@@ -571,9 +579,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     // classification here using the refreshed row (including updated auth
     // headers) and guarded by scheduleBackgroundClassify.
     const refreshedExisting = { ...existing, ...refreshedFields };
-    if (!skipLiveAutomation && !isArchived && !existing.auto_action
-      && (!existing.classification || existing.classification === 'vendor')
-      && bellRecovery === 'ineligible'
+    if (shouldScheduleExistingClassify(existing, { skipLiveAutomation, isArchived, bellRecovery })
       && !(await isControlMessage(refreshedExisting))) {
       scheduleBackgroundClassify(refreshedExisting);
     }
