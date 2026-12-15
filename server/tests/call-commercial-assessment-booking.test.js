@@ -1356,4 +1356,275 @@ describe('codex #6046 round 11', () => {
       expect(replay.match(/'price_discussed'/g).length).toBeGreaterThanOrEqual(2);
     });
   });
+
+  describe('V1-retired assessments and declined-quote free look-visits (owner ruling 2026-12-14)', () => {
+    const { commercialAssessmentBookableFor, auditCommercialAssessmentBookableFor } = require('../services/call-recording-processor')._test;
+    const { resolveCallBookingCatalogService, resolveCallBookingPrice } = require('../services/call-booking-catalog');
+    const { declinedQuoteFreeAssessment } = require('../services/call-commercial-dictated-booking');
+    const { synthesizeExtractedFromV2 } = require('../services/call-v1-retirement');
+    const { flatView } = require('../utils/extraction-compat');
+
+    const ROACH_ROW = { id: 'svc-roach', name: 'Cockroach Treatment', service_key: 'cockroach_control', billing_type: 'one_time', base_price: 350, pricing_type: 'fixed' };
+    const RODENT_EXCL_ROW = { id: 'svc-excl', name: 'Rodent Exclusion', service_key: 'rodent_exclusion', billing_type: 'one_time', base_price: 550, pricing_type: 'fixed' };
+    const WASP_ROW = { id: 'svc-wasp', name: 'Bee / Wasp Nest Removal Service', service_key: 'wasp_removal', billing_type: 'one_time', base_price: 175, pricing_type: 'fixed' };
+    const CATALOG = [ASSESSMENT_ROW, ONE_TIME_ROW, RECURRING_ROW, ROACH_ROW, RODENT_EXCL_ROW, WASP_ROW];
+
+    test('V1-retired Waves Assessment books cleanly across pest categories (roach, exclusion, stinging_insect) and never bills', () => {
+      const scenarios = [
+        { category: 'pest_general', transcript: 'Caller: We have German roaches in our salon kitchen and may want monthly service. Agent: Let us do a free assessment Thursday at noon.' },
+        { category: 'exclusion', transcript: 'Caller: We hear rats in the warehouse ceiling and need sealing. Agent: Let us schedule a free assessment Thursday at noon.' },
+        { category: 'stinging_insect', transcript: 'Caller: We have wasps by our shop entrance. Agent: Let us schedule a free assessment Thursday at noon.' },
+      ];
+      for (const { category, transcript } of scenarios) {
+        const v2 = extraction({
+          service: { primary_service_category: category, specific_service_name: 'Waves Assessment', price_discussed: false },
+        });
+        v2.meta = { ...v2.meta, schema_version: '1.30.0' };
+        const synthesized = synthesizeExtractedFromV2(v2, { flatView });
+        const check = commercialAssessmentBookableFor({
+          extracted: synthesized,
+          preAdoptionExtracted: { ...synthesized },
+          transcription: transcript,
+          services: CATALOG,
+        });
+        expect(check(v2)).toBe(true);
+        expect(auditCommercialAssessmentBookableFor({
+          extracted: { ...synthesized, pre_adoption_service_fields: {} },
+          transcription: transcript,
+          services: CATALOG,
+        })(v2)).toBe(true);
+
+        // Write-time merge matches booking resolution and bills $0 / null.
+        const mergedAtWrite = {
+          ...synthesized,
+          matched_service: 'Waves Assessment',
+          specific_service_name: 'Waves Assessment',
+          requested_service: category,
+        };
+        const row = resolveCallBookingCatalogService({ extracted: mergedAtWrite, transcription: transcript, services: CATALOG, v2Extraction: v2 });
+        expect(row).toBe(ASSESSMENT_ROW);
+        expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: row, v2Extraction: v2 })).toEqual({ price: null, source: null });
+      }
+    });
+
+    test('V1-retired Waves Assessment fails closed on coarse/null specific_service_name, secondary_categories, additional_properties, or ambiguous flag', () => {
+      const makeV2 = (patch = {}) => ({
+        ...extraction({ service: { primary_service_category: 'pest_general', specific_service_name: 'Waves Assessment', price_discussed: false } }),
+        meta: { schema_version: '1.30.0' },
+        ...patch,
+      });
+      const synthesized = synthesizeExtractedFromV2(makeV2(), { flatView });
+      const check = commercialAssessmentBookableFor({
+        extracted: synthesized,
+        preAdoptionExtracted: { ...synthesized },
+        transcription: OUTBOUND,
+        services: CATALOG,
+      });
+      expect(check(makeV2({ service_request: { primary_service_category: 'inspection_only', specific_service_name: null } }))).toBe(false);
+      expect(check(makeV2({ service_request: { primary_service_category: 'pest_general', specific_service_name: 'Waves Assessment', secondary_categories: ['rodent'] } }))).toBe(false);
+      expect(check(makeV2({ property: { ...extraction().property, additional_properties: [{ street_line_1: '200 Bay Rd' }] } }))).toBe(false);
+      expect(check(makeV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(false);
+      expect(check(null)).toBe(false);
+    });
+
+    const DECLINED_PROPOSAL = 'How does Thursday at two in the afternoon sound for a free assessment?';
+    const DECLINED_ACCEPT = 'Perfect.';
+    const DECLINED_COMMIT = "I'll book you for that, and we'll see you then";
+    const DECLINED_COMMIT_TURN = `Awesome. ${DECLINED_COMMIT}.`;
+    const DECLINED_TRANSCRIPT = [
+      'Caller: Hi, we have German roaches in our commercial salon.',
+      'Agent: Our two-visit cockroach treatment is $350.',
+      'Caller: No, $350 is too much right now. Can someone just take a look first?',
+      `Agent: ${DECLINED_PROPOSAL}`,
+      `Caller: ${DECLINED_ACCEPT}`,
+      `Agent: ${DECLINED_COMMIT_TURN}`,
+    ].join('\n');
+
+    function declinedExtraction(servicePatch = {}, extraPatch = {}) {
+      const base = extraction({
+        scheduling: {
+          confirmed_start_at: '2026-09-24T14:00:00-04:00',
+          agreed_slot_words: { day: 'Thursday', hour: 'two', period: 'in the afternoon' },
+        },
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', DECLINED_PROPOSAL),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+        service: {
+          primary_service_category: 'pest_general',
+          specific_service_name: 'Waves Assessment',
+          price_discussed: true,
+          quoted_price_usd: null,
+          price_offered_by_staff: true,
+          price_accepted_by_caller: false,
+          price_is_final: null,
+          quote_requested: true,
+          quote_promised: false,
+          price: { amount_usd: 350, accepted: false, caller_response: 'declined', unit: 'one_time' },
+          prices: [{ amount_usd: 350, accepted: false, caller_response: 'declined', unit: 'one_time' }],
+          ...servicePatch,
+        },
+      });
+      return {
+        ...base,
+        meta: { ...base.meta, schema_version: '1.30.0' },
+        caller: { ...base.caller, phone_e164: '+19415550100' },
+        ...extraPatch,
+      };
+    }
+
+    test('declined $350 treatment quote followed by explicit free Waves Assessment auto-books cleanly', () => {
+      const v2 = declinedExtraction();
+      const synthesized = synthesizeExtractedFromV2(v2, { flatView });
+      const bookable = commercialAssessmentBookableFor({
+        extracted: synthesized,
+        preAdoptionExtracted: { ...synthesized },
+        transcription: DECLINED_TRANSCRIPT,
+        services: CATALOG,
+      });
+      expect(declinedQuoteFreeAssessment(v2, DECLINED_TRANSCRIPT, [synthesized])).toBe(true);
+      expect(grounded(v2, DECLINED_TRANSCRIPT, {
+        assessmentBooking: assess({ outbound: false, bookable, v1Views: [synthesized] }),
+      })).toEqual({ ok: true, reason: 'assessment_booking_grounded', mode: 'agent_proposed', assessment: true });
+      expect(route(v2, {
+        transcript: DECLINED_TRANSCRIPT,
+        commercialOutbound: false,
+        commercialAssessmentBookable: bookable,
+        commercialAssessmentV1Views: [synthesized],
+      }).allowed).toBe(true);
+
+      // Caller asking "Can you do Thursday at two?" is a slot question, not a counteroffer.
+      const callerSlotTranscript = DECLINED_TRANSCRIPT.replace(
+        `Agent: ${DECLINED_PROPOSAL}`,
+        `Caller: Can you do Thursday at two?\nAgent: ${DECLINED_PROPOSAL}`,
+      );
+      expect(declinedQuoteFreeAssessment(v2, callerSlotTranscript, [synthesized])).toBe(true);
+    });
+
+    test('declined-quote assessment lane fails closed on bare free, generic look, negated free, counteroffers, null-amount accepted entries, unclear response, quote_promised, or non-assessment service', () => {
+      const baseV2 = declinedExtraction();
+      const baseSynth = synthesizeExtractedFromV2(baseV2, { flatView });
+      const runGrounded = (v2, transcript = DECLINED_TRANSCRIPT, v1Views = [baseSynth], bookable = () => true) => grounded(v2, transcript, {
+        assessmentBooking: assess({ outbound: false, bookable, v1Views }),
+      });
+
+      const bareFreeTranscript = DECLINED_TRANSCRIPT.replace(
+        DECLINED_PROPOSAL,
+        'Feel free to call back — how does Thursday at two in the afternoon sound?',
+      );
+      expect(runGrounded(declinedExtraction({}, {
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', 'Feel free to call back — how does Thursday at two in the afternoon sound?'),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+      }), bareFreeTranscript).ok).toBe(false);
+
+      const freeRetreatTranscript = DECLINED_TRANSCRIPT.replace(
+        DECLINED_PROPOSAL,
+        'We include free re-treats — how does Thursday at two in the afternoon sound?',
+      );
+      expect(runGrounded(declinedExtraction({}, {
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', 'We include free re-treats — how does Thursday at two in the afternoon sound?'),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+      }), freeRetreatTranscript).ok).toBe(false);
+
+      const genericLookTranscript = DECLINED_TRANSCRIPT.replace(
+        DECLINED_PROPOSAL,
+        'How does Thursday at two in the afternoon sound to take a look?',
+      );
+      expect(runGrounded(declinedExtraction({}, {
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', 'How does Thursday at two in the afternoon sound to take a look?'),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+      }), genericLookTranscript).ok).toBe(false);
+
+      const negatedFreeTranscript = `${DECLINED_TRANSCRIPT}\nAgent: Just to be clear, it is not a free assessment.`;
+      expect(runGrounded(baseV2, negatedFreeTranscript).ok).toBe(false);
+
+      const agentSpokenCounter = `${DECLINED_TRANSCRIPT}\nAgent: Or we can do two hundred if you want.`;
+      expect(runGrounded(baseV2, agentSpokenCounter).ok).toBe(false);
+
+      const agentSecondPriceBefore = DECLINED_TRANSCRIPT.replace(
+        'Agent: Our two-visit cockroach treatment is $350.',
+        'Agent: Our two-visit cockroach treatment is $350, or $200 for just the kitchen.',
+      );
+      expect(runGrounded(baseV2, agentSecondPriceBefore).ok).toBe(false);
+
+      const agentSpokenSecondBefore = DECLINED_TRANSCRIPT.replace(
+        'Agent: Our two-visit cockroach treatment is $350.',
+        'Agent: Our two-visit cockroach treatment is $350, or maybe two hundred for the kitchen.',
+      );
+      expect(runGrounded(baseV2, agentSpokenSecondBefore).ok).toBe(false);
+
+      const callerPostCounter = DECLINED_TRANSCRIPT.replace(
+        `Agent: ${DECLINED_PROPOSAL}`,
+        `Caller: Can you do 250 instead?\nAgent: ${DECLINED_PROPOSAL}`,
+      );
+      expect(declinedQuoteFreeAssessment(baseV2, callerPostCounter, [baseSynth])).toBe(false);
+      expect(runGrounded(baseV2, callerPostCounter).ok).toBe(false);
+
+      const callerSameTurnCounter = DECLINED_TRANSCRIPT.replace(
+        'Caller: No, $350 is too much right now. Can someone just take a look first?',
+        'Caller: No, $350 is too much right now, can you do 250?',
+      );
+      expect(declinedQuoteFreeAssessment(baseV2, callerSameTurnCounter, [baseSynth])).toBe(false);
+      expect(runGrounded(baseV2, callerSameTurnCounter).ok).toBe(false);
+
+      // Null-amount entry with accepted=true or unclear response MUST fail closed.
+      expect(runGrounded(declinedExtraction({
+        prices: [
+          { amount_usd: 350, accepted: false, caller_response: 'declined', unit: 'one_time' },
+          { amount_usd: null, accepted: true, caller_response: 'accepted', unit: 'unknown' },
+        ],
+      })).ok).toBe(false);
+
+      for (const badResponse of ['unclear', 'considering', 'no_response', null]) {
+        expect(runGrounded(declinedExtraction({
+          price: { amount_usd: 350, accepted: false, caller_response: badResponse, unit: 'one_time' },
+          prices: [{ amount_usd: 350, accepted: false, caller_response: badResponse, unit: 'one_time' }],
+        })).ok).toBe(false);
+      }
+
+      expect(runGrounded(declinedExtraction({ quote_promised: true })).ok).toBe(false);
+      expect(runGrounded(declinedExtraction({ quoted_price_usd: 350 })).ok).toBe(false);
+      expect(runGrounded(declinedExtraction({ price_accepted_by_caller: true })).ok).toBe(false);
+
+      // Non-assessment service MUST fail closed even when declined quote check passes.
+      const roachV2 = declinedExtraction({ specific_service_name: 'Cockroach Treatment' });
+      const roachSynth = synthesizeExtractedFromV2(roachV2, { flatView });
+      const roachBookable = commercialAssessmentBookableFor({
+        extracted: roachSynth,
+        preAdoptionExtracted: { ...roachSynth },
+        transcription: DECLINED_TRANSCRIPT,
+        services: CATALOG,
+      });
+      expect(runGrounded(roachV2, DECLINED_TRANSCRIPT, [roachSynth], roachBookable)).toEqual({
+        ok: false,
+        reason: 'assessment_service_not_resolved',
+      });
+
+      // Declined amount never spoken by Agent in transcript MUST fail closed.
+      const missingAmtTranscript = DECLINED_TRANSCRIPT
+        .replace('Agent: Our two-visit cockroach treatment is $350.', 'Agent: Our treatment costs extra.')
+        .replace('Caller: No, $350 is too much right now. Can someone just take a look first?', 'Caller: No, that is too much right now.');
+      expect(runGrounded(baseV2, missingAmtTranscript).ok).toBe(false);
+
+      // Booking turn occurring BEFORE the declined price turn MUST fail closed.
+      const reversedTranscript = [
+        `Agent: ${DECLINED_PROPOSAL}`,
+        `Caller: ${DECLINED_ACCEPT}`,
+        `Agent: ${DECLINED_COMMIT_TURN}`,
+        'Agent: By the way, full treatment is $350.',
+        'Caller: No, $350 is too much.',
+      ].join('\n');
+      expect(runGrounded(baseV2, reversedTranscript).ok).toBe(false);
+    });
+  });
 });

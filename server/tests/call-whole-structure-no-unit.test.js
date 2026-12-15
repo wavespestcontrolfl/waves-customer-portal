@@ -317,9 +317,9 @@ describe('waiver wiring', () => {
   });
 
   test('no gate-specific decision version: the base version stays, the write chokepoint refreshes (main #5371)', () => {
-    expect(V2_DECISION_VERSION).toBe('v2-1.52.0');
+    expect(V2_DECISION_VERSION).toBe('v2-1.53.0');
     const args = { callLogId: 'c1', extraction: {}, finalTriageFlags: [], routingResult: { allowed: true }, action: 'x' };
-    expect(buildRouteDecision(args).decision_version).toBe('v2-1.52.0');
+    expect(buildRouteDecision(args).decision_version).toBe('v2-1.53.0');
     expect(V2_DECISION_VERSIONS[V2_DECISION_VERSIONS.length - 1]).toBe(V2_DECISION_VERSION);
     expect(V2_DECISION_VERSIONS.some((v) => v.includes('+'))).toBe(false);
   });
@@ -802,5 +802,87 @@ describe('enforce path wiring (source pin; codex #6289 r1)', () => {
     const section = src.slice(gate, gate + 12000);
     expect(section).toContain('extracted, preAdoptionExtracted, v2Extraction, transcription, v2Valid,');
     expect(src).not.toContain('v2Valid: false,');
+  });
+});
+
+describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14)', () => {
+  const baseV2 = (patch = {}) => ({
+    meta: { schema_version: '1.30.0', call_summary: 'Duplex WDO inspection for closing.' },
+    property: {
+      property_type: 'multi_family',
+      hoa_common_area_service: false,
+      service_address: { raw_text: '100 Example Loop, Parrish FL 34219', street_line_1: '100 Example Loop' },
+    },
+    service_request: {
+      primary_service_category: 'wdo',
+      specific_service_name: 'WDO Inspection (Termite Letter)',
+    },
+    triage_flags: [],
+    ...patch,
+  });
+  const baseExtracted = {
+    matched_service: 'WDO Inspection (Termite Letter)',
+    specific_service_name: 'WDO Inspection (Termite Letter)',
+    requested_service: 'wdo',
+    v1_retired: true,
+  };
+
+  test('clean single-service V1-retired WDO and slab pre-treat waive missing unit on residential properties', () => {
+    const wdo = wholeStructureUnitWaiverForCall({
+      addressValidation: AV_UNIT_MISSING,
+      extracted: baseExtracted,
+      preAdoptionExtracted: { ...baseExtracted },
+      services: CATALOG,
+      v2Extraction: baseV2(),
+    });
+    expect(wdo.status).toBe('validated_accept');
+    expect(wdo.wholeStructureUnitWaived.service).toBe('wdo_inspection');
+
+    const slabExtracted = {
+      matched_service: 'Slab Pre-Treat Termite Service',
+      specific_service_name: 'Slab Pre-Treat Termite Service',
+      requested_service: 'termite',
+      v1_retired: true,
+    };
+    const slab = wholeStructureUnitWaiverForCall({
+      addressValidation: AV_UNIT_MISSING,
+      extracted: slabExtracted,
+      preAdoptionExtracted: { ...slabExtracted },
+      services: CATALOG,
+      v2Extraction: baseV2({
+        property: { property_type: 'single_family', service_address: { raw_text: '210 Pine Rd' } },
+        service_request: { primary_service_category: 'termite', specific_service_name: 'Slab Pre-Treat Termite Service' },
+      }),
+    });
+    expect(slab.status).toBe('validated_accept');
+    expect(slab.wholeStructureUnitWaived.service).toBe('termite_slab_pretreat');
+  });
+
+  test('V1-retired waiver fails closed on commercial, condo/apartment raw_text, unknown property, assessment, coarse, multi-service, or ambiguous V2', () => {
+    const run = (v2Extraction, extra = {}) => wholeStructureUnitWaiverForCall({
+      addressValidation: AV_UNIT_MISSING,
+      extracted: baseExtracted,
+      preAdoptionExtracted: { ...baseExtracted },
+      services: CATALOG,
+      v2Extraction,
+      ...extra,
+    });
+    expect(run(baseV2({ property: { property_type: 'commercial' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', hoa_common_area_service: true } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'condo' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'unknown' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: null } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      property: { property_type: 'multi_family', service_address: { raw_text: '100 Bayview Condo Way' } },
+    }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      meta: { schema_version: '1.30.0', call_summary: 'Caller wants WDO for apartment building.' },
+    }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: null } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ property: { property_type: 'multi_family', additional_properties: [{ street_line_1: '202 Oak St' }] } }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(AV_UNIT_MISSING);
+    expect(run(null)).toBe(AV_UNIT_MISSING);
   });
 });
