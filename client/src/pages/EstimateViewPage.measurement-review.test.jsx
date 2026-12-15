@@ -214,4 +214,34 @@ describe('MeasurementReviewSheet', () => {
       reasons: ['bigger'],
     });
   });
+
+  it('tells the customer explicitly when a deduped open request was not overwritten', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, deduped: true }),
+    });
+
+    render(
+      <MeasurementReviewSheet
+        token="tok-ts-dupe"
+        measuredBasis={{
+          scope: 'tree_shrub',
+          label: 'Plant beds',
+          value: 'about 600 sq ft',
+          source: 'Our estimate for your property',
+          bedAreaSqFt: 600,
+          palmCount: 5,
+        }}
+        onClose={vi.fn()}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('How many palms do you have? (optional)'), { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Request re-check' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('We already have your re-check request')).toBeInTheDocument();
+      expect(screen.getByText(/was not overwritten/i)).toBeInTheDocument();
+    });
+  });
 });

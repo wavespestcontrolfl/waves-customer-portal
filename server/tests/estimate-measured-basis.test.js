@@ -198,6 +198,21 @@ describe('measuredBasisForSection', () => {
       bedAreaSqFt: null,
       palmCount: 5,
     });
+
+    const revisedRecurringRow = {
+      recurring: {
+        services: [{ service: 'tree_shrub', bedArea: 600, palmCount: 3, palmCountSource: 'service_line' }],
+      },
+      lineItems: [{ service: 'tree_shrub', bedArea: 900, palmCount: 5, palmCountSource: 'service_line' }],
+    };
+    expect(measuredBasisForSection('tree_shrub', revisedRecurringRow)).toEqual({
+      scope: 'tree_shrub',
+      label: 'Plant beds',
+      value: 'about 600 sq ft',
+      source: 'Our estimate for your property',
+      bedAreaSqFt: 600,
+      palmCount: 3,
+    });
   });
 
   test('tree_shrub falls back to Palms label only on palms-only quotes (zero bed area)', () => {

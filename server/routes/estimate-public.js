@@ -28324,13 +28324,16 @@ function roundDisplayBedSqFt(rawSqFt) {
 }
 
 function findTreeShrubLineItem(estResult) {
-  const lines = Array.isArray(estResult.lineItems) ? estResult.lineItems : [];
-  const fromLines = lines.find((l) => l && l.service === 'tree_shrub');
-  if (fromLines) return fromLines;
   const services = estResult.recurring && Array.isArray(estResult.recurring.services)
     ? estResult.recurring.services
     : [];
-  return services.find((l) => l && l.service === 'tree_shrub') || null;
+  const mapped = services.find((l) => l && l.service === 'tree_shrub'
+    && (l.palmCountSource !== undefined || l.palmReserveActive !== undefined || l.pricingKnobs !== undefined));
+  if (mapped) return mapped;
+  const lines = Array.isArray(estResult.lineItems) ? estResult.lineItems : [];
+  return lines.find((l) => l && l.service === 'tree_shrub')
+    || services.find((l) => l && l.service === 'tree_shrub')
+    || null;
 }
 
 function palmsOnlyTreeShrubBasis(palmCount) {

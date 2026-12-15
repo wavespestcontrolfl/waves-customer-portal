@@ -3660,6 +3660,11 @@ export function parseOptionalPalmCountInput(raw) {
   return { value: n, invalid: false };
 }
 
+const DEDUPED_REVIEW_COPY = {
+  doneHeading: 'We already have your re-check request',
+  doneBody: 'Your earlier request is already with our office and was not overwritten. Call or text us if you want to add another detail while we re-check (your current estimate stays as-is through its normal expiration date).',
+};
+
 const MEASUREMENT_REVIEW_COPY = {
   lawn: {
     heading: 'Does the lawn size look off?',
@@ -3710,7 +3715,7 @@ export function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
   const [palmCountInput, setPalmCountInput] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState(false);
+  const [doneCopy, setDoneCopy] = useState(null);
   const [error, setError] = useState('');
   const palmInputRef = useRef(null);
   const dialogRef = useModalFocus(true, () => { if (!submitting) onClose(); });
@@ -3747,7 +3752,7 @@ export function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.error || 'Request could not be sent. Try again.');
-      setDone(true);
+      setDoneCopy(body.deduped === true ? DEDUPED_REVIEW_COPY : copy);
     } catch (err) {
       setError(err.message || 'Request could not be sent. Try again.');
     } finally {
@@ -3767,11 +3772,11 @@ export function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
       style={{ position: 'fixed', inset: 0, background: 'rgba(4,57,94,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}
     >
       <div ref={dialogRef} data-glass="modal" style={{ background: COLORS.white, borderRadius: 16, maxWidth: 440, width: '100%', padding: 24, boxShadow: '0 18px 50px rgba(0,0,0,0.25)', maxHeight: '90vh', overflow: 'auto' }}>
-        {done ? (
+        {doneCopy ? (
           <>
-            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>{copy.doneHeading}</div>
+            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>{doneCopy.doneHeading}</div>
             <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, margin: '8px 0 16px' }}>
-              {copy.doneBody}
+              {doneCopy.doneBody}
             </div>
             {/* data-glass-accent: the gold glass CTA (owner 2026-08-12 —
                 primary sheet actions match the estimate's gold CTAs); the
