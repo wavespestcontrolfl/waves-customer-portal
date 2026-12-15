@@ -401,12 +401,12 @@ describe('loadDayStops: tech-scoped route scoring (+ the single tech\'s unassign
       { id: 'b', window_start: '12:00', window_end: '13:00', status: 'confirmed', svc_lat: 27.4, svc_lng: -82.5, scheduled_date: '2026-08-06', technician_id: null },
       { id: 'c', window_start: '10:00', window_end: '11:00', status: 'confirmed', svc_lat: 27.4, svc_lng: -82.5, scheduled_date: new Date('2026-08-07T00:00:00Z'), technician_id: 't2' },
     ];
-    const db = () => {
-      queries += 1;
+    const db = (table) => {
+      if (table === 'scheduled_services') queries += 1;
       const c = {};
       ['where', 'whereNotIn', 'whereNotNull', 'leftJoin'].forEach((m) => { c[m] = () => c; });
       c.whereIn = (field, v) => { if (field === 'scheduled_services.scheduled_date') capturedDates = v; return c; };
-      c.select = async () => rows;
+      c.select = async () => (table === 'scheduled_services' ? rows : []);
       return c;
     };
     const candidates = [
