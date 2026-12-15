@@ -6237,10 +6237,10 @@ function zelleTargetFlags(zelleTarget) {
   return { zelleTargetConflict, zelleTargetUnknown, zelleTargetAmbiguous: !quiet && !zelleTargetConflict && !zelleTargetUnknown };
 }
 
-async function fetchRecentPayLinkState({ context, inboundPhone, asOf, frozenReplay }) {
+async function fetchRecentPayLinkState({ context, inboundPhone, inboundToPhone, smsLogId, asOf, frozenReplay }) {
   if (frozenReplay || !gateEnvValue('GATE_SMS_REAL_ANSWERS')) return null;
   const now = asOf instanceof Date ? asOf : new Date();
-  return require('./recent-pay-link-fact').resolveRecentPayLinkFact({ context, inboundPhone, now });
+  return require('./recent-pay-link-fact').resolveRecentPayLinkFact({ context, inboundPhone, inboundToPhone, smsLogId, now });
 }
 
 /**
@@ -6249,7 +6249,7 @@ async function fetchRecentPayLinkState({ context, inboundPhone, asOf, frozenRepl
  * { zelleInvoiceId, factsExtras } where factsExtras are the buildFactsBlock extras (zelleEligible + the target flags).
  * Frozen replay or gate off (v11): no target resolution or eligibility read at all (round 33), nothing flagged.
  */
-async function resolveDraftPaymentState({ context, inboundMessage, inboundPhone, asOf, frozenReplay }) {
+async function resolveDraftPaymentState({ context, inboundMessage, inboundPhone, inboundToPhone, smsLogId, asOf, frozenReplay }) {
   // Independent-review P1: gate the PAYMENT OPTIONS fact's Zelle branch on
   // the SAME eligibility the pay page enforces. Skipped entirely on a
   // frozen replay (nothing to re-check against live state) or when there
@@ -6275,7 +6275,7 @@ async function resolveDraftPaymentState({ context, inboundMessage, inboundPhone,
     ? null
     : await require('./sms-amount-recheck').liveZelleFacts({ customerId: context?.customer?.id || null, invoiceId: zelleTarget.invoiceId || null });
   if (zelleFacts && context?.billing && typeof context.billing === 'object') context.billing.zelleFacts = zelleFacts;
-  const recentPayLink = await fetchRecentPayLinkState({ context, inboundPhone, asOf, frozenReplay });
+  const recentPayLink = await fetchRecentPayLinkState({ context, inboundPhone, inboundToPhone, smsLogId, asOf, frozenReplay });
   return {
     // Pre-push audit P1 (finding 2): the invoice this Zelle eligibility check actually ran against, for the caller to persist alongside
     // facts_generated_at. A send-time recheck re-runs isZelleTransferEligible against THIS invoice's CURRENT state — never the customer's
@@ -6387,7 +6387,7 @@ function draftPromptHints({ context, reserviceLaneDecides, reserviceState, inbou
  * verification miss must never break drafting. Caller supplies the Anthropic
  * client so live + backfill share one implementation.
  */
-async function generateGroundedDraft({ client, context, inboundMessage, inboundPhone = null, intent, schedulingIntent, factsBlock: presetFactsBlock, routeOverride, voiceProfile: presetVoiceProfile, promptPatch: presetPromptPatch, metricsLane, laneId: presetLaneId, verifierLaneId = null, liveEtaFetchedAt = null, city, estimateId = null, openEstimate = null, liveOpenTimes = false, asOf = null, bankAt: presetBankAt = null, allowAck, photoCheck }) {
+async function generateGroundedDraft({ client, context, inboundMessage, inboundPhone = null, inboundToPhone, smsLogId, intent, schedulingIntent, factsBlock: presetFactsBlock, routeOverride, voiceProfile: presetVoiceProfile, promptPatch: presetPromptPatch, metricsLane, laneId: presetLaneId, verifierLaneId = null, liveEtaFetchedAt = null, city, estimateId = null, openEstimate = null, liveOpenTimes = false, asOf = null, bankAt: presetBankAt = null, allowAck, photoCheck }) {
   // v9: the owner-approved voice profile joins the system prompt for every
   // generation in the loop (revisions included). voiceProfileVersion rides
   // back in telemetry so cohort readouts can see which profile (if any)
@@ -6552,7 +6552,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
   const reserviceLanes = reserviceState ? reserviceState.lanes : null;
   const reserviceBooked = reserviceState ? reserviceState.booked : {};
   // PAYMENT OPTIONS / Zelle target resolution + live Zelle facts + recent pay-link verification (see resolveDraftPaymentState).
-  const { zelleInvoiceId, factsExtras: paymentFactsExtras } = await resolveDraftPaymentState({ context, inboundMessage, inboundPhone, asOf, frozenReplay: Boolean(presetFactsBlock) });
+  const { zelleInvoiceId, factsExtras: paymentFactsExtras } = await resolveDraftPaymentState({ context, inboundMessage, inboundPhone, inboundToPhone, smsLogId, asOf, frozenReplay: Boolean(presetFactsBlock) });
   // LABEL FACTS speaks for the customer's LATEST performed visit, or (texting AI gap 5) an earlier visit of the last 14 days the texts
   // clearly name by its service or date: a text pointing at any other visit (a coming one, an older one, another day) gets the
   // none-on-file section for that draft. Ambiguity reads as the latest visit, as before.
@@ -7032,7 +7032,7 @@ async function draftShadowReply({
       parsed, passes, converged, model: draftModel, voiceProfileVersion, factsBlock: factsForDraft, promptVersion,
       openTimesSnapshot, paymentStatusSnapshot, labelFactsSnapshot, factsGeneratedAt, zelleInvoiceId, reserviceBooked, openTimesStamp,
     } = await generateGroundedDraft({
-      client, context, inboundMessage, inboundPhone: fromPhone, intent, schedulingIntent, city: customer?.city || null, liveOpenTimes: true,
+      client, context, inboundMessage, inboundPhone: fromPhone, smsLogId, intent, schedulingIntent, city: customer?.city || null, liveOpenTimes: true,
       allowAck: true, // the silent shadow row records an ACK; it never leaves the shadow lane (deliverableReply below)
       ...(asOfDate ? { asOf: asOfDate } : {}),
       photoCheck,

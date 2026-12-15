@@ -1019,33 +1019,49 @@ const PAYING_QUESTION_RE = /\b(?:how\s+(?:do|can|should|would)\s+(?:i|we)\s+pay|
 // and "cancel my service for tomorrow's visit" cannot be told apart by a pattern (Codex #6447 r11-r15), and a miss only holds
 // the reply for a person.
 const REFUND_QUESTION_RE = /\b(?:refund\w*|money\s+back|reimburs\w*)\b/i;
+const PAY_LINK_REMINDER_CLAUSE_RE = /^(?:(?:you\s+can\s+|please\s+|feel\s+free\s+to\s+|or\s+|and\s+)*(?:use|open|click|tap|follow|try|check|visit|go\s+to|log\s+in\s+(?:at|to)|sign\s+in\s+(?:at|to))\s+(?:the\s+|your\s+)?(?:(?:personal\s+)?pay(?:ment)?\s+link(?:\s+(?:we\s+sent(?:\s+earlier)?|already\s+(?:sent|in\s+this\s+(?:text\s+)?thread)|in\s+this\s+(?:text\s+)?thread|above|earlier(?:\s+in\s+this\s+(?:text\s+)?thread)?))?(?:\s+in\s+this\s+(?:text\s+)?thread)?|portal\.wavespestcontrol\.com)|a\s+teammate\s+will\s+text\s+your\s+pay(?:ment)?\s+link)$/i;
+function isPayLinkReminderClause(raw) {
+  const clause = String(raw || '').replace(/[’‘]/g, "'").replace(/^[.!?;,\s]+|[.!?;,\s]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (!clause || MONEY_FIGURE_RE.test(clause) || ZELLE_WORD_RE.test(clause) || statusHit(clause)) return false;
+  return PAY_LINK_REMINDER_CLAUSE_RE.test(clause);
+}
+function remainderIsInertOrPayLinkReminder(text) {
+  const cleaned = String(text ?? '').replace(/[’‘]/g, "'").trim();
+  if (!cleaned) return true;
+  const clauses = cleaned.split(INERT_CLAUSE_BREAK_RE).map((c) => c.trim()).filter(Boolean);
+  return clauses.length > 0 && clauses.every((c) => isInertClause(c) || isPayLinkReminderClause(c));
+}
 let companyPolicySentenceCache = null;
 function companyPolicySentences() {
   if (!companyPolicySentenceCache) {
     const out = new Map();
     for (const fact of require('./sms-company-facts').moneyPolicyFacts()) {
-      const question = (fact.startsWith('Paying:') || fact.startsWith('Bank account (ACH) payments:'))
-        ? PAYING_QUESTION_RE
-        : REFUND_QUESTION_RE;
+      const isPaying = fact.startsWith('Paying:') || fact.startsWith('Bank account (ACH) payments:');
+      const question = isPaying ? PAYING_QUESTION_RE : REFUND_QUESTION_RE;
       for (const sentence of fact.split(/(?<=[.!?])\s+/)) {
         if (MONEY_FIGURE_RE.test(sentence) || ZELLE_WORD_RE.test(sentence)) continue;
-        out.set(sentence, question);
+        out.set(sentence, { question, isPaying });
         const text = /^[A-Z][^:.]{0,40}:\s+(.+)$/.exec(sentence);
-        if (text) out.set(text[1], question);
+        if (text) out.set(text[1], { question, isPaying });
       }
     }
     companyPolicySentenceCache = [...out].sort((a, b) => b[0].length - a[0].length);
   }
   return companyPolicySentenceCache;
 }
-// `remainder` (copies already removed) with the policy copies that answer `inboundText` removed too, when what is left is inert;
-// else unchanged.
+// `remainder` (copies already removed) with the policy copies that answer `inboundText` removed too, when what is left is inert
+// (or, for paying / ACH how-to-pay copies only, inert plus a plain pay-link / portal reminder with zero status/money claims); else unchanged.
 function withoutCompanyPolicyCopies(remainder, inboundText = null) {
   const inbound = String(inboundText ?? '');
-  const answering = inbound ? companyPolicySentences().filter(([, question]) => question.test(inbound)).map(([text]) => text) : [];
-  if (!answering.length) return remainder;
+  const matched = inbound ? companyPolicySentences().filter(([, meta]) => meta.question.test(inbound)) : [];
+  if (!matched.length) return remainder;
+  const answering = matched.map(([text]) => text);
   const stripped = withoutCopies(remainder, answering);
-  return stripped !== canonText(remainder) && remainderIsInert(stripped) ? stripped : remainder;
+  if (stripped === canonText(remainder)) return remainder;
+  if (remainderIsInert(stripped)) return stripped;
+  const copiedEntries = matched.filter(([text]) => copiesSentence(remainder, text));
+  const payingOnly = copiedEntries.length > 0 && copiedEntries.every(([, meta]) => meta.isPaying);
+  return payingOnly && remainderIsInertOrPayLinkReminder(stripped) ? stripped : remainder;
 }
 
 function checkPaymentStatusReply({ reply, sentences, inboundText = null, scopeTexts = [], scoped = false }) {

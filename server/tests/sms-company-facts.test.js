@@ -317,6 +317,34 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
       sentences: ['Your account balance is $185.00.'],
       inboundText: achInbound,
     }).ok).toBe(true);
+    // Combined ACH manual-entry instructions + recent pay-link reminder (with or without copied balance) must pass
+    const reminder = 'You can use the pay link we sent earlier in this text thread, or visit portal.wavespestcontrol.com.';
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${line} ${reminder}`,
+      sentences: [],
+      inboundText: achInbound,
+    }).ok).toBe(true);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `Your account balance is $185.00. ${line} ${reminder}`,
+      sentences: ['Your account balance is $185.00.'],
+      inboundText: achInbound,
+    }).ok).toBe(true);
+    // Negative guard: ACH policy + status claim / Zelle / refund policy + reminder must stay blocked
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${line} Your ACH payment went through.`,
+      sentences: [],
+      inboundText: achInbound,
+    }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${line} You can also pay via Zelle using the link.`,
+      sentences: [],
+      inboundText: achInbound,
+    }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `${COMPANY_FACTS[21]} ${reminder}`,
+      sentences: [],
+      inboundText: 'Can I get a refund?',
+    }).ok).toBe(false);
     // Negative guard: receipt / status questions must NEVER treat ACH policy copies or ungrounded status claims as valid
     expect(paymentStatus.checkPaymentStatusReply({
       reply: 'Your ACH payment went through and your balance is paid.',
@@ -324,7 +352,7 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
       inboundText: 'Did my ACH payment go through?',
     }).ok).toBe(false);
     expect(paymentStatus.checkPaymentStatusReply({
-      reply: line,
+      reply: `${line} ${reminder}`,
       sentences: [],
       inboundText: 'Did my ACH payment go through?',
     }).ok).toBe(false);

@@ -14,50 +14,60 @@ const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-gua
 
 const NOW = new Date('2026-12-15T15:00:00Z');
 const SIX_HOURS_AGO = new Date('2026-12-15T09:00:00Z').toISOString();
+const ONE_MINUTE_AGO = new Date('2026-12-15T14:59:00Z').toISOString();
 const EIGHT_DAYS_AGO = new Date('2026-12-07T09:00:00Z').toISOString();
 const FUTURE_EXPIRY = new Date('2026-12-31T00:00:00Z').toISOString();
 const PAST_EXPIRY = new Date('2026-12-14T00:00:00Z').toISOString();
 
-function makeMockDb({ shortCodes = [], invoices = [], throwOn = null } = {}) {
+const WAVES_LINE_A = '+19415550001';
+const WAVES_LINE_B = '+19415550002';
+const CUSTOMER_PHONE = '+19415550101';
+
+function makeMockDb({ shortCodes = [], invoices = [], smsLog = [], throwOn = null } = {}) {
   const calls = [];
   const makeQuery = (table) => {
-    const state = { table, whereIn: {}, where: {}, rawFilter: null };
+    const state = { table, whereIn: {}, where: {} };
+    const filterRows = () => {
+      if (table === 'short_codes') {
+        return shortCodes.filter((row) => {
+          if (state.whereIn.code && !state.whereIn.code.includes(row.code)) return false;
+          if (state.where.kind && row.kind !== state.where.kind) return false;
+          if (state.where.entity_type && row.entity_type !== state.where.entity_type) return false;
+          if (state.where.customer_id && row.customer_id !== state.where.customer_id) return false;
+          if (row.expires_at && new Date(row.expires_at).getTime() <= NOW.getTime()) return false;
+          return true;
+        });
+      }
+      if (table === 'invoices') {
+        return invoices.filter((row) => {
+          if (state.whereIn.id && !state.whereIn.id.includes(row.id)) return false;
+          if (state.where.customer_id && row.customer_id !== state.where.customer_id) return false;
+          return true;
+        });
+      }
+      if (table === 'sms_log') {
+        return smsLog.filter((row) => state.where.id == null || row.id === state.where.id);
+      }
+      return [];
+    };
     const api = {
       whereIn(col, vals) {
         state.whereIn[col] = vals;
         return api;
       },
       where(arg) {
-        if (typeof arg === 'function') {
-          state.rawFilter = arg;
-        } else if (arg && typeof arg === 'object') {
-          Object.assign(state.where, arg);
-        }
+        if (arg && typeof arg === 'object') Object.assign(state.where, arg);
         return api;
       },
       select() {
         calls.push(state);
         if (throwOn === table) return Promise.reject(new Error(`${table} failed`));
-        if (table === 'short_codes') {
-          const filtered = shortCodes.filter((row) => {
-            if (state.whereIn.code && !state.whereIn.code.includes(row.code)) return false;
-            if (state.where.kind && row.kind !== state.where.kind) return false;
-            if (state.where.entity_type && row.entity_type !== state.where.entity_type) return false;
-            if (state.where.customer_id && row.customer_id !== state.where.customer_id) return false;
-            if (row.expires_at && new Date(row.expires_at).getTime() <= NOW.getTime()) return false;
-            return true;
-          });
-          return Promise.resolve(filtered);
-        }
-        if (table === 'invoices') {
-          const filtered = invoices.filter((row) => {
-            if (state.whereIn.id && !state.whereIn.id.includes(row.id)) return false;
-            if (state.where.customer_id && row.customer_id !== state.where.customer_id) return false;
-            return true;
-          });
-          return Promise.resolve(filtered);
-        }
-        return Promise.resolve([]);
+        return Promise.resolve(filterRows());
+      },
+      first() {
+        calls.push(state);
+        if (throwOn === table) return Promise.reject(new Error(`${table} failed`));
+        return Promise.resolve(filterRows()[0] || null);
       },
     };
     return api;
@@ -67,17 +77,27 @@ function makeMockDb({ shortCodes = [], invoices = [], throwOn = null } = {}) {
   return db;
 }
 
+function makeStripeService({ awaitingIds = new Set(), throwErr = null } = {}) {
+  return {
+    isInvoiceAwaitingMicrodepositVerification: jest.fn(async (inv) => {
+      if (throwErr) throw throwErr;
+      return awaitingIds.has(inv.id);
+    }),
+  };
+}
+
 function baseContext(overrides = {}) {
   return {
     summary: 'Synthetic Customer',
     customer: {
       id: 'cust-100',
-      phone: '+19415550101',
+      phone: CUSTOMER_PHONE,
       ...(overrides.customer || {}),
     },
     billing: {
       unavailable: false,
       outstandingBalance: 145.00,
+      hasActivePaymentPlan: false,
       hasProcessingPayment: false,
       hasUncountedPartialDue: false,
       hasUnmodeledInvoice: false,
@@ -88,9 +108,18 @@ function baseContext(overrides = {}) {
     },
     smsHistory: overrides.smsHistory ?? [
       {
+        direction: 'inbound',
+        status: 'received',
+        fromPhone: CUSTOMER_PHONE,
+        toPhone: WAVES_LINE_A,
+        date: ONE_MINUTE_AGO,
+        body: 'Tried doing the ACH option, can I enter routing and account number?',
+      },
+      {
         direction: 'outbound',
         status: 'delivered',
-        toPhone: '+19415550101',
+        fromPhone: WAVES_LINE_A,
+        toPhone: CUSTOMER_PHONE,
         date: SIX_HOURS_AGO,
         body: 'Hi Alex, your visit is done.\nInvoice: portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4',
       },
@@ -122,7 +151,11 @@ function baseDb(overrides = {}) {
         payer_id: null,
         payer_statement_id: null,
         token: 'tok_live_inv1',
+        stripe_payment_intent_id: null,
       },
+    ],
+    smsLog: overrides.smsLog ?? [
+      { id: 'sms-in-1', from_phone: CUSTOMER_PHONE, to_phone: WAVES_LINE_A },
     ],
     throwOn: overrides.throwOn || null,
   });
@@ -135,18 +168,73 @@ afterEach(() => {
 });
 
 describe('resolveRecentPayLinkFact (canonical DB-verified recent pay links)', () => {
-  test('returns covered=true when single open invoice had a live link delivered to same phone within 7 days', async () => {
+  test('returns covered=true when single open invoice had a live link delivered on the same SMS thread within 7 days', async () => {
     const db = baseDb();
     const res = await resolveRecentPayLinkFact({
       context: baseContext(),
       inboundPhone: '(941) 555-0101',
+      inboundToPhone: '(941) 555-0001',
       now: NOW,
       db,
+      stripeService: makeStripeService(),
     });
     expect(res).toEqual({ covered: true, invoiceCount: 1 });
   });
 
-  test('returns covered=true when TWO open invoices both had live links delivered to same phone within 7 days', async () => {
+  test('resolves Waves line via smsLogId and fails closed when outbound link came from another location number', async () => {
+    const dbSame = baseDb();
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext(),
+      inboundPhone: CUSTOMER_PHONE,
+      smsLogId: 'sms-in-1',
+      now: NOW,
+      db: dbSame,
+      stripeService: makeStripeService(),
+    })).toEqual({ covered: true, invoiceCount: 1 });
+
+    // Customer texted WAVES_LINE_B, but the invoice link was sent from WAVES_LINE_A -> NOT the same SMS thread
+    const dbOtherLine = baseDb({
+      smsLog: [{ id: 'sms-in-2', from_phone: CUSTOMER_PHONE, to_phone: WAVES_LINE_B }],
+    });
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext(),
+      inboundPhone: CUSTOMER_PHONE,
+      smsLogId: 'sms-in-2',
+      now: NOW,
+      db: dbOtherLine,
+      stripeService: makeStripeService(),
+    })).toEqual({ covered: false });
+  });
+
+  test('uses phoneIdentityKey so international numbers sharing the last 10 digits never match US domestic numbers', async () => {
+    const db = baseDb();
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext(),
+      inboundPhone: '+449415550101',
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db,
+      stripeService: makeStripeService(),
+    })).toEqual({ covered: false });
+    expect(db).not.toHaveBeenCalled();
+
+    const intlOutbound = baseContext({
+      smsHistory: [
+        { direction: 'outbound', status: 'delivered', fromPhone: WAVES_LINE_A, toPhone: '+449415550101', date: SIX_HOURS_AGO, body: 'portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4' },
+      ],
+    });
+    expect(await resolveRecentPayLinkFact({
+      context: intlOutbound,
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db,
+      stripeService: makeStripeService(),
+    })).toEqual({ covered: false });
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  test('returns covered=true when TWO open invoices both had live links delivered on the same SMS thread within 7 days', async () => {
     const context = baseContext({
       billing: {
         outstandingBalance: 260.30,
@@ -159,14 +247,16 @@ describe('resolveRecentPayLinkFact (canonical DB-verified recent pay links)', ()
         {
           direction: 'outbound',
           status: 'delivered',
-          toPhone: '+19415550101',
+          fromPhone: WAVES_LINE_A,
+          toPhone: CUSTOMER_PHONE,
           date: SIX_HOURS_AGO,
           body: 'Invoice: portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4',
         },
         {
           direction: 'outbound',
           status: 'read',
-          toPhone: '+19415550101',
+          fromPhone: WAVES_LINE_A,
+          toPhone: CUSTOMER_PHONE,
           date: SIX_HOURS_AGO,
           body: 'Invoice: https://portal.wavespestcontrol.com/l/wpc-2026-9002-1210-xyz987uvw6.',
         },
@@ -178,11 +268,11 @@ describe('resolveRecentPayLinkFact (canonical DB-verified recent pay links)', ()
         { code: 'wpc-2026-9002-1210-xyz987uvw6', kind: 'invoice', entity_type: 'invoices', entity_id: 'inv-2', customer_id: 'cust-100', target_url: 'https://portal.wavespestcontrol.com/pay/tok_2', expires_at: FUTURE_EXPIRY },
       ],
       invoices: [
-        { id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 130.15, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_1' },
-        { id: 'inv-2', customer_id: 'cust-100', status: 'overdue', total: 130.15, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_2' },
+        { id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 130.15, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_1', stripe_payment_intent_id: null },
+        { id: 'inv-2', customer_id: 'cust-100', status: 'overdue', total: 130.15, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_2', stripe_payment_intent_id: null },
       ],
     });
-    const res = await resolveRecentPayLinkFact({ context, inboundPhone: '+19415550101', now: NOW, db });
+    const res = await resolveRecentPayLinkFact({ context, inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db, stripeService: makeStripeService() });
     expect(res).toEqual({ covered: true, invoiceCount: 2 });
   });
 
@@ -198,23 +288,97 @@ describe('resolveRecentPayLinkFact (canonical DB-verified recent pay links)', ()
     });
     const db = baseDb({
       invoices: [
-        { id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 130.15, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_live_inv1' },
-        { id: 'inv-2', customer_id: 'cust-100', status: 'overdue', total: 130.15, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_live_inv2' },
+        { id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 130.15, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_live_inv1', stripe_payment_intent_id: null },
+        { id: 'inv-2', customer_id: 'cust-100', status: 'overdue', total: 130.15, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_live_inv2', stripe_payment_intent_id: null },
       ],
     });
-    const res = await resolveRecentPayLinkFact({ context, inboundPhone: '+19415550101', now: NOW, db });
+    const res = await resolveRecentPayLinkFact({ context, inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db, stripeService: makeStripeService() });
     expect(res).toEqual({ covered: false });
+  });
+
+  test('fails closed on active payment plan (or unknown payment-plan status)', async () => {
+    const db = baseDb();
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext({ billing: { hasActivePaymentPlan: true } }),
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db,
+    })).toEqual({ covered: false });
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext({ billing: { hasActivePaymentPlan: undefined } }),
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db,
+    })).toEqual({ covered: false });
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  test('fails closed on exact 1-cent balance mismatch (standalone failed balance or live invoice change)', async () => {
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext({ billing: { outstandingBalance: 145.01 } }),
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db: baseDb(),
+      stripeService: makeStripeService(),
+    })).toEqual({ covered: false });
+
+    const offByCentDb = baseDb({
+      invoices: [{ id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 145.01, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_live_inv1', stripe_payment_intent_id: null }],
+    });
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext(),
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db: offByCentDb,
+      stripeService: makeStripeService(),
+    })).toEqual({ covered: false });
+  });
+
+  test('fails closed when open invoice PaymentIntent is awaiting ACH micro-deposit verification or Stripe lookup errors', async () => {
+    const dbWithPi = baseDb({
+      invoices: [{
+        id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 145.00, credit_applied: 0, amount_paid: 0,
+        payer_id: null, payer_statement_id: null, token: 'tok_live_inv1', stripe_payment_intent_id: 'pi_pending_md_1',
+      }],
+    });
+    const awaitingStripe = makeStripeService({ awaitingIds: new Set(['inv-1']) });
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext(),
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db: dbWithPi,
+      stripeService: awaitingStripe,
+    })).toEqual({ covered: false });
+    expect(awaitingStripe.isInvoiceAwaitingMicrodepositVerification).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'inv-1', stripe_payment_intent_id: 'pi_pending_md_1' }),
+      { throwOnError: true },
+    );
+
+    const errStripe = makeStripeService({ throwErr: new Error('stripe timeout') });
+    expect(await resolveRecentPayLinkFact({
+      context: baseContext(),
+      inboundPhone: CUSTOMER_PHONE,
+      inboundToPhone: WAVES_LINE_A,
+      now: NOW,
+      db: dbWithPi,
+      stripeService: errStripe,
+    })).toEqual({ covered: false });
   });
 
   test('fails closed when texting number differs from customer phone or outbound recipient (household contact / third party)', async () => {
     const db = baseDb();
-    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: '+19415559999', now: NOW, db })).toEqual({ covered: false });
+    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: '+19415559999', inboundToPhone: WAVES_LINE_A, now: NOW, db })).toEqual({ covered: false });
     expect(db).not.toHaveBeenCalled();
 
     const wrongRecipient = baseContext({
-      smsHistory: [{ direction: 'outbound', status: 'delivered', toPhone: '+19415558888', date: SIX_HOURS_AGO, body: 'portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4' }],
+      smsHistory: [{ direction: 'outbound', status: 'delivered', fromPhone: WAVES_LINE_A, toPhone: '+19415558888', date: SIX_HOURS_AGO, body: 'portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4' }],
     });
-    expect(await resolveRecentPayLinkFact({ context: wrongRecipient, inboundPhone: '+19415550101', now: NOW, db })).toEqual({ covered: false });
+    expect(await resolveRecentPayLinkFact({ context: wrongRecipient, inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db })).toEqual({ covered: false });
     expect(db).not.toHaveBeenCalled();
   });
 
@@ -224,7 +388,7 @@ describe('resolveRecentPayLinkFact (canonical DB-verified recent pay links)', ()
         { code: 'wpc-2026-9001-1215-abc123def4', kind: 'receipt', entity_type: 'invoices', entity_id: 'inv-1', customer_id: 'cust-100', target_url: 'https://portal.wavespestcontrol.com/pay/tok_live_inv1', expires_at: null },
       ],
     });
-    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: '+19415550101', now: NOW, db })).toEqual({ covered: false });
+    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db, stripeService: makeStripeService() })).toEqual({ covered: false });
   });
 
   test('fails closed when short_code is expired or legacy-expired', async () => {
@@ -233,16 +397,16 @@ describe('resolveRecentPayLinkFact (canonical DB-verified recent pay links)', ()
         { code: 'wpc-2026-9001-1215-abc123def4', kind: 'invoice', entity_type: 'invoices', entity_id: 'inv-1', customer_id: 'cust-100', target_url: 'https://portal.wavespestcontrol.com/pay/tok_live_inv1', expires_at: PAST_EXPIRY },
       ],
     });
-    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: '+19415550101', now: NOW, db: expiredDb })).toEqual({ covered: false });
+    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db: expiredDb, stripeService: makeStripeService() })).toEqual({ covered: false });
 
     process.env.GATE_SHORTLINK_LEGACY_EXPIRE = 'true';
     const legacyCtx = baseContext({
-      smsHistory: [{ direction: 'outbound', status: 'delivered', toPhone: '+19415550101', date: SIX_HOURS_AGO, body: 'portal.wavespestcontrol.com/l/k3j9a' }],
+      smsHistory: [{ direction: 'outbound', status: 'delivered', fromPhone: WAVES_LINE_A, toPhone: CUSTOMER_PHONE, date: SIX_HOURS_AGO, body: 'portal.wavespestcontrol.com/l/k3j9a' }],
     });
     const legacyDb = baseDb({
       shortCodes: [{ code: 'k3j9a', kind: 'invoice', entity_type: 'invoices', entity_id: 'inv-1', customer_id: 'cust-100', target_url: 'https://portal.wavespestcontrol.com/pay/tok_live_inv1', expires_at: null }],
     });
-    expect(await resolveRecentPayLinkFact({ context: legacyCtx, inboundPhone: '+19415550101', now: NOW, db: legacyDb })).toEqual({ covered: false });
+    expect(await resolveRecentPayLinkFact({ context: legacyCtx, inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db: legacyDb })).toEqual({ covered: false });
     expect(legacyDb).not.toHaveBeenCalled();
   });
 
@@ -251,56 +415,32 @@ describe('resolveRecentPayLinkFact (canonical DB-verified recent pay links)', ()
     async (status) => {
       const db = baseDb();
       const context = baseContext({
-        smsHistory: [{ direction: 'outbound', status, toPhone: '+19415550101', date: SIX_HOURS_AGO, body: 'portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4' }],
+        smsHistory: [{ direction: 'outbound', status, fromPhone: WAVES_LINE_A, toPhone: CUSTOMER_PHONE, date: SIX_HOURS_AGO, body: 'portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4' }],
       });
-      expect(await resolveRecentPayLinkFact({ context, inboundPhone: '+19415550101', now: NOW, db })).toEqual({ covered: false });
+      expect(await resolveRecentPayLinkFact({ context, inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db })).toEqual({ covered: false });
       expect(db).not.toHaveBeenCalled();
     },
   );
 
-  test('fails closed when link is older than 7 days', async () => {
-    const db = baseDb();
-    const context = baseContext({
-      smsHistory: [{ direction: 'outbound', status: 'delivered', toPhone: '+19415550101', date: EIGHT_DAYS_AGO, body: 'portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4' }],
+  test('fails closed when link is older than 7 days, payment is processing, third-party payer owns invoice, token rotated, or DB fails', async () => {
+    const oldCtx = baseContext({
+      smsHistory: [{ direction: 'outbound', status: 'delivered', fromPhone: WAVES_LINE_A, toPhone: CUSTOMER_PHONE, date: EIGHT_DAYS_AGO, body: 'portal.wavespestcontrol.com/l/wpc-2026-9001-1215-abc123def4' }],
     });
-    expect(await resolveRecentPayLinkFact({ context, inboundPhone: '+19415550101', now: NOW, db })).toEqual({ covered: false });
-    expect(db).not.toHaveBeenCalled();
-  });
+    expect(await resolveRecentPayLinkFact({ context: oldCtx, inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db: baseDb() })).toEqual({ covered: false });
 
-  test('fails closed when payment is pending/processing (e.g. pending ACH micro-deposit)', async () => {
-    const db = baseDb();
-    const context = baseContext({ billing: { hasProcessingPayment: true } });
-    expect(await resolveRecentPayLinkFact({ context, inboundPhone: '+19415550101', now: NOW, db })).toEqual({ covered: false });
-    expect(db).not.toHaveBeenCalled();
-  });
+    expect(await resolveRecentPayLinkFact({ context: baseContext({ billing: { hasProcessingPayment: true } }), inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db: baseDb() })).toEqual({ covered: false });
 
-  test('fails closed when invoice amount changed, standalone failed balance exists, third-party payer owns invoice, or token rotated', async () => {
-    // Live invoice total changed since context snapshot
-    const changedAmtDb = baseDb({
-      invoices: [{ id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 199.00, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_live_inv1' }],
-    });
-    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: '+19415550101', now: NOW, db: changedAmtDb })).toEqual({ covered: false });
-
-    // Standalone failed payment makes outstandingBalance > openInvoices sum
-    const standaloneCtx = baseContext({ billing: { outstandingBalance: 200.00 } });
-    expect(await resolveRecentPayLinkFact({ context: standaloneCtx, inboundPhone: '+19415550101', now: NOW, db: baseDb() })).toEqual({ covered: false });
-
-    // Third-party payer stamped on live invoice
     const payerDb = baseDb({
-      invoices: [{ id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 145.00, credit_applied: 0, amount_paid: 0, payer_id: 'payer-9', payer_statement_id: null, token: 'tok_live_inv1' }],
+      invoices: [{ id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 145.00, credit_applied: 0, amount_paid: 0, payer_id: 'payer-9', payer_statement_id: null, token: 'tok_live_inv1', stripe_payment_intent_id: null }],
     });
-    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: '+19415550101', now: NOW, db: payerDb })).toEqual({ covered: false });
+    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db: payerDb, stripeService: makeStripeService() })).toEqual({ covered: false });
 
-    // Token rotated so short_codes.target_url no longer matches live invoice.token
     const rotatedDb = baseDb({
-      invoices: [{ id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 145.00, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_rotated_new' }],
+      invoices: [{ id: 'inv-1', customer_id: 'cust-100', status: 'sent', total: 145.00, credit_applied: 0, amount_paid: 0, payer_id: null, payer_statement_id: null, token: 'tok_rotated_new', stripe_payment_intent_id: null }],
     });
-    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: '+19415550101', now: NOW, db: rotatedDb })).toEqual({ covered: false });
-  });
+    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db: rotatedDb, stripeService: makeStripeService() })).toEqual({ covered: false });
 
-  test('fails closed on DB error without throwing', async () => {
-    const db = baseDb({ throwOn: 'short_codes' });
-    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: '+19415550101', now: NOW, db })).toEqual({ covered: false });
+    expect(await resolveRecentPayLinkFact({ context: baseContext(), inboundPhone: CUSTOMER_PHONE, inboundToPhone: WAVES_LINE_A, now: NOW, db: baseDb({ throwOn: 'short_codes' }) })).toEqual({ covered: false });
   });
 });
 
