@@ -544,14 +544,12 @@ function reportHoldSmsHandoffAllowed(input) {
     && (!row.heldMark || input.metadata?.report_hold === true));
 }
 
-const SCHEDULED_CUSTOMER_SMS_HANDOFFS = [
-  { purpose: 'service_completion', messageType: 'contact_report_ready' },
-  { purpose: 'card_request', messageType: null },
-];
 function scheduledCustomerSmsHandoffAllowed(input) {
-  return input.audience === 'customer' && input.entryPoint === 'scheduled_sms_cron'
-    && SCHEDULED_CUSTOMER_SMS_HANDOFFS.some((row) => row.purpose === input.purpose
-      && (row.messageType === null || row.messageType === input.metadata?.original_message_type));
+  return (input.audience === 'customer' && input.purpose === 'service_completion'
+      && input.metadata?.original_message_type === 'contact_report_ready'
+      && input.entryPoint === 'scheduled_sms_cron')
+    || (input.audience === 'customer' && input.purpose === 'card_request'
+      && input.entryPoint === 'scheduled_sms_cron');
 }
 
 function leadSmsHandoffAllowed(input) {
