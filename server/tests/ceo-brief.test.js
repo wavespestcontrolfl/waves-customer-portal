@@ -201,6 +201,7 @@ describe('ceo-brief service and route', () => {
     expect(why).toContain('Tech #2');
     expect(opts.dedupeKey).toBe('ceo-brief:2026-12-01');
     expect(opts.bellDefault).toBe(true);
+    expect(opts.metadata.feed).toBe('activity');
     expect(posted.alert.id).toBe(901);
   });
 

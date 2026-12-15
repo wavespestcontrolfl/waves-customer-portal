@@ -303,6 +303,7 @@ describe('runOpenBlocksAlert', () => {
     // The rain note's NWS hours give the list its rain rule (the default mock: a dry Sarasota answer).
     expect(fillList).toHaveBeenCalledWith(conn, [expect.objectContaining({ day: '2026-11-21', techId: TECH, start: 695, min: 325 })], NOW, { outlooks: { sarasota: [] } });
     const [, spec, opts] = raiseAdminAlert.mock.calls[0];
+    expect(opts.metadata.feed).toBe('activity');
     expect(spec.why).toBe('Biggest block: Sat Nov 21, 11:35 AM to 5:00 PM. 1 open estimate fits an opening.');
     expect(opts.detail).toContain('- Sat Nov 21, Pat: 11:35 AM to 5:00 PM (5 h 25 min, room for 4 jobs)\n  - Open estimate, Pat e1 (Pest Control, 1 h): +7 min drive, finishes 1:00 PM');
     // The 11:00 window with the van there at noon: the row keeps both, so a booking at 11:00 matches the line.
