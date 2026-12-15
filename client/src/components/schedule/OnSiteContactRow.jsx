@@ -131,21 +131,48 @@ export function JobOnSiteContactSection({ job }) {
   );
 }
 
-export function VisitBriefOnSiteCard({ service }) {
-  const contact = resolveOnSiteContact(service);
-  if (!contact?.name) return null;
+const memberServiceLabel = (m) => m.serviceTypeDisplay || m.serviceType || m.service_type || '';
+
+export function collectStopOnSiteContacts(services, fallbackService) {
+  const list = Array.isArray(services) && services.length ? services : [fallbackService].filter(Boolean);
+  const byKey = new Map();
+  for (const member of list) {
+    const contact = resolveOnSiteContact(member);
+    if (!contact?.name) continue;
+    const key = `${contact.name.trim().toLowerCase()}|${contact.role || ''}`;
+    const entry = byKey.get(key) || { key, contact, service: member, visitIds: [], serviceLabels: [] };
+    if (member.id) entry.visitIds.push(member.id);
+    const label = memberServiceLabel(member);
+    if (label && !entry.serviceLabels.includes(label)) entry.serviceLabels.push(label);
+    byKey.set(key, entry);
+  }
+  const entries = [...byKey.values()];
+  const showServiceLabel = list.length > 1 && (entries.length > 1 || entries.some((e) => e.visitIds.length < list.length));
+  return { entries, showServiceLabel };
+}
+
+export function VisitBriefOnSiteCard({ service, services }) {
+  const { entries, showServiceLabel } = collectStopOnSiteContacts(services, service);
+  if (!entries.length) return null;
   return (
     <div
       data-testid="visit-brief-onsite-contact"
       style={{ marginBottom: 10, padding: '10px 12px', borderRadius: 6, border: `1px solid ${TECH_CARD.border}`, background: TECH_CARD.bg }}
     >
       <div style={{ fontSize: 12, fontWeight: 500, color: TECH_CARD.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-        On-site contact
+        {entries.length > 1 ? 'On-site contacts' : 'On-site contact'}
       </div>
-      <div style={{ fontSize: 15, fontWeight: 600, color: TECH_CARD.text, marginTop: 2, wordBreak: 'break-word' }}>
-        {contact.name}
-        {contact.roleLabel ? <span style={{ fontWeight: 400, color: TECH_CARD.muted }}> · {contact.roleLabel}</span> : null}
-      </div>
+      {entries.map((entry, idx) => (
+        <div key={entry.key} style={{ marginTop: idx === 0 ? 2 : 6 }}>
+          <div style={{ fontSize: 15, fontWeight: 600, color: TECH_CARD.text, wordBreak: 'break-word' }}>
+            {entry.contact.name}
+            {entry.contact.roleLabel ? <span style={{ fontWeight: 400, color: TECH_CARD.muted }}> · {entry.contact.roleLabel}</span> : null}
+          </div>
+          {showServiceLabel && entry.serviceLabels.length > 0 && (
+            <div style={{ fontSize: 12, color: TECH_CARD.muted }}>{entry.serviceLabels.join(', ')}</div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

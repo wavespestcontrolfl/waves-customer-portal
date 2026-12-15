@@ -95,4 +95,49 @@ describe('VisitBriefPanel — On-site contact display', () => {
     );
     expect(screen.queryByTestId('visit-brief-onsite-contact')).not.toBeInTheDocument();
   });
+
+  it('shows on-site contacts from non-primary grouped stop members with their service labels', () => {
+    const primary = {
+      id: 'svc-primary',
+      status: 'confirmed',
+      customerName: 'Pat Buyer',
+      address: '123 Palm Ave, Bradenton, FL 34205',
+      serviceType: 'Quarterly Pest Control',
+      onSiteContact: null,
+    };
+    const sibling = {
+      id: 'svc-sibling',
+      status: 'confirmed',
+      customerName: 'Pat Buyer',
+      address: '123 Palm Ave, Bradenton, FL 34205',
+      serviceType: 'Rodent Inspection',
+      onSiteContact: {
+        name: 'Morgan Agent',
+        role: 'listing_agent',
+        roleLabel: 'Listing agent',
+        phone: '+19415559988',
+      },
+    };
+    const stop = { key: 'grp:1', isVisit: false, services: [primary, sibling], primary, liveCount: 2 };
+    const detail = { status: 'ready', byService: {} };
+
+    render(
+      <VisitBriefPanel
+        stop={stop}
+        detail={detail}
+        request={vi.fn(async () => ({}))}
+        onRetry={vi.fn()}
+        onPhotos={vi.fn()}
+        onProject={vi.fn()}
+        onZone={vi.fn()}
+        onLead={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByTestId('visit-brief-onsite-contact');
+    expect(card).toHaveTextContent('Morgan Agent');
+    expect(card).toHaveTextContent('Listing agent');
+    expect(card).toHaveTextContent('Rodent Inspection');
+    expect(card.textContent).not.toContain('9988');
+  });
 });

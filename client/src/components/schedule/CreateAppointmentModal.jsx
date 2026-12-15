@@ -3637,7 +3637,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   const selectCustomer = (c) => {
     if (submittingRef.current || partialCommitLocked) return false;
-    setSelectedCustomer(c);
+    setSelectedCustomer(c); setOnSiteContact({ name: '', phone: '', role: '' });
     const label = c.profileLabel && c.profileLabel !== 'Primary' ? ` - ${c.profileLabel}` : '';
     setCustomerSearch(`${c.firstName} ${c.lastName}${label}`);
     setCustomerResults([]);
@@ -3646,7 +3646,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   const clearSelectedCustomer = () => {
     if (submittingRef.current || partialCommitLocked) return false;
-    setSelectedCustomer(null);
+    setSelectedCustomer(null); setOnSiteContact({ name: '', phone: '', role: '' });
     setCustomerSearch('');
     return true;
   };

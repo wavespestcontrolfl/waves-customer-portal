@@ -1601,7 +1601,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
 
   return (
     <div data-testid="visit-brief-panel">
-      <VisitBriefOnSiteCard service={service} />
+      <VisitBriefOnSiteCard services={stop.services} />
       {(tel || sms) && (
         <div style={{ display: 'flex', gap: 8 }}>
           {tel && !lineUnknown && (line
