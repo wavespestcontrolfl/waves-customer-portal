@@ -6,7 +6,7 @@
  */
 const { lookupPermitFactsLive } = require('../../config/feature-gates');
 const {
-  getStoredPermitBuildingFacts,
+  getStoredLivePermitEvidence,
   attachPermitBuildingFactsToCachedLookup,
   attachPermitLiveStatusToCachedLookup,
   mergePoolPermitsToCachedLookup,
@@ -109,8 +109,8 @@ async function applyLivePermitLookupResult(record, liveResult, { priorPermitFact
   if (persist) await persistLivePermitPatch(address, record, { foundFacts, poolPermits });
 }
 
-async function readPriorPermitFacts(address) {
-  return lookupPermitFactsLive() ? getStoredPermitBuildingFacts(address) : null;
+async function readPriorLivePermitEvidence(address) {
+  return lookupPermitFactsLive() ? getStoredLivePermitEvidence(address) : { facts: null, poolPermits: null };
 }
 
 function capLivePermitBudget(remainingMs, responseMarginMs) {
@@ -130,13 +130,15 @@ async function finishFreshLivePermitLookup(record, run, { address }) {
   if (!record) return;
   const liveOut = run?.promise ? await run.promise : null;
   const needPrior = !liveOut || LIVE_PERMIT_TRANSIENT_OUTCOMES.has(liveOut?.outcome);
-  const priorPermitFacts = needPrior && !record.squareFootage ? await readPriorPermitFacts(address) : null;
+  const prior = needPrior ? await readPriorLivePermitEvidence(address) : { facts: null, poolPermits: null };
+  const priorFacts = !record.squareFootage ? prior.facts : null;
   if (liveOut) {
-    await applyLivePermitLookupResult(record, liveOut, { priorPermitFacts, address, persist: false });
-    return;
+    await applyLivePermitLookupResult(record, liveOut, { priorPermitFacts: priorFacts, address, persist: false });
+  } else if (hasLiveBuildingFacts(priorFacts) && !hasConditionedSqft(record._permitBuildingFacts)) {
+    record._permitBuildingFacts = priorFacts;
   }
-  if (hasLiveBuildingFacts(priorPermitFacts) && !hasConditionedSqft(record._permitBuildingFacts)) {
-    record._permitBuildingFacts = priorPermitFacts;
+  if (hasPoolPermitEvidence(prior.poolPermits)) {
+    record._poolPermits = mergePoolPermitsInMemory(record._poolPermits, prior.poolPermits);
   }
 }
 

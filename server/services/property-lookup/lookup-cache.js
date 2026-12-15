@@ -491,18 +491,25 @@ async function attachPixelTurfShadowToCachedLookup(address, shadow, attemptId) {
   return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow, { attemptId });
 }
 
-async function getStoredPermitBuildingFacts(address) {
-  if (isCacheDisabled()) return null;
+async function getStoredLivePermitEvidence(address) {
+  if (isCacheDisabled()) return { facts: null, poolPermits: null };
   try {
     const { hash } = addressKey(address);
     const row = await db('property_lookups')
       .where({ address_hash: hash })
       .whereNotNull('property_record')
       .first('property_record');
-    const facts = row?.property_record?._permitBuildingFacts;
-    return facts && Number(facts.conditionedSqft) > 0 ? facts : null;
+    const rec = row?.property_record || {};
+    const facts = rec._permitBuildingFacts;
+    const pool = rec._poolPermits;
+    const poolPermit = pool?.poolPermit?.source === 'accela_live' ? pool.poolPermit : null;
+    const enclosurePermit = pool?.enclosurePermit?.source === 'accela_live' ? pool.enclosurePermit : null;
+    return {
+      facts: facts && Number(facts.conditionedSqft) > 0 ? facts : null,
+      poolPermits: poolPermit || enclosurePermit ? { poolPermit, enclosurePermit } : null,
+    };
   } catch {
-    return null;
+    return { facts: null, poolPermits: null };
   }
 }
 
@@ -860,7 +867,7 @@ module.exports = {
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
   attachPixelTurfShadowToCachedLookup,
-  getStoredPermitBuildingFacts,
+  getStoredLivePermitEvidence,
   attachPermitBuildingFactsToCachedLookup,
   attachPermitLiveStatusToCachedLookup,
   mergePoolPermitsToCachedLookup,

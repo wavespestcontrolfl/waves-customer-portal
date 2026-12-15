@@ -502,9 +502,13 @@ describe('performPropertyLookup — live permit wiring, refresh carry-forward, a
       issuedAt: '2026-06-08',
       parserVersion: 1,
     };
+    const priorPools = {
+      poolPermit: { permitNo: 'BRPOOL-99-00102', type: 'Residential Pool', issuedAt: '2026-07-30', source: 'accela_live' },
+      enclosurePermit: { permitNo: 'BRSE-99-00103', type: 'Residential Screen Enclosure', issuedAt: '2026-09-24', source: 'accela_live' },
+    };
     mockDbHandler = () => fakeTable({
       normalized_address: ADDRESS.toUpperCase(),
-      property_record: { squareFootage: null, _permitBuildingFacts: priorFacts },
+      property_record: { squareFootage: null, _permitBuildingFacts: priorFacts, _poolPermits: priorPools },
       ai_analysis: {},
       verified_overrides: {},
       expires_at: new Date(Date.now() + 86400_000).toISOString(),
@@ -515,10 +519,14 @@ describe('performPropertyLookup — live permit wiring, refresh carry-forward, a
     const res = await performPropertyLookup(ADDRESS, { refresh: true, livePermitLookup: true, _livePermitLookupFn: outageFn });
     expect(outageFn).toHaveBeenCalledTimes(1);
     expect(res.enriched.permitBuildingFacts).toMatchObject({ conditionedSqft: 4661, permitNo: 'BRNEW-99-00101' });
+    expect(res.enriched.poolPermit).toMatchObject({ permitNo: 'BRPOOL-99-00102' });
+    expect(res.enriched.enclosurePermit).toMatchObject({ permitNo: 'BRSE-99-00103' });
 
-    // Non-opted-in refresh (e.g. property_service_areas) skips Accela but still preserves prior live facts
+    // Non-opted-in refresh (e.g. property_service_areas) skips Accela but still preserves prior live building + pool facts
     const skippedRefresh = await performPropertyLookup(ADDRESS, { refresh: true });
     expect(skippedRefresh.enriched.permitBuildingFacts).toMatchObject({ conditionedSqft: 4661, permitNo: 'BRNEW-99-00101' });
+    expect(skippedRefresh.enriched.poolPermit).toMatchObject({ permitNo: 'BRPOOL-99-00102' });
+    expect(skippedRefresh.enriched.enclosurePermit).toMatchObject({ permitNo: 'BRSE-99-00103' });
   });
 
   test('Manatee cache hit preserves accela_live pool permit when weekly synced table has no matching row', async () => {
