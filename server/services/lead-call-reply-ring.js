@@ -183,7 +183,12 @@ async function hasCompetingOutboundCall(digits, now, conn, { excludeCallLogId = 
       this.whereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
         .orWhereRaw("RIGHT(regexp_replace(COALESCE(metadata->>'leadPhone', ''), '[^0-9]', '', 'g'), 10) = ?", [digits]);
     });
-  if (excludeCallLogId) q.whereNot({ id: excludeCallLogId });
+  if (excludeCallLogId) {
+    q.whereNot({ id: excludeCallLogId });
+    q.where(function activeOrBridged() {
+      this.whereNotNull('bridged_at').orWhereRaw("COALESCE(status, '') NOT IN ('failed', 'canceled', 'no-answer', 'busy')");
+    });
+  }
   return !!(await q.first('id'));
 }
 
@@ -411,6 +416,9 @@ async function dispatchFallbackSms({ row, meta, rootRowId, phone, body, now, clo
         excludeSmsLogId: handoffCtx?.reservationId || null,
       });
       if (blocked) return { ok: false, code: blocked.toUpperCase(), reason: 'Fallback SMS cap or active thread reached before dispatch' };
+      if (!inRingHours(clock())) {
+        return { ok: false, code: 'AFTER_HOURS', reason: 'Missed-call fallback send window closed (8 PM ET)' };
+      }
       return dispatch(trx);
     }),
     metadata: { original_message_type: FALLBACK_SMS_TYPE, call_log_id: row.id, root_call_log_id: rootRowId },

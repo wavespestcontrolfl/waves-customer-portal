@@ -110,6 +110,7 @@ async function settleStrandedRings(now) {
     .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'missed_bell_at')")
     .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'virginia_fallback_at')")
     .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'text_superseded_at')")
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'competing_call_superseded_at')")
     .modify((q) => whereNotSandboxCall(q))
     .whereNull('twilio_call_sid')
     .where('created_at', '<', new Date(now.getTime() - STALE_RING_CLAIM_MS))
