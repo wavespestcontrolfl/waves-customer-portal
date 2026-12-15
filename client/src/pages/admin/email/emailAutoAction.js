@@ -7,6 +7,13 @@ const AUTO_ACTION_LABELS = {
   complaint: "Flagged urgent",
 };
 
+const UNLOGGED_INVOICE_REVIEW_LABELS = {
+  "invoice_detected:unauthenticated": "Invoice — check sender, not logged",
+  "invoice_detected:amount_mismatch": "Invoice — amount mismatch, not logged",
+  "invoice_detected:possible_duplicate": "Invoice — possible duplicate, not logged",
+  "invoice_detected:closed_period": "Invoice — closed period, not logged",
+};
+
 function newsletterActionNote(action) {
   if (action === "newsletter_kept") return { text: "Kept in inbox", needsReview: false };
   if (action === "operational_sender_skipped" || action.startsWith("newsletter_skipped_known_")) {
@@ -50,8 +57,9 @@ export function autoActionNote(email) {
   if (!label) return null;
   if (classification === "vendor_invoice" && !email.expense_id) {
     // "Expense logged" needs positive evidence: a linked expense row.
-    return action === "invoice_detected:unauthenticated"
-      ? { text: "Invoice — check sender, not logged", needsReview: true }
+    const reviewText = UNLOGGED_INVOICE_REVIEW_LABELS[action];
+    return reviewText
+      ? { text: reviewText, needsReview: true }
       : { text: "Invoice — not logged", needsReview: false };
   }
   return { text: label, needsReview: false };
