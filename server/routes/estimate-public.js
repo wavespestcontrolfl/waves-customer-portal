@@ -30683,8 +30683,9 @@ function stampedTreeShrubPalmCountInBundle(bundle) {
 function estDataHasTreeShrubPalmEvidence(estData = {}) {
   const estResult = resolvePricingEstResult(estData);
   if (estResult.results?.tsMeta || estResult.tsMeta) return true;
-  const row = findTreeShrubLineItem(estResult);
-  return !!row && (row.palmCountSource !== undefined || row.palmReserveActive !== undefined || row.pricingKnobs !== undefined);
+  const engLines = Array.isArray(estData?.engineResult?.lineItems) ? estData.engineResult.lineItems : [];
+  const candidates = [findTreeShrubLineItem(estResult), engLines.find((l) => l && l.service === 'tree_shrub')];
+  return candidates.some((r) => !!r && (r.palmCountSource !== undefined || r.palmReserveActive !== undefined || r.pricingKnobs !== undefined));
 }
 
 function estDataBlocksTreeShrubSnapshotBasis(estData = {}) {
@@ -30696,7 +30697,9 @@ function anchoredTreeShrubPalmCount(bundle, estData) {
   if (bundle?.measuredBasisAnchor && Object.prototype.hasOwnProperty.call(bundle.measuredBasisAnchor, 'tree_shrub')) {
     return bundle.measuredBasisAnchor.tree_shrub?.palmCount ?? null;
   }
-  return estDataHasTreeShrubPalmEvidence(estData) ? treeShrubPalmCountForEstData(estData) : stampedTreeShrubPalmCountInBundle(bundle);
+  const fromEst = treeShrubPalmCountForEstData(estData);
+  if (fromEst != null) return fromEst;
+  return estDataHasTreeShrubPalmEvidence(estData) ? null : stampedTreeShrubPalmCountInBundle(bundle);
 }
 
 function treeShrubSectionQuoteBlocked(section, bundle) {

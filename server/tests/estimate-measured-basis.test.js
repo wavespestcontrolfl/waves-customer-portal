@@ -573,6 +573,38 @@ describe('attachMeasuredBasis', () => {
     expect(slimSec.intelligence.measuredBasis).toMatchObject({ label: 'Palms', value: '4 palms', palmCount: 4 });
     expect(slimSec.frequencies[0].perServiceTreatments[0].palmCount).toBe(4);
 
+    // Mixed shape (slim result + authoritative engineResult.lineItems) keeps engineResult's 3 palms over stale 6-palm snapshot.
+    const mixedSnapEst = {
+      ...slimSnapEst,
+      id: 'est-mixed-snap-palms',
+      estimate_data: JSON.stringify({
+        result: { recurring: { services: [{ service: 'tree_shrub', name: 'Tree & Shrub Care', pa: 90, mo: 45, ann: 540, v: 6 }] } },
+        engineResult: { lineItems: [{ service: 'tree_shrub', bedArea: 600, palmCount: 3, palmCountSource: 'service_line' }] },
+        sendSnapshot: {
+          version: 1,
+          pricingBundle: {
+            source: 'v1_engine_shape',
+            waveGuardTier: 'Bronze',
+            frequencies: [{
+              key: 'standard',
+              label: 'Standard',
+              monthly: 45,
+              annual: 540,
+              perTreatment: 90,
+              visitsPerYear: 6,
+              serviceCategory: 'tree_shrub',
+              palmCount: 6,
+              perServiceTreatments: [{ service: 'tree_shrub', label: 'Tree & Shrub Care', perTreatment: 90, displayPrice: 90, monthly: 45, visitsPerYear: 6, palmCount: 6 }],
+            }],
+          },
+        },
+      }),
+    };
+    const mixedReplayed = await buildPricingBundle(mixedSnapEst);
+    const mixedSec = mixedReplayed.services.find((s) => s.key === 'tree_shrub');
+    expect(mixedSec.intelligence.measuredBasis).toMatchObject({ label: 'Palms', value: '3 palms', palmCount: 3 });
+    expect(mixedSec.frequencies[0].perServiceTreatments[0].palmCount).toBe(3);
+
     // Commercial lawn fallback section ('lawn_care') still resolves a commercial_lawn line item.
     expect(measuredBasisForSection('lawn_care', {
       lineItems: [{ service: 'commercial_lawn', turfSf: 22000, turfBasis: 'measuredTurfSf' }],
