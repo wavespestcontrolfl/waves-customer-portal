@@ -1192,8 +1192,45 @@ async function readUndatedNotes(conn, args, unread) {
   return out.concat([...rawTexts.entries()].map(([normalized, raw]) => entry('visit_note', isSystemVisitNote(raw) ? 'system' : 'staff', null, normalized)));
 }
 
+async function readSignupEmails(conn, { customerId, asOf }) {
+  const {
+    SIGNUP_CONFIRMATION_TEMPLATE_KEYS, DELIVERED_EMAIL_STATUSES, resolveSignupEmailEffectiveMs,
+  } = require('../told-visits');
+  const rows = await conn('email_messages as em')
+    .leftJoin('email_messages as rec', function joinRecoveryEmail() {
+      this.on(conn.raw("rec.idempotency_key = 'bounce_recovery:' || em.id::text"));
+    })
+    .where({ 'em.recipient_type': 'customer', 'em.recipient_id': customerId })
+    .whereIn('em.template_key', SIGNUP_CONFIRMATION_TEMPLATE_KEYS)
+    .where(function origOrRecovered() {
+      this.where(function origDelivered() {
+        this.whereIn('em.status', DELIVERED_EMAIL_STATUSES)
+          .whereRaw('COALESCE(em.sent_at, em.delivered_at) < ?', [asOf]).where('em.created_at', '<', asOf);
+      }).orWhere(function recDelivered() {
+        this.whereIn('rec.status', DELIVERED_EMAIL_STATUSES)
+          .whereRaw('COALESCE(rec.sent_at, rec.delivered_at) < ?', [asOf]).where('rec.created_at', '<', asOf);
+      });
+    })
+    .whereRaw("NULLIF(BTRIM(COALESCE(em.payload_snapshot->>'appointment_line', '')), '') IS NOT NULL")
+    .select(
+      'em.subject_snapshot', 'em.payload_snapshot', 'em.status', 'em.sent_at', 'em.delivered_at',
+      'rec.status as recovery_status', 'rec.sent_at as recovery_sent_at', 'rec.delivered_at as recovery_delivered_at',
+    );
+  const asOfMs = asOf instanceof Date ? asOf.getTime() : new Date(asOf).getTime();
+  return (rows || []).map((row) => {
+    const snap = typeof row.payload_snapshot === 'string'
+      ? (() => { try { return JSON.parse(row.payload_snapshot); } catch { return {}; } })()
+      : (row.payload_snapshot || {});
+    const line = clean(snap.appointment_line);
+    if (!line) return [];
+    const effMs = resolveSignupEmailEffectiveMs(row, asOf, { includeInFlight: false });
+    const sentAt = Number.isFinite(effMs) && effMs < asOfMs ? new Date(effMs) : (row.sent_at || row.delivered_at);
+    return entry('email', 'system', sentAt, [clean(row.subject_snapshot), line].filter(Boolean).join(': '));
+  });
+}
+
 const SOURCES = [
-  ['text', readTexts], ['email', readEmails], ['call', readCalls], ['note', readInteractions],
+  ['text', readTexts], ['email', readEmails], ['email', readSignupEmails], ['call', readCalls], ['note', readInteractions],
   ['note', readStaffNotes], ['technician_note', readTechNotes], ['reschedule_reply', readRescheduleReplies],
   ['portal_request', readPortalRequests], ['portal_chat', readAssistantChat], ['property_note', readPropertyNotes], ['customer_file_note', readUndatedNotes],
 ];
