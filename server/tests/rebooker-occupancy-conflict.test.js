@@ -30,6 +30,10 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/tech-status', () => ({
   clearTechCurrentJob: jest.fn().mockResolvedValue(null),
 }));
+jest.mock('../services/scheduling/visit-promise-chokepoint', () => ({
+  ...jest.requireActual('../services/scheduling/visit-promise-chokepoint'),
+  assertAutomatedVisitMovesAllowed: jest.fn().mockResolvedValue({ checked: true, changed: 1 }),
+}));
 jest.mock('../sockets', () => ({
   getIo: jest.fn(() => ({ to: jest.fn(() => ({ emit: jest.fn() })) })),
 }));

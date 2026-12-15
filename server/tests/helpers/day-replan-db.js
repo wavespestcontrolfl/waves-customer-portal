@@ -112,13 +112,16 @@ function makeDb({ rows = [], reminders = [], blocks = [], calendarReminders = []
     });
     return chain;
   };
-  conn.raw = (sql) => ({ sql });
+  conn.raw = (sql) => (String(sql).includes('pg_try_advisory_xact_lock')
+    ? Promise.resolve({ rows: [{ locked: true }] })
+    : { sql });
   conn.fn = { now: () => 'NOW()' };
   // A real transaction undoes its writes when it throws: the rows come back as they were.
   conn.transaction = async (fn) => {
     const snap = { rows: db.rows.map(copy), inserts: db.inserts.length, updates: db.updates.length };
+    const trx = Object.assign((table) => conn(table), conn, { isTransaction: true });
     try {
-      return await fn(conn);
+      return await fn(trx);
     } catch (err) {
       db.rows.splice(0, db.rows.length, ...snap.rows);
       db.inserts.length = snap.inserts;
