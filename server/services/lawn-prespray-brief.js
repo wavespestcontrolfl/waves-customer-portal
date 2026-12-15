@@ -12,6 +12,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { etCalendarDayOf, etDateString } = require('../utils/datetime-et');
+const { validDateOnly, addDateOnlyDays } = require('../utils/date-only');
 const { savepointRead } = require('../utils/savepoint-read');
 const { worstPropertyCount } = require('../utils/property-counts');
 const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
@@ -37,7 +38,7 @@ const GROUP_SPLIT_RE = /[+,/&]|\band\b/i;
 
 function calendarDayOf(value) {
   if (!value) return null;
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
+  if (typeof value === 'string' && validDateOnly(value.trim())) return value.trim();
   try {
     return etCalendarDayOf(value) || null;
   } catch {
@@ -46,9 +47,7 @@ function calendarDayOf(value) {
 }
 
 function shiftCalendarDay(day, deltaDays) {
-  const ms = Date.parse(`${day}T12:00:00Z`);
-  if (!Number.isFinite(ms)) return day;
-  return new Date(ms + deltaDays * 86400000).toISOString().slice(0, 10);
+  return addDateOnlyDays(day, deltaDays) || day;
 }
 
 function isLawnReservice(svc) {
