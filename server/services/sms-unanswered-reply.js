@@ -339,11 +339,11 @@ function shadowCandidateRefusal({ row, meta, snapshot = {}, now, dueAt }) {
     ['draft_kind_not_answer', () => Boolean(meta.draft_kind && meta.draft_kind !== 'ANSWER')],
     ['post_visit_revision', () => row.draft_trigger === 'post_visit_closeout' || Boolean(row.supersedes_draft_id)],
     ['intent_not_ordinary', () => !ORDINARY_INTENTS.includes(row.draft_intent)],
-    ['label_grounded', () => Boolean(snapshot?.label_facts_snapshot || meta.label_facts_snapshot) || /\b(?:LABEL FACTS|PRODUCT LABEL)\b/i.test(String(row.facts_block || ''))],
-    ['not_verified', () => jsonObject(meta.verify)?.converged !== true],
+    ['label_grounded', () => Boolean(snapshot?.label_facts_snapshot || meta.label_facts_snapshot) || require('./sms-label-facts').factsBlockCarriesProductNotes(row.facts_block)],
+    ['not_verified', () => stamp.verifier_enabled === false || jsonObject(meta.verify)?.converged !== true],
     ['review_required', () => stamp.require_review === true],
     ['lint_flagged', () => stamp.lint_pass === false || lintFindings > 0 || hasCommsLintFlag(row.draft_flags)],
-    ['action_required', () => !require('./sms-auto-send').autoSendActionsSafe(meta.actions)],
+    ['action_required', () => stamp.actions_verified_safe === false || !require('./sms-auto-send').autoSendActionsSafe(meta.actions)],
     ...tailCandidateChecks({ row, meta, reply, factsBlock: row.facts_block || '', now, dueAt, sameDayAt }),
   ];
   return checks.find(([, refused]) => refused())?.[0] || null;
@@ -766,39 +766,32 @@ async function attemptCandidate({ row, meta, snapshot }) {
 /** Shadow log-only check: mirrors live readiness + thread guards read-only and records one row with ZERO sends. */
 async function checkShadowThreadActivity(row) {
   const threadLast10 = String(row.inbound_from_phone || '').replace(/\D/g, '').slice(-10);
-  const { HUMAN_REPLY_TYPES, SENT_STATUSES } = require('./sms-suggest-mode');
-  const { AUTOSEND_MESSAGE_TYPE } = require('./sms-auto-send');
-  const repliedOut = await excludeUnresolvedSendReservations(db('sms_log'))
-    .where({ direction: 'outbound' })
-    .whereIn('message_type', [...HUMAN_REPLY_TYPES, AUTOSEND_MESSAGE_TYPE])
-    .whereIn('status', [...SENT_STATUSES, 'queued', 'scheduled', 'sending'])
-    .whereRaw('created_at > (SELECT created_at FROM sms_log WHERE id = ?)', [row.sms_log_id])
-    .where(function thread() {
-      if (row.customer_id) this.where({ customer_id: row.customer_id });
-      if (threadLast10) this.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [threadLast10]);
-    })
-    .first('id');
-  if (repliedOut) return 'human_replied';
+  const { threadHasLiveAnswer } = require('./sms-suggest-mode');
+  const { hasActiveAutoSendClaim } = require('./sms-auto-send');
+  if (await threadHasLiveAnswer(db, { threadLast10, customerId: row.customer_id, inboundCreatedAt: row.inbound_created_at, inboundSmsLogId: row.sms_log_id })) return 'human_replied';
+  if (await hasActiveAutoSendClaim(db, { threadLast10, customerId: row.customer_id })) return 'active_claim';
   if (await newerInboundQuery(db, { threadLast10, customerId: row.customer_id, smsLogId: row.sms_log_id }).first('id')) return 'newer_inbound';
   return (await callSinceInbound(db, { threadLast10, customerId: row.customer_id, smsLogId: row.sms_log_id })) ? 'call_since_inbound' : null;
 }
 
-function unevaluableShadowChecks(meta, snapshot, row) {
+function unevaluableShadowChecks(meta, snapshot, row, verifiedFingerprint) {
   const stamp = jsonObject(meta?.unanswered) || {};
   const gaps = [];
-  if (!stamp.facts_fingerprint) gaps.push('facts_fingerprint');
+  if (!verifiedFingerprint) gaps.push('facts_fingerprint');
   if (stamp.lint_pass !== true && !Array.isArray(snapshot?.comms_lint) && row?.draft_flags == null) gaps.push('comms_lint');
+  if (stamp.verifier_enabled !== true) gaps.push('verifier_stamp');
   return gaps;
 }
 
 async function recordShadowCandidate({ row, meta, snapshot = {} }) {
   if (sweepMode() !== 'shadow') return { recorded: false, reason: 'not_shadow' };
-  const readiness = await readinessRefusal({ row, meta, snapshot, requireFingerprint: false });
+  const hasFingerprint = Boolean(jsonObject(meta?.unanswered)?.facts_fingerprint);
+  const readiness = await readinessRefusal({ row, meta, snapshot, requireFingerprint: hasFingerprint });
   if (readiness.reason) return { recorded: false, reason: readiness.reason };
   const threadRefusal = await checkShadowThreadActivity(row);
   if (threadRefusal) return { recorded: false, reason: threadRefusal };
   const confidence = Number.isFinite(Number(row.confidence)) ? Number(row.confidence) : null;
-  const unevaluable = unevaluableShadowChecks(meta, snapshot, row);
+  const unevaluable = unevaluableShadowChecks(meta, snapshot, row, hasFingerprint);
   const inserted = await db('agent_decisions').insert({
     workflow: SHADOW_WORKFLOW, agent_name: 'Unanswered Reply Shadow', decision_version: STAMP_VERSION,
     mode: 'shadow', status: SHADOW_STATUS, entity_type: 'sms_log', entity_id: row.sms_log_id,

@@ -5,13 +5,14 @@
 
 const STREET_ADDR_RE = /\b(\d{2,6})\s+([A-Za-z0-9]{2,}(?:\s+[A-Za-z0-9]{1,}){0,3})\s+(St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Cir|Circle|Way|Pl|Place|Pkwy|Parkway|Trl|Trail|Ter|Terrace)\b/gi;
 const WAIT_WINDOW_RE = /\b(?:wait|stay\s+(?:off|out|away)|keep\s+(?:pets?|kids?|children|everyone)\s+(?:off|out|away)|hold\s+off(?:\s+on\s+(?:cleaning|mowing|watering))?)\s+(?:for\s+)?(?:at\s+least\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(days?|hours?|hrs?|mins?|minutes?)\b/gi;
-const MONTH_DAY_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b/gi;
+const MONTH_DAY_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b/gi;
 const NUMERIC_DATE_RE = /(?<![\d/$])(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])(?:\/(20\d{2}|\d{2}))?(?!\d|\/)/g;
+const ISO_DATE_RE = /\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/g;
 const DOLLAR_RE = /\$\s*(\d{1,5}(?:,\d{3})*(?:\.\d{1,2})?)/g;
-const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,30}?\b(?:will|['’]ll|is\s+going\s+to|are\s+going\s+to|gonna)\s+(?:be\s+)?(?:text|send|email|call|check|confirm|cancel|add|move|set\s+up|work\s+out|follow\s+up|reach\s+out|get\s+back)\w*/i;
+const TEAMMATE_PROMISE_RE = /\b(?:a\s+(?:teammate|team\s+member|person)|someone|somebody|(?:the|our)\s+(?:office|team)|dispatch|staff)\b[^.?!]{0,30}?\b(?:will|['’]ll|is\s+going\s+to|are\s+going\s+to|gonna)\s+(?:(?:also|soon|gladly|be)\s+)*(?:text|send|email|call|check|confirm|cancel|add|move|set\s+up|work\s+out|follow\s+up|reach\s+out|get\s+back)\w*/i;
 const LINK_HANDOFF_RE = /\b(?:text|send)\b[^.?!]{0,55}\b(?:pay(?:ment)?|re-?service|booking)\s+link\b|\blink\s+to\s+(?:book|pay)\b/i;
-const SECTION_HEADER_RE = /^([a-z][a-z0-9 &/_-]{2,40}):(?:\s|$)/;
-const TRUSTED_WAIT_SECTION_RE = /^(?:label facts|product label|prep guide|company facts|post-?treatment|watering|dry time|re-?entry)/i;
+const ANY_SECTION_HDR_RE = /^[A-Z][A-Z0-9 /&-]{2,}(?:\s*\([^)]*\))?\s*:/;
+const TRUSTED_WAIT_HDR_RE = /^(?:label facts|product label|prep guide|company facts|post-?treatment|watering|dry time|re-?entry)(?:\s*\([^)]*\))?\s*:/i;
 const UNTRUSTED_LINE_RE = /^(?:customer|inbound|client|caller|from customer)\s*:/i;
 const WAIT_ACTIVITIES = Object.freeze([
   ['cleaning', /\b(?:clean(?:ing)?|mop(?:ping)?|sweep(?:ing)?|vacuum(?:ing)?|wash(?:ing)?)\b/i],
@@ -51,15 +52,15 @@ function ungroundedStreetAddresses(reply, sourceLower) {
   return hits;
 }
 
-function trustedWaitLines(factsLower) {
+function trustedWaitLines(factsRaw) {
   const out = [];
   let inTrustedSection = false;
-  for (const rawLine of String(factsLower || '').split(/\r?\n/)) {
+  for (const rawLine of String(factsRaw || '').split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const hdr = line.match(SECTION_HEADER_RE);
-    if (hdr) inTrustedSection = TRUSTED_WAIT_SECTION_RE.test(hdr[1]);
-    if (inTrustedSection && !UNTRUSTED_LINE_RE.test(line)) out.push(line);
+    if (TRUSTED_WAIT_HDR_RE.test(line)) inTrustedSection = true;
+    else if (ANY_SECTION_HDR_RE.test(line)) inTrustedSection = false;
+    if (inTrustedSection && !UNTRUSTED_LINE_RE.test(line)) out.push(line.toLowerCase());
   }
   return out;
 }
@@ -68,9 +69,9 @@ function waitActivityFor(text) {
   return WAIT_ACTIVITIES.find(([, re]) => re.test(text))?.[0] || null;
 }
 
-function ungroundedWaitWindows(reply, factsLower) {
+function ungroundedWaitWindows(reply, factsRaw) {
   const hits = [];
-  const safeLines = trustedWaitLines(factsLower);
+  const safeLines = trustedWaitLines(factsRaw);
   const replyText = String(reply || '');
   for (const m of replyText.matchAll(WAIT_WINDOW_RE)) {
     const rawQty = m[1].toLowerCase();
@@ -120,6 +121,9 @@ function ungroundedCalendarDates(reply, sourceLower) {
     const dayNum = Number(m[2]);
     if (!dateAppearsInSource(monthNum, dayNum, normalizeYear(m[3]), sourceLower)) hits.push(m[0]);
   }
+  for (const m of text.matchAll(ISO_DATE_RE)) {
+    if (!dateAppearsInSource(Number(m[2]), Number(m[3]), Number(m[1]), sourceLower)) hits.push(m[0]);
+  }
   return hits;
 }
 
@@ -137,24 +141,27 @@ function ungroundedDollarAmounts(reply, sourceLower) {
   return hits;
 }
 
-function factsAllowLinkHandoff(factsLower, reply) {
-  if (!LINK_HANDOFF_RE.test(reply)) return false;
-  if (/\bre-?service|booking\b/i.test(reply) && /free\s+re-?service\b/i.test(factsLower)) return true;
-  if (/\bpay(?:ment)?\s+link\b/i.test(reply) && /\bbalance\b|\binvoice\b|\bpayment\b|\bpast\s+due\b/i.test(factsLower)) return true;
+function factsHavePositiveReservice(factsLower) {
+  const lines = String(factsLower || '').split(/\r?\n/).filter((l) => /free\s+re-?service/i.test(l));
+  return lines.some((l) => !/\b(?:not\s+eligible|ineligible|not\s+covered|none|no\s+free\s+re-?service)\b/i.test(l));
+}
+
+function factsAllowLinkHandoff(factsLower, sentence) {
+  if (!LINK_HANDOFF_RE.test(sentence)) return false;
+  if (/\bre-?service|booking\b/i.test(sentence) && factsHavePositiveReservice(factsLower)) return true;
+  if (/\bpay(?:ment)?\s+link\b/i.test(sentence) && /\bbalance\b|\binvoice\b|\bpayment\b|\bpast\s+due\b/i.test(factsLower)) return true;
   return false;
 }
 
 function hasUnownedTeammatePromise(reply, factsLower, allowTeammateLinkHandoff) {
-  const text = String(reply || '');
-  if (!TEAMMATE_PROMISE_RE.test(text)) return false;
-  if (allowTeammateLinkHandoff && factsAllowLinkHandoff(factsLower, text)) return false;
-  return true;
+  const sentences = String(reply || '').split(/[.!?\n]+/).map((s) => s.trim()).filter(Boolean);
+  return sentences.some((s) => TEAMMATE_PROMISE_RE.test(s) && !(allowTeammateLinkHandoff && factsAllowLinkHandoff(factsLower, s)));
 }
 
-function collectFactViolations(text, factsLower, sourceLower, checkDollars) {
+function collectFactViolations(text, factsRaw, sourceLower, checkDollars) {
   const checks = [
     ['ungrounded_street_address', ungroundedStreetAddresses(text, sourceLower), 'the reply states a street address not found in FACTS or the customer message'],
-    ['ungrounded_wait_window', ungroundedWaitWindows(text, factsLower), 'the reply invents a wait/re-entry timeframe not found in trusted FACTS instructions'],
+    ['ungrounded_wait_window', ungroundedWaitWindows(text, factsRaw), 'the reply invents a wait/re-entry timeframe not found in trusted FACTS instructions'],
     ['ungrounded_calendar_date', ungroundedCalendarDates(text, sourceLower), 'the reply names a calendar date not found in FACTS or the customer message'],
     ...(checkDollars ? [['ungrounded_dollar_amount', ungroundedDollarAmounts(text, sourceLower), 'the reply quotes a dollar amount not found in FACTS or the customer message']] : []),
   ];
@@ -169,7 +176,7 @@ function validateGroundedSmsDraft({ reply, factsBlock = '', inboundMessage = '',
   if (hasUnownedTeammatePromise(text, factsLower, allowTeammateLinkHandoff)) {
     hits.push({ code: 'unowned_teammate_promise', message: 'the reply promises that a teammate or the office will text, send, check, or follow up without a link or grounded handoff — remove the promise or return ABSTAIN' });
   }
-  if (checkFacts) hits.push(...collectFactViolations(text, factsLower, groundedText(factsBlock, inboundMessage), checkDollars));
+  if (checkFacts) hits.push(...collectFactViolations(text, factsBlock, groundedText(factsBlock, inboundMessage), checkDollars));
   return { ok: hits.length === 0, violations: hits.map((h) => h.message), codes: hits.map((h) => h.code) };
 }
 

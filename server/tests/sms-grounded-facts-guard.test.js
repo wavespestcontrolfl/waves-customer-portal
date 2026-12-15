@@ -181,5 +181,29 @@ describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
     });
     expect(urlPromise.ok).toBe(false);
     expect(urlPromise.codes).toContain('unowned_teammate_promise');
+
+    // Production parenthesized headers (PREP GUIDE / LABEL FACTS) + ISO / abbreviated month dates + ineligible FREE RE-SERVICE
+    const prodPrep = validateGroundedSmsDraft({
+      reply: 'Hold off on watering for 2 days after treatment.',
+      factsBlock: `${BASE_FACTS}\nPREP GUIDE (our written prep guide for lawn care; repeat word for word):\nHold off on watering for 2 days after treatment.`,
+    });
+    expect(prodPrep.ok).toBe(true);
+
+    expect(validateGroundedSmsDraft({ reply: 'We can visit on 2027-01-12.', factsBlock: BASE_FACTS }).codes).toContain('ungrounded_calendar_date');
+    expect(validateGroundedSmsDraft({ reply: 'See you Dec. 19.', factsBlock: BASE_FACTS }).codes).toContain('ungrounded_calendar_date');
+
+    const ineligibleReservice = validateGroundedSmsDraft({
+      reply: 'A teammate will text your free re-service booking link.',
+      factsBlock: `${BASE_FACTS}\nFREE RE-SERVICE: not eligible (outside warranty window).`,
+      allowTeammateLinkHandoff: true,
+    });
+    expect(ineligibleReservice.ok).toBe(false);
+
+    const mixedPromises = validateGroundedSmsDraft({
+      reply: 'A teammate will text your free re-service booking link. Our office will also call you to confirm.',
+      factsBlock: `${BASE_FACTS}\nFREE RE-SERVICE: Eligible for free return visit.`,
+      allowTeammateLinkHandoff: true,
+    });
+    expect(mixedPromises.ok).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMe
 const db = require('../models/db');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const autoSend = require('../services/sms-auto-send');
+const suggest = require('../services/sms-suggest-mode');
 const graduation = require('../services/sms-graduation');
 const unanswered = require('../services/sms-unanswered-reply');
 
@@ -121,13 +122,15 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
     expect(unanswered.unansweredClaimsPossible()).toBe(true);
 
     jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: 'v1', reason: null });
+    jest.spyOn(autoSend, 'hasActiveAutoSendClaim').mockResolvedValue(false);
+    jest.spyOn(suggest, 'threadHasLiveAnswer').mockResolvedValue(false);
     jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v11']);
     jest.spyOn(graduation, 'evaluateJudgeBackstop').mockResolvedValue({ clear: true });
     const claimSpy = jest.spyOn(autoSend, 'claimAutoSend');
     const inserted = [];
     const tableQueues = {
       customers: [makeQuery([{ id: 'c1', phone: '+12025550101', active: true }])],
-      sms_log: [makeQuery(null), makeQuery(null), makeQuery(null)], // confirmationLink, repliedOut, newerInbound
+      sms_log: [makeQuery(null), makeQuery(null)], // confirmationLink, newerInbound
       call_log: [makeQuery(null)],
       agent_decisions: [(() => {
         const q = makeQuery([{ id: 'sh-1' }]);
@@ -175,7 +178,7 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
     });
     expect(JSON.parse(inserted[0].input_snapshot)).toMatchObject({
       shadow_parity: 'partial',
-      unevaluable_live_checks: ['facts_fingerprint', 'comms_lint'],
+      unevaluable_live_checks: ['facts_fingerprint', 'comms_lint', 'verifier_stamp'],
     });
     const agentDecisions = require('../services/agent-control/sources/agent-decisions');
     expect(agentDecisions.WORKFLOW_MAP[unanswered.SHADOW_WORKFLOW]).toEqual({ laneId: 'sms_draft', area: 'sms' });
@@ -210,6 +213,11 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
       row: { ...baseRow, draft_trigger: 'post_visit_closeout' },
       meta: { verify: { converged: true }, actions: [{ type: 'none' }] }, snapshot: {}, now, dueAt,
     })).toBe('post_visit_revision');
+    // Real Answers always renders a LABEL FACTS header even when none is on file — must NOT reject ordinary replies.
+    expect(unanswered.shadowCandidateRefusal({
+      row: { ...baseRow, facts_block: `${baseRow.facts_block}\nLABEL FACTS: none on file.` },
+      meta: { verify: { converged: true }, actions: [{ type: 'none' }] }, snapshot: {}, now, dueAt,
+    })).toBeNull();
 
     jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: 'v1', reason: null });
     jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v11']);
