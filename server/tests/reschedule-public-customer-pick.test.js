@@ -147,14 +147,26 @@ describe('customerPickFields — the payload story for a handed-off visit', () =
     expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 
-  test('reasonCode is a Quick Move reason code (reason_code; notes on a first-shape row), or null for any other text', async () => {
-    const cases = [['running_late', 'running_late'], [' weather_wind ', 'weather_wind'], ['custom', 'custom'],
-      ['Moved by Quick Move: rain', null], ['', null], [null, null]];
+  test('reasonCode is a Quick Move reason code (reason_code; notes on a first-shape row), projected for privacy or null for any other text', async () => {
+    const cases = [
+      ['running_late', 'running_late'],
+      [' weather_wind ', 'weather_wind'],
+      ['custom', 'custom'],
+      ['tech_sick', 'tech_emergency'],
+      ['tech_sick_series', 'tech_emergency'],
+      ['tech_injury', 'tech_emergency'],
+      ['tech_injury_series', 'tech_emergency'],
+      ['tech_bereavement', null],
+      ['Moved by Quick Move: rain', null],
+      ['', null],
+      [null, null],
+    ];
     for (const [value, want] of cases) {
       for (const shape of [{ reason_code: value, notes: 'customer_pick' }, { reason_code: 'customer_pick', notes: value }]) {
         wireDb({ pickLog: { ...PICK_LOG, ...shape } });
         const fields = await customerPickFields(svcRow({ customer_pick_by: PICK_BY }), new Date('2026-11-04T15:00:00Z'));
         expect(fields.customerPick.reasonCode).toBe(want);
+        expect(JSON.stringify(fields)).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b|tech_(sick|injury)/i);
       }
     }
   });

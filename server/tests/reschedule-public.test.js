@@ -516,6 +516,23 @@ describe('weatherMove banner context (GATE_RAINOUT_MOVE_BANNER)', () => {
     }
     expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
   });
+
+  test('tech_sick and tech_injury (including _series) project publicly to tech_emergency and never leak health codes', async () => {
+    process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
+    for (const raw of ['tech_sick', 'tech_sick_series', 'tech_injury', 'tech_injury_series']) {
+      wireLog({ ...LOG, reason_code: raw });
+      const move = await loadWeatherMove(SVC, NOW);
+      expect(move).toMatchObject({
+        reasonCode: 'tech_emergency',
+        fromChance: null,
+        toChance: null,
+      });
+      expect(JSON.stringify(move)).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b|tech_(sick|injury)/i);
+    }
+    wireLog({ ...LOG, reason_code: 'unknown_internal_reason' });
+    expect(await loadWeatherMove(SVC, NOW)).toBeNull();
+    expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
+  });
 });
 
 describe('collective series anchoring (GATE_COLLECTIVE_SERIES_ANCHOR)', () => {

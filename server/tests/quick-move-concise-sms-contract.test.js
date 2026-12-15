@@ -61,9 +61,12 @@ const EXTRA_REASONS = [
   'running_late',
   'equipment_issue',
   'tech_emergency',
+  'tech_sick',
+  'tech_injury',
   'customer_noshow',
   'gate_locked',
 ];
+const PRIVATE_HEALTH_RE = /\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b|tech_(sick|injury)/i;
 const ALL_PRESET_REASONS = [...SWFL_WEATHER_REASONS, ...EXTRA_REASONS];
 const SHORT_URL = 'https://portal.wavespestcontrol.com/l/k3j9m2x7qp';
 
@@ -538,5 +541,65 @@ describe('SWFL NWS flood watch classification', () => {
     expect(classifyNwsAlertEvent('Coastal Flood Watch')).toEqual({ category: 'flood_watch', moveTrigger: false });
     // Flash Flood Warning remains a severe storm auto-move trigger.
     expect(classifyNwsAlertEvent('Flash Flood Warning')).toEqual({ category: 'severe_storm', moveTrigger: true });
+  });
+});
+
+describe('Tech sick & Tech injury privacy contract', () => {
+  afterEach(() => { delete process.env.GATE_QUICKMOVE_EXTRA_REASONS; });
+
+  test.each(['tech_sick', 'tech_injury'])(
+    '%s sends private technician-unavailable copy across window, day-only, pick-a-day, and legacy fallback without health wording',
+    async (reasonCode) => {
+      const { composeReasonClause, composeWeatherLead, buildMoveLinkClause } = RainOut._test;
+      const reasonClause = composeReasonClause({ reasonCode });
+      expect(reasonClause).toBe(' because your technician is unavailable today');
+      expect(composeWeatherLead({ reasonCode })).toBe('your technician is unavailable today');
+
+      const windowBody = await renderBody('rain_out_moved_v4', {
+        first_name: 'Maria',
+        service_type: 'Quarterly Pest Control Service',
+        new_option: 'Fri, Jun 12 (10 AM - 12 PM)',
+        reason_clause: reasonClause,
+        link_clause: buildMoveLinkClause({ reasonCode, rescheduleUrl: SHORT_URL }),
+      });
+      const dayBody = await renderBody('rain_out_moved_day_v2', {
+        first_name: 'Maria',
+        service_type: 'Quarterly Pest Control Service',
+        new_option: 'Friday, Jun 12',
+        reason_clause: reasonClause,
+        link_clause: buildMoveLinkClause({ reasonCode, rescheduleUrl: SHORT_URL, dayOnly: true }),
+      });
+      const pickBody = await renderBody('rain_out_customer_pick_v2', {
+        first_name: 'Maria',
+        service_type: 'Quarterly Pest Control Service',
+        reason_clause: reasonClause,
+        pick_by: 'Wed 8 PM',
+        pick_url: SHORT_URL,
+      });
+
+      for (const body of [windowBody, dayBody, pickBody]) {
+        assertCleanQuickMoveSms(body);
+        expect(body).toContain('because your technician is unavailable today');
+        expect(body).not.toMatch(PRIVATE_HEALTH_RE);
+      }
+    },
+  );
+
+  test('publicMoveReasonCode projects internal health codes (including _series) to tech_emergency and fails closed on unknown codes', () => {
+    const { publicMoveReasonCode, PUBLIC_MOVE_REASON_CODES } = RainOut;
+    expect(PUBLIC_MOVE_REASON_CODES.has('tech_sick')).toBe(false);
+    expect(PUBLIC_MOVE_REASON_CODES.has('tech_injury')).toBe(false);
+    expect(PUBLIC_MOVE_REASON_CODES.has('tech_emergency')).toBe(true);
+
+    for (const raw of ['tech_sick', 'tech_sick_series', ' tech_sick ', 'tech_injury', 'tech_injury_series']) {
+      const projected = publicMoveReasonCode(raw);
+      expect(projected).toBe('tech_emergency');
+      expect(PUBLIC_MOVE_REASON_CODES.has(projected)).toBe(true);
+      expect(projected).not.toMatch(PRIVATE_HEALTH_RE);
+    }
+
+    for (const unknown of ['tech_bereavement', 'hr_leave', 'unknown_code', '', null, undefined]) {
+      expect(publicMoveReasonCode(unknown)).toBeNull();
+    }
   });
 });

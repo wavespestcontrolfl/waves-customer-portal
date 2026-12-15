@@ -1459,7 +1459,12 @@ Quick Move weather banner & SWFL reasons on `/api/reschedule/:token` (owner
 (`weather_rain`, `weather_lightning`, `weather_flood`, `weather_tropical`,
 `weather_hurricane`, `weather_wind`, `weather_heat`), no longer queries NWS for
 rain percentages, and returns `fromChance: null` / `toChance: null` so the
-customer banner never renders `% rain` chips. The companion staff-authenticated
+customer banner never renders `% rain` chips. Internal employee-health Quick
+Move logs (`tech_sick`, `tech_injury`, and their `_series` variants) are
+recognized on both `weatherMove` and `customerPick` and projected publicly to
+`tech_emergency` through `publicMoveReasonCode` (fail-closed allow-list), so
+health or injury status never leaves the server in unauthenticated JSON. The
+companion staff-authenticated
 `POST /api/admin/dispatch/:serviceId/rain-out/sms-preview` endpoint returns the
 masked `previewBody` and enforces `completionOwnershipError` (403 on another
 technician's visit), `techMoveRefusal` (403 when a technician's move switch is
