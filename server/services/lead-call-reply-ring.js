@@ -23,12 +23,13 @@ const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const { parseCallTextReply } = require('./sms-service-intent');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { etParts } = require('../utils/datetime-et');
+const { etParts, etDateString } = require('../utils/datetime-et');
 const { isValidNanpNumber } = require('../utils/phone');
 const { gsmSafeName, normalizeGsmPunctuation } = require('./messaging/gsm-normalize');
 const { countSegments } = require('./messaging/segment-counter');
 const { isRealProviderSend } = require('./sms-auto-send');
 const { withSmsConsentLock } = require('../utils/customer-comms-lock');
+const { getEffectivePausedForwardNumbers, isForwardNumberPaused } = require('./staff-call-ring');
 
 const SOURCE = 'lead-call-reply-ring';
 const DEFAULT_ADAM_CELL = '+19415993489';
@@ -99,20 +100,23 @@ function inVirginiaHours(now = new Date()) {
   return dayOfWeek >= 1 && dayOfWeek <= 5 && hour >= VIRGINIA_START_HOUR && hour < VIRGINIA_END_HOUR;
 }
 
-function pickInitialStaffTarget(now = new Date(), env = process.env, { allowVirginiaFallback = false } = {}) {
+function pickInitialStaffTarget(now = new Date(), env = process.env, { allowVirginiaFallback = false, virginiaPaused = false, adamPaused = false } = {}) {
   const adamPhone = resolveAdamPhone(env);
-  if (allowVirginiaFallback && isLeadCallFallbackLive() && inVirginiaHours(now)) {
-    const virginiaPhone = resolveVirginiaPhone(env);
-    if (virginiaPhone) {
-      return {
-        bridgePhone: virginiaPhone,
-        ringStage: 'virginia',
-        fallbackPhone: adamPhone,
-        ringTimeoutSeconds: VIRGINIA_RING_TIMEOUT_SECONDS,
-      };
-    }
+  const virginiaPhone = resolveVirginiaPhone(env);
+  if (allowVirginiaFallback && isLeadCallFallbackLive() && inVirginiaHours(now) && virginiaPhone && !virginiaPaused) {
+    return {
+      unavailable: false,
+      bridgePhone: virginiaPhone,
+      ringStage: 'virginia',
+      fallbackPhone: adamPaused ? null : adamPhone,
+      ringTimeoutSeconds: VIRGINIA_RING_TIMEOUT_SECONDS,
+    };
+  }
+  if (adamPaused) {
+    return { unavailable: true, bridgePhone: null, ringStage: 'adam', fallbackPhone: null, ringTimeoutSeconds: null };
   }
   return {
+    unavailable: false,
     bridgePhone: adamPhone,
     ringStage: 'adam',
     fallbackPhone: null,
@@ -491,6 +495,42 @@ function scheduleOrSettleFailedBridge(callLogId, err) {
   return null;
 }
 
+async function resolveInitialStaffTarget(now, allowVirginiaFallback) {
+  const adamPhone = resolveAdamPhone(process.env);
+  const virginiaPhone = resolveVirginiaPhone(process.env);
+  const paused = await getEffectivePausedForwardNumbers(db, process.env);
+  return pickInitialStaffTarget(now, process.env, {
+    allowVirginiaFallback,
+    virginiaPaused: Boolean(virginiaPhone && paused.includes(virginiaPhone)),
+    adamPaused: paused.includes(adamPhone),
+  });
+}
+
+function buildFallbackMeta(target, customer, now, allowVirginiaFallback) {
+  // Never mark fallbackEligible when no staff phone will ring (bell-only, zero customer SMS).
+  if (!allowVirginiaFallback || !isLeadCallFallbackLive() || target.unavailable) return {};
+  return {
+    fallbackEligible: true,
+    ringStage: target.ringStage,
+    fallbackPhone: target.fallbackPhone,
+    ringStartedAt: now.toISOString(),
+    customerStage: customer.pipeline_stage || null,
+  };
+}
+
+async function settlePausedRing({ claim, customer, digits, name, firstName, now }) {
+  logger.info(`[lead-call-reply-ring] skipped ring for customer ${customer.id}: staff_paused`);
+  await raiseMissedBell({
+    customerId: customer.id,
+    name,
+    firstName,
+    leadId: claim.leadId || null,
+    callLogId: null,
+    attemptKey: `paused:${digits}:${etDateString(now)}`,
+  }).catch((err) => logger.warn(`[lead-call-reply-ring] paused-ring bell failed for customer ${customer.id} (${errTag(err)})`));
+  return { rang: false, reason: 'staff_paused' };
+}
+
 async function placeRing({ customer, fromPhone, smsLogId = null, now = new Date(), blocker, allowVirginiaFallback = false }) {
   const digits = phoneDigits(fromPhone);
   const TWILIO_NUMBERS = require('../config/twilio-numbers');
@@ -499,22 +539,19 @@ async function placeRing({ customer, fromPhone, smsLogId = null, now = new Date(
   const firstName = String(customer.first_name || '').trim() || 'The lead';
   const name = displayName(customer);
   const from = homeLineCallerId(customer);
-  const target = pickInitialStaffTarget(now, process.env, { allowVirginiaFallback });
-  const fallbackMeta = allowVirginiaFallback && isLeadCallFallbackLive()
-    ? {
-      fallbackEligible: true,
-      ringStage: target.ringStage,
-      fallbackPhone: target.fallbackPhone,
-      ringStartedAt: now.toISOString(),
-      customerStage: customer.pipeline_stage || null,
-    }
-    : {};
+  const target = await resolveInitialStaffTarget(now, allowVirginiaFallback);
+  if (target.unavailable && !allowVirginiaFallback) {
+    logger.info(`[lead-call-reply-ring] deferred booked ring for customer ${customer.id}: staff_paused`);
+    return { rang: false, reason: 'staff_paused' };
+  }
+  const fallbackMeta = buildFallbackMeta(target, customer, now, allowVirginiaFallback);
 
   const claim = await db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`${SOURCE}:${digits}`]);
     const blocked = await blocker({ customer, digits, now }, trx);
     if (blocked) return { blocker: blocked };
     const leadId = await newestLeadId(customer.id, trx);
+    if (target.unavailable) return { leadId, skippedPaused: true };
     const metadata = {
       type: 'lead_call_reply_ring',
       leadId,
@@ -531,6 +568,7 @@ async function placeRing({ customer, fromPhone, smsLogId = null, now = new Date(
     logger.info(`[lead-call-reply-ring] no ring for customer ${customer.id}: ${claim.blocker}`);
     return { rang: false, reason: claim.blocker };
   }
+  if (claim.skippedPaused) return settlePausedRing({ claim, customer, digits, name, firstName, now });
 
   try {
     await placeBridgeCall({
@@ -608,6 +646,33 @@ async function stampSupersededRow(rowId, key, now, conn = db) {
     });
 }
 
+async function checkCascadeSuperseded(row, meta, now, trx) {
+  const digits = phoneDigits(row.to_phone || meta.leadPhone);
+  if (await leadChoseTextSince(digits, meta.ringStartedAt || row.created_at, trx)) {
+    await stampSupersededRow(row.id, 'text_superseded_at', now, trx);
+    return 'text';
+  }
+  if (await hasCompetingOutboundCall(digits, now, trx, { excludeCallLogId: row.id })) {
+    await stampSupersededRow(row.id, 'competing_call_superseded_at', now, trx);
+    return 'call';
+  }
+  return null;
+}
+
+function claimMissedBellRow(rowId, claimNow, conn) {
+  return conn('call_log')
+    .where({ id: rowId })
+    .whereNull('bridged_at')
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'missed_bell_at')")
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'virginia_fallback_at')")
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'text_superseded_at')")
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'competing_call_superseded_at')")
+    .update({
+      metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('missed_bell_at', ?::text)", [claimNow.toISOString()]),
+      updated_at: claimNow,
+    });
+}
+
 // Atomically claim the Virginia cascade AND insert Adam's child call_log row
 // in ONE transaction under the phone advisory lock so a competing call, TEXT
 // preference switch, or restart between writes can never duplicate or strand.
@@ -620,14 +685,9 @@ async function claimAndInsertAdamFallback(row, meta, now) {
   const digits = phoneDigits(row.to_phone || meta.leadPhone);
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`${SOURCE}:${digits}`]);
-    if (await leadChoseTextSince(digits, meta.ringStartedAt || row.created_at, trx)) {
-      await stampSupersededRow(row.id, 'text_superseded_at', now, trx);
-      return { supersededByText: true };
-    }
-    if (await hasCompetingOutboundCall(digits, now, trx, { excludeCallLogId: row.id })) {
-      await stampSupersededRow(row.id, 'competing_call_superseded_at', now, trx);
-      return { supersededByCall: true };
-    }
+    const superseded = await checkCascadeSuperseded(row, meta, now, trx);
+    if (superseded === 'text') return { supersededByText: true };
+    if (superseded === 'call') return { supersededByCall: true };
     const claimed = await trx('call_log')
       .where({ id: row.id })
       .whereNull('bridged_at')
@@ -686,8 +746,11 @@ async function handleMissedStage(row, now = null) {
   // A Virginia row that already delegated to Adam (or was superseded by a TEXT
   // reply or competing outbound call) is permanently settled.
   if (meta.virginia_fallback_at || meta.text_superseded_at || meta.competing_call_superseded_at) return false;
-  if (isLeadCallFallbackLive() && meta.fallbackEligible === true && meta.ringStage === 'virginia' && meta.fallbackPhone && inRingHours(effectiveNow)) {
-    return placeAdamFallbackRing(row, meta, effectiveNow);
+  if (isLeadCallFallbackLive() && meta.fallbackEligible === true && meta.ringStage === 'virginia') {
+    const canCascade = Boolean(meta.fallbackPhone && inRingHours(effectiveNow));
+    const fallbackPaused = canCascade && await isForwardNumberPaused(meta.fallbackPhone, db, process.env);
+    if (canCascade && !fallbackPaused) return placeAdamFallbackRing(row, meta, effectiveNow);
+    return settleMissedRow(row, now, { checkCompetingCall: true });
   }
   return settleMissedRow(row, now);
 }
@@ -704,25 +767,27 @@ async function noteRingEnded({ callSid, callStatus }) {
   return true;
 }
 
-async function settleMissedRow(row, now = null) {
+async function claimMissedRow(row, meta, claimNow, { fallbackOn, checkCompetingCall }) {
+  const digits = phoneDigits(row.to_phone || meta.leadPhone);
+  if (fallbackOn && checkCompetingCall) {
+    return db.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`${SOURCE}:${digits}`]);
+      if (await checkCascadeSuperseded(row, meta, claimNow, trx)) return 0;
+      return claimMissedBellRow(row.id, claimNow, trx);
+    });
+  }
+  if (fallbackOn && await leadChoseTextSince(digits, meta.ringStartedAt || row.created_at).catch(() => false)) {
+    await stampSupersededRow(row.id, 'text_superseded_at', claimNow);
+    return 0;
+  }
+  return claimMissedBellRow(row.id, claimNow, db);
+}
+
+async function settleMissedRow(row, now = null, { checkCompetingCall = false } = {}) {
   const claimNow = now || new Date();
   const meta = parseMeta(row.metadata);
   const fallbackOn = isLeadCallFallbackLive() && meta.fallbackEligible === true;
-  if (fallbackOn && await leadChoseTextSince(phoneDigits(row.to_phone || meta.leadPhone), meta.ringStartedAt || row.created_at).catch(() => false)) {
-    await stampSupersededRow(row.id, 'text_superseded_at', claimNow);
-    return false;
-  }
-  const claimed = await db('call_log')
-    .where({ id: row.id })
-    .whereNull('bridged_at')
-    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'missed_bell_at')")
-    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'virginia_fallback_at')")
-    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'text_superseded_at')")
-    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'competing_call_superseded_at')")
-    .update({
-      metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('missed_bell_at', ?::text)", [claimNow.toISOString()]),
-      updated_at: claimNow,
-    });
+  const claimed = await claimMissedRow(row, meta, claimNow, { fallbackOn, checkCompetingCall });
   if (!claimed) return false;
   const rootRowId = meta.parentRingCallLogId || row.id;
   const settled = await raiseMissedBell({
@@ -772,6 +837,7 @@ module.exports = {
   noteRingEnded,
   inRingHours,
   inVirginiaHours,
+  resolveAdamPhone,
   resolveVirginiaPhone,
   LEAD_CALL_REPLY_RING_SOURCE: SOURCE,
   _test: {

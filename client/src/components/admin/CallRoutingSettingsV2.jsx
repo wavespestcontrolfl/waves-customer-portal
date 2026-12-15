@@ -9,6 +9,7 @@
 // read-only here — these toggles only tune behavior WHEN the gate is on.
 import { useState, useEffect } from "react";
 import { Badge, Button, Card, CardBody, Input, Switch, cn } from "../../components/ui";
+import StaffCallRingCard from "./StaffCallRingCard";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -108,15 +109,16 @@ export default function CallRoutingSettingsV2() {
     }
   };
 
-  if (loading) return <Card><CardBody><div className="text-13 text-ink-tertiary">Loading…</div></CardBody></Card>;
-  if (!config) return <Card><CardBody><div className="text-13 text-alert-fg">Couldn't load call routing settings.</div></CardBody></Card>;
+  if (loading) return <div className="space-y-4"><StaffCallRingCard /><Card><CardBody><div className="text-13 text-ink-tertiary">Loading…</div></CardBody></Card></div>;
+  if (!config) return <div className="space-y-4"><StaffCallRingCard /><Card><CardBody><div className="text-13 text-alert-fg">Couldn't load call routing settings.</div></CardBody></Card></div>;
 
   const sched = config.answerFirstSchedule || { enabled: false, startHourET: 18, endHourET: 8, openDays: [] };
 
   return (
-    <Card id="call_routing">
+    <div className="space-y-4">
+      <StaffCallRingCard onToast={showToast} />
+      <Card id="call_routing">
       <CardBody>
-        {/* Header */}
         <div className="flex justify-between items-start mb-4 gap-3 flex-wrap">
           <div>
             <div className="text-16 font-medium text-ink-primary">Call routing</div>
@@ -130,7 +132,6 @@ export default function CallRoutingSettingsV2() {
           </div>
         </div>
 
-        {/* Master gate + live mode */}
         <div className="p-3 mb-4 bg-zinc-50 border-hairline rounded-md flex items-center justify-between gap-3 flex-wrap">
           <div>
             <div className="flex items-center gap-2">
@@ -143,9 +144,7 @@ export default function CallRoutingSettingsV2() {
           </div>
         </div>
 
-        {/* Settings */}
         <div className="bg-white border-hairline rounded-md divide-y divide-zinc-200">
-          {/* Agent endpoint */}
           <Row label="Agent endpoint" hint="Phone number (+1…) or SIP URI the AI agent answers on. Required — without it, calls always route normally.">
             <Input
               type="text"
@@ -250,12 +249,13 @@ export default function CallRoutingSettingsV2() {
         </div>
 
         {toast && (
-          <div className="fixed bottom-6 right-6 px-4 py-2.5 bg-zinc-900 text-white rounded-md text-13 font-medium shadow-lg z-[300]">
+          <div className="fixed bottom-20 md:bottom-6 right-4 md:right-6 px-4 py-2.5 bg-zinc-900 text-white rounded-md text-13 font-medium shadow-lg z-[300]">
             {toast}
           </div>
         )}
       </CardBody>
     </Card>
+    </div>
   );
 }
 

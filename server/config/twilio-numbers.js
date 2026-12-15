@@ -1,3 +1,5 @@
+const { staffNumberE164: parseStaffNumberE164 } = require('../utils/phone');
+
 const TWILIO_NUMBERS = {
   // ── Location Lines ──────────────────────────────────────────
   // spokenTown / spokenName (here and on the tracking lists below): the press-1
@@ -282,16 +284,7 @@ const TWILIO_NUMBERS = {
   // at: a country code written without its "+" ("4419415550142" must not become +1 941 555 0142), an extension or any
   // letter ("941-555-0142 x12" must not become another number's last ten digits), two numbers in one entry.
   staffNumberE164(raw) {
-    const text = String(raw == null ? '' : raw).trim();
-    if (!text || /[^\d+().\-\s]/.test(text) || text.lastIndexOf('+') > 0) return null;
-    const digits = text.replace(/\D/g, '');
-    const nanp = /^1[2-9]\d{2}[2-9]\d{6}$/;
-    if (text.startsWith('+')) {
-      if (digits.startsWith('1')) return nanp.test(digits) ? `+${digits}` : null;
-      return /^[2-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
-    }
-    if (digits.length === 10) return nanp.test(`1${digits}`) ? `+1${digits}` : null;
-    return digits.length === 11 && nanp.test(digits) ? `+${digits}` : null;
+    return parseStaffNumberE164(raw);
   },
 
   // The WHOLE number matches a configured staff number, for a decision the last-ten-digit match above is too loose for
