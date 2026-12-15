@@ -4,6 +4,6 @@
 // and every automatic re-attribution — the hourly call-log relink sweep, ads
 // attribution recovery — must leave that decision alone. One predicate, so the
 // two readers cannot drift (Codex #3764 r1 P1 + r2 P2).
-const NOT_EXPLICITLY_UNLINKED_SQL = "((metadata -> 'customer_link_override') IS NULL OR (metadata -> 'customer_link_override' ->> 'customer_id') IS NOT NULL)";
+const NOT_EXPLICITLY_UNLINKED_SQL = "(((metadata -> 'customer_link_override') IS NULL OR (metadata -> 'customer_link_override' ->> 'customer_id') IS NOT NULL) AND COALESCE(metadata->>'onsiteContact', 'false') <> 'true')";
 
 module.exports = { NOT_EXPLICITLY_UNLINKED_SQL };

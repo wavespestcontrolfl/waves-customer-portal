@@ -965,6 +965,8 @@ function hasPriorSendAttempt(metadata) {
     || Object.keys(meta).some((k) => PRIOR_ATTEMPT_KEY_RE.test(k));
 }
 
+const NOT_STANDALONE_SMS_LOG_SQL = "(COALESCE(sms_log.metadata->>'standalone_contact', 'false') <> 'true' AND COALESCE(sms_log.metadata->>'onsite_contact', 'false') <> 'true')";
+
 async function getConversationThread(input) {
   const { limit: rawLimit } = input;
   const limit = Math.max(1, Math.min(Math.trunc(rawLimit || 20), 50));
@@ -990,7 +992,10 @@ async function getConversationThread(input) {
     })
     .leftJoin('customers', 'sms_log.customer_id', 'customers.id')
     .modify(qb => {
-      if (input.customer_id) qb.where(scope => scope.where('sms_log.customer_id', input.customer_id).orWhereNull('sms_log.customer_id'));
+      if (input.customer_id) {
+        qb.where(scope => scope.where('sms_log.customer_id', input.customer_id)
+          .orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').whereRaw(NOT_STANDALONE_SMS_LOG_SQL)));
+      }
     })
     // Unresolved review-ask reservations excluded BEFORE the limit (Codex
     // #4331 P2): the in-flight placeholder must not displace a real message
@@ -1098,7 +1103,7 @@ function applySmsSearchFilters(query, { customerId, digits, atPhone, direction, 
     scope.where('sms_log.customer_id', customerId);
     // Linked history stays with its account after a number change. Only
     // unlinked history needs the current saved phone as ownership evidence.
-    if (digits.length === 10) scope.orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').where(atPhone));
+    if (digits.length === 10) scope.orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').whereRaw(NOT_STANDALONE_SMS_LOG_SQL).where(atPhone));
   });
   if (direction) q = q.where('sms_log.direction', direction);
   if (messageType) q = q.where('sms_log.message_type', messageType);

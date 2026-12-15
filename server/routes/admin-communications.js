@@ -1920,7 +1920,8 @@ async function sendSmsHandler(req, res, next) {
     next(err);
   }
 }
-router.post('/sms', sendSmsHandler);
+const { onSiteSmsMiddleware, onSiteCallMiddleware } = require('../services/onsite-contact-comms');
+router.post('/sms', onSiteSmsMiddleware, sendSmsHandler);
 
 // POST /api/admin/communications/name-check — the composer's note when a greeting uses another
 // listed spelling of the customer's first name ("Hi Gina," to a record that says Gena). Read-only:
@@ -2402,7 +2403,7 @@ async function callHandler(req, res, next) {
     next(err);
   }
 }
-router.post('/call', requireAdmin, callHandler);
+router.post('/call', requireAdmin, onSiteCallMiddleware, callHandler);
 
 // GET /api/admin/communications/log — SMS history (reads unified messages
 // table since PR 2; sms_log still gets dual-written for legacy consumers).

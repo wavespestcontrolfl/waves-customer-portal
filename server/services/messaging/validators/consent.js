@@ -358,6 +358,8 @@ async function applyVisitPropertyToggles(state, input, dbh) {
   }
 }
 
+const shouldLookupContactByPhone = (state, input) => !state.customer && Boolean(input.to) && input.standaloneContact !== true;
+
 async function loadContactState(input, dbh = db) {
   // lookupFailed signals a transient DB error during the consent
   // lookup. The validator distinguishes this from a clean "no record
@@ -379,7 +381,9 @@ async function loadContactState(input, dbh = db) {
 
   // Fall back to phone match if no customerId. Important for inbound-reply
   // flows where the wrapper is invoked with only `to` set.
-  if (!state.customer && input.to) {
+  // Standalone on-site contact texts set `standaloneContact: true` so a shared
+  // property-manager or realtor phone never silently attaches to another account's prefs.
+  if (shouldLookupContactByPhone(state, input)) {
     try {
       const cust = await dbh('customers').where({ phone: input.to }).first('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'city');
       if (cust) {
