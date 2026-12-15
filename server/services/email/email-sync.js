@@ -18,58 +18,68 @@ function isHistoryExpiredError(err) {
 // Expired-cursor recovery scans only recent mail (since last_sync_at - 2d,
 // capped at 14d max lookback and at least 2d back) instead of re-listing the
 // entire multi-year mailbox on every deploy.
-function buildRecoveryListQuery(state, now = new Date()) {
+function buildRecoveryPlan(state, now = new Date()) {
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
   const maxLookbackMs = nowMs - STALE_EMAIL_MAX_AGE_MS;
-  const minLookbackMs = nowMs - RECOVERY_LOOKBACK_BUFFER_MS;
   const lastSyncMs = state?.last_sync_at ? new Date(state.last_sync_at).getTime() : NaN;
-  const rawStartMs = Number.isFinite(lastSyncMs)
-    ? Math.max(lastSyncMs - RECOVERY_LOOKBACK_BUFFER_MS, maxLookbackMs)
-    : maxLookbackMs;
-  const safeStartMs = Math.min(rawStartMs, minLookbackMs);
-  return `after:${Math.floor(safeStartMs / 1000)}`;
+  const rawStartMs = Number.isFinite(lastSyncMs) ? Math.max(lastSyncMs - RECOVERY_LOOKBACK_BUFFER_MS, maxLookbackMs) : maxLookbackMs;
+  const safeStartMs = Math.min(rawStartMs, nowMs - RECOVERY_LOOKBACK_BUFFER_MS);
+  const gapTruncated = Number.isFinite(lastSyncMs) && lastSyncMs < maxLookbackMs;
+  return {
+    query: `after:${Math.floor(safeStartMs / 1000)}`,
+    gapTruncated,
+    gapStartAt: gapTruncated ? new Date(lastSyncMs) : null,
+    windowStartAt: new Date(safeStartMs),
+  };
 }
-
+const buildRecoveryListQuery = (state, now = new Date()) => buildRecoveryPlan(state, now).query;
 function fullSyncListPlan(state, initialConnect) {
-  const query = initialConnect ? '' : buildRecoveryListQuery(state);
-  const label = initialConnect ? 'initial' : `recovery ${query}`;
-  return { query, label };
+  if (initialConnect) return { query: '', label: 'initial', gapTruncated: false, gapStartAt: null, windowStartAt: null };
+  const plan = buildRecoveryPlan(state);
+  return { ...plan, label: `recovery ${plan.query}` };
+}
+async function reportRecoveryGapIfTruncated(plan) {
+  if (!plan?.gapTruncated || !plan.gapStartAt) return;
+  const gapDay = plan.gapStartAt.toISOString().slice(0, 10);
+  logger.warn(`[email-sync] Recovery window capped at 14d — skipped gap ${plan.gapStartAt.toISOString()}..${plan.windowStartAt.toISOString()}`);
+  try {
+    await require('../admin-alert-compose').raiseAdminAlert('system', {
+      area: 'System', action: 'review skipped Gmail archive gap',
+      why: 'Gmail sync was offline over two weeks, so older mail was not backfilled.',
+      severity: 'needs-you', link: '/admin/communications#tab=email',
+      subject: { type: 'check', id: `email-sync-gap:${gapDay}` }, doneWhen: 'office_checked', who: 'person',
+    }, {
+      bell: true, dedupeKey: `email-sync-gap:${gapDay}`,
+      detail: `Recovery scanned from ${plan.windowStartAt.toISOString()}; messages between ${plan.gapStartAt.toISOString()} and ${plan.windowStartAt.toISOString()} were not backfilled.`,
+      metadata: { source: 'email-sync-recovery-gap', gapStartAt: plan.gapStartAt.toISOString(), windowStartAt: plan.windowStartAt.toISOString() },
+    });
+  } catch (err) { logger.error(`[email-sync] recovery-gap alert failed: ${err.message}`); }
 }
 
 function isFullSyncBackfillMessage(parsed, initialConnect, scanBoundary) {
   const receivedTs = parsed.received_at ? new Date(parsed.received_at).getTime() : 0;
-  const preConnect = initialConnect && Boolean(scanBoundary) && receivedTs < scanBoundary.getTime();
-  return preConnect || isStaleInboundEmail(parsed);
+  return (initialConnect && Boolean(scanBoundary) && receivedTs < scanBoundary.getTime()) || isStaleInboundEmail(parsed);
 }
-
 async function applySkipLiveAutomationFields(emailData, backfill) {
   emailData.auto_action = backfill ? 'backfill_skipped' : STALE_EMAIL_SKIPPED;
   if (await bellClaimColumnExists()) emailData.customer_bell_settled_at = new Date();
 }
-
 async function maybeTrashBlockedInbound(parsed, emailData, skipLiveAutomation, approvalControlEarly) {
   if (skipLiveAutomation || approvalControlEarly) return null;
   const blocked = await isBlocked(parsed.from_address, {
-    gmailId: parsed.gmail_id,
-    gmailThreadId: parsed.gmail_thread_id,
-    authResults: parsed.authentication_results,
-    receivedAt: parsed.received_at,
+    gmailId: parsed.gmail_id, gmailThreadId: parsed.gmail_thread_id,
+    authResults: parsed.authentication_results, receivedAt: parsed.received_at,
   });
   if (!blocked) return null;
   try { await gmailClient.trashMessage(parsed.gmail_id); } catch { /* non-critical */ }
-  emailData.is_archived = true;
-  emailData.classification = 'spam';
-  emailData.auto_action = 'blocked_sender_trashed';
+  Object.assign(emailData, { is_archived: true, classification: 'spam', auto_action: 'blocked_sender_trashed' });
   const blockedInsert = await db('emails').insert(emailData).onConflict('gmail_id').ignore().returning('id');
   return blockedInsert.length > 0;
 }
-
 async function persistEmailWithAttachments(emailData, attachments) {
   return db.transaction(async (trx) => {
     const rows = await trx('emails').insert(emailData).onConflict('gmail_id').ignore().returning('*');
-    if (rows.length && attachments?.length > 0) {
-      await trx('email_attachments').insert(attachments.map((att) => attachmentRow(rows[0].id, att)));
-    }
+    if (rows.length && attachments?.length > 0) await trx('email_attachments').insert(attachments.map((att) => attachmentRow(rows[0].id, att)));
     return rows;
   });
 }
@@ -180,6 +190,8 @@ async function syncEmails() {
       await emailActions.sweepPendingRegulatoryAlerts()
         .catch((err) => logger.warn(`[email-sync] regulatory alert sweep failed: ${err.message}`));
     }
+    await require('./email-classifier').sweepDeferredClassifications()
+      .catch((err) => logger.warn(`[email-sync] deferred classify sweep failed: ${err.message}`));
 
     if (state?.last_history_id) {
       return incrementalSync(state);
@@ -218,9 +230,10 @@ async function fullSync(state) {
       const fresh = await db('email_sync_state').where('id', state.id).first('initial_scan_started_at');
       if (fresh?.initial_scan_started_at) scanBoundary = new Date(fresh.initial_scan_started_at); // another pod may have won
     }
-    const { query: listQuery, label: syncMode } = fullSyncListPlan(state, initialConnect);
-    const messages = await gmailClient.listMessages(listQuery, Number.isFinite(fullSyncLimit) ? fullSyncLimit : null);
-    logger.info(`[email-sync] Full sync (${syncMode}): fetching ${messages.length} messages`);
+    const syncPlan = fullSyncListPlan(state, initialConnect);
+    const messages = await gmailClient.listMessages(syncPlan.query, Number.isFinite(fullSyncLimit) ? fullSyncLimit : null);
+    logger.info(`[email-sync] Full sync (${syncPlan.label}): fetching ${messages.length} messages`);
+    await reportRecoveryGapIfTruncated(syncPlan);
     // fullSync serves two cases: first connect (mailbox HISTORY, never
     // notify) and expired-history-cursor recovery (bounded to recent mail).
     // initial_sync_completed_at is written once when a full sync COMPLETES.
@@ -982,5 +995,6 @@ module.exports = {
   sweepUnclaimedCustomerEmailBells,
   NEVER_RING_CLASSES,
   isHistoryExpiredError,
+  buildRecoveryPlan,
   buildRecoveryListQuery,
 };

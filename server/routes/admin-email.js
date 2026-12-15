@@ -915,7 +915,7 @@ router.post('/message/:id/reclassify', async (req, res) => {
     await db('emails').where('id', email.id).update({
       classification: classification.category,
       classification_confidence: classification.confidence,
-      extracted_data: JSON.stringify(mergePreservedDigestMeta(email.extracted_data, classification)),
+      extracted_data: JSON.stringify(mergePreservedDigestMeta(email.extracted_data, { ...classification, manual_reclassified: true })),
       updated_at: new Date(),
     });
     if (staffPick) {

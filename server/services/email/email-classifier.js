@@ -120,111 +120,144 @@ function shouldStageRegulatoryPending(validated, email, emailActions) {
 }
 
 const { mergePreservedDigestMeta } = require('./regulatory-email-rules');
-const { STALE_EMAIL_SKIPPED, isStaleInboundEmail } = require('./email-staleness');
+const { STALE_EMAIL_MAX_AGE_MS, STALE_EMAIL_SKIPPED, isStaleInboundEmail } = require('./email-staleness');
 
 const DEFAULT_HOURLY_CLASSIFY_CAP = 150;
-const CLASSIFY_CAP_WINDOW_MS = 60 * 60 * 1000;
-let recentClassifyTimestamps = [];
-let seededClassifyCap = false;
-let seedClassifyPromise = null;
+const CLASSIFY_CAP_SETTING_KEY = 'email_classify_hourly_cap';
+const CLASSIFY_CAP_DEFERRED = 'classify_cap_deferred';
+const CLASSIFY_CAP_PROCESSING = 'classify_cap_processing';
+const DEFERRED_LEASE_MS = 10 * 60 * 1000;
 let lastCapAlertHour = null;
 let capAlertInFlightHour = null;
+let testFallbackBucket = { bucket: null, count: 0 };
 
+const hourBucketFor = (nowMs) => new Date(nowMs).toISOString().slice(0, 13);
 function getHourlyClassifyCap() {
   const parsed = Number.parseInt(process.env.EMAIL_CLASSIFY_HOURLY_CAP || '', 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_HOURLY_CLASSIFY_CAP;
 }
 
-function appendValidSeedTimestamps(rows) {
-  if (!Array.isArray(rows)) return;
-  for (const row of rows) {
-    const ts = row?.created_at ? new Date(row.created_at).getTime() : NaN;
-    if (Number.isFinite(ts)) recentClassifyTimestamps.push(ts);
-  }
+function parseBucketRow(value, hourBucket) {
+  try {
+    const parsed = value ? JSON.parse(value) : null;
+    if (parsed && parsed.bucket === hourBucket && Number.isFinite(parsed.count)) return { bucket: hourBucket, count: parsed.count };
+  } catch { /* reset malformed counter */ }
+  return { bucket: hourBucket, count: 0 };
 }
 
-async function seedHourlyClassifyTimestamps(nowMs, cap) {
-  if (seededClassifyCap) return;
-  if (!seedClassifyPromise) {
-    seedClassifyPromise = db('llm_dispatch_log')
-      .where({ lane_id: 'email_classify', row_kind: 'call' })
-      .where('created_at', '>=', new Date(nowMs - CLASSIFY_CAP_WINDOW_MS))
-      .select('created_at')
-      .limit(cap)
-      .then(appendValidSeedTimestamps)
-      .catch(() => {})
-      .finally(() => { seededClassifyCap = true; seedClassifyPromise = null; });
-  }
-  await seedClassifyPromise;
+async function reserveDbHourlySlot(hourBucket, cap) {
+  return db.transaction(async (trx) => {
+    if (typeof trx.raw === 'function') await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [CLASSIFY_CAP_SETTING_KEY]);
+    const row = await trx('system_settings').where({ key: CLASSIFY_CAP_SETTING_KEY }).first('value');
+    const state = parseBucketRow(row?.value, hourBucket);
+    if (state.count >= cap) return { allowed: false, count: state.count, cap };
+    const next = { bucket: hourBucket, count: state.count + 1 };
+    const value = JSON.stringify(next);
+    await trx('system_settings').insert({ key: CLASSIFY_CAP_SETTING_KEY, value, category: 'email' })
+      .onConflict('key').merge({ value, updated_at: trx.fn?.now ? trx.fn.now() : new Date() });
+    return { allowed: true, count: next.count, cap };
+  });
 }
 
-async function alertClassifyCapReached(nowMs, count, cap) {
-  const hourBucket = new Date(nowMs).toISOString().slice(0, 13);
+async function alertClassifyCapReached(hourBucket, count, cap) {
   if (lastCapAlertHour === hourBucket || capAlertInFlightHour === hourBucket) return;
   capAlertInFlightHour = hourBucket;
   try {
     const { raiseAdminAlert } = require('../admin-alert-compose');
     const alert = await raiseAdminAlert('system', {
-      area: 'System',
-      action: 'check high email classifier volume',
+      area: 'System', action: 'check high email classifier volume',
       why: 'Email classification paused for this hour after hitting the hourly safety cap.',
-      severity: 'needs-you',
-      link: '/admin/communications#tab=email',
-      subject: { type: 'check', id: 'email-classify-cap' },
-      doneWhen: 'office_checked',
-      who: 'person',
+      severity: 'needs-you', link: '/admin/communications#tab=email',
+      subject: { type: 'check', id: 'email-classify-cap' }, doneWhen: 'office_checked', who: 'person',
     }, {
-      bell: true,
-      dedupeKey: `email-classify-cap:${hourBucket}`,
+      bell: true, dedupeKey: `email-classify-cap:${hourBucket}`,
       detail: `Paused automatic email classification after ${count} calls in the last hour (cap ${cap}).`,
       metadata: { source: 'email-classifier-cap', count, cap },
     });
     if (alert?.id || alert?.deduped) lastCapAlertHour = hourBucket;
-  } catch (err) {
-    logger.error(`[email-classifier] hourly cap alert failed: ${err.message}`);
-  } finally {
-    if (capAlertInFlightHour === hourBucket) capAlertInFlightHour = null;
-  }
+  } catch (err) { logger.error(`[email-classifier] hourly cap alert failed: ${err.message}`); }
+  finally { if (capAlertInFlightHour === hourBucket) capAlertInFlightHour = null; }
 }
 
 async function reserveHourlyClassifySlot(nowMs, emailId) {
   const cap = getHourlyClassifyCap();
-  await seedHourlyClassifyTimestamps(nowMs, cap);
-  recentClassifyTimestamps = recentClassifyTimestamps.filter((ts) => ts >= nowMs - CLASSIFY_CAP_WINDOW_MS);
-  if (recentClassifyTimestamps.length >= cap) {
-    logger.warn(`[email-classifier] Hourly cap reached (${recentClassifyTimestamps.length}/${cap}) — deferring email ${emailId || 'unknown'}`);
-    await alertClassifyCapReached(nowMs, recentClassifyTimestamps.length, cap);
+  const hourBucket = hourBucketFor(nowMs);
+  let slot;
+  try {
+    slot = await reserveDbHourlySlot(hourBucket, cap);
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') {
+      logger.error(`[email-classifier] Hourly cap reservation failed — deferring email ${emailId || 'unknown'}: ${err.message}`);
+      return false;
+    }
+    if (testFallbackBucket.bucket !== hourBucket) testFallbackBucket = { bucket: hourBucket, count: 0 };
+    slot = testFallbackBucket.count >= cap
+      ? { allowed: false, count: testFallbackBucket.count, cap }
+      : { allowed: true, count: (testFallbackBucket.count += 1), cap };
+  }
+  if (!slot.allowed) {
+    logger.warn(`[email-classifier] Hourly cap reached (${slot.count}/${slot.cap}) — deferring email ${emailId || 'unknown'}`);
+    await alertClassifyCapReached(hourBucket, slot.count, slot.cap);
     return false;
   }
-  recentClassifyTimestamps.push(nowMs);
   return true;
 }
 
-function _resetHourlyClassifyCapForTests({ markSeeded = false } = {}) {
-  recentClassifyTimestamps = [];
-  seededClassifyCap = Boolean(markSeeded);
-  seedClassifyPromise = null;
-  lastCapAlertHour = null;
-  capAlertInFlightHour = null;
-}
-
-async function markStaleEmailSkipped(email) {
-  if (email?.id) {
-    await db('emails').where({ id: email.id }).whereNull('auto_action')
-      .update({ auto_action: STALE_EMAIL_SKIPPED, updated_at: new Date() });
+async function hasHourlyClassifyCapacity(nowMs) {
+  const cap = getHourlyClassifyCap();
+  const hourBucket = hourBucketFor(nowMs);
+  try {
+    const row = await db('system_settings').where({ key: CLASSIFY_CAP_SETTING_KEY }).first('value');
+    return parseBucketRow(row?.value, hourBucket).count < cap;
+  } catch {
+    return process.env.NODE_ENV === 'test' && (testFallbackBucket.bucket !== hourBucket || testFallbackBucket.count < cap);
   }
-  logger.info(`[email-classifier] Skipped stale email ${email?.id || 'unknown'} (>14d old)`);
 }
 
+function _resetHourlyClassifyCapForTests() {
+  lastCapAlertHour = null; capAlertInFlightHour = null; testFallbackBucket = { bucket: null, count: 0 };
+}
+async function markDeferredOrSkipped(email, action) {
+  if (!email?.id) return;
+  const q = db('emails').where({ id: email.id });
+  const scoped = email.auto_action === CLASSIFY_CAP_PROCESSING ? q.where({ auto_action: CLASSIFY_CAP_PROCESSING }) : q.whereNull('auto_action');
+  await scoped.update({ auto_action: action, updated_at: new Date() });
+}
+async function preflightClassifyGuard(email, now) {
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  if (isStaleInboundEmail(email, now)) {
+    await markDeferredOrSkipped(email, STALE_EMAIL_SKIPPED);
+    logger.info(`[email-classifier] Skipped stale email ${email?.id || 'unknown'} (>14d old)`);
+    return false;
+  }
+  if (!(await reserveHourlyClassifySlot(nowMs, email?.id))) {
+    await markDeferredOrSkipped(email, CLASSIFY_CAP_DEFERRED);
+    return false;
+  }
+  return true;
+}
+const whereDeferredClaimable = (q, staleLease) => q.where({ auto_action: CLASSIFY_CAP_DEFERRED })
+  .orWhere((s) => s.where({ auto_action: CLASSIFY_CAP_PROCESSING }).where('updated_at', '<', staleLease));
+async function sweepDeferredClassifications({ now = new Date(), batchSize = 25 } = {}) {
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowMs = nowDate.getTime();
+  if (!(await hasHourlyClassifyCapacity(nowMs))) return 0;
+  const staleLease = new Date(nowMs - DEFERRED_LEASE_MS);
+  const rows = await db('emails').where((q) => whereDeferredClaimable(q, staleLease))
+    .where('received_at', '>=', new Date(nowMs - STALE_EMAIL_MAX_AGE_MS)).orderBy('received_at', 'asc').limit(batchSize);
+  let processed = 0;
+  for (const row of rows) {
+    if (!(await hasHourlyClassifyCapacity(nowMs))) break;
+    const claimed = await db('emails').where({ id: row.id }).where((q) => whereDeferredClaimable(q, staleLease))
+      .update({ auto_action: CLASSIFY_CAP_PROCESSING, updated_at: nowDate });
+    if (!claimed) continue;
+    if (await classifyEmail({ ...row, auto_action: CLASSIFY_CAP_PROCESSING }, { now: nowDate })) processed += 1;
+  }
+  return processed;
+}
 function validateClassificationResult(result, emailId) {
-  // Validate model output BEFORE persisting or running auto-actions so an
-  // off-vocabulary category or malformed confidence (including booleans like
-  // true where Number(true)===1) never lands in DB or drives auto-actions.
   const validCategory = typeof result.category === 'string' && EMAIL_CATEGORIES.includes(result.category);
-  const validConfidence = typeof result.confidence === 'number'
-    && Number.isFinite(result.confidence)
-    && result.confidence >= 0
-    && result.confidence <= 1;
+  const validConfidence = typeof result.confidence === 'number' && Number.isFinite(result.confidence) && result.confidence >= 0 && result.confidence <= 1;
   if (!validCategory || !validConfidence) {
     logger.warn(`[email-classifier] ${emailId}: rejected ${validCategory ? result.category : 'invalid_category'} (${validConfidence ? result.confidence : 'invalid_confidence'})`);
     return null;
@@ -234,53 +267,47 @@ function validateClassificationResult(result, emailId) {
 
 async function classifyEmail(email, { now = new Date() } = {}) {
   try {
-    const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
-    if (isStaleInboundEmail(email, now)) {
-      await markStaleEmailSkipped(email);
+    if (!(await preflightClassifyGuard(email, now))) return null;
+    const result = await classifyEmailContent(email);
+    const validated = result ? validateClassificationResult(result, email.id) : null;
+    if (!validated) {
+      if (email?.auto_action === CLASSIFY_CAP_PROCESSING) await markDeferredOrSkipped(email, null);
       return null;
     }
-    if (!(await reserveHourlyClassifySlot(nowMs, email?.id))) return null;
-    const result = await classifyEmailContent(email);
-    if (!result) return null;
-    const validated = validateClassificationResult(result, email.id);
-    if (!validated) return null;
 
-    // Update email record. For fresh regulatory mail, durably stage
-    // auto_action='regulatory_alert_pending' in the same write so a transient
-    // notification failure (or crash before executeAutoAction runs) is picked
-    // up by syncEmails's sweepPendingRegulatoryAlerts instead of losing the alert.
     const emailActions = require('./email-actions');
     const stageRegulatoryPending = shouldStageRegulatoryPending(validated, email, emailActions);
+    const nextAction = stageRegulatoryPending
+      ? 'regulatory_alert_pending'
+      : (email.auto_action === CLASSIFY_CAP_PROCESSING ? null : undefined);
     const storedExtracted = JSON.stringify(mergePreservedDigestMeta(email.extracted_data, validated));
     await db('emails').where({ id: email.id }).update({
       classification: validated.category,
       classification_confidence: validated.confidence,
       extracted_data: storedExtracted,
-      ...(stageRegulatoryPending ? { auto_action: 'regulatory_alert_pending' } : {}),
+      ...(nextAction !== undefined ? { auto_action: nextAction } : {}),
       updated_at: new Date(),
     });
 
-    // Execute auto-actions
     const actionEmail = {
       ...email,
       extracted_data: storedExtracted,
-      ...(stageRegulatoryPending ? { auto_action: 'regulatory_alert_pending' } : {}),
+      ...(nextAction !== undefined ? { auto_action: nextAction } : {}),
     };
     await emailActions.executeAutoAction(actionEmail, validated);
 
     logger.info(`[email-classifier] ${email.id}: ${validated.category} (${validated.confidence})`);
     return validated;
   } catch (err) {
+    if (email?.auto_action === CLASSIFY_CAP_PROCESSING) {
+      await markDeferredOrSkipped(email, CLASSIFY_CAP_DEFERRED).catch(() => {});
+    }
     logger.error(`[email-classifier] Failed for ${email.id}: ${err.message}`);
     return null;
   }
 }
 
 module.exports = {
-  classifyEmail,
-  classifyEmailContent,
-  parseClaudeJson,
-  EMAIL_CATEGORIES,
-  DEFAULT_HOURLY_CLASSIFY_CAP,
-  _resetHourlyClassifyCapForTests,
+  classifyEmail, classifyEmailContent, sweepDeferredClassifications, parseClaudeJson,
+  EMAIL_CATEGORIES, DEFAULT_HOURLY_CLASSIFY_CAP, CLASSIFY_CAP_DEFERRED, CLASSIFY_CAP_SETTING_KEY, _resetHourlyClassifyCapForTests,
 };

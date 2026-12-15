@@ -51,6 +51,7 @@ const emailClassifier = require('../services/email/email-classifier');
 const emailActions = require('../services/email/email-actions');
 const { receiptDate } = require('../services/email/invoice-processor');
 const emailSyncHealth = require('../services/email/email-sync-health');
+const { processReceiptEmail } = require('../services/purchase-receipts/sweep');
 const { STALE_EMAIL_SKIPPED } = require('../services/email/email-staleness');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -73,18 +74,21 @@ function installDb(overrides = {}) {
     email_attachments: [],
     customers: [],
     vendor_email_domains: [],
-    llm_dispatch_log: [],
+    system_settings: [],
     leads: [],
     ...overrides,
   };
   db.mockReset();
   db.schema = { hasColumn: jest.fn(async () => true) };
+  db.raw = jest.fn(async () => ({ rows: [] }));
+  db.fn = { now: () => new Date() };
   db.transaction = jest.fn(async (work) => work(db));
   db.mockImplementation((table) => {
     if (!(table in tables)) throw new Error(`Unexpected table ${table}`);
     const predicates = [];
     let operation = 'select';
     let value;
+    let mergeValue = null;
     let first = false;
     let returnColumn;
     let limitCount = null;
@@ -94,6 +98,10 @@ function installDb(overrides = {}) {
         const inserted = [];
         for (const data of Array.isArray(value) ? value : [value]) {
           if (table === 'emails' && tables.emails.some((r) => r.gmail_id === data.gmail_id)) continue;
+          if (table === 'system_settings' && mergeValue) {
+            const existing = tables.system_settings.find((r) => r.key === data.key);
+            if (existing) { Object.assign(existing, mergeValue); inserted.push(existing); continue; }
+          }
           const row = { id: `${table}-${tables[table].length + 1}`, ...(table === 'emails' ? { is_archived: false } : {}), ...data };
           tables[table].push(row);
           inserted.push(row);
@@ -133,7 +141,21 @@ function installDb(overrides = {}) {
       whereNull(col) { predicates.push((row) => row[col] == null); return chain; },
       whereNotNull(col) { predicates.push((row) => row[col] != null); return chain; },
       whereIn(col, list) { predicates.push((row) => list.includes(row[col])); return chain; },
-      whereRaw() { return chain; },
+      whereRaw(sql) {
+        if (typeof sql === 'string' && sql.includes("received_at < created_at - INTERVAL '14 days'")) {
+          predicates.push((row) => (
+            row.received_at != null && row.created_at != null
+            && new Date(row.received_at).getTime() < new Date(row.created_at).getTime() - 14 * DAY_MS
+          ));
+        }
+        if (typeof sql === 'string' && sql.includes("manual_reclassified")) {
+          predicates.push((row) => {
+            const meta = typeof row.extracted_data === 'string' ? JSON.parse(row.extracted_data) : (row.extracted_data || {});
+            return String(meta?.manual_reclassified || '') !== 'true';
+          });
+        }
+        return chain;
+      },
       orderBy() { return chain; },
       first() { first = true; return chain; },
       limit(n) { limitCount = n; return chain; },
@@ -143,6 +165,7 @@ function installDb(overrides = {}) {
       update(data) { operation = 'update'; value = data; return chain; },
       increment(...args) { operation = 'increment'; value = args; return chain; },
       onConflict() { return chain; },
+      merge(data) { mergeValue = data; return chain; },
       ignore() { return chain; },
       returning(col) { returnColumn = col; return chain; },
       then(resolve, reject) { return Promise.resolve().then(execute).then(resolve, reject); },
@@ -176,6 +199,8 @@ function makeGroup() {
         const sub = makeGroup();
         a(sub);
         addBranch('and', sub.evalRow);
+      } else if (typeof a === 'object' && a !== null) {
+        addBranch('and', (row) => Object.entries(a).every(([k, v]) => row[k] === v));
       } else if (c !== undefined) {
         addBranch('and', (row) => compareOp(row[a], b, c));
       } else {
@@ -188,6 +213,8 @@ function makeGroup() {
         const sub = makeGroup();
         a(sub);
         addBranch('or', sub.evalRow);
+      } else if (typeof a === 'object' && a !== null) {
+        addBranch('or', (row) => Object.entries(a).every(([k, v]) => row[k] === v));
       } else if (c !== undefined) {
         addBranch('or', (row) => compareOp(row[a], b, c));
       } else {
@@ -338,6 +365,38 @@ describe('Gmail expired-cursor detection and bounded recovery sync', () => {
     expect(dispatchWithFallback).not.toHaveBeenCalled();
     expect(tables.emails[0].auto_action).toBe('backfill_skipped');
   });
+  test('recovery fullSync raises a deduplicated gap alert when outage exceeded 14 days', async () => {
+    installDb({
+      email_sync_state: [{
+        id: 1,
+        last_history_id: null,
+        last_sync_at: new Date(Date.now() - 45 * DAY_MS),
+        initial_sync_completed_at: new Date('2026-04-01T00:00:00Z'),
+        refresh_token: 'tok',
+      }],
+    });
+    gmail.listMessages.mockResolvedValueOnce([]);
+    await emailSync.syncEmails();
+    expect(notifyAdmin).toHaveBeenCalledTimes(1);
+    const [category, headline, , opts] = notifyAdmin.mock.calls[0];
+    expect(category).toBe('system');
+    expect(headline).toBe('System — review skipped Gmail archive gap');
+    expect(opts.dedupeKey).toMatch(/^email-sync-gap:\d{4}-\d{2}-\d{2}$/);
+  });
+
+  test('processReceiptEmail skips backfill_skipped and stale_email_skipped emails', async () => {
+    process.env.GATE_PURCHASE_RECEIPT_RESTOCK = 'true';
+    process.env.PURCHASE_RECEIPT_SINCE = '2026-01-01T00:00:00Z';
+    try {
+      expect(await processReceiptEmail({ id: 'e-bf', auto_action: 'backfill_skipped', received_at: new Date() }))
+        .toEqual({ skipped: 'backfill' });
+      expect(await processReceiptEmail({ id: 'e-st', auto_action: STALE_EMAIL_SKIPPED, received_at: new Date() }))
+        .toEqual({ skipped: 'backfill' });
+    } finally {
+      delete process.env.GATE_PURCHASE_RECEIPT_RESTOCK;
+      delete process.env.PURCHASE_RECEIPT_SINCE;
+    }
+  });
 });
 
 describe('classifyEmail staleness guard and hourly spend circuit breaker', () => {
@@ -356,28 +415,29 @@ describe('classifyEmail staleness guard and hourly spend circuit breaker', () =>
     expect(tables.emails[1].auto_action).toBe('expense_created:exp-1');
   });
 
-  test('hourly cap defers excess classifyEmail calls and raises one deduplicated needs-you alert per hour', async () => {
+  test('hourly cap uses atomic system_settings reservation, stamps classify_cap_deferred, alerts once, and retries next hour', async () => {
     process.env.EMAIL_CLASSIFY_HOURLY_CAP = '2';
     emailClassifier._resetHourlyClassifyCapForTests();
     installDb({
       emails: [
-        { id: 'e-1', from_address: 'a@example.invalid', subject: 'One', body_text: 'x', received_at: NOW },
-        { id: 'e-2', from_address: 'b@example.invalid', subject: 'Two', body_text: 'x', received_at: NOW },
-        { id: 'e-3', from_address: 'c@example.invalid', subject: 'Three', body_text: 'x', received_at: NOW },
-        { id: 'e-4', from_address: 'd@example.invalid', subject: 'Four', body_text: 'x', received_at: NOW },
+        { id: 'e-1', from_address: 'a@example.invalid', subject: 'One', body_text: 'x', received_at: NOW, auto_action: null },
+        { id: 'e-2', from_address: 'b@example.invalid', subject: 'Two', body_text: 'x', received_at: NOW, auto_action: null },
+        { id: 'e-3', from_address: 'c@example.invalid', subject: 'Three', body_text: 'x', received_at: NOW, auto_action: null },
       ],
-      llm_dispatch_log: [
-        { lane_id: 'email_classify', row_kind: 'call', created_at: new Date(NOW.getTime() - 10 * 60 * 1000) },
+      system_settings: [
+        { key: emailClassifier.CLASSIFY_CAP_SETTING_KEY, value: JSON.stringify({ bucket: '2026-12-15T12', count: 1 }) },
       ],
     });
     dispatchWithFallback.mockResolvedValue({ ok: true, json: { category: 'other', confidence: 0.9, summary: 'Note' } });
 
-    // Seeded with 1 prior DB call -> 1st new call succeeds (2/2), 2nd & 3rd defer.
+    // Shared DB bucket already holds 1 -> 1st call succeeds (2/2), 2nd & 3rd defer durably.
     expect(await emailClassifier.classifyEmail(tables.emails[0], { now: NOW })).toMatchObject({ category: 'other' });
     expect(await emailClassifier.classifyEmail(tables.emails[1], { now: NOW })).toBeNull();
     expect(await emailClassifier.classifyEmail(tables.emails[2], { now: NOW })).toBeNull();
 
     expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
+    expect(tables.emails[1].auto_action).toBe(emailClassifier.CLASSIFY_CAP_DEFERRED);
+    expect(tables.emails[2].auto_action).toBe(emailClassifier.CLASSIFY_CAP_DEFERRED);
     expect(notifyAdmin).toHaveBeenCalledTimes(1);
     const [category, headline, why, opts] = notifyAdmin.mock.calls[0];
     expect(category).toBe('system');
@@ -388,6 +448,17 @@ describe('classifyEmail staleness guard and hourly spend circuit breaker', () =>
       dedupeKey: 'email-classify-cap:2026-12-15T12',
       link: '/admin/communications#tab=email',
     });
+
+    // Same hour sweep does not burn or churn deferred rows
+    expect(await emailClassifier.sweepDeferredClassifications({ now: NOW })).toBe(0);
+    expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
+
+    // Next hour opens -> sweep durably classifies both deferred emails!
+    const nextHour = new Date(NOW.getTime() + 60 * 60 * 1000);
+    expect(await emailClassifier.sweepDeferredClassifications({ now: nextHour })).toBe(2);
+    expect(dispatchWithFallback).toHaveBeenCalledTimes(3);
+    expect(tables.emails[1].classification).toBe('other');
+    expect(tables.emails[2].classification).toBe('other');
   });
 });
 
@@ -503,5 +574,39 @@ describe('email-sync-health hourly live check', () => {
     expect(notifyAdmin).not.toHaveBeenCalled();
     expect(episodes.closeAdminAlertKeys).toHaveBeenCalledWith(db, [emailSyncHealth.CURSOR_ALERT_KEY], 'email_sync_recovered', expect.any(Object));
     expect(episodes.closeAdminAlertKeys).toHaveBeenCalledWith(db, [emailSyncHealth.BACKFILL_ALERT_KEY], 'historical_actions_clear', expect.any(Object));
+  });
+
+  test('does not false-alarm on a 13d23h email audited 2h later or on manually reclassified historical mail', async () => {
+    const insertedTwoHoursAgo = new Date(NOW.getTime() - 2 * 60 * 60 * 1000);
+    installDb({
+      email_sync_state: [{
+        id: 1,
+        last_history_id: '999',
+        last_sync_at: new Date(NOW.getTime() - 2 * 60 * 1000),
+        initial_sync_completed_at: new Date('2026-04-01T00:00:00Z'),
+        refresh_token: 'tok',
+        errors: null,
+      }],
+      emails: [
+        {
+          id: 'e-fresh-at-insert',
+          received_at: new Date(insertedTwoHoursAgo.getTime() - (14 * DAY_MS - 60 * 60 * 1000)),
+          created_at: insertedTwoHoursAgo,
+          auto_action: 'expense_created:exp-ok',
+          extracted_data: null,
+        },
+        {
+          id: 'e-manual-reclass',
+          received_at: new Date(NOW.getTime() - 60 * DAY_MS),
+          created_at: insertedTwoHoursAgo,
+          auto_action: 'spam_quarantined',
+          extracted_data: JSON.stringify({ manual_reclassified: true }),
+        },
+      ],
+    });
+
+    const out = await emailSyncHealth.runEmailSyncHealthCheck({ now: NOW });
+    expect(out).toEqual({ cursorHealthy: true, cursorReason: null, historicalCount: 0 });
+    expect(notifyAdmin).not.toHaveBeenCalled();
   });
 });

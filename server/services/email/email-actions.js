@@ -440,30 +440,16 @@ async function maybeDraftEstimateFromEmailLead({ email, extracted, lead }) {
 }
 
 async function maybeSkipStaleAutoAction(email, classification, { allowStale = false, now = new Date() } = {}) {
-  const allowStaleAction = Boolean(allowStale || email?.allow_stale_action || classification?.staff_label === true);
-  if (classification.category === 'regulatory' || allowStaleAction || !isStaleInboundEmail(email, now)) {
-    return null;
-  }
-  if (email?.id) {
-    await db('emails').where({ id: email.id }).whereNull('auto_action').update({
-      auto_action: STALE_EMAIL_SKIPPED,
-      updated_at: new Date(),
-    });
-  }
+  if (classification.category === 'regulatory' || allowStale || email?.allow_stale_action || classification?.staff_label === true || !isStaleInboundEmail(email, now)) return null;
+  if (email?.id) await db('emails').where({ id: email.id }).whereNull('auto_action').update({ auto_action: STALE_EMAIL_SKIPPED, updated_at: new Date() });
   logger.info(`[email-actions] Skipped stale ${classification.category} auto-action (>14d old, email ${email.id})`);
   return { ok: true, skipped: true, reason: 'stale_email' };
 }
 
 const AUTO_ACTION_HANDLERS = {
-  spam: (email, classification) => handleSpam(email, classification),
-  marketing_newsletter: (email) => handleNewsletter(email),
-  lead_inquiry: (email, classification) => handleLeadInquiry(email, classification),
-  customer_request: (email, classification) => handleCustomerRequest(email, classification),
-  scheduling: (email, classification) => handleCustomerRequest(email, classification),
-  complaint: (email, classification) => handleComplaint(email, classification),
-  vendor_invoice: (email, classification) => handleVendorInvoice(email, classification),
-  vendor_communication: (email) => handleVendorComm(email),
-  regulatory: (email, classification) => handleRegulatoryEmail(email, classification),
+  spam: handleSpam, marketing_newsletter: handleNewsletter, lead_inquiry: handleLeadInquiry,
+  customer_request: handleCustomerRequest, scheduling: handleCustomerRequest, complaint: handleComplaint,
+  vendor_invoice: handleVendorInvoice, vendor_communication: handleVendorComm, regulatory: handleRegulatoryEmail,
 };
 
 async function executeAutoAction(email, classification, opts = {}) {
