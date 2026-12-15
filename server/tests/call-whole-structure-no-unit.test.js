@@ -865,7 +865,7 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
       extracted: baseExtracted,
       preAdoptionExtracted: { ...baseExtracted },
       services: CATALOG,
-      transcription: 'Caller: What are the next steps for our WDO inspection at 100 Bay Rd in Sterling? The gate code is #1234. We have two HVAC units; please check both sides. The lockbox is by the AC unit on the left side of the door, takes one half hour.',
+      transcription: 'Agent: Do you have a unit or suite number?\nCaller: No, it is the whole building. What are the next steps for our WDO inspection at 100 Bay Rd in Sterling? The gate code is #1234. We have two HVAC units; please check both sides. The lockbox is by the AC unit on the left side of the door, takes one half hour.',
       v2Extraction: baseV2({
         property: {
           property_type: 'multi_family',
@@ -944,13 +944,17 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
       '100 Example Loop UnitB',
       '100 Example Loop Ste12',
       '100 Example Loop Lot B Parrish FL 34219',
+      '100 Example Loop Lot-12 Parrish FL 34219',
       '100 Example Loop Lot A12 Parrish FL 34219',
       '100 Example Loop, lot twelve',
       '100 Example Loop Lot Number 12 Parrish FL 34219',
       '100 Example Loop Space A Parrish FL 34219',
+      '100 Example Loop Space12 Parrish FL 34219',
       '100 Example Loop Space B12 Parrish FL 34219',
       '100 Example Loop Space Number 23 Parrish FL 34219',
       '100 Example Loop Bldg 3 Parrish FL 34219',
+      '100 Example Loop Bldg-3 Parrish FL 34219',
+      '100 Example Loop Building2 Parrish FL 34219',
       '100 Example Loop Building A Parrish FL 34219',
       '100 Example Loop Building A12 Parrish FL 34219',
     ]) {
@@ -990,5 +994,6 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: WDO for the B side of the duplex.', scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(null, baseV2(), { scalarInputsMatch: true })).toBe(true);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: We do not need a WDO report, just a general check.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ sentiment_and_lead: { objections_raised: ['Caller explicitly declined a WDO report'] } }), { transcript: 'Caller: Just a quick check.', scalarInputsMatch: true })).toBe(false);
   });
 });
