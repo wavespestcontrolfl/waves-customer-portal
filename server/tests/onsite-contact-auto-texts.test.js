@@ -429,4 +429,38 @@ describe('4-way gate matrix & stale-phone guard in call-visit-recipient + track-
     expect(parsed).toMatchObject({ action: 'set', contact: { name: 'Sarah Agent', phone_e164: ONSITE_E164 } });
     expect(parsed.contact.auto_text).toBeUndefined();
   });
+
+  test('pre-opening QUIET_HOURS_HOLD queues admin_onsite_contact 24h reminder for same-day 8 AM open while evening hold does not', async () => {
+    process.env.GATE_ONSITE_CONTACT_AUTO_TEXTS = 'true';
+    const scm = require('../services/messaging/send-customer-message');
+    const makeConn = () => makeFakeConn({
+      scheduled_services: [{ ...visitRow, scheduled_date: '2026-12-20', window_start: '09:00' }],
+      customers: [{ id: CUST_ID, phone: BUYER_E164 }],
+      visit_text_recipients: [adminRow],
+      visit_onsite_contacts: [{ scheduled_service_id: VISIT_ID, phone_key: ONSITE_KEY }],
+    });
+    // 1) Pre-opening hold: nextAllowedAt is Dec 19 08:00 ET (< Dec 20 visit date) -> queued in sms_log!
+    const preOpenConn = makeConn();
+    const spy1 = jest.spyOn(scm, 'sendCustomerMessage').mockResolvedValueOnce({
+      sent: false, code: 'QUIET_HOURS_HOLD', deferred: true, nextAllowedAt: '2026-12-19T13:00:00.000Z',
+    });
+    try {
+      await cvr.notifyVisitRecipients({ scheduledServiceId: VISIT_ID, kind: 'reminder_24h', customerId: CUST_ID, adminOnSiteOnly: true, conn: preOpenConn });
+    } finally {
+      spy1.mockRestore();
+    }
+    expect(preOpenConn.ops).toContainEqual(expect.objectContaining({ op: 'insert', table: 'sms_log' }));
+
+    // 2) Evening hold: nextAllowedAt is Dec 20 08:00 ET (== Dec 20 visit date) -> NOT queued!
+    const eveConn = makeConn();
+    const spy2 = jest.spyOn(scm, 'sendCustomerMessage').mockResolvedValueOnce({
+      sent: false, code: 'QUIET_HOURS_HOLD', deferred: true, nextAllowedAt: '2026-12-20T13:00:00.000Z',
+    });
+    try {
+      await cvr.notifyVisitRecipients({ scheduledServiceId: VISIT_ID, kind: 'reminder_24h', customerId: CUST_ID, adminOnSiteOnly: true, conn: eveConn });
+    } finally {
+      spy2.mockRestore();
+    }
+    expect(eveConn.ops.find((o) => o.op === 'insert' && o.table === 'sms_log')).toBeUndefined();
+  });
 });

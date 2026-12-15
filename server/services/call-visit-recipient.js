@@ -1044,7 +1044,9 @@ async function sendToRecipient({ contact, kind, context, dayOnly, conn }) {
         ...promiseMeta,
       },
     });
-    if (!result.sent && result.code === 'QUIET_HOURS_HOLD' && result.deferred && result.nextAllowedAt && KINDS[kind].deferrable) {
+    const canDefer = KINDS[kind].deferrable || (kind === 'reminder_24h' && contact.source === ADMIN_ONSITE_SOURCE
+      && result.nextAllowedAt && require('../utils/datetime-et').etDateString(new Date(result.nextAllowedAt)) < contact.visit.scheduledDate);
+    if (!result.sent && result.code === 'QUIET_HOURS_HOLD' && result.deferred && result.nextAllowedAt && canDefer) {
       if (await queueDeferred({ contact, kind, body, result, promiseMeta, recheckMeta, claimToken, conn })) return { ...result, visitRecipientQueued: true };
     }
     return result;
@@ -1112,6 +1114,9 @@ async function recipientStillOwed(meta, { conn = db } = {}) {
   if (meta.arrival_start && (await arrivalSnapshot(mine.visit, conn)).hhmm !== meta.arrival_start) return no('VISIT_ARRIVAL_MOVED', 'arrival-moved');
   // A queued day-only text is frozen: it may go only while the day promise still stands (the 24-hour reminder still on, no later
   // promise delivered). A fresh send just made that decision with the holder's, so only a replay re-asks.
+  if (meta.replay && meta.kind === 'reminder_24h' && require('../utils/datetime-et').etDateString(new Date()) >= mine.visit.scheduledDate) {
+    return no('VISIT_DAY_REACHED', 'same-day-24h-stale');
+  }
   if (meta.replay && meta.promise_level === 'day') {
     const verdict = await require('./appointment-reminders').revalidateDelayedDaySend({ customerId: mine.visit.customerId, scheduledServiceId: meta.scheduled_service_id });
     if (verdict !== 'day') return no('VISIT_DAY_PROMISE_STALE', verdict === 'suppress' ? 'day-promise-superseded' : 'day-promise-no-longer-valid');

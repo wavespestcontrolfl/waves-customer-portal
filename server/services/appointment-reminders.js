@@ -868,10 +868,9 @@ async function closePreferenceSkippedConfirmation(record, { scheduledServiceId, 
   if (require('./call-visit-recipient').onsiteAutoTextsGateLive() && scheduledServiceId) {
     if (recheckBeforeSend) {
       const fresh = await db('appointment_reminders').where({ id: record.id }).first('appointment_time', 'cancelled', 'confirmation_sent', 'move_hold_until');
-      if (!fresh || fresh.cancelled || fresh.confirmation_sent) return false;
-      if (fresh.move_hold_until && new Date(fresh.move_hold_until).getTime() > Date.now()) return false;
-      const freshAt = fresh.appointment_time ? new Date(fresh.appointment_time).getTime() : null;
-      if (freshAt != null && freshAt !== apptTime.getTime()) return false;
+      const freshAt = fresh?.appointment_time ? new Date(fresh.appointment_time).getTime() : null;
+      const movedOrHeld = !fresh || fresh.cancelled || fresh.confirmation_sent || (fresh.move_hold_until && new Date(fresh.move_hold_until).getTime() > Date.now()) || (freshAt != null && freshAt !== apptTime.getTime());
+      if (movedOrHeld) return false;
     }
     const dayOnly = await confirmationDayOnly(record, { scheduledServiceId, apptTime, prefs });
     await dispatchAdminOnSiteOnlyLeg({ kind: 'confirmation', customerId, scheduledServiceId, dayOnly });
@@ -880,53 +879,48 @@ async function closePreferenceSkippedConfirmation(record, { scheduledServiceId, 
   logger.info(`[appt-remind] Confirmation skipped by preference for customer ${customerId}`);
   return false;
 }
-
-async function dispatchFencedAdminOnSiteReminder({ r, tier, apptTime, now, prefs, hoursFromBookingToAppt }) {
-  const vr = require('./call-visit-recipient');
-  if (!vr.onsiteAutoTextsGateLive() || !r.scheduled_service_id) return true;
-  if (tier === '72h') {
-    if (hoursFromBookingToAppt < 72) return true;
-    return (await withReminderSendFence(r, '72h', async () => {
-      const dayOnly = await dayOnlyForSend({ id: r.scheduled_service_id, startAt: apptTime, reminder24hEnabled: reminder24hWillSend(prefs) });
-      await dispatchAdminOnSiteOnlyLeg({ kind: '72h', customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id, dayOnly });
-      return true;
-    })) !== null;
-  }
-  const apptDateET = etDateString(apptTime);
-  if (apptDateET !== etDateString(addETDays(now, 1))) return true;
-  if (reminderSendWindowHold('sms', { smsEnabled: true }) && etDateString(require('./messaging/send-window').nextSendWindowOpenET(now)) < apptDateET) {
-    const owed = await vr.contactsForVisit(r.scheduled_service_id, 'reminder_24h', { adminOnSiteOnly: true, readOnly: true, enforceRowGate: true }).catch(() => []);
-    if (owed.length > 0) return false;
-  }
-  return (await withReminderSendFence(r, '24h', async () => {
-    await dispatchAdminOnSiteOnlyLeg({ kind: '24h', customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id });
-    return true;
-  })) !== null;
+async function acquireGroupedAdminReminderClaim(svcVisitId, scheduledServiceId, tierKey) {
+  if (!svcVisitId) return { status: 'send', owns: false };
+  const vg = require('./visit-groups');
+  const claim = await vg.claimVisitNotification({ id: scheduledServiceId, visit_id: svcVisitId }, tierKey);
+  if (claim?.state === 'taken') return { status: 'taken', owns: false };
+  if (claim && (claim.state === 'in_flight' || claim.state === 'error')) return { status: 'defer', owns: false };
+  return { status: 'send', owns: claim?.state === 'owner', vg, claim };
 }
-
-async function handlePreferenceSkippedReminder({ r, tier, apptTime, now, prefs, hoursFromBookingToAppt, results }) {
-  if (!(await dispatchFencedAdminOnSiteReminder({ r, tier, apptTime, now, prefs, hoursFromBookingToAppt }))) return;
+async function runFencedAdminOnSiteReminder({ r, svcVisitId, tier, apptTime, prefs }) {
+  const tierKey = tier === '72h' ? 'reminder_72h' : 'reminder_24h';
+  const lease = await acquireGroupedAdminReminderClaim(svcVisitId, r.scheduled_service_id, tierKey);
+  if (lease.status !== 'send') return lease.status === 'taken';
+  const startAt = lease.owns ? ((await visitReminderCopyInputs(svcVisitId, r))?.apptTime || apptTime) : apptTime;
+  const dayOnly = tier === '72h' ? await dayOnlyForSend({ id: r.scheduled_service_id, startAt, reminder24hEnabled: reminder24hWillSend(prefs) }) : false;
+  const stillOwnsClaim = lease.owns ? () => lease.vg.renewNotificationLease(svcVisitId, tierKey, lease.claim.token, { dedupeKey: lease.claim.dedupeKey }) : undefined;
+  if (stillOwnsClaim && !(await stillOwnsClaim())) return false;
+  const ran = await withReminderSendFence(r, tier, async () => { await dispatchAdminOnSiteOnlyLeg({ kind: tier, customerId: r.customer_id, scheduledServiceId: r.scheduled_service_id, dayOnly, stillOwnsClaim }); return true; });
+  if (lease.owns) await lease.vg.finalizeVisitNotification(svcVisitId, tierKey, ran === null ? 'retry' : 'sent', new Date(), lease.claim.token, { dedupeKey: lease.claim.dedupeKey });
+  return ran !== null;
+}
+async function handlePreferenceSkippedReminder({ r, svcVisitId, tier, apptTime, now, prefs, hoursFromBookingToAppt, results }) {
+  const vr = require('./call-visit-recipient');
+  const tierKey = tier === '72h' ? 'reminder_72h' : 'reminder_24h';
+  const eligible = tier === '72h' ? hoursFromBookingToAppt >= 72 : etDateString(apptTime) === etDateString(addETDays(now, 1));
+  if (vr.onsiteAutoTextsGateLive() && r.scheduled_service_id && eligible) {
+    const owed = await vr.contactsForVisit(r.scheduled_service_id, tierKey, { adminOnSiteOnly: true, readOnly: true, enforceRowGate: true }).catch(() => []);
+    if (owed.length > 0 && !(await runFencedAdminOnSiteReminder({ r, svcVisitId, tier, apptTime, prefs }))) return;
+  }
   const patch = tier === '72h' ? { reminder_72h_sent: true, reminder_72h_sent_at: new Date() } : { reminder_24h_sent: true, reminder_24h_sent_at: new Date() };
   const closed = await db('appointment_reminders').where({ id: r.id }).where('appointment_time', r.appointment_time).update(patch);
   if (closed === 0) logger.info(`[appt-remind] ${tier} preference-skip close skipped for ${r.scheduled_service_id} — appointment moved during scan; leaving re-armed row`);
   else { logger.info(`[appt-remind] Skipping ${tier} reminder for ${r.scheduled_service_id} — disabled by customer preference`); results.skipped++; }
 }
-
-async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly = false, eligible = true }) {
-  const visitRecipients = require('./call-visit-recipient');
-  const recipientKind = eligible && visitRecipients.onsiteAutoTextsGateLive() && scheduledServiceId ? visitRecipients.kindForNotice(kind) : null;
+async function dispatchAdminOnSiteOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly = false, stillOwnsClaim }) {
+  const vr = require('./call-visit-recipient');
+  const recipientKind = vr.onsiteAutoTextsGateLive() && scheduledServiceId ? vr.kindForNotice(kind) : null;
   if (!recipientKind) return;
   try {
-    if (await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
-    await visitRecipients.notifyVisitRecipients({
-      scheduledServiceId, kind: recipientKind, customerId, excludePhones: [], dayOnly: dayOnly === true, adminOnSiteOnly: true,
-      ...(recipientKind === 'confirmation'
-        ? { gate: async (contact) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: contact.phone }).catch(() => false)) ? 'skip' : 'send') }
-        : {}),
-    });
-  } catch (err) {
-    logger.warn(`[appt-remind] admin on-site ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`);
-  }
+    if ((stillOwnsClaim && !(await stillOwnsClaim())) || await callbackNumberHoldActiveForVisit({ scheduledServiceId })) return;
+    const gate = recipientKind === 'confirmation' ? async (c) => ((await confirmationLoggedForVisitPhone({ scheduledServiceId, phone: c.phone }).catch(() => false)) ? 'skip' : 'send') : undefined;
+    await vr.notifyVisitRecipients({ scheduledServiceId, kind: recipientKind, customerId, excludePhones: [], dayOnly: dayOnly === true, adminOnSiteOnly: true, ...(gate ? { gate } : {}) });
+  } catch (err) { logger.warn(`[appt-remind] admin on-site ${kind} for visit ${scheduledServiceId} skipped: ${err.code || err.name || 'error'}`); }
 }
 
 async function dispatchVisitOnlyLeg({ kind, customerId, scheduledServiceId, dayOnly, stillOwnsClaim, servedPhones = [] }) {
@@ -5206,7 +5200,7 @@ const AppointmentReminders = {
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!prefs.serviceReminder72h || (channel72 === 'sms' && !prefs.smsEnabled)) {
-            await handlePreferenceSkippedReminder({ r, tier: '72h', apptTime, now, prefs, hoursFromBookingToAppt, results });
+            await handlePreferenceSkippedReminder({ r, svcVisitId, tier: '72h', apptTime, now, prefs, hoursFromBookingToAppt, results });
             continue;
           }
 
@@ -5445,7 +5439,7 @@ const AppointmentReminders = {
           // customer has opted out of texts. An email/both preference still
           // sends by email even when SMS is suppressed.
           if (!reminder24hWillSend(prefs)) {
-            await handlePreferenceSkippedReminder({ r, tier: '24h', apptTime, now, prefs, hoursFromBookingToAppt: null, results });
+            await handlePreferenceSkippedReminder({ r, svcVisitId, tier: '24h', apptTime, now, prefs, hoursFromBookingToAppt: null, results });
             continue;
           }
 
