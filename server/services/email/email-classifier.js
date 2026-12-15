@@ -119,6 +119,21 @@ function shouldStageRegulatoryPending(validated, email, emailActions) {
   return !/^spam_/.test(action) && !REGULATORY_SKIP_PENDING_ACTIONS.has(action);
 }
 
+function mergePreservedDigestMeta(rawExtracted, validated) {
+  let prev = null;
+  if (rawExtracted && typeof rawExtracted === 'object') {
+    prev = rawExtracted;
+  } else if (typeof rawExtracted === 'string' && rawExtracted.trim()) {
+    try { prev = JSON.parse(rawExtracted); } catch { prev = null; }
+  }
+  if (!prev || typeof prev !== 'object') return validated;
+  return {
+    ...validated,
+    ...(prev.regulatory_digest_routed_at ? { regulatory_digest_routed_at: prev.regulatory_digest_routed_at } : {}),
+    ...(prev.regulatory_digest_reason ? { regulatory_digest_reason: prev.regulatory_digest_reason } : {}),
+  };
+}
+
 async function classifyEmail(email) {
   try {
     const result = await classifyEmailContent(email);
@@ -148,18 +163,21 @@ async function classifyEmail(email) {
     // up by syncEmails's sweepPendingRegulatoryAlerts instead of losing the alert.
     const emailActions = require('./email-actions');
     const stageRegulatoryPending = shouldStageRegulatoryPending(validated, email, emailActions);
+    const storedExtracted = JSON.stringify(mergePreservedDigestMeta(email.extracted_data, validated));
     await db('emails').where({ id: email.id }).update({
       classification: validated.category,
       classification_confidence: validated.confidence,
-      extracted_data: JSON.stringify(validated),
+      extracted_data: storedExtracted,
       ...(stageRegulatoryPending ? { auto_action: 'regulatory_alert_pending' } : {}),
       updated_at: new Date(),
     });
 
     // Execute auto-actions
-    const actionEmail = stageRegulatoryPending
-      ? { ...email, auto_action: 'regulatory_alert_pending' }
-      : email;
+    const actionEmail = {
+      ...email,
+      extracted_data: storedExtracted,
+      ...(stageRegulatoryPending ? { auto_action: 'regulatory_alert_pending' } : {}),
+    };
     await emailActions.executeAutoAction(actionEmail, validated);
 
     logger.info(`[email-classifier] ${email.id}: ${validated.category} (${validated.confidence})`);

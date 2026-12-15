@@ -33,6 +33,7 @@ const featureGates = require('../../config/feature-gates');
 // Tolerates a test that partially mocks feature-gates (reader missing = gate off).
 const emailAuthStrictLive = () => typeof featureGates.emailAuthStrictLive === 'function' && featureGates.emailAuthStrictLive();
 const { isOperationalDomain, domainFromAddress, normalizeAddress } = require('./spam-blocker');
+const { addETDaysAtWallClock } = require('../../utils/datetime-et');
 
 const QUARANTINE_LABEL = 'Quarantine';
 const LEGACY_ARCHIVED_NEWSLETTER_RE = /^newsletter_(unsubscribed|unsub_attempted|archived|processing)/;
@@ -928,7 +929,7 @@ function isMondayEastern(now = new Date()) {
  */
 async function collectWeeklyGovDigestSummary(now = new Date(), { limit = 8, force = false } = {}) {
   if (!force && !isMondayEastern(now)) return { total: 0, items: [] };
-  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 3600000);
+  const sevenDaysAgo = addETDaysAtWallClock(now, -7);
   const items = await db('emails')
     .where('auto_action', 'regulatory_digest_only')
     .whereRaw(

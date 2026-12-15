@@ -660,15 +660,14 @@ async function handleRegulatoryEmail(email, classification = {}, { database = db
   }
   const digestReason = regulatoryDigestOnlyReason(email, classification);
   if (digestReason) {
-    const existingData = parseClassificationData(email.extracted_data);
     const routedAt = now instanceof Date ? now : new Date(now);
+    const mergedExtracted = database.raw(
+      "COALESCE(extracted_data::jsonb, '{}'::jsonb) || jsonb_build_object('regulatory_digest_routed_at', COALESCE(NULLIF(extracted_data::jsonb->>'regulatory_digest_routed_at', ''), ?::text), 'regulatory_digest_reason', ?::text)",
+      [routedAt.toISOString(), digestReason],
+    );
     await database('emails').where({ id: email.id }).update({
       auto_action: REGULATORY_DIGEST_ONLY,
-      extracted_data: JSON.stringify({
-        ...existingData,
-        regulatory_digest_routed_at: routedAt.toISOString(),
-        regulatory_digest_reason: digestReason,
-      }),
+      extracted_data: mergedExtracted,
       updated_at: new Date(),
     });
     logger.info(`[email-actions] Regulatory email routed to weekly summary (${digestReason}) for email ${email.id}`);

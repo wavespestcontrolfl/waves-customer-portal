@@ -55,11 +55,14 @@ const CHAIN_METHODS = [
 ];
 
 function setupDb({ first = {}, select = {}, raw = [] } = {}) {
-  const state = { updates: [] };
+  const state = { updates: [], rawCalls: [] };
   const firstQ = Object.fromEntries(Object.entries(first).map(([k, v]) => [k, [...v]]));
   const selectQ = Object.fromEntries(Object.entries(select).map(([k, v]) => [k, [...v]]));
   const rawQ = [...raw];
-  db.raw = jest.fn(async () => ({ rows: rawQ.length ? rawQ.shift() : [] }));
+  db.raw = jest.fn((sql, bindings) => {
+    state.rawCalls.push({ sql, bindings });
+    return Object.assign(Promise.resolve({ rows: rawQ.length ? rawQ.shift() : [] }), { __rawSql: sql, __bindings: bindings });
+  });
 
   db.mockImplementation((table) => {
     const b = {};
@@ -218,6 +221,20 @@ describe('Regulatory agency allowlist vs weekly gov broadcast digest', () => {
         body_text: 'Response deadline tomorrow for account review.',
       },
       {
+        id: 'em-govdel-numeric-date',
+        from_address: 'alerts@public.govdelivery.com',
+        subject: 'Registration due 12/15',
+        body_text: 'Complete your state registration.',
+        list_unsubscribe: '<https://public.govdelivery.com/unsub>',
+      },
+      {
+        id: 'em-govdel-named-date',
+        from_address: 'alerts@public.govdelivery.com',
+        subject: 'Registration due December 15',
+        body_text: 'Complete your state registration.',
+        list_unsubscribe: '<https://public.govdelivery.com/unsub>',
+      },
+      {
         id: 'em-purchasing-award',
         from_address: 'bcc-purchasing@charlottecountyfl.gov',
         subject: 'Bid awarded to Waves Pest Control',
@@ -280,7 +297,8 @@ describe('Regulatory agency allowlist vs weekly gov broadcast digest', () => {
     await handleRegulatoryEmail(rfb, { category: 'regulatory', is_urgent: false }, { now: NOW });
     expect(triggerNotification).not.toHaveBeenCalled();
     expect(state.updates[0].patch.auto_action).toBe(REGULATORY_DIGEST_ONLY);
-    expect(JSON.parse(state.updates[0].patch.extracted_data).regulatory_digest_routed_at).toBe(NOW.toISOString());
+    expect(state.updates[0].patch.extracted_data.__rawSql).toContain('regulatory_digest_routed_at');
+    expect(state.updates[0].patch.extracted_data.__bindings[0]).toBe(NOW.toISOString());
 
     const violation = {
       id: 'em-county-viol',
