@@ -1,0 +1,119 @@
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { runStaticRatchets } = require('../../scripts/check-static-ratchets');
+
+const CLEAN_GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+
+function git(cwd, args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: CLEAN_GIT_ENV }).trim();
+}
+
+function writeRel(root, rel, content) {
+  const full = path.join(root, rel);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content, 'utf8');
+}
+
+function makeFixtureRepo() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waves-static-ratchets-'));
+  git(dir, ['init', '-b', 'main']);
+  git(dir, ['config', 'user.email', 'test@waves.invalid']);
+  git(dir, ['config', 'user.name', 'Test']);
+
+  writeRel(dir, 'scripts/compat-shim-baseline.json', JSON.stringify({ counts: {} }, null, 2));
+  writeRel(dir, 'server/tests/fixtures/admin-alert-raw-callsites.json', JSON.stringify({}, null, 2));
+  writeRel(dir, 'server/tests/fixtures/billing-rule-homes.json', JSON.stringify({}, null, 2));
+  writeRel(
+    dir,
+    'server/tests/fixtures/date-arithmetic-homes.json',
+    JSON.stringify({ 'calendar-day-mutation': { 'services/legacy-date.js': 1 } }, null, 2),
+  );
+  writeRel(
+    dir,
+    'server/tests/fixtures/credit-applied-not-owed-sites.json',
+    JSON.stringify({ 'server/services/legacy-credit.js': { max: 1, reason: 'legacy non-owed total display baseline' } }, null, 2),
+  );
+  writeRel(dir, 'server/utils/datetime-et.js', 'module.exports = { etDateString: () => "" };\n');
+  writeRel(dir, 'server/utils/staff-time-work-date.js', 'module.exports = { addStaffWorkDays: () => "" };\n');
+  writeRel(dir, 'server/utils/date-only.js', 'module.exports = { dateOnlyString: () => "" };\n');
+  writeRel(dir, 'server/services/legacy-date.js', 'function f(d) { d.setDate(d.getDate() + 1); }\n');
+  writeRel(dir, 'server/services/legacy-credit.js', 'const q = "SELECT total, credit_applied FROM invoices";\n');
+  writeRel(dir, 'server/services/clean.js', 'module.exports = { ok: true };\n');
+
+  git(dir, ['add', '.']);
+  git(dir, ['commit', '-m', 'base']);
+  const baseSha = git(dir, ['rev-parse', 'HEAD']);
+  return { dir, baseSha };
+}
+
+describe('scripts/check-static-ratchets.js', () => {
+  const dirs = [];
+  afterEach(() => {
+    while (dirs.length) fs.rmSync(dirs.pop(), { recursive: true, force: true });
+  });
+
+  test('passes on clean committed changes and ignores unstaged dirty violations', () => {
+    const { dir, baseSha } = makeFixtureRepo();
+    dirs.push(dir);
+    writeRel(dir, 'server/services/clean.js', 'module.exports = { ok: 1 };\n');
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'clean edit']);
+    const headSha = git(dir, ['rev-parse', 'HEAD']);
+
+    // Unstaged violation in working tree must not affect committed blob verdict
+    writeRel(dir, 'server/services/clean.js', 'notifyAdmin("dirty-only");\n');
+
+    const res = runStaticRatchets({ cwd: dir, base: baseSha, head: headSha });
+    expect(res.ok).toBe(true);
+    expect(res.failures).toEqual([]);
+  });
+
+  test('catches all 5 static ratchet regressions in committed files', () => {
+    const { dir, baseSha } = makeFixtureRepo();
+    dirs.push(dir);
+    writeRel(
+      dir,
+      'server/services/bad-all.js',
+      [
+        "const svc = require('./billing');",
+        "const x = typeof svc.run === 'function' ? svc.run() : null;",
+        'notifyAdmin("raw");',
+        'const row = rowObj.first_application_invoice_id;',
+        'function addDays(d, n) { return d; }',
+        "const sql = 'SELECT total - credit_applied FROM invoices';",
+      ].join('\n'),
+    );
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'regress all five']);
+    const headSha = git(dir, ['rev-parse', 'HEAD']);
+
+    const res = runStaticRatchets({ cwd: dir, base: baseSha, head: headSha });
+    expect(res.ok).toBe(false);
+    const joined = res.failures.join('\n');
+    expect(joined).toContain('[internal-compat-shim]');
+    expect(joined).toContain('[admin-alert-raw-callsite]');
+    expect(joined).toContain('[billing-rule-home:combined-invoice-coverage]');
+    expect(joined).toContain('[date-arithmetic-home:add-days-function]');
+    expect(joined).toContain('[invoice-amount-owed]');
+  });
+
+  test('flags stale date-arithmetic baseline entries when a file drops to 0 or is deleted, and missing invoice allowlist files', () => {
+    const { dir, baseSha } = makeFixtureRepo();
+    dirs.push(dir);
+    writeRel(dir, 'server/services/legacy-date.js', 'function f() { return 1; }\n');
+    fs.unlinkSync(path.join(dir, 'server/services/legacy-credit.js'));
+    git(dir, ['add', '-A']);
+    git(dir, ['commit', '-m', 'clean date and delete credit']);
+    const headSha = git(dir, ['rev-parse', 'HEAD']);
+
+    const res = runStaticRatchets({ cwd: dir, base: baseSha, head: headSha });
+    expect(res.ok).toBe(false);
+    const joined = res.failures.join('\n');
+    expect(joined).toContain('count dropped to 0');
+    expect(joined).toContain('missing file still listed');
+  });
+});

@@ -976,10 +976,11 @@ jobs:
       - name: Worktree and managed startup checks
         run: npm run test:dev-workflow
       - name: Customer app coverage floor (the tests related to the gated files)
-        # The whole vitest suite runs in the `client-unit` shards. A shard sees
-        # a third of the tests, so it cannot measure the coverage floor in
-        # client/vite.config.js; this step runs every test that imports one of
-        # the gated files and checks the floor on them.
+        # On pull_request, `client-unit` (4 shards) already runs the entire
+        # client Vitest suite. Running this 212s coverage pass on `main` pushes
+        # only keeps the floor enforced without running client tests twice on
+        # every PR (owner 2026-12-14 CI audit).
+        if: github.event_name == 'push'
         working-directory: client
         run: npm run test:coverage-floor
       - name: Customer app production build
