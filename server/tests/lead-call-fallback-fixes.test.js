@@ -13,6 +13,9 @@ const mockState = {
   whereNotCalls: [],
   capError: false,
   ringRow: null,
+  unstartedRow: null,
+  competingCall: null,
+  customerRow: { phone: '+19415550101' },
   leadText: { id: 'sms-lead-1' },
   claimed: 1,
   updates: [],
@@ -34,6 +37,9 @@ function resetState() {
     whereNotCalls: [],
     capError: false,
     ringRow: null,
+    unstartedRow: null,
+    competingCall: null,
+    customerRow: { phone: '+19415550101' },
     leadText: { id: 'sms-lead-1' },
     claimed: 1,
     updates: [],
@@ -60,6 +66,7 @@ function mockMakeQuery(table) {
     whereRaw(...args) { filters.push(args); return q; },
     orWhereRaw(...args) { filters.push(args); return q; },
     modify(fn) { fn(q); return q; },
+    forNoKeyUpdate() { return q; },
     orderBy() { return q; },
     count() { isCount = true; return q; },
     select() {
@@ -81,11 +88,14 @@ function mockMakeQuery(table) {
         if (hasReplyCall) return Promise.resolve(mockState.leadText);
         return Promise.resolve(mockState.recentConversation);
       }
+      if (table === 'customers') return Promise.resolve(mockState.customerRow);
       if (table === 'lead_callback_requests') return Promise.resolve(mockState.textCallbackReq);
       if (table === 'call_log') {
         const bySid = filters.some(([a]) => a && typeof a === 'object' && a.twilio_call_sid);
         if (bySid) return Promise.resolve(mockState.ringRow);
-        return Promise.resolve(null);
+        const byId = filters.some(([a]) => a && typeof a === 'object' && a.id);
+        if (byId) return Promise.resolve(mockState.unstartedRow);
+        return Promise.resolve(mockState.competingCall);
       }
       if (table === 'leads') return Promise.resolve({ id: 'lead-1' });
       return Promise.resolve(null);
@@ -383,8 +393,55 @@ describe('PR B2: Virginia-first CALL routing and missed-CALL fallback SMS (GATE_
     };
     expect(await _test.handleMissedStage(virginiaRow, WEEKDAY_10AM_ET)).toBe(false);
     expect(mockBridge).not.toHaveBeenCalled();
-    expect(mockState.updates.some((u) => u.table === 'call_log' && String(u.payload.metadata?.__raw || '').includes('text_superseded_at'))).toBe(true);
+    expect(mockState.updates.some((u) => u.table === 'call_log' && String(u.payload.metadata?.__raw || '').includes('jsonb_build_object') && u.payload.metadata.bindings?.[0] === 'text_superseded_at')).toBe(true);
     mockState.textCallbackReq = null;
+
+    // Competing outbound call during Virginia ring cancels Adam cascade under phone lock.
+    mockState.updates.length = 0;
+    mockState.competingCall = { id: 'call-staff-manual-1' };
+    expect(await _test.handleMissedStage(virginiaRow, WEEKDAY_10AM_ET)).toBe(false);
+    expect(mockBridge).not.toHaveBeenCalled();
+    expect(mockState.updates.some((u) => u.table === 'call_log' && u.payload.metadata?.bindings?.[0] === 'competing_call_superseded_at')).toBe(true);
+    mockState.competingCall = null;
+
+    // Subsequent TEXT preference during Adam ring suppresses missed-call alert AND fallback SMS.
+    mockState.textCallbackReq = { id: 'req-text-adam' };
+    mockNotifyAdmin.mockClear();
+    mockSendCustomerMessage.mockClear();
+    const adamRow = {
+      id: 'call-leg-2',
+      customer_id: 'cust-1',
+      to_phone: PHONE,
+      from_phone: '+19415550111',
+      bridged_at: null,
+      metadata: {
+        fallbackEligible: true,
+        ringStage: 'adam_fallback',
+        parentRingCallLogId: 'call-leg-1',
+        ringStartedAt: WEEKDAY_10AM_ET.toISOString(),
+        leadFirstName: 'Sam',
+        leadId: 'lead-1',
+      },
+    };
+    expect(await _test.handleMissedStage(adamRow, WEEKDAY_10AM_ET)).toBe(false);
+    expect(mockNotifyAdmin).not.toHaveBeenCalled();
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    mockState.textCallbackReq = null;
+
+    // Deleted or phone-changed customer blocks fallback SMS inside withSmsConsentLock.
+    mockState.customerRow = { phone: '+19415559999' };
+    expect(await _test.sendMissedCallFallbackSms(row, meta, 'call-leg-1', WEEKDAY_10AM_ET))
+      .toEqual({ sent: false, skipped: 'LEAD_SUBJECT_CHANGED' });
+    mockState.customerRow = { phone: PHONE };
+
+    // Late Twilio SID adoption between read and conditional update aborts unstarted-ring recovery.
+    mockState.unstartedRow = virginiaRow;
+    mockState.claimed = 0;
+    mockBridge.mockClear();
+    expect(await _test.settleUnstartedRing('call-leg-1')).toBe(false);
+    expect(mockBridge).not.toHaveBeenCalled();
+    mockState.unstartedRow = null;
+    mockState.claimed = 1;
 
     // Live wall clock past 8 PM ET inside withSmsHandoff blocks even if precheck passed at 7:59:55 PM ET.
     jest.useFakeTimers();

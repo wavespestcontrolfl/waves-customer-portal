@@ -175,6 +175,18 @@ async function leadTextBlocker({ customer, digits, now }, conn = db) {
   return leadText ? null : 'no_lead_text';
 }
 
+async function hasCompetingOutboundCall(digits, now, conn, { excludeCallLogId = null } = {}) {
+  const q = conn('call_log')
+    .where({ direction: 'outbound' })
+    .where('created_at', '>=', new Date(now.getTime() - RECENT_CALL_WINDOW_MS))
+    .where(function toThisPhone() {
+      this.whereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
+        .orWhereRaw("RIGHT(regexp_replace(COALESCE(metadata->>'leadPhone', ''), '[^0-9]', '', 'g'), 10) = ?", [digits]);
+    });
+  if (excludeCallLogId) q.whereNot({ id: excludeCallLogId });
+  return !!(await q.first('id'));
+}
+
 async function ringBlocker({ customer, digits, now }, conn) {
   const leadBlocker = await leadTextBlocker({ customer, digits, now }, conn);
   if (leadBlocker) return leadBlocker;
@@ -186,15 +198,7 @@ async function ringBlocker({ customer, digits, now }, conn) {
     .first('id');
   if (priorRing) return 'rang_today';
 
-  const recentCall = await conn('call_log')
-    .where({ direction: 'outbound' })
-    .where('created_at', '>=', new Date(now.getTime() - RECENT_CALL_WINDOW_MS))
-    .where(function toThisPhone() {
-      this.whereRaw("RIGHT(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
-        .orWhereRaw("RIGHT(regexp_replace(COALESCE(metadata->>'leadPhone', ''), '[^0-9]', '', 'g'), 10) = ?", [digits]);
-    })
-    .first('id');
-  if (recentCall) return 'call_in_progress';
+  if (await hasCompetingOutboundCall(digits, now, conn)) return 'call_in_progress';
 
   return null;
 }
@@ -396,6 +400,11 @@ async function dispatchFallbackSms({ row, meta, rootRowId, phone, body, now, clo
       if (!inRingHours(dispatchNow)) {
         return { ok: false, code: 'AFTER_HOURS', reason: 'Missed-call fallback send window closed (8 PM ET)' };
       }
+      if (row.customer_id) {
+        const { recipientStillCurrent } = require('./lead-auto-reply');
+        const current = await recipientStillCurrent(row.customer_id, digits, trx);
+        if (!current.ok) return current;
+      }
       const veto = await verbalCallVetoBlocker(phone, trx);
       if (veto) return { ok: false, code: veto.toUpperCase(), reason: 'Lead verbally opted out on a prior call' };
       const blocked = await fallbackSmsBlocker(digits, ringStartedAt, dispatchNow, trx, {
@@ -574,8 +583,23 @@ async function leadChoseTextSince(digits, ringStartedAt, conn = db) {
   return (Array.isArray(inboundRows) ? inboundRows : []).some((r) => parseCallTextReply(r?.message_body) === 'text');
 }
 
+async function stampSupersededRow(rowId, key, now, conn = db) {
+  await conn('call_log')
+    .where({ id: rowId })
+    .whereNull('bridged_at')
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'virginia_fallback_at')")
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'missed_bell_at')")
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'text_superseded_at')")
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'competing_call_superseded_at')")
+    .update({
+      metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(?::text, ?::text)", [key, now.toISOString()]),
+      updated_at: now,
+    });
+}
+
 // Atomically claim the Virginia cascade AND insert Adam's child call_log row
-// in ONE transaction so a restart between writes can never strand the callback.
+// in ONE transaction under the phone advisory lock so a competing call, TEXT
+// preference switch, or restart between writes can never duplicate or strand.
 async function claimAndInsertAdamFallback(row, meta, now) {
   const { homeLineCallerId } = require('./home-line');
   const { insertBridgeRow } = require('./call-bridge');
@@ -584,18 +608,14 @@ async function claimAndInsertAdamFallback(row, meta, now) {
   const leg2Meta = buildAdamFallbackMeta(row.id, meta);
   const digits = phoneDigits(row.to_phone || meta.leadPhone);
   return db.transaction(async (trx) => {
-    const choseText = await leadChoseTextSince(digits, meta.ringStartedAt || row.created_at, trx);
-    if (choseText) {
-      await trx('call_log')
-        .where({ id: row.id })
-        .whereNull('bridged_at')
-        .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'virginia_fallback_at')")
-        .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'text_superseded_at')")
-        .update({
-          metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('text_superseded_at', ?::text)", [now.toISOString()]),
-          updated_at: now,
-        });
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`${SOURCE}:${digits}`]);
+    if (await leadChoseTextSince(digits, meta.ringStartedAt || row.created_at, trx)) {
+      await stampSupersededRow(row.id, 'text_superseded_at', now, trx);
       return { supersededByText: true };
+    }
+    if (await hasCompetingOutboundCall(digits, now, trx, { excludeCallLogId: row.id })) {
+      await stampSupersededRow(row.id, 'competing_call_superseded_at', now, trx);
+      return { supersededByCall: true };
     }
     const claimed = await trx('call_log')
       .where({ id: row.id })
@@ -603,6 +623,7 @@ async function claimAndInsertAdamFallback(row, meta, now) {
       .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'virginia_fallback_at')")
       .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'missed_bell_at')")
       .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'text_superseded_at')")
+      .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'competing_call_superseded_at')")
       .update({
         metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('virginia_fallback_at', ?::text)", [now.toISOString()]),
         updated_at: now,
@@ -623,7 +644,7 @@ async function placeAdamFallbackRing(row, meta, now) {
     logger.error(`[lead-call-reply-ring] adam fallback trx failed for ${row.id} (${errTag(err)})`);
     return settleMissedRow(row, now);
   }
-  if (!cascade || cascade.supersededByText) return false;
+  if (!cascade || cascade.supersededByText || cascade.supersededByCall) return false;
   const firstName = meta.leadFirstName || 'The lead';
   try {
     await placeBridgeCall({
@@ -652,8 +673,8 @@ async function handleMissedStage(row, now = null) {
   const effectiveNow = now || new Date();
   const meta = parseMeta(row.metadata);
   // A Virginia row that already delegated to Adam (or was superseded by a TEXT
-  // reply) is permanently settled, even if revisited later after 8 PM or gate off.
-  if (meta.virginia_fallback_at || meta.text_superseded_at) return false;
+  // reply or competing outbound call) is permanently settled.
+  if (meta.virginia_fallback_at || meta.text_superseded_at || meta.competing_call_superseded_at) return false;
   if (isLeadCallFallbackLive() && meta.fallbackEligible === true && meta.ringStage === 'virginia' && meta.fallbackPhone && inRingHours(effectiveNow)) {
     return placeAdamFallbackRing(row, meta, effectiveNow);
   }
@@ -674,18 +695,24 @@ async function noteRingEnded({ callSid, callStatus }) {
 
 async function settleMissedRow(row, now = null) {
   const claimNow = now || new Date();
+  const meta = parseMeta(row.metadata);
+  const fallbackOn = isLeadCallFallbackLive() && meta.fallbackEligible === true;
+  if (fallbackOn && await leadChoseTextSince(phoneDigits(row.to_phone || meta.leadPhone), meta.ringStartedAt || row.created_at).catch(() => false)) {
+    await stampSupersededRow(row.id, 'text_superseded_at', claimNow);
+    return false;
+  }
   const claimed = await db('call_log')
     .where({ id: row.id })
     .whereNull('bridged_at')
     .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'missed_bell_at')")
     .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'virginia_fallback_at')")
     .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'text_superseded_at')")
+    .whereRaw("NOT jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'competing_call_superseded_at')")
     .update({
       metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('missed_bell_at', ?::text)", [claimNow.toISOString()]),
       updated_at: claimNow,
     });
   if (!claimed) return false;
-  const meta = parseMeta(row.metadata);
   const rootRowId = meta.parentRingCallLogId || row.id;
   const settled = await raiseMissedBell({
     customerId: row.customer_id,
@@ -700,7 +727,7 @@ async function settleMissedRow(row, now = null) {
       .update({ metadata: db.raw("COALESCE(metadata, '{}'::jsonb) - 'missed_bell_at'"), updated_at: new Date() })
       .catch((err) => logger.warn(`[lead-call-reply-ring] missed claim release failed for ${row.id} (${errTag(err)})`));
   }
-  if (isLeadCallFallbackLive() && meta.fallbackEligible === true) {
+  if (fallbackOn) {
     // Capture a fresh post-bell timestamp and re-read live wall clock at provider
     // dispatch (raiseMissedBell can retry for 12s) when no test clock was injected.
     await sendMissedCallFallbackSms(row, meta, rootRowId, now);
@@ -714,9 +741,14 @@ async function settleUnstartedRing(callLogId) {
     .whereNull('twilio_call_sid')
     .first('id', 'customer_id', 'to_phone', 'from_phone', 'bridged_at', 'created_at', 'metadata');
   if (!row || row.bridged_at) return false;
-  await db('call_log').where({ id: row.id }).whereNull('twilio_call_sid')
-    .whereNotIn('status', [...TERMINAL_CALL_STATUSES])
+  // Atomically verify the row is still SID-less and unbridged when claiming
+  // recovery (including retries of a previously failed row whose bell failed).
+  const claimed = await db('call_log')
+    .where({ id: row.id })
+    .whereNull('twilio_call_sid')
+    .whereNull('bridged_at')
     .update({ status: 'failed', updated_at: new Date() });
+  if (!claimed) return false;
   return handleMissedStage(row);
 }
 
