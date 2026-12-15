@@ -10647,7 +10647,9 @@ screen bounded by the shared daily cap (`JOB_SCREEN_CAP`, 200/day default,
 leaving applications saved unscored when exceeded) that is assist-only
 (it never changes status or any applicant-facing outcome — every decision
 is the owner's, which also keeps us clear of automated-employment-decision
-law), an owner bell/push, and — as of the recruiting-comms lane,
+law; `PROMPT_VERSION 6` applies deterministic driver's-license score caps
+`no_fl_license` <= 35 / `driving_issues` <= 65 and admin-only triage flags
+without altering the public `200 {success:true}` contract), an owner bell/push, and — as of the recruiting-comms lane,
 `GATE_RECRUITING_COMMS` — the applicant's own submit confirmation: an
 email whenever one is on file, plus SMS only when `sms_consent` was
 checked on the form. While that gate is dark the confirmation is skipped

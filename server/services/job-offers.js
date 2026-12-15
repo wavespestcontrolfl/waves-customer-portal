@@ -100,7 +100,9 @@ const ymdOf = (value) => dateOnlyString(value);
 // ------------------------------------------------------------- validation
 
 const CONTROL_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
-const FORBIDDEN_COPY = /background check|drug test|drug screen/i;
+// Owner ruling 2026-12-15: pre-hire Florida background screening is permitted
+// (reversing Nov 9 driving-and-license-only); drug testing stays OFF.
+const FORBIDDEN_COPY = /drug test|drug screen/i;
 const cleanText = (value) => String(value).replace(CONTROL_CHARS, '').replace(/\s+/g, ' ').trim();
 
 function parseRate(value) {

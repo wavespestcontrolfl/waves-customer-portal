@@ -616,3 +616,98 @@ describe('inviteDelivered', () => {
     }
   });
 });
+
+describe('RecruitingPage — triage flags and untouched banner', () => {
+  it('renders untouched >3d banner, triage badges, and capped score note', async () => {
+    const detail = detailFixture({
+      contact_snapshot: { name: 'Alex Sample', phone: '9415550199', email: 'alex@example.com', city: 'Miami' },
+      ai_score: 65,
+      ai_recommendation: 'possible',
+      ai_screen: { score: 65, raw_score: 88, score_cap: 65, recommendation: 'possible', summary: 'Experienced tech.' },
+      triage_flags: [
+        { code: 'driving_issues', label: 'Driving issues disclosed', severity: 'warn' },
+        { code: 'outside_swfl', label: 'Outside SWFL (Miami)', severity: 'warn' },
+      ],
+    });
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      if (url.includes('/admin/careers?status=')) {
+        return Promise.resolve(apiResponse({
+          applications: [{
+            id: 'app-1',
+            role: 'technician',
+            status: 'new',
+            contact_snapshot: detail.contact_snapshot,
+            ai_score: 65,
+            ai_recommendation: 'possible',
+            triage_flags: detail.triage_flags,
+            created_at: '2026-11-30T12:00:00Z',
+          }],
+          counts: { new: 1 },
+          untouched_over_3d: 4,
+        }));
+      }
+      if (url.endsWith('/admin/careers/app-1')) return Promise.resolve(apiResponse({ application: detail }));
+      return Promise.resolve(apiResponse({}));
+    }));
+
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    expect(await screen.findByText('4 new applications untouched over 3 days')).toBeInTheDocument();
+    expect(screen.getByText('Driving issues disclosed')).toBeInTheDocument();
+    expect(screen.getByText('Outside SWFL (Miami)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Alex Sample'));
+    expect(await screen.findByText('Capped from 88')).toBeInTheDocument();
+  });
+
+  it('clears active search when clicking View New from another tab or filtered New queue', async () => {
+    const fetchMock = vi.fn((url) => {
+      if (url.includes('/admin/careers?status=')) {
+        const hasQ = url.includes('q=nobody');
+        return Promise.resolve(apiResponse({
+          applications: hasQ ? [] : [{
+            id: 'app-1',
+            role: 'technician',
+            status: 'new',
+            contact_snapshot: { name: 'Alex Sample', phone: '9415550199', email: 'alex@example.com' },
+            ai_score: 88,
+            ai_recommendation: 'strong_fit',
+            triage_flags: [],
+            created_at: '2026-11-30T12:00:00Z',
+          }],
+          counts: { new: 2, reviewed: 1 },
+          untouched_over_3d: 2,
+        }));
+      }
+      return Promise.resolve(apiResponse({}));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    expect(await screen.findByText('2 new applications untouched over 3 days')).toBeInTheDocument();
+
+    // Switch to Reviewed and apply a search query that matches nothing.
+    fireEvent.click(screen.getByRole('tab', { name: /Reviewed/ }));
+    const searchBox = screen.getByLabelText('Search applicants');
+    fireEvent.change(searchBox, { target: { value: 'nobody' } });
+    fireEvent.submit(searchBox.closest('form'));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([u]) => u.includes('status=reviewed') && u.includes('q=nobody'))).toBe(true);
+    });
+
+    // Clicking View New returns to New AND clears the search filter so untouched apps appear.
+    fireEvent.click(screen.getByRole('button', { name: 'View New' }));
+    expect(await screen.findByText('Alex Sample')).toBeInTheDocument();
+    expect(searchBox).toHaveValue('');
+    const lastListUrl = [...fetchMock.mock.calls].reverse().find(([u]) => u.includes('/admin/careers?'))[0];
+    expect(lastListUrl).toContain('status=new');
+    expect(lastListUrl).not.toContain('q=');
+
+    // On the New tab itself, an active search still exposes View New so the banner stays reachable.
+    fireEvent.change(searchBox, { target: { value: 'nobody' } });
+    fireEvent.submit(searchBox.closest('form'));
+    expect(await screen.findByRole('button', { name: 'View New' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View New' }));
+    expect(await screen.findByText('Alex Sample')).toBeInTheDocument();
+    expect(searchBox).toHaveValue('');
+  });
+});

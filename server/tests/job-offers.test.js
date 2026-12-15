@@ -94,12 +94,13 @@ describe('validateOffer', () => {
     expect(fields({ stepRate: 25, stepEffectiveOn: '2026-12-14' })).toContain('stepEffectiveOn'); // not after the start
   });
 
-  test('the title and hours line are required, bounded and never mention a check or a test', () => {
+  test('the title and hours line are required, bounded and never mention drug testing while allowing background screening', () => {
     expect(fields({ jobTitle: '  ' })).toContain('jobTitle');
     expect(fields({ jobTitle: 'x'.repeat(101) })).toContain('jobTitle');
     expect(fields({ hoursLine: 'x'.repeat(301) })).toContain('hoursLine');
     expect(fields({ hoursLine: '40 hours, after a drug test' })).toContain('hoursLine');
-    expect(fields({ jobTitle: 'Technician, background check required' })).toContain('jobTitle');
+    expect(fields({ hoursLine: '40 hours, after a drug screen' })).toContain('hoursLine');
+    expect(fields({ jobTitle: 'Technician, background check cleared' })).not.toContain('jobTitle');
     expect(run({ jobTitle: ' Pest   Control\u0007 Technician ' }).value.jobTitle).toBe('Pest Control Technician');
   });
 });
