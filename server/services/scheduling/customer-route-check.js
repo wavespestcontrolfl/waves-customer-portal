@@ -168,7 +168,7 @@ function contextLoader({ arrivalRoute, conn, target, now }) {
     const key = `${date}|${technicianId}`;
     if (!cache.has(key)) {
       const loading = arrivalRoute.loadArrivalRouteContext({
-        conn, date, technicianId, now,
+        conn, date, technicianId, now, cacheLocation: true,
         ...(target.prospective ? { prospective: target.prospective } : { serviceId: target.serviceId }),
         excludeServiceIds: target.excludeServiceIds || [],
         ...(target.excludeEstimateId ? { excludeEstimateId: target.excludeEstimateId } : {}),

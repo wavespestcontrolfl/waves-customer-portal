@@ -2471,23 +2471,25 @@ function estimateRouteCheckTarget(coords, durationMinutes, estimateId, servicePr
     excludeEstimateId: estimateId,
   };
 }
-async function certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile }) {
+async function certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs }) {
   if (!Array.isArray(pool) || !pool.some(slotNeedsArrivalGrace)) return pool;
   const routeCheck = require('./scheduling/customer-route-check');
   const checked = await routeCheck.filterOfferedSlots({
     surface: 'estimate_grace', mode: 'shadow', slots: pool.filter(slotNeedsArrivalGrace), durationMinutes, today: new Date(), floor: false,
+    ...(budgetMs != null ? { budgetMs } : {}),
     target: estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile),
   });
   const certified = new Set(Array.isArray(checked.slots) ? checked.slots : []);
   return pool.filter((s) => !slotNeedsArrivalGrace(s) || certified.has(s));
 }
-async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mode, serviceProfile = null }) {
+async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mode, serviceProfile = null, budgetMs }) {
   try {
     if (!pool.length) return pool;
-    if (mode === 'off') return await certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile });
+    if (mode === 'off') return await certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs });
     const routeCheck = require('./scheduling/customer-route-check');
     const checked = await routeCheck.filterOfferedSlots({
       surface: 'estimate', mode, slots: pool, durationMinutes, today: new Date(),
+      ...(budgetMs != null ? { budgetMs } : {}),
       target: estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile),
     });
     return Array.isArray(checked.slots) ? checked.slots : dropUncertifiedGraced(pool);
@@ -2497,11 +2499,14 @@ async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mod
   }
 }
 async function routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible, funnel, checkOpts }) {
+  const deadline = Date.now() + (checkOpts?.budgetMs || 1500);
   let currentFunneled = funneledEligible;
   let currentFunnel = funnel;
   let routeChecked = await routeCheckedPool(currentFunneled, checkOpts);
   const excluded = new Set();
   while (currentFunnel && routeChecked.length === 0 && currentFunneled.length > 0 && excluded.size < allBookable.length) {
+    const remainingBudgetMs = deadline - Date.now();
+    if (remainingBudgetMs <= 0) break;
     currentFunneled.forEach((s) => excluded.add(s));
     const remaining = allBookable.filter((s) => !excluded.has(s));
     if (!remaining.length) break;
@@ -2509,7 +2514,7 @@ async function routeCheckWithFunnelFallback({ allBookable, funnelDays, preferred
     if (!next.slots.length) break;
     currentFunneled = next.slots;
     currentFunnel = next.funnel;
-    routeChecked = await routeCheckedPool(currentFunneled, checkOpts);
+    routeChecked = await routeCheckedPool(currentFunneled, { ...checkOpts, budgetMs: remainingBudgetMs });
   }
   return { routeChecked, funneledEligible: currentFunneled, funnel: currentFunnel };
 }

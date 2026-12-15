@@ -1860,21 +1860,22 @@ function resolveRouteCheckOpts(surface, noCustomerReads, confirmArgs) {
   return { stripUncertified: Boolean(eff) || Boolean(noCustomerReads), confirmTarget: !eff && !noCustomerReads ? confirmArgs : null };
 }
 
-async function applyRouteCheckWithFunnelFallback({
-  routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, surface, noCustomerReads, confirmArgs, routeCheckOpts,
-}) {
+async function applyRouteCheckWithFunnelFallback({ routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, surface, noCustomerReads, confirmArgs, routeCheckOpts }) {
   const opts = routeCheckOpts || resolveRouteCheckOpts(surface, noCustomerReads, confirmArgs);
+  const deadline = Date.now() + (routeCheck?.budgetMs || 1500);
   let effectiveFunneled = funneledCandidates;
   let routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, opts);
   const excluded = new Set();
   while (offerFunnel && routeCandidates.length === 0 && effectiveFunneled.length > 0 && excluded.size < stampedCandidates.length) {
+    const remainingBudgetMs = deadline - Date.now();
+    if (remainingBudgetMs <= 0) break;
     effectiveFunneled.forEach((c) => excluded.add(c));
     const remaining = stampedCandidates.filter((c) => !excluded.has(c));
     if (!remaining.length) break;
     const nextPool = await funnelOfferPool(remaining, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
     if (!nextPool.length) break;
     effectiveFunneled = nextPool;
-    routeCandidates = await applyRouteCheck(routeCheck, effectiveFunneled, opts);
+    routeCandidates = await applyRouteCheck(routeCheck ? { ...routeCheck, budgetMs: remainingBudgetMs } : routeCheck, effectiveFunneled, opts);
   }
   return { routeCandidates, effectiveFunneled };
 }

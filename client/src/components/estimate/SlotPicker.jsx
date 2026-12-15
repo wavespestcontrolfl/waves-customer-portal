@@ -262,13 +262,23 @@ function filterExcludedPayload(payload, excludedSet) {
   if (rawPrimary === payload.primary && rawExpander === payload.expander && calendarSlots === payload.calendarSlots) return payload;
   const { primary, expander } = promoteExpanderIfEmptied(rawPrimary, rawExpander);
   const remaining = calendarSlots?.length ? calendarSlots : [...(primary || []), ...(expander || [])];
-  return { ...payload, primary, expander, calendarSlots, metadata: reconcileFirstDayMetadata(payload.metadata, remaining) };
+  return {
+    ...payload, primary, expander, calendarSlots,
+    ...(payload.summary ? { summary: null } : {}),
+    metadata: reconcileFirstDayMetadata(payload.metadata, remaining),
+  };
 }
 
 function excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass }) {
   const set = new Set(excludedSlotKeys || []);
   const isSlotUnavailable = (slot) => (glass && glassSlotIsStale(slot)) || set.has(slotBaseKey(slot));
-  return { activeData: filterExcludedPayload(data, set), activeSearchData: filterExcludedPayload(searchData, set), activePickedData: filterExcludedPayload(pickedData, set), isSlotUnavailable };
+  return {
+    activeData: filterExcludedPayload(data, set),
+    activeSearchData: filterExcludedPayload(searchData, set),
+    activePickedData: filterExcludedPayload(pickedData, set),
+    filterSearchBody: (body) => filterExcludedPayload(body, set),
+    isSlotUnavailable,
+  };
 }
 
 export default function SlotPicker({
@@ -345,7 +355,7 @@ export default function SlotPicker({
     return () => clearInterval(id);
   }, [glass]);
 
-  const { activeData, activeSearchData, activePickedData, isSlotUnavailable } = excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass });
+  const { activeData, activeSearchData, activePickedData, filterSearchBody, isSlotUnavailable } = excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass });
 
   // Report the first open slot's date up to the page (hero {date} token).
   // A loaded response with NO slots reports null so the page drops a stale
@@ -580,7 +590,7 @@ export default function SlotPicker({
     setPickedDay(null);
     selectSlot(null);
     setSearchData(body);
-    return { summary: body.summary };
+    return { summary: filterSearchBody(body).summary };
   };
 
   const clearFinder = () => {

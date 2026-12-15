@@ -296,4 +296,22 @@ describe('confirmation rebuild preservation & alternate-tech fallback', () => {
     expect(out.routeChecked).toEqual([day3Strict]);
     expect(out.funnel?.seedDate).toBe(d3);
   });
+
+  test('GUARD: filterOfferedSlots always passes cacheLocation: true so serviceId route checks never call paid geocoding', async () => {
+    const { filterOfferedSlots } = require('../services/scheduling/customer-route-check');
+    arrivalRoute.loadArrivalRouteContext.mockClear();
+    await filterOfferedSlots({
+      surface: 'reschedule',
+      mode: 'on',
+      slots: [mkSlot(SOON, '13:00', 'tech-1', true)],
+      target: { serviceId: 'svc-unpinned-1', excludeServiceIds: ['svc-unpinned-1'] },
+      durationMinutes: 60,
+      today: TODAY,
+      conn: {},
+    });
+    expect(arrivalRoute.loadArrivalRouteContext).toHaveBeenCalledWith(expect.objectContaining({
+      serviceId: 'svc-unpinned-1',
+      cacheLocation: true,
+    }));
+  });
 });
