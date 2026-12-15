@@ -87,6 +87,7 @@ async function proofreadMove({ move, record }, { route, llm = require('../../llm
       jsonSchema: VERDICT_SCHEMA,
       maxTokens: MAX_TOKENS,
       timeoutMs: TIMEOUT_MS,
+      cacheTtl: '1h',
       laneId: 'auto_dispatch_proofreader', // a literal: llm-call-ledger-coverage.test.js reads it here
       promptVersion: PROMPT_VERSION,
     });
