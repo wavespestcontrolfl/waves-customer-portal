@@ -63,6 +63,7 @@ const RESOLUTION_WINDOW_HOURS = 48;
 const MAX_RESOLUTION_FOLLOWUPS = 3;
 const STALL_REPLY_MAX_CHARS = 180;
 const STALL_REPLY_RE = /\b(checking (?:on (?:it|that|this)|with (?:the |my |our )?(?:tech|office|team|billing|him|her))|let me check|i(?:'ll| will) check|looking into (?:it|that|this)|look into (?:it|that|this)|check with (?:the |my |our )?(?:tech|office|team|billing|him|her)|get(?:ting)? back to you|take a look|one moment|bear with me|still checking|still looking)\b/i;
+const SUBSTANTIVE_ANSWER_RE = /\b(confirmed|scheduled|booked|rescheduled|all set|paid|refunded|credited|updated|canceled|cancelled|on the way|en route|arriving|between \d|\d{1,2}\s*(?:am|pm))\b|\$\d/i;
 const COULD_SEND_VALUES = ['yes', 'yes_with_edit', 'no'];
 const V2_QUESTION = `First answer the owner's question, could_send_instead: could the person who sent the HUMAN REPLY have sent the AI DRAFT instead of their own reply, with no harm and no extra work? "yes" = fine as-is; "yes_with_edit" = right idea, needs a small wording fix; "no" = it would mislead, stall, promise something nobody will do, or miss what the customer needed.
 
@@ -223,6 +224,32 @@ function bankExemption(lines, start) {
   };
 }
 
+const FOLLOWUP_SEPARATOR = '\n\n[Follow-up] ';
+
+function parseCanonicalHumanThread(humanReply, followUpReplies) {
+  const explicit = Array.isArray(followUpReplies)
+    ? followUpReplies.map((r) => String(r?.message_body ?? r ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean)
+    : [];
+  const raw = String(humanReply || '');
+  if (explicit.length || !raw.includes(FOLLOWUP_SEPARATOR)) {
+    return { initialReply: raw, followUps: explicit };
+  }
+  const [first, ...rest] = raw.split(FOLLOWUP_SEPARATOR);
+  return {
+    initialReply: first,
+    followUps: rest.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean),
+  };
+}
+
+function buildFollowUpSection(followUps) {
+  if (!followUps.length) return '';
+  const hasResolution = followUps.some((body) => !isStallReply(body));
+  const heading = hasResolution
+    ? 'STAFF FOLLOW-UP RESOLUTION (sent later in the thread after the initial stall — grade whether the AI DRAFT resolved what staff ultimately had to send):'
+    : 'STAFF FOLLOW-UP MESSAGES (unresolved — staff sent additional check-in stalls without a final answer yet):';
+  return `\n${heading}\n${followUps.map((body, idx) => `${idx + 1}. "${body}"`).join('\n')}`;
+}
+
 function buildJudgePrompt({ inboundMessage, draftReply, humanReply, followUpReplies = [], intent, contextSummary, factsBlock }) {
   // Grade grounding against what the drafter actually SAW (facts_block,
   // v8+) whenever it was persisted; the one-line summary is the legacy
@@ -234,12 +261,8 @@ function buildJudgePrompt({ inboundMessage, draftReply, humanReply, followUpRepl
 ${sanitizeFactsForJudge(factsBlock)}
 FACTS>>>`
     : `CUSTOMER CONTEXT: ${contextSummary || '(none)'}`;
-  const cleanFollowUps = Array.isArray(followUpReplies)
-    ? followUpReplies.map((r) => String(r?.message_body ?? r ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean)
-    : [];
-  const followUpSection = cleanFollowUps.length
-    ? `\nSTAFF FOLLOW-UP RESOLUTION (sent later in the thread after the initial stall — grade whether the AI DRAFT resolved what staff ultimately had to send):\n${cleanFollowUps.map((body, idx) => `${idx + 1}. "${body}"`).join('\n')}`
-    : '';
+  const { initialReply, followUps } = parseCanonicalHumanThread(humanReply, followUpReplies);
+  const followUpSection = buildFollowUpSection(followUps);
   return `You are grading an AI-drafted SMS reply for Waves Pest Control against the reply a human teammate actually sent. The AI draft was never sent — this is an internal evaluation.
 
 ${judgeHouseVoice()}
@@ -251,7 +274,7 @@ CUSTOMER'S MESSAGE: "${inboundMessage}"
 
 AI DRAFT: "${draftReply}"
 
-HUMAN REPLY (actually sent): "${humanReply}"${followUpSection}
+HUMAN REPLY (actually sent): "${initialReply}"${followUpSection}
 
 ${V2_QUESTION}Score the AI DRAFT (the human reply is the reference, not the thing being graded):
 - voice: 0-10 — how well the draft matches the house voice rules above
@@ -359,6 +382,7 @@ function pairDraftWithHumanReply(
 function isStallReply(text) {
   const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
   if (!cleaned || cleaned.length > STALL_REPLY_MAX_CHARS) return false;
+  if (SUBSTANTIVE_ANSWER_RE.test(cleaned)) return false;
   return STALL_REPLY_RE.test(cleaned);
 }
 

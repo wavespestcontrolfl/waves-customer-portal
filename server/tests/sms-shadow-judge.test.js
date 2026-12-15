@@ -404,9 +404,9 @@ describe('shadow judge v2 — judgeOne', () => {
     expect(abstained.verdict).toBe('draft_abstained');
     expect(abstained.human_reply_text).toContain('[Follow-up] Actual billing resolution after phone switch.');
 
-    // Live prompt keeps follow-up detail past 600 chars so live grading matches sealed replay
+    // Live prompt keeps follow-up detail past 600 chars and matches sealed replay prompt bit-for-bit
     const longTail = `${'Detail '.repeat(95)}UNIQUE_TAIL_ANSWER_941`;
-    const prompt = buildJudgePrompt({
+    const livePrompt = buildJudgePrompt({
       inboundMessage: 'Why did my card fail?',
       draftReply: 'Try your pay link.',
       humanReply: 'Checking on it now.',
@@ -414,6 +414,27 @@ describe('shadow judge v2 — judgeOne', () => {
       intent: 'GENERAL',
       contextSummary: 'Synthetic Customer',
     });
-    expect(prompt).toContain('UNIQUE_TAIL_ANSWER_941');
+    const replayPrompt = buildJudgePrompt({
+      inboundMessage: 'Why did my card fail?',
+      draftReply: 'Try your pay link.',
+      humanReply: `Checking on it now.\n\n[Follow-up] ${longTail}`,
+      intent: 'GENERAL',
+      contextSummary: 'Synthetic Customer',
+    });
+    expect(livePrompt).toContain('UNIQUE_TAIL_ANSWER_941');
+    expect(replayPrompt).toBe(livePrompt);
+
+    // Mixed confirmation + stall wording is substantive (not a pure stall), and all-stall threads are labeled unresolved
+    expect(isStallReply('Your appointment is confirmed for Friday. The tech will take a look.')).toBe(false);
+    const unresolvedPrompt = buildJudgePrompt({
+      inboundMessage: 'Any update?',
+      draftReply: 'Checking.',
+      humanReply: 'Checking on it now.',
+      followUpReplies: [{ message_body: 'Still checking with billing.' }],
+      intent: 'GENERAL',
+      contextSummary: 'Synthetic Customer',
+    });
+    expect(unresolvedPrompt).toContain('STAFF FOLLOW-UP MESSAGES (unresolved');
+    expect(unresolvedPrompt).not.toContain('STAFF FOLLOW-UP RESOLUTION');
   });
 });
