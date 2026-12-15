@@ -177,6 +177,21 @@ async function loadSharedCustomerEmails(conn, sharedLeads, earliest) {
   return out;
 }
 
+function indexSharedContacts(calls, texts, mails) {
+  const byCust = new Map();
+  const add = (cid, item) => { const k = String(cid); byCust.set(k, [...(byCust.get(k) || []), item]); };
+  for (const c of calls || []) {
+    const ms = asMs(c.at);
+    if (Number.isFinite(ms) && c.customer_id) add(c.customer_id, { ms, origins: [c.origin_lead_id, c.relay_lead_id, c.twilio_call_sid].filter(Boolean).map(String) });
+  }
+  for (const t of texts || []) {
+    const ms = asMs(t.at);
+    if (Number.isFinite(ms) && t.customer_id) add(t.customer_id, { ms, origins: [] });
+  }
+  for (const m of mails || []) add(m.customer_id, { ms: m.ms, origins: [] });
+  return byCust;
+}
+
 async function addSharedCustomerContacts(conn, sharedLeads, touched) {
   const customerIds = [...new Set(sharedLeads.map((l) => (l.customer_id ? String(l.customer_id) : null)).filter(Boolean))];
   const earliestMs = Math.min(...sharedLeads.map((l) => asMs(inboundAtOf(l))).filter(Number.isFinite));
@@ -199,17 +214,7 @@ async function addSharedCustomerContacts(conn, sharedLeads, touched) {
       .where('os.created_at', '>', earliest).select('os.customer_id', 'os.created_at as at'),
     loadSharedCustomerEmails(conn, sharedLeads, earliest),
   ]);
-  const byCust = new Map();
-  const push = (cid, item) => { const k = String(cid); byCust.set(k, [...(byCust.get(k) || []), item]); };
-  for (const c of calls || []) {
-    const ms = asMs(c.at);
-    if (Number.isFinite(ms) && c.customer_id) push(c.customer_id, { ms, origins: [c.origin_lead_id, c.relay_lead_id, c.twilio_call_sid].filter(Boolean).map(String) });
-  }
-  for (const t of texts || []) {
-    const ms = asMs(t.at);
-    if (Number.isFinite(ms) && t.customer_id) push(t.customer_id, { ms, origins: [] });
-  }
-  for (const m of mails || []) push(m.customer_id, { ms: m.ms, origins: [] });
+  const byCust = indexSharedContacts(calls, texts, mails);
   for (const lead of sharedLeads) {
     const floorMs = asMs(inboundAtOf(lead));
     const leadOrigins = [lead.id, lead.twilio_call_sid].filter(Boolean).map(String);
