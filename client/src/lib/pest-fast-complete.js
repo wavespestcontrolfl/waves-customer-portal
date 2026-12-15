@@ -99,12 +99,23 @@ export function completesOnOwnRecord(service) {
 // Complete sheet by service/findings type regardless of `station-map-v1` (with
 // `stationsFlow: false` so legacy pins are never modified, and a 1-tap Full
 // form button always shown for pinned properties).
-export function isTypedReportEligible(service, { stationMapOff = false, stationSheetOn = false } = {}) {
-  const type = service?.completionProfile?.findingsType;
-  return service?.typedReportFlowEnabled === true
-    && !!type && service?.findingsSchema?.type === type
-    && (stationMapOff || type === 'rodent_trapping' || !Object.hasOwn(STATION_TYPE_PROGRAM, type) || stationSheetEligible(service, { stationSheetOn }))
-    && !service?.visitCloseoutPacket && !closesOutAsVisit(service)
+// Station-backed typed forms that still gate on `station-map-v1` (termite &
+// rodent bait stations only; rodent_trapping routes by service/findings type
+// with `stationsFlow: false`, owner 2026-12-04).
+const STATION_MAP_GATED_TYPES = new Set(
+  Object.keys(STATION_TYPE_PROGRAM).filter((type) => type !== 'rodent_trapping'),
+);
+
+export function isTypedReportEligible(service, options = {}) {
+  if (!service || service.typedReportFlowEnabled !== true) return false;
+  const type = service.completionProfile?.findingsType;
+  if (!type || service.findingsSchema?.type !== type) return false;
+  const stationAllowed = Boolean(options.stationMapOff)
+    || !STATION_MAP_GATED_TYPES.has(type)
+    || stationSheetEligible(service, options);
+  return stationAllowed
+    && !service.visitCloseoutPacket
+    && !closesOutAsVisit(service)
     && completesOnOwnRecord(service);
 }
 // A station visit the sheet takes with the station map on: the row flag, the

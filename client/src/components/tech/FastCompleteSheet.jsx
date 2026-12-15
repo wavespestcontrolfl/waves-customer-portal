@@ -507,6 +507,10 @@ const oneTapOf = ({ ctx, mode }) => ctx.oneTap === true && ctx.houseMix === true
 // Typed feet count only as a whole number above 0.
 const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text) > 0 ? Number(text) : null);
 
+// Rodent trapping visits are mechanical trap work (owner 2026-12-04): never auto-seed
+// chemical products, protocol picker pills, or #9363 property-sized spray/bait defaults.
+const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping';
+
 function initialSheetRows({
   houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
   propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null,
@@ -543,13 +547,24 @@ function initialSheetRows({
     : seededRows;
 }
 
-function protocolContextFields({ houseMix, initialRows, cardDefaults, data }) {
+function protocolContextFields({ houseMix, initialRows, cardDefaults, data, typedType = null, propertySizedAutofill = false }) {
+  if (isMechanicalTrappingVisit(typedType)) {
+    return {
+      protocolSeeded: false,
+      programKey: null,
+      visitReason: null,
+      pickerProducts: [],
+      dosageHints: null,
+      propertySizedAutofill: false,
+    };
+  }
   return {
     protocolSeeded: !houseMix && initialRows.length > 0,
     programKey: cardDefaults?.programKey || null,
     visitReason: cardDefaults?.matchedVisit?.reason || null,
     pickerProducts: Array.isArray(cardDefaults?.pickerProducts) ? cardDefaults.pickerProducts : [],
     dosageHints: data?.dosageHints || null,
+    propertySizedAutofill,
   };
 }
 
@@ -577,7 +592,9 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   const houseMix = seedsHouseMix(visit, { serviceType, reportFlow, laneKey, typedType, cardDefaults });
   const taurusYearly = taurusYearlyOf(data?.taurusYearly);
   const autofill = autofillContextFrom(data);
-  const initialRows = initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, ...autofill });
+  const initialRows = isMechanicalTrappingVisit(typedType)
+    ? []
+    : initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, ...autofill });
   return {
     loading: false,
     loadError: '',
@@ -590,10 +607,11 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     products,
     commonProducts: commonProductsFrom(data),
     rows: initialRows,
-    ...protocolContextFields({ houseMix, initialRows, cardDefaults, data }),
+    ...protocolContextFields({
+      houseMix, initialRows, cardDefaults, data, typedType, propertySizedAutofill: autofill.propertySizedAutofill,
+    }),
     taurusYearly,
     topchoiceYearly: autofill.topchoiceYearly,
-    propertySizedAutofill: autofill.propertySizedAutofill,
     houseMix,
     noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
     visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),

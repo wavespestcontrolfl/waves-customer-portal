@@ -67,6 +67,7 @@ const REPORT = 'WHAT WE FOUND\nGerman roaches behind the refrigerator.\n\nWHAT W
 function makeRequest({
   visit = VISIT, typedType = 'cockroach', typedFacts = READ, trace = { enabled: true, treatmentZone: null }, complete = { success: true },
   traceOnReport, followupBooking, scheduleFollowup = () => ({ appointment: { scheduledDate: '2026-10-15' } }),
+  defaultProducts = {}, dosageHints, propertySizedAutofill, topchoiceYearly, undoSend,
 } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
@@ -76,8 +77,13 @@ function makeRequest({
         ok: true, eligible: false, lane: null, ...(typedType ? { typedType } : {}), service: visit, products: CATALOG,
         ...(traceOnReport === undefined ? {} : { traceOnReport }),
         ...(followupBooking === undefined ? {} : { followupBooking }),
+        ...(dosageHints === undefined ? {} : { dosageHints }),
+        ...(propertySizedAutofill === undefined ? {} : { propertySizedAutofill }),
+        ...(topchoiceYearly === undefined ? {} : { topchoiceYearly }),
+        ...(undoSend === undefined ? {} : { undoSend }),
       };
     }
+    if (path.endsWith('/default-products')) return defaultProducts;
     // The rating contract allows a rating on a first visit: a typed visit
     // still asks for none.
     if (path.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: true };
@@ -696,6 +702,73 @@ describe('counts and the technician\'s rating (step 4)', () => {
         }),
       },
     });
+  });
+
+  test('rodent trapping never auto-seeds chemicals under #9363 autofill, keeps Screen 2 preview under #9362 one-tap, and hands off Same-Driveway (#9275)', async () => {
+    const adversarialDefaults = {
+      source: 'protocol_visit',
+      programKey: 'pest',
+      matchedVisit: { visit: 4, reason: 'tick_service' },
+      products: [{ id: 'talstar', name: 'Atticus Talak 7.9 F' }],
+      pickerProducts: [{ id: 'gel', name: 'Example Roach Gel' }],
+    };
+    const dosageHints = {
+      homeSqft: 3200,
+      lawnSqft: 5000,
+      mosquitoAreaSqft: 6000,
+      stationBait: { productId: 'gel', name: 'Example Roach Gel', perStation: 2, unit: 'each' },
+    };
+    const onCustomerHomeChange = vi.fn();
+    const onOpenNextAfterSave = vi.fn();
+    const driveway = {
+      position: 1,
+      total: 2,
+      nextLabel: 'Quarterly Pest',
+      onCustomerHomeChange,
+      onOpenNextAfterSave,
+      onStaged: vi.fn(),
+      onOneTapStaged: vi.fn(),
+      onUndoCancelled: vi.fn(),
+    };
+
+    // Even when #9363 property-sized autofill AND #9362 oneTapSend flags are present,
+    // rodent trapping opens with zero chemicals, no sizing chrome, and stays on Screen 2 preview.
+    const guardedReq = trapRequest(TRAP_READ, {
+      propertySizedAutofill: true,
+      dosageHints,
+      topchoiceYearly: { count: 0, eligible: true, lastAppliedDate: null },
+      defaultProducts: adversarialDefaults,
+      undoSend: { enabled: true, acceptNew: true, directAllowed: true, oneTapSend: true, holdSeconds: 60 },
+    });
+    await openSheet(guardedReq, { ...TRAPS, initialCustomerHome: 'not_home_partial_access', driveway });
+    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Tank size' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Protocol product options' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Preview report' })).toBeNull();
+    expect(screen.getByRole('note', { name: 'Same-driveway progress' }).textContent).toContain('Service 1 of 2');
+    expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect(onCustomerHomeChange).toHaveBeenCalledWith('not_home_full_access');
+    cleanup();
+
+    // Direct closeout with #9363 autofill context sends products: [] and offers Same-Driveway handoff button.
+    const directReq = trapRequest(TRAP_READ, {
+      propertySizedAutofill: true,
+      dosageHints,
+      topchoiceYearly: { count: 0, eligible: true, lastAppliedDate: null },
+      defaultProducts: adversarialDefaults,
+    });
+    await openSheet(directReq, { ...TRAPS, driveway });
+    expect(screen.getByText('None selected')).toBeTruthy();
+    await generate(TRAP_NOTE);
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    fireEvent.click(sendButton());
+    await screen.findByTestId('fast-complete-sent');
+    expect(directReq.bodies('/complete')[0]).toMatchObject({ products: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Next: Quarterly Pest →' }));
+    expect(onOpenNextAfterSave).toHaveBeenCalledTimes(1);
   });
 
   test('a count the note left unclear asks for the number', async () => {
