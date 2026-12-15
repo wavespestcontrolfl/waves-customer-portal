@@ -543,6 +543,8 @@ function hourStartMs(h) {
 
 const HOURLY_INDEX_CACHE = new WeakMap();
 
+const ET_OR_NAIVE_RE = /(?:-(04|05):00|[^zZ+-]\d{2}:\d{2})$/;
+
 function getHourlyIndex(hourly) {
   let cached = HOURLY_INDEX_CACHE.get(hourly);
   if (cached) return cached;
@@ -558,7 +560,7 @@ function getHourlyIndex(hourly) {
       if (t < minMs) minMs = t;
     }
     const k = raw.slice(0, 13);
-    if (k) {
+    if (k && (!ISO_OFFSET_RE.test(raw) || ET_OR_NAIVE_RE.test(raw))) {
       if (byKey.has(k)) hasDupKey = true;
       byKey.set(k, h);
     }
