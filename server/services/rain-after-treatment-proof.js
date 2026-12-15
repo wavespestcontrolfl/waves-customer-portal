@@ -65,6 +65,15 @@ function hasValidCoords(latitude, longitude) {
   return Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
 }
 
+function resolveWeatherFetchers(fetchForecast, fetchQuarterHours) {
+  if (fetchForecast && fetchQuarterHours) return { forecastFn: fetchForecast, quarterFn: fetchQuarterHours };
+  const appCond = require('./service-report/application-conditions');
+  return {
+    forecastFn: fetchForecast || appCond.fetchPropertyForecast,
+    quarterFn: fetchQuarterHours || appCond.fetchPropertyRainQuarterHours,
+  };
+}
+
 async function evaluateRainAfterTreatment({
   products,
   frozenFacts,
@@ -96,9 +105,7 @@ async function evaluateRainAfterTreatment({
   const maxMinutes = Math.max(...windows.map((w) => w.minutes));
   if (nowMs < fromMs + maxMinutes * 60000 + SETTLE_MS) return unknownResult('window_not_settled');
 
-  const appCond = (!fetchForecast || !fetchQuarterHours) ? require('./service-report/application-conditions') : null;
-  const forecastFn = fetchForecast || appCond.fetchPropertyForecast;
-  const quarterFn = fetchQuarterHours || appCond.fetchPropertyRainQuarterHours;
+  const { forecastFn, quarterFn } = resolveWeatherFetchers(fetchForecast, fetchQuarterHours);
 
   const breachItem = await judgeRainfastBreach({
     products,

@@ -603,6 +603,11 @@ async function maybeAutoSend(params = {}) {
     const ready = await autoSendReadiness(params, gratitudeLane);
     if (ready.reason) return { sent: false, reason: ready.reason };
 
+    // Open card dispute AI kill-switch: never claim or auto-send AI SMS while any
+    // disputed payment, collection dispute hold, or prepay dispute suspension is open.
+    const disputeState = await require('./open-dispute-guard').hasOpenCustomerDispute(ready.customerId);
+    if (disputeState.open) return { sent: false, reason: 'open_dispute_hold' };
+
     // (5)+(6) Claim under the lock + guard-gauntlet. The ordinary lane parks
     // sibling cards; gratitude refuses them and leaves them untouched.
     // promptVersion threads the caller's own copy of the row's stamped
@@ -712,11 +717,6 @@ async function autoSendReadiness(params, gratitudeLane) {
     ? await reloadGratitudeCaller(params)
     : { customerId: callerCustomerId };
   if (caller.reason) return caller;
-
-  // (2.5) Open card dispute AI kill-switch: never auto-send AI SMS while any
-  //       disputed payment, collection dispute hold, or prepay dispute suspension is open.
-  const disputeState = await require('./open-dispute-guard').hasOpenCustomerDispute(caller.customerId);
-  if (disputeState.open) return { reason: 'open_dispute_hold' };
 
   // (3) Intent must actually be flipped to auto_send.
   if (await suggest.getIntentMode(intent) !== AUTOSEND_MODE) return { reason: 'mode_not_autosend' };
