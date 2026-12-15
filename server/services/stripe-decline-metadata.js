@@ -192,11 +192,30 @@ function buildPaymentFailedUpdate(db, paymentIntent, failureMessage, failureCode
   };
   const stripeDecline = extractStripeDeclineDetails(paymentIntent);
   if (stripeDecline) {
-    // Non-destructive merge: strip nulls from incoming webhook payload so a sparse
-    // webhook event never erases richer network/card/wallet fields captured synchronously.
+    // Non-destructive merge ONLY for the same charge (or matching PI when neither
+    // attempt has a charge_id yet). When a reusable PaymentIntent retries on a new
+    // charge, replace stripe_decline wholesale so prior wallet/network codes never bleed.
+    const serialized = JSON.stringify(stripeDecline);
+    const sameChargeSql = [
+      "jsonb_typeof(metadata->'stripe_decline') = 'object'",
+      "AND ((?::text IS NOT NULL AND metadata->'stripe_decline'->>'charge_id' = ?::text)",
+      "  OR (?::text IS NULL AND metadata->'stripe_decline'->>'charge_id' IS NULL",
+      "    AND ?::text IS NOT NULL AND metadata->'stripe_decline'->>'payment_intent_id' = ?::text",
+      "    AND (metadata->'stripe_decline'->>'card_last4' IS NULL OR ?::text IS NULL OR metadata->'stripe_decline'->>'card_last4' = ?::text)))",
+    ].join(' ');
     patch.metadata = db.raw(
-      "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{stripe_decline}', (CASE WHEN jsonb_typeof(metadata->'stripe_decline') = 'object' THEN metadata->'stripe_decline' ELSE '{}'::jsonb END) || jsonb_strip_nulls(?::jsonb), true)",
-      [JSON.stringify(stripeDecline)],
+      `jsonb_set(COALESCE(metadata, '{}'::jsonb), '{stripe_decline}', CASE WHEN ${sameChargeSql} THEN (metadata->'stripe_decline') || jsonb_strip_nulls(?::jsonb) ELSE ?::jsonb END, true)`,
+      [
+        stripeDecline.charge_id,
+        stripeDecline.charge_id,
+        stripeDecline.charge_id,
+        stripeDecline.payment_intent_id,
+        stripeDecline.payment_intent_id,
+        stripeDecline.card_last4,
+        stripeDecline.card_last4,
+        serialized,
+        serialized,
+      ],
     );
   }
   return patch;

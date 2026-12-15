@@ -135,11 +135,19 @@ describe('stripe-decline-metadata', () => {
     expect(parsePaymentMetadata('not-json')).toEqual({});
   });
 
-  test('buildPaymentFailedUpdate uses non-destructive jsonb_set + jsonb_strip_nulls merge', () => {
+  test('buildPaymentFailedUpdate merges sparse fields only for the same charge and replaces on wallet-to-card retry', () => {
     const mockDb = { raw: (sql, bindings) => ({ sql, bindings }) };
     const patch = buildPaymentFailedUpdate(
       mockDb,
-      { id: 'pi_sparse_1', last_payment_error: { code: 'card_declined', decline_code: 'generic_decline' } },
+      {
+        id: 'pi_reusable_1',
+        latest_charge: 'ch_retry_card_2',
+        last_payment_error: {
+          code: 'card_declined',
+          decline_code: 'generic_decline',
+          payment_method: { type: 'card', card: { brand: 'visa', last4: '6412', funding: 'debit' } },
+        },
+      },
       'Card declined',
       'generic_decline',
     );
@@ -147,10 +155,16 @@ describe('stripe-decline-metadata', () => {
     expect(patch.failure_reason).toBe('Card declined (generic_decline)');
     expect(patch.metadata.sql).toContain('jsonb_set(');
     expect(patch.metadata.sql).toContain('jsonb_strip_nulls(');
-    expect(patch.metadata.sql).toContain("jsonb_typeof(metadata->'stripe_decline') = 'object'");
-    expect(JSON.parse(patch.metadata.bindings[0])).toMatchObject({
-      payment_intent_id: 'pi_sparse_1',
+    expect(patch.metadata.sql).toContain("metadata->'stripe_decline'->>'charge_id' = ?::text");
+    expect(patch.metadata.sql).toContain('ELSE ?::jsonb END');
+    expect(patch.metadata.bindings[0]).toBe('ch_retry_card_2');
+    const replacedPayload = JSON.parse(patch.metadata.bindings[8]);
+    expect(replacedPayload).toMatchObject({
+      payment_intent_id: 'pi_reusable_1',
+      charge_id: 'ch_retry_card_2',
       decline_code: 'generic_decline',
+      wallet_type: null,
+      card_last4: '6412',
     });
   });
 });
