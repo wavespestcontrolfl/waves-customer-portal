@@ -3024,9 +3024,7 @@ const SocialMediaService = {
         // card (avoids rejecting compliant link-less posts or spending a judge
         // call on text LinkedIn never displays).
         const linkedinMetaText = linkedinArticleMetaText(p.key, link, title, description);
-        const linkedinMetaVerdict = linkedinMetaText
-          ? await judgeCopyOnce(linkedinMetaText)
-          : null;
+        const linkedinMetaVerdict = linkedinMetaText ? await judgeCopyOnce(linkedinMetaText) : null;
         if (linkedinMetaVerdict && linkedinMetaVerdict.ok && !linkedinMetaVerdict.compliant) {
           logger.warn(`[social] Compliance judge rejected linkedin article metadata: ${linkedinMetaVerdict.violations.join('; ')}`);
           platformResults.push({ platform: 'linkedin', success: false, skipped: true, error: `Compliance judge: ${linkedinMetaVerdict.violations[0] || 'violation'}` });
