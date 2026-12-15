@@ -20,11 +20,17 @@ const DATE_HOMES = [
   'utils/staff-time-work-date.js',
   'utils/date-only.js',
 ];
-const REQUIRED_DATE_EXPORTS = {
-  'utils/datetime-et.js': ['addETDays', 'etDateString', 'formatETDate', 'etCalendarDaysUntil', 'validCalendarDate'],
-  'utils/date-only.js': ['dateOnlyString', 'validDateOnly'],
-  'utils/staff-time-work-date.js': ['addStaffWorkDays', 'staffWorkDate'],
-};
+// Runtime-verified in server/tests/date-arithmetic-home-ratchet.test.js so
+// plain-Node pre-push scans stay zero-execution and in lockstep with Jest.
+const DATE_SINK_NAMES = [
+  'addDateOnlyDays', 'addETBusinessDays', 'addETDays', 'addETDaysAtWallClock', 'addETMonthsByWeekday',
+  'addMonthsSameDay', 'addStaffWorkDays', 'dateOnlyAtNoonUtc', 'dateOnlyString', 'dateOnlyWeekday',
+  'diffDateOnlyDays', 'etCalendarDayOf', 'etCalendarDaysUntil', 'etDateString', 'etNthWeekdayOfMonth',
+  'expandWeekdayAbbreviations', 'formatDateOnly', 'formatDisplayDate', 'formatETDate', 'formatETDay',
+  'formatETDayDate', 'parseETDateTime', 'parseQuotedETDay', 'sameDayWindowElapsed',
+  'staffWeekStartForWorkDate', 'staffWorkDate', 'staffWorkDateSql', 'validCalendarDate',
+  'validDateOnly', 'validScheduleDate', 'validateWorkDate',
+];
 const DATE_USE = [
   'Use addETDays / etDateString / etCalendarDaysUntil / validCalendarDate (server/utils/datetime-et.js),',
   'addStaffWorkDays (server/utils/staff-time-work-date.js)',
@@ -107,7 +113,7 @@ module.exports = {
   countRawNotifyCalls,
   DATE_SKIP_DIRS,
   DATE_HOMES,
-  REQUIRED_DATE_EXPORTS,
+  DATE_SINK_NAMES,
   stripDateComments,
   buildDateRules,
   countDateRuleLines,

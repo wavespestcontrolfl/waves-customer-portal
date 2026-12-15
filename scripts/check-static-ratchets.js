@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Fast plain-Node pre-push static ratchet check (~0.1s incremental, no Jest/jest-slot wait).
+ * Fast plain-Node pre-push static ratchet check (~0.1s incremental, zero external deps).
  * Enforces the 3 shared source-scan ratchets against committed git blobs at `--head` using
  * the exact same pure matchers as their CI Jest suites (owner-locked billing/invoice golden
  * ratchets stay authoritative in Jest):
@@ -12,8 +12,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const acorn = require('acorn');
-const walk = require('acorn-walk');
 const { isExcludedSource, scanSource, compareAgainstBaseline } = require('./lib/compat-shim-scan');
 const {
   ADMIN_ALERT_SKIP_DIRS,
@@ -21,7 +19,7 @@ const {
   countRawNotifyCalls,
   DATE_SKIP_DIRS,
   DATE_HOMES,
-  REQUIRED_DATE_EXPORTS,
+  DATE_SINK_NAMES,
   stripDateComments,
   buildDateRules,
   countDateRuleLines,
@@ -32,11 +30,13 @@ const ADMIN_ALERT_BASELINE = 'server/tests/fixtures/admin-alert-raw-callsites.js
 const DATE_BASELINE = 'server/tests/fixtures/date-arithmetic-homes.json';
 const ALL_BASELINES = new Set([COMPAT_BASELINE, ADMIN_ALERT_BASELINE, DATE_BASELINE]);
 
+const normalizeLf = (text) => text.replace(/\r\n/g, '\n');
 const MATCHER_FILES = ['scripts/lib/compat-shim-scan.js', 'scripts/lib/static-ratchet-matchers.js'];
 const LOADED_MATCHER_TEXT = new Map(
-  MATCHER_FILES.map((rel) => [rel, fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8')]),
+  MATCHER_FILES.map((rel) => [rel, normalizeLf(fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8'))]),
 );
 const DATE_HOME_RELS = new Set(DATE_HOMES.map((h) => `server/${h}`));
+const DATE_RULES = buildDateRules(DATE_SINK_NAMES);
 const FULL_SCAN_TRIGGERS = new Set([
   ...ALL_BASELINES,
   ...DATE_HOME_RELS,
@@ -108,154 +108,6 @@ function isServerJs(rel, skipDirs) {
 const isCompatSource = (rel) => (rel.startsWith('server/') || rel.startsWith('client/src/'))
   && !rel.split('/').some((p) => p === 'node_modules' || p.startsWith('.')) && !isExcludedSource(rel);
 
-const propKey = (n, computed) => (!computed && n?.type === 'Identifier' ? n.name : (n?.type === 'Literal' ? String(n.value) : null));
-const reqSpec = (n) => (n?.type === 'CallExpression' && n.callee?.name === 'require' && n.arguments.length === 1 && n.arguments[0]?.type === 'Literal' && typeof n.arguments[0].value === 'string' ? n.arguments[0].value : null);
-const isModExports = (n) => Boolean(n?.type === 'MemberExpression' && !n.computed && n.object?.name === 'module' && n.property?.name === 'exports');
-const isObjWrapper = (n) => Boolean(n?.type === 'CallExpression' && n.arguments.length === 1 && n.callee?.type === 'MemberExpression' && !n.callee.computed && n.callee.object?.name === 'Object' && (n.callee.property?.name === 'freeze' || n.callee.property?.name === 'seal'));
-const isRequireMain = (n) => Boolean(n?.type === 'MemberExpression' && !n.computed && n.object?.name === 'require' && n.property?.name === 'main');
-const isReadOnlyMainCmp = (node, parent) => Boolean(
-  parent?.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(parent.operator)
-  && ((parent.left === node && isRequireMain(parent.right)) || (parent.right === node && isRequireMain(parent.left))),
-);
-const isPropertyKeyRef = (node, parent) => Boolean(
-  parent && !parent.computed
-  && ((parent.type === 'MemberExpression' && parent.property === node) || ((parent.type === 'Property' || parent.type === 'MethodDefinition') && parent.key === node)),
-);
-
-function returnsOnlyConstValue(fnDecl) {
-  const returns = [];
-  walk.simple(fnDecl.body, { ReturnStatement(node) { returns.push(node.argument); } });
-  return returns.length > 0 && returns.every((arg) => arg && (arg.type === 'Literal' || arg.type === 'TemplateLiteral'));
-}
-
-function isProvableConstExpr(node, safeConsts, constReturnFns) {
-  if (!node) return false;
-  if (node.type === 'Literal' || node.type === 'TemplateLiteral') return true;
-  if (node.type === 'Identifier') return safeConsts.has(node.name);
-  if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && constReturnFns.has(node.callee.name)) return true;
-  const spec = reqSpec(node);
-  return Boolean(spec && spec.endsWith('.json'));
-}
-
-function collectTopBindings(body) {
-  const fns = new Set();
-  const constReturnFns = new Set();
-  const safeConsts = new Set();
-  for (const s of body) {
-    if (s.type !== 'FunctionDeclaration' || !s.id) continue;
-    fns.add(s.id.name);
-    if (returnsOnlyConstValue(s)) constReturnFns.add(s.id.name);
-  }
-  for (const s of body) {
-    if (s.type !== 'VariableDeclaration') continue;
-    for (const d of s.declarations) {
-      if (d.id.type !== 'Identifier' || !d.init) continue;
-      if (d.init.type === 'FunctionExpression' || d.init.type === 'ArrowFunctionExpression' || (d.init.type === 'Identifier' && fns.has(d.init.name))) {
-        fns.add(d.id.name);
-      } else if (isProvableConstExpr(d.init, safeConsts, constReturnFns)) {
-        safeConsts.add(d.id.name);
-      }
-    }
-  }
-  return { fns, safeConsts };
-}
-
-function auditModuleAst(ast, rel, allowedModNode, errors) {
-  const mutated = new Set();
-  let badExport = false;
-  walk.ancestor(ast, {
-    AssignmentExpression(node) { if (node.left.type === 'Identifier') mutated.add(node.left.name); },
-    Identifier(node, ancestors) {
-      const parent = ancestors[ancestors.length - 2];
-      if (badExport || isPropertyKeyRef(node, parent)) return;
-      if (node.name === 'exports') {
-        errors.push(`[date-arithmetic-home] ${rel}: unsupported dynamic export using "exports" — use a single top-level module.exports = { ... }`);
-        badExport = true;
-      } else if (node.name === 'module' && node !== allowedModNode && !isReadOnlyMainCmp(node, parent)) {
-        errors.push(`[date-arithmetic-home] ${rel}: unsupported dynamic export using "module" — use a single top-level module.exports = { ... }`);
-        badExport = true;
-      }
-    },
-  });
-  return { mutated, badExport };
-}
-
-function classifyLiteralExportValue(prop, k, rel, bindings, mutated, errors) {
-  const val = prop.value;
-  if (prop.method || val.type === 'FunctionExpression' || val.type === 'ArrowFunctionExpression') return true;
-  if (val.type === 'Identifier' && bindings.fns.has(val.name) && !mutated.has(val.name)) return true;
-  const isProvableConst = val.type === 'Literal' || val.type === 'TemplateLiteral'
-    || (val.type === 'Identifier' && bindings.safeConsts.has(val.name) && !mutated.has(val.name));
-  if (/date|day/i.test(k) && !isProvableConst) {
-    errors.push(`[date-arithmetic-home] ${rel}: cannot statically verify dynamic or non-constant date/day export "${k}"`);
-  }
-  return false;
-}
-
-function readLiteralExportMap(objExpr, rel, bindings, mutated, errors) {
-  const exportMap = new Map();
-  for (const prop of objExpr.properties) {
-    if (prop.type !== 'Property') {
-      errors.push(`[date-arithmetic-home] ${rel}: unsupported spread in module.exports — list exports explicitly`);
-      return new Map();
-    }
-    const k = propKey(prop.key, prop.computed);
-    if (!k) {
-      errors.push(`[date-arithmetic-home] ${rel}: unsupported computed key in module.exports`);
-      return new Map();
-    }
-    if (prop.kind !== 'init') {
-      errors.push(`[date-arithmetic-home] ${rel}: unsupported accessor "${k}" in module.exports`);
-      return new Map();
-    }
-    exportMap.set(k, classifyLiteralExportValue(prop, k, rel, bindings, mutated, errors));
-  }
-  return exportMap;
-}
-
-function extractExportedFunctions(ctx, rel) {
-  if (ctx.cache.has(rel)) return ctx.cache.get(rel);
-  const src = ctx.blobs.get(rel);
-  if (src == null) return null;
-  let ast;
-  try { ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true }); } catch (err) {
-    ctx.errors.push(`[date-arithmetic-home] failed to parse ${rel}: ${err.message}`);
-    ctx.cache.set(rel, new Set());
-    return ctx.cache.get(rel);
-  }
-  const exportAssignments = ast.body
-    .filter((s) => s.type === 'ExpressionStatement' && s.expression.type === 'AssignmentExpression' && s.expression.operator === '=' && isModExports(s.expression.left))
-    .map((s) => s.expression);
-  const rhs = exportAssignments.length === 1 ? (isObjWrapper(exportAssignments[0].right) ? exportAssignments[0].right.arguments[0] : exportAssignments[0].right) : null;
-  if (!rhs || rhs.type !== 'ObjectExpression') {
-    ctx.errors.push(`[date-arithmetic-home] ${rel}: unsupported export form — use a single top-level module.exports = { ... } literal`);
-    ctx.cache.set(rel, new Set());
-    return ctx.cache.get(rel);
-  }
-  const bindings = collectTopBindings(ast.body);
-  const { mutated, badExport } = auditModuleAst(ast, rel, exportAssignments[0].left.object, ctx.errors);
-  const exportMap = badExport ? new Map() : readLiteralExportMap(rhs, rel, bindings, mutated, ctx.errors);
-  const out = new Set();
-  exportMap.forEach((isFn, k) => { if (isFn) out.add(k); });
-  ctx.cache.set(rel, out);
-  return out;
-}
-
-function resolveDateRules(blobs) {
-  const ctx = { blobs, cache: new Map(), errors: [] };
-  const sinkSet = new Set();
-  for (const home of DATE_HOMES) {
-    const rel = `server/${home}`;
-    const fns = extractExportedFunctions(ctx, rel);
-    if (!fns) { ctx.errors.push(`[date-arithmetic-home] missing home file ${rel}`); continue; }
-    for (const reqName of REQUIRED_DATE_EXPORTS[home] || []) {
-      if (!fns.has(reqName)) ctx.errors.push(`[date-arithmetic-home] ${rel}: missing required export ${reqName}`);
-    }
-    fns.forEach((name) => { if (/date|day/i.test(name)) sinkSet.add(name); });
-  }
-  return { rules: buildDateRules([...sinkSet]), errors: ctx.errors };
-}
-
 function parseNameStatusZ(raw) {
   const parts = String(raw || '').split('\0').filter(Boolean);
   const out = [];
@@ -308,8 +160,8 @@ function checkRuleStaleEntries(ruleId, ruleMap, counts, out) {
   }
 }
 
-function checkDateFileRules(sub, lines, baseline, dateRules, countsByRule, checkAll, out) {
-  for (const rule of dateRules) {
+function checkDateFileRules(sub, lines, baseline, countsByRule, checkAll, out) {
+  for (const rule of DATE_RULES) {
     const ruleMap = isPlainObj(baseline[rule.id]) ? baseline[rule.id] : {};
     const n = countDateRuleLines(rule, sub, lines);
     if (n > 0) countsByRule[rule.id][sub] = n;
@@ -322,31 +174,34 @@ function checkDateFileRules(sub, lines, baseline, dateRules, countsByRule, check
   }
 }
 
-function checkDateArithmetic(blobs, files, deletedFiles, dateRules, checkAll) {
+function checkDateArithmetic(blobs, files, deletedFiles, checkAll) {
   const out = [];
+  for (const rel of DATE_HOME_RELS) {
+    if (blobs.get(rel) == null) out.push(`[date-arithmetic-home] missing home file ${rel}`);
+  }
   const baseline = requireBaseline(blobs, DATE_BASELINE, 'date-arithmetic-home', out);
   if (!baseline) return out;
-  const known = new Set(dateRules.map((r) => r.id));
+  const known = new Set(DATE_RULES.map((r) => r.id));
   for (const id of Object.keys(baseline)) {
     if (!known.has(id)) out.push(`[date-arithmetic-home] unknown rule "${id}" in ${DATE_BASELINE}`);
     else if (!isPlainObj(baseline[id])) out.push(`[date-arithmetic-home:${id}] baseline entry in ${DATE_BASELINE} must be an object`);
   }
   const homeSet = new Set(DATE_HOMES);
-  const countsByRule = Object.fromEntries(dateRules.map((r) => [r.id, {}]));
+  const countsByRule = Object.fromEntries(DATE_RULES.map((r) => [r.id, {}]));
   for (const rel of files) {
     if (!isServerJs(rel, DATE_SKIP_DIRS)) continue;
     const sub = rel.slice(7);
     const src = homeSet.has(sub) ? null : blobs.get(rel);
-    if (src != null) checkDateFileRules(sub, stripDateComments(src), baseline, dateRules, countsByRule, checkAll, out);
+    if (src != null) checkDateFileRules(sub, stripDateComments(src), baseline, countsByRule, checkAll, out);
   }
   if (checkAll) {
-    dateRules.forEach((r) => checkRuleStaleEntries(r.id, isPlainObj(baseline[r.id]) ? baseline[r.id] : {}, countsByRule[r.id], out));
+    DATE_RULES.forEach((r) => checkRuleStaleEntries(r.id, isPlainObj(baseline[r.id]) ? baseline[r.id] : {}, countsByRule[r.id], out));
     return out;
   }
   for (const rel of deletedFiles) {
     if (!rel.startsWith('server/')) continue;
     const sub = rel.slice(7);
-    dateRules.forEach((r) => {
+    DATE_RULES.forEach((r) => {
       if (isPlainObj(baseline[r.id]) && hasOwn(baseline[r.id], sub)) out.push(`[date-arithmetic-home:${r.id}] ${sub}: deleted file still listed in ${DATE_BASELINE}`);
     });
   }
@@ -377,7 +232,7 @@ function checkMatcherParity(blobs, deletedFiles, head) {
       if (deletedSet.has(rel)) out.push(`[static-ratchets] required matcher ${rel} was deleted in ${head.slice(0, 9)}`);
       continue;
     }
-    if (committed !== LOADED_MATCHER_TEXT.get(rel)) {
+    if (normalizeLf(committed) !== LOADED_MATCHER_TEXT.get(rel)) {
       out.push(`[static-ratchets] loaded ${rel} differs from committed ${head.slice(0, 9)} — commit/stash matcher edits or check out the pushed branch`);
     }
   }
@@ -399,12 +254,10 @@ function runStaticRatchets({ cwd, base, head }) {
   const blobs = batchReadBlobs(cwd, head, [...MATCHER_FILES, ...ALL_BASELINES, ...DATE_HOME_RELS, ...targetFiles]);
   const matcherErrors = checkMatcherParity(blobs, deletedFiles, head);
   if (matcherErrors.length > 0) return { ok: false, skipped: false, failures: matcherErrors };
-  const { rules: dateRules, errors: dateRuleErrors } = resolveDateRules(blobs);
   const failures = [
-    ...dateRuleErrors,
     ...checkCompatShims(blobs, targetFiles),
     ...checkAdminAlerts(blobs, targetFiles),
-    ...checkDateArithmetic(blobs, targetFiles, deletedFiles, dateRules, needFullScan),
+    ...checkDateArithmetic(blobs, targetFiles, deletedFiles, needFullScan),
   ];
   return { ok: failures.length === 0, skipped: false, failures };
 }
@@ -437,4 +290,4 @@ function main() {
 }
 
 if (require.main === module) process.exit(main());
-module.exports = { runStaticRatchets, extractExportedFunctions };
+module.exports = { runStaticRatchets };

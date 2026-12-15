@@ -54,6 +54,7 @@ const path = require('path');
 const {
   DATE_SKIP_DIRS: SKIP_DIRS,
   DATE_HOMES: HOMES,
+  DATE_SINK_NAMES,
   stripDateComments: codeLines,
   buildDateRules,
 } = require('../../scripts/lib/static-ratchet-matchers');
@@ -254,6 +255,7 @@ describe('matcher tables', () => {
   test('the day sinks come from the real helper exports', () => {
     expect(SINK_NAMES).toEqual(expect.arrayContaining(['etDateString', 'formatETDate', 'addETDays', 'dateOnlyString', 'validDateOnly', 'staffWorkDate', 'addStaffWorkDays']));
     expect(SINK_NAMES).not.toContain('TZ');
+    expect([...DATE_SINK_NAMES].sort()).toEqual([...SINK_NAMES].sort());
   });
 
   test('a line with two matches counts both', () => {
