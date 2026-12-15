@@ -36,6 +36,7 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { DEAD_ASSIGNMENT_STATUSES, stopPropertyAlerts, TERMINAL_STATUSES } from './routeStops';
 import { withPassLinks } from './passLinks';
 import CustomerAskedSection from './CustomerAskedSection';
+import { VisitBriefOnSiteCard } from '../../components/schedule/OnSiteContactRow';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { isProjectBackedCompletion, projectReportClosed } from '../../lib/dispatchCompletionRouting';
 import { isMlUnit, mlToFlOz } from '../../lib/measure-units';
@@ -1596,11 +1597,11 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       estimates.push(m.estimate);
     }
   }
-  const tel = telHref(phone);
-  const sms = smsHref(phone);
+  const tel = telHref(phone); const sms = smsHref(phone);
 
   return (
     <div data-testid="visit-brief-panel">
+      <VisitBriefOnSiteCard service={service} />
       {(tel || sms) && (
         <div style={{ display: 'flex', gap: 8 }}>
           {tel && !lineUnknown && (line

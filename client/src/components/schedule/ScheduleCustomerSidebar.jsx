@@ -12,6 +12,7 @@ import CallBridgeLink from '../admin/CallBridgeLink';
 import { canRescheduleVisit } from './visitActions';
 import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
 import { ScheduleAccessSection } from './ScheduleAccess';
+import { OnSiteContactSection } from './OnSiteContactRow';
 
 function money(value) {
   const n = Number(value || 0);
@@ -130,7 +131,7 @@ export default function ScheduleCustomerSidebar({
   onCancel,
   // Optional: opens the smart-slot Reschedule modal (suggested on-route
   // dates). Menu item renders only when the host page wires it.
-  onReschedule,
+  onReschedule, onMessageOnSite,
 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -413,7 +414,7 @@ export default function ScheduleCustomerSidebar({
           </h1>
 
           {loading && <div className="text-13 text-ink-secondary py-2">Loading customer details...</div>}
-          {error && <div className="text-13 text-alert-fg py-2">{error}</div>}
+          {error && <div className="text-13 text-alert-fg py-2">{error}</div>}<OnSiteContactSection service={service} canMessage={officeActions} onMessage={onMessageOnSite} className="mb-5" />
 
           <div className="space-y-3 mb-5">
             {phone && (

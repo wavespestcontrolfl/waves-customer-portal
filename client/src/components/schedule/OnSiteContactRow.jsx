@@ -1,0 +1,151 @@
+import { useEffect, useState } from 'react';
+import CallBridgeLink from '../admin/CallBridgeLink';
+import CustomerSmsPanel from '../admin/customer360/CustomerSmsPanel';
+
+const TECH_CARD = { bg: '#FAFAFA', border: '#E4E4E7', text: '#18181B', muted: '#71717A' };
+
+export function resolveOnSiteContact(service) {
+  return service?.onSiteContact || service?.on_site_contact || null;
+}
+
+export function buildOnSiteMessageTarget(isAdminRole, svc, contact) {
+  if (!isAdminRole || !svc?.id || !contact?.phone) return null;
+  return {
+    customer: { id: null, firstName: contact.name || 'On-site contact', lastName: '', phone: contact.phone },
+    greetingFirstName: null,
+    onSiteVisitId: svc.id,
+    subtitle: [contact.roleLabel || 'On-site contact', svc.serviceType || svc.service_type].filter(Boolean).join(' · '),
+  };
+}
+
+/**
+ * Shared admin-facing On-Site Contact block for JobDrawer, MobileAppointmentDetailSheet,
+ * and ScheduleCustomerSidebar. Monochrome V2 styling; red alert text ONLY for opt-out.
+ */
+export default function OnSiteContactRow({ contact, visitId, onMessage, className = '' }) {
+  if (!contact || !contact.name) return null;
+  const phone = contact.phone || '';
+  const displayPhone = contact.formattedPhone || phone;
+  const optedOut = contact.smsOptedOut === true;
+
+  return (
+    <div
+      data-testid="onsite-contact-row"
+      className={`rounded-sm border border-hairline border-solid border-zinc-200 bg-zinc-50 p-3 ${className}`.trim()}
+    >
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <span className="text-11 uppercase tracking-label font-medium text-ink-tertiary">
+          On-site contact
+        </span>
+        {contact.roleLabel && (
+          <span className="text-12 px-2 py-0.5 rounded-sm border border-hairline border-solid border-zinc-300 bg-white text-ink-secondary">
+            {contact.roleLabel}
+          </span>
+        )}
+      </div>
+
+      <div className="text-15 font-medium text-zinc-900 break-words">
+        {contact.name}
+      </div>
+      {displayPhone && (
+        <div className="text-14 text-ink-secondary u-nums mt-0.5">
+          {displayPhone}
+        </div>
+      )}
+
+      {optedOut && (
+        <div role="status" className="text-13 font-medium text-alert-fg mt-1.5">
+          Opted out of texts — call only
+        </div>
+      )}
+
+      {phone && (
+        <div className="flex items-center gap-2 mt-3">
+          <CallBridgeLink
+            phone={phone}
+            customerName={contact.name}
+            onSiteVisitId={visitId}
+            styledButton
+            className="flex-1 min-h-[40px] px-3 py-2 rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-14 font-medium text-zinc-900 hover:bg-zinc-100 u-focus-ring"
+          >
+            Call
+          </CallBridgeLink>
+          {typeof onMessage === 'function' && (
+            <button
+              type="button"
+              disabled={optedOut}
+              onClick={() => onMessage(contact)}
+              className="flex-1 min-h-[40px] px-3 py-2 rounded-sm bg-zinc-900 text-white text-14 font-medium hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed u-focus-ring"
+            >
+              Text
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function OnSiteContactSection({ service, canMessage, onMessage, onClose, wrapMessage, className = '' }) {
+  const contact = resolveOnSiteContact(service);
+  if (!contact?.name) return null;
+  const handleMessage = canMessage && typeof onMessage === 'function'
+    ? (c) => {
+      const open = () => { onClose?.(); onMessage(service, c); };
+      if (typeof wrapMessage === 'function') wrapMessage(open);
+      else open();
+    }
+    : undefined;
+  return (
+    <div className={className}>
+      <OnSiteContactRow contact={contact} visitId={service.id} onMessage={handleMessage} />
+    </div>
+  );
+}
+
+export function JobOnSiteContactSection({ job }) {
+  const [smsOpen, setSmsOpen] = useState(false);
+  const contact = resolveOnSiteContact(job);
+  useEffect(() => { setSmsOpen(false); }, [job?.id]);
+  if (!contact?.name) return null;
+  return (
+    <>
+      <div className="mb-3">
+        <OnSiteContactRow contact={contact} visitId={job.id} onMessage={() => setSmsOpen(true)} />
+      </div>
+      {contact.phone && smsOpen && (
+        <CustomerSmsPanel
+          key={`onsite:${job.id}:${contact.phone}`}
+          customer={{ id: null, firstName: contact.name, lastName: '', phone: contact.phone }}
+          subtitle={[contact.roleLabel || 'On-site contact', job.service_type].filter(Boolean).join(' · ')}
+          onSiteVisitId={job.id}
+          quickReplies={null}
+          layout="sheet"
+          isAdmin
+          markReadOnOpen
+          open
+          onClose={() => setSmsOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+export function VisitBriefOnSiteCard({ service }) {
+  const contact = resolveOnSiteContact(service);
+  if (!contact?.name) return null;
+  return (
+    <div
+      data-testid="visit-brief-onsite-contact"
+      style={{ marginBottom: 10, padding: '10px 12px', borderRadius: 6, border: `1px solid ${TECH_CARD.border}`, background: TECH_CARD.bg }}
+    >
+      <div style={{ fontSize: 12, fontWeight: 500, color: TECH_CARD.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+        On-site contact
+      </div>
+      <div style={{ fontSize: 15, fontWeight: 600, color: TECH_CARD.text, marginTop: 2, wordBreak: 'break-word' }}>
+        {contact.name}
+        {contact.roleLabel ? <span style={{ fontWeight: 400, color: TECH_CARD.muted }}> · {contact.roleLabel}</span> : null}
+      </div>
+    </div>
+  );
+}

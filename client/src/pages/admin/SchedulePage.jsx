@@ -21,6 +21,7 @@ import {
   StationZoomStack,
 } from "../../components/StationMarkingControls";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
+import OnSiteContactFields, { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload, savedServiceContactsOf } from "../../components/schedule/OnSiteContactFields";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
 import { CompletionReviewTimingSlot, useVisitFollowUpComposerState } from "../../components/tech/VisitFollowUpComposer";
@@ -2002,6 +2003,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // Auto-dispatch lock (recurring occurrences only). Sent with the save as
   // the box's value and the value it opened with; the server acts only on a
   // flip, and may also set the lock itself when the date or time changes.
+  const [onSiteContact, setOnSiteContact] = useState(() => normalizeOnSiteDraft(service.onSiteContact || service.on_site_contact)); const initialOnSitePayloadRef = useRef(JSON.stringify(onSiteContactPayload(onSiteContact)));
   const autoDispatchLockedSeed = autoDispatchLockSeed(service);
   const [autoDispatchLocked, setAutoDispatchLocked] = useState(autoDispatchLockedSeed);
   const [saving, setSaving] = useState(false);
@@ -3627,7 +3629,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       const result = await adminFetch(`/admin/schedule/${service.id}/update-details`, {
         method: "PUT",
         body: JSON.stringify({
-          ...form,
+          ...form, ...changedOnSitePatch(onSiteContact, initialOnSitePayloadRef.current),
           // The auto-dispatch box and the value it opened with; the server acts only on a flip.
           autoDispatchLocked: autoDispatchLockSaveValue(autoDispatchLocked, autoDispatchLockedSeed, autoDispatchCovered),
           autoDispatchLockedWas: autoDispatchLockedSeed,
@@ -6646,14 +6648,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               {" "}
               <h2 style={sectionTitleStyle}>Notes</h2>{" "}
               <label style={labelStyle}>Appointment notes</label>{" "}
-              <textarea
-                value={form.notes}
-                onChange={(e) => update("notes", e.target.value)}
-                disabled={saving}
-                rows={5}
-                className="font-medium"
-                style={{ ...inputStyle, resize: "vertical" }}
-              />{" "}
+              <textarea value={form.notes} onChange={(e) => update("notes", e.target.value)} disabled={saving} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} />{" "}
+              <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} disabled={saving} idPrefix="edit-appt-onsite" /></div>
               <label
                 style={{
                   display: "flex",

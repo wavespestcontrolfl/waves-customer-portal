@@ -13,7 +13,16 @@ const DEFAULT_FROM = "+19412975749";
 // it. The server links the call to them (and presents their home line under
 // GATE_HOME_LINE) only if the dialed number is one of their known numbers;
 // otherwise the call proceeds unlinked — a stale number is never refused.
-export async function callViaBridge(phone, customerName = "", fromNumber = DEFAULT_FROM, customerIdHint = null) {
+function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId) {
+  return JSON.stringify({
+    to: phone,
+    fromNumber: fromNumber || DEFAULT_FROM,
+    ...(customerIdHint ? { customerIdHint } : {}),
+    ...(onSiteVisitId ? { onSiteVisitId } : {}),
+  });
+}
+
+export async function callViaBridge(phone, customerName = "", fromNumber = DEFAULT_FROM, customerIdHint = null, onSiteVisitId) {
   if (!phone) return;
   const who = (customerName || "").trim() || "this number";
   const confirmMsg = `Call ${who} at ${phone}?\n\nWaves will call your phone first — press 1 to connect.`;
@@ -25,7 +34,7 @@ export async function callViaBridge(phone, customerName = "", fromNumber = DEFAU
         Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ to: phone, fromNumber: fromNumber || DEFAULT_FROM, ...(customerIdHint ? { customerIdHint } : {}) }),
+      body: buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId),
     });
     const data = await r.json().catch(() => ({}));
     if (!r.ok || !data.success) {
@@ -55,6 +64,7 @@ export default function CallBridgeLink({
   customerName = "",
   fromNumber = DEFAULT_FROM,
   customerIdHint = null,
+  onSiteVisitId,
   className,
   style,
   // Opt-in for callers that fully style the button via className (e.g. a
@@ -83,7 +93,7 @@ export default function CallBridgeLink({
       type="button"
       onClick={(e) => {
         if (stopPropagation) e.stopPropagation();
-        callViaBridge(phone, customerName, fromNumber, customerIdHint);
+        callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId);
       }}
       className={className}
       // Default: apply BASE_STYLE so link-style callers keep the inline-tel:
