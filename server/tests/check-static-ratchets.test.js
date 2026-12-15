@@ -346,6 +346,19 @@ describe('scripts/check-static-ratchets.js', () => {
     const aliasRes = runStaticRatchets({ cwd: dir, base: baseSha, head: aliasHead });
     expect(aliasRes.ok).toBe(false);
     expect(aliasRes.failures.join('\n')).toContain('unsupported export form');
+
+    // Direct inline date/day re-export (`customDate: require('./calendar').customDate`) must fail closed
+    writeRel(
+      dir,
+      'server/utils/datetime-et.js',
+      "module.exports = { addETDays() {}, etDateString() {}, formatETDate() {}, etCalendarDaysUntil() {}, validCalendarDate() {}, customDate: require('./calendar').customDate };\n",
+    );
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'direct re-export of customDate']);
+    const reexportHead = git(dir, ['rev-parse', 'HEAD']);
+    const reexportRes = runStaticRatchets({ cwd: dir, base: baseSha, head: reexportHead });
+    expect(reexportRes.ok).toBe(false);
+    expect(reexportRes.failures.join('\n')).toContain('cannot statically verify dynamic or re-exported date/day export "customDate"');
   });
 
   test('fails closed with nonzero exit and diagnostic when git merge-base cannot be established', () => {

@@ -210,6 +210,18 @@ function auditModuleAst(ast, rel, allowedModNode, errors) {
   return { mutated, badExport };
 }
 
+function classifyLiteralExportValue(prop, k, rel, bindings, mutated, errors) {
+  const val = prop.value;
+  if (prop.method || val.type === 'FunctionExpression' || val.type === 'ArrowFunctionExpression') return true;
+  if (val.type === 'Identifier' && bindings.fns.has(val.name) && !mutated.has(val.name)) return true;
+  const isSafeConst = val.type === 'Literal' || val.type === 'TemplateLiteral'
+    || (val.type === 'Identifier' && !bindings.imported.has(val.name));
+  if (/date|day/i.test(k) && !isSafeConst) {
+    errors.push(`[date-arithmetic-home] ${rel}: cannot statically verify dynamic or re-exported date/day export "${k}"`);
+  }
+  return false;
+}
+
 function readLiteralExportMap(objExpr, rel, bindings, mutated, errors) {
   const exportMap = new Map();
   for (const prop of objExpr.properties) {
@@ -222,13 +234,7 @@ function readLiteralExportMap(objExpr, rel, bindings, mutated, errors) {
       errors.push(`[date-arithmetic-home] ${rel}: unsupported computed key in module.exports`);
       return new Map();
     }
-    const val = prop.value;
-    if (prop.method || val.type === 'FunctionExpression' || val.type === 'ArrowFunctionExpression') exportMap.set(k, true);
-    else if (val.type === 'Identifier' && bindings.imported.has(val.name)) {
-      if (/date|day/i.test(k)) errors.push(`[date-arithmetic-home] ${rel}: cannot statically verify re-exported date/day import "${k}"`);
-      exportMap.set(k, false);
-    } else if (val.type === 'Identifier' && bindings.fns.has(val.name) && !mutated.has(val.name)) exportMap.set(k, true);
-    else exportMap.set(k, false);
+    exportMap.set(k, classifyLiteralExportValue(prop, k, rel, bindings, mutated, errors));
   }
   return exportMap;
 }
