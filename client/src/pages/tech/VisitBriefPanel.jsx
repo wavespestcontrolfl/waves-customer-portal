@@ -57,6 +57,7 @@ import VisitTextsSection from './VisitTextsSection';
 import { detectServiceCategory } from '../../lib/service-colors';
 import HomeNoteSection from './HomeNoteSection';
 import PastVisitsSection from './PastVisitsSection';
+import LawnPreSprayPhotoCard from '../../components/tech/LawnPreSprayPhotoCard';
 
 // Inside the field workspace (.tech-field, tech-field.css) these resolve to the
 // Waves Admin look; the fallbacks are the same light values, for a render
@@ -403,31 +404,41 @@ function firstLawnPreSprayBrief(memberBits) {
   )) || null;
 }
 
-function LawnPreSprayBriefSection({ memberBits }) {
+function lawnPreSprayPhotoContext(stop, memberBits, request) {
+  const isLawn = (m) => m?.id && detectServiceCategory(m.serviceType || m.service_type) === 'lawn';
+  const activeLawn = stop.services.find((m) => isLawn(m) && !TERMINAL_STATUSES.has(m.status)) || null;
+  const service = activeLawn || stop.services.find(isLawn) || null;
+  const initialBrief = memberBits.map((m) => m.facts?.lawnPreSprayBrief?.photoBrief).find(Boolean) || null;
+  return { service, request: activeLawn ? request : null, initialBrief };
+}
+
+function LawnPreSprayBriefSection({ stop, memberBits, request, onPhotoBusyChange }) {
   const brief = firstLawnPreSprayBrief(memberBits);
-  if (!brief) return null;
-  const summary = typeof brief.summary === 'string' ? brief.summary.trim() : '';
-  const alerts = (Array.isArray(brief.alerts) ? brief.alerts : []).filter(validPreSprayAlert);
-  if (!summary && !alerts.length) return null;
+  const photo = stop ? lawnPreSprayPhotoContext(stop, memberBits, request) : null;
+  const summary = typeof brief?.summary === 'string' ? brief.summary.trim() : '';
+  const alerts = (Array.isArray(brief?.alerts) ? brief.alerts : []).filter(validPreSprayAlert);
+  const showRules = Boolean(summary || alerts.length);
+  const showPhoto = Boolean(photo?.service);
+  if (!showRules && !showPhoto) return null;
   return (
-    <div data-testid="visit-brief-lawn-prespray">
-      <SectionLabel>{typeof brief.heading === 'string' && brief.heading.trim() ? brief.heading : 'Pre-spray checks'}</SectionLabel>
-      {summary && <p data-testid="visit-brief-lawn-prespray-summary" style={{ ...factRowStyle, fontWeight: 500 }}>{summary}</p>}
-      {alerts.map((alert, idx) => (
-        <p
-          key={alert.code || `${idx}-${alert.text.slice(0, 24)}`}
-          data-testid={alert.code ? `visit-brief-prespray-${alert.code}` : 'visit-brief-prespray-alert'}
-          style={{
-            ...factRowStyle,
-            margin: '6px 0 0',
-            paddingLeft: 10,
-            borderLeft: `3px solid ${alert.severity === 'warn' ? DARK.amber : DARK.border}`,
-          }}
-        >
-          {alert.text}
-        </p>
-      ))}
-    </div>
+    <>
+      {showRules && (
+        <div data-testid="visit-brief-lawn-prespray">
+          <SectionLabel>{typeof brief.heading === 'string' && brief.heading.trim() ? brief.heading : 'Pre-spray checks'}</SectionLabel>
+          {summary && <p data-testid="visit-brief-lawn-prespray-summary" style={{ ...factRowStyle, fontWeight: 500 }}>{summary}</p>}
+          {alerts.map((alert, idx) => (
+            <p
+              key={alert.code || `${idx}-${alert.text.slice(0, 24)}`}
+              data-testid={alert.code ? `visit-brief-prespray-${alert.code}` : 'visit-brief-prespray-alert'}
+              style={{ ...factRowStyle, margin: '6px 0 0', paddingLeft: 10, borderLeft: `3px solid ${alert.severity === 'warn' ? DARK.amber : DARK.border}` }}
+            >
+              {alert.text}
+            </p>
+          ))}
+        </div>
+      )}
+      {showPhoto && <LawnPreSprayPhotoCard service={photo.service} request={photo.request} initialBrief={photo.initialBrief} onBusyChange={onPhotoBusyChange} />}
+    </>
   );
 }
 
@@ -1488,11 +1499,10 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const [textBusy, setTextBusy] = useState(false);
   const [callState, setCallState] = useState({ busy: false, note: '', error: '' });
   const [presetBusy, setPresetBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const callLockTimer = useRef(null);
   useEffect(() => () => clearTimeout(callLockTimer.current), []);
-  // The parent accordion must not unmount a panel with a text or a bridge
-  // in flight (a fresh panel would let the same action go out twice).
-  const busy = textBusy || callState.busy || presetBusy;
+  const busy = [textBusy, callState.busy, presetBusy, photoBusy].some(Boolean);
   // …and the panel itself keeps the line mode the action started in while
   // it is in flight: a schedule refresh answering { line: null } (gate off,
   // assignment cleared) or a failed lookup mid-send must not unmount the
@@ -1574,8 +1584,6 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   // code changed since generation would otherwise show stale next to the
   // freshly-built alert text.
   const access = memberBits.map((m) => m.facts?.access || m.visitBrief?.access).find(Boolean) || null;
-  // Label warnings ride the lawn member's own facts (a grouped stop's other members carry none): the first that has them.
-  const labelWarnings = firstLabelWarnings(memberBits);
   // Customer-sent prep notes & photos: legacy visit_id groups share ONE stop-level
   // list (take first member); independent same-driveway groups keep distinct per-service
   // lists and thumbnail endpoints, so preserve every member's submissions.
@@ -1633,9 +1641,9 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
           .map((m) => m.id)}
         shownCodes={CODE_LABELS.map(([key]) => [PROFILE_CODE_KIND[key], access?.codes?.[key]]).filter(([, v]) => Boolean(v))}
       />
-      <LabelWarningsSection warnings={labelWarnings} />
+      <LabelWarningsSection warnings={firstLabelWarnings(memberBits)} />
       <GrassWarningsSection warning={firstGrassWarnings(memberBits)} />
-      <LawnPreSprayBriefSection memberBits={memberBits} />
+      <LawnPreSprayBriefSection stop={stop} memberBits={memberBits} request={request} onPhotoBusyChange={setPhotoBusy} />
 
       {awayWatchLines && (
         <div data-testid="visit-brief-away-watch">

@@ -122,7 +122,7 @@ function resizeLawnAssessmentImage(dataUrl, maxEdge = 1600, quality = 0.90) {
   });
 }
 
-async function readLawnAssessmentPhoto(file) {
+export async function readLawnAssessmentPhoto(file) {
   const captureExif = await extractPhotoExif(file).catch(() => null);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -145,7 +145,7 @@ async function readLawnAssessmentPhoto(file) {
 // Quietly archive full-res phone originals in the background after /assess
 // succeeds. Sequential with one silent retry on network/5xx error; never
 // blocks closeout or surfaces an error banner on weak cell signal.
-async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos) {
+export async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos) {
   if (!Array.isArray(photoIds) || !photoIds.length) return;
   for (const entry of photoIds) {
     const rawFile = capturedPhotos?.[entry?.index]?.rawFile;
@@ -465,6 +465,35 @@ function LawnScoreRows({ metrics, scoreSource, techScores, result, confirmed, bu
   );
 }
 
+function PreSprayPhotoBriefRecap({ result }) {
+  const brief = result?.preSprayPhotoBrief;
+  if (!brief || brief.status !== "complete") return null;
+  const signals = Array.isArray(brief.signals) ? brief.signals : [];
+  const handChecks = Array.isArray(brief.handChecks) ? brief.handChecks : [];
+  const modelText = brief.model ? (brief.fallbackUsed ? `${brief.model} fallback` : brief.model) : "";
+  return (
+    <div data-testid="lawn-prespray-brief-recap" className="rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] p-3 text-14 text-zinc-900">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium text-zinc-900">Arrival photo AI brief</span>
+        {modelText && <span className="text-14 text-zinc-500">{modelText}</span>}
+      </div>
+      {brief.needsCloseup && <div className="mt-1 text-14 text-zinc-700">Wide shots only — verify up close before curative spraying.</div>}
+      {signals.map((sig) => (
+        <div key={sig.code || sig.label} className="mt-1 text-14 text-zinc-900">
+          <span className="font-medium">{sig.label}</span>{sig.evidence ? ` — ${sig.evidence}` : ""}
+        </div>
+      ))}
+      {handChecks.length > 0 && (
+        <div className="mt-2">
+          <div className="text-14 font-medium text-zinc-700">Pre-spray check</div>
+          {handChecks.map((check, idx) => <div key={idx} className="text-14 text-zinc-900">• {check}</div>)}
+        </div>
+      )}
+      {brief.summary && <div className="mt-1 text-14 text-zinc-600">{brief.summary}</div>}
+    </div>
+  );
+}
+
 function LawnAssessmentCompletionBlock({
   service,
   // The fetcher the lookup, analyze and confirm calls go through: the host
@@ -588,11 +617,8 @@ function LawnAssessmentCompletionBlock({
         const assessment = data.assessment;
         const scores = parseAssessmentScores(assessment);
         setResult({
-          success: true,
-          visitAssessment: data.visitAssessment,
-          assessment,
-          adjustedScores: scores,
-          displayScores: scores,
+          success: true, visitAssessment: data.visitAssessment, preSprayPhotoBrief: data.preSprayPhotoBrief, assessment,
+          adjustedScores: scores, displayScores: scores,
           aiScores: resolveAiScores(assessment, data.visitAssessment, data.aiScores),
           observations: assessment.observations || "",
         });
@@ -997,13 +1023,8 @@ function LawnAssessmentCompletionBlock({
       )}
       {!loading && (
         <>
-          {!confirmed && (
-            <ScoreBandPicker
-              techScores={techScores}
-              disabled={disabled || confirming}
-              onPickBand={applyBand}
-            />
-          )}
+          <PreSprayPhotoBriefRecap result={result} />
+          {!confirmed && <ScoreBandPicker techScores={techScores} disabled={disabled || confirming} onPickBand={applyBand} />}
           <LawnScoreRows
             metrics={LAWN_ASSESSMENT_METRICS}
             scoreSource={scoreSource}

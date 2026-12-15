@@ -44038,7 +44038,51 @@
         "reason": "Field-technician live visit-card toggle for an active On Site assessment; tech portal IB is read-only by rule and no office IB write tool is needed."
       }
     },
-    {"id":"5028af92fff4a2c2eb80dcd7","module":"shared admin","ui":{"file":"client/src/components/schedule/CalendarRemindersStrip.jsx","line":506,"handler":"patchCalendarReminder"},"operation":{"method":"PATCH","endpoint":"/admin/schedule/reminders/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lfNuyn8zv5WKrHgS2pnsN9xWRx3OJy-Xb5ldaxkuvyw","evidence":["client/src/components/schedule/CalendarRemindersStrip.test.jsx","client/src/components/schedule/inlineReminders.test.jsx","server/tests/calendar-reminders.test.js"],"exception":{"review":"Consolidated PATCH /admin/schedule/reminders/:id helper shared by schedule card Done, Edit Reminder modal save/dismiss, and admin tech reassign.","reason":"Reuses existing calendar reminder PATCH endpoint for direct schedule UI edits and status changes; no customer comms or billing; Intelligence Bar parity not claimed."}}
+    {
+      "id": "5028af92fff4a2c2eb80dcd7",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
+        "line": 506,
+        "handler": "patchCalendarReminder"
+      },
+      "operation": {
+        "method": "PATCH",
+        "endpoint": "/admin/schedule/reminders/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "lfNuyn8zv5WKrHgS2pnsN9xWRx3OJy-Xb5ldaxkuvyw",
+      "evidence": [
+        "client/src/components/schedule/CalendarRemindersStrip.test.jsx",
+        "client/src/components/schedule/inlineReminders.test.jsx",
+        "server/tests/calendar-reminders.test.js"
+      ],
+      "exception": {
+        "review": "Consolidated PATCH /admin/schedule/reminders/:id helper shared by schedule card Done, Edit Reminder modal save/dismiss, and admin tech reassign.",
+        "reason": "Reuses existing calendar reminder PATCH endpoint for direct schedule UI edits and status changes; no customer comms or billing; Intelligence Bar parity not claimed."
+      }
+    },
+    {
+      "id": "9d6bcd8b35c6027809105cae",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/LawnPreSprayPhotoCard.jsx",
+        "line": 68,
+        "handler": "submitPreSprayAssessment"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/lawn-assessment/assess",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "tt-FRvfCvMHyEM9goGKzBPu3vPBN5TmZl2GBI0sh5_Y",
+      "exception": {
+        "review": "Owner 2026-12-15 (\"neon\"): arrival-first pre-spray lawn photo AI check inside VisitBriefPanel (LawnPreSprayPhotoCard.jsx). Posts 1-3 compressed arrival photos with preSpray: true to existing POST /admin/lawn-assessment/assess (tech-scoped, saves assessment + photos once and reuses on closeout). Tests: LawnPreSprayPhotoCard.test.jsx, LawnAssessmentCompletionBlock.test.jsx, lawn-visit-neon-fallback.test.js, lawn-prespray-brief.test.js.",
+        "reason": "Technician arrival camera upload inside VisitBriefPanel before mixing/spraying; not an Intelligence Bar text command."
+      }
+    }
   ],
   "backend": {
     "server/routes/admin-ads.js": {
