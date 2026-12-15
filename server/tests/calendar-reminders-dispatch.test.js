@@ -320,4 +320,66 @@ describe('auto-dispatch routeCost, road-check $0 spend guard, and day-replan int
     expect(withRem.feasible).toBe(true);
     expect(withRem.driveMin).toBeGreaterThan(noRem.driveMin + 20);
   });
+
+  test('round-2 P2 regressions: merged same-pin reminder resets padding credit, confirmRepackOnRoads skips Google when roadLegs is null, and planDay explores placing a movable stop after a located reminder', async () => {
+    // 1) 09:00-10:00 service credited at 30m + 10:00-10:30 same-pin reminder must NOT allow leaving before 10:30.
+    const tech = { id: 'tech-1', name: 'Tech One', role: 'technician' };
+    const { candidates } = findTime._internals.candidatesForDay('2026-12-18', tech, {
+      services: [{
+        id: 'svc-credit', technician_id: 'tech-1', scheduled_date: '2026-12-18',
+        window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+        status: 'confirmed', lat: HQ.lat, lng: HQ.lng, customer_name: 'Stop A', service_type: 'Pest Control',
+      }],
+      geo: {
+        newStop: FAR_SOUTH, dateFrom: '2026-12-18', stopBuffer: 15,
+        candidateExpectedMinutes: 60, durationMinutes: 60, dayOpen: 8 * 60,
+        earliestStartMin: 0, startFloorByDate: null, todayEt: '2026-12-15', todayFloorMin: 0,
+      },
+      excludeSet: new Set(), wantsPackedEnds: false, wantsExpectedMinutesCredit: true,
+      slotStepMinutes: 15, durationMinutes: 60, dayOpen: 8 * 60, dayClose: 17 * 60,
+      everyStepStart: true, lastEndMin: 17 * 60,
+      scheduleBlocks: [{
+        id: 'rem-same-pin', reminderId: 'rem-same-pin', source: 'calendar_reminder',
+        technician_id: 'tech-1', date: '2026-12-18', startMin: 600, endMin: 630, durationMinutes: 30,
+        lat: HQ.lat, lng: HQ.lng, title: 'Same Pin Errand', kind: 'drive_by', status: 'active',
+      }],
+    });
+    // Drive HQ -> FAR_SOUTH is ~40m + 15m buffer -> cannot start at 10:45 or 11:00 if departure is >= 10:30.
+    expect(candidates.some((c) => c.start_time === '10:45' || c.start_time === '11:00')).toBe(false);
+
+    // 2) confirmRepackOnRoads preserves model netSaving with ZERO Google calls when roadLegs is null (reminder day).
+    const preload = jest.fn();
+    const lookup = jest.fn();
+    const confirmed = await fullDayRepack._internals.confirmRepackOnRoads(
+      { netSaving: 42, minBar: 10, roadLegs: null },
+      { travel: { preload, lookup }, config: { roadCheckEnabled: true } },
+    );
+    expect(confirmed).toEqual({ ok: true, savingMinutes: 42, source: 'estimate' });
+    expect(preload).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
+
+    // 3) planDay explores placing a movable stop AFTER a noon reminder when doing so cuts driving.
+    const legMin = (a, b) => RouteOptimizer.fallbackLegMetrics(
+      RouteOptimizer.haversine(a.lat, a.lng, b.lat, b.lng),
+    ).minutes;
+    const bothSides = planDay({
+      stops: [
+        { id: 'am-fixed', lat: NORTH_STOP.lat, lng: NORTH_STOP.lng, slotStartMin: 540, slotWidthMin: 60, workMin: 40, movable: false, pref: null },
+        { id: 'mid-movable', lat: FAR_SOUTH.lat, lng: FAR_SOUTH.lng, slotStartMin: 600, slotWidthMin: 60, workMin: 30, movable: true, pref: null },
+        { id: 'pm-fixed', lat: FAR_SOUTH.lat, lng: FAR_SOUTH.lng, slotStartMin: 840, slotWidthMin: 180, workMin: 120, movable: false, pref: null },
+      ],
+      origin: HQ,
+      departureMin: 480,
+      legMin,
+      options: {
+        blocks: [{ startMin: 720, endMin: 750, lat: NORTH_STOP.lat, lng: NORTH_STOP.lng }],
+        firstHour: 8,
+        closeMin: 17 * 60,
+        minSavingMin: 10,
+      },
+    });
+    expect(bothSides.best).not.toBeNull();
+    expect(bothSides.best.slots['mid-movable']).toBeGreaterThanOrEqual(780);
+    expect(bothSides.best.driveMin).toBeLessThan(bothSides.current.driveMin - 20);
+  });
 });

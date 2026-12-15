@@ -1377,6 +1377,10 @@ function coalesceOccupiedStops(stops) {
       continue;
     }
     const next = { ...prev, endMin: Math.max(prev.endMin, stop.endMin) };
+    if (Number.isFinite(next.expectedMinutes)) {
+      const stopEffectiveEnd = Number.isFinite(stop.expectedMinutes) ? stop.startMin + stop.expectedMinutes : stop.endMin;
+      next.expectedMinutes = Math.max(next.expectedMinutes, stopEffectiveEnd - next.startMin);
+    }
     if (!hasCoords(prev) && hasCoords(stop)) {
       next.lat = stop.lat;
       next.lng = stop.lng;

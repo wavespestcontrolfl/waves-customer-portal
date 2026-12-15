@@ -643,8 +643,20 @@ async function roadDetourMinutes(legs, travel) {
   return Math.max(0, round2(mins[0] + mins[1] - mins[2]));
 }
 
+function buildRepackRoadLegs(origWith, destWith, service, origDate, destDate, placedMin) {
+  if ((origWith?.blocks || []).some(hasBlockCoords) || (destWith?.blocks || []).some(hasBlockCoords)) {
+    return null;
+  }
+  const origStopMap = new Map(origWith.stops.map((s) => [String(s.id), s]));
+  const destStopMap = new Map(destWith.stops.map((s) => [String(s.id), s]));
+  return {
+    orig: extractThreeLegs(origWith.order, origStopMap, service.id, origWith.home, origDate, hhmmToMin(service.window_start) || 9 * 60),
+    dest: extractThreeLegs(destWith.order, destStopMap, service.id, destWith.home, destDate, placedMin),
+  };
+}
+
 async function confirmRepackOnRoads(candidate, { travel, config }) {
-  if (!config || config.roadCheckEnabled !== true || !travel) {
+  if (!config || config.roadCheckEnabled !== true || !travel || !candidate.roadLegs) {
     return { ok: true, savingMinutes: candidate.netSaving, source: 'estimate' };
   }
   try {
@@ -766,8 +778,6 @@ async function evaluateDestOption({
     capability_level: 'qualified',
   };
 
-  const origStopMap = new Map(origWith.stops.map((s) => [String(s.id), s]));
-  const destStopMap = new Map(destWith.stops.map((s) => [String(s.id), s]));
   return {
     entry,
     techId,
@@ -782,10 +792,7 @@ async function evaluateDestOption({
     minBar,
     targetSlot,
     neighborMoves,
-    roadLegs: {
-      orig: extractThreeLegs(origWith.order, origStopMap, service.id, origWith.home, origDate, hhmmToMin(service.window_start) || 9 * 60),
-      dest: extractThreeLegs(destWith.order, destStopMap, service.id, destWith.home, destDate, placedMin),
-    },
+    roadLegs: buildRepackRoadLegs(origWith, destWith, service, origDate, destDate, placedMin),
     plan: {
       origHash: origWith.hash,
       destHash: destBase.hash,

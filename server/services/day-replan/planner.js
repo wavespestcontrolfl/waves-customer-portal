@@ -419,11 +419,9 @@ function advanceBeforeStop(ctx, state, idx, stop) {
   return cur;
 }
 
-/** One stop appended to a partial plan; null when that makes the plan infeasible. */
-function step(ctx, state, idx) {
+/** Place stop `idx` directly from `cur` without advancing past more located blocks. */
+function stepAtState(ctx, cur, idx) {
   const stop = ctx.stops[idx];
-  const cur = advanceBeforeStop(ctx, state, idx, stop);
-  if (!cur) return null;
   const d = ctx.leg[cur.prev][idx];
   const depart = ctx.locatedBlocks.length ? drivePastUnlocatedBlocks(ctx.unlocatedBlocks, cur.t, d) : cur.t;
   let t = depart + d;
@@ -453,12 +451,68 @@ function step(ctx, state, idx) {
   return { t, prev: idx, drive: cur.drive + d, used1, used2, slot, lastSlot: slot, locIdx: cur.locIdx };
 }
 
+/** One stop appended to a partial plan; null when that makes the plan infeasible. */
+function step(ctx, state, idx) {
+  const stop = ctx.stops[idx];
+  const cur = advanceBeforeStop(ctx, state, idx, stop);
+  return cur ? stepAtState(ctx, cur, idx) : null;
+}
+
+/** All feasible placements of `idx` across before/after remaining located reminders. */
+function stepChoices(ctx, state, idx) {
+  const stop = ctx.stops[idx];
+  if (!stop.movable || state.locIdx >= ctx.locatedBlocks.length) {
+    const one = step(ctx, state, idx);
+    return one ? [one] : [];
+  }
+  const choices = [];
+  let cur = state;
+  while (cur) {
+    const nextBlock = ctx.locatedBlocks[cur.locIdx];
+    const next = stepAtState(ctx, cur, idx);
+    if (next && (!nextBlock || next.slot < nextBlock.startMin) && canDrainPlannerLocated(ctx, next)) {
+      choices.push(next);
+    }
+    if (!nextBlock) break;
+    cur = advancePlannerLocatedBlock(ctx, cur, nextBlock);
+  }
+  return choices;
+}
+
 function startState(ctx) {
   return { t: ctx.departureMin, prev: ctx.n, drive: 0, used1: ctx.fixedUsed1, used2: ctx.fixedUsed2, slot: null, lastSlot: -Infinity, locIdx: 0 };
 }
 
+function mergeFrontierChoice(nextByKey, item, idx, next) {
+  const key = `${next.locIdx}|${next.slot}`;
+  const prev = nextByKey.get(key);
+  if (prev && (next.drive > prev.state.drive || (next.drive === prev.state.drive && next.t >= prev.state.t))) return;
+  const slots = item.slots.slice();
+  slots[idx] = next.slot;
+  nextByKey.set(key, { state: next, slots });
+}
+
+function evaluateWithLocated(ctx, order) {
+  let frontier = [{ state: startState(ctx), slots: new Array(ctx.n) }];
+  for (const idx of order) {
+    const nextByKey = new Map();
+    for (const item of frontier) {
+      for (const next of stepChoices(ctx, item.state, idx)) mergeFrontierChoice(nextByKey, item, idx, next);
+    }
+    frontier = [...nextByKey.values()];
+    if (!frontier.length) return null;
+  }
+  let best = null;
+  for (const item of frontier) {
+    const plan = finish(ctx, item.state, order, item.slots);
+    if (plan && betterPlan(ctx, plan, best)) best = plan;
+  }
+  return best;
+}
+
 /** Full simulation of one order (array of stop indexes); null when infeasible. */
 function evaluate(ctx, order) {
+  if (ctx.locatedBlocks.length > 0) return evaluateWithLocated(ctx, order);
   let state = startState(ctx);
   const slots = new Array(ctx.n);
   for (const idx of order) {
@@ -624,20 +678,21 @@ function exhaustiveSearch(ctx) {
   const taken = new Array(ctx.n).fill(false);
   const hhCounts = new Array(ctx.householdCount).fill(0);
   const expand = (state, movedHh, idx, cap) => {
-    const next = step(ctx, state, idx);
-    if (!next || next.drive > cap) return;
-    const moved = next.slot !== ctx.stops[idx].slotStartMin;
-    const hh = ctx.stopHouseholdIdx[idx];
-    const nextMovedHh = moved && hhCounts[hh] === 0 ? movedHh + 1 : movedHh;
-    if (shouldPruneOverlapBranch(ctx, best, next.drive, nextMovedHh)) return;
-    if (moved) hhCounts[hh] += 1;
-    taken[idx] = true;
-    order.push(idx);
-    slots[idx] = next.slot;
-    visit(next, nextMovedHh);
-    order.pop();
-    taken[idx] = false;
-    if (moved) hhCounts[hh] -= 1;
+    for (const next of stepChoices(ctx, state, idx)) {
+      if (next.drive > cap) continue;
+      const moved = next.slot !== ctx.stops[idx].slotStartMin;
+      const hh = ctx.stopHouseholdIdx[idx];
+      const nextMovedHh = moved && hhCounts[hh] === 0 ? movedHh + 1 : movedHh;
+      if (shouldPruneOverlapBranch(ctx, best, next.drive, nextMovedHh)) continue;
+      if (moved) hhCounts[hh] += 1;
+      taken[idx] = true;
+      order.push(idx);
+      slots[idx] = next.slot;
+      visit(next, nextMovedHh);
+      order.pop();
+      taken[idx] = false;
+      if (moved) hhCounts[hh] -= 1;
+    }
   };
   function visit(state, movedHh) {
     if (ctx.iterationLimitExceeded || !consumeIteration(ctx)) return;
