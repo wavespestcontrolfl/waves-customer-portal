@@ -60,53 +60,10 @@ function ReminderMetaLine({ item, selectedDate }) {
   );
 }
 
-function ReminderCardActions({ item, isPending, isCompleted, isAdmin, isBusy, onApprove, onStatusChange, onEdit }) {
-  if (isPending && isAdmin) {
-    return (
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" disabled={isBusy} onClick={() => onApprove(item.id, "approve")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-[14px] font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
-          <Check className="h-4 w-4" aria-hidden="true" />
-          Approve
-        </button>
-        <button type="button" disabled={isBusy} onClick={() => onApprove(item.id, "decline")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
-          <X className="h-4 w-4" aria-hidden="true" />
-          Decline
-        </button>
-      </div>
-    );
-  }
-  if (isPending) {
-    return (
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" disabled={isBusy} onClick={() => onStatusChange(item.id, "dismissed")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">Cancel</button>
-      </div>
-    );
-  }
-  if (isCompleted) {
-    return (
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" disabled={isBusy} onClick={() => onStatusChange(item.id, "active")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          Reopen
-        </button>
-      </div>
-    );
-  }
+function ReminderEditButton({ item, isBusy, onEdit }) {
+  if (!onEdit) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {onEdit && (
-        <button type="button" disabled={isBusy} onClick={() => onEdit(item)} aria-label={`Edit ${item.title}`} className="inline-flex min-h-[44px] items-center rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
-          Edit
-        </button>
-      )}
-      <button type="button" disabled={isBusy} onClick={() => onStatusChange(item.id, "completed")} className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-emerald-600 bg-white px-3 py-2 text-[14px] font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">
-        <Check className="h-4 w-4" aria-hidden="true" />
-        Done
-      </button>
-      <button type="button" disabled={isBusy} onClick={() => onStatusChange(item.id, "dismissed")} aria-label={`Dismiss ${item.title}`} className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] text-zinc-600 hover:bg-zinc-50 disabled:opacity-50">
-        <X className="h-4 w-4" aria-hidden="true" />
-      </button>
-    </div>
+    <button type="button" disabled={isBusy} onClick={() => onEdit(item)} aria-label={`Edit ${item.title}`} className="inline-flex min-h-[44px] items-center rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">Edit</button>
   );
 }
 
@@ -117,7 +74,7 @@ function ReminderCard({
   busyId,
   onApprove,
   onStatusChange,
-  onEdit = null,
+  onEdit,
 }) {
   const isBusy = busyId === item.id;
   const isDriveBy = item.kind === "drive_by";
@@ -179,23 +136,86 @@ function ReminderCard({
           )}
           {item.notes && <p className="mt-1 text-[14px] text-zinc-600">{item.notes}</p>}
         </div>
-
-        <ReminderCardActions
-          item={item} isPending={isPending} isCompleted={isCompleted} isAdmin={isAdmin} isBusy={isBusy}
-          onApprove={onApprove} onStatusChange={onStatusChange} onEdit={onEdit}
-        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isPending && isAdmin && (
+            <>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onApprove(item.id, "approve")}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-[14px] font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" aria-hidden="true" />
+                Approve
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onApprove(item.id, "decline")}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+                Decline
+              </button>
+            </>
+          )}
+          {isPending && !isAdmin && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => onStatusChange(item.id, "dismissed")}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          )}
+          {!isPending && !isCompleted && (
+            <>
+              <ReminderEditButton item={item} isBusy={isBusy} onEdit={onEdit} />
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onStatusChange(item.id, "completed")}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-emerald-600 bg-white px-3 py-2 text-[14px] font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" aria-hidden="true" />
+                Done
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => onStatusChange(item.id, "dismissed")}
+                aria-label={`Dismiss ${item.title}`}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] text-zinc-600 hover:bg-zinc-50 disabled:opacity-50"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </>
+          )}
+          {isCompleted && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => onStatusChange(item.id, "active")}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Reopen
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
 }
-
-const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
 
 function normalizeTimeInput(value) {
   if (!value || typeof value !== "string") return "";
   const match = value.match(/^(\d{2}:\d{2})/);
   return match ? match[1] : "";
 }
+
+const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
 
 function buildInitialReminderState(initialValues, { date, defaultTime, defaultAssignedToId, currentUserId }) {
   const src = initialValues || {};
