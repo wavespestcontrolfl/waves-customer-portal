@@ -8586,24 +8586,27 @@ function resolveSchedulableCallService(extracted = {}, opts = {}) {
 // specific_service_name INCLUDING a null clear). The waiver is judged on this
 // view as well as on the fields as they stand at the gate, so a V1 pick that
 // V2 replaces at booking cannot carry a waiver onto a different service.
-function resolvedV2SpecificMatch(v2Flat, services = null) {
-  const concrete = require('../utils/workable-lead-signal').concreteServiceText(v2Flat?.specific_service_name);
-  if (!concrete) return null;
-  if (Array.isArray(services) && services.length && !findServiceByName(services, concrete)) return null;
-  return concrete;
+const PRECISE_V2_MATCH_CATEGORIES = new Set(['bed_bug', 'wdo']);
+
+function adoptedV2MatchedService(extracted, v2Flat, v2Extraction, services) {
+  const rawSpecific = concreteServiceText(v2Flat?.specific_service_name);
+  if (rawSpecific && (!Array.isArray(services) || !services.length || findServiceByName(services, rawSpecific))) {
+    return rawSpecific;
+  }
+  if (!v2Flat.matched_service) return null;
+  const v2Category = v2Flat.primary_service_category || v2Extraction?.service_request?.primary_service_category;
+  if (!rawSpecific && extracted?.matched_service && !PRECISE_V2_MATCH_CATEGORIES.has(v2Category)) {
+    return null;
+  }
+  return rawSpecific || v2Flat.matched_service;
 }
 
 function v2BookingServiceView(extracted = {}, v2Extraction = null, services) {
   if (!v2Extraction || !isV2Extraction(v2Extraction)) return null;
   const v2Flat = flatView(v2Extraction);
   const view = { ...extracted };
-  const v2Category = v2Flat.primary_service_category
-    || v2Extraction?.service_request?.primary_service_category || null;
-  const preciseV2Category = v2Category === 'bed_bug' || v2Category === 'wdo';
-  const concreteSpecific = resolvedV2SpecificMatch(v2Flat, services);
-  if (concreteSpecific || (v2Flat.matched_service && (v2Flat.specific_service_name || !extracted.matched_service || preciseV2Category))) {
-    view.matched_service = concreteSpecific || v2Flat.specific_service_name || v2Flat.matched_service;
-  }
+  const adoptedMatched = adoptedV2MatchedService(extracted, v2Flat, v2Extraction, services);
+  if (adoptedMatched) view.matched_service = adoptedMatched;
   if (v2Flat.requested_service) view.requested_service = v2Flat.requested_service;
   view.specific_service_name = v2Flat.specific_service_name || null;
   return view;
@@ -8685,7 +8688,7 @@ const UNSETTLED_V2_SINGLE_SERVICE_FLAGS = new Set(['ambiguous_pest_or_service', 
 function hasCleanSingleV2Service(v2Extraction) {
   if (!isV2Extraction(v2Extraction)) return null;
   const sr = v2Extraction.service_request || {};
-  const specific = require('../utils/workable-lead-signal').concreteServiceText(sr.specific_service_name);
+  const specific = concreteServiceText(sr.specific_service_name);
   if (!specific) return null;
   if (Array.isArray(sr.secondary_categories) && sr.secondary_categories.length > 0) return null;
   if (Array.isArray(v2Extraction.property?.additional_properties) && v2Extraction.property.additional_properties.length > 0) return null;
@@ -20628,16 +20631,13 @@ const CallRecordingProcessor = {
       // booking then anyway), when V1 produced no label at all, or when the
       // V2 category maps one-to-one to a concrete service (bed_bug/wdo) —
       // those are more precise than any coarse V1 fallback (codex P2).
-      const v2Category = v2Flat.primary_service_category
-        || v2ApprovedExtraction?.service_request?.primary_service_category || null;
-      const preciseV2Category = v2Category === 'bed_bug' || v2Category === 'wdo';
-      const concreteSpecific = resolvedV2SpecificMatch(v2Flat, bookableCallServices);
-      if (concreteSpecific || (v2Flat.matched_service && (v2Flat.specific_service_name || !extracted.matched_service || preciseV2Category))) {
+      const adoptedMatched = adoptedV2MatchedService(extracted, v2Flat, v2ApprovedExtraction, bookableCallServices);
+      if (adoptedMatched) {
         // The PRECISE catalog pick outranks flatView's coarse category map —
         // overwriting with the coarse label here undid the adoption layer's
         // precise label and mislabeled CSR-facing subjects/metadata (e.g.
         // 'Wildlife Exclusion' → 'Rodent Control'; codex #2972 r10 P2).
-        extracted.matched_service = concreteSpecific || v2Flat.specific_service_name || v2Flat.matched_service;
+        extracted.matched_service = adoptedMatched;
       }
       if (v2Flat.requested_service) extracted.requested_service = v2Flat.requested_service;
       // Catalog-anchored booking fields: the gate validated this extraction, so
