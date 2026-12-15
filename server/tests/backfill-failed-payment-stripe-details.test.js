@@ -4,6 +4,7 @@ const {
   parseArgs,
   planAndBackfill,
   resolveStripePiForRow,
+  enrichFromPaymentMethod,
   piMatchesFailedRow,
 } = require('../../ops/agents/backfill-failed-payment-stripe-details');
 
@@ -43,30 +44,61 @@ describe('backfill-failed-payment-stripe-details', () => {
       amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-1', waves_invoice_id: 'inv-1' },
       last_payment_error: { code: 'x', payment_method: { id: 'pm_other' } },
     }, criteria)).toBe(false);
-    // Amount-only match with zero identifying fields must fail closed
+    // Amount + PM-only match with no invoiceId or attemptId must fail closed
     expect(piMatchesFailedRow({
       amount: 5502, status: 'requires_payment_method', metadata: {},
-      last_payment_error: { code: 'card_declined' },
-    }, { targetCents: 5502, invoiceId: null, attemptId: null, expectedPmId: null })).toBe(false);
+      last_payment_error: { code: 'card_declined', payment_method: { id: 'pm_1' } },
+    }, { targetCents: 5502, invoiceId: null, attemptId: null, expectedPmId: 'pm_1' })).toBe(false);
     expect(piMatchesFailedRow({
       amount: 5502, status: 'requires_payment_method', metadata: { saved_card_attempt_id: 'att-1', waves_invoice_id: 'inv-1' },
       last_payment_error: { code: 'card_declined', payment_method: { id: 'pm_1' } },
     }, criteria)).toBe(true);
   });
 
-  test('resolveStripePiForRow rejects direct PI lookups that succeeded, are processing, or lack last_payment_error', async () => {
-    const baseRow = { id: 'pay-2', amount: '55.02', created_at: '2026-12-03T18:52:31.714Z', stripe_payment_intent_id: 'pi_direct_1' };
+  test('resolveStripePiForRow validates direct PI charge/PM identity and enrichFromPaymentMethod preserves attempt-time card fields', async () => {
+    const baseRow = {
+      id: 'pay-2', amount: '55.02', created_at: '2026-12-03T18:52:31.714Z',
+      stripe_payment_intent_id: 'pi_direct_1', stripe_charge_id: 'ch_expected_1',
+    };
+    const cardRow = { stripe_payment_method_id: 'pm_expected_1' };
     for (const payload of [
       { id: 'pi_direct_1', status: 'succeeded', last_payment_error: { code: 'card_declined' } },
       { id: 'pi_direct_1', status: 'processing', last_payment_error: { code: 'card_declined' } },
       { id: 'pi_direct_1', status: 'requires_payment_method', last_payment_error: null },
+      { id: 'pi_direct_1', status: 'requires_payment_method', latest_charge: 'ch_other_2', last_payment_error: { code: 'card_declined', payment_method: { id: 'pm_expected_1' } } },
+      { id: 'pi_direct_1', status: 'requires_payment_method', latest_charge: 'ch_expected_1', last_payment_error: { code: 'card_declined', payment_method: { id: 'pm_other_2' } } },
     ]) {
       const fetchImpl = jest.fn(async () => ({ ok: true, json: async () => payload }));
-      await expect(resolveStripePiForRow(baseRow, {}, null, null, fetchImpl)).resolves.toBeNull();
+      await expect(resolveStripePiForRow(baseRow, {}, cardRow, null, fetchImpl)).resolves.toBeNull();
     }
-    const okPi = { id: 'pi_direct_1', status: 'requires_payment_method', last_payment_error: { code: 'card_declined', decline_code: 'expired_card' } };
+    const okPi = {
+      id: 'pi_direct_1', status: 'requires_payment_method', latest_charge: 'ch_expected_1',
+      last_payment_error: { code: 'card_declined', decline_code: 'expired_card', payment_method: { id: 'pm_expected_1' } },
+    };
     const okFetch = jest.fn(async () => ({ ok: true, json: async () => okPi }));
-    await expect(resolveStripePiForRow(baseRow, {}, null, null, okFetch)).resolves.toEqual(okPi);
+    await expect(resolveStripePiForRow(baseRow, {}, cardRow, null, okFetch)).resolves.toEqual(okPi);
+
+    // Enrich fills ONLY missing fields (wallet_type), preserving historical attempt-time last4/brand/funding
+    const pmFetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        id: 'pm_expected_1', type: 'card',
+        card: { brand: 'mastercard', last4: '9999', funding: 'credit', wallet: { type: 'apple_pay' } },
+      }),
+    }));
+    const enriched = await enrichFromPaymentMethod(
+      { card_brand: 'visa', card_last4: '6412', card_funding: 'debit', wallet_type: null, pm_created_at: '2025-08-01T00:00:00.000Z' },
+      cardRow,
+      okPi,
+      pmFetch,
+    );
+    expect(enriched).toMatchObject({
+      card_brand: 'visa',
+      card_last4: '6412',
+      card_funding: 'debit',
+      wallet_type: 'apple_pay',
+      pm_created_at: '2025-08-01T00:00:00.000Z',
+    });
   });
 
   test('dry-run writes nothing, --execute respects actual affected-row count (including zero-row concurrent race)', async () => {

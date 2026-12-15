@@ -192,30 +192,13 @@ function buildPaymentFailedUpdate(db, paymentIntent, failureMessage, failureCode
   };
   const stripeDecline = extractStripeDeclineDetails(paymentIntent);
   if (stripeDecline) {
-    // Non-destructive merge ONLY for the same charge (or matching PI when neither
-    // attempt has a charge_id yet). When a reusable PaymentIntent retries on a new
-    // charge, replace stripe_decline wholesale so prior wallet/network codes never bleed.
+    // Non-destructive merge ONLY when both rows carry the same non-null charge_id.
+    // When charge identity is missing or changes on a reusable PI retry, replace
+    // stripe_decline wholesale so earlier wallet/network codes never bleed across attempts.
     const serialized = JSON.stringify(stripeDecline);
-    const sameChargeSql = [
-      "jsonb_typeof(metadata->'stripe_decline') = 'object'",
-      "AND ((?::text IS NOT NULL AND metadata->'stripe_decline'->>'charge_id' = ?::text)",
-      "  OR (?::text IS NULL AND metadata->'stripe_decline'->>'charge_id' IS NULL",
-      "    AND ?::text IS NOT NULL AND metadata->'stripe_decline'->>'payment_intent_id' = ?::text",
-      "    AND (metadata->'stripe_decline'->>'card_last4' IS NULL OR ?::text IS NULL OR metadata->'stripe_decline'->>'card_last4' = ?::text)))",
-    ].join(' ');
     patch.metadata = db.raw(
-      `jsonb_set(COALESCE(metadata, '{}'::jsonb), '{stripe_decline}', CASE WHEN ${sameChargeSql} THEN (metadata->'stripe_decline') || jsonb_strip_nulls(?::jsonb) ELSE ?::jsonb END, true)`,
-      [
-        stripeDecline.charge_id,
-        stripeDecline.charge_id,
-        stripeDecline.charge_id,
-        stripeDecline.payment_intent_id,
-        stripeDecline.payment_intent_id,
-        stripeDecline.card_last4,
-        stripeDecline.card_last4,
-        serialized,
-        serialized,
-      ],
+      "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{stripe_decline}', CASE WHEN jsonb_typeof(metadata->'stripe_decline') = 'object' AND ?::text IS NOT NULL AND metadata->'stripe_decline'->>'charge_id' = ?::text THEN (metadata->'stripe_decline') || jsonb_strip_nulls(?::jsonb) ELSE ?::jsonb END, true)",
+      [stripeDecline.charge_id, stripeDecline.charge_id, serialized, serialized],
     );
   }
   return patch;

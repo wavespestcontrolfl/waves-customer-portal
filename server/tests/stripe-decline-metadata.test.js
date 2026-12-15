@@ -158,7 +158,7 @@ describe('stripe-decline-metadata', () => {
     expect(patch.metadata.sql).toContain("metadata->'stripe_decline'->>'charge_id' = ?::text");
     expect(patch.metadata.sql).toContain('ELSE ?::jsonb END');
     expect(patch.metadata.bindings[0]).toBe('ch_retry_card_2');
-    const replacedPayload = JSON.parse(patch.metadata.bindings[8]);
+    const replacedPayload = JSON.parse(patch.metadata.bindings[3]);
     expect(replacedPayload).toMatchObject({
       payment_intent_id: 'pi_reusable_1',
       charge_id: 'ch_retry_card_2',
