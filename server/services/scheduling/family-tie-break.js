@@ -17,6 +17,12 @@ function nonSelfMemberServices(target) {
   const members = Array.isArray(target?.memberServices) ? target.memberServices : [];
   if (!members.length) return [];
   const selfId = target?.id != null ? String(target.id) : null;
+  const ids = Array.isArray(target?.memberIds) ? target.memberIds : [];
+  if (ids.length === members.length) {
+    return members.filter((_m, idx) => !selfId || ids[idx] == null || String(ids[idx]) !== selfId);
+  }
+  // resolveSeparatedTarget returns a 1-entry memberServices for the target alone with no ids.
+  if (members.length === 1 && members[0]?.id == null) return [];
   return members.filter((m) => !selfId || m?.id == null || String(m.id) !== selfId);
 }
 
@@ -84,8 +90,34 @@ function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
   );
 }
 
-function capacityStaffTieField(context, techId, fit, opts) {
-  return { [STAFF_FAMILY_TIE]: arrivalSlotFamilyTie(context, techId, fit, opts) };
+async function loadStoredAddonsForIds(db, ids) {
+  const unique = [...new Set(Array.from(ids || []).filter((id) => id != null).map(String))];
+  if (!unique.length || typeof db !== 'function') return [];
+  try {
+    const rows = await db('scheduled_service_addons')
+      .whereIn('scheduled_service_id', unique)
+      .select('service_name as service_type', 'service_id');
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+async function optsWithStoredAddons(db, opts, routes) {
+  if (!opts || Array.isArray(opts.serviceAddons) || !opts.arrivalWindow?.serviceId) return opts;
+  const firstTarget = Array.isArray(routes) ? routes[0]?.context?.target : null;
+  const ids = opts.arrivalWindow.alone === true
+    ? [opts.arrivalWindow.serviceId]
+    : [opts.arrivalWindow.serviceId, ...(Array.isArray(firstTarget?.memberIds) ? firstTarget.memberIds : [])];
+  const addons = await loadStoredAddonsForIds(db, ids);
+  return addons.length ? { ...opts, serviceAddons: addons } : opts;
+}
+
+function capacityStaffTieField(context, techId, fit, opts, requestedServices = null) {
+  const extra = !Array.isArray(opts?.serviceAddons) && Array.isArray(requestedServices) && requestedServices.length
+    ? { ...opts, serviceAddons: requestedServices }
+    : opts;
+  return { [STAFF_FAMILY_TIE]: arrivalSlotFamilyTie(context, techId, fit, extra) };
 }
 
 function gapFamilyTie(dayStops, targetServiceType, before, after) {
@@ -116,4 +148,6 @@ module.exports = {
   capacityStaffTieField,
   gapFamilyTie,
   requestedServiceEntries,
+  loadStoredAddonsForIds,
+  optsWithStoredAddons,
 };

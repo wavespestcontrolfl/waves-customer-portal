@@ -761,4 +761,18 @@ describe('lawn-morning priority on mixed days (owner 2026-12-14)', () => {
     expect(bothQualify.best.driveMin).toBe(54);
     expect(bothQualify.best.order).toEqual(['b_lawn', 'a_pest', 'c_mid']);
   });
+
+  test('never leaves a usable 8 AM slot idle when the lawn stop cannot start until 9 AM', () => {
+    // b_lawn is constrained to 09:00-11:00; a_pest can start at 08:00.
+    // Both [a_pest @ 8, b_lawn @ 9] and [b_lawn @ 9, a_pest @ 10] drive the same,
+    // so penalizing an unavoidable inversion would leave 8 AM empty and finish an hour later.
+    const stops = [
+      stop('a_pest', 10, 10, { pref: DRY_SHORT, dryMorningClass: 'short' }),
+      stop('b_lawn', 10, 9, { pref: { startMin: 9 * 60, endMin: 11 * 60 }, dryMorningClass: 'long' }),
+    ];
+    const r = planDay(input(stops, { options: { minSavingMin: 0 } }));
+    expect(r.best.order).toEqual(['a_pest', 'b_lawn']);
+    expect(r.best.slots).toEqual({ a_pest: 8 * 60, b_lawn: 9 * 60 });
+    expect(r.best.endMin).toBe(9 * 60 + 30);
+  });
 });

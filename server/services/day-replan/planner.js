@@ -317,15 +317,22 @@ function evaluate(ctx, order) {
   return finish(ctx, state, order, slots);
 }
 
+function attachEarliestLongSlots(ctx) {
+  if (!ctx.hasMixedMorning) return;
+  const start = startState(ctx);
+  ctx.earliestLongSlot = new Map(ctx.longIndices.map((i) => {
+    const first = step(ctx, start, i);
+    return [i, first ? first.slot : Infinity];
+  }));
+}
+
 function morningOrderPenaltyMin(ctx, slots) {
   if (!ctx.hasMixedMorning) return 0;
-  let earliestShort = Infinity;
-  for (const j of ctx.shortIndices) {
-    if (slots[j] < earliestShort) earliestShort = slots[j];
-  }
   let outOfOrderLong = 0;
   for (const i of ctx.longIndices) {
-    if (slots[i] > earliestShort) outOfOrderLong += 1;
+    const minSlot = ctx.earliestLongSlot ? (ctx.earliestLongSlot.get(i) ?? -Infinity) : -Infinity;
+    const displaced = ctx.shortIndices.some((j) => slots[j] < slots[i] && slots[j] >= minSlot);
+    if (displaced) outOfOrderLong += 1;
   }
   return Math.min(MAX_LAWN_MORNING_PENALTY_MIN, outOfOrderLong * LAWN_MORNING_PENALTY_MIN);
 }
@@ -632,6 +639,7 @@ function planDay({ stops, origin, departureMin, legMin, options = {} }) {
   const ctx = buildContext(stops, origin, departureMin, legMin, options);
   const current = chooseCurrent(ctx, options.baselines);
   ctx.dayEndMin = current.endMin;
+  attachEarliestLongSlots(ctx);
   if (ctx.opts.packAllowanceMin != null) ctx.packLimit = current.driveMin + ctx.opts.packAllowanceMin;
   else ctx.qualifyDriveLimit = current.driveMin - ctx.opts.minSavingMin;
   const found = ctx.n <= ctx.opts.exactLimit ? exhaustiveSearch(ctx) : localSearch(ctx);

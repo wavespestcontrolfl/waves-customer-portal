@@ -339,6 +339,23 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
     expect(arrivalSlotFamilyTie(existingCtx, 't1', { routeOrder: ['l1', 'l2'] }, { serviceTypes: ['Pest Control'] })).toBe(-1.5);
     // Shared stop edit keeps other moving siblings when pending serviceTypes only names the edited row.
     expect(arrivalSlotFamilyTie(mixedUnitCtx, 't1', { routeOrder: ['l1', 'l2'] }, { serviceTypes: ['Lawn Care'] })).toBe(0);
+    // arrival-route.js builds memberServices without row IDs (parallel to memberIds);
+    // switching lawn -> pest on a grouped/separated visit must replace the edited member instead of mixing old + new.
+    const noIdGroupedCtx = {
+      target: {
+        id: 'l1',
+        service_type: 'Lawn Care',
+        memberIds: ['l1', 'p1'],
+        memberServices: [{ service_type: 'Lawn Care' }, { service_type: 'Pest Control' }],
+      },
+      rows: lawnRows,
+    };
+    expect(arrivalSlotFamilyTie(noIdGroupedCtx, 't1', { routeOrder: ['l1', 'l2'] }, { serviceTypes: ['Pest Control'] })).toBe(-1.5);
+    const separatedCtx = {
+      target: { id: 'l1', service_type: 'Lawn Care', memberServices: [{ service_type: 'Lawn Care' }] },
+      rows: lawnRows,
+    };
+    expect(arrivalSlotFamilyTie(separatedCtx, 't1', { routeOrder: ['l1', 'l2'] }, { serviceTypes: ['Pest Control'] })).toBe(-1.5);
     // Customer-facing callers always stay neutral (0).
     expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceType: 'Lawn Care', customerFacing: true })).toBe(0);
   });

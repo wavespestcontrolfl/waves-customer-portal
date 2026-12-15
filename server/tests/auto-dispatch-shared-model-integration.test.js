@@ -208,4 +208,11 @@ test('scoreOnSharedModel classifies the complete moving sibling unit so mixed la
     placement,
   );
   expect(sameFamily.service_family_tie).toBe(1.5);
+
+  // Lawn Care visit carrying a stored Pest Control add-on stays neutral (no service_family_tie).
+  const withPestAddon = scoreOnSharedModel(
+    service, geo, cand, lawnDayStops, [], { targets: [] }, undefined, 0,
+    [{ service_type: 'Pest Control' }],
+  );
+  expect(withPestAddon.service_family_tie).toBeUndefined();
 });

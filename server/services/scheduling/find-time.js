@@ -28,7 +28,8 @@ const { zoneRouteDaysLive, schedulingPlanMinutesOnly } = require('../../config/f
 const { readZoneRouteDays } = require('./zone-route-days');
 const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
 const {
-  STAFF_FAMILY_TIE, staffFamilyServiceTypeFor, arrivalSlotFamilyTie, capacityStaffTieField, gapFamilyTie, requestedServiceEntries,
+  STAFF_FAMILY_TIE, staffFamilyServiceTypeFor, arrivalSlotFamilyTie, capacityStaffTieField, gapFamilyTie,
+  requestedServiceEntries, optsWithStoredAddons,
 } = require('./family-tie-break');
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
@@ -352,6 +353,7 @@ async function findArrivalWindowSlots(opts) {
   onRoads.forEach((route) => { route.context.travel = roadTravel; });
   require('./water-crossing').applyOffRoadWaterCalibration(routes, onRoads, opts.waterCrossingCalibration);
   if (onRoads.length) await preloadBandLegs(roadTravel, onRoads);
+  const slotOpts = await optsWithStoredAddons(db, opts, routes);
   for (const route of routes) {
     const { date, tech, context, limits, day } = route;
     const candidates = enumerateArrivalPlacements(context, limits);
@@ -361,7 +363,7 @@ async function findArrivalWindowSlots(opts) {
       rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + count;
     }
     route.slots = candidates.placements.map(({ windowStart, windowEnd, fit }) => arrivalSlot({
-      date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin: limits.earliestStartMin, opts,
+      date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin: limits.earliestStartMin, opts: slotOpts,
     }));
     slots.push(...route.slots);
   }
@@ -658,7 +660,7 @@ async function findCapacitySlots(opts) {
       return_time: minutesToTime(Math.ceil(fit.finishMinute)),
       route_mode: 'arrival_windows', travel_source: fit.travelSource, travel_reasons: fit.travelReasons,
       stops_that_day: fit.arrivals.length - 1, latest_start_min: start,
-      ...withRampField(context.rampExtraMinutes), ...capacityStaffTieField(context, tech.id, fit, opts),
+      ...withRampField(context.rampExtraMinutes), ...capacityStaffTieField(context, tech.id, fit, opts, requestedServices),
       ...arrivalBlockFields(fit, day, context, floor),
       // Route neighbours of this placement (packed-ends filter below) — BY
       // TIME, including unassigned fixed blockers (Codex r3 P1; see
