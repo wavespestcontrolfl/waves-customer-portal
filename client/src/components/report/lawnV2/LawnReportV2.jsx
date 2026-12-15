@@ -1197,7 +1197,7 @@ const explanationSize = (water) => (water.rainCard === true ? 16 : 14);
 
 // ── 3. Water This Week (stacked bar vs target band) ──────────────────────────────
 export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_HREF, aftercare = null, lead = false, coverageCardShown = false }) {
-  const mounted = useMounted();
+  const [barRef, mounted] = useInViewOnce(0.25);
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
   // opens the expanders too, not only ?mode=pdf/static (codex P1 #5517 r1).
@@ -1283,7 +1283,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
           entirely when nothing is measurable (all-missing payload kept alive
           for the CTA). */}
       {hasVisibleReading ? (
-        <div style={{ position: 'relative', height: 26, borderRadius: 8, background: '#F1EEE6', overflow: 'hidden' }}>
+        <div ref={barRef} style={{ position: 'relative', height: 26, borderRadius: 8, background: '#F1EEE6', overflow: 'hidden' }}>
           {hasRain ? <div title="Rain" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: mounted ? pctOf(rain) : '0%', background: COLORS.glassNavy, transition: 'width 0.8s cubic-bezier(0.4,0,0.2,1)' }} /> : null}
           {hasIrr && irrOnFile ? <div title="Irrigation" style={{ position: 'absolute', left: hasRain ? (mounted ? pctOf(rain) : '0%') : 0, top: 0, bottom: 0, width: mounted ? pctOf(irrigation) : '0%', background: 'rgba(4, 57, 94, 0.35)', transition: 'width 0.8s cubic-bezier(0.4,0,0.2,1) 0.1s, left 0.8s cubic-bezier(0.4,0,0.2,1)' }} /> : null}
           {hasTarget ? (
@@ -1410,7 +1410,7 @@ function measuredSourceNote(source) {
 }
 
 export function RainLast7DaysChart({ days = [], confidence = null, source = null }) {
-  const mounted = useMounted();
+  const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
   const data = (days || []).filter((d) => d && Number.isFinite(Number(d.in)));
   if (!data.length) return null;
@@ -1418,7 +1418,7 @@ export function RainLast7DaysChart({ days = [], confidence = null, source = null
   return (
     <Card>
       <CardTitle sub="Why we’re talking about watering. Tap a bar for the day’s total.">Rain in Your Area — Last 7 Days</CardTitle>
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 116, marginTop: 4 }}>
+      <div ref={chartRef} style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 116, marginTop: 4 }}>
         {data.map((d, i) => {
           const v = Number(d.in);
           const h = Math.round((v / max) * 74);
@@ -1704,15 +1704,54 @@ function useActiveBrowserPrint() {
   return printing;
 }
 
+function ProgressionSliderOverlay({ pos, interacted }) {
+  return (
+    <>
+      <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${pos}%`, width: 2, background: '#fff', boxShadow: '0 0 4px rgba(0,0,0,0.5)', zIndex: 4 }} />
+      <div
+        data-testid="lawn-slider-handle"
+        aria-hidden="true"
+        style={{
+          position: 'absolute', top: '50%', left: `${pos}%`, transform: 'translate(-50%,-50%)', zIndex: 5,
+          minWidth: 44, height: 44, padding: '0 10px', borderRadius: 999,
+          background: '#fff', border: `2px solid ${COLORS.glassNavy}`,
+          boxShadow: '0 2px 10px rgba(4,57,94,0.34)',
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+          color: COLORS.glassNavy, fontSize: 16, fontWeight: 700, pointerEvents: 'none',
+        }}
+      >
+        <span>‹</span>
+        <span style={{ width: 2, height: 14, borderRadius: 1, background: 'rgba(4,57,94,0.3)' }} />
+        <span>›</span>
+      </div>
+      {!interacted ? (
+        <div
+          data-testid="lawn-slider-hint"
+          aria-hidden="true"
+          style={{
+            position: 'absolute', bottom: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 5,
+            background: 'rgba(4,57,94,0.84)', color: '#fff', borderRadius: 999,
+            padding: '4px 12px', fontSize: 14, fontWeight: 600, lineHeight: 1.2,
+            whiteSpace: 'nowrap', pointerEvents: 'none',
+          }}
+        >
+          Drag to compare
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 // the other. In print it falls back to a side-by-side pair (no drag in a PDF).
 export function LawnProgressionSlider({ frames = [], note = null }) {
   const printStatic = usePrint();
   const printActive = useActiveBrowserPrint();
   const print = printStatic || printActive;
   const [pos, setPos] = useState(50);
+  const [interacted, setInteracted] = useState(false);
   const [selectedBeforeIdx, setSelectedBeforeIdx] = useState(null);
   const [showLightMatched, setShowLightMatched] = useState(true);
-  useEffect(() => { setSelectedBeforeIdx(null); }, [frames]);
+  useEffect(() => { setSelectedBeforeIdx(null); setInteracted(false); }, [frames]);
   const ref = useRef(null);
   const dragging = useRef(false);
   const pendingPos = useRef(50);
@@ -1735,14 +1774,14 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
       });
     }
   };
-  const onDown = (e) => { dragging.current = true; try { ref.current.setPointerCapture(e.pointerId); } catch (err) { /* noop */ } setFromX(e.clientX); };
+  const onDown = (e) => { dragging.current = true; setInteracted(true); try { ref.current.setPointerCapture(e.pointerId); } catch (err) { /* noop */ } setFromX(e.clientX); };
   const onMove = (e) => { if (dragging.current) setFromX(e.clientX); };
   const onUp = () => { dragging.current = false; };
   const onKeyDown = (e) => {
     const map = { ArrowLeft: -5, ArrowRight: 5 };
-    if (e.key in map) { e.preventDefault(); setPos((p) => Math.max(0, Math.min(100, p + map[e.key]))); }
-    else if (e.key === 'Home') { e.preventDefault(); setPos(0); }
-    else if (e.key === 'End') { e.preventDefault(); setPos(100); }
+    if (e.key in map) { e.preventDefault(); setInteracted(true); setPos((p) => Math.max(0, Math.min(100, p + map[e.key]))); }
+    else if (e.key === 'Home') { e.preventDefault(); setInteracted(true); setPos(0); }
+    else if (e.key === 'End') { e.preventDefault(); setInteracted(true); setPos(100); }
   };
 
   return (
@@ -1804,12 +1843,7 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
           <ScoreBadge score={view.before.score} side="left" />
           <ScoreBadge score={view.after.score} side="right" />
 
-          <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${pos}%`, width: 2, background: '#fff', boxShadow: '0 0 4px rgba(0,0,0,0.5)', zIndex: 4 }} />
-          <div style={{
-            position: 'absolute', top: '50%', left: `${pos}%`, transform: 'translate(-50%,-50%)', zIndex: 5,
-            width: 38, height: 38, borderRadius: 999, background: '#fff', boxShadow: '0 1px 6px rgba(0,0,0,0.4)',
-            display: 'grid', placeItems: 'center', color: TEXT, fontSize: 16, fontWeight: 700,
-          }}>↔</div>
+          <ProgressionSliderOverlay pos={pos} interacted={interacted} />
         </div>
       )}
 
@@ -1826,7 +1860,7 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
 // (a single visit has no trend — matches V1, which hides the trend until 2+ visits).
 export function LawnTrendChart({ title, sub, points = [], domain, unit = '', accent = COLORS.glassNavy, zeroLine = false, band = null, compact = false, footnote = null, explanation = null }) {
   const print = usePrint();
-  const mounted = useMounted();
+  const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
   const gidRef = useRef(`lg-${Math.random().toString(36).slice(2)}`);
   const pts = (points || []).map((p) => ({ label: p.label, value: toScore(p.value) }))
@@ -1863,7 +1897,7 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
       {/* role="group", NOT "img": an img role makes every descendant
           presentational, which would strip the keyboard-focusable point
           buttons back out of the accessibility tree (codex P2 #2824 r2). */}
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="group" aria-label={`${title} trend`} onMouseLeave={() => setActive(null)} style={{ touchAction: 'pan-y' }}>
+      <svg ref={chartRef} viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="group" aria-label={`${title} trend`} onMouseLeave={() => setActive(null)} style={{ touchAction: 'pan-y' }}>
         <defs>
           <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={accent} stopOpacity="0.28" />
