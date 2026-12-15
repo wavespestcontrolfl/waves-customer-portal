@@ -273,7 +273,8 @@ function shadowLawn24hWet(row, hourly, ctx) {
   return isWetWindow(hourly, slot, ctx.today, win.afterHours, { beforeHours: win.beforeHours, nowMs: ctx.now ? ctx.now.getTime() : null });
 }
 
-function attachShadowLawn24h(base, row, hourly, ctx) {
+function attachShadowLawn24h(base, row, hourly, ctx, early = false) {
+  if (early && row.reason !== 'no_forecast') return;
   const lawn24hWet = shadowLawn24hWet(row, hourly, ctx);
   if (lawn24hWet !== null) base.lawn_24h_wet = lawn24hWet;
 }
@@ -286,7 +287,10 @@ async function proposeFor(row, ctx) {
   const afterHours = normalizeAfterHours(row.afterHours);
   const base = baseOf(row);
   const earlyReason = { no_point: 'no_point', no_forecast: 'unread_forecast', error: 'error' }[row.reason];
-  if (earlyReason) return { ...base, decision: 'none', reason: earlyReason };
+  if (earlyReason) {
+    attachShadowLawn24h(base, row, null, ctx, true);
+    return { ...base, decision: 'none', reason: earlyReason };
+  }
   Object.assign(base, Object.fromEntries([
     ['advisories', row.advisories],
     ['storm_hazard', row.stormLabel],

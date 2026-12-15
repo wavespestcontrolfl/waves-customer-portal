@@ -15,7 +15,7 @@
  * at tier 0, the order it has today.
  */
 const logger = require('../logger');
-const { rainFitFor, rainBookingWindowFor, rainTierOf, withCatalogKeys, storedVisitServices, boundedHourlyRain, inRainHorizon, inRainCheckHorizon, LAWN_BOOKING_RAIN_HOURS } = require('./rain-fit');
+const { rainFitFor, rainBookingWindowFor, rainTierOf, withCatalogKeys, storedVisitServices, widenToSpan, boundedHourlyRain, inRainHorizon, inRainCheckHorizon, LAWN_BOOKING_RAIN_HOURS } = require('./rain-fit');
 const { loadRecentObservedRain, isObservedRainWetBefore, filterObservedWetSlots } = require('./recent-observed-rain');
 const { etDateString, validCalendarDate } = require('../../utils/datetime-et');
 
@@ -71,23 +71,24 @@ async function resolveServicesForRain({ serviceIdentity, serviceLabels, excludeS
     const stored = await read(visitId, { moveAlone: false }, db);
     const rows = stored ? [...stored.own, ...stored.siblings] : [];
     const items = rows.map((r) => ({ name: r?.name || r?.key, serviceKey: r?.key || null })).filter((r) => r.name);
-    if (items.length) return withCatalogKeys(items, db);
+    if (items.length) return { services: await withCatalogKeys(items, db), span: stored?.span || null };
   }
-  return withCatalogKeys(servicesToClassify({ serviceIdentity, serviceLabels }), db);
+  return { services: await withCatalogKeys(servicesToClassify({ serviceIdentity, serviceLabels }), db), span: null };
 }
 
-async function customerRainPolicy({ serviceIdentity = null, serviceLabels = [], excludeServiceIds = null, lat, lng, today, skip = false, candidates = null, nwsOnly = false, db, deps = {} } = {}) {
+async function customerRainPolicy({ serviceIdentity, serviceLabels = [], excludeServiceIds, lat, lng, today, skip, candidates, nwsOnly, db, deps = {} } = {}) {
   try {
     if (skip) return null;
-    const services = await resolveServicesForRain({ serviceIdentity, serviceLabels, excludeServiceIds, db, deps });
+    const { services, span } = await resolveServicesForRain({ serviceIdentity, serviceLabels, excludeServiceIds, db, deps });
     const fit = rainFitFor(services);
     if (fit === 'neutral' || !inArea(lat, lng)) return null;
     const now = asNowDate(today);
     const todayYmd = etDateString(now);
     const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(services);
-    const isObservedWet = await resolveObservedWetCheck({ isLawn24h, beforeHours, lat, lng, now, db, deps });
+    const rawObservedWet = await resolveObservedWetCheck({ isLawn24h, beforeHours, lat, lng, now, db, deps });
+    const isObservedWet = rawObservedWet && span ? (slot) => rawObservedWet(widenToSpan(slot, span)) : rawObservedWet;
     const hourly = await resolveForecastHourly({ candidates, todayYmd, beforeHours, lat, lng, nwsOnly, deps });
-    const tierOf = rainTierOf(fit, hourly, todayYmd, null, afterHours, { beforeHours, nowMs: now.getTime(), observedWet: isObservedWet });
+    const tierOf = rainTierOf(fit, hourly, todayYmd, span, afterHours, { beforeHours, nowMs: now.getTime(), observedWet: rawObservedWet });
     return tierOf || isObservedWet ? { tierOf, isObservedWet, isLawn24h } : null;
   } catch (err) {
     logger.warn(`[customer-rain-rank] skipped (today's order kept): ${err.message}`);

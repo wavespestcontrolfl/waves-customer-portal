@@ -451,6 +451,28 @@ describe('customer-rain-rank helpers', () => {
     const allWetOnly = { days: [rawAvail.days[0]], slots: rawAvail.slots };
     expect(applyDeferredObservedWetHide(allWetOnly, rawAvail).days.map((d) => d.date)).toEqual(['2026-12-15']);
 
+    // Grouped reschedule preserves stored.span so an earlier lawn sibling inside 24h of observed rain is caught.
+    const groupedSpan = startCustomerRainRank({
+      serviceIdentity: { catalogServiceKey: 'pest_control', serviceType: 'General Pest Control' },
+      excludeServiceIds: ['svc-grouped-1'],
+      lat: 27.3364, lng: -82.5307, today: now, rangeFrom: '2026-12-15', rangeTo: '2026-12-28',
+      surface: 'reschedule', noCustomerReads: false, deferHide: true,
+      deps: {
+        ...baseDeps,
+        storedVisitServices: async () => ({
+          own: [{ name: 'General Pest Control', key: 'pest_control' }],
+          siblings: [{ name: 'Lawn Care', key: 'lawn_care_6week' }],
+          span: { startOffset: -120, endOffset: 60 },
+        }),
+      },
+    });
+    // Rain fell at 15:00 Dec 14; 16:00 Dec 15 alone is 25h after rain, but sibling starts at 14:00 (23h -> wet!).
+    const groupedKept = await groupedSpan.applyMakeRoom(await groupedSpan.stamp([
+      { date: '2026-12-15', start_time: '16:00', end_time: '17:00' },
+      { date: '2026-12-16', start_time: '16:00', end_time: '17:00' },
+    ]));
+    expect(groupedKept.map((c) => c.date)).toEqual(['2026-12-16']);
+
     // Pest booking is untouched by observed lawn rain.
     const multiPest = startCustomerRainRank({
       serviceLabels: ['Pest Control'],
