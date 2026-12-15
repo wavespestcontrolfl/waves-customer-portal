@@ -275,7 +275,7 @@ describe('autoAssignParkedAlert', () => {
       query([]), query([]), query([]), query([]),
       staleUpdate(), // the conditional annotation finds the stop gone
     ];
-    db.mockImplementation(() => queue.shift() || query({}));
+    db.mockImplementation((table) => (table === 'calendar_reminders' ? query([]) : (queue.shift() || query({}))));
 
     const res = await autoAssignParkedAlert({ alertId: ALERT_ID });
 
@@ -696,7 +696,7 @@ describe('autoAssignTechDay', () => {
       query({}), // exists-subquery builder for the conditional annotation
       query({}),
     ];
-    db.mockImplementation(() => queue.shift() || query({}));
+    db.mockImplementation((table) => (table === 'calendar_reminders' ? query([]) : (queue.shift() || query({}))));
     SmartRebooker.reschedule.mockResolvedValue({ success: true });
 
     const res = await autoAssignTechDay({ technicianId: ABSENT_TECH, date: DATE, actorId: 'staff-1' });

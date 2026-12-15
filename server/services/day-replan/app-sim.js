@@ -59,18 +59,20 @@ function withHour(row, slotMin) {
 
 // blockedIntervals: the technician's schedule blocks, which no drive or service may cross. Only the close-gaps
 // measurement passes them; the live verdict (appSimCheck) does not, as before.
-function simulate(seq, { origin, departureMin, blockedIntervals = [] }) {
+function simulate(seq, { origin, departureMin, blockedIntervals = [], reportLate = true }) {
   return simulateArrivalRoute(RouteOptimizer, rangeFor, seq, {
-    startMin: departureMin, origin, end: origin, reportLate: true, blockedIntervals,
+    startMin: departureMin, origin, end: origin, reportLate, blockedIntervals,
   });
 }
 
-/** True when every stop arrives by its window start + promise - margin (the planner's own bound). */
+/** True when every stop arrives by its window start + promise - margin (and every located reminder meets grace). */
 function promisesKept(sim, seq, marginMin) {
-  return sim.arrivals.every((a, i) => {
+  const stopsOk = sim.arrivals.every((a, i) => {
     const range = rangeFor(seq[i]);
     return !range || a.arrivalMin <= range.endMin - marginMin;
   });
+  const blocksOk = (sim.locatedBlockArrivals || []).every((b) => !(b.lateMinutes > 0));
+  return stopsOk && blocksOk;
 }
 
 const figures = (sim) => ({ driveMin: sim.travelMin, endMin: sim.finishMin, returnAtMin: sim.returnAtMin });
@@ -94,12 +96,20 @@ function planSequence(groups, order, slots = {}) {
  *   groups: the co-visit groups (arrays of rows); orders and slots are keyed by each group's first row id.
  * @returns {{ current: {driveMin, endMin}|null, planned: {driveMin, endMin, kept: boolean}|null }}
  */
-function appSimCheck({ groups, baselineOrder, best, origin, departureMin, marginMin, returnByMin = null }) {
-  const currentSim = simulate(planSequence(groups, baselineOrder), { origin, departureMin });
+function appSimCheck({
+  groups, baselineOrder, best, origin, departureMin, marginMin, returnByMin = null,
+  locatedBlocks = [], strictBaseline = false,
+}) {
+  const blockedIntervals = Array.isArray(locatedBlocks) && locatedBlocks.length ? locatedBlocks : [];
+  const currentSim = simulate(planSequence(groups, baselineOrder), {
+    origin, departureMin, blockedIntervals, reportLate: !strictBaseline,
+  });
   let planned = null;
   if (best) {
     const seq = planSequence(groups, best.order, best.slots);
-    const sim = simulate(seq, { origin, departureMin });
+    const sim = simulate(seq, {
+      origin, departureMin, blockedIntervals, reportLate: !blockedIntervals.length,
+    });
     const promisesOk = sim ? promisesKept(sim, seq, marginMin) : false;
     const returnOk = returnByMin == null || (sim && sim.returnAtMin <= returnByMin);
     planned = sim ? { ...figures(sim), promisesOk, kept: promisesOk && returnOk } : null;

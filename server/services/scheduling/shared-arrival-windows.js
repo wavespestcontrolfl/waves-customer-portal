@@ -324,11 +324,13 @@ function candidateSequences(physicalStops, allowEqualHourPermutations) {
 }
 
 function evaluateSharedSequence(seq, { origin, departureMin, marginMin, blockedIntervals, returnByMin }) {
+  const hasLocated = (blockedIntervals || []).some((b) => b && b.lat != null && b.lng != null);
   const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, seq, {
-    startMin: departureMin, origin, end: origin, reportLate: true, blockedIntervals,
+    startMin: departureMin, origin, end: origin, reportLate: !hasLocated, blockedIntervals,
   });
   if (!sim) return { ok: false, reason: 'simulation_failed' };
   if (!arrivalsKeepMargin(sim, seq, marginMin)) return { ok: false, reason: 'arrival_margin_exceeded' };
+  if ((sim.locatedBlockArrivals || []).some((b) => b.lateMinutes > 0)) return { ok: false, reason: 'located_block_late' };
   if (returnByMin != null && sim.returnAtMin > returnByMin) return { ok: false, reason: 'past_return_cutoff' };
   return { ok: true, sim, seq };
 }
