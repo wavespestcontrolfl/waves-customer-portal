@@ -320,14 +320,13 @@ describe('attachMeasuredBasis', () => {
     expect(cleared.services[0].intelligence.measuredBasis).toBeUndefined();
 
     const snapshotOnlyBundle = {
-      snapshotHit: true,
       services: [{
         key: 'tree_shrub',
         frequencies: [{ key: 'bi_monthly', perServiceTreatments: [{ service: 'tree_shrub', perTreatment: 85, palmCount: 4 }] }],
         intelligence: { metrics: [], chips: [] },
       }],
     };
-    const synthesized = stampTreeShrubPalmCount(snapshotOnlyBundle, 4);
+    const synthesized = stampTreeShrubPalmCount(snapshotOnlyBundle, 4, { synthesizePalmsBasis: true });
     expect(synthesized.services[0].intelligence.measuredBasis).toEqual({
       scope: 'tree_shrub',
       label: 'Palms',
@@ -471,9 +470,63 @@ describe('attachMeasuredBasis', () => {
     expect(tsSection).toBeTruthy();
     expect(tsSection.intelligence.measuredBasis).toBeUndefined();
 
+    // Replaying the sendSnapshot of that same quote-required row must NOT restore a palms-only basis.
+    const qrSnapshotEstimate = {
+      ...qrEstimate,
+      id: 'est-qr-ts-snap',
+      status: 'sent',
+      estimate_data: JSON.stringify({
+        ...JSON.parse(qrEstimate.estimate_data),
+        sendSnapshot: { version: 1, pricingBundle: bundle },
+      }),
+    };
+    const replayedQr = await buildPricingBundle(qrSnapshotEstimate);
+    const replayedQrSection = (replayedQr.services || []).find((s) => s.key === 'tree_shrub');
+    expect(replayedQrSection?.intelligence?.measuredBasis).toBeUndefined();
+
+    // Replaying an older 6-palm snapshot against revised tsMeta with explicit 0 or unpriced property palms
+    // must NOT resurrect the stale 6 palms in the basis or bullet.
+    for (const tsMeta of [
+      { eb: 600, palmCount: 0, palmCountSource: 'none' },
+      { eb: 600, palmCount: 6, palmCountSource: 'property', pricingKnobs: { routinePalmCarePerPalmMonthly: 0 } },
+    ]) {
+      const staleSnapEst = {
+        id: `est-stale-snap-${tsMeta.palmCountSource}`,
+        status: 'sent',
+        updated_at: '2026-12-15T05:15:00.000Z',
+        estimate_data: JSON.stringify({
+          result: {
+            recurring: { services: [{ service: 'tree_shrub', name: 'Tree & Shrub Care', pa: 90, mo: 45, ann: 540, v: 6 }] },
+            results: { ts: [{ tier: 'standard', v: 6, pa: 90, mo: 45, ann: 540 }], tsMeta },
+          },
+          sendSnapshot: {
+            version: 1,
+            pricingBundle: {
+              source: 'v1_engine_shape',
+              waveGuardTier: 'Bronze',
+              frequencies: [{
+                key: 'standard',
+                label: 'Standard',
+                monthly: 45,
+                annual: 540,
+                perTreatment: 90,
+                visitsPerYear: 6,
+                serviceCategory: 'tree_shrub',
+                palmCount: 6,
+                perServiceTreatments: [{ service: 'tree_shrub', label: 'Tree & Shrub Care', perTreatment: 90, displayPrice: 90, monthly: 45, visitsPerYear: 6, palmCount: 6 }],
+              }],
+            },
+          },
+        }),
+      };
+      const replayed = await buildPricingBundle(staleSnapEst);
+      const sec = replayed.services.find((s) => s.key === 'tree_shrub');
+      expect(sec.intelligence.measuredBasis.palmCount).toBeNull();
+      expect(sec.frequencies[0].perServiceTreatments[0].palmCount).toBeUndefined();
+    }
+
     // Direct stampTreeShrubPalmCount also respects an explicit null anchor or quoteRequired row.
     const stampedNullAnchor = stampTreeShrubPalmCount({
-      snapshotHit: true,
       measuredBasisAnchor: { tree_shrub: null },
       services: [{
         key: 'tree_shrub',
@@ -481,7 +534,7 @@ describe('attachMeasuredBasis', () => {
         frequencies: [{ key: 'standard', perServiceTreatments: [{ service: 'tree_shrub', perTreatment: 85 }] }],
         intelligence: { metrics: [], chips: [] },
       }],
-    }, 6);
+    }, 6, { synthesizePalmsBasis: true });
     expect(stampedNullAnchor.services[0].intelligence.measuredBasis).toBeUndefined();
     clearAllEstimatePricingCache();
   });

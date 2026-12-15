@@ -30684,11 +30684,18 @@ function stampedTreeShrubPalmCountInBundle(bundle) {
 // it is nested under a services[] section whose key/category resolves to
 // tree_shrub via recurringServiceKey — and gets frequency.palmCount
 // set/deleted directly instead.
+function estDataHasTreeShrubEvidence(estData = {}) {
+  const estResult = resolvePricingEstResult(estData);
+  return !!(estResult.results?.tsMeta || estResult.tsMeta || estResult.results?.ts?.length || findTreeShrubLineItem(estResult));
+}
+
 function anchoredTreeShrubPalmCount(bundle, estData) {
   if (bundle?.measuredBasisAnchor && Object.prototype.hasOwnProperty.call(bundle.measuredBasisAnchor, 'tree_shrub')) {
     return bundle.measuredBasisAnchor.tree_shrub?.palmCount ?? null;
   }
-  return treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(bundle);
+  return estDataHasTreeShrubEvidence(estData)
+    ? treeShrubPalmCountForEstData(estData)
+    : stampedTreeShrubPalmCountInBundle(bundle);
 }
 
 function treeShrubSectionQuoteBlocked(section, bundle) {
@@ -30699,11 +30706,11 @@ function treeShrubSectionQuoteBlocked(section, bundle) {
     || (Array.isArray(f.perServiceTreatments) && f.perServiceTreatments.some((r) => r && r.quoteRequired === true))));
 }
 
-function syncTreeShrubMeasuredBasis(section, validCount, bundle) {
+function syncTreeShrubMeasuredBasis(section, validCount, bundle, synthesizePalmsBasis) {
   const intelligence = section.intelligence;
   if (!intelligence || section.key === 'bundle' || treeShrubSectionQuoteBlocked(section, bundle)) return intelligence;
   const basis = intelligence.measuredBasis;
-  if (!basis) return bundle.snapshotHit === true && validCount != null ? { ...intelligence, measuredBasis: palmsOnlyTreeShrubBasis(validCount) } : intelligence;
+  if (!basis) return synthesizePalmsBasis && validCount != null ? { ...intelligence, measuredBasis: palmsOnlyTreeShrubBasis(validCount) } : intelligence;
   if (basis.scope !== 'tree_shrub') return intelligence;
   if (firstPositiveNumber(basis.bedAreaSqFt) != null) {
     return (basis.palmCount > 0 ? basis.palmCount : null) === validCount ? intelligence : { ...intelligence, measuredBasis: { ...basis, palmCount: validCount } };
@@ -30717,7 +30724,7 @@ function syncTreeShrubMeasuredBasis(section, validCount, bundle) {
   return basis.value === nextBasis.value ? intelligence : { ...intelligence, measuredBasis: nextBasis };
 }
 
-function stampTreeShrubPalmCount(bundle, count) {
+function stampTreeShrubPalmCount(bundle, count, { synthesizePalmsBasis = false } = {}) {
   if (!bundle || typeof bundle !== 'object') return bundle;
   const validCount = Number.isInteger(count) && count > 0 ? count : null;
   const stampRow = (row) => {
@@ -30774,7 +30781,7 @@ function stampTreeShrubPalmCount(bundle, count) {
           if (next !== f) { sectionTouched = true; touched = true; }
           return next;
         });
-        const nextIntel = isTsSection ? syncTreeShrubMeasuredBasis(s, validCount, bundle) : s.intelligence;
+        const nextIntel = isTsSection ? syncTreeShrubMeasuredBasis(s, validCount, bundle, synthesizePalmsBasis) : s.intelligence;
         if (nextIntel !== s.intelligence) { sectionTouched = true; touched = true; }
         if (!sectionTouched) return s;
         return { ...s, frequencies: nextFreqs, ...(nextIntel !== s.intelligence ? { intelligence: nextIntel } : {}) };
@@ -31377,7 +31384,7 @@ async function buildPricingBundleInner(estimate) {
       source: snapshotBundle.source || 'send_snapshot',
       ...palmLabTestFeeField,
       snapshotHit: true,
-    })), estimate, estData), anchoredTreeShrubPalmCount(snapshotBundle, estData));
+    })), estimate, estData), anchoredTreeShrubPalmCount(snapshotBundle, estData), { synthesizePalmsBasis: !estDataHasTreeShrubEvidence(estData) });
   }
 
   // A sent snapshot above is a frozen customer promise. Recomputed engine
