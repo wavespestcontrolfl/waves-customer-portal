@@ -440,6 +440,11 @@ describe('unknown-sender text to an office line', () => {
     expect(triggerNotification.mock.calls.at(-1)[2].dedupeKey).toBe(options.dedupeKey);
   });
 
+  test('passes displayNameOverride through for household SMS attribution without mutating customer', async () => {
+    expect(await ring({ MessageSid: 'SM-hh-1', displayNameOverride: 'Jordan Rivera (Alex Rivera)' })).toBe(true);
+    expect(triggerNotification.mock.calls.at(-1)[1].name).toBe('Jordan Rivera (Alex Rivera)');
+  });
+
   test('a photo with no words rings; no words and no photo does not', async () => {
     expect(await ring({ message: '', mediaCount: 1 })).toBe(true);
     triggerNotification.mockClear();

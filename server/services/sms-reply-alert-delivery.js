@@ -182,12 +182,12 @@ const trackingThreadBellKey = (From, MessageSid) => {
   return `sms-tracking-thread:${crypto.createHash('sha256').update(sender).digest('hex').slice(0, 32)}`;
 };
 
-async function ringTrackingLineTextBell({ From, MessageSid, source, message }) {
+async function ringTrackingLineTextBell({ From, MessageSid, source, message, displayNameOverride = null }) {
   const { triggerNotification } = require('./notification-triggers');
   const arrivedAtMs = await receivedAtMs(MessageSid);
   // The sender's name when one is on file for the number (owner 2026-11-04, admin-alert-names.js
   // nameOnFileForPhone); a failed lookup rings without it.
-  const name = await require('./admin-alert-names').nameOnFileForPhone(db, From).catch(() => null);
+  const name = displayNameOverride || await require('./admin-alert-names').nameOnFileForPhone(db, From).catch(() => null);
   return triggerNotification('new_lead', {
     name,
     twilioSid: MessageSid,
@@ -236,10 +236,19 @@ function isBellDelivered(stats) {
 // True when the ring landed (a bell row written or refreshed, or a push sent): the caller then skips the quiet row.
 // False when the text is not eligible, or the ring failed (the quiet row stays as the fallback).
 // Never throws.
-async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0, ...rest }) {
+async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0, displayNameOverride = null, ...rest }) {
   try {
     if (!isRingableUnknownText({ ...rest, message, mediaCount })) return false;
-    const stats = await ringTrackingLineTextBell({ From, MessageSid, source: officeLineWords(rest.numberConfig), message });
+    let resolvedName = displayNameOverride;
+    if (!resolvedName && From && (message || mediaCount)) {
+      const hh = await require('./sms-household-link')
+        .resolveSavedHouseholdSmsContact(db, From)
+        .catch(() => null);
+      resolvedName = hh?.displayLabel || null;
+    }
+    const stats = await ringTrackingLineTextBell({
+      From, MessageSid, source: officeLineWords(rest.numberConfig), message, displayNameOverride: resolvedName,
+    });
     return isBellDelivered(stats);
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office text ring failed', { code: err?.code || err?.name || 'error' });
