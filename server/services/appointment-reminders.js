@@ -904,7 +904,11 @@ async function handlePreferenceSkippedReminder({ r, svcVisitId, tier, apptTime, 
   const tierKey = tier === '72h' ? 'reminder_72h' : 'reminder_24h';
   const eligible = tier === '72h' ? hoursFromBookingToAppt >= 72 : etDateString(apptTime) === etDateString(addETDays(now, 1));
   if (vr.onsiteAutoTextsGateLive() && r.scheduled_service_id && eligible) {
-    const owed = await vr.contactsForVisit(r.scheduled_service_id, tierKey, { adminOnSiteOnly: true, readOnly: true, enforceRowGate: true }).catch(() => []);
+    let owed;
+    try { owed = await vr.contactsForVisit(r.scheduled_service_id, tierKey, { adminOnSiteOnly: true, readOnly: true, enforceRowGate: true, throwOnError: true }); } catch (err) {
+      logger.warn(`[appt-remind] ${tier} admin on-site lookup unreadable for ${r.scheduled_service_id} (${err.code || err.name || 'error'}) — leaving unmarked`);
+      return;
+    }
     if (owed.length > 0 && !(await runFencedAdminOnSiteReminder({ r, svcVisitId, tier, apptTime, prefs }))) return;
   }
   const patch = tier === '72h' ? { reminder_72h_sent: true, reminder_72h_sent_at: new Date() } : { reminder_24h_sent: true, reminder_24h_sent_at: new Date() };
