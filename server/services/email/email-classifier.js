@@ -119,20 +119,7 @@ function shouldStageRegulatoryPending(validated, email, emailActions) {
   return !/^spam_/.test(action) && !REGULATORY_SKIP_PENDING_ACTIONS.has(action);
 }
 
-function mergePreservedDigestMeta(rawExtracted, validated) {
-  let prev = null;
-  if (rawExtracted && typeof rawExtracted === 'object') {
-    prev = rawExtracted;
-  } else if (typeof rawExtracted === 'string' && rawExtracted.trim()) {
-    try { prev = JSON.parse(rawExtracted); } catch { prev = null; }
-  }
-  if (!prev || typeof prev !== 'object') return validated;
-  return {
-    ...validated,
-    ...(prev.regulatory_digest_routed_at ? { regulatory_digest_routed_at: prev.regulatory_digest_routed_at } : {}),
-    ...(prev.regulatory_digest_reason ? { regulatory_digest_reason: prev.regulatory_digest_reason } : {}),
-  };
-}
+const { mergePreservedDigestMeta } = require('./regulatory-email-rules');
 
 async function classifyEmail(email) {
   try {

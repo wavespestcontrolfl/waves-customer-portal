@@ -96,6 +96,27 @@ function classifyRegulatoryDigestOnly(email, { haystack, isUrgent, realRegulator
   return hit ? hit[1] : null;
 }
 
+const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function mergePreservedDigestMeta(rawExtracted, nextPayload) {
+  const clean = { ...(nextPayload && typeof nextPayload === 'object' ? nextPayload : {}) };
+  delete clean.regulatory_digest_routed_at;
+  delete clean.regulatory_digest_reason;
+  let prev = rawExtracted && typeof rawExtracted === 'object' ? rawExtracted : null;
+  if (!prev && typeof rawExtracted === 'string' && rawExtracted.trim()) {
+    try { prev = JSON.parse(rawExtracted); } catch { prev = null; }
+  }
+  const ts = prev && typeof prev.regulatory_digest_routed_at === 'string' ? prev.regulatory_digest_routed_at : '';
+  if (!ISO_TS_RE.test(ts) || !Number.isFinite(Date.parse(ts))) return clean;
+  return {
+    ...clean,
+    regulatory_digest_routed_at: ts,
+    ...(typeof prev.regulatory_digest_reason === 'string' && prev.regulatory_digest_reason
+      ? { regulatory_digest_reason: prev.regulatory_digest_reason }
+      : {}),
+  };
+}
+
 module.exports = {
   REGULATORY_MAX_AGE_MS,
   REGULATORY_ALERT_STALE_SKIPPED,
@@ -103,4 +124,5 @@ module.exports = {
   REGULATORY_ALLOWLIST_DOMAINS,
   isStaleRegulatoryEmail,
   classifyRegulatoryDigestOnly,
+  mergePreservedDigestMeta,
 };

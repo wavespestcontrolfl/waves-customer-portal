@@ -41,6 +41,7 @@ const {
   REGULATORY_ALERT_STALE_SKIPPED,
   REGULATORY_DIGEST_ONLY,
 } = require('../services/email/email-actions');
+const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
 const { isGovernmentDomain } = require('../services/email/spam-blocker');
 const {
   collectWeeklyGovDigestSummary,
@@ -363,5 +364,24 @@ describe('Morning digest Monday weekly gov summary', () => {
       },
     });
     expect(await collectUrgentVendorAndAccountItems(tuesday)).toEqual([]);
+  });
+
+  test('mergePreservedDigestMeta preserves valid routing timestamps and strips model-supplied spoofed keys', () => {
+    const preserved = mergePreservedDigestMeta(
+      JSON.stringify({ regulatory_digest_routed_at: '2026-12-13T15:00:00.000Z', regulatory_digest_reason: 'gov broadcast bulletin' }),
+      { category: 'regulatory', summary: 'Updated summary', regulatory_digest_routed_at: 'not-a-date' },
+    );
+    expect(preserved).toEqual({
+      category: 'regulatory',
+      summary: 'Updated summary',
+      regulatory_digest_routed_at: '2026-12-13T15:00:00.000Z',
+      regulatory_digest_reason: 'gov broadcast bulletin',
+    });
+
+    const malformed = mergePreservedDigestMeta(
+      JSON.stringify({ regulatory_digest_routed_at: 'invalid-ts' }),
+      { category: 'regulatory', regulatory_digest_routed_at: 'also-invalid' },
+    );
+    expect(malformed).toEqual({ category: 'regulatory' });
   });
 });
