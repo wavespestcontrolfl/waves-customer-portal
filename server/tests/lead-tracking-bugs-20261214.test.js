@@ -163,6 +163,22 @@ describe('Fix 1: bookingMatchesDraft matches null-property_id drafts against cus
     expect(bookingMatchesDraft(vDup, draft)).toBe(true);
   });
 
+  test('preserves inline apartment unit during partial street hydration and refuses unitless or conflicting drafts', async () => {
+    const conn = makeFakeConn({
+      customer_properties: () => [
+        { id: 'prop-apt', address_line1: '100 Main St Apt 204', address_line2: null, city: 'Sarasota', state: 'FL', zip: '34236' },
+      ],
+    });
+    const [hydrated, conflicted] = await attachVisitPropertyAddresses(conn, [
+      { id: 'v-street-only', customer_id: 'cust-u', property_id: 'prop-apt', service_address_line1: '100 Main St', service_address_line2: null, created_at: '2026-12-11T18:00:00Z' },
+      { id: 'v-wrong-apt', customer_id: 'cust-u', property_id: 'prop-apt', service_address_line1: '100 Main St Apt 305', service_address_line2: null, created_at: '2026-12-11T18:00:00Z' },
+    ]);
+    expect(visitDisplayAddress(hydrated)).toBe('100 Main St Apt 204, Sarasota, FL 34236');
+    expect(bookingMatchesDraft(hydrated, { id: 'd-apt', customer_id: 'cust-u', property_id: null, address: '100 Main St Apt 204, Sarasota, FL 34236' })).toBe(true);
+    expect(bookingMatchesDraft(hydrated, { id: 'd-unitless', customer_id: 'cust-u', property_id: null, address: '100 Main St, Sarasota, FL 34236' })).toBe(false);
+    expect(conflicted.cp_address_line1).toBeUndefined();
+  });
+
   test('runUnsentDraftQuotesAlarm excludes draft when self-booked Waves Assessment matches via customer_properties', async () => {
     const now = new Date('2026-12-12T22:30:00Z');
     let estCalls = 0;
@@ -234,7 +250,7 @@ describe('Fix 2: inspection_link self-booked Waves Assessment resolves prior int
     expect(predicate).toContain("COALESCE(intake_cust.pipeline_stage, '') NOT IN (");
     expect(predicate).toContain("'active_customer'");
     expect(predicate).toContain('intake_lead.converted_at IS NULL');
-    expect(predicate).toContain("intake_sms.message_type IN ('auto_reply', 'voicemail_quote_link', 'missed_call')");
+    expect(predicate).toContain("intake_sms.message_type IN ('auto_reply', 'voicemail_quote_link', 'missed_call_text_back')");
 
     const sql = staffActionExistsSql('li.customer_id', 'li.created_at', { peerSql: 'li.peer', endpointSql: 'li.endpoint' });
     expect(sql).toContain("intake_sms.status = 'delivered'");

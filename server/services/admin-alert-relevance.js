@@ -560,7 +560,14 @@ async function quoteWizardLeadHandedOff(conn, lead, customerId, bellAt) {
     .whereNot({ id: lead.id })
     .first('id');
   if (sibling) return false;
-  return Boolean(await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId).first('estimates.id'));
+  const fallback = whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId)
+    .whereRaw("COALESCE(estimates.estimate_data->>'lead_id', '') IN ('', ?)", [String(lead.id)])
+    .whereNotExists(function otherLeadLinked() {
+      this.select(1).from('leads as other_lead')
+        .whereRaw('other_lead.estimate_id = estimates.id')
+        .where('other_lead.id', '<>', lead.id);
+    });
+  return Boolean(await fallback.first('estimates.id'));
 }
 
 async function loadLeadHandoffs(rows, data, conn) {

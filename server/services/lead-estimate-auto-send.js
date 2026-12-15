@@ -586,8 +586,9 @@ function fieldAgreesWithProperty(kind, visitVal, propVal) {
   if (kind === 'zip') return zip5(visitVal) === zip5(propVal);
   if (kind === 'line1') {
     const { parseDisplayAddress } = require('./lead-address-unverified');
-    const a = parseDisplayAddress(visitVal).street || normText(visitVal);
-    const b = parseDisplayAddress(propVal).street || normText(propVal);
+    const { splitStreetLineUnit } = require('../utils/address-normalizer');
+    const a = parseDisplayAddress(splitStreetLineUnit(visitVal).street || visitVal).street || normText(visitVal);
+    const b = parseDisplayAddress(splitStreetLineUnit(propVal).street || propVal).street || normText(propVal);
     return Boolean(a && b && a === b);
   }
   if (kind === 'line2') {
@@ -598,6 +599,10 @@ function fieldAgreesWithProperty(kind, visitVal, propVal) {
 }
 
 function partialServiceAgreesWithProperty(visit, prop) {
+  const { premiseUnitKey } = require('../utils/address-normalizer');
+  const visitUnit = premiseUnitKey(visit.service_address_line1, visit.service_address_line2);
+  const propUnit = premiseUnitKey(prop.address_line1, prop.address_line2);
+  if (visitUnit && propUnit && visitUnit !== propUnit) return false;
   return fieldAgreesWithProperty('line1', visit.service_address_line1, prop.address_line1)
     && fieldAgreesWithProperty('line2', visit.service_address_line2, prop.address_line2)
     && fieldAgreesWithProperty('city', visit.service_address_city, prop.city)
@@ -607,9 +612,14 @@ function partialServiceAgreesWithProperty(visit, prop) {
 
 function visitDisplayAddress(visit) {
   if (!visit) return '';
+  const { premiseUnitKey, splitStreetLineUnit } = require('../utils/address-normalizer');
+  const hasVisitUnit = Boolean(premiseUnitKey(visit.service_address_line1, visit.service_address_line2));
+  const hydratedUnit = hasVisitUnit
+    ? cleanStr(visit.service_address_line2)
+    : (cleanStr(visit.cp_address_line2) || splitStreetLineUnit(cleanStr(visit.cp_address_line1)).unit);
   const merged = formatAddressParts(
     cleanStr(visit.service_address_line1) || visit.cp_address_line1,
-    cleanStr(visit.service_address_line2) || visit.cp_address_line2,
+    hydratedUnit,
     cleanStr(visit.service_address_city) || visit.cp_city,
     cleanStr(visit.service_address_state) || visit.cp_state,
     cleanStr(visit.service_address_zip) || visit.cp_zip,

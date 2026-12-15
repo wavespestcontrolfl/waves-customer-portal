@@ -27,7 +27,7 @@ const { phoneIdentitySql } = require('./sms-response-policy');
 const STAFF_ACTION_WINDOW_HOURS = 24;
 const ASSESSMENT_INTAKE_LOOKBACK_DAYS = 14;
 const ASSESSMENT_SERVICE_TYPE = 'Waves Assessment';
-const ASSESSMENT_INTAKE_SMS_TYPES = Object.freeze(['auto_reply', 'voicemail_quote_link', 'missed_call']);
+const ASSESSMENT_INTAKE_SMS_TYPES = Object.freeze(['auto_reply', 'voicemail_quote_link', 'missed_call_text_back']);
 
 // scheduled_services.source_action values that mean a PERSON booked the visit
 // in the admin. Every other value is automatic or customer-driven and is NOT a

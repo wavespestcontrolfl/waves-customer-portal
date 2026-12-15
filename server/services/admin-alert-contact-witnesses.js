@@ -125,11 +125,13 @@ async function resolveTexts(conn, sids) {
   if (!sids.length) return found;
   const add = (sid, row, phone, endpoint) => {
     const at = asDate(row.created_at);
-    const entry = found.get(sid) || { at: null, customerId: null, phones: [], endpoints: [] };
+    const entry = found.get(sid) || { at: null, customerId: null, phones: [], conversations: [] };
     if (at && (!entry.at || at.getTime() < entry.at.getTime())) entry.at = at;
     if (row.customer_id && !entry.customerId) entry.customerId = String(row.customer_id);
     if (phone) entry.phones.push(phone);
-    if (endpoint) entry.endpoints.push(endpoint);
+    const peer = phoneIdentityKey(phone);
+    const ep = phoneIdentityKey(endpoint);
+    if (peer && ep) entry.conversations.push({ peer, endpoint: ep });
     found.set(sid, entry);
   };
   const canonical = await conn('messages as m').join('conversations as c', 'c.id', 'm.conversation_id')
@@ -158,14 +160,14 @@ const SUBJECT_OF = {
       extras.push(extra);
     }
     const extraPhones = extras.flatMap((t) => t.phones || []);
-    const extraEndpoints = extras.flatMap((t) => t.endpoints || []);
+    const extraConversations = extras.flatMap((t) => t.conversations || []);
     const pendingAt = extras.reduce((earliest, t) => (t.at.getTime() < earliest.getTime() ? t.at : earliest), text.at);
     return {
       anchor: text.at,
       pendingAt,
       customerId: text.customerId,
       phones: [...text.phones, ...extraPhones],
-      endpoints: [...(text.endpoints || []), ...extraEndpoints],
+      conversations: [...(text.conversations || []), ...extraConversations],
     };
   },
   voice: ({ refs }, { calls }) => {
@@ -195,9 +197,9 @@ function identify(item, lookups) {
   const customerId = item.refs.customerId || found.customerId || null;
   const anchor = found.anchor || item.bellAt;
   const peers = new Set(found.phones.map((p) => phoneIdentityKey(p)).filter(Boolean));
-  const endpoints = new Set((found.endpoints || []).map((p) => phoneIdentityKey(p)).filter(Boolean));
+  const conversations = found.conversations || [];
   if (!anchor || (!customerId && !peers.size)) return null;
-  return { item, customerId, peers, endpoints, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
+  return { item, customerId, peers, conversations, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
 }
 
 // How far back a text or call row ties a customer to a phone when judging whether
@@ -399,14 +401,15 @@ function actionMatchesIdent(row, ident, intakeByCustomer) {
   const end = start + staffActionDef.STAFF_ACTION_WINDOW_HOURS * 60 * 60 * 1000;
   if (String(row.customer_id) !== ident.customerId || !at || at.getTime() <= start || at.getTime() > end) return null;
   if (row.kind !== staffActionDef.KIND_VISIT || staffActionDef.STAFF_VISIT_SOURCE_ACTIONS.includes(row.source_action)) return at;
+  const pairs = ident.conversations || [];
+  if (!pairs.length) return null;
   const lookbackFloor = at.getTime() - staffActionDef.ASSESSMENT_INTAKE_LOOKBACK_DAYS * DAY_MS;
   const intakes = intakeByCustomer.get(ident.customerId) || [];
   const hasConvIntake = intakes.some((m) => m.at
     && m.at.getTime() <= start
     && m.at.getTime() >= lookbackFloor
     && m.at.getTime() <= at.getTime()
-    && (!ident.peers.size || (m.peer && ident.peers.has(m.peer)))
-    && (!ident.endpoints?.size || (m.endpoint && ident.endpoints.has(m.endpoint))));
+    && pairs.some((pair) => m.peer === pair.peer && m.endpoint === pair.endpoint));
   return hasConvIntake ? at : null;
 }
 
