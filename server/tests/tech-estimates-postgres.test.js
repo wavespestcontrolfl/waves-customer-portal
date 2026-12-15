@@ -279,7 +279,7 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
     const refused = await price({ visitId: ids.routeVisit, services: ['PEST'] });
     expect(refused.status).toBe(429);
     expect(refused.body.code).toBe('daily_limit');
-    expect(lookupSpy.mock.calls.map((call) => call[1])).toEqual([{ cacheOnly: true, persist: false }]);
+    expect(lookupSpy.mock.calls.map((call) => call[1])).toEqual([{ cacheOnly: true, persist: false, livePermitLookup: true }]);
     // Another technician's budget is untouched.
     expect(await trx('public_llm_daily_usage').whereNot({ bucket }).where('bucket', 'like', 'tech-estimate-lookup:%').first()).toBeUndefined();
   });

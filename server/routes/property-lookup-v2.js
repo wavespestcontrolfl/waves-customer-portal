@@ -61,6 +61,13 @@ const {
   addressKey: cacheAddressKey,
 } = require('../services/property-lookup/lookup-cache');
 const {
+  isSyncedPoolPermit,
+  capLivePermitBudget,
+  backfillCachedLivePermit,
+  launchFreshLivePermitLookup,
+  finishFreshLivePermitLookup,
+} = require('../services/property-lookup/live-permit-orchestrator');
+const {
   unitScopeGuardrailsEnabled,
   hasPrimaryStreetNumber,
   residentialUnitLookupVerdict,
@@ -580,11 +587,10 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
           const looseKey = looseKeyFromFreeform(address);
           const parcelPin = cached.property_record._parcel.paoParcelId;
           const cachedPermits = cached.property_record._poolPermits;
-          // Sync-sourced permits carry a `status` key (GIS permits never
-          // do). Revalidate them on every hit — a permit cached while
-          // active and since Canceled must CLEAR, not ride the TTL — and
-          // fill empty markers. GIS-sourced evidence is never touched.
-          const syncSourced = Boolean(cachedPermits?.poolPermit && cachedPermits.poolPermit.status !== undefined);
+          // Sync-sourced permits carry a `status` key (GIS permits never do),
+          // while live Accela permits carry `source: 'accela_live'` and must
+          // survive when the weekly synced table lags behind.
+          const syncSourced = isSyncedPoolPermit(cachedPermits?.poolPermit);
           if (cachedPermits && (!cachedPermits.poolPermit || syncSourced)) {
             const synced = await findSyncedPoolPermit({ parcelPin, looseKey });
             cached.property_record._poolPermits = {
@@ -607,7 +613,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
       // none, and the permit table is Manatee-only, so a foreign address
       // simply finds no row. Fail-open; off = the record is untouched.
       if (!cacheOnly && cached.property_record && lookupPermitFactsLive()) {
-        await stampPermitBuildingFacts(cached.property_record, address);
+        await stampPermitBuildingFacts(cached.property_record, address, null, { liveOptions: { ...options, _fromCache: true }, t0, persist });
       }
       // House-number-audit backfill, same pattern: record-bearing rows cached
       // before the audit shipped have no _addressAudit key, so the panel's
@@ -916,7 +922,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   // satellite/vision steps so prompts see the corrected facts, and the
   // stories fallback skips entirely when a tech verified the story count.
   if (verifiedOverrides && result.propertyRecord) applyVerifiedOverrides(result.propertyRecord, verifiedOverrides);
-  const pixelTurfPrefetch = startManateePixelTurfPrefetch(result.propertyRecord);
+  const pixelTurfPrefetch = startManateePixelTurfPrefetch(result.propertyRecord); const livePermitRun = launchFreshLivePermitLookup(result.propertyRecord, address, options, buildLivePermitCtx({ t0, timing, geo }));
   // ── STEP 2: Satellite Images ──
   let lat, lng;
   if (geo) try {
@@ -1153,7 +1159,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
     budgetMs: options.prioritizeAccuracy
       ? null : Math.max(0, remainingLookupMs(t0, timing) - timing.responseMarginMs),
   });
-  result.enriched = buildEnrichedProfile(result.propertyRecord, result.aiAnalysis, lat, lng, result.avm, result.addressAudit, address, profileBuildOptions(options, businessIdentity));
+  await finishFreshLivePermitLookup(result.propertyRecord, livePermitRun, { address }); result.enriched = buildEnrichedProfile(result.propertyRecord, result.aiAnalysis, lat, lng, result.avm, result.addressAudit, address, profileBuildOptions(options, businessIdentity));
   // Commercial suite sizing (owner ruling 2026-09-25,
   // server/services/commercial-suite-size/): buildEnrichedProfile stays
   // synchronous (it is called directly, unawaited, by dozens of existing
@@ -2009,7 +2015,12 @@ function subdivisionMedianEstimate(rc) {
 // permit on file (tells a later reader the row was checked); the key is left
 // absent when the read could not run. Fail-open: a missing table or a DB
 // blip is "no signal" (recorded on the lookup's errors when given).
-async function stampPermitBuildingFacts(record, address, errors = null) {
+function assignSyncedPermitFacts(record, facts) {
+  if (facts) record._permitBuildingFacts = facts;
+  else if (record._permitBuildingFacts?.source !== 'accela_live') record._permitBuildingFacts = null;
+}
+
+async function stampPermitBuildingFacts(record, address, errors = null, liveCtx = null) {
   if (!record) return;
   try {
     const { looseKeyFromFreeform } = require('../services/property-lookup/manatee-permit-sync');
@@ -2018,22 +2029,27 @@ async function stampPermitBuildingFacts(record, address, errors = null) {
     const parcelPin = parcel?.county === 'Manatee' && parcel.paoParcelId ? String(parcel.paoParcelId) : null;
     const looseKey = looseKeyFromFreeform(address);
     if (!parcelPin && !looseKey) return;
-    // The address tier matches on the LOOSE key only (house number, first
-    // street word, ZIP), which two streets can share ("100 Oak St" / "100
-    // Oak Ln"). The reader holds every address-tier candidate to a full
-    // street-line match against the permit's own job address, same
-    // normalization as the county audit (suffixes, route aliases, units
-    // stripped), newest match first; a permit with no address on file never
-    // matches. A parcel-tier hit is the parcel's own permit.
     const facts = await findPermitBuildingFacts({
       parcelPin,
       looseKey,
       addressMatches: (permitAddressRaw) => permitStreetMatchesTyped(address, permitAddressRaw),
     });
-    record._permitBuildingFacts = facts || null;
+    assignSyncedPermitFacts(record, facts);
   } catch (err) {
     if (Array.isArray(errors)) errors.push({ source: 'permit-facts', message: err?.message || String(err) });
   }
+  if (liveCtx) await backfillCachedLivePermit(record, address, liveCtx.liveOptions, buildLivePermitCtx({ t0: liveCtx.t0, timing: getLookupTimingConfig(), geo: null, persist: liveCtx.persist }));
+}
+
+function buildLivePermitCtx({ t0, timing, geo, persist = false }) {
+  return {
+    budgetMs: capLivePermitBudget(remainingLookupMs(t0, timing), timing.responseMarginMs),
+    geo,
+    persist,
+    streetMatcher: permitStreetMatchesTyped,
+    isUnitAddress: addressMayNameUnit,
+    isCommercialRecord: (rec) => detectCategory(rec, {}) === 'COMMERCIAL',
+  };
 }
 
 // Full street-line equality between the typed address and a permit's one-line
@@ -2067,6 +2083,10 @@ const PERMIT_PLAN_SQFT_MAX = 15000;
 // conditioned area is this house, not its neighbors, so it outranks the plat
 // median; it is still an estimate (what was permitted, not measured), and
 // every consumer flags it for confirmation.
+function permitJurisdictionLabel(stamped) {
+  return stamped?.agencyLabel || 'Manatee';
+}
+
 function permitBuildingFactsEstimate(rc) {
   const stamped = rc?._permitBuildingFacts;
   if (!stamped || !lookupPermitFactsLive()) return null;
@@ -2089,7 +2109,7 @@ function permitBuildingFactsEstimate(rc) {
     permitNo,
     issuedAt: stamped.issuedAt || null,
     coIssuedAt: stamped.coIssuedAt || null,
-    sourceLabel: `Manatee building permit${permitNo ? ` ${permitNo}` : ''}${issuedLabel ? `, issued ${issuedLabel}` : ''}`,
+    sourceLabel: `${permitJurisdictionLabel(stamped)} building permit${permitNo ? ` ${permitNo}` : ''}${issuedLabel ? `, issued ${issuedLabel}` : ''}`,
   };
 }
 

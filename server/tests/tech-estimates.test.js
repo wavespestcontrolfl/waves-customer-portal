@@ -373,7 +373,7 @@ describe('POST /price: who, which services, and the county-confirmed home', () =
     expect(res.status).toBe(200);
     expect(lookupSpy.mock.calls[0][0]).toBe('200 Example Ave, Sampletown, FL 34202');
     // The free cache read comes first; here it answers, so there is no second call.
-    expect(lookupSpy.mock.calls[0][1]).toEqual({ cacheOnly: true, persist: false });
+    expect(lookupSpy.mock.calls[0][1]).toEqual({ cacheOnly: true, persist: false, livePermitLookup: true });
     expect(lookupSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -435,7 +435,7 @@ describe('POST /price: the paid lookup budget', () => {
     expect((await price({ visitId: VISIT_ID, services: ['PEST'] })).status).toBe(200);
     expect(capSpy).toHaveBeenCalledTimes(1);
     expect(capSpy).toHaveBeenCalledWith({ bucket: 'tech-estimate-lookup:tech-1', defaultMax: 30, failClosed: true });
-    expect(lookupSpy.mock.calls.map((call) => call[1])).toEqual([{ cacheOnly: true, persist: false }, { prioritizeAccuracy: true }]);
+    expect(lookupSpy.mock.calls.map((call) => call[1])).toEqual([{ cacheOnly: true, persist: false, livePermitLookup: true }, { prioritizeAccuracy: true, livePermitLookup: true }]);
   });
 
   test('over the budget: 429 daily_limit, no live lookup, nothing priced', async () => {

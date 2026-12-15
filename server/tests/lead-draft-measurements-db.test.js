@@ -105,7 +105,7 @@ maybeDescribe('lead draft background re-price (live Postgres)', () => {
     // One live lookup under the lead draft caller: persisted, so the triage
     // rebuild and the estimate tool reuse it from the cache.
     expect(performPropertyLookup).toHaveBeenCalledTimes(1);
-    expect(performPropertyLookup).toHaveBeenCalledWith(ADDRESS, {});
+    expect(performPropertyLookup).toHaveBeenCalledWith(ADDRESS, { livePermitLookup: true });
     expect(rebuild).toHaveBeenCalledWith({ homeSqFt: 1850, lotSqFt: 9200, propertyType: 'Single Family', source: 'county_assessed' });
 
     const after = await reread(row.id);
