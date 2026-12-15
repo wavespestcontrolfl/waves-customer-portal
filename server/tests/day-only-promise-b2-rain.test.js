@@ -134,17 +134,17 @@ describe('day-only promise part B2: a rain move names only the day when the visi
     const result = await commit();
     expect(result.ok).toBe(true);
     const [key, vars, context] = renderSmsTemplate.mock.calls[0];
-    expect(key).toBe('rain_out_moved_day_v1');
+    expect(key).toBe('rain_out_moved_day_v2');
     expect(vars.new_option).toBe('Mon, Jan 12');
     expect(vars.new_option).not.toMatch(/AM|PM|:/);
-    expect(vars).toEqual(expect.objectContaining({ first_name: 'Pat', service_type: 'quarterly pest control', weather_lead: expect.any(String), link_clause: expect.stringContaining('tok123') }));
+    expect(vars).toEqual(expect.objectContaining({ first_name: 'Pat', service_type: 'Quarterly Pest Control', reason_clause: ' due to rain', link_clause: expect.stringContaining('Change day: https://waves.test/r/tok123') }));
     expect(context).toMatchObject({ workflow: 'tech_rain_out', entity_id: 'svc-1' });
-    expect(renderSmsTemplate.mock.calls.map((c) => c[0])).toEqual(['rain_out_moved_day_v1']);
+    expect(renderSmsTemplate.mock.calls.map((c) => c[0])).toEqual(['rain_out_moved_day_v2']);
     const sent = sendCustomerMessage.mock.calls[0][0];
     expect(sent.promisedWindowUnknown).toBe(true);
     expect(sent.renderedSlotMs).toBe(Date.parse('2099-01-12T18:00:00.000Z')); // the guard still gets the slot
     expect(sent.metadata).toMatchObject({
-      original_message_type: 'rain_out_moved_day_v1', templateKey: 'rain_out_moved_day_v1', promise_level: 'day', window_unknown: true,
+      original_message_type: 'rain_out_moved_day_v2', templateKey: 'rain_out_moved_day_v2', promise_level: 'day', window_unknown: true,
       guard_slot_ms: Date.parse('2099-01-12T18:00:00.000Z'), promised_date: FAR,
     });
   });
@@ -178,10 +178,10 @@ describe('day-only promise part B2: a rain move names only the day when the visi
   });
 
   test('the day row missing or disabled: today\'s ladder renders instead, with today\'s metadata', async () => {
-    renderSmsTemplate.mockImplementation(async (key) => (key === 'rain_out_moved_day_v1' ? undefined : 'rendered body'));
+    renderSmsTemplate.mockImplementation(async (key) => (key === 'rain_out_moved_day_v2' ? undefined : 'rendered body'));
     wireSingle();
     await commit();
-    expect(renderSmsTemplate.mock.calls.map((c) => c[0])).toEqual(['rain_out_moved_day_v1', 'rain_out_moved_v2']);
+    expect(renderSmsTemplate.mock.calls.map((c) => c[0])).toEqual(['rain_out_moved_day_v2', 'rain_out_moved_v2']);
     const sent = sendCustomerMessage.mock.calls[0][0];
     expect(sent).not.toHaveProperty('promisedWindowUnknown');
     expect(sent.metadata).not.toHaveProperty('promise_level');
@@ -198,6 +198,6 @@ describe('day-only promise part B2: a rain move names only the day when the visi
   });
 
   test('the day-only text is listed as a proactive notice, never a human reply', () => {
-    expect(require('../services/reply-training-capture').NON_HUMAN_REPLY_MESSAGE_TYPES).toContain('rain_out_moved_day_v1');
+    expect(require('../services/reply-training-capture').NON_HUMAN_REPLY_MESSAGE_TYPES).toContain('rain_out_moved_day_v2');
   });
 });

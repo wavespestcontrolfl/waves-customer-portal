@@ -276,7 +276,10 @@ async function memberIntentState(conn, member) {
  *  source, but the hour is now the customer's own). Any read fails closed. Returns { eligible, degraded }: `degraded` is true
  *  when a move-history read FAILED (the intent's history read threw, or isCustomerPickedVisit swallowed the error and answered
  *  picked), so the caller can tell a failed read from a real "the customer picked it" verdict. */
-async function memberEligible(conn, member, source) {
+async function memberEligible(conn, member, source, { projectedStaffMove = false } = {}) {
+  if (projectedStaffMove) {
+    return { eligible: isRecurringChild(member) || OFFICE_BOOKING_SOURCES.includes(source), degraded: false };
+  }
   let state;
   try {
     state = await memberIntentState(conn, member);
@@ -351,7 +354,7 @@ async function dayOnlyEligibility(conn, ids, now = new Date(), options = {}) {
   }
 }
 
-async function eligibilityIn(conn, ids, now, { ignoreLevel = false, onDate = null } = {}) {
+async function eligibilityIn(conn, ids, now, { ignoreLevel = false, onDate = null, projectedStaffMove } = {}) {
   const result = new Map();
   try {
     // A MOVE replaces the old promise (part B2), so its decision ignores the level: every visit reads as 'none'.
@@ -369,7 +372,7 @@ async function eligibilityIn(conn, ids, now, { ignoreLevel = false, onDate = nul
       let eligible = level !== 'hour' && members.length > 0;
       let degraded = false;
       for (const member of eligible ? members : []) {
-        const verdict = await memberEligible(conn, member, sources.get(String(member.id)));
+        const verdict = await memberEligible(conn, member, sources.get(String(member.id)), { projectedStaffMove });
         if (!verdict.eligible) { eligible = false; degraded = verdict.degraded; break; }
       }
       // A degraded move-history read is not eligible (senders keep today's window copy) and carries the same failed marker
@@ -438,7 +441,7 @@ function officeMoveIntent(customerAskedTime) {
  * safe side). `ids` (or `id`) are the visits whose recorded intent decides; every one must be day-only.
  */
 async function dayOnlyMoveDecision(conn, {
-  id = null, ids = null, newStartAt, oldDate, newDate, now = new Date(), reminder24hEnabled, intent,
+  id = null, ids = null, newStartAt, oldDate, newDate, now = new Date(), reminder24hEnabled, intent, projectedStaffMove,
 } = {}) {
   try {
     const from = dayOf(oldDate);
@@ -449,7 +452,7 @@ async function dayOnlyMoveDecision(conn, {
     if (intent === 'day') return true;
     const wanted = (ids && ids.length ? ids : [id]).filter((v) => v != null);
     if (!wanted.length) return false;
-    const verdicts = await dayOnlyEligibility(conn, wanted, now, { ignoreLevel: true });
+    const verdicts = await dayOnlyEligibility(conn, wanted, now, { ignoreLevel: true, projectedStaffMove });
     return wanted.every((w) => verdicts.get(w)?.eligible === true);
   } catch {
     return false;

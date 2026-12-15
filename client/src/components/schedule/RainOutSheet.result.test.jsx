@@ -330,3 +330,80 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
     expect(screen.getByRole('button', { name: 'Move appointment' })).toBeEnabled();
   });
 });
+
+describe('RainOutSheet: SWFL weather options and live SMS preview', () => {
+  it('lists all 7 SWFL weather reasons and shows the server-rendered preview text', async () => {
+    optionsExtra = { service: { window: { start: '10:00', end: '11:00' }, hasPhone: true } };
+    const base = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/rain-out/sms-preview')) {
+        const body = JSON.parse(init.body);
+        return json({
+          ok: true,
+          segments: 1,
+          maxSegments: 2,
+          withinCap: true,
+          remaining: 150,
+          encoding: 'GSM_7',
+          previewBody: `Hi Fixture, Waves moved your Quarterly Pest Control Service due to ${body.reasonCode}. Change time: portal.wavespestcontrol.com/l/xxxxxxxxxx`,
+        });
+      }
+      return base(url, init);
+    });
+
+    render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Move appointment' });
+
+    const reasonSelect = screen.getByLabelText('Reason');
+    const optionValues = Array.from(reasonSelect.querySelectorAll('option')).map((o) => o.value);
+    expect(optionValues).toEqual([
+      'weather_rain',
+      'weather_lightning',
+      'weather_flood',
+      'weather_tropical',
+      'weather_hurricane',
+      'weather_wind',
+      'weather_heat',
+    ]);
+
+    expect(await screen.findByText(/Hi Fixture, Waves moved your Quarterly Pest Control Service due to weather_rain\./)).toBeInTheDocument();
+
+    fireEvent.change(reasonSelect, { target: { value: 'weather_flood' } });
+    // Previous preview clears immediately during debounce/fetch so stale copy never lingers.
+    expect(screen.queryByText(/due to weather_rain\./)).not.toBeInTheDocument();
+    expect(await screen.findByText(/due to weather_flood\./)).toBeInTheDocument();
+
+    // Unchecking customer notification hides the preview box.
+    fireEvent.click(screen.getByLabelText('Text the customer about this move'));
+    expect(screen.queryByText(/FIXTURE GETS THIS TEXT/)).not.toBeInTheDocument();
+  });
+
+  it('never locks Move on a blank-note preset move even if preview reports withinCap:false (e.g. UCS-2 name), but locks when a note exceeds the cap', async () => {
+    optionsExtra = { service: { window: { start: '10:00', end: '11:00' }, hasPhone: true } };
+    const base = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/rain-out/sms-preview')) {
+        return json({
+          ok: true,
+          segments: 3,
+          maxSegments: 2,
+          withinCap: false,
+          remaining: -12,
+          encoding: 'UCS_2',
+          previewBody: 'Hi José, Waves moved your Quarterly Pest Control Service to Fri, Jan 2, 9:00 AM - 11:00 AM due to rain. Change time: portal.wavespestcontrol.com/l/xxxxxxxxxx',
+        });
+      }
+      return base(url, init);
+    });
+
+    render(<RainOutSheet service={{ id: 'visit-1', customerName: 'José Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
+    const moveBtn = await screen.findByRole('button', { name: 'Move appointment' });
+    expect(await screen.findByText(/Hi José, Waves moved your/)).toBeInTheDocument();
+    // Blank note + preset reason -> Move stays enabled.
+    expect(moveBtn).toBeEnabled();
+
+    // Typing a note while withinCap is false locks Move so dispatch trims the note first.
+    fireEvent.change(screen.getByLabelText('Add a note to the text (optional)'), { target: { value: 'See you soon!' } });
+    await waitFor(() => expect(moveBtn).toBeDisabled());
+  });
+});

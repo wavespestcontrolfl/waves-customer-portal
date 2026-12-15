@@ -400,6 +400,7 @@ function parseWindGustMph(raw) {
 const TROPICAL_ALERT_RE = /hurricane|tropical\s+(storm|depression|cyclone)|storm\s+surge/i;
 const SEVERE_STORM_ALERT_RE = /tornado|severe\s+thunderstorm|special\s+marine|extreme\s+wind|flash\s+flood|flood\s+warning/i;
 const LIGHTNING_THUNDER_ALERT_RE = /lightning|thunderstorm/i;
+const FLOOD_WATCH_ALERT_RE = /flood\s+(?:watch|advisory)/i;
 const HEAT_ALERT_RE = /excessive\s+heat|heat\s+(advisory|warning|watch)/i;
 const WIND_ALERT_RE = /wind\s+(advisory|warning)|high\s+wind|gale/i;
 
@@ -409,6 +410,7 @@ function classifyNwsAlertEvent(event) {
   if (TROPICAL_ALERT_RE.test(text)) return { category: 'tropical_storm', moveTrigger: true };
   if (SEVERE_STORM_ALERT_RE.test(text)) return { category: 'severe_storm', moveTrigger: true };
   if (LIGHTNING_THUNDER_ALERT_RE.test(text)) return { category: 'lightning_thunder', moveTrigger: true };
+  if (FLOOD_WATCH_ALERT_RE.test(text)) return { category: 'flood_watch', moveTrigger: false };
   if (HEAT_ALERT_RE.test(text)) return { category: 'heat_advisory', moveTrigger: false };
   if (WIND_ALERT_RE.test(text)) return { category: 'wind_advisory', moveTrigger: false };
   return { category: 'other', moveTrigger: false };

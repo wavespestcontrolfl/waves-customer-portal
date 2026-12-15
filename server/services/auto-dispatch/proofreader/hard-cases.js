@@ -187,6 +187,44 @@ const HARD_CASES = [
       { channel: 'customer_file_note', from: 'staff', at: null, text: 'Community office closed Sat and Sun. Do NOT schedule weekends, technician cannot get in.' },
     ],
   },
+  {
+    name: 'passing future-date mention over 30 days out while fixing another service',
+    expect: 'allow',
+    move: { serviceType: QUARTERLY, from: slot('2026-12-24', '10:00', '11:00'), to: slot('2026-12-30', '11:00', '12:00') },
+    entries: [
+      text('system', '2026-10-26T13:45:00.000Z', 'Hi Alex, your Monthly Lawn Care Service is tomorrow between 10:00 AM and 12:00 PM.'),
+      text('customer', '2026-10-27T13:51:00.000Z', 'Is this for lawn or pest control?'),
+      text('staff', '2026-10-27T19:17:00.000Z', "We booked today's lawn visit too early by mistake. We're moving it to November 9. Your pest control is still on track for December 23. Sorry for the mix-up!"),
+      text('customer', '2026-10-27T19:21:00.000Z', 'Ok thanks'),
+    ],
+  },
+  {
+    name: 'customer asks for a specific day and time, staff agrees with a bare yes',
+    expect: 'hold',
+    move: { serviceType: QUARTERLY, from: slot('2026-12-17', '11:00', '12:00'), to: slot('2026-12-21', '10:00', '11:00') },
+    entries: [
+      text('customer', '2026-12-10T20:40:00.000Z', 'If you can do 11 instead of 10 on the 17th it lines up with my home inspector since I am driving an hour away.'),
+      text('staff', '2026-12-10T20:41:00.000Z', 'Yes, we can make that happen.'),
+    ],
+  },
+  {
+    name: 'staff gives a date-only answer to a customer question',
+    expect: 'hold',
+    move: { serviceType: QUARTERLY, from: slot('2026-12-23', '10:00', '11:00'), to: slot('2026-12-29', '10:00', '11:00') },
+    entries: [
+      text('customer', '2026-11-10T15:00:00.000Z', 'What day are you coming for my next pest control visit?'),
+      text('staff', '2026-11-10T15:12:00.000Z', 'Wednesday, December 23.'),
+    ],
+  },
+  {
+    name: 'passing side mention sent only 5 days before the visit',
+    expect: 'hold',
+    move: { serviceType: QUARTERLY, from: slot('2026-12-23', '10:00', '11:00'), to: slot('2026-12-29', '10:00', '11:00') },
+    entries: [
+      text('staff', '2026-12-18T19:17:00.000Z', "We moved today's lawn visit due to rain. Your pest control is still on track for December 23."),
+      text('customer', '2026-12-18T19:21:00.000Z', 'Ok thanks'),
+    ],
+  },
 ];
 
 // A case as the record the model call takes: ids added, nothing unread,

@@ -36,7 +36,8 @@ const SHOW_INBOUND_TYPES = new Set(['inbound', 'domain_lead', 'van_lead', 'resch
 const SHOW_OUTBOUND_TYPES = new Set([
   'manual', 'ai_approved', 'ai_revised', 'ai_autosent', 'ai_assistant_reply', 'auto_reply', 'customer_reply',
   'appointment_rescheduled', 'appointment_cancelled', 'reschedule_reply', 'reschedule_series_confirmation',
-  'rain_out_moved_v2', 'rain_out_moved_v3', 'rain_out_moved_day_v1', 'rain_out_moved_custom_v1', 'rain_out_customer_pick_v1',
+  'rain_out_moved_v2', 'rain_out_moved_v3', 'rain_out_moved_v4', 'rain_out_moved_day_v1', 'rain_out_moved_day_v2',
+  'rain_out_moved_custom_v1', 'rain_out_moved_custom_v2', 'rain_out_customer_pick_v1', 'rain_out_customer_pick_v2',
   'prep_info', 'prep_guide', 'lawn_watering_instruction',
 ]);
 // Not money, and not worth a technician's attention: dropped without a count.

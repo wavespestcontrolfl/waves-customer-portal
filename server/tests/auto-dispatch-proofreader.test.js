@@ -1181,4 +1181,15 @@ describe('the answer key', () => {
     expect(scoreOf('allow', 'hold')).toBe('wrong_stop');
     expect(scoreOf('allow', 'allow')).toBe('right');
   });
+
+  test('move-proofreader-v4 passing future-date rule and regression cases stay aligned', () => {
+    expect(PROMPT_VERSION).toBe('move-proofreader-v4');
+    expect(SYSTEM_PROMPT).toContain('more than 30 days before the date it names');
+    expect(SYSTEM_PROMPT).toContain('still a hold even with no time window');
+    const byName = new Map(HARD_CASES.map((c) => [c.name, c]));
+    expect(byName.get('passing future-date mention over 30 days out while fixing another service')?.expect).toBe('allow');
+    expect(byName.get('customer asks for a specific day and time, staff agrees with a bare yes')?.expect).toBe('hold');
+    expect(byName.get('staff gives a date-only answer to a customer question')?.expect).toBe('hold');
+    expect(byName.get('passing side mention sent only 5 days before the visit')?.expect).toBe('hold');
+  });
 });

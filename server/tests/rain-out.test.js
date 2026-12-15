@@ -138,90 +138,57 @@ describe('rain-out service', () => {
     jest.useRealTimers();
   });
 
-  describe('weather lead composition', () => {
+  describe('weather lead and concise reason clause composition', () => {
     const lead = RainOut._test.composeWeatherLead;
+    const reasonClause = RainOut._test.composeReasonClause;
 
-    test('same-day push speaks present tense with part of day', () => {
+    test('weather leads stay concise and never quote rain percentages', () => {
       expect(lead({ reasonCode: 'weather_rain', isSameDay: true, hour: 9, todayChance: 85 }))
-        .toBe('rain is moving through your area this morning');
-      expect(lead({ reasonCode: 'weather_rain', isSameDay: true, hour: 14, todayChance: null }))
-        .toBe('rain is moving through your area this afternoon');
-    });
-
-    test('day move quotes the NWS chance when meaningful', () => {
-      expect(lead({ reasonCode: 'weather_rain', isSameDay: false, hour: 9, todayChance: 85 }))
-        .toBe('storms are likely today (85% chance)');
-      expect(lead({ reasonCode: 'weather_rain', isSameDay: false, hour: 9, todayChance: 45 }))
-        .toBe("rain is in today's forecast (45% chance)");
-    });
-
-    test('no forecast degrades to an honest generic, never a weather claim', () => {
+        .toBe('rain is affecting our route today');
+      expect(lead({ reasonCode: 'weather_rain', isSameDay: false, hour: 14, todayChance: 85 }))
+        .toBe('rain is affecting our route today');
       expect(lead({ reasonCode: 'weather_rain', isSameDay: false, hour: 9, todayChance: null }))
-        .toBe("the weather isn't cooperating today");
-      expect(lead({ reasonCode: 'weather_rain', isSameDay: false, hour: 9, todayChance: 10 }))
-        .toBe("the weather isn't cooperating today");
+        .toBe('rain is affecting our route today');
+      expect(lead({ reasonCode: 'weather_wind', isSameDay: true, hour: 9 }))
+        .toBe('high winds are affecting our route today');
+      expect(lead({ reasonCode: 'weather_lightning', isSameDay: false, hour: 9 }))
+        .toBe('thunderstorms and lightning are in the area');
+      expect(lead({ reasonCode: 'weather_flood', isSameDay: false, hour: 9 }))
+        .toBe('flood risk is affecting our route today');
+      expect(lead({ reasonCode: 'weather_tropical', isSameDay: false, hour: 9 }))
+        .toBe('the tropical storm is affecting our route today');
+      expect(lead({ reasonCode: 'weather_hurricane', isSameDay: false, hour: 9 }))
+        .toBe('the hurricane is affecting our route today');
+      expect(lead({ reasonCode: 'weather_heat', isSameDay: false, hour: 9 }))
+        .toBe('extreme heat is affecting our route today');
     });
 
-    test('non-rain reasons state the operational constraint', () => {
-      expect(lead({ reasonCode: 'weather_wind', isSameDay: true, hour: 9 }))
-        .toBe('winds are too high to spray safely today');
-      expect(lead({ reasonCode: 'weather_lightning', isSameDay: false, hour: 9 }))
-        .toBe("there's lightning in the area");
-      expect(lead({ reasonCode: 'weather_heat', isSameDay: false, hour: 9 }))
-        .toBe("today's heat is too extreme to treat safely");
+    test('concise reason clauses cover all 7 SWFL weather reasons, day-before, extra reasons, and blank custom', () => {
+      expect(reasonClause({ reasonCode: 'weather_rain' })).toBe(' due to rain');
+      expect(reasonClause({ reasonCode: 'weather_lightning' })).toBe(' due to thunderstorms and lightning');
+      expect(reasonClause({ reasonCode: 'weather_flood' })).toBe(' due to flood risk');
+      expect(reasonClause({ reasonCode: 'weather_tropical' })).toBe(' due to the tropical storm');
+      expect(reasonClause({ reasonCode: 'weather_hurricane' })).toBe(' due to the hurricane');
+      expect(reasonClause({ reasonCode: 'weather_wind' })).toBe(' due to high winds');
+      expect(reasonClause({ reasonCode: 'weather_heat' })).toBe(' due to extreme heat');
+      expect(reasonClause({ reasonCode: 'weather_rain', isDayBefore: true, sourceDate: '2026-06-12', todayStr: '2026-06-11' }))
+        .toBe(' because rain is expected tomorrow');
+      expect(reasonClause({ reasonCode: 'weather_flood', isDayBefore: true, sourceDate: '2026-06-13', todayStr: '2026-06-11' }))
+        .toBe(' because flood risk is expected Saturday');
+      expect(reasonClause({ reasonCode: 'running_late' })).toBe(" because we're running behind today");
+      expect(reasonClause({ reasonCode: 'custom' })).toBe('');
     });
   });
 
   describe('better-day clause', () => {
     const clause = RainOut._test.composeBetterDayClause;
-    const base = {
-      reasonCode: 'weather_rain', isSameDay: false, todayStr: '2026-06-11', chosenDate: '2026-06-13',
-    };
 
-    test('fires only when the forecast supports it, with tiered wording', () => {
-      expect(clause({ ...base, todayChance: 85, newChance: 20 }))
-        .toBe(' Saturday looks a lot better - just a 20% chance of rain.');
-      expect(clause({ ...base, todayChance: 85, newChance: 35 }))
-        .toBe(' Saturday looks better - a 35% chance of rain.');
-      // Unknown today still allows a low-chance claim about the new day.
-      expect(clause({ ...base, todayChance: null, newChance: 15 }))
-        .toBe(' Saturday looks a lot better - just a 15% chance of rain.');
-    });
-
-    test('tomorrow is called Tomorrow', () => {
-      expect(clause({ ...base, chosenDate: '2026-06-12', todayChance: 85, newChance: 10 }))
-        .toBe(' Tomorrow looks a lot better - just a 10% chance of rain.');
-    });
-
-    test('stays silent on weak or unsupported forecasts', () => {
-      expect(clause({ ...base, todayChance: 85, newChance: 45 })).toBe('');        // new day not good enough
-      expect(clause({ ...base, todayChance: 50, newChance: 35 })).toBe('');        // delta too small
-      expect(clause({ ...base, todayChance: 85, newChance: null })).toBe('');      // no data
-      expect(clause({ ...base, isSameDay: true, todayChance: 85, newChance: 10 })).toBe('');
-      expect(clause({ ...base, reasonCode: 'weather_heat', todayChance: 85, newChance: 10 })).toBe('');
-    });
-
-    test('hourly window chance upgrades the claim to morning/afternoon specificity', () => {
-      expect(clause({ ...base, todayChance: 85, windowChance: 10, windowStart: '08:00' }))
-        .toBe(' Saturday morning looks a lot better - just a 10% chance of rain around your new time.');
-      expect(clause({ ...base, todayChance: 85, windowChance: 35, windowStart: '13:00' }))
-        .toBe(' Saturday afternoon looks better - a 35% chance of rain around your new time.');
-      expect(clause({ ...base, chosenDate: '2026-06-12', todayChance: 85, windowChance: 15, windowStart: '15:00' }))
-        .toBe(' Tomorrow afternoon looks a lot better - just a 15% chance of rain around your new time.');
-    });
-
-    test('same-day push can promise later today, with a tighter cap', () => {
-      const sameDay = { ...base, isSameDay: true, chosenDate: '2026-06-11' };
-      expect(clause({ ...sameDay, todayChance: 85, windowChance: 15, windowStart: '15:00' }))
-        .toBe(' Later today looks a lot better - just a 15% chance of rain around your new time.');
-      // Same storm system: window claims over 30% stay silent on same-day moves.
-      expect(clause({ ...sameDay, todayChance: 85, windowChance: 35, windowStart: '15:00' })).toBe('');
-    });
-
-    test('window claims still respect the today-delta rule and fall back to day-level without hourly data', () => {
-      expect(clause({ ...base, todayChance: 45, windowChance: 30, windowStart: '08:00' })).toBe(''); // delta < 20
-      expect(clause({ ...base, todayChance: 85, windowChance: null, newChance: 20 }))
-        .toBe(' Saturday looks a lot better - just a 20% chance of rain.'); // day-level fallback
+    test('is retired and always returns empty so rain percentages never enter Quick Move texts', () => {
+      const base = { reasonCode: 'weather_rain', isSameDay: false, todayStr: '2026-06-11', chosenDate: '2026-06-13' };
+      expect(clause({ ...base, todayChance: 85, newChance: 20 })).toBe('');
+      expect(clause({ ...base, chosenDate: '2026-06-12', todayChance: 85, newChance: 10 })).toBe('');
+      expect(clause({ ...base, todayChance: 85, windowChance: 10, windowStart: '08:00' })).toBe('');
+      expect(clause({ ...base, isSameDay: true, chosenDate: '2026-06-11', todayChance: 85, windowChance: 15, windowStart: '15:00' })).toBe('');
     });
   });
 
@@ -826,9 +793,10 @@ describe('rain-out service', () => {
       // migration; the untouched legacy row is only a fallback.
       expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v2');
       const vars = renderSmsTemplate.mock.calls[0][1];
-      expect(vars.weather_lead).toBe('storms are likely today (85% chance)');
-      expect(vars.better_day_clause).toBe(' Thursday afternoon looks a lot better - just a 10% chance of rain around your new time.');
+      expect(vars.weather_lead).toBe('rain is affecting our route today');
+      expect(vars.better_day_clause).toBe('');
       expect(vars.efficacy_clause).toBe(''); // gate dark
+      expect(vars.service_type).toBe('Quarterly Pest Control');
       expect(getDailyRainOutlook).toHaveBeenCalledWith(27.4, -82.4);
       expect(getHourlyRainOutlook).toHaveBeenCalledWith(27.4, -82.4);
       expect(vars.new_option).toContain('1:00 PM - 3:00 PM');
@@ -876,7 +844,7 @@ describe('rain-out service', () => {
       expect(renderSmsTemplate).toHaveBeenCalledTimes(2);
       expect(renderSmsTemplate.mock.calls[1][0]).toBe('rain_out_moved');
       const legacyVars = renderSmsTemplate.mock.calls[1][1];
-      expect(legacyVars.weather_phrase).toBe('heavy rain');
+      expect(legacyVars.weather_phrase).toBe('rain');
       expect(legacyVars.weather_lead).toBeUndefined();
       // The legacy rung records its own key, not v2's.
       const meta = sendCustomerMessage.mock.calls[0][0].metadata;
@@ -1137,7 +1105,7 @@ describe('rain-out service', () => {
     });
   });
 
-  describe('rain_out_moved_v3 (GATE_RAINOUT_MOVE_BANNER)', () => {
+  describe('rain_out_moved_v4 (GATE_RAINOUT_MOVE_BANNER)', () => {
     afterEach(() => { delete process.env.GATE_RAINOUT_MOVE_BANNER; });
 
     function wireSingle() {
@@ -1155,7 +1123,7 @@ describe('rain-out service', () => {
       notifyCustomer: true,
     };
 
-    test('renders the short v3 template with the link clause and stamps the v3 kill-switch key', async () => {
+    test('renders the concise v4 template with the link clause and stamps the v4 kill-switch key', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       wireSingle();
 
@@ -1163,23 +1131,22 @@ describe('rain-out service', () => {
 
       expect(result.ok).toBe(true);
       expect(renderSmsTemplate).toHaveBeenCalledTimes(1);
-      expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v3');
+      expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v4');
       const vars = renderSmsTemplate.mock.calls[0][1];
-      // Short copy: the detail moved onto the /reschedule banner — no
-      // better-day / efficacy / forecast clauses in the SMS anymore.
-      expect(vars.link_clause).toBe(' New time, forecast & other options: https://waves.test/r/tok123');
-      expect(vars.weather_lead).toBeDefined();
+      expect(vars.link_clause).toBe(' Change time: https://waves.test/r/tok123');
+      expect(vars.reason_clause).toBe(' due to rain');
+      expect(vars.service_type).toBe('Quarterly Pest Control');
       expect(vars.new_option).toContain('1:00 PM - 3:00 PM');
       expect(vars.better_day_clause).toBeUndefined();
       expect(vars.efficacy_clause).toBeUndefined();
       expect(vars.forecast_clause).toBeUndefined();
       expect(sendCustomerMessage.mock.calls[0][0].metadata).toMatchObject({
-        original_message_type: 'rain_out_moved_v3',
-        templateKey: 'rain_out_moved_v3',
+        original_message_type: 'rain_out_moved_v4',
+        templateKey: 'rain_out_moved_v4',
       });
     });
 
-    test('gate on, no reschedule link: the clause degrades to reply-to-this-message', async () => {
+    test('gate on, no reschedule link: the clause degrades to reply-here', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       wireSingle();
       buildRescheduleLink.mockResolvedValueOnce({ url: null });
@@ -1187,14 +1154,14 @@ describe('rain-out service', () => {
       await RainOut.commit(COMMIT_ARGS);
 
       expect(renderSmsTemplate.mock.calls[0][1].link_clause)
-        .toBe(' Need a different time? Reply to this message.');
+        .toBe(' Need another time? Reply here.');
     });
 
-    test('gate on, ABSENT v3 row: falls back to the v2 render and stamps the v2 key', async () => {
+    test('gate on, ABSENT v4 row: falls back to the v2 render and stamps the v2 key', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       wireDb({
         scheduled_services: [chain({ first: jest.fn().mockResolvedValue({ ...SERVICE }) })],
-        // v3 render nulls and the row is truly gone (rolled-back migration).
+        // v4 render nulls and the row is truly gone (rolled-back migration).
         sms_templates: [chain({ first: jest.fn().mockResolvedValue(undefined) })],
       });
       renderSmsTemplate.mockResolvedValueOnce(null);
@@ -1209,12 +1176,12 @@ describe('rain-out service', () => {
       });
     });
 
-    test('gate on, DISABLED v3 row is the kill switch — no v2 reroute, no SMS', async () => {
+    test('gate on, DISABLED v4 row is the kill switch — no v2 reroute, no SMS', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       wireDb({
         scheduled_services: [chain({ first: jest.fn().mockResolvedValue({ ...SERVICE }) })],
-        // v3 render nulls but the row EXISTS (admin disabled it).
-        sms_templates: [chain({ first: jest.fn().mockResolvedValue({ id: 'tpl-v3' }) })],
+        // v4 render nulls but the row EXISTS (admin disabled it).
+        sms_templates: [chain({ first: jest.fn().mockResolvedValue({ id: 'tpl-v4' }) })],
       });
       renderSmsTemplate.mockResolvedValueOnce(null);
 
@@ -1225,23 +1192,22 @@ describe('rain-out service', () => {
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
 
-    test('v3 template body stays GSM-7 and a representative render fits 2 segments', () => {
-      const { BODY } = require('../models/migrations/20260730600000_rain_out_moved_v3_template')._test;
+    test('v4 template body stays GSM-7 and a representative render fits 1-2 segments', () => {
+      const BODY = require('../models/migrations/20261215090000_quick_move_concise_sms_templates')._test.SMS_TEMPLATES
+        .find((t) => t.key === 'rain_out_moved_v4').body;
       const { detectEncoding, countSegments } = require('../services/messaging/segment-counter');
-      // The template literal itself must be GSM-7 — one stray em dash flips
-      // every send to UCS-2 and doubles the segment bill (codex P1).
       expect(detectEncoding(BODY).encoding).toBe('GSM_7');
       const rendered = BODY
         .replace('{first_name}', 'Riley')
-        .replace('{weather_lead}', 'rain is moving through your area this afternoon')
-        .replace('{service_type}', 'quarterly pest control')
+        .replace('{service_type}', 'Quarterly Pest Control Service')
         .replace('{new_option}', 'Sun, Aug 2, 9:00 AM - 11:00 AM')
-        .replace('{link_clause}', ' New time, forecast & other options: https://wavespestcontrol.com/l/t42w2x');
+        .replace('{reason_clause}', ' due to rain')
+        .replace('{link_clause}', ' Change time: portal.wavespestcontrol.com/l/t42w2x');
       expect(detectEncoding(rendered).encoding).toBe('GSM_7');
       expect(countSegments(rendered).segmentCount).toBeLessThanOrEqual(2);
     });
 
-    test('gate off: v3 is never rendered — v2 stays the default', async () => {
+    test('gate off: v4 is never rendered — v2 stays the default', async () => {
       wireSingle();
 
       await RainOut.commit(COMMIT_ARGS);
@@ -1763,7 +1729,7 @@ describe('rain-out service', () => {
         { allowLive: true, qualityDates: expect.any(Set), overlapAdvisory: true, placeInRoute: true, excludeServiceIds: ['svc-1'], seriesPolicy: 'single' },
       );
       const vars = renderSmsTemplate.mock.calls[0][1];
-      expect(vars.weather_lead).toBe("we're running behind schedule today");
+      expect(vars.weather_lead).toBe("we're running behind today");
       // No weather claims anywhere in a running-late text: no forecast link,
       // no better-day clause, and the NWS decoration fetches never even run.
       expect(vars.forecast_clause).toBe('');
@@ -1798,7 +1764,7 @@ describe('rain-out service', () => {
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
 
-    test('gate on + banner gate: gate_locked texts the gate lead, the portal fix-it nudge, then the reschedule link', async () => {
+    test('gate on + banner gate: gate_locked texts the gate clause, the Waves app nudge, then the single reschedule link', async () => {
       process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       wireSingle();
@@ -1806,14 +1772,13 @@ describe('rain-out service', () => {
       const result = await RainOut.commit({ ...COMMIT_ARGS, reasonCode: 'gate_locked' });
 
       expect(result.ok).toBe(true);
-      expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v3');
+      expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v4');
       const vars = renderSmsTemplate.mock.calls[0][1];
-      expect(vars.weather_lead).toBe("we couldn't get through your gate today");
-      // Portal nudge FIRST (scheme-stripped house style), reschedule link
-      // still closes the message — no weather claims anywhere.
+      expect(vars.reason_clause).toBe(" because we couldn't access your gate today");
+      // Waves app nudge FIRST (no second URL), reschedule link closes the message.
       expect(vars.link_clause).toBe(
-        ' Add gate access for next time: portal.wavespestcontrol.com.'
-        + ' New time & other options: https://waves.test/r/tok123',
+        ' Add your gate code in the Waves app.'
+        + ' Change time: https://waves.test/r/tok123',
       );
       expect(getDailyRainOutlook).not.toHaveBeenCalled();
       expect(getHourlyRainOutlook).not.toHaveBeenCalled();
@@ -1823,7 +1788,7 @@ describe('rain-out service', () => {
       expect(sendCustomerMessage.mock.calls[0][0].metadata).toMatchObject({ reason_code: 'gate_locked' });
     });
 
-    test('gate on, banner OFF (v2 rung): the portal nudge still rides, ahead of the reschedule clause', async () => {
+    test('gate on, banner OFF (v2 rung): the Waves app nudge still rides, ahead of the reschedule clause', async () => {
       process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
       wireSingle();
 
@@ -1832,29 +1797,27 @@ describe('rain-out service', () => {
       expect(result.ok).toBe(true);
       expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v2');
       const vars = renderSmsTemplate.mock.calls[0][1];
-      expect(vars.weather_lead).toBe("we couldn't get through your gate today");
+      expect(vars.weather_lead).toBe("we couldn't access your gate today");
       expect(vars.alt_clause).toBe(
-        ' Add gate access for next time: portal.wavespestcontrol.com.'
+        ' Add your gate code in the Waves app.'
         + ' Need a different time? Reschedule online: https://waves.test/r/tok123',
       );
       expect(vars.forecast_clause).toBe('');
       expect(vars.better_day_clause).toBe('');
     });
 
-    test('gate_locked v3 render with the portal nudge stays GSM-7 and fits the 2-segment design budget', () => {
-      const { BODY } = require('../models/migrations/20260730600000_rain_out_moved_v3_template')._test;
+    test('gate_locked v4 render with the Waves app nudge stays GSM-7 and fits the 2-segment design budget', () => {
+      const BODY = require('../models/migrations/20261215090000_quick_move_concise_sms_templates')._test.SMS_TEMPLATES
+        .find((t) => t.key === 'rain_out_moved_v4').body;
       const { GATE_ACCESS_CLAUSE } = RainOut._test;
       const { detectEncoding, countSegments } = require('../services/messaging/segment-counter');
       expect(detectEncoding(GATE_ACCESS_CLAUSE).encoding).toBe('GSM_7');
-      // Same representative vars as the v3 budget test above — the nudge
-      // plus the non-weather link clause must not push a typical send to a
-      // third segment (codex pre-push P1 on the first draft of this copy).
       const rendered = BODY
         .replace('{first_name}', 'Riley')
-        .replace('{weather_lead}', "we couldn't get through your gate today")
-        .replace('{service_type}', 'quarterly pest control')
+        .replace('{service_type}', 'Quarterly Pest Control Service')
         .replace('{new_option}', 'Sun, Aug 2, 9:00 AM - 11:00 AM')
-        .replace('{link_clause}', `${GATE_ACCESS_CLAUSE} New time & other options: https://wavespestcontrol.com/l/t42w2x`);
+        .replace('{reason_clause}', " because we couldn't access your gate today")
+        .replace('{link_clause}', `${GATE_ACCESS_CLAUSE} Change time: portal.wavespestcontrol.com/l/t42w2x`);
       expect(detectEncoding(rendered).encoding).toBe('GSM_7');
       expect(countSegments(rendered).segmentCount).toBeLessThanOrEqual(2);
     });
@@ -1918,16 +1881,16 @@ describe('rain-out service', () => {
       expect(MissedAppointment.evaluateThreshold).not.toHaveBeenCalled();
     });
 
-    test('gate on + banner gate: the v3 link clause drops the forecast word', async () => {
+    test('gate on + banner gate: the v4 link clause stays concise with no forecast word', async () => {
       process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       wireSingle();
 
       await RainOut.commit(COMMIT_ARGS);
 
-      expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v3');
+      expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v4');
       expect(renderSmsTemplate.mock.calls[0][1].link_clause)
-        .toBe(' New time & other options: https://waves.test/r/tok123');
+        .toBe(' Change time: https://waves.test/r/tok123');
       expect(getDailyRainOutlook).not.toHaveBeenCalled();
       expect(getHourlyRainOutlook).not.toHaveBeenCalled();
     });
@@ -1954,17 +1917,17 @@ describe('rain-out service', () => {
     test('lead composition is the fixed operational phrase regardless of day/forecast', () => {
       const lead = RainOut._test.composeWeatherLead;
       expect(lead({ reasonCode: 'running_late', isSameDay: true, hour: 9, todayChance: 85 }))
-        .toBe("we're running behind schedule today");
+        .toBe("we're running behind today");
       expect(lead({ reasonCode: 'running_late', isSameDay: false, hour: 15, todayChance: null }))
-        .toBe("we're running behind schedule today");
+        .toBe("we're running behind today");
       expect(lead({ reasonCode: 'equipment_issue', isSameDay: true, hour: 9 }))
-        .toBe('we had equipment trouble today');
+        .toBe('we had an equipment issue today');
       expect(lead({ reasonCode: 'tech_emergency', isSameDay: false, hour: 9 }))
-        .toBe('an emergency came up on our end');
+        .toBe('your technician is unavailable today');
       expect(lead({ reasonCode: 'customer_noshow', isSameDay: true, hour: 16 }))
         .toBe('we missed you today');
       expect(lead({ reasonCode: 'gate_locked', isSameDay: true, hour: 9, todayChance: 85 }))
-        .toBe("we couldn't get through your gate today");
+        .toBe("we couldn't access your gate today");
     });
 
     test('isValidReason: weather codes always, extra reasons only behind the gate', () => {
@@ -2045,26 +2008,27 @@ describe('rain-out service', () => {
       wireRoute();
       // NWS hangs: the anchor's decoration attempt burns the 1.5s budget,
       // then every remaining stop skips the lookup entirely — texts still
-      // go out, with the generic lead.
+      // go out with the concise percentage-free lead.
       getDailyRainOutlook.mockImplementation(() => new Promise(() => {}));
       getHourlyRainOutlook.mockImplementation(() => new Promise(() => {}));
+      try {
+        const result = await RainOut.commit({
+          serviceId: 'svc-1',
+          technicianId: 'tech-1',
+          reasonCode: 'weather_rain',
+          scope: 'route',
+          target: { date: '2026-06-12', window: { start: '09:00', end: '11:00' } },
+          notifyCustomer: true,
+        });
 
-      const result = await RainOut.commit({
-        serviceId: 'svc-1',
-        technicianId: 'tech-1',
-        reasonCode: 'weather_rain',
-        scope: 'route',
-        target: { date: '2026-06-12', window: { start: '09:00', end: '11:00' } },
-        notifyCustomer: true,
-      });
-
-      expect(result.ok).toBe(true);
-      expect(sendCustomerMessage).toHaveBeenCalledTimes(2);
-      expect(renderSmsTemplate.mock.calls[0][1].weather_lead).toBe("the weather isn't cooperating today");
-      expect(getDailyRainOutlook).toHaveBeenCalledTimes(1); // sibling skipped after degradation
-
-      getDailyRainOutlook.mockResolvedValue(null);
-      getHourlyRainOutlook.mockResolvedValue(null);
+        expect(result.ok).toBe(true);
+        expect(sendCustomerMessage).toHaveBeenCalledTimes(2);
+        expect(renderSmsTemplate.mock.calls[0][1].weather_lead).toBe('rain is affecting our route today');
+        expect(getDailyRainOutlook).toHaveBeenCalledTimes(1); // sibling skipped after degradation
+      } finally {
+        getDailyRainOutlook.mockResolvedValue(null);
+        getHourlyRainOutlook.mockResolvedValue(null);
+      }
     });
 
     test('route scope is bounded to the anchor route position — earlier stops are never swept', async () => {
@@ -3938,21 +3902,21 @@ describe('rain-out service', () => {
 
     // The prod v3 row body — the snapshot commit() measures and the send
     // renders from.
-    const V3_BODY = 'Hi {first_name}, {weather_lead}, so we moved your {service_type} to {new_option}.{link_clause}';
+    const V4_BODY = 'Hi {first_name}, Waves moved your {service_type} to {new_option}{reason_clause}.{link_clause}';
 
-    function wireSingle(extra = {}, { v3Row = { body: V3_BODY, is_active: true } } = {}) {
+    function wireSingle(extra = {}, { v3Row = { body: V4_BODY, is_active: true } } = {}) {
       wireDb({
         scheduled_services: [chain({ first: jest.fn().mockResolvedValue({ ...SERVICE, ...extra }) })],
         sms_templates: [chain({ first: jest.fn().mockResolvedValue(v3Row) })],
       });
     }
 
-    // Realistic v3 render so the pre-move cap counts a body shaped like
-    // production's (mirrors the migration BODY as edited in prod).
+    // Realistic v4 render so the pre-move cap counts a body shaped like
+    // production's (mirrors the 20261215090000 migration BODY).
     function mockV3Render() {
       renderSmsTemplate.mockImplementation(async (key, vars) => {
-        if (key !== 'rain_out_moved_v3') return 'rendered body';
-        return `Hi ${vars.first_name}, ${vars.weather_lead}, so we moved your ${vars.service_type} to ${vars.new_option}.${vars.link_clause}`;
+        if (key !== 'rain_out_moved_v4') return 'rendered body';
+        return `Hi ${vars.first_name}, Waves moved your ${vars.service_type} to ${vars.new_option}${vars.reason_clause}.${vars.link_clause}`;
       });
     }
 
@@ -3990,18 +3954,18 @@ describe('rain-out service', () => {
       // shorter), so the with-200-char-note case that already exceeds the
       // cap on the linked body still renders the no-link one too.
       expect(renderSmsTemplate).toHaveBeenCalledTimes(2);
-      expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v3');
+      expect(renderSmsTemplate.mock.calls[0][0]).toBe('rain_out_moved_v4');
       expect(renderSmsTemplate.mock.calls[0][1].link_clause)
-        .toBe(' New time, forecast & other options: https://waves.test/r/tok123');
+        .toBe(' Change time: https://waves.test/r/tok123');
       expect(renderSmsTemplate.mock.calls[1][1].link_clause)
-        .toBe(' Need a different time? Reply to this message.');
+        .toBe(' Need another time? Reply here.');
     });
 
     // Codex round-3 P2: on the short-domain shortlink config (or a short
-    // legacy code), the linked clause can be SHORTER than the fixed 46-char
-    // no-link fallback. Uses an EXTRA reason (no "forecast" wording in its
-    // link clause, unlike weather reasons — see renderV3MovedBody) so a
-    // short url can actually beat the fallback's length.
+    // legacy code), the linked clause (" Change time: wvs.co/x1" = 23 chars)
+    // is SHORTER than the fixed 31-char no-link fallback (" Need another time?
+    // Reply here."). Base (110) + note prefix (22) + no-link (31) = 163;
+    // 144 chars -> 307 slots (3 seg) while linked is 299 slots (2 seg).
     test('a short link shorter than the no-link fallback is refused pre-move when the no-link variant alone would exceed the cap', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
@@ -4009,7 +3973,7 @@ describe('rain-out service', () => {
       wireSingle();
       buildRescheduleLink.mockResolvedValueOnce({ url: 'https://wvs.co/x1', line: '' });
 
-      const result = await RainOut.commit({ ...COMMIT_ARGS, reasonCode: 'equipment_issue', customerNote: 'x'.repeat(123) });
+      const result = await RainOut.commit({ ...COMMIT_ARGS, reasonCode: 'equipment_issue', customerNote: 'x'.repeat(144) });
 
       expect(result).toMatchObject({ ok: false, reason: 'note_too_many_segments' });
       expect(SmartRebooker.reschedule).not.toHaveBeenCalled();
@@ -4027,8 +3991,8 @@ describe('rain-out service', () => {
         .mockResolvedValueOnce({ url: 'https://wvs.co/x1', line: '' })
         .mockResolvedValueOnce({ url: 'https://wvs.co/x1', line: '' });
 
-      // One char shorter than the refused boundary above.
-      const result = await RainOut.commit({ ...COMMIT_ARGS, reasonCode: 'equipment_issue', customerNote: 'x'.repeat(122) });
+      // One char shorter than the refused boundary above (no-link = 306 slots).
+      const result = await RainOut.commit({ ...COMMIT_ARGS, reasonCode: 'equipment_issue', customerNote: 'x'.repeat(143) });
 
       expect(result.ok).toBe(true);
       expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
@@ -4046,7 +4010,7 @@ describe('rain-out service', () => {
       buildRescheduleLink.mockResolvedValueOnce({ url: 'https://wvs.co/x1', line: '' });
 
       const result = await RainOut.previewMovedSms({
-        serviceId: 'svc-1', reasonCode: 'equipment_issue', customMessage: 'x'.repeat(123),
+        serviceId: 'svc-1', reasonCode: 'equipment_issue', customMessage: 'x'.repeat(144),
         target: { date: '2026-06-12', window: { start: '13:00', end: '14:00' } },
       });
 
@@ -4065,7 +4029,7 @@ describe('rain-out service', () => {
       buildRescheduleLink.mockResolvedValueOnce({ url: 'https://wvs.co/x1', line: '' });
 
       const result = await RainOut.previewMovedSms({
-        serviceId: 'svc-1', reasonCode: 'equipment_issue', customMessage: 'x'.repeat(122),
+        serviceId: 'svc-1', reasonCode: 'equipment_issue', customMessage: 'x'.repeat(143),
         target: { date: '2026-06-12', window: { start: '13:00', end: '14:00' } },
       });
 
@@ -4076,10 +4040,8 @@ describe('rain-out service', () => {
 
     // Codex round-5 P2: at this exact note length, BOTH variants land in
     // segmentCount 2 (a tie) but use different capacity — the linked body
-    // (296 of 306 GSM-7 slots) has headroom the no-link fallback (306 of
-    // 306, the true worst case) does not. A tie-break that always kept the
-    // linked variant reported 10 slots of remaining headroom a landed-state
-    // link revocation would not actually have.
+    // (298 of 306 GSM-7 slots) has headroom the no-link fallback (306 of
+    // 306, the true worst case) does not.
     test('previewMovedSms: an equal-segment-count tie reports the no-link variant\'s (truly worse) remaining capacity, not the linked one\'s', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
@@ -4088,14 +4050,14 @@ describe('rain-out service', () => {
       buildRescheduleLink.mockResolvedValueOnce({ url: 'https://wvs.co/x1', line: '' });
 
       const result = await RainOut.previewMovedSms({
-        serviceId: 'svc-1', reasonCode: 'equipment_issue', customMessage: 'x'.repeat(122),
+        serviceId: 'svc-1', reasonCode: 'equipment_issue', customMessage: 'x'.repeat(143),
         target: { date: '2026-06-12', window: { start: '13:00', end: '14:00' } },
       });
 
       expect(result.ok).toBe(true);
       expect(result.segments).toBe(2);
       // 153 slots/segment * 2 segments = 306; the no-link fallback uses all
-      // 306, so 0 remain — a wrong linked-favoring tie-break would report 10.
+      // 306, so 0 remain — a wrong linked-favoring tie-break would report 8.
       expect(result.remaining).toBe(0);
     });
 
@@ -4119,7 +4081,7 @@ describe('rain-out service', () => {
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
 
-    test('a note that fits sends as v3 notice + note, measured on the same shape it sent', async () => {
+    test('a note that fits sends as v4 notice + note, measured on the same shape it sent', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       mockV3Render();
       wireSingle();
@@ -4129,32 +4091,26 @@ describe('rain-out service', () => {
       expect(result.ok).toBe(true);
       expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
       const { body } = sendCustomerMessage.mock.calls[0][0];
-      expect(body).toMatch(/^Hi Pat, .* so we moved your quarterly pest control to Fri, Jun 12, 1:00 PM - 3:00 PM\. New time, forecast & other options: https:\/\/waves\.test\/r\/tok123\n\nNote from our team: See you Friday!$/);
+      expect(body).toBe('Hi Pat, Waves moved your Quarterly Pest Control to Fri, Jun 12, 1:00 PM - 3:00 PM due to rain. Change time: https://waves.test/r/tok123\n\nNote from our team: See you Friday!');
       const { countSegments } = require('../services/messaging/segment-counter');
       expect(countSegments(body).segmentCount).toBeLessThanOrEqual(2);
-      // The pre-move measurement uses the LONGEST lead the reason can
-      // produce, so it never undercounts the forecast-dependent send.
-      const [preCheck, send] = renderSmsTemplate.mock.calls.map((c) => c[1]);
-      // …even for a NEXT-day target: the send re-reads the ET date after the
-      // move, so a move begun just before midnight would flip to the longer
-      // same-day wording (r3 P2).
-      expect(preCheck.weather_lead).toBe('rain is moving through your area this afternoon');
-      expect(preCheck.weather_lead.length).toBeGreaterThanOrEqual(send.weather_lead.length);
+      const [preCheck, , send] = renderSmsTemplate.mock.calls.map((c) => c[1]);
+      expect(preCheck.reason_clause).toBe(' due to rain');
+      expect(send.reason_clause).toBe(' due to rain');
     });
 
-    test('gate_locked measures the portal nudge that rides ahead of the link', async () => {
+    test('gate_locked measures the Waves app nudge that rides ahead of the link', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
       mockV3Render();
       wireSingle();
 
-      // Fits a weather move (≈90 slots of headroom) but not gate_locked,
-      // whose nudge clause eats ~60 of them.
-      const result = await RainOut.commit({ ...COMMIT_ARGS, reasonCode: 'gate_locked', customerNote: 'x'.repeat(80) });
+      // Fits a weather move (155 slots of headroom) but not gate_locked (87 slots).
+      const result = await RainOut.commit({ ...COMMIT_ARGS, reasonCode: 'gate_locked', customerNote: 'x'.repeat(100) });
 
       expect(result).toMatchObject({ ok: false, reason: 'note_too_many_segments' });
       expect(renderSmsTemplate.mock.calls[0][1].link_clause)
-        .toBe(' Add gate access for next time: portal.wavespestcontrol.com. New time & other options: https://waves.test/r/tok123');
+        .toBe(' Add your gate code in the Waves app. Change time: https://waves.test/r/tok123');
       expect(SmartRebooker.reschedule).not.toHaveBeenCalled();
     });
 
@@ -4194,9 +4150,11 @@ describe('rain-out service', () => {
       // Pre-move renders BOTH the linked and no-link variants (codex
       // round-3 P2: both must fit before the move commits), then the send
       // — link not revoked here — renders once more with the real link.
-      const v3Calls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_v3');
-      expect(v3Calls).toHaveLength(3);
-      for (const call of v3Calls) expect(call[3]).toEqual({ noVariants: true, templateBody: V3_BODY });
+      const v4Calls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_v4');
+      expect(v4Calls).toHaveLength(3);
+      for (const call of v4Calls) {
+        expect(call[3]).toEqual({ noVariants: true, requiredVars: ['new_option', 'link_clause'], templateBody: V4_BODY });
+      }
     });
 
     test('EVERY stop is measured at the LONGEST arrival label (a stop grouped after the snapshot lands at a start only the move knows)', async () => {
@@ -4207,12 +4165,9 @@ describe('rain-out service', () => {
       const result = await RainOut.commit({ ...COMMIT_ARGS, customerNote: 'See you Friday!' });
 
       expect(result.ok).toBe(true);
-      // Three v3 renders: pre-move linked, pre-move no-link (codex round-3
-      // P2), then the send (link not revoked here, so it re-renders with
-      // the real link) — the send is always the LAST one.
-      const v3VarCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_v3').map((c) => c[1]);
-      expect(v3VarCalls).toHaveLength(3);
-      const [preCheck, , send] = v3VarCalls;
+      const v4VarCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_v4').map((c) => c[1]);
+      expect(v4VarCalls).toHaveLength(3);
+      const [preCheck, , send] = v4VarCalls;
       expect(preCheck.new_option).toBe('Fri, Jun 12, 10:00 AM - 12:00 PM');
       expect(send.new_option).toBe('Fri, Jun 12, 1:00 PM - 3:00 PM');
       expect(preCheck.new_option.length).toBeGreaterThanOrEqual(send.new_option.length);
@@ -4270,7 +4225,7 @@ describe('rain-out service', () => {
       expect(preview).toEqual({ ok: false, reason: 'note_cap_unavailable' });
     });
 
-    test('a same-day move is measured at the LONGEST part-of-day lead, whatever the clock says', async () => {
+    test('a same-day move uses the same concise clock-independent reason clause pre-move and at send', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       mockV3Render();
       wireSingle();
@@ -4279,11 +4234,9 @@ describe('rain-out service', () => {
       const result = await RainOut.commit({ ...COMMIT_ARGS, target: { date: today(), window: { start: '18:00', end: '19:00' } }, customerNote: 'See you soon!' });
 
       expect(result.ok).toBe(true);
-      const [preCheck, send] = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_v3').map((c) => c[1]);
-      // The send reads the hour AFTER the move; a move spanning noon grows
-      // "morning" into "afternoon" by two slots (pre-push P1).
-      expect(preCheck.weather_lead).toBe('rain is moving through your area this afternoon');
-      expect(preCheck.weather_lead.length).toBeGreaterThanOrEqual(send.weather_lead.length);
+      const [preCheck, , send] = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_v4').map((c) => c[1]);
+      expect(preCheck.reason_clause).toBe(' due to rain');
+      expect(send.reason_clause).toBe(' due to rain');
     });
 
     test('a pre-move link build FAILURE refuses the move — measuring "no link" and sending one later would grow the body', async () => {
@@ -4322,13 +4275,13 @@ describe('rain-out service', () => {
 
       expect(result.ok).toBe(true);
       expect(buildRescheduleLink).toHaveBeenCalledTimes(1);
-      expect(sendCustomerMessage.mock.calls[0][0].body).toContain(' Need a different time? Reply to this message.');
+      expect(sendCustomerMessage.mock.calls[0][0].body).toContain(' Need another time? Reply here.');
     });
 
     test('a disabled v3 row is uncapped here and PINNED — the send honours the kill switch even if the row is enabled in between', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       mockV3Render();
-      wireSingle({}, { v3Row: { body: V3_BODY, is_active: false } });
+      wireSingle({}, { v3Row: { body: V4_BODY, is_active: false } });
 
       const result = await RainOut.commit({ ...COMMIT_ARGS, customerNote: 'x'.repeat(200) });
 
@@ -4368,7 +4321,7 @@ describe('rain-out service', () => {
 
       expect(result.ok).toBe(true);
       const { body } = sendCustomerMessage.mock.calls[0][0];
-      expect(body).toContain(' Need a different time? Reply to this message.');
+      expect(body).toContain(' Need another time? Reply here.');
       expect(body).not.toContain('waves.test');
     });
 
@@ -4383,7 +4336,7 @@ describe('rain-out service', () => {
       expect(sendCustomerMessage.mock.calls[0][0].body).toBe(`rendered body\n\nNote from our team: ${'x'.repeat(200)}`);
     });
 
-    test('previewMovedSms: a preset reason counts the v3 notice + note; blank note = bare notice; gate off = uncapped', async () => {
+    test('previewMovedSms: a preset reason counts the v4 notice + note and returns previewBody; blank note = bare notice; gate off = uncapped', async () => {
       process.env.GATE_RAINOUT_MOVE_BANNER = 'true';
       mockV3Render();
       wireSingle();
@@ -4397,17 +4350,19 @@ describe('rain-out service', () => {
       const vars = renderSmsTemplate.mock.calls[0][1];
       expect(vars.link_clause).toContain('https://waves.test/r/tok123');
       const { countSegments } = require('../services/messaging/segment-counter');
-      const body = `Hi Pat, ${vars.weather_lead}, so we moved your quarterly pest control to ${vars.new_option}.${vars.link_clause}\n\nNote from our team: See you Friday!`;
+      const body = `Hi Pat, Waves moved your Quarterly Pest Control to ${vars.new_option}${vars.reason_clause}.${vars.link_clause}\n\nNote from our team: See you Friday!`;
       const seg = countSegments(asSent(body));
       expect(result).toMatchObject({
         segments: seg.segmentCount, maxSegments: 2, withinCap: true, remaining: 306 - seg.gsmSlotCount, encoding: 'GSM_7',
+        previewBody: 'Hi Pat, Waves moved your Quarterly Pest Control to Fri, Jun 12, 1:00 PM - 3:00 PM due to rain. Change time: waves.test/r/tok123\n\nNote from our team: See you Friday!',
       });
 
       wireSingle();
       result = await RainOut.previewMovedSms({ serviceId: 'svc-1', reasonCode: 'weather_rain', customMessage: '', target });
       expect(result.ok).toBe(true);
-      const bare = countSegments(asSent(`Hi Pat, ${vars.weather_lead}, so we moved your quarterly pest control to ${vars.new_option}.${vars.link_clause}`));
+      const bare = countSegments(asSent(`Hi Pat, Waves moved your Quarterly Pest Control to ${vars.new_option}${vars.reason_clause}.${vars.link_clause}`));
       expect(result.remaining).toBe(306 - bare.gsmSlotCount);
+      expect(result.previewBody).toBe('Hi Pat, Waves moved your Quarterly Pest Control to Fri, Jun 12, 1:00 PM - 3:00 PM due to rain. Change time: waves.test/r/tok123');
 
       delete process.env.GATE_RAINOUT_MOVE_BANNER;
       wireSingle();
@@ -4432,7 +4387,7 @@ describe('rain-out service', () => {
     // must pin and reuse THIS snapshot rather than read the row again, so a
     // test proving "no second read" can rely on wireDb throwing if one ever
     // happens.
-    function wireSingle({ customTemplateRow = { body: 'CUSTOM TEMPLATE {custom_message} {new_option} {link_clause}', is_active: true } } = {}) {
+    function wireSingle({ customTemplateRow = { body: 'Hi {first_name}, {custom_lead}Waves moved your {service_type} to {new_option}.{link_clause}', is_active: true } } = {}) {
       wireDb({
         scheduled_services: [chain({ first: jest.fn().mockResolvedValue({ ...SERVICE }) })],
         sms_templates: [chain({ first: jest.fn().mockResolvedValue(customTemplateRow) })],
@@ -4440,11 +4395,11 @@ describe('rain-out service', () => {
     }
 
     // Realistic custom-rung render so the pre-move segment check counts a
-    // body shaped like production's (mirrors the migration BODY).
+    // body shaped like production's (mirrors the 20261215090000 migration BODY).
     function mockCustomRender() {
       renderSmsTemplate.mockImplementation(async (key, vars) => {
-        if (key !== 'rain_out_moved_custom_v1') return 'rendered body';
-        return `Hi ${vars.first_name} - ${vars.custom_message}\n\nWe've moved your ${vars.service_type} to ${vars.new_option}.${vars.link_clause}`;
+        if (key !== 'rain_out_moved_custom_v2') return 'rendered body';
+        return `Hi ${vars.first_name}, ${vars.custom_lead}Waves moved your ${vars.service_type} to ${vars.new_option}.${vars.link_clause}`;
       });
     }
 
@@ -4499,7 +4454,7 @@ describe('rain-out service', () => {
       mockCustomRender();
       wireGrouped();
       await RainOut.previewMovedSms({ serviceId: 'svc-1', reasonCode: 'custom', customMessage: MESSAGE, target: COMMIT_ARGS.target });
-      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v1');
+      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v2');
       expect(customCalls.length).toBeGreaterThan(0);
       for (const call of customCalls) expect(call[1].new_option).toContain('12:00 PM - 2:00 PM');
     });
@@ -4542,10 +4497,10 @@ describe('rain-out service', () => {
       expect(SmartRebooker.reschedule).not.toHaveBeenCalled();
     });
 
-    test('blank message sends the standard opener instead of blocking the move (owner ruling 2026-08-24)', async () => {
+    test('blank message sends the plain move text with no filler opener (owner ruling 2026-12-15)', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
-      // null and whitespace-only both sanitize to no note → same default.
+      // null and whitespace-only both sanitize to no note → empty custom_lead.
       for (const customerNote of [null, '   ']) {
         wireSingle(); // each commit consumes the queued service row
         const result = await RainOut.commit({ ...COMMIT_ARGS, customerNote });
@@ -4554,9 +4509,8 @@ describe('rain-out service', () => {
       expect(sendCustomerMessage).toHaveBeenCalledTimes(2);
       for (const call of sendCustomerMessage.mock.calls) {
         expect(call[0].body).toBe(
-          'Hi Pat - quick update on your upcoming appointment.\n\n'
-          + "We've moved your quarterly pest control to Fri, Jun 12, 1:00 PM - 3:00 PM."
-          + ' New time & other options: https://waves.test/r/tok123',
+          'Hi Pat, Waves moved your Quarterly Pest Control to Fri, Jun 12, 1:00 PM - 3:00 PM.'
+          + ' Change time: https://waves.test/r/tok123',
         );
       }
     });
@@ -4571,33 +4525,23 @@ describe('rain-out service', () => {
       expect(result.ok).toBe(true);
       const sent = sendCustomerMessage.mock.calls[0][0];
       expect(sent.body).toBe(
-        `Hi Pat - ${MESSAGE}\n\n`
-        + "We've moved your quarterly pest control to Fri, Jun 12, 1:00 PM - 3:00 PM."
-        + ' New time & other options: https://waves.test/r/tok123',
+        `Hi Pat, ${MESSAGE}\n\n`
+        + 'Waves moved your Quarterly Pest Control to Fri, Jun 12, 1:00 PM - 3:00 PM.'
+        + ' Change time: https://waves.test/r/tok123',
       );
       // The message is the FRONT — never also appended as a trailing note.
       expect(sent.body).not.toContain('Note from our team');
       expect(sent.metadata).toMatchObject({
-        original_message_type: 'rain_out_moved_custom_v1',
+        original_message_type: 'rain_out_moved_custom_v2',
         reason_code: 'custom',
         adminUserId: 'admin-7',
       });
       // No weather claims and no NWS fetches on a custom move.
       expect(getDailyRainOutlook).not.toHaveBeenCalled();
       expect(getHourlyRainOutlook).not.toHaveBeenCalled();
-      // Checked body == sent body: the send reuses the pre-move-rendered
-      // body verbatim (never a re-render) — an admin template edit or a
-      // shortener long-URL fallback between check and send could otherwise
-      // exceed the cap the check passed. The link itself is built TWICE:
-      // once pre-move (mint/reuse) and once more at send time as a
-      // pinnedUrl re-check against the LANDED row (independent-reviewer
-      // finding on PR #5308) — here the landed state still agrees, so the
-      // pre-move body sends verbatim. Pre-move ALSO renders the no-link
-      // variant (codex round-3 P2: both must fit before the move commits),
-      // so there are two template renders total, zero at send time.
       expect(buildRescheduleLink).toHaveBeenCalledTimes(2);
       expect(buildRescheduleLink).toHaveBeenNthCalledWith(2, 'svc-1', { customerId: 'cust-1', pinnedUrl: 'https://waves.test/r/tok123' });
-      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v1');
+      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v2');
       expect(customCalls).toHaveLength(2);
     });
 
@@ -4606,8 +4550,7 @@ describe('rain-out service', () => {
       mockCustomRender();
       wireSingle();
 
-      // 200 chars (the note cap) + the ~130-char fixed tail ≈ 340 GSM slots
-      // — over the 306-slot 2-segment budget.
+      // 200 chars (the note cap) + 117 fixed slots = 317 GSM slots — over 306.
       const result = await RainOut.commit({ ...COMMIT_ARGS, customerNote: 'x'.repeat(200) });
 
       expect(result).toMatchObject({ ok: false, reason: 'note_too_many_segments' });
@@ -4615,22 +4558,16 @@ describe('rain-out service', () => {
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
 
-    // Codex round-3 P2: on the short-domain shortlink config (or a short
-    // legacy code), the linked clause can be SHORTER than the fixed 46-char
-    // no-link fallback — the OPPOSITE of "dropping the link only shrinks
-    // it". A boundary-sized note that fits WITH this short link (297 GSM
-    // slots, 2 segments) would grow past the cap (307 slots, 3 segments) if
-    // the link were ever dropped — commit() must catch this BEFORE the
-    // move, not strand an already-moved visit with no notice.
+    // Codex round-3 P2: on a short-domain shortlink (" Change time: wvs.co/x1"
+    // = 23 chars vs fixed 31-char " Need another time? Reply here."), 192 chars
+    // fits linked (299 slots) but exceeds no-link (307 slots = 3 segments).
     test('a short link shorter than the no-link fallback is refused pre-move when the no-link variant alone would exceed the cap', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
       wireSingle();
-      // 44-char clause (28-char prefix + a 17-char short-domain url) vs the
-      // fixed 46-char no-link fallback — the link is the SHORTER one here.
       buildRescheduleLink.mockResolvedValueOnce({ url: 'https://wvs.co/x1', line: '' });
 
-      const result = await RainOut.commit({ ...COMMIT_ARGS, customerNote: 'x'.repeat(176) });
+      const result = await RainOut.commit({ ...COMMIT_ARGS, customerNote: 'x'.repeat(192) });
 
       expect(result).toMatchObject({ ok: false, reason: 'note_too_many_segments' });
       expect(SmartRebooker.reschedule).not.toHaveBeenCalled();
@@ -4638,30 +4575,24 @@ describe('rain-out service', () => {
     });
 
     // The companion case: both variants fit, so the move proceeds and a
-    // later landed-state revocation can safely swap to the pinned no-link
-    // body (covered by the "swaps to the pinned no-link body" test above).
+    // later landed-state revocation can safely swap to the pinned no-link body.
     test('a short link that leaves BOTH variants inside the cap moves and sends normally', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
       wireSingle();
-      // Pre-move mint, then the send-time pinnedUrl re-check confirming the
-      // SAME url still holds (landed state agrees) — not revoked.
       buildRescheduleLink
         .mockResolvedValueOnce({ url: 'https://wvs.co/x1', line: '' })
         .mockResolvedValueOnce({ url: 'https://wvs.co/x1', line: '' });
 
-      // One char shorter than the refused boundary above — both the linked
-      // (296 slots) and no-link (306 slots) variants now fit in 2 segments.
-      const result = await RainOut.commit({ ...COMMIT_ARGS, customerNote: 'x'.repeat(175) });
+      // One char shorter than the refused boundary above (no-link = 306 slots).
+      const result = await RainOut.commit({ ...COMMIT_ARGS, customerNote: 'x'.repeat(191) });
 
       expect(result.ok).toBe(true);
       expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
       expect(sendCustomerMessage.mock.calls[0][0].body).toContain('https://wvs.co/x1');
     });
 
-    // Codex round-4 P2: previewMovedSms (the Quick Move sheet's advisory
-    // counter) must measure the SAME worst-of-both-variants math commit()
-    // enforces, or the sheet can green-light a note commit() then refuses.
+    // Codex round-4 P2: previewMovedSms matches commit()'s worst-of-both math.
     test('previewMovedSms: a short-domain link at the boundary reports withinCap:false, matching what commit() would refuse', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
@@ -4671,7 +4602,7 @@ describe('rain-out service', () => {
       const result = await RainOut.previewMovedSms({
         serviceId: 'svc-1',
         reasonCode: 'custom',
-        customMessage: 'x'.repeat(176),
+        customMessage: 'x'.repeat(192),
         target: { date: '2026-06-12', window: { start: '13:00', end: '14:00' } },
       });
 
@@ -4680,8 +4611,6 @@ describe('rain-out service', () => {
       expect(result.segments).toBe(3);
     });
 
-    // The companion normal case — one char shorter, both variants fit —
-    // reports withinCap:true, matching the commit() test above.
     test('previewMovedSms: a short-domain link one char under the boundary reports withinCap:true', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
@@ -4691,7 +4620,7 @@ describe('rain-out service', () => {
       const result = await RainOut.previewMovedSms({
         serviceId: 'svc-1',
         reasonCode: 'custom',
-        customMessage: 'x'.repeat(175),
+        customMessage: 'x'.repeat(191),
         target: { date: '2026-06-12', window: { start: '13:00', end: '14:00' } },
       });
 
@@ -4730,10 +4659,7 @@ describe('rain-out service', () => {
 
     test('emoji notes and template text reach the SMS send intact', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
-      // Persistent (not Once): commit() now renders BOTH the linked and
-      // no-link variants pre-move (codex round-3 P2) — both must get this
-      // same custom-message-based body.
-      renderSmsTemplate.mockImplementation(async (key, vars) => `${vars.custom_message} ☔`);
+      renderSmsTemplate.mockImplementation(async (key, vars) => `${vars.custom_lead.trim()} ☔`);
       wireSingle();
       const result = await RainOut.commit({ ...COMMIT_ARGS, customerNote: 'Back tomorrow 👍🏽' });
       expect(result.ok).toBe(true);
@@ -4793,24 +4719,15 @@ describe('rain-out service', () => {
 
       expect(result.ok).toBe(true);
       const { body } = sendCustomerMessage.mock.calls[0][0];
-      expect(body).not.toContain('New time & other options:');
-      expect(body).toContain(' Need a different time? Reply to this message.');
+      expect(body).not.toContain('Change time:');
+      expect(body).toContain(' Need another time? Reply here.');
       expect(body).not.toContain('waves.test');
       expect(body).toContain(MESSAGE); // the dispatcher's own message is untouched
-      // commit() measured BOTH variants pre-move (codex round-3 P2: the
-      // no-link fallback is not always shorter), so this is a real, already-
-      // proven-to-fit cap, not an assumption.
       const { countSegments } = require('../services/messaging/segment-counter');
       const { normalizeGsmPunctuation } = require('../services/messaging/gsm-normalize');
       const { stripSmsUrlScheme } = require('../services/messaging/sms-link-policy');
       expect(countSegments(normalizeGsmPunctuation(stripSmsUrlScheme(body))).segmentCount).toBeLessThanOrEqual(2);
-      // The template renders TWICE — both PRE-MOVE (linked, then no-link) —
-      // and the send just SWAPS to the pinned noLinkBody, never rendering
-      // again (codex round-3 P2 simplification of the round-2 fix): both
-      // calls carry the SAME pinned templateBody (customTemplateSnapshot's
-      // one pre-move read), so a send-time re-read is architecturally
-      // impossible, not just avoided.
-      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v1');
+      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v2');
       expect(customCalls).toHaveLength(2);
       expect(customCalls[0][3].templateBody).toEqual(expect.any(String));
       expect(customCalls[1][3].templateBody).toBe(customCalls[0][3].templateBody);
@@ -4818,29 +4735,14 @@ describe('rain-out service', () => {
       expect(db.mock.calls.filter(([table]) => table === 'sms_templates')).toHaveLength(1);
     });
 
-    // Codex round-2 P1 on PR #5308: a landed-state link revocation must
-    // swap to the PINNED pre-move noLinkBody, never read the template row
-    // again (round-3 P2 simplified the fix from a send-time re-render to a
-    // plain property swap — see sendMovedSms) — otherwise a row that went
-    // disabled, lost a required placeholder, or grew past the segment cap
-    // between the pre-move check and the send would strand an already-moved
-    // visit with NO notice at all. This proves the invariant directly: the
-    // row `wireSingle` would serve on a SECOND read is a poisoned marker
-    // that must never reach the customer, and exactly one read happens
-    // regardless.
     test('a landed-state link revocation swaps to the pinned no-link body and never re-reads the template row — a row that went disabled/lost its placeholder/grew longer in between cannot strand the move without a notice', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
       const POISON = 'POISONED-SECOND-READ-MUST-NEVER-RENDER';
       wireDb({
         scheduled_services: [chain({ first: jest.fn().mockResolvedValue({ ...SERVICE }) })],
-        // Only the FIRST entry (pre-move) should ever be consumed. A second
-        // read would find this row disabled (the kill switch), so if the
-        // send-time re-render mistakenly re-read the row, it would either
-        // throw finding the poisoned marker in its output or the move would
-        // silently go unnotified — either way this test would fail.
         sms_templates: [
-          chain({ first: jest.fn().mockResolvedValue({ body: 'CUSTOM TEMPLATE {custom_message} {new_option} {link_clause}', is_active: true }) }),
+          chain({ first: jest.fn().mockResolvedValue({ body: 'Hi {first_name}, {custom_lead}Waves moved your {service_type} to {new_option}.{link_clause}', is_active: true }) }),
           chain({ first: jest.fn().mockResolvedValue({ body: POISON, is_active: false }) }),
         ],
       });
@@ -4851,22 +4753,14 @@ describe('rain-out service', () => {
       const result = await RainOut.commit(COMMIT_ARGS);
 
       expect(result.ok).toBe(true);
-      // The move notice still sent — a disabled/changed row after the move
-      // must never strand the customer with nothing.
       expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
       const { body } = sendCustomerMessage.mock.calls[0][0];
       expect(body).not.toContain(POISON);
-      expect(body).toContain(' Need a different time? Reply to this message.');
+      expect(body).toContain(' Need another time? Reply here.');
       expect(body).toContain(MESSAGE);
-      // Exactly one sms_templates read for the whole commit — the second
-      // (poisoned) queue entry is never touched.
       expect(db.mock.calls.filter(([table]) => table === 'sms_templates')).toHaveLength(1);
     });
 
-    // Codex round-2 P1, {failed:true} variant: a plain read failure on the
-    // send-time pinnedUrl re-check must be treated exactly like an explicit
-    // refusal — rescheduleUrl still lands on null, and the swap still uses
-    // the pinned noLinkBody rather than re-reading or re-rendering.
     test('a {failed:true} landed-state re-check (read failure, not a refusal) also drops the link and uses the pinned snapshot', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
@@ -4880,22 +4774,15 @@ describe('rain-out service', () => {
       expect(result.ok).toBe(true);
       const { body } = sendCustomerMessage.mock.calls[0][0];
       expect(body).not.toContain('waves.test');
-      expect(body).toContain(' Need a different time? Reply to this message.');
+      expect(body).toContain(' Need another time? Reply here.');
       expect(body).toContain(MESSAGE);
-      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v1');
+      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v2');
       expect(customCalls).toHaveLength(2);
       expect(customCalls[1][3].templateBody).toBe(customCalls[0][3].templateBody);
       expect(db.mock.calls.filter(([table]) => table === 'sms_templates')).toHaveLength(1);
     });
 
     test('custom renders pin the base row and demand the load-bearing placeholders (renderer opts contract)', async () => {
-      // The enforcement itself lives in getTemplate (see
-      // admin-sms-templates-render.test.js): noVariants pins the base row
-      // (a weighted variant can't be previewed by the counter or the
-      // pre-move cap — codex r3 P1) and requiredVars nulls a render whose
-      // selected body lost {custom_message}/{new_option}/{link_clause}
-      // (codex r3 P2). This test asserts rain-out actually ASKS for both
-      // on every custom render.
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
       wireSingle();
@@ -4903,14 +4790,12 @@ describe('rain-out service', () => {
       const result = await RainOut.commit(COMMIT_ARGS);
 
       expect(result.ok).toBe(true);
-      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v1');
+      const customCalls = renderSmsTemplate.mock.calls.filter((c) => c[0] === 'rain_out_moved_custom_v2');
       expect(customCalls.length).toBeGreaterThan(0);
       for (const call of customCalls) {
-        // templateBody pins the pre-move snapshot (customTemplateSnapshot)
-        // so the render never re-reads the live row (codex round-2 P1).
         expect(call[3]).toEqual({
           noVariants: true,
-          requiredVars: ['custom_message', 'new_option', 'link_clause'],
+          requiredVars: ['custom_lead', 'new_option', 'link_clause'],
           templateBody: expect.any(String),
         });
       }
@@ -5005,11 +4890,9 @@ describe('rain-out service', () => {
       expect(options.customCompose).toBeNull();
     });
 
-    test('previewMovedSms: renders through the real pipeline and returns the enforcement math', async () => {
+    test('previewMovedSms: renders through the real pipeline and returns the enforcement math + previewBody', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
-      // Existing short code reused (read-only) — never a fresh mint; the
-      // counter and commit() measure the same URL (codex PR P2 lineage).
       wireSingle();
 
       const result = await RainOut.previewMovedSms({
@@ -5024,11 +4907,9 @@ describe('rain-out service', () => {
       const vars = renderSmsTemplate.mock.calls[0][1];
       expect(vars.link_clause).toContain('https://waves.test/r/tok123');
       // Whitespace-collapsed like sanitizeCustomerNote before rendering.
-      expect(vars.custom_message).toBe(MESSAGE);
-      // The math IS the enforcement math: same countSegments over the
-      // rendered body.
+      expect(vars.custom_lead).toBe(`${MESSAGE}\n\n`);
       const { countSegments } = require('../services/messaging/segment-counter');
-      const body = `Hi Pat - ${MESSAGE}\n\nWe've moved your quarterly pest control to Fri, Jun 12, 1:00 PM - 3:00 PM.${vars.link_clause}`;
+      const body = `Hi Pat, ${MESSAGE}\n\nWaves moved your Quarterly Pest Control to Fri, Jun 12, 1:00 PM - 3:00 PM.${vars.link_clause}`;
       const seg = countSegments(require('../services/messaging/sms-link-policy').stripSmsUrlScheme(body));
       expect(result).toMatchObject({
         segments: seg.segmentCount,
@@ -5036,10 +4917,11 @@ describe('rain-out service', () => {
         withinCap: true,
         remaining: 306 - seg.gsmSlotCount,
         encoding: 'GSM_7',
+        previewBody: `Hi Pat, ${MESSAGE}\n\nWaves moved your Quarterly Pest Control to Fri, Jun 12, 1:00 PM - 3:00 PM. Change time: waves.test/r/tok123`,
       });
     });
 
-    test('previewMovedSms: blank message counts the default opener — the body commit() would send', async () => {
+    test('previewMovedSms: blank message leaves custom_lead empty — the plain move text commit() would send', async () => {
       process.env.GATE_QUICKMOVE_CUSTOM_REASON = 'true';
       mockCustomRender();
       wireSingle();
@@ -5051,7 +4933,8 @@ describe('rain-out service', () => {
       });
       expect(result.ok).toBe(true);
       const vars = renderSmsTemplate.mock.calls[0][1];
-      expect(vars.custom_message).toBe('quick update on your upcoming appointment.');
+      expect(vars.custom_lead).toBe('');
+      expect(result.previewBody).toBe('Hi Pat, Waves moved your Quarterly Pest Control to Fri, Jun 12, 1:00 PM - 3:00 PM. Change time: waves.test/r/tok123');
     });
 
     test('previewMovedSms: gate off / dead template reject like commit would', async () => {
