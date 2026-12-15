@@ -980,17 +980,17 @@ router.post('/message/:id/reclassify', async (req, res) => {
         }
       }
       if (wasQuarantined) {
-        const { cancelQuarantine } = require('../services/email/inbox-hygiene');
-        // marketing_newsletter's own handler archives the message — but
-        // ONLY when it actually ran: an authenticated known sender is
+        const { cancelQuarantine, shouldRestoreInboxAfterCancel } = require('../services/email/inbox-hygiene');
+        // marketing_newsletter's own handler archives or trashes the message —
+        // but ONLY when it actually ran: an authenticated known sender is
         // deliberately NOT archived (newsletter_skipped_known_*), and
         // restoreInbox:false on a skipped row would strand that protected
-        // message in All Mail. Decide from what the handler recorded, not
-        // the category alone.
+        // message in All Mail. Share the single decision helper with
+        // inbox-hygiene recovery.
         let restoreInbox = true;
         if (classification.category === 'marketing_newsletter') {
           const postAction = await db('emails').where({ id: email.id }).first();
-          restoreInbox = !/^newsletter_(unsubscribed|unsub_attempted|archived|processing)/.test(postAction?.auto_action || '');
+          restoreInbox = shouldRestoreInboxAfterCancel(classification.category, postAction?.auto_action);
         }
         try {
           await cancelQuarantine(email, { restoreInbox });

@@ -7758,6 +7758,31 @@ under-lock UPDATE (a gate flip mid-request cannot 409 an offered row);
 a row that stops qualifying between them answers 409 `existing appointment is no longer available`.
 Adoption stamps `source_estimate_id`, the customer, the accepted plan's
 per-visit price (or clears a stale one), and the catalog identity — it
+
+`/accept` on-site Waves Assessment "Treat today" (`treatTodayAssessmentId` in the
+body, behind `GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT`, strict `'true'`, dark by
+default; owner ruling 2026-12-14): mutually exclusive with `slotId` and
+`existingAppointmentId` (400 if combined). Offered ONLY on strictly single-service
+residential estimates (excluding commercial, mixed recurring+one-time, invoice-mode,
+multi-hour, and termite sign-before-pay accepts) when staff explicitly opted in
+(`offerTreatToday: true` on send, admin `POST /api/admin/estimates/:id/onsite-assessment-offer`,
+or assigned-tech `POST /api/admin/schedule/:id/onsite-treat-today`) while a free
+Waves Assessment (zero price, zero prepay, zero linked non-void invoices) is
+`on_site` (`arrived_at IS NOT NULL`) today at the same affirmatively matched
+property. Both the legacy view and React `GET /api/estimates/:token/data`
+(`onsiteAssessmentOffer`) expose `{ visitId, scheduledDate, serviceLabel, paymentNote, expiresAt }`
+only (never internal staff fields) and render an un-preselected "Treat today while tech is here"
+choice with a truthful billing notice (annual prepay charges on accept; pay-at-visit or saved
+cards charge after today's visit finishes). The 30-minute offer auto-expires when the timer elapses, when
+the assessment leaves `on_site`, or when the assigned technician records
+`en_route_at`/`arrived_at` on another stop today. If unavailable or gated off at
+accept time, `PUT /:token/accept` refuses fail-closed with 409
+`ONSITE_ASSESSMENT_UNAVAILABLE` ("Your tech has left — please pick a day below.")
+so the customer falls back to the slot picker. When valid under lock, the portal
+creates a fresh paid Visit 1 already `on_site` via `createScheduledService`,
+closes the free Waves Assessment quietly post-commit (keeping the Oct 21
+`isAssessmentVisit` exclusion 100% literal), skips duplicate booking/reminder/
+arrival texts, and notifies the technician internally.
 never changes the row's status or date. The customer-wide fallback that
 OFFERS an unlinked same-family row stays behind
 `GATE_ESTIMATE_EXISTING_APPT_CUSTOMER_WIDE`.
