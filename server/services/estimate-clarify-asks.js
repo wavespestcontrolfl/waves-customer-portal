@@ -1064,7 +1064,8 @@ function extractBedroomReply(body, { bareNumberOk = false } = {}) {
 
 const CLARIFY_STREET_SUFFIX_RE = /\b(?:st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|ter|terrace|cir|circle|pkwy|parkway|trl|trail|hwy|highway|loop|plz|plaza|xing|crossing|cove|sr\s*\d+|cr\s*\d+|us\s*\d+|state\s+(?:rd|road)\s*\d+|county\s+(?:rd|road)\s*\d+)\b/i;
 const STREET_HOUSE_NUMBER_START_RE = /^\s*\d{1,6}(?:-[A-Za-z0-9]+|[A-Za-z])?\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/i;
-const ZIP_LOCALITY_ONLY_RE = /^\s*\d{5}(?:-\d{4})?\s+(?:[A-Za-z]+(?:\s+[A-Za-z]+){0,2},?\s+)?(?:fl|florida)\s*$/i;
+const ZIP_LOCALITY_ONLY_RE = /^\s*\d{5}(?:-\d{4})?\s+(?:(?:st\.?\s+)?[A-Za-z]+(?:\s+[A-Za-z]+){0,2})(?:,?\s*(?:fl|florida))?\s*$/i;
+const SAINT_CITY_RE = /\bst\.?\s+(?:pete(?:rsburg)?|cloud|augustine|lucie|johns)\b/i;
 const STREET_HOUSE_NUMBER_FIND_RE = /\d{1,6}\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/gi;
 
 /**
@@ -1072,7 +1073,7 @@ const STREET_HOUSE_NUMBER_FIND_RE = /\d{1,6}\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s
  * (including named streets without suffixes like "123 Broadway", numbered
  * Florida streets like "1420 118th Terrace E", and five-digit house numbers
  * like "12345 Florida Ave"), rejecting locality-only strings like "Parrish FL
- * 34219", "34219 FL", or "34219 Parrish FL".
+ * 34219", "34219 FL", "34219 Parrish", or "34219 St Petersburg FL".
  */
 function hasStreetHouseNumber(address) {
   const raw = String(address || '').trim();
@@ -1080,12 +1081,15 @@ function hasStreetHouseNumber(address) {
   const { splitUnitFirstLine } = require('../utils/address-normalizer');
   const text = (splitUnitFirstLine(raw)?.rest || raw).trim();
   if (text.length < 5 || !STREET_HOUSE_NUMBER_START_RE.test(text)) return false;
-  if (ZIP_LOCALITY_ONLY_RE.test(text) && !CLARIFY_STREET_SUFFIX_RE.test(text)) return false;
+  if (ZIP_LOCALITY_ONLY_RE.test(text) && (SAINT_CITY_RE.test(text) || !CLARIFY_STREET_SUFFIX_RE.test(text))) return false;
   return true;
 }
 
 function extractAddressReply(body) {
-  const text = String(body || '').trim();
+  const raw = String(body || '').trim();
+  if (!raw) return null;
+  const { splitUnitFirstLine } = require('../utils/address-normalizer');
+  const text = (splitUnitFirstLine(raw)?.rest || raw).trim();
   if (!text) return null;
   // Whole-body address reply ("123 Main St, Sarasota 34239" or numbered
   // Florida streets like "1420 118th Terrace E Parrish FL 34219").

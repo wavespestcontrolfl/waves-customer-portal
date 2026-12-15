@@ -14526,6 +14526,7 @@ const CallRecordingProcessor = {
     let contactDictation = null;
     let dictationEmailPayload = null;
     let callEmailCheck = null;
+    const callerEmailPreDictation = extracted.email || null;
     // The late contact pass (paid) is persisted OUTSIDE the fail-open try below: a lost claim abandons
     // the pass like the transcript write above, and a THROWN fence write escapes to the outer
     // processing-failure path instead of marking the call processed with the late transcript
@@ -16036,7 +16037,7 @@ const CallRecordingProcessor = {
     // it — payer linking (resolveCallBillingPayer) uses it to reject a billing
     // party that is really the caller duplicated into a slot (self-pay "I'll
     // pay"). After the scrub extracted.email can be null, defeating that guard.
-    const callerEmailPreScrub = extracted.email || null;
+    const callerEmailPreScrub = extracted.email || callerEmailPreDictation || null;
 
     // Deterministic backstop for the exact chimera this feature exists to
     // prevent: when the model leaves the SECOND person's email/phone in the

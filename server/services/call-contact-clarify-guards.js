@@ -8,6 +8,7 @@ function rawSecondaryEmails(extracted, v2Canonical) {
   const out = [];
   const pushEmail = (c) => { if (c && c.email) out.push(c.email); };
   pushEmail(extracted?.secondary_contact);
+  pushEmail(v2Canonical?.secondary_contact);
   for (const c of Array.isArray(extracted?.secondary_contacts) ? extracted.secondary_contacts : []) pushEmail(c);
   for (const c of Array.isArray(v2Canonical?.secondary_contacts) ? v2Canonical.secondary_contacts : []) pushEmail(c);
   return out;
@@ -31,27 +32,29 @@ function resolveDictationSecondaryGuard({
 
 async function hasExistingCrmStreetAddress(db, { leadId, callSid, maskSid }) {
   if (!leadId) return false;
-  const lead = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('address', 'estimate_id').catch(() => null);
-  if (hasStreetHouseNumber(lead && lead.address)) {
-    logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on lead`);
-    return true;
-  }
-  if (lead && lead.estimate_id) {
-    const direct = await db('estimates').where({ id: lead.estimate_id }).whereNull('archived_at')
-      .whereNotIn('status', ['declined', 'expired', 'cancelled']).first('address').catch(() => null);
-    if (hasStreetHouseNumber(direct && direct.address)) {
-      logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on linked estimate`);
+  try {
+    const lead = await db('leads').where({ id: leadId }).whereNull('deleted_at').first('address', 'estimate_id').catch(() => null);
+    if (hasStreetHouseNumber(lead && lead.address)) {
+      logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on lead`);
       return true;
     }
-  }
-  const rows = await db('estimates').whereNull('archived_at')
-    .whereNotIn('status', ['declined', 'expired', 'cancelled']).whereNotNull('address')
-    .whereRaw("estimate_data->>'lead_id' = ?", [String(leadId)])
-    .orderBy('created_at', 'desc').limit(5).select('address').catch(() => []);
-  if (Array.isArray(rows) && rows.some((r) => hasStreetHouseNumber(r && r.address))) {
-    logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on estimate`);
-    return true;
-  }
+    if (lead && lead.estimate_id) {
+      const direct = await db('estimates').where({ id: lead.estimate_id }).whereNull('archived_at')
+        .whereNotIn('status', ['declined', 'expired', 'cancelled']).first('address').catch(() => null);
+      if (hasStreetHouseNumber(direct && direct.address)) {
+        logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on linked estimate`);
+        return true;
+      }
+    }
+    const rows = await db('estimates').whereNull('archived_at')
+      .whereNotIn('status', ['declined', 'expired', 'cancelled']).whereNotNull('address')
+      .whereRaw("estimate_data->>'lead_id' = ?", [String(leadId)])
+      .orderBy('created_at', 'desc').limit(5).select('address').catch(() => []);
+    if (Array.isArray(rows) && rows.some((r) => hasStreetHouseNumber(r && r.address))) {
+      logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on estimate`);
+      return true;
+    }
+  } catch { /* non-blocking lookup */ }
   return false;
 }
 
@@ -195,6 +198,8 @@ async function parkStreetClarifyFallbackOnEstimatorFailure({
     const linkage = await resolveLiveDeferredLinkage(
       db, deferred, clarifyPartyIds(context || {}), Boolean(context && context.customerPhoneAmbiguous),
     );
+    const remaining = await filterMissingAlreadyOnCrm(db, ['street_address'], linkage, effectiveCallId);
+    if (!remaining.length) return;
     await parkClarifyAsk({
       missing: ['street_address'],
       phone: deferred.phone,

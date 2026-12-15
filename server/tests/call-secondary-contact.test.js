@@ -1234,6 +1234,8 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
     expect(procSrc).toContain('if (callerDictationEntry && dictationEmailPayload?.email_candidates?.length && !extracted.email)');
     expect(procSrc).toContain('const arbiterMatchesSecondary = arbiter.chosenValue && emailBelongsToSecondaryContact({');
     expect(procSrc).toContain('if (extracted.email && emailBelongsToSecondaryContact({');
+    expect(procSrc).toContain('const callerEmailPreDictation = extracted.email || null;');
+    expect(procSrc).toContain('const callerEmailPreScrub = extracted.email || callerEmailPreDictation || null;');
     expect(procSrc).toContain('const streetCheck = await resolveStreetClarifyOwed({');
   });
 });
