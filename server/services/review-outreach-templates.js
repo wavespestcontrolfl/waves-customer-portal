@@ -139,15 +139,6 @@ const OUTREACH_TEMPLATES = [
     // owner-spec'd 1-after-first + 3-after-final flow fits inside one series.
     body: "Hi {first}! {tech} with Waves. First visit done - see you at the follow-up. Drop a note here:\n\n{review_url}",
   },
-  {
-    id: 'yearly_ask',
-    name: 'Yearly Loyal Customer',
-    sentiment: 'happy',
-    // Sent by review-yearly-ask.js around a 1+ year recurring customer's
-    // service anniversary (GATE_REVIEW_YEARLY_ASK; owner copy 2026-12-01).
-    // Counts toward cap/cooldown like any other ask; kept cadence-internal.
-    body: "Hi {first}! Another year with Waves - thanks for sticking with us! Mind sharing how we've done? {review_url}",
-  },
 ];
 
 const TEMPLATES_BY_ID = Object.fromEntries(OUTREACH_TEMPLATES.map((t) => [t.id, t]));
@@ -231,7 +222,7 @@ const DAY0_ASK_TEMPLATE_KEY = 'day0_ask';
 function isDay0ControlledAsk({ sequenceStep, channel, templateId }) {
   return sequenceStep === 0
     && (channel || 'sms') === 'sms'
-    && (templateId == null || (templateId !== 'first_treatment_ask' && templateId !== 'yearly_ask' && isAskTemplate(templateId)));
+    && (templateId == null || (templateId !== 'first_treatment_ask' && isAskTemplate(templateId)));
 }
 
 const DEFAULT_SEQUENCE_PLAN = [
@@ -244,9 +235,6 @@ const RECURRING_SEQUENCE_PLAN = [
 ];
 const MULTI_TREATMENT_FIRST_PLAN = [
   { day: 0, channel: 'sms', templateKey: 'first_treatment_ask' },
-];
-const YEARLY_SEQUENCE_PLAN = [
-  { day: 0, channel: 'sms', templateKey: 'yearly_ask' },
 ];
 
 function getOutreachTemplate(id) {
@@ -312,7 +300,6 @@ module.exports = {
   DEFAULT_SEQUENCE_PLAN,
   RECURRING_SEQUENCE_PLAN,
   MULTI_TREATMENT_FIRST_PLAN,
-  YEARLY_SEQUENCE_PLAN,
   NO_LINK_TEMPLATE_KEYS,
   CAP_EXEMPT_TEMPLATE_KEYS,
   ASK_TOUCH_SQL,

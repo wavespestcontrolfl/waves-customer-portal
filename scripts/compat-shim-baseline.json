@@ -111,7 +111,6 @@
     "server/services/recurring-card-on-file.js": 3,
     "server/services/review-incentives.js": 1,
     "server/services/review-request.js": 2,
-    "server/services/review-yearly-ask.js": 2,
     "server/services/scheduler.js": 4,
     "server/services/scheduling/booking-make-room.js": 1,
     "server/services/scheduling/customer-route-check.js": 1,
