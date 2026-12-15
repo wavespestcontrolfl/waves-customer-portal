@@ -591,16 +591,16 @@ async function autoLinkSmsHouseholdContact(conn, { phone, customerId, contactNam
   });
 }
 
-async function loadRecentThreadBodies(conn, e164, toPhone, smsSid = null) {
+async function loadRecentThreadBodies(conn, e164, toPhone, smsSid = null, { days = 7, limit = 5, requireToPhone = true } = {}) {
   const toVariants = toPhone ? phoneMatchDigits(toPhone) : [];
-  if (!toVariants.length) return [];
-  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  if (requireToPhone && !toVariants.length) return [];
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   let q = excludeRecruitingSmsLog(conn('sms_log'), 'message_type').where({ direction: 'inbound' }).where('created_at', '>=', since)
     .whereRaw("NOT (COALESCE(metadata->'spam_verdict'->>'enforced', 'false') = 'true')")
-    .whereRaw("regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [phoneMatchDigits(e164)])
-    .whereRaw("regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [toVariants]);
+    .whereRaw("regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [phoneMatchDigits(e164)]);
+  if (toVariants.length) q = q.whereRaw("regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [toVariants]);
   if (smsSid) q = q.where((qb) => qb.whereNull('twilio_sid').orWhereNot('twilio_sid', smsSid));
-  const rows = await q.orderBy('created_at', 'desc').limit(5).select('message_body');
+  const rows = await q.orderBy('created_at', 'desc').limit(limit).select('message_body');
   return rows.map((r) => r.message_body).filter((b) => b && !isSmsReaction(b));
 }
 
@@ -635,7 +635,8 @@ module.exports = {
   matchHouseholdAccountFromSmsText, autoLinkSmsHouseholdContact,
   resolveOrAutoLinkHouseholdForInbound, hasAutoLinkedSmsContact,
   _shared: {
-    CUSTOMER_LINK_COLS, parsePrefs, usAutoLinkE164, autoLinkedContactsOf, queryCustomersByAllPhoneDigits,
+    CUSTOMER_LINK_COLS, parsePrefs, usAutoLinkE164, autoLinkedContactsOf,
+    queryCustomersByAllPhoneDigits, loadRecentThreadBodies,
   },
   _private: {
     extractStreetCandidates, holderNameAgreement, extractSenderName,

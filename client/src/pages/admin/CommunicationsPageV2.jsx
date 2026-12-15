@@ -490,7 +490,7 @@ export function mergeRefreshedLogPages(pages, loadedPageCount) {
 function latestIncomingByThreadKey(incoming) {
   const byKey = new Map();
   for (const m of incoming) {
-    if (!m) continue;
+    if (!m || m.customerId || m.linkedCustomerId) continue;
     const key = smsMessageThreadKey(m);
     const prev = byKey.get(key);
     if (!prev || (Date.parse(m.createdAt) || 0) >= (Date.parse(prev.createdAt) || 0)) byKey.set(key, m);
@@ -515,10 +515,11 @@ function reconcileHouseholdFromIncoming(merged, incoming) {
   });
 }
 
-function mergeSmsMessages(existing, incoming) {
+function mergeSmsMessages(existing, incoming, { reconcileHousehold = false } = {}) {
   const merged = [...new Map([...existing, ...incoming].map((message) => [message.id, message])).values()]
     .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
-  return reconcileHouseholdFromIncoming(reconcileIncomingTriageFields(merged, incoming), incoming);
+  const triaged = reconcileIncomingTriageFields(merged, incoming);
+  return reconcileHousehold ? reconcileHouseholdFromIncoming(triaged, incoming) : triaged;
 }
 
 function smsMessageThreadKey(message) {
@@ -751,19 +752,15 @@ function SpamLabel({ message }) {
 }
 
 function mergeThreadIdentity(thread, m) {
-  if (m.customerId || m.linkedCustomerId) {
+  const directId = m.linkedCustomerId || m.customerId;
+  const matchedHousehold = m.householdContact && (!directId || String(m.householdContact.customerId) === String(directId))
+    ? m.householdContact
+    : null;
+  if (directId || matchedHousehold) {
     thread.customerId = m.customerId || null;
     thread.linkedCustomerId = m.linkedCustomerId || null;
-    thread.householdContact = null;
-    thread.profileCustomerId = m.linkedCustomerId || m.customerId;
-    if (m.customerName) thread.customerName = m.customerName;
-    return;
-  }
-  if (m.householdContact) {
-    thread.customerId = null;
-    thread.linkedCustomerId = null;
-    thread.householdContact = m.householdContact;
-    thread.profileCustomerId = m.householdContact.customerId || null;
+    thread.householdContact = matchedHousehold;
+    thread.profileCustomerId = directId || matchedHousehold.customerId;
     if (m.customerName) thread.customerName = m.customerName;
     return;
   }
@@ -778,7 +775,7 @@ function mergeThreadIdentity(thread, m) {
 const profileCustomerIdOf = (t) => t.profileCustomerId || t.linkedCustomerId || t.customerId || t.householdContact?.customerId || null;
 function applyRefreshedHouseholdMessages(refreshedMessages, setMessages, loadData, searchRef) {
   if (Array.isArray(refreshedMessages) && refreshedMessages.length) {
-    setMessages((prev) => mergeSmsMessages(prev, refreshedMessages));
+    setMessages((prev) => mergeSmsMessages(prev, refreshedMessages, { reconcileHousehold: true }));
   }
   void loadData(searchRef.current, { refresh: true });
 }
@@ -1712,7 +1709,7 @@ export function SmsTab({
         const loaded = laterReads.length
           ? logData.messages.map((m) => (!m.isRead && laterReads.some((read) => pendingReadCovers(read.pending, m)) ? { ...m, isRead: true } : m))
           : logData.messages;
-        setMessages((prev) => append || retainHistory ? mergeSmsMessages(prev, loaded) : loaded);
+        setMessages((prev) => append || retainHistory ? mergeSmsMessages(prev, loaded, { reconcileHousehold: !append }) : loaded);
         if (refreshesLoadedDataset && requestedStatusFilter === "unanswered" && !append) {
           const openPhone = activeThreadRef.current?.contactPhone;
           const openKey = openPhone ? smsThreadKey(openPhone) : "";

@@ -70,13 +70,24 @@ function buildOperatorLinkPatch(trx, cust, { slotIdx, isExisting, e164, key, con
   };
 }
 
-async function validateOperatorLinkEligibility(trx, cust, { e164, key, customerId }) {
+async function validateOperatorLinkEligibility(trx, cust, { action, e164, key, customerId }) {
   if (phoneIdentityKey(cust.phone) === key || phoneIdentityKey(cust.secondary_phone) === key) {
     return { ok: false, status: 409, error: 'Phone is already on this account as primary or secondary' };
   }
   const owners = await hhLink._shared.queryCustomersByAllPhoneDigits(trx, phoneMatchDigits(e164), 5, { includeAutoLinked: true });
   if (owners.some((r) => String(r.id) !== String(customerId))) {
     return { ok: false, status: 409, error: 'Phone already belongs to another customer account' };
+  }
+  if (action === 'link') {
+    const bodies = await hhLink._shared.loadRecentThreadBodies(trx, e164, null, null, {
+      days: 3650, limit: 6, requireToPhone: false,
+    });
+    const match = bodies.length
+      ? await hhLink.matchHouseholdAccountFromSmsText(trx, { phone: e164, body: bodies[0], recentBodies: bodies.slice(1) })
+      : null;
+    if (!match || String(match.customerId) !== String(customerId)) {
+      return { ok: false, status: 409, error: 'Thread no longer matches this customer account' };
+    }
   }
   return null;
 }
@@ -118,7 +129,7 @@ async function operatorLinkHouseholdContact(conn, {
     await lockSmsPhone(trx, e164);
     const cust = await trx('customers').where({ id: customerId }).whereNull('deleted_at').forUpdate().first(hhLink._shared.CUSTOMER_LINK_COLS);
     if (!cust) return { ok: false, status: 404, error: 'Customer not found' };
-    const invalid = await validateOperatorLinkEligibility(trx, cust, { e164, key, customerId });
+    const invalid = await validateOperatorLinkEligibility(trx, cust, { action: cleanAction, e164, key, customerId });
     if (invalid) return invalid;
     const isTenant = (await tenantPhoneKeys(customerId, { conn: trx })).has(key);
     const target = resolveTargetSlotAndRole(cust, { action: cleanAction, key, requestedRole, isTenant });
@@ -139,10 +150,15 @@ async function operatorLinkHouseholdContact(conn, {
   });
 }
 
-function compactSlotsExcluding(cust, excludedSet, patch) {
-  const remaining = SERVICE_CONTACT_SLOTS.filter((_, idx) => !excludedSet.has(idx))
-    .map((s) => ({ name: cust[s.name] || null, phone: cust[s.phone] || null, email: cust[s.email] || null, role: cust[s.roleCol] || null }))
-    .filter((s) => s.name || s.phone || s.email);
+function removePhoneFromSlots(cust, matchSet, patch) {
+  const remaining = [];
+  SERVICE_CONTACT_SLOTS.forEach((s, idx) => {
+    const email = String(cust[s.email] || '').trim() || null;
+    const phone = matchSet.has(idx) ? null : (cust[s.phone] || null);
+    const name = matchSet.has(idx) && !email ? null : (cust[s.name] || null);
+    const role = matchSet.has(idx) && !email ? null : (cust[s.roleCol] || null);
+    if (name || phone || email) remaining.push({ name, phone, email, role });
+  });
   SERVICE_CONTACT_SLOTS.forEach((s, idx) => {
     const entry = remaining[idx] || { name: null, phone: null, email: null, role: null };
     patch[s.name] = entry.name; patch[s.phone] = entry.phone; patch[s.email] = entry.email; patch[s.roleCol] = entry.role;
@@ -163,12 +179,15 @@ async function operatorUnlinkHouseholdContact(conn, { phone, customerId, actorId
     if (!matchingIdxs.length && !hasAutoLinkedKey(cust, key)) {
       return { ok: false, status: 404, error: 'Contact phone is not linked on this account' };
     }
-    const patch = { updated_at: trx.fn.now() };
     const matchSet = new Set(matchingIdxs);
-    const survivingSlots = matchingIdxs.length ? compactSlotsExcluding(cust, matchSet, patch) : null;
     const keptSlotPhones = SERVICE_CONTACT_SLOTS.filter((_, idx) => !matchSet.has(idx)).map((s) => cust[s.phone]).filter(Boolean);
     const surviving10Keys = new Set(keptSlotPhones.map((p) => phoneKeyOf(p)).filter((k) => k.length >= 10));
     const key10 = phoneKeyOf(e164);
+    if (matchingIdxs.length && surviving10Keys.has(key10)) {
+      return { ok: false, status: 409, error: 'Another contact slot shares these last 10 digits — edit contacts in Customer 360' };
+    }
+    const patch = { updated_at: trx.fn.now() };
+    const survivingSlots = matchingIdxs.length ? removePhoneFromSlots(cust, matchSet, patch) : null;
     if (!surviving10Keys.has(key10)) {
       for (const k of ['unconsented_slot_phone_keys', 'no_login_slot_phone_keys', 'login_attested_phone_keys']) {
         prunePrefKey(prefs, k, (v) => phoneKeyOf(v) !== key10);
@@ -195,7 +214,7 @@ async function operatorUnlinkHouseholdContact(conn, { phone, customerId, actorId
 async function attachThreadHouseholdSuggestion(conn, payload, { req, contactFilter, anchorSid, messages }) {
   if (req?.techRole !== 'admin' || !contactFilter || anchorSid || !Array.isArray(messages) || !messages.length) return payload;
   if (messages.some((m) => m.customerId || m.linkedCustomerId || m.householdContact)) return payload;
-  const inboundBodies = messages.filter((m) => m.direction === 'inbound' && typeof m.body === 'string' && m.body.trim()).map((m) => m.body.trim()).slice(0, 6);
+  const inboundBodies = messages.filter((m) => m.direction === 'inbound' && !m.spamEnforced && typeof m.body === 'string' && m.body.trim()).map((m) => m.body.trim()).slice(0, 6);
   if (!inboundBodies.length) return payload;
   const match = await hhLink.matchHouseholdAccountFromSmsText(conn, { phone: contactFilter, body: inboundBodies[0], recentBodies: inboundBodies.slice(1) }).catch(() => null);
   if (!match) return payload;

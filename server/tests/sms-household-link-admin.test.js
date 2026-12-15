@@ -37,10 +37,11 @@ function makeCustomer(overrides = {}) {
   };
 }
 
-function makeFakeDb({ customers = [], tenantKeys = [] } = {}) {
+function makeFakeDb({ customers = [], smsLog = [], leads = [], tenantKeys = [] } = {}) {
   const state = {
     customers: customers.map((c) => ({ ...c })),
-    leads: [],
+    sms_log: smsLog.map((s) => ({ ...s })),
+    leads: leads.map((l) => ({ ...l })),
     activity_log: [],
     advisoryLocks: [],
     tenantKeys: [...tenantKeys],
@@ -51,8 +52,13 @@ function makeFakeDb({ customers = [], tenantKeys = [] } = {}) {
     const q = {
       select() { return q; },
       forUpdate() { return q; },
-      orderBy() { return q; },
-      where(arg1, arg2) {
+      orderBy(col, dir) {
+        if (col === 'created_at') {
+          rows.sort((a, b) => (Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)) * (String(dir).toLowerCase() === 'asc' ? -1 : 1));
+        }
+        return q;
+      },
+      where(arg1, arg2, arg3) {
         if (typeof arg1 === 'function') {
           let preds = null;
           const sub = {
@@ -81,6 +87,10 @@ function makeFakeDb({ customers = [], tenantKeys = [] } = {}) {
           rows = rows.filter((r) => Object.entries(arg1).every(([k, v]) => r[k] === v));
           return q;
         }
+        if (arg3 !== undefined) {
+          if (arg2 === '>=') rows = rows.filter((r) => Date.parse(r[arg1] || 0) >= Date.parse(arg3));
+          return q;
+        }
         rows = rows.filter((r) => r[arg1] === arg2);
         return q;
       },
@@ -88,6 +98,10 @@ function makeFakeDb({ customers = [], tenantKeys = [] } = {}) {
       whereNot(obj) { rows = rows.filter((r) => !Object.entries(obj).every(([k, v]) => r[k] === v)); return q; },
       whereNull(col) { rows = rows.filter((r) => r[col] == null); return q; },
       whereRaw(sql, bindings = []) {
+        if (/spam_verdict/i.test(sql)) {
+          rows = rows.filter((r) => String(r.metadata?.spam_verdict?.enforced || 'false') !== 'true');
+          return q;
+        }
         if (/~ \?/.test(sql)) {
           const regexes = bindings.map((p) => new RegExp(String(p), 'i'));
           rows = rows.filter((r) => regexes.some((re) => re.test(String(r.address_line1 || ''))));
@@ -97,9 +111,11 @@ function makeFakeDb({ customers = [], tenantKeys = [] } = {}) {
           const wanted = new Set(bindings.flat().map((b) => String(b)));
           const checkAuto = /auto_linked_sms_contacts/i.test(sql);
           rows = rows.filter((r) => {
-            const cols = [r.phone, r.secondary_phone, r.service_contact_phone, r.service_contact2_phone, r.service_contact3_phone];
+            const cols = table === 'customers'
+              ? [r.phone, r.secondary_phone, r.service_contact_phone, r.service_contact2_phone, r.service_contact3_phone]
+              : [r.from_phone, r.phone];
             if (cols.some((p) => wanted.has(digits(p)))) return true;
-            if (checkAuto && Array.isArray(r.service_preferences?.auto_linked_sms_contacts)) {
+            if (table === 'customers' && checkAuto && Array.isArray(r.service_preferences?.auto_linked_sms_contacts)) {
               return r.service_preferences.auto_linked_sms_contacts.some((e) => wanted.has(digits(e?.phone)) || wanted.has(digits(e?.phone_key)));
             }
             return false;
@@ -151,6 +167,7 @@ describe('sms-household-link-admin Part 3A: operator link, confirm/promote, and 
           service_contact_phone: OTHER_SLOT_PHONE,
           service_contact_role: 'spouse_partner',
         })],
+        smsLog: [{ id: 's1', direction: 'inbound', from_phone: HH_PHONE, message_body: 'Please spray 742 Pine Harbor Loop', created_at: '2026-12-14T16:00:00Z' }],
       });
       const linked = await operatorLinkHouseholdContact(db, {
         action: 'link', phone: HH_PHONE, customerId: CUST_ID, contactName: 'Jordan Rivera', role: 'family_member', actorId: 'admin-1',
@@ -192,6 +209,19 @@ describe('sms-household-link-admin Part 3A: operator link, confirm/promote, and 
       expect(await operatorLinkHouseholdContact(dbOtherAuto, {
         action: 'link', phone: HH_PHONE, customerId: CUST_ID, actorId: 'admin-1',
       })).toMatchObject({ ok: false, status: 409 });
+
+      // Under-lock revalidation rejects link with 409 if a newer inbound message contradicts the match:
+      const dbChangedThread = makeFakeDb({
+        customers: [makeCustomer()],
+        smsLog: [
+          { id: 's1', direction: 'inbound', from_phone: HH_PHONE, message_body: 'Please spray 742 Pine Harbor Loop', created_at: '2026-12-14T16:00:00Z' },
+          { id: 's2', direction: 'inbound', from_phone: HH_PHONE, message_body: 'Sorry wrong number, I do not live there', created_at: '2026-12-14T16:05:00Z' },
+        ],
+      });
+      expect(await operatorLinkHouseholdContact(dbChangedThread, {
+        action: 'link', phone: HH_PHONE, customerId: CUST_ID, actorId: 'admin-1',
+      })).toMatchObject({ ok: false, status: 409 });
+      expect(dbChangedThread._state.customers[0].service_contact_phone).toBeNull();
     } finally {
       if (prevLogin === undefined) delete process.env.GATE_CONTACT_LOGIN;
       else process.env.GATE_CONTACT_LOGIN = prevLogin;
@@ -236,39 +266,59 @@ describe('sms-household-link-admin Part 3A: operator link, confirm/promote, and 
     expect(dbUnroled._state.customers[0].service_contact_role).toBeNull();
   });
 
-  test('GUARD: unlinking a US slot preserves 10-digit login and SMS restrictions when a surviving international slot shares the last 10 digits', async () => {
-    const prevLogin = process.env.GATE_CONTACT_LOGIN;
-    const prevHolderOnly = process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY;
-    try {
-      process.env.GATE_CONTACT_LOGIN = 'true';
-      delete process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY;
-      const intlPhone = '+449415550142';
-      const db = makeFakeDb({
-        customers: [makeCustomer({
-          service_contacts_consent_at: '2026-07-23T00:00:00Z',
-          service_contact_name: 'US Household', service_contact_phone: HH_PHONE, service_contact_role: 'family_member',
-          service_contact2_name: 'Intl Contact', service_contact2_phone: intlPhone, service_contact2_role: 'family_member',
-          service_preferences: {
-            unconsented_slot_phone_keys: ['9415550142'],
-            no_login_slot_phone_keys: ['9415550142'],
-          },
-        })],
-      });
-      const res = await operatorUnlinkHouseholdContact(db, { phone: HH_PHONE, customerId: CUST_ID, actorId: 'admin-1' });
-      expect(res).toEqual({ ok: true, status: 200, removed: true });
-      const after = db._state.customers[0];
-      expect(after.service_contact_phone).toBe(intlPhone);
-      expect(after.service_contact2_phone).toBeNull();
-      expect(after.service_preferences.unconsented_slot_phone_keys).toEqual(['9415550142']);
-      expect(after.service_preferences.no_login_slot_phone_keys).toEqual(['9415550142']);
-      expect(contactSlotMayLogIn(after, intlPhone)).toBe(false);
-      expect(getAppointmentContacts(after, { appointment_notify_primary: false })).toEqual([]);
-    } finally {
-      if (prevLogin === undefined) delete process.env.GATE_CONTACT_LOGIN;
-      else process.env.GATE_CONTACT_LOGIN = prevLogin;
-      if (prevHolderOnly === undefined) delete process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY;
-      else process.env.GATE_CONTACT_LOGIN_HOLDER_ONLY = prevHolderOnly;
-    }
+  test('GUARD: unlinking a slot refuses 10-digit collision with surviving international slot (409), and preserves saved email on unlinked slot', async () => {
+    const intlPhone = '+449415550142';
+    const dbCollide = makeFakeDb({
+      customers: [makeCustomer({
+        service_contacts_consent_at: '2026-07-23T00:00:00Z',
+        service_contact_name: 'US Household', service_contact_phone: HH_PHONE, service_contact_role: 'family_member',
+        service_contact2_name: 'Intl Contact', service_contact2_phone: intlPhone, service_contact2_role: 'family_member',
+        service_preferences: {
+          unconsented_slot_phone_keys: ['9415550142'],
+          no_login_slot_phone_keys: ['9415550142'],
+        },
+      })],
+    });
+    expect(await operatorUnlinkHouseholdContact(dbCollide, { phone: HH_PHONE, customerId: CUST_ID, actorId: 'admin-1' }))
+      .toMatchObject({ ok: false, status: 409 });
+    expect(dbCollide._state.customers[0].service_contact_phone).toBe(HH_PHONE);
+
+    // Unlinking an auto_linked_sms_contacts entry while a colliding slot exists preserves the slot's 10-digit restrictions:
+    const dbAutoCollide = makeFakeDb({
+      customers: [makeCustomer({
+        service_contacts_consent_at: '2026-07-23T00:00:00Z',
+        service_contact_name: 'Intl Contact', service_contact_phone: intlPhone, service_contact_role: 'family_member',
+        service_preferences: {
+          unconsented_slot_phone_keys: ['9415550142'],
+          no_login_slot_phone_keys: ['9415550142'],
+          auto_linked_sms_contacts: [{ phone: HH_PHONE, phone_key: '9415550142', name: 'Jordan', source: 'sms_auto_link' }],
+        },
+      })],
+    });
+    expect(await operatorUnlinkHouseholdContact(dbAutoCollide, { phone: HH_PHONE, customerId: CUST_ID, actorId: 'admin-1' }))
+      .toEqual({ ok: true, status: 200, removed: true });
+    expect(dbAutoCollide._state.customers[0].service_preferences.auto_linked_sms_contacts).toBeUndefined();
+    expect(dbAutoCollide._state.customers[0].service_preferences.unconsented_slot_phone_keys).toEqual(['9415550142']);
+    expect(dbAutoCollide._state.customers[0].service_preferences.no_login_slot_phone_keys).toEqual(['9415550142']);
+
+    // Unlinking a slot that also has a saved email clears ONLY the phone, preserving email/name/role and revoking phone sessions:
+    const dbEmail = makeFakeDb({
+      customers: [makeCustomer({
+        service_contact_name: 'Jordan Rivera', service_contact_phone: HH_PHONE,
+        service_contact_email: 'jordan@example.invalid', service_contact_role: 'spouse_partner',
+      })],
+    });
+    pruneContactNotificationPrefs.mockClear();
+    revokeRemovedContactRefreshSessions.mockClear();
+    expect(await operatorUnlinkHouseholdContact(dbEmail, { phone: HH_PHONE, customerId: CUST_ID, actorId: 'admin-1' }))
+      .toEqual({ ok: true, status: 200, removed: true });
+    const afterEmail = dbEmail._state.customers[0];
+    expect(afterEmail.service_contact_phone).toBeNull();
+    expect(afterEmail.service_contact_email).toBe('jordan@example.invalid');
+    expect(afterEmail.service_contact_name).toBe('Jordan Rivera');
+    expect(afterEmail.service_contact_role).toBe('spouse_partner');
+    expect(pruneContactNotificationPrefs).toHaveBeenCalledWith(expect.anything(), CUST_ID, [{ phone: null, email: 'jordan@example.invalid' }]);
+    expect(revokeRemovedContactRefreshSessions).toHaveBeenCalledWith(expect.anything(), CUST_ID, []);
   });
 
   test('confirm promotes auto_linked_sms_contacts honoring durable tenantPhoneKeys; unlink removes ALL duplicate slots + revokes sessions/prefs + removes unconfirmed entries', async () => {

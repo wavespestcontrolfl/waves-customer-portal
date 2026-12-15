@@ -192,3 +192,43 @@ it("resolves header name and profile customerId from the same newer household id
   await vi.waitFor(() => expect(calls.some((c) => c.path.includes(CUST_ID))).toBe(true));
   expect(calls.some((c) => c.path.includes(OLD_CUST_ID))).toBe(false);
 });
+
+it("preserves household controls when linkedCustomerId matches householdContact, and keeps current household identity when loading older history", async () => {
+  localStorage.setItem("waves_admin_token", "synthetic-token");
+  const OLD_CUST_ID = "22222222-2222-4222-8222-222222222222";
+  const page1Msg = {
+    id: "m-p1", conversationId: "conv-6", from: HH_PHONE, to: LINE_PHONE, channel: "sms", direction: "inbound",
+    body: "Current household message", createdAt: "2026-12-14T18:00:00Z", isRead: false,
+    customerId: null, linkedCustomerId: CUST_ID, customerName: "Jordan Rivera (Alex Rivera)",
+    householdContact: {
+      customerId: CUST_ID, customerName: "Alex Rivera", contactName: "Jordan Rivera",
+      slotKind: "auto_linked_sms", slotRole: "family_member", autoLinked: true,
+    },
+  };
+  const page2Msg = {
+    id: "m-p2", conversationId: "conv-6", from: HH_PHONE, to: LINE_PHONE, channel: "sms", direction: "inbound",
+    body: "Older history message", createdAt: "2025-05-01T10:00:00Z", isRead: true,
+    customerId: OLD_CUST_ID, linkedCustomerId: OLD_CUST_ID, customerName: "Old Account", householdContact: null,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    const parsed = new URL(String(url), "http://localhost");
+    if (parsed.pathname.endsWith("/log")) {
+      const page = parsed.searchParams.get("page");
+      const data = page === "2"
+        ? { messages: [page2Msg], page: 2, hasMore: false, nextPage: null }
+        : { messages: [page1Msg], page: 1, hasMore: true, nextPage: 2 };
+      return new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ numbers: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+
+  render(<SmsTab active />, { wrapper: MemoryRouter });
+  fireEvent.click(await screen.findByText("Current household message"));
+  expect(await screen.findByText(/Auto-linked to Alex Rivera/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Confirm$/ })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: /Load older SMS history/i }));
+  expect(await screen.findByText("Older history message")).toBeInTheDocument();
+  expect(screen.getByText(/Auto-linked to Alex Rivera/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Jordan Rivera (Alex Rivera)" })).toBeInTheDocument();
+});
