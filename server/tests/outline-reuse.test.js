@@ -259,6 +259,27 @@ describe('outline-reuse fail-closed classification, provenance, and evidence rul
 
     expect(hasConfirmedExteriorEvidence({
       family: 'mosquito',
+      completionAreas: ['Back yard'],
+      products: [{ productId: 'p1', applicationMethod: 'fog_ulv', applicationArea: 'Back yard' }],
+      notes: 'Treated back yard only.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'mosquito',
+      completionAreas: ['Back yard'],
+      products: [{ productId: 'p1', applicationMethod: 'fog_ulv', applicationArea: 'Back yard' }],
+      notes: 'Fogged mosquitoes.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'mosquito',
+      completionAreas: ['Fence line / yard edge'],
+      products: [{ productId: 'p1', applicationMethod: 'fog_ulv', applicationArea: 'Fence line / yard edge' }],
+      notes: 'Treated fence line.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'mosquito',
       completionAreas: ['Yard'],
       products: [{ productId: 'p1', applicationMethod: 'fog_ulv', applicationArea: 'Yard' }],
       notes: 'Fogged yard perimeter.',

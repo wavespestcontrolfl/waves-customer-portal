@@ -18,7 +18,7 @@ const KEY_TO_FAMILY = new Map([
 const FINDINGS_TO_FAMILY = new Map([['one_time_pest_treatment', 'pest'], ['one_time_lawn_treatment', 'lawn'], ['mosquito_event', 'mosquito']]);
 
 const HARD_EXCLUDE_SERVICE_RE = /\b(re-?service|call\s*back|callback|bed\s*bugs?|german\s*roach|bait\s*station|trapping|exclusion|sanitation|inspection|wdo|misting|bee|wasp|mud\s*dauber|hornet|dethatch|plugging|aeration|palm\s*injection|termite|wildlife|wood\s*destroying|consult)/i;
-const LOCKED_OR_INTERIOR_RE = /\b(locked\s*gate|gate\s*(was\s*)?locked|inaccessible|no\s*access|could\s*not\s*access|unable\s*to\s*access|dog\s*(in|out\s*in)\s*(the\s*)?yard|interior[\s-]*only|inside[\s-]*only|no\s*exterior|skipped\s*(the\s*)?(exterior|back\s*yard|backyard|yard|lawn)|inspection[\s-]*only|did\s*not\s*(treat|spray)\s*(the\s*)?(exterior|yard|lawn|outside))\b/i;
+const LOCKED_OR_INTERIOR_RE = /\b(locked\s*gate|gate\s*(was\s*)?locked|inaccessible|no\s*access|could\s*not\s*access|unable\s*to\s*access|dog\s*(in|out\s*in)\s*(the\s*)?yard|interior[\s-]*only|inside[\s-]*only|no\s*exterior|skipped\s*(the\s*)?(exterior|back\s*yard|backyard|yard|lawn)|inspection[\s-]*only|did\s*not\s*(treat|spray)\s*(the\s*)?(exterior|yard|lawn|outside)|(front|back|side)\s*(yard|lawn)\s*only|(patio|lanai|fence\s*line)\s*only)\b/i;
 const PERIMETER_COVERAGE_RE = /\b(exterior|perimeter|foundation|outside)\b/i;
 const WHOLE_LAWN_RE = /\b(full\s*yard|whole\s*(lawn|yard)|entire\s*(lawn|yard)|all\s*(turf|lawn|yards?))\b/i;
 const PARTIAL_LAWN_RE = /\b(front|back|side)\b/i;
@@ -158,13 +158,14 @@ function isPartialLawnArea(psa, p) {
   return psa?.explicitVisitArea === true || (treated > 0 && full > treated) || (prodArea > 0 && treated > 0 && prodArea < treated);
 }
 
-function isFullLawnApplication(p, areas, psa) {
-  if (isPartialLawnArea(psa, p) || !LAWN_COVERAGE_METHODS.has(productMethodOf(p))) return false;
-  const scope = productAreaStringsOf([p]).length ? productAreaStringsOf([p]) : areas;
-  if (!scope.length) return true;
+function isFullAreaApplication(p, areas, psa, { methods, requireScope }) {
+  if (isPartialLawnArea(psa, p) || !methods.has(productMethodOf(p))) return false;
+  const pTags = productAreaStringsOf([p]);
+  const scope = pTags.length ? pTags : areas;
+  if (!scope.length) return !requireScope;
   const joined = scope.join(' ');
-  if (/\b(only|partial|spot)\b/i.test(joined) || (!YARD_COVERAGE_RE.test(joined) && scope.every((t) => INTERIOR_AREA_RE.test(t)))) return false;
-  return WHOLE_LAWN_RE.test(joined) || (PARTIAL_LAWN_RE.test(joined) ? (/\bfront\b/i.test(joined) && /\bback\b/i.test(joined)) : /\b(lawn|turf|yard)\b/i.test(joined));
+  if (/\b(only|partial|spot|patio|lanai|edge|fence\s*line)\b/i.test(joined) || (!YARD_COVERAGE_RE.test(joined) && scope.every((t) => INTERIOR_AREA_RE.test(t)))) return false;
+  return WHOLE_LAWN_RE.test(joined) || (PARTIAL_LAWN_RE.test(joined) ? (/\bfront\b/i.test(joined) && /\bback\b/i.test(joined)) : /\b(lawn|turf|yard|perimeter)\b/i.test(joined));
 }
 
 function hasPositiveExteriorWork({ family, areas, protocolActionScopes, products, propertyServiceArea }) {
@@ -173,9 +174,8 @@ function hasPositiveExteriorWork({ family, areas, protocolActionScopes, products
   const methods = prodList.map(productMethodOf).filter(Boolean);
   if (family === 'pest') return hasPestPerimeterEvidence({ areas, protocolActionScopes, products: prodList, methods });
   if (!prodList.length || (prodTags.length > 0 && !prodTags.some((t) => YARD_COVERAGE_RE.test(t)) && prodTags.every((t) => INTERIOR_AREA_RE.test(t)))) return false;
-  if (family === 'lawn') return prodList.some((p) => isFullLawnApplication(p, areas, propertyServiceArea));
-  if (methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m))) return false;
-  return methods.some((m) => MOSQUITO_COVERAGE_METHODS.has(m)) && (areas.some((a) => YARD_COVERAGE_RE.test(a)) || prodTags.some((t) => YARD_COVERAGE_RE.test(t)) || hasExteriorProtocolScope(protocolActionScopes));
+  if (family === 'lawn') return prodList.some((p) => isFullAreaApplication(p, areas, propertyServiceArea, { methods: LAWN_COVERAGE_METHODS, requireScope: false }));
+  return prodList.some((p) => isFullAreaApplication(p, areas, propertyServiceArea, { methods: MOSQUITO_COVERAGE_METHODS, requireScope: !hasExteriorProtocolScope(protocolActionScopes) }));
 }
 
 function hasConfirmedExteriorEvidence({ family, completionAreas, protocolActionScopes, products, notes, propertyServiceArea } = {}) {
