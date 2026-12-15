@@ -9,7 +9,11 @@ const {
   PROMPT_VERSION,
   VERDICTS,
   JUDGE_V2,
-  _test: { buildJudgePrompt, judgeHouseVoice, sanitizeFactsForJudge, parseJudgeResponse, pairDraftWithHumanReply, judgeOne, REPLY_WINDOW_HOURS },
+  JUDGE_V3_THREAD,
+  _test: {
+    buildJudgePrompt, judgeHouseVoice, sanitizeFactsForJudge, parseJudgeResponse,
+    pairDraftWithHumanReply, isStallReply, collectResolutionFollowUps, shouldDeferUnresolvedStall, judgeOne, REPLY_WINDOW_HOURS,
+  },
 } = require('../services/sms-shadow-judge');
 const { CUSTOMER_SMS_HOUSE_VOICE } = require('../services/sms-house-voice');
 
@@ -317,5 +321,31 @@ describe('shadow judge v2 — judgeOne', () => {
     );
     expect(quiet).toMatchObject({ judge_version: 'j2', verdict: 'both_no_reply', scores: null });
     expect(quiet).not.toHaveProperty('could_send');
+  });
+
+  test('resolution-thread pairing fits varchar(8) j3t, respects nextInboundAt, and defers open stalls', async () => {
+    expect(JUDGE_V3_THREAD.length).toBeLessThanOrEqual(8);
+    expect(isStallReply('Okay, sorry about that. Checking on it now.')).toBe(true);
+    expect(isStallReply('We have you scheduled for Tuesday between 8-10 AM.')).toBe(false);
+
+    const stall = { id: 'o1', message_body: 'Checking on it now.', created_at: at(1) };
+    const resolution = { id: 'o2', message_body: 'That card was saved through Apple Pay in August; updating it on the pay link fixes it.', created_at: at(16) };
+    const tooLate = { id: 'o3', message_body: 'Way later unrelated message.', created_at: at(60) };
+    expect(collectResolutionFollowUps(stall, [stall, resolution, tooLate]).map((r) => r.id)).toEqual(['o2']);
+    // Next inbound boundary blocks later-turn replies from bleeding in
+    expect(collectResolutionFollowUps(stall, [stall, resolution], { nextInboundAt: at(10) })).toEqual([]);
+    expect(collectResolutionFollowUps({ id: 'o1', message_body: 'All set for Friday!', created_at: at(1) }, [resolution])).toEqual([]);
+
+    // Unresolved stall within 48h with no newer inbound defers; once window expires or next inbound arrives, it finalizes
+    expect(shouldDeferUnresolvedStall(stall, [], { nowMs: base + 25 * HOUR })).toBe(true);
+    expect(shouldDeferUnresolvedStall(stall, [], { nowMs: base + 50 * HOUR })).toBe(false);
+    expect(shouldDeferUnresolvedStall(stall, [], { nextInboundAt: at(10), nowMs: base + 25 * HOUR })).toBe(false);
+    expect(shouldDeferUnresolvedStall(stall, [resolution], { nowMs: base + 25 * HOUR })).toBe(false);
+
+    mockAnthropicCreate.mockResolvedValueOnce(reply({ could_send_instead: 'no' }));
+    const judged = await judgeOne(draft, stall, { followUpReplies: [resolution] });
+    expect(judged).toMatchObject({ judge_version: JUDGE_V3_THREAD, could_send: 'no' });
+    expect(JSON.stringify(mockAnthropicCreate.mock.calls[0][0].messages)).toContain('STAFF FOLLOW-UP RESOLUTION');
+    expect(JSON.stringify(mockAnthropicCreate.mock.calls[0][0].messages)).toContain('saved through Apple Pay');
   });
 });
