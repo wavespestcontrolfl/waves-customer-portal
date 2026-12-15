@@ -125,6 +125,7 @@ function assertCleanTracker(tracker, name) {
   assert.deepEqual(tracker.pageErrors, [], `${name}: uncaught pageerror(s)`);
   assert.deepEqual(tracker.http5xx, [], `${name}: HTTP 5xx response(s)`);
   assert.deepEqual(tracker.clientErrors, [], `${name}: /api/client-errors reported`);
+  assert.deepEqual(tracker.unmatchedApis, [], `${name}: unmatched API request(s)`);
 }
 
 async function runBookingFunnel(browser, baseUrl) {
@@ -207,10 +208,13 @@ async function runEstimateFunnel(browser, baseUrl) {
     await page.screenshot({ path: path.join(artifactDir, 'estimate-cta.png') });
     await primaryCta.tap();
     await pickTimeBanner.waitFor({ state: 'visible', timeout: 15000 });
+    const slotChoice = page.getByRole('button', { name: /9:00 AM/i }).first();
+    const slotCheck = await assertCtaTappableAndClear(page, slotChoice, 'estimate-slot-choice');
+    await slotChoice.tap();
     const postTapOverflow = await assertNoHorizontalOverflow(page, 'estimate-after-cta-tap');
     await page.screenshot({ path: path.join(artifactDir, 'estimate-slots.png') });
     steps.push({ step: 'initial', overflow, cta: ctaCheck });
-    steps.push({ step: 'after-cta-tap', overflow: postTapOverflow });
+    steps.push({ step: 'after-cta-tap', overflow: postTapOverflow, slot: slotCheck });
 
     assertCleanTracker(tracker, 'estimate');
     return { name: 'estimate', url: scenario.url, passed: true, steps, tracker };
