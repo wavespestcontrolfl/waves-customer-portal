@@ -10,11 +10,19 @@ const BANNER_STYLE = {
 export function useOutlineReuseSkip(trace = null, available = true) {
   const [skipped, setSkipped] = useState(false);
   const toggle = useCallback(() => setSkipped((v) => !v), []);
-  const field = useCallback(() => (skipped ? { skipOutlineReuse: true } : {}), [skipped]);
   const reusableOutline = available && trace && !trace.zone ? (trace.reusableOutline || null) : null;
+  const field = useCallback(() => {
+    if (!reusableOutline?.available) return {};
+    return skipped ? { skipOutlineReuse: true } : { allowOutlineReuse: true };
+  }, [reusableOutline, skipped]);
   const yardMode = reusableOutline?.family === 'mosquito';
   const lawnMode = yardMode || reusableOutline?.family === 'lawn';
   return { skipped, toggle, field, reusableOutline, lawnMode, yardMode };
+}
+
+export function useLawnOutlineReuseSkip(ctx, traced, service) {
+  const trace = { zone: traced || ctx?.hasCurrentTreatmentZone, reusableOutline: ctx?.reusableOutline || null };
+  return useOutlineReuseSkip(trace, service?.traceEligible !== false);
 }
 
 // Quiet 1-line optional reuse strip shown inside Fast Complete sheets ONLY when

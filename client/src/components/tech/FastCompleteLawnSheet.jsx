@@ -135,7 +135,7 @@ import {
 } from './FastCompleteParts';
 import { BlogPostSection, CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, useBlogPostOffer } from './FastCompleteReport';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
-import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
+import { useLawnOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import { KnownTroubleAreas, PlaceAddButtons, PlaceControl } from './LawnSpotPlace';
 import { HeldLines, SodBanner } from './LawnSodParts';
 import { newSodOf, sodAddLook, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../../lib/lawn-sod-sheet';
@@ -2101,7 +2101,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   // The blog post search is offered while the server answers available.
   const blog = useBlogPostOffer({ base, request });
   const blockService = useMemo(() => ({ id: service?.id, customerId: ctx.raw?.customerId ?? service?.routedCustomerId ?? null }), [service?.id, service?.routedCustomerId, ctx.raw?.customerId]);
-  const [traced, setTraced] = useState(false); const outlineReuse = useOutlineReuseSkip();
+  const [traced, setTraced] = useState(false); const outlineReuse = useLawnOutlineReuseSkip(ctx, traced, service);
 
   const { stockRow, checkingStock, checkStock } = useStockHold({ ctx, service, rows, products, request });
 

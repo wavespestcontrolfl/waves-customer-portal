@@ -8,7 +8,7 @@ const logger = require('./logger');
 const { resolveTraceEligibility } = require('./service-report/trace-eligibility');
 const { resolveVisitAddress } = require('./service-report/report-identity-snapshot');
 const { isReserviceVisit } = require('./reservice-asks');
-const { addressCanNameProperty, unitKey, streetEmbeddedUnitKey } = require('./customer-properties');
+const { addressCanNameProperty, unitKey, streetEmbeddedUnitKey, normalizeZip, normStreet } = require('./customer-properties');
 
 const KEY_TO_FAMILY = new Map([
   ...['pest_general_quarterly', 'pest_general_bimonthly', 'pest_general_monthly', 'pest_general_semiannual', 'pest_initial_cleanout', 'one_time_pest_control'].map((k) => [k, 'pest']),
@@ -27,9 +27,10 @@ const PEST_LABEL_RE = /\b(quarterly|bi-?monthly|monthly|semi-?annual|general|one
 const TREE_SHRUB_RE = /\b(tree|shrub|ornamental|palm|irrigation)\b/i;
 const PERIMETER_METHODS = new Set(['perimeter_spray', 'broadcast_spray', 'granular_broadcast']);
 const LAWN_COVERAGE_METHODS = new Set(['broadcast_spray', 'granular_broadcast']);
+const MOSQUITO_COVERAGE_METHODS = new Set(['fog_ulv', 'perimeter_spray', 'broadcast_spray', 'barrier_spray']);
 const NON_COVERAGE_METHOD_RE = /(spot|bait|gel|dust|crack|crevice|trap|interior|void)/i;
 const FAMILY_MODES = { pest: new Set(['perimeter']), lawn: new Set(['lawn', 'lawn_highlight']), mosquito: new Set(['yard']) };
-const OUTLINE_QUERY_COLS = ['tzm.*', 'ss.service_type', 'ss.scheduled_date', 'ss.property_id as source_property_id'];
+const OUTLINE_QUERY_COLS = ['tzm.*', 'ss.service_type', 'ss.service_key_snapshot', 'ss.is_callback', 'ss.scheduled_date', 'ss.property_id as source_property_id'];
 
 function classifyByLabel(label) {
   if (PEST_LABEL_RE.test(label)) return 'pest';
@@ -64,10 +65,16 @@ function parseFormattedAddress(raw) {
 
 const unitOfRecord = (rec) => unitKey(rec?.address_line2) || streetEmbeddedUnitKey(rec?.address_line1) || '';
 
+function sharesLocality(a, b) {
+  const [zA, zB] = [normalizeZip(a.zip), normalizeZip(b.zip)];
+  if (zA && zB) return zA === zB;
+  const [cA, cB] = [normStreet(a.city), normStreet(b.city)];
+  return Boolean(cA && cB && cA === cB);
+}
+
 function canonicalAddressRecordMatches(a, b) {
   if (!a?.address_line1 || !b?.address_line1) return false;
-  if ((b.zip || b.city) && !a.zip && !a.city) return false;
-  if ((a.zip || a.city) && !b.zip && !b.city) return false;
+  if (!sharesLocality(a, b)) return false;
   if (unitOfRecord(a) !== unitOfRecord(b)) return false;
   return addressCanNameProperty(a, b) && addressCanNameProperty(b, a);
 }
@@ -136,13 +143,13 @@ function hasPestPerimeterEvidence({ areas, protocolActionScopes, products, prodT
     const onlyInteriorTags = prodTags.length > 0 && !prodTags.some((t) => PERIMETER_COVERAGE_RE.test(t)) && prodTags.every((t) => INTERIOR_AREA_RE.test(t));
     if (!onlyInteriorTags) return true;
   }
-  const hasCoverageText = areas.some((a) => PERIMETER_COVERAGE_RE.test(a))
-    || prodTags.some((t) => PERIMETER_COVERAGE_RE.test(t))
-    || hasExteriorProtocolScope(protocolActionScopes);
-  if (!hasCoverageText) return false;
+  if (hasExteriorProtocolScope(protocolActionScopes)) {
+    return !(methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m)));
+  }
+  const hasCoverageText = areas.some((a) => PERIMETER_COVERAGE_RE.test(a)) || prodTags.some((t) => PERIMETER_COVERAGE_RE.test(t));
+  if (!hasCoverageText || products.length === 0) return false;
   // Spot/bait/dust-only applications must not inherit a full perimeter map.
-  if (methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m))) return false;
-  return products.length > 0 || hasExteriorProtocolScope(protocolActionScopes) || areas.some((a) => PERIMETER_COVERAGE_RE.test(a));
+  return !(methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m)));
 }
 
 function hasPositiveExteriorWork({ family, areas, protocolActionScopes, products }) {
@@ -152,14 +159,10 @@ function hasPositiveExteriorWork({ family, areas, protocolActionScopes, products
   if (family === 'pest') return hasPestPerimeterEvidence({ areas, protocolActionScopes, products: prodList, prodTags, methods });
   if (prodList.length === 0) return false;
   if (prodTags.length > 0 && !prodTags.some((t) => YARD_COVERAGE_RE.test(t)) && prodTags.every((t) => INTERIOR_AREA_RE.test(t))) return false;
-  if (family === 'lawn') {
-    return methods.some((m) => LAWN_COVERAGE_METHODS.has(m))
-      || areas.some((a) => LAWN_COVERAGE_RE.test(a))
-      || prodTags.some((t) => LAWN_COVERAGE_RE.test(t));
-  }
-  return areas.some((a) => YARD_COVERAGE_RE.test(a))
-    || prodTags.some((t) => YARD_COVERAGE_RE.test(t))
-    || hasExteriorProtocolScope(protocolActionScopes);
+  if (family === 'lawn') return methods.some((m) => LAWN_COVERAGE_METHODS.has(m));
+  if (methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m))) return false;
+  return methods.some((m) => MOSQUITO_COVERAGE_METHODS.has(m))
+    && (areas.some((a) => YARD_COVERAGE_RE.test(a)) || prodTags.some((t) => YARD_COVERAGE_RE.test(t)) || hasExteriorProtocolScope(protocolActionScopes));
 }
 
 function hasConfirmedExteriorEvidence({ family, completionAreas, protocolActionScopes, products, notes } = {}) {
@@ -204,7 +207,8 @@ async function customerHasSingleActiveHome(knex, customerId) {
 function pickMatchingCandidate(rows, family, scheduledService, targetAddr) {
   return rows.find((row) => (
     isEarlierSourceVisit(row, scheduledService)
-    && classifyOutlineFamily({ serviceType: row.service_type }) === family
+    && !isCallbackOrReservice(row, null)
+    && classifyOutlineFamily({ serviceType: row.service_type, serviceKey: row.service_key_snapshot }) === family
     && isManualSourceOutlineRow(row, family)
     && canonicalAddressMatches(row.address, targetAddr)
   )) || null;
@@ -215,6 +219,7 @@ async function queryOutlines(knex, filterFn, scheduledService) {
   filterFn(q);
   q.where('ss.id', '<>', scheduledService.id)
     .where('ss.status', 'completed')
+    .where((inner) => inner.where('ss.is_callback', false).orWhereNull('ss.is_callback'))
     .whereNotNull('tzm.snapshot_s3_key')
     .whereRaw("tzm.snapshot_s3_key LIKE '%/' || tzm.scheduled_service_id::text || '/%'");
   const curDate = datePartOf(scheduledService.scheduled_date);
@@ -252,14 +257,15 @@ async function findReusablePropertyOutlineSummary({ knex = db, scheduledService,
     const src = match.sourceRow;
     return { available: true, family, captureMode: normalizedCaptureMode(src.capture_mode, family), linearFt: src.linear_ft ?? null, sourceDate: src.scheduled_date || src.updated_at || null };
   } catch (err) {
-    logger.warn(`[outline-reuse] summary lookup unavailable for ${scheduledService?.id}: ${err?.message || err}`);
+    logger.warn(`[outline-reuse] summary lookup unavailable for ${scheduledService?.id}: ${err?.code || 'unknown'}`);
     return null;
   }
 }
 
-function visitExcludedFromReuse({ svc, completionProfile, visitOutcome, skipOutlineReuse, isIncompleteVisit, isBackfillCompletion, noPesticideApplied, traceShown }) {
+function visitExcludedFromReuse({ svc, completionProfile, visitOutcome, allowOutlineReuse, skipOutlineReuse, isIncompleteVisit, isBackfillCompletion, noPesticideApplied, traceShown }) {
   if (!isOutlineReuseGateOn()) return 'gate_off';
   if (skipOutlineReuse === true) return 'tech_skipped';
+  if (allowOutlineReuse !== true) return 'not_reuse_capable_submit';
   if (visitOutcome !== undefined && visitOutcome !== 'completed') return 'outcome_not_completed';
   if (isCallbackOrReservice(svc, completionProfile)) return 'reservice_or_callback';
   return (isIncompleteVisit || isBackfillCompletion || noPesticideApplied || traceShown === false) ? 'visit_excluded' : null;
@@ -311,14 +317,20 @@ async function freezeReusableOutlineForVisit(params) {
       return row ? { reused: true, row, family: check.family, sourceServiceId: lockedSrc.scheduled_service_id, matchedBy: match.matchedBy } : { reused: false, reason: 'already_traced' };
     });
   } catch (err) {
-    logger.warn(`[outline-reuse] freeze skipped for ${svc?.id}: ${err?.message || err}`);
+    logger.warn(`[outline-reuse] freeze skipped for ${svc?.id}: ${err?.code || 'unknown'}`);
     return { reused: false, reason: 'lookup_failed' };
   }
 }
 
 async function applyCompletionOutlineReuse({ structuredNotes, lockedSvcRow, svc, technicianNotes, body, ...args }) {
   const targetSvc = lockedSvcRow || svc;
-  const outcome = await freezeReusableOutlineForVisit({ ...args, svc: targetSvc, notes: technicianNotes || targetSvc?.notes || '', skipOutlineReuse: body?.skipOutlineReuse === true });
+  const outcome = await freezeReusableOutlineForVisit({
+    ...args,
+    svc: targetSvc,
+    notes: technicianNotes || targetSvc?.notes || '',
+    allowOutlineReuse: body?.allowOutlineReuse === true,
+    skipOutlineReuse: body?.skipOutlineReuse === true,
+  });
   if (outcome?.reused && outcome.row?.updated_at && structuredNotes?.traceJudged) structuredNotes.traceJudged.seen = outcome.row.updated_at;
   return outcome;
 }

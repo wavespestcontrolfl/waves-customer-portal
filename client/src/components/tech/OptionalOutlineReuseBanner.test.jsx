@@ -63,12 +63,17 @@ describe('OptionalOutlineReuseBanner', () => {
       />,
     );
     expect(screen.getByTestId('optional-outline-reuse-banner')).toBeTruthy();
-    expect(screen.getByTestId('skip-payload').textContent).toBe('{}');
+    expect(screen.getByTestId('skip-payload').textContent).toBe('{"allowOutlineReuse":true}');
     expect(screen.getByTestId('tracer-modes').textContent).toBe('false|false');
     fireEvent.click(screen.getByRole('button', { name: 'Skip this visit' }));
     expect(screen.getByTestId('skip-payload').textContent).toBe('{"skipOutlineReuse":true}');
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(onTrace).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns an empty payload when no reusableOutline is offered (gate-off byte-identical)', () => {
+    render(<OneTapTraceHarness trace={{ enabled: true, zone: null, reusableOutline: null }} onTrace={vi.fn()} />);
+    expect(screen.getByTestId('skip-payload').textContent).toBe('{}');
   });
 
   it('derives yardMode and lawnMode for mosquito reusable outlines so Edit opens the yard tracer', () => {

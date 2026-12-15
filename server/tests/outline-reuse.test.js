@@ -37,7 +37,10 @@ function applyFilters(rows, state) {
     for (const [col, op, val] of state.filters) {
       const bare = col.includes('.') ? col.split('.')[1] : col;
       const actual = row[col] !== undefined ? row[col] : row[bare];
-      if (op === '=' && actual !== val) return false;
+      if (op === '=' && actual !== val) {
+        if (state.orNull?.includes(col) && actual == null) continue;
+        return false;
+      }
       if (op === '<>' && actual === val) return false;
       if (op === '<' && String(actual || '') >= String(val || '')) return false;
     }
@@ -69,16 +72,18 @@ function makeFakeKnex(tables = {}, { onForShare = null } = {}) {
   const fn = (tableName) => {
     const bare = tableName.split(' ')[0];
     const rows = tables[bare] || [];
-    const state = { filters: [], isNull: [], notNull: [], whereIn: null, locked: false, manualOnly: false, limitVal: null };
+    const state = { filters: [], isNull: [], notNull: [], orNull: [], whereIn: null, locked: false, manualOnly: false, limitVal: null };
     const q = {
       join() { return q; },
       where(col, op, val) {
+        if (typeof col === 'function') { col(q); return q; }
         if (typeof col === 'object') Object.entries(col).forEach(([k, v]) => state.filters.push([k, '=', v]));
         else if (val === undefined) state.filters.push([col, '=', op]);
         else state.filters.push([col, op, val]);
         return q;
       },
       orWhere() { return q; },
+      orWhereNull(col) { state.orNull.push(col); return q; },
       whereNull(col) { state.isNull.push(col); return q; },
       whereNotNull(col) { state.notNull.push(col); return q; },
       whereRaw(sql) { if (String(sql).includes('snapshot_s3_key')) state.manualOnly = true; return q; },
@@ -181,12 +186,21 @@ describe('outline-reuse fail-closed classification, provenance, and evidence rul
       notes: 'Spot treated ant mound.',
     }).ok).toBe(false);
 
-    // Lawn / mosquito products without coverage location or broadcast method MUST fail closed
+    // Exterior area selection alone with zero products & treatmentApplied:false MUST fail closed
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Exterior Perimeter'],
+      protocolActionScopes: [{ label: 'Inspected perimeter', scope: 'exterior', treatmentApplied: false }],
+      products: [],
+      notes: 'Inspected outside.',
+    }).ok).toBe(false);
+
+    // Lawn / mosquito spot treatment MUST fail closed even with yard locations
     expect(hasConfirmedExteriorEvidence({
       family: 'lawn',
-      completionAreas: [],
-      products: [{ productId: 'p1', applicationMethod: 'spot_treatment' }],
-      notes: 'Visited lawn.',
+      completionAreas: ['Front yard', 'Back yard'],
+      products: [{ productId: 'p1', applicationMethod: 'spot_treatment', areaPlaces: ['Front yard'] }],
+      notes: 'Spot sprayed weeds.',
     }).ok).toBe(false);
 
     expect(hasConfirmedExteriorEvidence({
@@ -198,24 +212,24 @@ describe('outline-reuse fail-closed classification, provenance, and evidence rul
 
     expect(hasConfirmedExteriorEvidence({
       family: 'mosquito',
-      completionAreas: [],
-      products: [{ productId: 'p1' }],
-      notes: 'Visited property.',
+      completionAreas: ['Yard'],
+      products: [{ productId: 'p1', applicationMethod: 'spot_treatment', applicationArea: 'Yard' }],
+      notes: 'Spot treated.',
     }).ok).toBe(false);
 
-    // camelCase applicationArea / areaPlaces confirms exterior
+    expect(hasConfirmedExteriorEvidence({
+      family: 'mosquito',
+      completionAreas: ['Yard'],
+      products: [{ productId: 'p1', applicationMethod: 'fog_ulv', applicationArea: 'Yard' }],
+      notes: 'Fogged yard perimeter.',
+    }).ok).toBe(true);
+
+    // camelCase applicationArea confirms exterior with perimeter_spray
     expect(hasConfirmedExteriorEvidence({
       family: 'pest',
       completionAreas: [],
       products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
       notes: 'Treated foundation.',
-    }).ok).toBe(true);
-
-    expect(hasConfirmedExteriorEvidence({
-      family: 'lawn',
-      completionAreas: [],
-      products: [{ productId: 'p1', areaPlaces: ['Front yard', 'Back yard'] }],
-      notes: 'Treated outside.',
     }).ok).toBe(true);
 
     // Object protocolActionScopes require scope='exterior' AND treatmentApplied=true
@@ -291,6 +305,8 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
     expect(canonicalAddressMatches('123 Palm St, Sarasota, FL 34232', target)).toBe(false);
     expect(canonicalAddressMatches('123 Palm Ave, Apt 4, Sarasota, FL 34232', target)).toBe(false);
     expect(canonicalAddressMatches('123 Palm Ave', target)).toBe(false); // missing locality
+    expect(canonicalAddressMatches('123 Palm Ave', { address_line1: '123 Palm Ave' })).toBe(false); // both missing locality
+    expect(canonicalAddressMatches('123 Palm Ave, Sarasota', { address_line1: '123 Palm Ave', zip: '34232' })).toBe(false); // incomparable locality
     expect(canonicalAddressMatches('123 Palm Ave, Bradenton, FL 34205', target)).toBe(false);
 
     // Moved customer whose primary property_id was updated IN PLACE must NOT inherit the old house map
@@ -348,6 +364,17 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
         service_address_line1: '777 Pine St', service_address_city: 'Sarasota', service_address_state: 'FL', service_address_zip: '34232',
         service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15',
       },
+      family: 'pest',
+    })).toBeNull();
+
+    // Callback source outline with regular pest label must NEVER be reused as a source
+    const callbackSrcKnex = makeFakeKnex({
+      treatment_zone_maps: [{ ...oldHomeRow, is_callback: true }],
+      customer_properties: [{ id: 'prop-1', customer_id: 'cust-1', active: true, address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232' }],
+    });
+    expect(await findReusablePropertyOutline({
+      knex: callbackSrcKnex,
+      scheduledService: { id: 'svc-new', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15' },
       family: 'pest',
     })).toBeNull();
 
@@ -422,13 +449,27 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
 
     process.env.GATE_OUTLINE_REUSE = 'true';
 
+    // Submission without allowOutlineReuse (e.g. legacy full form without Skip control) -> refused
+    const legacyOutcome = await applyCompletionOutlineReuse({
+      trx: makeFakeKnex(baseTables),
+      svc: baseSvc,
+      visitOutcome: 'completed',
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
+      technicianNotes: 'Sprayed exterior.',
+      body: {},
+      structuredNotes: { traceJudged: { seen: null } },
+    });
+    expect(legacyOutcome).toEqual({ reused: false, reason: 'not_reuse_capable_submit' });
+
     // Callback with regular service label -> refused
     const cbOutcome = await freezeReusableOutlineForVisit({
       trx: makeFakeKnex(baseTables),
       svc: { ...baseSvc, is_callback: true },
       visitOutcome: 'completed',
+      allowOutlineReuse: true,
       completionAreas: ['Exterior Perimeter'],
-      products: [{ productId: 'p1', applicationArea: 'Exterior Perimeter' }],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
       notes: 'Callback exterior spray.',
     });
     expect(cbOutcome).toEqual({ reused: false, reason: 'reservice_or_callback' });
@@ -438,6 +479,7 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
       trx: makeFakeKnex(baseTables),
       svc: baseSvc,
       visitOutcome: 'inspection_only',
+      allowOutlineReuse: true,
       completionAreas: ['Exterior Perimeter'],
       products: [],
       notes: 'Inspected outside.',
@@ -450,8 +492,9 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
       trx: raceKnex,
       svc: baseSvc,
       visitOutcome: 'completed',
+      allowOutlineReuse: true,
       completionAreas: ['Exterior Perimeter'],
-      products: [{ productId: 'p1', applicationArea: 'Exterior Perimeter' }],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
       notes: 'Sprayed exterior.',
     });
     expect(raceOutcome).toEqual({ reused: false, reason: 'source_changed' });
@@ -464,6 +507,7 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
       trx: addrRaceKnex,
       svc: baseSvc,
       visitOutcome: 'completed',
+      allowOutlineReuse: true,
       completionAreas: ['Exterior Perimeter'],
       products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
       notes: 'Sprayed exterior.',
@@ -477,6 +521,7 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
       trx: onKnex,
       svc: { ...baseSvc, technician_id: 'tech-today' },
       visitOutcome: 'completed',
+      body: { allowOutlineReuse: true },
       completionAreas: ['Exterior Perimeter'],
       products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
       technicianNotes: 'Sprayed exterior perimeter.',
