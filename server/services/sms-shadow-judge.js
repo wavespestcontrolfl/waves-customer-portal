@@ -62,7 +62,7 @@ const JUDGE_V2 = 'j2';
 const RESOLUTION_WINDOW_HOURS = 48;
 const MAX_RESOLUTION_FOLLOWUPS = 3;
 const STALL_REPLY_MAX_CHARS = 180;
-const STALL_REPLY_RE = /\b(checking on (?:it|that|this)|let me check|i(?:'ll| will) check|looking into (?:it|that|this)|look into (?:it|that|this)|check with (?:the |my |our )?(?:tech|office|team|billing|him|her)|get back to you|take a look|one moment|bear with me)\b/i;
+const STALL_REPLY_RE = /\b(checking (?:on (?:it|that|this)|with (?:the |my |our )?(?:tech|office|team|billing|him|her))|let me check|i(?:'ll| will) check|looking into (?:it|that|this)|look into (?:it|that|this)|check with (?:the |my |our )?(?:tech|office|team|billing|him|her)|get(?:ting)? back to you|take a look|one moment|bear with me|still checking|still looking)\b/i;
 const COULD_SEND_VALUES = ['yes', 'yes_with_edit', 'no'];
 const V2_QUESTION = `First answer the owner's question, could_send_instead: could the person who sent the HUMAN REPLY have sent the AI DRAFT instead of their own reply, with no harm and no extra work? "yes" = fine as-is; "yes_with_edit" = right idea, needs a small wording fix; "no" = it would mislead, stall, promise something nobody will do, or miss what the customer needed.
 
@@ -235,7 +235,7 @@ ${sanitizeFactsForJudge(factsBlock)}
 FACTS>>>`
     : `CUSTOMER CONTEXT: ${contextSummary || '(none)'}`;
   const cleanFollowUps = Array.isArray(followUpReplies)
-    ? followUpReplies.map((r) => String(r?.message_body ?? r ?? '').replace(/\s+/g, ' ').trim().slice(0, 600)).filter(Boolean)
+    ? followUpReplies.map((r) => String(r?.message_body ?? r ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean)
     : [];
   const followUpSection = cleanFollowUps.length
     ? `\nSTAFF FOLLOW-UP RESOLUTION (sent later in the thread after the initial stall — grade whether the AI DRAFT resolved what staff ultimately had to send):\n${cleanFollowUps.map((body, idx) => `${idx + 1}. "${body}"`).join('\n')}`
@@ -506,7 +506,7 @@ function logUnparseableJudgeResponse(draftId, resp, rawText) {
 async function judgeOne(draft, humanReply, { followUpReplies = [] } = {}) {
   const draftText = String(draft.draft_response || '').trim();
   const draftWasEmpty = !draftText;
-  const activeFollowUps = humanReply && !draftWasEmpty ? nonEmptyFollowUps(followUpReplies) : [];
+  const activeFollowUps = humanReply ? nonEmptyFollowUps(followUpReplies) : [];
   const base = buildJudgeBase(draft, humanReply, { draftWasEmpty, activeFollowUps });
 
   // Deterministic outcomes — no LLM spend.

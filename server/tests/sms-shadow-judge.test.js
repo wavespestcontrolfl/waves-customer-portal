@@ -387,4 +387,33 @@ describe('shadow judge v2 — judgeOne', () => {
     });
     expect(onlyOtherLine).toEqual({ skip: false, humanReply: null, followUpReplies: [] });
   });
+
+  test('ongoing-check stalls defer, empty/abstained drafts persist resolution threads, and live prompt keeps full follow-up text', async () => {
+    expect(isStallReply('Still checking with billing.')).toBe(true);
+    const stall = { id: 'o1', to_phone: '+19415550101', message_body: 'Checking on it now.', created_at: at(1) };
+    const ongoingCheck = { id: 'o2', to_phone: '+19415550101', message_body: 'Still checking with billing.', created_at: at(5) };
+    expect(shouldDeferUnresolvedStall(stall, [ongoingCheck], { nowMs: base + 20 * HOUR })).toBe(true);
+    expect(shouldDeferUnresolvedStall(stall, [ongoingCheck], { nowMs: base + 50 * HOUR })).toBe(false);
+
+    // Empty / abstained drafts preserve collected follow-up resolutions for sealed replay
+    const abstained = await judgeOne(
+      { id: 'd-abstain-thread', draft_response: '', intent: 'GENERAL', intended_actions: { draft_kind: 'ABSTAIN' } },
+      stall,
+      { followUpReplies: [{ id: 'o3', message_body: 'Actual billing resolution after phone switch.' }] },
+    );
+    expect(abstained.verdict).toBe('draft_abstained');
+    expect(abstained.human_reply_text).toContain('[Follow-up] Actual billing resolution after phone switch.');
+
+    // Live prompt keeps follow-up detail past 600 chars so live grading matches sealed replay
+    const longTail = `${'Detail '.repeat(95)}UNIQUE_TAIL_ANSWER_941`;
+    const prompt = buildJudgePrompt({
+      inboundMessage: 'Why did my card fail?',
+      draftReply: 'Try your pay link.',
+      humanReply: 'Checking on it now.',
+      followUpReplies: [{ message_body: longTail }],
+      intent: 'GENERAL',
+      contextSummary: 'Synthetic Customer',
+    });
+    expect(prompt).toContain('UNIQUE_TAIL_ANSWER_941');
+  });
 });
