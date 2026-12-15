@@ -408,8 +408,7 @@ function advanceBeforeStop(ctx, state, idx, stop) {
 /** One stop appended to a partial plan; null when that makes the plan infeasible. */
 function step(ctx, state, idx) {
   const stop = ctx.stops[idx];
-  const cur = ctx.locatedBlocks.length && state.locIdx < ctx.locatedBlocks.length
-    ? advanceBeforeStop(ctx, state, idx, stop) : state;
+  const cur = advanceBeforeStop(ctx, state, idx, stop);
   if (!cur) return null;
   const d = ctx.leg[cur.prev][idx];
   let t = cur.t + d;

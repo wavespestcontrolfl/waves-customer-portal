@@ -743,6 +743,24 @@ function outsideShift(row, shift) {
   return startMin == null || startMin < shift.startMin || endMin > shift.endMin ? 'outside_shift' : null;
 }
 
+function planWithLocatedFallback(env, { rows, entries, blocks, origin, techId, dayContext }) {
+  let effectiveBlocks = blocks;
+  let locatedBlockDowngraded = false;
+  let planned = planEntries(env, { rows, entries, blocks: effectiveBlocks, origin, techId, dayContext });
+  if (!planned.result.best && planned.result.reason !== 'search_budget_exceeded' && effectiveBlocks.some(hasBlockCoords)) {
+    // If a late-added or cross-town located reminder makes the whole day infeasible,
+    // downgrade located blocks to plain time blocks so the day still optimizes safely.
+    const downgraded = stripLocatedBlockCoords(effectiveBlocks);
+    const retry = planEntries(env, { rows, entries, blocks: downgraded, origin, techId, dayContext });
+    if (retry.result.best) {
+      effectiveBlocks = downgraded;
+      locatedBlockDowngraded = true;
+      planned = retry;
+    }
+  }
+  return { planned, effectiveBlocks, locatedBlockDowngraded };
+}
+
 async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext }) {
   const reason = skipReason(rows);
   if (reason) return { skip: { reason } };
@@ -755,20 +773,7 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   await attachPrefs(conn, entries);
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
   let effectiveEntries = entries;
-  let effectiveBlocks = blocks;
-  let locatedBlockDowngraded = false;
-  let planned = planEntries(env, { rows, entries: effectiveEntries, blocks: effectiveBlocks, origin, techId, dayContext });
-  if (!planned.result.best && planned.result.reason !== 'search_budget_exceeded' && effectiveBlocks.some(hasBlockCoords)) {
-    // If a late-added or cross-town located reminder makes the whole day infeasible,
-    // downgrade located blocks to plain time blocks so the day still optimizes safely.
-    const downgraded = stripLocatedBlockCoords(effectiveBlocks);
-    const retry = planEntries(env, { rows, entries: effectiveEntries, blocks: downgraded, origin, techId, dayContext });
-    if (retry.result.best) {
-      effectiveBlocks = downgraded;
-      locatedBlockDowngraded = true;
-      planned = retry;
-    }
-  }
+  let { planned, effectiveBlocks, locatedBlockDowngraded } = planWithLocatedFallback(env, { rows, entries: effectiveEntries, blocks, origin, techId, dayContext });
   if (!planned.result.best && planned.result.reason !== 'search_budget_exceeded' && entries.some((e) => e.prefSource === 'dry_time')) {
     const relaxedEntries = relaxDryTimeEntries(entries, dayContext);
     const retry = planEntries(env, { rows, entries: relaxedEntries, blocks: effectiveBlocks, origin, techId, dayContext });

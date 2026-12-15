@@ -1069,20 +1069,26 @@ async function loadSharedTechContext(db, techIds, ctx, dates = []) {
   return { roles, shiftOf, blockedFor };
 }
 
+async function resolveBlockedFor(db, sharedTech, techIds, dates) {
+  if (sharedTech?.blockedFor) return sharedTech.blockedFor;
+  const uniqTechs = [...new Set(techIds.filter(Boolean).map(String))];
+  const uniqDates = [...new Set(dates.filter(Boolean).map(String))];
+  return loadBlockedIntervalsByTechDate(db, uniqTechs, uniqDates);
+}
+
 async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx, drops) {
   const { excludeIds, siblings, visitWindowStart } = await groupContextFor(service, ctx);
   const group = { members: unitMembers(service, siblings), visitWindowStart };
   const dates = candidates.map((c) => c.date);
   const techIds = candidates.map((c) => c.technician_id);
   const includeMeta = sharedArrivalWindowsLive() || ctx.coVisitPairingEnabled === true;
-  const [occupiedByDate, dayStops, sharedTech, unitAddons, fallbackBlockedFor] = await Promise.all([
+  const [occupiedByDate, dayStops, sharedTech, unitAddons] = await Promise.all([
     loadOccupiedSpansByDate(ctx.db, dates, excludeIds, includeMeta),
     loadDayStopRows(ctx.db, { technicianIds: techIds, dates, excludeIds }),
     loadSharedTechContext(ctx.db, techIds, ctx, dates),
     loadStoredAddonsForIds(ctx.db, excludeIds),
-    includeMeta ? Promise.resolve(null) : loadBlockedIntervalsByTechDate(ctx.db, [...new Set(techIds.filter(Boolean).map(String))], [...new Set(dates.filter(Boolean).map(String))]),
   ]);
-  const blockedFor = sharedTech?.blockedFor || fallbackBlockedFor || (() => []);
+  const blockedFor = await resolveBlockedFor(ctx.db, sharedTech, techIds, dates);
   const [unitFamilyTarget] = await Promise.all([
     resolveCatalogFamilyLabel(ctx.db, [service, ...siblings, ...unitAddons]),
     attachStopCatalogFamilies(ctx.db, dayStops),
