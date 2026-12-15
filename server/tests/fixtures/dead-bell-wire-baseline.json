@@ -17,9 +17,18 @@
     "server/routes/requests.js": {
       "silenced-needs-you-bell": 1
     },
+    "server/routes/stripe-webhook.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/account-integrity-tier-button.js": {
+      "silenced-needs-you-bell": 1
+    },
     "server/services/ads/route-fill.js": {
       "silenced-needs-you-bell": 2,
       "unknown-bell-category": 2
+    },
+    "server/services/ai-assistant/assistant.js": {
+      "silenced-needs-you-bell": 2
     },
     "server/services/appointment-reminders.js": {
       "unknown-bell-category": 4
@@ -30,11 +39,25 @@
     "server/services/booking-funnel-canary.js": {
       "silenced-needs-you-bell": 1
     },
+    "server/services/booking/new-caller-visit-bells.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/calendar-reminders.js": {
+      "silenced-needs-you-bell": 1
+    },
     "server/services/call-billing-payer-guard.js": {
       "dynamic-bell-category": 1
     },
+    "server/services/call-commitments-watchdog.js": {
+      "dynamic-meta-trigger-key": 1
+    },
+    "server/services/call-phone-yes-bell.js": {
+      "dynamic-meta-trigger-key": 1,
+      "silenced-needs-you-bell": 1
+    },
     "server/services/call-recording-processor.js": {
-      "dynamic-bell-category": 5
+      "dynamic-bell-category": 5,
+      "silenced-needs-you-bell": 5
     },
     "server/services/call-visit-recipient.js": {
       "unknown-bell-category": 1
@@ -43,14 +66,18 @@
       "unknown-bell-category": 1
     },
     "server/services/complete-scheduled-service.js": {
+      "silenced-needs-you-bell": 2,
       "unknown-bell-category": 1
+    },
+    "server/services/content/email-approvals.js": {
+      "silenced-needs-you-bell": 1
     },
     "server/services/email-bounce-recovery.js": {
       "dynamic-bell-category": 1,
       "silenced-needs-you-bell": 1
     },
     "server/services/email-operational-actions.js": {
-      "unknown-meta-trigger-key": 1
+      "dynamic-meta-trigger-key": 1
     },
     "server/services/estimate-converter.js": {
       "dynamic-bell-category": 1
@@ -62,7 +89,9 @@
       "dynamic-bell-category": 1
     },
     "server/services/estimate-no-time-soon-check.js": {
-      "dynamic-bell-category": 1
+      "dynamic-bell-category": 1,
+      "dynamic-meta-trigger-key": 1,
+      "silenced-needs-you-bell": 1
     },
     "server/services/estimate-reply-decline-sweep.js": {
       "unknown-bell-category": 1
@@ -73,20 +102,35 @@
     "server/services/eval/incident-regression.js": {
       "dynamic-bell-category": 1
     },
+    "server/services/ib-cancel-effect-bundles.js": {
+      "silenced-needs-you-bell": 1
+    },
     "server/services/intelligence-bar/tools.js": {
       "unknown-bell-category": 2
     },
     "server/services/inventory-margin-watchdog.js": {
       "dynamic-bell-category": 1
     },
+    "server/services/job-offers.js": {
+      "silenced-needs-you-bell": 1
+    },
     "server/services/live-call-early-summary.js": {
       "unknown-bell-category": 1
     },
     "server/services/live-call-spoken-notes.js": {
+      "silenced-needs-you-bell": 1,
       "unknown-bell-category": 1
     },
     "server/services/live-call-upset-alert.js": {
+      "dynamic-meta-trigger-key": 1,
+      "silenced-needs-you-bell": 1,
       "unknown-bell-category": 1
+    },
+    "server/services/messenger-inbox.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/multi-home-discount-apply.js": {
+      "silenced-needs-you-bell": 1
     },
     "server/services/multi-home-family.js": {
       "silenced-needs-you-bell": 1
@@ -124,14 +168,27 @@
     "server/services/purchase-receipts/sweep.js": {
       "unknown-bell-category": 2
     },
+    "server/services/rate-review-apply.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/rate-review-comms.js": {
+      "silenced-needs-you-bell": 1
+    },
     "server/services/schedule-integrity-watchdog.js": {
       "dynamic-bell-category": 1
+    },
+    "server/services/seo/link-authority-bridge.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/series-price-guards.js": {
+      "silenced-needs-you-bell": 1
     },
     "server/services/sms-draft-canary.js": {
       "silenced-needs-you-bell": 1
     },
     "server/services/sms-operational-actions.js": {
-      "unknown-meta-trigger-key": 2
+      "dynamic-meta-trigger-key": 1,
+      "unknown-meta-trigger-key": 1
     },
     "server/services/tech-unreviewed-booking-alert.js": {
       "silenced-needs-you-bell": 1
@@ -152,6 +209,9 @@
       "unknown-bell-category": 2
     },
     "server/services/unified-card-add-sweep.js": {
+      "silenced-needs-you-bell": 1
+    },
+    "server/services/zelle-notice-reconciler.js": {
       "silenced-needs-you-bell": 1
     }
   }

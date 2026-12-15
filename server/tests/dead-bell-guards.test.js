@@ -96,6 +96,16 @@ describe('scripts/lib/dead-bell-guards (Rule 19: no-dead-bell-wire)', () => {
       ['NotificationService.create admin unknown category', `NotificationService.create({ recipientType: 'admin', category: 'ghost_cat', title: 't' });`, ['unknown-bell-category']],
       ['NotificationService.create spread payload fails closed', `NotificationService.create({ ...payload });`, ['dynamic-bell-category']],
       ['NotificationService.create variable payload fails closed', `NotificationService.create(payload);`, ['dynamic-bell-category']],
+      ['later spread overrides NotificationService.create category', `NotificationService.create({ recipientType: 'admin', category: 'alert', ...{ category: 'ghost_cat' } });`, ['unknown-bell-category']],
+      ['later unresolved spread invalidates earlier category', `NotificationService.create({ recipientType: 'admin', category: 'alert', ...extra });`, ['dynamic-bell-category']],
+      ['later spread over customer recipient triggers category check', `NotificationService.create({ recipientType: 'customer', category: 'ghost_cat', ...extra });`, ['dynamic-bell-category']],
+      ['bannerKind alone does not satisfy bellAllowed', `raiseAdminAlert('system', { severity: 'needs-you', who: 'person' }, { bannerKind: 'new_lead' });`, ['silenced-needs-you-bell']],
+      ['denylisted metadata.triggerKey beats allowlisted category', `raiseAdminAlert('inbound_sms', { severity: 'needs-you', who: 'person' }, { metadata: { triggerKey: 'internal_admin_alert' } });`, ['silenced-needs-you-bell']],
+      ['denylisted metadata.triggerKey beats bellDefault', `raiseAdminAlert('system', { severity: 'needs-you', who: 'person' }, { bellDefault: true, metadata: { triggerKey: 'internal_admin_alert' } });`, ['silenced-needs-you-bell']],
+      ['referenced const alert spec still checked for silenced needs-you', `const spec = { severity: 'needs-you', who: 'person' }; raiseAdminAlert('system', spec, {});`, ['silenced-needs-you-bell']],
+      ['unknown non-const alert spec fails closed when default-off', `raiseAdminAlert('system', buildSpec(), {});`, ['silenced-needs-you-bell']],
+      ['partially bound raiseAdminAlert tracked at invocation', `const { raiseAdminAlert } = require('./admin-alert-compose'); const raiseSystem = raiseAdminAlert.bind(null, 'system'); raiseSystem({ severity: 'needs-you', who: 'person' }, {});`, ['silenced-needs-you-bell']],
+      ['immediately invoked bound raiseAdminAlert checked', `raiseAdminAlert.bind(null, 'system')({ severity: 'needs-you', who: 'person' }, {});`, ['silenced-needs-you-bell']],
       ['unparseable syntax fails closed', `triggerNotification('new_lead', { ;`, ['parse-error']],
     ])('%s', (_name, src, expected) => {
       expect(kinds(src)).toEqual(expected);
