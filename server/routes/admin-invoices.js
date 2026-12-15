@@ -923,6 +923,9 @@ router.post('/payment-notices/:id/ignore', requireAdmin, async (req, res, next) 
   } catch (err) { next(err); }
 });
 
+// Paper check deposits & orphan Mobile Deposit review cards (owner 2026-12-15; admin-only).
+router.use('/check-deposits', require('./admin-check-deposits'));
+
 router.get('/:id/recipients', requireAdmin, async (req, res, next) => {
   try {
     const recipients = await getInvoiceDeliveryRecipients(req.params.id);

@@ -1,0 +1,416 @@
+/**
+ * Paper check deposit recording, private admin-only front photo storage (`check-photos/`
+ * S3 prefix behind requireAdmin + 60s signed URLs), and atomic multi-invoice settlement.
+ */
+const crypto = require('crypto');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
+const db = require('../models/db');
+const config = require('../config');
+const logger = require('./logger');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { validDateOnly } = require('../utils/date-only');
+const { recordAuditEvent } = require('./audit-log');
+const PaymentPlans = require('./payment-plans');
+const { guardOpenPaymentIntentForPrepaid } = require('./prepaid-pi-guard');
+const { assertInvoiceDepositSettlementReady } = require('./estimate-deposits');
+const { planChoicePairKey, lockPlanChoicePair, assertPlanChoiceCounterpartPayable } = require('./pay-plan-choice');
+const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, visitRefusesSettlement } = require('./invoice-helpers');
+const { MANUAL_PAYMENT_RECORDED_ACTION, MANUAL_PAYMENT_EFFECTS_DONE_ACTION, PAID_FIELDS, retireOpenPaymentIntentBeforeSettlement } = require('./invoice-manual-payment');
+const { closeAdminAlertKeys } = require('./admin-alert-episodes');
+
+const CHECK_PHOTO_PREFIX = 'check-photos/';
+const MAX_CHECK_PHOTO_BYTES = 10 * 1024 * 1024;
+const CHECK_PHOTO_URL_TTL_SECONDS = 60;
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG_SIG = Buffer.from([0xff, 0xd8, 0xff]);
+
+const s3 = new S3Client({
+  region: config.s3?.region,
+  credentials: config.s3?.accessKeyId
+    ? { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey }
+    : undefined,
+});
+
+function serviceError(statusCode, message) {
+  return Object.assign(new Error(message), { statusCode, status: statusCode, isOperational: true });
+}
+function toDateStr(value) {
+  if (!value) return null;
+  if (typeof value === 'string') return validDateOnly(value.slice(0, 10)) ? value.slice(0, 10) : null;
+  return (value instanceof Date && !Number.isNaN(value.getTime())) ? value.toISOString().slice(0, 10) : null;
+}
+function cleanOptionalText(val, maxLen) {
+  const trimmed = typeof val === 'string' ? val.trim() : '';
+  return trimmed ? trimmed.slice(0, maxLen) : null;
+}
+function detectedPhotoMime(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
+  if (buffer.subarray(0, 3).equals(JPEG_SIG)) return 'image/jpeg';
+  if (buffer.subarray(0, 8).equals(PNG_SIG)) return 'image/png';
+  return (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') ? 'image/webp' : null;
+}
+function validateCheckPhoto(file) {
+  if (!file) return null;
+  if (!file.buffer || !file.size) throw serviceError(400, 'Check photo is empty');
+  if (Number(file.size) > MAX_CHECK_PHOTO_BYTES) throw serviceError(400, 'Check photo must be 10 MB or smaller');
+  const mime = detectedPhotoMime(file.buffer);
+  if (!mime) throw serviceError(400, 'Check photo must be a JPG, PNG, or WebP image');
+  return mime;
+}
+function safePhotoName(name = 'check-front') {
+  return String(name || 'check-front').replace(/[/\\?%*:|"<>]/g, '_').replace(/[\r\n]/g, '_').trim().slice(0, 180) || 'check-front';
+}
+
+function publicCheckDeposit(row, invoices = []) {
+  return {
+    id: row.id, customer_id: row.customer_id, check_number: row.check_number || null,
+    amount_cents: Number(row.amount_cents), received_date: toDateStr(row.received_date),
+    status: row.status, has_photo: Boolean(row.photo_s3_key),
+    photo_file_name: row.photo_s3_key ? (row.photo_file_name || null) : null,
+    deposit_txn_date: toDateStr(row.deposit_txn_date), deposited_at: row.deposited_at || null,
+    receipt_gate_state: row.receipt_gate_state || null, notes: row.notes || null,
+    created_at: row.created_at || null, invoices,
+  };
+}
+
+async function uploadCheckPhoto(checkDepositId, file, mimeType) {
+  if (!config.s3?.bucket) throw serviceError(500, 'Check photo storage is not configured');
+  const key = `${CHECK_PHOTO_PREFIX}${checkDepositId}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+  await s3.send(new PutObjectCommand({ Bucket: config.s3.bucket, Key: key, Body: file.buffer, ContentType: mimeType, ServerSideEncryption: 'AES256' }));
+  return { key, mimeType, fileName: safePhotoName(file.originalname), sizeBytes: Number(file.size) };
+}
+
+async function defaultDeletePhoto(key) {
+  if (!key || !config.s3?.bucket) return;
+  await s3.send(new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: key }));
+}
+
+async function cleanupUncommittedPhoto(database, checkDepositId, key, deleteFn = defaultDeletePhoto) {
+  if (!key) return false;
+  try {
+    const committed = await database('check_deposits').where({ id: checkDepositId }).first('id');
+    if (committed) { logger.warn(`[check-deposits] Keeping photo ${key}: deposit ${checkDepositId} committed`); return false; }
+  } catch (err) {
+    logger.warn(`[check-deposits] Keeping photo ${key}: rollback check uncertain (${err.message})`);
+    return false;
+  }
+  await deleteFn(key).catch((err) => logger.warn(`[check-deposits] photo cleanup failed: ${err.message}`));
+  return true;
+}
+
+function resolveCheckSettlementAt(recDate, todayEt = etDateString()) {
+  return recDate === todayEt ? new Date() : parseETDateTime(`${recDate}T00:00`);
+}
+
+async function signedCheckPhotoUrl(checkDeposit) {
+  if (!checkDeposit?.photo_s3_key) throw serviceError(404, 'No check photo on file');
+  if (!config.s3?.bucket) throw serviceError(500, 'Check photo storage is not configured');
+  return getSignedUrl(s3, new GetObjectCommand({ Bucket: config.s3.bucket, Key: checkDeposit.photo_s3_key, ResponseContentDisposition: 'inline' }), { expiresIn: CHECK_PHOTO_URL_TTL_SECONDS });
+}
+
+function validateCheckRecordInput({ invoiceIds, amountCents, receivedDate }) {
+  const uniqueIds = [...new Set((Array.isArray(invoiceIds) ? invoiceIds : []).map((x) => String(x || '').trim()).filter(Boolean))];
+  if (!uniqueIds.length) throw serviceError(400, 'Select at least one open invoice for this check');
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw serviceError(400, 'Check amount must be greater than $0.00');
+  const todayEt = etDateString();
+  const recDate = receivedDate ? toDateStr(receivedDate) : todayEt;
+  if (!recDate) throw serviceError(400, 'receivedDate must be YYYY-MM-DD');
+  if (recDate > todayEt) throw serviceError(400, 'Check received date cannot be in the future');
+  return { uniqueIds: uniqueIds.sort(), recDate };
+}
+
+function assertTargetInvoiceRow(inv, expectedCustomerId) {
+  if (String(inv.customer_id) !== expectedCustomerId) throw serviceError(400, 'All invoices on one check must belong to the same customer');
+  if (inv.status === 'draft') throw serviceError(400, `Invoice ${inv.invoice_number} is still a draft and cannot take a check`);
+  if (inv.payer_statement_id) throw serviceError(400, `Invoice ${inv.invoice_number} belongs to a payer statement`);
+  try { assertInvoiceCollectible(inv); } catch (err) { throw serviceError(inv.status === 'processing' ? 409 : 400, err.message); }
+  const dueCents = Math.round(invoiceAmountDue(inv) * 100);
+  if (dueCents <= 0) throw serviceError(400, `Invoice ${inv.invoice_number} has no balance due`);
+  return dueCents;
+}
+
+function validateTargetBatch(rows, uniqueIds, amountCents, expectedCustomerId = null) {
+  if (rows.length !== uniqueIds.length) throw serviceError(404, 'One or more invoices were not found');
+  const customerId = expectedCustomerId || String(rows[0].customer_id);
+  const seenPlanPairs = new Set();
+  let totalDueCents = 0;
+  const targets = rows.map((inv) => {
+    const dueCents = assertTargetInvoiceRow(inv, customerId);
+    const pairKey = planChoicePairKey(inv);
+    if (pairKey) {
+      if (seenPlanPairs.has(pairKey)) throw serviceError(409, 'Selected invoices include mutually exclusive billing options — select only one');
+      seenPlanPairs.add(pairKey);
+    }
+    totalDueCents += dueCents;
+    return { invoice: inv, dueCents };
+  });
+  if (totalDueCents !== amountCents) {
+    throw serviceError(400, `Check amount ($${(amountCents / 100).toFixed(2)}) must match the selected invoices total ($${(totalDueCents / 100).toFixed(2)})`);
+  }
+  return { customerId, targets };
+}
+
+async function assertLockedInvoiceGuards(trx, locked, ctx) {
+  const lockedPi = locked.stripe_payment_intent_id || null;
+  if (lockedPi && lockedPi !== ctx.triagedPiById.get(locked.id)) {
+    throw serviceError(409, `A new payment session started for invoice ${locked.invoice_number} — retry recording the check`);
+  }
+  try {
+    await ctx.stripeSvc.assertNoInvoiceChargeReconciliationPending(locked.id, trx);
+  } catch (err) {
+    if (['STRIPE_CHARGE_IN_PROGRESS', 'STRIPE_AMBIGUOUS_OUTCOME', 'STRIPE_CHARGED_DB_FAILED'].includes(err.code)) {
+      throw serviceError(409, `${err.message} — resolve it before recording this check`);
+    }
+    throw err;
+  }
+  const neverRan = await visitRefusesSettlement(trx, locked.scheduled_service_id);
+  if (neverRan) throw serviceError(409, `Invoice ${locked.invoice_number}'s visit is ${neverRan.replace('_', '-')} — nothing was recorded`);
+  await ctx.depositReadyFn(trx, locked);
+  await ctx.planChoiceGuardFn(trx, locked, { inspectStripe: true, retireConfirmable: true });
+}
+
+async function settleOneLockedInvoice(trx, locked, dueCents, ctx) {
+  const [updated] = await trx('invoices')
+    .where({ id: locked.id })
+    .whereNotIn('status', INVOICE_UNCOLLECTIBLE_STATUSES)
+    .update({
+      status: 'paid', amount_paid: 0, paid_at: ctx.settlementAt || trx.fn.now(),
+      payment_method: 'check', payment_reference: ctx.checkNumber || null,
+      payment_recorded_by: ctx.recordedBy, payment_recorded_at: trx.fn.now(),
+      stripe_payment_intent_id: null, processor: null, updated_at: trx.fn.now(),
+    })
+    .returning('*');
+  if (!updated) throw serviceError(409, `Invoice ${locked.invoice_number} changed before payment could be recorded`);
+
+  await ctx.recordCloseoutPinFn(locked.id, undefined, { conn: trx, actorTechnicianId: ctx.recordedByTechId });
+  const dueDollars = dueCents / 100;
+  const payMeta = {
+    invoice_id: updated.id, check_deposit_id: ctx.checkDepositId,
+    ...(ctx.settlementAt ? { settled_event_at: ctx.settlementAt.toISOString() } : {}),
+    ...(updated.payer_id ? { payer_id: updated.payer_id } : {}),
+    ...(Number(locked.amount_paid) > 0 ? { completes_part_payments: true, amount_paid_before: Number(locked.amount_paid) } : {}),
+  };
+  const [{ id: paymentId }] = await trx('payments').insert({
+    customer_id: updated.customer_id, amount: dueDollars, status: 'paid',
+    description: `Invoice ${updated.invoice_number} — check${ctx.checkNumber ? ` (${ctx.checkNumber})` : ''}`,
+    payment_date: ctx.recDate, metadata: JSON.stringify(payMeta),
+  }).returning('id');
+  await recordAuditEvent({
+    actor_type: ctx.recordedByTechId ? 'admin' : 'system', actor_id: ctx.recordedByTechId,
+    action: MANUAL_PAYMENT_RECORDED_ACTION, resource_type: 'invoices', resource_id: updated.id,
+    metadata: {
+      paymentId, method: 'check', amount: dueDollars, automated: false, checkDepositId: ctx.checkDepositId,
+      recordedBy: ctx.recordedBy, previous: Object.fromEntries(PAID_FIELDS.map((f) => [f, locked[f] ?? null])),
+    },
+    critical: true, trx,
+  });
+  await PaymentPlans.completeActivePlansForInvoice(updated.id, trx);
+  return { invoice: updated, paymentId, amountCents: dueCents };
+}
+
+async function enrollReviewForCheckInvoice(inv) {
+  const ReviewService = require('./review-request');
+  const outcome = await ReviewService.enrollForPaidInvoice(inv, { source: 'record_payment' })
+    .catch((e) => { logger.warn(`[check-deposits] review enrollment failed: ${e.message}`); return null; });
+  if (outcome && outcome.recorded === false) {
+    logger.error(`[check-deposits] review enrollment for invoice ${inv.id} is UNRECORDED — no retry marker exists`);
+    await require('./dispatch-alerts').createAlert({
+      type: 'visit_closeout_review', severity: 'warn',
+      payload: {
+        reason: 'review_enrollment_unrecorded', source: 'record_payment', invoiceIds: [inv.id],
+        detail: 'This manually settled invoice owes a review ask that could not be recorded — re-run the enrollment or ask manually.',
+      },
+    }).catch((ae) => logger.error(`[check-deposits] unrecorded-enrollment alert failed: ${ae.message}`));
+  }
+}
+
+async function runPostCommitEffects(settledItems, { checkNumber, settlementAt, recordedBy, recordedByTechId, database }) {
+  const FollowUps = require('./invoice-followups');
+  const { maybeResumeBillingPauseOnPayment } = require('./billing-pause');
+  const AnnualPrepayRenewals = require('./annual-prepay-renewals');
+  const { closeOutVisitForIssuedInvoice } = require('./invoice-issued-closeout');
+  for (const item of settledItems) {
+    const inv = item.invoice;
+    await FollowUps.stopOnPayment(inv.id).catch((e) => logger.warn(`[check-deposits] stopOnPayment failed: ${e.message}`));
+    if (!inv.payer_id) {
+      await maybeResumeBillingPauseOnPayment(inv.customer_id, { paymentIntentId: null, source: 'admin_record_payment', settledAt: settlementAt || null })
+        .catch((e) => logger.warn(`[check-deposits] billing-pause clear failed: ${e.message}`));
+    }
+    await enrollReviewForCheckInvoice(inv);
+    await AnnualPrepayRenewals.syncTermForInvoicePayment(inv).catch((e) => logger.warn(`[check-deposits] annual prepay sync failed: ${e.message}`));
+    await database('activity_log').insert({
+      customer_id: inv.customer_id, action: 'invoice_payment_recorded',
+      description: `Check payment recorded for ${inv.invoice_number} ($${(item.amountCents / 100).toFixed(2)}${checkNumber ? ` · ref ${checkNumber}` : ''}) — ${recordedBy}`,
+    }).catch((e) => logger.warn(`[check-deposits] activity_log insert failed: ${e.message}`));
+    await closeOutVisitForIssuedInvoice({ invoiceId: inv.id, trigger: 'paid', actorTechnicianId: recordedByTechId })
+      .catch((e) => logger.warn(`[check-deposits] closeout failed: ${e.message}`));
+    await recordAuditEvent({
+      actor_type: recordedByTechId ? 'admin' : 'system', actor_id: recordedByTechId,
+      action: MANUAL_PAYMENT_EFFECTS_DONE_ACTION, resource_type: 'invoices', resource_id: inv.id,
+      metadata: { paymentId: item.paymentId, checkDepositId: item.checkDepositId },
+    });
+  }
+}
+
+async function lockBatchPlanChoicePairs(trx, rows, lockPlanChoiceFn) {
+  const byKey = new Map();
+  for (const row of rows) {
+    const key = planChoicePairKey(row);
+    if (key && !byKey.has(key)) byKey.set(key, row);
+  }
+  for (const key of [...byKey.keys()].sort()) await lockPlanChoiceFn(trx, byKey.get(key));
+}
+
+async function assertNoDuplicateCheck(trx, ctx) {
+  if (!ctx.checkNumber || ctx.allowDuplicateCheck) return;
+  const dup = await trx('check_deposits')
+    .where({ customer_id: ctx.customerId, amount_cents: ctx.amountCents, received_date: ctx.recDate })
+    .whereNotIn('status', ['returned'])
+    .whereRaw('LOWER(check_number) = LOWER(?)', [ctx.checkNumber])
+    .first('id');
+  if (dup) throw serviceError(409, 'A check with that number, amount, and date is already recorded for this customer — confirm duplicate check to proceed');
+}
+
+async function lockAndSettleCheckTransaction(database, ctx) {
+  return database.transaction(async (trx) => {
+    if (typeof trx.raw === 'function' && typeof ctx.payCombined.lockCombinedCustomers === 'function') {
+      await ctx.payCombined.lockCombinedCustomers(trx, [ctx.customerId]);
+    }
+    await trx('customers').where({ id: ctx.customerId }).forUpdate().first('id', 'payer_id');
+    await lockBatchPlanChoicePairs(trx, ctx.preloadedRows, ctx.lockPlanChoiceFn);
+    await assertNoDuplicateCheck(trx, ctx);
+    for (const inv of ctx.preloadedRows) {
+      await ctx.payCombined.releaseCombinedSessionBeforeCollection(trx, inv, { context: 'recording a check deposit' });
+    }
+    const lockedRows = await trx('invoices').whereIn('id', ctx.uniqueIds).orderBy('id', 'asc').forUpdate();
+    const { targets } = validateTargetBatch(lockedRows, ctx.uniqueIds, ctx.amountCents, ctx.customerId);
+    for (const { invoice } of targets) await assertLockedInvoiceGuards(trx, invoice, ctx);
+
+    const settledItems = [];
+    for (const { invoice, dueCents } of targets) {
+      settledItems.push({ ...(await settleOneLockedInvoice(trx, invoice, dueCents, ctx)), checkDepositId: ctx.checkDepositId });
+    }
+    const [checkRow] = await trx('check_deposits').insert({
+      id: ctx.checkDepositId, customer_id: ctx.customerId, check_number: ctx.checkNumber,
+      amount_cents: ctx.amountCents, received_date: ctx.recDate, status: 'received',
+      photo_s3_key: ctx.uploaded?.key || null, photo_mime_type: ctx.uploaded?.mimeType || null,
+      photo_file_name: ctx.uploaded?.fileName || null, photo_size_bytes: ctx.uploaded?.sizeBytes || null,
+      recorded_by_tech_id: ctx.recordedByTechId, notes: ctx.note,
+    }).returning('*');
+    await trx('check_deposit_invoices').insert(settledItems.map((s) => ({
+      check_deposit_id: ctx.checkDepositId, invoice_id: s.invoice.id, amount_cents: s.amountCents,
+    })));
+    return { checkRow, settledItems };
+  });
+}
+
+async function preflightOpenPis(rows, inspectPiFn) {
+  for (const inv of rows) {
+    if (!inv.stripe_payment_intent_id) continue;
+    const v = await inspectPiFn(inv);
+    if (!v?.ok) {
+      throw serviceError(409, v?.reason === 'payment_in_flight'
+        ? `A payment is already in flight (${v.piStatus}); wait for it to settle or refund it before recording a check deposit`
+        : `Open payment session ${inv.stripe_payment_intent_id} could not be verified (${v?.detail || 'payment service unavailable'}); resolve it before recording a check deposit`);
+    }
+  }
+}
+
+async function retireOpenPis(rows, retirePiFn) {
+  const triagedPiById = new Map();
+  for (const inv of rows) {
+    triagedPiById.set(inv.id, inv.stripe_payment_intent_id || null);
+    const blocked = await retirePiFn(inv, { action: 'recording a check deposit' });
+    if (blocked) throw serviceError(blocked.status, blocked.error);
+  }
+  return triagedPiById;
+}
+
+function resolveCheckRuntime(opts) {
+  return {
+    database: opts.database || db, uploadPhotoFn: opts.uploadPhotoFn || uploadCheckPhoto, deletePhotoFn: opts.deletePhotoFn || defaultDeletePhoto,
+    inspectPiFn: opts.inspectPiFn || ((inv) => guardOpenPaymentIntentForPrepaid(inv, { inspectOnly: true })),
+    retirePiFn: opts.retirePiFn || retireOpenPaymentIntentBeforeSettlement, runEffectsFn: opts.runEffectsFn || runPostCommitEffects,
+    depositReadyFn: opts.depositReadyFn || assertInvoiceDepositSettlementReady,
+    planChoiceGuardFn: opts.planChoiceGuardFn || assertPlanChoiceCounterpartPayable,
+    lockPlanChoiceFn: opts.lockPlanChoiceFn || lockPlanChoicePair,
+    payCombined: opts.payCombined || require('./pay-combined'), stripeSvc: opts.stripeSvc || require('./stripe'),
+    recordCloseoutPinFn: opts.recordCloseoutPinFn || require('./invoice-issued-closeout').recordApprovedPaidCloseoutTarget,
+    recordedBy: opts.recordedBy || 'admin', recordedByTechId: opts.recordedByTechId || null,
+  };
+}
+
+async function recordCheckDeposit(opts = {}) {
+  const rt = resolveCheckRuntime(opts);
+  const { uniqueIds, recDate } = validateCheckRecordInput(opts);
+  const photoMime = validateCheckPhoto(opts.photoFile || null);
+  const preloadedRows = await rt.database('invoices').whereIn('id', uniqueIds).orderBy('id', 'asc');
+  const { customerId } = validateTargetBatch(preloadedRows, uniqueIds, opts.amountCents);
+  await preflightOpenPis(preloadedRows, rt.inspectPiFn);
+  const settlementAt = resolveCheckSettlementAt(recDate);
+  const checkDepositId = crypto.randomUUID();
+  const checkNumber = cleanOptionalText(opts.checkNumber, 64);
+  const note = cleanOptionalText(opts.note, 400);
+  const allowDuplicateCheck = Boolean(opts.allowDuplicateCheck);
+  const uploaded = opts.photoFile ? await rt.uploadPhotoFn(checkDepositId, opts.photoFile, photoMime) : null;
+  let result;
+  try {
+    const triagedPiById = await retireOpenPis(preloadedRows, rt.retirePiFn);
+    result = await lockAndSettleCheckTransaction(rt.database, {
+      ...rt, checkDepositId, customerId, uniqueIds, preloadedRows, amountCents: opts.amountCents, recDate, settlementAt, checkNumber, note, allowDuplicateCheck, uploaded, triagedPiById,
+    });
+  } catch (err) {
+    if (uploaded?.key) await cleanupUncommittedPhoto(rt.database, checkDepositId, uploaded.key, rt.deletePhotoFn);
+    throw err;
+  }
+  await rt.runEffectsFn(result.settledItems, { checkNumber, settlementAt, recordedBy: rt.recordedBy, recordedByTechId: rt.recordedByTechId, database: rt.database });
+  return publicCheckDeposit(result.checkRow, result.settledItems.map((s) => ({ invoiceId: s.invoice.id, invoiceNumber: s.invoice.invoice_number, amountCents: s.amountCents })));
+}
+
+async function listCheckDeposits({ limit = 50, database = db } = {}) {
+  const cap = Math.min(Math.max(1, Number(limit) || 50), 100);
+  const [checks, orphans] = await Promise.all([
+    database('check_deposits').orderBy('received_date', 'desc').orderBy('created_at', 'desc').limit(cap).select('*'),
+    database('check_deposit_orphans').where({ status: 'open' }).orderBy('txn_date', 'desc').limit(cap).select('*'),
+  ]);
+  const links = checks.length
+    ? await database('check_deposit_invoices as cdi')
+      .join('invoices as i', 'i.id', 'cdi.invoice_id')
+      .whereIn('cdi.check_deposit_id', checks.map((c) => c.id))
+      .select('cdi.check_deposit_id', 'cdi.invoice_id', 'cdi.amount_cents', 'i.invoice_number', 'i.status')
+    : [];
+  const byCheck = new Map();
+  for (const l of links) {
+    if (!byCheck.has(l.check_deposit_id)) byCheck.set(l.check_deposit_id, []);
+    byCheck.get(l.check_deposit_id).push({
+      invoice_id: l.invoice_id, invoice_number: l.invoice_number, amount_cents: Number(l.amount_cents), status: l.status,
+    });
+  }
+  return {
+    checks: checks.map((c) => publicCheckDeposit(c, byCheck.get(c.id) || [])),
+    orphans: orphans.map((o) => ({
+      id: o.id, txn_date: toDateStr(o.txn_date), amount_cents: Number(o.amount_cents),
+      account_label: o.account_label || null, description: o.description || null,
+      candidates: Array.isArray(o.candidates) ? o.candidates : [], created_at: o.created_at,
+    })),
+  };
+}
+
+async function dismissOrphanDeposit(orphanId, { techId = null, database = db } = {}) {
+  const [row] = await database('check_deposit_orphans')
+    .where({ id: orphanId, status: 'open' })
+    .update({ status: 'dismissed', resolved_by_tech_id: techId, resolved_at: database.fn.now(), updated_at: database.fn.now() })
+    .returning('*');
+  if (!row) throw serviceError(404, 'Open check deposit review card not found');
+  await closeAdminAlertKeys(database, [`check-deposit-orphan:${row.plaid_transaction_id}`], 'check deposit dismissed', {
+    resolution: 'Dismissed on the Invoices page',
+  }).catch((err) => logger.warn(`[check-deposits] dismiss alert close failed: ${err.message}`));
+  return { ok: true, id: row.id };
+}
+
+module.exports = {
+  CHECK_PHOTO_PREFIX, MAX_CHECK_PHOTO_BYTES, CHECK_PHOTO_URL_TTL_SECONDS, toDateStr,
+  detectedPhotoMime, validateCheckPhoto, signedCheckPhotoUrl, cleanupUncommittedPhoto, resolveCheckSettlementAt, enrollReviewForCheckInvoice,
+  recordCheckDeposit, listCheckDeposits, dismissOrphanDeposit,
+};

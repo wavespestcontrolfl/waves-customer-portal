@@ -492,6 +492,7 @@ jobs:
             tests/admin-compliance-check-limits-arena.db.test.js \
             tests/admin-protocols-lawn-window-caps.db.test.js \
             tests/application-limits-county.db.test.js \
+            tests/check-deposits.db.test.js \
             tests/compliance-ingredient-cap-scopes.db.test.js \
             tests/compliance-per-property-caps.db.test.js \
             tests/compliance-rolling-year.db.test.js \
