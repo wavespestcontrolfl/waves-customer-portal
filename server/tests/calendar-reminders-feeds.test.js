@@ -156,6 +156,56 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     expect(services[1].drivePrevName).toBe('Stop Nine Thirty');
   });
 
+  test('attachDriveLegs preserves sorted order of equal-time located reminders and applies unlocated blocks to lateness', () => {
+    const services = [
+      {
+        id: 'svc-am', customerName: 'Stop A', windowStart: '08:00:00', windowEnd: '10:00:00',
+        estimatedDuration: 30, status: 'confirmed', lat: HQ.lat, lng: HQ.lng,
+      },
+      {
+        id: 'svc-late', customerName: 'Stop B', windowStart: '10:00:00', windowEnd: '12:00:00',
+        estimatedDuration: 30, status: 'confirmed', lat: HQ.lat + 0.01, lng: HQ.lng,
+      },
+    ];
+    const remA = {
+      id: 'rem-a', kind: 'drive_by', title: 'Errand A', reminderTime: '11:00',
+      durationMinutes: 30, lat: NORTH_STOP.lat, lng: NORTH_STOP.lng, status: 'active',
+    };
+    const remB = {
+      id: 'rem-b', kind: 'drive_by', title: 'Errand B', reminderTime: '11:00',
+      durationMinutes: 30, lat: SOUTH_STOP.lat, lng: SOUTH_STOP.lng, status: 'active',
+    };
+    attachDriveLegs(services, {
+      now: null,
+      locatedReminders: [remB, remA],
+      unlocatedBlocks: [{ startMin: 600, endMin: 780 }], // 10:00-13:00 unlocated block pushes 10:00 Stop B to 13:00 (60m late)
+    });
+    expect(remA.drivePrevName).toBe('Stop B');
+    expect(remB.drivePrevName).toBe('Errand A');
+    expect(services[1].driveLateMin).toBeGreaterThanOrEqual(60);
+  });
+
+  test('attachPlannedBlocks splits plannedStopKey across an errand and suppresses reminder plans after a missing-pin stop', () => {
+    const samePinServices = [
+      { id: 's-am', customerName: 'Site AM', windowStart: '08:00:00', windowEnd: '10:00:00', estimatedDuration: 30, status: 'confirmed', lat: NORTH_STOP.lat, lng: NORTH_STOP.lng },
+      { id: 's-pm', customerName: 'Site PM', windowStart: '14:00:00', windowEnd: '16:00:00', estimatedDuration: 30, status: 'confirmed', lat: NORTH_STOP.lat, lng: NORTH_STOP.lng },
+    ];
+    const midErrand = {
+      id: 'rem-mid', reminderId: 'rem-mid', source: 'calendar_reminder', title: 'Midday Errand',
+      startMin: 660, endMin: 690, reminderStartMin: 660, durationMinutes: 30,
+      lat: ERRAND_PIN.lat, lng: ERRAND_PIN.lng,
+    };
+    attachPlannedBlocks(samePinServices, { departureMin: 480, home: HQ, blockedIntervals: [midErrand] });
+    expect(samePinServices[0].plannedStopKey).not.toBe(samePinServices[1].plannedStopKey);
+
+    const brokenServices = [
+      { id: 's-ok', customerName: 'Pinned Stop', windowStart: '08:00:00', windowEnd: '10:00:00', estimatedDuration: 30, status: 'confirmed', lat: NORTH_STOP.lat, lng: NORTH_STOP.lng },
+      { id: 's-nopin', customerName: 'Unpinned Stop', windowStart: '10:00:00', windowEnd: '12:00:00', estimatedDuration: 30, status: 'confirmed', lat: null, lng: null },
+    ];
+    const plansAfterBroken = attachPlannedBlocks(brokenServices, { departureMin: 480, home: HQ, blockedIntervals: [midErrand] });
+    expect(plansAfterBroken.has('rem-mid')).toBe(false);
+  });
+
   test('attachDriveLegs preserves outbound and return legs when two same-address visits surround a located reminder', () => {
     const services = [
       {

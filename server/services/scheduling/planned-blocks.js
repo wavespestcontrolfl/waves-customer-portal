@@ -28,7 +28,7 @@ const RouteOptimizer = require('../route-optimizer');
 const { driveMin } = require('../auto-dispatch/geo');
 const { simulateArrivalRoute, effectiveWindowRange, baseWorkDuration } = require('../route-reorder-window-fit');
 const {
-  buildStops, planRoute, legBetween, hasGeo, minutesOf, NOT_A_STOP,
+  buildStopUnits, planRoute, legBetween, hasGeo, minutesOf, NOT_A_STOP,
 } = require('./stop-drive-legs');
 const { hasBlockCoords } = require('./day-blocks');
 
@@ -55,10 +55,41 @@ function isPlaceable(s) {
 // under one key. The key is the stop's position in that grouping, so it does
 // not depend on the route being timed: a stop the model cannot place (no pin,
 // past an unmeasurable leg) is still one stop.
-function physicalStops(services) {
-  const stops = buildStops(services.filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart))));
+function hasLocatedBlockBetween(locatedBlocks, prevMin, curMin) {
+  return locatedBlocks.some((b) => {
+    const start = Number.isFinite(b.reminderStartMin) ? b.reminderStartMin : b.startMin;
+    return start > prevMin && start <= curMin;
+  });
+}
+
+function samePhysicalPin(a, b) {
+  return hasGeo(a) && hasGeo(b) && Number(a.lat) === Number(b.lat) && Number(a.lng) === Number(b.lng);
+}
+
+function physicalStops(services, blockedIntervals = []) {
+  const units = buildStopUnits(services.filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart))));
+  const located = (blockedIntervals || []).filter(hasBlockCoords);
+  const stops = [];
+  for (const unit of units) {
+    const last = stops[stops.length - 1];
+    const prevMin = last ? minutesOf(last.members[last.members.length - 1].windowStart) : null;
+    const curMin = minutesOf(unit.members[0].windowStart);
+    const splitByErrand = last && located.length > 0 && hasLocatedBlockBetween(located, prevMin, curMin);
+    if (last && !splitByErrand && samePhysicalPin(last.anchor, unit.anchor)) {
+      last.members.push(...unit.members);
+      last.legs.push(...unit.legs);
+    } else stops.push(unit);
+  }
   stops.forEach((stop, i) => stop.members.forEach((s) => { s.plannedStopKey = `stop-${i}`; }));
   return stops;
+}
+
+function filterBlocksBeforeUnknownLeg(blockedIntervals, stops, legs) {
+  const unknownIdx = legs.findIndex((l) => l == null);
+  if (unknownIdx === -1) return blockedIntervals;
+  const cutoffMin = minutesOf(stops[unknownIdx + 1]?.anchor?.windowStart);
+  if (!Number.isFinite(cutoffMin)) return (blockedIntervals || []).filter((b) => !hasBlockCoords(b));
+  return (blockedIntervals || []).filter((b) => !hasBlockCoords(b) || (b.reminderStartMin ?? b.startMin) < cutoffMin);
 }
 
 function simulateDay(stops, { departureMin, home, blockedIntervals }) {
@@ -68,6 +99,7 @@ function simulateDay(stops, { departureMin, home, blockedIntervals }) {
   const legs = stops.slice(1).map((st, i) => legBetween(stops[i], st));
   const route = stops.length ? planRoute(stops, legs) : { seq: [], legIn: new Map(), membersOf: new Map(), pieceOf: new Map() };
   if (!route) return null;
+  const simBlocks = filterBlocksBeforeUnknownLeg(blockedIntervals, stops, legs);
   const firstId = route.seq[0]?.id ?? null;
   const firstLeg = stops.length ? driveMin(home, stops[0].anchor) : 0;
   const rangeFor = (row) => row.arrivalRange || effectiveWindowRange(row);
@@ -76,7 +108,7 @@ function simulateDay(stops, { departureMin, home, blockedIntervals }) {
     origin: home,
     end: home,
     reportLate: true,
-    blockedIntervals,
+    blockedIntervals: simBlocks,
     legMinutes: (_prev, stop) => (stop.id === firstId ? firstLeg : route.legIn.get(stop.id) ?? 0),
   });
   return sim ? { sim, membersOf: route.membersOf, pieceOf: route.pieceOf } : null;
@@ -122,7 +154,7 @@ function collectReminderPlans(locatedBlockArrivals) {
 
 function runPlannedDaySimulation(services, { departureMin, home, blockedIntervals }) {
   try {
-    const stops = physicalStops(services || []);
+    const stops = physicalStops(services || [], blockedIntervals);
     if (!(services || []).some(isPlaceable) && !(blockedIntervals || []).some(hasBlockCoords)) return null;
     return simulateDay(stops, { departureMin, home, blockedIntervals });
   } catch {

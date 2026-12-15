@@ -317,7 +317,7 @@ function clockRoute(stops, now) {
 // simulator (simulateArrivalRoute, reportLate): the clock carries every
 // earlier delay forward and waits for each window to open. `now` (today
 // only) runs the day from the clock instead of the booked plan.
-function lateByStop(stops, legs, now) {
+function lateByStop(stops, legs, now, unlocatedBlocks = []) {
   const route = now ? clockRoute(stops, now) : planRoute(stops, legs);
   if (!route) return new Map();
   const { seq, legIn, piecesOf } = route;
@@ -326,6 +326,7 @@ function lateByStop(stops, legs, now) {
     startMin: route.startMin,
     origin: { lat: Number(seq[0].lat), lng: Number(seq[0].lng) },
     reportLate: true,
+    blockedIntervals: unlocatedBlocks,
     legMinutes: (_prev, stop) => legIn.get(stop.id) ?? 0,
   });
   const lateById = new Map((sim?.arrivals || []).map((a) => [a.id, a.lateMinutes]));
@@ -490,11 +491,17 @@ function mergeLocatedWaypoints(serviceUnits, locatedReminders) {
     const wpMin = minutesOf(wp.windowStart);
     const unit = { anchor: wp, members: [wp], legs: [wp] };
     // Match simulateArrivalRoute's left-to-right insertion (`stepLocatedBeforeStop`):
-    // stop at the first stop whose start is >= wpMin so tie-proximity inversions
-    // (e.g. 09:30 ordered ahead of 09:00) agree across planned blocks and drive legs.
+    // advance past earlier stops AND earlier equal-time reminders (preserving
+    // deterministic sorted order among equal-time reminders), stopping before any
+    // equal-or-later service stop.
     let insertAt = 0;
-    while (insertAt < merged.length && stopSortAnchorMin(merged[insertAt]) < wpMin) {
-      insertAt += 1;
+    while (insertAt < merged.length) {
+      const anchorMin = stopSortAnchorMin(merged[insertAt]);
+      if (anchorMin < wpMin || (merged[insertAt].anchor._reminderRef && anchorMin === wpMin)) {
+        insertAt += 1;
+        continue;
+      }
+      break;
     }
     merged.splice(insertAt, 0, unit);
   }
@@ -536,9 +543,9 @@ function stampDriveLegsBetweenStops(stops) {
   return legs;
 }
 
-function applyLateRiskToStops(stops, legs, now) {
+function applyLateRiskToStops(stops, legs, now, unlocatedBlocks = []) {
   if (stops.length <= 1) return;
-  const late = lateByStop(stops, legs, now);
+  const late = lateByStop(stops, legs, now, unlocatedBlocks);
   for (const st of stops.slice(1)) {
     const first = st.legs[0];
     const risk = late.get(first.id);
@@ -556,7 +563,7 @@ function summarizeDayDrive(legs) {
   return { dayDriveMinutes: total > 0 ? total : null, driveLegUnknown };
 }
 
-function attachDriveLegs(services, { now = null, locatedReminders = [] } = {}) {
+function attachDriveLegs(services, { now = null, locatedReminders = [], unlocatedBlocks = [] } = {}) {
   const rows = (services || []).filter((s) => !NOT_A_STOP.has(s.status) && Number.isFinite(minutesOf(s.windowStart)));
   (services || []).forEach(clearDriveFields);
   (locatedReminders || []).forEach(clearDriveFields);
@@ -566,9 +573,11 @@ function attachDriveLegs(services, { now = null, locatedReminders = [] } = {}) {
     stops[stops.length - 1].legs.forEach((s) => { s.lastStop = true; });
   }
   const legs = stampDriveLegsBetweenStops(stops);
-  applyLateRiskToStops(stops, legs, now);
+  applyLateRiskToStops(stops, legs, now, unlocatedBlocks);
   copyWaypointFieldsToReminders(waypoints);
   return summarizeDayDrive(legs);
 }
 
-module.exports = { attachDriveLegs, buildStops, planRoute, legBetween, stopOrder, hasGeo, minutesOf, NOT_A_STOP };
+module.exports = {
+  attachDriveLegs, buildStops, buildStopUnits, collapseSamePinStops, planRoute, legBetween, stopOrder, hasGeo, minutesOf, NOT_A_STOP,
+};

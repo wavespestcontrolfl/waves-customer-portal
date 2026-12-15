@@ -150,14 +150,16 @@ function applyScheduleDayReminders({
 
   for (const techId of allTechIds) {
     const services = byTech[techId]?.services || [];
+    const techBlocks = blockedIntervalsFor(dayBlocks, techId);
     const reminderPlans = attachPlannedBlocks(services, {
       departureMin,
       home: homeFromMap(startPoints, techId),
-      blockedIntervals: blockedIntervalsFor(dayBlocks, techId),
+      blockedIntervals: techBlocks,
     });
     applyReminderPlans(calendarReminders, reminderPlans);
     const locatedReminders = remindersForTechDriveChain(calendarReminders, techId, legsToday);
-    const legSummary = attachDriveLegs(services, { now, locatedReminders });
+    const unlocatedBlocks = techBlocks.filter((b) => !hasBlockCoords(b));
+    const legSummary = attachDriveLegs(services, { now, locatedReminders, unlocatedBlocks });
     if (legSummary.driveLegUnknown) anyUnknown = true;
     else if (Number.isFinite(legSummary.dayDriveMinutes)) totalDrive += legSummary.dayDriveMinutes;
   }
