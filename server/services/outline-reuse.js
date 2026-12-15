@@ -20,7 +20,8 @@ const FINDINGS_TO_FAMILY = new Map([['one_time_pest_treatment', 'pest'], ['one_t
 const HARD_EXCLUDE_SERVICE_RE = /\b(re-?service|call\s*back|callback|bed\s*bugs?|german\s*roach|bait\s*station|trapping|exclusion|sanitation|inspection|wdo|misting|bee|wasp|mud\s*dauber|hornet|dethatch|plugging|aeration|palm\s*injection|termite|wildlife|wood\s*destroying|consult)/i;
 const LOCKED_OR_INTERIOR_RE = /\b(locked\s*gate|gate\s*(was\s*)?locked|inaccessible|no\s*access|could\s*not\s*access|unable\s*to\s*access|dog\s*(in|out\s*in)\s*(the\s*)?yard|interior[\s-]*only|inside[\s-]*only|no\s*exterior|skipped\s*(the\s*)?(exterior|back\s*yard|backyard|yard|lawn)|inspection[\s-]*only|did\s*not\s*(treat|spray)\s*(the\s*)?(exterior|yard|lawn|outside))\b/i;
 const PERIMETER_COVERAGE_RE = /\b(exterior|perimeter|foundation|outside)\b/i;
-const LAWN_COVERAGE_RE = /\b(lawn|turf|front\s*yard|back\s*yard|side\s*yards?|full\s*yard|yard)\b/i;
+const WHOLE_LAWN_RE = /\b(full\s*yard|whole\s*(lawn|yard)|entire\s*(lawn|yard)|all\s*(turf|lawn|yards?))\b/i;
+const PARTIAL_LAWN_RE = /\b(front|back|side)\b/i;
 const YARD_COVERAGE_RE = /\b(yard|perimeter|foliage|exterior|outside|lawn|shrubs?|beds|barrier)\b/i;
 const INTERIOR_AREA_RE = /\b(interior|kitchen|bath|bathroom|bedroom|living|attic|closet|pantry|laundry|garage\s*interior|inside)\b/i;
 const PEST_LABEL_RE = /\b(quarterly|bi-?monthly|monthly|semi-?annual|general|one-?time|initial)\b.*\bpest\b|\bpest\s*(control|cleanout|maintenance|service)\b/i;
@@ -154,29 +155,36 @@ function hasPestPerimeterEvidence({ areas, protocolActionScopes, products, metho
   return false;
 }
 
-function hasPositiveExteriorWork({ family, areas, protocolActionScopes, products }) {
+const isPartialLawnArea = (psa) => psa?.explicitVisitArea === true || (Number(psa?.treatedSqft) > 0 && Number(psa?.propertySqft ?? psa?.wholeLawnSqft) > Number(psa.treatedSqft));
+
+function isFullLawnApplication(p, areas, psa) {
+  if (isPartialLawnArea(psa) || !LAWN_COVERAGE_METHODS.has(productMethodOf(p))) return false;
+  const pTags = productAreaStringsOf([p]);
+  const scope = pTags.length ? pTags : areas;
+  if (!scope.length) return true;
+  const joined = scope.join(' ');
+  if (/\b(only|partial|spot)\b/i.test(joined) || (!YARD_COVERAGE_RE.test(joined) && scope.every((t) => INTERIOR_AREA_RE.test(t)))) return false;
+  return WHOLE_LAWN_RE.test(joined) || (PARTIAL_LAWN_RE.test(joined) ? (/\bfront\b/i.test(joined) && /\bback\b/i.test(joined)) : /\b(lawn|turf|yard)\b/i.test(joined));
+}
+
+function hasPositiveExteriorWork({ family, areas, protocolActionScopes, products, propertyServiceArea }) {
   const prodList = Array.isArray(products) ? products : [];
   const prodTags = productAreaStringsOf(prodList);
   const methods = prodList.map(productMethodOf).filter(Boolean);
-  if (family === 'pest') return hasPestPerimeterEvidence({ areas, protocolActionScopes, products: prodList, prodTags, methods });
-  if (prodList.length === 0) return false;
-  if (prodTags.length > 0 && !prodTags.some((t) => YARD_COVERAGE_RE.test(t)) && prodTags.every((t) => INTERIOR_AREA_RE.test(t))) return false;
-  if (family === 'lawn') return methods.some((m) => LAWN_COVERAGE_METHODS.has(m));
+  if (family === 'pest') return hasPestPerimeterEvidence({ areas, protocolActionScopes, products: prodList, methods });
+  if (!prodList.length || (prodTags.length > 0 && !prodTags.some((t) => YARD_COVERAGE_RE.test(t)) && prodTags.every((t) => INTERIOR_AREA_RE.test(t)))) return false;
+  if (family === 'lawn') return prodList.some((p) => isFullLawnApplication(p, areas, propertyServiceArea));
   if (methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m))) return false;
-  return methods.some((m) => MOSQUITO_COVERAGE_METHODS.has(m))
-    && (areas.some((a) => YARD_COVERAGE_RE.test(a)) || prodTags.some((t) => YARD_COVERAGE_RE.test(t)) || hasExteriorProtocolScope(protocolActionScopes));
+  return methods.some((m) => MOSQUITO_COVERAGE_METHODS.has(m)) && (areas.some((a) => YARD_COVERAGE_RE.test(a)) || prodTags.some((t) => YARD_COVERAGE_RE.test(t)) || hasExteriorProtocolScope(protocolActionScopes));
 }
 
-function hasConfirmedExteriorEvidence({ family, completionAreas, protocolActionScopes, products, notes } = {}) {
+function hasConfirmedExteriorEvidence({ family, completionAreas, protocolActionScopes, products, notes, propertyServiceArea } = {}) {
   if (!family) return { ok: false, reason: 'ineligible_family' };
   if (LOCKED_OR_INTERIOR_RE.test(String(notes || ''))) return { ok: false, reason: 'locked_or_interior_note' };
   const areas = areaStringsOf(completionAreas);
   if (areas.some((a) => LOCKED_OR_INTERIOR_RE.test(a))) return { ok: false, reason: 'locked_or_interior_area' };
-  if (areas.length > 0 && !areas.some((a) => YARD_COVERAGE_RE.test(a)) && areas.every((a) => INTERIOR_AREA_RE.test(a))) {
-    return { ok: false, reason: 'interior_only_areas' };
-  }
-  if (hasPositiveExteriorWork({ family, areas, protocolActionScopes, products })) return { ok: true, reason: 'confirmed_exterior' };
-  return { ok: false, reason: family === 'pest' ? 'no_exterior_evidence' : 'no_applied_work' };
+  if (areas.length > 0 && !areas.some((a) => YARD_COVERAGE_RE.test(a)) && areas.every((a) => INTERIOR_AREA_RE.test(a))) return { ok: false, reason: 'interior_only_areas' };
+  return hasPositiveExteriorWork({ family, areas, protocolActionScopes, products, propertyServiceArea }) ? { ok: true, reason: 'confirmed_exterior' } : { ok: false, reason: family === 'pest' ? 'no_exterior_evidence' : 'no_applied_work' };
 }
 
 async function loadAddressRow(knex, table, id) {
@@ -270,9 +278,9 @@ function visitExcludedFromReuse({ svc, completionProfile, visitOutcome, allowOut
 function checkFreezePreconditions(params) {
   const blocked = visitExcludedFromReuse(params);
   if (blocked) return { reason: blocked };
-  const { svc, completionProfile, completionAreas, protocolActionScopes, products, notes } = params;
+  const { svc, completionProfile, completionAreas, protocolActionScopes, products, notes, propertyServiceArea } = params;
   const family = familyForVisit(svc, completionProfile);
-  const evidence = hasConfirmedExteriorEvidence({ family, completionAreas, protocolActionScopes, products, notes });
+  const evidence = hasConfirmedExteriorEvidence({ family, completionAreas, protocolActionScopes, products, notes, propertyServiceArea });
   if (!evidence.ok) return { reason: evidence.reason };
   const eligibility = resolveTraceEligibility({ findingsType: completionProfile?.findingsType, serviceKey: completionProfile?.serviceKey, displayName: svc?.service_type || '' });
   return eligibility?.eligible ? { family } : { reason: eligibility?.reason || 'trace_ineligible' };
@@ -320,7 +328,7 @@ async function freezeReusableOutlineForVisit(params) {
 
 async function applyCompletionOutlineReuse({ structuredNotes, lockedSvcRow, svc, technicianNotes, body, ...args }) {
   const targetSvc = lockedSvcRow || svc;
-  const outcome = await freezeReusableOutlineForVisit({ ...args, svc: targetSvc, notes: technicianNotes || targetSvc?.notes || '', allowOutlineReuse: body?.allowOutlineReuse === true, skipOutlineReuse: body?.skipOutlineReuse === true });
+  const outcome = await freezeReusableOutlineForVisit({ ...args, svc: targetSvc, notes: technicianNotes || targetSvc?.notes || '', propertyServiceArea: body?.propertyServiceArea || null, allowOutlineReuse: body?.allowOutlineReuse === true, skipOutlineReuse: body?.skipOutlineReuse === true });
   if (outcome?.reused && outcome.row?.updated_at && structuredNotes?.traceJudged) structuredNotes.traceJudged.seen = outcome.row.updated_at;
   return outcome;
 }

@@ -222,8 +222,23 @@ describe('outline-reuse fail-closed classification, provenance, and evidence rul
 
     expect(hasConfirmedExteriorEvidence({
       family: 'lawn',
-      completionAreas: [],
-      products: [{ productId: 'p1', applicationMethod: 'granular_broadcast' }],
+      completionAreas: ['Front yard'],
+      products: [{ productId: 'p1', applicationMethod: 'broadcast_spray', applicationArea: 'Front yard' }],
+      notes: 'Treated front yard only.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'lawn',
+      completionAreas: ['Front yard', 'Back yard'],
+      propertyServiceArea: { kind: 'lawn', treatedSqft: 2500, explicitVisitArea: true },
+      products: [{ productId: 'p1', applicationMethod: 'granular_broadcast', applicationArea: 'Front yard, Back yard' }],
+      notes: 'Treated narrowed visit area.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'lawn',
+      completionAreas: ['Front yard', 'Back yard', 'Side yards'],
+      products: [{ productId: 'p1', applicationMethod: 'granular_broadcast', applicationArea: 'Front yard, Back yard, Side yards' }],
       notes: 'Applied granular fertilizer.',
     }).ok).toBe(true);
 
