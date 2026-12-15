@@ -67,7 +67,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { whereLiveCustomer } = require('./customer-stages');
+const { whereLiveCustomer, CUSTOMER_STAGES } = require('./customer-stages');
 const { sameHouseNumberStreet } = require('./call-triage-flags');
 const { unitAnywhereOnLine } = require('../utils/address-normalizer');
 const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
@@ -346,6 +346,42 @@ async function matchContactPhoneAccounts({ call, extracted, v2CanonicalExtractio
 const ATTACH_ROLES = ['family_member', 'spouse_partner', 'tenant', 'landlord', 'home_buyer', 'home_seller', 'property_manager', 'real_estate_agent', 'other'];
 const STATED_ADDRESS_SKIPPED_NATURES = new Set(['job_applicant', 'vendor_or_partner']);
 
+async function queryLiveAddressCandidates(conn, house) {
+  const pattern = `(^|[^0-9])${house}([^0-9]|$)`;
+  const custQuery = conn('customers')
+    .modify(whereLiveCustomer)
+    // Digit-bounded anywhere in the line: a legacy unit-first line ("Apt 4B 100 Example Loop") carries the house number
+    // after the unit.
+    .whereRaw('address_line1 ~ ?', [pattern])
+    .orderBy('created_at', 'asc').orderBy('id', 'asc').limit(500)
+    .select('id', 'first_name', 'last_name', 'city', 'address_line1', 'address_line2', 'zip');
+  if (!require('../config/feature-gates').callCrmAddressLinkLive()) return custQuery;
+  const [custRows, propRows] = await Promise.all([
+    custQuery,
+    conn('customer_properties as cp')
+      .join('customers as cu', 'cu.id', 'cp.customer_id')
+      .where('cp.active', true)
+      .where('cu.active', true)
+      .whereNull('cu.deleted_at')
+      .whereIn('cu.pipeline_stage', CUSTOMER_STAGES)
+      .whereRaw('cp.address_line1 ~ ?', [pattern])
+      .orderBy('cu.created_at', 'asc').orderBy('cu.id', 'asc').limit(500)
+      .select('cu.id', 'cu.first_name', 'cu.last_name', 'cp.city', 'cp.address_line1', 'cp.address_line2', 'cp.zip'),
+  ]);
+  return [...custRows, ...propRows];
+}
+
+function dedupeStatedAddressRows(rows, { excludedIds, stated, placeAgrees }) {
+  const seenIds = new Set();
+  return rows.filter((r) => {
+    const id = String(r.id);
+    if (seenIds.has(id) || excludedIds.has(id)) return false;
+    if (!statedAddressCorroborates(stated, r) || !placeAgrees(r)) return false;
+    seenIds.add(id);
+    return true;
+  });
+}
+
 /**
  * Basis stated_address_on_account: live accounts at the street address the caller
  * stated, from the extraction alone. { basis, candidates, more_accounts, attach } or null. `attach` is what the Attach
@@ -368,15 +404,12 @@ async function matchStatedAddressAccounts({ call, extracted, v2CanonicalExtracti
   const zipKey = (v) => text(v).replace(/\D/g, '').slice(0, 5);
   const cityKey = (v) => text(v).toLowerCase().replace(/[^a-z]/g, '');
   const placeAgrees = (c) => [[stated.postal_code, c.zip, zipKey], [stated.city, c.city, cityKey]].some(([a, b, key]) => key(a) && key(a) === key(b));
-  const rows = await conn('customers')
-    .modify(whereLiveCustomer)
-    // Digit-bounded anywhere in the line: a legacy unit-first line ("Apt 4B 100 Example Loop") carries the house number
-    // after the unit.
-    .whereRaw('address_line1 ~ ?', [`(^|[^0-9])${house}([^0-9]|$)`])
-    .orderBy('created_at', 'asc').orderBy('id', 'asc').limit(500)
-    .select('id', 'first_name', 'last_name', 'city', 'address_line1', 'address_line2', 'zip');
-  const found = rows.filter((r) => ![own, text(call.customer_id)].includes(String(r.id))
-    && statedAddressCorroborates(stated, r) && placeAgrees(r));
+  const rows = await queryLiveAddressCandidates(conn, house);
+  const found = dedupeStatedAddressRows(rows, {
+    excludedIds: new Set([own, text(call.customer_id)].filter(Boolean)),
+    stated,
+    placeAgrees,
+  });
   if (!found.length || found.length > MAX_OWN_CANDIDATES) return null;
   const relationship = text(v2CanonicalExtraction?.caller?.relationship_to_property).toLowerCase();
   return {

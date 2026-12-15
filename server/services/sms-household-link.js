@@ -116,7 +116,22 @@ function hasAgentSlotForKey(row, key) {
 
 const trimOrNull = (v) => String(v || '').trim() || null;
 
-const autoLinkLiveEnabled = () => featureGates.smsHouseholdAutoLinkLive?.() === true;
+const SMS_AUTO_LINK_SOURCE = 'sms_auto_link';
+const CALL_CRM_AUTO_LINK_SOURCE = 'call_crm_address_link';
+const autoLinkLiveEnabled = () => {
+  const s = [
+    ...(featureGates.smsHouseholdAutoLinkLive?.() === true ? [SMS_AUTO_LINK_SOURCE] : []),
+    ...(featureGates.callCrmAddressLinkLive?.() === true ? [CALL_CRM_AUTO_LINK_SOURCE] : []),
+  ];
+  return s.length ? s : false;
+};
+const visibleAutoLinkedContactsOf = (prefs, includeAutoLinked = autoLinkLiveEnabled()) => {
+  if (!includeAutoLinked) return [];
+  const all = autoLinkedContactsOf(prefs);
+  if (includeAutoLinked === true) return all;
+  const allowed = Array.isArray(includeAutoLinked) ? includeAutoLinked : (autoLinkLiveEnabled() || []);
+  return all.filter((e) => allowed.includes(e.source || SMS_AUTO_LINK_SOURCE));
+};
 const AUTO_LINK_PHONE_SQL = "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(service_preferences->'auto_linked_sms_contacts') = 'array' THEN service_preferences->'auto_linked_sms_contacts' ELSE '[]'::jsonb END) elem WHERE regexp_replace(COALESCE(elem->>'phone_key', elem->>'phone', ''), '[^0-9]', '', 'g') = ANY(?::text[]))";
 function matchedExtraContactOnRow(row, key, includeAutoLinked = autoLinkLiveEnabled()) {
   if (!key || phoneIdentityKey(row.phone) === key || hasAgentSlotForKey(row, key)) return null;
@@ -130,8 +145,8 @@ function matchedExtraContactOnRow(row, key, includeAutoLinked = autoLinkLiveEnab
     return { slotKind: 'secondary_phone', slotIndex: -1, contactName: trimOrNull(row.secondary_contact_name), slotRole: 'secondary', autoLinked: false };
   }
   if (!includeAutoLinked) return null;
-  const autoEntry = autoLinkedContactsOf(prefs).find((e) => phoneIdentityKey(e.phone_key || e.phone) === key);
-  return autoEntry ? { slotKind: 'auto_linked_sms', slotIndex: -1, contactName: trimOrNull(autoEntry.name), slotRole: 'family_member', autoLinked: true } : null;
+  const autoEntry = visibleAutoLinkedContactsOf(prefs, includeAutoLinked).find((e) => phoneIdentityKey(e.phone_key || e.phone) === key);
+  return autoEntry ? { slotKind: 'auto_linked_sms', slotIndex: -1, contactName: trimOrNull(autoEntry.name), slotRole: trimOrNull(autoEntry.role)?.toLowerCase() || 'family_member', autoLinked: true } : null;
 }
 function formatHouseholdDisplayLabel(contactName, holderName) {
   const holder = String(holderName || '').trim();
@@ -152,7 +167,7 @@ async function queryCustomersByAllPhoneDigits(dbLike, digitVariants, limit = nul
 function indexOwnersByPhoneKey(rows, wantedKeys, includeAutoLinked = autoLinkLiveEnabled()) {
   const ownersByKey = new Map();
   for (const row of rows || []) {
-    const autoKeys = includeAutoLinked ? autoLinkedContactsOf(parsePrefs(row.service_preferences)).map((e) => phoneIdentityKey(e.phone_key || e.phone)) : [];
+    const autoKeys = includeAutoLinked ? visibleAutoLinkedContactsOf(parsePrefs(row.service_preferences), includeAutoLinked).map((e) => phoneIdentityKey(e.phone_key || e.phone)) : [];
     const rowKeys = new Set([...KNOWN_CALLER_PHONE_COLS.map((c) => phoneIdentityKey(row[c])), ...autoKeys].filter(Boolean));
     for (const key of rowKeys) {
       if (!wantedKeys.has(key)) continue;
@@ -217,7 +232,7 @@ async function listUniqueHouseholdPhonesForCustomer(dbLike, customerId) {
   const seen = new Set();
   const includeAutoLinked = autoLinkLiveEnabled();
   const autoPhones = includeAutoLinked
-    ? autoLinkedContactsOf(parsePrefs(row.service_preferences)).map((e) => e.phone).filter(Boolean)
+    ? visibleAutoLinkedContactsOf(parsePrefs(row.service_preferences), includeAutoLinked).map((e) => e.phone).filter(Boolean)
     : [];
   const rawPhones = [row.secondary_phone, ...SERVICE_CONTACT_SLOTS.map((s) => row[s.phone]), ...autoPhones].filter(Boolean);
   for (const phone of rawPhones) {
@@ -622,10 +637,13 @@ async function resolveOrAutoLinkHouseholdForInbound(conn, { phone, toPhone, body
 }
 
 async function hasAutoLinkedSmsContact(conn, phone) {
-  if (!autoLinkLiveEnabled()) return false;
-  const variants = phoneMatchDigits(phone);
+  const sources = autoLinkLiveEnabled();
+  if (!sources) return false;
+  const key = phoneIdentityKey(phone);
+  const variants = key ? phoneMatchDigits(phone) : [];
   if (!variants.length) return false;
-  return Boolean(await conn('customers').whereNull('deleted_at').whereRaw(AUTO_LINK_PHONE_SQL, [variants]).first('id'));
+  const rows = await conn('customers').whereNull('deleted_at').whereRaw(AUTO_LINK_PHONE_SQL, [variants]).select('id', 'service_preferences');
+  return (rows || []).some((r) => visibleAutoLinkedContactsOf(parsePrefs(r.service_preferences), sources).some((e) => phoneIdentityKey(e.phone_key || e.phone) === key));
 }
 
 module.exports = {

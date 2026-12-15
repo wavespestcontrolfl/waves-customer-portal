@@ -99,8 +99,12 @@ function getServiceContactSlots(customer) {
 
 const { phoneIdentityKey } = require('../utils/phone');
 
-// Unconfirmed SMS auto-linked slots (GATE_SMS_HOUSEHOLD_AUTO_LINK): withheld from
-// customer-facing name projections (track/prep pages) until staff confirm them.
+// Unconfirmed auto-linked slots/contacts (GATE_SMS_HOUSEHOLD_AUTO_LINK /
+// GATE_CALL_CRM_ADDRESS_LINK): withheld from customer-facing name projections
+// and contact login until staff confirm them.
+const arrayOf = (v) => (Array.isArray(v) ? v : []);
+const entryPhoneKey = (e) => (e && (e.phone_key || e.phone) ? phoneIdentityKey(String(e.phone_key || e.phone)) : null);
+
 function unconfirmedAutoLinkedSmsKeys(customer = {}) {
   let prefs = customer?.service_preferences;
   if (typeof prefs === 'string') {
@@ -108,15 +112,13 @@ function unconfirmedAutoLinkedSmsKeys(customer = {}) {
   }
   if (!prefs || typeof prefs !== 'object') return new Set();
   const confirmed = new Set(
-    (Array.isArray(prefs.office_confirmed_slot_phones) ? prefs.office_confirmed_slot_phones : [])
-      .filter((e) => e && e.by && e.at && e.phone_key).map((e) => phoneIdentityKey(String(e.phone_key))).filter(Boolean),
+    arrayOf(prefs.office_confirmed_slot_phones)
+      .filter((e) => e && e.by && e.at)
+      .map(entryPhoneKey)
+      .filter(Boolean),
   );
-  const out = new Set();
-  for (const e of (Array.isArray(prefs.auto_linked_sms_slot_phones) ? prefs.auto_linked_sms_slot_phones : [])) {
-    const k = e && e.phone_key ? phoneIdentityKey(String(e.phone_key)) : null;
-    if (k && !confirmed.has(k)) out.add(k);
-  }
-  return out;
+  const entries = [...arrayOf(prefs.auto_linked_sms_slot_phones), ...arrayOf(prefs.auto_linked_sms_contacts)];
+  return new Set(entries.map(entryPhoneKey).filter((k) => k && !confirmed.has(k)));
 }
 
 // Public customer-facing contact names (track/prep cards): omits unconfirmed SMS
