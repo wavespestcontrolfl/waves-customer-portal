@@ -49,6 +49,15 @@ describe('Phase 2B-2a scheduling engine fixes', () => {
             first: jest.fn().mockResolvedValue({ ramp_extra_minutes: 0 }),
           };
         }
+        if (table === 'calendar_reminders') {
+          const empty = {
+            where: jest.fn().mockReturnThis(),
+            whereIn: jest.fn().mockReturnThis(),
+            whereNotNull: jest.fn().mockReturnThis(),
+            select: jest.fn().mockResolvedValue([]),
+          };
+          return empty;
+        }
         throw new Error(`unexpected table ${table}`);
       });
       conn.raw = (sql) => sql;
