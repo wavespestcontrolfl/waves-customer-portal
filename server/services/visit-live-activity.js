@@ -234,18 +234,17 @@ function signature(state, members) {
 
 // The account holder's own iPhones that registered for the card, inside the device scope every customer
 // push uses. The customer's "app notifications off" choice turns the card off too.
-async function cardDevices(customerId) {
-  const context = await require('./push-notifications').customerPushContext(customerId);
-  if (!context || !context.enabled) return [];
-  return db('push_subscriptions')
-    .whereIn('customer_id', context.ids)
+function cardDevicesForIds(queryDb, customerIds, { forUpdate = false } = {}) {
+  let q = queryDb('push_subscriptions')
+    .whereIn('customer_id', customerIds)
     .where({ platform: 'ios', role: 'customer', active: true })
     .whereNull('contact_phone_key')
     .whereNotNull('live_activity_start_token')
     .where('live_activity_os_major', '>=', MIN_IOS_MAJOR)
     .orderBy('updated_at', 'desc')
-    .limit(MAX_DEVICES)
-    .select('id', 'live_activity_start_token');
+    .limit(MAX_DEVICES);
+  if (forUpdate) q = q.forUpdate();
+  return q.select('id', 'customer_id', 'live_activity_start_token');
 }
 
 // The card goes to the account holder's own iPhones, so it follows the two choices that decide whether the
@@ -276,13 +275,18 @@ async function hadCardSince(stopKey, since) {
 
 // ---- Start -------------------------------------------------------------------
 
-async function closeSession(id, reason, now, { channelGone = false } = {}) {
+async function closeSession(id, reason, now, { channelGone = false, channelId = null } = {}) {
   await db('live_activity_sessions').where({ id }).whereNull('ended_at').update({
     ended_at: now,
     end_reason: String(reason).slice(0, 120),
     ...(channelGone ? { channel_deleted_at: now } : {}),
+    ...(channelId && !channelGone ? { channel_id: db.raw('COALESCE(channel_id, ?)', [channelId]) } : {}),
     updated_at: now,
   });
+  if (channelId && !channelGone) {
+    // Even if deletion already stamped ended_at, record the orphaned Apple channel ID so sweep cleans it up.
+    await db('live_activity_sessions').where({ id }).whereNull('channel_id').update({ channel_id: channelId, updated_at: now });
+  }
 }
 
 // Apple says a start token is dead (410): this phone gets no card until its app reports a new one.
@@ -295,42 +299,209 @@ async function clearDeadTokens(devices, results) {
   }
 }
 
+async function claimLiveActivitySession(stop, members, now) {
+  const context = await require('./push-notifications').customerPushContext(stop.customerId);
+  if (!context || !context.enabled) return { reason: 'no_device', sessionId: null, devices: [] };
+  const lockIds = [...new Set([stop.customerId, ...(context.ids || [])].filter(Boolean))].sort();
+  return db.transaction(async (trx) => {
+    const liveRows = await trx('customers')
+      .whereIn('id', lockIds)
+      .whereNull('deleted_at')
+      .orderBy('id', 'asc')
+      .forUpdate()
+      .select('id');
+    if (!liveRows.some((r) => String(r.id) === String(stop.customerId))) {
+      return { reason: 'account_deleted', sessionId: null, devices: [] };
+    }
+    const devices = await cardDevicesForIds(trx, liveRows.map((r) => r.id));
+    if (!devices.length) return { reason: 'no_device', sessionId: null, devices: [] };
+    const claimed = await trx.raw(
+      `INSERT INTO live_activity_sessions
+         (stop_key, customer_id, property_id, technician_id, service_day, scheduled_service_id, member_ids, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+       ON CONFLICT (stop_key) WHERE ended_at IS NULL DO NOTHING
+       RETURNING id`,
+      [stop.key, stop.customerId, stop.propertyId, stop.technicianId, stop.day, stop.serviceId, JSON.stringify(members), now, now],
+    );
+    const sessionId = claimed.rows[0]?.id || null;
+    return { reason: sessionId ? null : 'starting', sessionId, devices };
+  });
+}
+
+async function attachChannelAndVerifyDevices(sessionId, customerId, channelId, now) {
+  const context = await require('./push-notifications').customerPushContext(customerId);
+  if (!context || !context.enabled) return { ok: false, reason: 'no_device', devices: [] };
+  const lockIds = [...new Set([customerId, ...(context.ids || [])].filter(Boolean))].sort();
+  return db.transaction(async (trx) => {
+    const liveRows = await trx('customers')
+      .whereIn('id', lockIds)
+      .whereNull('deleted_at')
+      .orderBy('id', 'asc')
+      .forUpdate()
+      .select('id');
+    if (!liveRows.some((r) => String(r.id) === String(customerId))) {
+      return { ok: false, reason: 'account_deleted', devices: [] };
+    }
+    // Lock order: customers -> push_subscriptions -> live_activity_sessions (matches auth.js & push.js).
+    const liveIds = liveRows.map((r) => r.id);
+    const devices = await cardDevicesForIds(trx, liveIds, { forUpdate: true });
+    if (!devices.length) return { ok: false, reason: 'no_device', devices: [], liveIds: [] };
+    // Persist intended recipient device IDs atomically with channel attachment so a mid-start crash
+    // or device reassignment can still match and dismiss this card by device ID.
+    const pendingRecipients = JSON.stringify(devices.map((d) => ({ device: d.id, ok: null, reason: 'pending' })));
+    const attached = await trx('live_activity_sessions')
+      .where({ id: sessionId })
+      .whereNull('ended_at')
+      .whereNull('end_reason')
+      .update({ channel_id: channelId, push_ts: epochSeconds(now), start_results: pendingRecipients, updated_at: now })
+      .returning('id');
+    if (!attached.length) return { ok: false, reason: 'ended_during_start', devices: [] };
+    return { ok: true, reason: null, devices, liveIds };
+  });
+}
+
+async function anyStartedDeviceReassigned(startedDevices, liveIds) {
+  if (!startedDevices.length) return false;
+  const rows = await db('push_subscriptions')
+    .whereIn('id', startedDevices.map((d) => d.id))
+    .select('id', 'customer_id', 'active', 'contact_phone_key', 'live_activity_start_token');
+  const byId = new Map(rows.map((r) => [String(r.id), r]));
+  const liveSet = new Set((liveIds || []).map(String));
+  return startedDevices.some((d) => {
+    const cur = byId.get(String(d.id));
+    // Allow normal ActivityKit start-token rotation for the same active holder; trigger only on
+    // reassignment, deactivation, contact takeover, or explicit token clear/opt-out.
+    return !cur || !cur.active || cur.contact_phone_key != null
+      || !liveSet.has(String(cur.customer_id))
+      || !cur.live_activity_start_token;
+  });
+}
+
+async function markSessionsForDismissal(trx, scopeFn, reason, now = new Date()) {
+  const raw = (sql, bindings) => (typeof trx.raw === 'function' ? trx.raw(sql, bindings) : db.raw(sql, bindings));
+  await scopeFn(trx('live_activity_sessions'))
+    .whereNull('ended_at')
+    .whereNull('channel_id')
+    .update({
+      ended_at: now,
+      end_reason: raw('COALESCE(end_reason, ?)', [reason]),
+      updated_at: now,
+    });
+  const pending = await scopeFn(trx('live_activity_sessions'))
+    .whereNull('ended_at')
+    .whereNotNull('channel_id')
+    .update({
+      seq: raw('seq + 1'),
+      end_reason: raw('COALESCE(end_reason, ?)', [reason]),
+      updated_at: now,
+    })
+    .returning('id');
+  return pending.map((r) => (typeof r === 'object' ? r.id : r)).filter(Boolean);
+}
+
+async function compensateEndedStart(sessionId, channelId, state, now, la, { reason = 'ended_during_start' } = {}) {
+  const minPushSec = Math.max(epochSeconds(now) + 1, epochSeconds(new Date()));
+  const bumped = await db('live_activity_sessions')
+    .where({ id: sessionId })
+    .update({
+      seq: db.raw('seq + 1'),
+      push_ts: db.raw('GREATEST(COALESCE(push_ts, 0) + 1, ?)', [minPushSec]),
+      end_reason: db.raw('COALESCE(end_reason, ?)', [reason]),
+      updated_at: new Date(),
+    })
+    .returning(['seq', 'push_ts', 'end_reason', 'ended_at']);
+  if (!bumped.length) return;
+  const row = bumped[0];
+  const pushAt = new Date(Math.max(Number(row.push_ts || 0), minPushSec) * 1000);
+  const sent = await la.broadcast({
+    channelId,
+    payload: la.buildPayload({ event: 'end', now: pushAt, contentState: state, dismissAt: new Date() }),
+    expiresAt: new Date(Date.now() + END_PUSH_TTL_MS),
+  }).catch((err) => ({ ok: false, reason: err.message }));
+  // Only stamp ended_at once Apple accepts the dismissal or refuses the channel; on a transient
+  // failure ensure ended_at is NULL (even if an earlier dismissal stamped it before la.start
+  // finished) so the 2-minute repair sweep retries the strictly-later end broadcast.
+  if (!sent?.ok && !channelRefused(sent)) {
+    if (row.ended_at) {
+      await db('live_activity_sessions')
+        .where({ id: sessionId, seq: row.seq })
+        .update({ ended_at: null, updated_at: new Date() })
+        .catch(() => {});
+    }
+    return;
+  }
+  const doneAt = new Date();
+  await db('live_activity_sessions')
+    .where({ id: sessionId, seq: row.seq })
+    .update({
+      ended_at: db.raw('COALESCE(ended_at, ?)', [doneAt]),
+      last_sent_at: doneAt,
+      sent_sig: `end|${row.end_reason || reason}`,
+      updated_at: doneAt,
+    });
+}
+
+async function recordStartedOrCompensate(sessionId, channelId, state, view, members, started, unsure, startedDevices, liveIds, deviceCount, now, la) {
+  if (await anyStartedDeviceReassigned(startedDevices, liveIds)) {
+    await compensateEndedStart(sessionId, channelId, state, now, la, { reason: 'device_reassigned' });
+    return { action: 'none', reason: 'device_reassigned' };
+  }
+  const marked = await db('live_activity_sessions')
+    .where({ id: sessionId, seq: 0 })
+    .whereNull('started_at')
+    .whereNull('ended_at')
+    .whereNull('end_reason')
+    .update({
+      phase: state.phase, phase_since: view.since, state: JSON.stringify(state),
+      sent_sig: signature(state, members), push_ts: epochSeconds(now),
+      devices_started: started, started_at: now, last_sent_at: now, updated_at: now,
+    })
+    .returning('id');
+  if (!marked.length) {
+    const current = await db('live_activity_sessions').where({ id: sessionId }).first('ended_at', 'end_reason');
+    if (current && !current.ended_at && !current.end_reason) {
+      logger.info(`[visit-live-activity] card ${sessionId} already advanced by sweep while start completed`);
+      return { action: 'started', devices: started, ...(unsure ? { unsure } : {}) };
+    }
+    await compensateEndedStart(sessionId, channelId, state, now, la, { reason: 'ended_during_start' });
+    return { action: 'none', reason: 'ended_during_start' };
+  }
+  logger.info(`[visit-live-activity] card ${sessionId} started (${state.phase}) on ${started} of ${deviceCount} iPhone(s)${unsure ? `, ${unsure} with no answer` : ''}`);
+  return { action: 'started', devices: started, ...(unsure ? { unsure } : {}) };
+}
+
 async function startCard(stop, view, now) {
   const refusal = startRefusal(stop, view, now);
   if (refusal) return { action: 'none', reason: refusal };
-  const devices = await cardDevices(stop.customerId);
-  if (!devices.length) return { action: 'none', reason: 'no_device' };
   // A server with no Apple key (a preview, a dev machine) writes no row and asks Apple nothing.
   if (!require('./apns').status().configured) return { action: 'none', reason: 'apns_not_configured' };
   if (!(await holderGetsOnTheWayNotice(stop.customerId, view.visits[0].id))) return { action: 'none', reason: 'notice_off' };
   if (await hadCardSince(stop.key, view.since)) return { action: 'none', reason: 'already_had_a_card' };
 
-  // The claim: the stop's one live row. A second process gets no row back and leaves the start to the first.
+  // Serialize session claim against DELETE /api/auth/account on the customer row lock.
   const members = memberUnion(null, view);
-  const claimed = await db.raw(
-    `INSERT INTO live_activity_sessions
-       (stop_key, customer_id, property_id, technician_id, service_day, scheduled_service_id, member_ids, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
-     ON CONFLICT (stop_key) WHERE ended_at IS NULL DO NOTHING
-     RETURNING id`,
-    [stop.key, stop.customerId, stop.propertyId, stop.technicianId, stop.day, stop.serviceId, JSON.stringify(members), now, now],
-  );
-  const sessionId = claimed.rows[0]?.id;
-  if (!sessionId) return { action: 'none', reason: 'starting' };
+  const { reason: claimReason, sessionId } = await claimLiveActivitySession(stop, members, now);
+  if (!sessionId) return { action: 'none', reason: claimReason };
 
   const la = require('./apns-live-activity');
   let channelId = null;
   let pushed = false;
   try {
+    const state = await stateOf(view);
     const channel = await la.createChannel();
     if (!channel.ok) {
       await closeSession(sessionId, `no_channel:${channel.reason}`, now, { channelGone: true });
       return { action: 'none', reason: 'no_channel' };
     }
     channelId = channel.channelId;
-    await db('live_activity_sessions').where({ id: sessionId }).update({ channel_id: channelId, updated_at: now });
-
-    const state = await stateOf(view);
+    // Revalidate live customer + device ownership under row lock immediately before pushing.
+    const verified = await attachChannelAndVerifyDevices(sessionId, stop.customerId, channelId, now);
+    if (!verified.ok) {
+      const removed = await la.deleteChannel({ channelId }).catch(() => ({ ok: false }));
+      await closeSession(sessionId, verified.reason, now, { channelGone: Boolean(removed?.ok), channelId }).catch(() => {});
+      return { action: 'none', reason: verified.reason };
+    }
+    const devices = verified.devices;
     const payload = la.buildPayload({
       event: 'start',
       now,
@@ -345,35 +516,22 @@ async function startCard(stop, view, now) {
     pushed = true;
     const results = await Promise.all(devices.map((device) => la.start({ startToken: device.live_activity_start_token, payload, expiresAt })));
     await clearDeadTokens(devices, results);
-    // Apple's answer for each phone. Accepting a start is not proof the card showed, so a first test reads this.
-    const answers = results.map((r, i) => ({ device: devices[i].id, ok: Boolean(r.ok), reason: r.reason || null }));
+    const answers = results.map((r, i) => ({
+      device: devices[i].id,
+      ok: Boolean(r.ok),
+      ...(r.uncertain ? { uncertain: true } : {}),
+      reason: r.reason || null,
+    }));
     await db('live_activity_sessions').where({ id: sessionId }).update({ start_results: JSON.stringify(answers), updated_at: now });
     const started = results.filter((r) => r.ok).length;
-    // A start with no answer (a timeout, a dropped connection) may still have put a card on the phone.
     const unsure = results.filter((r) => !r.ok && r.uncertain).length;
     if (!started && !unsure) {
-      // Apple refused every start, so no card exists and nobody listens on the channel.
       const removed = await la.deleteChannel({ channelId });
       await closeSession(sessionId, `no_device_started:${results[0].reason || 'unknown'}`, now, { channelGone: removed.ok });
       return { action: 'none', reason: 'no_device_started' };
     }
-    // With any start accepted or unsure, the row stays live and keeps its channel, so a card that did reach
-    // a phone still gets its updates and its end. Recorded only while the row is still this start's own
-    // (seq 0, not started): a sweep that took a stalled start over has already moved the card on, and its
-    // record must stand.
-    await db('live_activity_sessions').where({ id: sessionId, seq: 0 }).whereNull('started_at').update({
-      phase: state.phase,
-      phase_since: view.since,
-      state: JSON.stringify(state),
-      sent_sig: signature(state, members),
-      push_ts: epochSeconds(now),
-      devices_started: started,
-      started_at: now,
-      last_sent_at: now,
-      updated_at: now,
-    });
-    logger.info(`[visit-live-activity] card ${sessionId} started (${state.phase}) on ${started} of ${devices.length} iPhone(s)${unsure ? `, ${unsure} with no answer` : ''}`);
-    return { action: 'started', devices: started, ...(unsure ? { unsure } : {}) };
+    const startedDevices = devices.filter((_, i) => results[i]?.ok || results[i]?.uncertain);
+    return recordStartedOrCompensate(sessionId, channelId, state, view, members, started, unsure, startedDevices, verified.liveIds, devices.length, now, la);
   } catch (err) {
     // Before any start push: nothing is on a phone, so close the row. After one: a card may exist, so the
     // row stays open and the sweep takes it over after the grace time and ends it with the visit.
@@ -404,12 +562,13 @@ function lastStateOf(session) {
 // A row that must wait, or that is closed without a word to Apple. Null = the card can be advanced.
 async function settleUnusable(session, now) {
   const age = now.getTime() - new Date(session.created_at).getTime();
-  // A start is in progress in another process.
-  if (!session.started_at && age < STARTING_GRACE_MS) return { action: 'none', reason: 'starting' };
+  // A start is in progress in another process (unless a pending dismissal already took precedence).
+  if (!session.started_at && !session.end_reason && age < STARTING_GRACE_MS) return { action: 'none', reason: 'starting' };
   // A start that died before it got a channel: no phone ever heard of this card.
   if (!session.channel_id) {
-    await closeSession(session.id, 'start_abandoned', now, { channelGone: true });
-    return { action: 'ended', reason: 'start_abandoned' };
+    const reason = session.end_reason || 'start_abandoned';
+    await closeSession(session.id, reason, now, { channelGone: true });
+    return { action: 'ended', reason };
   }
   if (age > MAX_CARD_AGE_MS) {
     await closeSession(session.id, 'too_old', now);
@@ -423,16 +582,21 @@ async function settleUnusable(session, now) {
  * turn first.
  */
 async function sendInOrder(session, { target, state, sig, members }, now) {
+  const ending = target.kind === 'end';
   // The next place in the order: one conditional UPDATE gives this sender the seq and an Apple timestamp
   // strictly later than every earlier one, so a slower, older update can never win on the phone.
-  const turn = await db('live_activity_sessions')
-    .where({ id: session.id, seq: session.seq })
-    .whereNull('ended_at')
-    .update({ seq: session.seq + 1, push_ts: db.raw('GREATEST(push_ts + 1, ?)', [epochSeconds(now)]), updated_at: now })
+  // Match expected end_reason (NULL for ordinary updates/completions, exact value for pending privacy
+  // dismissals) so a stale update or 15-minute completion can never overwrite a pending dismissal.
+  const applyReasonFence = (query) => (session.end_reason
+    ? query.where({ end_reason: session.end_reason })
+    : query.whereNull('end_reason'));
+  const turn = await applyReasonFence(
+    db('live_activity_sessions').where({ id: session.id, seq: session.seq }).whereNull('ended_at'),
+  )
+    .update({ seq: session.seq + 1, push_ts: db.raw('GREATEST(COALESCE(push_ts, 0) + 1, ?)', [epochSeconds(now)]), updated_at: now })
     .returning('push_ts');
   if (!turn.length) return null;
 
-  const ending = target.kind === 'end';
   const la = require('./apns-live-activity');
   const sent = await la.broadcast({
     channelId: session.channel_id,
@@ -456,8 +620,8 @@ async function sendInOrder(session, { target, state, sig, members }, now) {
     // age limit closes it.
     return { action: 'failed', reason: sent.reason };
   }
-  // Recorded only by the sender that still holds the newest place: a later sender records its own.
-  await db('live_activity_sessions').where({ id: session.id, seq: session.seq + 1 }).update({
+  // Recorded only by the sender that still holds the newest place and matching end_reason fence.
+  await applyReasonFence(db('live_activity_sessions').where({ id: session.id, seq: session.seq + 1 })).update({
     phase: state.phase,
     phase_since: target.since || session.phase_since || null,
     state: JSON.stringify(state),
@@ -472,6 +636,34 @@ async function sendInOrder(session, { target, state, sig, members }, now) {
   return { action: ending ? 'ended' : 'updated', reason: ending ? target.reason : state.phase };
 }
 
+function sendPendingEnd(session, now) {
+  const reason = session.end_reason || 'ended';
+  const target = { kind: 'end', reason, dismissAt: now };
+  return sendInOrder(session, { target, state: lastStateOf(session), sig: `end|${reason}`, members: session.member_ids || [] }, now);
+}
+
+async function dismissPendingSessions(sessionIds, { now = new Date() } = {}) {
+  const ids = [...new Set((sessionIds || []).filter(Boolean))];
+  if (!ids.length) return { ended: 0, deferred: 0 };
+  // Never stamp ended_at without contacting Apple: a temporarily unconfigured process leaves
+  // channel-backed rows pending so a configured sweep retries until Apple accepts or MAX_CARD_AGE_MS.
+  if (!require('./apns').status().configured) return { ended: 0, deferred: ids.length };
+  let ended = 0;
+  let deferred = 0;
+  for (const id of ids) {
+    const session = await db('live_activity_sessions')
+      .where({ id })
+      .whereNull('ended_at')
+      .whereNotNull('end_reason')
+      .first();
+    if (!session || !session.channel_id) continue;
+    const outcome = await sendPendingEnd(session, now);
+    if (outcome?.action === 'ended') ended += 1;
+    else deferred += 1;
+  }
+  return { ended, deferred };
+}
+
 /**
  * One pass over a live card: make it agree with the visit. Returns what happened, or null when another
  * sender took the turn first (the caller reads again).
@@ -479,6 +671,7 @@ async function sendInOrder(session, { target, state, sig, members }, now) {
 async function advanceCard(session, visits, now) {
   const unusable = await settleUnusable(session, now);
   if (unusable) return unusable;
+  if (session.end_reason) return sendPendingEnd(session, now);
 
   const view = viewOf(visits, session.member_ids);
   const target = targetOf(view, session, now, { live: gateLive(), allowed: customerAllowed(session.customer_id) });
@@ -616,6 +809,8 @@ module.exports = {
   poke,
   syncVisit,
   sweep,
+  markSessionsForDismissal,
+  dismissPendingSessions,
   // exported for unit tests
   stopOf,
   viewOf,

@@ -28,10 +28,45 @@ router.get('/status', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function preservedAndroidChannels(prevSub, knownAndroidChannels) {
+  if (!prevSub) return [];
+  try {
+    const parsed = typeof prevSub.subscription_data === 'string'
+      ? JSON.parse(prevSub.subscription_data)
+      : prevSub.subscription_data;
+    if (!Array.isArray(parsed?.disabledChannels)) return [];
+    return [...new Set(parsed.disabledChannels.filter((id) => typeof id === 'string' && knownAndroidChannels.has(id)))];
+  } catch {
+    return [];
+  }
+}
+
+async function markReassignedLiveActivities(trx, prevSub, sameAccount, newContactKey, now) {
+  if (!prevSub || prevSub.platform !== 'ios') return [];
+  const switchedAccount = !sameAccount;
+  const becameContact = prevSub.contact_phone_key == null && newContactKey != null;
+  if (!switchedAccount && !becameContact) return [];
+  // Scope strictly to cards targeting this reassigned iPhone whose start is pending, accepted, or
+  // uncertain (a phone that definitively rejected APNs start never holds a card on this channel).
+  const pendingMatch = JSON.stringify([{ device: prevSub.id, ok: null }]);
+  const acceptedMatch = JSON.stringify([{ device: prevSub.id, ok: true }]);
+  const uncertainMatch = JSON.stringify([{ device: prevSub.id, uncertain: true }]);
+  return require('../services/visit-live-activity').markSessionsForDismissal(
+    trx,
+    (q) => q.where(function activeRecipientScope() {
+      this.whereRaw('start_results @> ?::jsonb', [pendingMatch])
+        .orWhereRaw('start_results @> ?::jsonb', [acceptedMatch])
+        .orWhereRaw('start_results @> ?::jsonb', [uncertainMatch]);
+    }),
+    'device_reassigned',
+    now,
+  );
+}
+
 router.post('/native-subscribe', async (req, res, next) => {
   try {
     const { platform, token, deviceInfo, disabledChannels: rawDisabledChannels } = req.body || {};
-    if (platform !== 'ios' && platform !== 'android') return res.status(400).json({ error: 'unsupported platform' });
+    if (!['ios', 'android'].includes(platform)) return res.status(400).json({ error: 'unsupported platform' });
     if (!token || typeof token !== 'string') return res.status(400).json({ error: 'device token required' });
 
     // On Android, record any Waves notification channels the user explicitly
@@ -64,33 +99,29 @@ router.post('/native-subscribe', async (req, res, next) => {
       contact_phone_key: req.contactSession ? req.contactSession.phoneKey : null,
     };
 
-    // Serialize against DELETE /api/auth/account by locking the customer row
-    // and re-checking deleted_at inside the same transaction. Otherwise an
-    // in-flight registration that authenticated right before deletion could
-    // commit active=true after deletion deactivated push_subscriptions.
-    const saved = await db.transaction(async (trx) => {
+    // Serialize against DELETE /api/auth/account and visit-live-activity startCard using the
+    // canonical lock order: customers -> push_subscriptions -> live_activity_sessions.
+    const txResult = await db.transaction(async (trx) => {
       const customer = await trx('customers')
         .where({ id: req.customerId })
         .forUpdate()
-        .first('id', 'deleted_at');
+        .first('id', 'deleted_at', 'account_id');
       if (!customer || customer.deleted_at) return null;
 
-      let effectiveDisabledChannels = reportedDisabledChannels;
-      if (platform === 'android' && !hasChannelSnapshot) {
-        try {
-          const existing = await trx('push_subscriptions')
-            .where({ device_token: token })
-            .first('subscription_data');
-          const parsed = typeof existing?.subscription_data === 'string'
-            ? JSON.parse(existing.subscription_data)
-            : existing?.subscription_data;
-          if (Array.isArray(parsed?.disabledChannels)) {
-            effectiveDisabledChannels = [...new Set(
-              parsed.disabledChannels.filter((id) => typeof id === 'string' && knownAndroidChannels.has(id)),
-            )];
-          }
-        } catch { /* best-effort preserve */ }
-      }
+      const prevSub = await trx('push_subscriptions')
+        .where({ device_token: token })
+        .forUpdate()
+        .first('id', 'customer_id', 'contact_phone_key', 'platform', 'subscription_data');
+      const prevCustomer = prevSub && String(prevSub.customer_id) !== String(customer.id)
+        ? await trx('customers').where({ id: prevSub.customer_id }).first('id', 'account_id')
+        : customer;
+      const sameAccount = !prevSub
+        || String(prevSub.customer_id) === String(customer.id)
+        || Boolean(customer.account_id && prevCustomer?.account_id && String(customer.account_id) === String(prevCustomer.account_id));
+
+      const effectiveDisabledChannels = (platform === 'android' && !hasChannelSnapshot)
+        ? preservedAndroidChannels(prevSub, knownAndroidChannels)
+        : reportedDisabledChannels;
 
       const row = {
         ...baseRow,
@@ -105,6 +136,12 @@ router.post('/native-subscribe', async (req, res, next) => {
 
       // Upsert by device_token so re-launch re-registration (or a device changing
       // hands) is idempotent and re-points the token at the current customer.
+      // Clear ActivityKit Live Activity columns atomically whenever customer_id OR
+      // contact_phone_key changes (account switch or holder -> contact takeover).
+      const clearLiveActivityOnActorChange = (col) => {
+        const sql = `CASE WHEN push_subscriptions.customer_id IS DISTINCT FROM EXCLUDED.customer_id OR push_subscriptions.contact_phone_key IS DISTINCT FROM EXCLUDED.contact_phone_key THEN NULL ELSE push_subscriptions.${col} END`;
+        return typeof trx.raw === 'function' ? trx.raw(sql) : db.raw(sql);
+      };
       const [inserted] = await trx('push_subscriptions')
         .insert(row)
         .onConflict('device_token')
@@ -118,20 +155,27 @@ router.post('/native-subscribe', async (req, res, next) => {
           subscription_data: row.subscription_data,
           device_info: row.device_info,
           contact_phone_key: row.contact_phone_key,
+          live_activity_start_token: clearLiveActivityOnActorChange('live_activity_start_token'),
+          live_activity_os_major: clearLiveActivityOnActorChange('live_activity_os_major'),
+          live_activity_token_at: clearLiveActivityOnActorChange('live_activity_token_at'),
           active: true,
           // Heartbeat: registration re-fires on every app launch, so bumping
           // updated_at here makes it a "customer recently opened the app"
           // signal — push-channel-routing requires a FRESH heartbeat before a
           // push may replace an SMS (provider acceptance alone cannot prove
           // the OS will display the alert).
-          updated_at: (trx.fn || db.fn).now(),
+          updated_at: trx.fn.now(),
         })
         .returning('id');
-      return inserted;
+      const pendingDismissIds = await markReassignedLiveActivities(trx, prevSub, sameAccount, row.contact_phone_key, new Date());
+      return { saved: inserted, pendingDismissIds };
     });
 
-    if (!saved) return res.status(401).json({ error: 'Account deleted' });
-    res.json({ ok: true, id: saved?.id || saved });
+    if (!txResult) return res.status(401).json({ error: 'Account deleted' });
+    await require('../services/visit-live-activity')
+      .dismissPendingSessions(txResult.pendingDismissIds)
+      .catch((err) => require('../services/logger').warn(`[push] reassigned live-activity dismiss failed: ${err.message}`));
+    res.json({ ok: true, id: txResult.saved?.id || txResult.saved });
   } catch (err) { next(err); }
 });
 

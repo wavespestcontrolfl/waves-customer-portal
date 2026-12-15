@@ -113,7 +113,13 @@ function builder(table) {
   b.forUpdate = () => b;
   b.first = async () => sorted()[0] || null;
   b.pluck = async (col) => sorted().map((r) => r[norm(col)]);
-  b.update = async (patch) => { const hit = rows(); hit.forEach((r) => Object.assign(r, patch)); return hit.length; };
+  b.update = (patch) => {
+    const hit = rows();
+    hit.forEach((r) => Object.assign(r, patch));
+    const p = Promise.resolve(hit.length);
+    p.returning = async () => hit;
+    return p;
+  };
   b.insert = (row) => {
     const list = (tables[table] ||= []);
     const inserted = { ...row };
@@ -126,7 +132,13 @@ function builder(table) {
 }
 function installDb() {
   db.mockImplementation((table) => builder(table));
-  db.transaction = async (fn) => fn((table) => builder(table));
+  db.raw = (sql, bindings) => ({ __raw: sql, bindings });
+  db.transaction = async (fn) => {
+    const trx = (table) => builder(table);
+    trx.raw = db.raw;
+    trx.fn = db.fn;
+    return fn(trx);
+  };
   db.schema = { hasTable: async () => false };
   db.fn = { now: () => new Date() };
 }

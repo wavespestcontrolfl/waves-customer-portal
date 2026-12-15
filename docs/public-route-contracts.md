@@ -8177,7 +8177,7 @@ contract is the uniform BODY: response timing is not equalized (the Twilio
 send runs only when the number matches an active customer), so a timing
 observer can still distinguish known numbers — do not widen the claim
 beyond the body, and do not add a second observable difference. `/me`, `/properties`, `/select-property`
-require the customer JWT.
+require the customer JWT. When `/select-property` rotates a supplied `refreshToken`, a concurrent race within the 10-second rotation grace window returns `409 REFRESH_TOKEN_ALREADY_ROTATED` (without revoking the token family, matching `/refresh`) and unexpected errors redact `req.body.refreshToken` before `next(err)`. `DELETE /account` marks active `live_activity_sessions` rows for dismissal inside the deletion transaction (retrying transient APNs broadcast failures through the repair sweep) and raises a durable admin alert when `deletedProfiles > 0`.
 Contact login on the same routes (`GATE_CONTACT_LOGIN`, dark; strict
 `=== 'true'`, read at call time — `contactLoginLive()`): when live, send-code
 and verify-code also serve an ON-LOCATION CONTACT — a number stored in a
