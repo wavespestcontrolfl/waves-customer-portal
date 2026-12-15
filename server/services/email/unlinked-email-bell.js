@@ -292,8 +292,7 @@ async function hasPriorPersonSentToSender(gmailThreadId, fromAddress, receivedAt
     .where('er.gmail_thread_id', gmailThreadId)
     .whereRaw(personSentFilter('er'))
     .where('er.received_at', '<', new Date(receivedAt))
-    .select('er.to_address', 'er.cc_address', 'er.bcc_address')
-    .limit(20);
+    .select('er.to_address', 'er.cc_address', 'er.bcc_address');
   return (rows || []).some((row) => [
     ...extractEmailAddresses(row.to_address || ''),
     ...extractEmailAddresses(row.cc_address || ''),
@@ -394,7 +393,7 @@ function isAwaitingInboxLabelRefresh(row, reason, nowMs) {
 function shouldDeferUnmatchedSettlement(row, reason, nowMs) {
   if (isAwaitingInboxLabelRefresh(row, reason, nowMs)) return true;
   if (reason !== 'no_rule_match' || !IN_THREAD_RING_CLASSES.has(row.classification)) return false;
-  return hasFreshTimestamp(row.received_at, THREAD_SETTLE_GRACE_MS, nowMs);
+  return hasFreshTimestamp(row.created_at || row.received_at, THREAD_SETTLE_GRACE_MS, nowMs);
 }
 
 async function sweepActionableRow(row, rescuedSet, now, nowMs) {
@@ -500,10 +499,17 @@ async function stageSpamRescuedCustomerEmail(full, { now = new Date() } = {}) {
 
 async function claimExistingSpamRow(gmailId, labelIds, lease, allowReclaim, nowMs) {
   let q = db('emails').where({ gmail_id: gmailId });
-  q = allowReclaim
-    ? q.whereNull('customer_bell_settled_at').whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - UNLINKED_BELL_LEASE_MS)])
-    : q.whereNull('customer_bell_claimed_at');
-  const rows = await q.update({
+  if (allowReclaim) {
+    // Retries never undo newer staff archive or Gmail label changes.
+    const rows = await q.where({ is_archived: false })
+      .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)")
+      .whereNull('customer_bell_settled_at')
+      .whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - UNLINKED_BELL_LEASE_MS)])
+      .update({ customer_bell_claimed_at: lease, updated_at: lease })
+      .returning('*');
+    return Array.isArray(rows) && rows.length ? rows[0] : null;
+  }
+  const rows = await q.whereNull('customer_bell_claimed_at').update({
     is_archived: false, label_ids: JSON.stringify(labelIds), customer_bell_claimed_at: lease,
     customer_bell_settled_at: null, updated_at: lease,
   }).returning('*');
