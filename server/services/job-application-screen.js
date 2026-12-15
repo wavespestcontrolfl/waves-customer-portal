@@ -23,12 +23,115 @@ const logger = require('./logger');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
 const { ANSWER_KEYS } = require('./job-applications');
+const { REVIEW_CITY_TO_LOCATION } = require('../config/locations');
+const { ZIP_TO_CITY, ZIP_CITY_ALIASES } = require('../utils/zip-to-city');
 
 // 3 = provider-enforced SCREEN_SCHEMA (was prompt-only JSON)
 // 4 = the essential-functions answer is sent under a name that says what "Yes" means
 // 5 = strip name, city and language from the ranking prompt and align recommendation with score bands
-const PROMPT_VERSION = 5;
+// 6 = deterministic license/driving score caps + SWFL triage badge + weight verifiable trade claims over prose length
+const PROMPT_VERSION = 6;
 const RECOMMENDATIONS = ['strong', 'possible', 'weak'];
+const NO_FL_LICENSE_CAP = 35;
+const DRIVING_ISSUES_CAP = 65;
+
+const EXTRA_SWFL_LOCALITIES = [
+  'bayshore gardens',
+  'south bradenton',
+  'west bradenton',
+  'east bradenton',
+  'whitfield',
+  'samoset',
+  'grove city',
+  'harbour heights',
+  'rotonda',
+  'englewood beach',
+  'palmer ranch',
+  'the meadows',
+  'meadows',
+  'south sarasota',
+  'sarasota springs',
+  'vamo',
+  'venice gardens',
+  'southgate ridge',
+];
+
+const LOCAL_SWFL_CITIES = new Set([
+  ...Object.keys(REVIEW_CITY_TO_LOCATION),
+  ...Object.values(ZIP_TO_CITY).map((city) => String(city).toLowerCase().trim()),
+  ...Object.values(ZIP_CITY_ALIASES).flat().map((city) => String(city).toLowerCase().trim()),
+  ...EXTRA_SWFL_LOCALITIES,
+]);
+
+function parseJsonField(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
+function normalizeCityKey(rawCity) {
+  const base = String(rawCity || '')
+    .toLowerCase()
+    .replace(/[.,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!base) return '';
+  return base
+    .replace(/\s+\d{5}(?:-\d{4})?$/, '')
+    .replace(/\s+(?:fl|florida)$/, '')
+    .trim();
+}
+
+function classifyDriversLicense(rawAnswer) {
+  const norm = String(rawAnswer || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return 'unknown';
+  if (norm === 'no' || norm === 'not yet' || norm === 'todavia no') return 'no';
+  if (norm === 'yes_issues' || norm.includes('some issues') || norm.includes('algunos problemas')) return 'issues';
+  return 'ok';
+}
+
+/**
+ * Deterministic triage signals computed from job-relevant structured fields
+ * (driver's license eligibility and service-area city). Never touches the web
+ * or protected traits; city still stays out of the LLM ranking prompt.
+ */
+function computeTriageSignals(app = {}) {
+  const answers = parseJsonField(app.answers);
+  const contact = parseJsonField(app.contact_snapshot);
+  const licenseRaw = answers.drivers_license !== undefined ? answers.drivers_license : app.drivers_license;
+  const licenseState = classifyDriversLicense(licenseRaw);
+
+  const flags = [];
+  let scoreCap = null;
+
+  if (licenseState === 'no') {
+    scoreCap = NO_FL_LICENSE_CAP;
+    flags.push({ code: 'no_fl_license', label: 'No FL license', severity: 'alert' });
+  } else if (licenseState === 'issues') {
+    scoreCap = DRIVING_ISSUES_CAP;
+    flags.push({ code: 'driving_issues', label: 'Driving issues disclosed', severity: 'warn' });
+  }
+
+  const cityDisplay = String(contact.city || '').replace(/\s+/g, ' ').trim();
+  const cityKey = normalizeCityKey(cityDisplay);
+  if (cityKey && !LOCAL_SWFL_CITIES.has(cityKey)) {
+    flags.push({ code: 'outside_swfl', label: `Outside SWFL (${cityDisplay.slice(0, 40)})`, severity: 'warn' });
+  }
+
+  return { scoreCap, flags };
+}
 
 const SCREEN_SYSTEM_PROMPT = `You are screening job applications for Waves Pest Control, a pest control and lawn care company in Southwest Florida.
 
@@ -38,6 +141,8 @@ Score the application against this rubric (100 points total):
 - Judgment and communication quality (especially the gate-code scenario answer): 30
 - Comfort with daily phone-app workflows: 10
 - Motivation specific to this trade/company: 10
+
+Weight verifiable trade specifics (named employers, years on route, Florida 482/FDACS or fertilizer certifications, specific equipment or route software, concrete safety steps) over polished or lengthy prose.
 
 The line "can_perform_essential_functions" is the applicant's answer to this question: "This role requires lifting about 50 lb and working on ladders, in attics, and in crawl spaces. Can you perform these essential functions, with or without reasonable accommodation?" A "Yes" means the applicant can do the work; it does not report a limitation. Never infer, mention or flag a disability, a physical limitation or a need for accommodation, and never suggest asking about one. If the answer is "No", "flags" may say that the applicant answered No to the essential-functions question, with no guess about why.
 
@@ -104,18 +209,21 @@ function recommendationForScore(score) {
   return 'weak';
 }
 
-function mapScreen(parsed) {
-  const score = Number.isInteger(parsed.score) && parsed.score >= 0 && parsed.score <= 100
+function mapScreen(parsed, app = null) {
+  const rawScore = Number.isInteger(parsed.score) && parsed.score >= 0 && parsed.score <= 100
     ? parsed.score
     : null;
   const rawRecommendation = RECOMMENDATIONS.includes(parsed.recommendation)
     ? parsed.recommendation
     : null;
-  if (score === null || rawRecommendation === null) return null;
+  if (rawScore === null || rawRecommendation === null) return null;
   const strings = (v) => (Array.isArray(v) ? v.filter((s) => typeof s === 'string').slice(0, 3) : []);
+  const { scoreCap } = app ? computeTriageSignals(app) : { scoreCap: null };
+  const score = scoreCap !== null && rawScore > scoreCap ? scoreCap : rawScore;
   return {
     score,
     recommendation: recommendationForScore(score),
+    ...(score < rawScore ? { raw_score: rawScore, score_cap: scoreCap } : {}),
     strengths: strings(parsed.strengths),
     flags: strings(parsed.flags),
     summary: typeof parsed.summary === 'string' ? parsed.summary.slice(0, 400) : '',
@@ -138,10 +246,10 @@ async function runScreen(app) {
       jsonSchema: SCREEN_SCHEMA,
       maxTokens: 500,
     },
-    { validate: (result) => (result.json && mapScreen(result.json) ? null : 'unmappable_screen') },
+    { validate: (result) => (result.json && mapScreen(result.json, app) ? null : 'unmappable_screen') },
   );
   if (!r.ok || !r.json) return null;
-  const mapped = mapScreen(r.json);
+  const mapped = mapScreen(r.json, app);
   return mapped ? { ...mapped, model: r.model, prompt_version: PROMPT_VERSION } : null;
 }
 
@@ -187,5 +295,17 @@ async function screenJobApplication(applicationId, database, { bypassCap = false
 
 module.exports = {
   screenJobApplication,
-  __private: { SCREEN_SYSTEM_PROMPT, buildUserMessage, stripDelimiters, mapScreen, runScreen },
+  computeTriageSignals,
+  PROMPT_VERSION,
+  NO_FL_LICENSE_CAP,
+  DRIVING_ISSUES_CAP,
+  __private: {
+    SCREEN_SYSTEM_PROMPT,
+    buildUserMessage,
+    stripDelimiters,
+    mapScreen,
+    runScreen,
+    normalizeCityKey,
+    classifyDriversLicense,
+  },
 };

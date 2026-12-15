@@ -616,3 +616,46 @@ describe('inviteDelivered', () => {
     }
   });
 });
+
+describe('RecruitingPage — triage flags and untouched banner', () => {
+  it('renders untouched >3d banner, triage badges, and capped score note', async () => {
+    const detail = detailFixture({
+      contact_snapshot: { name: 'Alex Sample', phone: '9415550199', email: 'alex@example.com', city: 'Miami' },
+      ai_score: 65,
+      ai_recommendation: 'possible',
+      ai_screen: { score: 65, raw_score: 88, score_cap: 65, recommendation: 'possible', summary: 'Experienced tech.' },
+      triage_flags: [
+        { code: 'driving_issues', label: 'Driving issues disclosed', severity: 'warn' },
+        { code: 'outside_swfl', label: 'Outside SWFL (Miami)', severity: 'warn' },
+      ],
+    });
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      if (url.includes('/admin/careers?status=')) {
+        return Promise.resolve(apiResponse({
+          applications: [{
+            id: 'app-1',
+            role: 'technician',
+            status: 'new',
+            contact_snapshot: detail.contact_snapshot,
+            ai_score: 65,
+            ai_recommendation: 'possible',
+            triage_flags: detail.triage_flags,
+            created_at: '2026-11-30T12:00:00Z',
+          }],
+          counts: { new: 1 },
+          untouched_over_3d: 4,
+        }));
+      }
+      if (url.endsWith('/admin/careers/app-1')) return Promise.resolve(apiResponse({ application: detail }));
+      return Promise.resolve(apiResponse({}));
+    }));
+
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    expect(await screen.findByText('4 new applications untouched over 3 days')).toBeInTheDocument();
+    expect(screen.getByText('Driving issues disclosed')).toBeInTheDocument();
+    expect(screen.getByText('Outside SWFL (Miami)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Alex Sample'));
+    expect(await screen.findByText('Capped from 88')).toBeInTheDocument();
+  });
+});

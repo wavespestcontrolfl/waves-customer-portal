@@ -10654,7 +10654,9 @@ screen bounded by the shared daily cap (`JOB_SCREEN_CAP`, 200/day default,
 leaving applications saved unscored when exceeded) that is assist-only
 (it never changes status or any applicant-facing outcome — every decision
 is the owner's, which also keeps us clear of automated-employment-decision
-law), an owner bell/push, and — as of the recruiting-comms lane,
+law; `PROMPT_VERSION 6` applies deterministic driver's-license score caps
+`no_fl_license` <= 35 / `driving_issues` <= 65 and admin-only triage flags
+without altering the public `200 {success:true}` contract), an owner bell/push, and — as of the recruiting-comms lane,
 `GATE_RECRUITING_COMMS` — the applicant's own submit confirmation: an
 email whenever one is on file, plus SMS only when `sms_consent` was
 checked on the form. While that gate is dark the confirmation is skipped
@@ -11402,6 +11404,3 @@ Offer-vs-commit arrival-grace parity & 409 anti-loop refresh (2026-12-14, `serve
 
 Paper check deposit reconciliation & dark receipt gate (`GATE_CHECK_DEPOSIT_RECEIPTS`, owner 2026-12-15 `"do your picks"`, `server/config/feature-gates.js`, `server/services/check-deposit-reconciler.js`, `server/services/accounting/posting-rules.js`, `server/services/accounting/sync-bridge.js`, `server/services/plaid-sync.js`, `server/services/scheduler.js`):
 - `GATE_CHECK_DEPOSIT_RECEIPTS` (`checkDepositReceiptsMode()` in `server/config/feature-gates.js`, modes `off | shadow | true`, ships DARK by default, est. ~$0.07-$0.13/mo Twilio SMS once enabled): governs only whether the hourly Plaid bank-feed check-deposit reconciler enqueues paid self-pay invoice receipts via `receipt-delivery-queue` when a recorded check matches a posted Capital One Mobile Deposit (`off` and `shadow` enqueue zero customer receipts). No public routes added or modified.
-
-Customer 360 optional desktop Property Outlines viewer & tracer (owner 2026-12-15 `"PACK, MAKE THEM ALL OPTIONAL FOR NOW"`, `server/services/customer-property-outlines.js`, `server/routes/admin-dispatch.js`, `client/src/components/admin/Customer360OutlinesSection.jsx`, `client/src/components/admin/Customer360ProfileV2.jsx`):
-- `GET /api/admin/dispatch/customers/:customerId/property-outlines` (admin-only `requireAdmin`): returns `{ enabled, customerName, address, lat, lng, items }` summarizing hand-saved Pest, Lawn, and Mosquito outlines (with presigned S3 snapshot previews) and the best target visit per family (upcoming visit preferred, else latest completed) so desktop admins can open `TechTreatmentZoneModal` (`openVisitOnly=false`) to outline a property once without DB migrations. No public routes added or modified.
