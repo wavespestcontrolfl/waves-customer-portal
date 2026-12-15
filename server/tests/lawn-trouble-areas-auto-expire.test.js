@@ -2,7 +2,7 @@
 
 const { autoExpireCleanAreas, recordStore } = require('../services/lawn-trouble-areas');
 
-function makeFakeTrx({ activeAreas = [], priorLawnDates = [] }) {
+function makeFakeTrx({ activeAreas = [], priorLawnDates = [], priorSpotRows = [] }) {
   const updates = [];
   const whereCalls = [];
   const trx = (table) => {
@@ -33,13 +33,25 @@ function makeFakeTrx({ activeAreas = [], priorLawnDates = [] }) {
         where(...args) { whereCalls.push(args); return q; },
         whereRaw() { return q; },
         select() {
-          return Promise.resolve(priorLawnDates.map((d) => (
+          return Promise.resolve(priorLawnDates.map((d, i) => (
             typeof d === 'string'
-              ? { service_date: d, service_type: 'Every 6 Weeks Lawn Care Service', is_callback: false }
-              : d
+              ? { id: `prior-${i}`, service_date: d, service_type: 'Every 6 Weeks Lawn Care Service', is_callback: false }
+              : { id: `prior-${i}`, ...d }
           )));
         },
       };
+      return q;
+    }
+    if (table === 'service_products') {
+      const q = {
+        whereIn() { return q; },
+        where() { return q; },
+        select() { return Promise.resolve(priorSpotRows); },
+      };
+      return q;
+    }
+    if (table === 'customer_properties') {
+      const q = { where() { return q; }, select() { return Promise.resolve([]); } };
       return q;
     }
     throw new Error(`Unexpected table ${table}`);
@@ -232,5 +244,20 @@ describe('lawn-trouble-areas autoExpireCleanAreas', () => {
     const placeholders = priorQuery.sql.match(/\$\d+/g) || [];
     expect(placeholders).toHaveLength(priorQuery.bindings.length);
     expect(priorQuery.sql).not.toMatch(/SIMILAR TO/i);
+  });
+
+  test('historical spot treatment resets the clean-visit streak rather than only skipping that date', async () => {
+    const { trx, updates } = makeFakeTrx({
+      activeAreas: [{ id: 'a1', place: 'front', type: 'fungus', first_seen_on: '2026-09-11', last_seen_on: '2026-09-11', last_treated_on: '2026-09-11' }],
+      priorLawnDates: [
+        { id: 'rec-oct', service_date: '2026-10-15', service_type: 'Every 6 Weeks Lawn Care Service', is_callback: false },
+        { id: 'rec-nov', service_date: '2026-11-15', service_type: 'Every 6 Weeks Lawn Care Service', is_callback: false },
+      ],
+      priorSpotRows: [
+        { service_record_id: 'rec-nov', treated_place: 'front', treated_places: ['front'] },
+      ],
+    });
+    expect(await autoExpireCleanAreas(trx, { svc: regularSvc, record, propertyId: propId, treatedRows: [] })).toBe(0);
+    expect(updates).toEqual([]);
   });
 });

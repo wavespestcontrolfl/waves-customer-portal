@@ -377,12 +377,18 @@ function isRegularLawnVisit(svc) {
   return !/\b(re-?service|callback)\b/i.test(String(svc.service_type || ''));
 }
 
-function cleanDaysForPlace(priorVisits, spotsByRecord, place) {
+function cleanDaysForPlace(priorVisits, spotsByRecord, place, anchorDay, visitDay) {
+  let effectiveAnchor = anchorDay;
+  for (const visit of priorVisits) {
+    if (!visit.day || visit.day <= anchorDay || visit.day >= visitDay) continue;
+    const spots = spotsByRecord.get(String(visit.id));
+    if (spots && (spots.hasUnplaced || spots.places.has(place)) && visit.day > effectiveAnchor) {
+      effectiveAnchor = visit.day;
+    }
+  }
   const days = new Set();
   for (const visit of priorVisits) {
-    const spots = spotsByRecord.get(String(visit.id));
-    const touched = spots && (spots.hasUnplaced || spots.places.has(place));
-    if (!touched && visit.day) days.add(visit.day);
+    if (visit.day && visit.day > effectiveAnchor && visit.day < visitDay) days.add(visit.day);
   }
   return [...days];
 }
@@ -392,8 +398,7 @@ function expiredAreaIds(candidates, priorVisits, spotsByRecord, visitDay) {
   for (const area of candidates) {
     const anchorDay = dayOf(area.last_treated_on) || dayOf(area.last_seen_on) || dayOf(area.first_seen_on);
     if (!anchorDay || anchorDay >= visitDay) continue;
-    const cleanDays = cleanDaysForPlace(priorVisits, spotsByRecord, area.place);
-    const cleanVisitsAfter = cleanDays.filter((d) => d > anchorDay && d < visitDay).length + 1;
+    const cleanVisitsAfter = cleanDaysForPlace(priorVisits, spotsByRecord, area.place, anchorDay, visitDay).length + 1;
     if (cleanVisitsAfter >= CLEAN_VISITS_TO_AUTO_EXPIRE) ids.push(area.id);
   }
   return ids;
