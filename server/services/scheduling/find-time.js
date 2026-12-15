@@ -26,7 +26,10 @@ const { arrivalWindowRoutingEnabled, loadArrivalRouteContext, enumerateArrivalPl
 const { SHIFT, capacityEnabled, placementFitsShift, customerMaxDetourMinutes, selfServeArrivalGraceMinutes } = require('./policy');
 const { zoneRouteDaysLive, schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { readZoneRouteDays } = require('./zone-route-days');
-const { serviceFamilyPreference, serviceFamilyTieBreak, combineServiceTypes } = require('../auto-dispatch/service-category');
+const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
+const {
+  STAFF_FAMILY_TIE, staffFamilyServiceTypeFor, arrivalSlotFamilyTie, capacityStaffTieField, gapFamilyTie, requestedServiceEntries,
+} = require('./family-tie-break');
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
 const { ensureCatalogLoaded, expectedMinutesSync } = require('./expected-service-minutes');
@@ -173,89 +176,6 @@ async function preloadBandLegs(travel, routes) {
 
 // A fit whose every leg came back from Google (with or without traffic).
 const GOOGLE_SOURCES = new Set(['google_traffic', 'google_road']);
-// Bounded staff same-family tie-break carried separately from capacity mode's
-// legacy service_family_score so mixed moving units stay neutral in staff hints.
-const STAFF_FAMILY_TIE = Symbol('staffFamilyTie');
-
-function nonSelfMemberServices(target) {
-  const members = Array.isArray(target?.memberServices) ? target.memberServices : [];
-  if (!members.length) return [];
-  const selfId = target?.id != null ? String(target.id) : null;
-  return members.filter((m) => !selfId || m?.id == null || String(m.id) !== selfId);
-}
-
-function pendingServiceTypes(opts) {
-  if (!Array.isArray(opts?.serviceTypes)) return [];
-  return opts.serviceTypes.filter((t) => typeof t === 'string' && t.trim());
-}
-
-function storedTargetServices(target) {
-  if (Array.isArray(target?.memberServices) && target.memberServices.length) return target.memberServices;
-  return target?.service_type ? [target.service_type] : [];
-}
-
-function arrivalTargetType(context, opts) {
-  if (opts?.customerFacing === true || opts?.noCustomerReads === true) return null;
-  const addons = Array.isArray(opts?.serviceAddons) ? opts.serviceAddons : [];
-  const pending = pendingServiceTypes(opts);
-  const items = pending.length
-    ? [...nonSelfMemberServices(context?.target), ...pending, ...addons]
-    : [...storedTargetServices(context?.target), ...addons];
-  return combineServiceTypes(items) || (opts ? staffFamilyServiceTypeFor(opts, false) : null);
-}
-
-function arrivalNeighbors(rows, fit, targetId) {
-  const order = Array.isArray(fit?.routeOrder) ? fit.routeOrder : [];
-  const index = order.indexOf(targetId);
-  if (index < 0) return { before: null, after: null };
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  return {
-    before: index > 0 ? byId.get(order[index - 1]) : null,
-    after: byId.get(order[index + 1]) || null,
-  };
-}
-
-function arrivalExcludeIds(target) {
-  const memberIds = Array.isArray(target?.memberIds) ? target.memberIds : [];
-  return [target?.id, ...memberIds];
-}
-
-function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
-  const targetType = arrivalTargetType(context, opts);
-  if (!targetType || !Array.isArray(context?.rows)) return 0;
-  const neighbors = arrivalNeighbors(context.rows, fit, context.target?.id);
-  return serviceFamilyTieBreak(
-    context.rows.filter((row) => row.technician_id === techId),
-    targetType,
-    { ...neighbors, excludeIds: arrivalExcludeIds(context.target) },
-  );
-}
-
-// Staff-only bounded same-service-family target (skip customer self-serve
-// pickers so a <=3 min tie-break never jumps a slot 6 days ahead of tomorrow).
-function staffFamilyServiceTypeFor(opts, wantsPackedEnds) {
-  if (wantsPackedEnds || opts.customerFacing === true || opts.noCustomerReads === true) return null;
-  const named = combineServiceTypes([
-    opts.serviceIdentity?.serviceType,
-    opts.serviceType,
-    ...(Array.isArray(opts.serviceTypes) ? opts.serviceTypes : []),
-    ...(Array.isArray(opts.serviceAddons) ? opts.serviceAddons : []),
-  ]);
-  if (named) return named;
-  return combineServiceTypes([
-    opts.serviceKey,
-    ...(Array.isArray(opts.serviceKeys) ? opts.serviceKeys : []),
-  ]);
-}
-
-function gapFamilyTie(dayStops, targetServiceType, before, after) {
-  if (!targetServiceType) return 0;
-  return serviceFamilyTieBreak(dayStops, targetServiceType, { before, after });
-}
-
-function capacityStaffTieField(context, techId, fit, opts) {
-  return { [STAFF_FAMILY_TIE]: arrivalSlotFamilyTie(context, techId, fit, opts) };
-}
 
 function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin, opts }) {
   const daysOut = Math.max(0, (new Date(`${date}T12:00:00Z`) - new Date(`${dateFrom}T12:00:00Z`)) / 86400000);
@@ -307,22 +227,6 @@ const shiftEndOf = (shift) => (shift ? { shiftEndMin: shift.endMin } : {});
 function recordDateRejection(rejectionsByDate, date, reason) {
   if (!rejectionsByDate[date]) rejectionsByDate[date] = {};
   rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + 1;
-}
-
-function requestedServiceEntries(opts) {
-  if (Array.isArray(opts.serviceTypes) && opts.serviceTypes.length) {
-    const keys = Array.isArray(opts.serviceKeys) ? opts.serviceKeys : [];
-    const fallbackKey = !keys.some(Boolean) && opts.serviceTypes.length === 1 && opts.serviceKey ? opts.serviceKey : '';
-    return opts.serviceTypes.reduce((acc, rawType, idx) => {
-      const service_type = typeof rawType === 'string' ? rawType.trim() : '';
-      if (!service_type) return acc;
-      const key = typeof keys[idx] === 'string' ? keys[idx].trim() : fallbackKey;
-      acc.push({ service_type, ...(key ? { service_key: key } : {}) });
-      return acc;
-    }, []);
-  }
-  const single = opts.serviceType || opts.serviceKey || '';
-  return single ? [{ service_type: single, ...(opts.serviceKey ? { service_key: opts.serviceKey } : {}) }] : [];
 }
 
 async function resolveCapacityRequestedServices(opts) {
