@@ -2231,7 +2231,7 @@ const StripeService = {
           status: 'failed',
           description: requiresAction ? `${description} — REQUIRES AUTH` : `${description} — FAILED`,
           failure_reason: err.message,
-          metadata: JSON.stringify({
+          metadata: JSON.stringify(require('./stripe-decline-metadata').attachStripeDeclineMetadata({
             error: err.message,
             code: authCode || null,
             error_type: errType,
@@ -2244,7 +2244,7 @@ const StripeService = {
             // charge to the original obligation month (a rung's own row
             // gets payment_date of the rung day, not the month owed).
             ...(metadata.billed_month ? { billed_month: metadata.billed_month } : {}),
-          }),
+          }, err, card)),
         }).returning('*');
         return row;
         });
@@ -3518,7 +3518,7 @@ const StripeService = {
             status: 'failed',
             description: `Invoice ${invoice.invoice_number} — card on file (FAILED)`,
             failure_reason: err.message,
-            metadata: JSON.stringify({
+            metadata: JSON.stringify(require('./stripe-decline-metadata').attachStripeDeclineMetadata({
               invoice_id: invoice.id,
               source: 'card_on_file_failed_attempt',
               ambiguous_outcome: false,
@@ -3528,7 +3528,7 @@ const StripeService = {
               base_amount_cents: Number.isFinite(base) ? Math.round(base * 100) : null,
               customer_decline: customerDecline,
               decline_code: declineCode,
-            }),
+            }, err, card)),
           });
         } catch (recordErr) {
           // No money moved for a deterministic decline. Preserve the log for
