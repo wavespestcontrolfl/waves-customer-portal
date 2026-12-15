@@ -1863,6 +1863,7 @@ export default function DispatchPageV2({
         technicians={technicians}
         apiUrl={API_BASE}
       />
+      <EditReminderModal reminder={editingReminder} currentUserId={fastCompleteOperatorId} {...reminderCtx.modalProps} onClose={() => setEditingReminder(null)} />
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
       {viewMode === "week" && isMobile && (
@@ -2186,7 +2187,6 @@ export default function DispatchPageV2({
             refreshKey={scheduleRefreshKey} allowCreate={!isAdminRole} hideWhenEmpty={isAdminRole}
             inlineIds={inlineReminderIds} onRemindersChange={setRemindersState} onMutate={reminderCtx.refreshAll} onEdit={setEditingReminder}
           />
-          <EditReminderModal reminder={editingReminder} currentUserId={fastCompleteOperatorId} {...reminderCtx.modalProps} onClose={() => setEditingReminder(null)} />
           {/* Day view keeps the per-technician swimlane layout (TimeGridDay)
               so dispatchers can drag jobs between tech lanes and create a
               slot pre-bound to a specific tech — the core same-day
