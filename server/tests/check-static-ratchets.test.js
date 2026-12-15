@@ -116,4 +116,35 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(joined).toContain('count dropped to 0');
     expect(joined).toContain('missing file still listed');
   });
+
+  test('catches compat shims inside migrations and reads date helper exports from committed blobs, not dirty disk', () => {
+    const { dir, baseSha } = makeFixtureRepo();
+    dirs.push(dir);
+    writeRel(
+      dir,
+      'server/models/migrations/20261214_bad_shim.js',
+      "const h = require('./helper');\nconst fn = typeof h.run === 'function' ? h.run() : null;\n",
+    );
+    writeRel(dir, 'server/services/day-sink-check.js', 'const x = customDateHelper(new Date(Date.now() + 86400000));\n');
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'add migration shim and day sink caller']);
+    const headSha = git(dir, ['rev-parse', 'HEAD']);
+
+    // Dirty uncommitted export in working tree must NOT affect committed-blob date helper discovery
+    writeRel(dir, 'server/utils/datetime-et.js', 'module.exports = { etDateString: () => "", customDateHelper: () => "" };\n');
+
+    const res = runStaticRatchets({ cwd: dir, base: baseSha, head: headSha });
+    expect(res.ok).toBe(false);
+    const joined = res.failures.join('\n');
+    expect(joined).toContain('[internal-compat-shim] server/models/migrations/20261214_bad_shim.js');
+    expect(joined).not.toContain('day-sink-check.js');
+
+    // Now commit customDateHelper in datetime-et.js -> full scan picks it up from the committed blob
+    git(dir, ['add', 'server/utils/datetime-et.js']);
+    git(dir, ['commit', '-m', 'export customDateHelper']);
+    const head2 = git(dir, ['rev-parse', 'HEAD']);
+    const res2 = runStaticRatchets({ cwd: dir, base: baseSha, head: head2 });
+    expect(res2.ok).toBe(false);
+    expect(res2.failures.join('\n')).toContain('[date-arithmetic-home:day-ms-math] services/day-sink-check.js');
+  });
 });

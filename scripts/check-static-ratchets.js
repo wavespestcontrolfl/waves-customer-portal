@@ -11,10 +11,9 @@
  *   4. date-arithmetic-home (server/tests/fixtures/date-arithmetic-homes.json)
  *   5. invoice-amount-owed (server/tests/fixtures/credit-applied-not-owed-sites.json)
  */
-const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { scanSource, compareAgainstBaseline } = require('./lib/compat-shim-scan');
+const { isExcludedSource, scanSource, compareAgainstBaseline } = require('./lib/compat-shim-scan');
 
 const COMPAT_BASELINE = 'scripts/compat-shim-baseline.json';
 const ADMIN_ALERT_BASELINE = 'server/tests/fixtures/admin-alert-raw-callsites.json';
@@ -93,14 +92,37 @@ const gitStrict = (cwd, args) => execFileSync('git', args, { cwd, ...GIT_OPTS })
 const gitProbe = (cwd, args) => { try { return gitStrict(cwd, args); } catch { return null; } };
 const hasSkipDir = (rel, skipDirs) => rel.split('/').slice(0, -1).some((p) => skipDirs.has(p));
 
-function readBlob(cwd, ref, rel) {
-  const oid = (gitProbe(cwd, ['rev-parse', '--verify', '-q', `${ref}:${rel}`]) || '').trim();
-  return oid ? gitStrict(cwd, ['show', `${ref}:${rel}`]) : null;
+function batchReadBlobs(cwd, headRef, relPaths) {
+  const unique = [...new Set(relPaths.filter(Boolean))];
+  const map = new Map();
+  if (unique.length === 0) return map;
+  const input = `${unique.map((rel) => `${headRef}:${rel}`).join('\n')}\n`;
+  const buf = execFileSync('git', ['cat-file', '--batch'], {
+    cwd, input, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], env: CLEAN_GIT_ENV,
+  });
+  let offset = 0;
+  for (const rel of unique) {
+    const nl = buf.indexOf(10, offset);
+    if (nl < 0) break;
+    const header = buf.toString('utf8', offset, nl);
+    offset = nl + 1;
+    if (header.endsWith(' missing')) {
+      map.set(rel, null);
+      continue;
+    }
+    const parts = header.split(' ');
+    const type = parts[1];
+    const size = Number.parseInt(parts[2], 10);
+    const body = type === 'blob' ? buf.toString('utf8', offset, offset + size) : null;
+    map.set(rel, body);
+    offset += size + 1;
+  }
+  return map;
 }
 
-function readJsonBlob(cwd, ref, rel) {
-  const text = readBlob(cwd, ref, rel);
-  return text === null ? null : JSON.parse(text);
+function readJsonFromMap(blobs, rel) {
+  const text = blobs.get(rel);
+  return text == null ? null : JSON.parse(text);
 }
 
 function isServerJs(rel, skipDirs) {
@@ -110,11 +132,15 @@ function isServerJs(rel, skipDirs) {
   return base.endsWith('.js') && !base.includes('.test.') && !hasSkipDir(sub, skipDirs);
 }
 
-function isClientOrServerSource(rel, skipDirs) {
+function isInvoiceSource(rel) {
   const sub = rel.startsWith('server/') ? rel.slice(7) : (rel.startsWith('client/src/') ? rel.slice(11) : null);
   if (!sub) return false;
   const base = path.posix.basename(sub);
-  return SOURCE_EXT.test(base) && !TEST_FILE.test(base) && !hasSkipDir(sub, skipDirs);
+  return SOURCE_EXT.test(base) && !TEST_FILE.test(base) && !hasSkipDir(sub, INVOICE_SKIP_DIRS);
+}
+
+function isCompatSource(rel) {
+  return (rel.startsWith('server/') || rel.startsWith('client/src/')) && !isExcludedSource(rel);
 }
 
 const simpleCodeLines = (src) => src.split('\n').filter((line) => !/^\s*(?:\/\/|\/?\*)/.test(line));
@@ -143,14 +169,35 @@ function countRule(rule, rel, lines) {
   return lines.reduce((sum, line) => sum + (line.match(rule.re) || []).length, 0);
 }
 
-function buildDateRules(serverRoot) {
+function evalCommittedModule(blobs, rel, cache) {
+  if (cache.has(rel)) return cache.get(rel);
+  const src = blobs.get(rel);
+  if (src == null) return {};
+  const mod = { exports: {} };
+  cache.set(rel, mod.exports);
+  const dir = path.posix.dirname(rel);
+  const localRequire = (spec) => {
+    if (spec.startsWith('.')) {
+      const joined = path.posix.normalize(path.posix.join(dir, spec));
+      const hit = blobs.has(joined) ? joined : `${joined}.js`;
+      if (blobs.has(hit)) return evalCommittedModule(blobs, hit, cache);
+    }
+    return require(spec);
+  };
+  const fn = new Function('require', 'module', 'exports', src);
+  fn(localRequire, mod, mod.exports);
+  cache.set(rel, mod.exports);
+  return mod.exports;
+}
+
+function buildDateRules(blobs) {
+  const modCache = new Map();
   const sinks = [...new Set(DATE_HOMES.flatMap((home) => {
-    const full = path.join(serverRoot, home);
-    if (!fs.existsSync(full)) return [];
-    const mod = require(full);
-    return Object.keys(mod).filter((n) => typeof mod[n] === 'function' && /date|day/i.test(n));
+    const exp = evalCommittedModule(blobs, `server/${home}`, modCache);
+    return Object.keys(exp).filter((n) => typeof exp[n] === 'function' && /date|day/i.test(n));
   }))];
-  const daySinkRe = new RegExp(`\\b(?:${sinks.join('|')})\\(|\\.toISOString\\(\\)\\s*\\.(?:slice|substring|split)\\(|\\.slice\\(\\s*0\\s*,\\s*10\\s*\\)`);
+  const sinkPart = sinks.length ? `\\b(?:${sinks.join('|')})\\(|` : '';
+  const daySinkRe = new RegExp(`${sinkPart}\\.toISOString\\(\\)\\s*\\.(?:slice|substring|split)\\(|\\.slice\\(\\s*0\\s*,\\s*10\\s*\\)`);
   return [
     { id: 'add-days-function', countLine: (_r, l) => [...l.matchAll(ADD_DAYS_DEF)].length, use: 'Use shared date helpers in server/utils/datetime-et.js or date-only.js.' },
     { id: 'calendar-day-mutation', re: /\bset(?:UTC)?Date\((?:(?!\bset(?:UTC)?Date\()[^;])*?\bget(?:UTC)?Date\(\)\s*[+-]/g, use: 'Use addETDays / addStaffWorkDays instead of setDate(getDate() + n).' },
@@ -186,14 +233,14 @@ function parseNameStatusZ(raw) {
   return out;
 }
 
-function checkCompatShims(cwd, headRef, files) {
-  const baseline = readJsonBlob(cwd, headRef, COMPAT_BASELINE);
+function checkCompatShims(blobs, files) {
+  const baseline = readJsonFromMap(blobs, COMPAT_BASELINE);
   if (!baseline) return [];
   const byFile = {};
   for (const rel of files) {
-    if (!isClientOrServerSource(rel, INVOICE_SKIP_DIRS)) continue;
-    const src = readBlob(cwd, headRef, rel);
-    if (src === null) continue;
+    if (!isCompatSource(rel)) continue;
+    const src = blobs.get(rel);
+    if (src == null) continue;
     const hits = scanSource(src, rel);
     if (hits.length > 0) byFile[rel] = hits;
   }
@@ -202,31 +249,31 @@ function checkCompatShims(cwd, headRef, files) {
   );
 }
 
-function checkAdminAlerts(cwd, headRef, files) {
-  const baseline = readJsonBlob(cwd, headRef, ADMIN_ALERT_BASELINE);
+function checkAdminAlerts(blobs, files) {
+  const baseline = readJsonFromMap(blobs, ADMIN_ALERT_BASELINE);
   if (!baseline) return [];
   const out = [];
   for (const rel of files) {
     if (!isServerJs(rel, ADMIN_SKIP_DIRS)) continue;
     const sub = rel.slice(7);
     if (ADMIN_EXCLUDED.has(sub)) continue;
-    const src = readBlob(cwd, headRef, rel);
-    if (src === null) continue;
+    const src = blobs.get(rel);
+    if (src == null) continue;
     const n = simpleCodeLines(src).reduce((s, l) => s + (l.match(RAW_NOTIFY_RE) || []).length, 0);
     if (n > (baseline[sub] || 0)) out.push(`[admin-alert-raw-callsite] ${sub}: ${n} raw notifyAdmin( call(s), baseline ${baseline[sub] || 0} — use raiseAdminAlert`);
   }
   return out;
 }
 
-function checkBillingRules(cwd, headRef, files) {
-  const baseline = readJsonBlob(cwd, headRef, BILLING_BASELINE);
+function checkBillingRules(blobs, files) {
+  const baseline = readJsonFromMap(blobs, BILLING_BASELINE);
   if (!baseline) return [];
   const out = [];
   for (const rel of files) {
     if (!isServerJs(rel, BILLING_SKIP_DIRS)) continue;
     const sub = rel.slice(7);
-    const src = readBlob(cwd, headRef, rel);
-    if (src === null) continue;
+    const src = blobs.get(rel);
+    if (src == null) continue;
     const lines = simpleCodeLines(src);
     for (const rule of BILLING_RULES) {
       if (rule.homes.includes(sub)) continue;
@@ -253,8 +300,8 @@ function checkDateFile(sub, src, baseline, dateRules) {
   return out;
 }
 
-function checkDateArithmetic(cwd, headRef, files, deletedFiles, dateRules) {
-  const baseline = readJsonBlob(cwd, headRef, DATE_BASELINE);
+function checkDateArithmetic(blobs, files, deletedFiles, dateRules) {
+  const baseline = readJsonFromMap(blobs, DATE_BASELINE);
   if (!baseline) return [];
   const known = new Set(dateRules.map((r) => r.id));
   const out = Object.keys(baseline).filter((id) => !known.has(id)).map((id) => `[date-arithmetic-home] unknown rule "${id}" in ${DATE_BASELINE}`);
@@ -263,8 +310,8 @@ function checkDateArithmetic(cwd, headRef, files, deletedFiles, dateRules) {
     if (!isServerJs(rel, BILLING_SKIP_DIRS)) continue;
     const sub = rel.slice(7);
     if (homeSet.has(sub)) continue;
-    const src = readBlob(cwd, headRef, rel);
-    if (src !== null) out.push(...checkDateFile(sub, src, baseline, dateRules));
+    const src = blobs.get(rel);
+    if (src != null) out.push(...checkDateFile(sub, src, baseline, dateRules));
   }
   for (const rel of deletedFiles) {
     if (!rel.startsWith('server/')) continue;
@@ -278,14 +325,14 @@ function checkDateArithmetic(cwd, headRef, files, deletedFiles, dateRules) {
   return out;
 }
 
-function checkInvoiceOwed(cwd, headRef, files, deletedFiles, checkAll) {
-  const allowlist = readJsonBlob(cwd, headRef, INVOICE_BASELINE);
+function checkInvoiceOwed(blobs, files, deletedFiles, checkAll) {
+  const allowlist = readJsonFromMap(blobs, INVOICE_BASELINE);
   if (!allowlist) return [];
   const out = [];
   for (const rel of files) {
-    if (!isClientOrServerSource(rel, INVOICE_SKIP_DIRS)) continue;
-    const src = readBlob(cwd, headRef, rel);
-    if (src === null) continue;
+    if (!isInvoiceSource(rel)) continue;
+    const src = blobs.get(rel);
+    if (src == null) continue;
     const n = invoiceOwedLines(src).length;
     const cap = (allowlist[rel] && allowlist[rel].max) || 0;
     if (n > cap) out.push(`[invoice-amount-owed] ${rel}: ${n} line(s) read credit_applied beside total without amount_paid (baseline ${cap})`);
@@ -293,7 +340,7 @@ function checkInvoiceOwed(cwd, headRef, files, deletedFiles, checkAll) {
   const deletedSet = new Set(deletedFiles);
   const toVerify = checkAll ? Object.keys(allowlist) : Object.keys(allowlist).filter((rel) => deletedSet.has(rel));
   for (const rel of toVerify) {
-    if (readBlob(cwd, headRef, rel) === null) out.push(`[invoice-amount-owed] ${rel}: missing file still listed in ${INVOICE_BASELINE}`);
+    if (blobs.get(rel) == null) out.push(`[invoice-amount-owed] ${rel}: missing file still listed in ${INVOICE_BASELINE}`);
   }
   return out;
 }
@@ -321,19 +368,29 @@ function runStaticRatchets({ cwd, base, head }) {
   if (entries.length === 0) return { ok: true, skipped: false, failures: [] };
 
   const { changedFiles, deletedFiles, needFullScan } = classifyDiffEntries(entries);
-  const targetFiles = needFullScan
+  const rawTargets = needFullScan
     ? gitStrict(cwd, ['ls-tree', '-r', '-z', '--name-only', head, '--', 'server', 'client/src']).split('\0').filter(Boolean)
     : changedFiles;
-  const relevant = needFullScan || deletedFiles.length > 0 || targetFiles.some((f) => f.startsWith('server/') || f.startsWith('client/src/'));
+  const targetFiles = rawTargets.filter((rel) => isCompatSource(rel) || isServerJs(rel, ADMIN_SKIP_DIRS) || isInvoiceSource(rel));
+  const relevant = needFullScan || deletedFiles.length > 0 || targetFiles.length > 0;
   if (!relevant) return { ok: true, skipped: false, failures: [] };
 
-  const dateRules = buildDateRules(path.join(cwd, 'server'));
+  const baseAndHelpers = [...ALL_BASELINES, ...DATE_HOME_RELS];
+  const initialBlobs = batchReadBlobs(cwd, head, [...baseAndHelpers, ...targetFiles]);
+  const invoiceAllowlist = readJsonFromMap(initialBlobs, INVOICE_BASELINE) || {};
+  const extraVerify = (needFullScan ? Object.keys(invoiceAllowlist) : deletedFiles.filter((f) => Object.prototype.hasOwnProperty.call(invoiceAllowlist, f)))
+    .filter((f) => !initialBlobs.has(f));
+  if (extraVerify.length > 0) {
+    for (const [k, v] of batchReadBlobs(cwd, head, extraVerify)) initialBlobs.set(k, v);
+  }
+
+  const dateRules = buildDateRules(initialBlobs);
   const failures = [
-    ...checkCompatShims(cwd, head, targetFiles),
-    ...checkAdminAlerts(cwd, head, targetFiles),
-    ...checkBillingRules(cwd, head, targetFiles),
-    ...checkDateArithmetic(cwd, head, targetFiles, deletedFiles, dateRules),
-    ...checkInvoiceOwed(cwd, head, targetFiles, deletedFiles, needFullScan),
+    ...checkCompatShims(initialBlobs, targetFiles),
+    ...checkAdminAlerts(initialBlobs, targetFiles),
+    ...checkBillingRules(initialBlobs, targetFiles),
+    ...checkDateArithmetic(initialBlobs, targetFiles, deletedFiles, dateRules),
+    ...checkInvoiceOwed(initialBlobs, targetFiles, deletedFiles, needFullScan),
   ];
   return { ok: failures.length === 0, skipped: false, failures };
 }
