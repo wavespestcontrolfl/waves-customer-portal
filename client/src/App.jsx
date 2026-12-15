@@ -12,6 +12,7 @@ import { CUSTOMER_SURFACE } from './theme-customer';
 import { useGlassSurface } from './glass/glass-engine';
 import Icon from './components/Icon';
 import CustomerDialogHost from './components/brand/CustomerDialogHost';
+import TechPortalRedirect from './components/tech/TechPortalRedirect';
 
 function TodayEstimateRedirect() {
   const outlet = useOutletContext() || {};
@@ -463,7 +464,6 @@ export function lazyWithRetry(factory) {
 const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'));
 const AdminLayout = lazyWithRetry(() => import('./components/AdminLayoutV2'));
 const AdminMorePage = lazyWithRetry(() => import('./pages/admin/MorePage'));
-const TechPortalRedirect = lazyWithRetry(() => import('./components/tech/TechPortalRedirect'));
 const AdminLoginPage = lazyWithRetry(() => import('./pages/AdminLoginPage'));
 const AdminChangePasswordPage = lazyWithRetry(() => import('./pages/AdminChangePasswordPage'));
 const AdminForgotPasswordPage = lazyWithRetry(() => import('./pages/AdminForgotPasswordPage'));
@@ -638,7 +638,9 @@ export function ProtectedRoute({ children }) {
   });
   const targetPending = isAuthenticated && pending;
   const switchingTarget = useRef(null);
+  const switchInFlightRef = useRef(false);
   const switchGenRef = useRef(0);
+  const [switchTick, setSwitchTick] = useState(0);
   const [targetError, setTargetError] = useState(null);
   const destination = `${targetProperty}:${resolvedTargetPropertyId || ''}`;
   // Re-read `properties` once for an unseen target (warm session / in-app bell).
@@ -646,7 +648,7 @@ export function ProtectedRoute({ children }) {
   const [refreshedFor, setRefreshedFor] = useState(null);
   useEffect(() => {
     if (!targetPending) { switchGenRef.current += 1; switchingTarget.current = null; setTargetError(null); return; }
-    if (loading || switchingTarget.current === destination) return;
+    if (loading || switchInFlightRef.current || switchingTarget.current === destination) return;
     if (propertiesError) { setTargetError({ destination, message: 'Your service properties could not be checked. Try again.' }); return; }
     const refreshUnseen = () => {
       if (refreshedFor === destination) return false;
@@ -686,11 +688,13 @@ export function ProtectedRoute({ children }) {
       return;
     }
     const gen = ++switchGenRef.current;
+    switchInFlightRef.current = true;
     switchingTarget.current = destination;
     void switchProperty(savedEntry ? { customerId: savedEntry.customerId, propertyId: savedEntry.propertyId } : targetProperty)
       .then((ok) => { if (switchGenRef.current === gen && !ok) setTargetError({ destination, message: 'This property could not be opened. Try again.' }); })
-      .catch(() => { if (switchGenRef.current === gen) setTargetError({ destination, message: 'This property could not be opened. Try again.' }); });
-  }, [destination, targetPending, targetProperty, resolvedTargetPropertyId, primaryUnknown, propertyScopedDestination, currentProfileEntries.length, loading, properties, propertiesError, switchProperty, refreshProperties, refreshedFor]);
+      .catch(() => { if (switchGenRef.current === gen) setTargetError({ destination, message: 'This property could not be opened. Try again.' }); })
+      .finally(() => { switchInFlightRef.current = false; setSwitchTick((n) => n + 1); });
+  }, [destination, targetPending, targetProperty, resolvedTargetPropertyId, primaryUnknown, propertyScopedDestination, currentProfileEntries.length, loading, properties, propertiesError, switchProperty, refreshProperties, refreshedFor, switchTick]);
   // The auth-check screen mounts the same glass scene as the portal, so
   // loading renders like the real UI instead of a flat placeholder.
   useGlassSurface(loading || targetPending);
@@ -808,7 +812,7 @@ export default function App() {
           {/* The standalone tech portal is retired: the field workspace lives at
               /admin/today. Installed PWAs, push notifications and bookmarks still
               open /tech/*, so every such URL redirects there permanently. */}
-          <Route path="/tech/*" element={<Suspense fallback={<RouteFallback label="Loading..." />}><TechPortalRedirect /></Suspense>} />
+          <Route path="/tech/*" element={<TechPortalRedirect />} />
           <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <PageErrorBoundary><Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout /></AdminFieldViewEntry></Suspense></PageErrorBoundary>}>
             <Route index element={<Suspense fallback={<RouteFallback label="Loading..." />}><AdminIndexRedirect /></Suspense>} />
             <Route path="dashboard" element={<Suspense fallback={<RouteFallback label="Loading dashboard..." />}><AdminDashboardPage /></Suspense>} />
