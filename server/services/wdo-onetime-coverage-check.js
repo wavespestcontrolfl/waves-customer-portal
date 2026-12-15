@@ -40,20 +40,19 @@ function applyPricedCardCoverageFilters(qb, dbh, { oneHourAgo, staleClaimCutoff 
     })
     .whereNotExists(function ch() {
       this.select(dbh.raw('1')).from('estimate_card_holds as h')
-        .whereRaw('h.scheduled_service_id = s.id').whereRaw('h.customer_id = s.customer_id');
+        .whereRaw('h.scheduled_service_id = s.id').whereRaw('h.customer_id = s.customer_id')
+        .where('h.status', 'held').whereNull('h.parked_at');
     })
     .whereNotExists(function hr() {
       this.select(dbh.raw('1')).from('appointment_card_requests as r')
         .whereRaw('r.scheduled_service_id = s.id').whereRaw('r.customer_id = s.customer_id')
-        .where((req) => req.whereIn('r.status', ['completed', 'satisfied'])
-          .orWhere((sent) => sent.whereNotNull('r.sent_at').whereRaw('s.card_link_sent_at IS NOT NULL')));
+        .where('r.status', 'pending').whereNotNull('r.sent_at').whereRaw('s.card_link_sent_at IS NOT NULL');
     })
     .whereNotExists(function pc() { this.select(dbh.raw('1')).from('scheduled_services as done').whereRaw('done.customer_id = s.customer_id').where('done.status', 'completed'); })
     .whereNotExists(function hrCust() {
       this.select(dbh.raw('1')).from('appointment_card_requests as r2').join('scheduled_services as v2', 'r2.scheduled_service_id', 'v2.id')
         .whereRaw('v2.customer_id = s.customer_id').whereRaw('r2.customer_id = s.customer_id').whereNotIn('v2.status', TERMINAL_STATUSES)
-        .where((req) => req.whereIn('r2.status', ['completed', 'satisfied'])
-          .orWhere((sent) => sent.whereNotNull('r2.sent_at').whereNotNull('v2.card_link_sent_at')));
+        .where('r2.status', 'pending').whereNotNull('r2.sent_at').whereNotNull('v2.card_link_sent_at');
     })
     .whereNotExists(function hsCust() {
       this.select(dbh.raw('1')).from('scheduled_services as v3')
