@@ -510,10 +510,9 @@ async function buildMovedSmsPreviewBody({ isCustom, service, reasonCode, target,
     : await projectedStopWindow(service, target).catch(() => target.window);
   const effectiveUrl = (url && !previewLinkSuppressedByNoticeWindow(service, target, projectedWindow)) ? url : null;
   const maskedUrl = effectiveUrl ? placeholderOfLength(effectiveUrl) : null;
-  const fallback = effectiveUrl ? measured.withLinkBody : measured.noLinkBody;
   const raw = isCustom
-    ? fallback
-    : await renderPresetPreviewBody({ service, reasonCode, target, projectedWindow, message, maskedUrl, templateBody, fallback });
+    ? (effectiveUrl ? measured.withLinkBody : measured.noLinkBody)
+    : await renderPresetPreviewBody({ service, reasonCode, target, projectedWindow, message, maskedUrl, templateBody });
   if (!raw) return null;
   let sent = measureAsSent(raw).sent;
   if (effectiveUrl && maskedUrl) {
@@ -526,7 +525,7 @@ async function buildMovedSmsPreviewBody({ isCustom, service, reasonCode, target,
   return sent;
 }
 
-async function renderPresetPreviewBody({ service, reasonCode, target, projectedWindow, message, maskedUrl, templateBody, fallback }) {
+async function renderPresetPreviewBody({ service, reasonCode, target, projectedWindow, message, maskedUrl, templateBody }) {
   const reasonClause = composeReasonClause({ reasonCode });
   if (!message) {
     const dayOnly = await rainMoveDayOnly({
@@ -546,7 +545,7 @@ async function renderPresetPreviewBody({ service, reasonCode, target, projectedW
     firstName: service.first_name, serviceType: service.service_type, date: target.date, window: projectedWindow,
     reasonClause, reasonCode, rescheduleUrl: maskedUrl, serviceId: service.id, templateBody,
   });
-  return rendered ? withTeamNote(rendered, message) : fallback;
+  return rendered ? withTeamNote(rendered, message) : null;
 }
 
 
@@ -701,7 +700,7 @@ const TODAY_WEATHER_CLAUSES = {
 const DAY_BEFORE_WEATHER_SUBJECTS = {
   weather_rain: 'rain is',
   weather_lightning: 'storms are',
-  weather_flood: 'flooding is',
+  weather_flood: 'flood risk is',
   weather_tropical: 'a tropical storm is',
   weather_hurricane: 'a hurricane is',
   weather_wind: 'high winds are',

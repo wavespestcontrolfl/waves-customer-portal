@@ -417,7 +417,7 @@ function findDryTargetForStop(stop, hourly, alerts, ctx) {
   return { target: null, unknownForecast: sawUnknownForecast };
 }
 
-async function resolvePickEligibility(stop, { isFutureDate, now, rainOut }) {
+async function resolvePickEligibility(stop, { isFutureDate, now, rainOut, reasonCode }) {
   if (isFutureDate) {
     return { pickLinkEligible: false, pickLinkUnavailableReason: 'future_scheduled_date' };
   }
@@ -426,10 +426,13 @@ async function resolvePickEligibility(stop, { isFutureDate, now, rainOut }) {
   }
   const pickClock = isInsideBatchTextWindow(now) ? now : nextBatchTextReleaseET(now);
   const offer = await rainOut.customerPickOffer(stop.anchor, pickClock);
-  return {
-    pickLinkEligible: offer?.available === true,
-    pickLinkUnavailableReason: offer?.available === true ? null : (offer?.unavailableReason || 'pick_unavailable'),
-  };
+  if (offer?.available !== true) {
+    return { pickLinkEligible: false, pickLinkUnavailableReason: offer?.unavailableReason || 'pick_unavailable' };
+  }
+  if (reasonCode && offer.previewByReason && !offer.previewByReason[reasonCode]) {
+    return { pickLinkEligible: false, pickLinkUnavailableReason: 'pick_text_too_long' };
+  }
+  return { pickLinkEligible: true, pickLinkUnavailableReason: null };
 }
 
 function customerDisplayName(row) {
@@ -737,7 +740,7 @@ function willMoveWholePlan(job, targetDate, seriesRow = null) {
 async function packMovableStops({
   reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
   assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
-  seriesMap, callList, readForecast, readAlerts, forecastDeadlineMs = FORECAST_DEADLINE_MS, rainOut, sourceDateClosed = false,
+  seriesMap, callList, readForecast, readAlerts, forecastDeadlineMs = FORECAST_DEADLINE_MS, rainOut, sourceDateClosed = false, reasonCode,
 }) {
   const parts = etParts(now);
   const nowMin = parts.hour * 60 + parts.minute;
@@ -755,7 +758,7 @@ async function packMovableStops({
       date, block: resolvedBlock, todayStr, nowMin, lookaheadDates, occupancy, occupancyCoords,
       taken, vacatedIds, rainOut, sourceDateClosed, assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
     });
-    const pick = await resolvePickEligibility(stop, { isFutureDate: isTomorrow, now, rainOut });
+    const pick = await resolvePickEligibility(stop, { isFutureDate: isTomorrow, now, rainOut, reasonCode });
     if (!search.target) {
       callList.push({
         ...stopSummaryBase(stop),
@@ -876,7 +879,7 @@ async function previewBatchRainOut({
     reminderOn: packable, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
     assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
     seriesMap, callList, readForecast: d.readForecast, readAlerts: d.readAlerts, forecastDeadlineMs: deps.forecastDeadlineMs,
-    rainOut: d.rainOut, sourceDateClosed,
+    rainOut: d.rainOut, sourceDateClosed, reasonCode,
   });
   const immediateText = isInsideBatchTextWindow(now);
   const activeOutdoorHolds = (await d.loadHoldsFn({ conn, todayEt: todayStr })).filter((h) => h.date === date);

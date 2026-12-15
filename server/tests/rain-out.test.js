@@ -174,7 +174,7 @@ describe('rain-out service', () => {
       expect(reasonClause({ reasonCode: 'weather_rain', isDayBefore: true, sourceDate: '2026-06-12', todayStr: '2026-06-11' }))
         .toBe(' because rain is expected tomorrow');
       expect(reasonClause({ reasonCode: 'weather_flood', isDayBefore: true, sourceDate: '2026-06-13', todayStr: '2026-06-11' }))
-        .toBe(' because flooding is expected Saturday');
+        .toBe(' because flood risk is expected Saturday');
       expect(reasonClause({ reasonCode: 'running_late' })).toBe(" because we're running behind today");
       expect(reasonClause({ reasonCode: 'custom' })).toBe('');
     });

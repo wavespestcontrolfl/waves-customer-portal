@@ -450,6 +450,33 @@ describe('previewMovedSms read-only and URL masking contract', () => {
       dayOnlySpy.mockRestore();
     }
   });
+
+  test('returns previewBody:null instead of a fabricated 10 AM window if the final preset preview render fails', async () => {
+    wirePreviewDb('rain_out_moved_v4');
+    const smsTemplates = require('../routes/admin-sms-templates');
+    const realGet = smsTemplates.getTemplate;
+    let callCount = 0;
+    const spy = jest.spyOn(smsTemplates, 'getTemplate').mockImplementation((...args) => {
+      callCount += 1;
+      // First 2 calls are measureWorstLinkVariant (linked + no-link at 10 AM); 3rd is the final preview render.
+      if (callCount === 3) return Promise.resolve(null);
+      return realGet(...args);
+    });
+    try {
+      buildRescheduleLink.mockResolvedValueOnce({ url: SHORT_URL, line: '' });
+      const res = await RainOut.previewMovedSms({
+        serviceId: 'svc-preview',
+        reasonCode: 'weather_rain',
+        customMessage: '',
+        target: { date: '2026-06-12', window: { start: '14:00', end: '15:00' } },
+      });
+      expect(res.ok).toBe(true);
+      expect(res.segments).toBeLessThanOrEqual(2);
+      expect(res.previewBody).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('SWFL NWS flood watch classification', () => {
