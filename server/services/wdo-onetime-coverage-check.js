@@ -19,12 +19,13 @@ const OFFICE_REVIEW_SOURCE_ACTIONS = require('./call-booking-source-actions').OF
 const LIVE_VISIT_STATUSES = ['pending', 'confirmed'];
 const WDO_ONETIME_COVERAGE_OPS_KEY = 'wdo-onetime-card-coverage';
 const WDO_ONETIME_COVERAGE_PARTIAL_OPS_KEY = `${WDO_ONETIME_COVERAGE_OPS_KEY}:partial`;
+const HELD_ROW_ORDER = 'held_at DESC NULLS LAST, created_at DESC';
 const STALE_CLAIM_MS = 10 * 60 * 1000;
 const QUERY_LIMIT = 500;
 // Postgres ARE-compatible non-alphanumeric word boundary (matches no-cost-visit-types.js).
 const WDO_LABEL_SQL_REGEX = '(^|[^a-z0-9])wdo($|[^a-z0-9])';
 
-function applyPricedCardCoverageFilters(qb, dbh, { oneHourAgo, staleClaimCutoff }) {
+function applyPricedCardCoverageFilters(qb, dbh, { oneHourAgo, staleClaimCutoff, todayEt }) {
   return qb
     .where('s.estimated_price', '>', 0)
     .where('s.created_at', '<=', oneHourAgo)
@@ -38,11 +39,6 @@ function applyPricedCardCoverageFilters(qb, dbh, { oneHourAgo, staleClaimCutoff 
       this.select(dbh.raw('1')).from('scheduled_services as rec').whereRaw('rec.customer_id = s.customer_id').whereNotIn('rec.status', TERMINAL_STATUSES)
         .where((recQb) => recQb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereRaw("COALESCE(rec.recurring_pattern, '') NOT IN ('', 'one_time')"));
     })
-    .whereNotExists(function ch() {
-      this.select(dbh.raw('1')).from('estimate_card_holds as h')
-        .whereRaw('h.scheduled_service_id = s.id').whereRaw('h.customer_id = s.customer_id')
-        .where('h.status', 'held').whereNull('h.parked_at');
-    })
     .whereNotExists(function hr() {
       this.select(dbh.raw('1')).from('appointment_card_requests as r')
         .whereRaw('r.scheduled_service_id = s.id').whereRaw('r.customer_id = s.customer_id')
@@ -51,12 +47,14 @@ function applyPricedCardCoverageFilters(qb, dbh, { oneHourAgo, staleClaimCutoff 
     .whereNotExists(function pc() { this.select(dbh.raw('1')).from('scheduled_services as done').whereRaw('done.customer_id = s.customer_id').where('done.status', 'completed'); })
     .whereNotExists(function hrCust() {
       this.select(dbh.raw('1')).from('appointment_card_requests as r2').join('scheduled_services as v2', 'r2.scheduled_service_id', 'v2.id')
-        .whereRaw('v2.customer_id = s.customer_id').whereRaw('r2.customer_id = s.customer_id').whereNotIn('v2.status', TERMINAL_STATUSES)
+        .whereRaw('v2.customer_id = s.customer_id').whereRaw('r2.customer_id = s.customer_id')
+        .whereIn('v2.status', LIVE_VISIT_STATUSES).where('v2.scheduled_date', '>=', todayEt).where('v2.estimated_price', '>', 0)
         .where('r2.status', 'pending').whereNotNull('r2.sent_at').whereNotNull('v2.card_link_sent_at');
     })
     .whereNotExists(function hsCust() {
       this.select(dbh.raw('1')).from('scheduled_services as v3')
-        .whereRaw('v3.customer_id = s.customer_id').whereNotIn('v3.status', TERMINAL_STATUSES)
+        .whereRaw('v3.customer_id = s.customer_id')
+        .whereIn('v3.status', LIVE_VISIT_STATUSES).where('v3.scheduled_date', '>=', todayEt).where('v3.estimated_price', '>', 0)
         .where('v3.card_link_sent_at', '>=', staleClaimCutoff);
     });
 }
@@ -78,7 +76,7 @@ function queryWdoBlankPriceAndCoverageRows(dbh, { now = new Date(), todayEt, hor
     .whereNull('s.recurring_parent_id').whereRaw("COALESCE(s.recurring_pattern, '') IN ('', 'one_time')")
     .whereRaw("COALESCE(s.service_type, '') !~* ?", [ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX])
     .where((qb) => qb
-      .where((priced) => applyPricedCardCoverageFilters(priced, dbh, { oneHourAgo, staleClaimCutoff }))
+      .where((priced) => applyPricedCardCoverageFilters(priced, dbh, { oneHourAgo, staleClaimCutoff, todayEt }))
       .orWhere((blank) => blank.whereNull('s.estimated_price').where((svcMatch) => svcMatch
         .where('svc.service_key', 'wdo_inspection')
         .orWhere((fixedOneTime) => fixedOneTime.where('svc.pricing_type', 'fixed').where('svc.billing_type', 'one_time').where('svc.base_price', '>', 0))
@@ -126,6 +124,11 @@ function isCallClearancePending(visit) {
 }
 
 async function isVisitExemptStrict(dbh, visit) {
+  const hold = await dbh('estimate_card_holds')
+    .where({ scheduled_service_id: visit.id, status: 'held' })
+    .orderByRaw(HELD_ROW_ORDER)
+    .first('customer_id', 'parked_at');
+  if (hold && String(hold.customer_id) === String(visit.customer_id) && !hold.parked_at) return true;
   const resolved = await require('./payer').resolveForInvoice({
     database: dbh, customerId: String(visit.customer_id), scheduledServiceId: String(visit.id), throwOnError: true,
   });

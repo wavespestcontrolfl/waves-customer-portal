@@ -148,19 +148,19 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     // Stale card_link_sent_at claims (>10m old) without a sent/satisfied request must NOT hide uncovered visits, while fresh/parked claims stay excluded.
     expect(dbh._whereCalls.some((c) => c[0] === 's.card_link_sent_at' && c[1] === '<')).toBe(true);
     expect(dbh._whereNotExistsSql.some((s) => s.startsWith('where:v3.card_link_sent_at:>='))).toBe(true);
-    // Released/parked holds, unsent/released/revoked-satisfied requests, reassigned-customer rows, and cancelled visits must not suppress coverage findings.
-    expect(dbh._whereNotExistsSql).toContain('raw:h.customer_id = s.customer_id');
-    expect(dbh._whereNotExistsSql).toContain('where:h.status:held');
-    expect(dbh._whereNotExistsSql).toContain('null:h.parked_at');
+    // Closed/past/unpriced sibling links, unsent/released/revoked-satisfied requests, and reassigned-customer rows must not suppress coverage findings.
     expect(dbh._whereNotExistsSql).toContain('raw:r.customer_id = s.customer_id');
     expect(dbh._whereNotExistsSql).toContain('where:r.status:pending');
     expect(dbh._whereNotExistsSql).toContain('raw:r2.customer_id = s.customer_id');
     expect(dbh._whereNotExistsSql).toContain('where:r2.status:pending');
+    expect(dbh._whereNotExistsSql).toContain('in:v2.status:pending,confirmed');
+    expect(dbh._whereNotExistsSql).toContain('where:v2.scheduled_date:>=:2026-12-10');
+    expect(dbh._whereNotExistsSql).toContain('where:v2.estimated_price:>:0');
+    expect(dbh._whereNotExistsSql).toContain('in:v3.status:pending,confirmed');
     expect(dbh._whereNotExistsSql).toContain('raw:s.card_link_sent_at IS NOT NULL');
     expect(dbh._whereNotExistsSql).toContain('notNull:v2.card_link_sent_at');
     expect(dbh._whereNotExistsSql).toContain('notNull:r.sent_at');
     expect(dbh._whereNotExistsSql).toContain('notNull:r2.sent_at');
-    expect(dbh._whereNotExistsSql).toContain('notIn:v2.status');
     // Explicit recurring_pattern='one_time' markers must stay eligible (not treated as recurring).
     expect(dbh._topWhereNullCols).not.toContain('s.recurring_pattern');
     expect(dbh._whereRawCalls.some((c) => String(c[0]).includes("COALESCE(s.recurring_pattern, '') IN ('', 'one_time')"))).toBe(true);
@@ -259,6 +259,7 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     const dbAutopayErr = makeCheckDb([visit]);
     dbAutopayErr.mockImplementation((table) => {
       if (table === 'triage_items as t') return { join() { return this; }, where() { return this; }, whereIn() { return this; }, first() { return Promise.resolve(null); } };
+      if (table === 'estimate_card_holds') return { where() { return this; }, orderByRaw() { return this; }, first() { return Promise.resolve(null); } };
       if (table === 'customers') return { where() { return this; }, first() { return Promise.resolve({ id: 'cust-1', autopay_enabled: true }); } };
       return dbAutopayErr._baseChain;
     });
@@ -276,6 +277,48 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
       apptTimeLookup: async () => new Date('2026-12-15T18:00:00Z'),
     })).rejects.toThrow(/truncated=true/);
     expect(retire).not.toHaveBeenCalled();
+  });
+
+  test('newest parked estimate_card_hold is NOT masked by an older unparked hold (matches heldCardForScheduledService ordering)', async () => {
+    const deliver = jest.fn(async () => ({ ok: true, channel: 'in_app' }));
+    const retire = jest.fn(async () => 0);
+    jest.spyOn(paymentConsents, 'findConsentedChargeableCard').mockResolvedValueOnce(null);
+    jest.spyOn(disclaimedNumberHolds, 'disclaimedNumberHeld').mockResolvedValueOnce(false);
+    jest.spyOn(payerService, 'resolveForInvoice').mockResolvedValueOnce({ payerId: null });
+    jest.spyOn(billingPartyGuard, 'checkOpenUnresolvedBillingPartyHold').mockResolvedValueOnce(null);
+    jest.spyOn(autopayEligibility, 'customerOnAutopay').mockResolvedValueOnce(false);
+    const visit = {
+      id: 'visit-parked-hold',
+      customer_id: 'cust-hold',
+      scheduled_date: '2026-12-10',
+      service_type: 'One-Time Pest Control Service',
+      estimated_price: '250.00',
+      booking_source: 'portal',
+      call_sms_cleared_at: null,
+      customer_phone: '+19415550101',
+    };
+    let holdOrderSql = null;
+    const dbHold = makeCheckDb([visit]);
+    dbHold.mockImplementation((table) => {
+      if (table === 'triage_items as t') return { join() { return this; }, where() { return this; }, whereIn() { return this; }, first() { return Promise.resolve(null); } };
+      if (table === 'estimate_card_holds') {
+        return {
+          where() { return this; },
+          orderByRaw(sql) { holdOrderSql = sql; return this; },
+          first() { return Promise.resolve({ customer_id: 'cust-hold', parked_at: '2026-12-10T10:00:00Z' }); },
+        };
+      }
+      if (table === 'customers') return { where() { return this; }, first() { return Promise.resolve({ id: 'cust-hold', autopay_enabled: false }); } };
+      return dbHold._baseChain;
+    });
+    const res = await runWdoOneTimeCardCoverageCheck(dbHold, {
+      now: new Date('2026-12-10T13:17:00Z'),
+      deliver,
+      retire,
+      apptTimeLookup: async () => new Date('2026-12-10T18:00:00Z'),
+    });
+    expect(holdOrderSql).toBe('held_at DESC NULLS LAST, created_at DESC');
+    expect(res).toMatchObject({ total: 1, uncoveredPriced: 1, itemKeys: ['visit-parked-hold'] });
   });
 
   test('retires cleanly and sends zero digests when zero uncovered visits and zero lookup errors occur', async () => {
