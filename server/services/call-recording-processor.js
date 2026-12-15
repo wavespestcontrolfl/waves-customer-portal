@@ -17399,7 +17399,7 @@ const CallRecordingProcessor = {
         const linked = await db('customers').where({ id: customerId })
           .first(['first_name', 'last_name', 'service_preferences', ...identityPhoneCols]);
         if (pendingCrmAddressLink) callerPhoneUnverified = true;
-        const phoneOnFile = pendingCrmAddressLink || voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols);
+        const phoneOnFile = voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols);
         // Not for a no-text line: "save this number to the account" is the opposite ask
         // (the text_number_differs card above covers the phones).
         if (linked && !phoneOnFile && !callAniCannotText) {
@@ -21055,6 +21055,13 @@ const CallRecordingProcessor = {
         `[call-proc] Skipping appointment auto-create for ${callSid}: ` +
         `${appointmentResult.skippedReason} (direction=${call.direction || 'unknown'}, service=${appointmentResult.service || 'none'})`
       );
+      if (pendingCrmAddressLink && !v2RoutingBlocked) {
+        await fileSkippedBookingCard({
+          call, procToken, customerId, extraction: v2CanonicalExtraction || undefined,
+          skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time,
+          serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid,
+        });
+      }
     }
     // Geographic hard veto inputs, resolved only when the legacy booking would
     // otherwise create a visit. The on-file customer row is read here (before

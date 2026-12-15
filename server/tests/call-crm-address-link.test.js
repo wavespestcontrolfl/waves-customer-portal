@@ -26,6 +26,11 @@ const { _test: procTest } = require('../services/call-recording-processor');
 const relayContext = require('../services/voice-agent/relay-context');
 const { callExtractionBlocksSend } = require('../services/estimator-engine/call-estimate-auto-send');
 const { operatorLinkHouseholdContact } = require('../services/sms-household-link-admin');
+const {
+  resolveSavedHouseholdSmsContact,
+  listUniqueHouseholdPhonesForCustomer,
+  hasAutoLinkedSmsContact,
+} = require('../services/sms-household-link');
 
 const CUST_PROSPECT = '10000000-0000-4000-8000-000000000001';
 const CUST_PM = '10000000-0000-4000-8000-000000000002';
@@ -780,5 +785,104 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
       action: 'confirm', phone: CALLER_NEW_PHONE, customerId: CUST_PROSPECT, contactName: 'Casey Patel', actorId: 'staff-1',
     });
     expect(confirmed).toMatchObject({ ok: true, status: 200, role: 'tenant' });
+  });
+
+  test('GUARD 16: call-origin pending contacts are visible to household SMS readers and cold-text suppression under GATE_CALL_CRM_ADDRESS_LINK alone while SMS-origin entries stay gated', async () => {
+    const prevSmsGate = process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK;
+    const smsPhone = '+19415550177';
+    const cust = makeCustomer({
+      id: CUST_PROSPECT,
+      service_preferences: {
+        auto_linked_sms_contacts: [
+          { phone: CALLER_NEW_PHONE, phone_key: phoneIdentityKey(CALLER_NEW_PHONE), name: 'Morgan Brooks', role: 'other', source: crmAddrLink.AUTO_LINK_SOURCE },
+          { phone: smsPhone, phone_key: phoneIdentityKey(smsPhone), name: 'Jordan Brooks', role: 'family_member', source: 'sms_auto_link' },
+        ],
+      },
+    });
+    const conn = makeFakeConn({ customers: [cust] });
+    try {
+      // Only GATE_CALL_CRM_ADDRESS_LINK=true -> call-origin visible, sms-origin hidden
+      process.env.GATE_CALL_CRM_ADDRESS_LINK = 'true';
+      delete process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK;
+      expect(await resolveSavedHouseholdSmsContact(conn, CALLER_NEW_PHONE)).toMatchObject({
+        customerId: CUST_PROSPECT, slotKind: 'auto_linked_sms', slotRole: 'other', autoLinked: true,
+      });
+      expect(await resolveSavedHouseholdSmsContact(conn, smsPhone)).toBeNull();
+      expect(await listUniqueHouseholdPhonesForCustomer(conn, CUST_PROSPECT)).toEqual([CALLER_NEW_PHONE]);
+      expect(await hasAutoLinkedSmsContact(conn, CALLER_NEW_PHONE)).toBe(true);
+      expect(await hasAutoLinkedSmsContact(conn, smsPhone)).toBe(false);
+
+      // Only GATE_SMS_HOUSEHOLD_AUTO_LINK=true -> sms-origin visible, call-origin hidden
+      delete process.env.GATE_CALL_CRM_ADDRESS_LINK;
+      process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK = 'true';
+      expect(await resolveSavedHouseholdSmsContact(conn, smsPhone)).toMatchObject({
+        customerId: CUST_PROSPECT, slotKind: 'auto_linked_sms', slotRole: 'family_member', autoLinked: true,
+      });
+      expect(await resolveSavedHouseholdSmsContact(conn, CALLER_NEW_PHONE)).toBeNull();
+      expect(await listUniqueHouseholdPhonesForCustomer(conn, CUST_PROSPECT)).toEqual([smsPhone]);
+      expect(await hasAutoLinkedSmsContact(conn, smsPhone)).toBe(true);
+      expect(await hasAutoLinkedSmsContact(conn, CALLER_NEW_PHONE)).toBe(false);
+
+      // Both gates off or shadow -> both hidden
+      process.env.GATE_CALL_CRM_ADDRESS_LINK = 'shadow';
+      process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK = 'shadow';
+      expect(await resolveSavedHouseholdSmsContact(conn, CALLER_NEW_PHONE)).toBeNull();
+      expect(await resolveSavedHouseholdSmsContact(conn, smsPhone)).toBeNull();
+      expect(await listUniqueHouseholdPhonesForCustomer(conn, CUST_PROSPECT)).toEqual([]);
+      expect(await hasAutoLinkedSmsContact(conn, CALLER_NEW_PHONE)).toBe(false);
+      expect(await hasAutoLinkedSmsContact(conn, smsPhone)).toBe(false);
+    } finally {
+      if (prevSmsGate === undefined) delete process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK;
+      else process.env.GATE_SMS_HOUSEHOLD_AUTO_LINK = prevSmsGate;
+    }
+  });
+
+  test('GUARD 17: fileSkippedBookingCard files auto_booking_skipped_after_approval for pending_crm_address_link independently of V2 routing mode', async () => {
+    const insertedCards = [];
+    const trx = (table) => {
+      if (table === 'call_log') {
+        return { where: () => ({ forUpdate: () => ({ first: async () => ({ id: CALL_ID }) }) }) };
+      }
+      if (table === 'triage_items') {
+        return {
+          insert: (row) => {
+            insertedCards.push(row);
+            return { onConflict: () => ({ merge: async () => 1 }) };
+          },
+        };
+      }
+      return { where: () => ({ first: async () => null }) };
+    };
+    trx.raw = (sql) => sql;
+    db.transaction = async (fn) => fn(trx);
+    db.raw = (sql) => sql;
+
+    const bridgeNeedsConfirmation = [];
+    await procTest.fileSkippedBookingCard({
+      call: { id: CALL_ID },
+      procToken: 'tok-1',
+      customerId: CUST_PROSPECT,
+      extraction: undefined,
+      skippedReason: 'pending_crm_address_link',
+      preferredDateTime: '2026-12-16T10:00:00',
+      serviceType: 'One-Time Pest Control Service',
+      bridgeNeedsConfirmation,
+      callSid: 'CA-test-17',
+    });
+    expect(insertedCards).toHaveLength(1);
+    expect(insertedCards[0]).toMatchObject({
+      call_log_id: CALL_ID,
+      reason_code: 'auto_booking_skipped_after_approval',
+    });
+    const payload = typeof insertedCards[0].payload === 'string'
+      ? JSON.parse(insertedCards[0].payload)
+      : insertedCards[0].payload;
+    expect(payload).toMatchObject({
+      skipped_reason: 'pending_crm_address_link',
+      preferred_date_time: '2026-12-16T10:00:00',
+      service: 'One-Time Pest Control Service',
+      dispute_customer_id: CUST_PROSPECT,
+    });
+    expect(bridgeNeedsConfirmation).toContain('auto_booking_skipped_after_approval');
   });
 });

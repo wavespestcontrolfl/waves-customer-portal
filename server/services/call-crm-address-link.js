@@ -1,13 +1,8 @@
 'use strict';
 
-// Gated Call CRM Address-Match Auto-Link (owner 2026-12-15, dark behind
-// GATE_CALL_CRM_ADDRESS_LINK='off'|'shadow'|'true', $0/mo, zero migrations).
-// Resolves unknown-caller inbound calls stating an existing street address across
-// customers + active customer_properties (including unambiguous bare streets),
-// evaluates deterministic identity tiers + hard vetoes, and stores pending links
-// ONLY in server-owned service_preferences.auto_linked_sms_contacts (never writes
-// service_contact*_phone/name/email, secondary_phone, phone, or email).
-
+// Gated Call CRM Address-Match Auto-Link (GATE_CALL_CRM_ADDRESS_LINK='off'|'shadow'|'true', $0/mo).
+// Resolves unknown-caller inbound calls by stated street address across customers + active
+// customer_properties, holding pending links ONLY in service_preferences.auto_linked_sms_contacts.
 const db = require('../models/db');
 const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
@@ -39,7 +34,6 @@ const zip5Of = (v) => (trimStr(v).match(/\d{5}/) || [''])[0];
 const cityKeyOf = (v) => trimStr(v).toLowerCase().replace(/[^a-z]/g, '');
 const unitKeyOf = (v) => trimStr(v).toLowerCase().replace(/\b(apartment|apt|unit|suite|ste|number|no|bldg|building|lot|#)\b/g, '').replace(/[^a-z0-9]/g, '');
 const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 function crmAddressMatchesStrictly(addr, row) {
   if (!statedAddressCorroborates(addr, row)) return false;
   const onFileUnit = unitKeyOf(row.address_line2 || unitAnywhereOnLine(row.address_line1));
@@ -47,21 +41,18 @@ function crmAddressMatchesStrictly(addr, row) {
   const statedUnit = unitKeyOf(addr.street_line_2 || unitAnywhereOnLine(addr.street_line_1));
   return Boolean(statedUnit && statedUnit === onFileUnit);
 }
-
 function parseJsonObject(raw) {
   if (!raw) return {};
   if (typeof raw === 'object') return raw;
   try { const p = JSON.parse(raw); return p && typeof p === 'object' ? p : {}; } catch { return {}; }
 }
 const autoLinkedContactsOf = (prefs) => (Array.isArray(prefs?.auto_linked_sms_contacts) ? prefs.auto_linked_sms_contacts : []).filter((e) => e && phoneIdentityKey(e.phone_key || e.phone));
-
 function normalizeStatedEntry(entry) {
   if (!entry || typeof entry !== 'object') return null;
   const street1 = trimStr(entry.street_line_1 || entry.address_line1);
   if (!street1 || !/\d+/.test(street1)) return null;
   return { street_line_1: street1, street_line_2: trimStr(entry.street_line_2 || entry.address_line2 || entry.unit) || null, city: trimStr(entry.city) || null, postal_code: trimStr(entry.postal_code || entry.zip) || null };
 }
-
 function collectStatedAddresses({ statedAddress = null, extracted = null, additionalProps = [] } = {}) {
   const rawList = [normalizeStatedEntry(statedAddress) || normalizeStatedEntry(extracted), ...(Array.isArray(additionalProps) ? additionalProps : []).map(normalizeStatedEntry)].filter(Boolean);
   const seen = new Set();
@@ -72,14 +63,12 @@ function collectStatedAddresses({ statedAddress = null, extracted = null, additi
     return true;
   });
 }
-
 function isBareStreetAmbiguousInCrm(addr, matchedRows, truncated = false) {
   if (truncated) return true;
   const cities = new Set(matchedRows.map((r) => cityKeyOf(r.city)).filter(Boolean));
   const zips = new Set(matchedRows.map((r) => zip5Of(r.zip)).filter(Boolean));
   return (!cityKeyOf(addr.city) && cities.size > 1) || (!zip5Of(addr.postal_code) && zips.size > 1);
 }
-
 async function queryAddressRows(conn, house) {
   const pattern = `(^|[^0-9])${house}([^0-9]|$)`;
   const lim = MAX_ADDRESS_ROWS + 1;
@@ -163,7 +152,6 @@ function scrubAddressAndAgentSpeech(rawText, statedAddresses = []) {
   }
   return scrubbed;
 }
-
 function textNamesHolder(callerText, target) {
   const text = trimStr(callerText);
   if (!text) return false;
@@ -174,7 +162,6 @@ function textNamesHolder(callerText, target) {
   const adjacentCue = `(?:my\\s+(?:husband|wife|spouse|partner|mom|mother|dad|father|parent|son|daughter|brother|sister|landlord|owner)(?:\\s+is)?|calling\\s+for|account(?:\\s+is)?\\s+under(?:\\s+the\\s+name)?|under\\s+the\\s+name)\\s+(?:mr\\.?\\s+|mrs\\.?\\s+|ms\\.?\\s+)?${escapeRegex(firstRaw)}\\b`;
   return new RegExp(`\\b${adjacentCue}`, 'i').test(text);
 }
-
 function corroboratesAccountHolder({ callerLast, callerText, target }) {
   const text = trimStr(callerText);
   if (!text) return false;
@@ -183,7 +170,6 @@ function corroboratesAccountHolder({ callerLast, callerText, target }) {
   if (callerLast && tLast && callerLast === tLast && lastRaw.length >= 2 && new RegExp(`\\b${escapeRegex(lastRaw)}\\b`, 'i').test(text)) return true;
   return textNamesHolder(text, target);
 }
-
 function precheckSkipReason({ isOutbound, isVoicemail, aniCannotText, callerIdDisclaimed, callerPhone, phoneOwnedElsewhere, callNature, callerRole, vetoText }) {
   if (isOutbound) return 'outbound';
   if (isVoicemail) return 'voicemail';
@@ -195,7 +181,6 @@ function precheckSkipReason({ isOutbound, isVoicemail, aniCannotText, callerIdDi
   if (callerRole === 'home_buyer' || BUYER_OR_MOVE_IN_RE.test(vetoText)) return 'buyer_or_move_in_language';
   return null;
 }
-
 function decideNameMatchedTier({ callerFirst, callerLast, nameMatched, fullNameMatched }) {
   if (callerFirst && callerLast) {
     if (fullNameMatched.length === 1 && nameMatched.length === 1) return { action: 'link', tier: 'strong_full_name', customer: fullNameMatched[0], slotRole: 'other' };
@@ -212,7 +197,6 @@ function decideNameMatchedTier({ callerFirst, callerLast, nameMatched, fullNameM
   if (!target.isLowStakesProspect) return { action: 'skip', reason: 'first_name_only_high_stakes_target' };
   return { action: 'link', tier: 'low_stakes_prospect', customer: target, slotRole: 'other' };
 }
-
 function selectTierVerdict({ candidates, classified, callerFirst, callerLast, callerRole, isAgentRole, v2Extraction, callerText }) {
   const nameMatched = classified.filter((x) => x.firstMatches && !x.lastConflicts).map((x) => x.c);
   const fullNameMatched = classified.filter((x) => x.firstMatches && x.lastMatches).map((x) => x.c);
@@ -226,13 +210,7 @@ function selectTierVerdict({ candidates, classified, callerFirst, callerLast, ca
   }
   return { action: 'skip', reason: classified.some((x) => x.lastConflicts) ? 'different_last_name' : 'no_eligible_tier' };
 }
-
-const DEFAULT_DECIDE_PARAMS = {
-  candidates: [], ambiguousBareStreetCities: [], statedAddresses: [], caller: {}, v2Extraction: null,
-  transcript: '', callSummary: '', callerPhone: null, phoneOwnedElsewhere: false,
-  alreadyHeldCustomerId: null, isOutbound: false, isVoicemail: false, aniCannotText: false,
-};
-
+const DEFAULT_DECIDE_PARAMS = { candidates: [], ambiguousBareStreetCities: [], statedAddresses: [], caller: {}, v2Extraction: null, transcript: '', callSummary: '', callerPhone: null, phoneOwnedElsewhere: false, alreadyHeldCustomerId: null, isOutbound: false, isVoicemail: false, aniCannotText: false };
 function buildLinkedDecision(verdict, alreadyHeldCustomerId) {
   const targetId = String(verdict.customer.id);
   if (alreadyHeldCustomerId && String(alreadyHeldCustomerId) !== targetId) return { action: 'skip', reason: 'phone_owned_elsewhere' };
@@ -254,13 +232,11 @@ function decideCrmAddressLink(rawParams) {
   const verdict = selectTierVerdict({ candidates: params.candidates, classified, callerFirst, callerLast, callerRole, isAgentRole: AGENT_ROLES.has(callerRole), v2Extraction: params.v2Extraction, callerText });
   return verdict.action === 'link' ? buildLinkedDecision(verdict, params.alreadyHeldCustomerId) : verdict;
 }
-
 function hasPendingCrmAddressContactOnly(row, canonKey) {
   if (!row || !canonKey || KNOWN_CALLER_PHONE_COLS.some((c) => phoneIdentityKey(row[c]) === canonKey)) return false;
   return autoLinkedContactsOf(parseJsonObject(row.service_preferences)).some((e) => e.source === AUTO_LINK_SOURCE && phoneIdentityKey(e.phone_key || e.phone) === canonKey);
 }
 const rowOwnsCanonKey = (row, canonKey) => KNOWN_CALLER_PHONE_COLS.some((c) => phoneIdentityKey(row[c]) === canonKey) || autoLinkedContactsOf(parseJsonObject(row.service_preferences)).some((e) => phoneIdentityKey(e.phone_key || e.phone) === canonKey);
-
 async function inspectExistingPhoneOwnership(conn, callerAni) {
   const canonKey = phoneIdentityKey(callerAni);
   const forms = phoneMatchDigits(callerAni);
@@ -274,7 +250,6 @@ async function inspectExistingPhoneOwnership(conn, callerAni) {
 }
 const isCallLinkedByCrmAddressMeta = (call, customerId) => Boolean(call && customerId && parseJsonObject(call.metadata).crm_address_link?.linked === true && !parseJsonObject(call.metadata).customer_link_override);
 const isCallLinkedByCrmAddress = (call, customerId, linkedThisPass = false) => Boolean(linkedThisPass || isCallLinkedByCrmAddressMeta(call, customerId));
-
 function buildPendingCallContactPrefs(rawPrefs, { e164, key, extracted, decision, callId }) {
   const prefs = { ...parseJsonObject(rawPrefs) };
   const existing = autoLinkedContactsOf(prefs);
@@ -284,7 +259,6 @@ function buildPendingCallContactPrefs(rawPrefs, { e164, key, extracted, decision
   prefs.auto_linked_sms_contacts = [...existing, { phone: e164, phone_key: key, name, role: decision.slotRole, at: new Date().toISOString(), source: AUTO_LINK_SOURCE, call_log_id: callId || null, match_basis: decision.tier }];
   return { status: 'written', prefs };
 }
-
 async function lockAndVerifyCallInTrx(trx, call, procToken, targetId) {
   if (!call?.id) return { ok: true, row: call };
   const row = await trx('call_log').where({ id: call.id }).forUpdate().first('id', 'processing_token', 'customer_id', 'metadata');
@@ -294,7 +268,6 @@ async function lockAndVerifyCallInTrx(trx, call, procToken, targetId) {
   if (await operatorClosedCard(trx, call.id)) return { ok: false, claimLost: false, reason: 'operator_closed_card' };
   return { ok: true, row };
 }
-
 async function evaluateDecision(conn, ctx) {
   const { phoneOwnedElsewhere, alreadyHeldCustomerId } = await inspectExistingPhoneOwnership(conn, ctx.normalizedAni);
   const { candidates, ambiguousBareStreetCities } = await findCrmAccountsByStatedAddresses(conn, ctx.statedAddresses);
@@ -307,7 +280,6 @@ async function evaluateDecision(conn, ctx) {
   });
   return { decision, candidateCount: candidates.length };
 }
-
 async function persistLinkAndAuditInTrx(trx, { call, lockRow, cust, decision, extracted, normalizedAni }) {
   const { status: slotStatus, prefs } = buildPendingCallContactPrefs(cust.service_preferences, { e164: normalizedAni, key: phoneIdentityKey(normalizedAni), extracted, decision, callId: call.id });
   if (slotStatus === 'slots_full') return { linked: false, mode: 'true', reason: 'slots_full' };
@@ -320,7 +292,6 @@ async function persistLinkAndAuditInTrx(trx, { call, lockRow, cust, decision, ex
   logger.info(`[call-crm-addr-link] linked call=${call.id || 'unknown'} customer=${decision.customerId} tier=${decision.tier} role=${decision.slotRole} slot=${slotStatus}`);
   return { linked: true, mode: 'true', customerId: decision.customerId, tier: decision.tier, slotRole: decision.slotRole, slotStatus };
 }
-
 async function commitLiveLinkInTrx(trx, ctx, decision) {
   await lockSmsPhone(trx, ctx.normalizedAni);
   const lock = await lockAndVerifyCallInTrx(trx, ctx.call, ctx.procToken, decision.customerId);
@@ -333,9 +304,7 @@ async function commitLiveLinkInTrx(trx, ctx, decision) {
   }
   return persistLinkAndAuditInTrx(trx, { call: ctx.call, lockRow: lock.row, cust, decision: recheck, extracted: ctx.extracted, normalizedAni: ctx.normalizedAni });
 }
-
 const DEFAULT_RUN_OPTS = { conn: db, call: {}, procToken: null, extracted: {}, v2CanonicalExtraction: null, statedAddress: null, additionalProps: [], transcription: '', callerAni: null, customerId: null, buyerPromotedAsCustomer: false, explicitUnlink: false, customerLinkOverride: null, isOutbound: false, callAniCannotText: false };
-
 async function runCallCrmAddressLink(rawOpts) {
   const mode = featureGates.callCrmAddressLinkMode();
   if (mode === 'off') return { linked: false, mode, reason: 'gate_off' };
@@ -349,7 +318,6 @@ async function runCallCrmAddressLink(rawOpts) {
     return { linked: false, mode, reason: 'lookup_error' };
   }
 }
-
 async function executeCallCrmAddressLink(ctx) {
   if (ctx.call?.id && await operatorClosedCard(ctx.conn, ctx.call.id)) return { linked: false, mode: ctx.mode, reason: 'operator_closed_card' };
   const { decision, candidateCount } = await evaluateDecision(ctx.conn, ctx);
