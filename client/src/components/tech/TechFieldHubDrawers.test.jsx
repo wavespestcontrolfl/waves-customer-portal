@@ -45,6 +45,7 @@ beforeEach(() => {
       },
       products: [
         { id: 'p1', name: 'CrossCheck Plus', epaRegNumber: '279-3206', signalWord: 'CAUTION', activeIngredient: 'Bifenthrin', sdsUrl: '/labels/crosscheck-sds.pdf' },
+        { id: 'p2', name: 'TruFuel 50:1 Pre-Mixed Fuel + Oil (2-cycle)', category: 'supplies', epaRegNumber: null, signalWord: 'DANGER', activeIngredient: null, sdsUrl: null },
       ],
     }),
   }));
@@ -69,14 +70,17 @@ function renderFieldShell() {
   );
 }
 
-it('opens the Emergency SOS drawer with 65-gal fresh-water eye flush, 1-tap calls, and cached SDS lookup', async () => {
+it('opens the Emergency SOS drawer with two-vehicle eye flush wording, 1-tap calls, and loud missing-SDS fallback', async () => {
   renderFieldShell();
   fireEvent.click(screen.getByRole('button', { name: 'SOS' }));
   expect(screen.getByRole('dialog', { name: 'Emergency SOS' })).toBeInTheDocument();
-  expect(screen.getAllByText(/65-gal fresh-water tank/i).length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByText(/truck eyewash.*fresh-water supply/i).length).toBeGreaterThanOrEqual(2);
+  expect(screen.queryByText(/65-gal/i)).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Call 911' })).toHaveAttribute('href', 'tel:911');
   expect(screen.getByRole('link', { name: /Poison Control/i })).toHaveAttribute('href', 'tel:18002221222');
   await waitFor(() => expect(screen.getByText('CrossCheck Plus')).toBeInTheDocument());
+  expect(screen.getByText('TruFuel 50:1 Pre-Mixed Fuel + Oil (2-cycle)')).toBeInTheDocument();
+  expect(screen.getByText(/No SDS link — use truck binder/i)).toBeInTheDocument();
 });
 
 it('opens the Mix drawer with morning route loads and offline top-off/spreader tabs', async () => {

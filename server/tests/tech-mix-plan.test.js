@@ -207,22 +207,26 @@ describe('/api/tech/mix-plan routes', () => {
     expect(res2.status).toBe(400);
   });
 
-  test('GET /api/tech/mix-plan/sds-index returns active chemicals and 65-gal eye flush emergency contacts', async () => {
+  test('GET /api/tech/mix-plan/sds-index returns active chemicals incl. supplies/fuel, missingSdsCount, and two-vehicle eye-flush wording', async () => {
     const chain = {
       where: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
       select: jest.fn().mockResolvedValue([
         { id: 'p1', name: 'CrossCheck Plus', category: 'insecticide', active_ingredient: 'Bifenthrin', epa_reg_number: '279-3206', signal_word: 'CAUTION', sds_url: '/labels/crosscheck-sds.pdf', label_url: null },
+        { id: 'p2', name: 'TruFuel 50:1 Pre-Mixed Fuel + Oil (2-cycle)', category: 'supplies', active_ingredient: null, epa_reg_number: null, signal_word: 'DANGER', sds_url: null, label_url: null },
       ]),
     };
     db.mockReturnValue(chain);
 
     const res = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan/sds-index');
     expect(res.status).toBe(200);
-    expect(res.body.count).toBe(1);
+    expect(res.body.count).toBe(2);
+    expect(res.body.missingSdsCount).toBe(1);
     expect(res.body.products[0].hasLocalSds).toBe(true);
+    expect(res.body.products[1]).toMatchObject({ name: 'TruFuel 50:1 Pre-Mixed Fuel + Oil (2-cycle)', category: 'supplies', sdsUrl: null });
     expect(res.body.emergency.poisonControl).toBe('1-800-222-1222');
-    expect(res.body.emergency.eyeFlushSource).toContain('65-gal');
+    expect(res.body.emergency.eyeFlushSource).toMatch(/truck eyewash.*fresh-water/i);
+    expect(res.body.emergency.eyeFlushSource).not.toContain('65-gal');
   });
 
   test('calculatePartialTopOff withholds coverage when target is unreachable and validates oldConcentrationFactor', () => {
