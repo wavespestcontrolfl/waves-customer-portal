@@ -489,4 +489,42 @@ describe('PR B2: Virginia-first CALL routing and missed-CALL fallback SMS (GATE_
     expect(mockBridge.mock.calls[0][0].metadata.fallbackPhone).toBeNull();
     expect(mockBridge.mock.calls[0][0].metadata.fallbackEligible).toBe(true);
   });
+
+  test('paused Adam is skipped on direct CALL reply rings and on mid-ring cascade from Virginia', async () => {
+    process.env.GATE_LEAD_CALL_FALLBACK = 'true';
+    process.env.WAVES_CSR_NUMBER_MAP = '+19415550150:Adam,+17205550199:Virginia';
+    process.env.ADAM_PHONE = '+19415550150';
+    mockState.staffCallRingRow = { value: JSON.stringify({ pausedNumbers: ['+19415550150'] }) };
+
+    // Weekday ring goes to Virginia with no fallback to paused Adam.
+    const out = await ringForCallReply({ customer: LEAD_CUSTOMER, body: 'CALL', fromPhone: PHONE, now: WEEKDAY_10AM_ET });
+    expect(out.rang).toBe(true);
+    expect(mockBridge).toHaveBeenCalledTimes(1);
+    expect(mockBridge.mock.calls[0][0].bridgePhone).toBe('+17205550199');
+    expect(mockBridge.mock.calls[0][0].metadata.fallbackPhone).toBeNull();
+
+    // If Adam was paused AFTER Virginia started ringing, cascade recheck skips Adam and settles straight to bell + fallback SMS.
+    mockBridge.mockClear();
+    mockNotifyAdmin.mockClear();
+    mockSendCustomerMessage.mockClear();
+    const midRingRow = {
+      id: 'call-leg-adam-paused',
+      customer_id: 'cust-1',
+      to_phone: PHONE,
+      from_phone: '+19415550111',
+      bridged_at: null,
+      metadata: {
+        fallbackEligible: true,
+        ringStage: 'virginia',
+        fallbackPhone: '+19415550150',
+        ringStartedAt: WEEKDAY_10AM_ET.toISOString(),
+        leadFirstName: 'Sam',
+        leadId: 'lead-1',
+      },
+    };
+    expect(await _test.handleMissedStage(midRingRow, WEEKDAY_10AM_ET)).toBe(true);
+    expect(mockBridge).not.toHaveBeenCalled();
+    expect(mockNotifyAdmin).toHaveBeenCalledTimes(1);
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
 });

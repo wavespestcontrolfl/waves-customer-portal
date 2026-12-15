@@ -100,18 +100,25 @@ function inVirginiaHours(now = new Date()) {
   return dayOfWeek >= 1 && dayOfWeek <= 5 && hour >= VIRGINIA_START_HOUR && hour < VIRGINIA_END_HOUR;
 }
 
-function pickInitialStaffTarget(now = new Date(), env = process.env, { allowVirginiaFallback = false, virginiaPaused = false } = {}) {
+function pickInitialStaffTarget(now = new Date(), env = process.env, { allowVirginiaFallback = false, virginiaPaused = false, adamPaused = false } = {}) {
   const adamPhone = resolveAdamPhone(env);
-  if (allowVirginiaFallback && !virginiaPaused && isLeadCallFallbackLive() && inVirginiaHours(now)) {
-    const virginiaPhone = resolveVirginiaPhone(env);
-    if (virginiaPhone) {
-      return {
-        bridgePhone: virginiaPhone,
-        ringStage: 'virginia',
-        fallbackPhone: adamPhone,
-        ringTimeoutSeconds: VIRGINIA_RING_TIMEOUT_SECONDS,
-      };
-    }
+  const virginiaPhone = resolveVirginiaPhone(env);
+  const virginiaReady = Boolean(virginiaPhone && !virginiaPaused);
+  if (allowVirginiaFallback && isLeadCallFallbackLive() && inVirginiaHours(now) && virginiaReady) {
+    return {
+      bridgePhone: virginiaPhone,
+      ringStage: 'virginia',
+      fallbackPhone: adamPaused ? null : adamPhone,
+      ringTimeoutSeconds: VIRGINIA_RING_TIMEOUT_SECONDS,
+    };
+  }
+  if (adamPaused && virginiaReady) {
+    return {
+      bridgePhone: virginiaPhone,
+      ringStage: 'virginia',
+      fallbackPhone: null,
+      ringTimeoutSeconds: RING_TIMEOUT_SECONDS,
+    };
   }
   return {
     bridgePhone: adamPhone,
@@ -493,11 +500,13 @@ function scheduleOrSettleFailedBridge(callLogId, err) {
 }
 
 async function resolveInitialStaffTarget(now, allowVirginiaFallback) {
-  const virginiaPhone = allowVirginiaFallback && isLeadCallFallbackLive() && inVirginiaHours(now)
-    ? resolveVirginiaPhone(process.env)
-    : null;
-  const virginiaPaused = virginiaPhone ? await isForwardNumberPaused(virginiaPhone, db) : false;
-  return pickInitialStaffTarget(now, process.env, { allowVirginiaFallback, virginiaPaused });
+  const adamPhone = resolveAdamPhone(process.env);
+  const virginiaPhone = resolveVirginiaPhone(process.env);
+  const [adamPaused, virginiaPaused] = await Promise.all([
+    isForwardNumberPaused(adamPhone, db),
+    virginiaPhone ? isForwardNumberPaused(virginiaPhone, db) : false,
+  ]);
+  return pickInitialStaffTarget(now, process.env, { allowVirginiaFallback, virginiaPaused, adamPaused });
 }
 
 async function placeRing({ customer, fromPhone, smsLogId = null, now = new Date(), blocker, allowVirginiaFallback = false }) {
@@ -696,7 +705,8 @@ async function handleMissedStage(row, now = null) {
   // reply or competing outbound call) is permanently settled.
   if (meta.virginia_fallback_at || meta.text_superseded_at || meta.competing_call_superseded_at) return false;
   if (isLeadCallFallbackLive() && meta.fallbackEligible === true && meta.ringStage === 'virginia' && meta.fallbackPhone && inRingHours(effectiveNow)) {
-    return placeAdamFallbackRing(row, meta, effectiveNow);
+    const fallbackPaused = await isForwardNumberPaused(meta.fallbackPhone, db);
+    if (!fallbackPaused) return placeAdamFallbackRing(row, meta, effectiveNow);
   }
   return settleMissedRow(row, now);
 }

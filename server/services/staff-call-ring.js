@@ -10,11 +10,11 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { toE164 } = require('../utils/phone');
 
 const STAFF_CALL_RING_KEY = 'staff_call_ring';
 const CACHE_TTL_MS = 30 * 1000;
 const DB_READ_TIMEOUT_MS = 1000;
+const NANP_11_RE = /^1[2-9]\d{2}[2-9]\d{6}$/;
 
 let warnedForwardNumberFallback = false;
 let cache = { conn: null, loaded: false, pausedNumbers: [], fetchedAt: 0 };
@@ -23,11 +23,24 @@ const phoneLast4 = (value) => String(value || '').replace(/\D/g, '').slice(-4);
 const maskPhone = (value) => { const last4 = phoneLast4(value); return last4 ? `***${last4}` : 'unknown'; };
 const errorTag = (err) => String(err?.code || (err?.message === 'STAFF_CALL_RING_TIMEOUT' ? err.message : err?.name) || 'error');
 
+// Mirrors TWILIO_NUMBERS.staffNumberE164 strictly without coupling to twilio-numbers mocks.
+function normalizeStaffPhone(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text || /[^\d+().\-\s]/.test(text) || text.lastIndexOf('+') > 0) return null;
+  const digits = text.replace(/\D/g, '');
+  if (text.startsWith('+')) {
+    if (digits.startsWith('1')) return NANP_11_RE.test(digits) ? `+${digits}` : null;
+    return /^[2-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+  }
+  if (digits.length === 10) return NANP_11_RE.test(`1${digits}`) ? `+1${digits}` : null;
+  return digits.length === 11 && NANP_11_RE.test(digits) ? `+${digits}` : null;
+}
+
 function parseForwardNumbers(value) {
   const seen = new Set();
   return String(value || '')
     .split(',')
-    .map((n) => toE164(n.trim()))
+    .map((n) => normalizeStaffPhone(n.trim()))
     .filter((n) => n && !seen.has(n) && seen.add(n));
 }
 
@@ -48,7 +61,7 @@ function getConfiguredForwardNumbers(env = process.env) {
 function getCsrNumberMap(env = process.env) {
   const map = new Map();
   const addEntry = (rawNumber, name) => {
-    const e164 = toE164(rawNumber);
+    const e164 = normalizeStaffPhone(rawNumber);
     if (e164 && name && !map.has(e164)) map.set(e164, name);
   };
   String(env.WAVES_CSR_NUMBER_MAP || '').split(',').map((p) => p.trim()).filter(Boolean).forEach((pair) => {
@@ -71,7 +84,7 @@ function parsePausedNumbers(rawValue) {
   if (!obj || typeof obj !== 'object' || !Array.isArray(obj.pausedNumbers)) return [];
   const seen = new Set();
   return obj.pausedNumbers
-    .map((item) => toE164(String(item || '').trim()))
+    .map((item) => normalizeStaffPhone(String(item || '').trim()))
     .filter((e164) => e164 && !seen.has(e164) && seen.add(e164));
 }
 
@@ -139,7 +152,7 @@ async function getActiveForwardNumbers(conn = db, env = process.env) {
 }
 
 async function isForwardNumberPaused(phone, conn = db) {
-  const e164 = toE164(phone);
+  const e164 = normalizeStaffPhone(phone);
   if (!e164) return false;
   return (await getPausedForwardNumbers(conn)).includes(e164);
 }
@@ -184,7 +197,7 @@ const badRequest = (message) => Object.assign(new Error(message), { status: 400 
 
 async function updateStaffRingToggle({ phone, enabled, conn = db, env = process.env }) {
   if (typeof enabled !== 'boolean') throw badRequest('enabled must be a boolean');
-  const target = toE164(phone);
+  const target = normalizeStaffPhone(phone);
   const configuredNumbers = getConfiguredForwardNumbers(env);
   if (!target || !configuredNumbers.includes(target)) {
     throw badRequest('Phone number is not in the configured staff ring list');
@@ -194,7 +207,8 @@ async function updateStaffRingToggle({ phone, enabled, conn = db, env = process.
   const txResult = await conn.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [STAFF_CALL_RING_KEY]);
     const existing = await trx('system_settings').where({ key: STAFF_CALL_RING_KEY }).first('value');
-    const beforePaused = parsePausedNumbers(existing?.value).filter((n) => configuredSet.has(n));
+    const rawPaused = parsePausedNumbers(existing?.value).filter((n) => configuredSet.has(n));
+    const beforePaused = rawPaused.length >= configuredNumbers.length ? [] : rawPaused;
     const nextSet = new Set(beforePaused);
     if (enabled) nextSet.delete(target);
     else nextSet.add(target);

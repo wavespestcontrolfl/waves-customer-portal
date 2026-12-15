@@ -258,22 +258,80 @@ describe('staff-call-ring service', () => {
     expect(active).toEqual([ADAM, VIRGINIA]);
   });
 
-  test('lead-call-reply-ring skips paused Virginia during weekday 8-5 ET and rings Adam directly', () => {
+  test('invalid forwarding entries are ignored by staffNumberE164 and cannot defeat last-active safeguard', async () => {
+    process.env.WAVES_FALLBACK_FORWARD_NUMBERS = `${ADAM},not-a-phone,4419415550142,941-555-0142 x12`;
+    expect(staffCallRing.getConfiguredForwardNumbers()).toEqual([ADAM]);
+
+    const res = await httpJson('PUT', '/api/admin/settings/call-routing/staff-ring', {
+      phone: ADAM,
+      enabled: false,
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/at least one phone/i);
+  });
+
+  test('all-paused recovery normalizes stale all-paused row under lock so admin switches stay usable', async () => {
+    // Simulate env removing a 3rd active phone, leaving every remaining configured number paused in DB.
+    store.set(staffCallRing.STAFF_CALL_RING_KEY, {
+      key: staffCallRing.STAFF_CALL_RING_KEY,
+      value: JSON.stringify({ pausedNumbers: [ADAM, VIRGINIA] }),
+      updated_at: new Date(),
+    });
+
+    const getRes = await httpJson('GET', '/api/admin/settings/call-routing/staff-ring');
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.activeCount).toBe(2);
+    expect(getRes.body.staff.every((m) => m.enabled && m.canToggleOff)).toBe(true);
+
+    // Pausing Virginia should succeed against the normalized active state instead of rejecting with 400.
+    const putRes = await httpJson('PUT', '/api/admin/settings/call-routing/staff-ring', {
+      phone: VIRGINIA,
+      enabled: false,
+    });
+    expect(putRes.status).toBe(200);
+    expect(putRes.body.activeCount).toBe(1);
+    expect(putRes.body.pausedCount).toBe(1);
+    expect(putRes.body.staff.find((m) => m.phone === ADAM).enabled).toBe(true);
+    expect(putRes.body.staff.find((m) => m.phone === VIRGINIA).enabled).toBe(false);
+  });
+
+  test('lead-call-reply-ring honors both Virginia and Adam pause states', () => {
     const tuesdayNoonET = new Date('2026-12-15T17:00:00Z');
     const activeTarget = pickInitialStaffTarget(tuesdayNoonET, process.env, {
       allowVirginiaFallback: true,
       virginiaPaused: false,
+      adamPaused: false,
     });
     expect(activeTarget.ringStage).toBe('virginia');
     expect(activeTarget.bridgePhone).toBe(VIRGINIA);
+    expect(activeTarget.fallbackPhone).toBe(ADAM);
 
-    const pausedTarget = pickInitialStaffTarget(tuesdayNoonET, process.env, {
+    const virginiaPausedTarget = pickInitialStaffTarget(tuesdayNoonET, process.env, {
       allowVirginiaFallback: true,
       virginiaPaused: true,
+      adamPaused: false,
     });
-    expect(pausedTarget.ringStage).toBe('adam');
-    expect(pausedTarget.bridgePhone).toBe(ADAM);
-    expect(pausedTarget.fallbackPhone).toBeNull();
+    expect(virginiaPausedTarget.ringStage).toBe('adam');
+    expect(virginiaPausedTarget.bridgePhone).toBe(ADAM);
+    expect(virginiaPausedTarget.fallbackPhone).toBeNull();
+
+    const adamPausedWeekday = pickInitialStaffTarget(tuesdayNoonET, process.env, {
+      allowVirginiaFallback: true,
+      virginiaPaused: false,
+      adamPaused: true,
+    });
+    expect(adamPausedWeekday.ringStage).toBe('virginia');
+    expect(adamPausedWeekday.bridgePhone).toBe(VIRGINIA);
+    expect(adamPausedWeekday.fallbackPhone).toBeNull();
+
+    const adamPausedOffHours = pickInitialStaffTarget(new Date('2026-12-15T23:00:00Z'), process.env, {
+      allowVirginiaFallback: false,
+      virginiaPaused: false,
+      adamPaused: true,
+    });
+    expect(adamPausedOffHours.ringStage).toBe('virginia');
+    expect(adamPausedOffHours.bridgePhone).toBe(VIRGINIA);
+    expect(adamPausedOffHours.fallbackPhone).toBeNull();
   });
 });
 
