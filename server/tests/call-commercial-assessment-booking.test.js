@@ -1440,6 +1440,21 @@ describe('codex #6046 round 11', () => {
       expect(check(makeV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(false);
       expect(check(makeV2({ triage_flags: ['multi_property_call'] }))).toBe(false);
       expect(check(null)).toBe(false);
+
+      // A declined WDO pick that the catalog resolver would substitute into Waves Assessment
+      // MUST NOT qualify as a V1-retired commercial assessment (original V2 pick must be assessment).
+      const WDO_ROW = { id: 'svc-wdo', name: 'WDO Inspection (Termite Letter)', service_key: 'wdo_inspection', billing_type: 'one_time', base_price: 150, pricing_type: 'fixed' };
+      const declinedWdoV2 = makeV2({
+        service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', price_discussed: false },
+      });
+      const declinedWdoSynth = synthesizeExtractedFromV2(declinedWdoV2, { flatView });
+      const checkDeclinedWdo = commercialAssessmentBookableFor({
+        extracted: declinedWdoSynth,
+        preAdoptionExtracted: { ...declinedWdoSynth },
+        transcription: 'Caller: We do not need a WDO report, just a general look Thursday at noon.',
+        services: [...CATALOG, WDO_ROW],
+      });
+      expect(checkDeclinedWdo(declinedWdoV2)).toBe(false);
     });
   });
 });

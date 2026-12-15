@@ -290,7 +290,7 @@ const { stampInvalidReason } = require('./call-invalid-reason');
 const { enrichFromCall } = require('./call-profile-enrichment');
 const { isV2Extraction, flatView, mapServiceCategoryToLegacy, adoptV2PrimaryFields, callerIdDisclaimedNoteText, EXTRACTION_INVALID_JSON_SUMMARY } = require('../utils/extraction-compat');
 const { flagCallBookingRain } = require('./call-booking-rain-flag');
-const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
+const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, findServiceByName, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
 const { wdoCallPriceBeforeBooking, wdoCallPriceForBooking, callBookingPriceNote, wdoTableNote } = require('./wdo-booking-price');
 const { syncCallbackPriceIfEligible } = require('./call-callback-price-sync');
 const { validateAddress, SERVICE_STATE } = require('./address-validation');
@@ -8690,8 +8690,9 @@ function hasConcreteOneTimeV2Service(v2Extraction) {
   return !!specific && !/^waves\s+assessment$/i.test(specific);
 }
 
-function hasConcreteAssessmentV2Service(v2Extraction) {
-  return !!hasCleanSingleV2Service(v2Extraction);
+function hasConcreteAssessmentV2Service(v2Extraction, services) {
+  const specific = hasCleanSingleV2Service(v2Extraction);
+  return !!specific && Array.isArray(services) && isAssessmentServiceRow(findServiceByName(services, specific));
 }
 
 function viewsForCallServiceCheck(extracted, preAdoptionExtracted, v2Extraction, v1Retired, { v2BookingOnlyWhenRetired = false } = {}) {
@@ -8708,7 +8709,7 @@ function commercialAssessmentBookableFor({ extracted = {}, preAdoptionExtracted 
   return (v2Extraction = null) => {
     try {
       const v1Retired = isV1RetiredExtraction(extracted, preAdoptionExtracted);
-      if (v1Retired && !hasConcreteAssessmentV2Service(v2Extraction)) return false;
+      if (v1Retired && !hasConcreteAssessmentV2Service(v2Extraction, services)) return false;
       if (!Array.isArray(services) || !services.length) return false;
       const views = viewsForCallServiceCheck(extracted, preAdoptionExtracted, v2Extraction, v1Retired, { v2BookingOnlyWhenRetired: true });
       if (!views.length || views.some((view) => hasCallReServiceIntent(view, v2Extraction))) return false;
