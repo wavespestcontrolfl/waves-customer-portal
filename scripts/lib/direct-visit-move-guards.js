@@ -36,7 +36,7 @@ const SLOT_COLUMNS = new Set([
   'estimated_arrival',
 ]);
 const TABLE_NAME_RX = /^(?:public\.)?scheduled_services(?:\s+as\s+\w+|\s+\w+)?$/i;
-const RAW_SQL_SLOT_RX = /\bUPDATE\s+(?:public\.)?"?scheduled_services"?\s+SET\b[\s\S]*?\b(?:scheduled_date|window_start|window_end|time_window|window_display|estimated_arrival)\b/i;
+const RAW_SQL_SLOT_RX = /\bUPDATE\s+(?:public\.)?"?scheduled_services"?(?:\s+(?:AS\s+)?[a-z_]\w*)?\s+SET\b[\s\S]*?\b(?:scheduled_date|window_start|window_end|time_window|window_display|estimated_arrival)\b/i;
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'leadingComments', 'trailingComments', 'innerComments', 'tokens', 'comments']);
 const SCOPE_TYPES = new Set([
   'Program', 'BlockStatement', 'FunctionDeclaration', 'FunctionExpression',
@@ -75,25 +75,25 @@ function lookupConst(name, scopes) {
   return null;
 }
 
-function resolveTemplate(node, scopes, depth) {
+function resolveTemplate(node, scopes, depth, loose) {
   let out = '';
   for (let i = 0; i < node.quasis.length; i += 1) {
     out += node.quasis[i].value?.cooked ?? node.quasis[i].value?.raw ?? '';
-    if (i < node.expressions.length) {
-      const expr = resolveConstString(node.expressions[i], scopes, depth + 1);
-      out += expr == null ? ' ' : expr;
-    }
+    if (i >= node.expressions.length) continue;
+    const expr = resolveConstString(node.expressions[i], scopes, depth + 1, loose);
+    if (expr == null && !loose) return null;
+    out += expr == null ? ' ' : expr;
   }
   return out;
 }
 
-function resolveConstString(node, scopes, depth = 0) {
+function resolveConstString(node, scopes, depth = 0, loose = false) {
   if (!node || depth > 8) return null;
   if (node.type === 'StringLiteral') return node.value;
-  if (node.type === 'TemplateLiteral') return resolveTemplate(node, scopes, depth);
+  if (node.type === 'TemplateLiteral') return resolveTemplate(node, scopes, depth, loose);
   if (node.type === 'BinaryExpression' && node.operator === '+') {
-    const left = resolveConstString(node.left, scopes, depth + 1);
-    const right = resolveConstString(node.right, scopes, depth + 1);
+    const left = resolveConstString(node.left, scopes, depth + 1, loose);
+    const right = resolveConstString(node.right, scopes, depth + 1, loose);
     return left != null && right != null ? left + right : null;
   }
   return node.type === 'Identifier' ? lookupConst(node.name, scopes) : null;
@@ -112,20 +112,16 @@ function buildScopeMap(scopeNode, parentScopes) {
   return map;
 }
 
-function chainTargetsScheduledServices(expr, scopes) {
+function chainTargetsScheduledServices(expr, scopes, depth = 0) {
   let cur = expr;
-  let hops = 0;
-  while (cur && hops < 25) {
-    hops += 1;
+  for (let hops = 0; cur && hops < 25 && depth < 8; hops += 1) {
     if (cur.type === 'CallExpression') {
       const first = resolveConstString(cur.arguments?.[0], scopes);
       if (first && TABLE_NAME_RX.test(first.trim())) return true;
-      cur = cur.callee?.type === 'MemberExpression' ? cur.callee.object : null;
-    } else if (cur.type === 'MemberExpression') {
-      cur = cur.object;
-    } else {
-      break;
-    }
+      if (cur.callee?.type !== 'MemberExpression') return (cur.arguments || []).some((a) => chainTargetsScheduledServices(a, scopes, depth + 1));
+      cur = cur.callee.object;
+    } else if (cur.type === 'MemberExpression') cur = cur.object;
+    else break;
   }
   return false;
 }
@@ -172,9 +168,38 @@ function isKnexWriteMethod(callee) {
   return name === 'update' || name === 'merge';
 }
 
+function classifyInsertArg(arg, scopes) {
+  if (!arg) return 'dynamic-slot-payload';
+  const items = arg.type === 'ArrayExpression' ? (arg.elements || []) : [arg];
+  const kinds = items.map((el) => classifyUpdatePayload(el, scopes));
+  if (kinds.includes('direct-slot-update')) return 'direct-slot-update';
+  return kinds.includes('dynamic-slot-payload') ? 'dynamic-slot-payload' : null;
+}
+
+function findInsertCallArg(expr) {
+  let cur = expr;
+  for (let hops = 0; cur && hops < 25; hops += 1) {
+    if (cur.type === 'CallExpression' && cur.callee?.type === 'MemberExpression') {
+      if (!cur.callee.computed && cur.callee.property?.name === 'insert') return cur.arguments?.[0] || null;
+      cur = cur.callee.object;
+    } else if (cur.type === 'MemberExpression') {
+      cur = cur.object;
+    } else break;
+  }
+  return null;
+}
+
+function isStringLikeExpr(node) {
+  return node.type === 'StringLiteral' || node.type === 'TemplateLiteral'
+    || (node.type === 'BinaryExpression' && node.operator === '+');
+}
+
 function checkNode(node, scopes, emit) {
   if (node.type === 'CallExpression' && isKnexWriteMethod(node.callee) && chainTargetsScheduledServices(node.callee.object, scopes)) {
-    const kind = classifyUpdatePayload(node.arguments?.[0], scopes);
+    const isArglessMerge = node.callee.property?.name === 'merge' && !node.arguments?.[0];
+    const kind = isArglessMerge
+      ? classifyInsertArg(findInsertCallArg(node.callee.object), scopes)
+      : classifyUpdatePayload(node.arguments?.[0], scopes);
     if (kind === 'direct-slot-update') {
       emit(kind, node, 'Direct scheduled_services slot update bypasses the visit-move promise chokepoint (use SmartRebooker or day-replan/apply).');
     } else if (kind === 'dynamic-slot-payload') {
@@ -182,8 +207,8 @@ function checkNode(node, scopes, emit) {
     }
     return undefined;
   }
-  if (node.type === 'StringLiteral' || node.type === 'TemplateLiteral' || (node.type === 'BinaryExpression' && node.operator === '+')) {
-    const text = resolveConstString(node, scopes);
+  if (isStringLikeExpr(node)) {
+    const text = resolveConstString(node, scopes, 0, true);
     if (text && RAW_SQL_SLOT_RX.test(text)) {
       emit('raw-sql-slot-update', node, 'Raw SQL UPDATE scheduled_services touching date/window columns bypasses the visit-move promise chokepoint.');
       return false;

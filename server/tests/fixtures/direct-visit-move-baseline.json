@@ -1,5 +1,5 @@
 {
-  "_note": "Shrink-only baseline for Rule 21 (no-direct-visit-move). Pins exact scheduled_services slot/dynamic/raw-SQL update counts across all runtime server/ files including canonical writers. Never raise counts.",
+  "_note": "Shrink-only baseline for Rule 21 (no-direct-visit-move). Counts of legacy direct/dynamic/raw-SQL scheduled_services slot updates across runtime server/ files (canonical writers included). Numbers may only decrease; growth fails check-ai-fences.js.",
   "files": {
     "server/routes/admin-dispatch.js": {
       "dynamic-slot-payload": 2
@@ -29,6 +29,9 @@
     "server/services/auto-dispatch/apply.js": {
       "dynamic-slot-payload": 1
     },
+    "server/services/call-booking-catalog.js": {
+      "direct-slot-update": 1
+    },
     "server/services/call-recording-processor.js": {
       "dynamic-slot-payload": 1
     },
@@ -53,6 +56,12 @@
     "server/services/estimate-converter.js": {
       "dynamic-slot-payload": 5
     },
+    "server/services/intelligence-bar/schedule-tools.js": {
+      "direct-slot-update": 1
+    },
+    "server/services/intelligence-bar/tools.js": {
+      "direct-slot-update": 1
+    },
     "server/services/lawn-rounds-redate.js": {
       "dynamic-slot-payload": 3
     },
@@ -68,6 +77,9 @@
     "server/services/rain-out.js": {
       "direct-slot-update": 1
     },
+    "server/services/rebooker.js": {
+      "dynamic-slot-payload": 3
+    },
     "server/services/recurring-appointment-seeder.js": {
       "dynamic-slot-payload": 1
     },
@@ -77,11 +89,14 @@
     "server/services/slot-reservation.js": {
       "dynamic-slot-payload": 2
     },
+    "server/services/stops-ahead.js": {
+      "raw-sql-slot-update": 1
+    },
     "server/services/time-promise.js": {
       "dynamic-slot-payload": 1
     },
     "server/services/track-transitions.js": {
-      "dynamic-slot-payload": 2
+      "dynamic-slot-payload": 5
     },
     "server/services/visit-groups.js": {
       "dynamic-slot-payload": 2
