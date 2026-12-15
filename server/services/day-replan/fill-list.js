@@ -74,7 +74,7 @@ const { dayDepartureMinutes } = require('../scheduling/departure-time');
 const { shiftDateStr } = require('../auto-dispatch/dates');
 const { isUnplacedDueDate } = require('../auto-dispatch/move-rules');
 const mowingDays = require('../auto-dispatch/mowing-days');
-const { RAIN_OK_KEYS, rainFitFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
+const { RAIN_OK_KEYS, RAIN_AFTER_HOURS, rainFitFor, rainAfterHoursFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
 const { ZONE_COORDS } = require('../scheduling/forecast-zones');
 const { loadReminderOffIds } = require('../auto-dispatch/reminder-off');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
@@ -394,7 +394,8 @@ const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String
 function rainVerdict(rule, day, fit, today) {
   if (!rule) return null;
   const end = Math.max(toMin(fit.windowStart) + fit.length, fit.endMin);
-  const wet = isWetWindow(rule.hours, { date: day, start_time: fit.windowStart, end_time: hhmm(end) }, today);
+  const afterHours = rule.fit === 'prefer' ? RAIN_AFTER_HOURS : (rule.afterHours ?? RAIN_AFTER_HOURS);
+  const wet = isWetWindow(rule.hours, { date: day, start_time: fit.windowStart, end_time: hhmm(end) }, today, afterHours);
   if (wet !== true) return null;
   return rule.fit === 'prefer' ? 'in' : 'out';
 }
@@ -413,12 +414,15 @@ async function rainRules(conn, candidates, outlooks) {
     const hours = outlooks[rainArea(candidate.service)];
     if (!Array.isArray(hours) || !hours.some((h) => Number(h?.rainChance) >= RAIN_PCT)) continue;
     let fit = null;
+    let afterHours = RAIN_AFTER_HOURS;
     try {
-      fit = rainFitFor(await withCatalogKeys(await candidate.rainServices(), conn, { gate: null, strict: true }));
+      const services = await withCatalogKeys(await candidate.rainServices(), conn, { gate: null, strict: true });
+      fit = rainFitFor(services);
+      afterHours = rainAfterHoursFor(services);
     } catch (err) {
       logger.warn(`[fill-list] ${kind} ${id}: rain class unread (${err.message}); kept out of rain hours`);
     }
-    rules.set(candidate, { hours, fit });
+    rules.set(candidate, { hours, fit, afterHours });
   }
   return rules;
 }

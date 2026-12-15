@@ -21,6 +21,7 @@
  * withCatalogKeys reads the catalog.
  */
 const logger = require('../logger');
+const { rainFreeHoursFor } = require('../service-sensitivity');
 const RAIN_PCT = 60;
 const RAIN_AFTER_HOURS = 2;
 const RAIN_DAYS = 3;
@@ -120,6 +121,24 @@ function rainClassOf(service) {
   if (SKIP_KEYS.has(serviceKey)) return 'skip';
   const { resolveTraceEligibility } = require('../service-report/trace-eligibility');
   return resolveTraceEligibility({ serviceKey, findingsType }).reason === 'billing_rider' ? 'skip' : 'outdoor';
+}
+
+// Rain-free tail (hours after visit end) required by the booking's outdoor
+// services: uses the shared service-sensitivity classifier (4 h lawn spray /
+// lawn re-service, 3 h tree & shrub spray, 2 h pest / mosquito / default).
+// Rain-OK and skipped services do not extend the tail; outdoor services keep
+// at least RAIN_AFTER_HOURS (2 h).
+function rainAfterHoursFor(serviceTypes) {
+  const list = (Array.isArray(serviceTypes) ? serviceTypes : [serviceTypes])
+    .filter((s) => String((s && s.name) ?? s ?? '').trim());
+  let hours = 0;
+  for (const svc of list) {
+    if (rainClassOf(svc) !== 'outdoor') continue;
+    const name = String((svc && svc.name) ?? svc ?? '').trim();
+    const serviceKey = (svc && svc.serviceKey) || null;
+    hours = Math.max(hours, RAIN_AFTER_HOURS, rainFreeHoursFor(name, serviceKey));
+  }
+  return hours || RAIN_AFTER_HOURS;
 }
 
 // A booking is rain-OK only when EVERY service in it is: one outdoor
@@ -401,15 +420,23 @@ function inRainHorizon(date, today) {
   return !!date && !!today && date >= today && date <= addDays(today, RAIN_DAYS - 1);
 }
 
+function normalizeAfterHours(hours) {
+  if (hours == null || hours === '') return RAIN_AFTER_HOURS;
+  const n = Number(hours);
+  return Number.isFinite(n) && n >= 0 ? n : RAIN_AFTER_HOURS;
+}
+
 // True when any hour reads wet; false only when EVERY hour of the window has
 // a dry reading; null when the date is past the horizon or any hour lacks a
-// reading (unknown ≠ dry, Codex #6102 r3).
-function isWetWindow(hourly, { date, start_time: start, end_time: end }, today) {
+// reading (unknown ≠ dry, Codex #6102 r3). `afterHours` defaults to
+// RAIN_AFTER_HOURS (2 h); callers pass rainAfterHoursFor(services) so lawn
+// sprays check 4 h after visit end and tree & shrub sprays check 3 h.
+function isWetWindow(hourly, { date, start_time: start, end_time: end }, today, afterHours = RAIN_AFTER_HOURS) {
   if (!Array.isArray(hourly) || !inRainHorizon(date, today)) return null;
   const startMin = toMin(start);
   if (startMin == null) return null;
   const endMin = Math.max(startMin + 60, toMin(end) ?? startMin + 60);
-  const lastMin = endMin + RAIN_AFTER_HOURS * 60;
+  const lastMin = endMin + normalizeAfterHours(afterHours) * 60;
   let missing = false;
   for (let m = Math.floor(startMin / 60) * 60; m < lastMin && m < 24 * 60; m += 60) {
     const key = `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}`;
@@ -448,10 +475,12 @@ function rankingNeedsForecast(fit, days, today, pickedDate) {
 
 // The ranking's tier function for one forecast, or null (drive-only order)
 // when there is no forecast or the booking is neutral. `span` widens each
-// chip to the whole shared stop that moves with it.
-function rainTierOf(fit, hourly, today, span = null) {
+// chip to the whole shared stop that moves with it. `afterHours` widens the
+// post-visit dry tail for outdoor ('avoid') bookings (e.g. 4 h lawn spray).
+function rainTierOf(fit, hourly, today, span = null, afterHours = RAIN_AFTER_HOURS) {
   if (fit === 'neutral' || !hourly) return null;
-  return (chip) => rainTier(fit, isWetWindow(hourly, widenToSpan(chip, span), today), inRainHorizon(chip.date, today));
+  const tail = fit === 'avoid' ? afterHours : RAIN_AFTER_HOURS;
+  return (chip) => rainTier(fit, isWetWindow(hourly, widenToSpan(chip, span), today, tail), inRainHorizon(chip.date, today));
 }
 
-module.exports = { RAIN_OK_KEYS, boundedHourlyRain, rainFitFor, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, bookingServices, bookingRainPlan, storedVisitServices, widenToSpan, outdoorStopRows, rainClassOf, rainTierOf, rankingNeedsForecast, inRainHorizon, isWetWindow, rainTier, RAIN_PCT, RAIN_AFTER_HOURS, RAIN_DAYS };
+module.exports = { RAIN_OK_KEYS, boundedHourlyRain, rainFitFor, rainAfterHoursFor, normalizeAfterHours, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, bookingServices, bookingRainPlan, storedVisitServices, widenToSpan, outdoorStopRows, rainClassOf, rainTierOf, rankingNeedsForecast, inRainHorizon, isWetWindow, rainTier, RAIN_PCT, RAIN_AFTER_HOURS, RAIN_DAYS };

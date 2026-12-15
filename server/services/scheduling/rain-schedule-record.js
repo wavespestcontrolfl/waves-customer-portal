@@ -62,7 +62,7 @@ const logger = require('../logger');
 const { getNwsHourlyRain, getNwsHourlyRainPatient } = require('../weather-forecast');
 const rainPass = require('../auto-dispatch/rain-pass');
 const workHours = require('./work-hour-rain');
-const { withCatalogKeys, RAIN_AFTER_HOURS } = require('./rain-fit');
+const { withCatalogKeys, normalizeAfterHours, RAIN_AFTER_HOURS } = require('./rain-fit');
 const { loadSeriesRows, planMovesOf } = require('./rain-plan-moves');
 const { DAY_OPEN, DAY_CLOSE } = require('../auto-dispatch/candidate-slots');
 const { ZONE_COORDS } = require('./forecast-zones');
@@ -185,6 +185,7 @@ async function nextWorkDay(day, ctx) {
 async function dryDayFor(row, hourly, ctx, alerts = null) {
   const { day, taken, occupied } = ctx;
   const length = row.visit.reach.endMin - row.visit.reach.startMin;
+  const afterHours = normalizeAfterHours(row.afterHours);
   const date = await nextWorkDay(day, ctx);
   // No work day inside the scan: nothing was judged, so the caller must not read this as "no dry slot".
   if (!date) return { target: null, unread: false, exhausted: true };
@@ -192,7 +193,7 @@ async function dryDayFor(row, hourly, ctx, alerts = null) {
   let unread = false;
   for (let start = DAY_OPEN; start + length <= DAY_CLOSE; start += 60) {
     if (occupied(row.visit, date, start, start + length) || clashes(taken, techOf(row), date, start, start + length)) continue;
-    const storm = rainPass.spanStorm(hourly, date, start, start + length, alerts, { thunderMinPct: rainPass.THUNDER_DRY_PCT });
+    const storm = rainPass.spanStorm(hourly, date, start, start + length, alerts, { thunderMinPct: rainPass.THUNDER_DRY_PCT, afterHours });
     if (storm.complete && storm.peak < DRY_PCT && !storm.wetByStorm) return { target: { date, start: toHHMM(start), end: start + length, startMin: start }, unread: false, date };
     // A reading at or above DRY_PCT (or an active storm/thunder slot) settles the hour as not dry; only a missing hour leaves it undecided.
     if (!storm.complete && !(storm.peak >= DRY_PCT) && !storm.wetByStorm) unread = true;
@@ -207,13 +208,14 @@ async function dryDayFor(row, hourly, ctx, alerts = null) {
  */
 async function reorderStart(row, ctx, hourly, alerts = null) {
   const { day, taken } = ctx;
+  const afterHours = normalizeAfterHours(row.afterHours);
   // Owner 2026-11-26: a rain text moves a visit to LATER the same day only (morning rain: afternoon). rain-pass's own proposal
   // is not used: it was judged on an earlier read and may be an earlier hour; the search below walks later starts on the
   // visit's one snapshot, so the whole decision reads the same hours.
   if (!Array.isArray(hourly)) return null;
   // The nearest later start whose own hours and drying hours read fully below DRY_PCT (with no thunder/severe alert) and are free.
   for (const c of laterStarts(row, ctx)) {
-    const storm = rainPass.spanStorm(hourly, day, c.start, c.end, alerts, { thunderMinPct: rainPass.THUNDER_DRY_PCT });
+    const storm = rainPass.spanStorm(hourly, day, c.start, c.end, alerts, { thunderMinPct: rainPass.THUNDER_DRY_PCT, afterHours });
     if (storm.complete && storm.peak < DRY_PCT && !storm.wetByStorm && !ctx.occupied(row.visit, day, c.start, c.end) && !clashes(taken, techOf(row), day, c.start, c.end)) return c.own;
   }
   return null;
@@ -236,9 +238,10 @@ function laterStarts(row, ctx) {
  */
 function laterHourUnread(row, hourly, ctx, alerts = []) {
   const { day, taken } = ctx;
+  const afterHours = normalizeAfterHours(row.afterHours);
   return laterStarts(row, ctx).some((c) => {
     if (ctx.occupied(row.visit, day, c.start, c.end) || clashes(taken, techOf(row), day, c.start, c.end)) return false;
-    const storm = rainPass.spanStorm(hourly, day, c.start, c.end, alerts, { thunderMinPct: rainPass.THUNDER_DRY_PCT });
+    const storm = rainPass.spanStorm(hourly, day, c.start, c.end, alerts, { thunderMinPct: rainPass.THUNDER_DRY_PCT, afterHours });
     return !storm.complete && !storm.wetByStorm && !(storm.peak >= DRY_PCT);
   });
 }
@@ -248,6 +251,7 @@ function laterHourUnread(row, hourly, ctx, alerts = []) {
 function baseOf(row) {
   const base = { id: String(row.visit.id), start: row.start, span: [row.visit.reach.startMin, row.visit.reach.endMin] };
   if (row.visit.memberIds?.length > 1) base.stop_ids = row.visit.memberIds;
+  if (row.afterHours && row.afterHours !== RAIN_AFTER_HOURS) base.after_hours = row.afterHours;
   // The gauges the grade will read, nearest first, fixed at decision time: grading never looks at the visit's point again,
   // and no coordinates are stored.
   const point = row.visit.point;
@@ -260,6 +264,7 @@ function baseOf(row) {
  */
 async function proposeFor(row, ctx) {
   const { day, read, open, taken } = ctx;
+  const afterHours = normalizeAfterHours(row.afterHours);
   const base = baseOf(row);
   const earlyReason = { no_point: 'no_point', no_forecast: 'unread_forecast', error: 'error' }[row.reason];
   if (earlyReason) return { ...base, decision: 'none', reason: earlyReason };
@@ -272,7 +277,7 @@ async function proposeFor(row, ctx) {
   // run, so rain-pass's wet verdict and these alternatives judge the same hours.
   const hourly = row.visit.point ? await read(row.visit.point.lat, row.visit.point.lng) : null;
   if (Array.isArray(hourly)) {
-    base.span_chances = workHours.spanChances(hourly, day, base.span[0], base.span[1], RAIN_AFTER_HOURS);
+    base.span_chances = workHours.spanChances(hourly, day, base.span[0], base.span[1], afterHours);
   }
   if (!row.wet) {
     // A visit the forecast reads dry is stored too, as none/forecast_dry: a rain the forecast missed scores as a miss.
@@ -281,7 +286,7 @@ async function proposeFor(row, ctx) {
     return { ...base, decision: 'none', reason: row.dry === true ? 'forecast_dry' : 'unread_forecast' };
   }
   base.peak = row.peak;
-  if (Array.isArray(hourly)) base.day_chances = workHours.dayChances(hourly, day, RAIN_AFTER_HOURS);
+  if (Array.isArray(hourly)) base.day_chances = workHours.dayChances(hourly, day, afterHours);
   const { reach } = row.visit;
   const length = reach.endMin - reach.startMin;
   const alerts = ctx.readAlerts && row.visit.point ? await ctx.readAlerts(row.visit.point.lat, row.visit.point.lng) : [];
@@ -306,7 +311,7 @@ async function proposeFor(row, ctx) {
   if (exhausted) return { ...base, decision: 'none', reason: 'no_work_day_in_scan' };
   // The next work day's work hours the search judged, raw, beside the decision that used them.
   // Work hours plus drying hours after close, so a late candidate's drying hours are kept too.
-  const nextDay = { next_day: date, next_day_chances: workHours.dayChances(hourly, date, RAIN_AFTER_HOURS) };
+  const nextDay = { next_day: date, next_day_chances: workHours.dayChances(hourly, date, afterHours) };
   // No dry slot today and none on the next work day: the visit goes to the office call list (no text). Unread keeps the
   // next day's hours too, so an unresolved visit can be replayed.
   if (!target) return unread ? { ...base, ...nextDay, decision: 'none', reason: 'unread_forecast' } : { ...base, ...nextDay, decision: 'call_list', reason: 'no_dry_slot' };
@@ -474,7 +479,7 @@ function measureVisits(row, obs) {
     // from 11-24 or 11-25) is ungraded: never rebuilt, never a guess, and the visit's point is never read again.
     const gauges = Array.isArray(p.gauges) ? p.gauges.filter((g) => workHours.STATIONS[g]) : [];
     if (!Array.isArray(p.span) || !gauges.length) { measured[field][p.id] = { wet: null, inches: null }; continue; }
-    measured[field][p.id] = obs ? workHours.spanWetAt(obs, gauges, p.span[0], p.span[1], RAIN_AFTER_HOURS) : { wet: null, inches: null };
+    measured[field][p.id] = obs ? workHours.spanWetAt(obs, gauges, p.span[0], p.span[1], normalizeAfterHours(p.after_hours)) : { wet: null, inches: null };
     if (measured[field][p.id].wet == null) gaps.push(`${field}:${p.id}`);
   }
   return { measured, gaps };

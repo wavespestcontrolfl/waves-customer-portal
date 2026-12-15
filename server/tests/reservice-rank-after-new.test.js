@@ -339,6 +339,25 @@ describe('curateReserviceStrip (pure) — dedicated, packed-first, at-most-3 cur
     expect(byDate.a.rank).toBe(2);
     expect(picks.every((p) => !('adjustedScore' in p))).toBe(true);
   });
+
+  test('rain tiers outrank route score and nearby in strip selection and display ranks while preserving packed-first within each tier', () => {
+    const wetPacked = { ...cand('d1', { score: 1, stopsThatDay: 2, detourMinutes: 2 }), rain_tier: 2 };
+    const dryPacked1 = { ...cand('d2', { score: 20, stopsThatDay: 2, detourMinutes: 25 }), rain_tier: 0 };
+    const dryPacked2 = { ...cand('d3', { score: 25, stopsThatDay: 2, detourMinutes: 25 }), rain_tier: 0 };
+    const dryEmpty = { ...cand('d4', { score: 5, stopsThatDay: 0, detourMinutes: 25 }), rain_tier: 0 };
+    // Three dry dates exist (2 packed + 1 empty): all 3 dry dates beat wetPacked out of the strip.
+    const picks = curateReserviceStrip([wetPacked, dryPacked1, dryPacked2, dryEmpty], {
+      latencyCutoffDate: null, nearbyFn: isReserviceNearbySlot,
+    });
+    expect(picks.map((p) => p.date).sort()).toEqual(['d2', 'd3', 'd4']);
+    // When only 2 dates exist (1 dry far, 1 wet nearby), dry gets display rank 1 ahead of wet nearby.
+    const pair = curateReserviceStrip([wetPacked, dryPacked1], {
+      latencyCutoffDate: null, nearbyFn: isReserviceNearbySlot,
+    });
+    const byDate = Object.fromEntries(pair.map((p) => [p.date, p]));
+    expect(byDate.d2.rank).toBe(1);
+    expect(byDate.d1.rank).toBe(2);
+  });
 });
 
 describe('applyReserviceProfile (pure, logger mocked)', () => {

@@ -122,6 +122,77 @@ describe('buildBookingAvailability rain rank', () => {
     const out = await build();
     expect(bestFit(out)).toBe('14:00');
   });
+
+  test('lawn booking checks 4 hours after visit end while pest checks 2 hours', async () => {
+    // Rain starts at 14:00 (3 hours after 10:00-11:00 ends). 10:00 has better route score than 08:00.
+    findAvailableSlots.mockResolvedValue({
+      slots: [
+        gapSlot('10:00', { rank: 1, score: 5, insertion: { after_stop_id: 'a' } }),
+        gapSlot('08:00', { rank: 2, score: 40, insertion: { after_stop_id: 'b' } }),
+      ],
+      total_feasible: 2,
+    });
+    const pest = await build({ serviceKey: 'pest_control' });
+    expect(bestFit(pest)).toBe('10:00');
+    expect(pest.slots[0].start_time).toBe('10:00');
+
+    const lawn = await build({ serviceKey: 'lawn_care' });
+    expect(bestFit(lawn)).toBe('08:00');
+    expect(lawn.slots[0].start_time).toBe('08:00');
+  });
+
+  test('online lawn re-service link (rankProfile reservice) ranks dry 4-hour slots ahead of wet ones without hiding slots', async () => {
+    const D2 = dayOffset(2);
+    const D3 = dayOffset(3);
+    const D4 = dayOffset(4);
+    getHourlyRainOutlook.mockResolvedValue([
+      ...HOURLY,
+      ...HOURLY.map((h) => ({ startTime: h.startTime.replace(D1, D2), rainChance: 5 })),
+      ...HOURLY.map((h) => ({ startTime: h.startTime.replace(D1, D3), rainChance: 5 })),
+    ]);
+    // D1 10:00 is wet for lawn (4 h tail reaches 14:00 storm) with the best route score; D2/D3/D4 are dry.
+    findAvailableSlots.mockResolvedValue({
+      slots: [
+        gapSlot('10:00', { date: D1, rank: 1, score: 1, insertion: { after_stop_id: 'a' } }),
+        gapSlot('08:00', { date: D1, rank: 2, score: 10, insertion: { after_stop_id: 'b' } }),
+        gapSlot('10:00', { date: D2, rank: 3, score: 20, insertion: { after_stop_id: 'c' } }),
+        gapSlot('10:00', { date: D3, rank: 4, score: 25, insertion: { after_stop_id: 'd' } }),
+        gapSlot('10:00', { date: D4, rank: 5, score: 30, insertion: { after_stop_id: 'e' } }),
+      ],
+      total_feasible: 5,
+    });
+    const out = await build({
+      rangeTo: D4,
+      rankProfile: 'reservice',
+      serviceKey: 'lawn_care',
+      serviceIdentity: { catalogServiceKey: 'lawn_re_service', serviceType: 'Lawn Care Re-Service' },
+    });
+    // On D1, dry 08:00 takes is_best_fit over wet 10:00, and 10:00 is still offered in days[].
+    const d1 = out.days.find((d) => d.date === D1);
+    expect(d1.slots.find((s) => s.is_best_fit)?.start_time).toBe('08:00');
+    expect(d1.slots.map((s) => s.start_time)).toEqual(expect.arrayContaining(['08:00', '10:00']));
+    // The strip picks dry 08:00 on D1 (never wet 10:00) and stays at most 3.
+    expect(out.slots).toHaveLength(3);
+    expect(out.slots.find((s) => s.date === D1)?.start_time).toBe('08:00');
+    expect(JSON.stringify(out)).not.toContain('rain_tier');
+
+    // When D1 only has the wet 10:00 slot and forecast fails, re-service fails open cleanly.
+    getHourlyRainOutlook.mockResolvedValue(null);
+    findAvailableSlots.mockResolvedValue({
+      slots: [
+        gapSlot('10:00', { date: D1, rank: 1, score: 1, insertion: { after_stop_id: 'a' } }),
+        gapSlot('08:00', { date: D1, rank: 2, score: 10, insertion: { after_stop_id: 'b' } }),
+      ],
+      total_feasible: 2,
+    });
+    const failOpen = await build({
+      rangeTo: D1,
+      rankProfile: 'reservice',
+      serviceKey: 'lawn_care',
+      serviceIdentity: { catalogServiceKey: 'lawn_re_service', serviceType: 'Lawn Care Re-Service' },
+    });
+    expect(bestFit(failOpen)).toBe('10:00');
+  });
 });
 
 describe('customer-rain-rank helpers', () => {

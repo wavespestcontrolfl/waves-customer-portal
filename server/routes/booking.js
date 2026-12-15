@@ -577,40 +577,46 @@ function isReserviceNearbySlot(slot) {
 // computations). Works entirely on COPIES — the source `candidates` objects
 // (also used for the day grid / is_best_fit) are never touched.
 //
+// Ordering inside the re-service strip: rain fit first (dry before unknown
+// before wet), then packed days categorically before empty days (owner ruling
+// 2026-09-24), then adjusted score and deterministic tie-breakers.
+function compareReserviceCandidates(a, b) {
+  const rain = rainTierDiff(a, b);
+  if (rain !== 0) return rain;
+  const emptyDiff = Number((a.stops_that_day || 0) === 0) - Number((b.stops_that_day || 0) === 0);
+  if (emptyDiff !== 0) return emptyDiff;
+  return a.adjustedScore - b.adjustedScore
+    || String(a.date).localeCompare(String(b.date))
+    || (a.idle_minutes ?? 0) - (b.idle_minutes ?? 0)
+    || String(a.start_time).localeCompare(String(b.start_time));
+}
+
 // The picker shows at most 3 (client/src/components/booking/SchedulePicker.jsx's
 // PickerBestTimes), so this returns at most 3, on distinct dates:
-//   1. Sort by ADJUSTED score (reserviceAdjustedScore).
-//   2. Fill seats from PACKED (non-empty-day) candidates first; an empty-day
-//      candidate only fills a seat still open once every packed date is
-//      exhausted — never displaces one (no AM/PM-style diversity swap here
-//      at all, so an empty day can never be pulled back in).
-//   3. Latency guard: if a within-horizon candidate exists and none of the
+//   1. Sort by rain tier, then PACKED (non-empty-day) categorically before
+//      empty-day, then ADJUSTED score (reserviceAdjustedScore). No AM/PM-style
+//      diversity swap here, so an empty day can never displace a packed day of
+//      the same rain tier.
+//   2. Latency guard: if a within-horizon candidate exists and none of the
 //      picks is within horizon, replace the worst pick with the best
 //      within-horizon candidate (skipped if its date is already picked).
-//   4. Assign STRIP-ONLY display ranks (1..N) on these copies, ordered the
-//      way the client's own comparator prefers (nearby desc, then adjusted
-//      score) — purely cosmetic now: with at most 3 picks the client's
+//   3. Assign STRIP-ONLY display ranks (1..N) on these copies, ordered the
+//      way the client's own comparator prefers (rain tier, nearby desc, then
+//      adjusted score) — purely cosmetic now: with at most 3 picks the client's
 //      slice(0, 3) can never hide one, unlike the old up-to-4 shape.
 function curateReserviceStrip(candidates, { latencyCutoffDate, nearbyFn }) {
   const sorted = candidates
     .map((c) => ({ ...c, adjustedScore: reserviceAdjustedScore(c) }))
-    .sort((a, b) => a.adjustedScore - b.adjustedScore
-      || String(a.date).localeCompare(String(b.date))
-      || (a.idle_minutes ?? 0) - (b.idle_minutes ?? 0)
-      || String(a.start_time).localeCompare(String(b.start_time)));
+    .sort(compareReserviceCandidates);
 
   const picks = [];
   const pickedDates = new Set();
-  const takeFrom = (pool) => {
-    for (const c of pool) {
-      if (picks.length >= 3) return;
-      if (pickedDates.has(c.date)) continue;
-      picks.push(c);
-      pickedDates.add(c.date);
-    }
-  };
-  takeFrom(sorted.filter((c) => (c.stops_that_day || 0) > 0));
-  takeFrom(sorted.filter((c) => (c.stops_that_day || 0) === 0));
+  for (const c of sorted) {
+    if (picks.length >= 3) break;
+    if (pickedDates.has(c.date)) continue;
+    picks.push(c);
+    pickedDates.add(c.date);
+  }
 
   if (latencyCutoffDate) {
     const hasHorizonCandidate = sorted.some((c) => c.date <= latencyCutoffDate);
@@ -619,7 +625,7 @@ function curateReserviceStrip(candidates, { latencyCutoffDate, nearbyFn }) {
       const bestInHorizon = sorted.find((c) => c.date <= latencyCutoffDate);
       let worstIndex = 0;
       for (let i = 1; i < picks.length; i++) {
-        if (picks[i].adjustedScore > picks[worstIndex].adjustedScore) worstIndex = i;
+        if (compareReserviceCandidates(picks[worstIndex], picks[i]) < 0) worstIndex = i;
       }
       const remainingDates = new Set(picks.map((c, i) => (i === worstIndex ? null : c.date)).filter(Boolean));
       if (!remainingDates.has(bestInHorizon.date)) picks[worstIndex] = bestInHorizon;
@@ -627,7 +633,7 @@ function curateReserviceStrip(candidates, { latencyCutoffDate, nearbyFn }) {
   }
 
   [...picks]
-    .sort((a, b) => (Number(nearbyFn(b)) - Number(nearbyFn(a))) || (a.adjustedScore - b.adjustedScore))
+    .sort((a, b) => rainTierDiff(a, b) || (Number(nearbyFn(b)) - Number(nearbyFn(a))) || (a.adjustedScore - b.adjustedScore))
     .forEach((c, i) => { c.rank = i + 1; });
 
   return picks
@@ -652,7 +658,7 @@ function applyReserviceProfile({ rankProfile, candidates, today, totalFeasible, 
   for (const candidate of candidates) {
     const scoreOf = active ? reserviceAdjustedScore(candidate) : (candidate.rank ?? Infinity);
     // The day's best fit follows the rain tier too (0 for every candidate
-    // unless customer-rain-rank.js stamped it; never under this profile).
+    // unless customer-rain-rank.js stamped it).
     const tier = candidate.rain_tier ?? 0;
     const current = bestFitByDate.get(candidate.date);
     if (!current || tier < current.tier || (tier === current.tier && scoreOf < current.score)) {
@@ -2425,13 +2431,13 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
       .catch(() => null)
     : null;
 
-  // Rain ranking: a tier per candidate just before the sort. The booking's
-  // rain fit and the forecast are read only once a candidate inside the next
-  // 3 dates exists. Today's order under the re-service profile, with
-  // `paidLookups: false`, or on any failure.
+  // Rain ranking: a tier per candidate just before the sort (including online
+  // re-service links, owner 2026-12-14). The booking's rain fit and the
+  // forecast are read only once a candidate inside the next 3 dates exists.
+  // Today's order with `paidLookups: false`, or on any failure.
   const serviceLabels = normalizeBookingServiceKeys(serviceKey).map(key => BOOKING_FUNNEL_SERVICE_LABELS[key]);
   const rainRank = startCustomerRainRank({
-    serviceIdentity, serviceLabels, lat, lng, today, skip: paidLookups === false || reserviceRankIsActive(rankProfile), db,
+    serviceIdentity, serviceLabels, lat, lng, today, skip: paidLookups === false, db,
   });
 
   const candidateExpectedMinutes = await bookingExpectedMinutes(

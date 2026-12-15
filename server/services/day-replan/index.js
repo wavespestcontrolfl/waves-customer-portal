@@ -510,6 +510,7 @@ function dryWindowPref(info) {
 async function loadPrefWithSource(conn, row) {
   if (row.customer_id == null) return { pref: null, source: null };
   const prefs = await getCustomerSchedulingPreferences(row.customer_id, row.service_type, conn, {
+    serviceKey: row.service_key_snapshot || null,
     propertyId: row.property_id || null,
   });
   const window = prefs && prefs.preferred_time_window;

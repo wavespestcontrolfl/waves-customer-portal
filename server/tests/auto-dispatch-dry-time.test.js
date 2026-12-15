@@ -144,13 +144,38 @@ describe('GATE_AUTO_DISPATCH_DRY_TIME_ORDER dry time', () => {
       expect(out).toEqual({ hours: 4, source: 'last_visit_products' });
       expect(conn.calls).toEqual(['scheduled_services as ss', 'service_products as sp']);
     });
-    test('the last visit products carry the catalog formulation (a granular fertilizer is rain-proof)', async () => {
+    test('the last visit products carry the catalog formulation (non-rotating service: granular bait stays rain-proof)', async () => {
       const conn = fakeConn([
+        { id: 'rec1' },
+        [{ product_name: 'Niban Granular Bait', product_category: 'bait', formulation: 'granular' }],
+      ]);
+      expect(await dryTime.resolveDryHours(conn, { customerId: 'c1', serviceType: 'Quarterly Pest Control', serviceKey: null }))
+        .toEqual({ hours: 0, source: 'last_visit_products' });
+    });
+    test('rotating lawn and tree/shrub programs never downgrade to rain-proof (1-5 PM) after a granular spreader month', async () => {
+      const granularLast = () => fakeConn([
         { id: 'rec1' },
         [{ product_name: 'LESCO 24-0-11 with PolyPlus OPTI', product_category: 'fertilizer', formulation: 'granular' }],
       ]);
-      expect(await dryTime.resolveDryHours(conn, { customerId: 'c1', serviceType: 'Every 6 Weeks Lawn Care Service', serviceKey: null }))
+      expect(await dryTime.resolveDryHours(granularLast(), { customerId: 'c1', serviceType: 'Every 6 Weeks Lawn Care Service', serviceKey: null }))
+        .toEqual({ hours: 4, source: 'service_rule' });
+      expect(await dryTime.resolveDryHours(granularLast(), { customerId: 'c1', serviceType: 'Lawn Care Re-Service', serviceKey: 'lawn_re_service' }))
+        .toEqual({ hours: 4, source: 'service_rule' });
+      expect(await dryTime.resolveDryHours(granularLast(), { customerId: 'c1', serviceType: 'Tree & Shrub Program', serviceKey: null }))
+        .toEqual({ hours: 3, source: 'service_rule' });
+      // Granular-only catalog mapping also keeps the 4 h lawn service rule floor.
+      const granularMapped = fakeConn([undefined, [{ name: 'LESCO 24-0-11', formulation: 'granular' }]]);
+      expect(await dryTime.resolveDryHours(granularMapped, { customerId: 'c1', serviceType: 'Every 6 Weeks Lawn Care Service', serviceKey: null }))
+        .toEqual({ hours: 4, source: 'service_rule' });
+      // Explicit granular-only and rain-OK lawn services still stay 0 h (proof).
+      expect(await dryTime.resolveDryHours(granularLast(), { customerId: 'c1', serviceType: 'Lawn Granular Fertilization', serviceKey: 'lawn_granular' }))
         .toEqual({ hours: 0, source: 'last_visit_products' });
+      expect(await dryTime.resolveDryHours(fakeConn([]), { customerId: 'c1', serviceType: 'Lawn Inspection', serviceKey: 'lawn_inspection' }))
+        .toEqual({ hours: 0, source: 'rain_ok_service' });
+      // A stricter label dry time from last visit (e.g. Blindside 24 h) is still preserved.
+      const blindsideLast = fakeConn([{ id: 'rec2' }, [{ product_name: 'Blindside Herbicide', epa_reg_number: '101563-327' }]]);
+      expect(await dryTime.resolveDryHours(blindsideLast, { customerId: 'c1', serviceType: 'Every 6 Weeks Lawn Care Service', serviceKey: null }))
+        .toEqual({ hours: 24, source: 'last_visit_products' });
     });
     test('the catalog EPA number fills a visit product without one', async () => {
       const conn = fakeConn([{ id: 'rec1' }, [{ product_name: 'Sedge', catalog_epa: '81880-24' }]]);

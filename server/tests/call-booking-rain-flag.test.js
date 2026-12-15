@@ -137,7 +137,24 @@ describe('flagCallBookingRain', () => {
 
   test('peakChance reads the visit hours plus the drying tail', () => {
     expect(_test.peakChance(HOURLY, { date: D1, start: '12:00', end: '13:00' })).toBe(85);
+    expect(_test.peakChance(HOURLY, { date: D1, start: '10:00', end: '11:00' }, 4)).toBe(85);
     expect(_test.peakChance(HOURLY, { date: D1, start: '08:00', end: '09:00' })).toBe(10);
     expect(_test.peakChance([], { date: D1, start: '08:00', end: '09:00' })).toBeNull();
+  });
+
+  test('lawn phone booking flags rain 3-4 hours after visit end while pest keeps 2 hours', async () => {
+    // Rain starts at 14:00 (3 hours after a 10:00-11:00 visit ends).
+    const pestRun = run({ windowStart: '10:00', windowEnd: '11:00' });
+    expect(await pestRun.result).toEqual({ flagged: false, reason: 'not_wet' });
+
+    const lawnRun = run({
+      visit: visit({ service_type: 'Every 6 Weeks Lawn Care Service' }),
+      catalogRow: { service_key: 'lawn_care_6wk' },
+      windowStart: '10:00',
+      windowEnd: '11:00',
+    });
+    expect(await lawnRun.result).toEqual({ flagged: true, reason: 'wet', peak: 85 });
+    expect(lawnRun.notifyAdmin).toHaveBeenCalledTimes(1);
+    expect(lawnRun.notifyAdmin.mock.calls[0][2].detail).toContain('through 4 hours after it ends.');
   });
 });
