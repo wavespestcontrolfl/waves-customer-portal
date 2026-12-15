@@ -171,12 +171,29 @@ describe('outline-reuse fail-closed classification, provenance, and evidence rul
       notes: 'Visited home.',
     }).ok).toBe(false);
 
-    // Patio-only or spot-treatment-only pest visit MUST NOT inherit a full perimeter map
+    // Patio-only, garage-only, or cross-product interior broadcast + exterior bait MUST fail closed
     expect(hasConfirmedExteriorEvidence({
       family: 'pest',
       completionAreas: ['Patio'],
-      products: [{ productId: 'p1', applicationMethod: 'spot_treatment', applicationArea: 'Patio' }],
-      notes: 'Spot treated patio.',
+      products: [{ productId: 'p1', applicationMethod: 'broadcast_spray', applicationArea: 'Patio' }],
+      notes: 'Broadcast sprayed patio.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Interior Kitchen', 'Exterior'],
+      products: [
+        { productId: 'p1', applicationMethod: 'broadcast_spray', applicationArea: 'Interior Kitchen' },
+        { productId: 'p2', applicationMethod: 'bait_placement', applicationArea: 'Exterior' },
+      ],
+      notes: 'Interior spray and exterior bait.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Garage'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Garage' }],
+      notes: 'Treated garage.',
     }).ok).toBe(false);
 
     expect(hasConfirmedExteriorEvidence({
@@ -377,6 +394,27 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
       scheduledService: { id: 'svc-new', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15' },
       family: 'pest',
     })).toBeNull();
+
+    // 20 newer manual lawn outlines must NOT hide an older eligible pest outline behind LIMIT 15
+    const twentyLawnMaps = Array.from({ length: 20 }, (_, i) => ({
+      ...oldHomeRow,
+      id: `tz-lawn-${i}`,
+      scheduled_service_id: `svc-lawn-${i}`,
+      service_type: 'Monthly Lawn Care Service',
+      capture_mode: 'lawn_highlight',
+      snapshot_s3_key: `service-photos/treatment-zones/svc-lawn-${i}/map.png`,
+      scheduled_date: '2026-11-15',
+    }));
+    const mixedFamiliesKnex = makeFakeKnex({
+      treatment_zone_maps: [...twentyLawnMaps, oldHomeRow],
+      customer_properties: [{ id: 'prop-1', customer_id: 'cust-1', active: true, address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232' }],
+    });
+    const foundPastOtherFamily = await findReusablePropertyOutline({
+      knex: mixedFamiliesKnex,
+      scheduledService: { id: 'svc-new', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15' },
+      family: 'pest',
+    });
+    expect(foundPastOtherFamily?.sourceRow.scheduled_service_id).toBe('svc-old');
 
     // 20 newer copied rows must NOT hide the original manual trace behind LIMIT 15
     const twentyCopies = Array.from({ length: 20 }, (_, i) => ({

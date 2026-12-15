@@ -76,10 +76,19 @@ describe('OptionalOutlineReuseBanner', () => {
     expect(screen.getByTestId('skip-payload').textContent).toBe('{}');
   });
 
-  it('derives yardMode and lawnMode for mosquito reusable outlines so Edit opens the yard tracer', () => {
-    render(
+  it('derives and preserves yardMode and lawnMode for mosquito reusable outlines after saving an edit', () => {
+    const { rerender } = render(
       <OneTapTraceHarness
         trace={{ enabled: true, zone: null, reusableOutline: { available: true, family: 'mosquito', linearFt: 410 } }}
+        onTrace={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('tracer-modes').textContent).toBe('true|true');
+
+    // Saving clears reusableOutline and sets trace.zone — tracer modes must stay yard/lawn while mounted or reopened
+    rerender(
+      <OneTapTraceHarness
+        trace={{ enabled: true, zone: { id: 'z1' }, reusableOutline: null }}
         onTrace={vi.fn()}
       />,
     );

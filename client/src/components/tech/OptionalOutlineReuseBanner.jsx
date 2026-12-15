@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Button } from '../ui';
 
 const BANNER_STYLE = {
@@ -7,17 +7,19 @@ const BANNER_STYLE = {
   border: '1px solid #e5e5e5', background: '#fafafa', fontSize: 14, color: '#111111',
 };
 
+const familyFromTrace = (trace) => trace?.reusableOutline?.family
+  || (trace?.zone?.capture_mode === 'yard' ? 'mosquito' : (['lawn', 'lawn_highlight'].includes(trace?.zone?.capture_mode) ? 'lawn' : null));
+
 export function useOutlineReuseSkip(trace = null, available = true) {
   const [skipped, setSkipped] = useState(false);
+  const [stickyFamily, setStickyFamily] = useState(null);
+  const detectedFamily = familyFromTrace(trace);
+  useEffect(() => { if (detectedFamily && detectedFamily !== stickyFamily) setStickyFamily(detectedFamily); }, [detectedFamily, stickyFamily]);
   const toggle = useCallback(() => setSkipped((v) => !v), []);
   const reusableOutline = available && trace && !trace.zone ? (trace.reusableOutline || null) : null;
-  const field = useCallback(() => {
-    if (!reusableOutline?.available) return {};
-    return skipped ? { skipOutlineReuse: true } : { allowOutlineReuse: true };
-  }, [reusableOutline, skipped]);
-  const yardMode = reusableOutline?.family === 'mosquito';
-  const lawnMode = yardMode || reusableOutline?.family === 'lawn';
-  return { skipped, toggle, field, reusableOutline, lawnMode, yardMode };
+  const field = useCallback(() => (!reusableOutline?.available ? {} : (skipped ? { skipOutlineReuse: true } : { allowOutlineReuse: true })), [reusableOutline, skipped]);
+  const activeFamily = detectedFamily || stickyFamily;
+  return { skipped, toggle, field, reusableOutline, lawnMode: activeFamily === 'mosquito' || activeFamily === 'lawn', yardMode: activeFamily === 'mosquito' };
 }
 
 export function useLawnOutlineReuseSkip(ctx, traced, service) {

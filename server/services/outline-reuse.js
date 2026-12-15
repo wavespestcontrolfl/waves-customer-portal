@@ -137,19 +137,21 @@ function productAreaStringsOf(products) {
 
 const hasExteriorProtocolScope = (scopes) => Array.isArray(scopes) && scopes.some((s) => s && typeof s === 'object' && String(s.scope || '').toLowerCase() === 'exterior' && s.treatmentApplied === true);
 
-function hasPestPerimeterEvidence({ areas, protocolActionScopes, products, prodTags, methods }) {
-  const hasPerimeterMethod = methods.some((m) => PERIMETER_METHODS.has(m));
-  if (hasPerimeterMethod) {
-    const onlyInteriorTags = prodTags.length > 0 && !prodTags.some((t) => PERIMETER_COVERAGE_RE.test(t)) && prodTags.every((t) => INTERIOR_AREA_RE.test(t));
-    if (!onlyInteriorTags) return true;
-  }
+function productConfirmsPerimeter(p, areas) {
+  const method = productMethodOf(p);
+  const tags = productAreaStringsOf([p]);
+  if (method === 'perimeter_spray') return tags.length === 0 || tags.some((t) => PERIMETER_COVERAGE_RE.test(t));
+  if (PERIMETER_METHODS.has(method)) return tags.some((t) => PERIMETER_COVERAGE_RE.test(t));
+  if (method) return false;
+  return tags.some((t) => PERIMETER_COVERAGE_RE.test(t)) || (tags.length === 0 && areas.some((a) => PERIMETER_COVERAGE_RE.test(a)));
+}
+
+function hasPestPerimeterEvidence({ areas, protocolActionScopes, products, methods }) {
+  if (products.some((p) => productConfirmsPerimeter(p, areas))) return true;
   if (hasExteriorProtocolScope(protocolActionScopes)) {
     return !(methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m)));
   }
-  const hasCoverageText = areas.some((a) => PERIMETER_COVERAGE_RE.test(a)) || prodTags.some((t) => PERIMETER_COVERAGE_RE.test(t));
-  if (!hasCoverageText || products.length === 0) return false;
-  // Spot/bait/dust-only applications must not inherit a full perimeter map.
-  return !(methods.length > 0 && methods.every((m) => NON_COVERAGE_METHOD_RE.test(m)));
+  return false;
 }
 
 function hasPositiveExteriorWork({ family, areas, protocolActionScopes, products }) {
@@ -183,19 +185,13 @@ async function loadAddressRow(knex, table, id) {
 
 async function resolveCurrentAddressRecord(knex, svc) {
   if (!svc) return null;
-  const [cust, prop] = await Promise.all([
-    loadAddressRow(knex, 'customers', svc.customer_id),
-    loadAddressRow(knex, 'customer_properties', svc.property_id),
-  ]);
+  const [cust, prop] = await Promise.all([loadAddressRow(knex, 'customers', svc.customer_id), loadAddressRow(knex, 'customer_properties', svc.property_id)]);
   const resolved = resolveVisitAddress({ visit: svc, customer: cust || {} });
-  const visitRec = resolved.line1
-    ? { address_line1: resolved.line1, address_line2: resolved.line2, city: resolved.city, state: resolved.state, zip: resolved.zip }
-    : null;
+  const visitRec = resolved.line1 ? { address_line1: resolved.line1, address_line2: resolved.line2, city: resolved.city, state: resolved.state, zip: resolved.zip } : null;
   const stamped = Boolean(svc.service_address_line1 && String(svc.service_address_line1).trim());
   // Stamped appointment address wins; fail closed if linked property address conflicts.
   if (stamped && prop?.address_line1 && !canonicalAddressRecordMatches(visitRec, prop)) return null;
-  if (stamped) return visitRec;
-  return prop?.address_line1 ? prop : visitRec;
+  return stamped ? visitRec : (prop?.address_line1 ? prop : visitRec);
 }
 
 async function customerHasSingleActiveHome(knex, customerId) {
@@ -214,14 +210,14 @@ function pickMatchingCandidate(rows, family, scheduledService, targetAddr) {
   )) || null;
 }
 
-async function queryOutlines(knex, filterFn, scheduledService) {
+async function queryOutlines(knex, filterFn, scheduledService, family) {
   const q = knex('treatment_zone_maps as tzm').join('scheduled_services as ss', 'ss.id', 'tzm.scheduled_service_id');
   filterFn(q);
-  q.where('ss.id', '<>', scheduledService.id)
-    .where('ss.status', 'completed')
+  if (family === 'pest') q.where((inner) => inner.where('tzm.capture_mode', 'perimeter').orWhereNull('tzm.capture_mode'));
+  else if (FAMILY_MODES[family]) q.whereIn('tzm.capture_mode', Array.from(FAMILY_MODES[family]));
+  q.where('ss.id', '<>', scheduledService.id).where('ss.status', 'completed')
     .where((inner) => inner.where('ss.is_callback', false).orWhereNull('ss.is_callback'))
-    .whereNotNull('tzm.snapshot_s3_key')
-    .whereRaw("tzm.snapshot_s3_key LIKE '%/' || tzm.scheduled_service_id::text || '/%'");
+    .whereNotNull('tzm.snapshot_s3_key').whereRaw("tzm.snapshot_s3_key LIKE '%/' || tzm.scheduled_service_id::text || '/%'");
   const curDate = datePartOf(scheduledService.scheduled_date);
   if (curDate) q.where('ss.scheduled_date', '<', curDate);
   return q.orderBy('tzm.updated_at', 'desc').orderBy('ss.scheduled_date', 'desc').limit(15).select(OUTLINE_QUERY_COLS);
@@ -232,12 +228,12 @@ async function findReusablePropertyOutline({ knex = db, scheduledService, family
   const targetAddr = await resolveCurrentAddressRecord(knex, scheduledService);
   if (!targetAddr) return null;
   if (scheduledService.property_id) {
-    const byProp = await queryOutlines(knex, (q) => q.where('ss.property_id', scheduledService.property_id), scheduledService);
+    const byProp = await queryOutlines(knex, (q) => q.where('ss.property_id', scheduledService.property_id), scheduledService, family);
     const hit = pickMatchingCandidate(byProp, family, scheduledService, targetAddr);
     if (hit) return { sourceRow: hit, family, matchedBy: 'property_id', targetAddr };
   }
   if (!scheduledService.customer_id || !(await customerHasSingleActiveHome(knex, scheduledService.customer_id))) return null;
-  const legacyRows = await queryOutlines(knex, (q) => q.where('ss.customer_id', scheduledService.customer_id).whereNull('ss.property_id'), scheduledService);
+  const legacyRows = await queryOutlines(knex, (q) => q.where('ss.customer_id', scheduledService.customer_id).whereNull('ss.property_id'), scheduledService, family);
   const hit = pickMatchingCandidate(legacyRows, family, scheduledService, targetAddr);
   return hit ? { sourceRow: hit, family, matchedBy: 'legacy_single_home_address', targetAddr } : null;
 }
@@ -324,13 +320,7 @@ async function freezeReusableOutlineForVisit(params) {
 
 async function applyCompletionOutlineReuse({ structuredNotes, lockedSvcRow, svc, technicianNotes, body, ...args }) {
   const targetSvc = lockedSvcRow || svc;
-  const outcome = await freezeReusableOutlineForVisit({
-    ...args,
-    svc: targetSvc,
-    notes: technicianNotes || targetSvc?.notes || '',
-    allowOutlineReuse: body?.allowOutlineReuse === true,
-    skipOutlineReuse: body?.skipOutlineReuse === true,
-  });
+  const outcome = await freezeReusableOutlineForVisit({ ...args, svc: targetSvc, notes: technicianNotes || targetSvc?.notes || '', allowOutlineReuse: body?.allowOutlineReuse === true, skipOutlineReuse: body?.skipOutlineReuse === true });
   if (outcome?.reused && outcome.row?.updated_at && structuredNotes?.traceJudged) structuredNotes.traceJudged.seen = outcome.row.updated_at;
   return outcome;
 }
