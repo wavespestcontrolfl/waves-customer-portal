@@ -436,6 +436,7 @@ async function dispatchPrepLinkSend(preps, dispatch, actorId, recheck) {
 const {
   resolveAdminOnSiteTarget,
   bearerCheckHasCustomerBoundLink,
+  onSiteBodyLinkRefusal,
   isOnSiteHandoffConflict,
 } = require('../services/onsite-contact-comms');
 
@@ -603,7 +604,7 @@ async function sendSmsHandler(req, res, next) {
   };
   try {
     const {
-      to,
+      to: rawTo,
       body,
       customerId,
       messageType,
@@ -635,6 +636,7 @@ async function sendSmsHandler(req, res, next) {
       // runs the single shared opt-out check, and keeps the thread standalone (never linked to a buyer).
       onSiteVisitId,
     } = req.body;
+    let to = rawTo;
     const linkedVisitIds = linkedVisitIdsFrom(req.body.linkedVisitIds);
     const trustedLeadId = leadId && UUID_RE.test(String(leadId)) ? String(leadId) : null;
     // The lead whose outreach this send records: ONLY a lead the bearer
@@ -684,6 +686,7 @@ async function sendSmsHandler(req, res, next) {
     if (onSiteTarget && customerId) {
       return res.status(400).json({ error: 'Cannot specify customerId for a standalone on-site contact text' });
     }
+    if (onSiteTarget) to = onSiteTarget.phone;
     if (customerId) {
       const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone');
       if (!customer) return res.status(404).json({ error: 'customerId not found' });
@@ -707,6 +710,9 @@ async function sendSmsHandler(req, res, next) {
     const recruitingContext = await recruitingReplyContext(replyToMessageId, to);
     if (recruitingContext?.conflict) {
       return res.status(409).json({ error: recruitingContext.error, code: 'RECRUITING_PHONE_MISMATCH' });
+    }
+    if (onSiteTarget && recruitingContext) {
+      return res.status(409).json({ error: 'Cannot reply to a recruiting message as a visit on-site contact.', code: 'RECRUITING_ONSITE_CONFLICT' });
     }
     if (recruitingContext || (!trustedCustomerId && !onSiteTarget && await isRecruitingPhone(to, undefined, { activeOnly: true }))) {
       // Bar only: this branch SENDS (RecruitingComms.sendOwnerReply) before any draft verification, claim or pin, and it settles
@@ -1079,8 +1085,12 @@ async function sendSmsHandler(req, res, next) {
         expectedLeadId: trustedLeadId,
       });
       if (!bearerCheck.ok) return abortUnsent(409, bearerCheck.error);
-      if (onSiteTarget && bearerCheckHasCustomerBoundLink(bearerCheck)) {
-        return abortUnsent(409, 'Customer-bound links cannot be sent to a visit on-site contact.');
+      if (onSiteTarget) {
+        if (bearerCheckHasCustomerBoundLink(bearerCheck)) {
+          return abortUnsent(409, 'Customer-bound links cannot be sent to a visit on-site contact.');
+        }
+        const ownedLinkRefusal = await onSiteBodyLinkRefusal(cleanBody);
+        if (ownedLinkRefusal) return abortUnsent(409, ownedLinkRefusal);
       }
       // The validated consultation lead (pasted link or composer insert)
       // drives the consultation attempt tracking + outreach bookkeeping;
@@ -1435,7 +1445,7 @@ async function sendSmsHandler(req, res, next) {
         await lockSmsPhone(trx, to);
         if (onSiteTarget) {
           const liveOnSite = await resolveAdminOnSiteTarget({
-            req, onSiteVisitId, to, checkSmsBlocked: true, conn: trx,
+            req, onSiteVisitId, to, checkSmsBlocked: true, conn: trx, lockRow: true,
           });
           if (liveOnSite?.error) {
             return { ok: false, code: liveOnSite.code || 'ONSITE_TARGET_CHANGED', reason: liveOnSite.error, retryable: false };
@@ -1779,7 +1789,7 @@ async function sendSmsHandler(req, res, next) {
     // where nothing actually left. Fail-soft — bookkeeping never breaks a send.
     try {
       const { isRealProviderSend } = require('../services/sms-auto-send');
-      if (isRealProviderSend(result)) {
+      if (!onSiteTarget && isRealProviderSend(result)) {
         const { stampFirstResponseByContact } = require('../services/lead-estimate-link');
         await stampFirstResponseByContact({
           phone: to,
@@ -2293,7 +2303,7 @@ async function callHandler(req, res, next) {
     if (cardPolicy) metadata.callback_policy = 'card';
     // The dial target is persisted canonical so the live-call interlock can
     // match it exactly.
-    const dialTo = normalizePhone(to) || to;
+    const dialTo = onSiteCallTarget ? onSiteCallTarget.phone : (normalizePhone(to) || to);
 
     const adminPhone = process.env.ADAM_PHONE || '+19415993489';
     const toLast10 = normalizePhoneLast10(to);

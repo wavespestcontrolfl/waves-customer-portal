@@ -13,50 +13,20 @@ const { contactAllows } = require('./contact-notification-prefs');
 
 const TABLE = 'visit_onsite_contacts';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const ONSITE_CONTACT_ROLES = Object.freeze({
-  listing_agent: 'Listing agent',
-  buyers_agent: "Buyer's agent",
-  property_manager: 'Property manager',
-  tenant: 'Tenant',
-  relative: 'Relative / family',
-  house_sitter: 'House sitter',
-  contractor: 'Contractor',
-  other: 'Other',
+  listing_agent: 'Listing agent', buyers_agent: "Buyer's agent", property_manager: 'Property manager',
+  tenant: 'Tenant', relative: 'Relative / family', house_sitter: 'House sitter', contractor: 'Contractor', other: 'Other',
 });
-
 const ONSITE_ROLE_KEYS = Object.freeze(Object.keys(ONSITE_CONTACT_ROLES));
 const ADMIN_PHONE_ROLES = new Set(['admin']);
-
-function phoneKeyOf(value) {
-  const digits = String(value || '').replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-10) : '';
-}
-
-function digitCount(value) {
-  return String(value || '').replace(/\D/g, '').length;
-}
-
-function formatRoleLabel(role) {
-  return ONSITE_CONTACT_ROLES[String(role || '').trim().toLowerCase()] || null;
-}
-
-function formatDisplayPhone(e164) {
-  const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(String(e164 || ''));
-  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : String(e164 || '');
-}
-
-function allowAdminPhone(req) {
-  return ADMIN_PHONE_ROLES.has(String(req?.techRole || '').toLowerCase());
-}
-
-function isMissingTableError(err) {
-  return Boolean(err && (err.code === '42P01' || /relation .* does not exist/i.test(err.message || '')));
-}
-
-function validationError(error, code = 'INVALID_ONSITE_CONTACT') {
-  return { action: 'error', status: 422, code, error };
-}
+const phoneKeyOf = (value) => { const d = String(value || '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; };
+const digitCount = (value) => String(value || '').replace(/\D/g, '').length;
+const formatRoleLabel = (role) => ONSITE_CONTACT_ROLES[String(role || '').trim().toLowerCase()] || null;
+const formatDisplayPhone = (e164) => { const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(String(e164 || '')); return m ? `(${m[1]}) ${m[2]}-${m[3]}` : String(e164 || ''); };
+const allowAdminPhone = (req) => ADMIN_PHONE_ROLES.has(String(req?.techRole || '').toLowerCase());
+const isMissingTableError = (err) => Boolean(err && (err.code === '42P01' || /relation .* does not exist/i.test(err.message || '')));
+const validationError = (error, code = 'INVALID_ONSITE_CONTACT') => ({ action: 'error', status: 422, code, error });
+const trimText = (value) => (value == null ? '' : String(value).trim());
 
 function validateOnSiteName(name) {
   if (!name) return validationError('Enter a name for the on-site contact.');
@@ -82,10 +52,6 @@ function validateOnSitePhone(rawPhone, customerPhone) {
     return { err: validationError("That is already the customer's main phone number.") };
   }
   return { phoneE164, phoneKey };
-}
-
-function trimText(value) {
-  return value == null ? '' : String(value).trim();
 }
 
 function validateOnSiteRole(rawRole) {
@@ -269,8 +235,10 @@ async function loadOnSiteContactsByVisitIds(conn, visits, { includePhone = false
   return byId;
 }
 
-async function resolveOnSiteVisitTarget(conn, visit) {
-  const onsite = await conn(TABLE).where({ scheduled_service_id: visit.id }).first();
+async function resolveOnSiteVisitTarget(conn, visit, { lockRow = false } = {}) {
+  const query = conn(TABLE).where({ scheduled_service_id: visit.id });
+  if (lockRow && typeof query.forUpdate === 'function') query.forUpdate();
+  const onsite = await query.first();
   if (!onsite) return { error: 'No on-site contact on this visit', status: 404, code: 'ONSITE_CONTACT_NOT_FOUND' };
   const phone = toE164(onsite.phone_e164);
   if (!phone || !isLikelyE164(phone)) return { error: 'On-site contact phone is invalid', status: 409, code: 'INVALID_ONSITE_PHONE' };
@@ -301,7 +269,7 @@ async function resolveCustomerVisitTarget(conn, visit) {
   };
 }
 
-async function resolveVisitContact(conn, { scheduledServiceId, target = 'customer' }) {
+async function resolveVisitContact(conn, { scheduledServiceId, target = 'customer', lockRow = false }) {
   if (!UUID_RE.test(String(scheduledServiceId || ''))) {
     return { error: 'Invalid visit id', status: 400, code: 'INVALID_VISIT_ID' };
   }
@@ -309,7 +277,7 @@ async function resolveVisitContact(conn, { scheduledServiceId, target = 'custome
     .where({ id: scheduledServiceId })
     .first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
   if (!visit) return { error: 'Visit not found', status: 404, code: 'VISIT_NOT_FOUND' };
-  return target === 'onsite' ? resolveOnSiteVisitTarget(conn, visit) : resolveCustomerVisitTarget(conn, visit);
+  return target === 'onsite' ? resolveOnSiteVisitTarget(conn, visit, { lockRow }) : resolveCustomerVisitTarget(conn, visit);
 }
 
 module.exports = {

@@ -19,6 +19,9 @@ const mockPlaceBridgeCall = jest.fn();
 const mockResolveVisitContact = jest.fn();
 const mockIsOnSiteSmsBlocked = jest.fn();
 const mockCustomersLookup = jest.fn();
+const mockStampFirstResponse = jest.fn(async () => {});
+let mockRecruitingMessageRow = null;
+let mockIsRecruitingMessageType = false;
 
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
@@ -84,13 +87,13 @@ jest.mock('../services/sms-unanswered-reply', () => ({
 }));
 
 jest.mock('../services/lead-estimate-link', () => ({
-  stampFirstResponseByContact: jest.fn(async () => {}),
+  stampFirstResponseByContact: (...args) => mockStampFirstResponse(...args),
 }));
 
 jest.mock('../utils/recruiting-thread-scope', () => ({
   hideRecruitingThreadsFromNonAdmin: (q) => q,
   isRecruitingPhone: jest.fn(async () => false),
-  isRecruitingMessageType: () => false,
+  isRecruitingMessageType: () => mockIsRecruitingMessageType,
 }));
 
 jest.mock('../utils/customer-comms-lock', () => ({
@@ -105,6 +108,7 @@ jest.mock('../models/db', () => {
   const fn = jest.fn((table) => {
     if (table === 'customers') mockCustomersLookup();
     const chain = {
+      leftJoin: () => chain,
       where: () => chain,
       whereIn: () => chain,
       whereNull: () => chain,
@@ -112,7 +116,8 @@ jest.mock('../models/db', () => {
       whereRaw: () => chain,
       orderBy: () => chain,
       limit: () => chain,
-      first: () => Promise.resolve(null),
+      forUpdate: () => chain,
+      first: () => Promise.resolve(table === 'messages' ? mockRecruitingMessageRow : null),
       select: () => Promise.resolve([]),
       update: () => Promise.resolve(0),
       insert: () => ({ returning: () => Promise.resolve([]) }),
@@ -164,6 +169,8 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     process.env.GATE_TWILIO_VOICE = 'true';
     process.env.GATE_HOME_LINE = 'false';
     mockRole = 'admin';
+    mockRecruitingMessageRow = null;
+    mockIsRecruitingMessageType = false;
     mockIsOnSiteSmsBlocked.mockResolvedValue(false);
     mockResolveVisitContact.mockResolvedValue({
       target: 'onsite',
@@ -212,6 +219,73 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
       onsite_contact: true,
     });
     expect(mockCustomersLookup).not.toHaveBeenCalled();
+    expect(mockStampFirstResponse).not.toHaveBeenCalled();
+  });
+
+  test('POST /sms and /call reject overlong non-NANP phone input and canonicalize formatted NANP to E.164', async () => {
+    const overlongSms = await postJson('/api/admin/communications/sms', {
+      to: '9999415558391', body: 'On the way', onSiteVisitId: VISIT_ID,
+    });
+    expect(overlongSms.status).toBe(400);
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+
+    const overlongCall = await postJson('/api/admin/communications/call', {
+      to: '9999415558391', onSiteVisitId: VISIT_ID,
+    });
+    expect(overlongCall.status).toBe(400);
+    expect(mockPlaceBridgeCall).not.toHaveBeenCalled();
+
+    const formattedSms = await postJson('/api/admin/communications/sms', {
+      to: '(941) 555-8391', body: 'Tech is arriving now.', onSiteVisitId: VISIT_ID,
+    });
+    expect(formattedSms.status).toBe(200);
+    expect(mockSendCustomerMessage.mock.calls[0][0].to).toBe(ONSITE_PHONE);
+
+    const formattedCall = await postJson('/api/admin/communications/call', {
+      to: '(941) 555-8391', onSiteVisitId: VISIT_ID,
+    });
+    expect(formattedCall.status).toBe(200);
+    expect(mockPlaceBridgeCall.mock.calls[0][0].to).toBe(ONSITE_PHONE);
+  });
+
+  test('POST /sms rejects mixed recruiting replyToMessageId and onSiteVisitId before recruiting rail', async () => {
+    mockIsRecruitingMessageType = true;
+    mockRecruitingMessageRow = {
+      message_type: 'job_applicant_inbound',
+      metadata: JSON.stringify({ job_application_id: '77777777-7777-4777-8777-777777777777' }),
+      contact_phone: ONSITE_PHONE,
+      customer_phone: null,
+      application_phone: ONSITE_PHONE,
+      our_endpoint_id: '+19412975749',
+    };
+    const res = await postJson('/api/admin/communications/sms', {
+      to: ONSITE_PHONE,
+      body: 'Arriving soon',
+      onSiteVisitId: VISIT_ID,
+      replyToMessageId: '88888888-8888-4888-8888-888888888888',
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('RECRUITING_ONSITE_CONFLICT');
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('POST /sms uses real linkOwnersInBody parser to block reschedule, track, pay, estimate, and short portal links', async () => {
+    const { ownedPortalHosts } = require('../services/composer-customer-links');
+    const host = ownedPortalHosts()[0];
+    const portalLinks = [
+      `Reschedule here: https://${host}/reschedule/tok_resched_1234567890abcdef`,
+      `Track tech: https://${host}/track/tok_track_1234567890abcdef`,
+      `Pay invoice: https://${host}/pay/tok_pay_1234567890abcdef12`,
+      `View estimate: https://${host}/estimate/tok_est_1234567890abcdef`,
+      `Short link: https://${host}/l/abc12345`,
+    ];
+    for (const body of portalLinks) {
+      const res = await postJson('/api/admin/communications/sms', {
+        to: ONSITE_PHONE, body, onSiteVisitId: VISIT_ID,
+      });
+      expect(res.status).toBe(409);
+    }
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('POST /sms refuses 409 ONSITE_SMS_OPTED_OUT when single opt-out authority blocks phone', async () => {
@@ -307,6 +381,7 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     expect(res.body.code).toBe('ONSITE_SMS_OPTED_OUT');
     expect(providerDispatched).toBe(false);
     expect(mockIsOnSiteSmsBlocked).toHaveBeenCalledTimes(2);
+    expect(mockResolveVisitContact.mock.calls[1][1]).toMatchObject({ target: 'onsite', lockRow: true });
   });
 
   test('POST /call with onSiteVisitId dials on-site contact with customer=null and skips findSingleCustomerForPhone', async () => {
