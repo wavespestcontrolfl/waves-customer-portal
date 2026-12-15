@@ -15,9 +15,15 @@ describe("autoActionNote", () => {
       expect(autoActionNote({ classification: "vendor_invoice", auto_action: a })).toEqual({ text: "Invoice — not logged", needsReview: false });
     }
   });
-  it("flags an unauthenticated invoice for review", () => {
+  it("flags unauthenticated, amount-mismatch, possible-duplicate, and closed-period invoices for review", () => {
     expect(autoActionNote({ classification: "vendor_invoice", auto_action: "invoice_detected:unauthenticated" }))
       .toEqual({ text: "Invoice — check sender, not logged", needsReview: true });
+    expect(autoActionNote({ classification: "vendor_invoice", auto_action: "invoice_detected:amount_mismatch" }))
+      .toEqual({ text: "Invoice — amount mismatch, not logged", needsReview: true });
+    expect(autoActionNote({ classification: "vendor_invoice", auto_action: "invoice_detected:possible_duplicate" }))
+      .toEqual({ text: "Invoice — possible duplicate, not logged", needsReview: true });
+    expect(autoActionNote({ classification: "vendor_invoice", auto_action: "invoice_detected:closed_period" }))
+      .toEqual({ text: "Invoice — closed period, not logged", needsReview: true });
   });
   it("reflects real newsletter auto_action instead of always saying Unsubscribed", () => {
     expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "newsletter_kept" }))
