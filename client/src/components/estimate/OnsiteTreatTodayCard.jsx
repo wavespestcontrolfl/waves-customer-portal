@@ -4,8 +4,8 @@
 // customer explicitly clicks "Treat today while tech is here".
 const DEFAULT_PAYMENT_NOTE = 'If you choose today, payment follows the billing option you choose below after you confirm. Or pick any later day below.';
 const CARD_STYLE = { border: '1.5px solid #0f6b5b', background: '#f2faf8', borderRadius: 12, padding: '14px 16px', marginBottom: 14 };
-const EYEBROW_STYLE = { fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#0f6b5b', marginBottom: 4 };
-const SELECTED_STYLE = { background: '#e6f4f1', border: '1px solid #0f6b5b', color: '#0b4f43', borderRadius: 8, padding: '9px 12px', fontSize: 13.5, fontWeight: 600, marginBottom: 10 };
+const EYEBROW_STYLE = { fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#0f6b5b', marginBottom: 4 };
+const SELECTED_STYLE = { background: '#e6f4f1', border: '1px solid #0f6b5b', color: '#0b4f43', borderRadius: 8, padding: '9px 12px', fontSize: 14, fontWeight: 600, marginBottom: 10 };
 const BASE_BTN = { borderRadius: 10, padding: '12px 14px', fontSize: 14, fontWeight: 600 };
 
 export default function OnsiteTreatTodayCard({
@@ -26,7 +26,7 @@ export default function OnsiteTreatTodayCard({
       <div style={{ fontSize: 16, fontWeight: 700, color: '#1B2C5B', marginBottom: 4 }}>
         Want us to do Visit 1 ({serviceLabel}) today?
       </div>
-      <p style={{ margin: '0 0 10px', fontSize: 13.5, lineHeight: 1.5, color: '#334155' }}>{note}</p>
+      <p style={{ margin: '0 0 10px', fontSize: 14, lineHeight: 1.5, color: '#334155' }}>{note}</p>
       {selected ? (
         <div data-testid="onsite-treat-today-selected" style={SELECTED_STYLE}>
           Selected: Treating today while your tech is here. Choose payment below to finish.
