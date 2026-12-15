@@ -9,6 +9,7 @@
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const acorn = require('acorn');
+const walk = require('acorn-walk');
 const { isExcludedSource, scanSource, compareAgainstBaseline } = require('./lib/compat-shim-scan');
 
 const COMPAT_BASELINE = 'scripts/compat-shim-baseline.json';
@@ -44,7 +45,13 @@ const INVOICE_REQUIRED_READERS = [
   'server/services/invoice-helpers.js', 'server/services/open-balance.js', 'server/routes/billing-v2.js',
   'server/routes/admin-customers.js', 'server/services/intelligence-bar/dashboard-tools.js', 'server/services/intelligence-bar/tax-tools.js',
 ];
-const FULL_SCAN_TRIGGERS = new Set([...ALL_BASELINES, ...DATE_HOME_RELS, 'scripts/lib/compat-shim-scan.js']);
+const RATCHET_RULE_SOURCES = [
+  'scripts/lib/compat-shim-scan.js', 'scripts/check-static-ratchets.js',
+  'server/tests/internal-compat-shim-ratchet.test.js', 'server/tests/admin-alert-raw-callsite-ratchet.test.js',
+  'server/tests/billing-rule-home-ratchet.test.js', 'server/tests/date-arithmetic-home-ratchet.test.js',
+  'server/tests/invoice-amount-owed-ratchet.test.js',
+];
+const FULL_SCAN_TRIGGERS = new Set([...ALL_BASELINES, ...DATE_HOME_RELS, ...RATCHET_RULE_SOURCES]);
 const REQUIRED_DATE_EXPORTS = {
   'server/utils/datetime-et.js': ['addETDays', 'etDateString', 'formatETDate', 'etCalendarDaysUntil', 'validCalendarDate'],
   'server/utils/date-only.js': ['dateOnlyString', 'validDateOnly'],
@@ -78,9 +85,7 @@ function batchReadBlobs(cwd, headRef, relPaths) {
   const unique = [...new Set(relPaths.filter(Boolean))];
   const map = new Map();
   if (unique.length === 0) return map;
-  const buf = execFileSync('git', ['cat-file', '--batch', '-Z'], {
-    cwd, input: `${unique.map((rel) => `${headRef}:${rel}`).join('\0')}\0`, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], env: CLEAN_GIT_ENV,
-  });
+  const buf = execFileSync('git', ['cat-file', '--batch', '-Z'], { cwd, input: `${unique.map((r) => `${headRef}:${r}`).join('\0')}\0`, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], env: CLEAN_GIT_ENV });
   let offset = 0;
   for (const rel of unique) {
     const nul = buf.indexOf(0, offset);
@@ -90,65 +95,42 @@ function batchReadBlobs(cwd, headRef, relPaths) {
     if (header.endsWith(' missing')) { map.set(rel, null); continue; }
     const parts = header.split(' ');
     const size = parts.length === 3 && /^\d+$/.test(parts[2]) ? Number.parseInt(parts[2], 10) : -1;
-    if (size < 0 || offset + size >= buf.length || buf[offset + size] !== 0) {
-      throw new Error(`malformed git cat-file body for ${rel}`);
-    }
+    if (size < 0 || offset + size >= buf.length || buf[offset + size] !== 0) throw new Error(`malformed git cat-file body for ${rel}`);
     map.set(rel, parts[1] === 'blob' ? buf.toString('utf8', offset, offset + size) : null);
     offset += size + 1;
   }
   if (offset !== buf.length) throw new Error('unexpected trailing data from git cat-file --batch -Z');
   return map;
 }
-
 function tryParseJsonObj(text) {
   if (text == null) return { ok: false, reason: 'missing' };
-  try {
-    const parsed = JSON.parse(text);
-    return isPlainObj(parsed) ? { ok: true, value: parsed } : { ok: false, reason: 'not a JSON object' };
-  } catch (err) { return { ok: false, reason: err.message }; }
+  try { const p = JSON.parse(text); return isPlainObj(p) ? { ok: true, value: p } : { ok: false, reason: 'not a JSON object' }; } catch (err) { return { ok: false, reason: err.message }; }
 }
-
 function requireBaseline(blobs, rel, label, out) {
   const res = tryParseJsonObj(blobs.get(rel));
   if (res.ok) return res.value;
   out.push(`[${label}] missing or invalid baseline ${rel} (${res.reason})`);
   return null;
 }
-
-function isServerJs(rel, skipDirs) {
-  if (!rel.startsWith('server/')) return false;
-  const sub = rel.slice(7);
-  const base = path.posix.basename(sub);
+const isServerJs = (rel, skipDirs) => rel.startsWith('server/') && (() => {
+  const sub = rel.slice(7); const base = path.posix.basename(sub);
   return base.endsWith('.js') && !base.includes('.test.') && !hasSkipDir(sub, skipDirs);
-}
-
+})();
 function isInvoiceSource(rel) {
   const sub = rel.startsWith('server/') ? rel.slice(7) : (rel.startsWith('client/src/') ? rel.slice(11) : null);
-  if (!sub) return false;
-  const base = path.posix.basename(sub);
-  return SOURCE_EXT.test(base) && !TEST_FILE.test(base) && !hasSkipDir(sub, INVOICE_SKIP_DIRS);
+  const base = sub ? path.posix.basename(sub) : '';
+  return Boolean(sub) && SOURCE_EXT.test(base) && !TEST_FILE.test(base) && !hasSkipDir(sub, INVOICE_SKIP_DIRS);
 }
-
-function isCompatSource(rel) {
-  if (!rel.startsWith('server/') && !rel.startsWith('client/src/')) return false;
-  return !rel.split('/').some((p) => p === 'node_modules' || p.startsWith('.')) && !isExcludedSource(rel);
-}
-
+const isCompatSource = (rel) => (rel.startsWith('server/') || rel.startsWith('client/src/'))
+  && !rel.split('/').some((p) => p === 'node_modules' || p.startsWith('.')) && !isExcludedSource(rel);
 function stripComments(src) {
-  const out = [];
-  let inBlock = false;
+  const out = []; let inBlock = false;
   for (const raw of src.split('\n')) {
     let line = raw;
-    if (inBlock) {
-      const end = line.indexOf('*/');
-      if (end < 0) continue;
-      line = line.slice(end + 2);
-      inBlock = false;
-    }
+    if (inBlock) { const end = line.indexOf('*/'); if (end < 0) continue; line = line.slice(end + 2); inBlock = false; }
     line = line.replace(/\/\*.*?\*\//g, ' ');
     if (/^\s*\/\*/.test(line)) { inBlock = true; continue; }
-    if (/^\s*\/\//.test(line)) continue;
-    out.push(line.replace(/\s\/\/\s.*$/, ''));
+    if (!/^\s*\/\//.test(line)) out.push(line.replace(/\s\/\/\s.*$/, ''));
   }
   return out;
 }
@@ -167,30 +149,39 @@ function isFnValue(node, st) {
   if (node.type !== 'MemberExpression') return false;
   const prop = propKey(node.property, node.computed);
   if (!prop) return false;
-  if (node.object.type === 'Identifier') return st.objs.get(node.object.name)?.get(prop) === true;
+  if (node.object.type === 'Identifier') {
+    if (st.objs.has(node.object.name)) { st.exportedObjVars.add(node.object.name); st.safeReadNodes.add(node.object); }
+    return st.objs.get(node.object.name)?.get(prop) === true;
+  }
   const spec = reqSpec(node.object);
   return Boolean(spec && st.resolve(spec).get(prop) === true);
 }
 
-function applyObjProps(target, rawNode, st) {
+function applyObjProps(target, rawNode, st, markExported = false) {
   const node = unwrapObj(rawNode);
   const spec = reqSpec(node);
-  if (spec) { st.resolve(spec).forEach((isFn, k) => target.set(k, isFn)); return; }
-  if (node?.type === 'Identifier') { (st.objs.get(node.name) || new Map()).forEach((isFn, k) => target.set(k, isFn)); return; }
-  if (node?.type !== 'ObjectExpression') return;
+  if (spec) { st.resolve(spec).forEach((isFn, k) => target.set(k, isFn)); return true; }
+  if (node?.type === 'Identifier' && st.objs.has(node.name)) {
+    if (markExported) st.exportedObjVars.add(node.name);
+    st.safeReadNodes.add(node);
+    st.objs.get(node.name).forEach((isFn, k) => target.set(k, isFn));
+    return true;
+  }
+  if (node?.type !== 'ObjectExpression') return false;
   for (const prop of node.properties) {
-    if (prop.type === 'SpreadElement') applyObjProps(target, prop.argument, st);
+    if (prop.type === 'SpreadElement') { if (!applyObjProps(target, prop.argument, st, markExported)) return false; }
     else if (prop.type === 'Property') {
       const k = propKey(prop.key, prop.computed);
-      if (k) target.set(k, Boolean(prop.method || isFnValue(prop.value, st)));
+      if (!k) return false;
+      target.set(k, Boolean(prop.method || isFnValue(prop.value, st)));
     }
   }
+  return true;
 }
 
-function objPropMap(rawNode, st) {
+function objPropMap(rawNode, st, markExported = false) {
   const out = new Map();
-  applyObjProps(out, rawNode, st);
-  return out;
+  return applyObjProps(out, rawNode, st, markExported) ? out : null;
 }
 
 function recordDeclarator(decl, st) {
@@ -199,12 +190,12 @@ function recordDeclarator(decl, st) {
     const spec = reqSpec(decl.init);
     if (spec) { st.objs.set(decl.id.name, st.resolve(spec)); return; }
     if (isFnValue(decl.init, st)) { st.fns.add(decl.id.name); return; }
-    const props = objPropMap(decl.init, st);
-    if (props.size > 0) st.objs.set(decl.id.name, props);
+    const props = objPropMap(decl.init, st, false);
+    if (props) st.objs.set(decl.id.name, props);
     return;
   }
   if (decl.id.type !== 'ObjectPattern') return;
-  const srcProps = objPropMap(decl.init, st);
+  const srcProps = objPropMap(decl.init, st, false) || new Map();
   for (const prop of decl.id.properties) {
     if (prop.type !== 'Property') continue;
     const k = propKey(prop.key, prop.computed);
@@ -214,29 +205,68 @@ function recordDeclarator(decl, st) {
 }
 
 const setMembership = (set, key, add) => (add ? set.add(key) : set.delete(key));
+const isLiveExports = (node, st) => (st.reassigned ? isModExports(node) : isExportsObj(node));
 
-function recordAssignment(expr, st) {
-  if (isModExports(expr.left)) { st.exported = objPropMap(expr.right, st); st.reassigned = true; return; }
-  const targetsLiveExports = st.reassigned ? isModExports(expr.left.object) : isExportsObj(expr.left.object);
-  if (expr.left.type === 'MemberExpression' && targetsLiveExports) {
-    const k = propKey(expr.left.property, expr.left.computed);
-    if (k) st.exported.set(k, isFnValue(expr.right, st));
+function recordExportMemberOp(expr, st, isDelete) {
+  const target = isDelete ? expr.argument : expr.left;
+  if (target?.type !== 'MemberExpression' || !isLiveExports(target.object, st)) return false;
+  const k = propKey(target.property, target.computed);
+  if (!k) return false;
+  st.allowedTargets.add(target.object);
+  if (isDelete) st.exported.delete(k);
+  else st.exported.set(k, isFnValue(expr.right, st));
+  return true;
+}
+
+function recordAssignmentExpr(expr, st) {
+  if (isModExports(expr.left)) {
+    const next = objPropMap(expr.right, st, true);
+    if (next) { st.exported = next; st.reassigned = true; st.allowedTargets.add(expr.left); }
     return;
   }
-  if (expr.left.type === 'Identifier') setMembership(st.fns, expr.left.name, isFnValue(expr.right, st));
+  if (recordExportMemberOp(expr, st, false)) return;
+  if (expr.left.type === 'Identifier' && !st.objs.has(expr.left.name)) setMembership(st.fns, expr.left.name, isFnValue(expr.right, st));
 }
 
 function recordExportExpr(expr, st) {
-  if (expr.type === 'AssignmentExpression' && expr.operator === '=') { recordAssignment(expr, st); return; }
+  if (expr.type === 'UnaryExpression' && expr.operator === 'delete') { recordExportMemberOp(expr, st, true); return; }
+  if (expr.type === 'AssignmentExpression' && expr.operator === '=') { recordAssignmentExpr(expr, st); return; }
   const target = expr.arguments?.[0];
-  const targetsLiveExports = st.reassigned ? isModExports(target) : isExportsObj(target);
-  if (isObjMethodCall(expr, 'assign') && expr.arguments.length >= 2 && targetsLiveExports) {
-    for (const arg of expr.arguments.slice(1)) applyObjProps(st.exported, arg, st);
+  if (isObjMethodCall(expr, 'assign') && expr.arguments.length >= 2 && isLiveExports(target, st)
+    && expr.arguments.slice(1).every((a) => applyObjProps(st.exported, a, st, true))) {
+    st.allowedTargets.add(target);
   }
 }
 
-function parseJsAst(src) {
-  return acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true });
+function isPropertyKeyRef(node, parent) {
+  if (!parent || parent.computed) return false;
+  if (parent.type === 'MemberExpression') return parent.property === node;
+  return (parent.type === 'Property' || parent.type === 'MethodDefinition') && parent.key === node;
+}
+
+function isSafeObjVarUse(node, ancestors, st) {
+  const parent = ancestors[ancestors.length - 2];
+  if (st.safeReadNodes.has(node) || (parent?.type === 'VariableDeclarator' && parent.id === node)) return true;
+  if (parent?.type !== 'MemberExpression' || parent.object !== node) return false;
+  const grand = ancestors[ancestors.length - 3];
+  return !(grand?.type === 'AssignmentExpression' && grand.left === parent)
+    && !(grand?.type === 'UnaryExpression' && grand.operator === 'delete' && grand.argument === parent);
+}
+
+function auditDynamicExports(ast, rel, st, errors) {
+  let reported = false;
+  walk.ancestor(ast, {
+    Identifier(node, ancestors) {
+      if (reported || isPropertyKeyRef(node, ancestors[ancestors.length - 2])) return;
+      if ((node.name === 'module' || node.name === 'exports') && !ancestors.some((a) => st.allowedTargets.has(a))) {
+        errors.push(`[date-arithmetic-home] ${rel}: unsupported dynamic export mutation involving "${node.name}"`);
+        reported = true;
+      } else if (st.exportedObjVars.has(node.name) && !isSafeObjVarUse(node, ancestors, st)) {
+        errors.push(`[date-arithmetic-home] ${rel}: unsupported mutation or aliasing of exported object "${node.name}"`);
+        reported = true;
+      }
+    },
+  });
 }
 
 function resolveRelativeExports(ctx, fromRel, spec) {
@@ -261,18 +291,22 @@ function extractExportMap(ctx, rel) {
   const src = ctx.blobs.get(rel);
   if (src == null) return null;
   let ast;
-  try { ast = parseJsAst(src); } catch (err) {
+  try { ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true }); } catch (err) {
     ctx.errors.push(`[date-arithmetic-home] failed to parse ${rel}: ${err.message}`);
     ctx.cache.set(rel, new Map());
     return ctx.cache.get(rel);
   }
   ctx.visiting.add(rel);
-  const st = { fns: new Set(), objs: new Map(), exported: new Map(), reassigned: false, resolve: (spec) => resolveRelativeExports(ctx, rel, spec) };
+  const st = {
+    fns: new Set(), objs: new Map(), exportedObjVars: new Set(), exported: new Map(), reassigned: false,
+    allowedTargets: new Set(), safeReadNodes: new Set(), resolve: (spec) => resolveRelativeExports(ctx, rel, spec),
+  };
   for (const s of ast.body) { if (s.type === 'FunctionDeclaration' && s.id) st.fns.add(s.id.name); }
   for (const s of ast.body) {
     if (s.type === 'VariableDeclaration') s.declarations.forEach((d) => recordDeclarator(d, st));
     else if (s.type === 'ExpressionStatement') recordExportExpr(s.expression, st);
   }
+  auditDynamicExports(ast, rel, st, ctx.errors);
   ctx.visiting.delete(rel);
   ctx.cache.set(rel, st.exported);
   return st.exported;
@@ -442,19 +476,13 @@ function checkDateArithmetic(blobs, files, deletedFiles, dateRules, checkAll) {
 }
 
 function validateInvoiceAllowlistEntry(rel, entry, blobs, mustExist, out) {
-  if (!isPlainObj(entry)) {
-    out.push(`[invoice-amount-owed] ${rel}: allowlist entry in ${INVOICE_BASELINE} must be an object with reason and positive integer max`);
-  } else {
-    if (typeof entry.reason !== 'string' || entry.reason.length <= 20) {
-      out.push(`[invoice-amount-owed] ${rel}: allowlist entry in ${INVOICE_BASELINE} must include a reason longer than 20 chars`);
-    }
-    if (!Number.isInteger(entry.max) || entry.max <= 0) {
-      out.push(`[invoice-amount-owed] ${rel}: allowlist entry in ${INVOICE_BASELINE} must have a positive integer max`);
-    }
+  if (!isPlainObj(entry)) out.push(`[invoice-amount-owed] ${rel}: allowlist entry in ${INVOICE_BASELINE} must be an object with reason and positive integer max`);
+  else {
+    if (typeof entry.reason !== 'string' || entry.reason.length <= 20) out.push(`[invoice-amount-owed] ${rel}: allowlist entry in ${INVOICE_BASELINE} must include a reason longer than 20 chars`);
+    if (!Number.isInteger(entry.max) || entry.max <= 0) out.push(`[invoice-amount-owed] ${rel}: allowlist entry in ${INVOICE_BASELINE} must have a positive integer max`);
   }
   if (mustExist && blobs.get(rel) == null) out.push(`[invoice-amount-owed] ${rel}: missing file still listed in ${INVOICE_BASELINE}`);
 }
-
 function checkInvoiceOwed(blobs, files, deletedFiles, checkAll) {
   const out = [];
   for (const rel of INVOICE_REQUIRED_READERS) {
@@ -465,12 +493,9 @@ function checkInvoiceOwed(blobs, files, deletedFiles, checkAll) {
   const allowlist = requireBaseline(blobs, INVOICE_BASELINE, 'invoice-amount-owed', out);
   if (!allowlist) return out;
   const deletedSet = new Set(deletedFiles);
-  for (const [rel, entry] of Object.entries(allowlist)) {
-    validateInvoiceAllowlistEntry(rel, entry, blobs, checkAll || deletedSet.has(rel), out);
-  }
+  Object.entries(allowlist).forEach(([rel, entry]) => validateInvoiceAllowlistEntry(rel, entry, blobs, checkAll || deletedSet.has(rel), out));
   for (const rel of files) {
-    if (!isInvoiceSource(rel)) continue;
-    const src = blobs.get(rel);
+    const src = isInvoiceSource(rel) ? blobs.get(rel) : null;
     if (src == null) continue;
     const n = invoiceOwedLines(src).length;
     const entry = allowlist[rel];
@@ -479,65 +504,45 @@ function checkInvoiceOwed(blobs, files, deletedFiles, checkAll) {
   }
   return out;
 }
-
 function classifyDiffEntries(entries) {
-  const changedFiles = [];
-  const deletedFiles = [];
-  let needFullScan = false;
+  const changedFiles = []; const deletedFiles = []; let needFullScan = false;
   for (const e of entries) {
     if (FULL_SCAN_TRIGGERS.has(e.oldPath) || FULL_SCAN_TRIGGERS.has(e.newPath)) needFullScan = true;
     if (e.status === 'D') deletedFiles.push(e.oldPath);
-    else {
-      if (e.status.startsWith('R') && e.oldPath !== e.newPath) deletedFiles.push(e.oldPath);
-      changedFiles.push(e.newPath);
-    }
+    else { if (e.status.startsWith('R') && e.oldPath !== e.newPath) deletedFiles.push(e.oldPath); changedFiles.push(e.newPath); }
   }
   return { changedFiles: [...new Set(changedFiles)], deletedFiles, needFullScan };
 }
-
 function runStaticRatchets({ cwd, base, head }) {
   let mergeBase;
-  try {
-    mergeBase = gitStrict(cwd, ['merge-base', base, head]).trim();
-  } catch (err) {
-    const detail = (err.stderr && String(err.stderr).trim()) || err.message;
-    return { ok: false, skipped: false, failures: [`[static-ratchets] cannot establish git merge-base between ${base} and ${head}: ${detail}`] };
+  try { mergeBase = gitStrict(cwd, ['merge-base', base, head]).trim(); } catch (err) {
+    return { ok: false, skipped: false, failures: [`[static-ratchets] cannot establish git merge-base between ${base} and ${head}: ${(err.stderr && String(err.stderr).trim()) || err.message}`] };
   }
   if (!mergeBase) return { ok: false, skipped: false, failures: [`[static-ratchets] empty git merge-base between ${base} and ${head}`] };
   const entries = parseNameStatusZ(gitStrict(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', mergeBase, head]));
   if (entries.length === 0) return { ok: true, skipped: false, failures: [] };
-
   const { changedFiles, deletedFiles, needFullScan } = classifyDiffEntries(entries);
-  const rawTargets = needFullScan
-    ? gitStrict(cwd, ['ls-tree', '-r', '-z', '--name-only', head, '--', 'server', 'client/src']).split('\0').filter(Boolean)
-    : changedFiles;
+  const rawTargets = needFullScan ? gitStrict(cwd, ['ls-tree', '-r', '-z', '--name-only', head, '--', 'server', 'client/src']).split('\0').filter(Boolean) : changedFiles;
   const targetFiles = rawTargets.filter((rel) => isCompatSource(rel) || isServerJs(rel, ADMIN_SKIP_DIRS) || isInvoiceSource(rel));
   if (!needFullScan && deletedFiles.length === 0 && targetFiles.length === 0) return { ok: true, skipped: false, failures: [] };
-
   const blobs = batchReadBlobs(cwd, head, [...ALL_BASELINES, ...DATE_HOME_RELS, ...BILLING_HOME_RELS, ...INVOICE_REQUIRED_READERS, ...targetFiles]);
   const parsedInvoice = tryParseJsonObj(blobs.get(INVOICE_BASELINE));
   const invoiceKeys = parsedInvoice.ok ? Object.keys(parsedInvoice.value) : [];
   const extraVerify = (needFullScan ? invoiceKeys : deletedFiles.filter((f) => parsedInvoice.ok && hasOwn(parsedInvoice.value, f))).filter((f) => !blobs.has(f));
   if (extraVerify.length > 0) batchReadBlobs(cwd, head, extraVerify).forEach((v, k) => blobs.set(k, v));
-
   const { rules: dateRules, errors: dateRuleErrors } = buildDateRules(cwd, head, blobs);
   const failures = [
-    ...dateRuleErrors,
-    ...checkCompatShims(blobs, targetFiles),
-    ...checkAdminAlerts(blobs, targetFiles),
-    ...checkBillingRules(blobs, targetFiles),
-    ...checkDateArithmetic(blobs, targetFiles, deletedFiles, dateRules, needFullScan),
+    ...dateRuleErrors, ...checkCompatShims(blobs, targetFiles), ...checkAdminAlerts(blobs, targetFiles),
+    ...checkBillingRules(blobs, targetFiles), ...checkDateArithmetic(blobs, targetFiles, deletedFiles, dateRules, needFullScan),
     ...checkInvoiceOwed(blobs, targetFiles, deletedFiles, needFullScan),
   ];
   return { ok: failures.length === 0, skipped: false, failures };
 }
-
 function parseArgs(argv) {
   const opts = { base: 'origin/main', head: 'HEAD', cwd: path.resolve(__dirname, '..') };
   const keys = { '--base': 'base', '--head': 'head', '--cwd': 'cwd' };
   for (let i = 0; i < argv.length; i += 1) {
-    const [flag, eqVal] = argv[i].split(/=(.*)/s);
-    const key = keys[flag];
+    const [flag, eqVal] = argv[i].split(/=(.*)/s); const key = keys[flag];
     if (!key) throw new Error(`unknown argument: ${argv[i]}`);
     const val = eqVal !== undefined ? eqVal : argv[++i];
     if (val === undefined) throw new Error(`missing value for ${flag}`);
@@ -545,7 +550,6 @@ function parseArgs(argv) {
   }
   return opts;
 }
-
 function main() {
   let opts;
   try { opts = parseArgs(process.argv.slice(2)); } catch (e) { console.error(`[static-ratchets] ${e.message}`); return 1; }

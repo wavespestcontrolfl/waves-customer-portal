@@ -294,6 +294,58 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(joined).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export formatETDate');
   });
 
+  test('triggers full repo scan when ratchet rule sources change, and rejects delete/aliased export mutations in date helpers', () => {
+    const { dir, baseSha } = makeFixtureRepo();
+    dirs.push(dir);
+    // Pre-existing violation in untouched file committed before base2
+    writeRel(dir, 'server/services/preexisting-bad.js', 'notifyAdmin("preexisting");\n');
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'add preexisting violation']);
+    const base2 = git(dir, ['rev-parse', 'HEAD']);
+
+    // Editing a ratchet rule source file without touching app code must trigger a full scan
+    writeRel(dir, 'server/tests/billing-rule-home-ratchet.test.js', '// rule tweak\n');
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'touch authoritative ratchet suite']);
+    const ruleEditHead = git(dir, ['rev-parse', 'HEAD']);
+    const ruleRes = runStaticRatchets({ cwd: dir, base: base2, head: ruleEditHead });
+    expect(ruleRes.ok).toBe(false);
+    expect(ruleRes.failures.join('\n')).toContain('[admin-alert-raw-callsite] services/preexisting-bad.js');
+
+    // delete module.exports.addETDays must drop addETDays from exported functions
+    writeRel(
+      dir,
+      'server/utils/datetime-et.js',
+      [
+        'module.exports = { addETDays() {}, etDateString() {}, formatETDate() {}, etCalendarDaysUntil() {}, validCalendarDate() {} };',
+        'delete module.exports.addETDays;',
+      ].join('\n'),
+    );
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'delete exported addETDays']);
+    const delHead = git(dir, ['rev-parse', 'HEAD']);
+    const delRes = runStaticRatchets({ cwd: dir, base: baseSha, head: delHead });
+    expect(delRes.ok).toBe(false);
+    expect(delRes.failures.join('\n')).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export addETDays');
+
+    // Mutating an exported object through its original variable must fail closed
+    writeRel(
+      dir,
+      'server/utils/datetime-et.js',
+      [
+        'const api = { addETDays() {}, etDateString() {}, formatETDate() {}, etCalendarDaysUntil() {}, validCalendarDate() {} };',
+        'module.exports = api;',
+        'api.addETDays = null;',
+      ].join('\n'),
+    );
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'mutate aliased export object']);
+    const aliasHead = git(dir, ['rev-parse', 'HEAD']);
+    const aliasRes = runStaticRatchets({ cwd: dir, base: baseSha, head: aliasHead });
+    expect(aliasRes.ok).toBe(false);
+    expect(aliasRes.failures.join('\n')).toContain('unsupported mutation or aliasing of exported object "api"');
+  });
+
   test('fails closed with nonzero exit and diagnostic when git merge-base cannot be established', () => {
     const { dir, baseSha } = makeFixtureRepo();
     dirs.push(dir);
