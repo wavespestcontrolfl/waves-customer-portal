@@ -69,6 +69,12 @@ jest.mock('../models/db', () => {
     };
     b.whereNull = (col) => { q.calls.push(['whereNull', col]); conds.push((r) => r[col] == null); return b; };
     b.whereNotNull = (col) => { q.calls.push(['whereNotNull', col]); conds.push((r) => r[col] != null); return b; };
+    b.whereNot = (...args) => {
+      q.calls.push(['whereNot', ...args]);
+      if (args.length === 1 && args[0] && typeof args[0] === 'object') Object.entries(args[0]).forEach(([k, v]) => conds.push((r) => !same(r[k], v)));
+      if (args.length === 2 && typeof args[0] === 'string') conds.push((r) => !same(r[strip(args[0])], args[1]));
+      return b;
+    };
     b.whereIn = (col, ids) => { q.calls.push(['whereIn', col, ids]); conds.push((r) => ids.includes(String(r[strip(col)]))); return b; };
     b.whereRaw = (sql, args = []) => {
       q.calls.push(['whereRaw', sql, args]);
@@ -659,16 +665,148 @@ describe('class rules', () => {
     expect((await reasonFor({ ...leadNote(), created_at: null })).reason).toBeNull();
   });
 
-  test('new lead: only the intake bell is judged — a repeat submission filed as a duplicate, or an email follow-up\'s new draft, is fresh work', async () => {
+  test('new lead: a repeat calculator submission stays open on bare duplicate/converted_at, and an email follow-up draft is never judged', async () => {
     mockTables.leads = [lead({ status: 'duplicate', converted_at: AFTER_BELL })];
     const repeat = note({ category: 'new_lead', link: '/admin/leads', metadata: { leadId: LEAD, duplicateOfLeadId: uid(8) } });
     const followUp = note({ category: 'new_lead', link: `/admin/leads?lead=${LEAD}`, metadata: { leadId: LEAD, estimateId: EST } });
-    for (const row of [repeat, followUp]) expect(classify(row)).toBeNull();
+    expect(classify(repeat)?.key).toBe('duplicate_quote_wizard_lead');
+    expect(classify(followUp)).toBeNull();
     mockTables.notifications = [repeat, followUp];
     expect(await runAdminAlertRelevanceSweep({ now: NOW })).toMatchObject({ retired: 0 });
     expect([repeat.read_at, followUp.read_at]).toEqual([null, null]);
+    // Once a live visit is booked after the repeat calculator bell, it closes cleanly.
+    mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: AFTER_BELL }];
+    expect((await reasonFor(repeat)).reason).toBe('A visit was booked');
+    mockTables.scheduled_services = [];
     // The intake bell for the same lead is judged.
     expect((await reasonFor(leadNote())).cls).toBe('new_lead');
+  });
+
+  test('new lead: explicit post-bell won/lost/disqualified/spam transitions close cleanly while unrelated edits, unresponsive, and pre-bell wins stay open', async () => {
+    // Won after the bell stays settled even if the visit was later cancelled.
+    mockTables.leads = [lead({ status: 'won', converted_at: AFTER_BELL })];
+    mockTables.scheduled_services = [];
+    expect((await reasonFor(leadNote())).reason).toBe('Lead was won');
+    // An older win before a repeat bell never settles the newer inquiry.
+    mockTables.leads = [lead({ status: 'won', converted_at: BEFORE_BELL })];
+    expect((await reasonFor(leadNote())).reason).toBeNull();
+    // Explicit post-bell status_change in lead_activities closes the bell; unrelated lead edits without a matching post-bell status_change keep it open.
+    for (const status of ['lost', 'disqualified', 'spam', 'cancelled']) {
+      mockTables.leads = [lead({ status })];
+      mockTables.lead_activities = [];
+      expect((await reasonFor(leadNote())).reason).toBeNull();
+      mockTables.lead_activities = [{ lead_id: LEAD, activity_type: 'status_change', description: `Status: new → ${status}`, created_at: BEFORE_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBeNull();
+      mockTables.lead_activities = [{ lead_id: LEAD, activity_type: 'status_change', description: `Status: new → ${status}`, created_at: AFTER_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBe('Lead was closed');
+    }
+    // Auto-marked unresponsive from the daily staleness sweep NEVER closes a lead bell even with a status_change row.
+    mockTables.leads = [lead({ status: 'unresponsive' })];
+    mockTables.lead_activities = [{ lead_id: LEAD, activity_type: 'status_change', description: 'Status: new → unresponsive', created_at: AFTER_BELL }];
+    expect((await reasonFor(leadNote())).reason).toBeNull();
+    mockTables.lead_activities = [];
+  });
+
+  test('relay_hot_lead & estimate_clarify: close on proven inquiry outcomes, stay safe across retries/merges, and never re-arm', async () => {
+    const DRAFT = uid(88);
+    const OTHER_LEAD = uid(89);
+    const hotRow = note({
+      category: 'new_lead',
+      link: `/admin/leads?leadId=${LEAD}`,
+      metadata: {
+        dedupeKey: 'relay-hot-lead:CA123',
+        triggerKey: 'relay_hot_lead',
+        doneWhen: 'urgent_caller_called_back',
+        subject: { type: 'lead', id: LEAD },
+      },
+    });
+    expect(classify(hotRow)?.key).toBe('relay_hot_lead');
+    expect(classify(hotRow)?.rearm).toBe(false);
+    mockTables.leads = [lead({ status: 'contacted' })];
+    expect((await reasonFor(hotRow)).reason).toBeNull();
+    mockTables.leads = [lead({ status: 'won', converted_at: AFTER_BELL })];
+    expect((await reasonFor(hotRow)).reason).toBe('Lead was won');
+    // Callback witness settles relay_hot_lead cleanly.
+    mockTables.leads = [lead({ status: 'contacted' })];
+    mockLoadContactBundles.mockResolvedValueOnce(new Map([[hotRow.id, { anchor: hotRow.created_at, backAt: AFTER_BELL }]]));
+    const hotData = await loadSubjects([hotRow]);
+    expect(judge(classify(hotRow), subjectFor(hotRow, hotData, TODAY))).toEqual({ reason: 'A person called back' });
+
+    // Customer-only relay_hot_lead (existing customer, no leadId) also closes on post-bell booking or quote handoff.
+    const hotCustRow = note({
+      category: 'new_lead',
+      link: `/admin/customers?customerId=${CUST}`,
+      metadata: {
+        dedupeKey: 'relay-hot-lead:CA999',
+        triggerKey: 'relay_hot_lead',
+        doneWhen: 'urgent_caller_called_back',
+        subject: { type: 'customer', id: CUST },
+      },
+    });
+    mockTables.leads = [];
+    mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: AFTER_BELL }];
+    expect((await reasonFor(hotCustRow)).reason).toBe('A visit was booked');
+    mockTables.scheduled_services = [];
+    mockTables.estimates = [{ id: EST, customer_id: CUST, status: 'sent', sent_at: AFTER_BELL, handed_off_at: AFTER_BELL }];
+    expect((await reasonFor(hotCustRow)).reason).toBe('Estimate was sent');
+    mockTables.estimates = [];
+
+    const clarifyRow = note({
+      category: 'lead',
+      link: '/admin/communications',
+      metadata: {
+        dedupeKey: `estimate-clarify:${DRAFT}`,
+        draftId: DRAFT,
+        leadId: LEAD,
+        estimate_clarify: true,
+      },
+    });
+    expect(classify(clarifyRow)?.key).toBe('estimate_clarify');
+    expect(classify(clarifyRow)?.rearm).toBe(false);
+    mockTables.leads = [lead({ status: 'new' })];
+    mockTables.message_drafts = [{ id: DRAFT, status: 'pending', sent_at: null, flags: { lead_id: LEAD } }];
+    expect((await reasonFor(clarifyRow)).reason).toBeNull();
+    // Approved/revised mid-send drafts without sent_at stay open so a failed send that reopens pending is not lost.
+    for (const midSend of ['approved', 'revised']) {
+      mockTables.message_drafts = [{ id: DRAFT, status: midSend, sent_at: null, flags: { lead_id: LEAD } }];
+      expect((await reasonFor(clarifyRow)).reason).toBeNull();
+    }
+    // Merged pending draft re-pointed to a newer lead must NOT close on the old lead's win.
+    mockTables.message_drafts = [{ id: DRAFT, status: 'pending', sent_at: null, flags: { lead_id: OTHER_LEAD } }];
+    mockTables.leads = [lead({ status: 'won', converted_at: AFTER_BELL })];
+    expect((await reasonFor(clarifyRow)).reason).toBeNull();
+    // Terminal sent_at, rejection, or matching lead win settles cleanly.
+    mockTables.message_drafts = [{ id: DRAFT, status: 'approved', sent_at: AFTER_BELL, flags: { lead_id: LEAD } }];
+    expect((await reasonFor(clarifyRow)).reason).toBe('Clarifying draft was sent');
+    mockTables.message_drafts = [{ id: DRAFT, status: 'rejected', sent_at: null, flags: { lead_id: LEAD } }];
+    expect((await reasonFor(clarifyRow)).reason).toBe('Clarifying draft was handled');
+    mockTables.message_drafts = [{ id: DRAFT, status: 'pending', sent_at: null, flags: { lead_id: LEAD } }];
+    expect((await reasonFor(clarifyRow)).reason).toBe('Lead was won');
+  });
+
+  test('tracking_text has rearm: false so later customer texts never resurrect a closed tracking-line lead bell', async () => {
+    const retiredTracking = {
+      ...note({
+        id: uid(912),
+        category: 'new_lead',
+        link: '/admin/communications?message=SM000111222',
+        metadata: {
+          triggerKey: 'new_lead',
+          dedupeKey: 'sms-tracking-thread:abc123',
+          payload: { twilioSid: 'SM000111222' },
+          retired: { by: 'admin-alert-relevance', reason: 'Answered by text', at: '2026-09-27T14:00:00.000Z' },
+        },
+      }),
+      done_at: new Date('2026-09-27T14:00:00.000Z'),
+      done_by: 'relevance',
+      read_at: new Date('2026-09-27T14:00:00.000Z'),
+    };
+    expect(classify(retiredTracking)?.key).toBe('tracking_text');
+    expect(classify(retiredTracking)?.rearm).toBe(false);
+    mockTables.notifications = [retiredTracking];
+    mockLoadContactBundles.mockResolvedValueOnce(new Map([[retiredTracking.id, { anchor: retiredTracking.created_at, pending: true }]]));
+    expect(await runAdminAlertRelevanceSweep({ now: NOW })).toMatchObject({ rearmed: 0 });
+    expect(retiredTracking.done_at).not.toBeNull();
   });
 
   // The fake answers the contact read (sms_log through deliveredTexts) with
