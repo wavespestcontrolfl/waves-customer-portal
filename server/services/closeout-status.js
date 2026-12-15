@@ -63,6 +63,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { resolveCloseoutRequirementsForJobs, frozenCloseoutRequirements } = require('./service-closeout-requirements');
+const { hasDirectReportLink, extractPortalShortCodes, evaluateSmsReportFallback } = require('./closeout-sms-report-fallback');
 const { completionStatusForService } = require('./completion-attempts');
 const {
   completionNewestLiveInvoiceLookup,
@@ -147,6 +148,54 @@ function classifyDeliverySkip(reasonText) {
   if (t.includes('no service report recipient email') || t.includes('no email on file') || t.includes('recipient')) return { state: 'failed', reason: 'delivery_skipped_no_recipient' };
   if (t.includes('not a completed service report') || t.includes('unsupported service report') || t.includes('table unavailable')) return { state: 'unknown', reason: 'delivery_skipped_ineligible' };
   return { state: 'unknown', reason: 'delivery_skipped_unclassified' };
+}
+
+function reportDeliverySkipFact(reasonText, ctx) {
+  const skip = classifyDeliverySkip(reasonText);
+  const sms = evaluateSmsReportFallback({ ...ctx, skipReason: skip.reason });
+  if (sms?.state === 'done') return fact('done', sms.reason, { ...ctx.evidence, channel: sms.channel, smsType: sms.smsType, sentAt: isoOrNull(sms.sentAtRaw) });
+  if (sms?.state === 'unknown') return fact('unknown', sms.reason, ctx.evidence);
+  return fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), ...ctx.evidence });
+}
+
+function reportDeliveryCommsFact(projectBacked, reportDelivery) {
+  if (projectBacked) return fact('done', 'project_report_delivered', { channel: null });
+  if (reportDelivery.reason === 'delivery_sent_via_sms') {
+    return fact('done', 'report_sms_delivered', {
+      channel: reportDelivery.channel || 'sms',
+      ...(reportDelivery.sentAt ? { deliveredAt: reportDelivery.sentAt } : {}),
+    });
+  }
+  return fact('done', 'report_email_delivered', { channel: 'email' });
+}
+
+function emailDeliverySkippedNoRecipient(inputs, tokenRecord, tokenNotes) {
+  const deliveryRows = (Array.isArray(inputs.deliveries) ? inputs.deliveries : []).filter((r) => !tokenRecord?.id || r.service_record_id === tokenRecord.id);
+  const delivery = deliveryRows.find((r) => String(r.status) === 'sent') || deliveryRows[0] || null;
+  if (delivery) return String(delivery.status || '').toLowerCase() === 'skipped' && classifyDeliverySkip(delivery.last_error).reason === 'delivery_skipped_no_recipient';
+  return String(tokenNotes.serviceReportV1EmailStatus || '').toLowerCase() === 'skipped' && classifyDeliverySkip(tokenNotes.serviceReportV1EmailError).reason === 'delivery_skipped_no_recipient';
+}
+
+async function loadSkippedReportShortCodes(knex, inputs, unavailable) {
+  inputs.reportShortCodes = [];
+  inputs.reportShortCodesLookupFailed = false;
+  const tokenRecord = (inputs.records || []).find((r) => r.report_view_token || r.report_generated_at) || inputs.record;
+  if (!tokenRecord?.id) return;
+  const tokenNotes = parseJsonObjectSafe(tokenRecord.structured_notes);
+  if (tokenNotes.completionSmsStatus !== 'sent' || !emailDeliverySkippedNoRecipient(inputs, tokenRecord, tokenNotes)) return;
+  const body = String(tokenNotes.sentSmsBody || '');
+  if (!body || hasDirectReportLink(body, tokenRecord.report_view_token)) return;
+  const candidateCodes = extractPortalShortCodes(body);
+  if (!candidateCodes.length) return;
+  const scProbe = await probe('short_codes (service_report)', unavailable, async () => {
+    try {
+      return await knex('short_codes').whereIn('code', candidateCodes).select('code', 'target_url', 'expires_at');
+    } catch (err) {
+      throw new Error(err?.code ? `short_codes query failed (${err.code})` : 'short_codes query failed');
+    }
+  });
+  inputs.reportShortCodes = scProbe.error ? null : (Array.isArray(scProbe.value) ? scProbe.value : []);
+  inputs.reportShortCodesLookupFailed = Boolean(scProbe.error);
 }
 
 // receipt_delivery_jobs channel legs: sms_result { sent, reason } and
@@ -300,16 +349,12 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
   const unavailable = [];
   const inputs = { serviceId, now, unavailable };
 
-  const visitProbe = await probe('scheduled_services', unavailable, () => knex('scheduled_services')
-    .where({ id: serviceId })
-    .first());
+  const visitProbe = await probe('scheduled_services', unavailable, () => knex('scheduled_services').where({ id: serviceId }).first());
   const visit = visitProbe.value || null;
   inputs.visit = visit;
   inputs.visitLookupFailed = Boolean(visitProbe.error);
   if (!visit) return inputs;
-
   const customerId = visit.customer_id || null;
-
   const [
     customerProbe, recordProbe, attemptProbe, formsProbe, packetProbe, membersProbe,
   ] = await Promise.all([
@@ -555,9 +600,7 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
   // (follow-up obligation, requirements, billing inputs) sees the new row —
   // swapping just the visit would mix two generations. Bounded: a visit
   // still moving after two restarts is surfaced via visitReRead, not looped.
-  const reReadProbe = await probe('scheduled_services (re-read)', unavailable, () => knex('scheduled_services')
-    .where({ id: serviceId })
-    .first());
+  const reReadProbe = await probe('scheduled_services (re-read)', unavailable, () => knex('scheduled_services').where({ id: serviceId }).first());
   if (reReadProbe.value && String(reReadProbe.value.status || '') !== String(visit.status || '')) {
     const marker = { from: visit.status || null, to: reReadProbe.value.status || null };
     if (_restarts < 2) {
@@ -568,9 +611,7 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), _res
     inputs.visit = reReadProbe.value;
     inputs.visitReRead = marker;
   }
-
-
-
+  await loadSkippedReportShortCodes(knex, inputs, unavailable);
   // Billing prediction inputs — same shape the appointment card assembles
   // (routes/admin-schedule.js), so "no invoice needed" here agrees with the
   // sheet the tech saw at the doorstep.
@@ -974,20 +1015,15 @@ function deriveCloseoutFacts(inputs) {
     };
     if (DELIVERY_TERMINAL_OK.has(status)) reportDelivery = fact('done', 'delivery_sent', evidence);
     else if (status === 'failed') reportDelivery = fact('failed', 'delivery_exhausted', evidence);
-    else if (status === 'skipped') {
-      const skip = classifyDeliverySkip(delivery.last_error);
-      reportDelivery = fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), ...evidence });
-    } else if (DELIVERY_TERMINAL_SKIPPED.has(status)) reportDelivery = fact('not_required', `delivery_${status}`, { ruleSource: 'delivery_queue', ...evidence });
+    else if (status === 'skipped') reportDelivery = reportDeliverySkipFact(delivery.last_error, { tokenRecord, tokenNotes, evidence, reportShortCodes: inputs.reportShortCodes, reportShortCodesLookupFailed: inputs.reportShortCodesLookupFailed });
+    else if (DELIVERY_TERMINAL_SKIPPED.has(status)) reportDelivery = fact('not_required', `delivery_${status}`, { ruleSource: 'delivery_queue', ...evidence });
     else if (DELIVERY_IN_FLIGHT.has(status)) reportDelivery = fact('pending', `delivery_${status}`, evidence);
     else reportDelivery = fact('unknown', 'delivery_status_unrecognized', evidence);
   } else if (inputs.deliveryLookupFailed) reportDelivery = fact('unknown', 'service_report_deliveries_lookup_failed', { posture: reportPosture });
   else if (notesEmailStatus === 'disabled') reportDelivery = fact('not_required', 'report_email_kill_switch', { ruleSource: 'kill_switch', posture: reportPosture, notesStatus: notesEmailStatus });
   else if (notesEmailStatus === 'sent') reportDelivery = fact('done', 'delivery_sent_per_record_notes', { posture: reportPosture, sentAt: isoOrNull(tokenNotes.serviceReportV1EmailSentAt) });
   else if (notesEmailStatus === 'failed') reportDelivery = fact('failed', 'delivery_exhausted_per_record_notes', { posture: reportPosture, lastError: scrubErrorText(tokenNotes.serviceReportV1EmailError) });
-  else if (notesEmailStatus === 'skipped') {
-    const skip = classifyDeliverySkip(tokenNotes.serviceReportV1EmailError);
-    reportDelivery = fact(skip.state, skip.reason, { ...(skip.ruleSource ? { ruleSource: skip.ruleSource } : {}), posture: reportPosture, lastError: scrubErrorText(tokenNotes.serviceReportV1EmailError) });
-  }
+  else if (notesEmailStatus === 'skipped') reportDelivery = reportDeliverySkipFact(tokenNotes.serviceReportV1EmailError, { tokenRecord, tokenNotes, evidence: { posture: reportPosture, lastError: scrubErrorText(tokenNotes.serviceReportV1EmailError) }, reportShortCodes: inputs.reportShortCodes, reportShortCodesLookupFailed: inputs.reportShortCodesLookupFailed });
   else if (notesEmailStatus === 'queued' || notesEmailStatus === 'sending') reportDelivery = fact('pending', `delivery_${notesEmailStatus}`, { posture: reportPosture });
   else if (isBackfill) reportDelivery = fact('not_required', 'backfill_completion', { ruleSource: 'frozen_record', posture });
   else if (recapClaimFresh) reportDelivery = fact('pending', 'recap_sms_in_flight', { channel: 'sms', recapSentAt });
@@ -1217,7 +1253,7 @@ function deriveCloseoutFacts(inputs) {
   else if (smsStatus === 'sending') comms = fact('pending', 'completion_sms_sending', { completionSmsStatus: smsStatus });
   else if (smsStatus === 'failed') comms = fact('failed', 'completion_sms_failed', { completionSmsStatus: smsStatus });
   else if (smsStatus === 'blocked') comms = fact('not_required', 'completion_sms_blocked_consent', { ruleSource: 'consent', completionSmsStatus: smsStatus });
-  else if (reportDelivery.state === 'done') comms = fact('done', projectBacked ? 'project_report_delivered' : 'report_email_delivered', { channel: projectBacked ? null : 'email' });
+  else if (reportDelivery.state === 'done') comms = reportDeliveryCommsFact(projectBacked, reportDelivery);
   // Explicit catalog rule: this service owes no customer notice (evidence
   // above still wins when it exists).
   else if (requirements && requirements.requiresCustomerNotice === false) comms = fact('not_required', 'catalog_no_customer_notice', { ruleSource: requirementsRuleSource, requirementsSource: requirements.source, completionSmsStatus: smsStatus });
