@@ -3620,16 +3620,19 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // 15-min Speed-to-Lead SLA, quiet 5:30 PM unsent-draft settle, and Mon-Sat 8:35 AM untouched-leads bell ($0, zero comms).
+  // 15-minute Speed-to-Lead internal SLA bell (website_quote, form, email leads)
+  // plus quiet auto-settle of any open 5:30 PM unsent-draft bell once cleared.
+  // Zero external APIs, zero customer comms.
   cron.schedule('0 */5 8-20 * * *', async () => {
     try {
       await runExclusive('lead-speed-sla-alarm', async () => {
         const { runLeadSpeedSlaAlarm, settleUnsentDraftQuotesAlarm } = require('./lead-quote-sla-alarms');
         await runLeadSpeedSlaAlarm();
         await settleUnsentDraftQuotesAlarm();
-        await require('./untouched-leads-morning-bell').runUntouchedLeadsMorningBellIfDue();
       });
-    } catch (err) { logger.error(`[lead-speed-sla] tick failed: ${err.message}`); }
+    } catch (err) {
+      logger.error(`[lead-speed-sla] tick failed: ${err.message}`);
+    }
   }, { timezone: 'America/New_York' });
 
   // 5:30 PM ET daily end-of-shift internal bell for recent unsent draft quotes.
