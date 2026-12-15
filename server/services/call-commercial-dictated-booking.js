@@ -457,15 +457,17 @@ const FREE_VISIT_PHRASE = new RegExp(
   + `|\\b(?:don'?t|do\\s+not|won'?t|will\\s+not|never)\\s+charge\\s+(?:anything\\s+)?(?:for|to)\\s+(?:the\\s+|an?\\s+)?(?:${VISIT_NOUN_RE}|${VISIT_ACTION_RE})\\b)`,
   'gi',
 );
-const FREE_DISQUALIFIER_RE = /\b(?:not|never|no|none|nothing|neither|nor|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|won['’]?t|wouldn['’]?t|can['’]?t|cannot|don['’]?t|do\s+not|doesn['’]?t|does\s+not|didn['’]?t|did\s+not|unavailable|if|unless|when|provided|assuming|depending|contingent|only|upon|credited|applied|rebated|refunded|waived|contract|agreement|sign[- ]?up|purchase|membership|subscription|first\s+treatment|paid\s+(?:service|treatment)|with\s+(?:a|an|any|your|signed|annual|ongoing|recurring|service|treatment|paid))\b/i;
-const CROSS_TURN_CONDITION_RE = /\b(?:only\s+if|unless|if\s+you\s+(?:sign|book|go\s+with|buy|proceed|move\s+forward|commit)|if\s+we\s+(?:do|treat|sign|book|service)|with\s+(?:a|an|any|your|signed|annual|ongoing|recurring|service|treatment|paid)\s+(?:contract|agreement|plan|service|treatment|membership|subscription)|upon\s+(?:signing|booking|purchasing|approving|agreeing)|contingent\b|credited\s+toward|applied\s+toward|rebated|refunded|signed\s+contract|service\s+agreement|sign[- ]?up\s+for\s+(?:service|a\s+plan|treatment)|paid\s+(?:service|treatment))\b/i;
+const FREE_DISQUALIFIER_RE = /\b(?:not|never|no|none|nothing|neither|nor|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|won['’]?t|wouldn['’]?t|can['’]?t|cannot|don['’]?t|do\s+not|doesn['’]?t|does\s+not|didn['’]?t|did\s+not|unavailable|if|unless|when|provided|assuming|depending|contingent|only|upon|credited|applied|rebated|refunded|waived|contract|agreement|sign[- ]?up|purchase|membership|subscription|first\s+treatment|paid\s+(?:service|treatment)|for\s+(?:homeowners?|residential|existing|current|members?|new\s+customers?)|homeowners?\s+only|residential\s+only|with\s+(?:a|an|any|your|signed|annual|ongoing|recurring|service|treatment|paid))\b/i;
+const CROSS_TURN_CONDITION_RE = /\b(?:only\s+if|unless|if\s+you\s+(?:sign|book|go\s+with|buy|proceed|move\s+forward|commit)|if\s+we\s+(?:do|treat|sign|book|service)|with\s+(?:a|an|any|your|signed|annual|ongoing|recurring|service|treatment|paid)\s+(?:contract|agreement|plan|service|treatment|membership|subscription)|upon\s+(?:signing|booking|purchasing|approving|agreeing)|contingent\b|credited\s+toward|applied\s+toward|rebated|refunded|signed\s+contract|service\s+agreement|sign[- ]?up\s+for\s+(?:service|a\s+plan|treatment)|paid\s+(?:service|treatment)|for\s+(?:homeowners?|residential)\s+only|homeowners?\s+only|residential\s+only)\b/i;
 const FREE_MENTION_RE = /\b(?:free|complimentary|no[- ]cost|no[- ]charge|waiv(?:e|ed|ing))\b/i;
-const COMPETITOR_QUOTE_RE = /\b(?:someone\s+else|another\s+(?:company|guy|guys|pest|place|vendor|provider)|other\s+(?:company|guy|guys|pest|place|vendor|provider)|competitors?|they\s+(?:quoted|offered|charged|offer|do)|their\s+(?:free|assessment|inspection|quote|price)|did\s+(?:they|someone))\b/i;
+const COMPETITOR_QUOTE_RE = /\b(?:someone\s+else|another\s+(?:company|guy|guys|pest|place|vendor|provider)|other\s+(?:company|guy|guys|pest|place|vendor|provider)|competitors?|they\s+(?:quoted|offered|charged|offer|do)|their\s+(?:free|assessment|inspection|quote|price)|did\s+(?:they|someone)|you\s+(?:said|mentioned|told|quoted|paid|were\s+paying)|your\s+budget)\b/i;
+const WAVES_OFFER_VERB_RE = /\b(?:(?:it(?:'s|\s+is)|that(?:'s|\s+is)|treatment|service|cleanout|trapping|exclusion|quote|price|total|package|cost)\s+(?:is|would\s+be|will\s+be|runs?|costs?|starts?\s+at|comes?\s+to)|(?:we|our\s+\w+)\s+(?:charge|quote|price|offer)|(?:is|would\s+be|will\s+be|runs?|costs?|starts?\s+at|comes?\s+to|charge)\s+(?:about\s+|around\s+)?(?:\$|[\d]|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|a\s+hundred))\b/i;
+const POST_DECLINE_TREATMENT_RE = /\b(?:treatments?|treat|treating|spray|spraying|cleanout|clean-out|trapping|exclusion|baiting|fogging|fumigat\w*|knockdown)\b/i;
 const QUOTE_NOUN_SUBJECT_RE = /\b(?:the\s+(?:price|quote|cost|total|treatment|service|offer)|this\s+(?:price|quote|treatment)|that\s+(?:price|quote|treatment|amount|total))\s+(?:is\s+)?(?:too\s+(?:much|high|expensive|steep|pricey)|out\s+of\s+(?:my|our)\s+budget)\b/i;
 const IMMEDIATE_PRONOUN_DECLINE_RE = /\b(?:that(?:'s|\s+is)|it(?:'s|\s+is))\s+(?:too\s+(?:much|high|expensive|steep|pricey)|out\s+of\s+(?:my|our)\s+budget)\b/i;
 const EXPLICIT_TREATMENT_DECLINE_RE = /\b(?:can['’]?t\s+(?:afford|spend|pay)\s+(?:that|the\s+(?:price|quote|treatment))|don['’]?t\s+want\s+(?:to\s+(?:pay|spend)\s+(?:that|for\s+the\s+treatment)|the\s+(?:treatment|full\s+treatment|paid\s+service))|(?:pass|passing|hold\s+off|skip(?:ping)?|decline|declining)\s+(?:on\s+)?(?:the\s+|that\s+)?(?:quote|price|treatment|paid\s+service)|not\s+(?:ready|looking|going)\s+to\s+(?:pay|spend|book\s+(?:the\s+|that\s+)?treatment))\b/i;
 const AMOUNT_CLAUSE_REJECT_RE = /\b(?:too\s+(?:much|high|expensive|steep|pricey)|out\s+of\s+(?:my|our)\s+budget|can['’]?t\s+(?:do|afford|spend|pay)|won['’]?t\s+(?:do|pay)|don['’]?t\s+want|pass\s+on|skip|hold\s+off|decline|declining|no\s+on|no\s+thanks?\s+on)\b/i;
-const NEGATED_OBJECTION_RE = /\b(?:not|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|never|hardly|barely)\s+(?:really\s+|all\s+that\s+)?(?:too\s+(?:much|high|expensive|steep|pricey)|bad|out\s+of\s+(?:my|our)\s+budget)\b/i;
+const NEGATED_OBJECTION_RE = /\b(?:(?:not|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|never|hardly|barely)\s+(?:really\s+|all\s+that\s+)?(?:too\s+(?:much|high|expensive|steep|pricey)|bad|out\s+of\s+(?:my|our)\s+budget)|(?:don['’]?t|do\s+not|doesn['’]?t|didn['’]?t|wouldn['’]?t|not|never)\s+(?:think|believe|feel|say|saying|find|seem))\b/i;
 const CALLER_PRICE_ACCEPT_RE = /\b(?:(?:let['’]?s|we['’]?ll|i['’]?ll|i\s+will|go\s+ahead\s+and)\s+(?:do|book|schedule|take|go\s+with)\s+(?:it|that|the\s+treatment|the\s+service)|i['’]?ll\s+take\s+(?:it|that)|go\s+ahead\s+with\s+(?:the\s+)?(?:treatment|service|quote|that)|(?:i['’]?ll|we['’]?ll|i\s+can|we\s+can)\s+pay\b|more\s+than\s+(?:fair|reasonable|fine|good)|actually\b[^.!?\n]{0,35}\b(?:take\s+it|do\s+it|do\s+the\s+treatment|pay|go\s+with|works?\s+for\s+(?:me|us)|is\s+(?:fine|good|okay|ok|great)|fine\s+with))\b/i;
 const CLAUSE_PRICE_REF_RE = /\b(?:price|quote|treatment|paid\s+service|that\s+amount|that\s+total)\b/i;
 const CLAUSE_POSITIVE_PRICE_RE = /\b(?:works?\s+for\s+(?:me|us)|is\s+(?:fine|good|okay|ok|great|fair|reasonable)|sounds?\s+(?:good|fine|great|fair|ok|okay)|(?:i['’]?ll|we['’]?ll|let['’]?s)\s+(?:do|take|pay|book|go\s+with)|go\s+ahead|deal|agree|accepted?|fine\s+with|okay\s+with|ok\s+with|good\s+with|can\s+(?:do|pay|afford))\b/i;
@@ -547,6 +549,7 @@ function groundedStaffOfferIndices(entries, turns) {
     if (!reqNums.every((n) => statesAmount(e.evidence_quote, n))) return null;
     const match = turnsHolding(turns, e.evidence_quote, 'agent').find((t) => !/\?/.test(t.raw)
       && !COMPETITOR_QUOTE_RE.test(t.raw)
+      && WAVES_OFFER_VERB_RE.test(t.raw)
       && reqNums.every((n) => statesAmount(t.raw, n)));
     if (!match) return null;
     indices.push(turns.indexOf(match));
@@ -621,12 +624,23 @@ function isQuoteTiedCallerDecline(raw, amountList, followsOfferDirectly) {
 }
 
 function pinnedFreeAssessmentSlotExists(v2, turns, boundaryIdx) {
+  const hourWord = v2?.scheduling?.agreed_slot_words?.hour;
+  const hourRe = typeof hourWord === 'string' && hourWord.trim()
+    ? new RegExp(`(?<![\\w])${escapeRe(hourWord.trim())}(?::00)?(?![\\w])`, 'i')
+    : null;
   const slotQuotes = (Array.isArray(v2?.evidence) ? v2.evidence : [])
     .filter((e) => e?.speaker === 'agent' && typeof e.quote === 'string'
       && ['/scheduling/confirmed_start_at', '/scheduling/agent_committed_booking'].includes(e.field_path));
-  return slotQuotes.some((e) => hasExplicitFreeVisitPhrase(e.quote)
-    && turnsHolding(turns, e.quote, 'agent').some((t) => turns.indexOf(t) > boundaryIdx
-      && hasExplicitFreeVisitPhrase(t.raw)));
+  return slotQuotes.some((e) => {
+    const sentences = String(e.quote || '').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+    const sameSentenceBound = sentences.some((s) => hasExplicitFreeVisitPhrase(s)
+      && !POST_DECLINE_TREATMENT_RE.test(s)
+      && (!hourRe || hourRe.test(s)));
+    return sameSentenceBound
+      && turnsHolding(turns, e.quote, 'agent').some((t) => turns.indexOf(t) > boundaryIdx
+        && hasExplicitFreeVisitPhrase(t.raw)
+        && !POST_DECLINE_TREATMENT_RE.test(t.raw));
+  });
 }
 
 function postDeclineTurnsClean(turns, boundaryIdx, firstOfferIdx, slotTurns, slotWords, declinedAmounts) {
@@ -637,7 +651,7 @@ function postDeclineTurnsClean(turns, boundaryIdx, firstOfferIdx, slotTurns, slo
     const checkNumeric = t.agent ? i <= boundaryIdx : i >= firstOfferIdx;
     if (checkNumeric && hasUnexplainedAmount(t.raw, slotWords, declinedAmounts, i <= boundaryIdx)) return false;
     if (i <= boundaryIdx) return true;
-    if (PRICE_TALK.test(stripFreeVisitLanguage(t.raw))) return false;
+    if (POST_DECLINE_TREATMENT_RE.test(t.raw) || PRICE_TALK.test(stripFreeVisitLanguage(t.raw))) return false;
     return !t.agent || !hasNumber(slotTurns.has(t) ? withoutSlotWords(t.raw, slotWords) : t.raw);
   });
 }

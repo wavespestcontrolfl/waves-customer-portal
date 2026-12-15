@@ -1574,6 +1574,7 @@ describe('codex #6046 round 11', () => {
         "Caller: That's more than fair.",
         'Caller: No gate code, $350 works for us.',
         'Caller: $350 is not too much.',
+        "Caller: I don't think $350 is too much.",
         'Caller: No gate code. Was that $350?',
         'Caller: No, $350 is too much. Actually, $350 is fine.',
         'Caller: No, $350 is too much, can you do fifteen instead?',
@@ -1613,9 +1614,30 @@ describe('codex #6046 round 11', () => {
         "Caller: Actually, I'll take it for $350.",
         'Caller: Actually, $350 works for me.',
         'Caller: Actually, go ahead with the treatment.',
+        'Caller: Actually, book the treatment instead.',
       ]) {
         expect(declinedQuoteFreeAssessment(baseV2, `${DECLINED_TRANSCRIPT}\n${lateAcceptLine}`, [baseSynth])).toBe(false);
       }
+
+      // Free assessment sentence with eligibility restriction separated from a treatment slot MUST fail closed.
+      const restrictedFreeTurn = 'The free assessment is for homeowners. How does Thursday at two in the afternoon sound for treatment?';
+      expect(declinedQuoteFreeAssessment(declinedExtraction({}, {
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', restrictedFreeTurn),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+      }), DECLINED_TRANSCRIPT.replace(DECLINED_PROPOSAL, restrictedFreeTurn), [baseSynth])).toBe(false);
+
+      // Agent repeating a customer budget MUST NOT qualify as a Waves treatment offer.
+      const repeatedBudget = DECLINED_TRANSCRIPT.replace(
+        'Agent: Our two-visit cockroach treatment is $350.',
+        'Agent: You said your budget is $350.',
+      );
+      expect(declinedQuoteFreeAssessment(declinedExtraction({
+        price: { amount_usd: 350, accepted: false, caller_response: 'declined', stated_by: 'agent', evidence_quote: 'You said your budget is $350.', unit: 'one_time' },
+        prices: [{ amount_usd: 350, accepted: false, caller_response: 'declined', stated_by: 'agent', evidence_quote: 'You said your budget is $350.', unit: 'one_time' }],
+      }), repeatedBudget, [baseSynth])).toBe(false);
 
       // Competitor question or caller-stated price MUST NOT qualify as a staff Waves offer.
       const competitorQuestion = DECLINED_TRANSCRIPT.replace(
