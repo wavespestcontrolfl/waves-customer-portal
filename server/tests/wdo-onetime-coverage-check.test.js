@@ -45,6 +45,7 @@ function makeCheckDb(rows = []) {
     },
     whereRaw(s) { whereNotExistsSql.push(`raw:${s}`); return subChain; },
     orWhereRaw(s) { whereNotExistsSql.push(`orRaw:${s}`); return subChain; },
+    whereIn(col, vals) { whereNotExistsSql.push(`in:${col}:${vals.join(',')}`); return subChain; },
     whereNotIn(col) { whereNotExistsSql.push(`notIn:${col}`); return subChain; },
     whereNotNull(col) { whereNotExistsSql.push(`notNull:${col}`); return subChain; },
     orWhereNotNull(col) { whereNotExistsSql.push(`orNotNull:${col}`); return subChain; },
@@ -146,7 +147,12 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     // Stale card_link_sent_at claims (>10m old) without a sent/satisfied request must NOT hide uncovered visits, while fresh/parked claims stay excluded.
     expect(dbh._whereCalls.some((c) => c[0] === 's.card_link_sent_at' && c[1] === '<')).toBe(true);
     expect(dbh._whereNotExistsSql.some((s) => s.startsWith('where:v3.card_link_sent_at:>='))).toBe(true);
-    // Unsent pending card requests and cancelled visits must not suppress coverage findings.
+    // Unsent pending card requests, released deferred claims (card_link_sent_at cleared), reassigned-customer rows, and cancelled visits must not suppress coverage findings.
+    expect(dbh._whereNotExistsSql).toContain('raw:h.customer_id = s.customer_id');
+    expect(dbh._whereNotExistsSql).toContain('raw:r.customer_id = s.customer_id');
+    expect(dbh._whereNotExistsSql).toContain('raw:r2.customer_id = s.customer_id');
+    expect(dbh._whereNotExistsSql).toContain('raw:s.card_link_sent_at IS NOT NULL');
+    expect(dbh._whereNotExistsSql).toContain('notNull:v2.card_link_sent_at');
     expect(dbh._whereNotExistsSql).toContain('notNull:r.sent_at');
     expect(dbh._whereNotExistsSql).toContain('notNull:r2.sent_at');
     expect(dbh._whereNotExistsSql).toContain('notIn:v2.status');
