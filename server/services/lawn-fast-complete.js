@@ -1076,6 +1076,40 @@ async function fullFormOutcome(knex, svc, reason) {
   return mixOffered ? { reason: 'bermuda_removal', needsFullForm: BERMUDA_FULL_FORM_REASON } : null;
 }
 
+const LAWN_CAPTURE_MODES = ['lawn', 'lawn_highlight', 'yard'];
+
+function loadHasPriorTreatmentZone(svc, knex) {
+  return (async () => {
+    try {
+      if (!svc?.id) return {};
+      const own = await knex('treatment_zone_maps')
+        .where({ scheduled_service_id: svc.id })
+        .whereIn('capture_mode', LAWN_CAPTURE_MODES)
+        .first('id');
+      if (own) return { hasCurrentTreatmentZone: true };
+      const propertyId = svc.property_id || null;
+      if (!propertyId) return {};
+      const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
+      const priorRows = await knex('treatment_zone_maps as tzm')
+        .join('scheduled_services as ss', 'ss.id', 'tzm.scheduled_service_id')
+        .where('ss.property_id', propertyId)
+        .where('ss.id', '<>', svc.id)
+        .where('ss.status', 'completed')
+        .whereIn('tzm.capture_mode', LAWN_CAPTURE_MODES)
+        .modify((q) => { if (svc.scheduled_date) q.where('ss.scheduled_date', '<', svc.scheduled_date); })
+        .orderBy('ss.scheduled_date', 'desc')
+        .limit(10)
+        .select('tzm.id', 'ss.service_type');
+      return priorRows.some((r) => isLawnTreatmentServiceType(r.service_type))
+        ? { hasPriorTreatmentZone: true }
+        : {};
+    } catch (err) {
+      logger.warn(`[lawn-fast] treatment zone check unavailable for ${svc?.id}: ${err?.code || 'Error'}`);
+      return {};
+    }
+  })();
+}
+
 async function buildLawnFastContext(serviceId, { knex = db, technicianId = null, productIds, sodAware, tetrinoScout, confirmedChinchNymphs } = {}) {
   const base = await resolveLawnFastEligibility(serviceId, knex);
   if (!base.ok) return { ok: false, reason: base.reason };
@@ -1099,6 +1133,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
   // An older sheet that did not send the signal: the legacy context exactly, no read of the sod record.
   const sod = await require('./lawn-sod-sheet').sodContextParts({ sodAware, svc, knex, readFailures, plannedProducts, ruleFor: (row) => productRuleEntry(String(row.id), row) });
   const visitGrassProfile = await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, knex);
+  const priorTreatmentZoneField = await loadHasPriorTreatmentZone(svc, knex);
 
   return {
     ok: true,
@@ -1161,6 +1196,8 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     // Same-spot pairing needs the previous visit's front photo; no shared
     // lookup for lawn photos exists yet, so the context carries none.
     previousFrontPhoto: null,
+    // Optional treatment zone outline already saved for this visit or property (reused once traced).
+    ...priorTreatmentZoneField,
     // P31: the prior visit's rainfast re-check line, or null. The key exists only
     // while GATE_LAWN_RAINFAST_WATCH is live, so gate off is byte-identical.
     ...(reCheck !== undefined ? { reCheck } : {}),

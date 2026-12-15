@@ -143,7 +143,6 @@ describe('wrapUp key in the context', () => {
     const wrap = await screen.findByRole('heading', { name: 'Wrap-up' });
     const map = screen.getByRole('heading', { name: 'Treatment zone map' });
     expect(map.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Spot & flag for office' })).toBeNull();
     await confirmAssessment();
     const body = await complete();
     expect(body).toMatchObject(FOUR_FLAGS);
@@ -173,13 +172,50 @@ describe('wrapUp key in the context', () => {
     await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual(['applicationsRecorded=1']));
   });
 
-  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line and exposes Spot & Flag when expanded', async () => {
+  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line, renders one Saw something button, and preserves Spot & flag inside Wrap-up', async () => {
     await openSheet({ request: makeRequest({ contextExtra: { fastCompletePhase1: true } }) });
     const wrap = await screen.findByRole('region', { name: 'Wrap-up summary' });
     const zoneMap = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(zoneMap.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /Saw something/i })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Edit wrap-up' }));
     expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
+  });
+
+  test('inline follow-up & review composer stays aligned above Wrap-up without extra expand click and untouched payload/SMS stay byte-identical', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
+    const baseReq = makeRequest({ contextExtra: { fastCompletePhase1: true } });
+    const reqWithComposer = vi.fn(async (path, options = {}) => {
+      if (path.includes('/send-time-preview')) {
+        return {
+          schedulerEnabled: true,
+          visitFollowupComposerEnabled: true,
+          reviewComposerEnabled: true,
+          firstName: 'Pat',
+          techName: 'Adam',
+          serviceDate: '2026-10-18',
+          pendingFollowups: [],
+        };
+      }
+      return baseReq(path, options);
+    });
+    await openSheet({ request: reqWithComposer });
+    // Follow-up composer is immediately visible without tapping Edit wrap-up.
+    expect(await screen.findByRole('button', { name: '+ Add follow-up text' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit wrap-up' })).toBeTruthy();
+    // Expanding Wrap-up must NOT render a second duplicate composer.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit wrap-up' }));
+    expect(screen.getAllByRole('button', { name: '+ Add follow-up text' })).toHaveLength(1);
+    await confirmAssessment();
+    const body = await complete();
+    // Guard: untouched aligned composer/wrap-up posts identical completion SMS & review flags and zero unasked extras.
+    expect(body).toMatchObject(FOUR_FLAGS);
+    for (const key of WRAP_UP_KEYS) expect(body).not.toHaveProperty(key);
+    expect(body).not.toHaveProperty('visitFollowups');
+    expect(body).not.toHaveProperty('reviewCustomNote');
+    expect(body).not.toHaveProperty('blogPostId');
+    expect(body).not.toHaveProperty('fieldSpotFlag');
+    expect(body.techTips).toBeNull();
   });
 
   test('the Time on-site clock still shows once, from the shared component', async () => {

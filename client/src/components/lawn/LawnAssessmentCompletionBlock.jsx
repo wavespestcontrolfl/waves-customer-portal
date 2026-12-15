@@ -19,6 +19,7 @@ const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
 import LawnLastVisitScores from "./LawnLastVisitScores";
 import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads, shotIsFull } from "../../lib/lawn-photo-shots";
 import { extractPhotoExif } from "../../lib/photo-exif";
+import { formatTroubleSpotLabel } from "../tech/LawnTroubleAnchorStrip";
 import useModalFocus from "../../hooks/useModalFocus";
 import { adminFetch } from "../../utils/admin-fetch";
 
@@ -226,28 +227,46 @@ function abilities({ disabled, hasResult, confirmed, confirming, modeKnown, phot
   };
 }
 
-// Passive monochrome Visit-1 angle reference thumbnail beside the Front shot
-// row (owner 2026-12-03). Zero extra taps to shoot; tapping peeks larger.
-function BaselineFrontReference({ photo }) {
+// Passive monochrome Visit-1 angle reference beside/above the Front shot row
+// (owner 2026-12-03, enlarged full-width 2026-12-15 so it is clearly readable
+// on a phone). Collapses to a compact button once today's Front photo is added.
+function BaselineFrontReference({ photo, hasFrontPhoto = false }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { setOpen(false); }, [photo?.url]);
   const dialogRef = useModalFocus(open, () => setOpen(false));
   if (!photo?.url) return null;
   return (
     <>
-      <button
-        type="button"
-        data-testid="lawn-baseline-front-thumb"
-        aria-label="Preview Visit 1 front lawn angle"
-        onClick={() => setOpen(true)}
-        className="shrink-0 overflow-hidden rounded-[8px] border border-[#E5E5E5] bg-[#F5F5F5] p-0"
-      >
-        <img
-          src={photo.url}
-          alt="Visit 1 front lawn reference"
-          className="block h-[42px] w-[56px] object-cover"
-        />
-      </button>
+      {hasFrontPhoto ? (
+        <Button
+          type="button"
+          variant="secondary"
+          data-testid="lawn-baseline-front-thumb"
+          aria-label="Preview Visit 1 front lawn angle"
+          className={PILL_OUTLINE}
+          onClick={() => setOpen(true)}
+        >
+          Compare Visit 1
+        </Button>
+      ) : (
+        <button
+          type="button"
+          data-testid="lawn-baseline-front-thumb"
+          aria-label="Preview Visit 1 front lawn angle"
+          onClick={() => setOpen(true)}
+          className="block w-full overflow-hidden rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] p-0 text-left"
+        >
+          <img
+            src={photo.url}
+            alt="Visit 1 front lawn reference"
+            className="block h-[180px] w-full object-cover"
+          />
+          <span className="flex items-center justify-between px-3 py-1.5 text-14 font-medium text-zinc-900">
+            <span>Match Visit 1 angle{photo.date ? ` (${photo.date})` : ""}</span>
+            <span className="text-14 text-zinc-500">Tap to zoom</span>
+          </span>
+        </button>
+      )}
       {open && (
         <div
           role="dialog"
@@ -278,6 +297,81 @@ function BaselineFrontReference({ photo }) {
         </div>
       )}
     </>
+  );
+}
+
+function ProblemSpotAnchorRow({ show = true, troubleAnchor, disabled, confirming }) {
+  if (!show || (!troubleAnchor?.spots?.length && !troubleAnchor?.zoomWarn)) return null;
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-[#E5E5E5] pt-2" role="region" aria-label="Link problem photo to known spot">
+      {troubleAnchor.spots?.length > 0 && (
+        <>
+          <div className="text-14 text-zinc-600">Which spot is this photo of?</div>
+          <div className="flex flex-wrap gap-1.5">
+            {troubleAnchor.spots.map((spot) => (
+              <Button
+                key={spot.id}
+                type="button"
+                variant={troubleAnchor.activeId === spot.id ? "primary" : "secondary"}
+                className={troubleAnchor.activeId === spot.id ? PILL : PILL_OUTLINE}
+                disabled={disabled || confirming}
+                onClick={() => troubleAnchor.setActiveId(spot.id)}
+              >
+                {formatTroubleSpotLabel(spot)}
+              </Button>
+            ))}
+            <Button
+              type="button"
+              variant={troubleAnchor.activeId === null ? "primary" : "secondary"}
+              className={troubleAnchor.activeId === null ? PILL : PILL_OUTLINE}
+              disabled={disabled || confirming}
+              onClick={() => troubleAnchor.setActiveId(null)}
+            >
+              New spot
+            </Button>
+          </div>
+        </>
+      )}
+      {troubleAnchor.zoomWarn && (
+        <div role="status" className="text-14 text-zinc-700">{troubleAnchor.zoomWarn}</div>
+      )}
+    </div>
+  );
+}
+
+function QuickPhotoSlotItem({ shot, added, baselineFrontPhoto, troubleAnchor, addDisabled, disabled, confirming, onAdd }) {
+  const showBaseline = shot.key === "front" && !!baselineFrontPhoto?.url;
+  return (
+    <li
+      data-testid={`lawn-shot-${shot.key}`}
+      className={`flex flex-col gap-2 rounded-[12px] border px-3 py-2 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
+    >
+      {showBaseline && !added && <BaselineFrontReference photo={baselineFrontPhoto} hasFrontPhoto={false} />}
+      <header className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="text-14 font-medium text-zinc-900">
+            {shot.label}
+            {added ? " (added)" : ""}
+          </div>
+          <div className="text-14 leading-snug text-zinc-500">
+            {showBaseline ? "Match the Visit 1 angle shown." : shot.instruction}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {showBaseline && added && <BaselineFrontReference photo={baselineFrontPhoto} hasFrontPhoto />}
+          <Button
+            variant="secondary"
+            className={PILL_OUTLINE}
+            aria-label={`Add photo for ${shot.label}`}
+            disabled={addDisabled}
+            onClick={onAdd}
+          >
+            Add
+          </Button>
+        </div>
+      </header>
+      {shot.key === "trouble" && <ProblemSpotAnchorRow troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />}
+    </li>
   );
 }
 
@@ -411,6 +505,8 @@ function LawnAssessmentCompletionBlock({
   // The lawn sheet's treatment guide (GATE_LAWN_TREATMENT_GUIDE): one soft prompt for a close-up of
   // the blades and crown when the photos include a problem area. Off everywhere else.
   closeUpPrompt,
+  // Inline Problem-spot link to a known trouble area (replaces top Anchor banner, owner 2026-12-15).
+  troubleAnchor,
 }, ref) {
   const [photos, setPhotosState] = useState([]);
   // The photo list's source of truth is this ref: every change goes through
@@ -818,36 +914,19 @@ function LawnAssessmentCompletionBlock({
           {/* GATE_LAWN_SHOT_LIST: three optional quick shots (Front, Back or side, Problem spot). */}
           {shotList && (
             <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="m-0 flex list-none flex-col gap-2 p-0">
-              {QUICK_SLOTS.map((shot) => {
-                const added = photos.some((photo) => (shot.keys || [shot.key]).includes(photo.zone));
-                return (
-                  <li
-                    key={shot.key}
-                    data-testid={`lawn-shot-${shot.key}`}
-                    className={`flex items-start gap-2 rounded-[12px] border px-3 py-2 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
-                  >
-                    {shot.key === "front" && <BaselineFrontReference photo={baselineFrontPhoto} />}
-                    <div className="min-w-0 flex-1">
-                      <div className="text-14 font-medium text-zinc-900">
-                        {shot.label}
-                        {added ? " (added)" : ""}
-                      </div>
-                      <div className="text-14 leading-snug text-zinc-500">
-                        {shot.key === "front" && baselineFrontPhoto?.url ? "Match the Visit 1 angle shown." : shot.instruction}
-                      </div>
-                    </div>
-                    <Button
-                      variant="secondary"
-                      className={PILL_OUTLINE}
-                      aria-label={`Add photo for ${shot.label}`}
-                      disabled={disabled || confirming || photos.length >= photoCap || shotIsFull(photos, shot.key) || readingShots.includes(shot.key)}
-                      onClick={() => { pendingShotRef.current = shot.key; fileRef.current?.click(); }}
-                    >
-                      Add
-                    </Button>
-                  </li>
-                );
-              })}
+              {QUICK_SLOTS.map((shot) => (
+                <QuickPhotoSlotItem
+                  key={shot.key}
+                  shot={shot}
+                  added={photos.some((photo) => (shot.keys || [shot.key]).includes(photo.zone))}
+                  baselineFrontPhoto={baselineFrontPhoto}
+                  troubleAnchor={troubleAnchor}
+                  addDisabled={disabled || confirming || photos.length >= photoCap || shotIsFull(photos, shot.key) || readingShots.includes(shot.key)}
+                  disabled={disabled}
+                  confirming={confirming}
+                  onAdd={() => { pendingShotRef.current = shot.key; fileRef.current?.click(); }}
+                />
+              ))}
               {showGaugeReading && gaugeInSlots && (
                 <li data-testid="lawn-length-row" className="flex items-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-white px-3 py-2">
                   <div className="min-w-0 flex-1">
@@ -859,6 +938,7 @@ function LawnAssessmentCompletionBlock({
               )}
             </ul>
           )}
+          <ProblemSpotAnchorRow show={!shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
           {photos.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {photos.map((photo, index) => (
