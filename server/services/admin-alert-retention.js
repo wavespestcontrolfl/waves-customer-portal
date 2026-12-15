@@ -162,6 +162,8 @@ const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
 //   kind 'periodic' : a sweep raises it again while the condition holds.
 //   live            : name of a check in LIVE_CHECKS; a row it calls live is skipped.
 const RERING = [
+  { emitter: 'autopay-paused', files: ['routes/customer-autopay.js'], prefixes: ['autopay-paused:'], kind: 'event',
+    decision: 'expire: only a fresh customer Auto Pay pause after a prior alert was marked done raises it again' },
   { emitter: 'lead-repeat-form', files: ['routes/lead-webhook.js'], prefixes: ['lead-repeat-form:'], kind: 'event',
     decision: 'expire: only a new quote form from the same customer raises it again' },
   { emitter: 'customer-quote-form', files: ['routes/lead-webhook.js'], prefixes: ['customer-quote-form:'], kind: 'event',
