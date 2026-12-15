@@ -272,6 +272,37 @@ describe('slotRainTierOf', () => {
     expect(filterObservedWetSlots([estSlots[0]], plan.isObservedWet, { allowHide: true })).toHaveLength(1);
     expect(plan.rainTierOf(estSlots[0])).toBe(2);
     expect(plan.rainTierOf(estSlots[1])).toBe(0);
+
+    // resolveEstimateRainPlan: dry makeRoomSlot lets observed-wet free slots hide (and vice versa).
+    const { resolveEstimateRainPlan } = require('../services/estimate-slot-availability')._internals;
+    const profile = { serviceMode: 'one_time', services: [{ label: 'One-Time Lawn Weed Treatment', service: 'lawn_care' }] };
+    const dryMrSurvives = await resolveEstimateRainPlan({
+      funneledBookable: [estSlots[0]],
+      countedBookable: [estSlots[0]],
+      makeRoomSlot: estSlots[1],
+      serviceProfile: profile,
+      coords: { lat: 27.3364, lng: -82.5307 },
+      dateFrom: '2026-12-15',
+      dateTo: '2026-12-28',
+      today: now,
+      deps: { hourlyRain: async () => dryHourly, recentObservedRain: async () => obsSnapshot },
+    });
+    expect(dryMrSurvives.funneledBookable).toEqual([]);
+    expect(dryMrSurvives.makeRoomSlot).toEqual(estSlots[1]);
+
+    const wetMrDropped = await resolveEstimateRainPlan({
+      funneledBookable: [estSlots[1]],
+      countedBookable: [estSlots[1]],
+      makeRoomSlot: estSlots[0],
+      serviceProfile: profile,
+      coords: { lat: 27.3364, lng: -82.5307 },
+      dateFrom: '2026-12-15',
+      dateTo: '2026-12-28',
+      today: now,
+      deps: { hourlyRain: async () => dryHourly, recentObservedRain: async () => obsSnapshot },
+    });
+    expect(wetMrDropped.funneledBookable).toEqual([estSlots[1]]);
+    expect(wetMrDropped.makeRoomSlot).toBeNull();
   });
 });
 

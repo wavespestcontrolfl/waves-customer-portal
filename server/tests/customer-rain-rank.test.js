@@ -366,6 +366,48 @@ describe('customer-rain-rank helpers', () => {
     expect(singleKept).toHaveLength(1);
     expect(singleKept[0].rain_tier).toBe(2);
 
+    // Reschedule lawn round (eligibleDate): never hide wet in-round day if only dry slot is outside the round.
+    const roundBlocked = startCustomerRainRank({
+      serviceIdentity: { catalogServiceKey: 'lawn_care_6week', serviceType: 'Lawn Care' },
+      lat: 27.3364, lng: -82.5307, today: now, rangeFrom: '2026-12-15', rangeTo: '2026-12-28',
+      surface: 'reschedule', noCustomerReads: false, deferHide: true,
+      eligibleDate: (d) => d === '2026-12-15',
+      deps: baseDeps,
+    });
+    const roundKept = await roundBlocked.applyMakeRoom(await roundBlocked.stamp(candidates()));
+    expect(roundKept.map((c) => c.date)).toEqual(['2026-12-15', '2026-12-16']);
+
+    // Day-4-only lawn search uses free NWS only (never widens paid Open-Meteo fallback).
+    const day4Hourly = jest.fn(async () => dryHourly);
+    const day4Lawn = startCustomerRainRank({
+      serviceIdentity: { catalogServiceKey: 'lawn_care_one_time', serviceType: 'One-Time Lawn Care Service' },
+      lat: 27.3364, lng: -82.5307, today: now, rangeFrom: '2026-12-17', rangeTo: '2026-12-28',
+      deps: { hourlyRain: day4Hourly, recentObservedRain: async () => null },
+    });
+    await day4Lawn.stamp([{ date: '2026-12-17', start_time: '09:00', end_time: '10:00' }]);
+    expect(day4Hourly).toHaveBeenCalledWith(27.3364, -82.5307, true, { nwsOnly: true });
+
+    // Non-lawn free slots starting on Day 4 do not suppress rain ranking when Make Room adds a wet Day 2 slot.
+    const wetPestHourly = Array.from({ length: 24 }, (_, h) => ({
+      startTime: `2026-12-15T${String(h).padStart(2, '0')}:00:00-05:00`,
+      rainChance: h >= 14 && h <= 16 ? 85 : 5,
+    }));
+    const pestHourlyFn = jest.fn(async () => wetPestHourly);
+    const pestDay4ThenMr = startCustomerRainRank({
+      serviceLabels: ['Pest Control'],
+      lat: 27.3364, lng: -82.5307, today: now, rangeFrom: '2026-12-15', rangeTo: '2026-12-28',
+      surface: 'book', noCustomerReads: false, deferHide: true,
+      deps: { hourlyRain: pestHourlyFn },
+    });
+    const pestFar = await pestDay4ThenMr.stamp([{ date: '2026-12-17', start_time: '09:00', end_time: '10:00' }]);
+    expect(pestHourlyFn).not.toHaveBeenCalled();
+    const pestAfterMr = await pestDay4ThenMr.applyMakeRoom([
+      ...pestFar,
+      { date: '2026-12-15', start_time: '14:00', end_time: '15:00', isMakeRoom: true },
+    ]);
+    expect(pestHourlyFn).toHaveBeenCalledTimes(1);
+    expect(pestAfterMr.find((c) => c.date === '2026-12-15').rain_tier).toBe(2);
+
     // Pest booking is untouched by observed lawn rain.
     const multiPest = startCustomerRainRank({
       serviceLabels: ['Pest Control'],

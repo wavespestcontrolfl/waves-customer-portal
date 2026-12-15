@@ -575,6 +575,41 @@ describe('best rows rank by rain fit', () => {
     // Lawn (24 h before/after): TODAY and 2026-10-08 09:00 are within 24 h of TODAY's 14:00-16:00 storm,
     // so dry 2026-10-09 leads week rows ahead of 2026-10-08.
     expect((await runWith(['Lawn Care'])).rows.week.map((c) => c.date)[0]).toBe('2026-10-09');
+
+    // Day-4-only lawn hint search reads free NWS only (never widens paid Open-Meteo fallback).
+    const day4Lookup = jest.fn(async () => dryOn3);
+    await buildBestRows(
+      [{ date: '2026-10-10', status: 'open', hours: [h('2026-10-10', '09:00', 5)] }],
+      {
+        pickedDate: '2026-10-10', today: TODAY, lat: 27.34, lng: -82.53, serviceTypes: ['Lawn Care'],
+        deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: day4Lookup, recentObservedRain: async () => null },
+      },
+    );
+    expect(day4Lookup).toHaveBeenCalledWith(27.34, -82.53, true, { nwsOnly: true });
+
+    // Live ET string today passes current instant so expired past forecast hours do not mark clear lawn slots wet.
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const liveToday = etDateString(new Date());
+    const liveTomorrow = etDateString(addETDays(new Date(), 1));
+    const hourMs = Math.floor(Date.now() / 3600000) * 3600000;
+    const expiredStormHourly = [
+      { startTime: new Date(hourMs - 2 * 3600000).toISOString(), rainChance: 95 },
+      { startTime: new Date(hourMs - 1 * 3600000).toISOString(), rainChance: 5 },
+      ...Array.from({ length: 60 }, (_, i) => ({
+        startTime: new Date(hourMs + i * 3600000).toISOString(), rainChance: 5,
+      })),
+    ];
+    const liveOut = await buildBestRows(
+      [
+        { date: liveTomorrow, status: 'open', hours: [h(liveTomorrow, '09:00', 2)] },
+        { date: etDateString(addETDays(new Date(), 5)), status: 'open', hours: [h(etDateString(addETDays(new Date(), 5)), '09:00', 25)] },
+      ],
+      {
+        pickedDate: liveToday, today: liveToday, lat: 27.34, lng: -82.53, serviceTypes: ['Lawn Care'],
+        deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: async () => expiredStormHourly, recentObservedRain: async () => null },
+      },
+    );
+    expect(liveOut.rows.week[0].date).toBe(liveTomorrow);
   });
 
   test('isLawn24hService, rainBookingWindowFor, and 24h midnight-crossing / prior-24h isWetWindow policy', () => {

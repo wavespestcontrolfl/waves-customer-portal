@@ -2362,7 +2362,9 @@ payload omits `display_tier`. The forecast (NWS hourly, Open-Meteo
 when NWS fails) is read at the request's own coordinates under a 2.5 s
 bound, and never logged with coordinates. Outbound cost on these
 unauthenticated routes is bounded three ways: nothing is read until the
-slot search has produced a candidate inside the 3 dates; the coordinates
+slot search has produced a candidate inside the 3 dates (or on Day 4 for a
+lawn booking's prior-24h check, which reads free NWS hourly only and never
+widens the paid Open-Meteo backup past the 3-day horizon); the coordinates
 must fall inside the service area's coarse box (`service-area.js`); and at
 most 60 reads start per minute per process, past which the build keeps
 route-score order. Fail open on every error.

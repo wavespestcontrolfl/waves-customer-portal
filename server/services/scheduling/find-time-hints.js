@@ -22,7 +22,7 @@ const {
   blockMetricsFromStops, rankSlotsWithBlockSteering,
 } = require('./block-rank');
 const { ADMIN_DAY_END_MINUTES } = require('./window-rules');
-const { etParts } = require('../../utils/datetime-et');
+const { etParts, etDateString } = require('../../utils/datetime-et');
 
 function toMin(hhmm) {
   const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
@@ -656,7 +656,14 @@ function hintNowDate(today, deps) {
 function hintNowMs(today, deps) {
   if (deps?.now instanceof Date) return deps.now.getTime();
   if (today instanceof Date) return today.getTime();
+  if (typeof today === 'string' && today === etDateString(new Date())) return Date.now();
   return null;
+}
+
+function readHintForecast(rainLookup, lat, lng, { ranking, coreRanking }) {
+  // Day-4-only lawn checks (beforeHours=24 carrying Day-3 storms) use free NWS only — never widen paid Open-Meteo fallback.
+  if (ranking && !coreRanking) return rainLookup(lat, lng, true, { nwsOnly: true }).catch(() => null);
+  return rainLookup(lat, lng, ranking).catch(() => null);
 }
 
 async function resolveHintObservedWet({ enabled = true, isLawn24h, beforeHours, lat, lng, today, deps }) {
@@ -679,8 +686,9 @@ async function buildBestRows(days, {
   const fit = rainFitFor(serviceTypes);
   const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(serviceTypes);
   const ranking = rankingNeedsForecast(fit, days, today, pickedDate, beforeHours);
+  const coreRanking = rankingNeedsForecast(fit, days, today, pickedDate, 0);
   const forecast = days.some((day) => day.hours.length) || picked?.fits === true
-    ? rainLookup(lat, lng, ranking).catch(() => null) : Promise.resolve(null);
+    ? readHintForecast(rainLookup, lat, lng, { ranking, coreRanking }) : Promise.resolve(null);
   const observedWet = await resolveHintObservedWet({ enabled: ranking, isLawn24h, beforeHours, lat, lng, today, deps });
   const tierOf = rainTierOf(fit, ranking ? await forecast : null, today, rainSpan, afterHours, {
     beforeHours,
@@ -839,9 +847,11 @@ async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSp
   const fit = rainFitFor(serviceTypes);
   const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(serviceTypes);
   const needs = rankingNeedsForecast(fit, days, today, null, beforeHours);
+  const coreNeeds = rankingNeedsForecast(fit, days, today, null, 0);
+  const rainLookup = deps.hourlyRain || boundedHourlyRain;
   const [hourly, observedWet] = needs
     ? await Promise.all([
-      (deps.hourlyRain || boundedHourlyRain)(lat, lng, true).catch(() => null),
+      readHintForecast(rainLookup, lat, lng, { ranking: true, coreRanking: coreNeeds }),
       resolveHintObservedWet({ isLawn24h, beforeHours, lat, lng, today, deps }),
     ])
     : [null, null];

@@ -58,7 +58,6 @@ const { selfServeNoticeMinutes } = require('./scheduling/self-serve-notice');
 const featureGates = require('../config/feature-gates');
 const { isEnabled } = featureGates;
 const { slotRainPlan, demoteByRainTier, withDisplayTier } = require('./scheduling/customer-rain-rank');
-const { filterObservedWetSlots } = require('./scheduling/recent-observed-rain');
 const { getDailyRainOutlookBounded } = require('./weather-forecast');
 const {
   pricingBundleMatchesEstimateTotals,
@@ -2707,21 +2706,22 @@ function canStoreInWrapperCache({ funnelDays, skipResultCache, bypassCache, rout
 // only when at least one non-hidden bookable slot survives. Single-day views
 // keep all slots (demote only via rainTierOf).
 async function resolveEstimateRainPlan({
-  funneledBookable, countedBookable, makeRoomSlot, serviceProfile, coords, dateFrom, dateTo, dbh,
+  funneledBookable, countedBookable, makeRoomSlot, serviceProfile, coords, dateFrom, dateTo, dbh, today, deps,
 }) {
   const plan = await slotRainPlan([...funneledBookable, makeRoomSlot], {
-    profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db: dbh,
+    profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db: dbh, today, deps,
   });
   const allowHide = Boolean(dateFrom && dateTo && dateFrom !== dateTo);
   if (!allowHide || typeof plan.isObservedWet !== 'function') {
     return { rainTierOf: plan.rainTierOf, funneledBookable, countedBookable, makeRoomSlot };
   }
-  const hasNonWetFree = funneledBookable.some((slot) => !plan.isObservedWet(slot));
-  if (!hasNonWetFree) {
+  const hasNonWetMakeRoom = Boolean(makeRoomSlot && !plan.isObservedWet(makeRoomSlot));
+  const hasNonWetAny = funneledBookable.some((slot) => !plan.isObservedWet(slot)) || hasNonWetMakeRoom;
+  if (!hasNonWetAny) {
     return { rainTierOf: plan.rainTierOf, funneledBookable, countedBookable, makeRoomSlot };
   }
-  const keptFunneled = filterObservedWetSlots(funneledBookable, plan.isObservedWet, { allowHide });
-  const keptCounted = filterObservedWetSlots(countedBookable, plan.isObservedWet, { allowHide });
+  const keptFunneled = funneledBookable.filter((slot) => !plan.isObservedWet(slot));
+  const keptCounted = countedBookable.filter((slot) => !plan.isObservedWet(slot));
   const keptMakeRoom = makeRoomSlot && plan.isObservedWet(makeRoomSlot) ? null : makeRoomSlot;
   return {
     rainTierOf: plan.rainTierOf,
@@ -3549,5 +3549,6 @@ module.exports = {
     makeRoomPlacement,
     makeRoomOfferSlot,
     withMakeRoomSlot,
+    resolveEstimateRainPlan,
   },
 };

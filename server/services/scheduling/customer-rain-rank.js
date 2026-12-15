@@ -17,7 +17,7 @@
 const logger = require('../logger');
 const {
   rainFitFor, rainBookingWindowFor, rainTierOf, withCatalogKeys, boundedHourlyRain,
-  inRainCheckHorizon, LAWN_BOOKING_RAIN_HOURS,
+  inRainHorizon, inRainCheckHorizon, LAWN_BOOKING_RAIN_HOURS,
 } = require('./rain-fit');
 const {
   loadRecentObservedRain, isObservedRainWetBefore, filterObservedWetSlots,
@@ -73,7 +73,10 @@ async function resolveObservedWetCheck({ isLawn24h, beforeHours, lat, lng, now, 
 
 async function resolveForecastHourly({ candidates, todayYmd, beforeHours, lat, lng, deps }) {
   if (!hasForecastCandidate(candidates, todayYmd, beforeHours) || !takeForecastBudget()) return null;
-  return (deps.hourlyRain || boundedHourlyRain)(lat, lng, true);
+  const inCoreHorizon = !Array.isArray(candidates) || candidates.some((c) => inRainHorizon(c?.date, todayYmd));
+  const read = deps.hourlyRain || boundedHourlyRain;
+  // Day-4-only lawn checks (beforeHours=24 carrying Day-3 storms) use free NWS only — never widen paid Open-Meteo fallback.
+  return inCoreHorizon ? read(lat, lng, true) : read(lat, lng, true, { nwsOnly: true });
 }
 
 async function customerRainPolicy({
@@ -136,7 +139,7 @@ function takeForecastBudget(now = Date.now()) {
  * survives; single-day views / commit re-validations demote only.
  */
 function startCustomerRainRank({
-  today, lat, lng, rangeFrom = null, rangeTo = null, surface, noCustomerReads, deferHide = false, ...rest
+  today, lat, lng, rangeFrom = null, rangeTo = null, surface, noCustomerReads, deferHide = false, eligibleDate = null, ...rest
 } = {}) {
   const now = asNowDate(today);
   const todayYmd = etDateString(now);
@@ -146,19 +149,29 @@ function startCustomerRainRank({
   const allowHide = allowSurfaceHide && Boolean(rangeFrom && rangeTo && rangeFrom !== rangeTo);
   let policy = null;
   let policyResolved = false;
+  let checkedCoreHorizon = false;
   const ensurePolicy = async (list) => {
-    if (policyResolved) return policy;
-    if (!list.some((c) => inRainCheckHorizon(c?.date, todayYmd, LAWN_BOOKING_RAIN_HOURS))) return null;
+    const hasCore = list.some((c) => inRainHorizon(c?.date, todayYmd));
+    const hasExtended = hasCore || list.some((c) => inRainCheckHorizon(c?.date, todayYmd, LAWN_BOOKING_RAIN_HOURS));
+    if (!hasExtended) return policy;
+    // Re-evaluate if stamp only saw Day 4 and Make Room later introduces a core Day 1-3 slot.
+    if (policyResolved && !(hasCore && !checkedCoreHorizon)) return policy;
     policyResolved = true;
+    checkedCoreHorizon = checkedCoreHorizon || hasCore;
     policy = await customerRainPolicy({ today: now, lat, lng, candidates: list, ...rest });
     return policy;
   };
+  const hideAllowedFor = (list, isObservedWet) => allowHide
+    && typeof isObservedWet === 'function'
+    && (!eligibleDate || list.some((c) => !isObservedWet(c) && eligibleDate(c.date)));
   return {
     async stamp(candidates) {
       const list = Array.isArray(candidates) ? candidates : [];
       if (!list.length) return list;
       const active = await ensurePolicy(list);
-      const kept = deferHide ? list : filterObservedWetSlots(list, active?.isObservedWet, { allowHide });
+      const kept = deferHide
+        ? list
+        : filterObservedWetSlots(list, active?.isObservedWet, { allowHide: hideAllowedFor(list, active?.isObservedWet) });
       return stampRainTiers(kept, active?.tierOf || null);
     },
     async applyMakeRoom(candidates) {
@@ -166,9 +179,11 @@ function startCustomerRainRank({
       if (!list.length) return list;
       const active = await ensurePolicy(list);
       if (!active) return list;
-      const kept = filterObservedWetSlots(list, active.isObservedWet, { allowHide });
+      const kept = filterObservedWetSlots(list, active.isObservedWet, { allowHide: hideAllowedFor(list, active.isObservedWet) });
       for (const candidate of kept) {
-        if (candidate.rain_tier == null) candidate.rain_tier = active.tierOf ? active.tierOf(candidate) : 0;
+        if (candidate.rain_tier == null || candidate.rain_tier === 0) {
+          candidate.rain_tier = active.tierOf ? active.tierOf(candidate) : 0;
+        }
       }
       return kept;
     },
