@@ -711,7 +711,19 @@ function advanceLocatedBlock(RouteOptimizer, state, block, { unlocatedBlocks, re
   return { state: nextState, arrival };
 }
 
-function shouldVisitLocatedBlockFirst(RouteOptimizer, rangeForStop, state, stop, block, { legMinutes, bufferMinutes, unlocatedBlocks, reportLate }) {
+function canDrainLocatedAfter(RouteOptimizer, state, locatedBlocks, locIdx, opts) {
+  let cur = state;
+  for (let i = locIdx; i < locatedBlocks.length; i += 1) {
+    const stepped = advanceLocatedBlock(RouteOptimizer, cur, locatedBlocks[i], opts);
+    if (!stepped || stepped.state.clock > opts.dayEndMin) return false;
+    cur = stepped.state;
+  }
+  return true;
+}
+
+function shouldVisitLocatedBlockFirst(RouteOptimizer, rangeForStop, state, stop, locatedBlocks, locIdx, opts) {
+  const { legMinutes, bufferMinutes, unlocatedBlocks, reportLate } = opts;
+  const block = locatedBlocks[locIdx];
   if (state.prevStop && isCoVisitPair(rangeForStop, state.prevStop, stop)) return false;
   const range = rangeForStop(stop);
   const blockStart = Number.isFinite(block.reminderStartMin) ? block.reminderStartMin : block.startMin;
@@ -723,8 +735,7 @@ function shouldVisitLocatedBlockFirst(RouteOptimizer, rangeForStop, state, stop,
     legMinutes, bufferMinutes, blockedIntervals: unlocatedBlocks, reportLate: true,
   });
   if (!tentative) return true;
-  const driveToBlock = modelLegMinutes(RouteOptimizer, tentative.prev, block);
-  if (tentative.clock + driveToBlock <= blockStart + LOCATED_BLOCK_ARRIVAL_GRACE_MIN) return false;
+  if (canDrainLocatedAfter(RouteOptimizer, tentative, locatedBlocks, locIdx, opts)) return false;
   if (range && stop?.lat != null && stop?.lng != null) {
     const driveBack = modelLegMinutes(RouteOptimizer, block, stop);
     if (block.endMin + driveBack > range.endMin) return false;
@@ -752,7 +763,7 @@ function drainLocatedBlocks(RouteOptimizer, state, locatedBlocks, locIdx, locate
 function stepLocatedBeforeStop(RouteOptimizer, rangeForStop, state, stop, locatedBlocks, locIdx, locatedBlockArrivals, opts) {
   let idx = locIdx;
   let cur = state;
-  while (idx < locatedBlocks.length && shouldVisitLocatedBlockFirst(RouteOptimizer, rangeForStop, cur, stop, locatedBlocks[idx], opts)) {
+  while (idx < locatedBlocks.length && shouldVisitLocatedBlockFirst(RouteOptimizer, rangeForStop, cur, stop, locatedBlocks, idx, opts)) {
     const stepped = advanceLocatedBlock(RouteOptimizer, cur, locatedBlocks[idx], opts);
     if (!stepped || stepped.state.clock > opts.dayEndMin) return null;
     cur = stepped.state;

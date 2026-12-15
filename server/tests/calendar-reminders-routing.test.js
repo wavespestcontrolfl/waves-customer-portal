@@ -233,4 +233,35 @@ describe('simulateArrivalRoute, planned-blocks, and stop-drive-legs with located
     });
     expect(midBlockedSim).toBeNull();
   });
+
+  test('visits consecutive located reminders before a flexible customer stop when customer-first would miss the second reminder deadline', () => {
+    // Customer at 10:00-12:00 (60m work) at HQ finishes at 11:00; driving 10m to rem1
+    // (11:00-11:15) lands within grace at 11:10 -> finishes 11:25 -> driving 9m to rem2
+    // (11:15-11:30) arrives 11:34 > 11:25 grace! Visiting rem1 then rem2 first lets
+    // rem2 finish at 11:39 and the customer start at 11:50 (<= 12:00).
+    const rem1 = {
+      id: 'rem-1', reminderId: 'rem-1', source: 'calendar_reminder', title: 'First Errand',
+      startMin: 660, endMin: 675, reminderStartMin: 660, durationMinutes: 15,
+      lat: HQ.lat + 0.015, lng: HQ.lng,
+    };
+    const rem2 = {
+      id: 'rem-2', reminderId: 'rem-2', source: 'calendar_reminder', title: 'Second Errand',
+      startMin: 675, endMin: 690, reminderStartMin: 675, durationMinutes: 15,
+      lat: HQ.lat + 0.02, lng: HQ.lng,
+    };
+    const customer = {
+      id: 's-flex', window_start: '10:00:00', window_end: '12:00:00',
+      estimated_duration_minutes: 60, lat: HQ.lat, lng: HQ.lng, planning_exempt: true,
+    };
+    const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, [customer], {
+      startMin: 480,
+      origin: HQ,
+      end: HQ,
+      blockedIntervals: [rem1, rem2],
+    });
+    expect(sim).not.toBeNull();
+    expect(sim.locatedBlockArrivals).toHaveLength(2);
+    expect(sim.arrivals[0].arrivalMin).toBeGreaterThanOrEqual(690);
+    expect(sim.arrivals[0].arrivalMin).toBeLessThanOrEqual(720);
+  });
 });
