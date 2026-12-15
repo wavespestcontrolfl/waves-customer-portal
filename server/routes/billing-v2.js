@@ -268,11 +268,13 @@ router.post('/cards/setup-intent', async (req, res, next) => {
       },
     });
 
+    const walletCardSave = typeof featureGates.walletCardSaveLive === 'function' && featureGates.walletCardSaveLive();
     res.json({
       clientSecret: result.clientSecret,
       setupIntentId: result.setupIntentId,
       publishableKey: stripeConfig.publishableKey,
       paymentMethodTypes: result.paymentMethodTypes,
+      ...(walletCardSave ? { walletCardSave: true } : {}),
     });
   } catch (err) {
     next(err);

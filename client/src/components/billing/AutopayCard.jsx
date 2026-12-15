@@ -60,6 +60,7 @@ import {
   setupIntentIncompleteMessage,
 } from '../../lib/stripeSetupActions';
 import SaveCardConsent from './SaveCardConsent';
+import WalletCardSaveButton from './WalletCardSaveButton';
 import { annualPrepayRenewalLine } from '../../lib/annualPrepayRenewal';
 import Icon from '../Icon';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -190,6 +191,37 @@ function rateChangeChargeLine(change, formatDate) {
   return `Next charge at the new rate: $${Number(charge.total).toFixed(2)}${split} on ${formatDate(charge.date)}.`;
 }
 
+async function persistAutopaySetupIntent({ setupIntent, state, resetAddCard, load, setSelectedCard, setModal, setSaving, setErr }) {
+  if (!setupIntent?.payment_method) return;
+  setSaving(true);
+  setErr('');
+  try {
+    const saved = await api.saveStripeCard(setupIntent.payment_method, setupIntent.id);
+    const newId = saved?.card?.id;
+    resetAddCard();
+    await load();
+    if (newId) {
+      setSelectedCard(newId);
+      await api.updateAutopay({
+        autopay_payment_method_id: newId,
+        ...(state === 'disabled' ? { autopay_enabled: true } : {}),
+      });
+      await load();
+      setModal(null);
+    }
+  } catch (e) { setErr(e.message || 'Failed to save card'); }
+  setSaving(false);
+}
+
+function lockAutopayElement(paymentElementRef, setSaving, active) {
+  setSaving(active);
+  try { paymentElementRef.current?.update?.({ readOnly: active }); } catch { /* element gone */ }
+}
+
+function isAutopaySaveBlocked(saving, stripeReady, walletCtx) {
+  return saving || !stripeReady || (walletCtx.enabled && !walletCtx.agreed);
+}
+
 export default function AutopayCard({
   onStateChange, openRequest = null, onOpenRequestHandled, embedded = false, customer,
 }) {
@@ -209,6 +241,7 @@ export default function AutopayCard({
   // setup-intent response decides whether the bank tab exists at all, and
   // bankPending renders the micro-deposit notice after a deferred save.
   const [addMethodType, setAddMethodType] = useState('card');
+  const [walletCtx, setWalletCtx] = useState({ enabled: false, stripe: null, elements: null, agreed: false });
   // Server said the selected method has no enrollment-qualifying consent
   // row (409 consent_required) — hold the patch, show the authorization
   // copy, and re-submit with consent_accepted once the box is ticked.
@@ -431,6 +464,7 @@ export default function AutopayCard({
     paymentElementRef.current = null;
     elementsRef.current = null;
     stripeRef.current = null;
+    setWalletCtx({ enabled: false, stripe: null, elements: null, agreed: false });
     setAddingCard(false);
     setStripeReady(false);
   };
@@ -456,6 +490,7 @@ export default function AutopayCard({
       stripeRef.current = stripe;
       const elements = stripe.elements({ clientSecret: setupData.clientSecret, appearance: { theme: 'stripe' } });
       elementsRef.current = elements;
+      setWalletCtx({ enabled: Boolean(setupData.walletCardSave), stripe, elements, agreed: false });
       setTimeout(() => {
         if (mountRef.current) {
           const pe = elements.create('payment', {
@@ -467,7 +502,7 @@ export default function AutopayCard({
           pe.on('ready', () => setStripeReady(true));
           // Consent copy follows the selected tab — the box the customer
           // sees must be the text that gets snapshotted.
-          pe.on('change', (event) => setAddMethodType(event?.value?.type || 'card'));
+          pe.on('change', (event) => { setAddMethodType(event?.value?.type || 'card'); setWalletCtx((p) => (p.agreed ? { ...p, agreed: false } : p)); });
         }
       }, 100);
     } catch (e) {
@@ -475,6 +510,10 @@ export default function AutopayCard({
       setAddingCard(false);
     }
   };
+
+  const finishSavedSetupIntent = (setupIntent) => persistAutopaySetupIntent({
+    setupIntent, state, resetAddCard, load, setSelectedCard, setModal, setSaving, setErr,
+  });
 
   const submitNewCard = async () => {
     if (!stripeRef.current || !elementsRef.current) return;
@@ -514,19 +553,8 @@ export default function AutopayCard({
         return;
       }
       if (setupIntent && setupIntent.payment_method) {
-        const saved = await api.saveStripeCard(setupIntent.payment_method, setupIntent.id);
-        const newId = saved?.card?.id;
-        resetAddCard();
-        await load();
-        if (newId) {
-          setSelectedCard(newId);
-          await api.updateAutopay({
-            autopay_payment_method_id: newId,
-            ...(state === 'disabled' ? { autopay_enabled: true } : {}),
-          });
-          await load();
-          setModal(null);
-        }
+        await finishSavedSetupIntent(setupIntent);
+        return;
       }
     } catch (e) { setErr(e.message || 'Failed to save card'); }
     setSaving(false);
@@ -730,6 +758,7 @@ export default function AutopayCard({
 
           {modal === 'card' && addingCard && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <WalletCardSaveButton enabled={walletCtx.enabled} visible={addMethodType !== 'us_bank_account'} agreed={walletCtx.agreed} busy={saving} stripe={walletCtx.stripe} elements={walletCtx.elements} returnUrl={buildSetupIntentReturnUrl('autopay_add_card')} onConfirmingChange={(a) => lockAutopayElement(paymentElementRef, setSaving, a)} onSaved={finishSavedSetupIntent} onError={setErr} />
               <div ref={mountRef} style={{ minHeight: 180 }} />
               {!stripeReady && <div style={{ fontSize: 14, color: PORTAL_BILLING.muted }}>Loading payment form...</div>}
               {achOffered && (
@@ -737,14 +766,12 @@ export default function AutopayCard({
                   Bank payments have no card surcharge.
                 </div>
               )}
-              {/* Save-method authorization — locked because saving is the
-                  whole purpose of this modal. Shown so the consent row
-                  reflects the copy the customer saw; the copy follows the
-                  Payment Element tab (card vs ACH authorization). */}
-              <SaveCardConsent locked onChange={() => {}} methodType={addMethodType} />
+              {/* Save-method authorization — interactive when digital wallets are enabled
+                  so a wallet tap can never bypass consent; locked otherwise. */}
+              <SaveCardConsent locked={!walletCtx.enabled} checked={walletCtx.agreed} disabled={saving} onChange={(v) => setWalletCtx((p) => ({ ...p, agreed: v }))} methodType={addMethodType} />
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                 <button type="button" {...btnGlass('secondary')} style={btn('secondary')} disabled={saving} onClick={resetAddCard}>Back</button>
-                <button type="button" {...btnGlass('primary')} style={btn('primary')} disabled={saving || !stripeReady} onClick={submitNewCard}>
+                <button type="button" {...btnGlass('primary')} style={btn('primary')} disabled={isAutopaySaveBlocked(saving, stripeReady, walletCtx)} onClick={submitNewCard}>
                   {saving ? 'Saving...' : (addMethodType === 'us_bank_account' ? 'Save bank account' : 'Save card')}
                 </button>
               </div>

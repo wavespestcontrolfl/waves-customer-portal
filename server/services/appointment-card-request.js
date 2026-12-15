@@ -1530,12 +1530,15 @@ async function shapeSecureCaptureIntent(setupIntent) {
       logger.warn(`[appt-card-request] captured method type lookup failed for replayed intent ${setupIntent.id}: ${err.message}`);
     }
   }
+  const fg = require('../config/feature-gates');
+  const walletCardSave = typeof fg.walletCardSaveLive === 'function' && fg.walletCardSaveLive();
   return {
     clientSecret: setupIntent.client_secret,
     setupIntentId: setupIntent.id,
     paymentMethodTypes: Array.isArray(setupIntent.payment_method_types) && setupIntent.payment_method_types.length
       ? setupIntent.payment_method_types : ['card'],
     capturedMethodType,
+    ...(walletCardSave ? { walletCardSave: true } : {}),
   };
 }
 
@@ -2302,6 +2305,7 @@ function captureIntentFields(intent) {
     setupIntentId: intent.setupIntentId,
     paymentMethodTypes: intent.paymentMethodTypes || ['card'],
     capturedMethodType: intent.capturedMethodType || null,
+    ...(intent.walletCardSave ? { walletCardSave: true } : {}),
   };
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
 import { ACH_CONSENT_TEXT, AFTER_VISIT_CARD_CONSENT_TEXT, AFTER_VISIT_PREPAY_ACH_CONSENT_TEXT, AFTER_VISIT_PREPAY_CARD_CONSENT_TEXT, CARD_CONSENT_TEXT, PREPAY_ACH_CONSENT_TEXT, PREPAY_CARD_CONSENT_TEXT, latchConsentVersion } from '../../lib/paymentMethodConsentText';
 import { FIRST_INVOICE_AT_CONFIRM_COPY } from '../../lib/paymentTiming';
+import WalletCardSaveButton from '../billing/WalletCardSaveButton';
 
 /**
  * Inline Auto Pay capture for the single-screen booking review (owner ask
@@ -34,6 +35,53 @@ const BANK_FAIL_COPY = {
 };
 
 const NAVY = '#04395E';
+
+function buildInlineAppearance(website, glassActive) {
+  if (website) return { theme: 'stripe', variables: { borderRadius: '10px', colorPrimary: '#009cde', colorText: '#1b2c5b', colorBackground: '#ffffff', fontFamily: 'Inter, system-ui, sans-serif' } };
+  if (glassActive) return { theme: 'stripe', variables: { borderRadius: '12px', colorPrimary: '#0A7EC2', colorText: NAVY, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' } };
+  return { theme: 'stripe', variables: { borderRadius: '8px' } };
+}
+
+function lockPaymentElement(paymentElementRef, readOnly) {
+  try { paymentElementRef.current?.update?.({ readOnly }); } catch { /* element gone */ }
+}
+
+async function runBeforeInlineWalletConfirm(onBeforeWalletConfirm) {
+  if (typeof onBeforeWalletConfirm === 'function' && (await onBeforeWalletConfirm()) === false) return false;
+  latchConsentVersion();
+  return true;
+}
+
+function handleInlineWalletConfirmingChange({ active, paymentElementRef, savedIdRef, setWalletCtx, onWalletBusyChange }) {
+  setWalletCtx((prev) => ({ ...prev, busy: active }));
+  if (!savedIdRef.current) lockPaymentElement(paymentElementRef, active);
+  if (typeof onWalletBusyChange === 'function') onWalletBusyChange(active);
+}
+
+async function finishInlineWalletSave({ setupIntent, methodTypeRef, savedIdRef, paymentElementRef, setError, onWalletSaved, setWalletCtx }) {
+  methodTypeRef.current = 'card';
+  savedIdRef.current = setupIntent.id;
+  lockPaymentElement(paymentElementRef, true);
+  setError(null);
+  setWalletCtx((prev) => ({ ...prev, savedId: setupIntent.id }));
+  if (typeof onWalletSaved === 'function') await onWalletSaved(setupIntent);
+}
+
+function SavedMethodBanner({ replay, walletSaved, bank, savedFor }) {
+  if (walletSaved) {
+    return (
+      <div data-testid="wallet-card-saved-banner" style={{ fontSize: 14, color: '#16794F', fontWeight: 600, marginTop: 14 }}>
+        Card saved with your digital wallet — confirm below to finish.
+      </div>
+    );
+  }
+  if (!replay) return null;
+  return (
+    <div style={{ fontSize: 14, color: NAVY, fontWeight: 600, marginTop: 14 }}>
+      {`Your ${bank ? 'bank account' : 'card'} is already saved for ${savedFor}.`}
+    </div>
+  );
+}
 
 const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // prepay (GATE_PREPAY_CARD_AND_CHARGE): the accept charges the 12-month
@@ -72,7 +120,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // appointment), "Auto Pay" (standalone link). Copy only.
   // hideWallets: hand-off mode (Book at the Table) — the owner's phone is in the
   // customer's hand, so Apple Pay and Google Pay (his own wallet) are never offered.
-  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, prepay = false, prepayAfterVisit = false, savedFor = 'this plan', afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets = false },
+  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, prepay = false, prepayAfterVisit = false, savedFor = 'this plan', afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
   ref,
 ) {
   const held = paused || autopayOff;
@@ -85,6 +133,8 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   const paymentElementRef = useRef(null);
   const [ready, setReady] = useState(false);
   const [agreed, setAgreed] = useState(false);
+  const [walletCtx, setWalletCtx] = useState({ stripe: null, elements: null, savedId: null, busy: false });
+  const walletSavedIdRef = useRef(null);
   // Tender the customer picked inside the Payment Element ('card' or
   // 'us_bank_account'). A bank tab only exists when the intent was minted
   // card_or_bank (GATE_ACCEPT_ACH_CAPTURE); the consent copy and the
@@ -144,14 +194,12 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // makes the emit value-gated regardless of the parent handler's identity.
   const lastEmitRef = useRef(null);
   useEffect(() => {
+    const effectiveReady = ready && !walletCtx.busy;
     const last = lastEmitRef.current;
-    if (last && last.ready === ready && last.agreed === agreed && last.loadFailed === loadFailed && last.methodType === methodType) return;
-    lastEmitRef.current = { ready, agreed, loadFailed, methodType };
-    // methodType rides the emit so the parent's surrounding summary and
-    // confirm label can follow the tender (a "your card is charged" line
-    // next to a bank authorization is contradictory consent copy).
-    onStateChange?.({ ready, agreed, loadFailed, methodType });
-  }, [ready, agreed, loadFailed, methodType, onStateChange]);
+    if (last && last.ready === effectiveReady && last.agreed === agreed && last.loadFailed === loadFailed && last.methodType === methodType) return;
+    lastEmitRef.current = { ready: effectiveReady, agreed, loadFailed, methodType };
+    onStateChange?.({ ready: effectiveReady, agreed, loadFailed, methodType });
+  }, [ready, walletCtx.busy, agreed, loadFailed, methodType, onStateChange]);
 
   // Keyed on the intent's VALUES, never the object's identity: a parent that
   // passes an inline `{clientSecret, publishableKey}` literal re-creates the
@@ -166,6 +214,8 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   const publishableKey = intent?.publishableKey || null;
   useEffect(() => {
     let cancelled = false;
+    walletSavedIdRef.current = null;
+    setWalletCtx({ stripe: null, elements: null, savedId: null, busy: false });
     if (!clientSecret || !publishableKey) return undefined;
     if (replay) {
       setReady(true);
@@ -174,14 +224,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
     loadStripeSdk().then((StripeCtor) => {
       if (cancelled || !mountRef.current) return;
       const stripe = StripeCtor(publishableKey);
-      const elements = stripe.elements({
-        clientSecret,
-        appearance: website
-          ? { theme: 'stripe', variables: { borderRadius: '10px', colorPrimary: '#009cde', colorText: '#1b2c5b', colorBackground: '#ffffff', fontFamily: 'Inter, system-ui, sans-serif' } }
-          : glassActive
-          ? { theme: 'stripe', variables: { borderRadius: '12px', colorPrimary: '#0A7EC2', colorText: NAVY, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' } }
-          : { theme: 'stripe', variables: { borderRadius: '8px' } },
-      });
+      const elements = stripe.elements({ clientSecret, appearance: buildInlineAppearance(website, glassActive) });
       // Bank first (owner 2026-11-01); a card-only intent has no bank tab, so
       // the order simply resolves to card.
       const paymentElement = elements.create('payment', {
@@ -202,6 +245,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
       stripeRef.current = stripe;
       elementsRef.current = elements;
       paymentElementRef.current = paymentElement;
+      setWalletCtx({ stripe, elements, savedId: null, busy: false });
     }).catch(() => {
       if (!cancelled) {
         setError('Could not load the secure card form. Check your connection and try again.');
@@ -212,12 +256,13 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   }, [clientSecret, publishableKey, loadStripeSdk, glassActive, website, replay, hideWallets]);
 
   const handleReplace = async () => {
-    if (!onReplace || !intent?.setupIntentId) return;
+    const replaceId = walletCtx.savedId || intent?.setupIntentId;
+    if (!onReplace || !replaceId) return;
     setReplacing(true);
     setError(null);
     // The parent remounts this capture (keyed on the new intent) on
     // success; only the failure path returns here.
-    const swapped = await onReplace(intent.setupIntentId);
+    const swapped = await onReplace(replaceId);
     if (!swapped) {
       setReplacing(false);
       setError('We could not switch your payment method. Please refresh this page and try again.');
@@ -227,11 +272,13 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // Tender-specific failure copy picked once per render, so confirmSetup
   // decides only the flow (GitHub Codex #4144 r2 P2: complexity).
   const failCopy = bank ? BANK_FAIL_COPY : CARD_FAIL_COPY;
+  const savedIntentId = replay ? intent.setupIntentId : walletCtx.savedId;
+  const confirmBlocked = replacing || walletCtx.busy;
+  const locked = busy || confirmBlocked;
 
   useImperativeHandle(ref, () => ({
-    // Not ready while a replacement is in flight: the intent this capture
-    // holds is being retired.
-    isReady: () => ready && agreed && !replacing,
+    // Not ready while a replacement or wallet confirm is in flight.
+    isReady: () => ready && agreed && !confirmBlocked,
     /**
      * Confirm the SetupIntent with what the customer entered. Returns
      * { ok, setupIntentId } or { ok: false, error } — never throws into
@@ -241,7 +288,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
     async confirmSetup() {
       // The tender the consent on screen was rendered for (the parent attests it).
       const tenderNow = () => (methodTypeRef.current === 'us_bank_account' ? 'us_bank_account' : 'card');
-      if (replacing) {
+      if (confirmBlocked) {
         return { ok: false, error: 'Switching your payment method — one moment.' };
       }
       // The consent must still be ticked for the tender on screen at the
@@ -250,10 +297,11 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
       if (!agreedRef.current) {
         return { ok: false, error: 'Please check the authorization box to continue.' };
       }
-      if (replay) {
-        // Consent was ticked for the tender the server told us is saved;
-        // the accept gate re-verifies the intent against Stripe regardless.
-        return { ok: true, setupIntentId: intent.setupIntentId, methodType: tenderNow() };
+      if (savedIntentId) {
+        // Consent was ticked for the tender the server told us is saved (or
+        // saved via Apple Pay / Google Pay on the Card tab); the accept gate
+        // re-verifies the intent against Stripe regardless.
+        return { ok: true, setupIntentId: savedIntentId, methodType: tenderNow() };
       }
       if (!stripeRef.current || !elementsRef.current) {
         return { ok: false, error: 'The secure card form is still loading — try again in a moment.' };
@@ -261,9 +309,8 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
       setError(null);
       // Lock the element for the whole confirm: the tender picked when the
       // box was ticked is the one that gets confirmed and consented.
-      const lock = (readOnly) => { try { paymentElementRef.current?.update?.({ readOnly }); } catch { /* element gone */ } };
-      lock(true);
-      const fail = (message) => { lock(false); setError(message); return { ok: false, error: message }; };
+      lockPaymentElement(paymentElementRef, true);
+      const fail = (message) => { lockPaymentElement(paymentElementRef, false); setError(message); return { ok: false, error: message }; };
       try {
         const existing = await stripeRef.current.retrieveSetupIntent(intent.clientSecret);
         if (existing?.setupIntent?.status === 'succeeded') {
@@ -301,7 +348,9 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
         return fail(failCopy.threw);
       }
     },
-  }), [ready, agreed, intent, bank, replay, replacing]);
+  }), [ready, agreed, intent, bank, confirmBlocked, savedIntentId]);
+
+  const handleWalletSaved = (setupIntent) => finishInlineWalletSave({ setupIntent, methodTypeRef, savedIdRef: walletSavedIdRef, paymentElementRef, setError, onWalletSaved, setWalletCtx });
 
   return (
     <div style={{ marginTop: 20, paddingTop: 18, borderTop: `1px solid ${borderColor}`, textAlign: 'left' }}>
@@ -330,17 +379,13 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
               ? 'After each completed service, that service’s amount is debited from your bank account automatically. Bank transfers have no added card surcharge.'
               : `After each completed service, your ${bankOffered ? 'card or bank account' : 'card'} is charged that service’s amount automatically.`))}
       </div>
-      {replay ? (
-        <div style={{ fontSize: 14, color: NAVY, fontWeight: 600, marginTop: 14 }}>
-          {`Your ${bank ? 'bank account' : 'card'} is already saved for ${savedFor}.`}
-        </div>
-      ) : null}
-      <div ref={mountRef} style={{ marginTop: 14 }} />
-      {(replay || staleReplay) && onReplace ? (
-        <button
-          type="button"
-          onClick={handleReplace}
-          disabled={busy || replacing}
+      <SavedMethodBanner replay={replay} walletSaved={Boolean(walletCtx.savedId)} bank={bank} savedFor={savedFor} />
+      <div style={{ marginTop: 14 }}>
+        <WalletCardSaveButton enabled={Boolean(intent?.walletCardSave) && !savedIntentId} visible={!bank} hideWallets={hideWallets} agreed={agreed} blocked={walletBlocked} busy={locked} stripe={walletCtx.stripe} elements={walletCtx.elements} onBeforeConfirm={() => runBeforeInlineWalletConfirm(onBeforeWalletConfirm)} onConfirmingChange={(active) => handleInlineWalletConfirmingChange({ active, paymentElementRef, savedIdRef: walletSavedIdRef, setWalletCtx, onWalletBusyChange })} onSaved={handleWalletSaved} onError={setError} />
+        <div ref={mountRef} />
+      </div>
+      {(savedIntentId || staleReplay) && onReplace ? (
+        <button type="button" onClick={handleReplace} disabled={locked}
           style={{ background: 'none', border: 'none', padding: 0, marginTop: 10, fontSize: 14, fontWeight: 600, color: NAVY, textDecoration: 'underline', cursor: 'pointer' }}
         >{replacing ? 'Switching…' : 'Use a different payment method'}</button>
       ) : null}
@@ -357,7 +402,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
           // in-flight handler proceeds to /accept on the EARLIER click, so an
           // uncheck landing mid-await would record consent the checkbox no
           // longer shows.
-          disabled={busy || replacing}
+          disabled={locked}
           style={{ marginTop: 3, width: 16, height: 16, flex: 'none' }}
         />
         <span style={{ fontSize: 14, color: NAVY, lineHeight: 1.5, fontWeight: 600 }}>

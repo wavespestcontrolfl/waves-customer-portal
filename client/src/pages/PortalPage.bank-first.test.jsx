@@ -273,4 +273,29 @@ describe('Billing tab Add Payment Method modal — save-only form from the remin
     expect(dialog).toHaveTextContent(getConsentText('us_bank_account'));
     expect(dialog).not.toHaveTextContent(SAVE_ONLY_CONSENT_TEXT);
   });
+
+  it('wallet card save enabled: consent starts unchecked and wallet button stays hidden until checked', async () => {
+    api.createSetupIntent.mockResolvedValue({ publishableKey: 'pk_test_1', clientSecret: 'seti_secret', paymentMethodTypes: ['card'], walletCardSave: true });
+    const expressHandlers = {};
+    getStripe.mockResolvedValue({
+      elements: vi.fn(() => ({
+        create: (type) => ({
+          on: vi.fn((evt, cb) => { if (type === 'expressCheckout') expressHandlers[evt] = cb; }),
+          mount: vi.fn(),
+          destroy: vi.fn(),
+        }),
+      })),
+    });
+    render(<BillingTab customer={customer} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add payment' }, SETTLE));
+    const dialog = await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
+    const checkbox = within(dialog).getByRole('checkbox');
+    expect(checkbox).not.toBeChecked();
+    expect(checkbox).not.toBeDisabled();
+    await act(async () => { expressHandlers.ready?.({ availablePaymentMethods: { applePay: false, googlePay: true } }); });
+    expect(within(dialog).getByTestId('wallet-card-save-mount')).toHaveStyle({ display: 'none' });
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(within(dialog).getByTestId('wallet-card-save-mount')).toHaveStyle({ display: 'block' });
+  });
 });

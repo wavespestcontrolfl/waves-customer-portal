@@ -11204,7 +11204,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 bodyColor={websiteMode ? '#1b2c5b' : undefined}
                 borderColor={websiteMode ? '#e2e8f0' : undefined}
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
-                onStateChange={handleInlineCardState}
+                onStateChange={handleInlineCardState} onWalletBusyChange={(active) => { inlineConfirmBusyRef.current = active; setInlineConfirmBusy(active); }}
                 onReplace={handleReplacePaymentMethod}
                 prepay={paymentPreference === 'prepay_annual'}
                 prepayAfterVisit={prepayAfterVisit}

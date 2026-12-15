@@ -27,6 +27,7 @@ import AutopayCard from '../components/billing/AutopayCard';
 import { annualPrepayRenewalLine } from '../lib/annualPrepayRenewal';
 import { AWAY_WATCH_COPY, awayWatchSummary } from '../lib/awayWatchCopy';
 import SaveCardConsent from '../components/billing/SaveCardConsent';
+import WalletCardSaveButton from '../components/billing/WalletCardSaveButton';
 import Icon from '../components/Icon';
 import { StationMapCard, STATION_CARD_PROGRAM_META } from '../components/StationMapCard';
 import CancelFlow from '../components/portal/CancelFlow';
@@ -7148,6 +7149,52 @@ function BillingChannelSelect({ field, channels, usable, saving, onChange }) {
 // views, so the root stays the same <div> across them.
 const BILLING_COLUMN = { display: 'flex', flexDirection: 'column', gap: 16 };
 
+// A save-only form opened before a deploy changed its text is refused as stale.
+// The link was consumed when the form opened, so a refresh would land on the
+// ordinary Add payment button (the Auto Pay form): put the link back so the
+// refresh opens the save-only form again.
+function restoreAddCardParamOnStaleConsent(saveOnlyAdd, err) {
+  if (!saveOnlyAdd || err?.code !== 'CONSENT_VERSION_STALE') return;
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('add_card', '1');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch { /* a browser without history.replaceState: the customer reopens the link from the email */ }
+}
+
+async function persistPortalSetupIntent({
+  setupIntent, saveOnlyAdd, setStripeLoading, setStripeError, setShowAddCard,
+  setSavedWithoutAutopay, setSaveOnlyAdd, setWalletCtx, refs, refreshCards, setAutopayRefreshKey,
+}) {
+  setStripeLoading(true);
+  setStripeError('');
+  try {
+    const saved = setupIntent?.payment_method ? await api.saveStripeCard(setupIntent.payment_method, setupIntent.id) : null;
+    setShowAddCard(false);
+    setSavedWithoutAutopay(saved?.enrollReason === 'save_only');
+    setSaveOnlyAdd(false);
+    setWalletCtx({ enabled: false, stripe: null, elements: null, agreed: false });
+    refs.payment.current = null;
+    refs.elements.current = null;
+    refs.stripe.current = null;
+    await refreshCards();
+    setAutopayRefreshKey((k) => k + 1);
+  } catch (err) {
+    restoreAddCardParamOnStaleConsent(saveOnlyAdd, err);
+    setStripeError(err.message || 'Failed to save card');
+  }
+  setStripeLoading(false);
+}
+
+function lockPortalCardElement(paymentElementRef, setStripeLoading, active) {
+  setStripeLoading(active);
+  try { paymentElementRef.current?.update?.({ readOnly: active }); } catch { /* element gone */ }
+}
+
+function isPortalCardSaveBlocked(stripeLoading, stripeReady, walletCtx) {
+  return stripeLoading || !stripeReady || (walletCtx.enabled && !walletCtx.agreed);
+}
+
 function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, openAddCard = false, onSwitchTab = null }) {
   const portalGlass = usePortalGlass();
   // C4: a cancelled account keeps billing READS (balance, invoices, history,
@@ -7259,6 +7306,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   // with GATE_PORTAL_ACH_AUTOPAY off the server mints card-only) and the
   // micro-deposit pending notice after a deferred bank save.
   const [addMethodType, setAddMethodType] = useState('card');
+  const [walletCtx, setWalletCtx] = useState({ enabled: false, stripe: null, elements: null, agreed: false });
   const [achOffered, setAchOffered] = useState(false);
   const [bankPendingNotice, setBankPendingNotice] = useState(false);
   // Save-only add form (the link in the "add a card" reminder email, ?tab=billing&add_card=1): the SetupIntent is
@@ -7291,6 +7339,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     // A deliberate dismissal ends the save-only mode (the normal Add payment button offers the bank tab again); a
     // failed start never reaches here, so it keeps the mode for its retry.
     setSaveOnlyAdd(false);
+    setWalletCtx({ enabled: false, stripe: null, elements: null, agreed: false });
     paymentElementRef.current = null;
     elementsRef.current = null;
   };
@@ -7496,6 +7545,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
       stripeRef.current = stripe;
       const elements = stripe.elements({ clientSecret: setupData.clientSecret, appearance: { theme: 'stripe' } });
       elementsRef.current = elements;
+      setWalletCtx({ enabled: Boolean(setupData.walletCardSave), stripe, elements, agreed: false });
       setShowAddCard(true);
       // The form is open: consume the email link now. A Stripe redirect (3DS, bank auth) returns to THIS url, and a page
       // that still carried add_card=1 would open a second form after the save. Until this point (a failed Stripe.js
@@ -7524,7 +7574,10 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           // The consent copy must follow the selected tab — card and ACH
           // authorizations have different regulatory floors, and the box
           // the customer sees has to be the text that gets snapshotted.
-          pe.on('change', (event) => setAddMethodType(event?.value?.type || 'card'));
+          pe.on('change', (event) => {
+            setAddMethodType(event?.value?.type || 'card');
+            setWalletCtx((prev) => (prev.agreed ? { ...prev, agreed: false } : prev));
+          });
         }
       }, 100);
     } catch (err) {
@@ -7540,6 +7593,13 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     openAddCardHandledRef.current = true;
     handleAddCard({ saveOnly: true });
   }, [openAddCard, loading, cancelledAccount]);
+
+  const finalizePortalSavedSetupIntent = (setupIntent) => persistPortalSetupIntent({
+    setupIntent, saveOnlyAdd, setStripeLoading, setStripeError, setShowAddCard,
+    setSavedWithoutAutopay, setSaveOnlyAdd, setWalletCtx,
+    refs: { payment: paymentElementRef, elements: elementsRef, stripe: stripeRef },
+    refreshCards, setAutopayRefreshKey,
+  });
 
   const handleConfirmCard = async () => {
     if (!stripeRef.current || !elementsRef.current) return;
@@ -7585,34 +7645,10 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         setStripeLoading(false);
         return;
       }
-      let saved = null;
-      if (setupIntent && setupIntent.payment_method) {
-        saved = await api.saveStripeCard(setupIntent.payment_method, setupIntent.id);
-      }
-      setShowAddCard(false);
-      // The server answers save_only for a SetupIntent minted by the save-only form: its word, not this tab's state.
-      setSavedWithoutAutopay(saved?.enrollReason === 'save_only');
-      setSaveOnlyAdd(false);
-      paymentElementRef.current = null;
-      elementsRef.current = null;
-      stripeRef.current = null;
-      await refreshCards();
-      // A consented save can ENROLL Auto Pay server-side (saveStripeCard →
-      // enrollConsentedMethod) — remount the AutopayCard so the page never
-      // shows Auto Pay off while the server has enabled off-session
-      // charging (Codex #2507 round-6), same as the remove-card path below.
-      setAutopayRefreshKey((k) => k + 1);
+      await finalizePortalSavedSetupIntent(setupIntent);
+      return;
     } catch (err) {
-      // A save-only form opened before a deploy changed its text is refused as stale. The link was consumed when the
-      // form opened, so a refresh would land on the ordinary Add payment button (the Auto Pay form): put the link
-      // back so the refresh opens the save-only form again.
-      if (saveOnlyAdd && err?.code === 'CONSENT_VERSION_STALE') {
-        try {
-          const url = new URL(window.location.href);
-          url.searchParams.set('add_card', '1');
-          window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-        } catch { /* a browser without history.replaceState: the customer reopens the link from the email */ }
-      }
+      restoreAddCardParamOnStaleConsent(saveOnlyAdd, err);
       setStripeError(err.message || 'Failed to save card');
     }
     setStripeLoading(false);
@@ -8707,6 +8743,10 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                 opacity: stripeLoading ? 0.5 : 1,
               }}><Icon name="close" size={20} strokeWidth={2} /></button>
             </div>
+            <WalletCardSaveButton enabled={walletCtx.enabled} visible={addMethodType !== 'us_bank_account'} agreed={walletCtx.agreed} busy={stripeLoading}
+              stripe={walletCtx.stripe} elements={walletCtx.elements} returnUrl={buildSetupIntentReturnUrl('portal_add_card')}
+              onConfirmingChange={(a) => lockPortalCardElement(paymentElementRef, setStripeLoading, a)}
+              onSaved={finalizePortalSavedSetupIntent} onError={setStripeError} />
             <div ref={cardMountRef} style={{ minHeight: 120, marginBottom: 16 }} />
             {stripeError && (
               <div style={{ padding: 10, background: `${B.red}10`, border: `1px solid ${B.red}33`, borderRadius: 8, fontSize: 14, color: B.red, marginBottom: 12 }}>
@@ -8718,21 +8758,19 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                 Bank payments have no card surcharge.
               </div>
             )}
-            {/* Save-method authorization — locked because saving is the
-                purpose of this modal. Shown so the consent record
-                reflects the copy the customer saw; the copy follows the
-                Payment Element tab (card vs ACH authorization). */}
+            {/* Save-method authorization — interactive when digital wallets are enabled
+                so a wallet tap can never bypass consent; locked otherwise. */}
             <div style={{ marginBottom: 12 }}>
-              <SaveCardConsent locked onChange={() => {}} methodType={addMethodType} variant={saveOnlyAdd ? 'save_only' : null} />
+              <SaveCardConsent locked={!walletCtx.enabled} checked={walletCtx.agreed} disabled={stripeLoading} onChange={(v) => setWalletCtx((p) => ({ ...p, agreed: v }))} methodType={addMethodType} variant={saveOnlyAdd ? 'save_only' : null} />
             </div>
-            <button onClick={handleConfirmCard} disabled={stripeLoading || !stripeReady} data-glass-accent="" data-glass-size="primary" style={{
+            <button onClick={handleConfirmCard} disabled={isPortalCardSaveBlocked(stripeLoading, stripeReady, walletCtx)} data-glass-accent="" data-glass-size="primary" style={{
               ...primaryButton,
               width: '100%',
               padding: 14,
               background: stripeReady ? B.glassNavy : B.grayLight,
               color: stripeReady ? '#fff' : B.grayMid,
-              opacity: stripeLoading ? 0.6 : 1,
-              cursor: stripeLoading || !stripeReady ? 'not-allowed' : 'pointer',
+              opacity: isPortalCardSaveBlocked(stripeLoading, stripeReady, walletCtx) ? 0.6 : 1,
+              cursor: isPortalCardSaveBlocked(stripeLoading, stripeReady, walletCtx) ? 'not-allowed' : 'pointer',
             }}>{stripeLoading ? 'Saving...' : (addMethodType === 'us_bank_account' ? 'Save Bank Account' : 'Save Card')}</button>
             <div style={{ fontSize: 14, color: muted, marginTop: 10, textAlign: 'center' }}>
               Secured by Stripe. We never store your {addMethodType === 'us_bank_account' ? 'bank' : 'card'} details directly.

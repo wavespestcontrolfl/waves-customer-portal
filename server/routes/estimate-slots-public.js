@@ -1300,13 +1300,7 @@ router.post('/:token/recurring-card-intent', depositLimiter, async (req, res) =>
     await recordCheckoutStepReached(estimate.id, CHECKOUT_KIND.RECURRING_CARD, intent.setupIntentId);
     return await sendRecheckedIntentResponse(res, estimate, 200, {
       success: true,
-      clientSecret: intent.clientSecret,
-      setupIntentId: intent.setupIntentId,
-      // Tender families the intent allows (GATE_ACCEPT_ACH_CAPTURE adds
-      // us_bank_account) — the capture UI keys its copy on this.
-      paymentMethodTypes: intent.paymentMethodTypes,
-      // Succeeded replay only: the tender already captured on the intent,
-      // so the UI renders the matching consent instead of defaulting to card.
+      ...intent,
       capturedMethodType: intent.capturedMethodType || null,
       // Both estimate UIs bootstrap Stripe Elements from this response — the
       // public estimate pages have no other authenticated key source.
