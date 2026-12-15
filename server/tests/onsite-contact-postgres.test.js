@@ -57,6 +57,8 @@ describePg('visit_onsite_contacts on real PostgreSQL', () => {
   let server;
   let baseUrl;
   let customerId;
+  let mergedLoserCustomerId = null;
+  let suppressionInserted = false;
   let techId;
   const createdVisitIds = [];
 
@@ -82,6 +84,8 @@ describePg('visit_onsite_contacts on real PostgreSQL', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     createdVisitIds.length = 0;
+    mergedLoserCustomerId = null;
+    suppressionInserted = false;
 
     const [tech] = await db('technicians').insert({
       name: `Canary Tech ${runDigits}`,
@@ -110,9 +114,17 @@ describePg('visit_onsite_contacts on real PostgreSQL', () => {
   });
 
   afterEach(async () => {
-    await db('messaging_suppression').where({ phone: CANARY_E164 }).del().catch(() => {});
+    if (suppressionInserted) {
+      await db('messaging_suppression').where({ phone: CANARY_E164 }).del().catch(() => {});
+    }
+    await db('service_contact_notification_prefs').where({ customer_id: customerId }).del().catch(() => {});
     await db('recipient_optin').where({ customer_id: customerId }).del().catch(() => {});
     await db('customer_reminder_contacts').where({ customer_id: customerId }).del().catch(() => {});
+    if (mergedLoserCustomerId) {
+      await db('customer_merge_journal').where({ loser_customer_id: mergedLoserCustomerId }).del().catch(() => {});
+      await db('customer_reminder_contacts').where({ customer_id: mergedLoserCustomerId }).del().catch(() => {});
+      await db('customers').where({ id: mergedLoserCustomerId }).del().catch(() => {});
+    }
     if (createdVisitIds.length) {
       await db('scheduled_services').whereIn('id', createdVisitIds).del().catch(() => {});
     }
@@ -171,9 +183,47 @@ describePg('visit_onsite_contacts on real PostgreSQL', () => {
     await db('messaging_suppression').insert({
       phone: CANARY_E164, reason: 'opt_out_keyword', source: 'test', active: true,
     });
+    suppressionInserted = true;
     expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId, conn: db, strict: true })).toBe(true);
     const adminBlocked = await onsite.loadOnSiteContactsByVisitIds(db, [{ id: v1.id, customer_id: customerId }], { includePhone: true });
     expect(adminBlocked.get(v1.id)?.smsOptedOut).toBe(true);
+    await db('messaging_suppression').where({ phone: CANARY_E164 }).del();
+    suppressionInserted = false;
+
+    // service_contact_notification_prefs.sms_enabled = false blocks both badge and sender
+    await db('service_contact_notification_prefs').insert({
+      customer_id: customerId, phone_key: CANARY_KEY, sms_enabled: false,
+    });
+    expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId, conn: db, strict: true })).toBe(true);
+    const adminPrefBlocked = await onsite.loadOnSiteContactsByVisitIds(db, [{ id: v1.id, customer_id: customerId }], { includePhone: true });
+    expect(adminPrefBlocked.get(v1.id)?.smsOptedOut).toBe(true);
+    await db('service_contact_notification_prefs').where({ customer_id: customerId, phone_key: CANARY_KEY }).del();
+
+    // Inherited reminder stop from a merged-away customer record blocks both badge and sender
+    const [loser] = await db('customers').insert({
+      first_name: 'Old',
+      last_name: `Profile${runDigits}`,
+      phone: `+1941${runDigits}33`,
+      active: false,
+    }).returning('id');
+    mergedLoserCustomerId = loser.id;
+    await db('customer_reminder_contacts').insert({
+      customer_id: mergedLoserCustomerId,
+      phone_key: CANARY_KEY,
+      phone_e164: CANARY_E164,
+      consent_version: 'test',
+      texts_stopped_at: new Date(),
+    });
+    await db('customer_merge_journal').insert({
+      winner_customer_id: customerId,
+      loser_customer_id: mergedLoserCustomerId,
+      loser_snapshot: JSON.stringify({}),
+      tier: 'manual',
+      performed_by: 'test',
+    });
+    expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId, conn: db, strict: true })).toBe(true);
+    const adminInheritedBlocked = await onsite.loadOnSiteContactsByVisitIds(db, [{ id: v1.id, customer_id: customerId }], { includePhone: true });
+    expect(adminInheritedBlocked.get(v1.id)?.smsOptedOut).toBe(true);
 
     // ON DELETE CASCADE cleans up visit_onsite_contacts when visit is deleted
     await db('scheduled_services').where({ id: v1.id }).del();

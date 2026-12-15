@@ -66,6 +66,7 @@ jest.mock('../services/sms-suggest-mode', () => ({
   lockSuggestThread: jest.fn(async () => {}),
   parkThreadSuggestions: jest.fn(async () => []),
   reopenParkedSuggestions: jest.fn(async () => {}),
+  reopenScheduledSuggestions: jest.fn(async () => {}),
   resolveParkedSuggestions: jest.fn(async () => {}),
   createReplyHoldingReservation: jest.fn(async () => null),
   settleReplyHoldingReservation: jest.fn(async () => {}),
@@ -148,7 +149,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  if (server) await new Promise((resolve) => server.close(resolve));
+  if (server) {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 describe('admin-communications standalone on-site contact Call & Text guards', () => {
@@ -250,6 +254,59 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     });
     expect(tech.status).toBe(403);
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('POST /sms refuses pasted customer-bound or Auto Pay bearer links for on-site contacts before activating or adopting customerId', async () => {
+    const ccl = require('../services/composer-customer-links');
+    const autopaySpy = jest.spyOn(ccl, 'autopayLinkSendCheck')
+      .mockResolvedValueOnce({ present: true, ok: true, tokens: ['tok-1'] })
+      .mockResolvedValue({ present: false, ok: true });
+    const bearerSpy = jest.spyOn(ccl, 'bearerLinkSendCheck')
+      .mockResolvedValueOnce({ ok: true, customerId: CUSTOMER_ID, contracts: [{ id: 'k1' }] });
+    try {
+      const autopayRes = await postJson('/api/admin/communications/sms', {
+        to: ONSITE_PHONE, body: 'Set up Auto Pay: https://portal.wavespestcontrol.com/autopay/tok-1', onSiteVisitId: VISIT_ID,
+      });
+      expect(autopayRes.status).toBe(409);
+      expect(autopayRes.body.error).toMatch(/Auto Pay links cannot be sent to a visit on-site contact/);
+
+      const bearerRes = await postJson('/api/admin/communications/sms', {
+        to: ONSITE_PHONE, body: 'Sign here: https://portal.wavespestcontrol.com/contract/abc', onSiteVisitId: VISIT_ID,
+      });
+      expect(bearerRes.status).toBe(409);
+      expect(bearerRes.body.error).toMatch(/Customer-bound links cannot be sent to a visit on-site contact/);
+      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    } finally {
+      autopaySpy.mockRestore();
+      bearerSpy.mockRestore();
+    }
+  });
+
+  test('POST /sms rechecks live on-site target and opt-out inside withSmsHandoff under phone lock', async () => {
+    // First check (pre-lock) passes; second check (inside withSmsHandoff) sees mid-flight opt-out
+    mockIsOnSiteSmsBlocked
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    let providerDispatched = false;
+    mockSendCustomerMessage.mockImplementationOnce(async ({ withSmsHandoff }) => {
+      expect(typeof withSmsHandoff).toBe('function');
+      const handoffResult = await withSmsHandoff(async () => {
+        providerDispatched = true;
+        return { ok: true };
+      });
+      if (handoffResult?.ok === false) {
+        return { sent: false, blocked: true, code: handoffResult.code, reason: handoffResult.reason, deliveryOutcome: 'not_sent' };
+      }
+      return { sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM999' };
+    });
+
+    const res = await postJson('/api/admin/communications/sms', {
+      to: ONSITE_PHONE, body: 'Tech is arriving soon.', onSiteVisitId: VISIT_ID,
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('ONSITE_SMS_OPTED_OUT');
+    expect(providerDispatched).toBe(false);
+    expect(mockIsOnSiteSmsBlocked).toHaveBeenCalledTimes(2);
   });
 
   test('POST /call with onSiteVisitId dials on-site contact with customer=null and skips findSingleCustomerForPhone', async () => {

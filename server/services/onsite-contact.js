@@ -8,6 +8,8 @@
 const db = require('../models/db');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { toE164, isValidNanpNumber, isLikelyE164 } = require('../utils/phone');
+const { stoppedSql } = require('./reminder-stop-sql');
+const { contactAllows } = require('./contact-notification-prefs');
 
 const TABLE = 'visit_onsite_contacts';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -152,34 +154,53 @@ async function copyOnSiteContactForReplacement(trx, { fromVisitId, toVisitId, up
   return true;
 }
 
-async function queryBlockedKeys(conn, phoneKeys, customerIds, { strict = false } = {}) {
-  const suppressedKeys = new Set();
+function rethrowIfUnexpectedBlockErr(err, strict) {
+  if (strict || !isMissingTableError(err)) throw err;
+}
+
+async function queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, strict) {
   const customerBlocked = new Set();
-  const handleErr = (err) => {
-    if (strict || !isMissingTableError(err)) throw err;
-  };
+  if (!customerIds.length) return customerBlocked;
+  try {
+    const optins = await conn('recipient_optin')
+      .whereIn('customer_id', customerIds).whereIn('phone_key', phoneKeys).where({ status: 'declined' })
+      .select('customer_id', 'phone_key');
+    for (const r of optins) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
+  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict); }
+  try {
+    const prefs = await conn('service_contact_notification_prefs')
+      .whereIn('customer_id', customerIds).whereIn('phone_key', phoneKeys)
+      .select('customer_id', 'phone_key', 'sms_enabled');
+    for (const r of prefs) {
+      if (!contactAllows(r, null, 'sms')) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
+    }
+  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict); }
+  const seenPairs = new Set();
+  for (const e of entries) {
+    if (!e.customer_id || !e.phone_key) continue;
+    const pairKey = `${e.customer_id}:${e.phone_key}`;
+    if (customerBlocked.has(pairKey) || seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+    try {
+      const hit = await conn('customer_reminder_contacts')
+        .whereRaw(stoppedSql('?', '?'), [e.phone_key, e.customer_id, e.customer_id, e.customer_id, e.phone_key])
+        .first('id');
+      if (hit) customerBlocked.add(pairKey);
+    } catch (err) { rethrowIfUnexpectedBlockErr(err, strict); }
+  }
+  return customerBlocked;
+}
+
+async function queryBlockedKeys(conn, entries, phoneKeys, customerIds, { strict = false } = {}) {
+  const suppressedKeys = new Set();
   try {
     const suppRows = await conn('messaging_suppression')
       .where('active', true)
       .whereRaw(`right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) IN (${phoneKeys.map(() => '?').join(', ')})`, phoneKeys)
       .select('phone');
     for (const r of suppRows) { const k = phoneKeyOf(r.phone); if (k) suppressedKeys.add(k); }
-  } catch (err) { handleErr(err); }
-
-  if (customerIds.length) {
-    try {
-      const optins = await conn('recipient_optin')
-        .whereIn('customer_id', customerIds).whereIn('phone_key', phoneKeys).where({ status: 'declined' })
-        .select('customer_id', 'phone_key');
-      for (const r of optins) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
-    } catch (err) { handleErr(err); }
-    try {
-      const stops = await conn('customer_reminder_contacts')
-        .whereIn('customer_id', customerIds).whereIn('phone_key', phoneKeys).whereNotNull('texts_stopped_at')
-        .select('customer_id', 'phone_key');
-      for (const r of stops) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
-    } catch (err) { handleErr(err); }
-  }
+  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict); }
+  const customerBlocked = await queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, strict);
   return { suppressedKeys, customerBlocked };
 }
 
@@ -193,7 +214,7 @@ async function loadBlockedVisitIds(entries, conn = db, { strict = false } = {}) 
   const phoneKeys = [...new Set(entries.map((e) => e.phone_key).filter(Boolean))];
   if (!phoneKeys.length) return blocked;
   const customerIds = [...new Set(entries.map((e) => e.customer_id).filter(Boolean))];
-  const { suppressedKeys, customerBlocked } = await queryBlockedKeys(conn, phoneKeys, customerIds, { strict });
+  const { suppressedKeys, customerBlocked } = await queryBlockedKeys(conn, entries, phoneKeys, customerIds, { strict });
   for (const e of entries) {
     if (suppressedKeys.has(e.phone_key) || (e.customer_id && customerBlocked.has(`${e.customer_id}:${e.phone_key}`))) {
       blocked.add(String(e.scheduled_service_id));

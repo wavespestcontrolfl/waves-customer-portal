@@ -40,6 +40,10 @@ function makeFakeConn(tables = {}) {
         const key = String(row.phone || '').replace(/\D/g, '').slice(-10);
         if (!state.rawBindings.includes(key)) return false;
       }
+      if (table === 'customer_reminder_contacts' && state.rawBindings.length >= 2) {
+        const [phoneKey, customerId] = state.rawBindings;
+        if (row.phone_key !== phoneKey || row.customer_id !== customerId || !row.texts_stopped_at) return false;
+      }
       return true;
     });
     const chain = {
@@ -194,10 +198,17 @@ describe('onsite-contact service', () => {
       expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connDecline })).toBe(true);
       expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: OTHER_CUSTOMER_ID, conn: connDecline })).toBe(false);
 
+      const connPref = makeFakeConn({
+        service_contact_notification_prefs: [{ customer_id: CUSTOMER_ID, phone_key: CANARY_KEY, sms_enabled: false }],
+      });
+      expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connPref })).toBe(true);
+      expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: OTHER_CUSTOMER_ID, conn: connPref })).toBe(false);
+
       const connStopped = makeFakeConn({
         customer_reminder_contacts: [{ customer_id: CUSTOMER_ID, phone_key: CANARY_KEY, texts_stopped_at: new Date().toISOString() }],
       });
       expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connStopped })).toBe(true);
+      expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: OTHER_CUSTOMER_ID, conn: connStopped })).toBe(false);
 
       const connClean = makeFakeConn({});
       expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connClean })).toBe(false);

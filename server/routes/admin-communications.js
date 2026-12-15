@@ -433,12 +433,12 @@ async function dispatchPrepLinkSend(preps, dispatch, actorId, recheck) {
   return outcome;
 }
 
-async function resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocked = false }) {
+async function resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocked = false, conn = db }) {
   if (onSiteVisitId === undefined || onSiteVisitId === null || onSiteVisitId === '') return null;
   if (req.techRole !== 'admin') return { error: 'Admin access required', status: 403 };
   if (!UUID_RE.test(String(onSiteVisitId))) return { error: 'Invalid onSiteVisitId', status: 400 };
   const onSiteMod = require('../services/onsite-contact');
-  const resolved = await onSiteMod.resolveVisitContact(db, { scheduledServiceId: onSiteVisitId, target: 'onsite' });
+  const resolved = await onSiteMod.resolveVisitContact(conn, { scheduledServiceId: onSiteVisitId, target: 'onsite' });
   if (resolved.error) return resolved;
   const normalizedTo = normalizePhone(to);
   if (!normalizedTo || normalizedTo !== resolved.phone) {
@@ -449,7 +449,7 @@ async function resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocke
       phoneE164: resolved.phone,
       phoneKey: resolved.phoneKey,
       customerId: resolved.visit.customer_id,
-      conn: db,
+      conn,
       strict: true,
     });
     if (blocked) {
@@ -457,6 +457,25 @@ async function resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocke
     }
   }
   return resolved;
+}
+
+const ONSITE_HANDOFF_CONFLICT_CODES = new Set([
+  'ONSITE_SMS_OPTED_OUT',
+  'ONSITE_TARGET_CHANGED',
+  'ONSITE_CONTACT_NOT_FOUND',
+  'INTERNAL_PHONE',
+  'INVALID_ONSITE_PHONE',
+]);
+
+function bearerCheckHasCustomerBoundLink(bearerCheck) {
+  return Boolean(
+    bearerCheck && (
+      bearerCheck.customerId || bearerCheck.contracts || bearerCheck.cards
+      || bearerCheck.projectReports || bearerCheck.statements
+      || bearerCheck.preps || bearerCheck.moves
+      || bearerCheck.consultationLeadId || bearerCheck.estimateLeadId
+    ),
+  );
 }
 
 // POST /api/admin/communications/sms — send an SMS from admin
@@ -1065,6 +1084,9 @@ async function sendSmsHandler(req, res, next) {
     try {
       const { autopayLinkSendCheck } = require('../services/composer-customer-links');
       const autopayCheck = await autopayLinkSendCheck(cleanBody, normalizePhoneLast10(to), { trustedCustomerId: trustedCustomerId || null });
+      if (autopayCheck.present && onSiteTarget) {
+        return abortUnsent(409, 'Auto Pay links cannot be sent to a visit on-site contact.');
+      }
       if (autopayCheck.present && !autopayCheck.ok) return abortUnsent(409, autopayCheck.error);
       if (autopayCheck.present) autopayLinkTokens = autopayCheck.tokens;
     } catch (autopayErr) {
@@ -1096,6 +1118,9 @@ async function sendSmsHandler(req, res, next) {
         expectedLeadId: trustedLeadId,
       });
       if (!bearerCheck.ok) return abortUnsent(409, bearerCheck.error);
+      if (onSiteTarget && bearerCheckHasCustomerBoundLink(bearerCheck)) {
+        return abortUnsent(409, 'Customer-bound links cannot be sent to a visit on-site contact.');
+      }
       // The validated consultation lead (pasted link or composer insert)
       // drives the consultation attempt tracking + outreach bookkeeping;
       // validated lead-only estimate links also record lead outreach.
@@ -1447,6 +1472,14 @@ async function sendSmsHandler(req, res, next) {
       onDispatchRejected: outreachLeadId ? (() => deleteConsultationLinkAttempt(consultationAttemptId)) : undefined,
       withSmsHandoff: (dispatch) => db.transaction(async (trx) => {
         await lockSmsPhone(trx, to);
+        if (onSiteTarget) {
+          const liveOnSite = await resolveAdminOnSiteTarget({
+            req, onSiteVisitId, to, checkSmsBlocked: true, conn: trx,
+          });
+          if (liveOnSite?.error) {
+            return { ok: false, code: liveOnSite.code || 'ONSITE_TARGET_CHANGED', reason: liveOnSite.error, retryable: false };
+          }
+        }
         if (outreachLeadId) {
           const { linkSentRecently, MANUAL_SEND_RACE_GUARD_WINDOW_MS } = require('../services/call-booking-link-text');
           // codex #5196 P2: matchPhone scopes this manual-window check to
@@ -1671,7 +1704,9 @@ async function sendSmsHandler(req, res, next) {
       // early short-circuit blocks above that set one directly) — mapped
       // to 409 here, same status the pre-push review-claim-lost block uses
       // for "conflicts with something that just happened".
-      const statusCode = result.code === 'LINK_SENT_RECENTLY_RACE' ? 409 : (result.httpStatus || 422);
+      const statusCode = (result.code === 'LINK_SENT_RECENTLY_RACE' || ONSITE_HANDOFF_CONFLICT_CODES.has(result.code))
+        ? 409
+        : (result.httpStatus || 422);
       return res.status(statusCode).json({
         ...result,
         error: result.reason || result.code || 'SMS send blocked/failed',
