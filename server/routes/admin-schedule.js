@@ -19267,8 +19267,10 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       }
     } else if (onSiteContactChanged) {
       try {
-        // Broadcast contact-only change without triggering route-quality repair.
-        await emitDispatchJobUpdate({ jobId: req.params.id, actorId: req.technicianId, qualityDates: new Set() });
+        // Broadcast contact-only change to verified admins only without triggering route-quality repair.
+        await emitDispatchJobUpdate({
+          jobId: req.params.id, actorId: req.technicianId, qualityDates: new Set(), verifiedAdminsOnly: true,
+        });
       } catch (e) {
         logger.error(`[schedule/update-details] dispatch board broadcast failed: ${e.message}`);
       }

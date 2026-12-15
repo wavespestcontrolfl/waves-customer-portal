@@ -1,9 +1,10 @@
 /** Single-visit on-site contact authority (owner 2026-12-15, "build onsite"). */
 const db = require('../models/db');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
-const { toE164, isValidNanpNumber, isLikelyE164 } = require('../utils/phone');
+const { toE164, isValidNanpNumber, isLikelyE164, phoneIdentityKey } = require('../utils/phone');
 const { stoppedSql } = require('./reminder-stop-sql');
 const { contactAllows } = require('./contact-notification-prefs');
+const { redactFreeTextAccessCodes } = require('./technician-visit-scope');
 
 const TABLE = 'visit_onsite_contacts';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,6 +27,7 @@ function validateOnSiteName(name) {
   if (!name) return validationError('Enter a name for the on-site contact.');
   if (name.length > 120) return validationError('On-site contact name must be 120 characters or fewer.');
   if (digitCount(name) >= 7) return validationError('Do not put a phone number in the on-site contact name.');
+  if (redactFreeTextAccessCodes(name) !== name) return validationError('Do not put gate or access codes in the on-site contact name.');
   return null;
 }
 
@@ -35,8 +37,8 @@ function validateOnSitePhone(rawPhone, customerPhone) {
   const phoneKey = phoneKeyOf(phoneE164);
   if (!phoneE164 || !isLikelyE164(phoneE164) || !phoneKey) return { err: validationError('Enter a valid 10-digit phone number for the on-site contact.') };
   if (TWILIO_NUMBERS.isInternalNumber(phoneE164)) return { err: validationError('On-site contact phone cannot be a Waves number.') };
-  const customerKey = phoneKeyOf(customerPhone);
-  if (customerKey && phoneKey === customerKey) return { err: validationError("That is already the customer's main phone number.") };
+  const customerIdKey = phoneIdentityKey(customerPhone);
+  if (customerIdKey && phoneIdentityKey(phoneE164) === customerIdKey) return { err: validationError("That is already the customer's main phone number.") };
   return { phoneE164, phoneKey };
 }
 
@@ -69,12 +71,12 @@ function sanitizeDbError(err, op) {
   return out;
 }
 
-async function findCustomerPhoneKey(conn, customerId, { lockShare = false } = {}) {
+async function findCustomerPhoneIdentity(conn, customerId, { lockShare = false } = {}) {
   if (!customerId) return '';
   const q = conn('customers').where({ id: customerId }).whereNull('deleted_at');
   if (lockShare && typeof q.forShare === 'function') q.forShare();
   const customer = await q.first('phone');
-  return phoneKeyOf(customer?.phone);
+  return phoneIdentityKey(customer?.phone);
 }
 
 async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedBy = null }) {
@@ -87,8 +89,8 @@ async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedB
     }
     const c = parsed.contact;
     const visit = await trx('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
-    const customerKey = await findCustomerPhoneKey(trx, visit?.customer_id, { lockShare: true });
-    if (customerKey && customerKey === c.phone_key) {
+    const customerIdKey = await findCustomerPhoneIdentity(trx, visit?.customer_id, { lockShare: true });
+    if (customerIdKey && customerIdKey === phoneIdentityKey(c.phone_e164)) {
       throw Object.assign(new Error("That is already the customer's main phone number."), {
         status: 422, code: 'INVALID_ONSITE_CONTACT', isOperational: true,
       });
@@ -173,12 +175,16 @@ async function queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, 
 
 async function queryBlockedKeys(conn, entries, phoneKeys, customerIds, { strict = false } = {}) {
   const suppressedKeys = new Set();
+  const nanpDigits = phoneKeys.flatMap((k) => [k, `1${k}`]);
   try {
     const suppRows = await conn('messaging_suppression')
       .where('active', true)
-      .whereRaw(`right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) IN (${phoneKeys.map(() => '?').join(', ')})`, phoneKeys)
+      .whereRaw(`regexp_replace(coalesce(phone, ''), '\\D', '', 'g') IN (${nanpDigits.map(() => '?').join(', ')})`, nanpDigits)
       .select('phone');
-    for (const r of suppRows) { const k = phoneKeyOf(r.phone); if (k) suppressedKeys.add(k); }
+    for (const r of suppRows) {
+      const k = phoneIdentityKey(r.phone);
+      if (k && /^\d{10}$/.test(k)) suppressedKeys.add(k);
+    }
   } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'suppression_lookup'); }
   const customerBlocked = await queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, strict);
   return { suppressedKeys, customerBlocked };
@@ -216,7 +222,8 @@ async function isOnSiteSmsBlocked({ phoneE164, phoneKey, customerId = null, conn
 
 function projectOnSiteContact(row, { includePhone = false, smsOptedOut = false } = {}) {
   if (!row) return null;
-  const base = { name: row.name, role: row.role || null, roleLabel: formatRoleLabel(row.role) };
+  const displayName = includePhone ? row.name : redactFreeTextAccessCodes(row.name);
+  const base = { name: displayName, role: row.role || null, roleLabel: formatRoleLabel(row.role) };
   if (!includePhone) return base;
   return { ...base, phone: row.phone_e164, formattedPhone: formatDisplayPhone(row.phone_e164), smsOptedOut: Boolean(smsOptedOut) };
 }
@@ -249,12 +256,12 @@ async function loadOnSiteContactsByVisitIds(conn, visits, { includePhone = false
   return byId;
 }
 
-function validateStoredOnSitePhone(phone, resolvedKey, customerKey) {
+function validateStoredOnSitePhone(phone, customerIdKey) {
   if (!phone || !isLikelyE164(phone)) return { error: 'On-site contact phone is invalid', status: 409, code: 'INVALID_ONSITE_PHONE' };
   if (TWILIO_NUMBERS.isInternalNumber(phone)) {
     return { error: 'On-site contact phone is a Waves number — fix it before contacting them', status: 409, code: 'INTERNAL_PHONE' };
   }
-  if (customerKey && resolvedKey === customerKey) {
+  if (customerIdKey && phoneIdentityKey(phone) === customerIdKey) {
     return { error: "On-site contact phone matches the customer's main phone — contact the customer instead", status: 409, code: 'MATCHES_CUSTOMER_PHONE' };
   }
   return null;
@@ -262,17 +269,17 @@ function validateStoredOnSitePhone(phone, resolvedKey, customerKey) {
 
 async function resolveOnSiteVisitTarget(conn, visit, { lockRow = false } = {}) {
   let onsite;
-  let customerKey = '';
+  let customerIdKey = '';
   try {
     const query = conn(TABLE).where({ scheduled_service_id: visit.id });
     if (lockRow && typeof query.forUpdate === 'function') query.forUpdate();
     onsite = await query.first();
-    if (onsite && visit.customer_id) customerKey = await findCustomerPhoneKey(conn, visit.customer_id);
+    if (onsite && visit.customer_id) customerIdKey = await findCustomerPhoneIdentity(conn, visit.customer_id);
   } catch (err) { throw sanitizeDbError(err, 'resolve_onsite'); }
   if (!onsite) return { error: 'No on-site contact on this visit', status: 404, code: 'ONSITE_CONTACT_NOT_FOUND' };
   const phone = toE164(onsite.phone_e164);
   const resolvedKey = onsite.phone_key || phoneKeyOf(phone);
-  const phoneErr = validateStoredOnSitePhone(phone, resolvedKey, customerKey);
+  const phoneErr = validateStoredOnSitePhone(phone, customerIdKey);
   if (phoneErr) return phoneErr;
   return {
     target: 'onsite', visit, customer: null, phone, phoneKey: resolvedKey,

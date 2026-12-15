@@ -36,8 +36,8 @@ function makeFakeConn(tables = {}) {
         if (row[k] == null) return false;
       }
       if (table === 'messaging_suppression' && state.rawBindings.length) {
-        const key = String(row.phone || '').replace(/\D/g, '').slice(-10);
-        if (!state.rawBindings.includes(key)) return false;
+        const digits = String(row.phone || '').replace(/\D/g, '');
+        if (!state.rawBindings.includes(digits)) return false;
       }
       if (table === 'customer_reminder_contacts' && state.rawBindings.length >= 2) {
         const [phoneKey, customerId] = state.rawBindings;
@@ -132,6 +132,13 @@ describe('onsite-contact service', () => {
         { name: 'Chris', phone: '(941) 555-0001' },
         { customerPhone: '+19415550001' },
       )).toMatchObject({ action: 'error', status: 422 });
+      // Guard: prevents staff typing access codes into name and leaking them on Tech Today
+      expect(onsite.parseOnSiteContactInput({ name: 'Sam, lockbox 1234', phone: '9415558391' })).toMatchObject({ action: 'error', status: 422 });
+      // International customer phone sharing last 10 digits does NOT collide with a US on-site number
+      expect(onsite.parseOnSiteContactInput(
+        { name: 'Chris', phone: '(941) 555-8391' },
+        { customerPhone: '+449415558391' },
+      )).toMatchObject({ action: 'set' });
       // Unknown role rejected (fixed allowlist)
       expect(onsite.parseOnSiteContactInput({ name: 'Chris', phone: '9415558391', role: 'neighbor_9415551234' })).toMatchObject({ action: 'error', status: 422 });
     });
@@ -223,6 +230,9 @@ describe('onsite-contact service', () => {
       });
       expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connStopped })).toBe(true);
       expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: OTHER_CUSTOMER_ID, conn: connStopped })).toBe(false);
+
+      const connIntlSupp = makeFakeConn({ messaging_suppression: [{ phone: '+449415558391', active: true }] });
+      expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connIntlSupp })).toBe(false);
 
       const connClean = makeFakeConn({});
       expect(await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: connClean })).toBe(false);
