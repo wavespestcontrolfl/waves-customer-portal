@@ -27860,7 +27860,7 @@
       "module": "SchedulePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/SchedulePage.jsx",
-        "line": 3709,
+        "line": 3629,
         "handler": "handleSave"
       },
       "operation": {
@@ -27872,9 +27872,9 @@
       "status": "reviewed_unmapped",
       "previousBaselineFingerprint": "sTfeOVPtt3Mr8Xqny8nBhKtLFg9VTw6ml4MRvnlf9eM",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "h2NmifS62fFD4xgPULGgTm4H_4jMDfN5JrKD-IjUtek",
+      "reviewedFingerprint": "IJYdfIG-5TB0FutS4rlkcBEhpnfUo2KaVDDApF-AcYo",
       "exception": {
-        "review": "Round 14 (P2) on PR #4657 (discount-stacking split, #4405 slice 7): PUT /admin/schedule/:id/update-details, the existing EditServiceModal save. The request body now posts an explicit null for discountType / discountAmount / discountId when the operator clears a stored appointment discount (storedDiscountCleared), where it previously posted undefined (\"leave it\") and the stored stamp could never be removed from this modal. Same endpoint, method, auth and CAS/retry semantics; the server already treated null as \"remove\" for these three fields. Client pinned in SchedulePage.edit-modal client tests (preview and save post the same explicit nulls); server behavior pinned in server/tests/admin-schedule-discount-provenance-fields.test.js. Round 15 (P1, :3019): the body now also carries expectedTotal, the server preview's confirmed total, which the route compares against its own planned total and refuses with the existing 409 VISIT_CHANGED_RETRY on drift; no new endpoint or capability. Merge of main #4674: primaryLinePrice is now posted on every save (not only with add-on lines) so the server reads the caller's gross convention from the field's presence; same endpoint, no new capability. Round 20 (P1, :3330): expectedTotal is now three-state — an explicit null when the server preview confirmed an unpriced visit, a number when it confirmed a total, absent otherwise; same endpoint, no new capability. Round 21 (P2, :2935): money fields in the body are parsed through parseFinitePrice so a non-finite typed price is omitted rather than serialized as null; same endpoint, no new capability. #5759 + #5838 (owner rulings 2026-10-03, Edit appointment can move a combo stop): on a stop shared by two or more services a date, time or technician change sends comboMove (together | separate) in this same PUT. The server checks the whole-stop move before any write, saves the other fields, then moves the stop and sends the one customer text (together), or splits the service off first (separate); the answer carries comboMove { moved, warnings, notificationSent }. Covered by SchedulePage.edit-shell.test.jsx and schedule-update-details-combo-move.test.js. PR #6108 (owner ruling 2026-10-07, auto-dispatch lock box on the appointment edit forms): the body now also carries autoDispatchLocked and autoDispatchLockedWas, the \"Keep auto-dispatch off this visit\" box and the value the form opened with. The route sets scheduled_services.auto_dispatch_locked only when the two differ (services/auto-dispatch/staff-edit-lock.js autoDispatchBoxPatch); same endpoint, method and auth (requireAdmin), no new endpoint or capability. Pinned in SchedulePage.edit-shell.test.jsx, MobileServiceEditModal.test.jsx and server/tests/auto-dispatch-staff-edit-lock.test.js. GATE_DAY_ONLY_PROMISE part E (owner 2026-11-05 \"D2 a\", 2026-11-06 \"office\"): a save that moves the visit, with the gate on (flag day_only_promise), now also posts customerAskedTime (true or false), the \"Customer asked for this time\" box pre-filled from the stored choice; gate off or no move: the field is absent and the body is unchanged. The route already accepted it (part B2, recordOfficeMoveIntent); same endpoint, method and auth, no new endpoint or capability. Pinned in SchedulePage.day-only-promise.test.jsx and day-only-promise-b2-office.test.js. GATE_DAY_ONLY_PROMISE removal (gate on in production since 2026-11-08): the save now always passes the box through askedTimeMoveFields(moveNotifyOffered, customerAskedTime) and the useFeatureFlag read of day_only_promise is gone; same endpoint, method, auth and body shape (customerAskedTime is posted only on a moving save with notify offered, as before with the gate on); no new capability.",
+        "review": "Round 14 (P2) on PR #4657 (discount-stacking split, #4405 slice 7): PUT /admin/schedule/:id/update-details, the existing EditServiceModal save. The request body now posts an explicit null for discountType / discountAmount / discountId when the operator clears a stored appointment discount (storedDiscountCleared), where it previously posted undefined (\"leave it\") and the stored stamp could never be removed from this modal. Same endpoint, method, auth and CAS/retry semantics; the server already treated null as \"remove\" for these three fields. Client pinned in SchedulePage.edit-modal client tests (preview and save post the same explicit nulls); server behavior pinned in server/tests/admin-schedule-discount-provenance-fields.test.js. Round 15 (P1, :3019): the body now also carries expectedTotal, the server preview's confirmed total, which the route compares against its own planned total and refuses with the existing 409 VISIT_CHANGED_RETRY on drift; no new endpoint or capability. Merge of main #4674: primaryLinePrice is now posted on every save (not only with add-on lines) so the server reads the caller's gross convention from the field's presence; same endpoint, no new capability. Round 20 (P1, :3330): expectedTotal is now three-state — an explicit null when the server preview confirmed an unpriced visit, a number when it confirmed a total, absent otherwise; same endpoint, no new capability. Round 21 (P2, :2935): money fields in the body are parsed through parseFinitePrice so a non-finite typed price is omitted rather than serialized as null; same endpoint, no new capability. #5759 + #5838 (owner rulings 2026-10-03, Edit appointment can move a combo stop): on a stop shared by two or more services a date, time or technician change sends comboMove (together | separate) in this same PUT. The server checks the whole-stop move before any write, saves the other fields, then moves the stop and sends the one customer text (together), or splits the service off first (separate); the answer carries comboMove { moved, warnings, notificationSent }. Covered by SchedulePage.edit-shell.test.jsx and schedule-update-details-combo-move.test.js. PR #6108 (owner ruling 2026-10-07, auto-dispatch lock box on the appointment edit forms): the body now also carries autoDispatchLocked and autoDispatchLockedWas, the \"Keep auto-dispatch off this visit\" box and the value the form opened with. The route sets scheduled_services.auto_dispatch_locked only when the two differ (services/auto-dispatch/staff-edit-lock.js autoDispatchBoxPatch); same endpoint, method and auth (requireAdmin), no new endpoint or capability. Pinned in SchedulePage.edit-shell.test.jsx, MobileServiceEditModal.test.jsx and server/tests/auto-dispatch-staff-edit-lock.test.js. GATE_DAY_ONLY_PROMISE part E (owner 2026-11-05 \"D2 a\", 2026-11-06 \"office\"): a save that moves the visit, with the gate on (flag day_only_promise), now also posts customerAskedTime (true or false), the \"Customer asked for this time\" box pre-filled from the stored choice; gate off or no move: the field is absent and the body is unchanged. The route already accepted it (part B2, recordOfficeMoveIntent); same endpoint, method and auth, no new endpoint or capability. Pinned in SchedulePage.day-only-promise.test.jsx and day-only-promise-b2-office.test.js. GATE_DAY_ONLY_PROMISE removal (gate on in production since 2026-11-08): the save now always passes the box through askedTimeMoveFields(moveNotifyOffered, customerAskedTime) and the useFeatureFlag read of day_only_promise is gone; same endpoint, method, auth and body shape (customerAskedTime is posted only on a moving save with notify offered, as before with the gate on); no new capability. Single-visit on-site contact (owner 2026-12-15, PR #9513 + PR 1b): EditServiceModal now also sends optional onSiteContact ({ name, phone, role } | null) only when modified; server validates/normalizes and writes visit_onsite_contacts with zero texts on save. Covered by OnSiteContactFields.test.jsx and server/tests/onsite-contact.test.js.",
         "reason": "Payload-shape change to an existing unmapped write (three fields gain an explicit-null form the server already accepted). It adds no Intelligence Bar tool, no new endpoint and no new domain capability; the IB status of this save stays unsupported/unverified and in the mapping backlog."
       }
     },
@@ -32667,7 +32667,7 @@
       "module": "CallBridgeLink.jsx",
       "ui": {
         "file": "client/src/components/admin/CallBridgeLink.jsx",
-        "line": 20,
+        "line": 31,
         "handler": "callViaBridge"
       },
       "operation": {
@@ -32677,9 +32677,9 @@
       },
       "baselineFingerprint": "PN2FwWFi2ujFrOT3A3WKRsYfFeIXHooA8K8Q32NJyhE",
       "status": "reviewed_exception",
-      "reviewedFingerprint": "236rr0WhT-9558ziEV3DNCSBHd_Hqnq2Tq2orajX-Dg",
+      "reviewedFingerprint": "0u4lohcPEmmEUvgRrFPLazVWik9_-hG8f5ypDM0a0d8",
       "exception": {
-        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js.",
+        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site bridge calls through onSiteCallMiddleware (admin-only, customer=null, server-owned source, press-1 revalidation, no voicemail SMS). Covered by OnSiteContactRow.test.jsx and server/tests/onsite-contact-routes.test.js.",
         "reason": "Staff click-to-call through the existing /admin/communications/call bridge; the only change is that the request now carries a soft customerIdHint so the call links to that customer, when the number is theirs, and presents their home line under GATE_HOME_LINE. Existing reviewed staff workflow; not a new calling capability."
       }
     },
@@ -33142,7 +33142,7 @@
       "module": "customer360",
       "ui": {
         "file": "client/src/components/admin/customer360/CustomerSmsPanel.jsx",
-        "line": 700,
+        "line": 716,
         "handler": "send"
       },
       "operation": {
@@ -33151,14 +33151,14 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SLw95-0XJs3gVAJBaCgEhn66EKCSUEJkWdYlltXOVCU",
+      "reviewedFingerprint": "gBdqu02HEWjMZ1PYytTjx16r8kQvK3HIeXGVdsRsBFo",
       "evidence": [
         "client/src/pages/admin/DispatchPageV2.stop-menu.test.jsx",
         "client/src/components/admin/customer360/CustomerSmsPanel.test.jsx",
         "server/tests/admin-communications-sms.test.js"
       ],
       "exception": {
-        "review": "PR feat/message-in-place-phase3-pr2 (2026-12-04): extracted buildSmsRequestBody helper and added optional fromNumber passthrough to existing POST /admin/communications/sms manual send call for Call Log text-back; leadId route unchanged.",
+        "review": "PR feat/message-in-place-phase3-pr2 (2026-12-04): extracted buildSmsRequestBody helper and added optional fromNumber passthrough to existing POST /admin/communications/sms manual send call for Call Log text-back; leadId route unchanged. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site texts through onSiteSmsMiddleware (admin-only, customerId omitted, standalone phone thread, opt-out & portal-link blocks). Covered by CustomerSmsPanel.onsite.test.jsx and server/tests/onsite-contact-routes.test.js.",
         "reason": "Reuses existing manual SMS send route (already mapped via Intelligence Bar send_sms tool); no new endpoint or unmapped write capability added."
       },
       "baselineFingerprint": "Pu73ff_4Qn5VTMxvelIJr1g64UXVDK_qAKCeMdLAePw",

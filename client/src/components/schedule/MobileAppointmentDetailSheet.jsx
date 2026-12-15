@@ -28,6 +28,7 @@ import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
 import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
 import VisitHoldControls, { OnHoldChip } from './VisitHoldControls';
+import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
 import RainOutSheet from './RainOutSheet';
 import { formatTimeWindow } from './timeWindow';
@@ -146,9 +147,7 @@ function CustomerMessageAction({ service, onMessage, adminActions, savingNote, o
 export default function MobileAppointmentDetailSheet({
   service,
   onClose,
-  onEdit,
-  onMessage,
-  onTreatmentPlan,
+  onEdit, onMessage, onMessageOnSite, onTreatmentPlan,
   onReviewCheckout,
   onCompleteService,
   onBookNext,
@@ -781,6 +780,8 @@ export default function MobileAppointmentDetailSheet({
         {!service.customerId && service.awaitingCustomerLink && newCallerBooking && adminActions && (
           <NewCallerLinkPanel serviceId={service.id} onLinked={onCustomerLinked} />
         )}
+
+        <OnSiteContactSection service={service} canMessage={adminActions} onMessage={onMessageOnSite} onClose={onClose} wrapMessage={withSavedNote} className="mt-6" />
 
         {/* Customer */}
         {service.customerId && (

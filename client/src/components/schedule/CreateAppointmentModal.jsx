@@ -33,6 +33,7 @@ import { createPortal } from 'react-dom';
 import AddressAutocomplete from '../AddressAutocomplete';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
+import OnSiteContactFields, { onSiteContactPayload, optionalOnSiteField, savedServiceContactsOf } from './OnSiteContactFields';
 import useModalFocus from '../../hooks/useModalFocus';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import SlotConflictNotice from './SlotConflictNotice';
@@ -1061,7 +1062,7 @@ export function appointmentGroupRequestBody({
   techMode, techId,
   groupSubtotal, groupDuration, linkedEstimate,
   propertyPickerActive, selectedPropertyId,
-  customerNotes, internalNotes,
+  customerNotes, internalNotes, onSiteContact,
   // The appointment-level discount slot (a catalog preset, custom amount
   // already resolved); absent → no slot. Scoped to a single service key
   // only through the discount's OWN catalog service_key_filter /
@@ -1129,8 +1130,7 @@ export function appointmentGroupRequestBody({
     // Only sent when the picker is live — otherwise the server's
     // sole-property anchor decides, exactly as before this picker.
     propertyId: propertyPickerActive && selectedPropertyId ? selectedPropertyId : undefined,
-    notes: customerNotes || undefined,
-    internalNotes: internalNotes || undefined,
+    notes: customerNotes || undefined, internalNotes: internalNotes || undefined, ...optionalOnSiteField(onSiteContact),
     urgency: 'routine',
     createInvoice: true,
   };
@@ -2654,8 +2654,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Notes & Confirm state
   const [customerNotes, setCustomerNotes] = useState('');
-  // defaultInternalNotes: Dispatch "Book it" on a held visit prefills the call marker here.
-  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || '');
+  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || ''); const [onSiteContact, setOnSiteContact] = useState({ name: '', phone: '', role: '' });
   const [sendSms, setSendSms] = useState(true);
   // Secure-card / Auto Pay setup text — OFF by default (owner call): the
   // office opts in per booking; server-side policy (payer exemption,
@@ -3638,7 +3637,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   const selectCustomer = (c) => {
     if (submittingRef.current || partialCommitLocked) return false;
-    setSelectedCustomer(c);
+    setSelectedCustomer(c); setOnSiteContact({ name: '', phone: '', role: '' });
     const label = c.profileLabel && c.profileLabel !== 'Primary' ? ` - ${c.profileLabel}` : '';
     setCustomerSearch(`${c.firstName} ${c.lastName}${label}`);
     setCustomerResults([]);
@@ -3647,7 +3646,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   const clearSelectedCustomer = () => {
     if (submittingRef.current || partialCommitLocked) return false;
-    setSelectedCustomer(null);
+    setSelectedCustomer(null); setOnSiteContact({ name: '', phone: '', role: '' });
     setCustomerSearch('');
     return true;
   };
@@ -4768,7 +4767,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // messages and the card choice.
   const saveForm = {
     services, selectedPropertyId, wdoQuoteKey, linkedEstimate, apptDate, windowStart, techMode, techId, customerAskedTime,
-    customerNotes, internalNotes, customerWords, usedSuggestion, separateProgramReason, recurringCount, skipWeekends, weekendShift,
+    customerNotes, internalNotes, onSiteContact, customerWords, usedSuggestion, separateProgramReason, recurringCount, skipWeekends, weekendShift,
     appointmentDiscount, collectPrepay, billAsAnnualPrepay, billAsManualPrepay, prepayMethod, prepayNote, manualPrepay,
     sendCardLink, cardHere, sendSms,
   };
@@ -4977,8 +4976,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               linkedEstimate,
               propertyPickerActive,
               selectedPropertyId,
-              customerNotes,
-              internalNotes,
+              customerNotes, internalNotes, onSiteContact: onSiteContactPayload(onSiteContact),
               appointmentDiscount: carriesAppointmentDiscount ? appointmentDiscount : undefined,
               callBookingReviewedIds: callBookingOverrides.get(key),
               wdoExpectedPrice: wdoExpectedPriceFor(group.lines),
@@ -7616,6 +7614,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             <label htmlFor="new-appt-internal-notes" style={{ ...labelStyle, color: D.amber }}>Internal Notes (Admin only)</label>
             <textarea id="new-appt-internal-notes" value={internalNotes} onChange={e => setInternalNotes(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
           </div>
+          <OnSiteContactFields hidden={newCallerBookMode} value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(selectedCustomer)} disabled={saving} idPrefix="new-appt-onsite" />
           {/* Book sends nothing to the caller: the confirmation goes out once the customer is linked. */}
           {!newCallerBookMode && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 14 }}>

@@ -35,12 +35,20 @@ import { NUMBER_LABEL_MAP } from "../../../constants/phoneNumbers";
 
 const NOOP = () => {};
 
-function resolveSmsIdentity(customer, useAdminComms) {
-  const customerId = customer?.id ? String(customer.id).trim() : "";
+function normalizeThreadRows(data, onSiteVisitId) {
+  const rawRows = [...(data?.comms || (data?.messages || []).map((m) => ({ ...m, channel: "sms", deliveryStatus: m.status })))];
+  return (onSiteVisitId ? rawRows.filter((m) => !m.customerId && !m.linkedCustomerId) : rawRows)
+    .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+}
+
+function resolveSmsIdentity(customer, useAdminComms, onSiteVisitId) {
+  const customerId = !onSiteVisitId && customer?.id ? String(customer.id).trim() : "";
   const phone = customer?.phone || "";
   const phoneDigits = phone.replace(/\D/g, "");
   const phoneIdentity = phoneDigits.length === 10 && !phone.trim().startsWith("+") ? `1${phoneDigits}` : phoneDigits;
-  const identity = customerId || (useAdminComms && phone ? `phone:${phoneIdentity}` : null);
+  const identity = onSiteVisitId
+    ? (useAdminComms && phone ? `onsite:${onSiteVisitId}:${phoneIdentity}` : null)
+    : (customerId || (useAdminComms && phone ? `phone:${phoneIdentity}` : null));
   return { customerId, phone, identity };
 }
 
@@ -281,8 +289,17 @@ function buildHeaderSubtitle(subtitle, fromNumber) {
   return `Sending from ${NUMBER_LABEL_MAP[fromNumber] || fromNumber}`;
 }
 
-function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk }) {
+function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk, onSiteVisitId }) {
   if (leadId) return { message: body, to };
+  if (onSiteVisitId) {
+    return {
+      to,
+      body,
+      onSiteVisitId,
+      ...(fromNumber ? { fromNumber } : {}),
+      messageType: "manual",
+    };
+  }
   return {
     to,
     body,
@@ -466,14 +483,13 @@ export default function CustomerSmsPanel({
   isAdmin = true,
   subtitle = "",
   fromNumber,
-  quickReplies = null,
-  link,
+  quickReplies = null, onSiteVisitId, link,
 }) {
   const isMobile = useIsMobile();
   const useAdminComms = isAdmin === true;
   const notifySending = onSendingChange || NOOP;
   const layoutConfig = panelLayoutConfig(isMobile, layout);
-  const { customerId, phone, identity } = resolveSmsIdentity(customer, useAdminComms);
+  const { customerId, phone, identity } = resolveSmsIdentity(customer, useAdminComms, onSiteVisitId);
   useLockBodyScroll(open && Boolean(identity) && layoutConfig.isMobileSheet);
   const name = `${customer?.firstName || ""} ${customer?.lastName || ""}`.trim() || "Customer";
 
@@ -619,7 +635,7 @@ export default function CustomerSmsPanel({
     try {
       const data = await adminFetch(resolveThreadUrl({ customerId, phone, isAdmin: useAdminComms }));
       if (seq !== seqRef.current || customerRef.current !== forCustomerId) return;
-      const rows = [...(data?.comms || (data?.messages || []).map((m) => ({ ...m, channel: "sms", deliveryStatus: m.status })))].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      const rows = normalizeThreadRows(data, onSiteVisitId);
       const wasNearBottom = isNearBottom();
       const fresh = rows.filter((m) => m.id && !knownIdsRef.current.has(m.id));
       const hadAny = knownIdsRef.current.size > 0;
@@ -642,7 +658,7 @@ export default function CustomerSmsPanel({
     } finally {
       if (seq === seqRef.current && customerRef.current === forCustomerId) setLoading(false);
     }
-  }, [identity, customerId, phone, useAdminComms, markRead, name]);
+  }, [identity, customerId, phone, useAdminComms, markRead, name, onSiteVisitId]);
 
   // Load on open; refresh on the bell's bounded cadence while open and
   // visible; refresh again when the tab regains focus. All listeners go
@@ -699,7 +715,7 @@ export default function CustomerSmsPanel({
     try {
       const result = await adminFetch(leadId ? `/admin/leads/${leadId}/send-sms` : "/admin/communications/sms", {
         method: "POST",
-        body: JSON.stringify(buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk })),
+        body: JSON.stringify(buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk, onSiteVisitId })),
       });
       if (!isAcceptedSms(result)) {
         throw new Error(result?.reason || result?.error || "Text was not handed to the provider. Your draft is retained.");

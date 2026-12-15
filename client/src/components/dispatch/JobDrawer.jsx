@@ -51,6 +51,7 @@ import {
 import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { TECH_ABSENCE_EVENT } from '../../hooks/useDispatchBoard';
 import VisualNotesReviewSection from './VisualNotesReviewSection';
+import { JobOnSiteContactSection } from '../schedule/OnSiteContactRow';
 // Pure display helpers shared with the tech Visit Brief (style-free by
 // design) — the drawer renders the same estimate-source lines and brief
 // facts in V2 zinc.
@@ -638,7 +639,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 </a>
               ) : null}
             </Field>
-            <Field label="Notes (customer-facing)">{job.notes}</Field>
+            <JobOnSiteContactSection job={job} /><Field label="Notes (customer-facing)">{job.notes}</Field>
             <Field label="Internal Notes">{job.internal_notes}</Field>
             <VisitExtras extras={visitExtras} />
             {visualServiceNotesEnabled && (

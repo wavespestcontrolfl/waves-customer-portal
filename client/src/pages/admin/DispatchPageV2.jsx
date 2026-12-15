@@ -42,6 +42,7 @@ import {
   Suspense,
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
+import { buildOnSiteMessageTarget } from "../../components/schedule/OnSiteContactRow";
 import { createPortal } from "react-dom";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import {
@@ -414,15 +415,16 @@ export { buildScheduleMessageTarget };
 
 function ScheduleMessageSheet({ target, isAdmin, onClose }) {
   const quickReplies = useMemo(
-    () => (target ? buildScheduleQuickReplies(target.greetingFirstName) : null),
+    () => (target && !target.onSiteVisitId ? buildScheduleQuickReplies(target.greetingFirstName) : null),
     [target],
   );
   if (!target) return null;
   return (
     <CustomerSmsPanel
-      key={target.customer.id || target.customer.phone}
+      key={target.onSiteVisitId ? `onsite:${target.onSiteVisitId}:${target.customer.phone}` : (target.customer.id || target.customer.phone)}
       customer={target.customer}
       subtitle={target.subtitle}
+      onSiteVisitId={target.onSiteVisitId || null}
       quickReplies={quickReplies}
       link={target.link}
       layout="sheet"
@@ -572,6 +574,7 @@ export default function DispatchPageV2({
     },
     [isAdminRole],
   );
+  const openOnSiteMessages = useCallback((svc, contact) => { const next = buildOnSiteMessageTarget(isAdminRole, svc, contact); if (next) setMessageTarget(next); }, [isAdminRole]);
   const closeCustomerMessages = useCallback(() => setMessageTarget(null), []);
   const scheduleTabs = SCHEDULE_TABS.filter((t) => !t.adminOnly || isAdminRole);
   const [closingVisitId, setClosingVisitId] = useState(null);
@@ -2778,10 +2781,8 @@ export default function DispatchPageV2({
           adminActions={verifiedRole === "admin"}
           openCancelPanel={cancelPanelFor === detailService}
           onClose={() => setDetailService(null)}
-          onMessage={(svc) => {
-            closeFastSheetsBehindDetails();
-            openCustomerMessages(svc);
-          }}
+          onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
+          onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
           onEdit={(svc) => {
             closeFastSheetsBehindDetails();
             setDetailService(null);
@@ -3166,9 +3167,7 @@ export default function DispatchPageV2({
         />
       )}
       {selectedScheduleService && (
-        <ScheduleCustomerSidebar
-          service={selectedScheduleService}
-          onClose={() => setSelectedScheduleService(null)}
+        <ScheduleCustomerSidebar service={selectedScheduleService} onClose={() => setSelectedScheduleService(null)} onMessageOnSite={openOnSiteMessages}
           onEdit={(svc) => {
             setSelectedScheduleService(null);
             openVisitEditor(svc);
