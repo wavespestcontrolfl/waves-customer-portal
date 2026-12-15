@@ -2442,7 +2442,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // Today's order with `paidLookups: false`, or on any failure.
   const serviceLabels = normalizeBookingServiceKeys(serviceKey).map(key => BOOKING_FUNNEL_SERVICE_LABELS[key]);
   const rainRank = startCustomerRainRank({
-    serviceIdentity, serviceLabels, lat, lng, today, rangeFrom, rangeTo, surface, noCustomerReads, allowRainHide, deferHide: true, eligibleDate, skip: paidLookups === false, db,
+    serviceIdentity, serviceLabels, excludeServiceIds, lat, lng, today, rangeFrom, rangeTo, surface, noCustomerReads, allowRainHide, deferHide: true, eligibleDate, skip: paidLookups === false, db,
   });
 
   const candidateExpectedMinutes = await bookingExpectedMinutes(
@@ -2891,7 +2891,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     ...rankProfileFields,
   };
   detachVoiceRouteCheck(routeCheck, stampedCandidates);
-  return applySignedOfferPolicy(response, { mintSignedOffers, surface });
+  return rainRank.attachDeferred(applySignedOfferPolicy(response, { mintSignedOffers, surface }));
 }
 
 // The /book funnel's default offer window — anchored to ET calendar days so it

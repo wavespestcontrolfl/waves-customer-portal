@@ -409,16 +409,38 @@ describe('customer-rain-rank helpers', () => {
     expect(pestHourlyFn).toHaveBeenCalledWith(27.3364, -82.5307, true, { nwsOnly: true });
     expect(pestAfterMr.find((c) => c.date === '2026-12-15').rain_tier).toBe(2);
 
-    // Reschedule customer browse with moveLimit omits surface (route-check off) yet still hides observed-wet lawn slots when a dry date survives within the deadline.
-    const limitedLawn = startCustomerRainRank({
-      serviceIdentity: { catalogServiceKey: 'lawn_care_6week', serviceType: 'Lawn Care' },
+    // Reschedule pest visit carrying a stored lawn add-on gets 24h lawn rule + observed-rain hiding.
+    const { applyDeferredObservedWetHide } = require('../services/scheduling/customer-rain-rank');
+    const mixedVisit = startCustomerRainRank({
+      serviceIdentity: { catalogServiceKey: 'pest_control', serviceType: 'General Pest Control', scheduledServiceId: 'svc-mixed-1' },
       lat: 27.3364, lng: -82.5307, today: now, rangeFrom: '2026-12-15', rangeTo: '2026-12-28',
-      surface: undefined, noCustomerReads: false, allowRainHide: true, deferHide: true,
-      eligibleDate: (d, list) => !list.some((x) => x.date <= '2026-12-16') || d <= '2026-12-16',
-      deps: baseDeps,
+      surface: undefined, noCustomerReads: false, deferHide: true,
+      deps: {
+        ...baseDeps,
+        storedVisitServices: async () => ({
+          own: [
+            { name: 'General Pest Control', key: 'pest_control' },
+            { name: 'Lawn Insect Spot Treatment', key: 'area_addon_lawn_insect_spot' },
+          ],
+          siblings: [],
+        }),
+      },
     });
-    const limitedKept = await limitedLawn.applyMakeRoom(await limitedLawn.stamp(candidates()));
-    expect(limitedKept.map((c) => c.date)).toEqual(['2026-12-16']);
+    const unfilteredMixed = await mixedVisit.applyMakeRoom(await mixedVisit.stamp(candidates()));
+    expect(unfilteredMixed.map((c) => c.date)).toEqual(['2026-12-15', '2026-12-16']);
+    // Deferred post-move-limit hide removes observed-wet Dec 15 while keeping dry Dec 16, and never empties when all wet.
+    const rawAvail = mixedVisit.attachDeferred({
+      days: [
+        { date: '2026-12-15', slots: [{ start_time: '09:00', end_time: '10:00', is_best_fit: true }] },
+        { date: '2026-12-16', slots: [{ start_time: '09:00', end_time: '10:00', is_best_fit: true }] },
+      ],
+      slots: [{ date: '2026-12-15', start_time: '09:00', end_time: '10:00' }],
+    });
+    const postLimit = applyDeferredObservedWetHide(rawAvail, rawAvail);
+    expect(postLimit.days.map((d) => d.date)).toEqual(['2026-12-16']);
+    expect(postLimit.slots.map((s) => s.date)).toEqual(['2026-12-16']);
+    const allWetOnly = { days: [rawAvail.days[0]], slots: rawAvail.slots };
+    expect(applyDeferredObservedWetHide(allWetOnly, rawAvail).days.map((d) => d.date)).toEqual(['2026-12-15']);
 
     // Pest booking is untouched by observed lawn rain.
     const multiPest = startCustomerRainRank({
