@@ -17,6 +17,9 @@ const { worstPropertyCount } = require('../utils/property-counts');
 const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { isReclaimedService } = require('./lawn-reclaimed-water');
+const { sodHolds } = require('./lawn-sod-holds');
+const { scheduleUnconfirmedAfterMove } = require('./irrigation-schedule-confirmation');
+const { liveRateTable } = require('./irrigation-rates');
 const approvalEngine = require('./waveguard-approval-engine');
 
 const GROUP11_WINDOW_DAYS = 120;
@@ -227,8 +230,22 @@ async function loadCelsiusCapAlert(knex, svc, { propertyId, visitDay }) {
   }
 }
 
-function buildWateringAlert(prefs) {
+function sodStillEstablishing(prefs, visitDay) {
+  if (!prefs?.sod_laid_on || !String(prefs.sod_laid_on).trim()) return false;
+  const holds = sodHolds({
+    sodLaidOn: prefs.sod_laid_on,
+    sodCovers: prefs.sod_covers,
+    sodArea: prefs.sod_area,
+    sodRootedOn: prefs.sod_rooted_on,
+    visitDate: visitDay,
+  });
+  return !holds || holds.weedKiller.held !== false;
+}
+
+function buildWateringAlert(prefs, visitDay) {
   if (!prefs || prefs.irrigation_system === false) return null;
+  if (sodStillEstablishing(prefs, visitDay)) return null;
+  if (scheduleUnconfirmedAfterMove(prefs, liveRateTable())) return null;
   const days = parseWateringDays(prefs.watering_days);
   if (days.length < OVERWATERING_MIN_DAYS) return null;
   return {
@@ -404,7 +421,7 @@ async function lawnPreSprayBriefForVisit(svc, opts) {
       ...fungicideAlerts,
       celsiusAlert,
       ...blindSpotAlerts,
-      buildWateringAlert(prefs),
+      buildWateringAlert(prefs, visitDay),
       reclaimedAlert,
       ...baseMix.holdAlerts,
     ].filter(Boolean);

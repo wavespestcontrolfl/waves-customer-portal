@@ -236,6 +236,35 @@ describe('lawnPreSprayBriefForVisit end-to-end checks', () => {
     expect(await lawnPreSprayBriefForVisit(LAWN_SVC, { knex, prefs: { irrigation_system: false, watering_days: ['Mon', 'Wed', 'Fri'] } })).toBeNull();
   });
 
+  test('suppresses watering-reduction advice while new or partial sod is still establishing, and resumes once rooted', async () => {
+    const knex = makeFakeKnex();
+    const establishingWhole = {
+      watering_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+      irrigation_system: true,
+      sod_laid_on: '2026-11-25',
+      sod_covers: 'whole',
+      sod_rooted_on: null,
+    };
+    expect(await lawnPreSprayBriefForVisit(LAWN_SVC, { knex, prefs: establishingWhole })).toBeNull();
+
+    const establishingPartial = {
+      ...establishingWhole,
+      sod_laid_on: '2026-10-01',
+      sod_covers: 'part',
+      sod_area: 'Front right edge',
+      sod_rooted_on: null,
+    };
+    expect(await lawnPreSprayBriefForVisit(LAWN_SVC, { knex, prefs: establishingPartial })).toBeNull();
+
+    const rooted = {
+      ...establishingWhole,
+      sod_laid_on: '2026-10-01',
+      sod_rooted_on: '2026-11-15',
+    };
+    const brief = await lawnPreSprayBriefForVisit(LAWN_SVC, { knex, prefs: rooted });
+    expect(brief?.alerts.map((a) => a.code)).toEqual(['overwatering']);
+  });
+
   test('fail-soft on full database outage returns null without throwing', async () => {
     const knex = makeFakeKnex({
       throws: {
