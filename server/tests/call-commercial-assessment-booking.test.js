@@ -1440,6 +1440,7 @@ describe('codex #6046 round 11', () => {
       `Agent: ${DECLINED_COMMIT_TURN}`,
     ].join('\n');
 
+    const DECLINED_OFFER_QUOTE = 'Our two-visit cockroach treatment is $350.';
     function declinedExtraction(servicePatch = {}, extraPatch = {}) {
       const base = extraction({
         scheduling: {
@@ -1461,8 +1462,8 @@ describe('codex #6046 round 11', () => {
           price_is_final: null,
           quote_requested: true,
           quote_promised: false,
-          price: { amount_usd: 350, accepted: false, caller_response: 'declined', unit: 'one_time' },
-          prices: [{ amount_usd: 350, accepted: false, caller_response: 'declined', unit: 'one_time' }],
+          price: { amount_usd: 350, accepted: false, caller_response: 'declined', stated_by: 'agent', evidence_quote: DECLINED_OFFER_QUOTE, unit: 'one_time' },
+          prices: [{ amount_usd: 350, accepted: false, caller_response: 'declined', stated_by: 'agent', evidence_quote: DECLINED_OFFER_QUOTE, unit: 'one_time' }],
           ...servicePatch,
         },
       });
@@ -1503,9 +1504,10 @@ describe('codex #6046 round 11', () => {
 
       // Legitimate ungrouped ($1350) and grouped ($1,350) four-digit declines both pass.
       for (const rawAmt of ['$1350', '$1,350']) {
+        const offerQuote = `Our two-visit cockroach treatment is ${rawAmt}.`;
         const bigV2 = declinedExtraction({
-          price: { amount_usd: 1350, accepted: false, caller_response: 'declined', unit: 'one_time' },
-          prices: [{ amount_usd: 1350, accepted: false, caller_response: 'declined', unit: 'one_time' }],
+          price: { amount_usd: 1350, accepted: false, caller_response: 'declined', stated_by: 'agent', evidence_quote: offerQuote, unit: 'one_time' },
+          prices: [{ amount_usd: 1350, accepted: false, caller_response: 'declined', stated_by: 'agent', evidence_quote: offerQuote, unit: 'one_time' }],
         });
         const bigSynth = synthesizeExtractedFromV2(bigV2, { flatView });
         const bigTranscript = DECLINED_TRANSCRIPT.replace(/\$350/g, rawAmt);
@@ -1546,11 +1548,13 @@ describe('codex #6046 round 11', () => {
         ],
       }), deniedFreeOffer, [baseSynth])).toBe(false);
 
-      // Conditional free offer ("free assessment only if you sign up" / "with a signed contract") and "no-obligation assessment" MUST fail closed.
+      // Conditional/negated free offers ("A free assessment isn't available", "free if we do the work", "with a signed contract", "no-obligation") MUST fail closed.
       for (const badProposal of [
         'It is a free assessment only if you sign up — how does Thursday at two in the afternoon sound?',
         'We can do a free assessment with a signed contract — how does Thursday at two in the afternoon sound?',
         'We can do a no-obligation assessment — how does Thursday at two in the afternoon sound?',
+        "A free assessment isn't available — how does Thursday at two in the afternoon sound?",
+        'The assessment is free if we do the work — how does Thursday at two in the afternoon sound?',
       ]) {
         const badTranscript = DECLINED_TRANSCRIPT.replace(DECLINED_PROPOSAL, badProposal);
         expect(declinedQuoteFreeAssessment(declinedExtraction({}, {
@@ -1562,18 +1566,41 @@ describe('codex #6046 round 11', () => {
         }), badTranscript, [baseSynth])).toBe(false);
       }
 
-      // Unrelated "No gate code" MUST NOT qualify as a price decline, and later caller price acceptance MUST fail closed.
-      const unrelatedNo = DECLINED_TRANSCRIPT.replace(
-        'Caller: No, $350 is too much right now. Can someone just take a look first?',
+      // Unrelated "No gate code", negated objection ("$350 is not too much"), cross-sentence question ("No gate code. Was that $350?"), and later acceptance MUST fail closed.
+      for (const badDeclineLine of [
         'Caller: No gate code, just pull up front.',
+        'Caller: $350 is not too much.',
+        'Caller: No gate code. Was that $350?',
+      ]) {
+        const badDeclineTranscript = DECLINED_TRANSCRIPT.replace(
+          'Caller: No, $350 is too much right now. Can someone just take a look first?',
+          badDeclineLine,
+        );
+        expect(declinedQuoteFreeAssessment(baseV2, badDeclineTranscript, [baseSynth])).toBe(false);
+      }
+
+      for (const lateAcceptLine of [
+        "Caller: Actually, I'll take it for $350.",
+        'Caller: Actually, $350 works for me.',
+        'Caller: Actually, go ahead with the treatment.',
+      ]) {
+        expect(declinedQuoteFreeAssessment(baseV2, `${DECLINED_TRANSCRIPT}\n${lateAcceptLine}`, [baseSynth])).toBe(false);
+      }
+
+      // Competitor question or caller-stated price MUST NOT qualify as a staff Waves offer.
+      const competitorQuestion = DECLINED_TRANSCRIPT.replace(
+        'Agent: Our two-visit cockroach treatment is $350.',
+        'Agent: Did someone else offer you $350?',
       );
-      expect(declinedQuoteFreeAssessment(baseV2, unrelatedNo, [baseSynth])).toBe(false);
+      expect(declinedQuoteFreeAssessment(declinedExtraction({
+        price: { amount_usd: 350, accepted: false, caller_response: 'declined', stated_by: 'agent', evidence_quote: 'Did someone else offer you $350?', unit: 'one_time' },
+        prices: [{ amount_usd: 350, accepted: false, caller_response: 'declined', stated_by: 'agent', evidence_quote: 'Did someone else offer you $350?', unit: 'one_time' }],
+      }), competitorQuestion, [baseSynth])).toBe(false);
 
-      const laterAcceptance = `${DECLINED_TRANSCRIPT}\nCaller: Actually, I'll take it for $350.`;
-      expect(declinedQuoteFreeAssessment(baseV2, laterAcceptance, [baseSynth])).toBe(false);
-
-      const laterTreatmentAcceptance = `${DECLINED_TRANSCRIPT}\nCaller: Actually, go ahead with the treatment.`;
-      expect(declinedQuoteFreeAssessment(baseV2, laterTreatmentAcceptance, [baseSynth])).toBe(false);
+      expect(declinedQuoteFreeAssessment(declinedExtraction({
+        price: { amount_usd: 350, accepted: false, caller_response: 'declined', stated_by: 'caller', evidence_quote: DECLINED_OFFER_QUOTE, unit: 'one_time' },
+        prices: [{ amount_usd: 350, accepted: false, caller_response: 'declined', stated_by: 'caller', evidence_quote: DECLINED_OFFER_QUOTE, unit: 'one_time' }],
+      }), DECLINED_TRANSCRIPT, [baseSynth])).toBe(false);
 
       // Additional bare staff fee before decline ("$350, plus 75 for an inspection") MUST fail closed.
       const plus75Fee = DECLINED_TRANSCRIPT.replace(

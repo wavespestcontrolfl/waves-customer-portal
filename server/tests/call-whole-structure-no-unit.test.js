@@ -856,6 +856,22 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     });
     expect(slab.status).toBe('validated_accept');
     expect(slab.wholeStructureUnitWaived.service).toBe('termite_slab_pretreat');
+
+    // Residential street names containing "Bay" (e.g. "100 Bay Rd") MUST still waive cleanly.
+    const bayStreet = wholeStructureUnitWaiverForCall({
+      addressValidation: AV_UNIT_MISSING,
+      extracted: baseExtracted,
+      preAdoptionExtracted: { ...baseExtracted },
+      services: CATALOG,
+      transcription: 'Caller: We need a WDO inspection at 100 Bay Rd.',
+      v2Extraction: baseV2({
+        property: {
+          property_type: 'multi_family',
+          service_address: { raw_text: '100 Bay Rd, Parrish FL 34219', street_line_1: '100 Bay Rd' },
+        },
+      }),
+    });
+    expect(bayStreet.status).toBe('validated_accept');
   });
 
   test('V1-retired waiver fails closed on commercial, condo/apartment raw_text, unknown property, assessment, coarse, multi-service, or ambiguous V2', () => {
