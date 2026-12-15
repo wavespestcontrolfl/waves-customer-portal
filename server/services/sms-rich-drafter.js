@@ -13,6 +13,7 @@ const { hasBannedCustomerCopy } = require('./sms-shadow-drafter');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const paymentContract = require('./payment-status-contract');
 const labelFactsLib = require('./sms-label-facts');
+const { validateGroundedSmsDraft } = require('./sms-grounded-facts-guard');
 const { renderCanonicalOnetimeEstimateSentence } = require('./sms-rich-context');
 const { buildSuggestedActions, resolveTargetEstimate, hasBillingDisputeEvidence } = require('./sms-rich-actions');
 
@@ -119,6 +120,21 @@ function validateRichSmsDraft(rawDraft, ctx = {}, opts = {}) {
   if (hasForeignPhone(text, ctx.activeLine?.number || '')) violations.push('foreign_phone');
   if (hasUngroundedMoneyOrBilling(text, ctx, opts.mismatchWarning || null, opts.targetEstimate || null)) violations.push('ungrounded_dollar_amount');
   if (hasComplianceCopyViolation(text, ctx)) violations.push('banned_compliance_copy');
+  const groundedFacts = [
+    ctx.factsBlock,
+    ctx.labelFactsText,
+    ...((ctx.paymentSentences || []).map((s) => (typeof s === 'string' ? s : s && s.text))),
+  ].filter(Boolean).join('\n');
+  const grounded = validateGroundedSmsDraft({
+    reply: text,
+    factsBlock: groundedFacts,
+    inboundMessage: resolveFullInboundForGuards(ctx).join('\n'),
+    allowTeammateLinkHandoff: false,
+    checkDollars: false,
+  });
+  for (const code of grounded.codes) {
+    if (!violations.includes(code)) violations.push(code);
+  }
   return { ok: violations.length === 0, text, violations, seg };
 }
 
@@ -135,7 +151,7 @@ function detectEstimateServiceMismatch(extractedServices, estimates, inboundText
   return `Customer asked about ${askedText}. Quote ${label} covers ${hasText} only — review before sending.`;
 }
 
-function buildSystemPrompt() {
+function buildSystemPrompt({ leadAutoDraft = false } = {}) {
   return [
     'You draft SMS replies for Waves, a family-owned pest control and lawn care company in Southwest Florida.',
     'Voice: warm, plain, helpful, neighborly — like a knowledgeable team member texting from a phone.',
@@ -144,8 +160,9 @@ function buildSystemPrompt() {
     '- Never add a signature ("- Adam", "Best, Waves") or boilerplate footer.',
     '- Zero emojis. Zero em dashes. Use plain straight keyboard punctuation (\' " -).',
     '- Formatting: use 1-2 short paragraphs for quick existing-customer answers, or 2-4 clean short paragraphs separated by a blank line for new leads and multi-part questions. Stay under 850 characters.',
-    '- Ground EVERY account fact in the FACTS block. Never invent prices, dates, appointment windows, or promises.',
+    '- Ground EVERY account fact in the FACTS block. Never invent prices, dates, street addresses, wait timeframes, appointment windows, or unowned teammate promises.',
     '- NEVER quote prices from a DRAFT estimate. To state any dollar amount or payment status, copy a sentence word for word from BILLING or from an estimate verbatim quote line.',
+    ...(leadAutoDraft ? ['- AUTOMATIC NEW-LEAD DRAFT RULE: include ZERO dollar amounts ($), ZERO phone numbers, and stay under 600 characters. Staff will attach quotes or booking links using action chips before sending.'] : []),
     '- NEVER include any URL, website domain, or phone number in the draft.',
     '- Compliance: never call any treatment "safe" or "pet-safe" or "EPA-approved", and never state fixed drying/re-entry minutes or hours unless copying a LABEL FACTS sentence word for word. When asked about pets with no LABEL FACTS, only "safe once dry" with the technician confirming timing is permitted.',
     '- Spoken call-transcript addresses are unverified; never state one as confirmed fact.',
@@ -186,7 +203,8 @@ function buildSensitiveHoldResult(hold, ctx, currentInbound, targetEstimate) {
 
 function buildRichDraftDispatchPayload(deps, text) {
   const lane = deps && deps.laneId ? { laneId: deps.laneId } : { laneId: 'sms_rich_ai_draft' };
-  return { ...lane, maxTokens: 500, jsonMode: true, system: buildSystemPrompt(), text };
+  const leadAutoDraft = Boolean(deps && deps.leadAutoDraft);
+  return { ...lane, maxTokens: 500, jsonMode: true, system: buildSystemPrompt({ leadAutoDraft }), text };
 }
 
 async function draftRichSmsReply(ctx, deps) {

@@ -5465,8 +5465,14 @@ function validateNoFollowupPromise({ reply }) {
 }
 // Every deterministic check on what a draft's TEXT promises: the B1 ones (claimed sends, office actions, name greeting) and the
 // no-follow-up rule. One call, so the draft loop and the single-pass path judge the same set.
-function validateReplyPromises({ reply, context = null }) {
-  const checks = [validateB1Promises({ reply, context }), validateNoFollowupPromise({ reply })];
+function validateReplyPromises({ reply, context = null, factsBlock = '', inboundMessage = '', intendedActions = null, parsed = null }) {
+  const checks = [
+    validateB1Promises({ reply, context }),
+    validateNoFollowupPromise({ reply }),
+    require('./sms-grounded-facts-guard').validateGroundedSmsDraft({
+      reply, factsBlock, inboundMessage, allowTeammateLinkHandoff: true, intendedActions: intendedActions ?? parsed?.intended_actions ?? null, checkFacts: true,
+    }),
+  ];
   return { ok: checks.every((c) => c.ok), violations: checks.flatMap((c) => c.violations) };
 }
 // Marks a draft whose section showed time-sensitive VISIT STATUS (a delay, a
@@ -6650,7 +6656,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
       singlePassCheck.ok = false;
       singlePassCheck.violations.push(...singlePassOpenLoop.violations);
     }
-    const singlePassB1 = validateReplyPromises({ reply: parsed?.reply, context });
+    const singlePassB1 = validateReplyPromises({ reply: parsed?.reply, context, factsBlock, inboundMessage, parsed });
     if (!singlePassB1.ok) {
       singlePassCheck.ok = false;
       singlePassCheck.violations.push(...singlePassB1.violations);
@@ -6698,7 +6704,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     // Payment status (owner ruling 2026-10-01): only a word-for-word copy of a rendered "Payment status sentences" line may state one.
     const openLoopCheck = validateOpenLoopAnswer({ reply: parsed.reply, factsBlock, intendedActions: parsed.intended_actions, offeredTimes: parsed.offered_times });
     const paymentStatusCheck = draftPaymentStatusCheck({ realAnswersApplied, parsed, factsBlock, inboundMessage, context });
-    const b1Check = validateReplyPromises({ reply: parsed.reply, context });
+    const b1Check = validateReplyPromises({ reply: parsed.reply, context, factsBlock, inboundMessage, intendedActions: parsed.intended_actions });
     for (const check of [reserviceCheck, complianceCheck, liveEtaCheck, openLoopCheck, paymentStatusCheck, b1Check]) {
       if (!check.ok) {
         timesCheck.ok = false;
