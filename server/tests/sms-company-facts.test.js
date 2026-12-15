@@ -90,8 +90,8 @@ describe('gate on', () => {
 
   test('prompt version is bumped, distinguishable, and fits the column', () => {
     // '_cf' = COMPANY FACTS, '_cfl' = + LABEL FACTS (PR #5416), '_cflv' = + VISIT STATUS & OPEN LOOPS (PR #5499), 'cflvp' = + PAYMENT FACTS (PR #5331), numeric token 5 = FREE RE-SERVICE (PR #5336) + a fresh identity above PR #5334's 3 (LIVE ETA) and #5416's 3_cfl (4 was the pre-contract claim checker, never merged); '7_m' (#5610) = the compact scheme: number 6 + one cumulative key 'm' (+ MISSED VISIT).
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers101n');
-    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers101n+e');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers105n');
+    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers105n+e');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers_cf');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers2');
@@ -112,7 +112,7 @@ describe('service knowledge (owner-approved 2026-10-03)', () => {
       'Arrival windows are two hours and start on the hour.',
       'WaveGuard tiers (Bronze, Silver, Gold, Platinum) depend on how many qualifying recurring services a customer has.',
     ]) expect(section).toContain(`\n- ${line}\n`);
-    expect(COMPANY_FACTS).toHaveLength(37);
+    expect(COMPANY_FACTS).toHaveLength(38);
   });
   test('aftercare lines (owner-delegated 2026-10-09) are in the section, word for word, and promise no visit', () => {
     const section = renderCompanyFactsSection();
@@ -294,6 +294,50 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
       expect(validateNoFollowupPromise({ reply: line }).ok).toBe(true);
       expect(validateB1Promises({ reply: line, context }).ok).toBe(true);
       expect(validateGroundedSmsDraft({ reply: line, factsBlock: factsPlan, inboundMessage: 'Do you offer free estimates?' }).ok).toBe(true);
+    } finally {
+      if (prevReal === undefined) delete process.env[GATE]; else process.env[GATE] = prevReal;
+      if (prevB1 === undefined) delete process.env.GATE_SMS_PROMPT_B1; else process.env.GATE_SMS_PROMPT_B1 = prevB1;
+    }
+  });
+  test('the ACH manual-entry line covers manual bank entry + verification and passes all 7 guards (owner 2026-12-15)', () => {
+    const { checkFactText } = require('../services/company-facts-bank');
+    const paymentStatus = require('../services/payment-status-contract');
+    const { isReserviceOfferPromise, validateReserviceOffer, validateNoFollowupPromise, validateB1Promises } = require('../services/sms-shadow-drafter');
+    const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
+    const line = COMPANY_FACTS[37];
+    expect(line).toBe('Bank account (ACH) payments: if bank sign-in does not work on the payment page, choose Bank account, tap Enter bank details manually, enter your routing and account number, and press Pay. Stripe sends a small test deposit to that account in a few business days. Open Stripe\'s verification email to enter the SM code or amounts from your bank statement; payment starts only after that step.');
+    expect(checkFactText(line)).toEqual({ blocks: [], warnings: [] });
+    expect(hasBannedCustomerCopy(line)).toBe(false);
+    expect(hasBannedCustomerCopy(line, { rainTimeGuard: true })).toBe(false);
+    expect(isReserviceOfferPromise(line)).toBe(false);
+    const achInbound = 'Tried doing the ACH option, bank sign-in will not work and I want to enter my routing and account number manually.';
+    expect(paymentStatus.checkPaymentStatusReply({ reply: line, sentences: [], inboundText: achInbound }).ok).toBe(true);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: `Your account balance is $185.00. ${line}`,
+      sentences: ['Your account balance is $185.00.'],
+      inboundText: achInbound,
+    }).ok).toBe(true);
+    // Negative guard: receipt / status questions must NEVER treat ACH policy copies or ungrounded status claims as valid
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: 'Your ACH payment went through and your balance is paid.',
+      sentences: [],
+      inboundText: 'Did my ACH payment go through?',
+    }).ok).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({
+      reply: line,
+      sentences: [],
+      inboundText: 'Did my ACH payment go through?',
+    }).ok).toBe(false);
+    const prevReal = process.env[GATE];
+    const prevB1 = process.env.GATE_SMS_PROMPT_B1;
+    process.env[GATE] = 'true';
+    process.env.GATE_SMS_PROMPT_B1 = 'true';
+    try {
+      const factsPlan = buildFactsBlock(context, { now: NOW });
+      expect(validateReserviceOffer({ reply: line, factsBlock: factsPlan, inboundMessage: achInbound }).ok).toBe(true);
+      expect(validateNoFollowupPromise({ reply: line }).ok).toBe(true);
+      expect(validateB1Promises({ reply: line, context }).ok).toBe(true);
+      expect(validateGroundedSmsDraft({ reply: line, factsBlock: factsPlan, inboundMessage: achInbound }).ok).toBe(true);
     } finally {
       if (prevReal === undefined) delete process.env[GATE]; else process.env[GATE] = prevReal;
       if (prevB1 === undefined) delete process.env.GATE_SMS_PROMPT_B1; else process.env.GATE_SMS_PROMPT_B1 = prevB1;
@@ -574,15 +618,16 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
   const facts = require('../services/sms-company-facts');
   const { LABEL_FACTS_NONE_SECTION } = require('../services/sms-label-facts');
   const { exactLabelFactsSection: labelSectionOf } = facts;
-  const observedHolidaysRender = facts.knownCompanyFactsRenders()[1]; // the 37-line render live briefly on 2026-12-15 (prompts 97n to 100n): observed-weekday line 6
-  const beforeDec15Render = facts.knownCompanyFactsRenders()[2]; // the 36-line render live 2026-11-25 to 2026-12-15 (prompts 53 to 96)
-  const beforeStaffFactsRender = facts.knownCompanyFactsRenders()[3]; // the 29-line render live 2026-11-25 (prompts 45 to 52)
-  const beforeStandingAnswersRender = facts.knownCompanyFactsRenders()[4]; // the 26-line render live 2026-11-24 to 2026-11-25 (prompts 41 to 44)
-  const holidaysRender = facts.knownCompanyFactsRenders()[5]; // the 26-line render with the pre-2026-11-24 holidays line 6 (prompts 25 to 28 and 37 to 40)
-  const holdRender = facts.knownCompanyFactsRenders()[6]; // the 26-line render of the seven-place hold (prompts 33 to 36)
-  const serviceAreaRender = facts.knownCompanyFactsRenders()[7]; // the 26-line render of the six-place hold (prompts 29 to 32)
-  const oldRender = facts.knownCompanyFactsRenders()[8]; // the 19-line render live from 2026-10-09 to 2026-10-22
-  const oldestRender = facts.knownCompanyFactsRenders()[9]; // the 16-line render of 2026-10-03
+  const beforeAchFactRender = facts.knownCompanyFactsRenders()[1]; // the 37-line render live 2026-12-15 (prompts 101n to 104n, PR #9455)
+  const observedHolidaysRender = facts.knownCompanyFactsRenders()[2]; // the 37-line render live briefly on 2026-12-15 (prompts 97n to 100n): observed-weekday line 6
+  const beforeDec15Render = facts.knownCompanyFactsRenders()[3]; // the 36-line render live 2026-11-25 to 2026-12-15 (prompts 53 to 96)
+  const beforeStaffFactsRender = facts.knownCompanyFactsRenders()[4]; // the 29-line render live 2026-11-25 (prompts 45 to 52)
+  const beforeStandingAnswersRender = facts.knownCompanyFactsRenders()[5]; // the 26-line render live 2026-11-24 to 2026-11-25 (prompts 41 to 44)
+  const holidaysRender = facts.knownCompanyFactsRenders()[6]; // the 26-line render with the pre-2026-11-24 holidays line 6 (prompts 25 to 28 and 37 to 40)
+  const holdRender = facts.knownCompanyFactsRenders()[7]; // the 26-line render of the seven-place hold (prompts 33 to 36)
+  const serviceAreaRender = facts.knownCompanyFactsRenders()[8]; // the 26-line render of the six-place hold (prompts 29 to 32)
+  const oldRender = facts.knownCompanyFactsRenders()[9]; // the 19-line render live from 2026-10-09 to 2026-10-22
+  const oldestRender = facts.knownCompanyFactsRenders()[10]; // the 16-line render of 2026-10-03
   // per-customer head long enough that the company section would not fit a raw 6,000-char prefix
   const head = `CUSTOMER: synthetic\n${Array.from({ length: 110 }, (_, n) => `SERVICE HISTORY ${n}: Quarterly Pest completed`).join('\n')}\n`;
   const tail = 'BILLING:\n- balance: none\nRECENT PHONE CALLS:\n- 2026-10-01: caller was told the tech arrives Thursday\nRECENT SMS THREAD:\n[CUSTOMER] THREAD_SENTINEL';
@@ -617,14 +662,18 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
       expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== hold.split('\n')[i])).toHaveLength(2);
       expect(hold).toContain('We work Sundays and holidays, same as any other day.');
     }
-    // the 37-line render live briefly on 2026-12-15 (#9451) differs from today's in the holidays line 6 only
+    // the 37-line render live on 2026-12-15 (#9455, prompts 101n to 104n) matches today's first 37 lines and omits line 37 (ACH manual entry)
+    expect(beforeAchFactRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(37);
+    expect(beforeAchFactRender).toContain('satellite imagery are free');
+    expect(beforeAchFactRender).not.toContain('Enter bank details manually');
+    // the 37-line render live briefly on 2026-12-15 (#9451) differs from today's first 37 lines in the holidays line 6 only
     expect(observedHolidaysRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(37);
-    expect(facts.renderCompanyFactsSection().split('\n').filter((l, i) => l !== observedHolidaysRender.split('\n')[i])).toHaveLength(1);
+    expect(facts.renderCompanyFactsSection().split('\n').slice(0, 38).filter((l, i) => l !== observedHolidaysRender.split('\n')[i])).toHaveLength(1);
     expect(observedHolidaysRender).toContain('falls on a Saturday, we are also closed the Friday before');
     // the render before the holidays change differs from today's in the holidays line 6 and service-area line 22
     expect(holidaysRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(26);
     expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== holidaysRender.split('\n')[i])).toHaveLength(2);
-    // the 36-line render live until 2026-12-15 differs in lines 6 and 22 (and omits line 36)
+    // the 36-line render live until 2026-12-15 differs in lines 6 and 22 (and omits lines 36-37)
     expect(beforeDec15Render.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(36);
     expect(beforeDec15Render).toContain('falls on a Saturday, we are also closed the Friday before');
     expect(beforeDec15Render).not.toContain('Rotonda West (33947)');
@@ -725,8 +774,8 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
       expect(payOk(REFUND, inbound)).toBe(false);
     }
   });
-  test('only the paying and refund lines are exempt: another fact copied into a payment reply is still judged', () => {
-    expect(require('../services/sms-company-facts').moneyPolicyFacts()).toHaveLength(2);
+  test('only the paying, ACH manual-entry, and refund lines are exempt: another fact copied into a payment reply is still judged', () => {
+    expect(require('../services/sms-company-facts').moneyPolicyFacts()).toHaveLength(3);
     const inbound = 'Did my payment go through?';
     for (const fact of ['The office can check on a late report.', 'Termite plans and commercial accounts follow their signed agreement.']) {
       expect(paymentStatus.autoSendScopeBlock({ reply: fact, inboundText: inbound, snapshot: null })).toBe('payment_status_not_auto_sendable');
@@ -792,7 +841,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
       // a staff-edited body goes out
       expect(retiredCompanyFactBlock({ decision: row, outgoingBody: `${body} Please confirm.` })).toBeNull();
     }
-    for (const v of ['101n', '102n', '103n', '104n', '101n+e', '102n+c', '104n+bcelmvA']) {
+    for (const v of ['101n', '102n', '103n', '104n', '105n', '106n', '107n', '108n', '101n+e', '105n+e', '106n+c', '108n+bcelmvA']) {
       expect(retiredCompanyFactBlock({ decision: { prompt_version: `house_voice_v12_real_answers${v}`, suggested_message: body }, outgoingBody: body })).toBeNull();
     }
     // older than the answer book is still refused
@@ -813,7 +862,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
     expect(retiredCompanyFactBlock({ decision, outgoingBody: RETIRED_COMPANY_FACT_LINES[10] })).toMatch(/company fact retired/);
   });
   test('a draft from the current prompts, or not a real-answers draft, is never refused by it', () => {
-    for (const prompt_version of ['house_voice_v12_real_answers101n', 'house_voice_v12_real_answers102n+c', 'house_voice_v12_real_answers104n+ev', 'house_voice_v11', null]) {
+    for (const prompt_version of ['house_voice_v12_real_answers101n', 'house_voice_v12_real_answers105n', 'house_voice_v12_real_answers106n+c', 'house_voice_v12_real_answers108n+ev', 'house_voice_v11', null]) {
       for (const body of [COMPANY_FACTS[10], 'We don’t take cash during your visit; please pay cash through the office.', COMPANY_FACTS[0]]) {
         expect(retiredCompanyFactBlock({ decision: { prompt_version }, outgoingBody: body })).toBeNull();
       }
@@ -864,9 +913,10 @@ describe('rebaseCompanyFactsToCurrent (sealed-eval freezer)', () => {
     const block = (render, thread = '') => `UPCOMING SERVICES:\n- none\n${render}BILLING:\n- Payment options: card\nRECENT SMS THREAD:\n${thread}`;
     const [today, ...earlier] = knownCompanyFactsRenders();
     expect(earlier.length).toBeGreaterThan(0);
-    // keyed on the recorded render: every earlier render carries either the 2026-11-24 observed-weekday line (RETIRED[6])
-    // or the pre-2026-11-24 no-closures line (OLDER_RETIRED[6]), so all earlier renders are retired on holidays.
-    for (const render of earlier) {
+    // keyed on the recorded render: earlier[0] (#9455, 101n-104n) already carries today's actual-date-only holidays line;
+    // every render before it carries either RETIRED[6] (observed-weekday) or OLDER_RETIRED[6] (no-closures).
+    expect(carriesRetiredHolidayLine(block(earlier[0]))).toBe(false);
+    for (const render of earlier.slice(1)) {
       expect(carriesRetiredHolidayLine(block(render))).toBe(true);
       expect(carriesRetiredHolidayLine(block(render, '[CUSTOMER] December 25?\n[STAFF] Yes'))).toBe(true);
     }
@@ -875,20 +925,22 @@ describe('rebaseCompanyFactsToCurrent (sealed-eval freezer)', () => {
     // a header typed into a thread proves nothing, and neither does a missing company section
     expect(carriesRetiredHolidayLine('no billing line')).toBe(false);
     expect(carriesRetiredHolidayLine(null)).toBe(false);
-    // earlier[0..3] carry the 2026-11-24 observed-weekday line (RETIRED[6]); earlier[4..] carry the pre-2026-11-24 line (OLDER_RETIRED[6])
-    for (const render of earlier.slice(0, 4)) expect(render).toContain(cf.RETIRED_COMPANY_FACT_LINES[6]);
-    for (const render of earlier.slice(4)) expect(render).toContain(cf.OLDER_RETIRED_COMPANY_FACT_LINES[6]);
+    // earlier[1..4] carry the 2026-11-24 observed-weekday line (RETIRED[6]); earlier[5..] carry the pre-2026-11-24 line (OLDER_RETIRED[6])
+    for (const render of earlier.slice(1, 5)) expect(render).toContain(cf.RETIRED_COMPANY_FACT_LINES[6]);
+    for (const render of earlier.slice(5)) expect(render).toContain(cf.OLDER_RETIRED_COMPANY_FACT_LINES[6]);
     expect(today).not.toContain(cf.RETIRED_COMPANY_FACT_LINES[6]);
     expect(today).not.toContain(cf.OLDER_RETIRED_COMPANY_FACT_LINES[6]);
-    // the service-area gate is separate: earlier[0] (#9451) carried today's service-area line; earlier[1..] carried retired line 22
+    // the service-area gate is separate: earlier[0] (#9455) and earlier[1] (#9451) carried today's service-area line; earlier[2..] carried retired line 22
     expect(carriesRetiredServiceAreaLine(block(earlier[0]))).toBe(false);
-    for (const render of earlier.slice(1)) expect(carriesRetiredServiceAreaLine(block(render))).toBe(true);
+    expect(carriesRetiredServiceAreaLine(block(earlier[1]))).toBe(false);
+    for (const render of earlier.slice(2)) expect(carriesRetiredServiceAreaLine(block(render))).toBe(true);
     expect(carriesRetiredServiceAreaLine(block(today))).toBe(false);
   });
   test('the retired topics are those of the block\'s own render: newer renders keep payment/inside-spray exchanges and flag service area', () => {
     const block = (render) => `UPCOMING SERVICES:\n- none\n${render}BILLING:\n- Payment options: card\nRECENT SMS THREAD:\n`;
-    const [, observed37, beforeDec15, beforeStaff, beforeStanding, wasLive26, hold7, hold6, nineteen, sixteen] = [null, ...knownCompanyFactsRenders().slice(1)];
-    // observed37 (#9451) carried today's service-area, payment and inside-spray lines (holidays are keyed on carriesRetiredHolidayLine)
+    const [, beforeAch, observed37, beforeDec15, beforeStaff, beforeStanding, wasLive26, hold7, hold6, nineteen, sixteen] = [null, ...knownCompanyFactsRenders().slice(1)];
+    // beforeAch (#9455) and observed37 (#9451) carried today's service-area, payment and inside-spray lines (holidays are keyed on carriesRetiredHolidayLine)
+    expect(cf.retiredTopicReForBlock(block(beforeAch))).toBeNull();
     expect(cf.retiredTopicReForBlock(block(observed37))).toBeNull();
     // all earlier post-2026-10-22 renders keep today's payment and inside-spray lines, and flag service-area topics (line 22 reworded 2026-12-15)
     for (const render of [beforeDec15, beforeStaff, beforeStanding, wasLive26, hold7, hold6]) {

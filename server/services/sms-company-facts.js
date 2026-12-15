@@ -121,12 +121,16 @@ const COMPANY_FACTS = Object.freeze([
   // satellite imagery are free; real-estate WDO termite inspections have a fee (split into two sentences and phrased without
   // "paid" so verbatim replies stay clear of the payment-status and free-re-service guards).
   'Estimates built from your property details and satellite imagery are free. Real-estate WDO termite inspections have a fee.',
+  // Owner ruling 2026-12-15 ("ok make sure this bug is fixed", Fable 5.2 advised): manual ACH bank entry fallback on the payment
+  // page (Stripe PaymentElement verification_method='automatic' with descriptor_code SM code or micro-deposit amounts; payment
+  // begins only after verification). Follows checkFactText rules (<=3 sentences, <=400 chars, zero digits/number words).
+  'Bank account (ACH) payments: if bank sign-in does not work on the payment page, choose Bank account, tap Enter bank details manually, enter your routing and account number, and press Pay. Stripe sends a small test deposit to that account in a few business days. Open Stripe\'s verification email to enter the SM code or amounts from your bank statement; payment starts only after that step.',
 ]);
 
-// The fixed money policy lines (paying, prepay refund): the payment-status contract treats a verbatim copy of one of their
+// The fixed money policy lines (paying, ACH manual entry, prepay refund): the payment-status contract treats a verbatim copy of one of their
 // sentences as policy, not an account status (payment-status-contract.withoutCompanyPolicyCopies). An explicit list, never
 // "every line that mentions money" (Codex #6447 r9).
-const MONEY_POLICY_FACT_PREFIXES = Object.freeze(['Paying:', 'A customer who prepays']);
+const MONEY_POLICY_FACT_PREFIXES = Object.freeze(['Paying:', 'Bank account (ACH) payments:', 'A customer who prepays']);
 const moneyPolicyFacts = () => COMPANY_FACTS.filter((f) => MONEY_POLICY_FACT_PREFIXES.some((p) => f.startsWith(p)));
 
 // Lines retired by a wording change, keyed by their index in COMPANY_FACTS (0 and 10: owner 2026-10-22;
@@ -190,6 +194,9 @@ function renderCompanyFactsLines(count, { retired = false, olderRetired = [], ov
 // (hasExactCompanyFacts): an old item must never grade the new identity. Any change to the
 // render also moves both prompt version numbers in sms-shadow-drafter.
 const PRIOR_COMPANY_FACTS_RENDERS = Object.freeze([
+  // 2026-12-15 owner ruling (ACH manual bank entry): line 37 appended (manual ACH entry + micro-deposit verification).
+  // The 37-line render live 2026-12-15 (prompts 101n to 104n, PR #9455) carried today's first 37 lines verbatim.
+  { lines: 37, sha256: 'ddad33f66b72b5a2eeff608a74bfb6817724ff46bde549d32a6065fcd9ff86eb' },
   // 2026-12-15 actual-holiday-dates-only ruling (owner "actual only"): line 6 dropped observed-weekday closures.
   // The 37-line render live briefly on 2026-12-15 (prompts 97n to 100n, PR #9451) carried today's service-area & estimate lines
   // with RETIRED_COMPANY_FACT_LINES[6] (observed-weekday wording).

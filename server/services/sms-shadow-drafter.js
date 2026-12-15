@@ -262,9 +262,14 @@ const REAL_ANSWERS_VERSION_FAMILY = 'house_voice_v12_real_answers';
 // real-estate WDO termite inspections have a fee). Took 97n / 98n (here) and 99n / 100n (B1), dropping the '_' before 'n' so
 // 3-digit versions stay <=32 chars (40 chars with all six tags b c e l m v + a patch letter = PROMPT_VERSION_COLUMN_MAX).
 // HOLIDAYS ACTUAL DATES ONLY (owner 2026-12-15, "actual only"): COMPANY FACTS line 6 drops observed-weekday closures
-// (Waves closes on the actual holiday date only). The exact render changed, so the numbers move to 101n / 102n (here) and
-// 103n / 104n (B1). sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
-const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}101n`;
+// (Waves closes on the actual holiday date only). Took 101n / 102n (here) and 103n / 104n (B1).
+// ACH MANUAL ENTRY + RECENT PAY-LINK SUPPRESSION (owner 2026-12-15, Fable 5.2 advised): COMPANY FACTS line 37 appended
+// (manual bank entry + Stripe micro-deposit verification), BILLING emits a DB-verified Recent pay link fact when every open
+// invoice already had a live pay link delivered to the texting number within 7 days, and BILLING & MONEY RULES add the
+// recent-pay-link exception plus a hard rule against collecting card/bank/verification-code details by text. No existing
+// Company Fact line was retired, so COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 101. Numbers move to 105n / 106n (here) and
+// 107n / 108n (B1). sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
+const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}105n`;
 // NEXT OF SERIES (#6172, 2026-10-08): with GATE_SMS_OFFERS_SCHEDULER on, an unnamed
 // scheduling text from a customer whose upcoming visits are ONE recurring series gets
 // OPEN TIMES for the next one, where it used to get none. A behavior change, not a fact
@@ -274,16 +279,16 @@ const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}101n`;
 // stamps REAL_ANSWERS_PROMPT_VERSION. The two differ ONLY by that rule, and the two
 // behaviors never pool in graduation, exam, pathology or judge evidence whichever way the
 // gate moves. A prompt or facts revision moves BOTH numbers.
-const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}102n`;
+const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}106n`;
 // PROMPT B1 (owner 2026-10-24 "go b1" / "yes all", GATE_SMS_PROMPT_B1): the drafter stops stalling (a missed visit and a covered pest
 // re-service text get real times to offer) and stops false promises (no claimed sends, no promised office actions, the follow-up
 // wording promises only a reply, no name greeting mid-thread), and the latest finished visit's customer-safe notes and findings
-// reach the facts. A prompt AND facts revision, so both bases move once more: "103n" (scheduler gate off) / "104n" (on). Same
-// cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers104n'
+// reach the facts. A prompt AND facts revision, so both bases move once more: "107n" (scheduler gate off) / "108n" (on). Same
+// cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers108n'
 // is 32 chars, 39 with the six tags b c e l m v (+ separator), 40 with a patch letter — under PROMPT_VERSION_COLUMN_MAX (40), pinned by a test. The
 // effective version follows the gate (realAnswersBaseVersion), so B1 drafts never pool with the earlier cohorts.
-const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}103n`;
-const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}104n`;
+const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}107n`;
+const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}108n`;
 const SHADOW_STATUS = 'shadow';
 
 // ── DRAFT KINDS (owner 2026-11-25) ──
@@ -4726,6 +4731,11 @@ async function fetchVoiceProfileForDrafter({ dbi = db } = {}) {
   }
 }
 
+const PAYMENT_MONEY_EXTRA_RULES = `
+- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word; never write a Zelle contact, an amount, or a Zelle answer in your own words. When money is due, add {"type":"send_payment_link"} so a teammate texts the pay link too — except when BILLING's Recent pay link line says a live pay link covering their open balance was already delivered in this thread and they are not asking to send or resend it, cannot find it, or report that the link itself will not open (point them to the pay link already in the thread or portal.wavespestcontrol.com instead, and do NOT say a teammate will text a pay link).
+- Never ask the customer to text or share full card numbers, bank routing or account numbers, or Stripe verification codes — those go on the payment page only.
+- MONEY ("did you get my payment", "is my invoice paid", "was I refunded", "do I owe anything", "how much is my plan", any amount or balance question): BILLING carries "Payment status sentences". State a payment, invoice, refund or balance status, ANY dollar amount (a balance, an invoice, the monthly plan price or card charge), or anything about Zelle ONLY by copying one of those sentences word for word, as a whole sentence (nothing added to it, put inside it or cut from it), and only a sentence that is about the payment or invoice the customer asked about. Never write a dollar figure any other way. If none fits - or BILLING says none is on file - do NOT state, imply or deny any status ("you're all set", "paid up", "we got it", "it's processing", "it failed", "it isn't showing", "you owe nothing" are all forbidden unless copied from a sentence): promise no check, confirmation or reply: answer what the facts do cover or return ABSTAIN, and add {"type":"escalate","note":"needs_person"}. Never name how a payment was made unless a copied sentence does.`;
+
 function buildSystemPromptWithProfile(voiceProfileText = '', patchOptions) {
   // v12 REAL ANSWERS: every conditional below resolves to the exact v11
   // literal when the gate is off (see the constant-block comment above
@@ -4744,7 +4754,7 @@ function buildSystemPromptWithProfile(voiceProfileText = '', patchOptions) {
   const factSourceList = `SERVICE HISTORY, UPCOMING SERVICES${realAnswersOn ? ', OPEN TIMES' : ''}, BILLING, PENDING ESTIMATE, PROPERTY & PREFERENCES, LAWN HEALTH, ACCOUNT FLAGS, RECENT PHONE CALLS, LATEST CALL TRANSCRIPT${realAnswersOn ? ', COMPANY FACTS, LABEL FACTS, PREP GUIDE, REPORT DELIVERY, PHOTO CHECK, VISIT STATUS & OPEN LOOPS, SCHEDULE CHANGES' : ''}, the thread`;
   const upcomingOrThread = realAnswersOn ? 'UPCOMING SERVICES, OPEN TIMES, or the thread' : 'UPCOMING SERVICES, or the thread';
   const deferRule = realAnswersOn
-    ? `Answer from the facts you have — that is the BEST reply, not a fallback. When the customer wants to book, reschedule, or change a visit, offer 2–3 SPECIFIC times straight from OPEN TIMES (verbatim — never invent one), record EACH one you offer in offered_times as {"date": ..., "window": ...} copied EXACTLY from its OPEN TIMES line (the date label AND the window text, verbatim — never paraphrase either), and add {"type":"book_appointment"} to intended_actions once they confirm the one they want. Every time mentioned anywhere in the reply must have a matching offered_times entry (if the same window is offered on two days, write the time out once per day and declare each day), and every offered_times entry must exist verbatim in OPEN TIMES; leave offered_times as an empty array when the reply offers no times. When money is due, copy the matching "Payment status sentences" line from BILLING (it carries the exact amount) and add {"type":"send_payment_link"}. PENDING ESTIMATE carries no amounts here — for estimate pricing, point them to their estimate and add {"type":"send_estimate_link"}; never state or derive an estimate figure. Use {"type":"send_portal_link"} or {"type":"send_estimate_link"} wherever they fit what the customer is asking for. Only hand off to a person when the facts genuinely can't answer — and when you do, answer any part the facts DO answer, or return ABSTAIN when nothing is left (see DRAFT KINDS); never promise a follow-up, a reply or any timing, and ALWAYS add {"type":"escalate","note":"<short reason>"} to intended_actions so a person owns it. Record the gap in missing_info either way.`
+    ? `Answer from the facts you have — that is the BEST reply, not a fallback. When the customer wants to book, reschedule, or change a visit, offer 2–3 SPECIFIC times straight from OPEN TIMES (verbatim — never invent one), record EACH one you offer in offered_times as {"date": ..., "window": ...} copied EXACTLY from its OPEN TIMES line (the date label AND the window text, verbatim — never paraphrase either), and add {"type":"book_appointment"} to intended_actions once they confirm the one they want. Every time mentioned anywhere in the reply must have a matching offered_times entry (if the same window is offered on two days, write the time out once per day and declare each day), and every offered_times entry must exist verbatim in OPEN TIMES; leave offered_times as an empty array when the reply offers no times. When money is due, copy the matching "Payment status sentences" line from BILLING (it carries the exact amount) and add {"type":"send_payment_link"} (unless BILLING's Recent pay link line says a live pay link covering their open balance was already delivered in this thread and they are not asking for it again). PENDING ESTIMATE carries no amounts here — for estimate pricing, point them to their estimate and add {"type":"send_estimate_link"}; never state or derive an estimate figure. Use {"type":"send_portal_link"} or {"type":"send_estimate_link"} wherever they fit what the customer is asking for. Only hand off to a person when the facts genuinely can't answer — and when you do, answer any part the facts DO answer, or return ABSTAIN when nothing is left (see DRAFT KINDS); never promise a follow-up, a reply or any timing, and ALWAYS add {"type":"escalate","note":"<short reason>"} to intended_actions so a person owns it. Record the gap in missing_info either way.`
     : "When you lack a fact the customer needs, the BEST reply acknowledges warmly and says you'll confirm and follow up — that is correct and safe, not a failure, and often better than the answer a human gave. Record the gap in missing_info.";
   // Codex r3: the v11 "do NOT name a time" branch and the v12 "offer OPEN
   // TIMES" rule both fired on "when can you come?", and the more specific
@@ -4834,11 +4844,7 @@ ${missedVisitRules}- Voice bans, on top of the house voice: never write "Good qu
   // on exist ONLY gate-on — see buildFactsBlock). Gate off must stay
   // byte-identical to v11, which never had either bullet, so both render
   // as '' off the gate rather than always.
-  const paymentMoneyExtra = realAnswersOn
-    ? `
-- Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word; never write a Zelle contact, an amount, or a Zelle answer in your own words. When money is due, add {"type":"send_payment_link"} so a teammate texts the pay link too.
-- MONEY ("did you get my payment", "is my invoice paid", "was I refunded", "do I owe anything", "how much is my plan", any amount or balance question): BILLING carries "Payment status sentences". State a payment, invoice, refund or balance status, ANY dollar amount (a balance, an invoice, the monthly plan price or card charge), or anything about Zelle ONLY by copying one of those sentences word for word, as a whole sentence (nothing added to it, put inside it or cut from it), and only a sentence that is about the payment or invoice the customer asked about. Never write a dollar figure any other way. If none fits - or BILLING says none is on file - do NOT state, imply or deny any status ("you're all set", "paid up", "we got it", "it's processing", "it failed", "it isn't showing", "you owe nothing" are all forbidden unless copied from a sentence): promise no check, confirmation or reply: answer what the facts do cover or return ABSTAIN, and add {"type":"escalate","note":"needs_person"}. Never name how a payment was made unless a copied sentence does.`
-    : '';
+  const paymentMoneyExtra = realAnswersOn ? PAYMENT_MONEY_EXTRA_RULES : '';
 
   const base = `You are the Waves Pest Control AI assistant drafting an SMS reply to a customer in Southwest Florida. This reply may be shown to a Waves team member to review and send, or — once an intent has earned it through review — sent to the customer automatically. Treat it as customer-facing: write exactly what should go to the customer, and make it safe and correct to send AS-IS with no human edit.
 
@@ -5071,6 +5077,13 @@ function paymentOptionsFactLine(context, extras) {
   return `${base}; ${zelleGuidanceText(context, extras)}`;
 }
 
+function paymentOptionsFactLines(context, extras) {
+  const lines = [paymentOptionsFactLine(context, extras)];
+  const recentLinkLine = require('./recent-pay-link-fact').recentPayLinkFactLine(extras?.recentPayLink);
+  if (recentLinkLine) lines.push(recentLinkLine);
+  return lines;
+}
+
 // PREP GUIDE (owner 2026-11-25, texting AI fix step 2C): the written prep guide of the customer's booked visit (else the last completed
 // service), in the guide's own published words (each paragraph, list item, callout or FAQ row whole), for THAT service only.
 // sms-staff-facts.loadPrepGuideFacts picked the guide the way prep-guide-sender does and kept only items that pass the company facts bank's text rules (no link, price, brand name or safety claim);
@@ -5251,7 +5264,7 @@ function billingFactLines(context, extras) {
   }
   // Gate off must stay byte-identical to v11 (v11 never had a Payment
   // options fact at all) — independent-review P1.
-  if (gateEnvValue('GATE_SMS_REAL_ANSWERS')) billingLines.push(paymentOptionsFactLine(context, extras));
+  if (gateEnvValue('GATE_SMS_REAL_ANSWERS')) billingLines.push(...paymentOptionsFactLines(context, extras));
   billingLines.push(...paymentHistoryFactLines(context, billingKnown));
   const cardLine = cardOnFileFactLine(context.billing?.cardOnFile);
   if (cardLine) billingLines.push(cardLine);
@@ -6224,13 +6237,19 @@ function zelleTargetFlags(zelleTarget) {
   return { zelleTargetConflict, zelleTargetUnknown, zelleTargetAmbiguous: !quiet && !zelleTargetConflict && !zelleTargetUnknown };
 }
 
+async function fetchRecentPayLinkState({ context, inboundPhone, asOf, frozenReplay }) {
+  if (frozenReplay || !gateEnvValue('GATE_SMS_REAL_ANSWERS')) return null;
+  const now = asOf instanceof Date ? asOf : new Date();
+  return require('./recent-pay-link-fact').resolveRecentPayLinkFact({ context, inboundPhone, now });
+}
+
 /**
  * The payment/Zelle half of one draft's state: resolves the Zelle target invoice, reads the live Zelle facts (the SAME liveZelleFacts the
  * send-time recheck re-renders from, put on context.billing for the renderer), and returns what the draft consumes:
  * { zelleInvoiceId, factsExtras } where factsExtras are the buildFactsBlock extras (zelleEligible + the target flags).
  * Frozen replay or gate off (v11): no target resolution or eligibility read at all (round 33), nothing flagged.
  */
-async function resolveDraftPaymentState({ context, inboundMessage, frozenReplay }) {
+async function resolveDraftPaymentState({ context, inboundMessage, inboundPhone, asOf, frozenReplay }) {
   // Independent-review P1: gate the PAYMENT OPTIONS fact's Zelle branch on
   // the SAME eligibility the pay page enforces. Skipped entirely on a
   // frozen replay (nothing to re-check against live state) or when there
@@ -6256,6 +6275,7 @@ async function resolveDraftPaymentState({ context, inboundMessage, frozenReplay 
     ? null
     : await require('./sms-amount-recheck').liveZelleFacts({ customerId: context?.customer?.id || null, invoiceId: zelleTarget.invoiceId || null });
   if (zelleFacts && context?.billing && typeof context.billing === 'object') context.billing.zelleFacts = zelleFacts;
+  const recentPayLink = await fetchRecentPayLinkState({ context, inboundPhone, asOf, frozenReplay });
   return {
     // Pre-push audit P1 (finding 2): the invoice this Zelle eligibility check actually ran against, for the caller to persist alongside
     // facts_generated_at. A send-time recheck re-runs isZelleTransferEligible against THIS invoice's CURRENT state — never the customer's
@@ -6264,7 +6284,7 @@ async function resolveDraftPaymentState({ context, inboundMessage, frozenReplay 
     // send-time recheck closed. The target invoice whenever there is one (an offer or an unavailability sentence is rechecked against it;
     // a staff edit's Zelle contact too).
     zelleInvoiceId: zelleTarget.invoiceId || null,
-    factsExtras: { zelleEligible: zelleFacts?.state === 'offer', ...zelleTargetFlags(zelleTarget) },
+    factsExtras: { zelleEligible: zelleFacts?.state === 'offer', ...zelleTargetFlags(zelleTarget), recentPayLink },
   };
 }
 
@@ -6531,8 +6551,8 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
   });
   const reserviceLanes = reserviceState ? reserviceState.lanes : null;
   const reserviceBooked = reserviceState ? reserviceState.booked : {};
-  // PAYMENT OPTIONS / Zelle target resolution + live Zelle facts (see resolveDraftPaymentState).
-  const { zelleInvoiceId, factsExtras: paymentFactsExtras } = await resolveDraftPaymentState({ context, inboundMessage, frozenReplay: Boolean(presetFactsBlock) });
+  // PAYMENT OPTIONS / Zelle target resolution + live Zelle facts + recent pay-link verification (see resolveDraftPaymentState).
+  const { zelleInvoiceId, factsExtras: paymentFactsExtras } = await resolveDraftPaymentState({ context, inboundMessage, inboundPhone, asOf, frozenReplay: Boolean(presetFactsBlock) });
   // LABEL FACTS speaks for the customer's LATEST performed visit, or (texting AI gap 5) an earlier visit of the last 14 days the texts
   // clearly name by its service or date: a text pointing at any other visit (a coming one, an older one, another day) gets the
   // none-on-file section for that draft. Ambiguity reads as the latest visit, as before.

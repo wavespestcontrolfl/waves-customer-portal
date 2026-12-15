@@ -489,7 +489,10 @@ function withoutCopies(text, candidates) {
   if (String(text ?? '').length > MAX_REPLY_CHARS) return out;
   for (const s of candidates || []) {
     if (typeof s !== 'string') continue;
-    for (const { start, end } of copyRanges(out, s).reverse()) out = `${out.slice(0, start)} ; ${out.slice(end)}`;
+    for (const { start, end } of copyRanges(out, s).reverse()) {
+      const sep = out.slice(0, start).trim() ? ' ; ' : '';
+      out = `${out.slice(0, start)}${sep}${out.slice(end)}`;
+    }
   }
   return out;
 }
@@ -1011,7 +1014,7 @@ function remainderHasMoney(remainder, inboundText = null) {
 // Each policy sentence answers one kind of question (Codex #6447 r10): a Paying sentence only a how-to-pay question, a refund
 // sentence only a refund / cancel question. With no customer message, or one that asks something else ("Did my payment go
 // through?"), nothing is removed and the detectors judge the whole reply.
-const PAYING_QUESTION_RE = /\b(?:how\s+(?:do|can|should|would)\s+(?:i|we)\s+pay|ways?\s+to\s+pay|pay(?:ment)?\s+(?:options?|methods?)|pay\s+(?:the\s+|your\s+)?(?:tech|technician)|(?:pay|paying)\s+(?:with|by|in)\s+(?:cash|checks?|cheques?|cards?|credit|debit)|(?:take|takes|accept|accepts)\s+(?:cash|checks?|cheques?|cards?|credit|debit)|(?:send|mail)\s+(?:you\s+)?(?:a\s+)?(?:check|cheque|payment))\b/i;
+const PAYING_QUESTION_RE = /\b(?:how\s+(?:do|can|should|would)\s+(?:i|we)\s+pay|ways?\s+to\s+pay|pay(?:ment)?\s+(?:options?|methods?)|pay\s+(?:the\s+|your\s+)?(?:tech|technician)|(?:pay|paying)\s+(?:with|by|in|via)\s+(?:cash|checks?|cheques?|cards?|credit|debit|ach|bank(?:\s+account)?)|(?:take|takes|accept|accepts)\s+(?:cash|checks?|cheques?|cards?|credit|debit|ach|bank(?:\s+account)?)|(?:send|mail)\s+(?:you\s+)?(?:a\s+)?(?:check|cheque|payment)|(?:use|using|do(?:ing)?|try(?:ing)?|tried(?:\s+doing)?|set(?:ting)?\s+up)\s+(?:the\s+)?(?:ach|bank\s+account)|ach\s+option|bank\s+(?:sign-?in|log-?in|details)|routing(?:\s+(?:and|&|\/)\s+account)?\s+number|manual(?:ly)?\s+(?:enter|add|pay|bank|ach)|micro-?deposits?|sm\s+code|verify(?:\s+(?:my|our|the))?\s+bank)\b/i;
 // only an explicit refund question ("refund", "money back", "reimburse"). Cancel wording is never read as one: "cancel my plan"
 // and "cancel my service for tomorrow's visit" cannot be told apart by a pattern (Codex #6447 r11-r15), and a miss only holds
 // the reply for a person.
@@ -1021,7 +1024,9 @@ function companyPolicySentences() {
   if (!companyPolicySentenceCache) {
     const out = new Map();
     for (const fact of require('./sms-company-facts').moneyPolicyFacts()) {
-      const question = fact.startsWith('Paying:') ? PAYING_QUESTION_RE : REFUND_QUESTION_RE;
+      const question = (fact.startsWith('Paying:') || fact.startsWith('Bank account (ACH) payments:'))
+        ? PAYING_QUESTION_RE
+        : REFUND_QUESTION_RE;
       for (const sentence of fact.split(/(?<=[.!?])\s+/)) {
         if (MONEY_FIGURE_RE.test(sentence) || ZELLE_WORD_RE.test(sentence)) continue;
         out.set(sentence, question);

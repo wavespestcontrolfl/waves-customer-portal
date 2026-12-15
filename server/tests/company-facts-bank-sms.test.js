@@ -93,7 +93,7 @@ describe('constants agree with the bank and the drafter', () => {
   });
 
   test('the code lines, the retired lines and the prior renders are untouched by the bank', () => {
-    expect(cf.moneyPolicyFacts().length).toBe(2); // the bank holds no amount, so it adds no money policy line
+    expect(cf.moneyPolicyFacts().length).toBe(3); // the bank holds no amount, so it adds no money policy line
     expect(cf.PRIOR_COMPANY_FACTS_RENDERS.length).toBeGreaterThan(0);
     for (const line of [FACT_A, FACT_B]) expect(cf.COMPANY_FACTS).not.toContain(line);
   });
