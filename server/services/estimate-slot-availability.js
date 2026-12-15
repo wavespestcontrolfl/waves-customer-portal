@@ -57,7 +57,7 @@ const {
 const { selfServeNoticeMinutes } = require('./scheduling/self-serve-notice');
 const featureGates = require('../config/feature-gates');
 const { isEnabled } = featureGates;
-const { slotRainTierOf, demoteByRainTier } = require('./scheduling/customer-rain-rank');
+const { slotRainTierOf, demoteByRainTier, withDisplayTier } = require('./scheduling/customer-rain-rank');
 const { getDailyRainOutlookBounded } = require('./weather-forecast');
 const {
   pricingBundleMatchesEstimateTotals,
@@ -1777,6 +1777,24 @@ function firstDayAvailability(bookable) {
 // Matches the scarcity badge's threshold (client glassScarcityInfo shows
 // "Only N openings" for openCount 1–2). Keep the two in sync.
 const SCARCE_FIRST_DAY_MAX = 2;
+// Rain tier for a confirmed forecast-wet outdoor slot (rain-fit.js: avoid + >=60% PoP).
+// Unknown-inside-horizon (1) and rain-OK dry (1) keep normal lead pinning.
+const WET_OUTDOOR_TIER = 2;
+
+function isWetOutdoorSlot(slot, rainTierOf) {
+  return typeof rainTierOf === 'function' && Number(rainTierOf(slot)) >= WET_OUTDOOR_TIER;
+}
+
+// First-day availability aligned to the lead card when an outdoor booking's
+// entire earliest day is forecast-wet and drier slots exist (owner 2026-12-14).
+function firstDayAvailabilityForLead(bookable, rainTierOf = null) {
+  const raw = firstDayAvailability(bookable);
+  if (!raw || typeof rainTierOf !== 'function') return raw;
+  const list = Array.isArray(bookable) ? bookable : [];
+  if (list.some((s) => s?.date === raw.date && !isWetOutdoorSlot(s, rainTierOf))) return raw;
+  const nonWet = list.filter((s) => !isWetOutdoorSlot(s, rainTierOf));
+  return nonWet.length ? firstDayAvailability(nonWet) : raw;
+}
 
 // Route-first ordering (GATE_GEO_SLOT_RANKING): the first card keeps the
 // guaranteed soonest bookable option, then every route-optimal slot (detour
@@ -1811,12 +1829,26 @@ function routeFirstOrder(sorted) {
   return [soonest, ...routeFit, ...rest];
 }
 
+function selectWithinPool(sorted, { routeFirst = false, rainTierOf = null } = {}) {
+  const diversified = routeFirst ? routeFirstOrder(sorted) : diversifyByDay(sorted);
+  // Scarce first day (≤2 bookable windows): pin ALL of that day's slots
+  // ahead of the cross-day spread so the scarcity badge ("Only N openings")
+  // matches every advertised card (owner bug report 2026-07-07).
+  const firstDay = sorted[0].date;
+  const firstDaySlots = sorted.filter((s) => s?.date === firstDay);
+  if (firstDaySlots.length > 1 && firstDaySlots.length <= SCARCE_FIRST_DAY_MAX) {
+    const rest = diversified.filter((s) => s?.date !== firstDay);
+    return demoteByRainTier([...firstDaySlots, ...rest], rainTierOf, firstDaySlots.length);
+  }
+  return demoteByRainTier(diversified, rainTierOf, 1);
+}
+
 // `rainTierOf` (scheduling/customer-rain-rank.js):
-// a stable reorder by rain fit of everything BEHIND the lead cards. The
-// soonest opening stays the first card, and a scarce first day's pinned
-// cards stay pinned (the "N openings today" badge counts them), so every
-// promise above holds at any gate setting; only the spread after them
-// changes, before the display slice.
+// Confirmed forecast-wet outdoor slots (tier >= 2) are never pinned at card #1
+// when drier slots exist (owner 2026-12-14): dry/non-wet slots run the normal
+// lead + scarce-day pin first, and confirmed-wet slots trail behind them with
+// `display_tier` so the picker stays dry-first without ever emptying the list
+// when every available slot is wet.
 function selectCustomerFacingSlots(slots, limit, { routeFirst = false, rainTierOf = null } = {}) {
   const safeLimit = Math.max(0, Number(limit) || 0);
   if (!safeLimit) return [];
@@ -1826,30 +1858,22 @@ function selectCustomerFacingSlots(slots, limit, { routeFirst = false, rainTierO
     .sort(compareCustomerFacingSlots);
   if (!sorted.length) return [];
 
-  const diversified = routeFirst ? routeFirstOrder(sorted) : diversifyByDay(sorted);
-
-  // Scarce first day (≤2 bookable windows): pin ALL of that day's slots
-  // ahead of the cross-day spread. The scarcity badge counts the full
-  // first-day pool (firstDayAvailability), so every opening it advertises
-  // must survive into the customer-facing list — under the spread alone,
-  // the day's second window ranks behind every other day's first and the
-  // display slice cuts it, leaving the badge claiming "2 openings today"
-  // over a single bookable card (owner bug report 2026-07-07).
-  //
-  // This pin deliberately outranks route-first mode for the (at most two)
-  // pinned cards: the badge↔display invariant is customer-visible copy and
-  // must hold at every gate setting. Route-fit days still lead the list
-  // immediately after the pinned pair — `diversified` is already
-  // route-first-ordered here, so filtering out the first day leaves
-  // [route-fit days..., capacity days...] intact.
-  const firstDay = sorted[0].date;
-  const firstDaySlots = sorted.filter((s) => s?.date === firstDay);
-  if (firstDaySlots.length > 1 && firstDaySlots.length <= SCARCE_FIRST_DAY_MAX) {
-    const rest = diversified.filter((s) => s?.date !== firstDay);
-    return demoteByRainTier([...firstDaySlots, ...rest], rainTierOf, firstDaySlots.length).slice(0, safeLimit);
+  if (typeof rainTierOf === 'function') {
+    const nonWet = [];
+    const wet = [];
+    for (const s of sorted) {
+      if (isWetOutdoorSlot(s, rainTierOf)) wet.push(s);
+      else nonWet.push(s);
+    }
+    if (wet.length && nonWet.length) {
+      const lead = selectWithinPool(nonWet, { routeFirst, rainTierOf });
+      const wetOrdered = (routeFirst ? routeFirstOrder(wet) : diversifyByDay(wet))
+        .map((s) => withDisplayTier(s, Number(rainTierOf(s))));
+      return [...lead, ...wetOrdered].slice(0, safeLimit);
+    }
   }
 
-  return demoteByRainTier(diversified, rainTierOf, 1).slice(0, safeLimit);
+  return selectWithinPool(sorted, { routeFirst, rainTierOf }).slice(0, safeLimit);
 }
 
 // Drop any candidate the reserve gate would reject, so every offered slot is
@@ -2570,9 +2594,29 @@ const BEST_TIMES_CARDS = 3;
 // day before the pool's first free day is the soonest card and goes first. An hour on a later day
 // (GATE_MAKE_ROOM_LATER_DAYS: a day with no free time after the first free day) is one more choice on its own day, not a
 // best time: it goes after the first BEST_TIMES_CARDS cards, and always inside the list.
-function withMakeRoomSlot(selected, makeRoomSlot, { pool, total }) {
+function insertWetMakeRoomSlot(selected, makeRoomSlot, total, rainTierOf) {
+  const stamped = withDisplayTier(makeRoomSlot, Number(rainTierOf(makeRoomSlot)));
+  const firstWetIdx = selected.findIndex((s) => isWetOutdoorSlot(s, rainTierOf));
+  if (firstWetIdx === -1) return [...selected, stamped].slice(0, total);
+  return [...selected.slice(0, firstWetIdx), stamped, ...selected.slice(firstWetIdx)].slice(0, total);
+}
+
+function firstFreeDayForMakeRoom(pool, hasNonWet, rainTierOf) {
+  const list = Array.isArray(pool) ? pool : [];
+  const effective = hasNonWet ? list.filter((slot) => !isWetOutdoorSlot(slot, rainTierOf)) : list;
+  return effective.map((slot) => slot?.date).filter(Boolean).sort()[0] ?? null;
+}
+
+function withMakeRoomSlot(selected, makeRoomSlot, { pool, total, rainTierOf = null }) {
   if (selected.some((s) => s.date === makeRoomSlot.date && s.windowStart === makeRoomSlot.windowStart)) return selected;
-  const firstFreeDay = (pool || []).map((slot) => slot?.date).filter(Boolean).sort()[0] ?? null;
+  const hasTier = typeof rainTierOf === 'function';
+  const makeRoomWet = isWetOutdoorSlot(makeRoomSlot, rainTierOf);
+  const hasNonWet = hasTier && selected.some((s) => !isWetOutdoorSlot(s, rainTierOf));
+  if (makeRoomWet && hasNonWet) return insertWetMakeRoomSlot(selected, makeRoomSlot, total, rainTierOf);
+  if (hasTier && !makeRoomWet && !hasNonWet && selected.length) {
+    return [makeRoomSlot, ...selected.map((s) => withDisplayTier(s, Number(rainTierOf(s))))].slice(0, total);
+  }
+  const firstFreeDay = firstFreeDayForMakeRoom(pool, hasNonWet, rainTierOf);
   if (firstFreeDay == null || makeRoomSlot.date < firstFreeDay) return [makeRoomSlot, ...selected].slice(0, total);
   const at = Math.max(0, Math.min(BEST_TIMES_CARDS, selected.length, total - 1));
   return [...selected.slice(0, at), makeRoomSlot, ...selected.slice(at)].slice(0, total);
@@ -3133,7 +3177,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // above has no detour data, so its ordering is unchanged either way.
   // Rain fit: null — today's order — when no slot sits inside the next 3
   // dates or on any failure.
-  const rainTierOf = await slotRainTierOf(funneledBookable, {
+  const rainTierOf = await slotRainTierOf([...funneledBookable, makeRoomSlot], {
     profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db,
   });
   const selected = selectCustomerFacingSlots(funneledBookable, TARGET_TOTAL, {
@@ -3141,9 +3185,9 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     rainTierOf,
   });
   // The make-room hour on a day before every free slot is the soonest card: first, ahead of the free list's own pinned
-  // and spread order. The free list is selected, counted and badged exactly as without it; the last card makes room.
-  // A make-room hour on a later day (GATE_MAKE_ROOM_LATER_DAYS) is placed by withMakeRoomSlot.
-  const shown = makeRoomSlot ? withMakeRoomSlot(selected, makeRoomSlot, { pool: routeChecked, total: TARGET_TOTAL }) : selected;
+  // and spread order (unless confirmed forecast-wet while dry slots exist). The free list is selected, counted and badged
+  // as without it; the last card makes room. A make-room hour on a later day (GATE_MAKE_ROOM_LATER_DAYS) is placed by withMakeRoomSlot.
+  const shown = makeRoomSlot ? withMakeRoomSlot(selected, makeRoomSlot, { pool: routeChecked, total: TARGET_TOTAL, rainTierOf }) : selected;
   const { primary, expander } = splitSlotResults(shown, opts.maxResults, opts.expanderMaxResults);
   const calendarPool = buildCalendarSlots(funneledBookable, makeRoomSlot);
 
@@ -3167,7 +3211,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
       // Admin diagnostics use getSlotDebug, which carries coords itself.
       // Funnel active → count the (time-filtered) days the customer can
       // see; inactive → the full bookable pool, exactly as before.
-      firstDayAvailability: firstDayAvailability(funnel ? funneledBookable : countedBookable),
+      firstDayAvailability: firstDayAvailabilityForLead(funnel ? funneledBookable : countedBookable, rainTierOf),
       dateFrom,
       dateTo,
       windowDays: opts.windowDays,
@@ -3457,6 +3501,7 @@ module.exports = {
     filterPastSlotsForToday,
     splitSlotResults,
     selectCustomerFacingSlots,
+    firstDayAvailabilityForLead,
     appointmentServicesFor,
     diversifyByDay,
     compareCustomerFacingSlots,

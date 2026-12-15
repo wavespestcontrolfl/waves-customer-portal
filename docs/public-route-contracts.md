@@ -2369,14 +2369,19 @@ route-score order. Fail open on every error.
 The estimate page's slot list (`estimate-slot-availability.js`
 `getAvailableSlots`, behind the estimate token routes that list and search
 slots) applies the same rules, service-area check and budget: with a
-slot inside the 3 dates, everything BEHIND the lead cards is reordered by
-rain fit before the display slice. The first card stays the soonest opening
-and a scarce first day's pinned cards stay pinned, so
-`metadata.firstDayAvailability` and its badge keep matching the cards shown.
-A slot moved behind drier ones carries the same one field, `display_tier`
-(integer 1-2; never on a lead card), which the picker's best-times strip
-sorts by first; it is absent otherwise. The token gate, rate limits, signed
-`slotId`s, reserve and commit checks are unchanged. The result rides
+slot inside the 3 dates, confirmed forecast-wet outdoor slots (`tier >= 2`,
+60%+ hourly chance of rain across the visit plus 2 h dry window) are no
+longer pinned at card #1 or scarce-first-day slots when drier slots exist
+(owner 2026-12-14). Drier slots lead with their normal soonest/scarce-day
+pinning (and `metadata.firstDayAvailability` advances to the lead dry day
+when the entire earliest day is wet so the scarcity badge matches the cards
+shown), while confirmed-wet outdoor slots trail behind them carrying
+`display_tier: 2` (which the picker's best-times strip sorts by first) and
+remain selectable in `calendarPool` and whenever every available slot is
+wet (the list never empties). Unknown-inside-horizon (`tier 1`) and
+rain-OK (`prefer`) slots keep normal lead pinning, with slots behind the
+lead cards reordered by rain fit as before. The token gate, rate limits,
+signed `slotId`s, reserve and commit checks are unchanged. The result rides
 the existing 5-minute wrapper cache.
 **Online-booking arrival grace (`GATE_BOOK_ARRIVAL_GRACE`, owner-approved
 2026-09-29; ships dark).** `/book`'s offers and commit join the same grace,
