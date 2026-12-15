@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
 const { setup, childEnvironment, git, checkoutStamp, resolveViteEntry } = require('../dev/context');
 
 async function previewServer(root, requestedUrl) {
@@ -56,6 +56,10 @@ async function launchBrowser() {
   }
 }
 
+async function launchWebKit() {
+  return webkit.launch({ headless: true });
+}
+
 function evidence(root) {
   return { sha: git(root, 'rev-parse', 'HEAD'), branch: git(root, 'branch', '--show-current'),
     checkout: checkoutStamp(root), dirty: Boolean(git(root, 'status', '--porcelain')),
@@ -85,4 +89,4 @@ async function waitForFonts(page) {
   }, families);
 }
 
-module.exports = { waitForFonts, previewPage, previewServer, launchBrowser, evidence };
+module.exports = { waitForFonts, previewPage, previewServer, launchBrowser, launchWebKit, evidence };
