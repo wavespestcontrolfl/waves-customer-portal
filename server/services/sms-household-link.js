@@ -131,7 +131,7 @@ function matchedExtraContactOnRow(row, key, includeAutoLinked = autoLinkLiveEnab
   }
   if (!includeAutoLinked) return null;
   const autoEntry = autoLinkedContactsOf(prefs).find((e) => phoneIdentityKey(e.phone_key || e.phone) === key);
-  return autoEntry ? { slotKind: 'auto_linked_sms', slotIndex: -1, contactName: trimOrNull(autoEntry.name), slotRole: 'family_member', autoLinked: true } : null;
+  return autoEntry ? { slotKind: 'auto_linked_sms', slotIndex: -1, contactName: trimOrNull(autoEntry.name), slotRole: trimOrNull(autoEntry.role)?.toLowerCase() || 'family_member', autoLinked: true } : null;
 }
 function formatHouseholdDisplayLabel(contactName, holderName) {
   const holder = String(holderName || '').trim();

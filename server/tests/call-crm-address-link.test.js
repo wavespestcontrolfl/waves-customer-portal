@@ -24,6 +24,8 @@ const { SERVER_OWNED_PREF_KEYS, withServerOwnedPrefs } = require('../utils/servi
 const { phoneIdentityKey } = require('../utils/phone');
 const { _test: procTest } = require('../services/call-recording-processor');
 const relayContext = require('../services/voice-agent/relay-context');
+const { callExtractionBlocksSend } = require('../services/estimator-engine/call-estimate-auto-send');
+const { operatorLinkHouseholdContact } = require('../services/sms-household-link-admin');
 
 const CUST_PROSPECT = '10000000-0000-4000-8000-000000000001';
 const CUST_PM = '10000000-0000-4000-8000-000000000002';
@@ -192,6 +194,7 @@ function makeFakeConn({
         } else if (baseTable === 'call_log') {
           for (const rec of state.call_log) {
             if (rows.some((r) => String(r.id) === String(rec.id))) {
+              if (patch.customer_id !== undefined) rec.customer_id = patch.customer_id;
               if (patch.metadata && patch.metadata.__raw && patch.metadata.bindings?.[0]) {
                 const prev = typeof rec.metadata === 'object' && rec.metadata ? { ...rec.metadata } : {};
                 prev.crm_address_link = JSON.parse(patch.metadata.bindings[0]);
@@ -400,7 +403,15 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
       callerPhone: CALLER_NEW_PHONE,
     })).toMatchObject({ action: 'link', customerId: CUST_PROSPECT, tier: 'household_contact', slotRole: 'spouse_partner' });
 
-    // Exact shared last name -> allowed
+    // Exact shared last name requires positively labeled caller speech (unlabeled/agent-only fails closed)
+    expect(crmAddrLink.decideCrmAddressLink({
+      candidates: [liveHolder],
+      caller: { first_name: 'Casey', last_name: 'Brooks' },
+      v2Extraction: { call_nature: 'existing_customer_service', caller: { relationship_to_property: 'family_member' }, secondary_contacts: [{ first_name: 'Morgan', last_name: 'Brooks' }] },
+      transcript: 'Agent: Hi Casey Brooks, is this for Morgan Brooks at 10 Morgan St?',
+      callerPhone: CALLER_NEW_PHONE,
+    })).toEqual({ action: 'skip', reason: 'household_holder_uncorroborated' });
+
     expect(crmAddrLink.decideCrmAddressLink({
       candidates: [liveHolder],
       caller: { first_name: 'Casey', last_name: 'Brooks' },
@@ -589,6 +600,24 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
       caller: { first_name: 'Morgan', last_name: 'Brooks' },
       callerPhone: CALLER_NEW_PHONE,
     })).toEqual({ action: 'skip', reason: 'ambiguous_crm_city' });
+    // 11d: stored CRM address with a unit requires matching stated unit (missing spoken unit fails closed)
+    const unitCust = makeCustomer({ id: CUST_PROSPECT, address_line1: '2401 Cedar Creek Ln', address_line2: 'Apt 4B', city: 'Sarasota', zip: '34231' });
+    const connNoUnit = makeFakeConn({ customers: [unitCust], call_log: [{ id: CALL_ID, metadata: {} }] });
+    expect(await crmAddrLink.runCallCrmAddressLink({
+      conn: connNoUnit, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
+      extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+      statedAddress: { street_line_1: '2401 Cedar Creek Ln', city: 'Sarasota', postal_code: '34231' },
+      callerAni: CALLER_NEW_PHONE,
+    })).toEqual({ linked: false, mode: 'true', reason: 'no_crm_address_match' });
+
+    // With matching spoken unit -> succeeds
+    const connWithUnit = makeFakeConn({ customers: [unitCust], call_log: [{ id: CALL_ID, metadata: {} }] });
+    expect(await crmAddrLink.runCallCrmAddressLink({
+      conn: connWithUnit, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
+      extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+      statedAddress: { street_line_1: '2401 Cedar Creek Ln', street_line_2: '#4B', city: 'Sarasota', postal_code: '34231' },
+      callerAni: CALLER_NEW_PHONE,
+    })).toMatchObject({ linked: true, customerId: CUST_PROSPECT });
   });
 
   test('GUARD 12: gate off (default) and shadow modes perform ZERO DB writes', async () => {
@@ -629,6 +658,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
 
     const first = await crmAddrLink.runCallCrmAddressLink(args);
     expect(first).toMatchObject({ linked: true, customerId: CUST_PROSPECT, slotStatus: 'written' });
+    expect(conn._state.call_log[0].customer_id).toBe(CUST_PROSPECT);
     expect(conn._state.audit_log).toHaveLength(1);
     expect(conn._state.customers[0].service_preferences.auto_linked_sms_contacts).toHaveLength(1);
 
@@ -714,5 +744,41 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     expect(crmAddrLink.isCallLinkedByCrmAddress({ metadata: {} }, CUST_PM, true)).toBe(true);
     expect(featureGates.callCrmAddressLinkShadow({ GATE_CALL_CRM_ADDRESS_LINK: 'shadow' })).toBe(true);
     expect(featureGates.callCrmAddressLinkLive({ GATE_CALL_CRM_ADDRESS_LINK: 'true' })).toBe(true);
+  });
+
+  test('GUARD 15: pending CRM address links block automatic estimate emails AND staff Confirm preserves pending tenant role', async () => {
+    // 15a: callExtractionBlocksSend holds pending CRM address-linked calls in manual review
+    const blockReason = callExtractionBlocksSend({
+      id: CALL_ID,
+      customer_id: CUST_PROSPECT,
+      metadata: { crm_address_link: { linked: true, customer_id: CUST_PROSPECT } },
+    });
+    expect(blockReason).toBe('pending_crm_address_link');
+
+    // Once staff override/confirm the call link, the pending hold clears
+    expect(callExtractionBlocksSend({
+      id: CALL_ID,
+      customer_id: CUST_PROSPECT,
+      metadata: {
+        crm_address_link: { linked: true, customer_id: CUST_PROSPECT },
+        customer_link_override: { customer_id: CUST_PROSPECT },
+      },
+    })).toBeNull();
+
+    // 15b: Confirming a pending tenant contact (with no explicit role param) preserves role='tenant'
+    const tenantCust = makeCustomer({
+      id: CUST_PROSPECT,
+      service_preferences: {
+        auto_linked_sms_contacts: [{
+          phone: CALLER_NEW_PHONE, phone_key: phoneIdentityKey(CALLER_NEW_PHONE),
+          name: 'Casey Patel', role: 'tenant', source: crmAddrLink.AUTO_LINK_SOURCE,
+        }],
+      },
+    });
+    const confirmConn = makeFakeConn({ customers: [tenantCust] });
+    const confirmed = await operatorLinkHouseholdContact(confirmConn, {
+      action: 'confirm', phone: CALLER_NEW_PHONE, customerId: CUST_PROSPECT, contactName: 'Casey Patel', actorId: 'staff-1',
+    });
+    expect(confirmed).toMatchObject({ ok: true, status: 200, role: 'tenant' });
   });
 });

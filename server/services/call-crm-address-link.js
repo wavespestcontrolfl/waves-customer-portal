@@ -19,7 +19,7 @@ const { recordAuditEvent } = require('./audit-log');
 const { normalizeNamePart, sameFirstName } = require('../utils/name-match');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { phoneIdentityKey, phoneMatchDigits, isImpossibleNanpPhone, toE164 } = require('../utils/phone');
-const { canonicalV2Secondary, mapSecondaryContactsToLegacy } = require('../utils/extraction-compat');
+const { unitAnywhereOnLine } = require('../utils/address-normalizer');
 
 const AUTO_LINK_SOURCE = 'call_crm_address_link';
 const AUDIT_ACTION = 'call.crm_address_auto_link';
@@ -29,17 +29,24 @@ const VOID_INVOICE_STATUSES = ['void', 'cancelled', 'written_off'];
 const SKIPPED_CALL_NATURES = new Set(['job_applicant', 'vendor_or_partner', 'spam', 'wrong_number']);
 const AGENT_ROLES = new Set(['property_manager', 'real_estate_agent', 'realtor', 'lender', 'builder', 'contractor', 'title_agent']);
 const HOUSEHOLD_CALLER_ROLES = new Set(['spouse_partner', 'family_member', 'tenant']);
-
 const AUTO_LINK_PHONE_SQL = "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(service_preferences->'auto_linked_sms_contacts') = 'array' THEN service_preferences->'auto_linked_sms_contacts' ELSE '[]'::jsonb END) elem WHERE regexp_replace(COALESCE(elem->>'phone_key', elem->>'phone', ''), '[^0-9]', '', 'g') = ANY(?::text[]))";
 const BUYER_OR_MOVE_IN_RE = /\b(?:bought|buying|purchased|purchasing|closing\s+on|just\s+closed|closed\s+on|new\s+owner|new\s+homeowner|previous\s+owner|prior\s+owner|old\s+owner|former\s+owner|last\s+owner|just\s+moved\s+in|moving\s+in)\b/i;
 const EXPLICIT_OWNERSHIP_RE = /\b(?:it(?:'s|\s+is)\s+my\s+(?:own\s+)?(?:propert(?:y|ies)|house|home|duplex|unit|building)|my\s+own\s+(?:propert(?:y|ies)|house|home|duplex)|i\s+own\s+(?:it|the\s+(?:house|home|propert(?:y|ies)|duplex|unit|building)|both\s+(?:units|properties|sides)))\b/i;
 const CALLER_LABEL_RE = /^(?:caller|customer)\s*:\s*(.*)$/i;
 const ANY_SPEAKER_LABEL_RE = /^[a-z][a-z0-9 _-]{0,20}\s*:/i;
-
 const trimStr = (v) => String(v ?? '').trim();
 const zip5Of = (v) => (trimStr(v).match(/\d{5}/) || [''])[0];
 const cityKeyOf = (v) => trimStr(v).toLowerCase().replace(/[^a-z]/g, '');
+const unitKeyOf = (v) => trimStr(v).toLowerCase().replace(/\b(apartment|apt|unit|suite|ste|number|no|bldg|building|lot|#)\b/g, '').replace(/[^a-z0-9]/g, '');
 const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function crmAddressMatchesStrictly(addr, row) {
+  if (!statedAddressCorroborates(addr, row)) return false;
+  const onFileUnit = unitKeyOf(row.address_line2 || unitAnywhereOnLine(row.address_line1));
+  if (!onFileUnit) return true;
+  const statedUnit = unitKeyOf(addr.street_line_2 || unitAnywhereOnLine(addr.street_line_1));
+  return Boolean(statedUnit && statedUnit === onFileUnit);
+}
 
 function parseJsonObject(raw) {
   if (!raw) return {};
@@ -124,7 +131,7 @@ async function findCrmAccountsByStatedAddresses(conn, statedAddresses = []) {
     const house = (addr.street_line_1.match(/\d+/) || [])[0];
     if (!house) continue;
     const { rows, truncated } = await queryAddressRows(conn, house);
-    const matching = rows.filter((r) => statedAddressCorroborates(addr, r));
+    const matching = rows.filter((r) => crmAddressMatchesStrictly(addr, r));
     if (!matching.length && !truncated) continue;
     if (isBareStreetAmbiguousInCrm(addr, matching, truncated)) { ambiguousBareStreetCities.push({ index: idx, truncated }); continue; }
     for (const row of matching) upsertCandidateEntry(byId, row, idx);
@@ -137,19 +144,6 @@ function classifyCandidateName(callerFirst, callerLast, candidate) {
   const cFirst = normalizeNamePart(candidate.first_name);
   const cLast = normalizeNamePart(candidate.last_name);
   return { firstMatches: Boolean(callerFirst && cFirst && sameFirstName(callerFirst, cFirst)), lastMatches: Boolean(callerLast && cLast && callerLast === cLast), lastConflicts: Boolean(callerLast && cLast && callerLast !== cLast) };
-}
-
-function secondaryNamesHolder(v2Extraction, callerFirst, callerLast, target) {
-  const tFirst = normalizeNamePart(target.first_name);
-  const tLast = normalizeNamePart(target.last_name);
-  if (!tFirst) return false;
-  const list = [canonicalV2Secondary(v2Extraction), ...mapSecondaryContactsToLegacy(v2Extraction?.secondary_contacts)].filter(Boolean);
-  return list.some((sc) => {
-    const sf = normalizeNamePart(sc.first_name);
-    const sl = normalizeNamePart(sc.last_name);
-    if (!sf || !sameFirstName(sf, tFirst) || (sl && tLast && sl !== tLast)) return false;
-    return !(callerFirst && sf === callerFirst && (!callerLast || sl === callerLast));
-  });
 }
 
 function scrubAddressAndAgentSpeech(rawText, statedAddresses = []) {
@@ -181,9 +175,13 @@ function textNamesHolder(callerText, target) {
   return new RegExp(`\\b${adjacentCue}`, 'i').test(text);
 }
 
-function corroboratesAccountHolder({ callerFirst, callerLast, v2Extraction, callerText, target }) {
+function corroboratesAccountHolder({ callerLast, callerText, target }) {
+  const text = trimStr(callerText);
+  if (!text) return false;
   const tLast = normalizeNamePart(target.last_name);
-  return Boolean((callerLast && tLast && callerLast === tLast) || secondaryNamesHolder(v2Extraction, callerFirst, callerLast, target) || textNamesHolder(callerText, target));
+  const lastRaw = trimStr(target.last_name);
+  if (callerLast && tLast && callerLast === tLast && lastRaw.length >= 2 && new RegExp(`\\b${escapeRegex(lastRaw)}\\b`, 'i').test(text)) return true;
+  return textNamesHolder(text, target);
 }
 
 function precheckSkipReason({ isOutbound, isVoicemail, aniCannotText, callerIdDisclaimed, callerPhone, phoneOwnedElsewhere, callNature, callerRole, vetoText }) {
@@ -238,36 +236,22 @@ const DEFAULT_DECIDE_PARAMS = {
 function buildLinkedDecision(verdict, alreadyHeldCustomerId) {
   const targetId = String(verdict.customer.id);
   if (alreadyHeldCustomerId && String(alreadyHeldCustomerId) !== targetId) return { action: 'skip', reason: 'phone_owned_elsewhere' };
-  return {
-    action: 'link', customerId: targetId, tier: verdict.tier, slotRole: verdict.slotRole,
-    matchedAddressCount: verdict.customer.matchedAddressCount || 1,
-    alreadyHeldOnTarget: Boolean(alreadyHeldCustomerId && String(alreadyHeldCustomerId) === targetId),
-  };
+  return { action: 'link', customerId: targetId, tier: verdict.tier, slotRole: verdict.slotRole, matchedAddressCount: verdict.customer.matchedAddressCount || 1, alreadyHeldOnTarget: Boolean(alreadyHeldCustomerId && String(alreadyHeldCustomerId) === targetId) };
 }
-
 function decideCrmAddressLink(rawParams) {
   const params = Object.assign({}, DEFAULT_DECIDE_PARAMS, rawParams);
   const callNature = trimStr(params.v2Extraction?.call_nature).toLowerCase();
   const callerRole = trimStr(params.v2Extraction?.caller?.relationship_to_property).toLowerCase();
-  // Broad text (transcript + summary) for safety vetoes; caller-only transcript
-  // (agent turns + stated addresses stripped) for positive identity signals.
   const vetoText = [params.transcript, params.callSummary].filter(Boolean).join('\n');
   const callerText = scrubAddressAndAgentSpeech(params.transcript, params.statedAddresses);
-  const skip = precheckSkipReason({
-    isOutbound: Boolean(params.isOutbound), isVoicemail: Boolean(params.isVoicemail),
-    aniCannotText: Boolean(params.aniCannotText), callerIdDisclaimed: params.v2Extraction?.caller?.caller_id_disclaimed === true,
-    callerPhone: params.callerPhone, phoneOwnedElsewhere: Boolean(params.phoneOwnedElsewhere), callNature, callerRole, vetoText,
-  });
+  const skip = precheckSkipReason({ isOutbound: Boolean(params.isOutbound), isVoicemail: Boolean(params.isVoicemail), aniCannotText: Boolean(params.aniCannotText), callerIdDisclaimed: params.v2Extraction?.caller?.caller_id_disclaimed === true, callerPhone: params.callerPhone, phoneOwnedElsewhere: Boolean(params.phoneOwnedElsewhere), callNature, callerRole, vetoText });
   if (skip) return { action: 'skip', reason: skip };
   if (params.ambiguousBareStreetCities.length) return { action: 'skip', reason: 'ambiguous_crm_city' };
   if (!params.candidates.length) return { action: 'skip', reason: 'no_crm_address_match' };
   const callerFirst = normalizeNamePart(params.caller.first_name);
   const callerLast = normalizeNamePart(params.caller.last_name);
   const classified = params.candidates.map((c) => ({ c, ...classifyCandidateName(callerFirst, callerLast, c) }));
-  const verdict = selectTierVerdict({
-    candidates: params.candidates, classified, callerFirst, callerLast, callerRole,
-    isAgentRole: AGENT_ROLES.has(callerRole), v2Extraction: params.v2Extraction, callerText,
-  });
+  const verdict = selectTierVerdict({ candidates: params.candidates, classified, callerFirst, callerLast, callerRole, isAgentRole: AGENT_ROLES.has(callerRole), v2Extraction: params.v2Extraction, callerText });
   return verdict.action === 'link' ? buildLinkedDecision(verdict, params.alreadyHeldCustomerId) : verdict;
 }
 
@@ -330,7 +314,7 @@ async function persistLinkAndAuditInTrx(trx, { call, lockRow, cust, decision, ex
   if (prefs) await trx('customers').where({ id: cust.id }).update({ service_preferences: JSON.stringify(prefs), updated_at: trx.fn.now() });
   if (call?.id && !isCallLinkedByCrmAddressMeta(lockRow, decision.customerId)) {
     const stamp = { linked: true, customer_id: decision.customerId, tier: decision.tier, slot_role: decision.slotRole, slot_status: slotStatus, at: new Date().toISOString() };
-    await trx('call_log').where({ id: call.id }).update({ metadata: trx.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{crm_address_link}', ?::jsonb, true)", [JSON.stringify(stamp)]), updated_at: new Date() });
+    await trx('call_log').where({ id: call.id }).update({ customer_id: decision.customerId, metadata: trx.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{crm_address_link}', ?::jsonb, true)", [JSON.stringify(stamp)]), updated_at: new Date() });
     await recordAuditEvent({ actor_type: 'system', action: AUDIT_ACTION, resource_type: 'customer', resource_id: decision.customerId, metadata: { call_log_id: call.id, tier: decision.tier, slot_role: decision.slotRole, slot_status: slotStatus, matched_address_count: decision.matchedAddressCount }, trx });
   }
   logger.info(`[call-crm-addr-link] linked call=${call.id || 'unknown'} customer=${decision.customerId} tier=${decision.tier} role=${decision.slotRole} slot=${slotStatus}`);
