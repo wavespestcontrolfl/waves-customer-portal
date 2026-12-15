@@ -79,21 +79,25 @@ function batchReadBlobs(cwd, headRef, relPaths) {
   const unique = [...new Set(relPaths.filter(Boolean))];
   const map = new Map();
   if (unique.length === 0) return map;
-  const buf = execFileSync('git', ['cat-file', '--batch'], {
-    cwd, input: `${unique.map((rel) => `${headRef}:${rel}`).join('\n')}\n`, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], env: CLEAN_GIT_ENV,
+  const buf = execFileSync('git', ['cat-file', '--batch', '-Z'], {
+    cwd, input: `${unique.map((rel) => `${headRef}:${rel}`).join('\0')}\0`, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], env: CLEAN_GIT_ENV,
   });
   let offset = 0;
   for (const rel of unique) {
-    const nl = buf.indexOf(10, offset);
-    if (nl < 0) break;
-    const header = buf.toString('utf8', offset, nl);
-    offset = nl + 1;
+    const nul = buf.indexOf(0, offset);
+    if (nul < 0) throw new Error(`truncated git cat-file header for ${rel}`);
+    const header = buf.toString('utf8', offset, nul);
+    offset = nul + 1;
     if (header.endsWith(' missing')) { map.set(rel, null); continue; }
-    const [, type, sizeText] = header.split(' ');
-    const size = Number.parseInt(sizeText, 10);
-    map.set(rel, type === 'blob' ? buf.toString('utf8', offset, offset + size) : null);
+    const parts = header.split(' ');
+    const size = parts.length === 3 && /^\d+$/.test(parts[2]) ? Number.parseInt(parts[2], 10) : -1;
+    if (size < 0 || offset + size >= buf.length || buf[offset + size] !== 0) {
+      throw new Error(`malformed git cat-file body for ${rel}`);
+    }
+    map.set(rel, parts[1] === 'blob' ? buf.toString('utf8', offset, offset + size) : null);
     offset += size + 1;
   }
+  if (offset !== buf.length) throw new Error('unexpected trailing data from git cat-file --batch -Z');
   return map;
 }
 
@@ -164,25 +168,29 @@ function isFnValue(node, st) {
   if (node.type !== 'MemberExpression') return false;
   const prop = propKey(node.property, node.computed);
   if (!prop) return false;
-  if (node.object.type === 'Identifier') return Boolean(st.objs.get(node.object.name)?.has(prop));
+  if (node.object.type === 'Identifier') return st.objs.get(node.object.name)?.get(prop) === true;
   const spec = reqSpec(node.object);
-  return Boolean(spec && st.resolve(spec).has(prop));
+  return Boolean(spec && st.resolve(spec).get(prop) === true);
 }
 
-function objFnKeys(rawNode, st) {
+function applyObjProps(target, rawNode, st) {
   const node = unwrapObj(rawNode);
   const spec = reqSpec(node);
-  if (spec) return new Set(st.resolve(spec));
-  if (node?.type === 'Identifier') return new Set(st.objs.get(node.name) || []);
-  if (node?.type !== 'ObjectExpression') return new Set();
-  const out = new Set();
+  if (spec) { st.resolve(spec).forEach((isFn, k) => target.set(k, isFn)); return; }
+  if (node?.type === 'Identifier') { (st.objs.get(node.name) || new Map()).forEach((isFn, k) => target.set(k, isFn)); return; }
+  if (node?.type !== 'ObjectExpression') return;
   for (const prop of node.properties) {
-    if (prop.type === 'SpreadElement') objFnKeys(prop.argument, st).forEach((k) => out.add(k));
+    if (prop.type === 'SpreadElement') applyObjProps(target, prop.argument, st);
     else if (prop.type === 'Property') {
       const k = propKey(prop.key, prop.computed);
-      if (k && (prop.method || isFnValue(prop.value, st))) out.add(k);
+      if (k) target.set(k, Boolean(prop.method || isFnValue(prop.value, st)));
     }
   }
+}
+
+function objPropMap(rawNode, st) {
+  const out = new Map();
+  applyObjProps(out, rawNode, st);
   return out;
 }
 
@@ -192,28 +200,28 @@ function recordDeclarator(decl, st) {
     const spec = reqSpec(decl.init);
     if (spec) { st.objs.set(decl.id.name, st.resolve(spec)); return; }
     if (isFnValue(decl.init, st)) { st.fns.add(decl.id.name); return; }
-    const keys = objFnKeys(decl.init, st);
-    if (keys.size > 0) st.objs.set(decl.id.name, keys);
+    const props = objPropMap(decl.init, st);
+    if (props.size > 0) st.objs.set(decl.id.name, props);
     return;
   }
   if (decl.id.type !== 'ObjectPattern') return;
-  const srcFns = objFnKeys(decl.init, st);
+  const srcProps = objPropMap(decl.init, st);
   for (const prop of decl.id.properties) {
     if (prop.type !== 'Property') continue;
     const k = propKey(prop.key, prop.computed);
     const target = prop.value.type === 'AssignmentPattern' ? prop.value.left : prop.value;
-    if (k && target.type === 'Identifier' && srcFns.has(k)) st.fns.add(target.name);
+    if (k && target.type === 'Identifier' && srcProps.get(k) === true) st.fns.add(target.name);
   }
 }
 
 const setMembership = (set, key, add) => (add ? set.add(key) : set.delete(key));
 
 function recordAssignment(expr, st) {
-  if (isModExports(expr.left)) { st.exported = objFnKeys(expr.right, st); st.reassigned = true; return; }
+  if (isModExports(expr.left)) { st.exported = objPropMap(expr.right, st); st.reassigned = true; return; }
   const targetsLiveExports = st.reassigned ? isModExports(expr.left.object) : isExportsObj(expr.left.object);
   if (expr.left.type === 'MemberExpression' && targetsLiveExports) {
     const k = propKey(expr.left.property, expr.left.computed);
-    if (k) setMembership(st.exported, k, isFnValue(expr.right, st));
+    if (k) st.exported.set(k, isFnValue(expr.right, st));
     return;
   }
   if (expr.left.type === 'Identifier') setMembership(st.fns, expr.left.name, isFnValue(expr.right, st));
@@ -224,68 +232,59 @@ function recordExportExpr(expr, st) {
   const target = expr.arguments?.[0];
   const targetsLiveExports = st.reassigned ? isModExports(target) : isExportsObj(target);
   if (isObjMethodCall(expr, 'assign') && expr.arguments.length >= 2 && targetsLiveExports) {
-    for (const arg of expr.arguments.slice(1)) objFnKeys(arg, st).forEach((k) => st.exported.add(k));
-  }
-}
-
-function recordEsmDeclaration(decl, st) {
-  if (decl.type === 'FunctionDeclaration' && decl.id) { st.fns.add(decl.id.name); st.exported.add(decl.id.name); return; }
-  if (decl.type !== 'VariableDeclaration') return;
-  for (const d of decl.declarations) {
-    recordDeclarator(d, st);
-    if (d.id.type === 'Identifier' && st.fns.has(d.id.name)) st.exported.add(d.id.name);
-  }
-}
-
-function recordEsmExport(stmt, st) {
-  if (stmt.declaration) recordEsmDeclaration(stmt.declaration, st);
-  for (const spec of stmt.specifiers || []) {
-    if (spec.local.type === 'Identifier' && spec.exported.type === 'Identifier' && st.fns.has(spec.local.name)) {
-      st.exported.add(spec.exported.name);
-    }
+    for (const arg of expr.arguments.slice(1)) applyObjProps(st.exported, arg, st);
   }
 }
 
 function parseJsAst(src) {
-  try { return acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true }); } catch (scriptErr) {
-    try { return acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true }); } catch { throw scriptErr; }
-  }
+  return acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true });
 }
 
 function resolveRelativeExports(ctx, fromRel, spec) {
-  if (!spec || !spec.startsWith('.')) return new Set();
+  if (!spec || !spec.startsWith('.')) return new Map();
   const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec));
-  if (base === '..' || base.startsWith('../')) return new Set();
+  if (base === '..' || base.startsWith('../')) return new Map();
   const candidates = [base, `${base}.js`, `${base}.json`, `${base}/index.js`, `${base}/index.json`];
   const uncached = candidates.filter((c) => !ctx.blobs.has(c));
   if (uncached.length > 0) batchReadBlobs(ctx.cwd, ctx.head, uncached).forEach((v, k) => ctx.blobs.set(k, v));
   const hit = candidates.find((c) => ctx.blobs.get(c) != null);
-  if (!hit || hit.endsWith('.json')) return new Set();
-  return extractExportedFunctions(ctx, hit) || new Set();
+  if (!hit) return new Map();
+  if (hit.endsWith('.json')) {
+    const parsed = tryParseJsonObj(ctx.blobs.get(hit));
+    return parsed.ok ? new Map(Object.keys(parsed.value).map((k) => [k, false])) : new Map();
+  }
+  return extractExportMap(ctx, hit) || new Map();
 }
 
-function extractExportedFunctions(ctx, rel) {
+function extractExportMap(ctx, rel) {
   if (ctx.cache.has(rel)) return ctx.cache.get(rel);
-  if (ctx.visiting.has(rel)) return new Set();
+  if (ctx.visiting.has(rel)) return new Map();
   const src = ctx.blobs.get(rel);
   if (src == null) return null;
   let ast;
   try { ast = parseJsAst(src); } catch (err) {
     ctx.errors.push(`[date-arithmetic-home] failed to parse ${rel}: ${err.message}`);
-    ctx.cache.set(rel, new Set());
+    ctx.cache.set(rel, new Map());
     return ctx.cache.get(rel);
   }
   ctx.visiting.add(rel);
-  const st = { fns: new Set(), objs: new Map(), exported: new Set(), reassigned: false, resolve: (spec) => resolveRelativeExports(ctx, rel, spec) };
+  const st = { fns: new Set(), objs: new Map(), exported: new Map(), reassigned: false, resolve: (spec) => resolveRelativeExports(ctx, rel, spec) };
   for (const s of ast.body) { if (s.type === 'FunctionDeclaration' && s.id) st.fns.add(s.id.name); }
   for (const s of ast.body) {
     if (s.type === 'VariableDeclaration') s.declarations.forEach((d) => recordDeclarator(d, st));
     else if (s.type === 'ExpressionStatement') recordExportExpr(s.expression, st);
-    else if (s.type === 'ExportNamedDeclaration') recordEsmExport(s, st);
   }
   ctx.visiting.delete(rel);
   ctx.cache.set(rel, st.exported);
   return st.exported;
+}
+
+function extractExportedFunctions(ctx, rel) {
+  const map = extractExportMap(ctx, rel);
+  if (!map) return null;
+  const out = new Set();
+  map.forEach((isFn, k) => { if (isFn) out.add(k); });
+  return out;
 }
 
 function buildDateRules(cwd, head, blobs) {
@@ -330,8 +329,9 @@ function parseNameStatusZ(raw) {
   const out = [];
   for (let i = 0; i < parts.length;) {
     const status = parts[i++];
-    if (status.startsWith('R') || status.startsWith('C')) { out.push({ status, oldPath: parts[i], newPath: parts[i + 1] }); i += 2; }
-    else { out.push({ status, oldPath: parts[i], newPath: parts[i] }); i += 1; }
+    const isRenameOrCopy = status.startsWith('R') || status.startsWith('C');
+    out.push({ status, oldPath: parts[i], newPath: isRenameOrCopy ? parts[i + 1] : parts[i] });
+    i += isRenameOrCopy ? 2 : 1;
   }
   return out;
 }
@@ -343,10 +343,8 @@ function checkCompatShims(blobs, files) {
   if (!isPlainObj(baseline.counts)) return [`[internal-compat-shim] invalid baseline ${COMPAT_BASELINE}: missing counts object`];
   const byFile = {};
   for (const rel of files) {
-    if (!isCompatSource(rel)) continue;
-    const src = blobs.get(rel);
-    if (src == null) continue;
-    const hits = scanSource(src, rel);
+    const src = isCompatSource(rel) ? blobs.get(rel) : null;
+    const hits = src != null ? scanSource(src, rel) : [];
     if (hits.length > 0) byFile[rel] = hits;
   }
   return compareAgainstBaseline(byFile, baseline).map((r) => `[internal-compat-shim] ${r.file}: ${r.count} > ${r.cap} (${r.hits.map((h) => `L${h.line}:${h.kind}`).join(', ')})`);

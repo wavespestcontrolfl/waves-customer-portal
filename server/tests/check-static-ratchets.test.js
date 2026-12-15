@@ -259,6 +259,32 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(joined).toContain('[date-arithmetic-home] server/utils/staff-time-work-date.js: missing required export staffWorkDate');
   });
 
+  test('handles filenames containing newlines without desynchronizing batch blob reads and drops overwritten date helper exports', () => {
+    const { dir, baseSha } = makeFixtureRepo();
+    dirs.push(dir);
+    writeRel(dir, 'server/services/odd\nname.js', 'module.exports = { ok: true };\n');
+    writeRel(dir, 'server/services/z-after-newline.js', 'notifyAdmin("must-be-caught");\n');
+    writeRel(
+      dir,
+      'server/utils/datetime-et.js',
+      [
+        'const base = { addETDays: () => "", etDateString: () => "", formatETDate: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };',
+        'module.exports = { ...base, etDateString: "not-a-function" };',
+        'Object.assign(module.exports, { formatETDate: null });',
+      ].join('\n'),
+    );
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'newline filename and overwritten date exports']);
+    const headSha = git(dir, ['rev-parse', 'HEAD']);
+
+    const res = runStaticRatchets({ cwd: dir, base: baseSha, head: headSha });
+    expect(res.ok).toBe(false);
+    const joined = res.failures.join('\n');
+    expect(joined).toContain('[admin-alert-raw-callsite] services/z-after-newline.js');
+    expect(joined).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export etDateString');
+    expect(joined).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export formatETDate');
+  });
+
   test('static AST date-sink extraction matches runtime exports on the real Waves date helper modules', () => {
     const homes = [
       'server/utils/datetime-et.js',
