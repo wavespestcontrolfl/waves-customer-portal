@@ -704,8 +704,8 @@ re-renders tree/shrub PDFs. Gate off (or unset) is byte-identical to before:
 nothing is frozen, no copy changes and the PDF key is unchanged. Auth, token
 gates, rate limits and headers are unchanged.
 
-Report plan summary (owner ask 2026-09-28): `GATE_REPORT_PLAN_SUMMARY` (off
-unless exactly `true`, read at startup). On, the LIVE service-report payload
+Report plan summary (owner ask 2026-09-28; gate retired 2026-12-15, always live):
+the LIVE service-report payload
 (`/api/reports/:token/data`, the only caller that opts in with
 `planSummary: true`, built with `mode: 'live'`; the `/ask` Q&A build and every
 other build neither read nor carry it) may carry `planSummary: { year, visitsThisYear,

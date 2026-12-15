@@ -18,9 +18,7 @@ const { buildReportV1Data, stripLiveOnlyScheduleFields } = require('../services/
 const { etDateString } = require('../utils/datetime-et');
 
 function requireWithGateOn() {
-  jest.resetModules();
-  process.env.GATE_REPORT_PLAN_SUMMARY = 'true';
-  return require('../services/service-report/report-data').buildReportV1Data;
+  return buildReportV1Data;
 }
 
 // Same fake knex shape as report-next-appointment.test.js: supports the
@@ -128,12 +126,7 @@ const BASE_SERVICE = {
 // explicit plan-summary opt-in.
 const LIVE_PAGE = { mode: 'live', planSummary: true };
 
-afterEach(() => {
-  delete process.env.GATE_REPORT_PLAN_SUMMARY;
-  jest.resetModules();
-});
-
-test('gate off: payload carries no planSummary key at all', async () => {
+test('non-live mode: payload carries no planSummary key', async () => {
   const knex = makeKnex({
     ...BASE_FIXTURES,
     scheduled_services: [
@@ -141,7 +134,7 @@ test('gate off: payload carries no planSummary key at all', async () => {
       { id: 'scheduled-next', customer_id: 'customer-plan', scheduled_date: `${YEAR}-06-01`, status: 'confirmed', service_type: 'Quarterly Pest Control Service', window_start: '09:00:00' },
     ],
   });
-  const data = await buildReportV1Data(BASE_SERVICE, 'token-plan-off', knex, LIVE_PAGE);
+  const data = await buildReportV1Data(BASE_SERVICE, 'token-plan-off', knex, { mode: 'static', planSummary: true });
   expect(data).not.toHaveProperty('planSummary');
 });
 

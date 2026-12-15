@@ -5071,7 +5071,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     .catch(() => null));
   const upcomingRowsPromise = canPrefetchTailReads ? startUpcomingRows() : null;
   const startPlanSummary = () => ((opts.mode === 'live' && opts.planSummary === true
-    && featureGates.isEnabled('reportPlanSummary') && service.customer_id)
+    && service.customer_id)
     ? startSafe(() => loadPlanSummaryContext({ service, knex, reportTodayIso }))
     : Promise.resolve(null));
   const planSummaryPromise = canPrefetchTailReads ? startPlanSummary() : null;
