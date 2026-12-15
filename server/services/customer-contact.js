@@ -221,10 +221,24 @@ function slotExcludedFromAppointments(slot, customer = null) {
   return !(phoneKey && promotedCallerSlotPhoneKeys(customer || {}).has(phoneKey));
 }
 
-function isAppointmentSlotEligible(slot, primaryPhone, contacts, held, customer) {
-  if (!slot.phone || slotExcludedFromAppointments(slot, customer)) return false;
+function excludedAppointmentIdentities(customer) {
+  const phones = new Set();
+  const emails = new Set();
+  for (const slot of getServiceContactSlots(customer)) {
+    if (!slotExcludedFromAppointments(slot, customer)) continue;
+    const pk = phoneKeyOf(slot.phone);
+    if (pk) phones.add(pk);
+    const em = cleanEmail(slot.email);
+    if (em) emails.add(em);
+  }
+  return { phones, emails };
+}
+
+function isAppointmentSlotEligible(slot, primaryPhone, contacts, held, excludedPhones) {
+  const pk = phoneKeyOf(slot.phone);
+  if (!pk || excludedPhones.has(pk)) return false;
   if (samePhone(slot.phone, primaryPhone) || contacts.some((c) => samePhone(c.phone, slot.phone))) return false;
-  return !held.has(clean(slot.phone).replace(/\D/g, '').slice(-10));
+  return !held.has(pk);
 }
 
 function getAppointmentContacts(customer, prefs = {}, { skipConsentGate = false } = {}) {
@@ -244,8 +258,9 @@ function getAppointmentContacts(customer, prefs = {}, { skipConsentGate = false 
   // AND double-delivered via the slot sweep (main regression 2026-07-23).
   if (skipConsentGate || serviceContactsConsented(customer)) {
     const held = skipConsentGate ? new Set() : unconsentedSlotPhoneKeys(customer);
+    const { phones: excludedPhones } = excludedAppointmentIdentities(customer);
     for (const slot of getServiceContactSlots(customer)) {
-      if (!isAppointmentSlotEligible(slot, primary.phone, contacts, held, customer)) continue;
+      if (!isAppointmentSlotEligible(slot, primary.phone, contacts, held, excludedPhones)) continue;
       contacts.push({
         phone: slot.phone,
         email: slot.email || primary.email,
@@ -710,6 +725,7 @@ module.exports = {
   markServiceContactSlotsAsTenant,
   slotWithheldFromReports,
   slotExcludedFromAppointments,
+  excludedAppointmentIdentities,
   contactWithheldFromReports,
   enRouteTrackerVarsForContact,
   emailWithheldFromReports,

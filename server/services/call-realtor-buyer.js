@@ -303,9 +303,7 @@ function collectRawSecondarySources({ extracted, v2Extraction, call, withoutAnsw
   return typeof withoutAnsweringStaffName === 'function' ? withoutAnsweringStaffName(raw, call || {}) : raw;
 }
 
-function resolveExcludedTransactionRole(contact, rawSources = []) {
-  if (!contact || typeof contact !== 'object') return null;
-  if (contact.is_promoted_caller === true || contact.caller_own_consent === true || contact.is_billing_party === true) return null;
+function findMatchedTransactionRole(contact, rawSources = []) {
   const direct = excludedRoleOf(contact);
   if (direct) return direct;
   for (const src of (Array.isArray(rawSources) ? rawSources : [])) {
@@ -313,6 +311,12 @@ function resolveExcludedTransactionRole(contact, rawSources = []) {
     if (srcRole && rawSourceMatchesContact(src, contact)) return srcRole;
   }
   return null;
+}
+
+function resolveExcludedTransactionRole(contact, rawSources = []) {
+  if (!contact || typeof contact !== 'object') return null;
+  if (contact.is_promoted_caller === true || contact.caller_own_consent === true || contact.is_billing_party === true) return null;
+  return findMatchedTransactionRole(contact, rawSources);
 }
 
 function isExcludedSellerSideProfileContact(contact, { rawSources = [] } = {}) {
@@ -325,8 +329,14 @@ function partitionExcludedSellerSideContacts(contacts, { rawSources = [] } = {})
   for (const c of (Array.isArray(contacts) ? contacts : [])) {
     if (!c) continue;
     const excludedRole = resolveExcludedTransactionRole(c, rawSources);
-    if (excludedRole) excluded.push({ ...c, role: excludedRole });
-    else kept.push(c);
+    if (excludedRole) {
+      excluded.push({ ...c, role: excludedRole });
+    } else if (c.is_billing_party === true && c.is_promoted_caller !== true && c.caller_own_consent !== true) {
+      const recoveredRole = findMatchedTransactionRole(c, rawSources);
+      kept.push(recoveredRole ? { ...c, role: recoveredRole } : c);
+    } else {
+      kept.push(c);
+    }
   }
   return { kept, excluded };
 }
@@ -851,6 +861,18 @@ function isPromotedCallerOptinEligible({ customerId, secondaryEntry, persistResu
   return okResult ? (phoneKey10(secondaryEntry?.phone) || null) : null;
 }
 
+async function recordPromotedCallerSlotPhone(db, customerId, phoneKey) {
+  await db('customers')
+    .where({ id: customerId })
+    .whereRaw("NOT (COALESCE(service_preferences -> 'promoted_caller_slot_phone_keys', '[]'::jsonb) ? ?)", [phoneKey])
+    .update({
+      service_preferences: db.raw(
+        "jsonb_set(COALESCE(service_preferences, '{}'::jsonb), '{promoted_caller_slot_phone_keys}', COALESCE(service_preferences -> 'promoted_caller_slot_phone_keys', '[]'::jsonb) || to_jsonb(?::text))",
+        [phoneKey],
+      ),
+    });
+}
+
 async function confirmPromotedCallerServiceContactOptin(db, args) {
   const key = isPromotedCallerOptinEligible(args);
   if (!key) return false;
@@ -871,6 +893,7 @@ async function confirmPromotedCallerServiceContactOptin(db, args) {
     if (after?.status === 'declined') return false;
     const restore = args.restoreConfirmedPhone || ((cid, pk) => require('./recipient-optin').restoreConfirmedPhone(cid, pk));
     await restore(customerId, key);
+    await recordPromotedCallerSlotPhone(db, customerId, key);
     return true;
   } catch (err) {
     if (logger) logger.warn(`[call-proc] promoted realtor opt-in confirm failed: ${err.code || err.name || 'db_error'}`);

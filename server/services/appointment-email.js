@@ -29,6 +29,7 @@ const {
   getAppointmentContacts,
   getServiceContactSlots,
   slotExcludedFromAppointments,
+  excludedAppointmentIdentities,
   emailWithheldFromReports,
   SERVICE_CONTACT_COLUMNS,
   PREFS_UNAVAILABLE,
@@ -196,9 +197,11 @@ async function resolveRecipients(customer, { scheduledServiceId = null, eventTyp
   // a contact whose address happens to equal the holder's must not silence
   // the holder's notice (codex #6363 r23 security P2); an address both
   // added is the holder's.
+  const { emails: excludedEmails } = excludedAppointmentIdentities(customer);
   const add = (email, name, { holder = false } = {}) => {
     const value = clean(email);
     if (!isEmailLike(value)) return;
+    if (!holder && excludedEmails.has(value.toLowerCase())) return;
     const existing = recipients.find((r) => r.email.toLowerCase() === value.toLowerCase());
     if (existing) {
       if (holder) existing.holder = true;

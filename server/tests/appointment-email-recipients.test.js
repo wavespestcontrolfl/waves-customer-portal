@@ -358,5 +358,22 @@ describe('appointment email recipient resolution (fan-out to appointment contact
     expect(optedOut.ok).toBe(false);
     expect(optedOut.reason).toBe('missing_email');
     expect(EmailTemplates.sendTemplate).not.toHaveBeenCalled();
+
+    // Deny wins across duplicate slots: a seller's email repeated in an unlabeled slot stays excluded.
+    EmailTemplates.sendTemplate.mockClear();
+    mockDb({
+      customer: {
+        id: 'c9', first_name: 'Buyer', email: 'buyer@example.com', phone: '+19415551111',
+        service_contact_name: 'Unlabeled Dup', service_contact_phone: '+19415555555', service_contact_email: 'sam@seller.com', service_contact_role: null,
+        service_contact2_name: 'Sam Seller', service_contact2_phone: '+19415556666', service_contact2_email: 'sam@seller.com', service_contact2_role: 'home_seller',
+        service_contacts_consent_at: '2026-12-01T00:00:00Z',
+      },
+      prefs: { appointment_notify_primary: true },
+    });
+    const dupRes = await AppointmentEmail.sendAppointmentConfirmationEmail({
+      customerId: 'c9', scheduledServiceId: 'ss9', appointmentTime: '2026-06-22T14:00:00.000Z', serviceLabel: 'Rodent Inspection',
+    });
+    expect(dupRes.ok).toBe(true);
+    expect(EmailTemplates.sendTemplate.mock.calls.map(([c]) => c.to)).toEqual(['buyer@example.com']);
   });
 });

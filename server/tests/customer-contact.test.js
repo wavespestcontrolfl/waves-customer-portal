@@ -399,6 +399,15 @@ describe('customer contact recipient routing', () => {
       const slotCust = { ...customer, service_contact_role: role };
       expect(getAppointmentContacts(slotCust, { appointment_notify_primary: false })).toEqual([]);
       expect(getAppointmentContacts(slotCust, {}).map((c) => c.role)).toEqual(['primary']);
+      // Deny wins even if the same phone sits in an unlabeled earlier slot AND an excluded later slot.
+      const dupSlot = {
+        ...customer,
+        service_contact_role: null,
+        service_contact2_name: 'Dup Seller',
+        service_contact2_phone: customer.service_contact_phone,
+        service_contact2_role: role,
+      };
+      expect(getAppointmentContacts(dupSlot, { appointment_notify_primary: false })).toEqual([]);
     }
     // Promoted calling buyer-agent (tagged in server-owned promoted_caller_slot_phone_keys) stays eligible for appointment texts,
     // while home_seller / listing_agent stay excluded even if somehow tagged.

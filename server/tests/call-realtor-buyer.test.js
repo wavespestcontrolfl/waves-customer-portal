@@ -640,12 +640,23 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
 
   test('confirms promoted realtor caller opt-in without overwriting declined, routes buyer SMS directly, and wires processor guards', async () => {
     const upserts = [];
+    const prefUpdates = [];
     const makeOptinDb = (existingStatus) => {
-      const db = jest.fn(() => ({
-        where: () => ({ first: async () => (existingStatus ? { status: existingStatus } : null) }),
-        insert: (row) => { upserts.push(row); return { onConflict: () => ({ merge: async () => 1 }) }; },
-      }));
-      db.raw = (sql) => sql;
+      const db = jest.fn((table) => {
+        if (table === 'customers') {
+          const q = {
+            where: () => q,
+            whereRaw: () => q,
+            update: async (payload) => { prefUpdates.push(payload); return 1; },
+          };
+          return q;
+        }
+        return {
+          where: () => ({ first: async () => (existingStatus ? { status: existingStatus } : null) }),
+          insert: (row) => { upserts.push(row); return { onConflict: () => ({ merge: async () => 1 }) }; },
+        };
+      });
+      db.raw = (sql, binds) => ({ sql, binds });
       return db;
     };
 
@@ -654,6 +665,8 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(await confirmPromotedCallerServiceContactOptin(makeOptinDb(null), {
       customerId: 'buyer-1', secondaryEntry: callerEntry, persistResult: 'skipped_phone_on_record', v2DoNotContact: false, canSmsCaller: true, restoreConfirmedPhone,
     })).toBe(true);
+    expect(prefUpdates).toHaveLength(1);
+    expect(prefUpdates[0].service_preferences.sql).toContain('promoted_caller_slot_phone_keys');
     expect(upserts[0]).toMatchObject({ customer_id: 'buyer-1', phone_key: '5550111111', status: 'confirmed', requested_by: CALLER_REALTOR_OPTIN_SOURCE });
     expect(restoreConfirmedPhone).toHaveBeenCalledWith('buyer-1', '5550111111');
 
@@ -813,6 +826,25 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
       expect.objectContaining({ phone: '+15550177777', role: 'real_estate_agent' }),
     ]);
     expect(excludedAccessPhoneList(sparseMirror.excludedAccessContacts)).toEqual(['+15550177777']);
+
+    // Paying home seller whose merged role degraded to 'other' stays kept for billing-payer routing
+    // WHILE recovering its restrictive 'home_seller' role from V2 raw sources.
+    const billingSeller = finalizeCallSecondaryContacts({
+      buyerPromotedAsCustomer: false,
+      promotedBuyer: { promoted: false },
+      callSecondaryContacts: [
+        { first_name: 'Sam', last_name: 'Seller', phone: '+15550166666', email: 'sam@seller.example', role: 'other', is_billing_party: true, wants_notifications: true },
+      ],
+      v2Extraction: {
+        secondary_contacts: [
+          { first_name: 'Sam', last_name: 'Seller', phone_e164: '+15550166666', email: 'sam@seller.example', role: 'home_seller', is_billing_party: true },
+        ],
+      },
+    });
+    expect(billingSeller.callSecondaryContacts).toEqual([
+      expect.objectContaining({ phone: '+15550166666', is_billing_party: true, role: 'home_seller' }),
+    ]);
+    expect(billingSeller.excludedAccessContacts).toEqual([]);
   });
 
   test('protective role-only backfill labels existing unlabeled seller/agent slots without touching labeled slots or primary phone', async () => {
