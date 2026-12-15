@@ -538,14 +538,52 @@ async function quoteAnswered(conn, { meta, customerId, bellAt }) {
 // lead_contacted bell's lead after the bell? The promise lane's own witness again (a real
 // delivery or the customer's acceptance, never sent_at), by the lead's customer. One small
 // query per bell, and only for these bells. Needs the batch's leads loaded.
+async function quoteWizardLeadHandedOff(conn, lead, customerId, bellAt) {
+  const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  const ownScope = (q) => (customerId ? whereEstimateCustomerOwnership(q, customerId) : q);
+  if (lead?.estimate_id) {
+    if (await ownScope(handedOffWithin(conn('estimates').where({ id: lead.estimate_id }), bellAt)).first('estimates.id')) return true;
+  }
+  if (lead?.id) {
+    const byLead = await ownScope(handedOffWithin(
+      conn('estimates').whereRaw("estimates.estimate_data->>'lead_id' = ?", [String(lead.id)]),
+      bellAt,
+    )).first('estimates.id');
+    if (byLead) return true;
+  }
+  if (!customerId) return false;
+  const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+  const sibling = await conn('leads')
+    .where({ customer_id: customerId })
+    .whereNull('deleted_at')
+    .whereNull('converted_at')
+    .whereIn('status', OPEN_LEAD_STATUSES)
+    .whereNot({ id: lead.id })
+    .first('id');
+  if (sibling) return false;
+  const fallback = whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId)
+    .whereRaw("COALESCE(estimates.estimate_data->>'lead_id', '') IN ('', ?)", [String(lead.id)])
+    .whereNotExists(function otherLeadLinked() {
+      this.select(1).from('leads as other_lead')
+        .whereRaw('other_lead.estimate_id = estimates.id')
+        .where('other_lead.id', '<>', lead.id);
+    });
+  return Boolean(await fallback.first('estimates.id'));
+}
+
 async function loadLeadHandoffs(rows, data, conn) {
   for (const row of rows) {
     const cls = classify(row);
-    if (cls?.key !== 'lead_contacted') continue;
+    if (cls?.key !== 'lead_contacted' && cls?.key !== 'quote_wizard_new_lead') continue;
     const lead = data.leads.get(refsFromRow(row).leadId);
     const customerId = lead?.customer_id ? uuidOrNull(String(lead.customer_id)) : null;
     const bellAt = bellEventAt(row);
-    if (!customerId || !bellAt) continue;
+    if (!bellAt) continue;
+    if (cls.key === 'quote_wizard_new_lead') {
+      if (await quoteWizardLeadHandedOff(conn, lead, customerId, bellAt)) data.quoteHandedOff.add(String(row.id));
+      continue;
+    }
+    if (!customerId) continue;
     const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
     if (await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId).first('estimates.id')) data.quoteHandedOff.add(String(row.id));
   }
@@ -1107,6 +1145,31 @@ function newLeadMovedOn(s) {
   return null;
 }
 
+// A brand-new calculator lead bell (public-quote.js direct notifyAdmin('new_lead')
+// with createdLead: true and no duplicateOfLeadId): unlike trigger-based new_lead
+// bells, publishWebsiteQuote stamps sent_at 200ms after the bell without any human
+// handoff or customer acceptance, so bare sent_at never closes it — only a real
+// quote handoff / customer acceptance (handedOffWithin), a live booking, a person's
+// contact (leadContacted), handled status, or deletion closes it.
+function isQuoteWizardNewLeadBell(meta, row) {
+  return row.category === 'new_lead'
+    && !meta.triggerKey
+    && meta.createdLead === true
+    && !meta.duplicateOfLeadId
+    && !!refsFromRow(row).leadId;
+}
+
+function quoteWizardNewLeadMovedOn(s) {
+  const lead = s.lead;
+  if (!lead || !s.bellAt) return null;
+  const after = (at) => !!at && new Date(at).getTime() > s.bellAt.getTime();
+  if (after(lead.deleted_at)) return 'Lead was deleted';
+  if (lead.status === 'handled') return 'Request was handled';
+  if (s.quoteHandedOff) return 'Estimate was sent';
+  if (after(s.leadBookedAt)) return 'A visit was booked';
+  return null;
+}
+
 // The repeat-form alert asks the office to call a lead who sent the quote
 // form again (lead-webhook.js, ringRepeatFormAlert). Only what reached the customer after
 // its latest form counts, each by its shared witness: a staff text
@@ -1570,6 +1633,18 @@ const CLASSES = [
     key: 'new_lead', categories: ['new_lead'], match: (meta, row) => meta.triggerKey === 'new_lead' && !!refsFromRow(row).leadId, rule: newLeadMovedOn,
     // Also "Lead was contacted" (a person's text or call back after the bell).
     contact: 'lead', contactRule: leadContacted,
+  },
+  { // public-quote.js quote_wizard — one intake bell per newly created calculator
+    // lead (createdLead: true, never a repeat duplicate or email follow-up draft).
+    // Closes on real quote handoff / customer acceptance, live booking, or human contact.
+    key: 'quote_wizard_new_lead', categories: ['new_lead'],
+    match: isQuoteWizardNewLeadBell,
+    rule: quoteWizardNewLeadMovedOn,
+    contact: 'lead', contactRule: leadContacted,
+    narrow: (cq) => cq
+      .whereRaw("metadata->>'triggerKey' IS NULL")
+      .whereRaw("metadata->>'createdLead' = 'true'")
+      .whereRaw("metadata->>'duplicateOfLeadId' IS NULL"),
   },
   { // visit-promises.js alertUnsavedVisitPromiseMarks — one bell per visit,
     // raised again (same key) only while a mark is still unsaved.
@@ -2138,7 +2213,7 @@ async function scopedNewLeadCandidateQuery(leadId) {
     .where({ recipient_type: 'admin', category: 'new_lead' })
     .whereNull('done_at')
     .whereRaw("metadata->'retired' IS NULL")
-    .whereRaw("metadata->>'triggerKey' = 'new_lead'")
+    .whereRaw("(metadata->>'triggerKey' = 'new_lead' OR (metadata->>'triggerKey' IS NULL AND metadata->>'createdLead' = 'true' AND metadata->>'duplicateOfLeadId' IS NULL))")
     .where((q) => {
       q.whereRaw("metadata->'payload'->>'leadId' = ?", [id])
         .orWhereRaw("metadata->>'leadId' = ?", [id])
@@ -2163,7 +2238,7 @@ async function reconcileLeadAlertsNow({ leadId, now = new Date() } = {}) {
   for (const row of rows) {
     try {
       const cls = classify(row);
-      if (cls?.key === 'new_lead') {
+      if (cls?.key === 'new_lead' || cls?.key === 'quote_wizard_new_lead') {
         await sweepRow(row, cls, subjectFor(row, data, todayET), { now, todayET, byClass });
       }
     } catch (err) {

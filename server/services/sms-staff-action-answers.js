@@ -19,8 +19,15 @@
  */
 
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
+const { CUSTOMER_STAGES, FORMER_CUSTOMER_STAGES } = require('./customer-stages');
+const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { smsDeliveredSql } = require('./staff-contact');
+const { phoneIdentitySql } = require('./sms-response-policy');
 
 const STAFF_ACTION_WINDOW_HOURS = 24;
+const ASSESSMENT_INTAKE_LOOKBACK_DAYS = 14;
+const ASSESSMENT_SERVICE_TYPE = 'Waves Assessment';
+const ASSESSMENT_INTAKE_SMS_TYPES = Object.freeze(['auto_reply', 'voicemail_quote_link', 'missed_call_text_back']);
 
 // scheduled_services.source_action values that mean a PERSON booked the visit
 // in the admin. Every other value is automatic or customer-driven and is NOT a
@@ -38,6 +45,14 @@ const STAFF_ACTION_WINDOW_HOURS = 24;
 //     call (services/booking/new-caller-visit.js); the customer is linked to
 //     it later, so only a visit already linked to this customer counts.
 const STAFF_VISIT_SOURCE_ACTIONS = Object.freeze(['admin_manual', 'admin_ib', 'admin_new_caller']);
+// Self-booked free Waves Assessments via the lead consultation link
+// (routes/inspection-public.js) also resolve a prior lead-intake text thread
+// within 24 hours ONLY when the row is a server-verified Waves Assessment for a
+// non-customer prospect with an open unconverted lead and recent lead-intake
+// outbound SMS before the booking. Existing/former customers and unrelated
+// portal bookings stay excluded so billing/service questions never disappear.
+const SELF_BOOKED_ASSESSMENT_SOURCES = Object.freeze(['inspection_link']);
+const NON_PROSPECT_STAGES = Object.freeze([...CUSTOMER_STAGES, ...FORMER_CUSTOMER_STAGES]);
 
 // invoices.payment_recorded_by values written by a SYSTEM recorder, not a
 // person. The Zelle notice reconciler (services/zelle-notice-reconciler.js
@@ -58,6 +73,44 @@ const STAFF_ACTION_REASONS = Object.freeze({
 
 const literal = (list) => list.map((value) => `'${String(value).replace(/'/g, "''")}'`).join(', ');
 
+// Shared SQL predicate for a server-verified lead-intake Waves Assessment self-booking.
+// Used identically by visitFilter (Knex) and staffActionExistsSql (raw SQL).
+// Requires delivered/provider-accepted outbound intake SMS (never failed/pending sends);
+// when conversation bounds (afterSql / peerSql / endpointSql) are passed, ties that intake
+// SMS strictly to the same phone conversation before the inbound text.
+function assessmentIntakeBookingSql(alias, { afterSql = null, peerSql = null, endpointSql = null } = {}) {
+  const convClauses = [];
+  if (afterSql) convClauses.push(`AND intake_sms.created_at <= ${afterSql}`);
+  if (peerSql) convClauses.push(`AND ${phoneIdentitySql('intake_sms.to_phone')} = ${peerSql}`);
+  if (endpointSql) convClauses.push(`AND ${phoneIdentitySql('intake_sms.from_phone')} = ${endpointSql}`);
+  const convSql = convClauses.length ? `\n        ${convClauses.join('\n        ')}` : '';
+  const ownerClause = `(intake_sms.customer_id = ${alias}.customer_id OR intake_sms.customer_id IS NULL)`;
+  return `(${alias}.source IN (${literal(SELF_BOOKED_ASSESSMENT_SOURCES)})
+    AND ${alias}.service_type = '${ASSESSMENT_SERVICE_TYPE}'
+    AND EXISTS (
+      SELECT 1 FROM customers intake_cust
+      WHERE intake_cust.id = ${alias}.customer_id
+        AND intake_cust.deleted_at IS NULL
+        AND COALESCE(intake_cust.pipeline_stage, '') NOT IN (${literal(NON_PROSPECT_STAGES)})
+    )
+    AND EXISTS (
+      SELECT 1 FROM leads intake_lead
+      WHERE intake_lead.customer_id = ${alias}.customer_id
+        AND intake_lead.deleted_at IS NULL
+        AND intake_lead.converted_at IS NULL
+        AND intake_lead.status IN (${literal(OPEN_LEAD_STATUSES)})
+    )
+    AND EXISTS (
+      SELECT 1 FROM sms_log intake_sms
+      WHERE ${ownerClause}
+        AND intake_sms.direction = 'outbound'
+        AND intake_sms.message_type IN (${literal(ASSESSMENT_INTAKE_SMS_TYPES)})
+        AND ${smsDeliveredSql('intake_sms')}
+        AND intake_sms.created_at <= ${alias}.created_at
+        AND intake_sms.created_at >= ${alias}.created_at - INTERVAL '${ASSESSMENT_INTAKE_LOOKBACK_DAYS} days'${convSql}
+    ))`;
+}
+
 // Visit and payment rows, as the knex queries of the alert witness read them.
 // `visitFilter(query)` / `paymentFilter(query)` narrow a scheduled_services
 // (alias ss) / invoices (alias inv) query to the rows that are a staff action;
@@ -65,7 +118,9 @@ const literal = (list) => list.map((value) => `'${String(value).replace(/'/g, "'
 function visitFilter(query) {
   return query
     .whereNull('ss.recurring_parent_id')
-    .whereIn('ss.source_action', STAFF_VISIT_SOURCE_ACTIONS)
+    .where((w) => w
+      .whereIn('ss.source_action', STAFF_VISIT_SOURCE_ACTIONS)
+      .orWhereRaw(assessmentIntakeBookingSql('ss')))
     .where((w) => w.whereNull('ss.status').orWhereNotIn('ss.status', VISIT_NEVER_RAN_STATUSES));
 }
 
@@ -79,14 +134,19 @@ function paymentFilter(query) {
 // SQL for the Messages reader: is there a staff action for `customerSql` in the
 // 24 hours after `afterSql` (an inbound text's created_at)? No "?" and no
 // ":word" in the text, so db.raw reads no binding in it.
-function staffActionExistsSql(customerSql, afterSql) {
+function staffActionExistsSql(customerSql, afterSql, conversation = {}) {
   const within = (column) => `${column} > ${afterSql} AND ${column} <= ${afterSql} + INTERVAL '${STAFF_ACTION_WINDOW_HOURS} hours'`;
+  const assessmentPred = assessmentIntakeBookingSql('staff_visit', {
+    afterSql,
+    peerSql: conversation.peerSql || null,
+    endpointSql: conversation.endpointSql || null,
+  });
   return `(EXISTS (
       SELECT 1 FROM scheduled_services staff_visit
       WHERE staff_visit.customer_id = ${customerSql}
         AND ${within('staff_visit.created_at')}
         AND staff_visit.recurring_parent_id IS NULL
-        AND staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)})
+        AND (staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)}) OR ${assessmentPred})
         AND (staff_visit.status IS NULL OR staff_visit.status NOT IN (${literal(VISIT_NEVER_RAN_STATUSES)}))
     ) OR EXISTS (
       SELECT 1 FROM invoices staff_payment
@@ -97,14 +157,45 @@ function staffActionExistsSql(customerSql, afterSql) {
     ))`;
 }
 
+// Set-based CTE body for Messages' staff_action_inbound (avoids nested correlated
+// EXISTS inside OR that pushes Postgres cost past jit_above_cost = 100000).
+function staffActionInboundSql(sourceCte = 'enriched_inbound') {
+  const visitBase = `staff_visit.customer_id = li.customer_id AND staff_visit.created_at > li.created_at
+      AND staff_visit.created_at <= li.created_at + INTERVAL '${STAFF_ACTION_WINDOW_HOURS} hours' AND staff_visit.recurring_parent_id IS NULL
+      AND (staff_visit.status IS NULL OR staff_visit.status NOT IN (${literal(VISIT_NEVER_RAN_STATUSES)}))`;
+  return `SELECT li.id AS inbound_id FROM ${sourceCte} li
+      JOIN scheduled_services staff_visit ON ${visitBase} AND staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)}) WHERE li.customer_id IS NOT NULL
+      UNION
+      SELECT li.id AS inbound_id FROM ${sourceCte} li
+      JOIN scheduled_services staff_visit ON ${visitBase} AND staff_visit.source IN (${literal(SELF_BOOKED_ASSESSMENT_SOURCES)}) AND staff_visit.service_type = '${ASSESSMENT_SERVICE_TYPE}'
+      JOIN customers intake_cust ON intake_cust.id = staff_visit.customer_id AND intake_cust.deleted_at IS NULL AND COALESCE(intake_cust.pipeline_stage, '') NOT IN (${literal(NON_PROSPECT_STAGES)})
+      JOIN leads intake_lead ON intake_lead.customer_id = staff_visit.customer_id AND intake_lead.deleted_at IS NULL AND intake_lead.converted_at IS NULL AND intake_lead.status IN (${literal(OPEN_LEAD_STATUSES)})
+      JOIN sms_log intake_sms ON (intake_sms.customer_id = staff_visit.customer_id OR intake_sms.customer_id IS NULL)
+        AND intake_sms.direction = 'outbound' AND intake_sms.message_type IN (${literal(ASSESSMENT_INTAKE_SMS_TYPES)}) AND ${smsDeliveredSql('intake_sms')}
+        AND intake_sms.created_at <= staff_visit.created_at AND intake_sms.created_at >= staff_visit.created_at - INTERVAL '${ASSESSMENT_INTAKE_LOOKBACK_DAYS} days'
+        AND intake_sms.created_at <= li.created_at AND ${phoneIdentitySql('intake_sms.to_phone')} = li.peer AND ${phoneIdentitySql('intake_sms.from_phone')} = li.endpoint
+      WHERE li.customer_id IS NOT NULL
+      UNION
+      SELECT li.id AS inbound_id FROM ${sourceCte} li
+      JOIN invoices staff_payment ON staff_payment.customer_id = li.customer_id AND staff_payment.payment_recorded_at > li.created_at
+        AND staff_payment.payment_recorded_at <= li.created_at + INTERVAL '${STAFF_ACTION_WINDOW_HOURS} hours'
+        AND NULLIF(BTRIM(staff_payment.payment_recorded_by), '') IS NOT NULL AND staff_payment.payment_recorded_by NOT IN (${literal(SYSTEM_PAYMENT_RECORDERS)})
+      WHERE li.customer_id IS NOT NULL`;
+}
+
 module.exports = {
   STAFF_ACTION_WINDOW_HOURS,
+  ASSESSMENT_INTAKE_LOOKBACK_DAYS,
+  ASSESSMENT_INTAKE_SMS_TYPES,
   STAFF_VISIT_SOURCE_ACTIONS,
+  SELF_BOOKED_ASSESSMENT_SOURCES,
   SYSTEM_PAYMENT_RECORDERS,
   KIND_VISIT,
   KIND_PAYMENT,
   STAFF_ACTION_REASONS,
+  assessmentIntakeBookingSql,
   visitFilter,
   paymentFilter,
   staffActionExistsSql,
+  staffActionInboundSql,
 };

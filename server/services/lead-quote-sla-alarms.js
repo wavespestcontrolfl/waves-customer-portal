@@ -819,9 +819,14 @@ async function loadBookedVisitsForDrafts(conn, drafts) {
   const query = customerIds.length ? conn('scheduled_services') : null;
   if (!query || typeof query.whereIn !== 'function' || typeof query.select !== 'function') return new Map();
   const rows = await require('./admin-alert-relevance').whereLiveBooking(query.whereIn('customer_id', customerIds))
-    .select('customer_id', 'property_id', 'source_estimate_id', 'created_at');
+    .select(
+      'customer_id', 'property_id', 'source_estimate_id', 'created_at',
+      'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_state', 'service_address_zip',
+    );
+  const { attachVisitPropertyAddresses } = require('./lead-estimate-auto-send');
+  const hydrated = await attachVisitPropertyAddresses(conn, rows || []);
   const map = new Map();
-  for (const r of rows || []) map.set(String(r.customer_id), [...(map.get(String(r.customer_id)) || []), r]);
+  for (const r of hydrated) map.set(String(r.customer_id), [...(map.get(String(r.customer_id)) || []), r]);
   return map;
 }
 

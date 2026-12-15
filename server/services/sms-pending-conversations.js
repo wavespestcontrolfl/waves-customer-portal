@@ -13,7 +13,7 @@ const {
 const { personCallBackSql } = require('./staff-contact');
 const { VOICE_RELAY_SANDBOX_SOURCE } = require('./voice-agent/relay-protocol');
 const { POST_CALL_ROW_SOURCES, TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
-const { staffActionExistsSql } = require('./sms-staff-action-answers');
+const { staffActionInboundSql } = require('./sms-staff-action-answers');
 
 // Owner ruling 2026-09-28: the Messages "needs a reply" badge and its
 // Unanswered-filtered inbox only count inbound texts from this instant
@@ -116,10 +116,7 @@ async function loadPendingSmsConversations({
   // A text is also answered once a person booked a visit or recorded a payment for the text's
   // customer within 24 hours after it (sms-staff-action-answers.js, by customer id and never by phone).
   const staffActionCte = `, staff_action_inbound AS MATERIALIZED (
-      SELECT li.id AS inbound_id
-      FROM enriched_inbound li
-      WHERE li.customer_id IS NOT NULL
-        AND ${staffActionExistsSql('li.customer_id', 'li.created_at')}
+      ${staffActionInboundSql('enriched_inbound')}
     )`;
   const staffActionJoin = '\n    LEFT JOIN staff_action_inbound staff_action ON staff_action.inbound_id = li.id';
   const staffActionFilter = '\n      AND staff_action.inbound_id IS NULL';
