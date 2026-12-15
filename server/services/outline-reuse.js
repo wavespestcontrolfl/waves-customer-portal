@@ -9,6 +9,7 @@ const { resolveTraceEligibility } = require('./service-report/trace-eligibility'
 const { resolveVisitAddress } = require('./service-report/report-identity-snapshot');
 const { isReserviceVisit } = require('./reservice-asks');
 const { addressCanNameProperty, unitKey, streetEmbeddedUnitKey, normalizeZip, normStreet } = require('./customer-properties');
+const { dateOnlyString } = require('../utils/date-only');
 
 const KEY_TO_FAMILY = new Map([
   ...['pest_general_quarterly', 'pest_general_bimonthly', 'pest_general_monthly', 'pest_general_semiannual', 'pest_initial_cleanout', 'one_time_pest_control'].map((k) => [k, 'pest']),
@@ -110,12 +111,7 @@ function isReusedTreatmentZoneRow(row) {
   return Boolean(key && row?.scheduled_service_id && key.includes('treatment-zones/') && !key.includes(`/${row.scheduled_service_id}/`));
 }
 
-function datePartOf(raw) {
-  if (!raw) return '';
-  if (raw instanceof Date) return raw.toISOString().slice(0, 10);
-  const m = String(raw).match(/^(\d{4}-\d{2}-\d{2})/);
-  return m ? m[1] : '';
-}
+const datePartOf = (raw) => dateOnlyString(raw) || '';
 
 function isEarlierSourceVisit(row, scheduledService) {
   if (!row || !scheduledService || String(row.scheduled_service_id) === String(scheduledService.id)) return false;
