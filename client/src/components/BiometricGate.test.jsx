@@ -198,3 +198,17 @@ it('minimizes the app on Android Back while locked instead of dismissing the loc
   await vi.waitFor(() => expect(App.minimizeApp).toHaveBeenCalledTimes(1));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
+
+it('renders the transparent cutout UI logo instead of the opaque square PWA icon tile', () => {
+  render(
+    <BiometricGate>
+      <div data-testid="account-content">Private account details</div>
+    </BiometricGate>,
+  );
+
+  const lock = screen.getByRole('dialog', { name: /Waves is locked/i });
+  const logo = lock.querySelector('img');
+  expect(logo).toBeInTheDocument();
+  expect(logo).toHaveAttribute('src', '/waves-logo-ui.png');
+  expect(logo).not.toHaveAttribute('src', '/waves-logo-512.png');
+});
