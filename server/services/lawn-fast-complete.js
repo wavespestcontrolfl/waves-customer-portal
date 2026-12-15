@@ -1081,12 +1081,13 @@ function loadHasPriorTreatmentZone(svc, knex) {
     try {
       if (!svc?.id) return {};
       const own = await knex('treatment_zone_maps').where({ scheduled_service_id: svc.id }).first('id');
-      if (own) return { hasPriorTreatmentZone: true };
+      if (own) return { hasCurrentTreatmentZone: true };
       const propertyId = svc.property_id || null;
       if (!propertyId) return {};
       const prior = await knex('treatment_zone_maps as tzm')
         .join('scheduled_services as ss', 'ss.id', 'tzm.scheduled_service_id')
         .where('ss.property_id', propertyId)
+        .where('ss.id', '<>', svc.id)
         .whereRaw("LOWER(COALESCE(ss.service_type, '')) LIKE '%lawn%'")
         .first('tzm.id');
       return prior ? { hasPriorTreatmentZone: true } : {};

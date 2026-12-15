@@ -300,8 +300,8 @@ function BaselineFrontReference({ photo, hasFrontPhoto = false }) {
   );
 }
 
-function ProblemSpotAnchorRow({ troubleAnchor, disabled, confirming }) {
-  if (!troubleAnchor?.spots?.length && !troubleAnchor?.zoomWarn) return null;
+function ProblemSpotAnchorRow({ show = true, troubleAnchor, disabled, confirming }) {
+  if (!show || (!troubleAnchor?.spots?.length && !troubleAnchor?.zoomWarn)) return null;
   return (
     <div className="flex flex-col gap-1.5 border-t border-[#E5E5E5] pt-2" role="region" aria-label="Link problem photo to known spot">
       {troubleAnchor.spots?.length > 0 && (
@@ -938,6 +938,7 @@ function LawnAssessmentCompletionBlock({
               )}
             </ul>
           )}
+          <ProblemSpotAnchorRow show={!shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
           {photos.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {photos.map((photo, index) => (

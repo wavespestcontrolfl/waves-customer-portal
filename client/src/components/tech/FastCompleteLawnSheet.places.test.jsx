@@ -1400,4 +1400,42 @@ describe('a target on a spot fungicide or insecticide row', () => {
     await submit();
     expect(sent(P_BIF)).toMatchObject({ targets: [], targetFind: 'chinch' });
   });
+
+  test('tapping Treat on a known chinch trouble area passes planned protocol metadata and guided chinch target', async () => {
+    const BIF_ITEM = { productId: P_BIF, name: 'Atticus Talak 7.9 F', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, ratePer1000: 0.5, rateUnit: 'fl_oz', gateNotes: [] };
+    const chinch = {
+      item: BIF_ITEM, note: null, rungIds: [P_ARENA, P_BIF], unreadableIds: [],
+      byPlace: { front: { item: BIF_ITEM, note: null, unreadableIds: [] } },
+    };
+    const known = [{ id: 'ta-chinch', place: 'front', placeLabel: 'Front', type: 'chinch', typeLabel: 'Chinch bugs', lastTreatedOn: '2026-10-26' }];
+    await open(withTargets(placeContext({ treatmentGuide: true, chinch, troubleAreas: areasBlock({ known }) })));
+    fireEvent.click(screen.getByRole('button', { name: 'Treat Front, chinch bugs' }));
+    const row = screen.getByRole('group', { name: 'Atticus Talak 7.9 F' });
+    expect(within(row).getByText('Recorded for: Southern chinch bugs.')).toBeTruthy();
+  });
+
+  test('KnownTroubleAreas disables Undo while the clear request is in flight', async () => {
+    let resolveClear;
+    const clearRequest = vi.fn(() => new Promise((resolve) => { resolveClear = resolve; }));
+    const known = [{ id: 'ta-1', place: 'front', placeLabel: 'Front', type: 'fungus', typeLabel: 'Fungus', lastTreatedOn: '2026-10-26' }];
+    const base = makeRequest({ ctx: placeContext({ troubleAreas: areasBlock({ known }) }) });
+    const request = vi.fn((path, opts) => {
+      if (path.includes('/trouble-areas/ta-1/clear')) return clearRequest();
+      return base(path, opts);
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openSheet({ request, props: { catalog: CAT } });
+      fireEvent.click(screen.getByRole('button', { name: 'Clear Front, fungus' }));
+      expect(screen.getByRole('button', { name: 'Undo clear Front, fungus' })).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(clearRequest).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Undo clear Front, fungus' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Clearing…' }).disabled).toBe(true);
+      resolveClear({ ok: true });
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Clearing…' })).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -394,7 +394,9 @@ function expiredAreaIds(candidates, priorDays, visitDay) {
  * never touches customer reports, invoices, or inventory.
  */
 async function autoExpireCleanAreas(trx, { svc, record, propertyId, treatedRows = [] }) {
-  const visitDay = record?.id && isRegularLawnVisit(svc) ? (dayOf(record.service_date) || dayOf(svc.scheduled_date)) : null;
+  const visitDay = record?.id && record.status === 'completed' && isRegularLawnVisit(svc)
+    ? (dayOf(record.service_date) || dayOf(svc.scheduled_date))
+    : null;
   if (!propertyId || !visitDay) return 0;
   const active = await trx('lawn_trouble_areas')
     .where({ property_id: propertyId, status: 'active' })
@@ -405,6 +407,7 @@ async function autoExpireCleanAreas(trx, { svc, record, propertyId, treatedRows 
   const priorLawnDays = await trx('service_records as sr')
     .join('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
     .where('ss.property_id', propertyId)
+    .where('sr.status', 'completed')
     .where('sr.id', '<>', record.id)
     .whereRaw("LOWER(COALESCE(ss.service_type, '')) LIKE '%lawn%'")
     .whereRaw("LOWER(COALESCE(ss.service_type, '')) NOT SIMILAR TO '%(re-?service|assessment|estimate)%'")
@@ -454,7 +457,9 @@ async function recordStore(trx, { svc, record, products, inserted, catalog, conf
         }
         await module.exports.recordFromCompletion(k, { svc: { ...svc, property_id: propertyId }, record, rows });
       }
-      await autoExpireCleanAreas(k, { svc, record, propertyId, treatedRows: rows });
+      if (!(needs && !confirmed)) {
+        await autoExpireCleanAreas(k, { svc, record, propertyId, treatedRows: rows });
+      }
     });
   } catch (err) {
     logger.warn(`[dispatch] trouble-area store write failed (non-blocking) for ${svc.id}: ${err?.code || err?.name || 'Error'}`);

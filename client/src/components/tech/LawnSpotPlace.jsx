@@ -92,7 +92,9 @@ const dateLabel = (day) => {
 function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
   const [pendingIds, setPendingIds] = useState({});
   const [failedId, setFailedId] = useState(null);
+  const [committingIds, setCommittingIds] = useState({});
   const timersRef = useRef(new Map());
+  const committingRef = useRef(new Set());
   const clearRef = useRef(clear);
   clearRef.current = clear;
 
@@ -105,20 +107,36 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
     });
   }, []);
 
+  const setCommitting = useCallback((id, active) => {
+    if (active) committingRef.current.add(id);
+    else committingRef.current.delete(id);
+    setCommittingIds((prev) => {
+      if (active) return { ...prev, [id]: true };
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
   const commitClear = useCallback(async (id) => {
+    if (committingRef.current.has(id)) return;
     const timer = timersRef.current.get(id);
     if (timer) {
       clearTimeout(timer);
       timersRef.current.delete(id);
     }
+    setCommitting(id, true);
     try {
       await clearRef.current(id);
       dropPending(id);
     } catch {
       dropPending(id);
       setFailedId(id);
+    } finally {
+      setCommitting(id, false);
     }
-  }, [dropPending]);
+  }, [dropPending, setCommitting]);
 
   const flushPending = useCallback(async () => {
     const ids = [...timersRef.current.keys()];
@@ -139,7 +157,7 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
   }, []);
 
   const startClear = (id) => {
-    if (timersRef.current.has(id)) return;
+    if (timersRef.current.has(id) || committingRef.current.has(id)) return;
     setFailedId((prev) => (prev === id ? null : prev));
     setPendingIds((prev) => ({ ...prev, [id]: true }));
     if (clearDelayMs <= 0) { void commitClear(id); return; }
@@ -147,12 +165,13 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
   };
 
   const undoClear = (id) => {
+    if (committingRef.current.has(id)) return;
     const timer = timersRef.current.get(id);
     if (timer) { clearTimeout(timer); timersRef.current.delete(id); }
     dropPending(id);
   };
 
-  return { pendingIds, failedId, startClear, undoClear };
+  return { pendingIds, committingIds, failedId, startClear, undoClear };
 }
 
 /**
@@ -163,7 +182,7 @@ function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
  */
 export function KnownTroubleAreas({ known, unavailable = false, locked, clear, onTreat = null, clearDelayMs = 3000, flushRef = null }) {
   const headId = useId();
-  const { pendingIds, failedId, startClear, undoClear } = usePendingAreaClears({ clear, clearDelayMs, flushRef });
+  const { pendingIds, committingIds, failedId, startClear, undoClear } = usePendingAreaClears({ clear, clearDelayMs, flushRef });
 
   if (!known.length && !unavailable) return null;
 
@@ -177,6 +196,7 @@ export function KnownTroubleAreas({ known, unavailable = false, locked, clear, o
         const treated = dateLabel(area.lastTreatedOn);
         const name = `${area.placeLabel}, ${area.typeLabel.toLowerCase()}`;
         const pending = !!pendingIds[area.id];
+        const committing = !!committingIds[area.id];
         return (
           <div key={area.id} className="tech-protocol-addon">
             <span className="tech-protocol-addon-text">
@@ -185,7 +205,11 @@ export function KnownTroubleAreas({ known, unavailable = false, locked, clear, o
               {failedId === area.id && <span className="tech-visit-muted" role="status">Could not clear it. Try again.</span>}
             </span>
             {pending ? (
-              <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked} aria-label={`Undo clear ${name}`} onClick={() => undoClear(area.id)}>Undo</Button>
+              committing ? (
+                <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled>Clearing…</Button>
+              ) : (
+                <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked} aria-label={`Undo clear ${name}`} onClick={() => undoClear(area.id)}>Undo</Button>
+              )
             ) : (
               <span className="tech-guide-actions">
                 {onTreat && (

@@ -1865,11 +1865,11 @@ describe('the treatment zone map', () => {
     expect(within(row).getByRole('button', { name: 'Edit saved lawn outline (optional)' })).toBeTruthy();
   });
 
-  test('when the property already has a saved outline, marks it reused and stays optional', async () => {
+  test('when the property already has a prior outline, notes it honestly and stays optional', async () => {
     await openSheet({ request: makeRequest({ ctx: context({ hasPriorTreatmentZone: true }) }) });
     const row = screen.getByRole('region', { name: 'Treatment zone map' });
-    expect(within(row).getByText('Saved outline (reused)')).toBeTruthy();
-    expect(within(row).getByRole('button', { name: 'Edit saved lawn outline (optional)' })).toBeTruthy();
+    expect(within(row).getByText('Prior outline on file')).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Outline the treated lawn (optional)' })).toBeTruthy();
   });
 
   test('a visit the schedule says cannot be traced shows no row', async () => {

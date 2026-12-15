@@ -390,5 +390,23 @@ describe('LawnAssessmentCompletionBlock', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New spot' }));
     expect(setActiveId).toHaveBeenCalledWith(null);
   });
+
+  it('preserves spot-anchor controls when shotList is disabled', async () => {
+    const setActiveId = vi.fn();
+    const request = vi.fn(async () => ({ shotListEnabled: false, assessment: null }));
+    mount({
+      compact: true,
+      request,
+      troubleAnchor: {
+        spots: [{ id: 'ta-1', place: 'front', placeLabel: 'Front', type: 'fungus', typeLabel: 'Fungus' }],
+        activeId: 'ta-1',
+        setActiveId,
+      },
+    });
+    const region = await screen.findByRole('region', { name: 'Link problem photo to known spot' });
+    expect(region.textContent).toContain('Which spot is this photo of?');
+    fireEvent.click(screen.getByRole('button', { name: 'New spot' }));
+    expect(setActiveId).toHaveBeenCalledWith(null);
+  });
 });
 

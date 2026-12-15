@@ -388,6 +388,7 @@ const optionalContextFields = (raw) => {
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
     undoSend: undoSendFromContext(data),
+    hasCurrentTreatmentZone: data.hasCurrentTreatmentZone === true,
     hasPriorTreatmentZone: data.hasPriorTreatmentZone === true,
     ...treatmentAddonsContextFrom(data),
   };
@@ -1956,7 +1957,7 @@ function treatKnownWeedArea(place, { weedMix, addOns, catalog, setWeedPlaces, ad
   const split = splitAddOns(addOns, weedMix, catalog);
   setWeedPlaces([place]);
   ids.map((id) => split.withProduct.find((item) => sameId(item.productId, id))).filter(Boolean)
-    .forEach((item) => addProduct(item.product, { item, weedGroup: true, place }));
+    .forEach((item) => addProduct(item.product, { planned: item, weedGroup: true, guided: 'weeds', source: 'tech_tap', place }));
 }
 
 function findChinchOffer(chinchDecision, place, catalog) {
@@ -1971,22 +1972,22 @@ function treatKnownArea(area, deps) {
   if (area.type === 'weeds' && deps.weedMix) { treatKnownWeedArea(area.place, deps); return; }
   if (area.type === 'chinch') {
     const found = findChinchOffer(deps.chinchDecision, area.place, deps.catalog);
-    if (found) { deps.addProduct(found.prod, { item: found.item, place: area.place, troubleType: 'chinch' }); return; }
+    if (found) { deps.addProduct(found.prod, { planned: found.item, guided: 'chinch', source: 'tech_tap', place: area.place }); return; }
   }
   document.querySelector('[aria-label="Search lawn products"]')?.focus?.();
 }
 
-function TreatmentZoneMapSection({ eligible, traced, hasPrior, disabled, onOpen }) {
+function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior, disabled, onOpen }) {
   if (!eligible) return null;
-  const hasOutline = traced || hasPrior;
+  const savedHere = traced || hasCurrent === true;
   return (
     <section className="tech-visit-choice-section" aria-label="Treatment zone map">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Treatment zone map</h3>
-        {hasOutline && <span className="tech-visit-muted">{traced ? 'Saved' : 'Saved outline (reused)'}</span>}
+        {(savedHere || hasPrior) && <span className="tech-visit-muted">{savedHere ? 'Saved' : 'Prior outline on file'}</span>}
       </div>
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={disabled} onClick={onOpen}>
-        {hasOutline ? 'Edit saved lawn outline (optional)' : 'Outline the treated lawn (optional)'}
+        {savedHere ? 'Edit saved lawn outline (optional)' : 'Outline the treated lawn (optional)'}
       </Button>
     </section>
   );
@@ -2303,7 +2304,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
             onUnavailable={propertyAreas.onUnavailable}
             onVisitAreaChange={propertyAreas.setVisitArea}
           />
-          <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasPrior={ctx.hasPriorTreatmentZone} disabled={locked || dictationPending} onOpen={openTracer} />
+          <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} disabled={locked || dictationPending} onOpen={openTracer} />
           {typed && (
             <ChoiceSection title="Lawn condition" columns={3}>
               {LAWN_CONDITION_OPTIONS.map((label) => (
