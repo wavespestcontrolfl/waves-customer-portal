@@ -19,6 +19,7 @@
  */
 
 const { etDateString, formatETDate, formatETTime, parseETDateTime } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const { customerGpsVisitTimesLive } = require('../config/feature-gates');
 const { getCustomerVisitGpsProof } = require('./bouncie-visit-proof');
 
@@ -96,7 +97,8 @@ function visitCandidateDays(visit) {
     const d = toValidDate(ts);
     if (d) days.add(etDateString(d));
   }
-  if (visit.scheduled_date) days.add(String(visit.scheduled_date).slice(0, 10));
+  const schedDay = dateOnlyString(visit.scheduled_date);
+  if (schedDay) days.add(schedDay);
   return days;
 }
 
