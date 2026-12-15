@@ -8,6 +8,7 @@
 // 4. Retires cleanly ONLY when zero uncovered visits AND zero lookup errors occurred.
 
 const knexFactory = require('knex');
+const SKIP = !process.env.DATABASE_URL;
 const opsDigest = require('../services/ops-digest');
 const notificationService = require('../services/notification-service');
 const paymentConsents = require('../services/payment-method-consents');
@@ -346,8 +347,7 @@ describe('Always-on daily read-only WDO/one-time coverage check (waves-lesson)',
     }
   });
 
-  const pgDescribe = process.env.DATABASE_URL ? describe : describe.skip;
-  pgDescribe('PostgreSQL real ~* predicate agreement for WDO_LABEL_SQL_REGEX', () => {
+  (SKIP ? describe.skip : describe)('PostgreSQL real ~* predicate agreement for WDO_LABEL_SQL_REGEX', () => {
     let pgKnex;
     beforeAll(() => {
       pgKnex = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 1 } });
