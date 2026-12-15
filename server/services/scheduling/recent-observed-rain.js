@@ -78,11 +78,15 @@ function isFreshSnapshot(snapshot, nowMs) {
   return Number.isFinite(updatedMs) && nowMs - updatedMs >= -60 * 60 * 1000 && nowMs - updatedMs <= SNAPSHOT_STALE_MS;
 }
 
-async function readSettingRow(conn) {
+async function readSettingRowStrict(conn) {
   if (!conn || typeof conn !== 'function') return null;
+  const row = await conn('system_settings').where({ key: SETTINGS_KEY }).first('value');
+  return parseSnapshot(row?.value);
+}
+
+async function readSettingRow(conn) {
   try {
-    const row = await conn('system_settings').where({ key: SETTINGS_KEY }).first('value');
-    return parseSnapshot(row?.value);
+    return await readSettingRowStrict(conn);
   } catch {
     return null;
   }
@@ -116,15 +120,30 @@ async function upsertSnapshot(conn, snapshot, now) {
 
 async function resolveYesterdayObs({ prior, yesterday, now, readDay }) {
   const existing = prior?.days?.[yesterday] || null;
-  if (existing && etParts(now).hour >= 3) return existing;
-  return mergeDayObs(existing, await readDaySafe(readDay, yesterday));
+  const alreadyFinalized = prior?.finalizedDays?.[yesterday] === true;
+  if (existing && alreadyFinalized && etParts(now).hour >= 3) {
+    return { obs: existing, finalized: true };
+  }
+  const fresh = await readDaySafe(readDay, yesterday);
+  const obs = mergeDayObs(existing, fresh);
+  // Mark finalized only after a successful read on the next calendar day (>= 1 AM ET)
+  // so yesterday's late-evening reports are guaranteed included before skipping later ticks.
+  const finalized = Boolean(fresh && etParts(now).hour >= 1) || alreadyFinalized;
+  return { obs, finalized };
+}
+
+function buildSnapshot({ now, today, yesterday, todayObs, yesterdayObs, yesterdayFinalized }) {
+  const days = { [today]: todayObs };
+  if (yesterdayObs) days[yesterday] = yesterdayObs;
+  const finalizedDays = yesterdayFinalized ? { [yesterday]: true } : {};
+  return { updatedAt: now.toISOString(), days, finalizedDays };
 }
 
 /**
  * Refresh the 2-day (yesterday + today ET) ASOS hourly rainfall snapshot in
  * system_settings. Runs in the background scheduler at $0/mo (free IEM ASOS).
- * Never throws; rejects header-only empty replies and merges with previously
- * observed buckets so an incomplete refresh never erases confirmed rainfall.
+ * Never throws; aborts on DB read failure, rejects header-only empty replies,
+ * and merges with previously observed buckets so confirmed rain is never erased.
  */
 async function refreshRecentObservedRain({ db = null, now = new Date(), fetchObs = null, minIntervalMs = 0 } = {}) {
   const conn = db || require('../../models/db');
@@ -132,7 +151,7 @@ async function refreshRecentObservedRain({ db = null, now = new Date(), fetchObs
   const today = etDateString(now);
   const yesterday = etDateString(addETDays(now, -1));
   try {
-    const prior = await readSettingRow(conn);
+    const prior = await readSettingRowStrict(conn);
     if (isFreshWithin(prior?.updatedAt, now.getTime(), minIntervalMs)) {
       return { ok: true, skipped: 'fresh', today, yesterday };
     }
@@ -142,9 +161,8 @@ async function refreshRecentObservedRain({ db = null, now = new Date(), fetchObs
       return { ok: false, reason: 'today_unread', today, yesterday };
     }
     const todayObs = mergeDayObs(prior?.days?.[today], todayFresh);
-    const yesterdayObs = await resolveYesterdayObs({ prior, yesterday, now, readDay });
-    const days = { ...(yesterdayObs ? { [yesterday]: yesterdayObs } : {}), [today]: todayObs };
-    const snapshot = { updatedAt: now.toISOString(), days };
+    const { obs: yesterdayObs, finalized: yesterdayFinalized } = await resolveYesterdayObs({ prior, yesterday, now, readDay });
+    const snapshot = buildSnapshot({ now, today, yesterday, todayObs, yesterdayObs, yesterdayFinalized });
     await upsertSnapshot(conn, snapshot, now);
     _memCache = { at: now.getTime(), snapshot };
     return { ok: true, today, yesterday, hasYesterday: Boolean(yesterdayObs) };

@@ -106,6 +106,7 @@ describe('recent-observed-rain (24h lawn post-rain guard)', () => {
     const existing = {
       updatedAt: '2026-12-14T14:00:00.000Z',
       days: { '2026-12-13': { SRQ: { 16: 0.22 } } },
+      finalizedDays: { '2026-12-13': true },
     };
     const conn = jest.fn(() => ({
       where: () => ({ first: async () => ({ value: JSON.stringify(existing) }) }),
@@ -153,5 +154,18 @@ describe('recent-observed-rain (24h lawn post-rain guard)', () => {
     expect((await refreshRecentObservedRain({ db: mergeConn, now, fetchObs: partialFetch })).ok).toBe(true);
     const mergedSaved = JSON.parse(mergeInsert.mock.calls[0][0].value);
     expect(mergedSaved.days['2026-12-14'].SRQ).toEqual({ 11: 0.40, 14: 0.15 });
+    // Without finalizedDays['2026-12-13'], yesterday IS refreshed and marked finalized so evening rain is never missed.
+    expect(partialFetch).toHaveBeenCalledWith('2026-12-13');
+    expect(mergedSaved.finalizedDays).toEqual({ '2026-12-13': true });
+
+    // DB read error during refresh aborts instead of overwriting confirmed rainfall.
+    const failingInsert = jest.fn();
+    const failingConn = jest.fn(() => ({
+      where: () => ({ first: async () => { throw new Error('pg timeout'); } }),
+      insert: failingInsert,
+    }));
+    const readFailed = await refreshRecentObservedRain({ db: failingConn, now, fetchObs });
+    expect(readFailed).toEqual({ ok: false, reason: 'error', error: 'pg timeout' });
+    expect(failingInsert).not.toHaveBeenCalled();
   });
 });
