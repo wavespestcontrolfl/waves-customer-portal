@@ -408,6 +408,6 @@ describe('PR B2: Virginia-first CALL routing and missed-CALL fallback SMS (GATE_
     const fs = require('fs');
     const path = require('path');
     const src = fs.readFileSync(path.join(__dirname, '../services/messaging/send-customer-message.js'), 'utf8');
-    expect(src).toMatch(/input\.audience === 'lead' && input\.purpose === 'missed_call_followup'[\s\S]*input\.entryPoint === 'lead_call_missed_fallback'/);
+    expect(src).toMatch(/input\.purpose === 'missed_call_followup' && input\.entryPoint === 'lead_call_missed_fallback'/);
   });
 });

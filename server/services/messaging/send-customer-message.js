@@ -544,6 +544,14 @@ function reportHoldSmsHandoffAllowed(input) {
     && (!row.heldMark || input.metadata?.report_hold === true));
 }
 
+function leadSmsHandoffAllowed(input) {
+  if (input.audience !== 'lead') return false;
+  if (input.purpose === 'conversational') {
+    return ['lead_response_auto_reply', 'lead_webhook_auto_reply', 'lead_call_text_followup'].includes(input.entryPoint);
+  }
+  return input.purpose === 'missed_call_followup' && input.entryPoint === 'lead_call_missed_fallback';
+}
+
 function isLeadDripOrBookingHandoff(input, providerPreSendCheck) {
   if (input.audience !== 'lead' || typeof providerPreSendCheck !== 'function') return false;
   return (input.purpose === 'missed_call_followup' && input.entryPoint === 'call_booking_link_text')
@@ -656,10 +664,7 @@ async function sendCustomerMessageCore(input) {
   // link (its immediate send and its scheduled replay), plus promised
   // reschedule links, are the callers whose authority may change between
   // validation and the handoff.
-  const smsHandoffAllowed = (input.audience === 'lead' && input.purpose === 'conversational'
-      && ['lead_response_auto_reply', 'lead_webhook_auto_reply', 'lead_call_text_followup'].includes(input.entryPoint))
-    || (input.audience === 'lead' && input.purpose === 'missed_call_followup'
-      && input.entryPoint === 'lead_call_missed_fallback')
+  const smsHandoffAllowed = leadSmsHandoffAllowed(input)
     || (input.audience === 'customer' && input.purpose === 'service_completion'
       && input.metadata?.original_message_type === 'visit_summary'
       && ['visit_closeout_summary', 'scheduled_sms_cron'].includes(input.entryPoint))
