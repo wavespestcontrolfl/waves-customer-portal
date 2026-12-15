@@ -25,8 +25,8 @@ const dispatchAlerts = require('../services/dispatch-alerts');
 // open-alerts SELECT and resolveAlert's per-row UPDATE. clearTrackingBells
 // separately touches 'notifications' when the resolved row is
 // no_show_detector-sourced — a harmless passthrough chain here.
-function fakeTrx({ openAlertIds = [], updateReturns = [] } = {}) {
-  const selectForOpenAlerts = jest.fn().mockResolvedValue(openAlertIds.map((id) => ({ id })));
+function fakeTrx({ openAlertIds = [], openAlerts = null, updateReturns = [] } = {}) {
+  const selectForOpenAlerts = jest.fn().mockResolvedValue(openAlerts || openAlertIds.map((id) => ({ id })));
   const whereRaw = jest.fn(() => openAlertsChain);
   const openAlertsChain = { whereIn: () => openAlertsChain, where: () => openAlertsChain, whereNull: () => openAlertsChain, whereRaw, select: selectForOpenAlerts };
 
@@ -39,7 +39,8 @@ function fakeTrx({ openAlertIds = [], updateReturns = [] } = {}) {
   const whereNull = jest.fn(() => ({ update, select: selectForOpenAlerts }));
   const where = jest.fn(() => ({ whereNull }));
 
-  const notificationsChain = { whereIn: () => notificationsChain, whereNull: () => notificationsChain, where: () => notificationsChain, update: jest.fn() };
+  const notificationsUpdate = jest.fn();
+  const notificationsChain = { whereIn: () => notificationsChain, whereNull: () => notificationsChain, where: () => notificationsChain, whereRaw: () => notificationsChain, orWhere: () => notificationsChain, update: notificationsUpdate };
 
   const trx = jest.fn((table) => {
     if (table === 'notifications') return notificationsChain;
@@ -49,7 +50,7 @@ function fakeTrx({ openAlertIds = [], updateReturns = [] } = {}) {
   trx.fn = { now: jest.fn(() => 'NOW()') };
   trx.raw = jest.fn((sql, bindings) => ({ __raw: sql, bindings }));
   trx.transaction = jest.fn(async (fn) => fn(trx));
-  return { trx, where, whereNull, whereRaw, update, returning, selectForOpenAlerts };
+  return { trx, where, whereNull, whereRaw, update, returning, selectForOpenAlerts, notificationsUpdate };
 }
 
 beforeEach(() => {
@@ -137,18 +138,36 @@ describe('autoResolveUnassignedAlertsForJob (a visit gains a technician)', () =>
 describe('autoResolveOverdueAlertsForReschedule (visit moved to a future date or window)', () => {
   const NOW = new Date('2026-12-04T19:00:00Z'); // 2:00 PM ET on Dec 4
 
-  test('resolves open schedule-based tech_late / unassigned_overdue alerts with auto: true when rescheduled to a future day, excluding promise-based no_show_detector rows', async () => {
+  test('automated reschedules (no resolvedBy) resolve schedule-based alerts with auto: true while keeping no_show_detector rows excluded', async () => {
     const row = { id: 'alert-late-1', type: 'tech_late', payload: { source: 'tech_late_detector' }, resolved_at: 'NOW()' };
     const { trx, update, whereRaw } = fakeTrx({ openAlertIds: ['alert-late-1'], updateReturns: [[row]] });
 
     const res = await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
-      jobId: 'visit-1', newDate: '2026-12-11', newWindowEnd: '12:00', resolvedBy: 'admin-1', trx, now: NOW,
+      jobId: 'visit-1', newDate: '2026-12-11', newWindowEnd: '12:00', resolvedBy: null, trx, now: NOW,
     });
     expect(res).toEqual({ resolved: 1 });
     expect(whereRaw).toHaveBeenCalledWith("COALESCE(payload->>'source', '') <> 'no_show_detector'");
     expect(update.mock.calls[0][0].payload).toEqual(expect.objectContaining({
       __raw: expect.stringContaining("jsonb_build_object('superseded_at'"),
     }));
+  });
+
+  test('explicit human admin reschedules also resolve no_show_detector rows with auto: false and clear their linked admin bell', async () => {
+    const noShowRow = { id: 'alert-noshow-1', type: 'tech_late', payload: { source: 'no_show_detector', tracking_key: 'k1' }, resolved_at: 'NOW()' };
+    const { trx, update, whereRaw, notificationsUpdate } = fakeTrx({
+      openAlerts: [{ id: 'alert-noshow-1', payload: { source: 'no_show_detector' } }],
+      updateReturns: [[noShowRow]],
+    });
+
+    const res = await dispatchAlerts.autoResolveOverdueAlertsForReschedule({
+      jobId: 'visit-1', newDate: '2026-12-17', newWindowEnd: '17:00', resolvedBy: 'admin-1', trx, now: NOW,
+    });
+    expect(res).toEqual({ resolved: 1 });
+    expect(whereRaw).not.toHaveBeenCalledWith("COALESCE(payload->>'source', '') <> 'no_show_detector'");
+    // Resolved as human action (no superseded_at) so no-show-detector does not recreate the old window alert 5m later.
+    expect(update.mock.calls[0][0]).toEqual({ resolved_at: 'NOW()', resolved_by: 'admin-1' });
+    expect(update.mock.calls[0][0].payload).toBeUndefined();
+    expect(notificationsUpdate).toHaveBeenCalledTimes(1);
   });
 
   test('resolves when rescheduled to a later future window today, and leaves alerts open for past dates or elapsed windows', async () => {

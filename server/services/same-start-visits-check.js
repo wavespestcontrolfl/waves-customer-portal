@@ -60,15 +60,60 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { dateOnlyString } = require('../utils/date-only');
+const { dateOnlyString, addDateOnlyDays } = require('../utils/date-only');
 
 // The bell's dedupe-key prefix. Only this check raises under it, so an open row
 // under it is the watchdog's to close (closeResolvedAlerts).
 const SAME_START_PREFIX = 'same-start-visits:';
+// Upcoming look-ahead window in calendar days (owner 2026-12-15 "30 DAYS").
+// Conflicts beyond 30 days stay on the schedule and alert once they enter the horizon.
+const SAME_START_HORIZON_DAYS = 30;
+// Reschedule initiators that intentionally place a same-home, same-tech co-visit pair
+// onto a shared slot (aligns with auto-dispatch/move-rules.js coVisitPairingOk; owner 2026-12-15 "KEEP PAIRS").
+const INTENTIONAL_CO_VISIT_INITIATORS = ['auto_dispatch', 'day_replan', 'admin'];
 // Statuses of a visit that is still to happen. A future visit is never en_route or on_site.
 const LIVE_STATUSES = ['pending', 'confirmed'];
 // Days named in the bell's detail; any more are counted, not listed.
 const DETAIL_DAYS = 10;
+
+function excludeIntentionalCoVisitPair(query, { TERMINAL_TRACK_STATES, heldVisitSubquery, excludeHeld }) {
+  return query.whereNot(function intentionalSameHomeCoVisitPair() {
+    this.whereNotNull('a.technician_id')
+      .whereNotNull('b.technician_id')
+      .whereRaw('a.technician_id = b.technician_id')
+      .whereNotNull('a.property_id')
+      .whereNotNull('b.property_id')
+      .whereRaw('a.property_id = b.property_id')
+      .whereRaw("LOWER(BTRIM(COALESCE(a.service_type, ''))) <> LOWER(BTRIM(COALESCE(b.service_type, '')))")
+      .whereExists(function intentionalPlacement() {
+        this.select(1)
+          .from('reschedule_log as rl')
+          .whereRaw('rl.new_date = a.scheduled_date')
+          .whereIn('rl.initiated_by', INTENTIONAL_CO_VISIT_INITIATORS)
+          .whereRaw('(rl.new_window IS NULL OR LEFT(rl.new_window, 5) = LEFT(a.window_start::text, 5))')
+          .whereRaw('((rl.scheduled_service_id = a.id AND rl.created_at >= b.created_at) OR (rl.scheduled_service_id = b.id AND rl.created_at >= a.created_at))');
+      })
+      .whereNotExists(function thirdVisitOnSameSlot() {
+        const third = this.select(1)
+          .from('scheduled_services as third')
+          .whereRaw('third.customer_id = a.customer_id')
+          .whereRaw('third.scheduled_date = a.scheduled_date')
+          .whereRaw('third.window_start = a.window_start')
+          .whereRaw('third.id <> a.id')
+          .whereRaw('third.id <> b.id')
+          .whereIn('third.status', LIVE_STATUSES)
+          .whereNull('third.visit_id')
+          .where(function thirdSameTech() {
+            this.whereNull('third.technician_id').orWhereRaw('third.technician_id = a.technician_id');
+          })
+          .where(function thirdTrackerLive() {
+            this.whereNull('third.track_state').orWhereNotIn('third.track_state', TERMINAL_TRACK_STATES);
+          })
+          .whereNotExists(function thirdAddressHold() { heldVisitSubquery(this, 'third'); });
+        excludeHeld(third, 'third');
+      });
+  });
+}
 
 // Every upcoming live visit that shares its customer, day and arrival start
 // with another live visit for the same technician, or with one of the two
@@ -81,6 +126,7 @@ function findSameStartVisits(todayET, afterTime) {
   const { FORMER_CUSTOMER_STAGES } = require('./customer-stages');
   const { excludeHeld } = require('./visit-hold');
   const { heldVisitSubquery } = require('./street-level-hold');
+  const horizonDate = addDateOnlyDays(todayET, SAME_START_HORIZON_DAYS);
   const base = db('scheduled_services as a')
     .join('scheduled_services as b', function sameCustomerDayAndStart() {
       this.on('b.customer_id', '=', 'a.customer_id')
@@ -92,7 +138,9 @@ function findSameStartVisits(todayET, afterTime) {
     .whereIn('a.status', LIVE_STATUSES)
     .whereIn('b.status', LIVE_STATUSES)
     .where(function upcoming() {
-      this.where('a.scheduled_date', '>', todayET);
+      this.where(function withinHorizon() {
+        this.where('a.scheduled_date', '>', todayET).where('a.scheduled_date', '<=', horizonDate);
+      });
       if (afterTime) this.orWhere(function laterToday() { this.where('a.scheduled_date', todayET).where('a.window_start', '>', afterTime); });
     })
     .whereNull('c.deleted_at')
@@ -124,6 +172,7 @@ function findSameStartVisits(todayET, afterTime) {
         .whereRaw("sl.description LIKE '%' || a.id::text || '%'")
         .whereRaw("sl.description LIKE '%' || b.id::text || '%'");
     });
+  excludeIntentionalCoVisitPair(base, { TERMINAL_TRACK_STATES, heldVisitSubquery, excludeHeld });
   return excludeHeld(excludeHeld(base, 'a'), 'b')
     .distinct('a.id', 'a.customer_id', 'a.scheduled_date', 'a.window_start', 'a.service_type', 'a.technician_id', 'c.first_name', 'c.last_name')
     .orderBy([{ column: 'a.customer_id' }, { column: 'a.scheduled_date' }, { column: 'a.window_start' }, { column: 'a.id' }]);
@@ -333,6 +382,8 @@ async function sameStartVisitAlerts(todayET, afterTime) {
 
 module.exports = {
   SAME_START_PREFIX,
+  SAME_START_HORIZON_DAYS,
+  INTENTIONAL_CO_VISIT_INITIATORS,
   sameStartVisitAlerts,
   _findSameStartVisits: findSameStartVisits,
   _groupByCustomer: groupByCustomer,

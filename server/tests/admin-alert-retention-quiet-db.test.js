@@ -108,12 +108,19 @@ maybeDescribe('admin alert quiet policy (live Postgres)', () => {
     for (const r of [oldRung, junk, future]) expect((await get(r.id)).done_by).toBe('quiet-72h');
   });
 
-  test('an Activity-only row and a Claude-queue row are untouched', async () => {
+  test('an Activity-only row and non-ops Claude-queue rows are untouched, while main-bell ops-job rows expire after 72h (owner 2026-12-15 "OPS 72")', async () => {
     const activity = await bell({ metadata: { feed: 'activity' } });
-    const queued = await bell({ metadata: { claudeQueue: 'idea', who: 'claude', feed: 'activity' } });
+    const queuedIdea = await bell({ metadata: { claudeQueue: 'idea', who: 'claude', feed: 'activity' } });
+    const queuedFault = await bell({ metadata: { claudeQueue: 'faults', who: 'claude' } });
     const sentOnly = await bell({ metadata: { sentToClaude: { at: ago(90).toISOString() } } });
-    expect((await run('true')).written).toBe(0);
-    for (const r of [activity, queued, sentOnly]) expect((await get(r.id)).done_at).toBeNull();
+    const opsJobFresh = await bell({ created_at: ago(24), metadata: { claudeQueue: 'ops-job', who: 'claude', opsJob: 'gate-check' } });
+    const opsJobStale = await bell({ metadata: { claudeQueue: 'ops-job', who: 'claude', opsJob: 'gate-check' } });
+    const opsJobSent = await bell({ metadata: { claudeQueue: 'ops-job', who: 'claude', sentToClaude: { at: ago(90).toISOString() } } });
+    expect((await run('true')).written).toBe(1);
+    expect((await get(opsJobStale.id)).done_by).toBe('quiet-72h');
+    for (const r of [activity, queuedIdea, queuedFault, sentOnly, opsJobFresh, opsJobSent]) {
+      expect((await get(r.id)).done_at).toBeNull();
+    }
   });
 
   test('every money category stays open after 4 quiet days while a system row closes in the same pass', async () => {

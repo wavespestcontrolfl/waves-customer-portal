@@ -671,8 +671,9 @@ async function undoRetentionRun({ run, execute = false, conn = db, now = new Dat
 // lastActivityMs and ringRiskFor, writes through the same expireBatch (version fence, lock and statement timeouts),
 // keeps its place with the same cursor helpers, and records and undoes like a retention run. What differs is the
 // cadence (its own cron, every 10 minutes, its own runExclusive key) and the rules below.
-//   - Bell rows only (NOT_ACTIVITY_SQL), never Claude's queue (metadata.claudeQueue / sentToClaude), never a
-//     KEEP_UNTIL_SETTLED_CATEGORIES row.
+//   - Bell rows only (NOT_ACTIVITY_SQL), never Claude's non-ops queue (metadata.claudeQueue except 'ops-job',
+//     or metadata.sentToClaude; owner 2026-12-15 "OPS 72": dev/ops reminders stay in the main bell for 72h then
+//     expire normally), never a KEEP_UNTIL_SETTLED_CATEGORIES or KEEP_OPEN_CONTACT_CATEGORIES row.
 //   - Idle more than 72 hours by lastActivityMs: created_at, rungAt, observedAt, lastFailureAt and a Reopen's
 //     quietHoldFrom (ACTIVITY_STAMP_KEYS, one list for both policies; junk and impossible times are ignored, so a
 //     Reopen or a re-arm gives the row 72 more hours).
@@ -692,7 +693,7 @@ const QUIET_CURSOR_KEY = (mode) => `admin_alert_quiet_cursor_${mode}`;
 // Candidates for the quiet policy: created_at alone is past the cutoff (last activity is never earlier than created_at).
 const quietNarrow = (cutoff) => (query) => query.where('created_at', '<', cutoff)
   .whereRaw(NOT_ACTIVITY_SQL)
-  .whereRaw("metadata->'claudeQueue' IS NULL")
+  .whereRaw("COALESCE(metadata->>'claudeQueue', '') IN ('', 'ops-job')")
   .whereRaw("metadata->'sentToClaude' IS NULL")
   .whereRaw("NOT (COALESCE(category, '') = ANY(?::text[]))", [[...KEEP_UNTIL_SETTLED_CATEGORIES, ...KEEP_OPEN_CONTACT_CATEGORIES]])
   .whereRaw(`NOT (${KEPT_MONEY_DEDUPE_SQL})`, KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES)
