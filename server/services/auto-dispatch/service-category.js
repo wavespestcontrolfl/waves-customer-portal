@@ -159,16 +159,24 @@ function classifyServiceCategory(serviceType) {
   return 'general';
 }
 
-function serviceFamily(serviceType) {
+function serviceFamilies(serviceType) {
   const text = String(serviceType || '').replace(/_/g, ' ');
-  const hasLawn = CATEGORY_PATTERNS.find(([key]) => key === 'lawn')[1].test(text);
-  const hasPest = /pest|insect|\bant\b|roach|spider|flea|tick/i.test(text)
-    || CATEGORY_PATTERNS.some(([key, pattern]) => key !== 'lawn' && pattern.test(text));
-  if (hasLawn && hasPest) return null;
+  const out = new Set();
+  if (CATEGORY_PATTERNS.find(([key]) => key === 'lawn')[1].test(text)) out.add('lawn');
+  if (/pest|insect|\bant\b|roach|spider|flea|tick/i.test(text)
+    || CATEGORY_PATTERNS.some(([key, pattern]) => key !== 'lawn' && pattern.test(text))) {
+    out.add('pest');
+  }
+  if (out.size) return out;
   const category = classifyServiceCategory(text);
-  if (category === 'lawn') return 'lawn';
-  if (category !== 'general' || /pest|insect|\bant\b|roach|spider|flea|tick/i.test(text)) return 'pest';
-  return null;
+  if (category === 'lawn') out.add('lawn');
+  else if (category !== 'general') out.add('pest');
+  return out;
+}
+
+function serviceFamily(serviceType) {
+  const families = serviceFamilies(serviceType);
+  return families.size === 1 ? [...families][0] : null;
 }
 
 // Bounded soft same-service-family tie-break (owner 2026-12-14): at most
@@ -277,6 +285,7 @@ module.exports = {
   categoryForCatalogCategory,
   lineForCatalogRow,
   classifyServiceCategory,
+  serviceFamilies,
   serviceFamily,
   serviceFamilyPreference,
   serviceFamilyTieBreak,

@@ -476,6 +476,48 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
       [{ service_type: 'Lawn Care' }],
     );
     expect(capacityStaffTieField(sharedCapacityCtx, 't1', { routeOrder: ['l1', 'l2'] }, capOpts)[STAFF_FAMILY_TIE]).toBe(0);
+
+    // Combined mixed label + same-family add-on stays neutral (preserves mixed-family evidence).
+    const { resolveCatalogFamilyLabel, requestedServiceEntries } = require('../services/scheduling/family-tie-break');
+    await expect(resolveCatalogFamilyLabel(null, [
+      { service_type: 'Lawn Care + Pest Control' },
+      { service_type: 'Lawn Care' },
+    ])).resolves.toBeNull();
+
+    // Public reschedule passing empty serviceTypes + serviceIdentity + excludeServiceIds leaves requestedServiceEntries empty so stored-row lookup runs.
+    expect(requestedServiceEntries({
+      serviceTypes: [],
+      serviceIdentity: { serviceType: 'Top Dress' },
+      excludeServiceIds: ['td-row'],
+    })).toEqual([]);
+
+    // Gap mode resolves stored visit siblings and add-ons for existing-visit moves when arrival routing is off.
+    const gapDb = (table) => {
+      let inIds = [];
+      let notInIds = [];
+      const chain = {
+        whereIn(_col, vals) { inIds = vals; return chain; },
+        whereNotIn(_col, vals) { notInIds = vals; return chain; },
+        where() { return chain; },
+        select: async () => {
+          if (table === 'scheduled_services') {
+            if (notInIds.length) return [{ id: 'sib-pest', visit_id: 'v1', service_type: 'Pest Control' }];
+            if (inIds.includes('own-lawn')) return [{ id: 'own-lawn', visit_id: 'v1', service_type: 'Lawn Care' }];
+          }
+          return [];
+        },
+      };
+      return chain;
+    };
+    await expect(resolveStaffFamilyTarget(gapDb, {
+      serviceType: 'Lawn Care',
+      excludeServiceIds: ['own-lawn'],
+    }, false)).resolves.toBeNull();
+    await expect(resolveStaffFamilyTarget(gapDb, {
+      serviceType: 'Lawn Care',
+      excludeServiceIds: ['own-lawn'],
+      moveAlone: true,
+    }, false)).resolves.toBe('Lawn Care');
   });
 
   test('resolveCapacityRequestedServices preserves positional catalog keys when serviceTypes is forwarded', async () => {
