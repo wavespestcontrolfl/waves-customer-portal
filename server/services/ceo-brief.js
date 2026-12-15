@@ -816,11 +816,13 @@ async function postMorningCeoBrief({ database = db, now = new Date() } = {}) {
     who: 'person',
   }, {
     fyiRow: true,
-    bellDefault: true,
+    bell: true,
     detail: brief.detailText,
     dedupeKey,
     dedupeOpenOnly: false,
-    metadata: { source: 'ceo-brief', briefDate: brief.briefDate },
+    // Owner 2026-12-15 ("ok go", Noise Factory Shutdown): keep the morning CEO
+    // brief in the Activity feed (/admin/agents) without ringing the main bell.
+    metadata: { source: 'ceo-brief', briefDate: brief.briefDate, feed: 'activity' },
   });
   if (alert && !alert.suppressed && (alert.id != null || alert.deduped)) {
     try {
