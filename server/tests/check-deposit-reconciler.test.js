@@ -253,6 +253,14 @@ describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshne
         { id: 'bt-already-ignored', plaid_transaction_id: 'plaid-ign', plaid_account_id: 'acc-cap', status: 'ignored', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: { personal: true } },
       ],
       inbound_payment_notices: [{ id: 'ipn-1', plaid_transaction_id: 'plaid-z1' }],
+      payments: [
+        { id: 'pay-1', customer_id: 'cust-1', status: 'paid', amount: '140.00', metadata: { invoice_id: 'inv-1', check_deposit_id: 'chk-1' } },
+        { id: 'pay-part', customer_id: 'cust-1', status: 'paid', amount: '60.00', metadata: { invoice_id: 'inv-part', check_deposit_id: 'chk-1' } },
+        { id: 'pay-card', customer_id: 'cust-1', status: 'paid', amount: '100.00', metadata: { invoice_id: 'inv-card-hist', check_deposit_id: 'chk-1' } },
+        { id: 'pay-payer', customer_id: 'cust-payer', status: 'paid', amount: '100.00', metadata: { invoice_id: 'inv-live-payer', check_deposit_id: 'chk-1' } },
+        { id: 'pay-2', customer_id: 'cust-1', status: 'paid', amount: '100.00', metadata: { invoice_id: 'inv-2', check_deposit_id: 'chk-1' } },
+        { id: 'pay-3', customer_id: 'cust-1', status: 'paid', amount: '100.00', metadata: { invoice_id: 'inv-3', check_deposit_id: 'chk-1' } },
+      ],
       invoices: [
         { id: 'inv-1', customer_id: 'cust-1', status: 'paid', payer_id: null, payment_method: 'check', total: '140.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
         { id: 'inv-part', customer_id: 'cust-1', status: 'paid', payer_id: null, payment_method: 'check', total: '100.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
@@ -327,7 +335,7 @@ describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshne
     expect(resSkipped.receiptsQueued).toBe(0);
     expect(dbSkipped._state.check_deposits[0].receipt_gate_state).toBe('skipped');
 
-    // 5. Disabled or multiple Capital One checking accounts MUST skip auto-matching.
+    // 5. Disabled or multiple Capital One checking accounts, or stale/error Plaid items, MUST skip auto-matching.
     const dbMulti = buildFixture();
     dbMulti._state.plaid_accounts.push({ account_id: 'acc-cap-2', plaid_item_id: 'item-cap', enabled: true, account_type: 'bank', plaid_subtype: 'checking', account_label: 'Capital One Checking 8888' });
     const resMulti = await reconcileCheckDeposits({
@@ -335,6 +343,23 @@ describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshne
     });
     expect(resMulti.matched).toBe(0);
     expect(dbMulti._state.check_deposits[0].status).toBe('received');
+
+    const dbErrorItem = buildFixture();
+    dbErrorItem._state.plaid_items[0].status = 'error';
+    expect((await reconcileCheckDeposits({
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbErrorItem, receiptMode: 'true', enqueueFn: jest.fn(), resolvePayerFn, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+    })).matched).toBe(0);
+
+    // 6. Missing or canceled check payment MUST NOT qualify for auto-receipt.
+    const dbNoPay = buildFixture();
+    dbNoPay._state.payments = dbNoPay._state.payments.filter((p) => p.id !== 'pay-1');
+    const enqueueNoPay = jest.fn(async () => ({ enqueued: true }));
+    const resNoPay = await reconcileCheckDeposits({
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbNoPay, receiptMode: 'true', enqueueFn: enqueueNoPay, resolvePayerFn, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+    });
+    expect(resNoPay.matched).toBe(1);
+    expect(resNoPay.receiptsQueued).toBe(0);
+    expect(enqueueNoPay).not.toHaveBeenCalled();
   });
 
   test('scopes 24h Plaid freshness to Capital One account, retries missing-check alert when notify returns null, and retries open orphan notifications', async () => {
@@ -390,6 +415,21 @@ describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshne
     expect(pass2.notDepositedAlerts).toBe(1);
     expect(dbFresh._state.check_deposits[0].not_deposited_alerted_at).toBeTruthy();
     expect(okAlert).toHaveBeenCalledTimes(2); // retried orphan bell + missing-check bell
+
+    // Corrected Plaid deposit replaces bank_transactions row for same plaid_transaction_id:
+    // resolved orphan reopens & relinks to the new bank row, while dismissed orphan stays dismissed!
+    dbFresh._state.check_deposit_orphans[0].status = 'resolved';
+    dbFresh._state.check_deposit_orphans[0].bank_transaction_id = null;
+    dbFresh._state.bank_transactions[0].id = 'bt-orphan-corrected';
+    dbFresh._state.check_deposit_orphans.push({ id: 'orp-dismissed', bank_transaction_id: null, plaid_transaction_id: 'plaid-d1', status: 'dismissed' });
+    dbFresh._state.bank_transactions.push({ id: 'bt-d1', plaid_transaction_id: 'plaid-d1', plaid_account_id: 'acc-cap', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '310.00', txn_date: '2026-12-21', description: 'Mobile Deposit' });
+    const pass3 = await reconcileCheckDeposits({
+      now: nowMs, watchFrom: '2026-12-15', database: dbFresh, receiptMode: 'off', raiseAlertFn: validatingAlertSpy(), openInvoicesFn, selfPayFn: async () => true,
+    });
+    expect(pass3.orphansCreated).toBe(1);
+    expect(dbFresh._state.check_deposit_orphans[0].status).toBe('open');
+    expect(dbFresh._state.check_deposit_orphans[0].bank_transaction_id).toBe('bt-orphan-corrected');
+    expect(dbFresh._state.check_deposit_orphans[1].status).toBe('dismissed');
   });
 });
 
