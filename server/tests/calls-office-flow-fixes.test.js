@@ -621,6 +621,27 @@ describe('PR A: Held draft 30-min reminder', () => {
     ];
     const notSuppressed = await draftReminder._private.stillWaiting(due, now);
     expect(notSuppressed.map((w) => w.leadId)).toEqual([LEAD_HELD, LEAD_BLOCKED, LEAD_SUPERSEDED]);
+
+    // A same-property quote delivered AFTER the inherited draft's created_at (15:00Z) but BEFORE a newer
+    // inquiry's bell (15:20Z) must NOT suppress the newer inquiry's 30-min reminder.
+    const laterInquiryBell = {
+      id: '00000000-0000-4000-8000-000000000016',
+      category: 'new_lead',
+      created_at: new Date('2026-12-14T15:20:00Z'),
+      metadata: { triggerKey: 'new_lead', payload: { leadId: LEAD_SUPERSEDED } },
+    };
+    mockSentCustomerEstimates = [{
+      id: '00000000-0000-4000-8000-0000000000ec',
+      customer_id: CUST_SUPERSEDED,
+      owner_customer_id: CUST_SUPERSEDED,
+      property_id: '00000000-0000-4000-8000-0000000000aa',
+      address: '100 Main St, Parrish, FL 34219',
+      sent_at: new Date('2026-12-14T15:11:00Z'),
+      handed_off_at: new Date('2026-12-14T15:11:00Z'),
+    }];
+    const dueLater = draftReminder._private.dueItems([laterInquiryBell], now);
+    const keptLater = await draftReminder._private.stillWaiting(dueLater, now);
+    expect(keptLater.map((w) => w.leadId)).toEqual([LEAD_SUPERSEDED]);
   });
 
   test('catches unlinked blocked/generation_failed web shells via draftEstimateId, anchors timing to est.created_at, and dedupes per estimate', async () => {

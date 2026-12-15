@@ -272,7 +272,7 @@ async function waitingWebItems(items, at) {
     const win = webDraftWindowAt(est, bellAt, at || item.evaluatedAt || new Date());
     if (!win) continue;
     const custId = uuidOrNull(est.customer_id || lead.customer_id);
-    if (hasCompetingSentEstimate(est, custId ? sentByCustomer.get(custId) : null)) continue;
+    if (hasCompetingSentEstimate(est, custId ? sentByCustomer.get(custId) : null, bellAt)) continue;
     kept.push({ ...item, estimateId: estId, customerId: custId, askedAt: win.askedAt, bellAt, expiresAt: win.expiresAt });
   }
   return kept;
