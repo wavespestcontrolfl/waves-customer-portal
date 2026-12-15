@@ -162,24 +162,27 @@ describe('payment-decline-diagnosis (3-class rules + identity guards)', () => {
     });
     expect(creditReply.text).toContain('up to 2.9%');
 
-    // Class C admin alert helper calls NotificationService.notifyAdmin with per-payment dedupe key
-    const mockNotif = { notifyAdmin: jest.fn(async () => ({ id: 'n-1' })) };
-    const alerted = await notifyClassCDeclineAlert({
-      customerId: 'cust-1',
-      paymentId: 'pay-9',
-      declineCode: 'fraudulent',
-      notificationService: mockNotif,
-    });
-    expect(alerted).toBe(true);
-    expect(mockNotif.notifyAdmin).toHaveBeenCalledWith(
-      'payment',
-      expect.stringContaining('restricted bank code'),
-      expect.any(String),
-      expect.objectContaining({
+    // Class C admin alert helper routes through canonical raiseAdminAlert with per-payment dedupe key
+    const mockNotif = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValueOnce({ id: 'n-1' });
+    try {
+      const alerted = await notifyClassCDeclineAlert({
         customerId: 'cust-1',
-        dedupeKey: 'stripe-class-c-decline:pay-9',
-        metadata: { paymentId: 'pay-9', declineClass: 'C', declineCode: 'fraudulent' },
-      }),
-    );
+        paymentId: 'pay-9',
+        declineCode: 'fraudulent',
+      });
+      expect(alerted).toBe(true);
+      expect(mockNotif).toHaveBeenCalledWith(
+        'payment',
+        'Billing — Review restricted bank decline',
+        expect.stringContaining('restricted bank code'),
+        expect.objectContaining({
+          customerId: 'cust-1',
+          dedupeKey: 'stripe-class-c-decline:pay-9',
+          metadata: expect.objectContaining({ paymentId: 'pay-9', declineClass: 'C', declineCode: 'fraudulent' }),
+        }),
+      );
+    } finally {
+      mockNotif.mockRestore();
+    }
   });
 });

@@ -237,20 +237,31 @@ async function notifyClassCDeclineAlert({
   customerId,
   paymentId = null,
   declineCode = null,
-  notificationService = null,
+  raiseAlert = null,
 } = {}) {
   if (!customerId && !paymentId) return false;
   try {
-    const svc = notificationService || require('./notification-service');
+    const emit = raiseAlert || require('./admin-alert-compose').raiseAdminAlert;
     const dedupeId = paymentId ? String(paymentId) : `cust:${customerId}:${normCode(declineCode) || 'restricted'}`;
-    await svc.notifyAdmin(
+    const subjectId = String(customerId || paymentId);
+    const link = customerId
+      ? `/admin/customers?customerId=${encodeURIComponent(String(customerId))}&tab=billing`
+      : '/admin/invoices';
+    await emit(
       'payment',
-      'Payment declined with restricted bank code',
-      'A customer payment returned a restricted Stripe decline code (fraud, lost/stolen, block, or stop-payment). Customer-facing copy stays generic; review the account before retrying.',
+      {
+        area: 'Billing',
+        action: 'Review restricted bank decline',
+        why: 'Stripe returned a restricted bank code, so customer copy stayed generic until staff reviews the account.',
+        severity: 'needs-you',
+        who: 'person',
+        subject: { type: 'customer', id: subjectId },
+        doneWhen: 'staff_reviewed',
+        link,
+      },
       {
         customerId: customerId || null,
         dedupeKey: `stripe-class-c-decline:${dedupeId}`,
-        link: customerId ? `/admin/customers?customerId=${encodeURIComponent(String(customerId))}&tab=billing` : '/admin/invoices',
         metadata: {
           paymentId: paymentId ? String(paymentId) : null,
           declineClass: 'C',
