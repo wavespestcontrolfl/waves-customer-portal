@@ -1280,28 +1280,42 @@ function validCommercialRangeBookingPrice(commercialRangePrice) {
   return { low, high };
 }
 
+const WDO_FREE_OR_WAIVED_RE = /\b(?:no\s+(?:charge|cost|fee)|free\s+(?:of\s+charge|wdo|inspection|report|re-?inspection|check|visit)|for\s+free|is\s+free|be\s+free|complimentary|waiv(?:e[ds]?|ing)|on\s+the\s+house|zero\s+(?:dollars?|charge|cost|fee)|won['’]?t\s+charge|not\s+(?:going\s+to\s+)?charg(?:e|ing)|don['’]?t\s+(?:owe|charge))\b|\$0(?:\.00)?\b/i;
+
 const hasRawQuoteValue = (val) => val !== null && val !== undefined && String(val).trim() !== '';
 
 const entryCarriesUnresolvedEvidence = (e) => hasRawQuoteValue(e?.evidence_quote)
-  || e?.amount_usd != null || e?.amount_max_usd != null || Boolean(e?.stated_by)
+  || e?.amount_usd != null || e?.amount_max_usd != null || e?.accepted != null || Boolean(e?.stated_by)
   || (e?.caller_response != null && e.caller_response !== 'not_at_issue');
 
 const hasPriceJudgment = (sr) => sr.quote_requested === true || sr.quote_promised === true
+  || hasRawQuoteValue(sr.estimate_response)
   || sr.price_offered_by_staff != null || sr.price_is_final != null || sr.price_accepted_by_caller != null;
+
+function hasFreeOrWaivedWdoCue(v2Extraction, transcript) {
+  const combined = [
+    transcript,
+    v2Extraction?.meta?.call_summary,
+    v2Extraction?.scheduling?.scheduling_notes_raw,
+    v2Extraction?.service_request?.notes,
+  ].filter(Boolean).join(' ');
+  return WDO_FREE_OR_WAIVED_RE.test(combined);
+}
 
 // Production's wdo_inspection row is pricing_type='variable', so unquoted WDO phone calls
 // need explicit catalog fallback for wdoCallBookingPrice ($150-$275 home-size table) — ONLY
-// when V2 extraction affirmatively proves no price was discussed and no unresolved quote
-// signal exists (owner lesson 2026-12-15; missing/legacy extraction fails closed to null).
-function isVerifiedUnquotedWdoCall(v2Extraction, quotedPrice) {
+// when V2 extraction affirmatively proves no price was discussed, no unresolved quote or
+// estimate signal exists, and the call does not waive the inspection (owner lesson 2026-12-15).
+function isVerifiedUnquotedWdoCall(v2Extraction, quotedPrice, transcript) {
   const sr = v2Extraction?.service_request;
   if (!sr || typeof sr !== 'object' || sr.price_discussed !== false) return false;
   if (hasRawQuoteValue(quotedPrice) || hasRawQuoteValue(sr.quoted_price_usd) || hasPriceJudgment(sr)) return false;
+  if (hasFreeOrWaivedWdoCue(v2Extraction, transcript)) return false;
   return !v2PriceEntries(v2Extraction).some(entryCarriesUnresolvedEvidence);
 }
 
-function resolveCatalogFallbackPrice(catalogRow, v2Extraction, quotedPrice) {
-  const isUnquotedWdo = isWdoCatalogRow(catalogRow) && isVerifiedUnquotedWdoCall(v2Extraction, quotedPrice);
+function resolveCatalogFallbackPrice(catalogRow, v2Extraction, quotedPrice, transcript) {
+  const isUnquotedWdo = isWdoCatalogRow(catalogRow) && isVerifiedUnquotedWdoCall(v2Extraction, quotedPrice, transcript);
   const base = Number(catalogRow.base_price);
   if ((catalogRow.pricing_type === 'fixed' || isUnquotedWdo) && Number.isFinite(base) && base > 0) {
     return { price: Math.round(base * 100) / 100, source: 'catalog' };
@@ -1309,7 +1323,7 @@ function resolveCatalogFallbackPrice(catalogRow, v2Extraction, quotedPrice) {
   return { price: null, source: null };
 }
 
-function resolveCallBookingPrice({ quotedPrice, catalogRow, v2Extraction = null, commercialRangePrice = null } = {}) {
+function resolveCallBookingPrice({ quotedPrice, catalogRow, v2Extraction = null, commercialRangePrice = null, transcript = null } = {}) {
   if (isReServiceCatalogRow(catalogRow) || isAssessmentCatalogRow(catalogRow) || !catalogRow || catalogRow.billing_type !== 'one_time') {
     return { price: null, source: null };
   }
@@ -1320,7 +1334,7 @@ function resolveCallBookingPrice({ quotedPrice, catalogRow, v2Extraction = null,
   if (quoted.status === 'disputed') return { price: null, source: null };
   const recovered = recoverSttDecimalCallPrice({ quotedPrice, catalogRow, v2Extraction });
   if (recovered !== null) return { price: recovered, source: 'transcript' };
-  return resolveCatalogFallbackPrice(catalogRow, v2Extraction, quotedPrice);
+  return resolveCatalogFallbackPrice(catalogRow, v2Extraction, quotedPrice, transcript);
 }
 
 /**

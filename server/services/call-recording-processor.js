@@ -21349,7 +21349,7 @@ const CallRecordingProcessor = {
             const serviceType = callBookingCatalogRow?.name || serviceResolution.service;
             // Price: transcript-quoted (what the agent and caller agreed)
             // first, catalog list price fallback (one_time services only).
-            const priceInfo = resolveCallBookingPrice({ quotedPrice: bookingExtracted.quoted_price, catalogRow: callBookingCatalogRow, v2Extraction: v2ApprovedExtraction, commercialRangePrice: v2CommercialRangePrice });
+            const priceInfo = resolveCallBookingPrice({ quotedPrice: bookingExtracted.quoted_price, catalogRow: callBookingCatalogRow, v2Extraction: v2ApprovedExtraction, commercialRangePrice: v2CommercialRangePrice, transcript: transcription });
             // GATE_CALL_AGREED_ONE_TIME_JOB (owner 2026-11-22, "make it an admin notification"): the
             // agreed-one-time-job hold changed this booking's service (a label
             // at adoption, a rewrite it held at a later pass, or the rule on the

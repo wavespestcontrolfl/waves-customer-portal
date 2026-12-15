@@ -89,13 +89,15 @@ describe('WDO phone pricing fix on production pricing_type=variable catalog row'
     expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_WDO_ROW, v2Extraction: null }))
       .toEqual({ price: null, source: null });
 
-    // Unresolved judgments (false instead of null) or quote_requested=true block fallback even if price_discussed=false.
+    // Unresolved judgments (false instead of null), quote_requested, estimate_response, or accepted null-amount term block fallback.
     for (const patch of [
       { price_discussed: null },
       { quote_requested: true },
+      { estimate_response: 'accepted' },
       { price_is_final: false },
       { price_offered_by_staff: false },
       { price_accepted_by_caller: false },
+      { price: { amount_usd: null, amount_max_usd: null, accepted: true } },
     ]) {
       const blockedV2 = {
         ...VERIFIED_UNQUOTED_WDO_V2,
@@ -104,6 +106,19 @@ describe('WDO phone pricing fix on production pricing_type=variable catalog row'
       expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: PROD_WDO_ROW, v2Extraction: blockedV2 }))
         .toEqual({ price: null, source: null });
     }
+
+    // Explicitly waived / no-charge WDO booking (where V2 sets price_discussed=false) MUST NOT become billable.
+    expect(resolveCallBookingPrice({
+      quotedPrice: null,
+      catalogRow: PROD_WDO_ROW,
+      v2Extraction: VERIFIED_UNQUOTED_WDO_V2,
+      transcript: 'Agent: We will do the WDO inspection at no charge since you are already a customer.',
+    })).toEqual({ price: null, source: null });
+    expect(resolveCallBookingPrice({
+      quotedPrice: null,
+      catalogRow: PROD_WDO_ROW,
+      v2Extraction: { ...VERIFIED_UNQUOTED_WDO_V2, meta: { call_summary: 'Booked a complimentary WDO inspection.' } },
+    })).toEqual({ price: null, source: null });
   });
 
   test('hedged unaccepted WDO quote holds estimated_price=null (never auto-billed or overwritten by $250) and rings the Schedule price bell', () => {
