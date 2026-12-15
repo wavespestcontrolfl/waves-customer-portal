@@ -67,6 +67,7 @@ const REPORT = 'WHAT WE FOUND\nGerman roaches behind the refrigerator.\n\nWHAT W
 function makeRequest({
   visit = VISIT, typedType = 'cockroach', typedFacts = READ, trace = { enabled: true, treatmentZone: null }, complete = { success: true },
   traceOnReport, followupBooking, scheduleFollowup = () => ({ appointment: { scheduledDate: '2026-10-15' } }),
+  defaultProducts = {}, dosageHints, propertySizedAutofill, topchoiceYearly, undoSend,
 } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
@@ -76,8 +77,13 @@ function makeRequest({
         ok: true, eligible: false, lane: null, ...(typedType ? { typedType } : {}), service: visit, products: CATALOG,
         ...(traceOnReport === undefined ? {} : { traceOnReport }),
         ...(followupBooking === undefined ? {} : { followupBooking }),
+        ...(dosageHints === undefined ? {} : { dosageHints }),
+        ...(propertySizedAutofill === undefined ? {} : { propertySizedAutofill }),
+        ...(topchoiceYearly === undefined ? {} : { topchoiceYearly }),
+        ...(undoSend === undefined ? {} : { undoSend }),
       };
     }
+    if (path.endsWith('/default-products')) return defaultProducts;
     // The rating contract allows a rating on a first visit: a typed visit
     // still asks for none.
     if (path.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: true };
@@ -103,8 +109,8 @@ const SERVICE = {
   traceEligible: false, lat: 27.4, lng: -82.5, technicianName: 'Adam',
 };
 
-async function openSheet(request, service = SERVICE) {
-  render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
+async function openSheet(request, service = SERVICE, props = {}) {
+  render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
   // The first render pays the sheet's cold import; a slow machine gets time.
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
 }
@@ -616,6 +622,153 @@ describe('counts and the technician\'s rating (step 4)', () => {
     await openSheet(request, TRAPS);
     await generate(TRAP_NOTE);
     expect(within(fieldRow('Trap actions', trapCard())).getByText('“reset and re-baited all of them”')).toBeTruthy();
+  });
+
+  test('rodent trapping opens with zero chemical products pre-filled, always offers 1-tap Full form, and enforces PR #9217 trap count-out + invoiceAlreadySent', async () => {
+    const COUNT_OUT_SCHEMA = {
+      ...TRAP_SCHEMA,
+      fields: [
+        ...TRAP_SCHEMA.fields.slice(0, 4),
+        { key: 'traps_removed', label: 'Traps removed (final check)', type: 'count', detail: true },
+        {
+          key: 'trap_actions',
+          label: 'Trap actions',
+          type: 'chips',
+          detail: true,
+          options: ['Traps reset', 'Traps moved', 'Bait/lure refreshed', 'All traps removed (final check)'],
+        },
+      ],
+    };
+    const FINAL_CHECK_READ = {
+      available: true,
+      status: 'read',
+      type: 'rodent_trapping',
+      values: {
+        species: 'Roof rat',
+        trap_visit_type: 'Follow-up check',
+        traps_checked: '8',
+        captures: '1',
+        traps_removed: '8',
+        trap_actions: 'All traps removed (final check)',
+      },
+      heard: {
+        traps_removed: [{ value: '8', quote: 'removed all 8 traps' }],
+        trap_actions: [{ value: 'All traps removed (final check)', quote: 'final check, removed all 8 traps' }],
+      },
+      unclearFields: [],
+      score: { value: 1, quote: "i'd call it a 1" },
+    };
+    const onFullForm = vi.fn();
+    const request = trapRequest(FINAL_CHECK_READ);
+    await openSheet(
+      request,
+      { ...TRAPS, typedSchema: COUNT_OUT_SCHEMA, completionInvoiceAlreadySent: true },
+      { onFullForm },
+    );
+    // Always offers 1-tap Full form (for legacy pinned homes) and seeds zero chemicals.
+    const fullFormBtn = screen.getByRole('button', { name: 'Full form' });
+    expect(fullFormBtn).toBeTruthy();
+    fireEvent.click(fullFormBtn);
+    expect(onFullForm).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('None selected')).toBeTruthy();
+
+    await generate('Final check, removed all 8 traps, 1 capture. I\'d call it a 1.');
+    expect(within(trapCard()).getByLabelText('Traps removed (final check)').value).toBe('8');
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+
+    // Setting traps_removed to 0 while final check is selected shows the count-out banner immediately and blocks Send after regenerating (PR #9217 guard).
+    fireEvent.change(within(trapCard()).getByLabelText('Traps removed (final check)'), { target: { value: '0' } });
+    expect(within(trapCard()).getByText(/Traps removed is 0 while "All traps removed \(final check\)" is selected/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
+    expect(screen.getByText(/Traps removed cannot be 0 when "All traps removed \(final check\)" is selected/)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+
+    fireEvent.change(within(trapCard()).getByLabelText('Traps removed (final check)'), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(3));
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+
+    fireEvent.click(sendButton());
+    await screen.findByTestId('fast-complete-sent');
+    expect(request.bodies('/complete')[0]).toMatchObject({
+      products: [],
+      invoiceAlreadySent: true,
+      structuredFindings: {
+        type: 'rodent_trapping',
+        values: expect.objectContaining({
+          traps_removed: '8',
+          trap_actions: 'All traps removed (final check)',
+        }),
+      },
+    });
+  });
+
+  test('rodent trapping never auto-seeds chemicals under #9363 autofill, keeps Screen 2 preview under #9362 one-tap, and hands off Same-Driveway (#9275)', async () => {
+    const adversarialDefaults = {
+      source: 'protocol_visit',
+      programKey: 'pest',
+      matchedVisit: { visit: 4, reason: 'tick_service' },
+      products: [{ id: 'talstar', name: 'Atticus Talak 7.9 F' }],
+      pickerProducts: [{ id: 'gel', name: 'Example Roach Gel' }],
+    };
+    const dosageHints = {
+      homeSqft: 3200,
+      lawnSqft: 5000,
+      mosquitoAreaSqft: 6000,
+      stationBait: { productId: 'gel', name: 'Example Roach Gel', perStation: 2, unit: 'each' },
+    };
+    const onCustomerHomeChange = vi.fn();
+    const onOpenNextAfterSave = vi.fn();
+    const driveway = {
+      position: 1,
+      total: 2,
+      nextLabel: 'Quarterly Pest',
+      onCustomerHomeChange,
+      onOpenNextAfterSave,
+      onStaged: vi.fn(),
+      onOneTapStaged: vi.fn(),
+      onUndoCancelled: vi.fn(),
+    };
+
+    // Even when #9363 property-sized autofill AND #9362 oneTapSend flags are present,
+    // rodent trapping opens with zero chemicals, no sizing chrome, and stays on Screen 2 preview.
+    const guardedReq = trapRequest(TRAP_READ, {
+      propertySizedAutofill: true,
+      dosageHints,
+      topchoiceYearly: { count: 0, eligible: true, lastAppliedDate: null },
+      defaultProducts: adversarialDefaults,
+      undoSend: { enabled: true, acceptNew: true, directAllowed: true, oneTapSend: true, holdSeconds: 60 },
+    });
+    await openSheet(guardedReq, { ...TRAPS, initialCustomerHome: 'not_home_partial_access', driveway });
+    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Tank size' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Protocol product options' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Preview report' })).toBeNull();
+    expect(screen.getByRole('note', { name: 'Same-driveway progress' }).textContent).toContain('Service 1 of 2');
+    expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect(onCustomerHomeChange).toHaveBeenCalledWith('not_home_full_access');
+    cleanup();
+
+    // Direct closeout with #9363 autofill context sends products: [] and offers Same-Driveway handoff button.
+    const directReq = trapRequest(TRAP_READ, {
+      propertySizedAutofill: true,
+      dosageHints,
+      topchoiceYearly: { count: 0, eligible: true, lastAppliedDate: null },
+      defaultProducts: adversarialDefaults,
+    });
+    await openSheet(directReq, { ...TRAPS, driveway });
+    expect(screen.getByText('None selected')).toBeTruthy();
+    await generate(TRAP_NOTE);
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    fireEvent.click(sendButton());
+    await screen.findByTestId('fast-complete-sent');
+    expect(directReq.bodies('/complete')[0]).toMatchObject({ products: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Next: Quarterly Pest →' }));
+    expect(onOpenNextAfterSave).toHaveBeenCalledTimes(1);
   });
 
   test('a count the note left unclear asks for the number', async () => {
