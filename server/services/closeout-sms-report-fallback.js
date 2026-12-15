@@ -1,12 +1,15 @@
 'use strict';
 
 const { isLegacyShortCode, normalizeShortCode } = require('./short-url');
-const { ownedPortalHosts, shedLinkRun, splitOwnedRuns } = require('./composer-customer-links');
+const { ownedPortalHosts } = require('./composer-customer-links');
 const { shortlinkLegacyExpireLive } = require('../config/feature-gates');
 
 const SENT_REPORT_CHANNELS = new Set(['sms', 'mms']);
 const REPORT_PATH_RE = /^\/report\/([^/]+)\/?$/i;
 const SHORTLINK_PATH_RE = /^\/l\/([^/]+)\/?$/i;
+const WRAPPING_OPEN_RE = /^[([<'"`]+/;
+const WRAPPING_CLOSE_RE = /[.,;:!?)\]}>'"`]+$/;
+const LABEL_PREFIX_RE = /^[a-z][a-z0-9_-]*:(?!\/\/)/i;
 
 function hostKey(host) {
   return String(host || '').toLowerCase().replace(/\.$/, '');
@@ -20,15 +23,22 @@ function configuredPortalHosts() {
   }
 }
 
+function extractCandidateUrl(token) {
+  let core = String(token || '').replace(WRAPPING_OPEN_RE, '').replace(WRAPPING_CLOSE_RE, '');
+  if (!core || core.includes('\\')) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(core)) {
+    core = core.replace(LABEL_PREFIX_RE, '');
+  }
+  if (!core || (/^[a-z][a-z0-9+.-]*:\/\//i.test(core) && !/^https:\/\//i.test(core))) return null;
+  return core;
+}
+
 function parsePortalUrls(text, hosts) {
-  const hostList = [...hosts];
-  if (!text || !hostList.length) return [];
+  if (!text || !hosts.size) return [];
   const out = [];
-  for (const piece of splitOwnedRuns(text, hostList)) {
-    const raw = piece.raw;
-    if (raw.includes('\\')) continue;
-    const core = shedLinkRun(raw);
-    if (!core || (/^[a-z][a-z0-9+.-]*:\/\//i.test(core) && !/^https:\/\//i.test(core))) continue;
+  for (const rawToken of String(text).split(/\s+/)) {
+    const core = extractCandidateUrl(rawToken);
+    if (!core) continue;
     try {
       const u = new URL(/^https:\/\//i.test(core) ? core : `https://${core}`);
       if (u.protocol === 'https:' && !u.username && !u.password && hosts.has(hostKey(u.host))) {

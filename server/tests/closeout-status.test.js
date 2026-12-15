@@ -630,6 +630,16 @@ describe('closeout-status: report + report delivery', () => {
     expect(withSmsReport({
       sentSmsBody: `Report: https://portal.wavespestcontrol.com/report%2F${token}`,
     }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    // Schemeless external URLs carrying nested direct or shortened report links stay rejected
+    expect(withSmsReport({
+      sentSmsBody: `Report: evil.example?next=https://portal.wavespestcontrol.com/report/${token}`,
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: evil.example?next=https://portal.wavespestcontrol.com/l/${shortCode}`,
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+    expect(withSmsReport({
+      sentSmsBody: `Report:https://portal.wavespestcontrol.com/l/${shortCode}`,
+    }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
 
     // Short-code lookup failure returns unknown ONLY when body has a candidate portal short link
     expect(withSmsReport({
