@@ -816,6 +816,78 @@ function nightPassLockOptions() {
   return { recordHealth: false, waitForLockMs: NIGHT_PASS_LOCK_WAIT_MS };
 }
 
+const AUDIT_LOCK_WAIT_MS = 10 * 60 * 1000;
+let activePrimaryAudit = null;
+
+async function triggerNightlyAuditEmail(isCatchUpTick) {
+  const { isEnabled } = require('../config/feature-gates');
+  if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
+  // If a late 4:40 primary audit is still in flight on this process at 5:15 AM,
+  // wait for it first so runScheduled's same-process coalescing never drops the
+  // night's only catch-up tick; cross-replica overlap waits via waitForLockMs.
+  if (isCatchUpTick && activePrimaryAudit) await activePrimaryAudit.catch(() => {});
+  const waitOpts = { recordHealth: false, waitForLockMs: AUDIT_LOCK_WAIT_MS };
+  const outerOpts = isCatchUpTick ? { waitForLockMs: AUDIT_LOCK_WAIT_MS } : undefined;
+  const run = (async () => {
+    try {
+      await runExclusive('auto-dispatch-audit-email', async () => {
+        const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
+        // Canonical lock order matches 4:40 AM day-replan (day-replan-nightly -> auto-dispatch-recurring)
+        // so neither 4:40 nor 5:15 catch-up can race a late day-replan or night writer (zero deadlock cycle).
+        const afterReplan = await runExclusive('day-replan-nightly', async () => {
+          const afterDispatch = await runExclusive('auto-dispatch-recurring', async () => {
+            const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+            if (res && (res.skipped === 'query_failed' || res.error === true)) {
+              throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+            }
+          }, waitOpts);
+          if (afterDispatch && afterDispatch.skipped === true) {
+            throw new Error(`audit deferred (${afterDispatch.reason}) - night writer still holds lock`);
+          }
+        }, waitOpts);
+        if (afterReplan && afterReplan.skipped === true) {
+          throw new Error(`audit deferred (${afterReplan.reason}) - day-replan still holds lock`);
+        }
+      }, outerOpts);
+    } catch (err) {
+      logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
+    }
+  })();
+  if (!isCatchUpTick) {
+    activePrimaryAudit = run;
+    try { await run; } finally { if (activePrimaryAudit === run) activePrimaryAudit = null; }
+  } else {
+    await run;
+  }
+}
+
+async function runDayReplanNightlyWithAudit(runReplan) {
+  // Call-time read so a Railway var flip takes effect on the next tick.
+  if (require('../config/feature-gates').dayReplanMode() === 'off') {
+    await triggerNightlyAuditEmail(false);
+    return;
+  }
+  logger.info('Running: Day re-plan');
+  let replanErr = null;
+  let outerOutcome = null;
+  try {
+    outerOutcome = await runReplan();
+  } catch (err) {
+    replanErr = err;
+  }
+  // If another worker owns the day-replan lock, let THAT worker send the audit
+  // once its moves commit (never send an incomplete audit from the losing worker).
+  const losingWorker = outerOutcome && outerOutcome.skipped === true && outerOutcome.reason === 'lease_held';
+  if (!losingWorker) {
+    try {
+      await triggerNightlyAuditEmail(false);
+    } catch (emailErr) {
+      logger.error(`[auto-dispatch-audit] cron failed: ${emailErr.message}`);
+    }
+  }
+  if (replanErr) throw replanErr;
+}
+
 async function runMorningEstimateSweeps() {
   logger.info('Running: converted-customer estimate archive sweep');
   try {
@@ -2393,11 +2465,8 @@ function initScheduledJobs() {
   // so it never overlaps a night writer. Gate off: returns before any read.
   // =========================================================================
   cron.schedule('40 4 * * *', async () => {
-    // Call-time read so a Railway var flip takes effect on the next tick.
-    if (require('../config/feature-gates').dayReplanMode() === 'off') return;
-    logger.info('Running: Day re-plan (shadow)');
     try {
-      await runExclusive('day-replan-nightly', async () => {
+      await runDayReplanNightlyWithAudit(() => runExclusive('day-replan-nightly', async () => {
         const { runDayReplanIfEnabled } = require('./day-replan');
         // recordHealth:false - this only BORROWS the 4:10 writer lock; the outer
         // 'day-replan-nightly' job records the health.
@@ -2411,7 +2480,7 @@ function initScheduledJobs() {
         if (result.status !== 'off' && result.status !== 'completed') {
           throw new Error(`day-replan run unhealthy: status=${result.status ?? 'unknown'} failed=${(result.failed || []).length}`);
         }
-      });
+      }));
     } catch (err) {
       logger.error(`Day re-plan run failed: ${err.message}`);
     }
@@ -2462,27 +2531,15 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 4:25AM (+ 5:15AM catch-up) — Auto-Dispatch Nightly Audit Email
-  // (owner 2026-12-04). Emails a plain-English summary of moves, errors,
-  // overlaps, split visits, and proofreader holds to contact@ once per ET day,
-  // and raises an in-app admin alert on high-severity bugs/failures.
+  // DAILY 5:15AM catch-up — Auto-Dispatch Nightly Audit Email safety net
+  // (primary send now chains right after the 4:40 AM day-replan finishes;
+  // 5:15 AM waits on both day-replan-nightly and auto-dispatch-recurring locks
+  // so it sends after the 5:00 AM catch-up or a late day-replan without ever
+  // producing a stale final email for the day).
   // =========================================================================
-  for (const [auditCron, isCatchUpTick] of [['25 4 * * *', false], ['15 5 * * *', true]]) {
-    cron.schedule(auditCron, async () => {
-      if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
-      try {
-        await runExclusive('auto-dispatch-audit-email', async () => {
-          const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
-          const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
-          if (res && (res.skipped === 'query_failed' || res.error === true)) {
-            throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
-          }
-        });
-      } catch (err) {
-        logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
-      }
-    }, { timezone: 'America/New_York' });
-  }
+  cron.schedule('15 5 * * *', async () => {
+    await triggerNightlyAuditEmail(true);
+  }, { timezone: 'America/New_York' });
 
   // =========================================================================
   // DAILY 5:20AM ET — Expire Stale AI Message Drafts (owner 2026-12-04).
@@ -2514,8 +2571,10 @@ function initScheduledJobs() {
       await runExclusive('auto-dispatch-catch-up', async () => {
         const { runCatchUp } = require('./auto-dispatch/catch-up');
         // recordHealth:false — this only BORROWS the 4:10 writer lock; the
-        // outer 'auto-dispatch-catch-up' job records the health.
-        const inner = await runExclusive('auto-dispatch-recurring', () => runCatchUp({ nowDate: new Date() }), { recordHealth: false });
+        // outer 'auto-dispatch-catch-up' job records the health. Wait boundedly
+        // so a late 4:40 audit email holding the lock at 5:00 AM never aborts
+        // the night's only catch-up recovery attempt.
+        const inner = await runExclusive('auto-dispatch-recurring', () => runCatchUp({ nowDate: new Date() }), { recordHealth: false, waitForLockMs: AUDIT_LOCK_WAIT_MS });
         if (inner && inner.skipped === true) {
           logger.warn(`[auto-dispatch] catch-up skipped (${inner.reason}) - another auto-dispatch run holds the writer lock`);
           throw new Error(`auto-dispatch catch-up skipped (${inner.reason}) - the run lock was held`);
@@ -3620,19 +3679,16 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // 15-minute Speed-to-Lead internal SLA bell (website_quote, form, email leads)
-  // plus quiet auto-settle of any open 5:30 PM unsent-draft bell once cleared.
-  // Zero external APIs, zero customer comms.
+  // 15-min Speed-to-Lead bell + unsent-draft settle + Mon-Sat 8:35 AM untouched-leads bell ($0, no comms).
   cron.schedule('0 */5 8-20 * * *', async () => {
     try {
       await runExclusive('lead-speed-sla-alarm', async () => {
         const { runLeadSpeedSlaAlarm, settleUnsentDraftQuotesAlarm } = require('./lead-quote-sla-alarms');
         await runLeadSpeedSlaAlarm();
         await settleUnsentDraftQuotesAlarm();
+        await require('./untouched-leads-morning-bell').runUntouchedLeadsMorningBellIfDue();
       });
-    } catch (err) {
-      logger.error(`[lead-speed-sla] tick failed: ${err.message}`);
-    }
+    } catch (err) { logger.error(`[lead-speed-sla] tick failed (${err?.code || err?.name || 'error'})`); }
   }, { timezone: 'America/New_York' });
 
   // 5:30 PM ET daily end-of-shift internal bell for recent unsent draft quotes.

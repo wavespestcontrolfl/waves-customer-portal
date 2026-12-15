@@ -175,4 +175,11 @@ async function screenInboundSms({ body, isReaction, isAiLine = false }) {
   return { ...verdict, mode, enforced };
 }
 
-module.exports = { screenInboundSms, classifierMode };
+module.exports = {
+  screenInboundSms,
+  classifierMode,
+  CLASSIFIER_VERSION,
+  hasConsumerBlastStructure,
+  CONSUMER_BLAST_LINK_RE,
+  CONSUMER_BLAST_OPT_OUT_FOOTER_RE,
+};

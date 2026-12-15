@@ -91,23 +91,37 @@ export function completesOnOwnRecord(service) {
 // with it on, the typed form records a check for every station and the sheet
 // carries no map (Codex P1 on #5638).
 // GATE_STATION_FAST_COMPLETE (owner 2026-10-08): while the map is known ON, a
-// termite or rodent bait station visit (not a trap check) also opens the
-// sheet, which then carries the station checks itself
-// (FastCompleteStations.jsx): `stationSheetOn` (the map known on, as
-// stationMapKnownOn answers) with the schedule row's
-// `stationFastCompleteEnabled`, and no companion form. Off, nothing changes.
-export function isTypedReportEligible(service, { stationMapOff = false, stationSheetOn = false } = {}) {
-  const type = service?.completionProfile?.findingsType;
-  return service?.typedReportFlowEnabled === true
-    && !!type && service?.findingsSchema?.type === type
-    && (stationMapOff || !Object.hasOwn(STATION_TYPE_PROGRAM, type) || stationSheetEligible(service, { stationSheetOn }))
-    && !service?.visitCloseoutPacket && !closesOutAsVisit(service)
+// termite or rodent bait station visit also opens the sheet, which then carries
+// the station checks itself (FastCompleteStations.jsx): `stationSheetOn` (the
+// map known on, as stationMapKnownOn answers) with the schedule row's
+// `stationFastCompleteEnabled`, and no companion form.
+// Owner ruling 2026-12-04 (`all rec`): rodent_trapping routes to the Fast
+// Complete sheet by service/findings type regardless of `station-map-v1` (with
+// `stationsFlow: false` so legacy pins are never modified, and a 1-tap Full
+// form button always shown for pinned properties).
+// Station-backed typed forms that still gate on `station-map-v1` (termite &
+// rodent bait stations only; rodent_trapping routes by service/findings type
+// with `stationsFlow: false`, owner 2026-12-04).
+const STATION_MAP_GATED_TYPES = new Set(
+  Object.keys(STATION_TYPE_PROGRAM).filter((type) => type !== 'rodent_trapping'),
+);
+
+export function isTypedReportEligible(service, options = {}) {
+  if (!service || service.typedReportFlowEnabled !== true) return false;
+  const type = service.completionProfile?.findingsType;
+  if (!type || service.findingsSchema?.type !== type) return false;
+  const stationAllowed = Boolean(options.stationMapOff)
+    || !STATION_MAP_GATED_TYPES.has(type)
+    || stationSheetEligible(service, options);
+  return stationAllowed
+    && !service.visitCloseoutPacket
+    && !closesOutAsVisit(service)
     && completesOnOwnRecord(service);
 }
 // A station visit the sheet takes with the station map on: the row flag, the
 // map known on, one of the two bait station forms (STATION_TYPE_PROGRAM of the
-// primary form only; rodent_trapping keeps the full form, its setup and
-// serviced rules differ) and no companion form.
+// primary form only; rodent_trapping routes through the typed sheet with
+// stationsFlow off so legacy trap pins stay untouched) and no companion form.
 export function stationSheetEligible(service, { stationSheetOn = false } = {}) {
   return stationSheetOn === true
     && service?.stationFastCompleteEnabled === true

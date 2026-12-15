@@ -27,9 +27,16 @@ describe("a station visit with the station map on and the gate on", () => {
     expect(fastCompleteSheetFor(rodent(), MAP_ON)).toBe("pest");
   });
 
-  it("keeps the full form for a trap check, even with every flag on", () => {
-    expect(fastCompleteSheetFor(trapping(), MAP_ON)).toBeNull();
-    expect(isTypedReportEligible(trapping(), MAP_ON)).toBe(false);
+  it("routes rodent trapping to the pest sheet with stationsFlow off, even with the station map on or unread", () => {
+    expect(fastCompleteSheetFor(trapping(), MAP_ON)).toBe("pest");
+    expect(isTypedReportEligible(trapping(), MAP_ON)).toBe(true);
+    expect(reportFlowFields(trapping(), MAP_ON)).toMatchObject({
+      reportFlow: true, typedFlow: true, typedType: "rodent_trapping", stationsFlow: false, traceEligible: false,
+    });
+    expect(fastCompleteSheetFor(trapping({ stationFastCompleteEnabled: false }), { stationMapOff: false, stationSheetOn: false })).toBe("pest");
+    expect(fastCompleteSheetFor(trapping({ status: "completed" }), MAP_ON)).toBeNull();
+    expect(fastCompleteSheetFor(trapping({ checkoutInvoiceId: "inv-1" }), MAP_ON)).toBeNull();
+    expect(fastCompleteSheetFor(trapping({ checkoutInvoiceId: "inv-1", invoicedVisitFastCompleteEnabled: true }), MAP_ON)).toBe("pest");
   });
 
   it("keeps the full form for a combined visit", () => {

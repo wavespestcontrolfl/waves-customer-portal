@@ -507,6 +507,10 @@ const oneTapOf = ({ ctx, mode }) => ctx.oneTap === true && ctx.houseMix === true
 // Typed feet count only as a whole number above 0.
 const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text) > 0 ? Number(text) : null);
 
+// Rodent trapping visits are mechanical trap work (owner 2026-12-04): never auto-seed
+// chemical products, protocol picker pills, or #9363 property-sized spray/bait defaults.
+const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping';
+
 function initialSheetRows({
   houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
   propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null,
@@ -543,13 +547,24 @@ function initialSheetRows({
     : seededRows;
 }
 
-function protocolContextFields({ houseMix, initialRows, cardDefaults, data }) {
+function protocolContextFields({ houseMix, initialRows, cardDefaults, data, typedType = null, propertySizedAutofill = false }) {
+  if (isMechanicalTrappingVisit(typedType)) {
+    return {
+      protocolSeeded: false,
+      programKey: null,
+      visitReason: null,
+      pickerProducts: [],
+      dosageHints: null,
+      propertySizedAutofill: false,
+    };
+  }
   return {
     protocolSeeded: !houseMix && initialRows.length > 0,
     programKey: cardDefaults?.programKey || null,
     visitReason: cardDefaults?.matchedVisit?.reason || null,
     pickerProducts: Array.isArray(cardDefaults?.pickerProducts) ? cardDefaults.pickerProducts : [],
     dosageHints: data?.dosageHints || null,
+    propertySizedAutofill,
   };
 }
 
@@ -577,7 +592,9 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   const houseMix = seedsHouseMix(visit, { serviceType, reportFlow, laneKey, typedType, cardDefaults });
   const taurusYearly = taurusYearlyOf(data?.taurusYearly);
   const autofill = autofillContextFrom(data);
-  const initialRows = initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, ...autofill });
+  const initialRows = isMechanicalTrappingVisit(typedType)
+    ? []
+    : initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, ...autofill });
   return {
     loading: false,
     loadError: '',
@@ -590,10 +607,11 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     products,
     commonProducts: commonProductsFrom(data),
     rows: initialRows,
-    ...protocolContextFields({ houseMix, initialRows, cardDefaults, data }),
+    ...protocolContextFields({
+      houseMix, initialRows, cardDefaults, data, typedType, propertySizedAutofill: autofill.propertySizedAutofill,
+    }),
     taurusYearly,
     topchoiceYearly: autofill.topchoiceYearly,
-    propertySizedAutofill: autofill.propertySizedAutofill,
     houseMix,
     noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
     visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),
@@ -676,11 +694,12 @@ function sheetTitle(reportFlow, visit, done) {
 // Whether the header shows Full form: always on the older short form (a
 // re-service outside the report flow); in the report flow only while the form
 // says the visit needs it or the sheet could not open the visit. A bait station
-// visit (`stationsFlow`, GATE_STATION_FAST_COMPLETE) always offers it: adding,
-// moving or retiring a station and the inspection-only outcome are the full
-// form's alone, and the visit routes here whenever it is eligible.
-function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow = false }) {
-  if (!reportFlow || fullFormNeeded || stationsFlow) return true;
+// visit (`stationsFlow`, GATE_STATION_FAST_COMPLETE) and a rodent trapping
+// visit (`typedType === 'rodent_trapping'`, owner 2026-12-04) always offer it:
+// adding, moving or retiring a station/trap pin and the inspection-only outcome
+// stay on the full form, while the visit routes here whenever it is eligible.
+function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow = false, typedType = null }) {
+  if (!reportFlow || fullFormNeeded || stationsFlow || typedType === 'rodent_trapping') return true;
   return !!(ctx.loadError || ctx.blockedReason);
 }
 
@@ -737,7 +756,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   const [tracing, setTracing] = useState(false);
   // The form's own word that this visit needs the full form (see the header).
   const [fullFormNeeded, setFullFormNeeded] = useState(false);
-  const fullFormOffered = fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow: routedStationsOf(service) });
+  const fullFormOffered = fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow: routedStationsOf(service), typedType: routedTypedOf(service) });
 
   // Dismissing a saved sheet refreshes the schedule like "Next stop" does,
   // so a missed socket update can't leave the visit showing as open.

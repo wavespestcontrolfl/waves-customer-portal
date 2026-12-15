@@ -368,6 +368,47 @@ if [ "$TG_APPLIES" = "1" ]; then
   done
 fi
 
+# ── Static repo-wide ratchets (deterministic, plain Node, no LLM/Jest) ───
+# Runs the 2 shared pure-static source-scan ratchets (compat shims, raw
+# notifyAdmin) against committed blobs before local Codex or CI runs.
+#   SKIP_STATIC_RATCHETS=1 git push   — skip this check
+SR_APPLIES=0
+if [ -f "$REPO_ROOT/scripts/compat-shim-baseline.json" ] \
+  || [ -f "$REPO_ROOT/server/tests/fixtures/admin-alert-raw-callsites.json" ] \
+  || git -C "$REPO_ROOT" cat-file -e "$GUARD_BASE:scripts/compat-shim-baseline.json" 2>/dev/null; then
+  SR_APPLIES=1
+fi
+if [ "${SKIP_STATIC_RATCHETS:-0}" = "1" ]; then
+  echo "[static-ratchets] SKIP_STATIC_RATCHETS=1 set — skipping static ratchet check." >&2
+elif [ "$SR_APPLIES" = "1" ] && [ "${#GUARD_SHAS[@]}" -gt 0 ]; then
+  if ! command -v node >/dev/null 2>&1 || [ -z "$TG_SCRIPT_DIR" ] || [ ! -f "$TG_SCRIPT_DIR/check-static-ratchets.js" ]; then
+    echo "[static-ratchets] BLOCKED — node or scripts/check-static-ratchets.js is unavailable; cannot verify static ratchets (bypass: SKIP_STATIC_RATCHETS=1)." >&2
+    exit 1
+  fi
+  if ! git -C "$REPO_ROOT" rev-parse --verify "$GUARD_BASE" >/dev/null 2>&1; then
+    SR_HAS_REMOTE=0
+    [ -n "$(git -C "$REPO_ROOT" for-each-ref --count=1 refs/remotes 2>/dev/null || true)" ] && SR_HAS_REMOTE=1
+    for sr_rem in "${GUARD_REMOTE_SHAS[@]}"; do
+      [ -n "$sr_rem" ] && [ "$sr_rem" != "$ZERO_SHA" ] && SR_HAS_REMOTE=1
+    done
+    if [ "$SR_HAS_REMOTE" = "1" ]; then
+      echo "[static-ratchets] BLOCKED — $GUARD_BASE is unavailable locally; run git fetch origin main and retry (bypass: SKIP_STATIC_RATCHETS=1)." >&2
+      exit 1
+    fi
+  else
+    SR_SEEN=" "
+    for sr_sha in "${GUARD_SHAS[@]}"; do
+      case "$SR_SEEN" in *" $sr_sha "*) continue ;; esac
+      SR_SEEN="$SR_SEEN$sr_sha "
+      node "$TG_SCRIPT_DIR/check-static-ratchets.js" --cwd "$REPO_ROOT" --base "$GUARD_BASE" --head "$sr_sha" >&2
+      sr_rc=$?
+      if [ "$sr_rc" -ne 0 ]; then
+        exit 1
+      fi
+    done
+  fi
+fi
+
 # ── PR file-overlap warning (advisory, no LLM) ───────────────────────────
 # Warns if any changed file is also modified by another open PR in the repo.
 # Fail-open and advisory (always allows the push). Skip with SKIP_PR_OVERLAP=1.

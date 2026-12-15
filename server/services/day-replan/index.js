@@ -69,7 +69,10 @@ const { baseWorkDuration, workDuration, currentOrder, promisedWindowOrder, stale
 const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferences');
 const { windowByKey } = require('../auto-dispatch/dry-time');
 const RouteOptimizer = require('../route-optimizer');
-const { planDay, DEFAULT_OPTIONS } = require('./planner');
+const {
+  planDay, DEFAULT_OPTIONS, OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN,
+  OVERLAP_CLEAR_MAX_EXTRA_END_MIN, OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP,
+} = require('./planner');
 const { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict, planSequence } = require('./app-sim');
 const { movedRowsSplitSameHouse } = require('../auto-dispatch/placement-guards');
 const { loadSentReminder24hIds } = require('../auto-dispatch/route-tiers');
@@ -97,6 +100,7 @@ const MOVABLE_STATUSES = ['pending', 'confirmed'];
 const EXCLUDED_STATUSES = ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'];
 const IN_PROGRESS_STATUSES = ['en_route', 'on_site'];
 const PLAN_TABLE = 'day_replan_plans';
+const MAX_OVERLAP_CLEARED_APPLIED_PER_NIGHT = 3;
 
 function daysAhead() {
   const raw = Number.parseInt(process.env.DAY_REPLAN_DAYS_AHEAD, 10);
@@ -330,6 +334,17 @@ function countBy(rows, key) {
 function startsMoreThanLockAway(row, dateStr, now) {
   const start = parseETDateTime(`${dateStr}T${String(row.window_start).slice(0, 5)}`);
   return start.getTime() - now.getTime() > LOCK_HOURS * 3600000;
+}
+
+/** Earliest whole hour on `dateStr` that starts more than LOCK_HOURS after `now` (never move a visit into <=24.25h). */
+function firstUnlockedHour(dateStr, now, openMin) {
+  const baseHour = Math.floor(openMin / 60);
+  if (!dateStr || !(now instanceof Date)) return baseHour;
+  for (let h = baseHour; h < 24; h += 1) {
+    const start = parseETDateTime(`${dateStr}T${String(h).padStart(2, '0')}:00`);
+    if (start.getTime() - now.getTime() > LOCK_HOURS * 3600000) return h;
+  }
+  return 24;
 }
 
 /** Why a stop stays fixed at its hour, or null when it may move. */
@@ -613,6 +628,9 @@ function plannerStop(group, { omitRamp = false } = {}) {
       workMin,
     })),
     movable: !conflict && group.every((e) => !e.why),
+    householdKey: lead.property_id != null
+      ? `prop:${lead.property_id}`
+      : (lead.customer_id != null ? `cust:${lead.customer_id}` : String(lead.id)),
     pref,
   };
 }
@@ -717,7 +735,7 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
   let effectiveEntries = entries;
   let planned = planEntries(env, { rows, entries: effectiveEntries, blocks, origin, techId, dayContext });
-  if (!planned.result.best && entries.some((e) => e.prefSource === 'dry_time')) {
+  if (!planned.result.best && planned.result.reason !== 'search_budget_exceeded' && entries.some((e) => e.prefSource === 'dry_time')) {
     const relaxedEntries = relaxDryTimeEntries(entries, dayContext);
     const retry = planEntries(env, { rows, entries: relaxedEntries, blocks, origin, techId, dayContext });
     if (retry.result.best) {
@@ -766,6 +784,16 @@ function syncCoVisitReasons(groups) {
   }
 }
 
+function mergedPlannerOptions(env) {
+  if (env.plannerOptions?.packAllowanceMin != null) return env.plannerOptions;
+  return {
+    overlapClearAllowanceMin: OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN,
+    overlapClearMaxExtraEndMin: OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
+    maxMovedHouseholdsPerOverlap: OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP,
+    ...(env.plannerOptions || {}),
+  };
+}
+
 function planEntries(env, { rows, entries, blocks, origin, techId, dayContext }) {
   // Co-visit rows (one physical stop) are merged into one planner stop; the baselines name each group by its first row.
   const entryById = new Map(entries.map((e) => [String(e.row.id), e]));
@@ -775,6 +803,7 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
   const leaderOf = new Map(rowGroups.flatMap((g) => g.map((r) => [String(r.id), g[0].id])));
   const { staleReasons, baselines } = baselinesFor(rows);
   const stops = buildPlannerStops(groups);
+  const plannerOptions = mergedPlannerOptions(env);
   const result = planDay({
     stops,
     origin,
@@ -784,13 +813,13 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
       blockedHours: blockedHoursFor(dayContext.allRows, techId, env.techBlind),
       blocks,
       baselines: baselines.map((b) => ({ ...b, order: [...new Set(b.order.map((id) => leaderOf.get(String(id))))] })),
-      firstHour: env.openMin / 60,
+      firstHour: firstUnlockedHour(dayContext.dateStr, dayContext.now, env.openMin),
       closeMin: env.closeMin,
       // A shift set the close: a moved stop's work, not only its window, ends by it (planner lastStartHour).
       ...(env.shift ? { closeByWork: true } : {}),
       ...(env.maxPerHour > 1 ? { maxPerHour: env.maxPerHour } : {}),
       ...(env.returnByMin != null ? { returnByMin: env.returnByMin } : {}),
-      ...(env.plannerOptions || {}),
+      ...plannerOptions,
     },
   });
   // The app's own simulator has the last word on the planner's best plan.
@@ -799,7 +828,9 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
     departureMin: env.departureMin, marginMin: DEFAULT_OPTIONS.marginMin,
     ...(env.returnByMin != null ? { returnByMin: env.returnByMin } : {}),
   });
-  let verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin);
+  let verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin, {
+    ...plannerOptions, closeMin: env.closeMin, returnByMin: env.returnByMin ?? null,
+  });
   const plannedMoves = result.best
     ? expandGroupChanges(
       rowGroups,
@@ -1134,11 +1165,18 @@ async function applyPlan(conn, env, { dateStr, techId, plan, planId, summary }) 
     return techRows ? computeTechDay(conn, fresh, { dateStr, techId, rows: techRows[1], dayContext: ctx }) : null;
   };
   let outcome;
-  try {
-    outcome = await applyAcceptedDay({ conn, env, dateStr, techId, plan, planId, replan, deps });
-  } catch (err) {
-    logger.error(`[day-replan] ${dateStr} tech ${techId}: apply failed (${err.message})`);
-    outcome = { status: 'failed', reason: `error:${String(err.code || 'unknown').slice(0, 40)}`, moved: 0 };
+  if (plan.verdict.reason === 'overlap_cleared' && (env.overlapClearedApplied || 0) >= MAX_OVERLAP_CLEARED_APPLIED_PER_NIGHT) {
+    outcome = { status: 'skipped', reason: 'overlap_clear_nightly_cap', moved: 0 };
+  } else {
+    try {
+      outcome = await applyAcceptedDay({ conn, env, dateStr, techId, plan, planId, replan, deps });
+    } catch (err) {
+      logger.error(`[day-replan] ${dateStr} tech ${techId}: apply failed (${err.message})`);
+      outcome = { status: 'failed', reason: `error:${String(err.code || 'unknown').slice(0, 40)}`, moved: 0 };
+    }
+  }
+  if (outcome.status === 'applied' && plan.verdict.reason === 'overlap_cleared') {
+    env.overlapClearedApplied = (env.overlapClearedApplied || 0) + 1;
   }
   summary.apply.push({ date: dateStr, technician_id: techId, status: outcome.status, reason: outcome.reason, moved: outcome.moved });
   if (outcome.status === 'applied') summary.appliedVisits += outcome.moved;
@@ -1322,6 +1360,7 @@ async function buildEnv(conn, { apply, runId, deps, now }) {
     // GATE_TECH_SHIFT_HOURS: each technician's hours (techDayEnv). Gate off: nothing is read and no day has a shift.
     // A failed read throws, and the run plans nothing.
     shiftOf: await require('../technician-eligibility').loadTechShifts(conn, { now }),
+    overlapClearedApplied: 0,
     deps: apply ? (deps || applyDeps()) : null,
   };
 }
@@ -1408,7 +1447,7 @@ function applyDeps() {
   };
 }
 
-module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, buildPlannerStops, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, LOCK_HOURS,
+module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, buildPlannerStops, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, firstUnlockedHour, LOCK_HOURS, MAX_OVERLAP_CLEARED_APPLIED_PER_NIGHT,
   limitToldShift, toldStartsOnDate, toldFactsOf, TOLD_SHIFT_MIN,
   // The booking-time make-room check (scheduling/booking-make-room.js) reads a day, a preference and a leg the same way.
   loadDayStops, loadPref, loadPrefWithSource, relaxDryTimeEntries, repairStaleDayOrder, legMin,

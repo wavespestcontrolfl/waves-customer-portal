@@ -1,24 +1,31 @@
 /**
- * Estimate slots rank by rain fit (owner 2026-10-08).
+ * Estimate slots rank by rain fit (owner 2026-10-08; wet-lead unpin 2026-12-14).
  * The estimate page's list keeps its promises:
- *  - the first card is still the soonest opening, wet or not;
- *  - a scarce first day's cards stay pinned (the "N openings today" badge);
- *  - behind them, an outdoor estimate's wet hours move after its dry ones,
- *    in a stable order, before the display slice.
+ *  - confirmed forecast-wet outdoor slots (tier >= 2) are never pinned at card #1
+ *    when drier slots exist, trailing behind dry cards with display_tier: 2;
+ *  - when every slot is wet, the soonest wet slot still leads (never empties);
+ *  - unread-forecast (tier 1) and rain-OK slots keep normal lead pinning;
+ *  - firstDayAvailability advances to the lead dry day when the entire earliest
+ *    day is wet so the scarcity badge matches the cards shown.
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { selectCustomerFacingSlots } = require('../services/estimate-slot-availability')._internals;
+const {
+  selectCustomerFacingSlots,
+  firstDayAvailabilityForLead,
+  withMakeRoomSlot,
+} = require('../services/estimate-slot-availability')._internals;
 const { slotRainTierOf, demoteByRainTier, _test: rankTest } = require('../services/scheduling/customer-rain-rank');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
 const dayOffset = (n) => etDateString(addETDays(parseETDateTime(`${etDateString()}T12:00`), n));
 const D1 = dayOffset(1);
 const D2 = dayOffset(2);
+const D3 = dayOffset(3);
 const slot = (date, windowStart, extra = {}) => ({
   date, windowStart, windowEnd: `${String(Number(windowStart.slice(0, 2)) + 1).padStart(2, '0')}:00`, slotId: `${date}-${windowStart}`, ...extra,
 });
-const label = (s) => `${s.date === D1 ? 'D1' : 'D2'} ${s.windowStart}`;
+const label = (s) => `${s.date === D1 ? 'D1' : s.date === D2 ? 'D2' : 'D3'} ${s.windowStart}`;
 // Wet = any D1 afternoon start.
 const wetTier = (s) => (s.date === D1 && s.windowStart >= '13:00' ? 2 : 0);
 
@@ -31,25 +38,91 @@ describe('selectCustomerFacingSlots with a rain tier', () => {
     expect(base[0]).toBe('D1 13:00');
   });
 
-  test('the soonest opening stays first even when it is wet; other wet hours move behind the dry ones', () => {
-    const out = selectCustomerFacingSlots(pool, 6, { rainTierOf: wetTier }).map(label);
-    expect(out[0]).toBe('D1 13:00');
-    const rest = out.slice(1);
-    const firstWet = rest.findIndex((l) => l.startsWith('D1'));
-    const lastDry = rest.map((l) => l.startsWith('D2')).lastIndexOf(true);
-    expect(firstWet).toBeGreaterThan(lastDry);
-    expect(out).toHaveLength(6);
+  test('confirmed-wet outdoor lead day is unpinned behind dry days and stamped with display_tier', () => {
+    const raw = selectCustomerFacingSlots(pool, 6, { rainTierOf: wetTier });
+    const out = raw.map(label);
+    expect(out.slice(0, 3)).toEqual(['D2 09:00', 'D2 10:00', 'D2 11:00']);
+    expect(out.slice(3)).toEqual(['D1 13:00', 'D1 14:00', 'D1 15:00']);
+    expect(raw.slice(0, 3).every((s) => s.display_tier === undefined)).toBe(true);
+    expect(raw.slice(3).every((s) => s.display_tier === 2)).toBe(true);
+    expect(pool.every((s) => !('display_tier' in s))).toBe(true);
   });
 
-  test('the display slice keeps dry hours ahead of wet ones', () => {
+  test('the display slice keeps dry hours ahead of wet ones without pinning wet card #1', () => {
     const out = selectCustomerFacingSlots(pool, 4, { rainTierOf: wetTier }).map(label);
-    expect(out).toEqual(['D1 13:00', expect.stringMatching(/^D2/), expect.stringMatching(/^D2/), expect.stringMatching(/^D2/)]);
+    expect(out).toEqual(['D2 09:00', 'D2 10:00', 'D2 11:00', 'D1 13:00']);
   });
 
-  test('a scarce first day stays pinned, wet or not', () => {
-    const scarce = [slot(D1, '13:00'), slot(D1, '14:00'), slot(D2, '09:00'), slot(D2, '10:00')];
+  test('a scarce wet first day is unpinned and the scarce first dry day pins cleanly', () => {
+    const scarce = [slot(D1, '13:00'), slot(D1, '14:00'), slot(D2, '09:00'), slot(D2, '10:00'), slot(D3, '09:00'), slot(D3, '10:00')];
     const out = selectCustomerFacingSlots(scarce, 4, { rainTierOf: wetTier }).map(label);
-    expect(out.slice(0, 2)).toEqual(['D1 13:00', 'D1 14:00']);
+    expect(out.slice(0, 2)).toEqual(['D2 09:00', 'D2 10:00']);
+    expect(out.every((l) => !l.startsWith('D1'))).toBe(true);
+  });
+
+  test('a partly-dry first day keeps its dry morning at card #1 and demotes its wet afternoon', () => {
+    const mixed = [slot(D1, '09:00'), slot(D1, '14:00'), slot(D2, '09:00'), slot(D2, '10:00')];
+    const out = selectCustomerFacingSlots(mixed, 4, { rainTierOf: wetTier });
+    // D2 (dayIndex 1) rotates by 1 in diversifyByDay for time-of-day spread; wet D1 14:00 trails last.
+    expect(out.map(label)).toEqual(['D1 09:00', 'D2 10:00', 'D2 09:00', 'D1 14:00']);
+    expect(out[3].display_tier).toBe(2);
+  });
+
+  test('when every available slot is wet, the list never empties and the soonest slot leads', () => {
+    const allWet = [slot(D1, '13:00'), slot(D1, '14:00'), slot(D2, '13:00')];
+    const out = selectCustomerFacingSlots(allWet, 3, { rainTierOf: () => 2 }).map(label);
+    expect(out).toEqual(['D1 13:00', 'D1 14:00', 'D2 13:00']);
+  });
+
+  test('unknown-inside-horizon (tier 1) keeps lead pinning so unread forecasts never demote card #1', () => {
+    const tier1First = (s) => (s.date === D1 ? 1 : 0);
+    const out = selectCustomerFacingSlots(pool, 4, { rainTierOf: tier1First }).map(label);
+    expect(out[0]).toBe('D1 13:00');
+  });
+});
+
+describe('firstDayAvailabilityForLead and withMakeRoomSlot rain alignment', () => {
+  test('firstDayAvailabilityForLead advances to the lead dry day when all first-day slots are wet', () => {
+    const allFirstWet = [slot(D1, '13:00'), slot(D1, '14:00'), slot(D2, '09:00'), slot(D2, '10:00')];
+    expect(firstDayAvailabilityForLead(allFirstWet, wetTier)).toEqual({ date: D2, openCount: 2 });
+    // Promoted lead day counts all bookable windows on that day (dry + wet) so scarcity is never overstated.
+    const mixedPromotedTier = (s) => ((s.date === D1 || (s.date === D2 && s.windowStart >= '13:00')) ? 2 : 0);
+    const promotedMixed = [slot(D1, '13:00'), slot(D2, '09:00'), slot(D2, '13:00'), slot(D2, '14:00')];
+    expect(firstDayAvailabilityForLead(promotedMixed, mixedPromotedTier)).toEqual({ date: D2, openCount: 3 });
+    // Partly dry first day stays on D1
+    const mixed = [slot(D1, '09:00'), slot(D1, '14:00'), slot(D2, '09:00')];
+    expect(firstDayAvailabilityForLead(mixed, wetTier)).toEqual({ date: D1, openCount: 2 });
+    // All-wet pool stays on D1
+    expect(firstDayAvailabilityForLead([slot(D1, '13:00'), slot(D2, '13:00')], () => 2)).toEqual({ date: D1, openCount: 1 });
+  });
+
+  test('withMakeRoomSlot does not promote a confirmed-wet make-room slot ahead of dry cards', () => {
+    const drySelected = [slot(D2, '09:00'), slot(D2, '10:00'), slot(D3, '09:00')];
+    const wetMakeRoom = slot(D1, '14:00', { makeRoom: true });
+    const out = withMakeRoomSlot(drySelected, wetMakeRoom, { pool: drySelected, total: 4, rainTierOf: wetTier });
+    expect(out.map(label)).toEqual(['D2 09:00', 'D2 10:00', 'D3 09:00', 'D1 14:00']);
+    expect(out[3].display_tier).toBe(2);
+  });
+
+  test('withMakeRoomSlot promotes a dry make-room slot ahead of later dry cards even if an earlier wet day exists in pool', () => {
+    const wetD1 = slot(D1, '14:00');
+    const dryD3 = slot(D3, '09:00');
+    const dryMakeRoomD2 = slot(D2, '11:00', { makeRoom: true });
+    const out = withMakeRoomSlot([dryD3, { ...wetD1, display_tier: 2 }], dryMakeRoomD2, {
+      pool: [wetD1, dryD3], total: 4, rainTierOf: wetTier,
+    });
+    expect(out.map(label)).toEqual(['D2 11:00', 'D3 09:00', 'D1 14:00']);
+  });
+
+  test('withMakeRoomSlot promotes a dry make-room slot to card #1 over an all-wet selected list and stamps wet cards', () => {
+    const wetD1 = slot(D1, '14:00');
+    const dryMakeRoomD2 = slot(D2, '09:00', { makeRoom: true });
+    const out = withMakeRoomSlot([wetD1], dryMakeRoomD2, {
+      pool: [wetD1], total: 4, rainTierOf: wetTier,
+    });
+    expect(out.map(label)).toEqual(['D2 09:00', 'D1 14:00']);
+    expect(out[0].display_tier).toBeUndefined();
+    expect(out[1].display_tier).toBe(2);
   });
 });
 
