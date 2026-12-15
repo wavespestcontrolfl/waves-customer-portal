@@ -576,10 +576,6 @@ function formatAddressParts(line1, line2, city, state, zip) {
   return [street, cleanStr(city), stateZip].filter(Boolean).join(', ');
 }
 
-function hasCompleteServiceAddress(visit) {
-  return Boolean(visit && cleanStr(visit.service_address_line1) && cleanStr(visit.service_address_city) && zip5(visit.service_address_zip));
-}
-
 function fieldAgreesWithProperty(kind, visitVal, propVal) {
   if (!cleanStr(visitVal)) return true;
   if (!cleanStr(propVal)) return false;
@@ -591,10 +587,6 @@ function fieldAgreesWithProperty(kind, visitVal, propVal) {
     const b = parseDisplayAddress(splitStreetLineUnit(propVal).street || propVal).street || normText(propVal);
     return Boolean(a && b && a === b);
   }
-  if (kind === 'line2') {
-    const { normalizeUnitLine, unitLineValueKey } = require('../utils/address-normalizer');
-    return unitLineValueKey(normalizeUnitLine(visitVal)) === unitLineValueKey(normalizeUnitLine(propVal));
-  }
   return normText(visitVal) === normText(propVal);
 }
 
@@ -602,9 +594,8 @@ function partialServiceAgreesWithProperty(visit, prop) {
   const { premiseUnitKey } = require('../utils/address-normalizer');
   const visitUnit = premiseUnitKey(visit.service_address_line1, visit.service_address_line2);
   const propUnit = premiseUnitKey(prop.address_line1, prop.address_line2);
-  if (visitUnit && propUnit && visitUnit !== propUnit) return false;
+  if (visitUnit && (!propUnit || visitUnit !== propUnit)) return false;
   return fieldAgreesWithProperty('line1', visit.service_address_line1, prop.address_line1)
-    && fieldAgreesWithProperty('line2', visit.service_address_line2, prop.address_line2)
     && fieldAgreesWithProperty('city', visit.service_address_city, prop.city)
     && fieldAgreesWithProperty('state', visit.service_address_state, prop.state)
     && fieldAgreesWithProperty('zip', visit.service_address_zip, prop.zip);
@@ -630,9 +621,7 @@ function visitDisplayAddress(visit) {
 
 async function attachVisitPropertyAddresses(database, visits) {
   const list = Array.isArray(visits) ? visits : [];
-  const propIds = [...new Set(
-    list.filter((v) => v?.property_id && !hasCompleteServiceAddress(v)).map((v) => String(v.property_id)),
-  )];
+  const propIds = [...new Set(list.filter((v) => v?.property_id).map((v) => String(v.property_id)))];
   if (!propIds.length) return list;
   const propQuery = typeof database === 'function' ? database('customer_properties') : null;
   if (!propQuery || typeof propQuery.whereIn !== 'function' || typeof propQuery.select !== 'function') return list;
@@ -642,7 +631,7 @@ async function attachVisitPropertyAddresses(database, visits) {
   const byId = new Map((Array.isArray(propRows) ? propRows : []).map((p) => [String(p.id), p]));
   if (!byId.size) return list;
   return list.map((v) => {
-    const prop = v?.property_id && !hasCompleteServiceAddress(v) ? byId.get(String(v.property_id)) : null;
+    const prop = v?.property_id ? byId.get(String(v.property_id)) : null;
     if (!prop || !partialServiceAgreesWithProperty(v, prop)) return v;
     return {
       ...v,

@@ -1149,7 +1149,7 @@ function quoteWizardNewLeadMovedOn(s) {
   const after = (at) => !!at && new Date(at).getTime() > s.bellAt.getTime();
   if (after(lead.deleted_at)) return 'Lead was deleted';
   if (lead.status === 'handled') return 'Request was handled';
-  if (s.quoteHandedOff || after(s.leadPhoneQuotedAt)) return 'Estimate was sent';
+  if (s.quoteHandedOff) return 'Estimate was sent';
   if (after(s.leadBookedAt)) return 'A visit was booked';
   return null;
 }

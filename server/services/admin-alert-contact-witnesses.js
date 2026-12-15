@@ -123,27 +123,28 @@ function whereIdentity(query, customerColumn, peerSql, customerIds, peers) {
 async function resolveTexts(conn, sids) {
   const found = new Map();
   if (!sids.length) return found;
-  const add = (sid, row, phone, endpoint) => {
+  const add = (sid, row, phone, endpoint, source) => {
     const at = asDate(row.created_at);
-    const entry = found.get(sid) || { at: null, customerId: null, phones: [], conversations: [] };
+    const entry = found.get(sid) || { at: null, customerId: null, phones: [], canonicalConv: null, legacyConv: null };
     if (at && (!entry.at || at.getTime() < entry.at.getTime())) entry.at = at;
     if (row.customer_id && !entry.customerId) entry.customerId = String(row.customer_id);
     if (phone) entry.phones.push(phone);
     const peer = phoneIdentityKey(phone);
     const ep = phoneIdentityKey(endpoint);
-    if (peer && ep) entry.conversations.push({ peer, endpoint: ep });
+    if (peer && ep && at) entry[`${source}Conv`] = { peer, endpoint: ep, at };
     found.set(sid, entry);
   };
   const canonical = await conn('messages as m').join('conversations as c', 'c.id', 'm.conversation_id')
     .where('m.channel', 'sms').where('m.direction', 'inbound').whereIn('m.twilio_sid', sids)
-    .select('m.twilio_sid', 'm.created_at', 'c.customer_id', 'c.our_endpoint_id as endpoint',
+    .select('m.twilio_sid', 'm.created_at', 'c.customer_id',
+      conn.raw("COALESCE(NULLIF(m.metadata->>'sms_our_endpoint_id', ''), NULLIF(c.our_endpoint_id, '')) as endpoint"),
       conn.raw("COALESCE(NULLIF(m.metadata->>'sms_contact_phone', ''), NULLIF(c.contact_phone, '')) as phone"));
-  for (const row of canonical) add(String(row.twilio_sid), row, row.phone, row.endpoint);
+  for (const row of canonical) add(String(row.twilio_sid), row, row.phone, row.endpoint, 'canonical');
   // The shared reservation filter (sms-log-general-reader-source-guard): an inbound row by its own sid is never a
   // send reservation, so it changes nothing here; it keeps this reader on the one definition.
   const legacy = await excludeUnresolvedSendReservations(conn('sms_log').where('direction', 'inbound').whereIn('twilio_sid', sids))
     .select('twilio_sid', 'created_at', 'customer_id', 'from_phone', 'to_phone');
-  for (const row of legacy) add(String(row.twilio_sid), row, row.from_phone, row.to_phone);
+  for (const row of legacy) add(String(row.twilio_sid), row, row.from_phone, row.to_phone, 'legacy');
   return found;
 }
 
@@ -160,14 +161,14 @@ const SUBJECT_OF = {
       extras.push(extra);
     }
     const extraPhones = extras.flatMap((t) => t.phones || []);
-    const extraConversations = extras.flatMap((t) => t.conversations || []);
     const pendingAt = extras.reduce((earliest, t) => (t.at.getTime() < earliest.getTime() ? t.at : earliest), text.at);
     return {
       anchor: text.at,
       pendingAt,
       customerId: text.customerId,
       phones: [...text.phones, ...extraPhones],
-      conversations: [...(text.conversations || []), ...extraConversations],
+      // Only the actionable displayed message's own (peer, endpoint, at), preferring legacy sms_log like Messages.
+      primaryConv: text.legacyConv || text.canonicalConv || null,
     };
   },
   voice: ({ refs }, { calls }) => {
@@ -197,9 +198,9 @@ function identify(item, lookups) {
   const customerId = item.refs.customerId || found.customerId || null;
   const anchor = found.anchor || item.bellAt;
   const peers = new Set(found.phones.map((p) => phoneIdentityKey(p)).filter(Boolean));
-  const conversations = found.conversations || [];
+  const primaryConv = found.primaryConv || null;
   if (!anchor || (!customerId && !peers.size)) return null;
-  return { item, customerId, peers, conversations, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
+  return { item, customerId, peers, primaryConv, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
 }
 
 // How far back a text or call row ties a customer to a phone when judging whether
@@ -395,22 +396,28 @@ async function loadDeliveredIntakeSmsByCustomer(conn, visits, from, to) {
   return byCustomer;
 }
 
+function hasMatchingConvIntake(intakes, conv, atMs) {
+  const convMs = conv.at.getTime();
+  const maxMs = convMs + staffActionDef.STAFF_ACTION_WINDOW_HOURS * 60 * 60 * 1000;
+  if (atMs <= convMs || atMs > maxMs) return false;
+  const lookbackFloor = atMs - staffActionDef.ASSESSMENT_INTAKE_LOOKBACK_DAYS * DAY_MS;
+  return intakes.some((m) => m.at
+    && m.at.getTime() <= convMs
+    && m.at.getTime() >= lookbackFloor
+    && m.at.getTime() <= atMs
+    && m.peer === conv.peer
+    && m.endpoint === conv.endpoint);
+}
+
 function actionMatchesIdent(row, ident, intakeByCustomer) {
   const at = asDate(row.at);
   const start = ident.anchor.getTime();
   const end = start + staffActionDef.STAFF_ACTION_WINDOW_HOURS * 60 * 60 * 1000;
   if (String(row.customer_id) !== ident.customerId || !at || at.getTime() <= start || at.getTime() > end) return null;
   if (row.kind !== staffActionDef.KIND_VISIT || staffActionDef.STAFF_VISIT_SOURCE_ACTIONS.includes(row.source_action)) return at;
-  const pairs = ident.conversations || [];
-  if (!pairs.length) return null;
-  const lookbackFloor = at.getTime() - staffActionDef.ASSESSMENT_INTAKE_LOOKBACK_DAYS * DAY_MS;
-  const intakes = intakeByCustomer.get(ident.customerId) || [];
-  const hasConvIntake = intakes.some((m) => m.at
-    && m.at.getTime() <= start
-    && m.at.getTime() >= lookbackFloor
-    && m.at.getTime() <= at.getTime()
-    && pairs.some((pair) => m.peer === pair.peer && m.endpoint === pair.endpoint));
-  return hasConvIntake ? at : null;
+  const conv = ident.primaryConv;
+  if (!conv?.peer || !conv?.endpoint || !conv?.at) return null;
+  return hasMatchingConvIntake(intakeByCustomer.get(ident.customerId) || [], conv, at.getTime()) ? at : null;
 }
 
 // The earliest staff action (sms-staff-action-answers.js) after each sms item's text and

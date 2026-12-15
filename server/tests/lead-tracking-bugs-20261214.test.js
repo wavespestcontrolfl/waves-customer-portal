@@ -169,12 +169,19 @@ describe('Fix 1: bookingMatchesDraft matches null-property_id drafts against cus
         { id: 'prop-apt', address_line1: '100 Main St Apt 204', address_line2: null, city: 'Sarasota', state: 'FL', zip: '34236' },
       ],
     });
-    const [hydrated, conflicted] = await attachVisitPropertyAddresses(conn, [
+    const [hydrated, fullWithoutUnit, splitUnitMatch, conflicted] = await attachVisitPropertyAddresses(conn, [
       { id: 'v-street-only', customer_id: 'cust-u', property_id: 'prop-apt', service_address_line1: '100 Main St', service_address_line2: null, created_at: '2026-12-11T18:00:00Z' },
+      { id: 'v-full-no-unit', customer_id: 'cust-u', property_id: 'prop-apt', service_address_line1: '100 Main St', service_address_line2: null, service_address_city: 'Sarasota', service_address_state: 'FL', service_address_zip: '34236', created_at: '2026-12-11T18:00:00Z' },
+      { id: 'v-line2-match', customer_id: 'cust-u', property_id: 'prop-apt', service_address_line1: '100 Main St', service_address_line2: '204', created_at: '2026-12-11T18:00:00Z' },
       { id: 'v-wrong-apt', customer_id: 'cust-u', property_id: 'prop-apt', service_address_line1: '100 Main St Apt 305', service_address_line2: null, created_at: '2026-12-11T18:00:00Z' },
     ]);
     expect(visitDisplayAddress(hydrated)).toBe('100 Main St Apt 204, Sarasota, FL 34236');
+    expect(visitDisplayAddress(fullWithoutUnit)).toBe('100 Main St Apt 204, Sarasota, FL 34236');
+    expect(visitDisplayAddress(splitUnitMatch)).toBe('100 Main St Unit 204, Sarasota, FL 34236');
     expect(bookingMatchesDraft(hydrated, { id: 'd-apt', customer_id: 'cust-u', property_id: null, address: '100 Main St Apt 204, Sarasota, FL 34236' })).toBe(true);
+    expect(bookingMatchesDraft(fullWithoutUnit, { id: 'd-apt', customer_id: 'cust-u', property_id: null, address: '100 Main St Apt 204, Sarasota, FL 34236' })).toBe(true);
+    expect(bookingMatchesDraft(fullWithoutUnit, { id: 'd-unitless', customer_id: 'cust-u', property_id: null, address: '100 Main St, Sarasota, FL 34236' })).toBe(false);
+    expect(bookingMatchesDraft(splitUnitMatch, { id: 'd-apt', customer_id: 'cust-u', property_id: null, address: '100 Main St Apt 204, Sarasota, FL 34236' })).toBe(true);
     expect(bookingMatchesDraft(hydrated, { id: 'd-unitless', customer_id: 'cust-u', property_id: null, address: '100 Main St, Sarasota, FL 34236' })).toBe(false);
     expect(conflicted.cp_address_line1).toBeUndefined();
   });
