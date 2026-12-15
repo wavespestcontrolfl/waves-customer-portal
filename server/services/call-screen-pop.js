@@ -16,7 +16,7 @@
 const defaultDb = require('../models/db');
 const logger = require('./logger');
 const { callScreenPopLive } = require('../config/feature-gates');
-const { findOnlyKnownCallerCustomer } = require('../utils/known-caller-phone');
+const { findOnlyVoiceKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { scrubPans } = require('../utils/pan-scrub');
 const { redactAccessCodes } = require('./context-aggregator');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -66,7 +66,7 @@ function isWithinScreenPopWindow(call, nowMs) {
 async function resolveCallerIdentity(call, conn) {
   let customerId = call.customer_id || null;
   if (!customerId && call.from_phone) {
-    const known = await safeRead('known_caller', () => findOnlyKnownCallerCustomer(conn, call.from_phone, ['id']), null);
+    const known = await safeRead('known_caller', () => findOnlyVoiceKnownCallerCustomer(conn, call.from_phone, ['id']), null);
     customerId = known?.id || null;
   }
   if (customerId) {

@@ -50,7 +50,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/project-email', () => ({ prepTemplateForProjectType: () => 'prep.flea' }));
 jest.mock('../services/project-types', () => ({ getProjectType: () => ({ label: 'Flea Control' }) }));
-jest.mock('../services/customer-contact', () => ({ getServiceContactSlots: () => [] }));
+jest.mock('../services/customer-contact', () => ({ getServiceContactSlots: () => [], publicServiceContactNamesOf: () => [] }));
 
 const AMAZON = 'https://www.amazon.com/dp/B004G6YL5E';
 const OWN = 'https://www.wavespestcontrol.com/pest-control/fleas/';

@@ -97,6 +97,41 @@ function getServiceContactSlots(customer) {
   }));
 }
 
+const { phoneIdentityKey } = require('../utils/phone');
+
+// Unconfirmed SMS auto-linked slots (GATE_SMS_HOUSEHOLD_AUTO_LINK): withheld from
+// customer-facing name projections (track/prep pages) until staff confirm them.
+function unconfirmedAutoLinkedSmsKeys(customer = {}) {
+  let prefs = customer?.service_preferences;
+  if (typeof prefs === 'string') {
+    try { prefs = JSON.parse(prefs); } catch { prefs = null; }
+  }
+  if (!prefs || typeof prefs !== 'object') return new Set();
+  const confirmed = new Set(
+    (Array.isArray(prefs.office_confirmed_slot_phones) ? prefs.office_confirmed_slot_phones : [])
+      .filter((e) => e && e.by && e.at && e.phone_key).map((e) => phoneIdentityKey(String(e.phone_key))).filter(Boolean),
+  );
+  const out = new Set();
+  for (const e of (Array.isArray(prefs.auto_linked_sms_slot_phones) ? prefs.auto_linked_sms_slot_phones : [])) {
+    const k = e && e.phone_key ? phoneIdentityKey(String(e.phone_key)) : null;
+    if (k && !confirmed.has(k)) out.add(k);
+  }
+  return out;
+}
+
+// Public customer-facing contact names (track/prep cards): omits unconfirmed SMS
+// auto-linked slots so unverified sender names never leak onto customer pages.
+function publicServiceContactNamesOf(customer) {
+  const blocked = unconfirmedAutoLinkedSmsKeys(customer);
+  return [...new Set(
+    getServiceContactSlots(customer)
+      .filter((slot) => slot.phone || slot.email)
+      .filter((slot) => !slot.phone || !blocked.has(phoneIdentityKey(slot.phone)))
+      .map((slot) => slot.name)
+      .filter(Boolean),
+  )];
+}
+
 // SMS to a service contact requires the row-level consent artifact
 // (#2948). Shared by every phone-resolving path in this module. Kill
 // switch: DISABLE_CONTACT_CONSENT_GATE=1.
@@ -604,6 +639,7 @@ module.exports = {
   getServiceContact,
   getServiceContactSmsRecipient,
   getServiceContactSlots,
+  publicServiceContactNamesOf,
   contactSlotMayLogIn,
   loginAttestedPrefs,
   loginAttestedPhoneKeys,

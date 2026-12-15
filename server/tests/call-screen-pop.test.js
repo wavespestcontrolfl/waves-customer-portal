@@ -23,7 +23,10 @@ jest.mock('../middleware/admin-auth', () => ({
 const mockDb = jest.fn();
 jest.mock('../models/db', () => mockDb);
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../utils/known-caller-phone', () => ({ findOnlyKnownCallerCustomer: jest.fn(async () => null) }));
+jest.mock('../utils/known-caller-phone', () => ({
+  findOnlyKnownCallerCustomer: jest.fn(async () => null),
+  findOnlyVoiceKnownCallerCustomer: jest.fn(async () => null),
+}));
 
 const router = require('../routes/admin-call-screen-pop');
 const { chemicalAddonHoldStamp } = require('../services/invoice-helpers');

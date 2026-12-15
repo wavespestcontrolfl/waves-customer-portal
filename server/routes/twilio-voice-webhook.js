@@ -79,7 +79,7 @@ function phoneDigits(value) {
 }
 
 // Shared with the admin spam-disposition guard (utils/known-caller-phone).
-const { customerPhoneLookupKey, knownCallerPhoneExists } = require('../utils/known-caller-phone');
+const { customerPhoneLookupKey, knownCallerPhoneExists, voiceKnownCallerPhoneExists } = require('../utils/known-caller-phone');
 const press1ScreenAllUnknown = require('../services/press1-screen-all-unknown');
 const callSmartScreen = require('../services/call-smart-screen');
 const callScreenVoiceKey = require('../services/call-screen-voice-key');
@@ -912,7 +912,7 @@ async function screenKnownCaller(from, useBounded) {
   try {
     return useBounded
       ? await press1ScreenAllUnknown.knownCallerWithinLimit(from)
-      : await knownCallerPhoneExists(db, from);
+      : await voiceKnownCallerPhoneExists(db, from);
   } catch (err) {
     // A code only: a Knex error echoes the bound values, here the caller's number.
     logger.warn(`[preconnect-screen] known-caller check failed (failing open, no challenge): ${err?.code || err?.name || 'error'}`);
