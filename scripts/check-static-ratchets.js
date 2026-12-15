@@ -24,13 +24,9 @@ const RAW_NOTIFY_RE = /\bnotifyAdmin\s*\(/g;
 
 const BILLING_SKIP_DIRS = new Set([...ADMIN_SKIP_DIRS, '__mocks__', 'fixtures', 'contract-tests', 'seeds']);
 const BILLING_HELPER_HOMES = {
-  dateOnlyString: 'utils/date-only.js',
-  completionInvoiceAmount: 'services/billing-lane.js',
-  membershipDuesCoverVisit: 'services/billing-lane.js',
-  siblingInvoiceCoverageVerdict: 'services/billing-lane.js',
-  applyOpenSelfPayPredicates: 'services/open-balance.js',
-  resolveForInvoice: 'services/payer.js',
-  computeChargeAmount: 'services/stripe-pricing.js',
+  dateOnlyString: 'utils/date-only.js', completionInvoiceAmount: 'services/billing-lane.js',
+  membershipDuesCoverVisit: 'services/billing-lane.js', siblingInvoiceCoverageVerdict: 'services/billing-lane.js',
+  applyOpenSelfPayPredicates: 'services/open-balance.js', resolveForInvoice: 'services/payer.js', computeChargeAmount: 'services/stripe-pricing.js',
 };
 const BILLING_HELPER_DEF = new RegExp(`(?:\\bfunction\\s+|\\b(?:const|let|var)\\s+)(${Object.keys(BILLING_HELPER_HOMES).join('|')})\\b(?!\\s*=\\s*require)`, 'g');
 const BILLING_RULES = [
@@ -40,8 +36,14 @@ const BILLING_RULES = [
   { id: 'home-helper-copy', countLine: (rel, line) => [...line.matchAll(BILLING_HELPER_DEF)].filter((m) => BILLING_HELPER_HOMES[m[1]] !== rel).length, homes: [], use: 'Import the shared billing/date helper from its home module.' },
 ];
 
+const BILLING_HOME_RELS = [...new Set([...BILLING_RULES.flatMap((r) => r.homes), ...Object.values(BILLING_HELPER_HOMES)].map((h) => `server/${h}`))];
+
 const DATE_HOMES = ['utils/datetime-et.js', 'utils/staff-time-work-date.js', 'utils/date-only.js'];
 const DATE_HOME_RELS = new Set(DATE_HOMES.map((h) => `server/${h}`));
+const INVOICE_REQUIRED_READERS = [
+  'server/services/invoice-helpers.js', 'server/services/open-balance.js', 'server/routes/billing-v2.js',
+  'server/routes/admin-customers.js', 'server/services/intelligence-bar/dashboard-tools.js', 'server/services/intelligence-bar/tax-tools.js',
+];
 const FULL_SCAN_TRIGGERS = new Set([...ALL_BASELINES, ...DATE_HOME_RELS, 'scripts/lib/compat-shim-scan.js']);
 const REQUIRED_DATE_EXPORTS = {
   'server/utils/datetime-et.js': ['addETDays', 'etDateString', 'etCalendarDaysUntil', 'validCalendarDate'],
@@ -53,11 +55,9 @@ const ANY_DAY_MS = new RegExp(`(?<![\\w.])${ONE_DAY_MS}(?![\\w.])`, 'g');
 const DAY_MS_NAME = /\b(?:(?:[A-Z][A-Z0-9_]*_)?DAY_?(?:MS|MILLIS|MILLISECONDS)|(?:MS|MILLIS)_(?:PER|IN)_DAY|ONE_DAY\w*|dayMs|DAY_IN_MS)\b\b/g;
 const DAY_STEP = '(?:add|plus)(?:[A-Z]\\w*)?Days(?:[A-Z]\\w*)?';
 const ADD_DAYS_DEF = new RegExp([
-  `\\bfunction\\s+(${DAY_STEP})\\b`,
-  `\\b(?:const|let|var)\\s+(${DAY_STEP})\\b(?!\\s*=\\s*require)`,
+  `\\bfunction\\s+(${DAY_STEP})\\b`, `\\b(?:const|let|var)\\s+(${DAY_STEP})\\b(?!\\s*=\\s*require)`,
   `\\.(${DAY_STEP})\\s*=\\s*(?:async\\s+)?(?:function\\b|\\(|\\w+\\s*=>)`,
-  `^\\s*(${DAY_STEP})\\s*:\\s*(?:async\\s+)?(?:function\\b|\\(|\\w+\\s*=>)`,
-  `^\\s*(?:async\\s+)?(${DAY_STEP})\\s*\\([^)]*\\)\\s*\\{`,
+  `^\\s*(${DAY_STEP})\\s*:\\s*(?:async\\s+)?(?:function\\b|\\(|\\w+\\s*=>)`, `^\\s*(?:async\\s+)?(${DAY_STEP})\\s*\\([^)]*\\)\\s*\\{`,
 ].join('|'), 'g');
 const DATE_ONLY_RE = /\/\^\(?(?:\\d|\[0-9\])\{4\}\)?-\(?(?:\\d|\[0-9\])\{2\}\)?-\(?(?:\\d|\[0-9\])\{2\}\)?\$?\/[a-z]*|RegExp\(\s*['"`]\^\(?(?:\\\\d|\[0-9\])\{4\}\)?-\(?(?:\\\\d|\[0-9\])\{2\}\)?-\(?(?:\\\\d|\[0-9\])\{2\}\)?\$?['"`]/g;
 
@@ -206,10 +206,7 @@ function recordDeclarator(decl, st) {
   }
 }
 
-function setMembership(set, key, add) {
-  if (add) set.add(key);
-  else set.delete(key);
-}
+const setMembership = (set, key, add) => (add ? set.add(key) : set.delete(key));
 
 function recordAssignment(expr, st) {
   if (isModExports(expr.left)) { st.exported = objFnKeys(expr.right, st); st.reassigned = true; return; }
@@ -259,11 +256,12 @@ function resolveRelativeExports(ctx, fromRel, spec) {
   if (!spec || !spec.startsWith('.')) return new Set();
   const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec));
   if (base === '..' || base.startsWith('../')) return new Set();
-  const candidates = [base, `${base}.js`, `${base}/index.js`];
+  const candidates = [base, `${base}.js`, `${base}.json`, `${base}/index.js`, `${base}/index.json`];
   const uncached = candidates.filter((c) => !ctx.blobs.has(c));
   if (uncached.length > 0) batchReadBlobs(ctx.cwd, ctx.head, uncached).forEach((v, k) => ctx.blobs.set(k, v));
   const hit = candidates.find((c) => ctx.blobs.get(c) != null);
-  return (hit && extractExportedFunctions(ctx, hit)) || new Set();
+  if (!hit || hit.endsWith('.json')) return new Set();
+  return extractExportedFunctions(ctx, hit) || new Set();
 }
 
 function extractExportedFunctions(ctx, rel) {
@@ -371,6 +369,9 @@ function checkAdminAlerts(blobs, files) {
 
 function checkBillingRules(blobs, files) {
   const out = [];
+  for (const homeRel of BILLING_HOME_RELS) {
+    if (blobs.get(homeRel) == null) out.push(`[billing-rule-home] missing home file ${homeRel}`);
+  }
   const baseline = requireBaseline(blobs, BILLING_BASELINE, 'billing-rule-home', out);
   if (!baseline) return out;
   for (const rel of files) {
@@ -459,6 +460,11 @@ function validateInvoiceAllowlistEntry(rel, entry, blobs, mustExist, out) {
 
 function checkInvoiceOwed(blobs, files, deletedFiles, checkAll) {
   const out = [];
+  for (const rel of INVOICE_REQUIRED_READERS) {
+    const src = blobs.get(rel);
+    if (src == null) out.push(`[invoice-amount-owed] missing required owed-amount reader ${rel}`);
+    else if (!/amount_paid/.test(src)) out.push(`[invoice-amount-owed] ${rel}: required owed-amount reader must carry amount_paid`);
+  }
   const allowlist = requireBaseline(blobs, INVOICE_BASELINE, 'invoice-amount-owed', out);
   if (!allowlist) return out;
   const deletedSet = new Set(deletedFiles);
@@ -505,7 +511,7 @@ function runStaticRatchets({ cwd, base, head }) {
   const targetFiles = rawTargets.filter((rel) => isCompatSource(rel) || isServerJs(rel, ADMIN_SKIP_DIRS) || isInvoiceSource(rel));
   if (!needFullScan && deletedFiles.length === 0 && targetFiles.length === 0) return { ok: true, skipped: false, failures: [] };
 
-  const blobs = batchReadBlobs(cwd, head, [...ALL_BASELINES, ...DATE_HOME_RELS, ...targetFiles]);
+  const blobs = batchReadBlobs(cwd, head, [...ALL_BASELINES, ...DATE_HOME_RELS, ...BILLING_HOME_RELS, ...INVOICE_REQUIRED_READERS, ...targetFiles]);
   const parsedInvoice = tryParseJsonObj(blobs.get(INVOICE_BASELINE));
   const invoiceKeys = parsedInvoice.ok ? Object.keys(parsedInvoice.value) : [];
   const extraVerify = (needFullScan ? invoiceKeys : deletedFiles.filter((f) => parsedInvoice.ok && hasOwn(parsedInvoice.value, f))).filter((f) => !blobs.has(f));
@@ -525,19 +531,14 @@ function runStaticRatchets({ cwd, base, head }) {
 
 function parseArgs(argv) {
   const opts = { base: 'origin/main', head: 'HEAD', cwd: path.resolve(__dirname, '..') };
-  const nextVal = (flag, idx) => {
-    if (idx + 1 >= argv.length) throw new Error(`missing value for ${flag}`);
-    return argv[idx + 1];
-  };
+  const keys = { '--base': 'base', '--head': 'head', '--cwd': 'cwd' };
   for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i];
-    if (a === '--base') { opts.base = nextVal(a, i); i += 1; }
-    else if (a.startsWith('--base=')) opts.base = a.slice(7);
-    else if (a === '--head') { opts.head = nextVal(a, i); i += 1; }
-    else if (a.startsWith('--head=')) opts.head = a.slice(7);
-    else if (a === '--cwd') { opts.cwd = path.resolve(nextVal(a, i)); i += 1; }
-    else if (a.startsWith('--cwd=')) opts.cwd = path.resolve(a.slice(6));
-    else throw new Error(`unknown argument: ${a}`);
+    const [flag, eqVal] = argv[i].split(/=(.*)/s);
+    const key = keys[flag];
+    if (!key) throw new Error(`unknown argument: ${argv[i]}`);
+    const val = eqVal !== undefined ? eqVal : argv[++i];
+    if (val === undefined) throw new Error(`missing value for ${flag}`);
+    opts[key] = key === 'cwd' ? path.resolve(val) : val;
   }
   return opts;
 }

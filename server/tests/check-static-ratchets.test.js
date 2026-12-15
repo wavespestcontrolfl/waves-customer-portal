@@ -45,6 +45,28 @@ function makeFixtureRepo() {
   );
   writeRel(dir, 'server/utils/staff-time-work-date.js', 'module.exports = { addStaffWorkDays: () => "" };\n');
   writeRel(dir, 'server/utils/date-only.js', 'module.exports = { dateOnlyString: () => "", validDateOnly: () => true };\n');
+  for (const rel of [
+    'server/services/billing-lane.js',
+    'server/services/estimate-converter.js',
+    'server/services/estimate-first-application-invoice.js',
+    'server/services/first-application-sibling-split.js',
+    'server/services/visit-completion-packets.js',
+    'server/services/visit-linked-invoice-withdrawal.js',
+    'server/services/payer.js',
+    'server/services/stripe-pricing.js',
+  ]) {
+    writeRel(dir, rel, 'module.exports = {};\n');
+  }
+  for (const rel of [
+    'server/services/invoice-helpers.js',
+    'server/services/open-balance.js',
+    'server/routes/billing-v2.js',
+    'server/routes/admin-customers.js',
+    'server/services/intelligence-bar/dashboard-tools.js',
+    'server/services/intelligence-bar/tax-tools.js',
+  ]) {
+    writeRel(dir, rel, 'const cols = ["total", "credit_applied", "amount_paid"];\n');
+  }
   writeRel(dir, 'server/services/legacy-date.js', 'function f(d) { d.setDate(d.getDate() + 1); }\n');
   writeRel(dir, 'server/services/legacy-credit.js', 'const q = "SELECT total, credit_applied FROM invoices";\n');
   writeRel(dir, 'server/services/clean.js', 'module.exports = { ok: true };\n');
@@ -195,6 +217,38 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(joined).toContain('[invoice-amount-owed] server/services/legacy-credit.js: allowlist entry in server/tests/fixtures/credit-applied-not-owed-sites.json must include a reason longer than 20 chars');
     expect(joined).toContain('[invoice-amount-owed] server/services/legacy-credit.js: allowlist entry in server/tests/fixtures/credit-applied-not-owed-sites.json must have a positive integer max');
     expect(joined).toContain('[invoice-amount-owed] server/services/ghost.js: missing file still listed');
+  });
+
+  test('catches deleted billing homes, protected invoice readers losing amount_paid, and allows JSON requires in date helpers', () => {
+    const { dir, baseSha } = makeFixtureRepo();
+    dirs.push(dir);
+    writeRel(dir, 'server/utils/holidays.json', '{"newYears":"01-01"}\n');
+    writeRel(
+      dir,
+      'server/utils/datetime-et.js',
+      [
+        "const h1 = require('./holidays.json');",
+        "const h2 = require('./holidays');",
+        'module.exports = { h1, h2, addETDays: () => "", etDateString: () => "", etCalendarDaysUntil: () => 0, validCalendarDate: () => "" };',
+      ].join('\n'),
+    );
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'date helper imports json config']);
+    const jsonHead = git(dir, ['rev-parse', 'HEAD']);
+    const jsonRes = runStaticRatchets({ cwd: dir, base: baseSha, head: jsonHead });
+    expect(jsonRes.ok).toBe(true);
+    expect(jsonRes.failures).toEqual([]);
+
+    fs.unlinkSync(path.join(dir, 'server/services/stripe-pricing.js'));
+    writeRel(dir, 'server/routes/billing-v2.js', 'module.exports = { ok: true };\n');
+    git(dir, ['add', '-A']);
+    git(dir, ['commit', '-m', 'delete billing home and drop amount_paid']);
+    const badHead = git(dir, ['rev-parse', 'HEAD']);
+    const badRes = runStaticRatchets({ cwd: dir, base: jsonHead, head: badHead });
+    expect(badRes.ok).toBe(false);
+    const joined = badRes.failures.join('\n');
+    expect(joined).toContain('[billing-rule-home] missing home file server/services/stripe-pricing.js');
+    expect(joined).toContain('[invoice-amount-owed] server/routes/billing-v2.js: required owed-amount reader must carry amount_paid');
   });
 
   test('static AST date-sink extraction matches runtime exports on the real Waves date helper modules', () => {
