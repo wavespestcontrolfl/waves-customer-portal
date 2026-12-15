@@ -1249,9 +1249,7 @@ export default function TechHomePage({ section = 'today' }) {
               onBack={closeFieldVisit} onRetry={refreshRoute} busy={navigationBusy}
               enRouteState={enRouteState} onSiteState={onSiteState}
               onEnRoute={drivewayBridge.handleEnRoute} onSite={handleOnSite} onSync={handleSyncStop}
-              onMove={setRainOutService}
-              onJobCard={setJobCardService}
-              backgroundHolds={backgroundHoldsStrip}
+              onMove={setRainOutService} onJobCard={setJobCardService} backgroundHolds={backgroundHoldsStrip}
             >
               {selectedVisit && <div className="tf-existing"><VisitBriefPanel
                 stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]}
@@ -1278,7 +1276,7 @@ export default function TechHomePage({ section = 'today' }) {
           ) : null}
         />
         <DriveOffGuardModal {...drivewayBridge.guardProps} />
-        <EditReminderModal reminder={editingReminder} isAdmin={techRole === 'admin'} currentUserId={staff?.id} request={sheetRequest} onSaved={() => { setRemindersRefreshKey((k) => k + 1); refreshRoute(); }} onClose={() => setEditingReminder(null)} />
+        <EditReminderModal reminder={editingReminder} isAdmin={techRole === 'admin'} currentUserId={staffIdForDevice} request={sheetRequest} onSaved={() => { setRemindersRefreshKey((k) => k + 1); refreshRoute(); }} onClose={() => setEditingReminder(null)} />
 
       {showCreateProject && (
         <CreateProjectModal

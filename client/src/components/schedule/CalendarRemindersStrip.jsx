@@ -342,19 +342,15 @@ function AddReminderForm({
   }, [form.assignedToId, currentUserId, teammates, setField]);
 
   const needsApproval = Boolean(!initialValues && !isAdmin && form.assignedToId && currentUserId && String(form.assignedToId) !== String(currentUserId));
+  const submitText = submitLabel || (needsApproval ? "Send for Approval" : "Save Reminder");
 
   const handleFormSubmit = (e) => {
     e.preventDefault();
     const trimmedTitle = form.title.trim();
     if (!trimmedTitle) return;
     onSubmit({
-      kind: form.kind,
-      title: trimmedTitle,
-      reminderDate: form.reminderDate,
-      reminderTime: form.reminderTime || null,
-      durationMinutes: Number(form.durationMinutes) || 30,
-      address: form.address.trim() || null,
-      notes: form.notes.trim() || null,
+      kind: form.kind, title: trimmedTitle, reminderDate: form.reminderDate, reminderTime: form.reminderTime || null,
+      durationMinutes: Number(form.durationMinutes) || 30, address: form.address.trim() || null, notes: form.notes.trim() || null,
       ...(allowReassign ? { assignedToId: form.assignedToId || currentUserId } : {}),
     });
   };
@@ -363,37 +359,12 @@ function AddReminderForm({
     <form onSubmit={handleFormSubmit} className="mt-3 space-y-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3">
       <ReminderKindButtons kind={form.kind} onChange={(k) => setField("kind", k)} />
       <ReminderFormFields state={form} setField={setField} allowReassign={allowReassign} teammates={teammates} />
-      {needsApproval && (
-        <div role="note" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-amber-950">
-          Assigning to a teammate sends this to the office bell for approval first.
-        </div>
-      )}
-      {error && (
-        <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-[14px] text-rose-900">
-          {error}
-        </div>
-      )}
+      {needsApproval && <div role="note" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-amber-950">Assigning to a teammate sends this to the office bell for approval first.</div>}
+      {error && <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-[14px] text-rose-900">{error}</div>}
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="submit" disabled={submitting || !form.title.trim()}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-[14px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
-        >
-          {submitLabel || (needsApproval ? "Send for Approval" : "Save Reminder")}
-        </button>
-        <button
-          type="button" disabled={submitting} onClick={onCancel}
-          className="inline-flex min-h-[44px] items-center rounded-lg border border-zinc-300 bg-white px-4 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-100"
-        >
-          Cancel
-        </button>
-        {onDismiss && (
-          <button
-            type="button" disabled={submitting} onClick={onDismiss}
-            className="ml-auto inline-flex min-h-[44px] items-center rounded-lg border border-rose-300 bg-white px-3.5 py-2 text-[14px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-          >
-            Dismiss
-          </button>
-        )}
+        <button type="submit" disabled={submitting || !form.title.trim()} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-[14px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50">{submitText}</button>
+        <button type="button" disabled={submitting} onClick={onCancel} className="inline-flex min-h-[44px] items-center rounded-lg border border-zinc-300 bg-white px-4 py-2 text-[14px] font-medium text-zinc-700 hover:bg-zinc-100">Cancel</button>
+        {onDismiss && <button type="button" disabled={submitting} onClick={onDismiss} className="ml-auto inline-flex min-h-[44px] items-center rounded-lg border border-rose-300 bg-white px-3.5 py-2 text-[14px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">Dismiss</button>}
       </div>
     </form>
   );

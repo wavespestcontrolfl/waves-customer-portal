@@ -811,10 +811,8 @@ export default function MobileDispatchList({ mode, date, services, reminders, sc
     return (
       <div className="bg-white [&_button]:appearance-none">
         <DaySegment
-          dateStr={date} services={services || []}
-          reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
-          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId}
-          onEdit={onEdit}
+          dateStr={date} services={services || []} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
+          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit}
           onEnRoute={onEnRoute ? handleEnRoute : undefined}
           onProtocol={onProtocol}
           onViewAudit={onViewAudit}
