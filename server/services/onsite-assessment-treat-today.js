@@ -65,12 +65,16 @@ function collectRecurringRows(estData = {}, result = {}) {
 function collectOneTimeRows(result = {}) {
   const ot = result.oneTime || result.one_time || {};
   const nested = result.results?.oneTime || {};
+  const lineItemOneTime = arrOf(result.lineItems).filter(
+    (li) => li && !(Number(li.annual) > 0) && Number(li.price ?? li.oneTime ?? li.amount) > 0,
+  );
   return [
     ...arrOf(ot.items),
     ...arrOf(ot.specItems),
     ...arrOf(nested.items),
     ...arrOf(nested.specItems),
     ...arrOf(result.specItems),
+    ...lineItemOneTime,
   ].filter((item) => item && item.onProg !== true && item.includedOnProgram !== true);
 }
 
@@ -581,6 +585,11 @@ function assignOptionalVisitFields(row, { assessment, estimate, catalogRow, cols
     ['service_category_snapshot', cols.service_category_snapshot ? catalogRow?.category : null],
     ['arrived_at', cols.arrived_at ? now : null],
     ['actual_start_time', cols.actual_start_time ? now : null],
+    // Mark canonical tracker state & stamp en-route/arrival SMS guards so
+    // starting the technician timer on Visit 1 never fires a second arrival text.
+    ['track_state', cols.track_state ? 'on_property' : null],
+    ['track_sms_sent_at', cols.track_sms_sent_at ? now : null],
+    ['arrival_sms_sent_at', cols.arrival_sms_sent_at ? now : null],
   ]);
   assignPresent(row, ASSESSMENT_ADDRESS_COLS.map((key) => [key, cols[key] ? assessment[key] : null]));
 }
@@ -882,7 +891,13 @@ function renderPublicTreatTodayScript() {
 
 async function resolveOfferForScheduleVisit(conn, visit, estimates, now) {
   if (await assessmentHasLinkedInvoice(conn, visit.id)) return null;
-  for (const est of estimates) {
+  // Prioritize any published quote already armed for this visit before newest sent quote.
+  const ordered = [...estimates].sort((a, b) => {
+    const aMatch = String(parseData(a.estimate_data)?.[OFFER_JSON_KEY]?.visitId || '') === String(visit.id) ? 0 : 1;
+    const bMatch = String(parseData(b.estimate_data)?.[OFFER_JSON_KEY]?.visitId || '') === String(visit.id) ? 0 : 1;
+    return aMatch - bMatch;
+  });
+  for (const est of ordered) {
     const estData = parseData(est.estimate_data);
     if (!isSingleServiceTreatTodayEstimate(est, estData)) continue;
     if (!(await assessmentMatchesEstimateProperty(conn, est, visit))) continue;
@@ -904,9 +919,10 @@ async function loadOnsiteTreatTodayOffersForSchedule(conn, services = [], { now 
   const eligible = services.filter((row) => isLiveOnsiteAssessmentRow(row, { today }));
   const customerIds = [...new Set(eligible.map((r) => r.customer_id).filter(Boolean))];
   if (!customerIds.length) return result;
+  // Published, customer-acceptable quotes only (never unpublished drafts).
   const estimates = await conn('estimates')
     .whereIn('customer_id', customerIds)
-    .whereNotIn('status', ['accepted', 'declined', 'expired'])
+    .whereIn('status', ['sent', 'viewed'])
     .whereNull('archived_at')
     .orderBy('updated_at', 'desc')
     .select('id', 'customer_id', 'property_id', 'address', 'service_interest', 'estimate_group_id', 'estimate_data');

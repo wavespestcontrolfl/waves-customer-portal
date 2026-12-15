@@ -218,6 +218,7 @@ function makeFakeDb({ visits = [], estimates = [], services = [], invoices = [],
           arrived_at: {}, actual_start_time: {}, estimated_duration_minutes: {},
           estimated_price: {}, source_estimate_id: {}, payment_method_preference: {},
           notes: {}, idempotency_key: {},
+          track_state: {}, track_sms_sent_at: {}, arrival_sms_sent_at: {},
           service_address_line1: {}, service_address_line2: {}, service_address_city: {},
           service_address_state: {}, service_address_zip: {}, service_lat: {}, service_lng: {},
         };
@@ -668,6 +669,9 @@ describe('onsite-assessment-treat-today (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT
       service_address_line1: '410 Pinecrest Ln',
       service_lat: 27.4989,
       service_lng: -82.5748,
+      track_state: 'on_property',
+      track_sms_sent_at: NOW,
+      arrival_sms_sent_at: NOW,
     });
 
     // 12. Rearming after tech already tapped En Route on another stop is refused
