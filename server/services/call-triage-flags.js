@@ -1254,7 +1254,7 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
 const SIDE_DIRECTION_RE = '(?:left(?:[- ]hand)?|right(?:[- ]hand)?|north|south|east|west|front|back|one|our|my|this|that)';
 const UNIT_LEVEL_WORDING_RE = new RegExp(
-  `\\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\\.\\s*#?|\\s+#?)[a-z0-9]+|units?|(?:lot|spc|space)\\s*#?\\s*\\d+[a-z]?|bay\\s*#?\\s*\\d+[a-z]?|bay\\s+[a-z]\\b|(?:our|my|the|this|that|each|single|one)\\s+bay\\b|side\\s*#?\\s*[a-z0-9]\\b|(?:${SIDE_DIRECTION_RE}\\s+(?:side|half)|half)\\s+of\\s+(?:the\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half)\\s+only\\b|(?:inspect|treat|check|spray|do|just|only)\\s+(?:the\\s+)?${SIDE_DIRECTION_RE}\\s+(?:side|half)\\b(?!\\s+(?:of\\s+(?:the\\s+)?(?:door|gate|garage|yard|porch|driveway|fence|pool|patio|wall|lockbox)|hour|hr|minute|min|day|month|year))|strip\\s+(?:mall|center|centre)|shopping\\s+(?:center|centre)|multi-tenant|tenant\\s+space)\\b|#\\s*[a-z0-9]+\\b`,
+  `\\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\\.\\s*#?|\\s+#?)[a-z0-9]+|units?|(?:lot|spc|space)\\s*#?\\s*\\d+[a-z]?|bay\\s*#?\\s*\\d+[a-z]?|bay\\s+[a-z]\\b|(?:our|my|the|this|that|each|single|one)\\s+bay\\b|side\\s*#?\\s*[a-z0-9]\\b|the\\s+[a-z0-9]\\s+side\\b|[a-z0-9]\\s+side\\s+of\\s+(?:the\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)\\b|(?:${SIDE_DIRECTION_RE}\\s+(?:side|half)|half)\\s+of\\s+(?:the\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)\\b|${SIDE_DIRECTION_RE}\\s+(?:side|half)\\s+only\\b|(?:for|inspect|treat|check|spray|do|just|only)\\s+(?:the\\s+)?${SIDE_DIRECTION_RE}\\s+(?:side|half)\\b(?!\\s+(?:of\\s+(?:the\\s+)?(?:door|gate|garage|yard|porch|driveway|fence|pool|patio|wall|lockbox)|hour|hr|minute|min|day|month|year))|strip\\s+(?:mall|center|centre)|shopping\\s+(?:center|centre)|multi-tenant|tenant\\s+space)\\b|#\\s*[a-z0-9]+\\b`,
   'i',
 );
 
@@ -1428,8 +1428,36 @@ function applyBusinessWholeBuildingUnitWaiver(av, opts = {}) {
 //   - any other waiver (whole-structure) carries when the caller-supplied
 //     scalar inputs (service and property type) match: `scalarInputsMatch`.
 // `stored` is the persisted (unwaived, marker-stamped) verdict.
+function residentialWaiverCarriesToCandidate(stored, candidate, transcript) {
+  if (!candidate || typeof candidate !== 'object') return true;
+  const prop = candidate.property || {};
+  const addr = prop.service_address || {};
+  const lines = [addr.street_line_1, addr.raw_text].filter(Boolean);
+  const lists = [candidate.service_request?.secondary_categories, prop.additional_properties];
+  const hasDisqualifier = [
+    [prop.whole_building_occupancy, prop.whole_building_occupancy_final].includes(false),
+    prop.service_address_occupancy === 'commercial',
+    Boolean(String(addr.street_line_2 || '').trim()),
+    lines.some((l) => Boolean(unitAnywhereOnLine(String(l)))),
+    lists.some((list) => Array.isArray(list) && list.length > 0),
+    (candidate.triage_flags || []).includes('ambiguous_pest_or_service'),
+  ].includes(true);
+  if (hasDisqualifier) return false;
+  const serviceKey = stored.wholeStructureUnitWaived?.service;
+  if (!serviceKey) return true;
+  return applyWholeStructureUnitWaiver(stored, {
+    serviceKey,
+    propertyType: prop.property_type,
+    commercial: [prop.property_type, prop.service_address_occupancy].includes('commercial') || prop.hoa_common_area_service === true,
+    addressLines: lines,
+    text: [transcript, candidate.meta?.call_summary, ...lines].filter(Boolean).join(' '),
+  }) !== stored;
+}
+
 function waiverCarriesToCandidate(stored, candidate, { transcript = '', scalarInputsMatch = true, outbound = false } = {}) {
-  if (stored?.wholeStructureUnitWaived?.reason !== BUSINESS_WHOLE_BUILDING_WAIVER_REASON) return scalarInputsMatch;
+  if (stored?.wholeStructureUnitWaived?.reason !== BUSINESS_WHOLE_BUILDING_WAIVER_REASON) {
+    return scalarInputsMatch && residentialWaiverCarriesToCandidate(stored, candidate, transcript);
+  }
   const property = candidate?.property || {};
   return applyBusinessWholeBuildingUnitWaiver(stored, {
     enabled: true,
