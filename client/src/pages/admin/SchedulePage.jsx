@@ -1,4 +1,25 @@
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
+import {
+  STATION_DRAG_SLOP,
+  STATION_FRAME_H,
+  STATION_FRAME_W,
+  STATION_FULL_VIEW,
+  STATION_MAX_ZOOM,
+  STATION_TAP_RADIUS_PX,
+  clampStationView,
+  createStationPointerGesture,
+  draggedPinPoint,
+  findNearestPin,
+  nudgeStationPoint,
+  overlapsOtherPin,
+  svgPointFromClient,
+} from "../../components/stationPinGeometry";
+import {
+  STATION_ARROW_DELTAS,
+  StationPinGlyph,
+  StationSelectedControls,
+  StationZoomStack,
+} from "../../components/StationMarkingControls";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
@@ -11646,36 +11667,11 @@ export function ZoneMarkingStep({
 // 'activity' reads "Activity" for termite, "Consumption" for rodent
 // (owner rodent-wording rules: exterior bait consumption, never
 // interior-infestation language).
+// Station geometry & drag helpers live in components/stationPinGeometry.js so
+// pins can be dragged directly (mouse + touch, at 1x/2x/4x, even while adding),
+// nudged with directional arrows, and undone cleanly without bloating this file.
 const STATION_PIN_R = 0.035; // normalized against the SHORT side (~12px @340)
-const STATION_TAP_RADIUS_PX = 22;
-// Frame size the pins and the tap math are authored against. Zooming shrinks
-// the rendered viewBox around this same frame — the satellite image and the
-// stored NORMALIZED pin coordinates never change, so a zoomed placement is
-// byte-identical to the same placement at 1× (no re-anchoring, no drift).
-const STATION_FRAME_W = 640;
-const STATION_FRAME_H = 340;
-// The Static Map basemap is fetched at scale=2, so 4× is where the imagery
-// itself runs out of detail — past that the tech is magnifying blur.
-const STATION_MAX_ZOOM = 4;
-const STATION_ZOOM_STEP = 2;
-// Pointer travel in CLIENT PIXELS that turns a tap into a pan. Below it the
-// gesture still places/selects a pin, so the one-tap flow survives the shaky
-// thumb a phone in the field always has. Deliberately NOT frame units: those
-// scale with the rendered width and the zoom, which would shrink a thumb
-// tolerance on exactly the small screens that need it most.
-const STATION_DRAG_SLOP = 6;
-const STATION_FULL_VIEW = { x: 0, y: 0, w: STATION_FRAME_W, h: STATION_FRAME_H };
-// Keep the window inside the basemap so zooming can never reveal blank space.
-// Rounded to 2dp: a pan otherwise writes a 15-decimal viewBox string on every
-// pointermove, and sub-hundredth precision is invisible on a 640-unit frame.
-function clampStationView(view) {
-  const round = (n) => Math.round(n * 100) / 100;
-  return {
-    ...view,
-    x: round(Math.min(Math.max(0, view.x), STATION_FRAME_W - view.w)),
-    y: round(Math.min(Math.max(0, view.y), STATION_FRAME_H - view.h)),
-  };
-}
+
 export function StationMarkingStep({
   map,
   stations, // [{ key, id?, number, label?, shape: {cx,cy,r}|null, stale }]
@@ -11690,7 +11686,7 @@ export function StationMarkingStep({
   // server cap (property-map stationCap) — add-mode stops here so the
   // counts can never claim a pin the registry will refuse
   maxStations = 80,
-  program = "termite", // 'termite' | 'rodent' — labels only, mechanics shared
+  program = "termite", // 'termite' | 'rodent' | 'trapping' — labels only, mechanics shared
   disabled = false,
   dark = false,
   // A declared trap SETUP cannot carry serviced pins (the server rejects
@@ -11704,23 +11700,19 @@ export function StationMarkingStep({
   const [selectedKey, setSelectedKey] = useState(null);
   const [addMode, setAddMode] = useState(false);
   const [armedMoveKey, setArmedMoveKey] = useState(null);
-  // Magnifier over the SAME basemap (owner 2026-08-02: "when I mark rodent
-  // traps I can't zoom in and zoom out like I can with trace where we
-  // sprayed"). Deliberately NOT the tracer's approach — that one re-fetches
-  // the Static Map at a new Google zoom, which is fine for a throwaway trace
-  // but would re-project every stored pin here. This is a pure viewBox
-  // window: the image, the normalized pin coordinates, and the drift
-  // re-anchoring are all untouched, so a pin dropped at 4× lands exactly
-  // where the same tap would land at 1×.
+  const [dragPreview, setDragPreview] = useState(null);
+  const [lastMove, setLastMove] = useState(null);
+  const [moveHint, setMoveHint] = useState("");
   const [view, setView] = useState(STATION_FULL_VIEW);
   const svgRef = useRef(null);
-  // Live pan gesture: null between gestures, else the pointer origin and the
-  // view it started from. `moved` latches once the drag passes the slop, and
-  // suppresses the pin tap that would otherwise fire on pointerup.
   const gestureRef = useRef(null);
 
-  // A new basemap invalidates the window (and the pins re-anchor against it).
-  useEffect(() => { setView(STATION_FULL_VIEW); }, [map?.image?.url]);
+  useEffect(() => {
+    setView(STATION_FULL_VIEW);
+    setDragPreview(null);
+    setLastMove(null);
+    setMoveHint("");
+  }, [map?.image?.url]);
 
   if (!map?.available || !map.image?.url) return null;
 
@@ -11736,51 +11728,28 @@ export function StationMarkingStep({
   const statusOf = (key) => statuses[key] || "ok";
   const activityCount = pinned.filter((station) => statusOf(station.key) === "activity").length;
 
-  // How much of the frame one rendered pixel covers. 1 at full view; 0.5 at
-  // 2×, 0.25 at 4× — the single factor every screen-space number below is
-  // divided by so pins, taps, and labels stay physically the same size.
   const viewScale = view.w / STATION_FRAME_W;
   const zoomLevel = Math.round(1 / viewScale);
   const canPan = view.w < STATION_FRAME_W;
 
-  const svgPointFromEvent = (evt) => {
-    const el = svgRef.current;
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    // Client px → viewBox units → normalized against the FULL frame, which
-    // is the coordinate space the pins persist in. At full view the two
-    // conversions cancel and this is the original 0-1 mapping.
-    const frameX = view.x + ((evt.clientX - rect.left) / rect.width) * view.w;
-    const frameY = view.y + ((evt.clientY - rect.top) / rect.height) * view.h;
-    return {
-      x: Math.min(1, Math.max(0, frameX / STATION_FRAME_W)),
-      y: Math.min(1, Math.max(0, frameY / STATION_FRAME_H)),
-    };
-  };
+  const svgPointFromEvent = (evt) => svgPointFromClient({
+    clientX: evt.clientX,
+    clientY: evt.clientY,
+    rect: svgRef.current?.getBoundingClientRect(),
+    view,
+  });
 
-  const nearestPin = (pt) => {
-    let best = null;
-    let bestDist = Infinity;
-    pinned.forEach((station) => {
-      const dx = (station.shape.cx - pt.x) * STATION_FRAME_W;
-      const dy = (station.shape.cy - pt.y) * STATION_FRAME_H;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < bestDist) {
-        best = station;
-        bestDist = dist;
-      }
-    });
-    // The tap target is a THUMB, so its tolerance is fixed in screen pixels
-    // and converted with the CURRENT rendered width — not with the nominal
-    // 640-unit frame. Using the frame made the radius scale with the card's
-    // rendered size: on a 390px phone (~340px frame) at 2× it was ~11.7
-    // physical px, so a 15px-off tap missed the pin and add-mode could drop
-    // a duplicate beside it. The 640px test stub hid this because there the
-    // two denominators are equal (codex P2 on #3159).
-    const rect = svgRef.current?.getBoundingClientRect();
-    const unitsPerClientPx = rect?.width ? view.w / rect.width : viewScale;
-    return bestDist <= STATION_TAP_RADIUS_PX * unitsPerClientPx ? best : null;
+  const nearestPin = (pt) => findNearestPin(pinned, pt, {
+    radiusPx: STATION_TAP_RADIUS_PX,
+    rect: svgRef.current?.getBoundingClientRect(),
+    view,
+  });
+
+  const commitMove = (stationKey, origin, nextPt, { selectAfter = true } = {}) => {
+    if (origin) setLastMove({ key: stationKey, prev: origin });
+    setMoveHint("");
+    onMoveStation(stationKey, { cx: nextPt.x, cy: nextPt.y });
+    if (selectAfter) setSelectedKey(stationKey);
   };
 
   const changeZoom = (factor) => {
@@ -11789,28 +11758,31 @@ export function StationMarkingStep({
     if (next === zoomLevel) return;
     const w = STATION_FRAME_W / next;
     const h = STATION_FRAME_H / next;
-    // Zoom about the current centre — the tech has already panned to the
-    // part of the property they're working on.
     const cx = view.x + view.w / 2;
     const cy = view.y + view.h / 2;
     setView(clampStationView({ x: cx - w / 2, y: cy - h / 2, w, h }));
   };
 
+  const resetZoom = () => {
+    if (!disabled) setView(STATION_FULL_VIEW);
+  };
+
   const handlePointerDown = (evt) => {
-    // Panning only exists while zoomed in; at full view the frame keeps its
-    // original tap-only behavior with no gesture state at all.
-    if (disabled || !canPan) return;
+    if (disabled || gestureRef.current || (evt.button != null && evt.button !== 0)) return;
     const el = svgRef.current;
-    const rect = el?.getBoundingClientRect();
-    if (!rect?.width || !rect?.height) return;
-    gestureRef.current = {
+    const gesture = createStationPointerGesture({
       clientX: evt.clientX,
       clientY: evt.clientY,
+      pointerId: evt.pointerId,
+      rect: el?.getBoundingClientRect(),
       view,
-      rect,
-      moved: false,
-    };
-    if (evt.pointerId != null && el.setPointerCapture) {
+      pinned,
+      canPan,
+      allowPinMove: !armedMoveKey && typeof onMoveStation === "function",
+    });
+    if (!gesture) return;
+    gestureRef.current = gesture;
+    if (evt.pointerId != null && el?.setPointerCapture) {
       try { el.setPointerCapture(evt.pointerId); } catch { /* not a real pointer event */ }
     }
   };
@@ -11818,77 +11790,113 @@ export function StationMarkingStep({
   const handlePointerMove = (evt) => {
     const gesture = gestureRef.current;
     if (!gesture) return;
-    // The slop is a THUMB tolerance, so it is measured in the client pixels
-    // the thumb actually moved — never in frame units (codex P2 on #3159).
-    // Converting first made the advertised 6px scale with the rendered
-    // width: on a 390px phone the frame renders ~340px, so 6 frame units was
-    // ~3.2 real pixels and an ordinary shake latched `moved`, silently
-    // swallowing the pin placement. The earlier test hid this by stubbing a
-    // 640px-wide SVG, where the two units happen to coincide.
+    if (gesture.pointerId != null && evt.pointerId != null && evt.pointerId !== gesture.pointerId) return;
     const dxPx = evt.clientX - gesture.clientX;
     const dyPx = evt.clientY - gesture.clientY;
     if (!gesture.moved && Math.abs(dxPx) + Math.abs(dyPx) <= STATION_DRAG_SLOP) return;
+    gesture.moved = true;
+    if (gesture.kind === "pin") {
+      const nextPt = draggedPinPoint(gesture, evt.clientX, evt.clientY);
+      if (!nextPt) return;
+      const blocked = overlapsOtherPin(pinned, nextPt, { excludeKey: gesture.stationKey, rect: gesture.rect, view: gesture.view });
+      setDragPreview({ key: gesture.stationKey, cx: nextPt.x, cy: nextPt.y, origin: gesture.origin, blocked });
+      return;
+    }
     const dx = (dxPx / gesture.rect.width) * gesture.view.w;
     const dy = (dyPx / gesture.rect.height) * gesture.view.h;
-    gesture.moved = true;
-    // Drag the MAP, not the window: content follows the thumb.
     setView(clampStationView({ ...gesture.view, x: gesture.view.x - dx, y: gesture.view.y - dy }));
   };
 
-  const handlePointerUp = (evt) => {
-    const gesture = gestureRef.current;
-    gestureRef.current = null;
-    const el = svgRef.current;
-    if (evt.pointerId != null && el?.releasePointerCapture) {
-      try { el.releasePointerCapture(evt.pointerId); } catch { /* already released */ }
+  const finishPinDrag = (gesture, evt) => {
+    setDragPreview(null);
+    const dropPt = draggedPinPoint(gesture, evt.clientX, evt.clientY);
+    if (!dropPt) return;
+    if (overlapsOtherPin(pinned, dropPt, { excludeKey: gesture.stationKey, rect: gesture.rect, view: gesture.view })) {
+      setMoveHint("Drop slightly clear of the other pin.");
+      return;
     }
-    if (disabled) return;
-    // That gesture was a pan — it must not also drop or select a pin.
-    if (gesture?.moved) return;
-    const pt = svgPointFromEvent(evt);
-    if (!pt) return;
+    commitMove(gesture.stationKey, gesture.origin, dropPt, { selectAfter: !addMode });
+  };
+
+  const applyCanvasTap = (pt) => {
     if (armedMoveKey) {
-      // Same occupied-pin rule as add mode: dropping the moved station on
-      // ANOTHER pin would be skipped server-side (position-occupied) while
-      // the tech believes it moved — ignore the tap and stay armed. A tap
-      // back on the station's own pin just re-places it.
       const occupied = nearestPin(pt);
       if (occupied && occupied.key !== armedMoveKey) return;
-      onMoveStation(armedMoveKey, { cx: pt.x, cy: pt.y });
-      setSelectedKey(armedMoveKey);
+      const target = stations.find((s) => s.key === armedMoveKey);
+      const origin = target?.shape ? { cx: target.shape.cx, cy: target.shape.cy } : null;
+      commitMove(armedMoveKey, origin, pt, { selectAfter: true });
       setArmedMoveKey(null);
       return;
     }
     if (addMode) {
-      // A tap landing on an existing pin must NOT stack a duplicate on top
-      // of it (a double-tap would create two stations at one spot, and the
-      // auto counts would claim a pin the server dedupes away). Ignore it —
-      // the tech moves a thumb-width away or exits add mode to select.
-      if (nearestPin(pt)) return;
-      // Cap gating counts EVERY non-retired station, stale (drift-hidden)
-      // pins included — they hold registry slots even though they don't
-      // render, and an add past the real cap would 400 on save.
-      if (stations.length >= maxStations) return;
-      // stay in add mode — installs drop many pins in a row
+      if (nearestPin(pt) || stations.length >= maxStations) return;
+      setMoveHint("");
       onAddStation({ cx: pt.x, cy: pt.y });
       return;
     }
     const hit = nearestPin(pt);
     setSelectedKey(hit ? hit.key : null);
+    setMoveHint("");
+  };
+
+  const handlePointerUp = (evt) => {
+    if (evt.button != null && evt.button !== 0) return;
+    const gesture = gestureRef.current;
+    if (gesture && gesture.pointerId != null && evt.pointerId != null && evt.pointerId !== gesture.pointerId) return;
+    gestureRef.current = null;
+    try { svgRef.current?.releasePointerCapture?.(evt.pointerId); } catch { /* already released */ }
+    if (disabled) { setDragPreview(null); return; }
+    if (gesture?.moved) {
+      if (gesture.kind === "pin") finishPinDrag(gesture, evt);
+      return;
+    }
+    setDragPreview(null);
+    const pt = svgPointFromEvent(evt);
+    if (pt) applyCanvasTap(pt);
+  };
+
+  const nudgeSelected = (dx, dy) => {
+    if (disabled || !selected?.shape) return;
+    const nextPt = nudgeStationPoint(selected.shape, dx, dy, view);
+    if (!nextPt) return;
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (overlapsOtherPin(pinned, nextPt, { excludeKey: selected.key, rect, view })) {
+      setMoveHint("Can't nudge onto another pin.");
+      return;
+    }
+    const prev = lastMove?.key === selected.key ? lastMove.prev : { cx: selected.shape.cx, cy: selected.shape.cy };
+    commitMove(selected.key, prev, nextPt, { selectAfter: true });
+  };
+
+  const undoSelectedMove = () => {
+    if (disabled || !selected || lastMove?.key !== selected.key) return;
+    if (overlapsOtherPin(pinned, { x: lastMove.prev.cx, y: lastMove.prev.cy }, { excludeKey: selected.key, rect: svgRef.current?.getBoundingClientRect(), view })) {
+      setMoveHint("Original spot is occupied by another pin.");
+      return;
+    }
+    onMoveStation(selected.key, lastMove.prev);
+    setLastMove(null);
+    setMoveHint("");
+  };
+
+  const handleSvgKeyDown = (evt) => {
+    const delta = STATION_ARROW_DELTAS[evt.key];
+    if (!delta || disabled || !selected?.shape || addMode) return;
+    evt.preventDefault();
+    nudgeSelected(delta[0], delta[1]);
   };
 
   const removeSelected = () => {
     if (disabled || !selected) return;
     onRemoveStation(selected.key);
+    if (lastMove?.key === selected.key) setLastMove(null);
     setSelectedKey(null);
     setArmedMoveKey(null);
+    setMoveHint("");
   };
 
   const chipStyle = (active, color) => ({
-    padding: "4px 12px",
-    borderRadius: 999,
-    fontSize: 12,
-    fontWeight: 500,
+    padding: "4px 12px", borderRadius: 999, fontSize: 12, fontWeight: 500,
     cursor: disabled ? "default" : "pointer",
     background: active ? color : "transparent",
     color: active ? "#fff" : ink,
@@ -11896,43 +11904,23 @@ export function StationMarkingStep({
     opacity: disabled ? 0.5 : 1,
   });
 
-  const renderPin = (station) => {
-    const isSelected = station.key === selectedKey;
-    const meta = STATION_STATUS_UI[statusOf(station.key)] || STATION_STATUS_UI.ok;
-    const fill = showStatuses ? meta.color : "#64748b";
-    const cx = station.shape.cx * STATION_FRAME_W;
-    const cy = station.shape.cy * STATION_FRAME_H;
-    // Pins are UI chrome, not map features: scaling them by the view keeps
-    // them a constant size on screen, so zooming in reveals more IMAGE
-    // rather than growing the markers over the detail being aimed at.
-    return (
-      <g key={station.key}>
-        {isSelected && (
-          <circle cx={cx} cy={cy} r={17 * viewScale} fill="none" stroke={accent} strokeWidth={3 * viewScale} />
-        )}
-        <circle
-          cx={cx}
-          cy={cy}
-          r={12 * viewScale}
-          fill={fill}
-          stroke="rgba(255,255,255,0.95)"
-          strokeWidth={2.5 * viewScale}
-        />
-        <text
-          x={cx}
-          y={cy + 4 * viewScale}
-          textAnchor="middle"
-          fontSize={12 * viewScale}
-          fontWeight={700}
-          fill="#fff"
-        >
-          {station.number}
-        </text>
-      </g>
-    );
-  };
+  const renderPin = (station) => (
+    <StationPinGlyph
+      key={station.key}
+      station={station}
+      fill={showStatuses ? (STATION_STATUS_UI[statusOf(station.key)] || STATION_STATUS_UI.ok).color : "#64748b"}
+      viewScale={viewScale}
+      isSelected={station.key === selectedKey}
+      dragPreview={dragPreview}
+      accent={accent}
+      disabled={disabled}
+    />
+  );
 
   const programUi = STATION_PROGRAM_UI[program] || STATION_PROGRAM_UI.termite;
+  const topKey = dragPreview?.key || selectedKey;
+  const topPin = pinned.find((station) => station.key === topKey) || null;
+  const canUndoMove = Boolean(selected && lastMove?.key === selected.key);
 
   return (
     <div style={{ marginTop: 12, border: `1px solid ${hairline}`, borderRadius: 12, background: cardBg, padding: 12 }}>
@@ -11944,13 +11932,18 @@ export function StationMarkingStep({
       </div>
       <div style={{ fontSize: 11, color: mutedInk, margin: "2px 0 8px" }}>
         {addMode
-          ? "Tap the photo where each station sits — one pin per tap."
+          ? "Tap open ground to add pins, or drag any pin to fine-tune its spot."
           : armedMoveKey
             ? `Tap the photo to place station ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
             : showStatuses
-              ? programUi.hint
-              : "Tap a pin to move or retire it, or add the property's stations from the satellite view."}
+              ? `${programUi.hint} Drag any pin to move it.`
+              : "Drag any pin to move it, tap a pin to nudge or retire, or add stations."}
       </div>
+      {moveHint && (
+        <div role="status" style={{ fontSize: 12, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
+          {moveHint}
+        </div>
+      )}
       {stale.length > 0 && !addMode && !armedMoveKey && (
         <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <span>
@@ -11973,12 +11966,15 @@ export function StationMarkingStep({
       <div style={{ position: "relative", borderRadius: 10, overflow: "hidden", border: `1px solid ${hairline}` }}>
         <svg
           ref={svgRef}
+          tabIndex={0}
+          aria-label={`${programUi.title} editor`}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-          style={{ display: "block", width: "100%", touchAction: "none", cursor: disabled ? "default" : "crosshair" }}
+          style={{ display: "block", width: "100%", touchAction: "none", cursor: disabled ? "default" : dragPreview ? "grabbing" : "crosshair" }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={() => { gestureRef.current = null; }}
+          onPointerCancel={() => { gestureRef.current = null; setDragPreview(null); }}
+          onKeyDown={handleSvgKeyDown}
         >
           <image
             href={map.image.url}
@@ -11988,51 +11984,10 @@ export function StationMarkingStep({
             height={STATION_FRAME_H}
             preserveAspectRatio="xMidYMid slice"
           />
-          {pinned.filter((station) => station.key !== selectedKey).map(renderPin)}
-          {selected && selected.shape ? renderPin(selected) : null}
+          {pinned.filter((station) => station.key !== topKey).map(renderPin)}
+          {topPin ? renderPin(topPin) : null}
         </svg>
-        {/* Zoom stepper — deliberately the SAME affordance as the treatment-
-            zone tracer (position, 40px thumb target, glass chip), because the
-            owner asked for these two map tools to behave alike. It sits over
-            the frame rather than in the button row below so it stays under
-            the thumb while pins are being placed. */}
-        <div style={{ position: "absolute", top: 8, right: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-          {[
-            { label: "+", factor: STATION_ZOOM_STEP, blocked: zoomLevel >= STATION_MAX_ZOOM, name: "Zoom in" },
-            { label: "−", factor: 1 / STATION_ZOOM_STEP, blocked: zoomLevel <= 1, name: "Zoom out" },
-          ].map(({ label, factor, blocked, name }) => (
-            <button
-              key={name}
-              type="button"
-              aria-label={name}
-              disabled={disabled || blocked}
-              // Belt and braces with the tracer: never let the stepper start a
-              // pan gesture on the frame behind it.
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => { e.stopPropagation(); changeZoom(factor); }}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 8,
-                border: "none",
-                background: "rgba(15,25,35,0.72)",
-                color: "#fff",
-                fontSize: 22,
-                lineHeight: 1,
-                fontWeight: 500,
-                cursor: disabled || blocked ? "default" : "pointer",
-                opacity: disabled || blocked ? 0.35 : 1,
-                touchAction: "manipulation",
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {/* Bottom-LEFT, opposite the required attribution: on a 390px phone
-            the frame is only ~172px tall, and the stepper already covers the
-            right edge — parking this in a third corner would leave barely any
-            unobstructed ground to pin on. */}
+        <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
           <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 11, fontWeight: 500, pointerEvents: "none" }}>
             {zoomLevel}× · drag to pan
@@ -12049,53 +12004,40 @@ export function StationMarkingStep({
           type="button"
           disabled={disabled || (!addMode && stations.length >= maxStations)}
           onClick={() => {
-            if (disabled) return;
-            if (!addMode && stations.length >= maxStations) return;
+            if (disabled || (!addMode && stations.length >= maxStations)) return;
             setAddMode((v) => !v);
             setArmedMoveKey(null);
             setSelectedKey(null);
+            setMoveHint("");
           }}
           style={chipStyle(addMode, accent)}
         >
           {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : "Add stations"}
         </button>
         {selected && !addMode && (
-          <>
-            <span style={{ fontSize: 11, color: mutedInk }}>Station {selected.number}:</span>
-            {showStatuses && Object.entries(STATION_STATUS_UI)
-              .filter(([status]) => status !== "serviced"
-                || !disallowServiced
-                || statusOf(selected.key) === "serviced")
-              .map(([status, meta]) => (
-                <button
-                  key={status}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => { if (!disabled) onSetStatus(selected.key, status); }}
-                  style={chipStyle(statusOf(selected.key) === status, meta.color)}
-                >
-                  {stationStatusLabel(status, program)}
-                </button>
-              ))}
-            {selected.shape && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => { if (!disabled) setArmedMoveKey(selected.key); }}
-                style={chipStyle(armedMoveKey === selected.key, accent)}
-              >
-                Move pin
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={removeSelected}
-              style={{ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: disabled ? "default" : "pointer", background: "transparent", color: dark ? "#f87171" : "#b91c1c", border: `1px solid ${dark ? "#7f1d1d" : "#fecaca"}`, opacity: disabled ? 0.5 : 1 }}
-            >
-              {selected.id ? "Retire station" : "Remove pin"}
-            </button>
-          </>
+          <StationSelectedControls
+            selected={selected}
+            showStatuses={showStatuses}
+            statusEntries={Object.entries(STATION_STATUS_UI).filter(([status]) => (
+              status !== "serviced" || !disallowServiced || statusOf(selected.key) === "serviced"
+            ))}
+            statusLabel={(status) => stationStatusLabel(status, program)}
+            statusOf={statusOf}
+            armedMoveKey={armedMoveKey}
+            canUndoMove={canUndoMove}
+            disabled={disabled}
+            dark={dark}
+            ink={ink}
+            mutedInk={mutedInk}
+            hairline={hairline}
+            accent={accent}
+            chipStyle={chipStyle}
+            onSetStatus={onSetStatus}
+            onToggleArmMove={() => { if (!disabled) setArmedMoveKey((cur) => (cur === selected.key ? null : selected.key)); }}
+            onNudge={nudgeSelected}
+            onUndoMove={undoSelectedMove}
+            onRemove={removeSelected}
+          />
         )}
       </div>
       {showStatuses && (
