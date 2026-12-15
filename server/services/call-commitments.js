@@ -1182,6 +1182,24 @@ function parseSegments(transcriptStructured) {
 // A call held from automation stores these through asThirdPartyPromise: kind 'other', no due_at.
 const AUTOMATION_HOLD_KINDS = Object.freeze(new Set(['send_reschedule_link']));
 
+async function recordCommitmentCompletion(conn, { callId, procGeneration, result, summary, historicalReplay }) {
+  if (result.ownershipLost || summary.modelError || historicalReplay) return;
+  const stampQ = conn('call_log').where({ id: callId }).whereNull('processing_token');
+  if (procGeneration != null) stampQ.where({ processing_generation: procGeneration });
+  const payload = {
+    commitments_recorded_at: new Date().toISOString(),
+    ...(procGeneration != null ? { commitments_recorded_generation: procGeneration } : {}),
+  };
+  await stampQ.update({
+    metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(payload)]),
+  }).catch((err) => {
+    logger.warn(`[call-commitments] completion stamp failed for call ${callId}: ${err.code || err.name || 'error'}`);
+  });
+  await require('./estimate-draft-send-button').refreshOpenCallDraftAlert(conn, callId).catch((err) => {
+    logger.warn(`[call-commitments] draft alert button refresh failed for call ${callId}: ${err.code || err.name || 'error'}`);
+  });
+}
+
 /**
  * The processor's one entry point: derive seeds, run the model pass, anchor
  * evidence, upsert under the claim fence. Never throws — a failure here
@@ -1259,6 +1277,7 @@ async function recordCallCommitments({
         logger.warn(`[call-commitments] fulfillment refresh after recording failed for call ${call.id}: ${err.message}`);
       });
     }
+    await recordCommitmentCompletion(conn, { callId: call.id, procGeneration, result, summary, historicalReplay });
     return summary;
   } catch (err) {
     logger.warn(`[call-commitments] recording failed for call ${call?.id}: ${err.message}`);
