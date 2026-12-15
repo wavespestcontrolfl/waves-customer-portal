@@ -8432,11 +8432,20 @@ const ReviewService = {
   },
 
   /**
+  /**
    * Real conversion funnel + velocity for the Review Outreach dashboard
-   * (audit O1). Conversion is the share of sent asks that clicked through to
-   * Google (redirected_to_google); velocity is actual Google reviews landed.
+   * (audit O1). `reviewed` / `conversionRate` track sent asks that clicked
+   * through to Google (redirected_to_google / live promoter submit);
+   * `attributedGoogleReviews` / `attributedConversionRate` track actual linked
+   * live Google reviews deduplicated 1:1 to each customer's newest prior sent
+   * ask within 30 days.
    */
   async getOutreachAnalytics({ days = 90 } = {}) {
+    const {
+      loadAttributedGoogleReviews,
+      tallyAttributedGoogleReviews,
+      formatOutreachAnalytics,
+    } = require("./review-outreach-attribution");
     const window = Math.max(1, Math.min(365, Number(days) || 90));
     const since = new Date(Date.now() - window * 86400000);
 
@@ -8444,12 +8453,9 @@ const ReviewService = {
     // submitted_at — NOT the legacy rating / rated_at / redirected_to_google
     // (those belong to the older review-public.js submitRating path). Count
     // BOTH families so the funnel reflects real conversions on either flow.
-    // "Directed to Google" = a promoter (score 8-10 → Google redirect) or the
-    // legacy redirect flag.
     // A bare 8-10 score TAP stores category='promoter' with no submitted_at and
     // no Google redirect (review-gate.js /score). Those drafts must NOT count as
-    // rated/promoter/Google-directed, or the dashboard overstates conversions —
-    // so the live-flow promoter is gated on submitted_at.
+    // rated/promoter/Google-directed — so the live-flow promoter is gated on submitted_at.
     const SENT_SQL = "(sms_sent_at IS NOT NULL OR sent_at IS NOT NULL)";
     const RATED_SQL = "(submitted_at IS NOT NULL OR rated_at IS NOT NULL)";
     const OPENED_SQL = "(opened_at IS NOT NULL OR submitted_at IS NOT NULL OR rated_at IS NOT NULL)";
@@ -8457,9 +8463,7 @@ const ReviewService = {
     const REVIEWED_SQL = "(redirected_to_google = true OR (category = 'promoter' AND submitted_at IS NOT NULL))";
 
     // The funnel measures review ASKS, so exclude no-link private check-ins
-    // (same predicate as the cap stats) — otherwise recovery/check-in sends
-    // inflate the "sent" denominator and skew the conversion rate + template
-    // breakdown with messages that had no review CTA.
+    // (same predicate as the cap stats).
     const [funnel] = await db("review_requests")
       .where("created_at", ">=", since)
       .whereRaw(ASK_TOUCH_SQL)
@@ -8488,7 +8492,6 @@ const ReviewService = {
     const byTemplate = await breakdown("template_key");
     const byChannel = await breakdown("channel");
 
-    // Actual Google reviews landed in window — the real outcome + velocity.
     let googleByLocation = [];
     let velocity = [];
     try {
@@ -8507,32 +8510,18 @@ const ReviewService = {
       /* google_reviews may not exist */
     }
 
-    const num = (v) => Number(v) || 0;
-    const sent = num(funnel?.sent);
-    const reviewed = num(funnel?.reviewed);
-    const activeSequences = num(
+    const attributedRows = await loadAttributedGoogleReviews(db, since, {
+      sentSql: SENT_SQL,
+      askTouchSql: ASK_TOUCH_SQL,
+    });
+    const attributed = tallyAttributedGoogleReviews(attributedRows);
+    const activeSequences = Number(
       (await db("review_sequences").where("status", "active").count("* as c").first().catch(() => ({ c: 0 })))?.c,
-    );
+    ) || 0;
 
-    return {
-      window,
-      funnel: {
-        sent,
-        opened: num(funnel?.opened),
-        rated: num(funnel?.rated),
-        promoters: num(funnel?.promoters),
-        reviewed,
-        emailTouches: num(funnel?.email_touches),
-        conversionRate: sent > 0 ? Math.round((reviewed / sent) * 100) : 0,
-        openRate: sent > 0 ? Math.round((num(funnel?.opened) / sent) * 100) : 0,
-      },
-      byLocation: byLocation.map((r) => ({ locationId: r.location_id, sent: num(r.sent), reviewed: num(r.reviewed) })),
-      byTemplate: byTemplate.map((r) => ({ templateKey: r.template_key || "canonical", sent: num(r.sent), reviewed: num(r.reviewed) })),
-      byChannel: byChannel.map((r) => ({ channel: r.channel || "sms", sent: num(r.sent), reviewed: num(r.reviewed) })),
-      googleByLocation: googleByLocation.map((r) => ({ locationId: r.location_id, reviews: num(r.reviews), avgRating: Number(r.avg_rating) || 0 })),
-      velocity: velocity.map((r) => ({ week: r.week, reviews: num(r.reviews) })),
-      activeSequences,
-    };
+    return formatOutreachAnalytics({
+      window, funnel, byLocation, byTemplate, byChannel, googleByLocation, velocity, attributed, activeSequences,
+    });
   },
 
   /** Server-backed activity feed (audit O3 — replaces the localStorage log). */

@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
-const { etDateString } = require('../utils/datetime-et');
+const { addETDays, etDateString } = require('../utils/datetime-et');
+const { LATE_CLOSE_ASK_MAX_DAYS } = require('../services/review-visit-day');
 const {
   syncCommandCenterAlerts,
   applyAlertLifecycle,
@@ -414,14 +415,21 @@ function daysPast(dateStr, todayStr) {
 // today-scoped late detectors never see. Fed by the same query shape the
 // nightly stale-visit sweep bells on (services/stale-visit-sweep.js); this
 // endpoint is the read surface the dashboard card lists rows from.
-async function getStaleVisits() {
-  const today = etDateString();
+async function getStaleVisits(now = new Date()) {
+  const today = etDateString(now);
+  const reviewWindowStart = etDateString(addETDays(now, -LATE_CLOSE_ASK_MAX_DAYS));
   // scheduled_date is an ET wall-clock DATE — compare it to an ET calendar
   // date string, never a UTC instant.
   const base = () => db('scheduled_services as s')
     .whereIn('s.status', STALE_VISIT_STATUSES)
     .where('s.scheduled_date', '<', today);
-  const [{ count }] = await base().count('* as count');
+  const [counts] = await base().select(
+    db.raw('COUNT(*) AS count'),
+    db.raw('COUNT(*) FILTER (WHERE s.scheduled_date >= ?) AS recent_count', [reviewWindowStart]),
+  );
+  // Show newest past-dated open visits first so stops still inside the 7-day
+  // late-close review-ask window surface at the top instead of being buried
+  // below older backlog rows.
   const rows = await base()
     .leftJoin('customers as c', 's.customer_id', 'c.id')
     .select(
@@ -433,13 +441,15 @@ async function getStaleVisits() {
       'c.first_name',
       'c.last_name',
     )
-    .orderBy('s.scheduled_date', 'asc')
+    .orderBy('s.scheduled_date', 'desc')
+    .orderBy('s.id', 'desc')
     .limit(STALE_VISIT_LIST_LIMIT);
 
   const visits = rows.map((row) => {
     const name = customerName(row);
     const scheduledDate = dateOnly(row.scheduled_date);
     const daysOverdue = daysPast(scheduledDate, today);
+    const withinReviewWindow = daysOverdue != null && daysOverdue >= 1 && daysOverdue <= LATE_CLOSE_ASK_MAX_DAYS;
     return issue({
       id: `${row.id}_stale_visit`,
       type: 'stale_visit',
@@ -457,10 +467,16 @@ async function getStaleVisits() {
         status: row.status,
         scheduledDate,
         daysOverdue,
+        withinReviewWindow,
       },
     });
   });
-  return { visits, total: Number(count || 0) };
+  return {
+    visits,
+    total: Number(counts?.count || 0),
+    recentCount: Number(counts?.recent_count || 0),
+    reviewWindowDays: LATE_CLOSE_ASK_MAX_DAYS,
+  };
 }
 
 function rollupTeamAttention(sections) {
@@ -563,8 +579,8 @@ router.get('/', async (req, res, next) => {
 // the actionable day-of alerts.
 router.get('/stale-visits', async (req, res, next) => {
   try {
-    const { visits, total } = await getStaleVisits();
-    res.json({ visits, total, generatedAt: new Date().toISOString() });
+    const { visits, total, recentCount, reviewWindowDays } = await getStaleVisits();
+    res.json({ visits, total, recentCount, reviewWindowDays, generatedAt: new Date().toISOString() });
   } catch (err) {
     next(err);
   }
@@ -598,4 +614,4 @@ router.get('/alerts/:id/events', async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports.__private = { getJobsNeedingAttention };
+module.exports.__private = { getJobsNeedingAttention, getStaleVisits };
