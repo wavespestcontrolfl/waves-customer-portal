@@ -408,5 +408,65 @@ describe('LawnAssessmentCompletionBlock', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New spot' }));
     expect(setActiveId).toHaveBeenCalledWith(null);
   });
+
+  it('reuses a saved arrival pre-spray photo AI brief on closeout without re-calling /assess', async () => {
+    const request = vi.fn(async (path) => {
+      if (path.endsWith('/confirm')) {
+        return {
+          confirmed: true,
+          assessment: { id: 'la-pre-9', confirmed_by_tech: true, score_scale: 2, turf_density: 80, weed_suppression: 76, color_health: 82, stress_damage: 74 },
+        };
+      }
+      return {
+        shotListEnabled: true,
+        assessment: { id: 'la-pre-9', confirmed_by_tech: false, score_scale: 2, turf_density: 80, weed_suppression: 76, color_health: 82, stress_damage: 74 },
+        preSprayPhotoBrief: {
+          assessmentId: 'la-pre-9',
+          status: 'complete',
+          model: 'gemini-4-neon',
+          fallbackUsed: false,
+          photoCount: 2,
+          needsCloseup: false,
+          summary: 'Gray Leaf Spot visible on close-up blades.',
+          findings: [{ name: 'Gray leaf spot', label: 'Gray leaf spot', confidence: 'moderate' }],
+          signals: [{ code: 'fungal', severity: 'warn', label: 'Fungal activity (moderate)', evidence: 'Oval tan blade spots' }],
+          handChecks: ['Check new leaf blades before mixing fungicide'],
+        },
+      };
+    });
+    mount({ compact: true, request });
+    const recap = await screen.findByTestId('lawn-prespray-brief-recap');
+    expect(recap.textContent).toContain('Arrival photo AI brief');
+    expect(recap.textContent).toContain('gemini-4-neon');
+    expect(recap.textContent).toContain('Fungal activity (moderate)');
+    expect(recap.textContent).toContain('Check new leaf blades before mixing fungicide');
+    expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+    await screen.findByText('Assessment confirmed');
+    expect(request.mock.calls.some(([p]) => p.endsWith('/assess'))).toBe(false);
+    expect(request.mock.calls.some(([p, o]) => p.endsWith('/confirm') && JSON.parse(o.body).assessmentId === 'la-pre-9')).toBe(true);
+  });
+
+  it('derives the closeout arrival recap from persisted visitAssessment when preSprayPhotoBrief is absent', async () => {
+    const request = vi.fn(async () => ({
+      shotListEnabled: true,
+      assessment: { id: 'la-va-9', confirmed_by_tech: false, score_scale: 2, turf_density: 80, weed_suppression: 76, color_health: 82, stress_damage: 74 },
+      visitAssessment: {
+        status: 'complete',
+        model: 'gemini-3.8-flash',
+        fallbackUsed: true,
+        observations: 'Blades show shredded whitish-tan tips.',
+        photoQuality: [{ photo: 1, quality: 'good', issue: '' }],
+        findings: [{ name: 'Dull mower blade fraying', confidence: 'moderate', confirmation_step: 'Verify mower blade edge with homeowner' }],
+        severities: { mechanical_damage: { level: 'moderate', evidence: 'Frayed whitish-tan leaf tips' } },
+      },
+    }));
+    mount({ compact: true, request });
+    const recap = await screen.findByTestId('lawn-prespray-brief-recap');
+    expect(recap.textContent).toContain('gemini-3.8-flash fallback');
+    expect(recap.textContent).toContain('Mower / mechanical stress (moderate)');
+    expect(recap.textContent).toContain('Verify mower blade edge with homeowner');
+    expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981/i);
+  });
 });
 
