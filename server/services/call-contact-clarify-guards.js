@@ -1,8 +1,37 @@
-// Secondary-email dictation and street-clarify guards for call-recording-processor.js.
 const logger = require('./logger');
-const { applyEmailDictationPolicy, selectCallerEmailDictationEntry } = require('./contact-dictation');
+const { applyEmailDictationPolicy, emailBelongsToSecondaryContact, selectCallerEmailDictationEntry } = require('./contact-dictation');
 const { shouldSuppressDraftForAgreedPrice } = require('../utils/call-agreed-price');
 const { hasStreetHouseNumber } = require('./estimate-clarify-asks');
+
+function applyQuarantineArbiterVerdict({ arbiter, dictationEmailPayload, extracted, v2CallerEmail, secondaryEmails, callSid, maskSid }) {
+  const blocked = arbiter.chosenValue && emailBelongsToSecondaryContact({ email: arbiter.chosenValue, v2CallerEmail, secondaryEmails });
+  if (blocked) {
+    dictationEmailPayload.arbiter = { ...dictationEmailPayload.arbiter, verdict: 'review', chosen_value: null };
+    logger.info(`[quarantine-arbiter] Skipped chosen email — belongs to secondary contact (${maskSid(callSid)})`);
+  } else if (arbiter.chosenValue && (arbiter.verdict === 'adopt' || arbiter.verdict === 'adopt_with_confirmation')) {
+    extracted.email = arbiter.chosenValue;
+    logger.info(`[quarantine-arbiter] ${arbiter.verdict} email for ${maskSid(callSid)} (confidence ${arbiter.confidence})`);
+  } else {
+    logger.info(`[quarantine-arbiter] review verdict for ${maskSid(callSid)} — quarantine stands`);
+  }
+}
+
+function scrubSecondaryEmailFromCaller({ extracted, callSecondaryContacts, v2CanonicalExtraction, callSid, maskSid }) {
+  const secondaryEmails = callSecondaryContacts.map((s) => s.email).filter(Boolean);
+  const v2CallerEmail = v2CanonicalExtraction?.caller?.email || null;
+  if (extracted.email && emailBelongsToSecondaryContact({ email: extracted.email, v2CallerEmail, secondaryEmails, allowFuzzy: false })) {
+    extracted.email = null;
+    logger.info(`[call-proc] Scrubbed secondary contact's email off the caller fields for ${maskSid(callSid)}`);
+  }
+  if (extracted.email_raw && emailBelongsToSecondaryContact({ email: extracted.email_raw, v2CallerEmail, secondaryEmails })) {
+    extracted.email_raw = null;
+  }
+}
+
+function buildDeferredStreetClarify({ unitOwed, streetCheck, clarifyAni, leadId, customerId, extracted }) {
+  if (unitOwed || !streetCheck.deferredToEstimator || !clarifyAni) return null;
+  return { phone: clarifyAni, leadId: leadId || null, customerId: customerId || null, firstName: extracted.first_name || null };
+}
 
 function rawSecondaryEmails(extracted, v2Canonical) {
   const out = [];
@@ -213,10 +242,26 @@ async function parkStreetClarifyFallbackOnEstimatorFailure({
   }
 }
 
+async function parkContextErrorFallback({ db, dryRun, quotePromised, origin, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration }) {
+  if (['email_matches_existing_customer', 'email_identity_conflict'].includes(context?.error)) return;
+  await parkStreetClarifyFallbackOnEstimatorFailure({ db, dryRun, quotePromised, origin, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration });
+}
+
+async function notifyAndFallbackOnCallError({ db, notify, LANES, origin, dryRun, quotePromised, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration }) {
+  if (dryRun || !quotePromised) return;
+  if (context?.call) await notify({ call: context.call, context, lane: LANES.RED, quotePromised, title: origin.strings.redTitle, body: origin.strings.errorBody });
+  await parkStreetClarifyFallbackOnEstimatorFailure({ db, dryRun, quotePromised, origin, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration });
+}
+
 module.exports = {
+  applyQuarantineArbiterVerdict,
+  scrubSecondaryEmailFromCaller,
+  buildDeferredStreetClarify,
   resolveDictationSecondaryGuard,
   resolveStreetClarifyOwed,
   retirePendingStreetClarifyAfterDraft,
   parkEstimatorRedClarifyAsk,
+  parkContextErrorFallback,
+  notifyAndFallbackOnCallError,
   parkStreetClarifyFallbackOnEstimatorFailure,
 };

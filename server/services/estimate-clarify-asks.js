@@ -849,8 +849,7 @@ async function parkClarifyAsk({
           call_origin: String(source || '').startsWith('call_'),
           ...(askable.includes('unit_number') ? unitAskFlags({ callLogId, unitAskBuilding, leadId, customerId }) : {}),
           // Item-specific target for the bedroom re-price (see mergePendingClarify).
-          ...(askable.includes('bedroom_count') && estimateId ? { bedroom_estimate_id: String(estimateId) } : {}),
-          ...streetAskFlags(askable, callLogId, leadId),
+          ...(askable.includes('bedroom_count') && estimateId ? { bedroom_estimate_id: String(estimateId) } : {}), ...streetAskFlags(askable, callLogId, leadId),
           source,
           channel_provenance: channelProvenance || null,
         }),
@@ -1718,15 +1717,18 @@ function parseDraftFlags(raw) {
   }
 }
 
+const strId = (v) => (v == null ? '' : String(v));
+
 function clarifyLinkageMatches(flags, ref) {
-  const leadId = ref.leadId ? String(ref.leadId) : '';
-  const callLogId = ref.callLogId ? String(ref.callLogId) : '';
+  const leadId = strId(ref.leadId);
+  const callLogId = strId(ref.callLogId);
   if (!ref.requireLinkageMatch && !leadId && !callLogId) return true;
-  if (flags.street_call_log_id) return Boolean(callLogId) && callLogId === String(flags.street_call_log_id);
-  if (flags.street_lead_id) return Boolean(leadId) && leadId === String(flags.street_lead_id);
-  if (!flags.lead_id && !flags.call_log_id) return !ref.requireLinkageMatch;
-  return (Boolean(leadId) && leadId === String(flags.lead_id || ''))
-    || (Boolean(callLogId) && callLogId === String(flags.call_log_id || ''));
+  if (flags.street_call_log_id) return callLogId === strId(flags.street_call_log_id);
+  if (flags.street_lead_id) return leadId === strId(flags.street_lead_id);
+  const draftLead = strId(flags.lead_id);
+  const draftCall = strId(flags.call_log_id);
+  if (!draftLead && !draftCall) return !ref.requireLinkageMatch;
+  return [leadId && leadId === draftLead, callLogId && callLogId === draftCall].some(Boolean);
 }
 
 async function recordClarifyAnswer({ phone, items = [], leadId = null, callLogId = null, requireLinkageMatch = false }) {

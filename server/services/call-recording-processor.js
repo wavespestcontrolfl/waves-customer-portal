@@ -195,8 +195,8 @@ function recoveryMarkerPayload(db, passStamp) {
     : db.raw('(coalesce(payload, \'{}\'::jsonb) - \'extraction_model\' - \'extraction_prompt_version\') || ?::jsonb',
       [JSON.stringify({ recovery_superseded_at: new Date().toISOString() })]);
 }
-const { detectContactDictationSignals, spellingCollapseSignals, decodeDictatedContacts, emailBelongsToSecondaryContact, nameSpellingCardDecision, spouseCallerIsNotAccountHolder, unsettledNameDifferences, nameSpellingCardPayload, CONTACT_DICTATION_TRANSCRIPTION_PROMPT } = require('./contact-dictation');
-const { resolveDictationSecondaryGuard: runDictationSecondaryGuard, resolveStreetClarifyOwed: runStreetClarifyOwed } = require('./call-contact-clarify-guards');
+const { detectContactDictationSignals, spellingCollapseSignals, decodeDictatedContacts, nameSpellingCardDecision, spouseCallerIsNotAccountHolder, unsettledNameDifferences, nameSpellingCardPayload, CONTACT_DICTATION_TRANSCRIPTION_PROMPT } = require('./contact-dictation');
+const { applyQuarantineArbiterVerdict, scrubSecondaryEmailFromCaller, buildDeferredStreetClarify, resolveDictationSecondaryGuard: runDictationSecondaryGuard, resolveStreetClarifyOwed: runStreetClarifyOwed } = require('./call-contact-clarify-guards');
 const { arbitrateQuarantinedEmail } = require('./contact-quarantine-arbiter');
 const { screenCallEmail, deadDomainQuestion } = require('./call-email-checks');
 const { computeAppointmentIdempotencyKey, computeAddressHash, checkTcpaConsent, buildRouteDecision, upsertRouteDecision, updateUnreviewedRouteDecisions, buildTriageItem, routeDecisionFamilyVersions, V2_DECISION_VERSION, SUPERSEDE_KEPT_CARD_SQL } = require('./call-routing-gates');
@@ -14544,12 +14544,7 @@ const CallRecordingProcessor = {
         contactDictation = await decodeDictatedContacts({ transcript: transcription, contactPassTranscript });
       }
       if (contactDictation) {
-        const {
-          v2CallerEmail: v2CallerEmailForDictation,
-          secondaryEmails: dictationSecondaryEmails,
-          callerEntry: callerDictationEntry,
-          emailDecision,
-        } = resolveDictationSecondaryGuard({ extracted, v2Result, call, contactDictation, callSid });
+        const { v2CallerEmail: v2CallerEmailForDictation, secondaryEmails: dictationSecondaryEmails, callerEntry: callerDictationEntry, emailDecision } = resolveDictationSecondaryGuard({ extracted, v2Result, call, contactDictation, callSid });
         dictationEmailPayload = emailDecision.payload;
         if (emailDecision.adopt) {
           // Same ownership gate as the domain-typo adoption in the bridge: a
@@ -14633,20 +14628,7 @@ const CallRecordingProcessor = {
             // and the read-back card stays open for the human confirm. The
             // gates (candidate membership, deliverable domain, cross-customer
             // ownership) are enforced deterministically inside the module.
-            const arbiterMatchesSecondary = arbiter.chosenValue && emailBelongsToSecondaryContact({
-              email: arbiter.chosenValue,
-              v2CallerEmail: v2CallerEmailForDictation,
-              secondaryEmails: dictationSecondaryEmails,
-            });
-            if (arbiterMatchesSecondary) {
-              dictationEmailPayload.arbiter = { ...dictationEmailPayload.arbiter, verdict: 'review', chosen_value: null };
-              logger.info(`[quarantine-arbiter] Skipped chosen email — belongs to secondary contact (${maskSid(callSid)})`);
-            } else if (arbiter.chosenValue && (arbiter.verdict === 'adopt' || arbiter.verdict === 'adopt_with_confirmation')) {
-              extracted.email = arbiter.chosenValue;
-              logger.info(`[quarantine-arbiter] ${arbiter.verdict} email for ${maskSid(callSid)} (confidence ${arbiter.confidence})`);
-            } else {
-              logger.info(`[quarantine-arbiter] review verdict for ${maskSid(callSid)} — quarantine stands`);
-            }
+            applyQuarantineArbiterVerdict({ arbiter, dictationEmailPayload, extracted, v2CallerEmail: v2CallerEmailForDictation, secondaryEmails: dictationSecondaryEmails, callSid, maskSid });
           }
         }
       }
@@ -16057,23 +16039,7 @@ const CallRecordingProcessor = {
     if (process.env.GATE_CALL_SECONDARY_CONTACT === 'true' && callSecondaryContacts.length) {
       const scrubLast10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
       const aniLast10 = scrubLast10(call.from_phone);
-      const secondaryEmailsForScrub = callSecondaryContacts.map((s) => s.email).filter(Boolean);
-      if (extracted.email && emailBelongsToSecondaryContact({
-        email: extracted.email,
-        v2CallerEmail: v2CanonicalExtraction?.caller?.email || null,
-        secondaryEmails: secondaryEmailsForScrub,
-        allowFuzzy: false,
-      })) {
-        extracted.email = null;
-        logger.info(`[call-proc] Scrubbed secondary contact's email off the caller fields for ${maskSid(callSid)}`);
-      }
-      if (extracted.email_raw && emailBelongsToSecondaryContact({
-        email: extracted.email_raw,
-        v2CallerEmail: v2CanonicalExtraction?.caller?.email || null,
-        secondaryEmails: secondaryEmailsForScrub,
-      })) {
-        extracted.email_raw = null;
-      }
+      scrubSecondaryEmailFromCaller({ extracted, callSecondaryContacts, v2CanonicalExtraction, callSid, maskSid });
       for (const secondary of callSecondaryContacts) {
         if (extracted.phone && secondary.phone
             && scrubLast10(extracted.phone) === scrubLast10(secondary.phone)
@@ -20219,23 +20185,9 @@ const CallRecordingProcessor = {
               unitCard = row ? { answered: !!payload?.customer_reply_unit, building: payload?.unit_ask_building || null } : null;
             }
             const unitOwed = !!unitCard && !unitCard.answered;
-            // The street ask is a NEW-prospect ask: defer to the estimator
-            // engine on promised quotes (it reads the SMS thread first) and
-            // skip if a lead or active estimate already has a house number.
-            const streetCheck = await resolveStreetClarifyOwed({
-              clarifyUnitOwed, hasStreet, customerId, createdCustomerFromCall, leadId, callSid,
-              callQuotePromised, callQuoteRequested, callAgreedPrice, extracted, v2CanonicalExtraction,
-              voicemailLeadPath, v2DoNotContact,
-            });
+            const streetCheck = await resolveStreetClarifyOwed({ clarifyUnitOwed, hasStreet, customerId, createdCustomerFromCall, leadId, callSid, callQuotePromised, callQuoteRequested, callAgreedPrice, extracted, v2CanonicalExtraction, voicemailLeadPath, v2DoNotContact });
             const streetOwed = streetCheck.owed;
-            if (!unitOwed && streetCheck.deferredToEstimator && clarifyAni) {
-              deferredStreetClarifyPhone = {
-                phone: clarifyAni,
-                leadId: leadId || null,
-                customerId: customerId || null,
-                firstName: extracted.first_name || null,
-              };
-            }
+            deferredStreetClarifyPhone = buildDeferredStreetClarify({ unitOwed, streetCheck, clarifyAni, leadId, customerId, extracted });
             const clarifyMissing = unitOwed ? ['unit_number'] : (streetOwed ? ['street_address'] : []);
             if (clarifyUnitOwed && !unitOwed) {
               logger.info(`[call-proc] clarify unit ask skipped for ${maskSid(callSid)}: ${unitCard ? 'customer already replied on the card' : 'no active card'}`);

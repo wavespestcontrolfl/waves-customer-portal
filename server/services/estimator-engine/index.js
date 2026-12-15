@@ -2307,12 +2307,7 @@ async function maybeDraftEstimateForCall({
           // draft link and the operator never sees the conflict.
           forceUpdate: ['email_matches_existing_customer', 'email_identity_conflict'].includes(context.error),
         });
-        const isIdentityConflict = ['email_matches_existing_customer', 'email_identity_conflict'].includes(context.error);
-        if (!isIdentityConflict) {
-          await parkStreetClarifyFallbackOnEstimatorFailure({
-            db, dryRun, quotePromised, origin: CALL_ORIGIN, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration,
-          });
-        }
+        await parkContextErrorFallback({ db, dryRun, quotePromised, origin: CALL_ORIGIN, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration });
       }
       // FAIL CLOSED on a quarantine that did not persist (codex P0, PR
       // #3304 GH r8c): continuing would report the pass as handled while
@@ -2457,21 +2452,7 @@ async function maybeDraftEstimateForCall({
     if (err.quarantineFailed) throw err;
     result.lane = LANES.RED;
     result.reasons = [`engine error: ${err.message}`];
-    if (!dryRun && quotePromised) {
-      if (context?.call) {
-        await notify({
-          call: context.call,
-          context,
-          lane: LANES.RED,
-          quotePromised,
-          title: CALL_ORIGIN.strings.redTitle,
-          body: CALL_ORIGIN.strings.errorBody,
-        });
-      }
-      await parkStreetClarifyFallbackOnEstimatorFailure({
-        db, dryRun, quotePromised, origin: CALL_ORIGIN, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration,
-      });
-    }
+    await notifyAndFallbackOnCallError({ db, notify, LANES, origin: CALL_ORIGIN, dryRun, quotePromised, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration });
     return result;
   }
   const pipelineResult = await runDraftPipeline({
@@ -2504,15 +2485,8 @@ async function maybeDraftEstimateForCall({
  * origin's strings are byte-identical to the pre-refactor call pipeline.
  * Non-throwing: same red-lane degradation contract as the entries above it.
  */
-const {
-  retirePendingStreetClarifyAfterDraft,
-  parkStreetClarifyFallbackOnEstimatorFailure,
-} = require('../call-contact-clarify-guards');
-
-async function runDraftPipeline({
-  context, origin, result, dryRun = false, refreshLookup = false, quotePromised = true,
-  deferredStreetClarifyPhone = null, ownerProcGeneration = null,
-}) {
+const { retirePendingStreetClarifyAfterDraft, parkEstimatorRedClarifyAsk, parkContextErrorFallback, notifyAndFallbackOnCallError, parkStreetClarifyFallbackOnEstimatorFailure } = require('../call-contact-clarify-guards');
+async function runDraftPipeline({ context, origin, result, dryRun = false, refreshLookup = false, quotePromised = true, deferredStreetClarifyPhone = null, ownerProcGeneration = null }) {
   const S = origin.strings;
   const threadKey = origin.threadKey || null;
   try {
@@ -2549,9 +2523,7 @@ async function runDraftPipeline({
           title: S.redTitle,
           body: S.composerFailBody(callerLabel(null, context)),
         });
-        await parkStreetClarifyFallbackOnEstimatorFailure({
-          db, dryRun, quotePromised, origin, context, gatheredAddress: address, deferredStreetClarifyPhone, ownerProcGeneration,
-        });
+        await parkStreetClarifyFallbackOnEstimatorFailure({ db, dryRun, quotePromised, origin, context, gatheredAddress: address, deferredStreetClarifyPhone, ownerProcGeneration });
       }
       return result;
     }
@@ -3395,12 +3367,7 @@ async function runDraftPipeline({
               && intent.decision === 'skip'
               && (['out_of_scope', 'not_a_quote', 'existing_job'].includes(intent.skip_category)
                 || !intent.skip_category);
-            if (missing.length && !unclarifiableSkip) {
-              const { parkEstimatorRedClarifyAsk } = require('../call-contact-clarify-guards');
-              await parkEstimatorRedClarifyAsk({
-                db, context, origin, missing, deferredStreetClarifyPhone, ownerProcGeneration,
-              });
-            }
+            if (missing.length && !unclarifiableSkip) await parkEstimatorRedClarifyAsk({ db, context, origin, missing, deferredStreetClarifyPhone, ownerProcGeneration });
           } catch (askErr) {
             logger.warn(`[estimator-engine] clarify ask failed: ${askErr.message}`);
           }
@@ -3561,9 +3528,7 @@ async function runDraftPipeline({
         title: S.redTitle,
         body: S.errorBody,
       });
-      await parkStreetClarifyFallbackOnEstimatorFailure({
-        db, dryRun, quotePromised, origin, context, gatheredAddress: result.addressUsed, deferredStreetClarifyPhone, ownerProcGeneration,
-      });
+      await parkStreetClarifyFallbackOnEstimatorFailure({ db, dryRun, quotePromised, origin, context, gatheredAddress: result.addressUsed, deferredStreetClarifyPhone, ownerProcGeneration });
     }
     return result;
   }

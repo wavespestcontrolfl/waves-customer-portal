@@ -1232,8 +1232,8 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
   test('processRecording wires dictation guard, arbiter guard, pre-save scrub, and street clarify helper', () => {
     expect(procSrc).toContain('resolveDictationSecondaryGuard({ extracted, v2Result, call, contactDictation, callSid })');
     expect(procSrc).toContain('if (callerDictationEntry && dictationEmailPayload?.email_candidates?.length && !extracted.email)');
-    expect(procSrc).toContain('const arbiterMatchesSecondary = arbiter.chosenValue && emailBelongsToSecondaryContact({');
-    expect(procSrc).toContain('if (extracted.email && emailBelongsToSecondaryContact({');
+    expect(procSrc).toContain('applyQuarantineArbiterVerdict({ arbiter, dictationEmailPayload, extracted,');
+    expect(procSrc).toContain('scrubSecondaryEmailFromCaller({ extracted, callSecondaryContacts, v2CanonicalExtraction, callSid, maskSid })');
     expect(procSrc).toContain('const callerEmailPreDictation = extracted.email || null;');
     expect(procSrc).toContain('const callerEmailPreScrub = extracted.email || callerEmailPreDictation || null;');
     expect(procSrc).toContain('const streetCheck = await resolveStreetClarifyOwed({');
