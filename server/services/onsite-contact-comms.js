@@ -7,7 +7,7 @@
 const db = require('../models/db');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { isValidNanpNumber, toE164, phoneMatchDigits } = require('../utils/phone');
-const { parseMetaObj } = require('../utils/call-link-override');
+const { parseMetaObj, isStandaloneMessageRow } = require('../utils/call-link-override');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const { websiteLineRefusal } = require('./website-line-contact');
@@ -26,11 +26,12 @@ const sendError = (res, status, error, code) => res.status(status).json({ error,
 const hasAttachments = (body) => (Array.isArray(body.mediaUrls) && body.mediaUrls.length > 0)
   || (Array.isArray(body.mediaAttachments) && body.mediaAttachments.length > 0);
 
-function validateOnSiteSmsEnvelope(req) {
+function validateOnSiteSmsEnvelope(req, allowReplyAnchor = false) {
   const b = req.body || {};
   if (req.techRole !== 'admin') return { status: 403, error: 'Admin access required' };
   if (b.customerId) return { status: 400, error: 'Cannot specify customerId for a standalone on-site contact text' };
-  if (DISALLOWED_SMS_CONTEXT_KEYS.some((k) => Boolean(b[k]))) {
+  const blockedKeys = allowReplyAnchor ? DISALLOWED_SMS_CONTEXT_KEYS.filter((k) => k !== 'replyToMessageId') : DISALLOWED_SMS_CONTEXT_KEYS;
+  if (blockedKeys.some((k) => Boolean(b[k]))) {
     return { status: 409, code: 'ONSITE_STANDALONE_CONFLICT', error: 'Cannot combine customer or recruiting reply context with a visit on-site contact text.' };
   }
   const cleanBody = typeof b.body === 'string' ? b.body.trim() : '';
@@ -96,11 +97,12 @@ function respondOnSiteSmsOutcome(res, result) {
   return res.status(status).json({ ...result, error: result?.reason || result?.code || 'SMS send blocked/failed' });
 }
 
-async function handleOnSiteSmsSend(req, res, next) {
+async function handleOnSiteSmsSend(req, res, next, anchorVisitId = null) {
   try {
-    const env = validateOnSiteSmsEnvelope(req);
+    const env = validateOnSiteSmsEnvelope(req, Boolean(anchorVisitId));
     if (env.error) return sendError(res, env.status, env.error, env.code);
-    const { onSiteVisitId, to } = req.body;
+    const onSiteVisitId = anchorVisitId || req.body.onSiteVisitId;
+    const { to } = req.body;
     const target = await resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocked: true });
     if (target.error) return sendError(res, target.status, target.error, target.code);
 
@@ -172,16 +174,13 @@ async function handleOnSiteBridgeCall(req, res, next) {
   }
 }
 
-const STANDALONE_REPLY_WINDOW_HOURS = 24;
-
 async function matchStandaloneOnSiteReply(conn, { fromPhone, toPhone }) {
   const fromVars = phoneMatchDigits(fromPhone);
   const toVars = phoneMatchDigits(toPhone);
   if (!fromVars.length || !toVars.length) return null;
-  const cutoff = new Date(Date.now() - STANDALONE_REPLY_WINDOW_HOURS * 3600 * 1000);
   const latestOutbound = await excludeUnresolvedSendReservations(conn('sms_log'))
-    .where({ direction: 'outbound' }).where('created_at', '>=', cutoff)
-    .whereRaw("status IN ('queued', 'sent', 'delivered', 'accepted', 'sending')")
+    .where({ direction: 'outbound' })
+    .whereRaw("status IN ('queued', 'sent', 'delivered', 'accepted') AND NULLIF(TRIM(COALESCE(twilio_sid, '')), '') IS NOT NULL")
     .whereRaw("regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [fromVars])
     .whereRaw("regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [toVars])
     .orderBy('created_at', 'desc').orderBy('id', 'desc').first('id', 'customer_id', 'metadata');
@@ -207,7 +206,19 @@ async function resolveInboundCustomerOrStandalone(conn, { fromPhone, toPhone, bo
 
 const standaloneTouchpointPatch = (standaloneReply) => (standaloneReply ? { standaloneContact: true } : {});
 const standaloneMetadataPatch = (r) => (r ? { standalone_contact: true, onsite_contact: true, ...(r.scheduledServiceId ? { scheduled_service_id: r.scheduledServiceId } : {}) } : {});
-const onSiteSmsMiddleware = (req, res, next) => (hasOnSiteVisitId(req) ? handleOnSiteSmsSend(req, res, next) : next());
+async function onSiteSmsMiddleware(req, res, next) {
+  if (hasOnSiteVisitId(req)) return handleOnSiteSmsSend(req, res, next);
+  const replyId = req?.body?.replyToMessageId;
+  if (!UUID_RE.test(String(replyId || ''))) return next();
+  try {
+    const row = await db('messages').leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
+      .where('messages.id', replyId).first('messages.metadata', 'conversations.customer_id', 'conversations.metadata as conv_metadata');
+    if (!isStandaloneMessageRow(row)) return next();
+    const visitId = parseMetaObj(row.metadata).scheduled_service_id || parseMetaObj(row.conv_metadata).scheduled_service_id;
+    if (!UUID_RE.test(String(visitId || ''))) return sendError(res, 409, 'Reply to standalone on-site contacts from the appointment card.', 'ONSITE_VISIT_REQUIRED');
+    return handleOnSiteSmsSend(req, res, next, visitId);
+  } catch (err) { return next(err); }
+}
 const onSiteCallMiddleware = (req, res, next) => (hasOnSiteVisitId(req) ? handleOnSiteBridgeCall(req, res, next) : next());
 
 module.exports = {

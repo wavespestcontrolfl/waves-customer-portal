@@ -339,7 +339,7 @@ function customerDisplayName(customer) {
 }
 
 const { resolveMessageHouseholdIdentity } = require('../services/sms-household-link');
-const { isStandaloneMessageRow } = require('../utils/call-link-override');
+const { isStandaloneMessageRow, notStandaloneSmsSql } = require('../utils/call-link-override');
 
 function collectFallbackPhoneBuckets(rows) {
   const unlinkedPhones = new Map();
@@ -3084,7 +3084,8 @@ router.post('/ai-draft', async (req, res, next) => {
         this.where('from_phone', 'like', `%${cleanPhone}`).orWhere('to_phone', 'like', `%${cleanPhone}`);
       }),
     )
-      .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'job\\_%'");
+      .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'job\\_%'")
+      .whereRaw(notStandaloneSmsSql('sms_log'));
     // A technician's draft reads texts of its own customers only, even when the
     // number is shared with another record.
     if (isTechnicianRequest(req)) historyQuery = historyQuery.whereIn('sms_log.customer_id', technicianCustomerIdsSubquery(req, db));

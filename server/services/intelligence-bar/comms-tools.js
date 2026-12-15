@@ -1849,7 +1849,8 @@ async function draftSmsReply(input) {
     // never an applicant's hiring reply on a shared phone (PR #4623 r31)
     .modify((qb) => excludeRecruitingSmsLog(qb))
     .where('direction', 'inbound')
-    .where(scope => scope.where('customer_id', customer.id).orWhereNull('customer_id'))
+    .where(scope => scope.where('customer_id', customer.id)
+      .orWhere(unlinked => unlinked.whereNull('customer_id').whereRaw(NOT_STANDALONE_SMS_LOG_SQL)))
     .where(function () {
       this.whereRaw("RIGHT(REPLACE(from_phone, '+', ''), 10) = ?", [digits]);
     })

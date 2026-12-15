@@ -143,7 +143,7 @@ async function resolveLinkedSmsLog(dbi, msg) {
 
 async function resolveMessageAnchorRow(dbi, messageId) {
   const direct = await excludeUnresolvedSendReservations(dbi('sms_log').where({ id: messageId }))
-    .where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
+    .where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'").whereRaw(notStandaloneSmsSql())
     .first('direction', 'from_phone', 'to_phone');
   if (direct) return extractRowEndpoints(direct);
 
@@ -152,6 +152,7 @@ async function resolveMessageAnchorRow(dbi, messageId) {
     .leftJoin('customers', 'conversations.customer_id', 'customers.id')
     .where({ 'messages.id': messageId, 'messages.channel': 'sms' })
     .whereRaw("COALESCE(messages.message_type, '') NOT LIKE 'job\\_%'")
+    .whereRaw(notStandaloneSmsSql('messages')).whereRaw(notStandaloneSmsSql('conversations'))
     .where(function deliveredMessage() {
       this.where('messages.direction', 'inbound').orWhereIn('messages.delivery_status', ['sent', 'delivered', 'read']);
     })
@@ -189,7 +190,7 @@ async function resolveThreadLine(dbi, phoneSpec, messageId = null, fromNumber = 
     return enforceSelectedLineMatch(classifyActiveLine(anchor.ourLine), fromNumber);
   }
   const rows = await excludeUnresolvedSendReservations(dbi('sms_log').where(byExactPhonePair(phoneSpec)))
-    .where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
+    .where(keepDeliveredSms).whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'").whereRaw(notStandaloneSmsSql())
     .orderBy('created_at', 'desc').limit(10).select('direction', 'from_phone', 'to_phone');
   if (!rows.length) {
     if (!fromNumber) return { eligible: false, code: 'LINE_UNKNOWN', reason: 'Select a sending line before drafting a first-contact reply.' };

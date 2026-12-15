@@ -544,4 +544,31 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
       triggerSpy.mockRestore();
     }
   });
+
+  test('POST /sms intercepts inbox replyToMessageId to a standalone message without onSiteVisitId and enforces standalone safeguards', async () => {
+    mockRecruitingMessageRow = {
+      customer_id: null,
+      metadata: JSON.stringify({ standalone_contact: true, onsite_contact: true, scheduled_service_id: VISIT_ID }),
+      conv_metadata: JSON.stringify({ standalone_contact: true }),
+    };
+    const res = await postJson('/api/admin/communications/sms', {
+      to: ONSITE_PHONE,
+      body: 'Thanks, our tech will use the side gate.',
+      replyToMessageId: '88888888-8888-4888-8888-888888888888',
+    });
+    expect(res.status).toBe(200);
+    expect(mockSendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({
+      to: ONSITE_PHONE,
+      customerId: undefined,
+      standaloneContact: true,
+      metadata: expect.objectContaining({ scheduled_service_id: VISIT_ID, onsite_contact: true }),
+    }));
+
+    const linkRes = await postJson('/api/admin/communications/sms', {
+      to: ONSITE_PHONE,
+      body: 'Pay here: https://portal.wavespestcontrol.com/pay/tok_1234567890abcdef',
+      replyToMessageId: '88888888-8888-4888-8888-888888888888',
+    });
+    expect(linkRes.status).toBe(409);
+  });
 });

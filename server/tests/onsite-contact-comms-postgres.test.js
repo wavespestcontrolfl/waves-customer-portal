@@ -285,19 +285,22 @@ describePg('standalone on-site comms isolation on real PostgreSQL', () => {
         direction: 'outbound',
         from_phone: ENDPOINT,
         to_phone: SHARED_PHONE,
+        twilio_sid: `SMoutos${runDigits}${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
         message_body: 'Waves Pest Control here — can our tech enter through the side gate?',
         status: 'sent',
         message_type: 'manual',
         metadata: JSON.stringify({ standalone_contact: true, onsite_contact: true, scheduled_service_id: visitId }),
+        created_at: new Date(Date.now() - 48 * 3600 * 1000),
       }).returning('id');
-      // A future unsent scheduled customer row must NOT override the sent standalone outbound text.
+      // A newer unsent scheduled or in-flight 'sending' customer row without twilio_sid must NOT override the sent standalone outbound text.
       const [scheduledRow] = await db('sms_log').insert({
         customer_id: sharedCustomerId,
         direction: 'outbound',
         from_phone: ENDPOINT,
         to_phone: SHARED_PHONE,
+        twilio_sid: null,
         message_body: 'Queued future reminder',
-        status: 'scheduled',
+        status: 'sending',
         message_type: 'reminder',
         metadata: JSON.stringify({}),
         created_at: new Date(Date.now() + 60_000),
@@ -443,5 +446,13 @@ describePg('standalone on-site comms isolation on real PostgreSQL', () => {
     expect(serialized).toContain(`Customer own note ${canary}`);
     expect(serialized).not.toContain(`Standalone secret ${canary}`);
     expect(serialized).not.toContain(`Standalone call summary ${canary}`);
+
+    const anchored = await buildRichSmsContext({
+      phone: SHARED_PHONE,
+      messageId: standaloneSms.id,
+      db,
+    });
+    expect(anchored.blocked).toBe(true);
+    expect(anchored.code).toBe('MESSAGE_NOT_FOUND');
   });
 });
