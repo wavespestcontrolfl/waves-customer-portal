@@ -433,50 +433,11 @@ async function dispatchPrepLinkSend(preps, dispatch, actorId, recheck) {
   return outcome;
 }
 
-async function resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocked = false, conn = db }) {
-  if (onSiteVisitId === undefined || onSiteVisitId === null || onSiteVisitId === '') return null;
-  if (req.techRole !== 'admin') return { error: 'Admin access required', status: 403 };
-  if (!UUID_RE.test(String(onSiteVisitId))) return { error: 'Invalid onSiteVisitId', status: 400 };
-  const onSiteMod = require('../services/onsite-contact');
-  const resolved = await onSiteMod.resolveVisitContact(conn, { scheduledServiceId: onSiteVisitId, target: 'onsite' });
-  if (resolved.error) return resolved;
-  const normalizedTo = normalizePhone(to);
-  if (!normalizedTo || normalizedTo !== resolved.phone) {
-    return { error: 'to must match the visit on-site contact phone', status: 400 };
-  }
-  if (checkSmsBlocked) {
-    const blocked = await onSiteMod.isOnSiteSmsBlocked({
-      phoneE164: resolved.phone,
-      phoneKey: resolved.phoneKey,
-      customerId: resolved.visit.customer_id,
-      conn,
-      strict: true,
-    });
-    if (blocked) {
-      return { error: 'Opted out of texts — call only', status: 409, code: 'ONSITE_SMS_OPTED_OUT' };
-    }
-  }
-  return resolved;
-}
-
-const ONSITE_HANDOFF_CONFLICT_CODES = new Set([
-  'ONSITE_SMS_OPTED_OUT',
-  'ONSITE_TARGET_CHANGED',
-  'ONSITE_CONTACT_NOT_FOUND',
-  'INTERNAL_PHONE',
-  'INVALID_ONSITE_PHONE',
-]);
-
-function bearerCheckHasCustomerBoundLink(bearerCheck) {
-  return Boolean(
-    bearerCheck && (
-      bearerCheck.customerId || bearerCheck.contracts || bearerCheck.cards
-      || bearerCheck.projectReports || bearerCheck.statements
-      || bearerCheck.preps || bearerCheck.moves
-      || bearerCheck.consultationLeadId || bearerCheck.estimateLeadId
-    ),
-  );
-}
+const {
+  resolveAdminOnSiteTarget,
+  bearerCheckHasCustomerBoundLink,
+  isOnSiteHandoffConflict,
+} = require('../services/onsite-contact-comms');
 
 // POST /api/admin/communications/sms — send an SMS from admin
 const { linkedVisitIdsFrom } = require('../services/street-level-hold');
@@ -1704,7 +1665,7 @@ async function sendSmsHandler(req, res, next) {
       // early short-circuit blocks above that set one directly) — mapped
       // to 409 here, same status the pre-push review-claim-lost block uses
       // for "conflicts with something that just happened".
-      const statusCode = (result.code === 'LINK_SENT_RECENTLY_RACE' || ONSITE_HANDOFF_CONFLICT_CODES.has(result.code))
+      const statusCode = (result.code === 'LINK_SENT_RECENTLY_RACE' || isOnSiteHandoffConflict(result.code))
         ? 409
         : (result.httpStatus || 422);
       return res.status(statusCode).json({
