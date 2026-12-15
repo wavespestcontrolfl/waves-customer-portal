@@ -199,7 +199,6 @@ class DataForSEO {
       logger.warn('[dataforseo] DATAFORSEO_LOGIN/PASSWORD not set');
       return null;
     }
-    if (this.isPaymentRequired()) return null;
 
     const reqInit = {
       method: 'POST',
@@ -210,6 +209,7 @@ class DataForSEO {
       body: JSON.stringify(body),
     };
     for (let attempt = 1; attempt <= retries; attempt++) {
+      if (this.isPaymentRequired()) return null;
       try {
         const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
         const res = await fetch(`${BASE_URL}${endpoint}`, {
@@ -225,7 +225,7 @@ class DataForSEO {
         }
         return await this._parseResponse(res, endpoint);
       } catch (err) {
-        if (signal?.aborted) return null;
+        if (signal?.aborted || this.isPaymentRequired()) return null;
         if (attempt === retries) {
           logger.error(`[dataforseo] Failed after ${retries} attempts: ${err.message}`);
           return null;

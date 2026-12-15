@@ -214,4 +214,38 @@ describe('DataForSEO 402 Payment Required cooldown circuit breaker', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(warnSpy).toHaveBeenCalledTimes(1);
   });
+
+  test('cancels pending retry attempts when a concurrent request hits 402 during backoff', async () => {
+    jest.useFakeTimers();
+    try {
+      let callCount = 0;
+      const fetchMock = jest.fn().mockImplementation(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return { ok: false, status: 429, statusText: 'Too Many Requests' };
+        }
+        if (callCount === 2) {
+          return { ok: false, status: 402, statusText: 'Payment Required' };
+        }
+        throw new Error('should not issue retry fetch after 402 cooldown started');
+      });
+      global.fetch = fetchMock;
+
+      const client = new DataForSEO();
+      client.login = 'test-login';
+      client.password = 'test-pass';
+
+      const retryingReq = client.request('/serp/google/organic/live/advanced', [{ keyword: 'a' }], 3);
+      await Promise.resolve();
+      const failing402Req = client.request('/serp/google/organic/live/advanced', [{ keyword: 'b' }], 3);
+      await expect(failing402Req).resolves.toBeNull();
+      expect(client.isPaymentRequired()).toBe(true);
+
+      await jest.advanceTimersByTimeAsync(10000);
+      await expect(retryingReq).resolves.toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
