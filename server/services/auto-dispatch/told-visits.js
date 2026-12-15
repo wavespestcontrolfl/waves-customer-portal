@@ -203,19 +203,115 @@ function earliestToldOnDate(events, visitDate, now) {
   return first;
 }
 
+const SIGNUP_CONFIRMATION_TEMPLATE_KEYS = Object.freeze([
+  'estimate.accepted_signup',
+  'estimate.accepted_onboarding',
+  'estimate.accepted_additional_property',
+]);
+const DELIVERED_EMAIL_STATUSES = Object.freeze([
+  'sent', 'processed', 'delivered', 'complained', 'spam_report', 'unsubscribed',
+]);
+
+/**
+ * Delivered estimate-accepted signup/onboarding emails that stated a concrete
+ * first-visit appointment line (`payload_snapshot->>'appointment_line'`),
+ * scoped strictly to root/one-time visits (`recurring_parent_id IS NULL`) so
+ * recurring Visit 2+ rows that copied `source_estimate_id` are never locked.
+ * Excludes visits moved off that slot afterwards (reschedule_log slot change
+ * or date_exception_at after the email was sent). Kept strictly in told-visits
+ * (auto-dispatch and day-replan only) so appointment-reminders and
+ * no-show-detector are unaffected.
+ */
+async function loadSignupEmailToldRows(conn, ids, now = new Date()) {
+  const wanted = [...new Set((ids || []).filter((v) => v != null).map(String))];
+  if (!wanted.length) return [];
+  const rows = await conn('scheduled_services as sv')
+    .join('email_messages as em', function joinSignupEmail() {
+      this.on(conn.raw("split_part(em.idempotency_key, ':', 2) = sv.source_estimate_id::text"));
+    })
+    .whereIn('sv.id', wanted)
+    .whereNull('sv.recurring_parent_id')
+    .whereNotNull('sv.source_estimate_id')
+    .whereIn('em.template_key', SIGNUP_CONFIRMATION_TEMPLATE_KEYS)
+    .whereIn('em.status', DELIVERED_EMAIL_STATUSES)
+    .whereNotNull('em.sent_at')
+    .where('em.sent_at', '<=', now)
+    .whereRaw("NULLIF(BTRIM(COALESCE(em.payload_snapshot->>'appointment_line', '')), '') IS NOT NULL")
+    .whereRaw('(sv.date_exception_at IS NULL OR sv.date_exception_at <= em.sent_at)')
+    .whereRaw(`NOT EXISTS (
+      SELECT 1 FROM reschedule_log rl
+      WHERE rl.scheduled_service_id = sv.id
+        AND rl.new_date IS NOT NULL
+        AND rl.created_at > em.sent_at
+        AND (rl.original_date IS DISTINCT FROM rl.new_date OR rl.original_window IS DISTINCT FROM rl.new_window)
+    )`)
+    .select('sv.id as visit_id', 'em.sent_at');
+  return rows || [];
+}
+
+function latestSignupSentAtByVisit(rows) {
+  const byVisit = new Map();
+  for (const r of rows || []) {
+    if (r?.visit_id == null) continue;
+    const key = String(r.visit_id);
+    const ms = r.sent_at ? new Date(r.sent_at).getTime() : NaN;
+    if (!Number.isFinite(ms)) continue;
+    const prev = byVisit.get(key);
+    if (prev == null || ms > prev) byVisit.set(key, ms);
+  }
+  return byVisit;
+}
+
+function signupEmailToldForStop(id, membersOut, candidatesOut, signupByVisit) {
+  const memberIds = (membersOut.get(id) || []).map((m) => String(m.id));
+  const checkIds = memberIds.length ? memberIds : [String(id)];
+  let latestSentMs = null;
+  for (const mid of checkIds) {
+    const ms = signupByVisit.get(mid);
+    if (ms != null && (latestSentMs == null || ms > latestSentMs)) latestSentMs = ms;
+  }
+  if (latestSentMs == null) return false;
+  const withdrawnNewer = (candidatesOut.get(id) || []).some((p) => {
+    if (!p || p.withdrawn !== true || !p.communicated_at) return false;
+    const at = new Date(p.communicated_at).getTime();
+    return Number.isFinite(at) && at > latestSentMs;
+  });
+  return !withdrawnNewer;
+}
+
+/** Set of requested ids whose root/one-time visit received a delivered estimate-accepted confirmation email
+ *  quoting an appointment_line that has not since been superseded by a move. Throws on DB failure (fail closed). */
+async function loadSignupEmailToldVisitIds(conn, ids, now = new Date()) {
+  if (!ids || ids.length === 0) return new Set();
+  const signupByVisit = latestSignupSentAtByVisit(await loadSignupEmailToldRows(conn, ids, now));
+  return new Set(ids.filter((id) => signupByVisit.has(String(id))));
+}
+
 /** Set of the given ids whose communicated window (the visit's own latest promise, or its stop's) locks the visit
  *  against automatic moves on its current date (`sameDateOnly: true` by default so stale reminders from missed or
  *  rebooked dates do not freeze the new date). Delivered 72-hour day-only reminders (`tier === 'reminder72h'`) lock
- *  the date even when `anyPromise` is false, while pre-72h day-only confirmations stay movable (W20). With
- *  `anyPromise` (GATE_DAY_ONLY_PROMISE) ANY resolved promise counts. A withdrawn promise never counts (header). */
+ *  the date even when `anyPromise` is false, while pre-72h day-only confirmations stay movable (W20). Delivered
+ *  estimate-accepted confirmation emails with an appointment_line also lock unmoved root/one-time visits (owner
+ *  2026-12-15). With `anyPromise` (GATE_DAY_ONLY_PROMISE) ANY resolved promise counts. A withdrawn promise never counts. */
 async function loadToldVisitIds(conn, ids, now = new Date(), { anyPromise = false, sameDateOnly = true } = {}) {
   if (!ids || ids.length === 0) return new Set();
-  const candidatesOut = new Map();
-  await resolvePromises(conn, ids, now, { sameDateOnly, candidatesOut });
-  return new Set(ids.filter((id) => (candidatesOut.get(id) || []).some((promise) => (
-    !!promise && promise.withdrawn !== true
-    && (anyPromise || promise.start_at != null || (promise.tier === 'reminder72h' && promise.level === 'day'))
-  ))));
+  return readSnapshot(conn, async (snap) => {
+    const candidatesOut = new Map();
+    const membersOut = new Map();
+    await resolvePromises(snap, ids, now, { sameDateOnly, candidatesOut, membersOut });
+    const allMemberIds = [...new Set([
+      ...ids.map(String),
+      ...[...membersOut.values()].flatMap((list) => list.map((m) => String(m.id))),
+    ])];
+    const signupByVisit = latestSignupSentAtByVisit(await loadSignupEmailToldRows(snap, allMemberIds, now));
+    return new Set(ids.filter((id) => (
+      (candidatesOut.get(id) || []).some((promise) => (
+        !!promise && promise.withdrawn !== true
+        && (anyPromise || promise.start_at != null || (promise.tier === 'reminder72h' && promise.level === 'day'))
+      ))
+      || signupEmailToldForStop(id, membersOut, candidatesOut, signupByVisit)
+    )));
+  });
 }
 
 /** The level of ONE resolved promise (resolvePromises): 'none' = no promise at all. 'day' = a day-only promise (explicit
@@ -287,4 +383,6 @@ const NIGHT_FREEZE_ANY_PROMISE = false;
 
 module.exports = {
   NIGHT_FREEZE_ANY_PROMISE,
-  earliestToldOnDate, loadToldVisitIds, loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, readSnapshot };
+  SIGNUP_CONFIRMATION_TEMPLATE_KEYS,
+  DELIVERED_EMAIL_STATUSES,
+  earliestToldOnDate, loadToldVisitIds, loadSignupEmailToldVisitIds, loadSignupEmailToldRows, loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, readSnapshot };

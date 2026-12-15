@@ -210,11 +210,24 @@ async function loadReminder24hOffIds(conn, rows) {
  * slot's start when that slot is on `dateStr` (toldStartsOnDate; the 2-hour told shift, owner 2026-11-24). A failed read
  * fails CLOSED: every stop counts as told an hour, no stop has a told start, so the day stays fixed.
  */
+function mergeSignupToldIds(out, signupIds) {
+  for (const id of signupIds || []) {
+    out.told.add(id);
+    out.toldStart.delete(id);
+    out.toldCap.delete(id);
+  }
+  return out;
+}
+
 async function loadToldLevels(conn, rows, now, dateStr) {
   const ids = rows.map((r) => r.id);
   try {
-    const facts = await require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now);
-    return toldFactsOf(facts, ids, dateStr);
+    const toldVisits = require('../auto-dispatch/told-visits');
+    return await toldVisits.readSnapshot(conn, async (snap) => {
+      const facts = await toldVisits.loadPromiseFacts(snap, ids, now);
+      const out = toldFactsOf(facts, ids, dateStr);
+      return mergeSignupToldIds(out, await toldVisits.loadSignupEmailToldVisitIds(snap, ids, now));
+    });
   } catch (err) {
     logger.warn(`[day-replan] the told-level read failed (${err.message}); the day stays fixed`);
     return { told: new Set(ids), dayTold: new Set(), toldStart: new Map(), toldCap: new Map() };
@@ -433,7 +446,9 @@ function rowIntrinsicFixedReason(row) {
   if (!MOVABLE_STATUSES.includes(row.status)) return 'status';
   if (row.reservation_expires_at) return 'hold';
   if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
-  if (require('../auto-dispatch/eligibility').isMultiHourDedicatedBlock(row)) return 'multi_hour_block';
+  const eligMod = require('../auto-dispatch/eligibility');
+  if (eligMod.isMultiHourDedicatedBlock(row)) return 'multi_hour_block';
+  if (eligMod.isRecurringFirstVisit(row)) return 'recurring_first_visit';
   // A booking still waiting for the office's review (a voice-agent or legacy outbound-review row, not yet confirmed)
   // keeps its time: an automatic re-time must never stand in for the office's approval (Codex #7555 P2).
   if (officeReviewPending(row)) return 'office_review_pending';
@@ -1434,6 +1449,7 @@ function applyDeps() {
     loadReminder24hOffIds,
     loadManualSmsTimePromiseIds,
     loadPromiseFacts: (conn, ids, now) => require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now),
+    loadSignupEmailToldVisitIds: (conn, ids, now) => require('../auto-dispatch/told-visits').loadSignupEmailToldVisitIds(conn, ids, now),
     toldFactsOf,
     // Whether the visit's time is now a set time (apply.js toldLockFacts).
     loadSetTime,

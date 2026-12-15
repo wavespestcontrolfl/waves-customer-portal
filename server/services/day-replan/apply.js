@@ -222,7 +222,16 @@ async function toldLockFacts(trx, deps, { row, id, dateStr }) {
  */
 async function promiseLevelFacts(trx, deps, { id, dateStr }) {
   try {
-    return deps.toldFactsOf(await deps.loadPromiseFacts(trx, [id], deps.now()), [id], dateStr);
+    const out = deps.toldFactsOf(await deps.loadPromiseFacts(trx, [id], deps.now()), [id], dateStr);
+    if (typeof deps.loadSignupEmailToldVisitIds === 'function') {
+      const signupIds = await deps.loadSignupEmailToldVisitIds(trx, [id], deps.now());
+      for (const sid of signupIds || []) {
+        out.told.add(sid);
+        out.toldStart.delete(sid);
+        out.toldCap.delete(sid);
+      }
+    }
+    return out;
   } catch (_) {
     return { told: new Set([id]), dayTold: new Set(), toldStart: new Map(), toldCap: new Map() };
   }

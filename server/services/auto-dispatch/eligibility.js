@@ -92,23 +92,33 @@ function heldOutOfAutoDispatch(service) {
   return null;
 }
 
-function isEligibleForAutoDispatch(service, ctx = {}) {
-  if (!service) return deny('NOT_FOUND', 'Service row missing');
+function isRecurringFirstVisit(service) {
+  return Boolean(service && service.is_recurring === true && service.recurring_parent_id == null);
+}
 
-  // Every visit may move before the told lock except a booster-month visit
-  // (owner 2026-11-26: "the only visits that should not be moved are these
-  // [customer asked for this time] ... even reservices or reschedules by
-  // customers can be moved"; it replaced the 2026-09-25 rule that kept a plan's
-  // first visit and every one-time visit fixed). A plan's first visit (the
-  // parent row) moves as a this-visit-only move: the night writers stamp its
-  // cadence position (rebooker.js dateExceptionStamp), so the plan keeps its
-  // dates. A booster-month visit carries a recurring_parent_id but is stored
-  // is_recurring=false so cadence maintenance ignores it
-  // (services/waveguard-existing-services.js); it is not a member of the
-  // series order the flex guards read, so it stays out.
+// Series-position rule (owner 2026-12-15, partially superseding 2026-11-26):
+//   - A plan's FIRST visit (is_recurring=true, recurring_parent_id=null) is
+//     fixed and cannot be auto-dispatched: the customer accepted and was told
+//     that initial slot on signup. Standing conflict alerts still fire for it.
+//   - A booster-month row (is_recurring=false WITH a recurring_parent_id) is
+//     not part of the series cadence and stays out.
+//   - Recurring child visits (Visit 2+) and un-told one-time visits remain
+//     eligible subject to the told lock, 25h freeze, and proofreader.
+function seriesPositionDenial(service) {
   if (service.is_recurring !== true && service.recurring_parent_id != null) {
     return deny('NON_RECURRING', 'Booster-month visit (not part of the series cadence)');
   }
+  if (isRecurringFirstVisit(service)) {
+    return deny('RECURRING_FIRST_VISIT', 'First visit of a recurring plan is fixed and cannot be auto-dispatched');
+  }
+  return null;
+}
+
+function isEligibleForAutoDispatch(service, ctx = {}) {
+  if (!service) return deny('NOT_FOUND', 'Service row missing');
+
+  const positionDenial = seriesPositionDenial(service);
+  if (positionDenial) return positionDenial;
 
   const status = String(service.status || '');
   if (!VALID_STATUSES.has(status)) {
@@ -385,5 +395,5 @@ async function loadNewestSlotRows(db, serviceId, { withIntent = false } = {}) {
 }
 
 module.exports = {
-  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isMultiHourDedicatedBlock, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
+  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isMultiHourDedicatedBlock, isRecurringFirstVisit, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
 };

@@ -1192,8 +1192,29 @@ async function readUndatedNotes(conn, args, unread) {
   return out.concat([...rawTexts.entries()].map(([normalized, raw]) => entry('visit_note', isSystemVisitNote(raw) ? 'system' : 'staff', null, normalized)));
 }
 
+async function readSignupEmails(conn, { customerId, asOf }) {
+  const { SIGNUP_CONFIRMATION_TEMPLATE_KEYS, DELIVERED_EMAIL_STATUSES } = require('../told-visits');
+  const rows = await conn('email_messages')
+    .where({ recipient_type: 'customer', recipient_id: customerId })
+    .whereIn('template_key', SIGNUP_CONFIRMATION_TEMPLATE_KEYS)
+    .whereIn('status', DELIVERED_EMAIL_STATUSES)
+    .whereNotNull('sent_at')
+    .where('sent_at', '<', asOf)
+    .where('created_at', '<', asOf)
+    .whereRaw("NULLIF(BTRIM(COALESCE(payload_snapshot->>'appointment_line', '')), '') IS NOT NULL")
+    .select('subject_snapshot', 'payload_snapshot', 'sent_at');
+  return (rows || []).map((row) => {
+    const snap = typeof row.payload_snapshot === 'string'
+      ? (() => { try { return JSON.parse(row.payload_snapshot); } catch { return {}; } })()
+      : (row.payload_snapshot || {});
+    const line = clean(snap.appointment_line);
+    if (!line) return [];
+    return entry('email', 'system', row.sent_at, [clean(row.subject_snapshot), line].filter(Boolean).join(': '));
+  });
+}
+
 const SOURCES = [
-  ['text', readTexts], ['email', readEmails], ['call', readCalls], ['note', readInteractions],
+  ['text', readTexts], ['email', readEmails], ['email', readSignupEmails], ['call', readCalls], ['note', readInteractions],
   ['note', readStaffNotes], ['technician_note', readTechNotes], ['reschedule_reply', readRescheduleReplies],
   ['portal_request', readPortalRequests], ['portal_chat', readAssistantChat], ['property_note', readPropertyNotes], ['customer_file_note', readUndatedNotes],
 ];

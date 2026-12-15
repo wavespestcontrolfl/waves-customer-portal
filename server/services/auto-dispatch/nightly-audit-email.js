@@ -25,6 +25,7 @@ const {
 } = require('../scheduling/shared-arrival-windows');
 const { dayReplanMode } = require('../../config/feature-gates');
 const { loadOwnerExceptionBrief, renderOwnerExceptionSection } = require('../owner-exception-brief');
+const { detectProtectedMoves, buildProtectedMoveIssues } = require('./protected-move-audit');
 
 const SEND_MARKER_KEY = 'auto-dispatch-audit-email';
 const DRIVE_DOLLARS_PER_MIN = 0.85;
@@ -316,7 +317,10 @@ async function loadReplanServicesById(conn, plans) {
   const ids = [...new Set(plans.flatMap((p) => parsePlanChanges(p.changes).map((c) => c.id)).filter(Boolean))];
   if (!ids.length) return new Map();
   const rows = await conn('scheduled_services as ss').leftJoin('customers as c', 'c.id', 'ss.customer_id')
-    .whereIn('ss.id', ids).select('ss.id', 'ss.customer_id', 'c.first_name', 'c.last_name', 'c.city');
+    .whereIn('ss.id', ids).select(
+      'ss.id', 'ss.customer_id', 'ss.is_recurring', 'ss.recurring_parent_id', 'ss.source_estimate_id',
+      'c.first_name', 'c.last_name', 'c.city',
+    );
   return new Map((rows || []).map((r) => [String(r.id), r]));
 }
 async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverride = null) {
@@ -341,6 +345,13 @@ async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverr
   const recordedMode = appliedPlans.length > 0 || allPlans.some((p) => p.mode === 'apply')
     ? 'apply'
     : (allPlans.find((p) => p.mode)?.mode || mode);
+  const appliedMoveRows = appliedPlans.flatMap((p) => parsePlanChanges(p.changes).map((c) => ({
+    ...(svcById.get(String(c.id)) || { id: c.id }),
+    service_date: p.service_date,
+  })));
+  const appliedTimes = appliedPlans.map((p) => (p.applied_at ? new Date(p.applied_at).getTime() : NaN)).filter(Number.isFinite);
+  const earliestAppliedAt = appliedTimes.length ? new Date(Math.min(...appliedTimes)) : dayEnd;
+  const protectedMoves = await detectProtectedMoves(conn, appliedMoveRows, 'Overnight route re-plan', earliestAppliedAt);
   return {
     ...resolveDayReplanStatus({ mode: recordedMode, plans: allPlans, failedPlans, jobHealth: healthRows?.[0] || null, todayEt }),
     mode: recordedMode, plannedCount: allPlans.length, appliedPlanCount: appliedPlans.length,
@@ -348,12 +359,13 @@ async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverr
     unappliedOverlapCount: unappliedOverlapPlans.length,
     unappliedOverlapLines: unappliedOverlapPlans.map((p) => formatUnappliedOverlapLine(p, svcById)),
     impact: summarizeDayReplanImpact(appliedPlans),
+    protectedMoves,
   };
 }
 
 async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart) {
   if (!runIds.length) {
-    return { moves: [], failures: [], proofreaderHolds: [], rainBlocks: [], unexpectedSms: [] };
+    return { moves: [], failures: [], proofreaderHolds: [], rainBlocks: [], unexpectedSms: [], protectedMoves: [] };
   }
   const applyIdList = applyRunIds || [];
   const auditRows = await conn('auto_dispatch_audit_logs as l')
@@ -377,6 +389,7 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart) {
       'l.old_scheduled_date', 'l.old_window_start', 'l.new_scheduled_date', 'l.new_window_start',
       'l.route_metrics_snapshot', 'l.constraints_checked', 'l.error_message',
       'c.first_name', 'c.last_name', 'c.city', 'ss.service_type',
+      'ss.is_recurring', 'ss.recurring_parent_id', 'ss.source_estimate_id',
     )
     .orderBy('l.created_at', 'asc');
 
@@ -393,7 +406,9 @@ async function loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart) {
     .whereNotNull('rl.sms_sent_at')
     .select('rl.scheduled_service_id', 'rl.sms_sent_at', 'c.first_name', 'c.last_name');
 
-  return { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms };
+  const protectedMoves = await detectProtectedMoves(conn, moves, 'Auto-dispatch', earliestStart);
+
+  return { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves };
 }
 
 function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
@@ -503,7 +518,7 @@ async function loadNightAuditData(conn, nowDate) {
   const applyRunIds = runs.filter((r) => r.mode === 'apply').map((r) => r.id);
   const earliestStart = runs.length ? runs[runs.length - 1].started_at : null;
 
-  const { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms } = await loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart);
+  const { moves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves } = await loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart);
   const overlapsRes = await queryScheduledOverlaps(conn, todayEt, horizonEnd);
   const splitVisitsRes = await querySplitSameHouseVisits(conn, todayEt, horizonEnd);
   const dayReplan = await loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt);
@@ -527,6 +542,7 @@ async function loadNightAuditData(conn, nowDate) {
     proofreaderHolds,
     rainBlocks,
     unexpectedSms,
+    protectedMoves: [...(protectedMoves || []), ...(dayReplan?.protectedMoves || [])],
     overlaps,
     splitVisits: splitVisitsRes.rows || [],
     dayReplan,
@@ -761,6 +777,7 @@ function buildIssuesList(data) {
     .map((o) => ({ severity: 'high', text: overlapLineText(o, 'unresolved — needs person') }));
   return [
     ...runStatusIssues(data), ...buildDayReplanIssues(data.dayReplan, data.todayEt),
+    ...buildProtectedMoveIssues(data.protectedMoves),
     ...buildFailureIssues(data.failures), ...smsIssues,
     ...overlapIssues, ...buildSplitIssues(data.splitVisits), ...buildRainIssues(data.rainBlocks),
     ...buildUnsureHoldIssues(data.proofreaderHolds),
@@ -1045,6 +1062,8 @@ module.exports = {
   _private: {
     composeNightlyAuditEmail,
     buildIssuesList,
+    buildProtectedMoveIssues,
+    detectProtectedMoves,
     buildInformationalSections,
     buildRainIssues,
     extractRainBlocks,
