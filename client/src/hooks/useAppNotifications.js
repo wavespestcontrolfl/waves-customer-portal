@@ -99,7 +99,15 @@ export default function useAppNotifications(available, customerId) {
 
   useEffect(() => {
     if (!available) return undefined;
-    const onVisible = () => { if (document.visibilityState === 'visible') scheduleRead(false); };
+    let wasHidden = document.visibilityState === 'hidden';
+    const onVisible = () => {
+      if (document.visibilityState === 'hidden') { wasHidden = true; return; }
+      if (document.visibilityState === 'visible') {
+        const returnedFromBackground = wasHidden;
+        wasHidden = false;
+        scheduleRead(returnedFromBackground);
+      }
+    };
     const onFocus = () => scheduleRead(false);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onFocus);

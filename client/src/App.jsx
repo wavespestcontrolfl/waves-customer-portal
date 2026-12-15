@@ -244,11 +244,11 @@ function AdminSafariShell() {
     if (!active) return undefined;
     let cancelled = false;
     let cleanup;
-    import('./lib/adminRoutePreload')
-      .then(({ preloadAdminRouteForPath, scheduleDailyAdminPrefetch }) => {
-        if (cancelled) return;
-        preloadAdminRouteForPath(pathname);
-        cleanup = scheduleDailyAdminPrefetch();
+    trackStaffImport(() => import('./lib/adminRoutePreload'))
+      .then((mod) => {
+        if (cancelled || !mod) return;
+        mod.preloadAdminRouteForPath(pathname);
+        cleanup = mod.scheduleDailyAdminPrefetch();
       })
       .catch(() => {});
     return () => {
@@ -638,22 +638,14 @@ export function ProtectedRoute({ children }) {
   });
   const targetPending = isAuthenticated && pending;
   const switchingTarget = useRef(null);
+  const switchGenRef = useRef(0);
   const [targetError, setTargetError] = useState(null);
   const destination = `${targetProperty}:${resolvedTargetPropertyId || ''}`;
-  // A target the in-memory list does not carry is re-read ONCE before it is
-  // refused: a house added after this tab last loaded `properties` (a warm
-  // app session, an in-app bell tap) is valid on the server but absent here
-  // (GitHub codex r10 P2). `refreshedFor` records the destination whose
-  // re-read finished, so the second pass decides on the fresh list; a
-  // failed re-read sets propertiesError and fails closed above.
+  // Re-read `properties` once for an unseen target (warm session / in-app bell).
   const refreshingFor = useRef(null);
   const [refreshedFor, setRefreshedFor] = useState(null);
   useEffect(() => {
-    // Destination satisfied (or gone): release the in-flight guard so a
-    // later return to the same notification URL — Billing, a manual switch
-    // to another house, Back — switches again instead of loading forever
-    // (uncapped codex r2d P1).
-    if (!targetPending) { switchingTarget.current = null; setTargetError(null); return; }
+    if (!targetPending) { switchGenRef.current += 1; switchingTarget.current = null; setTargetError(null); return; }
     if (loading || switchingTarget.current === destination) return;
     if (propertiesError) { setTargetError({ destination, message: 'Your service properties could not be checked. Try again.' }); return; }
     const refreshUnseen = () => {
@@ -693,12 +685,11 @@ export function ProtectedRoute({ children }) {
       setTargetError({ destination, message: 'This notification belongs to a property that is no longer available on your account.' });
       return;
     }
+    const gen = ++switchGenRef.current;
     switchingTarget.current = destination;
-    // select-property verifies ownership again on the server. The portal
-    // stays unmounted until the authenticated customer matches the target.
-    void switchProperty(savedEntry ? { customerId: savedEntry.customerId, propertyId: savedEntry.propertyId } : targetProperty).then((switched) => {
-      if (!switched) setTargetError({ destination, message: 'This property could not be opened. Try again.' });
-    }).catch(() => setTargetError({ destination, message: 'This property could not be opened. Try again.' }));
+    void switchProperty(savedEntry ? { customerId: savedEntry.customerId, propertyId: savedEntry.propertyId } : targetProperty)
+      .then((ok) => { if (switchGenRef.current === gen && !ok) setTargetError({ destination, message: 'This property could not be opened. Try again.' }); })
+      .catch(() => { if (switchGenRef.current === gen) setTargetError({ destination, message: 'This property could not be opened. Try again.' }); });
   }, [destination, targetPending, targetProperty, resolvedTargetPropertyId, primaryUnknown, propertyScopedDestination, currentProfileEntries.length, loading, properties, propertiesError, switchProperty, refreshProperties, refreshedFor]);
   // The auth-check screen mounts the same glass scene as the portal, so
   // loading renders like the real UI instead of a flat placeholder.
@@ -709,36 +700,12 @@ export function ProtectedRoute({ children }) {
   }
   if (loading || targetPending) {
     return (
-      <div style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'transparent',
-        fontFamily: FONTS.body,
-        padding: 24,
-        boxSizing: 'border-box',
-      }}>
-        <div data-glass="card" style={{
-          width: 'min(360px, 100%)',
-          background: '#fff',
-          border: '1px solid #E7E2D7',
-          borderRadius: 16,
-          padding: 28,
-          textAlign: 'center',
-          color: COLORS.glassNavy,
-          boxShadow: '0 1px 2px rgba(15,23,42,0.04)',
-          position: 'relative',
-        }}>
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', fontFamily: FONTS.body, padding: 24, boxSizing: 'border-box' }}>
+        <div data-glass="card" style={{ width: 'min(360px, 100%)', background: '#fff', border: '1px solid #E7E2D7', borderRadius: 16, padding: 28, textAlign: 'center', color: COLORS.glassNavy, boxShadow: '0 1px 2px rgba(15,23,42,0.04)', position: 'relative' }}>
           <img
             src="/waves-logo.png"
             alt="Waves"
-            style={{
-              height: 64,
-              display: 'block',
-              margin: '0 auto 14px',
-              animation: 'portalPulse 1.4s ease infinite',
-            }}
+            style={{ height: 64, display: 'block', margin: '0 auto 14px', animation: 'portalPulse 1.4s ease infinite' }}
           />
           <div style={{ fontSize: 17, fontWeight: 700, fontFamily: FONTS.heading }}>Loading your portal</div>
           {/* Headline + logo only on a normal (fast) load — but while useAuth

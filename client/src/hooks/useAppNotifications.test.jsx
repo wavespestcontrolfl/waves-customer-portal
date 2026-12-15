@@ -131,4 +131,24 @@ describe('useAppNotifications deduplication & TTL cache', () => {
     await waitFor(() => expect(next?.status?.fresh).toBe(false));
     expect(next?.ready).toBe(false);
   });
+
+  it('forces a fresh permission check when returning from hidden background (OS settings) without doubling on focus', async () => {
+    let latest;
+    render(<Consumer customerId="cust-1" onValue={(v) => { latest = v; }} />);
+    await waitFor(() => expect(latest?.ready).toBe(true));
+    expect(mocks.connectionState).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+    mocks.connectionState.mockResolvedValueOnce('denied');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(latest?.deviceState).toBe('denied'));
+    expect(mocks.connectionState).toHaveBeenCalledTimes(2);
+    expect(mocks.getCustomerPushStatus).toHaveBeenCalledTimes(2);
+  });
 });

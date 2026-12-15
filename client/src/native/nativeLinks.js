@@ -32,7 +32,7 @@ import { reportNativeLink } from '../lib/reportError';
 import { markPageNavigating } from '../lib/staleChunkReload';
 
 const STAFF_OR_API_PATH = /^\/(admin|tech|api)(\/|$)/;
-const SERVER_REDIRECT_PATH = /^\/(l|r|go)(\/|$)/;
+const SERVER_REDIRECT_PATH = /^\/(l|r|go|estimate)(\/|$)/;
 const DOCUMENT_NAV_PARAMS = ['stripe_setup_flow', 'setup_intent', 'payment_intent', 'redirect_status', 'requestEvent'];
 const EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'tel:', 'sms:']);
 const LINK_ROUTES = new Map([['', 'home'], ['l', 'shortlink'], ['estimate', 'estimate']]);
@@ -121,16 +121,18 @@ function dispatchLinkRefresh(target) {
   }));
 }
 
-function requiresDocumentNavigation(target) {
+function requiresDocumentNavigation(target, loc) {
   if (SERVER_REDIRECT_PATH.test(target.pathname)) return true;
-  if (target.searchParams.get('tab') === 'request') return true;
+  if (target.hash && (target.pathname === loc.pathname || /^\/(report\/|$)/.test(target.pathname))) return true;
+  const tab = target.searchParams.get('tab');
+  if (tab === 'request' || tab === 'billing') return true;
   return DOCUMENT_NAV_PARAMS.some((k) => target.searchParams.has(k));
 }
 
 function canUseSpaNavigator(target, loc) {
   return typeof spaNavigator === 'function'
     && loc === window.location
-    && !requiresDocumentNavigation(target);
+    && !requiresDocumentNavigation(target, loc);
 }
 
 export function sameOriginUrl(rawUrl, loc = window.location) {
