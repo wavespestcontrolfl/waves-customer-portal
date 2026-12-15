@@ -66,7 +66,11 @@ function arrivalNeighbors(rows, fit, targetId, excludeIds = []) {
   if (index < 0) return { before: null, after: null };
   const skip = new Set([targetId, ...(excludeIds || [])].filter((id) => id != null).map(String));
   const byId = new Map(rows.map((row) => [String(row.id), row]));
-  const pick = (ids) => { const hit = ids.find((id) => !skip.has(String(id))); return hit != null ? byId.get(String(hit)) || null : null; };
+  const pick = (ids) => {
+    const hit = ids.find((id) => !skip.has(String(id)));
+    const row = hit != null ? byId.get(String(hit)) || null : null;
+    return row?.visit_id ? rows.filter((r) => r?.visit_id === row.visit_id && !skip.has(String(r.id))) : row;
+  };
   return { before: pick(order.slice(0, index).reverse()), after: pick(order.slice(index + 1)) };
 }
 function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
@@ -74,11 +78,8 @@ function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
   if (!targetType || !Array.isArray(context?.rows)) return 0;
   const target = context.target;
   const excludeIds = [target?.id, ...(Array.isArray(target?.memberIds) ? target.memberIds : [])];
-  return serviceFamilyTieBreak(
-    context.rows.filter((row) => row.technician_id === techId),
-    targetType,
-    { ...arrivalNeighbors(context.rows, fit, target?.id, excludeIds), excludeIds },
-  );
+  const techRows = context.rows.filter((row) => row.technician_id === techId);
+  return serviceFamilyTieBreak(techRows, targetType, { ...arrivalNeighbors(techRows, fit, target?.id, excludeIds), excludeIds });
 }
 function gapFamilyTie(dayStops, targetServiceType, before, after, excludeIds = null) {
   if (!targetServiceType) return 0;
@@ -189,20 +190,17 @@ async function optsWithCapacityFamily(db, opts, candidates, requestedServices) {
   const target = firstCtx ? firstCtx.target : null;
   const prospective = isProspectiveContext(firstCtx, opts) || !storedTargetServices(target).length;
   const items = prospective && requestedServices && requestedServices.length
-    && !pendingServiceTypes(opts).length && (!opts.familyScopedToTech || opts.familyAuthorizedServiceId)
+    && !pendingServiceTypes(opts).length && !opts.familyScopedToTech
     ? requestedServices
     : await arrivalUnitItems(db, opts, target, prospective);
   return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, items) };
 }
-
 function capacitySlotFamilyFields({ fit, daysOut, context, techId, capacityFamilyOpts, familyScore }) {
   const tie = isCustomerOpts(capacityFamilyOpts) ? 0 : arrivalSlotFamilyTie(context, techId, fit, capacityFamilyOpts);
   const deduct = isCustomerOpts(capacityFamilyOpts) ? familyScore : tie;
   return { score: fit.detourMinutes + daysOut * 0.5 - deduct, service_family_score: familyScore, [STAFF_FAMILY_TIE]: tie };
 }
-
 const GAP_COLS = ['id', 'visit_id', 'service_type', 'service_id', 'service_key_snapshot'];
-
 async function loadStoredGapUnitRows(db, ids, alone, scopedTechId = null) {
   const unique = [...new Set(Array.from(ids || []).filter((id) => id != null).map(String))];
   if (!unique.length || typeof db !== 'function') return { own: [], siblings: [] };

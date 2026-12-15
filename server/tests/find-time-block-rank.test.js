@@ -734,4 +734,46 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
     });
     expect(rain.week.map((c) => c.date)).toEqual(['2026-12-03', '2026-12-02']);
   });
+
+  test('tech-scoped prospective capacity lookups ignore requestedServices sourced from arbitrary excludeServiceIds', async () => {
+    const { optsWithCapacityFamily, RESOLVED_FAMILY_TARGET } = require('../services/scheduling/family-tie-break');
+    const resolved = await optsWithCapacityFamily(
+      null,
+      { familyScopedToTech: 'tech-1', familyAuthorizedServiceId: 'own-svc', excludeServiceIds: ['other-tech-svc'] },
+      [],
+      [{ service_type: 'Lawn Care' }],
+    );
+    expect(resolved[RESOLVED_FAMILY_TARGET]).toBeNull();
+  });
+
+  test('arrivalSlotFamilyTie treats a mixed-family grouped neighbor identically regardless of member order', () => {
+    const { arrivalSlotFamilyTie, RESOLVED_FAMILY_TARGET } = require('../services/scheduling/family-tie-break');
+    const mkRows = () => [
+      { id: 'm-lawn', visit_id: 'v-mix', technician_id: 't1', service_type: 'Lawn Care', estimated_duration_minutes: 60 },
+      { id: 'm-pest', visit_id: 'v-mix', technician_id: 't1', service_type: 'Pest Control', estimated_duration_minutes: 60 },
+    ];
+    const opts = { [RESOLVED_FAMILY_TARGET]: 'Lawn Care' };
+    const ctx = { target: { id: 'target-1' }, rows: mkRows() };
+    const lawnFirst = arrivalSlotFamilyTie(ctx, 't1', { routeOrder: ['m-lawn', 'm-pest', 'target-1'] }, opts);
+    const pestFirst = arrivalSlotFamilyTie(ctx, 't1', { routeOrder: ['m-pest', 'm-lawn', 'target-1'] }, opts);
+    expect(lawnFirst).toBe(0);
+    expect(pestFirst).toBe(0);
+  });
+
+  test('snapshot-only catalog identity (service_key_snapshot without service_id) resolves on arrival routes', async () => {
+    const { optsWithStoredAddons, RESOLVED_FAMILY_TARGET } = require('../services/scheduling/family-tie-break');
+    const fakeDb = (table) => {
+      const chain = {};
+      ['where', 'whereIn', 'orWhereIn'].forEach((m) => { chain[m] = () => chain; });
+      chain.select = async () => (table === 'services'
+        ? [{ id: 'cat-1', service_key: 'top_dress', category: 'lawn_care', name: 'Top Dress' }]
+        : []);
+      return chain;
+    };
+    const dayRow = { id: 'r1', technician_id: 't1', service_type: 'Top Dress', service_key_snapshot: 'top_dress', estimated_duration_minutes: 60 };
+    const target = { id: 't1', memberServices: [{ service_type: 'Top Dress', service_key_snapshot: 'top_dress' }] };
+    const enriched = await optsWithStoredAddons(fakeDb, { arrivalWindow: { serviceId: 't1' } }, [{ context: { target, rows: [dayRow] } }]);
+    expect(enriched[RESOLVED_FAMILY_TARGET]).toBe('Lawn Care');
+    expect(dayRow.service_family).toBe('lawn');
+  });
 });
