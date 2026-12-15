@@ -446,5 +446,27 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(request.mock.calls.some(([p]) => p.endsWith('/assess'))).toBe(false);
     expect(request.mock.calls.some(([p, o]) => p.endsWith('/confirm') && JSON.parse(o.body).assessmentId === 'la-pre-9')).toBe(true);
   });
+
+  it('derives the closeout arrival recap from persisted visitAssessment when preSprayPhotoBrief is absent', async () => {
+    const request = vi.fn(async () => ({
+      shotListEnabled: true,
+      assessment: { id: 'la-va-9', confirmed_by_tech: false, score_scale: 2, turf_density: 80, weed_suppression: 76, color_health: 82, stress_damage: 74 },
+      visitAssessment: {
+        status: 'complete',
+        model: 'gemini-3.8-flash',
+        fallbackUsed: true,
+        observations: 'Blades show shredded whitish-tan tips.',
+        photoQuality: [{ photo: 1, quality: 'good', issue: '' }],
+        findings: [{ name: 'Dull mower blade fraying', confidence: 'moderate', confirmation_step: 'Verify mower blade edge with homeowner' }],
+        severities: { mechanical_damage: { level: 'moderate', evidence: 'Frayed whitish-tan leaf tips' } },
+      },
+    }));
+    mount({ compact: true, request });
+    const recap = await screen.findByTestId('lawn-prespray-brief-recap');
+    expect(recap.textContent).toContain('gemini-3.8-flash fallback');
+    expect(recap.textContent).toContain('Mower / mechanical stress (moderate)');
+    expect(recap.textContent).toContain('Verify mower blade edge with homeowner');
+    expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981/i);
+  });
 });
 

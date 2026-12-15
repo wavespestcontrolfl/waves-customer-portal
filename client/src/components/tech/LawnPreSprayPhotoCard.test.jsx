@@ -164,4 +164,92 @@ describe('LawnPreSprayPhotoCard', () => {
     const body = JSON.parse(request.mock.calls[0][1].body);
     expect(body.photos[0].zone).toBe('close_up');
   });
+
+  it('derives findings, signals, hand checks, and close-up hints from real visitAssessment responses when preSprayPhotoBrief is absent', async () => {
+    class FixtureFileReader {
+      readAsDataURL() {
+        this.result = 'data:image/jpeg;base64,cGhvdG8=';
+        this.onload({ target: { result: this.result } });
+      }
+    }
+    class FixtureImage {
+      set src(_v) {
+        this.width = 800;
+        this.height = 600;
+        this.onload();
+      }
+    }
+    vi.stubGlobal('FileReader', FixtureFileReader);
+    vi.stubGlobal('Image', FixtureImage);
+
+    const request = vi.fn(async () => ({
+      success: true,
+      aiAvailable: true,
+      assessment: { id: 'la-va-1' },
+      visitAssessment: {
+        status: 'complete',
+        model: 'gemini-4-neon',
+        fallbackUsed: false,
+        observations: 'Wide view shows irregular thinning along the sunny edge.',
+        photoQuality: [{ photo: 1, quality: 'adequate', issue: 'Wide shot only — no close-up' }],
+        findings: [{ name: 'Patch-pattern thinning', confidence: 'low', confirmation_step: 'Tug blades at the patch edge for sheath rot' }],
+        severities: {
+          overwatering_signal: { level: 'yes', evidence: 'Active daytime sprinklers running' },
+          fungal_activity: { level: 'minor', evidence: 'Circular thinning near edge' },
+        },
+      },
+      photoIds: [],
+    }));
+    render(<LawnPreSprayPhotoCard service={LAWN_SVC} request={request} />);
+    fireEvent.click(screen.getByTestId('lawn-prespray-photo-open'));
+    fireEvent.click(screen.getByRole('button', { name: 'Front' }));
+    fireEvent.change(screen.getByLabelText('Add arrival lawn photos'), {
+      target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' })] },
+    });
+    await waitFor(() => expect(screen.getByTestId('lawn-prespray-photo-submit').disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('lawn-prespray-photo-submit'));
+
+    const brief = await screen.findByTestId('lawn-prespray-photo-brief');
+    expect(brief.textContent).toContain('gemini-4-neon');
+    expect(brief.textContent).toContain('Patch-pattern thinning (low)');
+    expect(screen.getByTestId('lawn-prespray-photo-closeup-hint')).toBeTruthy();
+    expect(screen.getByTestId('lawn-prespray-signal-overwatering_signal').textContent).toContain('Active daytime sprinklers running');
+    expect(screen.getByTestId('lawn-prespray-hand-checks').textContent).toContain('Tug blades at the patch edge');
+  });
+
+  it('recognizes a successful legacy /assess response when GATE_LAWN_VISIT_ASSESSMENT is off', async () => {
+    class FixtureFileReader {
+      readAsDataURL() {
+        this.result = 'data:image/jpeg;base64,cGhvdG8=';
+        this.onload({ target: { result: this.result } });
+      }
+    }
+    class FixtureImage {
+      set src(_v) {
+        this.width = 800;
+        this.height = 600;
+        this.onload();
+      }
+    }
+    vi.stubGlobal('FileReader', FixtureFileReader);
+    vi.stubGlobal('Image', FixtureImage);
+
+    const request = vi.fn(async () => ({
+      success: true,
+      assessment: { id: 'la-legacy-1', observations: 'Even green St. Augustine stand with minimal weeds.' },
+      photoIds: [],
+    }));
+    render(<LawnPreSprayPhotoCard service={LAWN_SVC} request={request} />);
+    fireEvent.click(screen.getByTestId('lawn-prespray-photo-open'));
+    fireEvent.click(screen.getByRole('button', { name: 'Front' }));
+    fireEvent.change(screen.getByLabelText('Add arrival lawn photos'), {
+      target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' })] },
+    });
+    await waitFor(() => expect(screen.getByTestId('lawn-prespray-photo-submit').disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('lawn-prespray-photo-submit'));
+
+    const brief = await screen.findByTestId('lawn-prespray-photo-brief');
+    expect(brief.textContent).toContain('Even green St. Augustine stand');
+    expect(screen.queryByTestId('lawn-prespray-photo-unavailable')).toBeNull();
+  });
 });

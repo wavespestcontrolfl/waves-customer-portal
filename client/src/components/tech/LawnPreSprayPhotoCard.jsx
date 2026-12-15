@@ -7,6 +7,7 @@ import {
   readLawnAssessmentPhoto,
   uploadOriginalPhotosInBackground,
 } from '../lawn/LawnAssessmentCompletionBlock';
+import { derivePreSprayPhotoBrief } from '../lawn/derivePreSprayPhotoBrief';
 
 const PHOTO_CAP = 3;
 const SLOTS = [
@@ -52,24 +53,6 @@ function appendPhotoBatch(prev, readList, slot) {
   return next;
 }
 
-function buildFallbackBrief(response, photoCount) {
-  const va = response?.visitAssessment || {};
-  const available = response?.aiAvailable !== false && va.status === 'complete';
-  const rawSummary = va.observations ?? response?.assessment?.observations ?? '';
-  return {
-    assessmentId: response?.assessment?.id ?? null,
-    status: available ? 'complete' : 'unavailable',
-    model: va.model ?? null,
-    fallbackUsed: Boolean(va.fallbackUsed),
-    photoCount,
-    needsCloseup: false,
-    summary: String(rawSummary).trim(),
-    findings: [],
-    signals: [],
-    handChecks: [],
-  };
-}
-
 async function submitPreSprayAssessment({ request, customerId, serviceId, captured }) {
   const response = await request('/admin/lawn-assessment/assess', {
     method: 'POST',
@@ -89,7 +72,7 @@ async function submitPreSprayAssessment({ request, customerId, serviceId, captur
     throw new Error(response?.message || 'Photo check failed. Retake photos and try again.');
   }
   void uploadOriginalPhotosInBackground(response.photoIds, captured);
-  return response.preSprayPhotoBrief || buildFallbackBrief(response, captured.length);
+  return derivePreSprayPhotoBrief(response, { photoCount: captured.length });
 }
 
 async function readPickedPhotos(files, currentCount) {

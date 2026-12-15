@@ -7,6 +7,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import lawnScores from '@lawn-scores';
 import { createVisitReview, visitReviewPayload } from "./LawnVisitReview";
+import { derivePreSprayPhotoBrief } from "./derivePreSprayPhotoBrief";
 import { Button, Input, Select, UiSurface } from "../ui";
 
 // The full form's mobile page tokens (SchedulePage CompletionPanel): buttons are
@@ -466,7 +467,7 @@ function LawnScoreRows({ metrics, scoreSource, techScores, result, confirmed, bu
 }
 
 function PreSprayPhotoBriefRecap({ result }) {
-  const brief = result?.preSprayPhotoBrief;
+  const brief = derivePreSprayPhotoBrief(result, { requireVisitRun: true });
   if (!brief || brief.status !== "complete") return null;
   const signals = Array.isArray(brief.signals) ? brief.signals : [];
   const handChecks = Array.isArray(brief.handChecks) ? brief.handChecks : [];
