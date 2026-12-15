@@ -25774,40 +25774,7 @@ const CallRecordingProcessor = {
       appointmentResult, callQuotePromised, emailReviewHeldThisRun,
     });
 
-    if (!(await stillOwnsClaim())) return abandonToPeer('CSR scoring and finalization');
-    // Step 8: CSR Coach scoring — auto-score every transcribed call.
-    // The inbound <Dial> simul-rings distinct per-person numbers; the staff leg
-    // that pressed 1 is recorded in metadata.forward_acceptance by the
-    // /inbound-forward-accept webhook. Resolve that to a CSR name when mapped,
-    // and fall back to 'Unknown' so analytics aren't silently booked to one name.
-    const csrTranscript = recordedPartOfComposite(transcription) || transcription;
-    if (csrTranscript && csrTranscript.length > 50 && csrTranscript !== TRANSCRIPTION_REJECTED_SENTINEL) {
-      const CSRCoach = require('./csr/csr-coach');
-      const callMeta = typeof call.metadata === 'string'
-        ? (() => { try { return JSON.parse(call.metadata); } catch { return {}; } })()
-        : (call.metadata || {});
-      const answeredByCsr = callMeta?.forward_acceptance?.csr_name || 'Unknown';
-      const csrOutcome = await CSRCoach.scoreCallIfApplicable({
-        direction: isOutboundCall(call) ? 'outbound' : 'inbound',
-        v2Extraction: v2Result?.extraction || null,
-        v2Status: v2Result?.status || null,
-        v2Promoted: CALL_EXTRACTION_V2_DRIVES_ROUTING && CALL_EXTRACTION_V2_ENABLED,
-        maskedCallSid: maskSid(callSid),
-        contactPhone,
-        stillOwnsClaim,
-        csrName: answeredByCsr,
-        customerId: customerId || null,
-        callSource: call.to_phone || 'unknown',
-        transcript: csrTranscript,
-        metadata: {
-          callSid,
-          duration: call.duration_seconds,
-          service: extracted.matched_service || extracted.requested_service,
-          sentiment: extracted.sentiment,
-        },
-      });
-      if (csrOutcome?.abandon) return abandonToPeer('finalization after CSR scoring');
-    }
+    // Step 8: CSR Coach scoring retired 2026-12-15 (owner Core Trim Pack — Waves has no CSR role).
 
     let synopsis = null;
     if (transcription && !extracted.is_spam && !extracted.is_voicemail) {
