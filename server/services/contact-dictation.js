@@ -814,10 +814,14 @@ function selectCallerEmailDictationEntry({ dictation = null, v2CallerEmail = nul
 }
 
 function shouldHoldRejectedSecondaryEmail({ extracted, dictation, v2CallerEmail, secondaryEmails }) {
-  const hadDictatedEmail = Array.isArray(dictation?.emails) && dictation.emails.length > 0;
-  return Boolean(hadDictatedEmail && extracted.email && emailBelongsToSecondaryContact({
-    email: extracted.email, v2CallerEmail, secondaryEmails,
-  }));
+  const existing = cleanValidEmailOrNull(extracted?.email);
+  const rawEntries = Array.isArray(dictation?.emails) ? dictation.emails : [];
+  if (!existing || !rawEntries.length) return false;
+  if (emailBelongsToSecondaryContact({ email: existing, v2CallerEmail, secondaryEmails })) return true;
+  const secList = normalizeEmailList(secondaryEmails);
+  if (distinctCallerEmail(v2CallerEmail, secList)) return false;
+  return rawEntries.some((e) => (Array.isArray(e?.candidates) ? e.candidates : [])
+    .some((c) => sameEmailOrGmail(existing, cleanValidEmailOrNull(c?.value))));
 }
 
 function applyEmailDictationPolicy({ extracted = {}, dictation = null, v2CallerEmail = null, secondaryEmails = [] } = {}) {

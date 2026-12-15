@@ -269,6 +269,16 @@ describe('applyEmailDictationPolicy', () => {
       secondaryEmails: ['ellena.reed@acme.biz'],
     });
     expect(held).toEqual({ adopt: null, hold: true, payload: null });
+
+    // Even when >2 edits away from secondary, if V1 copied the rejected lone dictation candidate
+    // with no distinct V2 caller email, hold it for quarantine.
+    const heldWide = applyEmailDictationPolicy({
+      extracted: { email: 'alt.spelling@other.io' },
+      dictation: dictationWith([{ value: 'alt.spelling@other.io', confidence: 0.9, basis: [], risks: [] }]),
+      v2CallerEmail: null,
+      secondaryEmails: ['ellena.reed@acme.biz'],
+    });
+    expect(heldWide).toEqual({ adopt: null, hold: true, payload: null });
   });
 });
 

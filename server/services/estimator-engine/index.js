@@ -2457,15 +2457,17 @@ async function maybeDraftEstimateForCall({
     if (err.quarantineFailed) throw err;
     result.lane = LANES.RED;
     result.reasons = [`engine error: ${err.message}`];
-    if (!dryRun && context?.call && quotePromised) {
-      await notify({
-        call: context.call,
-        context,
-        lane: LANES.RED,
-        quotePromised,
-        title: CALL_ORIGIN.strings.redTitle,
-        body: CALL_ORIGIN.strings.errorBody,
-      });
+    if (!dryRun && quotePromised) {
+      if (context?.call) {
+        await notify({
+          call: context.call,
+          context,
+          lane: LANES.RED,
+          quotePromised,
+          title: CALL_ORIGIN.strings.redTitle,
+          body: CALL_ORIGIN.strings.errorBody,
+        });
+      }
       await parkStreetClarifyFallbackOnEstimatorFailure({
         db, dryRun, quotePromised, origin: CALL_ORIGIN, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration,
       });
@@ -3395,13 +3397,17 @@ async function runDraftPipeline({
                 || !intent.skip_category);
             if (missing.length && context.phone && !unclarifiableSkip) {
               const { parkClarifyAsk } = require('../estimate-clarify-asks');
+              const delegatedCallStreet = Boolean(deferredStreetClarifyPhone && origin.channel === 'call' && missing.includes('street_address'));
               await parkClarifyAsk({
                 missing,
-                phone: context.phone,
+                phone: delegatedCallStreet ? deferredStreetClarifyPhone : context.phone,
                 firstName: context.lead?.first_name || context.customer?.first_name || null,
                 customerId: (!context.customerPhoneAmbiguous && context.customer?.id) || null,
                 leadId: (context.leadIsForThisCall && context.lead?.id) || null,
-                source: origin.channel === 'sms_thread' ? 'estimator_engine_sms_red' : 'estimator_engine_red',
+                ...(origin.channel === 'call' && context.call?.id ? { callLogId: context.call.id } : {}),
+                source: origin.channel === 'sms_thread'
+                  ? 'estimator_engine_sms_red'
+                  : (delegatedCallStreet ? 'call_estimator_red' : 'estimator_engine_red'),
                 // They texted or called Waves from this number themselves.
                 channelProvenance: origin.channel === 'sms_thread' ? 'sms' : 'voice',
               });

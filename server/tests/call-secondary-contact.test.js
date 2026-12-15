@@ -1136,10 +1136,14 @@ describe('call-recording-processor secondary-email and street-clarify guards', (
       const c = {
         where: () => c,
         whereNull: () => c,
+        whereNotNull: () => c,
         whereNotIn: () => c,
         whereRaw: () => c,
+        orWhereRaw: () => c,
         orWhere: () => c,
         orderBy: () => c,
+        limit: () => c,
+        select: async () => (row ? [row] : []),
         first: async () => row,
       };
       return c;

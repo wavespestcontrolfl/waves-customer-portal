@@ -642,7 +642,8 @@ async function unitOnFileAtBuilding(trx, flags) {
 // later reply would overwrite the wrong CRM record. Guarded on status so
 // a claim landing before the lock wins.
 function streetAskFlags(askable, callLogId) {
-  return askable.includes('street_address') && callLogId ? { street_call_log_id: String(callLogId) } : {};
+  if (!askable.includes('street_address')) return {};
+  return { street_call_log_id: callLogId ? String(callLogId) : null };
 }
 
 async function mergePendingClarify(trx, existing, { askable, firstName, linkage }) {

@@ -50,18 +50,31 @@ async function hasExistingCrmStreetAddress(db, { leadId, customerId, callSid, ma
     return true;
   }
   const leadEstimateId = lead ? lead.estimate_id : null;
-  const est = await db('estimates')
+  if (leadEstimateId) {
+    const direct = await db('estimates')
+      .where({ id: leadEstimateId })
+      .whereNull('archived_at')
+      .whereNotIn('status', ['declined', 'expired', 'cancelled'])
+      .first('address')
+      .catch(() => null);
+    if (hasStreetHouseNumber(direct && direct.address)) {
+      logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on linked estimate`);
+      return true;
+    }
+  }
+  const rows = await db('estimates')
     .whereNull('archived_at')
     .whereNotIn('status', ['declined', 'expired', 'cancelled'])
+    .whereNotNull('address')
     .where(function matchLeadOrCustomer() {
-      if (leadEstimateId) this.orWhere({ id: leadEstimateId });
       if (leadId) this.orWhereRaw("estimate_data->>'lead_id' = ?", [String(leadId)]);
       if (customerId) this.orWhere({ customer_id: customerId });
     })
     .orderBy('created_at', 'desc')
-    .first('address')
-    .catch(() => null);
-  if (hasStreetHouseNumber(est && est.address)) {
+    .limit(5)
+    .select('address')
+    .catch(() => []);
+  if (Array.isArray(rows) && rows.some((r) => hasStreetHouseNumber(r && r.address))) {
     logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on estimate`);
     return true;
   }
