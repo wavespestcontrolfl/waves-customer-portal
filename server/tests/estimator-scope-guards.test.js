@@ -89,6 +89,7 @@ jest.mock('../services/estimator-engine/source-arbitration', () => ({
 }));
 
 const mockClassifyLane = jest.fn();
+const mockCreateDraftEstimate = jest.fn();
 jest.mock('../services/estimator-engine/draft-builder', () => ({
   LANES: { GREEN: 'green', YELLOW: 'yellow', RED: 'red' },
   buildEngineInput: () => ({}),
@@ -96,7 +97,7 @@ jest.mock('../services/estimator-engine/draft-builder', () => ({
   compsBand: async () => null,
   calibrationWarnings: async () => [],
   classifyLane: (...args) => mockClassifyLane(...args),
-  createDraftEstimate: jest.fn(),
+  createDraftEstimate: (...args) => mockCreateDraftEstimate(...args),
 }));
 
 jest.mock('../services/estimator-engine/commercial-proposal', () => ({
@@ -110,8 +111,11 @@ jest.mock('../services/notification-service', () => ({
 }));
 
 const mockParkClarify = jest.fn();
+const mockRecordClarifyAnswer = jest.fn();
 jest.mock('../services/estimate-clarify-asks', () => ({
   parkClarifyAsk: (...args) => mockParkClarify(...args),
+  recordClarifyAnswer: (...args) => mockRecordClarifyAnswer(...args),
+  hasStreetHouseNumber: jest.requireActual('../services/estimate-clarify-asks').hasStreetHouseNumber,
 }));
 
 const {
@@ -1812,5 +1816,117 @@ describe('call red-lane copy: composer skip_category not_a_quote (quote promised
     expect(validateIntent({ ...base, skip_category: 'not_a_quote' }).valid).toBe(true);
     expect(validateIntent({ ...base, skip_kind: 'not_a_quote_request' }).valid).toBe(false);
     expect(jest.requireActual('../services/estimator-engine/intent-composer')._private.SYSTEM_PROMPT).not.toContain('skip_kind');
+  });
+});
+
+describe('post-draft street_address clarify retirement', () => {
+  const { runDraftPipeline, _private: enginePrivate } = require('../services/estimator-engine');
+
+  const draftIntent = (address = '1420 118th Terrace E, Parrish, FL 34219') => ({
+    decision: 'draft',
+    skip_reason: null,
+    skip_category: null,
+    customer_name: 'Pat Sample',
+    customer_phone: '+19415550142',
+    customer_email: null,
+    address,
+    category: 'RESIDENTIAL',
+    is_commercial: false,
+    services: { pest: { frequency: 'quarterly' } },
+    evidence: [{ decision: 'pest', quote: 'need pest control', speaker: 'caller' }],
+    constraint_flags: [],
+    uncertainties: [],
+    confidence: 'high',
+  });
+
+  beforeEach(() => {
+    mockClassifyLane.mockReturnValue({ lane: 'yellow', reasons: ['review'], causes: [] });
+    mockCreateDraftEstimate.mockResolvedValue({ blocked: false, estimate: { id: 'est-1' } });
+    mockRecordClarifyAnswer.mockResolvedValue({ recorded: true, items: ['street_address'] });
+  });
+
+  test('retires a pending street_address clarify ask when a new-prospect draft succeeds with a real house number', async () => {
+    mockComposeIntent.mockResolvedValue({ intent: draftIntent(), model: 'test-model' });
+    const result = await runDraftPipeline({
+      context: {
+        call: { twilio_call_sid: 'CA-synthetic-2' },
+        phone: '+19415550142',
+        lead: null,
+        leadIsForThisCall: false,
+        customer: null,
+        customerPhoneAmbiguous: false,
+        extraction: {},
+        transcript: 'synthetic transcript',
+      },
+      origin: enginePrivate.CALL_ORIGIN,
+      result: { lane: null, created: false },
+      quotePromised: true,
+    });
+    expect(result.created).toBe(true);
+    expect(mockRecordClarifyAnswer).toHaveBeenCalledTimes(1);
+    expect(mockRecordClarifyAnswer).toHaveBeenCalledWith({ phone: '+19415550142', items: ['street_address'] });
+  });
+
+  test('does not retire a street_address clarify ask when merely inheriting an existing customer saved address', async () => {
+    mockComposeIntent.mockResolvedValue({ intent: draftIntent('900 Oak Ave, Bradenton, FL 34205'), model: 'test-model' });
+    const result = await runDraftPipeline({
+      context: {
+        call: { twilio_call_sid: 'CA-synthetic-3' },
+        phone: '+19415550142',
+        lead: null,
+        leadIsForThisCall: false,
+        customer: { id: 'cust-1', address_line1: '900 Oak Ave', city: 'Bradenton', state: 'FL', zip: '34205' },
+        customerPhoneAmbiguous: false,
+        extraction: {},
+        transcript: 'synthetic transcript',
+      },
+      origin: enginePrivate.CALL_ORIGIN,
+      result: { lane: null, created: false },
+      quotePromised: true,
+    });
+    expect(result.created).toBe(true);
+    expect(mockRecordClarifyAnswer).not.toHaveBeenCalled();
+  });
+
+  test('retires a street_address clarify ask when an existing customer regathers a new address', async () => {
+    mockComposeIntent.mockResolvedValue({ intent: draftIntent('1420 118th Terrace E, Parrish, FL 34219'), model: 'test-model' });
+    const result = await runDraftPipeline({
+      context: {
+        call: { twilio_call_sid: 'CA-synthetic-4' },
+        phone: '+19415550142',
+        lead: null,
+        leadIsForThisCall: false,
+        customer: { id: 'cust-1', address_line1: '900 Oak Ave', city: 'Bradenton', state: 'FL', zip: '34205' },
+        customerPhoneAmbiguous: false,
+        extraction: {},
+        transcript: 'synthetic transcript',
+      },
+      origin: enginePrivate.CALL_ORIGIN,
+      result: { lane: null, created: false },
+      quotePromised: true,
+    });
+    expect(result.created).toBe(true);
+    expect(mockRecordClarifyAnswer).toHaveBeenCalledWith({ phone: '+19415550142', items: ['street_address'] });
+  });
+
+  test('dryRun never retires clarify asks', async () => {
+    mockComposeIntent.mockResolvedValue({ intent: draftIntent(), model: 'test-model' });
+    await runDraftPipeline({
+      context: {
+        call: { twilio_call_sid: 'CA-synthetic-5' },
+        phone: '+19415550142',
+        lead: null,
+        leadIsForThisCall: false,
+        customer: null,
+        customerPhoneAmbiguous: false,
+        extraction: {},
+        transcript: 'synthetic transcript',
+      },
+      origin: enginePrivate.CALL_ORIGIN,
+      result: { lane: null, created: false },
+      quotePromised: true,
+      dryRun: true,
+    });
+    expect(mockRecordClarifyAnswer).not.toHaveBeenCalled();
   });
 });

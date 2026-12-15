@@ -37,6 +37,7 @@
 const logger = require('./logger');
 const { properCase } = require('../utils/name-case');
 const { cleanValidEmailOrNull, looksGarbledTranscriptEmail } = require('../utils/intake-normalize');
+const { gmailCanonicalMailbox } = require('../utils/email-equivalence');
 
 const ENABLED = () => process.env.CONTACT_DICTATION_ENABLED !== 'false';
 // Literal default (NOT chained to GEMINI_EXTRACTION_MODEL): the extraction
@@ -714,8 +715,104 @@ function nameSpellingCardText({ spelled_value: spelled, saved_value: saved }) {
  *   payload — attached to the email triage item so the reviewer sees the
  *     candidates and the exact question to ask.
  */
-function applyEmailDictationPolicy({ extracted = {}, dictation = null } = {}) {
-  const entry = dictation?.emails?.[0];
+const SECONDARY_EMAIL_MAX_EDIT_DISTANCE = 2;
+
+/**
+ * Bounded Levenshtein distance over two lowercase strings. Returns maxDist + 1
+ * as soon as the strings cannot be within maxDist edits.
+ */
+function boundedEditDistance(a, b, maxDist = SECONDARY_EMAIL_MAX_EDIT_DISTANCE) {
+  if (a === b) return 0;
+  if (!a || !b || Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const curr = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr.push(val);
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    prev = curr;
+  }
+  return prev[b.length];
+}
+
+function normalizeEmailList(values) {
+  const seen = new Set();
+  for (const raw of Array.isArray(values) ? values : []) {
+    const clean = cleanValidEmailOrNull(raw);
+    if (clean) seen.add(clean);
+  }
+  return [...seen];
+}
+
+function sameEmailOrGmail(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ga = gmailCanonicalMailbox(a);
+  return Boolean(ga && ga === gmailCanonicalMailbox(b));
+}
+
+/**
+ * Deterministic check: does `email` belong to a secondary contact rather than
+ * the caller? Covers exact/Gmail-dot matches plus small whole-address spelling
+ * slips (local or domain typos, <= 2 edits) while protecting distinct caller
+ * addresses when V2 extracted both (e.g. bsmith@ vs rsmith@ at the same firm).
+ */
+function emailBelongsToSecondaryContact({ email, v2CallerEmail = null, secondaryEmails = [] } = {}) {
+  const cand = cleanValidEmailOrNull(email);
+  const secList = normalizeEmailList(secondaryEmails);
+  if (!cand || !secList.length) return false;
+  const v2Caller = cleanValidEmailOrNull(v2CallerEmail);
+  if (v2Caller && sameEmailOrGmail(cand, v2Caller)) return false;
+
+  let minSecDist = SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1;
+  for (const sec of secList) {
+    if (sameEmailOrGmail(cand, sec)) return true;
+    const dist = boundedEditDistance(cand, sec, SECONDARY_EMAIL_MAX_EDIT_DISTANCE);
+    if (dist < minSecDist) minSecDist = dist;
+  }
+  if (minSecDist > SECONDARY_EMAIL_MAX_EDIT_DISTANCE) return false;
+  if (v2Caller) {
+    const callerDist = boundedEditDistance(cand, v2Caller, SECONDARY_EMAIL_MAX_EDIT_DISTANCE + 1);
+    return minSecDist < callerDist;
+  }
+  const local = cand.split('@')[0] || '';
+  return local.length >= 4;
+}
+
+/**
+ * Pick the dictation email entry that belongs to the CALLER, skipping entries
+ * that belong to a secondary contact. When V2 heard no caller email, heard at
+ * least one secondary email, and dictation saw no more emails than secondaries,
+ * no dictated email may be attributed to the caller at any edit distance.
+ */
+function selectCallerEmailDictationEntry({ dictation = null, v2CallerEmail = null, secondaryEmails = [] } = {}) {
+  const entries = (Array.isArray(dictation?.emails) ? dictation.emails : [])
+    .filter((e) => e && ((Array.isArray(e.candidates) && e.candidates.length > 0) || e.raw_spoken));
+  if (!entries.length) return null;
+  const secList = normalizeEmailList(secondaryEmails);
+  if (!secList.length) return entries[0];
+  const v2Caller = cleanValidEmailOrNull(v2CallerEmail);
+  if (!v2Caller && entries.length <= secList.length) return null;
+
+  for (const entry of entries) {
+    const candidates = Array.isArray(entry.candidates) ? entry.candidates : [];
+    const belongsToSecondary = candidates.some((c) => emailBelongsToSecondaryContact({
+      email: c?.value,
+      v2CallerEmail: v2Caller,
+      secondaryEmails: secList,
+    }));
+    if (!belongsToSecondary) return entry;
+  }
+  return null;
+}
+
+function applyEmailDictationPolicy({ extracted = {}, dictation = null, v2CallerEmail = null, secondaryEmails = [] } = {}) {
+  const entry = selectCallerEmailDictationEntry({ dictation, v2CallerEmail, secondaryEmails });
   if (!entry || (!entry.candidates.length && !entry.raw_spoken)) return { adopt: null, hold: false, payload: null };
 
   const payload = {
@@ -743,6 +840,9 @@ module.exports = {
   spellingCollapseSignals,
   decodeDictatedContacts,
   applyEmailDictationPolicy,
+  boundedEditDistance,
+  emailBelongsToSecondaryContact,
+  selectCallerEmailDictationEntry,
   nameSpellingDifferences,
   nameSpellingCardDecision,
   spouseCallerIsNotAccountHolder,

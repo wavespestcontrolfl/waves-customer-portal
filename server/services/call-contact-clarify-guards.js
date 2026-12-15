@@ -1,0 +1,116 @@
+/**
+ * Deterministic contact-dictation secondary-email and street-clarify guards
+ * for call-recording-processor.js. Extracted so the 28k-line processor stays
+ * below the god-file growth cap while keeping both guards directly unit-testable.
+ */
+const logger = require('./logger');
+const { applyEmailDictationPolicy, selectCallerEmailDictationEntry } = require('./contact-dictation');
+const { shouldSuppressDraftForAgreedPrice } = require('../utils/call-agreed-price');
+const { hasStreetHouseNumber } = require('./estimate-clarify-asks');
+
+function resolveDictationSecondaryGuard({
+  extracted,
+  v2Result,
+  call,
+  contactDictation,
+  callSid,
+  resolveCallSecondaryContacts,
+  withoutAnsweringStaffName,
+  maskSid,
+}) {
+  const v2Canonical = v2Result?.status === 'valid' ? v2Result.extraction : null;
+  const v2CallerEmail = v2Canonical?.caller?.email || null;
+  const secondaryEmails = withoutAnsweringStaffName(
+    resolveCallSecondaryContacts(extracted, v2Canonical),
+    call,
+  ).map((c) => c.email).filter(Boolean);
+  const callerEntry = selectCallerEmailDictationEntry({
+    dictation: contactDictation,
+    v2CallerEmail,
+    secondaryEmails,
+  });
+  if (!callerEntry && contactDictation.emails?.length && secondaryEmails.length) {
+    logger.info(`[call-proc-dictation] Skipped dictated email — belongs to secondary contact (${maskSid(callSid)})`);
+  }
+  const emailDecision = applyEmailDictationPolicy({
+    extracted,
+    dictation: contactDictation,
+    v2CallerEmail,
+    secondaryEmails,
+  });
+  return { v2CallerEmail, secondaryEmails, callerEntry, emailDecision };
+}
+
+async function resolveStreetClarifyOwed({
+  db,
+  clarifyUnitOwed,
+  hasStreet,
+  customerId,
+  createdCustomerFromCall,
+  leadId,
+  callSid,
+  callQuotePromised,
+  callQuoteRequested,
+  callAgreedPrice,
+  extracted,
+  v2CanonicalExtraction,
+  voicemailLeadPath,
+  v2DoNotContact,
+  estimatorEngineOn,
+  voicemailAddressDraftOn,
+  shouldTriggerEstimatorForCall,
+  maskSid,
+}) {
+  if (clarifyUnitOwed || hasStreet || (customerId && createdCustomerFromCall !== true)) return false;
+  const estimatorOwnsStreetAsk = callQuotePromised === true && shouldTriggerEstimatorForCall({
+    estimatorOn: estimatorEngineOn(),
+    voicemailAddressDraftOn: voicemailAddressDraftOn(),
+    extracted,
+    v2Extraction: v2CanonicalExtraction,
+    callQuotePromised,
+    callQuoteRequested,
+    agreedPriceSuppressesDraft: shouldSuppressDraftForAgreedPrice({
+      agreedPrice: callAgreedPrice,
+      quotePromised: callQuotePromised,
+      extracted,
+      v2Extraction: v2CanonicalExtraction,
+    }),
+    voicemailLeadPath,
+    doNotContact: v2DoNotContact,
+  });
+  if (estimatorOwnsStreetAsk) {
+    logger.info(`[call-proc] clarify street ask deferred to estimator engine for ${maskSid(callSid)}`);
+    return false;
+  }
+  if (!leadId && !customerId) return true;
+  const existingLeadRow = leadId
+    ? await db('leads').where({ id: leadId }).whereNull('deleted_at').first('address').catch(() => null)
+    : null;
+  if (hasStreetHouseNumber(existingLeadRow?.address)) {
+    logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on lead`);
+    return false;
+  }
+  const existingEstRow = await db('estimates')
+    .whereNull('archived_at')
+    .whereNotIn('status', ['declined', 'expired', 'cancelled'])
+    .where(function matchLeadOrCustomer() {
+      if (leadId) this.whereRaw("estimate_data->>'lead_id' = ?", [String(leadId)]);
+      if (customerId) {
+        if (leadId) this.orWhere({ customer_id: customerId });
+        else this.where({ customer_id: customerId });
+      }
+    })
+    .orderBy('created_at', 'desc')
+    .first('address')
+    .catch(() => null);
+  if (hasStreetHouseNumber(existingEstRow?.address)) {
+    logger.info(`[call-proc] clarify street ask skipped for ${maskSid(callSid)}: address already on estimate`);
+    return false;
+  }
+  return true;
+}
+
+module.exports = {
+  resolveDictationSecondaryGuard,
+  resolveStreetClarifyOwed,
+};

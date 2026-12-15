@@ -1052,12 +1052,29 @@ function extractBedroomReply(body, { bareNumberOk = false } = {}) {
   return null;
 }
 
-const CLARIFY_STREET_SUFFIX_RE = /\b(st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|ter|terrace|cir|circle|pkwy|parkway|trl|trail|hwy|highway|loop)\b/i;
+const CLARIFY_STREET_SUFFIX_RE = /\b(?:st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|ct|court|pl|place|ter|terrace|cir|circle|pkwy|parkway|trl|trail|hwy|highway|loop|sr\s*\d+|cr\s*\d+|us\s*\d+|state\s+(?:rd|road)\s*\d+|county\s+(?:rd|road)\s*\d+)\b/i;
+const STREET_HOUSE_NUMBER_START_RE = /^\s*\d{1,6}(?:-[A-Za-z0-9]+)?\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/i;
+const ZIP_ONLY_PREFIX_RE = /^\s*\d{5}(?:-\d{4})?\s+(?:fl|florida)\b/i;
+const STREET_HOUSE_NUMBER_FIND_RE = /\d{1,6}\s+(?:[A-Za-z]|\d+(?:st|nd|rd|th)?\s+[A-Za-z])/gi;
+
+/**
+ * True only when `address` starts with a real house number + street name
+ * (including numbered streets like "1420 118th Terrace E" or "4810 92nd Cir E"),
+ * rejecting ZIP-only strings like "Parrish FL 34219" or "34219 FL".
+ */
+function hasStreetHouseNumber(address) {
+  const text = String(address || '').trim();
+  if (text.length < 5) return false;
+  if (ZIP_ONLY_PREFIX_RE.test(text)) return false;
+  return STREET_HOUSE_NUMBER_START_RE.test(text);
+}
+
 function extractAddressReply(body) {
   const text = String(body || '').trim();
   if (!text) return null;
-  // Whole-body address reply ("123 Main St, Sarasota 34239").
-  if (/^\s*\d{1,6}\s+[A-Za-z]/.test(text) && text.length <= 160) {
+  // Whole-body address reply ("123 Main St, Sarasota 34239" or numbered
+  // Florida streets like "1420 118th Terrace E Parrish FL 34219").
+  if (STREET_HOUSE_NUMBER_START_RE.test(text) && !ZIP_ONLY_PREFIX_RE.test(text) && text.length <= 160) {
     const clause = text.split(/[.;!?\n]/)[0];
     const cut = clause.split(/\s+(?:for|about|regarding|because|since|need|want|please|thanks)\b/i)[0].trim();
     // Suffix required even on whole-body replies — "2 dogs and pest
@@ -1066,12 +1083,12 @@ function extractAddressReply(body) {
   }
   // Embedded ("it's 123 Main St, Sarasota") — suffix required, latest wins.
   let best = null;
-  for (const match of text.matchAll(/\d{1,6}\s+[A-Za-z]/g)) {
+  for (const match of text.matchAll(STREET_HOUSE_NUMBER_FIND_RE)) {
     // Clause boundary first, then service-introducing prose ("123 Main St
     // for pest control") — connector words end the address.
     const clause = text.slice(match.index).split(/[.;!?\n]/)[0];
     const candidate = clause.split(/\s+(?:for|about|regarding|because|since|need|want|please|thanks)\b/i)[0].trim();
-    if (candidate.length >= 6 && candidate.length <= 160 && CLARIFY_STREET_SUFFIX_RE.test(candidate)) {
+    if (candidate.length >= 6 && candidate.length <= 160 && !ZIP_ONLY_PREFIX_RE.test(candidate) && CLARIFY_STREET_SUFFIX_RE.test(candidate)) {
       best = candidate;
     }
   }
@@ -1674,6 +1691,14 @@ async function handleClarifyReply({ phone, body, triggerSmsLogId }) {
  * customer answered. Records nothing new on leads/customers and never
  * resumes anything; fail-soft.
  */
+function parseDraftFlags(raw) {
+  try {
+    return typeof raw === 'string' ? JSON.parse(raw) : (raw || {});
+  } catch {
+    return {};
+  }
+}
+
 async function recordClarifyAnswer({ phone, items = [] }) {
   try {
     if (!clarifyAsksEnabled() || !items.length) return { recorded: false };
@@ -1686,7 +1711,7 @@ async function recordClarifyAnswer({ phone, items = [] }) {
     // every other flags writer. PENDING asks resolve too: a customer who
     // volunteers the answer before the owner approves must not later be
     // texted the question they already answered.
-    return await withClarifyLock(digits, async (trx) => {
+    const result = await withClarifyLock(digits, async (trx) => {
       const awaiting = await trx('message_drafts')
         .where({ intent: 'estimate_clarify', source_ref: `clarify:${digits}` })
         .whereRaw("(flags->>'answered_at') is null")
@@ -1707,10 +1732,7 @@ async function recordClarifyAnswer({ phone, items = [] }) {
         .orderByRaw('(sent_at is not null) asc, sent_at desc')
         .first();
       if (!awaiting) return { recorded: false };
-      let flags = {};
-      try {
-        flags = typeof awaiting.flags === 'string' ? JSON.parse(awaiting.flags) : (awaiting.flags || {});
-      } catch { flags = {}; }
+      const flags = parseDraftFlags(awaiting.flags);
       const missing = Array.isArray(flags.missing) ? flags.missing : [];
       const recorded = missing.filter((item) => items.includes(item));
       if (!recorded.length) return { recorded: false };
@@ -1725,6 +1747,7 @@ async function recordClarifyAnswer({ phone, items = [] }) {
       // Same copy_stale contract as handleClarifyReply: a stamp-only write
       // on a claimed-unsent row leaves the copy behind the missing set.
       const stampOnlyFlags = JSON.stringify({ ...answeredFlagsObj, copy_stale: true });
+      let retiredDraftId = null;
       if (!awaiting.sent_at && awaiting.status === 'pending') {
         // Answered before approval: rewrite the pending copy down to the
         // remainder, or retire it outright when nothing remains. Guarded on
@@ -1739,15 +1762,29 @@ async function recordClarifyAnswer({ phone, items = [] }) {
           // back to stamp-only so the answer reaches the claimed row and
           // the dispatch decision (under this same lock) honors it.
           await trx('message_drafts').where({ id: awaiting.id }).update({ flags: stampOnlyFlags });
+        } else {
+          retiredDraftId = remaining.length ? null : awaiting.id;
         }
-      } else if (!awaiting.sent_at) {
-        // Claimed-unsent: copy untouched by design, so mark it stale.
-        await trx('message_drafts').where({ id: awaiting.id }).update({ flags: stampOnlyFlags });
       } else {
-        await trx('message_drafts').where({ id: awaiting.id }).update({ flags: answeredFlags });
+        // Claimed-unsent keeps copy untouched (mark stale); already-sent stamps answered.
+        await trx('message_drafts').where({ id: awaiting.id }).update({ flags: awaiting.sent_at ? answeredFlags : stampOnlyFlags });
       }
-      return { recorded: true, items: recorded };
+      return { recorded: true, items: recorded, retiredDraftId };
     });
+    const { retiredDraftId, ...out } = result;
+    if (retiredDraftId) {
+      try {
+        await require('./admin-alert-episodes').closeAdminAlertKeys(
+          db,
+          [`estimate-clarify:${retiredDraftId}`],
+          'clarify_answered',
+          { resolution: 'Cleared: missing details arrived before send' },
+        );
+      } catch (closeErr) {
+        logger.warn(`[estimate-clarify] bell close failed (non-blocking): ${closeErr.message}`);
+      }
+    }
+    return out;
   } catch (err) {
     logger.warn(`[estimate-clarify] answer bookkeeping failed: ${err.message}`);
     return { recorded: false };
@@ -2127,10 +2164,11 @@ module.exports = {
   parkClarifyAsk,
   handleClarifyReply,
   hasAwaitingClarifyAsk,
+  hasStreetHouseNumber,
   recordClarifyAnswer,
   claimClarifyDispatch,
   clarifyPreDispatchCheck,
   reopenClarifyAfterFailedSend,
   repricePendingActive,
-  _private: { composeClarifyBody, extractAddressReply, extractBedroomReply, extractUnitReply, applyUnitWriteback, unitOnFileAtBuilding, ASKABLE_MISSING, RECENT_SENT_WINDOW_MS },
+  _private: { composeClarifyBody, extractAddressReply, extractBedroomReply, extractUnitReply, hasStreetHouseNumber, applyUnitWriteback, unitOnFileAtBuilding, ASKABLE_MISSING, RECENT_SENT_WINDOW_MS },
 };

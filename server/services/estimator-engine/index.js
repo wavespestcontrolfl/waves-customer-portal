@@ -2492,6 +2492,23 @@ async function maybeDraftEstimateForCall({
  * origin's strings are byte-identical to the pre-refactor call pipeline.
  * Non-throwing: same red-lane degradation contract as the entries above it.
  */
+async function retirePendingStreetClarifyAfterDraft({ dryRun, context, addressRegathered, intentAddress }) {
+  // Retire a pending street_address clarify draft (and close its bell) once a
+  // real house-number address from this conversation produced a draft estimate.
+  // Skip when merely inheriting an existing customer's saved address_line1 so
+  // a second-property ask is never retired prematurely.
+  if (dryRun || !context?.phone) return;
+  if (context.customer?.address_line1 && !addressRegathered) return;
+  try {
+    const { hasStreetHouseNumber, recordClarifyAnswer } = require('../estimate-clarify-asks');
+    if (hasStreetHouseNumber(intentAddress)) {
+      await recordClarifyAnswer({ phone: context.phone, items: ['street_address'] });
+    }
+  } catch (retireErr) {
+    logger.warn(`[estimator-engine] clarify street retire failed (non-blocking): ${retireErr.message}`);
+  }
+}
+
 async function runDraftPipeline({ context, origin, result, dryRun = false, refreshLookup = false, quotePromised = true }) {
   const S = origin.strings;
   const threadKey = origin.threadKey || null;
@@ -3479,6 +3496,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
 
     result.created = true;
     result.estimateId = draft.estimate.id;
+    await retirePendingStreetClarifyAfterDraft({ dryRun, context, addressRegathered, intentAddress: intent.address });
     // One-question bedroom ask (ruling: the clarify mechanic asks for the
     // unit size the call didn't state). The draft already landed yellow
     // with the gap named; the clarify service parks the SMS for owner
