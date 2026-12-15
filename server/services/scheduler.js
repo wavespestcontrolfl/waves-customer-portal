@@ -3629,7 +3629,7 @@ function initScheduledJobs() {
         await settleUnsentDraftQuotesAlarm();
         await require('./untouched-leads-morning-bell').runUntouchedLeadsMorningBellIfDue();
       });
-    } catch (err) { logger.error(`[lead-speed-sla] tick failed: ${err.message}`); }
+    } catch (err) { logger.error(`[lead-speed-sla] tick failed (${err?.code || err?.name || 'error'})`); }
   }, { timezone: 'America/New_York' });
 
   // 5:30 PM ET daily end-of-shift internal bell for recent unsent draft quotes.

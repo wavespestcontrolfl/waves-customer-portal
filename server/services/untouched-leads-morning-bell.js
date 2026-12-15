@@ -32,6 +32,7 @@ const CANDIDATE_STATUSES = OPEN_LEAD_STATUSES;
 const EXCLUDED_CALL_DISPOSITIONS = new Set([
   'spam_discarded', 'spam', 'wrong_number_closed', 'no_action_needed', 'booked', 'new_lead_booked',
 ]);
+const SHARED_IDENTITY_SKIPS = new Set(['shared_phone', 'shared_email', 'multiple_open_leads_for_customer']);
 const CHANNEL_LABELS = Object.freeze({
   website_quote: 'website quote', form: 'web form', call: 'call', voicemail: 'voicemail', email: 'email', sms: 'text',
 });
@@ -133,7 +134,7 @@ async function loadCustomerBookingsAndQuotes(conn, leads) {
       : [],
     estimateIds.length
       ? handedOffWithin(conn('estimates').whereIn('estimates.id', estimateIds), earliest)
-        .select(HANDOFF_COLS(conn))
+        .select(...HANDOFF_COLS(conn), conn.raw(`${ESTIMATE_OWNER_SQL} as owner_customer_id`))
       : [],
     customerIds.length
       ? whereEstimateOwnedByAny(
@@ -142,11 +143,38 @@ async function loadCustomerBookingsAndQuotes(conn, leads) {
       ).select(...HANDOFF_COLS(conn), conn.raw(`${ESTIMATE_OWNER_SQL} as owner_customer_id`))
       : [],
   ]);
+  const directQuoteById = new Map();
+  for (const q of directQuotes || []) {
+    const ms = handoffMs(q);
+    if (!q?.id || ms <= 0) continue;
+    const prev = directQuoteById.get(String(q.id));
+    if (!prev || ms > prev.ms) {
+      directQuoteById.set(String(q.id), { ms, ownerCustomerId: q.owner_customer_id ? String(q.owner_customer_id) : null });
+    }
+  }
   return {
     bookedByCustomer: maxMsByKey(visits, (v) => (v.customer_id ? String(v.customer_id) : null), (v) => asMs(v.created_at)),
-    directQuoteById: maxMsByKey(directQuotes, (q) => (q.id ? String(q.id) : null), handoffMs),
+    directQuoteById,
     customerQuotes: maxMsByKey(ownedQuotes, (q) => (q?.owner_customer_id ? String(q.owner_customer_id) : null), handoffMs),
   };
+}
+
+async function loadSharedCustomerEmails(conn, sharedLeads, earliest) {
+  const { personSentFilter, emailCustomerLink, extractEmailAddresses } = require('./email/email-customer-link');
+  const addrs = [...new Set(sharedLeads.flatMap((l) => extractEmailAddresses(l.email || '')))];
+  if (!addrs.length) return [];
+  const recipientText = "LOWER(CONCAT_WS(',', er.to_address, er.cc_address, er.bcc_address))";
+  const rows = await conn('emails as er').whereRaw(personSentFilter('er')).where('er.received_at', '>', earliest)
+    .whereRaw(`EXISTS (SELECT 1 FROM unnest(?::text[]) AS a(addr) WHERE strpos(${recipientText}, a.addr) > 0)`, [addrs])
+    .select('er.id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.received_at');
+  const out = [];
+  for (const row of rows || []) {
+    const ms = asMs(row.received_at);
+    if (!Number.isFinite(ms)) continue;
+    const { customerId } = await emailCustomerLink(conn, row);
+    if (customerId) out.push({ customer_id: String(customerId), ms, origins: [] });
+  }
+  return out;
 }
 
 async function addSharedCustomerContacts(conn, sharedLeads, touched) {
@@ -158,7 +186,7 @@ async function addSharedCustomerContacts(conn, sharedLeads, touched) {
   const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
   const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
   const { callEndedAtSql, callStartedAtSql } = require('./sms-pending-conversations');
-  const [calls, texts] = await Promise.all([
+  const [calls, texts, mails] = await Promise.all([
     whereNotSandboxCall(conn('call_log as cl'), 'cl.source').where('cl.status', 'completed')
       .whereIn('cl.customer_id', customerIds).whereIn('cl.direction', ['inbound', 'outbound'])
       .whereRaw(`${callStartedAtSql('cl')} > ?`, [earliest]).whereRaw(`${callEndedAtSql('cl')} IS NOT NULL`)
@@ -169,6 +197,7 @@ async function addSharedCustomerContacts(conn, sharedLeads, touched) {
     excludeUnresolvedSendReservations(conn('sms_log as os').where('os.direction', 'outbound'), 'os')
       .whereIn('os.customer_id', customerIds).whereRaw(operatorReplySql('os')).whereRaw(smsDeliveredSql('os'))
       .where('os.created_at', '>', earliest).select('os.customer_id', 'os.created_at as at'),
+    loadSharedCustomerEmails(conn, sharedLeads, earliest),
   ]);
   const byCust = new Map();
   const push = (cid, item) => { const k = String(cid); byCust.set(k, [...(byCust.get(k) || []), item]); };
@@ -180,6 +209,7 @@ async function addSharedCustomerContacts(conn, sharedLeads, touched) {
     const ms = asMs(t.at);
     if (Number.isFinite(ms) && t.customer_id) push(t.customer_id, { ms, origins: [] });
   }
+  for (const m of mails || []) push(m.customer_id, { ms: m.ms, origins: [] });
   for (const lead of sharedLeads) {
     const floorMs = asMs(inboundAtOf(lead));
     const leadOrigins = [lead.id, lead.twilio_call_sid].filter(Boolean).map(String);
@@ -195,12 +225,19 @@ function effectiveFloorMs(lead, verdict) {
   return Number.isFinite(reopenMs) ? Math.max(inboundMs, reopenMs) : inboundMs;
 }
 
+function directQuoteMatchesLead(lead, directQuote, floorMs) {
+  if (!directQuote || directQuote.ms <= floorMs) return false;
+  const leadCid = lead.customer_id ? String(lead.customer_id) : null;
+  if (leadCid && directQuote.ownerCustomerId && directQuote.ownerCustomerId !== leadCid) return false;
+  return true;
+}
+
 function hasPostInboundEvidence(lead, verdict, maps) {
   if (verdict && !verdict.skip) return true;
   const floorMs = effectiveFloorMs(lead, verdict);
   const eid = lead.estimate_id ? String(lead.estimate_id) : null;
   const cid = lead.customer_id ? String(lead.customer_id) : null;
-  if (eid && (maps.directQuoteById.get(eid) || 0) > floorMs) return true;
+  if (eid && directQuoteMatchesLead(lead, maps.directQuoteById.get(eid), floorMs)) return true;
   if (cid && (maps.bookedByCustomer.get(cid) || 0) > floorMs) return true;
   return Boolean(cid && (maps.customerQuotes.get(cid) || 0) > floorMs);
 }
@@ -214,17 +251,17 @@ async function findTouchedLeadIds(conn, candidates, { judgeLeadsFn = null } = {}
     judge(conn, normalized, { humanOnlyCalls: true, allowPostReopenContact: true }),
     loadCustomerBookingsAndQuotes(conn, normalized),
   ]);
-  const remainingCustomerLeads = [];
+  const sharedCustomerLeads = [];
   for (const lead of normalized) {
     const id = String(lead.id);
     const verdict = verdicts.get(id);
     if (hasPostInboundEvidence(lead, verdict, maps)) { touched.add(id); continue; }
-    if (lead.customer_id) {
+    if (lead.customer_id && verdict && SHARED_IDENTITY_SKIPS.has(verdict.skip)) {
       const floorMs = effectiveFloorMs(lead, verdict);
-      remainingCustomerLeads.push({ ...lead, first_contact_at: new Date(floorMs).toISOString() });
+      sharedCustomerLeads.push({ ...lead, first_contact_at: new Date(floorMs).toISOString() });
     }
   }
-  if (remainingCustomerLeads.length) await addSharedCustomerContacts(conn, remainingCustomerLeads, touched);
+  if (sharedCustomerLeads.length) await addSharedCustomerContacts(conn, sharedCustomerLeads, touched);
   return touched;
 }
 
@@ -278,7 +315,7 @@ async function runUntouchedLeadsMorningBell({ now = new Date(), conn = db, calen
   if (cal?.closed instanceof Set && cal.closed.has(today)) return { skipped: true, reason: 'closed_day', count: 0, alerted: false };
   const rows = await loadAllCandidateLeadRows(conn, now);
   if (!rows.length) {
-    await closeOpenMorningBells(conn, { resolution: 'All waiting leads were contacted or booked', now });
+    await closeOpenMorningBells(conn, { resolution: 'No leads remain in the 1-14 day untouched window', now });
     return { skipped: false, scanned: 0, count: 0, alerted: false };
   }
   const callLogBySid = await loadCallLogDispositions(conn, rows);
@@ -286,7 +323,7 @@ async function runUntouchedLeadsMorningBell({ now = new Date(), conn = db, calen
   const touchedIds = await findTouchedLeadIds(conn, eligible, { judgeLeadsFn });
   const untouched = selectUntouchedLeads(eligible, { now, callLogBySid, touchedIds });
   if (!untouched.length) {
-    await closeOpenMorningBells(conn, { resolution: 'All waiting leads were contacted or booked', now });
+    await closeOpenMorningBells(conn, { resolution: 'No leads remain in the 1-14 day untouched window', now });
     return { skipped: false, scanned: rows.length, count: 0, alerted: false };
   }
   const alert = composeUntouchedLeadsAlert(untouched, now);
