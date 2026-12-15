@@ -544,6 +544,18 @@ describe('handOffToCustomer writes and texts', () => {
     expect(sendCustomerMessage.mock.calls[0][0].metadata.reason_code).toBe('running_late');
   });
 
+  test.each(['tech_sick', 'tech_injury'])(
+    '%s hand-off logs exact internal reason on reschedule_log but texts private wording and projects sms_log metadata to tech_emergency',
+    async (reasonCode) => {
+      process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
+      await handOff({ reasonCode });
+      expect(writes('reschedule_log')[0].row.reason_code).toBe(reasonCode);
+      expect(sentBody()).toMatch(/^Hi Maria, Waves needs to move your Quarterly Pest Control Service because your technician is unavailable today\./);
+      expect(sentBody()).not.toMatch(/\b(sick|ill|illness|injur\w*|medical|hurt|hospital)\b/i);
+      expect(sendCustomerMessage.mock.calls[0][0].metadata.reason_code).toBe('tech_emergency');
+    },
+  );
+
   test('a long name fits the live body in 2 segments as is', async () => {
     state.service.first_name = 'Maximiliana-Josephine';
     state.service.service_type = 'Quarterly Termite Active Bait Station Service';
@@ -647,7 +659,7 @@ describe('customerPickOffer (the sheets\' offer)', () => {
     const offer = await RainOut.customerPickOffer({ ...VISIT, ...CUSTOMER });
     expect(Object.keys(offer.previewByReason)).toEqual([
       'weather_rain', 'weather_lightning', 'weather_flood', 'weather_tropical', 'weather_hurricane', 'weather_wind', 'weather_heat',
-      'running_late', 'equipment_issue', 'tech_emergency', 'customer_noshow', 'gate_locked',
+      'running_late', 'equipment_issue', 'tech_emergency', 'tech_sick', 'tech_injury', 'customer_noshow', 'gate_locked',
     ]);
   });
 

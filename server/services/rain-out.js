@@ -63,6 +63,8 @@ const EXTRA_REASON_LEADS = {
   running_late: "we're running behind today",
   equipment_issue: 'we had an equipment issue today',
   tech_emergency: 'your technician is unavailable today',
+  tech_sick: 'your technician is unavailable today',
+  tech_injury: 'your technician is unavailable today',
   customer_noshow: 'we missed you today',
   gate_locked: "we couldn't access your gate today",
 };
@@ -70,6 +72,8 @@ const EXTRA_REASON_CLAUSES = {
   running_late: " because we're running behind today",
   equipment_issue: ' due to an equipment issue',
   tech_emergency: ' because your technician is unavailable today',
+  tech_sick: ' because your technician is unavailable today',
+  tech_injury: ' because your technician is unavailable today',
   customer_noshow: ' because we missed you today',
   gate_locked: " because we couldn't access your gate today",
 };
@@ -93,6 +97,29 @@ function isExtraReason(reasonCode) {
 // move line + reschedule link close it. Single-stop only, hard-capped at 2
 // segments. Leaving the box blank sends the plain move text with no opener.
 const CUSTOM_REASON = 'custom';
+
+// Public-safe Quick Move reason codes allowed in customer-facing API payloads
+// and sms_log metadata. Internal employee-health reasons (`tech_sick`,
+// `tech_injury`) project to `tech_emergency` before crossing any customer or
+// SMS boundary; any unknown code fails closed to null.
+const PUBLIC_MOVE_REASON_CODES = new Set([
+  ...Object.keys(WEATHER_PHRASES),
+  'running_late',
+  'equipment_issue',
+  'tech_emergency',
+  'customer_noshow',
+  'gate_locked',
+  CUSTOM_REASON,
+]);
+const INTERNAL_TO_PUBLIC_REASON = {
+  tech_sick: 'tech_emergency',
+  tech_injury: 'tech_emergency',
+};
+function publicMoveReasonCode(rawReasonCode) {
+  const normalized = String(rawReasonCode || '').trim().replace(/_series$/, '');
+  const projected = INTERNAL_TO_PUBLIC_REASON[normalized] || normalized;
+  return PUBLIC_MOVE_REASON_CODES.has(projected) ? projected : null;
+}
 const MOVED_TEMPLATE_KEY = 'rain_out_moved_v4';
 const DAY_MOVED_TEMPLATE_KEY = 'rain_out_moved_day_v2';
 const CUSTOM_TEMPLATE_KEY = 'rain_out_moved_custom_v2';
@@ -2143,7 +2170,7 @@ async function deliverMovedSms({
 }) {
   const metadata = {
     original_message_type: renderedKey,
-    reason_code: reasonCode,
+    reason_code: publicMoveReasonCode(reasonCode),
     ...(actorUserId ? { adminUserId: actorUserId } : {}),
     ...(notificationEventKey ? { notificationEventKey } : {}),
     templateKey: legacyRendered ? 'rain_out_moved' : renderedKey,
@@ -2442,11 +2469,14 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
  * @param {object} args
  * @param {string} args.serviceId       the job the tech is acting on
  * @param {string} args.technicianId    acting tech (route scope filter)
- * @param {string} args.reasonCode      weather_rain | weather_wind | weather_lightning | weather_heat
+ * @param {string} args.reasonCode      weather_rain | weather_lightning | weather_flood | weather_tropical
+ *                                       | weather_hurricane | weather_wind | weather_heat
  *                                       | running_late | equipment_issue | tech_emergency
- *                                       | customer_noshow | gate_locked (extra reasons need
- *                                       GATE_QUICKMOVE_EXTRA_REASONS; customer_noshow and
- *                                       gate_locked are single stop only)
+ *                                       | tech_sick | tech_injury | customer_noshow | gate_locked
+ *                                       (extra reasons need GATE_QUICKMOVE_EXTRA_REASONS;
+ *                                       customer_noshow and gate_locked are single stop only;
+ *                                       tech_sick and tech_injury text private technician-unavailable
+ *                                       copy and project to tech_emergency on customer surfaces)
  *                                       | custom (needs GATE_QUICKMOVE_CUSTOM_REASON; single stop
  *                                       only; customerNote becomes the SMS's opening line and is
  *                                       required when notifying; assembled SMS capped at 2 segments)
@@ -3752,7 +3782,7 @@ async function sendPickText({ service, reasonCode, templateBody, now, pickBy, ac
     metadata: {
       // The per-template kill-switch key (twilio.js) and the row that rendered.
       original_message_type: PICK_TEMPLATE_KEY,
-      reason_code: reasonCode,
+      reason_code: publicMoveReasonCode(reasonCode),
       ...(actorUserId ? { adminUserId: actorUserId } : {}),
       templateKey: PICK_TEMPLATE_KEY,
     },
@@ -3923,6 +3953,8 @@ module.exports = {
   pickDates,
   pickByLabel,
   loadServiceWithCustomer,
+  PUBLIC_MOVE_REASON_CODES,
+  publicMoveReasonCode,
   _test: {
     summarizeCommitResults,
     coveredIdsFrom,
@@ -3930,6 +3962,7 @@ module.exports = {
     composeReasonClause, buildMoveLinkClause, formatQuickMoveServiceLabel, formatCustomLead,
     composeWeatherLead, composeDayBeforeWeatherLead, composeBetterDayClause, composeEfficacyClause, dayLabel, windowRainChance,
     EXTRA_REASON_LEADS, EXTRA_REASON_CLAUSES, GATE_ACCESS_CLAUSE, isValidReason, sanitizeCustomerNote,
+    PUBLIC_MOVE_REASON_CODES, publicMoveReasonCode,
     MOVED_TEMPLATE_KEY, DAY_MOVED_TEMPLATE_KEY, CUSTOM_REASON, CUSTOM_TEMPLATE_KEY, customLinkClause, renderCustomMovedBody,
     conflictsForTarget,
     pickDates, pickByLabel,

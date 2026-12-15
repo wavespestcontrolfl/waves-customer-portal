@@ -378,6 +378,39 @@ describe('RainOutSheet: SWFL weather options and live SMS preview', () => {
     expect(screen.queryByText(/FIXTURE GETS THIS TEXT/)).not.toBeInTheDocument();
   });
 
+  it('offers Tech sick and Tech injury when extraReasonsEnabled is on, allows route scope, and previews private wording', async () => {
+    optionsExtra = { extraReasonsEnabled: true, remainingRouteCount: 2, service: { window: { start: '10:00', end: '11:00' }, hasPhone: true } };
+    const base = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/rain-out/sms-preview')) {
+        return json({
+          ok: true,
+          segments: 1,
+          maxSegments: 2,
+          withinCap: true,
+          remaining: 150,
+          encoding: 'GSM_7',
+          previewBody: 'Hi Fixture, Waves moved your Quarterly Pest Control Service to Fri, Jun 12 (10 AM - 12 PM) because your technician is unavailable today. Change time: portal.wavespestcontrol.com/l/xxxxxxxxxx',
+        });
+      }
+      return base(url, init);
+    });
+
+    render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Move appointment' });
+
+    const reasonSelect = screen.getByLabelText('Reason');
+    const labels = Array.from(reasonSelect.querySelectorAll('option')).map((o) => [o.value, o.textContent]);
+    expect(labels).toContainEqual(['tech_sick', 'Tech sick']);
+    expect(labels).toContainEqual(['tech_injury', 'Tech injury']);
+
+    for (const code of ['tech_sick', 'tech_injury']) {
+      fireEvent.change(reasonSelect, { target: { value: code } });
+      expect(screen.getByRole('button', { name: /Rest of route/i })).toBeInTheDocument();
+      expect(await screen.findByText(/because your technician is unavailable today\./)).toBeInTheDocument();
+    }
+  });
+
   it('never locks Move on a blank-note preset move even if preview reports withinCap:false (e.g. UCS-2 name), but locks when a note exceeds the cap', async () => {
     optionsExtra = { service: { window: { start: '10:00', end: '11:00' }, hasPhone: true } };
     const base = fetchMock.getMockImplementation();

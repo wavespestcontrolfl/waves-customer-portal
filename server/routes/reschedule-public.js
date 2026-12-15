@@ -71,6 +71,7 @@ const moveLimits = require('../services/scheduling/customer-move-limits');
 const { roundsOneOffWindow, roundsRegularDate } = require('../services/lawn-rounds');
 const { isAssignable } = require('../services/technician-eligibility');
 const { isAssessmentBooking } = require('../services/assessment-booking');
+const { publicMoveReasonCode } = require('../services/rain-out');
 
 // Token format: 64-char lowercase hex (matches encode(gen_random_bytes(32), 'hex')).
 const TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -612,16 +613,9 @@ function accountInactive(svc) {
 // the banner disappears rather than describing a stale transition.
 // The non-weather Quick Move reasons (GATE_QUICKMOVE_EXTRA_REASONS) ride the
 // same flow: the banner narrates the was/now move with a schedule heading
-// and no rain chips (the chip fetch below is already rain/lightning-only).
-const WEATHER_REASON_CODES = new Set([
-  'weather_rain', 'weather_lightning', 'weather_flood', 'weather_tropical', 'weather_hurricane', 'weather_wind', 'weather_heat',
-  'running_late', 'equipment_issue', 'tech_emergency', 'customer_noshow', 'gate_locked',
-  // Custom Quick Move (GATE_QUICKMOVE_CUSTOM_REASON): the SMS's link
-  // promises a reschedule page, so the page banners the was/now context like
-  // every other Quick Move; the client heading map carries a generic
-  // non-weather lead ('custom_series' is normalized below like the rest).
-  'custom',
-]);
+// and no rain chips. Reason-code allow-listing and privacy projection
+// (mapping internal `tech_sick` / `tech_injury` and `_series` variants to
+// `tech_emergency`) live in services/rain-out.js `publicMoveReasonCode`.
 // Waves-initiated actors only: a customer answering an earlier reply-based
 // rain-out SMS logs initiated_by='customer_sms' with the original weather_*
 // reason kept (reschedule-sms.js) — that move is the customer's own pick,
@@ -640,11 +634,12 @@ async function loadWeatherMove(svc, now = new Date()) {
   // move but chose no slot: the page tells that story itself (customerPick /
   // autoPlacedFromPick), never as a weather move.
   if (log && log.notes === 'customer_pick') return null;
-  // Series rain-outs log '<reason>_series' (rescheduleSeries) — normalize so
-  // a collective-anchor rain-out still banners (codex P2). The payload keeps
-  // the unsuffixed code the client's copy map speaks.
-  const reasonCode = String(log?.reason_code || '').replace(/_series$/, '');
-  if (!log || !WEATHER_REASON_CODES.has(reasonCode)) return null;
+  // Series rain-outs log '<reason>_series' (rescheduleSeries) and internal
+  // employee-health moves log `tech_sick` / `tech_injury`. `publicMoveReasonCode`
+  // strips `_series`, projects private internal codes to `tech_emergency`, and
+  // fails closed to null for any unknown code.
+  const reasonCode = publicMoveReasonCode(log?.reason_code);
+  if (!log || !reasonCode) return null;
   if (!WEATHER_MOVE_INITIATORS.has(log.initiated_by)) return null;
   const ageMs = now - new Date(log.created_at);
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > WEATHER_MOVE_MAX_AGE_DAYS * 86400000) return null;
@@ -715,11 +710,11 @@ async function loadPickHandoff(svc) {
       .orderBy('created_at', 'desc')
       .first('original_date', 'original_window', 'reason_code', 'notes');
     if (!row) return null;
-    const reason = String((row.reason_code === 'customer_pick' ? row.notes : row.reason_code) || '').trim();
+    const reason = row.reason_code === 'customer_pick' ? row.notes : row.reason_code;
     return {
       date: apptDateStr(row.original_date),
       windowStart: hhmm(String(row.original_window || '').split('-')[0] || null),
-      reasonCode: WEATHER_REASON_CODES.has(reason) ? reason : null,
+      reasonCode: publicMoveReasonCode(reason),
     };
   } catch (err) {
     logger.warn(`[reschedule-public] customer-pick log read failed for ${svc.id}: ${err.message}`);

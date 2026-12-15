@@ -154,6 +154,8 @@ describe('Tech Home Quick Move: reason reaches the route count', () => {
     expect(optionCalls()[1]).toBe('/api/tech/services/one/rain-out-options');
     // Another non-rain reason: same list, no new request.
     fireEvent.click(screen.getByRole('button', { name: 'Emergency' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tech sick' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tech injury' }));
     fireEvent.click(screen.getByRole('button', { name: 'Rain' }));
     await waitFor(() => expect(optionCalls()).toHaveLength(3));
     expect(optionCalls()[2]).toBe('/api/tech/services/one/rain-out-options?reasonCode=weather_rain');

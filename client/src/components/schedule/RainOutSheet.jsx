@@ -49,6 +49,8 @@ const EXTRA_REASONS = [
   { code: 'running_late', label: 'Running late' },
   { code: 'equipment_issue', label: 'Equipment trouble' },
   { code: 'tech_emergency', label: 'Emergency' },
+  { code: 'tech_sick', label: 'Tech sick' },
+  { code: 'tech_injury', label: 'Tech injury' },
   { code: 'customer_noshow', label: 'No-show' },
   // Single stop only, like No-show (server enforces gate_route_scope);
   // the SMS adds a portal nudge so the customer can put gate access on
