@@ -268,7 +268,7 @@ router.post('/cards/setup-intent', async (req, res, next) => {
       },
     });
 
-    const walletCardSave = typeof featureGates.walletCardSaveLive === 'function' && featureGates.walletCardSaveLive();
+    const walletCardSave = featureGates.walletCardSaveLive();
     res.json({
       clientSecret: result.clientSecret,
       setupIntentId: result.setupIntentId,

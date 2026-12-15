@@ -1530,8 +1530,7 @@ async function shapeSecureCaptureIntent(setupIntent) {
       logger.warn(`[appt-card-request] captured method type lookup failed for replayed intent ${setupIntent.id}: ${err.message}`);
     }
   }
-  const fg = require('../config/feature-gates');
-  const walletCardSave = typeof fg.walletCardSaveLive === 'function' && fg.walletCardSaveLive();
+  const walletCardSave = require('../config/feature-gates').walletCardSaveLive();
   return {
     clientSecret: setupIntent.client_secret,
     setupIntentId: setupIntent.id,

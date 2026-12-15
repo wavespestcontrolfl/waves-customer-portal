@@ -105,8 +105,7 @@ function attestedConsentVersion(req, res, raw) {
 }
 
 function walletCardSaveFlag() {
-  const fg = require('../config/feature-gates');
-  return typeof fg.walletCardSaveLive === 'function' && fg.walletCardSaveLive() ? { walletCardSave: true } : {};
+  return require('../config/feature-gates').walletCardSaveLive() ? { walletCardSave: true } : {};
 }
 
 router.get('/:token', async (req, res) => {
