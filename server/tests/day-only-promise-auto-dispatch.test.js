@@ -11,6 +11,7 @@ jest.mock('../services/no-show-detector', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/auto-dispatch/eligibility', () => ({
+  ...jest.requireActual('../services/auto-dispatch/eligibility'),
   isEligibleForAutoDispatch: jest.fn(() => ({ eligible: true })),
   isRecurringPlanActive: jest.fn(async () => ({ active: true })),
   isPersonPlacedVisit: jest.fn(async () => ({ placed: false })),
@@ -81,7 +82,7 @@ function visitAt(hours) {
 
 function buildChain(result) {
   const chain = {};
-  const methods = ['leftJoin', 'where', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull',
+  const methods = ['join', 'leftJoin', 'on', 'where', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull',
     'orWhere', 'orWhereIn', 'orWhereNull', 'orWhereNotNull', 'select', 'orderBy', 'orderByRaw', 'limit', 'first', 'returning', 'count', 'whereRaw', 'orWhereRaw', 'groupBy'];
   methods.forEach((m) => { chain[m] = (...args) => { args.forEach((a) => { if (typeof a === 'function') a.call(chain); }); return chain; }; });
   chain.then = (resolve, reject) => Promise.resolve(result).then(resolve, reject);
@@ -118,6 +119,7 @@ beforeEach(() => {
   process.env.AUTO_DISPATCH_ALLOW_APPLY = 'true';
   visit = visitAt(30);
   reminderResults = [];
+  db.raw = (sql) => sql;
   db.mockImplementation((table) => {
     if (table === 'appointment_reminders') return buildChain(reminderResults.length ? reminderResults.shift() : []);
     if (table === 'scheduled_services') return buildChain([svc()]);

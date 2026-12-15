@@ -14,7 +14,13 @@ const NOW = new Date('2026-11-10T09:00:00Z');
 
 /** A knex-shaped fake over scheduled_services rows: whereIn(col, values).select(...) resolves to the matching rows. */
 function fakeConn(rows = []) {
-  return jest.fn(() => {
+  const fn = jest.fn((table) => {
+    if (String(table).includes(' as ')) {
+      const empty = {};
+      for (const m of ['join', 'leftJoin', 'where', 'whereIn', 'whereNull', 'whereNotNull', 'whereRaw', 'orWhere', 'on']) empty[m] = () => empty;
+      empty.select = async () => [];
+      return empty;
+    }
     const filters = [];
     const builder = {
       whereIn: (col, values) => { filters.push([col, values.map(String)]); return builder; },
@@ -22,6 +28,8 @@ function fakeConn(rows = []) {
     };
     return builder;
   });
+  fn.raw = (sql) => sql;
+  return fn;
 }
 const ev = (visit, over = {}) => ({ visit_id: visit, start_at: '2026-11-12T14:00:00.000Z', communicated_at: '2026-11-09T14:00:00Z', source: 'message', source_id: 1, ...over });
 
