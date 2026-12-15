@@ -13,6 +13,7 @@ const { anthropicText } = require('../llm/call');
 const { etDateString, validCalendarDate } = require('../../utils/datetime-et');
 const { taxPeriodFor } = require('../../utils/tax-period');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { observeEmailExpense } = require('../spend-write-guard');
 const { acquirePeriodLock } = require('../accounting/ledger');
 
 const anthropic = new Anthropic();
@@ -601,6 +602,7 @@ const INVOICE_PDF_PROMPT = `Extract invoice details from this PDF. Respond ONLY 
 }`;
 
 async function processVendorInvoice(email, classification) {
+  observeEmailExpense(email);
   // GATE_EMAIL_AUTH_STRICT: a From header is typed by the sender, and the
   // vendor mapping below (vendor name, tax category, deduction policy) trusts
   // it. Book automatically only when Gmail's own Authentication-Results shows
@@ -632,13 +634,8 @@ async function processVendorInvoice(email, classification) {
   }
   const vendor = await vendorForSender(email.from_address);
   const expenseCategory = realCategoryName(vendor?.expense_category) || 'Uncategorized';
-
-  // Check for PDF attachment
   const attachments = await db('email_attachments').where({ email_id: email.id });
-  const pdfAttachment = attachments.find(a =>
-    a.mime_type === 'application/pdf' ||
-    a.filename?.toLowerCase().endsWith('.pdf')
-  );
+  const pdfAttachment = attachments.find((a) => a.mime_type === 'application/pdf' || a.filename?.toLowerCase().endsWith('.pdf'));
 
   let parsedInvoice = readStoredAttachmentInvoice(pdfAttachment);
 

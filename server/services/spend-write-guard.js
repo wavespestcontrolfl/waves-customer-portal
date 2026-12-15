@@ -1,0 +1,278 @@
+'use strict';
+/**
+ * Shadow spend, write, and source-age budget guard (Phase 1 Step 2, owner
+ * 2026-12-15, Fable 5.2 advised).
+ *
+ * Design invariants:
+ *   - Shadow-only in this release: never blocks a live LLM call, expense
+ *     extraction, or billing run. Enforcement per budget family lands later
+ *     behind explicit GATE_* flags after the 7-day shadow readout.
+ *   - Zero new DB migrations: stores one compact JSON counter row per budget
+ *     key in `system_settings` (`spend_write_guard:<budgetKey>`).
+ *   - Single autocommit upsert on root `db` (never `db.transaction`, never
+ *     `pg_advisory_xact_lock`, never a caller's open `trx`), preventing pool
+ *     exhaustion deadlocks on hot LLM paths.
+ *   - Fire-and-forget in shadow mode: DB errors fail open with a rate-limited
+ *     warning (max once per 60s per budget key) so telemetry never slows or
+ *     breaks production work.
+ *   - `email_classify` is delegated to its dedicated 150/hr atomic cap in
+ *     `email-classifier.js` (PR #9461) so one rule is stated once.
+ */
+const rootDb = require('../models/db');
+const logger = require('./logger');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+const { diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
+
+const SETTING_PREFIX = 'spend_write_guard:';
+const WARN_COOLDOWN_MS = 60 * 1000;
+const DELEGATED_LLM_LANES = new Set(['email_classify']);
+
+// Calibrated from 60-day live production count peaks (read 2026-12-15) and
+// Fable 5.2 review: tight enough to flag runaways, shadowed 7 days first.
+const BUDGETS = Object.freeze({
+  'llm:default': Object.freeze({ maxPerDay: 500, maxPerRun: null, maxSourceAgeDays: null }),
+  'llm:sealed_eval': Object.freeze({ maxPerDay: 1500, maxPerRun: null, maxSourceAgeDays: null }),
+  'llm:shadow_judge': Object.freeze({ maxPerDay: 750, maxPerRun: null, maxSourceAgeDays: null }),
+  'llm:sms-operational-actions': Object.freeze({ maxPerDay: 750, maxPerRun: null, maxSourceAgeDays: null }),
+  'writer:email_expense': Object.freeze({ maxPerDay: 40, maxPerRun: 25, maxSourceAgeDays: 14 }),
+  'writer:monthly_billing': Object.freeze({ maxPerDay: 75, maxPerRun: 60, maxSourceAgeDays: null }),
+  'writer:payment_retry': Object.freeze({ maxPerDay: 60, maxPerRun: 40, maxSourceAgeDays: null }),
+});
+
+const lastWarnAt = new Map();
+
+function sanitizeLaneKey(raw) {
+  const cleaned = String(raw || 'unknown').trim().toLowerCase().replace(/[^a-z0-9_.:-]+/g, '_').slice(0, 64);
+  return cleaned || 'unknown';
+}
+
+function resolveBudgetSpec(budgetKey) {
+  if (Object.prototype.hasOwnProperty.call(BUDGETS, budgetKey)) return BUDGETS[budgetKey];
+  if (String(budgetKey).startsWith('llm:')) return BUDGETS['llm:default'];
+  return null;
+}
+
+function sourceAgeDaysFrom(sourceDate, todayEt) {
+  if (sourceDate == null || sourceDate === '') return null;
+  let sourceDay = null;
+  if (typeof sourceDate === 'string' && validDateOnly(sourceDate.slice(0, 10)) && sourceDate.length === 10) {
+    sourceDay = sourceDate;
+  } else {
+    const dt = sourceDate instanceof Date ? sourceDate : new Date(sourceDate);
+    if (!Number.isNaN(dt.getTime())) sourceDay = etDateString(dt);
+  }
+  if (!sourceDay || !validDateOnly(sourceDay)) return null;
+  return diffDateOnlyDays(sourceDay, todayEt);
+}
+
+function warnRateLimited(budgetKey, err, nowMs = Date.now()) {
+  const prev = lastWarnAt.get(budgetKey) || 0;
+  if (nowMs - prev < WARN_COOLDOWN_MS) return;
+  lastWarnAt.set(budgetKey, nowMs);
+  logger.warn(`[spend-write-guard] shadow counter write failed for ${budgetKey}: ${err?.code || err?.message || 'error'}`);
+}
+
+function parseCounterRow(rawValue) {
+  if (typeof rawValue !== 'string' || !rawValue.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(rawValue);
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.day !== 'string') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function buildUpsertArgs(budgetKey, spec, { todayEt, runExceeded, ageExceeded, nowIso }) {
+  const settingKey = `${SETTING_PREFIX}${budgetKey}`;
+  const runDelta = runExceeded ? 1 : 0;
+  const ageDelta = ageExceeded ? 1 : 0;
+  const initialBreach = (1 > spec.maxPerDay || runDelta > 0 || ageDelta > 0) ? nowIso : null;
+  const initialJson = JSON.stringify({
+    day: todayEt,
+    count: 1,
+    cap: spec.maxPerDay,
+    maxRun: spec.maxPerRun,
+    maxAgeDays: spec.maxSourceAgeDays,
+    runExceeded: runDelta,
+    ageExceeded: ageDelta,
+    lastBreachAt: initialBreach,
+  });
+  return {
+    sql: `
+      INSERT INTO system_settings (key, value, category, updated_at)
+      VALUES (?, ?, 'ops', NOW())
+      ON CONFLICT (key) DO UPDATE SET
+        value = (
+          CASE
+            WHEN system_settings.value IS NOT NULL
+              AND pg_input_is_valid(system_settings.value, 'jsonb')
+              AND jsonb_typeof(system_settings.value::jsonb) = 'object'
+              AND (system_settings.value::jsonb ->> 'day') = ?::text
+            THEN jsonb_build_object(
+              'day', ?::text,
+              'count', COALESCE(CASE WHEN (system_settings.value::jsonb ->> 'count') ~ '^[0-9]+$' THEN (system_settings.value::jsonb ->> 'count')::int END, 0) + 1,
+              'cap', ?::int,
+              'maxRun', ?::int,
+              'maxAgeDays', ?::int,
+              'runExceeded', COALESCE(CASE WHEN (system_settings.value::jsonb ->> 'runExceeded') ~ '^[0-9]+$' THEN (system_settings.value::jsonb ->> 'runExceeded')::int END, 0) + ?::int,
+              'ageExceeded', COALESCE(CASE WHEN (system_settings.value::jsonb ->> 'ageExceeded') ~ '^[0-9]+$' THEN (system_settings.value::jsonb ->> 'ageExceeded')::int END, 0) + ?::int,
+              'lastBreachAt', CASE
+                WHEN (COALESCE(CASE WHEN (system_settings.value::jsonb ->> 'count') ~ '^[0-9]+$' THEN (system_settings.value::jsonb ->> 'count')::int END, 0) + 1) > ?::int
+                  OR ?::int > 0 OR ?::int > 0
+                THEN ?::text
+                ELSE system_settings.value::jsonb ->> 'lastBreachAt'
+              END
+            )::text
+            ELSE EXCLUDED.value
+          END
+        ),
+        updated_at = NOW()
+      RETURNING value
+    `,
+    bindings: [
+      settingKey, initialJson,
+      todayEt, todayEt,
+      spec.maxPerDay, spec.maxPerRun, spec.maxSourceAgeDays,
+      runDelta, ageDelta,
+      spec.maxPerDay, runDelta, ageDelta, nowIso,
+    ],
+  };
+}
+
+function evalLocalBreaches(spec, { runCount = null, sourceDate = null, todayEt }) {
+  const runExceeded = Boolean(spec.maxPerRun != null && Number.isFinite(runCount) && runCount > spec.maxPerRun);
+  const ageDays = spec.maxSourceAgeDays != null ? sourceAgeDaysFrom(sourceDate, todayEt) : null;
+  const ageExceeded = Boolean(spec.maxSourceAgeDays != null && ageDays != null && ageDays > spec.maxSourceAgeDays);
+  return { runExceeded, ageDays, ageExceeded };
+}
+
+function shouldSkipDbWrite(targetConn, { conn, forceInTest }) {
+  if (typeof targetConn?.raw !== 'function') return true;
+  return process.env.NODE_ENV === 'test' && !conn && !forceInTest;
+}
+
+function logShadowBreach(budgetKey, todayEt, count, spec, runCount, ageDays) {
+  logger.warn(
+    `[spend-write-guard] shadow_breach budget=${budgetKey} day=${todayEt}`
+    + ` count=${count}/${spec.maxPerDay}`
+    + ` run=${runCount ?? '-'}/${spec.maxPerRun ?? '-'}`
+    + ` ageDays=${ageDays ?? '-'}/${spec.maxSourceAgeDays ?? '-'}`,
+  );
+}
+
+async function persistShadowCounter(targetConn, budgetKey, spec, { todayEt, runCount, ageDays, runExceeded, ageExceeded, now }) {
+  const { sql, bindings } = buildUpsertArgs(budgetKey, spec, { todayEt, runExceeded, ageExceeded, nowIso: now.toISOString() });
+  const res = await targetConn.raw(sql, bindings);
+  const parsed = parseCounterRow(res?.rows?.[0]?.value) || { day: todayEt, count: 1 };
+  const dayExceeded = parsed.count > spec.maxPerDay;
+  const breached = dayExceeded || runExceeded || ageExceeded;
+  if (breached) logShadowBreach(budgetKey, todayEt, parsed.count, spec, runCount, ageDays);
+  return { count: parsed.count, dayExceeded, breached };
+}
+
+async function recordShadowUsage(budgetKey, opts = {}) {
+  const spec = resolveBudgetSpec(budgetKey);
+  if (!spec) return { allowed: true, shadowed: true, skipped: 'unknown_budget' };
+  const now = opts.now || new Date();
+  const todayEt = etDateString(now);
+  const { runExceeded, ageDays, ageExceeded } = evalLocalBreaches(spec, { runCount: opts.runCount ?? null, sourceDate: opts.sourceDate ?? null, todayEt });
+  const targetConn = opts.conn || rootDb;
+  const base = { allowed: true, shadowed: true, day: todayEt, count: null, cap: spec.maxPerDay, runExceeded, ageExceeded, ageDays };
+
+  if (shouldSkipDbWrite(targetConn, opts)) return { ...base, breached: runExceeded || ageExceeded };
+  try {
+    const persisted = await persistShadowCounter(targetConn, budgetKey, spec, { todayEt, runCount: opts.runCount ?? null, ageDays, runExceeded, ageExceeded, now });
+    return { ...base, ...persisted };
+  } catch (err) {
+    warnRateLimited(budgetKey, err, now.getTime());
+    return { ...base, breached: runExceeded || ageExceeded, error: true };
+  }
+}
+
+function observeLlmDispatch(route, payload, opts = {}) {
+  const laneOrPolicy = (payload && typeof payload === 'object')
+    ? (payload.laneId || route?.policy || route?.model)
+    : (typeof route === 'string' ? route : (route?.policy || route?.model));
+  const rawLane = String(laneOrPolicy || '').trim();
+  if (DELEGATED_LLM_LANES.has(rawLane)) return;
+  const budgetKey = `llm:${sanitizeLaneKey(rawLane)}`;
+  // Fire-and-forget on hot LLM path so shadow tracking never adds latency or throws.
+  void recordShadowUsage(budgetKey, opts).catch(() => {});
+}
+
+function observeEmailExpense(email, opts = {}) {
+  const sourceDate = email?.received_at || email?.created_at || null;
+  void recordShadowUsage('writer:email_expense', { ...opts, sourceDate }).catch(() => {});
+}
+
+function createRunBudget(budgetKey, baseOpts = {}) {
+  let runCount = 0;
+  return {
+    budgetKey,
+    currentCount: () => runCount,
+    observe(callOpts = {}) {
+      runCount += 1;
+      return recordShadowUsage(budgetKey, { ...baseOpts, ...callOpts, runCount });
+    },
+    observeQuiet(callOpts = {}) {
+      runCount += 1;
+      void recordShadowUsage(budgetKey, { ...baseOpts, ...callOpts, runCount }).catch(() => {});
+    },
+  };
+}
+
+function isCounterBreached(parsed) {
+  if (!parsed) return false;
+  const count = Number(parsed.count) || 0;
+  const cap = Number(parsed.cap) || 0;
+  return (cap > 0 && count > cap) || (Number(parsed.runExceeded) || 0) > 0 || (Number(parsed.ageExceeded) || 0) > 0;
+}
+
+function formatBreachId(budgetKey, parsed) {
+  const reasons = [];
+  if (Number(parsed.cap) > 0 && Number(parsed.count) > Number(parsed.cap)) reasons.push(`day=${parsed.count}/${parsed.cap}`);
+  if ((Number(parsed.runExceeded) || 0) > 0) reasons.push(`run_over=${parsed.runExceeded}`);
+  if ((Number(parsed.ageExceeded) || 0) > 0) reasons.push(`age_over=${parsed.ageExceeded}`);
+  return `${parsed.day}:${budgetKey} (${reasons.join(', ')})`;
+}
+
+async function findRecentSpendWriteBreaches(conn = rootDb, { now = new Date() } = {}) {
+  const todayEt = etDateString(now);
+  const yesterdayEt = etDateString(addETDays(now, -1));
+  const validDays = new Set([todayEt, yesterdayEt]);
+  const rows = await conn('system_settings')
+    .where('key', 'like', `${SETTING_PREFIX}%`)
+    .select('key', 'value');
+
+  const ids = [];
+  const itemKeys = [];
+  const byBudget = {};
+  for (const row of rows || []) {
+    const budgetKey = String(row.key || '').slice(SETTING_PREFIX.length);
+    const parsed = parseCounterRow(row.value);
+    if (!parsed || !validDays.has(parsed.day) || !isCounterBreached(parsed)) continue;
+    ids.push(formatBreachId(budgetKey, parsed));
+    itemKeys.push(`${parsed.day}:${budgetKey}`);
+    byBudget[budgetKey] = { day: parsed.day, count: parsed.count, cap: parsed.cap, runExceeded: parsed.runExceeded || 0, ageExceeded: parsed.ageExceeded || 0 };
+  }
+  return { count: ids.length, ids, itemKeys, detail: { window: [yesterdayEt, todayEt], budgets: byBudget } };
+}
+
+function resetWarnCooldownForTest() {
+  lastWarnAt.clear();
+}
+
+module.exports = {
+  SETTING_PREFIX,
+  BUDGETS,
+  DELEGATED_LLM_LANES,
+  resolveBudgetSpec,
+  sourceAgeDaysFrom,
+  recordShadowUsage,
+  observeLlmDispatch,
+  observeEmailExpense,
+  createRunBudget,
+  findRecentSpendWriteBreaches,
+  _test: { parseCounterRow, isCounterBreached, resetWarnCooldownForTest },
+};

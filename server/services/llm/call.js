@@ -38,6 +38,7 @@ const circuitBreaker = require('./circuit-breaker');
 // Top-level (not lazy) so the ledger shares this module's agent-control
 // context instance; every use below is wrapped so it can never break a call.
 const metrics = require('../llm-dispatch-metrics');
+const spendWriteGuard = require('../spend-write-guard');
 
 let Anthropic;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
@@ -919,6 +920,7 @@ async function dispatch(route, payload = {}) {
   // `audio` is a Gemini-only field. Every other adapter would drop it and
   // answer from the prompt alone, as if it had heard the clip.
   if (args.audio && route.provider !== PROVIDER.GEMINI) return { ok: false, reason: 'unsupported_audio_provider' };
+  spendWriteGuard.observeLlmDispatch(route, payload);
   switch (route.provider) {
     case PROVIDER.OPENAI: return callOpenAI(args);
     case PROVIDER.GEMINI:
