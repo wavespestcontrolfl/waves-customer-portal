@@ -263,6 +263,13 @@ describe('3. Signup email bounce-recovery, in-flight race, and sibling withdrawa
       recovery_sent_at: '2026-12-14T18:30:00.000Z',
     }, now);
     expect(recoveredMs).toBe(new Date('2026-12-14T18:30:00.000Z').getTime());
+    // Delivered via webhook with delivered_at populated while sent_at is null -> still locks.
+    const deliveredFallbackMs = resolveSignupEmailEffectiveMs({
+      status: 'delivered',
+      sent_at: null,
+      delivered_at: '2026-12-14T18:45:00.000Z',
+    }, now);
+    expect(deliveredFallbackMs).toBe(new Date('2026-12-14T18:45:00.000Z').getTime());
     // Active in-flight queued send (30s old) -> held conservatively.
     const inFlightMs = resolveSignupEmailEffectiveMs({
       status: 'queued',

@@ -132,24 +132,16 @@ describe('the onboarding email itself', () => {
     expect(EmailTemplates.sendTemplate.mock.calls[0][0].payload.plan_name).toBeUndefined();
   });
 
-  test('onQueued revalidates appointment slot under FOR SHARE and aborts as retryable if visit moved before provider dispatch', async () => {
-    mockDb({ stamped: { scheduled_date: '2026-10-08', window_start: '10:00:00', status: 'pending' } });
-    EmailTemplates.sendTemplate.mockImplementationOnce(async (opts) => (
-      opts.onQueued && (await opts.onQueued()) === false
-        ? { sent: false, aborted: true, reason: 'aborted_by_caller_before_dispatch' }
-        : { sent: true }
-    ));
-    const movedRes = await sendEstimateAcceptedOnboarding(base);
-    expect(movedRes).toEqual({ sent: false, outcome: 'failed', reason: 'appointment_slot_changed' });
-
-    mockDb({ stamped: { scheduled_date: '2026-10-06', window_start: '08:00:00', status: 'pending' } });
-    EmailTemplates.sendTemplate.mockImplementationOnce(async (opts) => (
-      opts.onQueued && (await opts.onQueued()) === false
-        ? { sent: false, aborted: true }
-        : { sent: true }
-    ));
-    const okRes = await sendEstimateAcceptedOnboarding(base);
-    expect(okRes).toEqual({ sent: true });
+  test('reloads live appointment slot under customer-comms lock so a concurrent move renders the updated slot without dropping the email', async () => {
+    const s = mockDb({ stamped: { scheduled_date: '2026-10-08', window_start: '10:00:00', status: 'pending' } });
+    EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true });
+    const res = await sendEstimateAcceptedOnboarding(base);
+    expect(res).toEqual({ sent: true });
+    expect(EmailTemplates.sendTemplate.mock.calls[0][0].payload.appointment_line).toContain('Thursday, October 8');
+    expect(EmailTemplates.sendTemplate.mock.calls[0][0].payload.appointment_line).toContain('10:00 AM');
+    expect(s.locks.some((l) => l.sql.includes('pg_advisory_lock') && l.bindings?.[0] === 'customer-comms:cust-1')).toBe(true);
+    expect(s.locks.some((l) => l.sql.includes('pg_advisory_unlock') && l.bindings?.[0] === 'customer-comms:cust-1')).toBe(true);
+    expect(s.destroyed).toBe(1);
   });
 
   describe('gate on', () => {

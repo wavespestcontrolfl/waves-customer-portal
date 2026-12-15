@@ -217,8 +217,8 @@ const QUEUED_IN_FLIGHT_MS = 2 * 60 * 1000;
 const SIGNUP_APPOINTMENT_PREFIX = 'Your first visit is scheduled for ';
 const DELIVERED_STATUS_SQL = DELIVERED_EMAIL_STATUSES.map((s) => `'${s}'`).join(', ');
 const EFFECTIVE_SIGNUP_SENT_SQL = `COALESCE(
-  CASE WHEN em.status IN (${DELIVERED_STATUS_SQL}) AND em.sent_at IS NOT NULL THEN em.sent_at END,
-  CASE WHEN rec.status IN (${DELIVERED_STATUS_SQL}) AND rec.sent_at IS NOT NULL THEN rec.sent_at END,
+  CASE WHEN em.status IN (${DELIVERED_STATUS_SQL}) AND COALESCE(em.sent_at, em.delivered_at) IS NOT NULL THEN COALESCE(em.sent_at, em.delivered_at) END,
+  CASE WHEN rec.status IN (${DELIVERED_STATUS_SQL}) AND COALESCE(rec.sent_at, rec.delivered_at) IS NOT NULL THEN COALESCE(rec.sent_at, rec.delivered_at) END,
   CASE WHEN em.status = 'queued' THEN COALESCE(em.queued_at, em.created_at) END,
   CASE WHEN rec.status = 'queued' THEN COALESCE(rec.queued_at, rec.created_at) END
 )`;
@@ -229,9 +229,10 @@ function toMsOrNaN(value) {
   return Number.isFinite(ms) ? ms : NaN;
 }
 
-function resolveEmailLegMs({ status, sentAt, queuedAt, createdAt }, nowMs, includeInFlight) {
-  if ((status == null && sentAt != null) || DELIVERED_EMAIL_STATUS_SET.has(status)) {
-    const ms = toMsOrNaN(sentAt);
+function resolveEmailLegMs({ status, sentAt, deliveredAt, queuedAt, createdAt }, nowMs, includeInFlight) {
+  const delivered = sentAt || deliveredAt;
+  if ((status == null && delivered != null) || DELIVERED_EMAIL_STATUS_SET.has(status)) {
+    const ms = toMsOrNaN(delivered);
     return Number.isFinite(ms) && ms <= nowMs ? ms : NaN;
   }
   if (includeInFlight && status === 'queued') {
@@ -244,8 +245,14 @@ function resolveEmailLegMs({ status, sentAt, queuedAt, createdAt }, nowMs, inclu
 function resolveSignupEmailEffectiveMs(row, now = new Date(), { includeInFlight = true } = {}) {
   const nowMs = toMsOrNaN(now);
   if (!Number.isFinite(nowMs) || !row) return NaN;
-  const origMs = resolveEmailLegMs({ status: row.status, sentAt: row.sent_at, queuedAt: row.queued_at, createdAt: row.created_at }, nowMs, includeInFlight);
-  const recMs = resolveEmailLegMs({ status: row.recovery_status, sentAt: row.recovery_sent_at, queuedAt: row.recovery_queued_at, createdAt: row.recovery_created_at }, nowMs, includeInFlight);
+  const origMs = resolveEmailLegMs(
+    { status: row.status, sentAt: row.sent_at, deliveredAt: row.delivered_at, queuedAt: row.queued_at, createdAt: row.created_at },
+    nowMs, includeInFlight,
+  );
+  const recMs = resolveEmailLegMs(
+    { status: row.recovery_status, sentAt: row.recovery_sent_at, deliveredAt: row.recovery_delivered_at, queuedAt: row.recovery_queued_at, createdAt: row.recovery_created_at },
+    nowMs, includeInFlight,
+  );
   if (Number.isFinite(origMs) && Number.isFinite(recMs)) return Math.max(origMs, recMs);
   return Number.isFinite(origMs) ? origMs : recMs;
 }
@@ -262,9 +269,11 @@ function signupEmailMatchesVisitSlot(appointmentLine, scheduledDate, windowStart
 
 function applySignupDeliveryFilter(qb, now, inFlightFloor) {
   qb.where(function origDelivered() {
-    this.whereIn('em.status', DELIVERED_EMAIL_STATUSES).whereNotNull('em.sent_at').where('em.sent_at', '<=', now);
+    this.whereIn('em.status', DELIVERED_EMAIL_STATUSES)
+      .whereRaw('COALESCE(em.sent_at, em.delivered_at) <= ?', [now]);
   }).orWhere(function recDelivered() {
-    this.whereIn('rec.status', DELIVERED_EMAIL_STATUSES).whereNotNull('rec.sent_at').where('rec.sent_at', '<=', now);
+    this.whereIn('rec.status', DELIVERED_EMAIL_STATUSES)
+      .whereRaw('COALESCE(rec.sent_at, rec.delivered_at) <= ?', [now]);
   }).orWhere(function origInFlight() {
     this.where('em.status', 'queued').whereRaw('COALESCE(em.queued_at, em.created_at) BETWEEN ? AND ?', [inFlightFloor, now]);
   }).orWhere(function recInFlight() {
@@ -302,8 +311,8 @@ async function loadSignupEmailToldRows(conn, ids, now = new Date()) {
     )`)
     .select(
       'sv.id as visit_id', 'sv.scheduled_date', 'sv.window_start',
-      'em.status', 'em.sent_at', 'em.queued_at', 'em.created_at',
-      'rec.status as recovery_status', 'rec.sent_at as recovery_sent_at',
+      'em.status', 'em.sent_at', 'em.delivered_at', 'em.queued_at', 'em.created_at',
+      'rec.status as recovery_status', 'rec.sent_at as recovery_sent_at', 'rec.delivered_at as recovery_delivered_at',
       'rec.queued_at as recovery_queued_at', 'rec.created_at as recovery_created_at',
       conn.raw("em.payload_snapshot->>'appointment_line' as appointment_line"),
     );
