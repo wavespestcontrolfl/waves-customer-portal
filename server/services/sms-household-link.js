@@ -77,7 +77,7 @@ const CUSTOMER_LINK_COLS = [
   'service_contact_name', 'service_contact_phone', 'service_contact_email', 'service_contact_role',
   'service_contact2_name', 'service_contact2_phone', 'service_contact2_email', 'service_contact2_role',
   'service_contact3_name', 'service_contact3_phone', 'service_contact3_email', 'service_contact3_role',
-  'service_preferences', 'address_line1', 'address_line2', 'city', 'zip',
+  'service_contacts_consent_at', 'service_preferences', 'address_line1', 'address_line2', 'city', 'zip',
 ];
 const MAX_ADDRESS_CANDIDATE_ROWS = 100;
 
@@ -634,6 +634,9 @@ module.exports = {
   listUniqueHouseholdPhonesForCustomer, resolveMessageHouseholdIdentity,
   matchHouseholdAccountFromSmsText, autoLinkSmsHouseholdContact,
   resolveOrAutoLinkHouseholdForInbound, hasAutoLinkedSmsContact,
+  _shared: {
+    CUSTOMER_LINK_COLS, parsePrefs, usAutoLinkE164, autoLinkedContactsOf, queryCustomersByAllPhoneDigits,
+  },
   _private: {
     extractStreetCandidates, holderNameAgreement, extractSenderName,
     formatHouseholdDisplayLabel, isAutoLinkedSmsSlot, isConfirmedOfficeSlot,

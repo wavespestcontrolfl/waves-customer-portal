@@ -126,6 +126,7 @@ import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
+import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 
 // Secondary channel tabs and the Customer 360 sheet stay out of the initial
 // SMS bundle so texting opens without loading Email, Calls, or Customer 360.
@@ -486,10 +487,38 @@ export function mergeRefreshedLogPages(pages, loadedPageCount) {
   };
 }
 
+function latestIncomingByThreadKey(incoming) {
+  const byKey = new Map();
+  for (const m of incoming) {
+    if (!m) continue;
+    const key = smsMessageThreadKey(m);
+    const prev = byKey.get(key);
+    if (!prev || (Date.parse(m.createdAt) || 0) >= (Date.parse(prev.createdAt) || 0)) byKey.set(key, m);
+  }
+  return byKey;
+}
+
+function reconcileHouseholdFromIncoming(merged, incoming) {
+  const byKey = latestIncomingByThreadKey(incoming);
+  if (!byKey.size) return merged;
+  return merged.map((m) => {
+    if (!m || m.customerId || m.linkedCustomerId) return m;
+    const fresh = byKey.get(smsMessageThreadKey(m));
+    if (!fresh) return m;
+    const nextHc = fresh.householdContact || null;
+    if (!m.householdContact && !nextHc) return m;
+    return {
+      ...m,
+      householdContact: nextHc,
+      customerName: nextHc ? (fresh.customerName || m.customerName) : (fresh.customerName || null),
+    };
+  });
+}
+
 function mergeSmsMessages(existing, incoming) {
   const merged = [...new Map([...existing, ...incoming].map((message) => [message.id, message])).values()]
     .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
-  return reconcileIncomingTriageFields(merged, incoming);
+  return reconcileHouseholdFromIncoming(reconcileIncomingTriageFields(merged, incoming), incoming);
 }
 
 function smsMessageThreadKey(message) {
@@ -721,29 +750,51 @@ function SpamLabel({ message }) {
   );
 }
 
+function mergeThreadIdentity(thread, m) {
+  if (m.customerId || m.linkedCustomerId) {
+    thread.customerId = m.customerId || null;
+    thread.linkedCustomerId = m.linkedCustomerId || null;
+    thread.householdContact = null;
+    thread.profileCustomerId = m.linkedCustomerId || m.customerId;
+    if (m.customerName) thread.customerName = m.customerName;
+    return;
+  }
+  if (m.householdContact) {
+    thread.customerId = null;
+    thread.linkedCustomerId = null;
+    thread.householdContact = m.householdContact;
+    thread.profileCustomerId = m.householdContact.customerId || null;
+    if (m.customerName) thread.customerName = m.customerName;
+    return;
+  }
+  if (thread.householdContact) {
+    thread.householdContact = null;
+    thread.profileCustomerId = null;
+    thread.customerName = m.customerName || null;
+  } else if (m.customerName) {
+    thread.customerName = m.customerName;
+  }
+}
+const profileCustomerIdOf = (t) => t.profileCustomerId || t.linkedCustomerId || t.customerId || t.householdContact?.customerId || null;
+function applyRefreshedHouseholdMessages(refreshedMessages, setMessages, loadData, searchRef) {
+  if (Array.isArray(refreshedMessages) && refreshedMessages.length) {
+    setMessages((prev) => mergeSmsMessages(prev, refreshedMessages));
+  }
+  void loadData(searchRef.current, { refresh: true });
+}
+
 function ConversationViewV2({
-  thread,
-  messages,
-  highlightMessageId,
-  onReply,
-  onBack,
-  onOpenProfile,
-  onMarkSpam,
-  onNotSpam,
-  onLiked, onTriageThread, triageDisabled, triageBusy,
+  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile,
+  onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
 }) {
   // "Call back" rides the owner-only call bridge: a technician gets no button.
   const canCall = useCanAccessCalls();
   const contactPhone = thread.contactPhone;
   const contactName = thread.customerName || contactPhone;
-  const canOpenProfile = !!(thread.customerName && thread.customerId);
-  // Only a thread with no customer behind it can be spam. customerId is
-  // the authoritative link (a linked customer can lack a display name);
-  // a customer's or open lead's number is refused server-side anyway. The
-  // action is about a SENDER, so a thread the office started by texting an
-  // unlinked number (outbound only, nothing ever received) does not offer it.
+  const profileCustomerId = profileCustomerIdOf(thread);
+  const canOpenProfile = !!(thread.customerName && profileCustomerId);
   const hasInbound = Array.isArray(thread.messages) && thread.messages.some((m) => m.direction === "inbound");
-  const canMarkSpam = !thread.customerId && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
+  const canMarkSpam = !profileCustomerId && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
   const { spamTagged, canNotSpam } = spamTagState(thread, { canAct: !!contactPhone && typeof onNotSpam === "function" });
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
@@ -759,7 +810,7 @@ function ConversationViewV2({
             {canOpenProfile ? (
               <button
                 type="button"
-                onClick={() => onOpenProfile(thread.customerId)}
+                onClick={() => onOpenProfile(profileCustomerId)}
                 className="text-14 font-medium text-zinc-900 truncate hover:underline text-left block max-w-full"
                 title="Open customer profile"
               >
@@ -824,6 +875,7 @@ function ConversationViewV2({
           </Button>{" "}
         </div>{" "}
       </div>{" "}
+      <HouseholdLinkStrip thread={thread} isAdmin={isAdmin} hasInbound={hasInbound} adminFetch={adminFetch} onChanged={onHouseholdChanged} />
       <div className="flex-1 md:max-h-[500px] md:overflow-y-auto flex flex-col gap-2">
         {likeView.visible.map((m) => {
           const isOut = m.direction === "outbound";
@@ -3224,6 +3276,7 @@ export function SmsTab({
           customerName: m.customerName || null,
           customerId: m.customerId || null,
           linkedCustomerId: m.linkedCustomerId || null,
+          householdContact: m.householdContact || null,
           messages: [],
           lastMessage: null,
           lastTimestamp: null,
@@ -3233,9 +3286,7 @@ export function SmsTab({
       }
       const thread = threadMap[key];
       thread.messages.push(m);
-      if (m.customerName) thread.customerName = m.customerName;
-      if (m.customerId) thread.customerId = m.customerId;
-      if (m.linkedCustomerId) thread.linkedCustomerId = m.linkedCustomerId;
+      mergeThreadIdentity(thread, m);
       applyMessageTriageFields(thread, m);
       if (ourNumber && allNums.has(ourNumber)) thread.ourNumber = ourNumber;
       thread.lastMessage =
@@ -4368,6 +4419,7 @@ export function SmsTab({
             onTriageThread={handleTriageThread}
             triageDisabled={smsIsTechnicianRole}
             triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
+            isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
           />{" "}
           {renderLoadMore("Load older SMS history")}
         </Card>
