@@ -185,9 +185,14 @@ const trackingThreadBellKey = (From, MessageSid) => {
 async function ringTrackingLineTextBell({ From, MessageSid, source, message, displayNameOverride = null }) {
   const { triggerNotification } = require('./notification-triggers');
   const arrivedAtMs = await receivedAtMs(MessageSid);
-  // The sender's name when one is on file for the number (owner 2026-11-04, admin-alert-names.js
-  // nameOnFileForPhone); a failed lookup rings without it.
-  const name = displayNameOverride || await require('./admin-alert-names').nameOnFileForPhone(db, From).catch(() => null);
+  // Saved household contact attribution (owner 2026-12-14, display-only) applies across
+  // both office and website/van tracking lines before falling back to nameOnFileForPhone.
+  let name = displayNameOverride;
+  if (!name && From) {
+    const hh = await require('./sms-household-link').resolveSavedHouseholdSmsContact(db, From).catch(() => null);
+    name = hh?.displayLabel || null;
+  }
+  if (!name) name = await require('./admin-alert-names').nameOnFileForPhone(db, From).catch(() => null);
   return triggerNotification('new_lead', {
     name,
     twilioSid: MessageSid,
@@ -239,15 +244,8 @@ function isBellDelivered(stats) {
 async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0, displayNameOverride = null, ...rest }) {
   try {
     if (!isRingableUnknownText({ ...rest, message, mediaCount })) return false;
-    let resolvedName = displayNameOverride;
-    if (!resolvedName && From && (message || mediaCount)) {
-      const hh = await require('./sms-household-link')
-        .resolveSavedHouseholdSmsContact(db, From)
-        .catch(() => null);
-      resolvedName = hh?.displayLabel || null;
-    }
     const stats = await ringTrackingLineTextBell({
-      From, MessageSid, source: officeLineWords(rest.numberConfig), message, displayNameOverride: resolvedName,
+      From, MessageSid, source: officeLineWords(rest.numberConfig), message, displayNameOverride,
     });
     return isBellDelivered(stats);
   } catch (err) {

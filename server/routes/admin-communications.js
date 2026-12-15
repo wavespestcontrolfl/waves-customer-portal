@@ -352,7 +352,7 @@ function collectFallbackPhoneBuckets(rows) {
     if (!row.customer_id && !row.first_name) {
       if (!unlinkedPhones.has(key)) unlinkedPhones.set(key, contactPhone);
     } else if (row.customer_id && key !== phoneIdentityKey(row.customer_phone)) {
-      if (!linkedOtherPhones.has(key)) linkedOtherPhones.set(key, { phone: contactPhone, customerId: row.customer_id });
+      if (!linkedOtherPhones.has(key)) linkedOtherPhones.set(key, contactPhone);
     }
   }
   return { unlinkedPhones, linkedOtherPhones };
@@ -364,42 +364,38 @@ async function resolveSmsLogCustomerFallbacks(rows) {
 
   const { resolveSavedHouseholdSmsContactsBatch } = require('../services/sms-household-link');
   const resolved = new Map();
-  const householdCandidates = [];
+  const householdPhones = new Map();
   await Promise.all([...unlinkedPhones.entries()].map(async ([key, phone]) => {
     const customer = await findSingleCustomerForPhone(phone);
     if (customer) resolved.set(key, customer);
-    else householdCandidates.push({ key, phone, expectedCustomerId: null });
+    else householdPhones.set(key, phone);
   }));
-  for (const [key, { phone, customerId }] of linkedOtherPhones.entries()) {
-    if (!unlinkedPhones.has(key)) householdCandidates.push({ key, phone, expectedCustomerId: customerId });
+  for (const [key, phone] of linkedOtherPhones.entries()) {
+    if (!unlinkedPhones.has(key)) householdPhones.set(key, phone);
   }
-  if (!householdCandidates.length) return resolved;
-  const hhBatch = await resolveSavedHouseholdSmsContactsBatch(
-    db, householdCandidates.map((c) => c.phone),
-  ).catch(() => new Map());
-  for (const { key, expectedCustomerId } of householdCandidates) {
+  if (!householdPhones.size) return resolved;
+  const hhBatch = await resolveSavedHouseholdSmsContactsBatch(db, [...householdPhones.values()]).catch(() => new Map());
+  for (const [key] of householdPhones.entries()) {
     const hh = hhBatch.get(key);
-    if (hh && (!expectedCustomerId || String(hh.customerId) === String(expectedCustomerId))) {
-      resolved.set(key, { ...hh.customer, _householdContact: hh });
-    }
+    if (hh) resolved.set(key, { ...hh.customer, _householdContact: hh });
   }
   return resolved;
 }
 
-async function resolveCustomerHouseholdDigits({ customerId, contactFilter, isTech }) {
+async function resolveCustomerHouseholdKeys({ customerId, contactFilter, isTech }) {
   if (!customerId || contactFilter !== undefined || isTech) return [];
   const hhPhones = await require('../services/sms-household-link')
     .listUniqueHouseholdPhonesForCustomer(db, customerId)
     .catch(() => []);
-  return [...new Set(hhPhones.flatMap((p) => phoneMatchDigits(p)))];
+  return [...new Set(hhPhones.map((p) => phoneIdentityKey(p)).filter(Boolean))];
 }
 
-function applyCustomerIdScope(query, { customerId, hhDigits, addressProjection }) {
+function applyCustomerIdScope(query, { customerId, hhKeys, addressProjection }) {
   if (!customerId) return query;
-  if (!hhDigits.length) return query.where('conversations.customer_id', customerId);
+  if (!hhKeys.length) return query.where('conversations.customer_id', customerId);
   return query.where((qb) => {
     qb.where('conversations.customer_id', customerId)
-      .orWhereRaw(`(conversations.customer_id IS NULL AND regexp_replace(${addressProjection.contactPhoneSql}, '[^0-9]', '', 'g') = ANY (?::text[]))`, [hhDigits]);
+      .orWhereRaw(`(conversations.customer_id IS NULL AND ${addressProjection.peerSql} = ANY (?::text[]))`, [hhKeys]);
   });
 }
 
@@ -2527,7 +2523,7 @@ router.get('/log', async (req, res, next) => {
     // found, so it never pulls in a foreign row. Either way the row is added to
     // page 1 below when the newest-first cap would leave it out.
     let contactFilter = req.query.phone;
-    const hhDigits = await resolveCustomerHouseholdDigits({
+    const hhKeys = await resolveCustomerHouseholdKeys({
       customerId, contactFilter, isTech: isTechnicianRequest(req),
     });
     let anchorSid = null;
@@ -2535,7 +2531,7 @@ router.get('/log', async (req, res, next) => {
       const sid = typeof req.query.twilioSid === 'string' ? req.query.twilioSid.trim() : '';
       const anchor = sid && await query.clone().clearSelect().clearOrder()
         .where('messages.twilio_sid', sid)
-        .modify((q) => { applyCustomerIdScope(q, { customerId, hhDigits, addressProjection }); })
+        .modify((q) => { applyCustomerIdScope(q, { customerId, hhKeys, addressProjection }); })
         .first(db.raw(`${addressProjection.contactPhoneSql} as contact`));
       if (anchor?.contact) {
         anchorSid = sid;
@@ -2549,14 +2545,14 @@ router.get('/log', async (req, res, next) => {
       if (!phones.length) return res.status(400).json({ error: 'A valid contact phone is required' });
       query = query.whereRaw(`regexp_replace(${addressProjection.contactPhoneSql}, '[^0-9]', '', 'g') = ANY (?::text[])`, [phones]);
     }
-    query = applyCustomerIdScope(query, { customerId, hhDigits, addressProjection });
+    query = applyCustomerIdScope(query, { customerId, hhKeys, addressProjection });
     if (direction) query = query.where('messages.direction', direction);
     if (messageType) query = query.where('messages.message_type', messageType);
     if (needsResponse === 'true') {
       const pending = await loadPendingSmsConversations({
         excludePhones: ADMIN_PHONES,
         customerId,
-        householdPhoneDigits: hhDigits,
+        householdPhoneKeys: hhKeys,
         since: NEEDS_REPLY_SINCE,
       });
       pendingIds = pending.filter((row) => row.source === 'canonical').map((row) => row.id);
