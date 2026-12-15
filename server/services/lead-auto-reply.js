@@ -336,6 +336,7 @@ async function hasRecentVoicemailText(phoneFormatted, dbc = db, now = new Date()
 // phone-only so it never inverts customer-comms -> phone lock order).
 async function acquireLeadFirstTouchClaim({ phoneFormatted, phoneDigits, customerId, dbc = db }) {
   const run = async (conn) => {
+    await lockSmsPhone(conn, phoneFormatted);
     if (await hasRecentVoicemailText(phoneFormatted, conn)) {
       return { claimed: false, reason: 'recent_voicemail_text' };
     }
@@ -346,13 +347,7 @@ async function acquireLeadFirstTouchClaim({ phoneFormatted, phoneDigits, custome
       .returning('phone_digits');
     return { claimed: claim.length > 0, reason: claim.length > 0 ? null : 'already_claimed' };
   };
-  if (typeof dbc.transaction === 'function' && !dbc.isTransaction) {
-    return dbc.transaction(async (trx) => {
-      await lockSmsPhone(trx, phoneFormatted);
-      return run(trx);
-    });
-  }
-  return run(dbc);
+  return dbc.isTransaction ? run(dbc) : dbc.transaction(run);
 }
 
 async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, location, leadSource, revalidateRecipient = false, leadReceivedAt = null }) {

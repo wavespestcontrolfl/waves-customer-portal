@@ -453,4 +453,14 @@ describe('PR B1: 24h lead_auto_reply_biz and Lead Response Agent dedup after voi
     await sendLeadAutoReplyOnce(autoArgs);
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
+
+  test('acquires lockSmsPhone inside an existing transaction without nesting', async () => {
+    const trx = jest.fn((table) => makeQuery(table));
+    trx.isTransaction = true;
+    trx.transaction = jest.fn();
+    const res = await claimLeadFirstTouch(PHONE, 'cust-1', trx);
+    expect(res).toEqual({ claimed: true, phoneDigits: '9415550101' });
+    expect(mockState.phoneLocks).toEqual([PHONE]);
+    expect(trx.transaction).not.toHaveBeenCalled();
+  });
 });
