@@ -78,23 +78,22 @@ async function sendReminders(now) {
       await db('lead_callback_requests').where({ id: row.id, state: 'scheduled' }).update({ state: 'cancelled', updated_at: now });
       continue;
     }
-    if (await isForwardNumberPaused(adamPhone(), db)) {
-      await claim(row, 'reminded_at', 'scheduled', now);
-      continue;
-    }
+    const adamPaused = await isForwardNumberPaused(adamPhone(), db);
     if (!(await claim(row, 'reminded_at', 'scheduled', now))) continue;
     const time = formatETTime(new Date(row.scheduled_for));
     const rung = await raiseLeadBell({
       customer, leadId: row.lead_id, requestId: row.id, key: 'lead-callback-reminder',
       actions: [(who) => `call ${who} at ${time}`, (who) => `call ${who}`],
-      why: `Booked call in 15 minutes; your cell rings at ${time} with press 1.`,
+      why: adamPaused
+        ? 'Booked call in 15 minutes; your incoming call ring is paused, so no reminder text went out.'
+        : `Booked call in 15 minutes; your cell rings at ${time} with press 1.`,
     });
     if (!rung) {
       // The owner bell never landed: the next tick tries both again.
       await db('lead_callback_requests').where({ id: row.id, state: 'scheduled' }).update({ reminded_at: null, updated_at: now });
       continue;
     }
-    if (etParts(now).hour >= 8) {
+    if (!adamPaused && etParts(now).hour >= 8) {
       await sendFollowup({ customer, phone: row.phone, body: reminderBody(customer), kind: 'call_reminder', requestId: row.id, requireState: 'scheduled' });
     }
     sent += 1;

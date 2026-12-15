@@ -289,6 +289,33 @@ describe('staff-call-ring service', () => {
     expect(active).toEqual([ADAM, VIRGINIA]);
   });
 
+  test('coalesces concurrent DB reads into one single-flight query with cancellable timeout', async () => {
+    let queryCount = 0;
+    const timeoutCalls = [];
+    let resolveQuery;
+    const stubConn = jest.fn(() => {
+      queryCount += 1;
+      const p = new Promise((resolve) => { resolveQuery = resolve; });
+      const qb = {
+        where: () => qb,
+        first: () => Object.assign(p, {
+          timeout: (ms, opts) => { timeoutCalls.push({ ms, opts }); return p; },
+        }),
+      };
+      return qb;
+    });
+
+    const p1 = staffCallRing.getActiveForwardNumbers(stubConn);
+    const p2 = staffCallRing.getActiveForwardNumbers(stubConn);
+    resolveQuery({ value: JSON.stringify({ pausedNumbers: [VIRGINIA] }) });
+    const [r1, r2] = await Promise.all([p1, p2]);
+
+    expect(queryCount).toBe(1);
+    expect(timeoutCalls).toEqual([{ ms: staffCallRing.DB_READ_TIMEOUT_MS, opts: { cancel: true } }]);
+    expect(r1).toEqual([ADAM]);
+    expect(r2).toEqual([ADAM]);
+  });
+
   test('runtime floor guard fails open if stored row pauses every configured number', () => {
     const active = staffCallRing.filterActiveForwardNumbers([ADAM, VIRGINIA], [ADAM, VIRGINIA]);
     expect(active).toEqual([ADAM, VIRGINIA]);

@@ -3,20 +3,13 @@ import { Badge, Card, CardBody, Switch } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const staffRingHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`, "Content-Type": "application/json" });
-
-async function parseJsonOrThrow(r) {
-  const body = await r.json().catch(() => null);
-  if (!r.ok) throw new Error(body?.error || `HTTP ${r.status}`);
-  return body;
-}
-
+async function parseJsonOrThrow(r) { const body = await r.json().catch(() => null); if (!r.ok) throw new Error(body?.error || `HTTP ${r.status}`); return body; }
 function staffRingSummary(staffList) {
   if (staffList.length === 0) return "No staff forwarding numbers configured.";
   const active = staffList.filter((m) => m.enabled).map((m) => m.label);
   const paused = staffList.filter((m) => !m.enabled).map((m) => m.label);
   return paused.length === 0 ? `Ringing now: ${active.join(" + ")}` : `Ringing now: ${active.join(" + ")} only · ${paused.join(", ")} paused`;
 }
-
 function staffRowHint(member, lockedLast) {
   if (lockedLast) return "Always on while other phones are paused";
   return member.enabled ? "Receives incoming calls and weekday CALL text rings" : "Paused — skipped on incoming calls and weekday CALL text rings";
@@ -76,13 +69,9 @@ export default function StaffCallRingCard({ onToast } = {}) {
         <div className="mb-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-16 font-medium text-ink-primary">Incoming call ring</div>
-            {staffRing && staffList.length > 0 && (
-              <Badge tone={pausedCount === 0 ? "strong" : "neutral"}>{pausedCount === 0 ? "All on" : `${pausedCount} paused`}</Badge>
-            )}
+            {staffRing && staffList.length > 0 && <Badge tone={pausedCount === 0 ? "strong" : "neutral"}>{pausedCount === 0 ? "All on" : `${pausedCount} paused`}</Badge>}
           </div>
-          <div className="text-14 text-ink-tertiary mt-1">
-            Turn a phone off while traveling or in a dead zone. Changes save right away, and at least one phone stays on.
-          </div>
+          <div className="text-14 text-ink-tertiary mt-1">Turn a phone off while traveling or in a dead zone. Changes save right away, and at least one phone stays on.</div>
         </div>
         {loading && !staffRing ? (
           <div className="text-14 text-ink-tertiary py-2">Loading staff phones…</div>
@@ -92,9 +81,7 @@ export default function StaffCallRingCard({ onToast } = {}) {
             {error && <div role="alert" className="p-3 mb-3 bg-zinc-50 border-hairline rounded-md text-14 text-alert-fg">{error}</div>}
             {staffList.length > 0 && (
               <div className="bg-white border-hairline rounded-md divide-y divide-zinc-200">
-                {staffList.map((member) => (
-                  <StaffCallRingRow key={member.phone} member={member} busy={savingPhone !== null} onToggle={toggleStaffPhone} />
-                ))}
+                {staffList.map((member) => <StaffCallRingRow key={member.phone} member={member} busy={savingPhone !== null} onToggle={toggleStaffPhone} />)}
               </div>
             )}
           </>
