@@ -49,6 +49,12 @@ function sanitizeFileName(raw, validatedExt = 'pdf') {
   return `${base || 'document'}.${safeExt}`;
 }
 
+const safeDocumentFileName = (documentType, rawName, validatedExt = 'pdf') => {
+  const safeExt = String(validatedExt || 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '') || 'pdf';
+  return documentType === 'pesticide_record' ? `pesticide_record.${safeExt}` : sanitizeFileName(rawName, safeExt);
+};
+const fileExtFromName = (name) => (String(name || '').toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || 'pdf';
+
 function detectedMime(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 8) return null;
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
@@ -96,9 +102,7 @@ function parseDocumentDateIso(rawDate) {
   return dt.toISOString();
 }
 
-const isManualUploadRow = (row) => Boolean(
-  row && typeof row.s3_key === 'string' && row.s3_key.startsWith(`${UPLOAD_KEY_PREFIX}${row.customer_id}/`),
-);
+const isManualUploadRow = (row) => Boolean(row && typeof row.s3_key === 'string' && row.s3_key.startsWith(UPLOAD_KEY_PREFIX));
 const resolveSendState = (row) => row.email_send_state || (row.emailed_at ? 'sent' : null);
 const toNumberOrNull = (v) => (v == null ? null : Number(v));
 
@@ -140,7 +144,7 @@ async function uploadCustomerDocument(customerId, { file, documentType, title, d
   const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
   if (!customer) throw docError('Customer not found.', 404);
 
-  const safeName = sanitizeFileName(file.originalname, extension);
+  const safeName = safeDocumentFileName(validType, file.originalname, extension);
   const s3Key = `${UPLOAD_KEY_PREFIX}${customerId}/${crypto.randomUUID()}.${extension}`;
   await PhotoService.putPhotoBuffer(s3Key, file.buffer, mimeType, { customer_id: String(customerId), document_type: validType });
 
@@ -153,15 +157,20 @@ async function uploadCustomerDocument(customerId, { file, documentType, title, d
       if (!liveCustomer) throw docError('Customer not found.', 404);
       const [row] = await trx('customer_documents').insert({
         customer_id: customerId, document_type: validType, title: cleanTitle, description: cleanDesc,
-        s3_key: s3Key, file_name: safeName, file_size_bytes: file.buffer.length,
-        uploaded_by: 'admin',
+        s3_key: s3Key, file_name: safeName, file_size_bytes: file.buffer.length, uploaded_by: 'admin',
         linked_service_record_id: null, expiration_date: null, is_shared_with_third_party: false,
         created_at: createdAt, updated_at: new Date().toISOString(),
       }).returning('*');
       return row;
     });
   } catch (err) {
-    await PhotoService.deletePhoto(s3Key).catch((e) => logger.warn(`[customer-documents] S3 cleanup failed (${e.code || e.name})`));
+    // Only delete the S3 object when rollback is confirmed (operational refusal or row absent);
+    // preserve S3 on ambiguous commit failures so a committed row never loses its file.
+    const confirmedAbsent = err?.isOperational
+      || !(await db('customer_documents').where({ s3_key: s3Key }).first('id').catch(() => ({ ambiguous: true })));
+    if (confirmedAbsent) {
+      await PhotoService.deletePhoto(s3Key).catch((e) => logger.warn(`[customer-documents] S3 cleanup failed (${e.code || e.name})`));
+    }
     throw err;
   }
 
@@ -176,7 +185,8 @@ async function uploadCustomerDocument(customerId, { file, documentType, title, d
 async function getCustomerDocumentDownloadUrl(customerId, docId) {
   const row = await db('customer_documents').where({ id: docId, customer_id: customerId }).first();
   if (!row || !row.s3_key || !String(row.s3_key).trim()) throw docError('Document not found.', 404);
-  return { url: await PhotoService.getDownloadUrl(row.s3_key, row.file_name, SIGNED_URL_SECONDS), expiresInSeconds: SIGNED_URL_SECONDS };
+  const downloadName = safeDocumentFileName(row.document_type, row.file_name, fileExtFromName(row.file_name || row.s3_key));
+  return { url: await PhotoService.getDownloadUrl(row.s3_key, downloadName, SIGNED_URL_SECONDS), expiresInSeconds: SIGNED_URL_SECONDS };
 }
 
 async function deleteCustomerDocument(customerId, docId, { adminId } = {}) {
@@ -187,9 +197,8 @@ async function deleteCustomerDocument(customerId, docId, { adminId } = {}) {
   }
   if (existing.emailed_at || existing.email_send_state) throw docError('Documents that have been emailed cannot be deleted.', 409);
 
-  const expectedPrefix = `${UPLOAD_KEY_PREFIX}${customerId}/%`;
   const deleted = await db('customer_documents')
-    .where({ id: docId, customer_id: customerId }).where('s3_key', 'like', expectedPrefix)
+    .where({ id: docId, customer_id: customerId }).where('s3_key', 'like', `${UPLOAD_KEY_PREFIX}%`)
     .whereNull('emailed_at').whereNull('email_send_state').del().returning('*');
   if (!deleted.length) throw docError('Document could not be removed.', 409);
 
@@ -208,7 +217,7 @@ function buildCustomerDocumentEmail(doc, customer, fileBuffer, mimeType) {
   const title = (doc.document_type === 'pesticide_record' && customerCopyViolations(rawTitle).length) ? typeLabel : rawTitle;
   const portalUrl = `${publicPortalUrl().replace(/\/+$/, '')}/?tab=documents`;
   const ext = EXTENSIONS_BY_MIME[mimeType]?.[0] || 'pdf';
-  const fileName = sanitizeFileName(doc.file_name, ext);
+  const fileName = safeDocumentFileName(doc.document_type, doc.file_name, ext);
 
   const html = wrapEmail({
     preheader: `${escapeHtml(title)} from Waves Pest Control`, heading: 'Your document is ready',
@@ -257,6 +266,7 @@ async function loadValidatedEmailTarget(customerId, docId, expectedEmail) {
   if (liveEmail.toLowerCase() !== expected) throw docError('The customer email address changed. Refresh and confirm the updated address before sending.', 409);
   if (doc.emailed_at || doc.email_send_state) throw docError(emailConflictMessage(doc.email_send_state || 'sent'), 409);
   if (!doc.s3_key || !String(doc.s3_key).trim()) throw docError('Document file is not available.', 400);
+  if (Number(doc.file_size_bytes || 0) > MAX_FILE_BYTES) throw docError('Document exceeds the 7 MB email attachment limit.', 400);
   return { customer, doc, to: liveEmail };
 }
 
@@ -274,7 +284,8 @@ async function checkSuppressionOrThrow(to, docId, database = db) {
 
 async function loadAttachmentBuffer(s3Key, docId) {
   let res;
-  try { res = await PhotoService.getPhotoBuffer(s3Key); } catch (err) {
+  try { res = await PhotoService.getPhotoBuffer(s3Key, { maxBytes: MAX_FILE_BYTES }); } catch (err) {
+    if (err?.code === 'OBJECT_TOO_LARGE') throw docError('Document exceeds the 7 MB email attachment limit.', 400);
     logger.warn(`[customer-documents] S3 read failed for doc ${docId} (${err.name || err.code || 'error'})`);
     throw docError('Document file could not be loaded from storage.', 404);
   }
@@ -302,13 +313,9 @@ async function verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, expect
   if (!customer) throw Object.assign(docError('Customer not found.', 404), { preSendAbort: true });
   const liveEmail = String(customer.email || '').trim();
   if (!liveEmail || liveEmail.toLowerCase() !== expectedEmail.toLowerCase()) {
-    throw Object.assign(
-      docError('The customer email address changed. Refresh and confirm the updated address before sending.', 409),
-      { preSendAbort: true },
-    );
+    throw Object.assign(docError('The customer email address changed. Refresh and confirm the updated address before sending.', 409), { preSendAbort: true });
   }
-  const liveDoc = await trx('customer_documents')
-    .where({ id: doc.id, customer_id: customerId }).forUpdate()
+  const liveDoc = await trx('customer_documents').where({ id: doc.id, customer_id: customerId }).forUpdate()
     .first('id', 'customer_id', 'document_type', 's3_key', 'email_send_state', 'emailed_at');
   if (!liveDoc || liveDoc.s3_key !== doc.s3_key || !ALLOWED_UPLOAD_TYPES.includes(liveDoc.document_type)
       || liveDoc.email_send_state !== 'sending' || liveDoc.emailed_at) {
@@ -350,40 +357,31 @@ async function handleDispatchFailure(docId, to, err, { handoffStarted, providerA
   logger.warn(`[customer-documents] SendGrid send failed for doc ${docId} (status ${err.status || err.code || 'unknown'})`);
   const nextState = isDefinitePreSendOrRejectError(err) ? null : 'uncertain';
   await releaseClaimIfPossible(docId, nextState);
-  throw docError(
-    nextState === null ? 'Email provider rejected the send. Nothing was delivered.' : 'Email delivery could not be confirmed. Check email history before trying again.',
-    502,
-  );
+  const msg = nextState === null
+    ? 'Email provider rejected the send. Nothing was delivered.'
+    : 'Email delivery could not be confirmed. Check email history before trying again.';
+  throw docError(msg, 502);
 }
 
 async function dispatchDocumentEmail(customerId, doc, to, payload, actorName) {
-  // Persist the send-once claim before opening the handoff lock transaction so
-  // an ambiguous network timeout never rolls back the 'sending' fence.
   await claimDocumentEmailSend(db, customerId, doc.id);
   const state = { handoffStarted: false, providerAccepted: false, acceptedMessageId: null };
   try {
     return await withCustomerCommsLock(db, customerId, async (trx) => {
       await verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, to);
       const sendResult = await sendgrid.sendOne({
-        to, fromEmail: 'contact@wavespestcontrol.com', fromName: 'Waves Pest Control',
-        replyTo: 'contact@wavespestcontrol.com', subject: payload.subject, html: payload.html, text: payload.text,
-        categories: ['customer_document_uploaded'], asmGroupId: sendgrid.serviceGroupId(),
-        attachments: payload.attachments, suppressErrorLog: true,
+        to, fromEmail: 'contact@wavespestcontrol.com', fromName: 'Waves Pest Control', replyTo: 'contact@wavespestcontrol.com',
+        subject: payload.subject, html: payload.html, text: payload.text, categories: ['customer_document_uploaded'],
+        asmGroupId: sendgrid.serviceGroupId(), attachments: payload.attachments, suppressErrorLog: true,
         database: trx, timeoutMs: SEND_TIMEOUT_MS,
-        providerBoundaryCheck: async () => {
-          await verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, to);
-          state.handoffStarted = true;
-          return { ok: true };
-        },
+        providerBoundaryCheck: async () => { await verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, to); state.handoffStarted = true; return { ok: true }; },
       });
       state.providerAccepted = true;
       state.acceptedMessageId = sendResult?.messageId || null;
       const updated = await persistAcceptedEmail(trx, customerId, doc.id, to, actorName, state.acceptedMessageId);
       return { sendResult, updated };
     });
-  } catch (err) {
-    return handleDispatchFailure(doc.id, to, err, state);
-  }
+  } catch (err) { return handleDispatchFailure(doc.id, to, err, state); }
 }
 
 async function emailCustomerDocument(customerId, docId, { expectedEmail, actorName, adminId } = {}) {

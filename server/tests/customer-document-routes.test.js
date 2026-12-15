@@ -128,10 +128,11 @@ describe('stored customer document routes', () => {
       title: 'Pet-safe treatment log',
       description: 'Gate code 4417 applied safely',
       s3_key: 'documents/uploads/cust-1/p1.pdf',
-      file_name: 'record.pdf',
+      file_name: 'Pet-safe-record.pdf',
     });
     expect(pesticide.title).toBe('Compliance / Pesticide Record');
     expect(pesticide.description).toBeNull();
+    expect(pesticide.fileName).toBe('pesticide_record.pdf');
 
     const wdoStateForm = documentsRouter._test.formatStoredDocument({
       id: 'doc-w1',

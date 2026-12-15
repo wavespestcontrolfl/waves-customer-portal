@@ -548,18 +548,24 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     expect(res.body.document.fileName.endsWith('.html')).toBe(false);
   });
 
-  test('rejects oversized stored attachment (> 7 MB) before claiming send', async () => {
+  test('rejects oversized stored attachment (> 7 MB) from metadata before S3 read and on OBJECT_TOO_LARGE', async () => {
     process.env.GATE_CUSTOMER_DOC_UPLOAD_EMAIL = 'true';
     seedDoc({ file_size_bytes: service.MAX_FILE_BYTES + 100 });
-    mockGetPhotoBuffer.mockResolvedValueOnce({
-      buffer: Buffer.concat([VALID_PDF, Buffer.alloc(service.MAX_FILE_BYTES + 10)]),
-      contentType: 'application/pdf',
-    });
 
-    const res = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
+    const rMeta = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
       expectedEmail: 'alex@example.com',
     });
-    expect(res.status).toBe(400);
+    expect(rMeta.status).toBe(400);
+    expect(mockGetPhotoBuffer).not.toHaveBeenCalled();
+
+    // Legacy row with missing/understated metadata still enforces streaming maxBytes during S3 read.
+    mockState.docs[0].file_size_bytes = 100;
+    mockGetPhotoBuffer.mockRejectedValueOnce(Object.assign(new Error('too large'), { code: 'OBJECT_TOO_LARGE' }));
+    const rStream = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
+      expectedEmail: 'alex@example.com',
+    });
+    expect(rStream.status).toBe(400);
+    expect(mockGetPhotoBuffer).toHaveBeenCalledWith(mockState.docs[0].s3_key, { maxBytes: service.MAX_FILE_BYTES });
     expect(mockState.docs[0].email_send_state).toBeNull();
     expect(mockSendOne).not.toHaveBeenCalled();
   });
@@ -643,13 +649,14 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     expect(badDesc.status).toBe(400);
     expect(mockPutPhotoBuffer).not.toHaveBeenCalled();
 
-    // Compliant pesticide_record AND signed service_agreement with "Guarantee" both pass.
+    // Compliant pesticide_record uses neutral filename even if uploaded file carried banned wording.
     const goodPest = await apiUpload(
       `/api/admin/customers/${CUST_ID}/documents`,
       { documentType: 'pesticide_record', title: 'EPA-registered application log', description: 'Annual exterior record' },
-      { buffer: VALID_PDF, filename: 'log.pdf', contentType: 'application/pdf' },
+      { buffer: VALID_PDF, filename: 'Pet-safe-treatment.pdf', contentType: 'application/pdf' },
     );
     expect(goodPest.status).toBe(201);
+    expect(goodPest.body.document.fileName).toBe('pesticide_record.pdf');
 
     const goodBond = await apiUpload(
       `/api/admin/customers/${CUST_ID}/documents`,
@@ -658,6 +665,15 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     );
     expect(goodBond.status).toBe(201);
 
+    // Legacy pesticide_record with banned filename still emails with neutral filename when title is compliant.
+    mockState.docs = [];
+    seedDoc({ document_type: 'pesticide_record', title: 'EPA-registered application log', file_name: 'Pet-safe-log.pdf' });
+    const emailedPest = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
+      expectedEmail: 'alex@example.com',
+    });
+    expect(emailedPest.status).toBe(200);
+    expect(mockSendOne.mock.calls[0][0].attachments[0].filename).toBe('pesticide_record.pdf');
+
     // Legacy pesticide_record with banned title refuses email send.
     mockState.docs = [];
     seedDoc({ document_type: 'pesticide_record', title: 'Safe spray record' });
@@ -665,6 +681,36 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
       expectedEmail: 'alex@example.com',
     });
     expect(badEmail.status).toBe(400);
-    expect(mockSendOne).not.toHaveBeenCalled();
+    expect(mockSendOne).toHaveBeenCalledTimes(1);
+  });
+
+  test('GUARD: preserves S3 object on ambiguous commit failure and allows deleting merged manual uploads', async () => {
+    // Ambiguous commit: transaction throws after DB already committed the row.
+    const origTx = mockDb.transaction;
+    mockDb.transaction = async (fn) => {
+      await fn(mockTrx);
+      throw new Error('connection_dropped_after_commit');
+    };
+    try {
+      const res = await apiUpload(
+        `/api/admin/customers/${CUST_ID}/documents`,
+        { documentType: 'service_agreement', title: 'Ambiguous Commit Bond' },
+        { buffer: VALID_PDF, filename: 'bond.pdf', contentType: 'application/pdf' },
+      );
+      expect(res.status).toBe(500);
+      expect(mockState.docs).toHaveLength(1);
+      expect(mockDeletePhoto).not.toHaveBeenCalled();
+    } finally {
+      mockDb.transaction = origTx;
+    }
+
+    // Merged manual upload retains original customer prefix in s3_key but stays deletable by new owner.
+    mockState.docs = [];
+    seedDoc({ s3_key: 'documents/uploads/99999999-9999-4999-8999-999999999999/merged-upload.pdf' });
+    const list = await apiJson('GET', `/api/admin/customers/${CUST_ID}/documents`);
+    expect(list.body.documents[0].canDelete).toBe(true);
+    const del = await apiJson('DELETE', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}`);
+    expect(del.status).toBe(200);
+    expect(mockDeletePhoto).toHaveBeenCalledTimes(1);
   });
 });
