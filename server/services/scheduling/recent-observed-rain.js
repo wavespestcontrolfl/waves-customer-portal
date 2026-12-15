@@ -119,8 +119,6 @@ async function upsertSnapshot(conn, snapshot, now) {
     .merge({ value: JSON.stringify(snapshot), updated_at: now });
 }
 
-const STATION_COUNT = Object.keys(STATIONS).length;
-
 function stationDayComplete(hours) {
   if (!hours || typeof hours !== 'object') return false;
   const keys = Object.keys(hours).map(Number).filter(Number.isFinite);
@@ -129,8 +127,7 @@ function stationDayComplete(hours) {
 
 function hasCompleteYesterdayCoverage(obs) {
   if (!obs || typeof obs !== 'object') return false;
-  const completeStations = Object.keys(STATIONS).filter((st) => stationDayComplete(obs[st]));
-  return completeStations.length >= Math.max(1, STATION_COUNT - 1);
+  return Object.keys(STATIONS).every((st) => stationDayComplete(obs[st]));
 }
 
 async function resolveYesterdayObs({ prior, yesterday, now, readDay }) {
