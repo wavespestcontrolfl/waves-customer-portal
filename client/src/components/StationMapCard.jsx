@@ -325,59 +325,241 @@ const TRAP_PIN_STYLES = `
   }
 `;
 
-export function StationMapCard({ stationMap, sectionId = 'station-map', variant = 'report', hideTitle = false, trapPins = false, animate = false, stationPins = false, onImageError = undefined }) {
-  const stations = Array.isArray(stationMap?.stations) ? stationMap.stations : [];
-  const useTrapPins = trapPins && stationMap?.program === 'trapping' && variant !== 'plan';
-  // Animated circle pins are scoped to the TERMITE bait-station program on the
-  // per-visit report card. The 'plan' embed aggregates checks across visits, so
-  // a pop-in there would suggest this-visit motion the data doesn't carry; the
-  // rodent programs keep their own treatments (static circles / trap pins).
-  const useStationPinAnim = stationPins && stationMap?.program === 'termite' && variant !== 'plan' && !useTrapPins;
-  // A declared trap SETUP is a per-VISIT fact, so it never applies to the
-  // 'plan' variant (that embed aggregates the latest check across visits).
-  const initialSetup = variant !== 'plan' && stationMap?.initialSetup === true;
-  // Hook runs unconditionally (Rules of Hooks) — it self-disables when the
-  // card won't render, animation is off, no trap is armed, or reduced
-  // motion is requested.
-  //
-  // A SETUP map is excluded outright (codex P2 round 15): its pins carry
-  // the same 'ok' status an armed trap does, but the setup labels relabel
-  // that status "Set this visit" — nothing has been checked yet — so a rat
-  // scurrying in and springing one contradicts the stage the report just
-  // declared.
-  const ratRun = useAmbientRatCycle(
-    useTrapPins && animate && !initialSetup && !!stationMap?.available && !!stationMap?.image?.url,
-    eligibleTrapIndices(stations),
+const STATION_INTERACTIVE_STYLES = `
+  .station-pin-btn:focus { outline: none; }
+  .station-pin-focus-ring { opacity: 0; pointer-events: none; }
+  .station-pin-btn:focus-visible .station-pin-focus-ring { opacity: 1; }
+  @media print {
+    .station-pin-detail, .station-pin-ring-selected, .station-pin-focus-ring { display: none !important; }
+  }
+`;
+
+function stationPinKey(station, index) {
+  return station?.id != null ? String(station.id) : `${station?.number ?? 's'}-${index}`;
+}
+
+function StationPinDetailPill({ pinNoun, station, meta, plan, lineColor, onClose }) {
+  return (
+    <div
+      className="station-pin-detail"
+      data-testid="station-pin-detail"
+      role="status"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+        marginTop: 10,
+        padding: '10px 12px',
+        borderRadius: 10,
+        background: plan ? '#F8FAFC' : 'rgba(233, 243, 250, 0.72)',
+        border: `1px solid ${lineColor}`,
+        fontSize: 14,
+        lineHeight: 1.4,
+        color: B.glassNavy,
+      }}
+    >
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <span
+          aria-hidden="true"
+          style={{
+            width: 11,
+            height: 11,
+            borderRadius: '50%',
+            background: meta.color,
+            flexShrink: 0,
+            boxShadow: meta.ringColor ? `0 0 0 2px ${meta.ringColor}` : 'none',
+          }}
+        />
+        <span style={{ overflowWrap: 'anywhere' }}>
+          <strong>{`${pinNoun} #${station.number}`}</strong>
+          {station.label ? ` — ${station.label}` : ''}
+          {` · ${meta.label}`}
+        </span>
+      </span>
+      <button
+        type="button"
+        aria-label="Close pin details"
+        onClick={onClose}
+        style={{
+          minWidth: 34,
+          minHeight: 34,
+          borderRadius: 999,
+          border: `1px solid ${lineColor}`,
+          background: '#FFFFFF',
+          color: B.glassNavy,
+          fontSize: 16,
+          lineHeight: 1,
+          cursor: 'pointer',
+          flexShrink: 0,
+        }}
+      >
+        ×
+      </button>
+    </div>
   );
-  if (!stationMap?.available || !stations.length || !stationMap.image?.url) return null;
+}
+
+function resolveStationMeta(status, programMeta, plan, initialSetup, onFileMeta) {
+  return STATION_STATUS_META[status]
+    ? stationStatusMeta(status, programMeta, plan, initialSetup)
+    : onFileMeta;
+}
+
+function buildStationLegend(stations, programMeta, plan, initialSetup, onFileMeta) {
+  const keys = [];
+  stations.forEach((station) => {
+    const key = STATION_STATUS_META[station.status] ? station.status : 'on_file';
+    if (!keys.includes(key)) keys.push(key);
+  });
+  return keys.map((key) => (key === 'on_file'
+    ? { key, ...onFileMeta }
+    : { key, ...stationStatusMeta(key, programMeta, plan, initialSetup) }));
+}
+
+function StationPinMarker({
+  station, index, width, height, meta, pinKey, pinNoun, isSelected,
+  useTrapPins, useStationPinAnim, animate, ratRun, onToggle, onKeyDown,
+}) {
+  const cx = station.cx * width;
+  const cy = station.cy * height;
+  const pinLabel = `${pinNoun} ${station.number}${station.label ? ` — ${station.label}` : ''}: ${meta.label}`;
+  const commonProps = {
+    className: useTrapPins || !useStationPinAnim ? 'station-pin-btn' : 'station-pin station-pin-pop station-pin-btn',
+    role: 'button',
+    tabIndex: 0,
+    'aria-pressed': isSelected,
+    'aria-label': pinLabel,
+    style: { cursor: 'pointer', ...(!useTrapPins && useStationPinAnim ? { '--pin-i': index } : {}) },
+    onClick: (e) => { e.stopPropagation(); onToggle(pinKey); },
+    onKeyDown: (e) => onKeyDown(e, pinKey),
+  };
+  if (useTrapPins) {
+    const caught = station.status === 'activity';
+    const firing = !!(ratRun && ratRun.phase === 'snap' && ratRun.stationIdx === index);
+    return (
+      <g transform={`translate(${cx}, ${cy})`} {...commonProps}>
+        <title>{pinLabel}</title>
+        <circle cx={0} cy={0} r={24} fill="transparent" />
+        <circle className="station-pin-focus-ring" cx={0} cy={0} r={24} fill="none" stroke={B.glassNavy} strokeWidth={2.5} strokeDasharray="4 3" />
+        {isSelected && <circle className="station-pin-ring-selected" cx={0} cy={0} r={22} fill="none" stroke={B.glassNavy} strokeWidth={3} />}
+        <TrapPin station={station} meta={meta} index={index} sprung={caught} caught={caught} firing={firing} animate={animate} />
+      </g>
+    );
+  }
+  return (
+    <g {...commonProps}>
+      <title>{pinLabel}</title>
+      <circle cx={cx} cy={cy} r={22} fill="transparent" />
+      <circle className="station-pin-focus-ring" cx={cx} cy={cy} r={19} fill="none" stroke={B.glassNavy} strokeWidth={2.5} strokeDasharray="4 3" />
+      {isSelected && <circle className="station-pin-ring-selected" cx={cx} cy={cy} r={17} fill="none" stroke={B.glassNavy} strokeWidth={3} />}
+      {useStationPinAnim && station.status === 'activity' && (
+        <circle className="station-pulse" cx={cx} cy={cy} r={12} fill="none" stroke={meta.color} strokeWidth={3.5} aria-hidden="true" />
+      )}
+      <circle cx={cx} cy={cy} r={12} fill={meta.color} stroke={meta.ringColor || '#fff'} strokeWidth={2.5} />
+      <text x={cx} y={cy + 4} textAnchor="middle" fontSize={12} fontWeight={700} fill="#fff">
+        {station.number}
+      </text>
+    </g>
+  );
+}
+
+function ScurryingRatOverlay({ target, width, height }) {
+  if (!target) return null;
+  const tx = target.cx * width;
+  const ty = target.cy * height;
+  const fromLeft = tx < width / 2;
+  return (
+    <ScurryingRat
+      from={{ x: fromLeft ? -30 : width + 30, y: ty + 6, flip: !fromLeft }}
+      to={{ x: tx + (fromLeft ? -16 : 16), y: ty + 6 }}
+    />
+  );
+}
+
+function StationMapLegend({ legend, mutedColor }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 10 }}>
+      {legend.map((entry) => (
+        <span key={entry.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 14, color: mutedColor }}>
+          <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: entry.color, flexShrink: 0, boxShadow: entry.ringColor ? `0 0 0 2px ${entry.ringColor}` : 'none' }} />
+          {entry.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function combinedStationStyles(useTrapPins, useStationPinAnim) {
+  return [
+    useTrapPins ? TRAP_PIN_STYLES : '',
+    useStationPinAnim ? STATION_PIN_STYLES : '',
+    STATION_INTERACTIVE_STYLES,
+  ].filter(Boolean).join('\n');
+}
+
+function handlePinActivateKey(event, key, onToggle) {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    onToggle(key);
+  }
+}
+
+function deriveStationCardView(stationMap, variant, sectionId, selectedKey, useTrapPins) {
   const plan = variant === 'plan';
+  const initialSetup = !plan && stationMap.initialSetup === true;
   const programMeta = STATION_CARD_PROGRAM_META[stationMap.program] || STATION_CARD_PROGRAM_META.termite;
   const onFileMeta = plan ? PLAN_ON_FILE_META : STATION_ON_FILE_META;
-  // Absent (older payloads) means "no dispute recorded" — only an explicit
-  // false suppresses the count line.
   const setupCountVerified = stationMap.setupCountVerified !== false;
   const intro = plan
     ? programMeta.intro.replace('Colors reflect this visit.', PLAN_INTRO_SUFFIX)
     : (initialSetup
       ? 'Numbered pins show where the traps went out on this visit. We check them and adjust placements from here.'
       : programMeta.intro);
-  const width = stationMap.image.width || 640;
-  const height = stationMap.image.height || 340;
-  const legendKeys = [];
-  stations.forEach((station) => {
-    const key = STATION_STATUS_META[station.status] ? station.status : 'on_file';
-    if (!legendKeys.includes(key)) legendKeys.push(key);
-  });
-  const legend = legendKeys.map((key) => (key === 'on_file'
-    ? { key, ...onFileMeta }
-    : { key, ...stationStatusMeta(key, programMeta, plan, initialSetup) }));
-  const summaryLine = stationSummaryLine(stationMap.summary, programMeta, initialSetup, setupCountVerified);
-  const mutedColor = plan ? '#475569' : 'var(--muted)';
-  const lineColor = plan ? '#E7E2D7' : 'var(--line)';
-  const Wrapper = plan ? 'div' : 'section';
-  const wrapperProps = plan
-    ? { id: sectionId, 'data-section': 'station-map' }
-    : { 'data-glass': 'card', className: 'sr-section', id: sectionId, 'data-section': 'station-map' };
+  const stations = stationMap.stations;
+  const selectedStation = stations.find((station, index) => stationPinKey(station, index) === selectedKey) || null;
+  return {
+    plan,
+    initialSetup,
+    programMeta,
+    onFileMeta,
+    intro,
+    width: stationMap.image.width || 640,
+    height: stationMap.image.height || 340,
+    legend: buildStationLegend(stations, programMeta, plan, initialSetup, onFileMeta),
+    summaryLine: stationSummaryLine(stationMap.summary, programMeta, initialSetup, setupCountVerified),
+    selectedStation,
+    selectedMeta: selectedStation ? resolveStationMeta(selectedStation.status, programMeta, plan, initialSetup, onFileMeta) : null,
+    pinNoun: useTrapPins ? 'Trap' : 'Station',
+    mutedColor: plan ? '#475569' : 'var(--muted)',
+    lineColor: plan ? '#E7E2D7' : 'var(--line)',
+    Wrapper: plan ? 'div' : 'section',
+    wrapperProps: plan
+      ? { id: sectionId, 'data-section': 'station-map' }
+      : { 'data-glass': 'card', className: 'sr-section', id: sectionId, 'data-section': 'station-map' },
+  };
+}
+
+export function StationMapCard({ stationMap, sectionId = 'station-map', variant = 'report', hideTitle = false, trapPins = false, animate = false, stationPins = false, onImageError = undefined }) {
+  const [selectedKey, setSelectedKey] = useState(null);
+  const stations = Array.isArray(stationMap?.stations) ? stationMap.stations : [];
+  useEffect(() => {
+    setSelectedKey(null);
+  }, [stationMap?.image?.url, stationMap?.program]);
+  const useTrapPins = trapPins && stationMap?.program === 'trapping' && variant !== 'plan';
+  const useStationPinAnim = stationPins && stationMap?.program === 'termite' && variant !== 'plan' && !useTrapPins;
+  const initialSetup = variant !== 'plan' && stationMap?.initialSetup === true;
+  const ratRun = useAmbientRatCycle(
+    useTrapPins && animate && !initialSetup && !!stationMap?.available && !!stationMap?.image?.url,
+    eligibleTrapIndices(stations),
+  );
+  if (!stationMap?.available || !stations.length || !stationMap.image?.url) return null;
+  const view = deriveStationCardView(stationMap, variant, sectionId, selectedKey, useTrapPins);
+  const { plan, programMeta, onFileMeta, intro, width, height, legend, summaryLine, selectedStation, selectedMeta, pinNoun, mutedColor, lineColor, Wrapper, wrapperProps } = view;
+  const togglePin = (key) => setSelectedKey((cur) => (cur === key ? null : key));
+  const onPinKeyDown = (event, key) => handlePinActivateKey(event, key, togglePin);
+  const combinedStyles = combinedStationStyles(useTrapPins, useStationPinAnim);
+  const ratTarget = useTrapPins && ratRun?.phase === 'run' ? stations[ratRun.stationIdx] : null;
   return (
     <Wrapper {...wrapperProps}>
       {hideTitle ? null : plan ? (
@@ -389,77 +571,42 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
         {intro}
       </p>
       <div style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', border: `1px solid ${lineColor}` }}>
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          role="img"
-          aria-label={programMeta.ariaLabel}
-          style={{ display: 'block', width: '100%' }}
-        >
-          <image onError={onImageError} href={resolveApiAssetUrl(stationMap.image.url)} x="0" y="0" width={width} height={height} preserveAspectRatio="xMidYMid slice" />
-          {useTrapPins && <style>{TRAP_PIN_STYLES}</style>}
-          {useStationPinAnim && <style>{STATION_PIN_STYLES}</style>}
+        {/* role="group" keeps interactive pin buttons in the accessibility tree */}
+        <svg viewBox={`0 0 ${width} ${height}`} role="group" aria-label={programMeta.ariaLabel} style={{ display: 'block', width: '100%' }}>
+          <image
+            onError={onImageError}
+            onClick={() => setSelectedKey(null)}
+            href={resolveApiAssetUrl(stationMap.image.url)}
+            x="0"
+            y="0"
+            width={width}
+            height={height}
+            preserveAspectRatio="xMidYMid slice"
+          />
+          <style>{combinedStyles}</style>
           {stations.map((station, index) => {
-            const meta = STATION_STATUS_META[station.status]
-              ? stationStatusMeta(station.status, programMeta, plan, initialSetup)
-              : onFileMeta;
-            const cx = station.cx * width;
-            const cy = station.cy * height;
-            if (useTrapPins) {
-              const caught = station.status === 'activity';
-              const firing = !!(ratRun && ratRun.phase === 'snap' && ratRun.stationIdx === index);
-              return (
-                <g key={station.id} transform={`translate(${cx}, ${cy})`}>
-                  <title>
-                    {`Trap ${station.number}${station.label ? ` — ${station.label}` : ''}: ${meta.label}`}
-                  </title>
-                  <TrapPin
-                    station={station}
-                    meta={meta}
-                    index={index}
-                    sprung={caught}
-                    caught={caught}
-                    firing={firing}
-                    animate={animate}
-                  />
-                </g>
-              );
-            }
+            const pinKey = stationPinKey(station, index);
             return (
-              <g
-                key={station.id}
-                className={useStationPinAnim ? 'station-pin station-pin-pop' : undefined}
-                style={useStationPinAnim ? { '--pin-i': index } : undefined}
-              >
-                <title>
-                  {`Station ${station.number}${station.label ? ` — ${station.label}` : ''}: ${meta.label}`}
-                </title>
-                {/* pulsing halo on activity pins — decorative restatement of the
-                    legend color, so it carries no label of its own */}
-                {useStationPinAnim && station.status === 'activity' && (
-                  <circle className="station-pulse" cx={cx} cy={cy} r={12} fill="none" stroke={meta.color} strokeWidth={3.5} aria-hidden="true" />
-                )}
-                <circle cx={cx} cy={cy} r={12} fill={meta.color} stroke={meta.ringColor || '#fff'} strokeWidth={2.5} />
-                <text x={cx} y={cy + 4} textAnchor="middle" fontSize={12} fontWeight={700} fill="#fff">
-                  {station.number}
-                </text>
-              </g>
-            );
-          })}
-          {/* decorative scurrying rat — runs from the nearest side edge to
-              the target trap, which then fires. aria-hidden, reduced-motion
-              hidden, and gone entirely when animation is off. */}
-          {useTrapPins && ratRun && ratRun.phase === 'run' && stations[ratRun.stationIdx] && (() => {
-            const target = stations[ratRun.stationIdx];
-            const tx = target.cx * width;
-            const ty = target.cy * height;
-            const fromLeft = tx < width / 2;
-            return (
-              <ScurryingRat
-                from={{ x: fromLeft ? -30 : width + 30, y: ty + 6, flip: !fromLeft }}
-                to={{ x: tx + (fromLeft ? -16 : 16), y: ty + 6 }}
+              <StationPinMarker
+                key={pinKey}
+                station={station}
+                index={index}
+                width={width}
+                height={height}
+                meta={resolveStationMeta(station.status, programMeta, plan, initialSetup, onFileMeta)}
+                pinKey={pinKey}
+                pinNoun={pinNoun}
+                isSelected={pinKey === selectedKey}
+                useTrapPins={useTrapPins}
+                useStationPinAnim={useStationPinAnim}
+                animate={animate}
+                ratRun={ratRun}
+                onToggle={togglePin}
+                onKeyDown={onPinKeyDown}
               />
             );
-          })()}
+          })}
+          <ScurryingRatOverlay target={ratTarget} width={width} height={height} />
         </svg>
         {stationMap.attributionText && (
           <div style={{ position: 'absolute', right: 6, bottom: 4, fontSize: 10, color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.9)', pointerEvents: 'none' }}>
@@ -467,15 +614,17 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
           </div>
         )}
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 10 }}>
-        {legend.map((entry) => (
-          <span key={entry.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 14, color: mutedColor }}>
-            {/* serviced termite pins carry a gold ring on the map — the legend dot mirrors it */}
-            <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: entry.color, flexShrink: 0, boxShadow: entry.ringColor ? `0 0 0 2px ${entry.ringColor}` : 'none' }} />
-            {entry.label}
-          </span>
-        ))}
-      </div>
+      {selectedStation && selectedMeta && (
+        <StationPinDetailPill
+          pinNoun={pinNoun}
+          station={selectedStation}
+          meta={selectedMeta}
+          plan={plan}
+          lineColor={lineColor}
+          onClose={() => setSelectedKey(null)}
+        />
+      )}
+      <StationMapLegend legend={legend} mutedColor={mutedColor} />
       {summaryLine && (
         <p style={{ fontSize: 14, color: mutedColor, margin: '10px 0 0' }}>{summaryLine}</p>
       )}

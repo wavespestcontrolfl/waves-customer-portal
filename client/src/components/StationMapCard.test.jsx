@@ -256,3 +256,31 @@ describe('StationMapCard — image error hook', () => {
     expect(onImageError).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('StationMapCard — phone-tappable station & trap pins', () => {
+  it('shows recorded station details in an inline pill on tap and dismisses on second tap or close', () => {
+    const { container, getByRole, getByTestId, queryByTestId } = render(
+      <StationMapCard stationMap={STATION_MAP} trapPins />,
+    );
+    expect(container.querySelector('svg')).toHaveAttribute('role', 'group');
+    expect(queryByTestId('station-pin-detail')).toBeNull();
+
+    const trap2 = getByRole('button', { name: /Trap 2 — Garage: Capture recorded/ });
+    fireEvent.click(trap2);
+    expect(getByTestId('station-pin-detail')).toHaveTextContent('Trap #2 — Garage · Capture recorded');
+
+    fireEvent.click(getByRole('button', { name: 'Close pin details' }));
+    expect(queryByTestId('station-pin-detail')).toBeNull();
+  });
+
+  it('supports keyboard selection on numbered termite and rodent bait pins', () => {
+    const { getByRole, getByTestId, queryByTestId } = render(
+      <StationMapCard stationMap={TERMITE_MAP} stationPins />,
+    );
+    const pin1 = getByRole('button', { name: /Station 1: Checked — no activity/ });
+    fireEvent.keyDown(pin1, { key: 'Enter' });
+    expect(getByTestId('station-pin-detail')).toHaveTextContent('Station #1 · Checked — no activity');
+    fireEvent.keyDown(pin1, { key: ' ' });
+    expect(queryByTestId('station-pin-detail')).toBeNull();
+  });
+});
