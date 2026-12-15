@@ -68,6 +68,17 @@ function canonicalLinkUrlSql(column) {
   return `(lower(${host}) || regexp_replace(substr(${stripped}, length(${host}) + 1), '/+$', ''))`;
 }
 
+// URL identity for Omega dedupe: drop fragment (#...), trim whitespace, then
+// apply canonicalLinkUrl (scheme/www/trailing-slash agnostic, lowercase host,
+// case-preserving path). SQL twin has no bare '?' (knex binding placeholder).
+function omegaUrlKey(u) {
+  const raw = String(u || '').trim().split('#')[0];
+  return canonicalLinkUrl(raw);
+}
+function omegaUrlKeySql(column) {
+  return canonicalLinkUrlSql(`split_part(btrim(${column}), '#', 1)`);
+}
+
 function stripUrl(u) {
   // Also decodes &amp; (hrefs in HTML) and accepts protocol-relative //host/path.
   return String(u || '').trim().replace(/&amp;/gi, '&').replace(/^https?:\/\//, '').replace(/^\/\//, '').replace(/^www\./, '').replace(/\/+$/, '');
@@ -376,65 +387,90 @@ const OMEGA_MAX_ATTEMPTS = 5;
 // A stale in-flight claim (run crashed mid-submit) frees up after this long.
 const OMEGA_INFLIGHT_TTL_MS = 10 * 60 * 1000;
 
-// Force-index a confirmed-live page via Omega Indexer. No-ops for nofollow (no
-// equity to index) and for already-indexed pages (nothing to gain). Dedups via
-// quality_signals.omega_submitted — set ONLY on a confirmed-accepted submission,
-// so a transient failure (429/5xx/network) is retried next run rather than
-// dropped; failures bump omega_attempts and stop after OMEGA_MAX_ATTEMPTS.
-//
-// Concurrency: before the paid call we atomically claim the row with a
-// conditional jsonb update (sets omega_inflight only if not submitted and not
-// already in-flight). Overlapping verifier runs can't both submit the same URL —
-// the loser's update affects 0 rows and bails.
-async function pushForIndexing(prospect, liveUrl, isDofollow, now, { dofollowConfirmed = false, crawlFn = crawlForLink } = {}) {
-  // Paid call — gated with the other SEO API spend so disabling SEO Intelligence
-  // (GATE_SEO_INTELLIGENCE) halts Omega submissions, same as DataForSEO.
-  if (!isEnabled('seoIntelligence')) return false;
-  if (!liveUrl || isDofollow === false) return false;
-  if (prospect.status === 'indexed' || prospect.indexing_status === 'indexed') return false;
-  const quality = parseQuality(prospect.quality_signals);
-  // Dedupe is URL-scoped, not row-scoped: if the backlink moved to a new URL
-  // (discovered by the domain reconcile), the new URL must still be indexed even
-  // though the OLD one already was.
-  if (quality.omega_submitted_url === liveUrl) return false; // this exact URL already accepted
-  // Failed-attempt budget is likewise per-URL — a moved URL starts fresh.
-  const priorAttempts = quality.omega_attempt_url === liveUrl ? (quality.omega_attempts || 0) : 0;
-  if (priorAttempts >= OMEGA_MAX_ATTEMPTS) return false;
-
-  // Atomic claim: win only if THIS url isn't already submitted and not currently
-  // (freshly) in-flight.
+// Atomically claim a canonical URL across ALL seo_link_prospects rows before
+// any crawl or paid Omega call. Serializes concurrent workers and sibling rows
+// sharing the same live_url (multi-target directories like PestsUp / Birdeye)
+// via a short transaction-scoped advisory lock released before network I/O.
+async function claimOmegaUrl(prospect, liveUrl, urlKey, now) {
   const inflightCutoff = new Date(now.getTime() - OMEGA_INFLIGHT_TTL_MS).toISOString();
-  const claimed = await db('seo_link_prospects')
-    .where({ id: prospect.id })
-    .whereRaw("(quality_signals->>'omega_submitted_url') IS DISTINCT FROM ?", [liveUrl])
-    .whereRaw("COALESCE((quality_signals->>'omega_inflight')::timestamptz, to_timestamp(0)) < ?", [inflightCutoff])
-    .update({
-      quality_signals: db.raw(
-        "jsonb_set(COALESCE(quality_signals, '{}'::jsonb), '{omega_inflight}', to_jsonb(?::text), true)",
-        [now.toISOString()],
-      ),
-      updated_at: new Date(),
-    });
-  if (!claimed) return false; // another run owns it, or this URL was just submitted
+  const submittedKeySql = omegaUrlKeySql("quality_signals->>'omega_submitted_url'");
+  const liveKeySql = omegaUrlKeySql('live_url');
+  const inflightKeySql = omegaUrlKeySql("COALESCE(NULLIF(quality_signals->>'omega_inflight_url', ''), live_url)");
 
-  // Authoritatively confirm the link is present AND dofollow before spending an
-  // Omega credit. DataForSEO's is_dofollow is unreliable (defaults true), so we
-  // trust it only when a crawl already parsed the rel attribute (dofollowConfirmed).
-  if (!dofollowConfirmed) {
-    const c = await crawlFn(liveUrl, expectedTargetUrl(prospect));
-    if (!c.found || c.isDofollow === false) {
-      // Not dofollow (or not reachable right now): release the claim, don't spend.
-      const release = { quality_signals: db.raw("quality_signals - 'omega_inflight'"), updated_at: new Date() };
-      // If the crawl AUTHORITATIVELY found nofollow, persist that correction —
-      // DataForSEO's default-true is_dofollow may have been written by markLive.
-      if (c.found && c.isDofollow === false) release.is_dofollow = false;
-      await db('seo_link_prospects').where({ id: prospect.id }).update(release);
+  return db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['omega_index', urlKey]);
+
+    // 1. Any row (this row or a sibling) already submitted this canonical URL?
+    const alreadySubmitted = await trx('seo_link_prospects')
+      .whereRaw("NULLIF(btrim(quality_signals->>'omega_submitted_url'), '') IS NOT NULL")
+      .whereRaw(`${submittedKeySql} = ?`, [urlKey])
+      .first('id');
+    if (alreadySubmitted) {
+      // Backfill this row's receipt when a sibling owns it so later runs
+      // short-circuit in memory without another DB round-trip.
+      if (alreadySubmitted.id !== prospect.id) {
+        await trx('seo_link_prospects')
+          .where({ id: prospect.id })
+          .whereRaw(`COALESCE(${submittedKeySql}, '') <> ?`, [urlKey])
+          .update({
+            quality_signals: db.raw(
+              "jsonb_set(COALESCE(quality_signals, '{}'::jsonb), '{omega_submitted_url}', to_jsonb(?::text), true) - 'omega_attempts' - 'omega_attempt_url' - 'omega_error' - 'omega_inflight' - 'omega_inflight_url'",
+              [liveUrl],
+            ),
+            updated_at: now,
+          });
+      }
       return false;
     }
-  }
 
-  const res = await omega.submit(prospect.target_domain, [liveUrl]);
+    // 2. Any active sibling row for this canonical URL is already indexed?
+    const alreadyIndexed = await trx('seo_link_prospects')
+      .whereNotNull('live_url')
+      .whereIn('status', ['live', 'indexed'])
+      .where((b) => b.where('status', 'indexed').orWhere('indexing_status', 'indexed'))
+      .whereRaw(`${liveKeySql} = ?`, [urlKey])
+      .first('id');
+    if (alreadyIndexed) return false;
 
+    // 3. Any row already holds an unexpired in-flight claim for this canonical URL?
+    const inflightOther = await trx('seo_link_prospects')
+      .whereRaw("NULLIF(quality_signals->>'omega_inflight', '') IS NOT NULL")
+      .whereRaw("COALESCE(NULLIF(quality_signals->>'omega_inflight', '')::timestamptz, to_timestamp(0)) >= ?", [inflightCutoff])
+      .whereRaw(`${inflightKeySql} = ?`, [urlKey])
+      .first('id');
+    if (inflightOther) return false;
+
+    // 4. Atomically claim this row (stamp both timestamp and claimed URL).
+    const count = await trx('seo_link_prospects')
+      .where({ id: prospect.id })
+      .whereRaw(`COALESCE(${submittedKeySql}, '') <> ?`, [urlKey])
+      .whereRaw("COALESCE(NULLIF(quality_signals->>'omega_inflight', '')::timestamptz, to_timestamp(0)) < ?", [inflightCutoff])
+      .update({
+        quality_signals: db.raw(
+          "jsonb_set(jsonb_set(COALESCE(quality_signals, '{}'::jsonb), '{omega_inflight}', to_jsonb(?::text), true), '{omega_inflight_url}', to_jsonb(?::text), true)",
+          [now.toISOString(), liveUrl],
+        ),
+        updated_at: now,
+      });
+    return !!count;
+  });
+}
+
+function priorOmegaAttemptsFor(prospect, urlKey) {
+  if (prospect.status === 'indexed' || prospect.indexing_status === 'indexed') return null;
+  const quality = parseQuality(prospect.quality_signals);
+  // Dedupe is canonical-URL-scoped: if the backlink moved to a new URL
+  // (discovered by the domain reconcile), the new URL has a different urlKey
+  // and is still submitted even though the OLD one already was.
+  if (quality.omega_submitted_url && omegaUrlKey(quality.omega_submitted_url) === urlKey) return null;
+  // Failed-attempt budget is likewise per canonical URL — a moved URL starts fresh.
+  const attempts = quality.omega_attempt_url && omegaUrlKey(quality.omega_attempt_url) === urlKey
+    ? (quality.omega_attempts || 0)
+    : 0;
+  return attempts >= OMEGA_MAX_ATTEMPTS ? null : attempts;
+}
+
+async function recordOmegaOutcome(prospect, liveUrl, urlKey, priorAttempts, res, releaseClaim) {
   // All result writes touch ONLY the omega_* keys on the CURRENT column value
   // (never a pre-call snapshot), so a concurrent writer — e.g. the indexer
   // setting quality_signals.target_indexed during the 12s Omega call — isn't
@@ -442,20 +478,35 @@ async function pushForIndexing(prospect, liveUrl, isDofollow, now, { dofollowCon
 
   // skipped = no key / no url (non-prod): release the claim, burn no attempt.
   if (res && res.skipped) {
-    await db('seo_link_prospects').where({ id: prospect.id })
-      .update({ quality_signals: db.raw("quality_signals - 'omega_inflight'"), updated_at: new Date() });
+    await releaseClaim();
     return false;
   }
 
   if (res && res.ok === true) {
+    const submittedKeySql = omegaUrlKeySql("quality_signals->>'omega_submitted_url'");
+    const liveKeySql = omegaUrlKeySql('live_url');
     // Record the exact URL we indexed; clear the per-URL attempt/error/in-flight keys.
     await db('seo_link_prospects').where({ id: prospect.id }).update({
       quality_signals: db.raw(
-        "jsonb_set(COALESCE(quality_signals, '{}'::jsonb), '{omega_submitted_url}', to_jsonb(?::text), true) - 'omega_attempts' - 'omega_attempt_url' - 'omega_error' - 'omega_inflight'",
+        "jsonb_set(COALESCE(quality_signals, '{}'::jsonb), '{omega_submitted_url}', to_jsonb(?::text), true) - 'omega_attempts' - 'omega_attempt_url' - 'omega_error' - 'omega_inflight' - 'omega_inflight_url'",
         [liveUrl],
       ),
       updated_at: new Date(),
     });
+    // Mirror the accepted receipt onto active sibling rows sharing this canonical
+    // live_url so later verifier runs short-circuit in memory without another lock.
+    await db('seo_link_prospects')
+      .whereNot({ id: prospect.id })
+      .whereIn('status', ['placed', 'live', 'indexed'])
+      .whereNotNull('live_url')
+      .whereRaw(`${liveKeySql} = ?`, [urlKey])
+      .whereRaw(`COALESCE(${submittedKeySql}, '') <> ?`, [urlKey])
+      .update({
+        quality_signals: db.raw(
+          "jsonb_set(COALESCE(quality_signals, '{}'::jsonb), '{omega_submitted_url}', to_jsonb(live_url::text), true) - 'omega_attempts' - 'omega_attempt_url' - 'omega_error' - 'omega_inflight' - 'omega_inflight_url'",
+        ),
+        updated_at: new Date(),
+      });
     return true;
   }
 
@@ -463,12 +514,63 @@ async function pushForIndexing(prospect, liveUrl, isDofollow, now, { dofollowCon
   const errStr = (res && res.error) || `status ${res && res.status}`;
   await db('seo_link_prospects').where({ id: prospect.id }).update({
     quality_signals: db.raw(
-      "jsonb_set(jsonb_set(jsonb_set(COALESCE(quality_signals, '{}'::jsonb), '{omega_attempts}', to_jsonb(?::int), true), '{omega_attempt_url}', to_jsonb(?::text), true), '{omega_error}', to_jsonb(?::text), true) - 'omega_inflight'",
+      "jsonb_set(jsonb_set(jsonb_set(COALESCE(quality_signals, '{}'::jsonb), '{omega_attempts}', to_jsonb(?::int), true), '{omega_attempt_url}', to_jsonb(?::text), true), '{omega_error}', to_jsonb(?::text), true) - 'omega_inflight' - 'omega_inflight_url'",
       [attempts, liveUrl, errStr],
     ),
     updated_at: new Date(),
   });
   return false;
+}
+
+// Force-index a confirmed-live page via Omega Indexer. No-ops for nofollow (no
+// equity to index) and for already-indexed pages (nothing to gain). Dedups
+// across ALL seo_link_prospects rows by canonical URL (omegaUrlKey) so sibling
+// rows sharing one live_url never spend duplicate Omega credits.
+async function pushForIndexing(prospect, liveUrl, isDofollow, now, { dofollowConfirmed = false, crawlFn = crawlForLink } = {}) {
+  // Paid call — gated with the other SEO API spend so disabling SEO Intelligence
+  // (GATE_SEO_INTELLIGENCE) halts Omega submissions, same as DataForSEO.
+  if (!isEnabled('seoIntelligence')) return false;
+  const urlKey = omegaUrlKey(liveUrl);
+  if (!urlKey || isDofollow === false) return false;
+  const priorAttempts = priorOmegaAttemptsFor(prospect, urlKey);
+  if (priorAttempts === null) return false;
+
+  const claimed = await claimOmegaUrl(prospect, liveUrl, urlKey, now);
+  if (!claimed) return false; // already submitted, already indexed, or in-flight on this or a sibling row
+
+  const claimStamp = now.toISOString();
+  const releaseClaim = (extraPatch = {}) => db('seo_link_prospects')
+    .where({ id: prospect.id })
+    .whereRaw("quality_signals->>'omega_inflight' = ?", [claimStamp])
+    .update({
+      quality_signals: db.raw("quality_signals - 'omega_inflight' - 'omega_inflight_url'"),
+      updated_at: new Date(),
+      ...extraPatch,
+    });
+
+  let res;
+  try {
+    // Authoritatively confirm the link is present AND dofollow before spending an
+    // Omega credit. DataForSEO's is_dofollow is unreliable (defaults true), so we
+    // trust it only when a crawl already parsed the rel attribute (dofollowConfirmed).
+    if (!dofollowConfirmed) {
+      const c = await crawlFn(liveUrl, expectedTargetUrl(prospect));
+      if (!c.found || c.isDofollow === false) {
+        // Not dofollow (or not reachable right now): release the claim, don't spend.
+        // If the crawl AUTHORITATIVELY found nofollow, persist that correction —
+        // DataForSEO's default-true is_dofollow may have been written by markLive.
+        await releaseClaim(c.found && c.isDofollow === false ? { is_dofollow: false } : {});
+        return false;
+      }
+    }
+
+    res = await omega.submit(prospect.target_domain, [liveUrl]);
+  } catch (err) {
+    await releaseClaim().catch(() => {});
+    throw err;
+  }
+
+  return recordOmegaOutcome(prospect, liveUrl, urlKey, priorAttempts, res, releaseClaim);
 }
 
 // Exact-page match: same normalized path, optional trailing slash / query /
@@ -707,6 +809,7 @@ async function run({ limit = 200 } = {}) {
 module.exports = { run, verifyOne, crawlForLink, findLinkInHtml, matchesExactTargetUrl, classifyPageBody, crawlProvesAbsence, reconcileByDomain, reconcileOutreach, outreachMatch, pushForIndexing, markLive };
 module.exports._test = {
   backlinkTargetsProspect, matchesTargetUrl, normalizeComparableUrl, SOURCE_URL_COMPARABLE_SQL, comparableUrlSql, canonicalLinkUrl, canonicalLinkUrlSql,
+  omegaUrlKey, omegaUrlKeySql,
   comparableDomain, parseQuality, expectedTargetUrl,
   comparableFirstSeen, placementFloorEt, firstSeenOnOrAfter,
 };

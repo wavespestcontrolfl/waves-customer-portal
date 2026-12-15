@@ -2,34 +2,61 @@ jest.mock('../models/db');
 jest.mock('../services/seo/omega-indexer');
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => true) }));
 
+const knexPg = require('knex')({ client: 'pg' });
 const db = require('../models/db');
 const omega = require('../services/seo/omega-indexer');
 const { isEnabled } = require('../config/feature-gates');
-const { pushForIndexing, markLive } = require('../services/seo/link-prospect-verifier');
+const { pushForIndexing, markLive, _test } = require('../services/seo/link-prospect-verifier');
 
-// Mock the knex builder. pushForIndexing issues up to two updates per call:
-//   1. the atomic claim — quality_signals = db.raw("jsonb_set(...)") — returns
-//      `claimAffected` (1 = we won the row, 0 = another run owns it).
-//   2. the result/release write — a JSON string (success/failure) or a raw
-//      "quality_signals - 'omega_inflight'" (skipped release).
+// Mock the knex builder. claimOmegaUrl runs inside db.transaction and performs:
+//   1. trx.raw('SELECT pg_advisory_xact_lock(...)', ['omega_index', urlKey])
+//   2. first('id') probe for any row already holding omega_submitted_url
+//   3. first('id') probe for any active sibling already indexed
+//   4. first('id') probe for any row holding an unexpired omega_inflight claim
+//   5. conditional update setting omega_inflight + omega_inflight_url (returns `claimAffected`)
 let claimAffected;
-let updates; // every update patch, in order
+let updates; // every update { wheres, whereRaws, patch }
+let rawCalls; // every trx.raw / db.raw call
+let probeResults; // { alreadySubmitted, alreadyIndexed, inflightOther }
 
-function wireDb() {
+function wireDb(probes = {}) {
   claimAffected = 1;
   updates = [];
-  db.raw = jest.fn((sql, bindings) => ({ __raw: sql, bindings }));
-  db.transaction = jest.fn(async (cb) => cb(db)); // markLive releases + settles in one transaction
+  rawCalls = [];
+  probeResults = {
+    alreadySubmitted: null,
+    alreadyIndexed: null,
+    inflightOther: null,
+    ...probes,
+  };
+  db.raw = jest.fn((sql, bindings) => {
+    rawCalls.push({ sql, bindings });
+    return { __raw: sql, bindings };
+  });
+  db.transaction = jest.fn(async (cb) => cb(db));
   db.mockImplementation(() => {
+    const state = { wheres: [], whereNots: [], whereIns: [], whereRaws: [] };
     const b = {};
-    b.where = jest.fn(() => b);
-    b.whereRaw = jest.fn(() => b);
-    for (const m of ['whereIn', 'whereNull', 'whereNotNull', 'forUpdate']) b[m] = jest.fn(() => b);
-    b.select = jest.fn(() => Promise.resolve([])); // release-side settlement's row read → nothing to move here
+    b.where = jest.fn((...args) => {
+      if (typeof args[0] === 'function') args[0](b);
+      else state.wheres.push(args);
+      return b;
+    });
+    b.orWhere = jest.fn((...args) => { state.wheres.push(['or', ...args]); return b; });
+    b.whereNot = jest.fn((...args) => { state.whereNots.push(args); return b; });
+    b.whereRaw = jest.fn((sql, bindings) => { state.whereRaws.push({ sql, bindings }); return b; });
+    b.whereIn = jest.fn((col, vals) => { state.whereIns.push({ col, vals }); return b; });
+    for (const m of ['whereNull', 'whereNotNull', 'forUpdate']) b[m] = jest.fn(() => b);
+    b.select = jest.fn(() => Promise.resolve([]));
+    b.first = jest.fn(() => {
+      const sqlAll = state.whereRaws.map((w) => w.sql).join(' ');
+      if (sqlAll.includes("omega_submitted_url")) return Promise.resolve(probeResults.alreadySubmitted);
+      if (sqlAll.includes("omega_inflight")) return Promise.resolve(probeResults.inflightOther);
+      return Promise.resolve(probeResults.alreadyIndexed);
+    });
     b.update = jest.fn((patch) => {
-      updates.push(patch);
+      updates.push({ ...state, patch });
       const qs = patch.quality_signals;
-      // Only the atomic claim SETS omega_inflight via a jsonb path ('{omega_inflight}').
       if (qs && qs.__raw && qs.__raw.includes("'{omega_inflight}'")) return Promise.resolve(claimAffected);
       return Promise.resolve(1);
     });
@@ -37,13 +64,14 @@ function wireDb() {
   });
 }
 
-const rawOf = (p) => (p && p.quality_signals && p.quality_signals.__raw) || '';
-// The atomic claim is the only write that SETS omega_inflight.
-const claimUpdate = () => updates.find((p) => rawOf(p).includes("'{omega_inflight}'"));
-// Result writes touch only omega_* keys on the live column via jsonb_set/delete.
-const successWrite = () => updates.find((p) => rawOf(p).includes("'{omega_submitted_url}'"));
-const failureWrite = () => updates.find((p) => rawOf(p).includes("'{omega_attempts}'"));
-const releaseWrite = () => updates.find((p) => rawOf(p) === "quality_signals - 'omega_inflight'");
+const rawOf = (u) => (u && u.patch && u.patch.quality_signals && u.patch.quality_signals.__raw) || '';
+const claimUpdate = () => updates.find((u) => rawOf(u).includes("'{omega_inflight}'"));
+const successWrites = () => updates.filter((u) => rawOf(u).includes("'{omega_submitted_url}'"));
+const successWrite = () => successWrites()[0]?.patch;
+const siblingMirrorWrite = () => updates.find((u) => rawOf(u).includes('to_jsonb(live_url::text)'));
+const failureWrite = () => updates.find((u) => rawOf(u).includes("'{omega_attempts}'"))?.patch;
+const releaseWrite = () => updates.find((u) => rawOf(u) === "quality_signals - 'omega_inflight' - 'omega_inflight_url'")?.patch;
+const advisoryLockCall = () => rawCalls.find((c) => c.sql.includes('pg_advisory_xact_lock'));
 
 const NOW = new Date('2026-06-12T08:00:00Z');
 const URL = 'https://showmysites.com/x/';
@@ -51,11 +79,33 @@ const base = { id: 'p1', status: 'placed', indexing_status: 'not_checked', targe
 
 beforeEach(() => { jest.clearAllMocks(); isEnabled.mockReturnValue(true); });
 
-// Most tests exercise dedupe/claim/retry, not the confirm-crawl, so they pass
-// dofollowConfirmed (skip the crawl). Confirm-specific tests inject a crawlFn.
 const push = (p, url, dofollow, opts = { dofollowConfirmed: true }) => pushForIndexing(p, url, dofollow, NOW, opts);
 
-describe('pushForIndexing — Omega dedupe, atomic claim, retry discipline', () => {
+describe('omegaUrlKey — canonical JS & SQL URL identity', () => {
+  test('normalizes scheme, www, host case, trailing slashes, and fragments while keeping path case', () => {
+    expect(_test.omegaUrlKey('https://www.PestsUp.com/3680/Waves-Pest-Control/#contact'))
+      .toBe('pestsup.com/3680/Waves-Pest-Control');
+    expect(_test.omegaUrlKey('http://pestsup.com/3680/Waves-Pest-Control'))
+      .toBe('pestsup.com/3680/Waves-Pest-Control');
+    expect(_test.omegaUrlKey('  https://ShowMySites.com/x/  ')).toBe('showmysites.com/x');
+    expect(_test.omegaUrlKey('https://example.com/Post')).not.toBe(_test.omegaUrlKey('https://example.com/post'));
+    expect(_test.omegaUrlKey('   ')).toBe('');
+  });
+
+  test('omegaUrlKeySql compiles cleanly with knex pg and has no bare ? placeholders', () => {
+    const sqlFrag = _test.omegaUrlKeySql("quality_signals->>'omega_submitted_url'");
+    expect(sqlFrag).not.toContain('?');
+    let compiled;
+    expect(() => {
+      compiled = knexPg('seo_link_prospects')
+        .whereRaw(`${sqlFrag} = ?`, ['pestsup.com/3680/waves-pest-control'])
+        .toSQL();
+    }).not.toThrow();
+    expect(compiled.bindings).toEqual(['pestsup.com/3680/waves-pest-control']);
+  });
+});
+
+describe('pushForIndexing — Omega dedupe, cross-row guard, atomic claim, retry discipline', () => {
   test('does nothing when seoIntelligence is gated off (no claim, no paid call)', async () => {
     wireDb();
     isEnabled.mockReturnValue(false);
@@ -65,20 +115,29 @@ describe('pushForIndexing — Omega dedupe, atomic claim, retry discipline', () 
     expect(updates).toHaveLength(0);
   });
 
-  test('claims then submits a dofollow link and records the submitted URL on success', async () => {
+  test('takes advisory lock, claims, submits dofollow link, records receipt, and mirrors active siblings', async () => {
     wireDb();
     omega.submit.mockResolvedValue({ ok: true, status: 200 });
     const out = await push(base, URL, true);
     expect(out).toBe(true);
-    expect(claimUpdate()).toBeTruthy(); // atomic claim happened before the call
+    expect(advisoryLockCall()).toEqual({
+      sql: 'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+      bindings: ['omega_index', 'showmysites.com/x'],
+    });
+    expect(claimUpdate()).toBeTruthy();
+    expect(claimUpdate().patch.quality_signals.bindings).toEqual([NOW.toISOString(), URL]);
     expect(omega.submit).toHaveBeenCalledWith('showmysites.com', [URL]);
     const w = successWrite();
     expect(w).toBeTruthy();
-    // records omega_submitted_url = the exact URL and clears per-URL attempt/error/
-    // inflight keys, all via jsonb_set/delete on the live column (no snapshot clobber).
     expect(w.quality_signals.bindings).toContain(URL);
     expect(w.quality_signals.__raw).toMatch(/- 'omega_attempts'/);
     expect(w.quality_signals.__raw).toMatch(/- 'omega_inflight'/);
+    expect(w.quality_signals.__raw).toMatch(/- 'omega_inflight_url'/);
+    // Active sibling rows sharing the canonical URL get stamped with their own live_url
+    const mirror = siblingMirrorWrite();
+    expect(mirror).toBeTruthy();
+    expect(mirror.whereNots).toEqual([[{ id: 'p1' }]]);
+    expect(mirror.whereIns).toEqual([{ col: 'status', vals: ['placed', 'live', 'indexed'] }]);
     expect(failureWrite()).toBeUndefined();
   });
 
@@ -98,9 +157,39 @@ describe('pushForIndexing — Omega dedupe, atomic claim, retry discipline', () 
     expect(omega.submit).not.toHaveBeenCalled();
   });
 
+  test('sibling row already submitted same canonical URL → skips Omega and backfills receipt on current row', async () => {
+    wireDb({ alreadySubmitted: { id: 'sibling-row-2' } });
+    omega.submit.mockResolvedValue({ ok: true });
+    const out = await push(base, URL, true);
+    expect(out).toBe(false);
+    expect(omega.submit).not.toHaveBeenCalled();
+    expect(claimUpdate()).toBeUndefined();
+    const backfill = successWrite();
+    expect(backfill).toBeTruthy();
+    expect(backfill.quality_signals.bindings).toContain(URL);
+  });
+
+  test('active sibling row is already indexed for same canonical URL → skips Omega (no credit spent)', async () => {
+    wireDb({ alreadyIndexed: { id: 'sibling-indexed-3' } });
+    omega.submit.mockResolvedValue({ ok: true });
+    const out = await push(base, URL, true);
+    expect(out).toBe(false);
+    expect(omega.submit).not.toHaveBeenCalled();
+    expect(claimUpdate()).toBeUndefined();
+  });
+
+  test('another row already holds an unexpired in-flight claim for same canonical URL → skips Omega', async () => {
+    wireDb({ inflightOther: { id: 'sibling-inflight-4' } });
+    omega.submit.mockResolvedValue({ ok: true });
+    const out = await push(base, URL, true);
+    expect(out).toBe(false);
+    expect(omega.submit).not.toHaveBeenCalled();
+    expect(claimUpdate()).toBeUndefined();
+  });
+
   test('lost the atomic claim race → does not call Omega', async () => {
     wireDb();
-    claimAffected = 0; // another verifier run owns the row
+    claimAffected = 0;
     omega.submit.mockResolvedValue({ ok: true });
     const out = await push(base, URL, true);
     expect(out).toBe(false);
@@ -112,20 +201,22 @@ describe('pushForIndexing — Omega dedupe, atomic claim, retry discipline', () 
     omega.submit.mockResolvedValue({ ok: false, error: 'boom' });
     const out = await push(base, URL, true);
     expect(out).toBe(false);
-    expect(successWrite()).toBeUndefined(); // never marks the URL submitted
+    expect(successWrite()).toBeUndefined();
     const w = failureWrite();
     expect(w).toBeTruthy();
-    expect(w.quality_signals.bindings).toEqual([1, URL, 'boom']); // attempts, url, error
-    expect(w.quality_signals.__raw).toMatch(/- 'omega_inflight'/); // claim released
+    expect(w.quality_signals.bindings).toEqual([1, URL, 'boom']);
+    expect(w.quality_signals.__raw).toMatch(/- 'omega_inflight'/);
+    expect(w.quality_signals.__raw).toMatch(/- 'omega_inflight_url'/);
   });
 
-  test('the SAME already-submitted URL is never re-pushed (no claim, no call)', async () => {
+  test('the SAME already-submitted URL (including scheme/www/slash/fragment variants) is never re-pushed', async () => {
     wireDb();
-    const p = { ...base, quality_signals: { omega_submitted_url: URL } };
+    const p = { ...base, quality_signals: { omega_submitted_url: 'http://www.ShowMySites.com/x#top' } };
     const out = await push(p, URL, true);
     expect(out).toBe(false);
     expect(omega.submit).not.toHaveBeenCalled();
     expect(updates).toHaveLength(0);
+    expect(advisoryLockCall()).toBeUndefined();
   });
 
   test('a MOVED URL is submitted even though the old URL was indexed (URL-scoped dedupe)', async () => {
@@ -139,19 +230,18 @@ describe('pushForIndexing — Omega dedupe, atomic claim, retry discipline', () 
     expect(successWrite().quality_signals.bindings).toContain(movedUrl);
   });
 
-  test('attempt cap is per-URL: a moved URL resets the budget', async () => {
+  test('attempt cap is per canonical URL: a moved URL resets the budget', async () => {
     wireDb();
     omega.submit.mockResolvedValue({ ok: true });
-    // 5 failures recorded against the OLD url; the new url should NOT be capped.
     const p = { ...base, quality_signals: { omega_attempts: 5, omega_attempt_url: 'https://showmysites.com/OLD/' } };
     const out = await push(p, 'https://showmysites.com/NEW/', true);
     expect(out).toBe(true);
     expect(omega.submit).toHaveBeenCalled();
   });
 
-  test('stops retrying after the cap for the SAME URL (no claim, no call)', async () => {
+  test('stops retrying after the cap for the SAME canonical URL (no claim, no call)', async () => {
     wireDb();
-    const p = { ...base, quality_signals: { omega_attempts: 5, omega_attempt_url: URL } };
+    const p = { ...base, quality_signals: { omega_attempts: 5, omega_attempt_url: 'http://www.showmysites.com/x' } };
     const out = await push(p, URL, true);
     expect(out).toBe(false);
     expect(omega.submit).not.toHaveBeenCalled();
@@ -163,9 +253,16 @@ describe('pushForIndexing — Omega dedupe, atomic claim, retry discipline', () 
     const out = await push(base, URL, true);
     expect(out).toBe(false);
     expect(omega.submit).toHaveBeenCalledTimes(1);
-    // no success/failure write; just a raw inflight-release update
     expect(successWrite()).toBeUndefined();
     expect(failureWrite()).toBeUndefined();
+    expect(releaseWrite()).toBeTruthy();
+  });
+
+  test('unexpected error during crawl releases the in-flight claim before rethrowing', async () => {
+    wireDb();
+    const crawlFn = jest.fn().mockRejectedValue(new Error('socket hang up'));
+    await expect(pushForIndexing(base, URL, true, NOW, { crawlFn })).rejects.toThrow('socket hang up');
+    expect(omega.submit).not.toHaveBeenCalled();
     expect(releaseWrite()).toBeTruthy();
   });
 });
@@ -174,12 +271,11 @@ describe('pushForIndexing — crawl-confirms dofollow before spending (unreliabl
   test('DataForSEO says dofollow but a crawl finds nofollow → releases claim, persists is_dofollow=false', async () => {
     wireDb();
     const crawlFn = jest.fn().mockResolvedValue({ found: true, isDofollow: false });
-    const out = await pushForIndexing(base, URL, true, NOW, { crawlFn }); // dofollowConfirmed defaults false
+    const out = await pushForIndexing(base, URL, true, NOW, { crawlFn });
     expect(out).toBe(false);
     expect(crawlFn).toHaveBeenCalledWith(URL, base.target_page);
     expect(omega.submit).not.toHaveBeenCalled();
     expect(successWrite()).toBeUndefined();
-    // claim released AND the authoritative nofollow correction persisted (P2)
     expect(releaseWrite()).toBeTruthy();
     expect(releaseWrite().is_dofollow).toBe(false);
   });
@@ -191,7 +287,7 @@ describe('pushForIndexing — crawl-confirms dofollow before spending (unreliabl
     expect(out).toBe(false);
     expect(omega.submit).not.toHaveBeenCalled();
     expect(releaseWrite()).toBeTruthy();
-    expect(releaseWrite().is_dofollow).toBeUndefined(); // unreachable ≠ nofollow
+    expect(releaseWrite().is_dofollow).toBeUndefined();
   });
 
   test('crawl confirms dofollow → submits and records the URL', async () => {
@@ -219,13 +315,13 @@ describe('pushForIndexing — crawl-confirms dofollow before spending (unreliabl
 describe('markLive — a moved/discovered URL resets index state (P2)', () => {
   test('discovered new URL on an already-indexed prospect resets to live/not_checked', async () => {
     wireDb();
-    isEnabled.mockReturnValue(false); // make pushForIndexing a no-op; inspect markLive's own write
+    isEnabled.mockReturnValue(false);
     const p = { id: 'p9', status: 'indexed', indexing_status: 'indexed', live_url: 'https://dir.com/OLD/', target_domain: 'dir.com', quality_signals: null };
     await markLive(p, { isDofollow: true, anchorText: 'x', backlinkId: 'b1', discoveredUrl: 'https://dir.com/NEW/' }, NOW);
     expect(updates).toHaveLength(1);
-    const patch = updates[0];
+    const patch = updates[0].patch;
     expect(patch.live_url).toBe('https://dir.com/NEW/');
-    expect(patch.status).toBe('live'); // NOT inherited 'indexed'
+    expect(patch.status).toBe('live');
     expect(patch.indexing_status).toBe('not_checked');
   });
 
@@ -233,9 +329,9 @@ describe('markLive — a moved/discovered URL resets index state (P2)', () => {
     wireDb();
     isEnabled.mockReturnValue(false);
     const p = { id: 'p9', status: 'indexed', indexing_status: 'indexed', live_url: 'https://dir.com/x/', target_domain: 'dir.com', quality_signals: null };
-    await markLive(p, { isDofollow: true, anchorText: 'x', backlinkId: 'b1' }, NOW); // no discoveredUrl
-    const patch = updates[0];
-    expect(patch.status).toBeUndefined(); // stays 'indexed'
+    await markLive(p, { isDofollow: true, anchorText: 'x', backlinkId: 'b1' }, NOW);
+    const patch = updates[0].patch;
+    expect(patch.status).toBeUndefined();
     expect(patch.indexing_status).toBeUndefined();
   });
 });
