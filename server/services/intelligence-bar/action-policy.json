@@ -1383,6 +1383,14 @@
     "approval": null,
     "scope": "none"
   },
+  "get_customer_visit_gps_proof": {
+    "module": "bouncie-ops-tools.js",
+    "domain": "bouncie-ops",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "record"
+  },
   "get_truck_status": {
     "module": "bouncie-ops-tools.js",
     "domain": "bouncie-ops",
