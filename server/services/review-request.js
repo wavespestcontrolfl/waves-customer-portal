@@ -1208,6 +1208,13 @@ function isHeldReportCandidate(seq) {
     && Date.now() - new Date(seq.started_at || 0).getTime() <= 24 * 3600000;
 }
 
+function preSendSuppressionReason(request, customer) {
+  if (request.template_key === "yearly_ask") return "yearly_removed";
+  if (customer && customer.deleted_at) return "customer-deleted";
+  if (customer && customer.has_left_google_review) return "already-reviewed-flag";
+  return null;
+}
+
 const ReviewService = {
   completionReviewDelay(notes = {}) {
     // The completion panel's explicit timing selection (Now / Tomorrow 8 AM
@@ -2460,27 +2467,17 @@ const ReviewService = {
     const customer = await db("customers")
       .where({ id: request.customer_id })
       .first();
-    // Soft-deleted customers get no outbound asks.
-    if (customer && customer.deleted_at) {
+    // Suppress retired yearly asks, soft-deleted customers, and already-reviewed flags before sending.
+    const suppressReason = preSendSuppressionReason(request, customer);
+    if (suppressReason) {
       await db("review_requests").where({ id: requestId }).update({
         status: "suppressed",
       });
       // PII: ID-only per AGENTS.md.
       logger.info(
-        `[review] Suppressed request (customerId=${customer.id} requestId=${requestId} reason=customer-deleted)`,
+        `[review] Suppressed request (customerId=${request.customer_id} requestId=${requestId} reason=${suppressReason})`,
       );
-      return;
-    }
-    // Skip customers a CSR has flagged as already-reviewed (Customer 360 toggle).
-    if (customer && customer.has_left_google_review) {
-      await db("review_requests").where({ id: requestId }).update({
-        status: "suppressed",
-      });
-      // PII: ID-only per AGENTS.md.
-      logger.info(
-        `[review] Suppressed request (customerId=${customer.id} requestId=${requestId} reason=already-reviewed-flag)`,
-      );
-      return;
+      return suppressReason === "yearly_removed" ? { refused: "yearly_removed" } : undefined;
     }
     // Send-time guard (services/review-click-guard.js): the customer already
     // tapped a tracked review link since this ask's visit (or since it was
@@ -4928,6 +4925,7 @@ const ReviewService = {
     // already-reviewed, and duplicate/unresolved send locks.
     staffComposer, askContext,
   }) {
+    if (templateId === "yearly_ask") return { ok: false, reason: "yearly_removed", terminal: true };
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
     if (customer.has_left_google_review) {
