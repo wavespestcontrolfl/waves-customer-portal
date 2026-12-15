@@ -865,7 +865,7 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
       extracted: baseExtracted,
       preAdoptionExtracted: { ...baseExtracted },
       services: CATALOG,
-      transcription: 'Agent: Do you have a unit or suite number?\nCaller: No, it is the whole building. What are the next steps for our WDO inspection at 100 Bay Rd in Sterling? The gate code is #1234. We have two HVAC units; please check both sides. The lockbox is by the AC unit on the left side of the door, takes one half hour.',
+      transcription: 'Agent: Do you have a unit or suite number?\nCaller: No, it is the whole building. What are the next steps for our WDO inspection at 100 Bay Rd in Sterling? The gate code is #1234. The keys are on the second floor. We have two HVAC units; please check both sides. The lockbox is by the AC unit on the left side of the door, takes one half hour.',
       v2Extraction: baseV2({
         property: {
           property_type: 'multi_family',
@@ -920,6 +920,8 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2(), { transcription: 'Caller: I only own half the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I only own the bottom half.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I need a WDO for the lower half only.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: The unit number is 2B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Just one of the two units needs the WDO.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We only need the upstairs inspected.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I need a WDO at 100 Example Loop #B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: WDO for the B side of the duplex.' })).toBe(AV_UNIT_MISSING);
@@ -992,6 +994,8 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     // Legacy V1-present waivers match live V1 routing (do not apply V1-retired-only secondary_categories rejection).
     expect(waiverCarriesToCandidate(storedLegacyV1Waived, baseV2({ service_request: { primary_service_category: 'wdo', specific_service_name: 'WDO Inspection (Termite Letter)', secondary_categories: ['pest_general'] } }), { scalarInputsMatch: true })).toBe(true);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: WDO for the B side of the duplex.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: The unit number is 2B.', scalarInputsMatch: true })).toBe(false);
+    expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: Just one of the two units needs the WDO.', scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(null, baseV2(), { scalarInputsMatch: true })).toBe(true);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2(), { transcript: 'Caller: We do not need a WDO report, just a general check.', scalarInputsMatch: true })).toBe(false);
     expect(waiverCarriesToCandidate(storedRetiredWaived, baseV2({ sentiment_and_lead: { objections_raised: ['Caller explicitly declined a WDO report'] } }), { transcript: 'Caller: Just a quick check.', scalarInputsMatch: true })).toBe(false);
