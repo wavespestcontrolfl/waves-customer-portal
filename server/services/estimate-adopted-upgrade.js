@@ -271,6 +271,19 @@ async function addReservedRowsToLockPrePass(deps, {
   for (const combo of combos) await addUnit(combo.route.name, combo.route.catalogServiceKey);
 }
 
+function assertInSeasonReservedDate(deps, row, pattern) {
+  if (pattern !== RecurringAppointmentSeeder.SEASONAL_FEB_OCT) return;
+  const month = Number(String(deps.scheduledDateOnly(row?.scheduled_date) || '').slice(5, 7));
+  if (month < 2 || month > 10) {
+    const err = new Error('This seasonal program runs February through October — pick an in-season visit date to finish accepting.');
+    err.code = 'SEASONAL_RESERVATION_OFF_SEASON';
+    err.isOperational = true;
+    err.status = 409;
+    err.statusCode = 409;
+    throw err;
+  }
+}
+
 async function seedOneSecondaryReservedRow(deps, row, ctx) {
   const { reservedKeyForSeed, reservedIdentityFamily } = resolveReservedRowIdentity(deps, {
     reservedStart: row, reservedServiceKeyById: ctx.reservedServiceKeyById, separateReservedPrograms: ctx.separateReservedPrograms,
@@ -281,6 +294,7 @@ async function seedOneSecondaryReservedRow(deps, row, ctx) {
   if (!seedSvc) return 0;
   const pattern = deps.converterFollowUpSeedingPattern(seedSvc, row, ctx.inferredFrequencyKey, ctx.acceptedPlanFrequency);
   if (!pattern) return 0;
+  assertInSeasonReservedDate(deps, row, pattern);
   const outcome = await ctx.runSeedingStep(async (trx) => {
     await relinkReservedParentCatalog(deps, trx, {
       reservedStart: row, seedSvc, reservedSeedingPattern: pattern, reservedKeyForSeed, capacitySnapshot: null,
@@ -320,7 +334,11 @@ async function relinkAndSeedSecondaryReservedRows(deps, ctx) {
     try {
       addedCount += await seedOneSecondaryReservedRow(deps, row, ctx);
     } catch (err) {
-      if (deps.isCatalogCapacityError(err) || err.code === 'PALM_RECURRING_CATALOG_MISSING') throw err;
+      if (deps.isCatalogCapacityError(err)
+        || err.code === 'PALM_RECURRING_CATALOG_MISSING'
+        || err.code === 'SEASONAL_RESERVATION_OFF_SEASON') {
+        throw err;
+      }
       logger.error(`[estimate-converter] Failed to upgrade/seed secondary reserved row ${row.id} for estimate ${ctx.estimateId}: ${err.message}`);
     }
   }
