@@ -1,0 +1,322 @@
+'use strict';
+
+/**
+ * Daily Morning Untouched-Leads Bell (Mon-Sat >= 8:35 AM ET, $0, zero comms).
+ * Bridges the 24h blind spot after lead-speed-sla closes digital leads as "aged
+ * past 24h" and catches 1-14 day open leads across every channel with zero human
+ * call, staff text, staff email, real quote handoff/acceptance, or live booked visit.
+ *
+ * Reuses lead-contact-sync.judgeLeads (humanOnlyCalls: true) for identity-safe
+ * calls/texts/emails/visits and call-commitments.handedOffWithin for quotes.
+ */
+
+const db = require('../models/db');
+const NotificationService = require('./notification-service');
+const { etDateString, etParts } = require('../utils/datetime-et');
+const { isInternalTestCustomerId, INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
+const { excludeInternalTestLeads, waitingPersonKey } = require('./lead-waiting-queue');
+const { raiseAdminAlert, composeAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+const { tidyName, fitAction, listWords } = require('./admin-alert-names');
+const { stripEmoji } = require('../utils/strip-emoji');
+const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+
+const KEY_PREFIX = 'untouched-leads-morning';
+const CLOSER_BY = 'untouched-leads-morning';
+const MIN_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const PAGE_SIZE = 200;
+const MAX_PAGES = 25;
+const MORNING_WINDOW_START_MINUTES = 8 * 60 + 35;
+const MORNING_WINDOW_END_MINUTES = 10 * 60;
+const CANDIDATE_STATUSES = OPEN_LEAD_STATUSES;
+const EXCLUDED_CALL_DISPOSITIONS = new Set(['spam_discarded', 'wrong_number_closed', 'no_action_needed', 'booked']);
+const SHARED_IDENTITY_SKIPS = new Set(['shared_phone', 'shared_email', 'multiple_open_leads_for_customer']);
+const CHANNEL_LABELS = Object.freeze({
+  website_quote: 'website quote', form: 'web form', call: 'call', voicemail: 'voicemail', email: 'email', sms: 'text',
+});
+const LEAD_COLS = Object.freeze([
+  'id', 'first_name', 'last_name', 'phone', 'email', 'customer_id', 'estimate_id',
+  'twilio_call_sid', 'lead_type', 'first_contact_channel', 'service_interest',
+  'status', 'first_contact_at', 'created_at', 'deleted_at', 'converted_at',
+]);
+
+const asMs = (val) => { const ms = val ? new Date(val).getTime() : NaN; return Number.isFinite(ms) ? ms : NaN; };
+const inboundAtOf = (lead) => lead?.first_contact_at || lead?.created_at || null;
+const safeName = (raw, fallback) => stripEmoji(tidyName(raw))
+  .replace(/[!?[\]]+/g, ' ').replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
+  .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ')
+  .replace(/\s+/g, ' ').trim() || fallback;
+const displayName = (lead) => safeName([lead?.first_name, lead?.last_name].filter(Boolean).join(' ').trim(), 'Unnamed lead');
+const channelLabel = (lead) => (String(lead?.lead_type || '').toLowerCase() === 'voicemail'
+  ? 'voicemail' : (CHANNEL_LABELS[String(lead?.first_contact_channel || '').toLowerCase()] || 'lead'));
+const formatAgeDays = (inboundAt, now) => {
+  const hrs = Math.max(24, Math.round((now.getTime() - asMs(inboundAt)) / 3600000));
+  return hrs < 48 ? `${hrs}h` : `${Math.floor(hrs / 24)}d`;
+};
+
+function isExcludedCall(callRow) {
+  if (!callRow) return false;
+  if (String(callRow.source || '').toLowerCase().includes('sandbox')) return true;
+  if (EXCLUDED_CALL_DISPOSITIONS.has(String(callRow.disposition || '').toLowerCase())) return true;
+  return String(callRow.answered_by || '').toLowerCase() === 'human' && String(callRow.status || '').toLowerCase() === 'completed';
+}
+
+function isCandidateRow(lead, callLogBySid, now) {
+  if (!lead || lead.deleted_at || lead.converted_at) return false;
+  if (!CANDIDATE_STATUSES.includes(String(lead.status || '').toLowerCase())) return false;
+  if (isInternalTestCustomerId(lead.customer_id)) return false;
+  const full = [lead.first_name, lead.last_name].filter(Boolean).join(' ').trim().toLowerCase();
+  if (full && INTERNAL_TEST_CUSTOMERS.includes(full)) return false;
+  const inboundMs = asMs(inboundAtOf(lead));
+  const nowMs = now.getTime();
+  if (!Number.isFinite(inboundMs) || inboundMs > nowMs - MIN_AGE_MS || inboundMs < nowMs - MAX_AGE_MS) return false;
+  const callRow = lead.twilio_call_sid && callLogBySid instanceof Map ? callLogBySid.get(String(lead.twilio_call_sid)) : null;
+  return !isExcludedCall(callRow);
+}
+
+async function loadAllCandidateLeadRows(conn, now) {
+  const minFloor = new Date(now.getTime() - MAX_AGE_MS);
+  const maxFloor = new Date(now.getTime() - MIN_AGE_MS);
+  const all = [];
+  let cursor = null;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const query = conn('leads').whereIn('status', CANDIDATE_STATUSES).whereNull('deleted_at').whereNull('converted_at')
+      .whereRaw('COALESCE(first_contact_at, created_at) >= ?', [minFloor])
+      .whereRaw('COALESCE(first_contact_at, created_at) <= ?', [maxFloor])
+      .orderByRaw('COALESCE(first_contact_at, created_at) asc, id asc')
+      .limit(PAGE_SIZE);
+    if (cursor) query.whereRaw('(COALESCE(first_contact_at, created_at), id) > (?::timestamptz, ?::uuid)', [cursor.at, cursor.id]);
+    const rows = await excludeInternalTestLeads(query, conn)
+      .select([...LEAD_COLS, conn.raw('COALESCE(first_contact_at, created_at)::text as cursor_at')]);
+    if (!Array.isArray(rows) || !rows.length) break;
+    all.push(...rows);
+    if (rows.length < PAGE_SIZE) break;
+    const last = rows[rows.length - 1];
+    cursor = { at: last.cursor_at || inboundAtOf(last), id: last.id };
+  }
+  return all;
+}
+
+async function loadCallLogDispositions(conn, leads) {
+  const sids = [...new Set((leads || []).map((l) => l?.twilio_call_sid).filter(Boolean).map(String))];
+  if (!sids.length) return new Map();
+  const rows = await conn('call_log').whereIn('twilio_call_sid', sids)
+    .select('twilio_call_sid', 'disposition', 'source', 'answered_by', 'status');
+  return new Map((rows || []).map((r) => [String(r.twilio_call_sid), r]));
+}
+
+function maxMsByKey(rows, keyFn, msFn) {
+  const out = new Map();
+  for (const row of rows || []) {
+    const key = keyFn(row);
+    const ms = msFn(row);
+    if (key && Number.isFinite(ms) && ms > 0) out.set(key, Math.max(out.get(key) || 0, ms));
+  }
+  return out;
+}
+
+async function loadCustomerBookingsAndQuotes(conn, leads) {
+  const customerIds = [...new Set(leads.map((l) => l.customer_id).filter(Boolean).map(String))];
+  const estimateIds = [...new Set(leads.map((l) => l.estimate_id).filter(Boolean).map(String))];
+  const earliestMs = Math.min(...leads.map((l) => asMs(inboundAtOf(l))).filter(Number.isFinite));
+  if (!Number.isFinite(earliestMs)) return { bookedByCustomer: new Map(), directQuoteById: new Map(), customerQuotes: new Map() };
+  const earliest = new Date(earliestMs);
+  const { whereLiveBooking } = require('./admin-alert-relevance');
+  const { handedOffWithin, whereEstimateOwnedByAny, ESTIMATE_OWNER_SQL, HANDOFF_COLS, latestHandoffAt } = require('./call-commitments');
+  const handoffMs = (row) => latestHandoffAt(row)?.getTime() || 0;
+
+  const [visits, directQuotes, ownedQuotes] = await Promise.all([
+    customerIds.length
+      ? whereLiveBooking(conn('scheduled_services').whereIn('customer_id', customerIds))
+        .where('created_at', '>', earliest).select('customer_id', 'created_at')
+      : [],
+    estimateIds.length
+      ? handedOffWithin(conn('estimates').whereNull('estimates.archived_at').whereIn('estimates.id', estimateIds), earliest)
+        .select(HANDOFF_COLS(conn))
+      : [],
+    customerIds.length
+      ? whereEstimateOwnedByAny(
+        handedOffWithin(conn('estimates').whereNull('estimates.archived_at'), earliest),
+        customerIds,
+      ).select(...HANDOFF_COLS(conn), conn.raw(`${ESTIMATE_OWNER_SQL} as owner_customer_id`))
+      : [],
+  ]);
+  return {
+    bookedByCustomer: maxMsByKey(visits, (v) => (v.customer_id ? String(v.customer_id) : null), (v) => asMs(v.created_at)),
+    directQuoteById: maxMsByKey(directQuotes, (q) => (q.id ? String(q.id) : null), handoffMs),
+    customerQuotes: maxMsByKey(ownedQuotes, (q) => (q?.owner_customer_id ? String(q.owner_customer_id) : null), handoffMs),
+  };
+}
+
+async function addSharedCustomerContacts(conn, sharedLeads, touched) {
+  const customerIds = [...new Set(sharedLeads.map((l) => (l.customer_id ? String(l.customer_id) : null)).filter(Boolean))];
+  const earliestMs = Math.min(...sharedLeads.map((l) => asMs(inboundAtOf(l))).filter(Number.isFinite));
+  if (!customerIds.length || !Number.isFinite(earliestMs)) return;
+  const earliest = new Date(earliestMs);
+  const { operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
+  const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+  const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+  const { callEndedAtSql, callStartedAtSql } = require('./sms-pending-conversations');
+  const [calls, texts] = await Promise.all([
+    whereNotSandboxCall(conn('call_log as cl'), 'cl.source').where('cl.status', 'completed')
+      .whereIn('cl.customer_id', customerIds).whereIn('cl.direction', ['inbound', 'outbound'])
+      .whereRaw(`${callStartedAtSql('cl')} > ?`, [earliest]).whereRaw(`${callEndedAtSql('cl')} IS NOT NULL`)
+      .where((c) => c.where((p) => p.where('cl.direction', 'outbound').whereRaw(personCallBackSql('cl')))
+        .orWhere((a) => a.where('cl.direction', 'inbound').where('cl.answered_by', 'human')))
+      .select('cl.customer_id', 'cl.twilio_call_sid', conn.raw(`${callStartedAtSql('cl')} as at`),
+        conn.raw("cl.metadata->>'lead_id' as origin_lead_id"), conn.raw("cl.metadata->>'relay_lead_id' as relay_lead_id")),
+    excludeUnresolvedSendReservations(conn('sms_log as os').where('os.direction', 'outbound'), 'os')
+      .whereIn('os.customer_id', customerIds).whereRaw(operatorReplySql('os')).whereRaw(smsDeliveredSql('os'))
+      .where('os.created_at', '>', earliest).select('os.customer_id', 'os.created_at as at'),
+  ]);
+  const byCust = new Map();
+  const push = (cid, item) => { const k = String(cid); byCust.set(k, [...(byCust.get(k) || []), item]); };
+  for (const c of calls || []) {
+    const ms = asMs(c.at);
+    if (Number.isFinite(ms) && c.customer_id) push(c.customer_id, { ms, origins: [c.origin_lead_id, c.relay_lead_id, c.twilio_call_sid].filter(Boolean).map(String) });
+  }
+  for (const t of texts || []) {
+    const ms = asMs(t.at);
+    if (Number.isFinite(ms) && t.customer_id) push(t.customer_id, { ms, origins: [] });
+  }
+  for (const lead of sharedLeads) {
+    const floorMs = asMs(inboundAtOf(lead));
+    const leadOrigins = [lead.id, lead.twilio_call_sid].filter(Boolean).map(String);
+    if ((byCust.get(String(lead.customer_id)) || []).some((r) => r.ms > floorMs && !leadOrigins.some((o) => r.origins.includes(o)))) {
+      touched.add(String(lead.id));
+    }
+  }
+}
+
+function effectiveFloorMs(lead, verdict) {
+  const inboundMs = asMs(lead.first_contact_at);
+  const reopenMs = verdict?.reopenedAt != null ? asMs(verdict.reopenedAt) : NaN;
+  return Number.isFinite(reopenMs) ? Math.max(inboundMs, reopenMs) : inboundMs;
+}
+
+function hasPostInboundEvidence(lead, verdict, maps) {
+  if (verdict && !verdict.skip) return true;
+  const floorMs = effectiveFloorMs(lead, verdict);
+  const eid = lead.estimate_id ? String(lead.estimate_id) : null;
+  const cid = lead.customer_id ? String(lead.customer_id) : null;
+  if (eid && (maps.directQuoteById.get(eid) || 0) > floorMs) return true;
+  if (cid && (maps.bookedByCustomer.get(cid) || 0) > floorMs) return true;
+  return Boolean(cid && (maps.customerQuotes.get(cid) || 0) > floorMs);
+}
+
+async function findTouchedLeadIds(conn, candidates, { judgeLeadsFn = null } = {}) {
+  const touched = new Set();
+  if (!candidates.length) return touched;
+  const normalized = candidates.map((l) => ({ ...l, first_contact_at: inboundAtOf(l) }));
+  const judge = judgeLeadsFn || require('./lead-contact-sync').judgeLeads;
+  const [verdicts, maps] = await Promise.all([
+    judge(conn, normalized, { humanOnlyCalls: true, allowPostReopenContact: true }),
+    loadCustomerBookingsAndQuotes(conn, normalized),
+  ]);
+  const sharedCustomerLeads = [];
+  for (const lead of normalized) {
+    const id = String(lead.id);
+    const verdict = verdicts.get(id);
+    if (hasPostInboundEvidence(lead, verdict, maps)) { touched.add(id); continue; }
+    if (lead.customer_id && verdict && SHARED_IDENTITY_SKIPS.has(verdict.skip)) {
+      const floorMs = effectiveFloorMs(lead, verdict);
+      sharedCustomerLeads.push({ ...lead, first_contact_at: new Date(floorMs).toISOString() });
+    }
+  }
+  if (sharedCustomerLeads.length) await addSharedCustomerContacts(conn, sharedCustomerLeads, touched);
+  return touched;
+}
+
+function selectUntouchedLeads(rows, { now = new Date(), callLogBySid = null, touchedIds = new Set() } = {}) {
+  const seen = new Set();
+  return (rows || [])
+    .filter((lead) => isCandidateRow(lead, callLogBySid, now) && !touchedIds.has(String(lead.id)))
+    .sort((a, b) => asMs(inboundAtOf(a)) - asMs(inboundAtOf(b)))
+    .filter((lead) => { const k = waitingPersonKey(lead); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+function composeUntouchedLeadsAlert(leads, now = new Date()) {
+  const count = leads.length;
+  const first = leads[0];
+  const firstName = displayName(first);
+  const action = count === 1
+    ? fitAction('Leads', firstName, [(who) => `Follow up with ${who}`, (who) => `Call ${who}`])
+    : `${count} leads waiting over 24h with no reply`;
+  const listed = leads.slice(0, 3).map((l) => `${displayName(l)} (${formatAgeDays(inboundAtOf(l), now)})`);
+  const rawWhy = count === 1
+    ? `${firstName} (${channelLabel(first)}) waited ${formatAgeDays(inboundAtOf(first), now)} with no call, quote, or visit`
+    : `No human reply, quote, or visit yet: ${listWords(listed, Math.max(0, count - listed.length))}`;
+  const spec = {
+    area: 'Leads', action: cutAtWord(action, 48), why: cutAtWord(rawWhy, MAX_WHY_CHARS),
+    severity: 'needs-you', who: 'person', subject: { type: 'check', id: KEY_PREFIX }, doneWhen: 'count_zero',
+    link: count === 1 ? `/admin/leads?lead=${encodeURIComponent(first.id)}` : '/admin/leads',
+  };
+  const detail = leads.map((l) => {
+    const svc = safeName(String(l.service_interest || '').replace(/_/g, ' '), '').slice(0, 40);
+    return `- ${displayName(l)} · ${channelLabel(l)}${svc ? ` · ${svc}` : ''} · waiting ${formatAgeDays(inboundAtOf(l), now)}`;
+  }).join('\n');
+  return { spec, composed: composeAdminAlert(spec), detail };
+}
+
+async function closeOpenMorningBells(conn, { exceptKey = null, resolution, now }) {
+  const q = NotificationService._private.openToCloser(conn('notifications').where({ recipient_type: 'admin' }), CLOSER_BY)
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${KEY_PREFIX}:%`]);
+  if (exceptKey) q.whereRaw("metadata->>'dedupeKey' <> ?", [exceptKey]);
+  return q.update(NotificationService._private.doneColumns({ by: CLOSER_BY, resolution, at: now, keepExisting: true, conn }));
+}
+
+async function resolveDayCalendar(conn, today, calendar) {
+  if (calendar) return calendar;
+  const { dates } = await require('./scheduling/blackout-dates').getBlackoutLayers(today, today, conn);
+  return { closed: dates };
+}
+
+async function runUntouchedLeadsMorningBell({ now = new Date(), conn = db, calendar = null, judgeLeadsFn = null } = {}) {
+  const today = etDateString(now);
+  const cal = await resolveDayCalendar(conn, today, calendar);
+  if (cal?.closed instanceof Set && cal.closed.has(today)) return { skipped: true, reason: 'closed_day', count: 0, alerted: false };
+  const rows = await loadAllCandidateLeadRows(conn, now);
+  if (!rows.length) {
+    await closeOpenMorningBells(conn, { resolution: 'All waiting leads were contacted or booked', now });
+    return { skipped: false, scanned: 0, count: 0, alerted: false };
+  }
+  const callLogBySid = await loadCallLogDispositions(conn, rows);
+  const eligible = rows.filter((lead) => isCandidateRow(lead, callLogBySid, now));
+  const touchedIds = await findTouchedLeadIds(conn, eligible, { judgeLeadsFn });
+  const untouched = selectUntouchedLeads(eligible, { now, callLogBySid, touchedIds });
+  if (!untouched.length) {
+    await closeOpenMorningBells(conn, { resolution: 'All waiting leads were contacted or booked', now });
+    return { skipped: false, scanned: rows.length, count: 0, alerted: false };
+  }
+  const alert = composeUntouchedLeadsAlert(untouched, now);
+  const dedupeKey = `${KEY_PREFIX}:${today}`;
+  const notif = await raiseAdminAlert('alert', alert.spec, {
+    dedupeKey, bell: true, refreshOnDedupe: true, ringOnRefresh: false,
+    detail: alert.detail, metadata: { untouched_lead_ids: untouched.map((l) => String(l.id)) },
+  });
+  const alerted = Boolean(notif?.id && !notif.suppressed);
+  if (alerted) await closeOpenMorningBells(conn, { exceptKey: dedupeKey, resolution: 'Replaced by a newer morning untouched-leads list', now });
+  return { skipped: false, scanned: rows.length, count: untouched.length, alerted };
+}
+
+function isInMorningRunWindowET(now = new Date()) {
+  const { hour, minute, dayOfWeek } = etParts(now);
+  if (dayOfWeek === 0) return false;
+  const mins = hour * 60 + minute;
+  return mins >= MORNING_WINDOW_START_MINUTES && mins < MORNING_WINDOW_END_MINUTES;
+}
+
+async function runUntouchedLeadsMorningBellIfDue({ now = new Date(), conn = db, calendar = null, judgeLeadsFn = null } = {}) {
+  if (!isInMorningRunWindowET(now)) return { skipped: true, reason: 'outside_morning_window', count: 0, alerted: false };
+  const today = etDateString(now);
+  const existing = await conn('notifications').where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'dedupeKey' = ?", [`${KEY_PREFIX}:${today}`]).first('id');
+  if (existing) return { skipped: true, reason: 'already_ran_today', count: 0, alerted: false };
+  return runUntouchedLeadsMorningBell({ now, conn, calendar, judgeLeadsFn });
+}
+
+module.exports = {
+  runUntouchedLeadsMorningBell, runUntouchedLeadsMorningBellIfDue, isInMorningRunWindowET,
+  selectUntouchedLeads, composeUntouchedLeadsAlert, findTouchedLeadIds,
+  KEY_PREFIX, CLOSER_BY, MIN_AGE_MS, MAX_AGE_MS, PAGE_SIZE,
+};
