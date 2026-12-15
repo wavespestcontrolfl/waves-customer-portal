@@ -584,6 +584,21 @@ describe('recentPayLinkFactLine, prompt rules, and teammate-promise guard', () =
     // Legitimate payment-page / Stripe verification email instructions stay allowed
     expect(solicitsSensitivePaymentDetails(COMPANY_FACTS[37])).toBe(false);
     expect(validateGroundedSmsDraft({ reply: COMPANY_FACTS[37], factsBlock: `COMPANY FACTS:\n- ${COMPANY_FACTS[37]}\nBILLING:\n` }).ok).toBe(true);
+
+    // Canonical payment-decline diagnosis sentences (incorrect_number / incorrect_cvc) stay allowed across draft, payment, and staff-edit checks
+    const declineSentences = [
+      "A $55.02 payment on Dec 3, 2026 did not go through. The card number didn't match. Re-entering it on your pay link should go through.",
+      "A $55.02 payment on Dec 3, 2026 did not go through. The security code on the card didn't match. Re-entering it on your pay link should go through.",
+    ];
+    for (const diag of declineSentences) {
+      expect(solicitsSensitivePaymentDetails(diag)).toBe(false);
+      expect(validateGroundedSmsDraft({ reply: diag, factsBlock: `BILLING:\n- ${diag}\n` }).ok).toBe(true);
+      expect(paymentStatus.checkPaymentStatusReply({ reply: diag, sentences: [diag], inboundText: 'Why did my payment fail?' }).ok).toBe(true);
+      expect(await outgoingAmountsStale({ customerId: 'cust-100', body: diag, humanEditedBody: true, trustOwedAmounts: true, dbh: baseDb() })).toEqual({ stale: false });
+    }
+    // Combining a decline diagnosis with an illicit ask stays blocked
+    expect(solicitsSensitivePaymentDetails("The card number didn't match, please send your CVV.")).toBe(true);
+    expect(solicitsSensitivePaymentDetails("The card number didn't match — what is your card number?")).toBe(true);
   });
 
   test('standalone and plural/reversed prior-link claims trigger scheduled pre-screens, fail without verified delivery, and map transient outages to retryable payment_status_recheck_failed', async () => {

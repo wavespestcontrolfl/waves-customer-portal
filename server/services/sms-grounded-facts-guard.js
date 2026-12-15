@@ -17,6 +17,8 @@ const LINK_HANDOFF_RE = /\b(?:text|send)\b[^.?!]{0,55}\b(?:pay(?:ment)?|re-?serv
 const SENSITIVE_PAYMENT_ITEM_SRC = '(?:(?:full\\s+)?(?:credit\\s+|debit\\s+)?card\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|(?:bank\\s+)?routing(?:\\s+(?:and|&|\\/)\\s+(?:account|acct\\.?))?\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|(?:bank\\s+)?(?:account|acct\\.?)\\s*(?:numbers?\\b|#|no\\.?\\b|num\\.?\\b)|bank\\s+(?:details|info(?:rmation)?|log-?in|credentials?|passwords?)\\b|online\\s+banking\\s+(?:log-?in|credentials?|passwords?)\\b|(?:cvv2?|cvc|security\\s+codes?|(?:stripe\\s+|bank\\s+|micro-?deposit\\s+)?verification\\s+codes?|sm\\s+codes?|(?:small\\s+|test\\s+|micro-?deposit\\s+)?deposit\\s+amounts?|micro-?deposits?(?:\\s+(?:amounts?|codes?))?)\\b)';
 const SENSITIVE_PAYMENT_ITEM_RE = new RegExp(`\\b${SENSITIVE_PAYMENT_ITEM_SRC}`, 'i');
 const EXPLICIT_PAYMENT_PAGE_RE = /\b(?:on\s+(?:the|your)\s+payment\s+page|(?:open|use|follow|check)\s+stripe['’]s\s+verification\s+email|stripe['’]s\s+verification\s+email|through\s+(?:the|your)\s+(?:pay(?:ment)?\s+link|portal)|on\s+portal\.wavespestcontrol\.com)\b/i;
+const CANONICAL_DECLINE_DIAGNOSIS_RE = /\b(?:the\s+)?(?:card\s+number|security\s+code(?:\s+on\s+the\s+card)?)\s+(?:didn['’]t|did\s+not)\s+match\b/i;
+const DECLINE_SOLICIT_CUE_RE = /\b(?:what(?:'s|’s|\s+is|\s+are)|enter|confirm|drop|pass|write|forward)\b/i;
 const ILLICIT_COLLECTION_CUE_RE = /\b(?:text|send|reply|sms|message|email\s+(?:me|us|back|over|your|the)|share|give\s+(?:me|us|your|the)|provide\s+(?:me|us|your|the)|tell\s+(?:me|us)|read\s+(?:me|us)|here|in\s+this\s+(?:text|thread|chat|reply|message)|by\s+(?:text|sms|phone))\b/i;
 const ANY_SECTION_HDR_RE = /^[A-Z][A-Z0-9 /&-]{2,}(?:\s*\([^)]*\))?\s*:/;
 const TRUSTED_WAIT_HDR_RE = /^(?:label facts|product label|prep guide|company facts|post-?treatment|watering|dry time|re-?entry)(?:\s*\([^)]*\))?\s*:/i;
@@ -175,13 +177,16 @@ function hasUnownedTeammatePromise(reply, factsLower, allowTeammateLinkHandoff, 
   return sentences.some((s) => TEAMMATE_PROMISE_RE.test(s) && !(allowTeammateLinkHandoff && factsAllowLinkHandoff(factsLower, s, intendedActions)));
 }
 
+function isAllowedCredentialMention(sentence) {
+  if (ILLICIT_COLLECTION_CUE_RE.test(sentence)) return false;
+  if (EXPLICIT_PAYMENT_PAGE_RE.test(sentence)) return true;
+  return CANONICAL_DECLINE_DIAGNOSIS_RE.test(sentence) && !DECLINE_SOLICIT_CUE_RE.test(sentence);
+}
+
 function solicitsSensitivePaymentDetails(reply) {
   const text = String(reply || '');
   if (!SENSITIVE_PAYMENT_ITEM_RE.test(text)) return false;
-  return text.split(/[.!?\n]+/).some((sentence) => (
-    SENSITIVE_PAYMENT_ITEM_RE.test(sentence)
-    && (!EXPLICIT_PAYMENT_PAGE_RE.test(sentence) || ILLICIT_COLLECTION_CUE_RE.test(sentence))
-  ));
+  return text.split(/[.!?\n]+/).some((sentence) => SENSITIVE_PAYMENT_ITEM_RE.test(sentence) && !isAllowedCredentialMention(sentence));
 }
 
 function collectFactViolations(text, factsRaw, sourceLower, checkDollars) {
