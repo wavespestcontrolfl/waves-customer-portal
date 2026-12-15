@@ -149,6 +149,23 @@ describe('vendorForSender parent-domain category inheritance', () => {
     }));
   });
 
+  test('a subdomain row mapped to a DIFFERENT vendor name does NOT inherit the parent domain category', async () => {
+    mockState.vendors = [
+      { domain: 'ads.acme.example', vendor_name: 'Acme Ads', expense_category: null },
+      { domain: 'acme.example', vendor_name: 'Acme Cloud', expense_category: 'Software & Technology' },
+    ];
+    extraction({ invoice_number: 'INV-102', invoice_date: '2026-12-03', total: 80 });
+    await processVendorInvoice(
+      { id: 'e-diff-vendor', gmail_id: 'g-2b', from_address: 'billing@ads.acme.example', subject: 'Your receipt' },
+      { extracted: {} },
+    );
+    expect(inserted()).toEqual(expect.objectContaining({
+      vendor_name: 'Acme Ads',
+      category_id: null,
+      amount: 80,
+    }));
+  });
+
   test('an exact-address row on a shared billing platform with null category does NOT inherit the platform category', async () => {
     mockState.vendors = [
       { domain: 'invoice+acct_99@pay-platform.example', vendor_name: 'Custom Vendor', expense_category: null },
@@ -216,6 +233,20 @@ describe('settled receipt amount-mismatch review guard', () => {
     await processVendorInvoice(
       { id: 'e-zero-nototal', gmail_id: 'g-4b', from_address: 'billing@cloud-host.example', subject: 'Your receipt' },
       { extracted: { payment_status: 'paid', invoice_amount: '$20.00' } },
+    );
+    expect(inserted()).toBeUndefined();
+    expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({
+      auto_action: 'invoice_detected:amount_mismatch',
+    })]);
+  });
+
+  test('replaying a previously held amount_mismatch email after a PDF download failure preserves the hold instead of booking classifier fallback', async () => {
+    mockState.vendors = [{ domain: 'cloud-host.example', vendor_name: 'Cloud Host', expense_category: 'Software & Technology' }];
+    mockState.me = { expense_id: null, auto_action: 'invoice_detected:amount_mismatch' };
+    mockCreate.mockRejectedValue(new Error('transient PDF failure'));
+    await processVendorInvoice(
+      { id: 'e-replay-hold', gmail_id: 'g-4c', from_address: 'billing@cloud-host.example', subject: 'Your receipt' },
+      { extracted: { payment_status: 'paid', invoice_amount: '$42.94', invoice_date: '2026-12-03' } },
     );
     expect(inserted()).toBeUndefined();
     expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({
@@ -315,6 +346,35 @@ describe('opposite-kind billing notice review guard & exact resend priority', ()
       expense_id: 'exp-inv-1',
       auto_action: 'expense_duplicate:19.95',
     })]);
+  });
+
+  test('unmapped sender (no vendor_email_domains row): both arrival orders still park opposite-kind billing notices for review', async () => {
+    mockState.vendors = [];
+    // Order A: PDF invoice booked under printed vendor name, HTML payment confirmation arrives from same sender using sender display name.
+    mockState.hasPdf = false;
+    mockState.billingPairRows = [
+      { expense_id: 'exp-unmapped-inv', subject: 'You have a new invoice from Unmapped Co (INV-77)' },
+    ];
+    await processVendorInvoice(
+      { id: 'e-unmapped-pay', gmail_id: 'g-u1', from_address: 'billing@unmapped.example', from_name: 'Unmapped Billing', subject: 'Your payment to Unmapped Co was successful (P-77)' },
+      { extracted: { payment_status: 'paid', invoice_amount: '$42.94', invoice_date: '2026-12-03' } },
+    );
+    expect(inserted()).toBeUndefined();
+    expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({ auto_action: 'invoice_detected:possible_duplicate' })]);
+
+    // Order B: HTML payment confirmation booked first, PDF invoice arrives second.
+    mockWrites.length = 0;
+    mockState.hasPdf = true;
+    mockState.billingPairRows = [
+      { expense_id: 'exp-unmapped-pay', subject: 'Your payment to Unmapped Co was successful (P-77)' },
+    ];
+    extraction({ vendor_name: 'Unmapped Co, LLC', invoice_number: 'INV-77', invoice_date: '2026-12-01', total: 42.94 });
+    await processVendorInvoice(
+      { id: 'e-unmapped-inv', gmail_id: 'g-u2', from_address: 'billing@unmapped.example', from_name: 'Unmapped Billing', subject: 'You have a new invoice from Unmapped Co (INV-77)' },
+      { extracted: {} },
+    );
+    expect(inserted()).toBeUndefined();
+    expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({ auto_action: 'invoice_detected:possible_duplicate' })]);
   });
 
   test('two plain receipts of the same amount (e.g. two $200 AI plans) never run the opposite-notice check', async () => {

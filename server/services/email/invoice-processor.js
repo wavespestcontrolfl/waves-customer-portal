@@ -168,10 +168,16 @@ async function vendorForSender(address) {
   const primary = matched[0] || null;
   if (!primary) return null;
   // A subdomain row with no category (e.g. mail.anthropic.com) inherits its
-  // parent domain's category (anthropic.com). Exact-address rows on shared
-  // billing platforms (e.g. ...@stripe.com) never inherit the platform domain.
+  // parent domain's category (anthropic.com) ONLY when both represent the same
+  // vendor identity. Exact-address rows on shared billing platforms (e.g.
+  // ...@stripe.com) and subdomains mapped to a distinct vendor never inherit.
   if (!realCategoryName(primary.expense_category) && !String(primary.domain).includes('@')) {
-    const parentWithCat = matched.slice(1).find((r) => !String(r.domain).includes('@') && realCategoryName(r.expense_category));
+    const primaryName = String(primary.vendor_name || '').trim().toLowerCase();
+    const parentWithCat = matched.slice(1).find((r) => (
+      !String(r.domain).includes('@')
+      && realCategoryName(r.expense_category)
+      && (!primaryName || String(r.vendor_name || '').trim().toLowerCase() === primaryName)
+    ));
     if (parentWithCat) return { ...primary, expense_category: parentWithCat.expense_category };
   }
   return primary;
@@ -253,14 +259,12 @@ function billingNoticeKind(subject) {
   return null;
 }
 
-async function findOppositeBillingNotice(conn, email, vendorName, vendorSource, amount, invoiceDate, dateFromInvoice) {
+async function findOppositeBillingNotice(conn, email, amount, invoiceDate, dateFromInvoice) {
   const kind = billingNoticeKind(email.subject);
-  if (!kind || !dateFromInvoice || !DEDUPE_SOURCES.has(vendorSource) || !email.from_address) return null;
-  if (String(vendorName).length > 200) return null;
+  if (!kind || !dateFromInvoice || !email.from_address) return null;
   const oppositeKind = kind === 'payment_confirmation' ? 'invoice_notice' : 'payment_confirmation';
   const rows = await conn('expenses as x')
     .join('emails as e', 'e.expense_id', 'x.id')
-    .where('x.vendor_name', String(vendorName).slice(0, 200))
     .whereRaw('x.amount = round(?::numeric, 2)', [String(amount)])
     .whereRaw('x.expense_date BETWEEN (?::date - 7) AND (?::date + 7)', [invoiceDate, invoiceDate])
     .whereRaw('lower(e.from_address) = lower(?)', [String(email.from_address)])
@@ -278,8 +282,8 @@ async function findOppositeBillingNotice(conn, email, vendorName, vendorSource, 
 // cannot be auto-booked safely without accounting context: booking `total`
 // overstates credit-discounted charges, while booking `amount_paid` understates
 // deposit-settled bills. Park for operator review (`invoice_detected:amount_mismatch`).
-function hasSettledAmountMismatch(parsedInvoice, bookedAmount) {
-  if (!parsedInvoice) return false;
+function hasSettledAmountMismatch(parsedInvoice, bookedAmount, currentEmail = null) {
+  if (!parsedInvoice) return currentEmail?.auto_action === 'invoice_detected:amount_mismatch';
   const { amount_paid: paid, amount_due: due } = parsedInvoice;
   if (due !== 0) return false;
   if (typeof paid !== 'number' || !Number.isFinite(paid) || paid < 0) return false;
@@ -305,8 +309,8 @@ async function findExactDuplicateMatch(trx, { email, vendorName, invoiceNumber, 
   return findDuplicateExpense(trx, vendorName, invoiceNumber, amount, invoiceDate);
 }
 
-async function findReviewHoldReason(trx, { email, vendorName, vendorSource, amount, invoiceDate, dateFromInvoice }) {
-  const opposite = await findOppositeBillingNotice(trx, email, vendorName, vendorSource, amount, invoiceDate, dateFromInvoice);
+async function findReviewHoldReason(trx, { email, amount, invoiceDate, dateFromInvoice }) {
+  const opposite = await findOppositeBillingNotice(trx, email, amount, invoiceDate, dateFromInvoice);
   if (opposite) {
     return {
       autoAction: 'invoice_detected:possible_duplicate',
@@ -457,14 +461,15 @@ async function bookExpense(email, { vendorName, vendorSource, expenseCategory, p
     const outcome = await db.transaction(async (trx) => {
       // A reprocessed email (reclassify, replay) that already booked an
       // expense keeps it: no second row, no orphaned first one.
-      const current = await trx('emails').where({ id: email.id }).forUpdate().first('expense_id');
+      const current = await trx('emails').where({ id: email.id }).forUpdate().first('expense_id', 'auto_action');
       // Only a link to a row that still exists counts: an expense an admin
       // deleted leaves a stale id, and that email books again.
       if (current?.expense_id && await trx('expenses').where({ id: current.expense_id }).first('id')) {
         return { level: 'info', msg: `[invoice-processor] Email ${email.id} already booked expense ${current.expense_id}` };
       }
-      if (hasSettledAmountMismatch(parsedInvoice, amount)) {
-        await trx('emails').where({ id: email.id }).update({ auto_action: 'invoice_detected:amount_mismatch', ...(current?.expense_id ? { expense_id: null } : {}), updated_at: new Date() });
+      const clearStaleLink = current?.expense_id ? { expense_id: null } : {};
+      if (hasSettledAmountMismatch(parsedInvoice, amount, current)) {
+        await trx('emails').where({ id: email.id }).update({ auto_action: 'invoice_detected:amount_mismatch', ...clearStaleLink, updated_at: new Date() });
         return { level: 'warn', msg: `[invoice-processor] Email ${email.id} settled receipt amount_paid differs from total — not booked, left for review` };
       }
       await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`expense-notice:${String(email.from_address || '').toLowerCase()}`]);
@@ -473,9 +478,9 @@ async function bookExpense(email, { vendorName, vendorSource, expenseCategory, p
         await trx('emails').where({ id: email.id }).update({ expense_id: matched.id, auto_action: `expense_duplicate:${amount}`, updated_at: new Date() });
         return { level: 'info', msg: `[invoice-processor] Email ${email.id} is a duplicate of expense ${matched.id}` };
       }
-      const hold = await findReviewHoldReason(trx, { email, vendorName, vendorSource, amount, invoiceDate, dateFromInvoice });
+      const hold = await findReviewHoldReason(trx, { email, amount, invoiceDate, dateFromInvoice });
       if (hold) {
-        await trx('emails').where({ id: email.id }).update({ auto_action: hold.autoAction, ...(current?.expense_id ? { expense_id: null } : {}), updated_at: new Date() });
+        await trx('emails').where({ id: email.id }).update({ auto_action: hold.autoAction, ...clearStaleLink, updated_at: new Date() });
         return { level: 'warn', msg: hold.logMsg };
       }
       const [created] = await trx('expenses').insert({
