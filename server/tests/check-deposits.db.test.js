@@ -30,6 +30,10 @@ const CLONE_TABLES = [
   'annual_prepay_terms',
   'audit_log',
   'bank_transactions',
+  'inbound_payment_notices',
+  'plaid_items',
+  'plaid_accounts',
+  'receipt_delivery_jobs',
   'check_deposits',
   'check_deposit_invoices',
   'check_deposit_orphans',
@@ -73,9 +77,13 @@ async function createIsolatedSchema() {
   let MANUAL_PAYMENT_EFFECTS_DONE_ACTION;
   let etDateString;
   let dateOnlyString;
+  let reconcileCheckDeposits;
+  let plaidRowHash;
 
   beforeAll(() => {
     ({ recordCheckDeposit, listCheckDeposits, dismissOrphanDeposit } = require('../services/check-deposits'));
+    ({ reconcileCheckDeposits } = require('../services/check-deposit-reconciler'));
+    ({ plaidRowHash } = require('../services/plaid-sync'));
     ({ manualPaymentUndoRefusal } = require('../services/invoice-manual-payment-undo'));
     ({ MANUAL_PAYMENT_EFFECTS_DONE_ACTION } = require('../services/invoice-manual-payment'));
     ({ etDateString, dateOnlyString } = require('../utils/datetime-et'));
@@ -166,5 +174,56 @@ async function createIsolatedSchema() {
     await dismissOrphanDeposit(orphan.id, { database: knex });
     const afterDismiss = await listCheckDeposits({ database: knex });
     expect(afterDismiss.orphans).toHaveLength(0);
+  });
+
+  test('reconcileCheckDeposits matches posted Plaid Mobile Deposit against real Postgres tables and respects GATE_CHECK_DEPOSIT_RECEIPTS', async () => {
+    const { knex } = env;
+    const todayEt = etDateString();
+    const custId = randomUUID();
+    const invId = randomUUID();
+    const chkId = randomUUID();
+    const btId = randomUUID();
+    const plaidId = `plaid-dep-${randomUUID().slice(0, 8)}`;
+
+    await knex('customers').insert({ id: custId, first_name: 'Casey', last_name: 'Tester', phone: '+19415550188' });
+    await knex('invoices').insert({ id: invId, token: randomUUID(), customer_id: custId, invoice_number: 'WPC-TEST-9920', status: 'paid', total: 145.00, subtotal: 145.00, payment_method: 'check' });
+    await knex('check_deposits').insert({ id: chkId, customer_id: custId, check_number: '2005', amount_cents: 14500, received_date: todayEt, status: 'received' });
+    await knex('check_deposit_invoices').insert({ check_deposit_id: chkId, invoice_id: invId, amount_cents: 14500 });
+    await knex('bank_transactions').insert({
+      id: btId,
+      plaid_transaction_id: plaidId,
+      row_hash: plaidRowHash(plaidId),
+      status: 'unmatched',
+      account_type: 'bank',
+      direction: 'credit',
+      source: 'plaid',
+      amount: 145.00,
+      txn_date: todayEt,
+      description: 'Mobile Deposit',
+      account_label: 'Capital One Checking 3965',
+    });
+
+    const out = await reconcileCheckDeposits({
+      watchFrom: todayEt,
+      database: knex,
+      receiptMode: 'true',
+      scheduleDrainFn: () => {},
+      raiseAlertFn: async () => ({ id: 'noop' }),
+      openInvoicesFn: async () => [],
+    });
+
+    expect(out.matched).toBe(1);
+    expect(out.receiptsQueued).toBe(1);
+    const updated = await knex('check_deposits').where({ id: chkId }).first();
+    expect(updated.status).toBe('deposited');
+    expect(updated.plaid_transaction_id).toBe(plaidId);
+    expect(updated.receipt_gate_state).toBe('queued');
+    const claimedBank = await knex('bank_transactions').where({ id: btId }).first();
+    expect(claimedBank.status).toBe('ignored');
+    expect(claimedBank.match_method).toBe('check_deposit');
+    expect(claimedBank.suggestion?.checkDepositId).toBe(chkId);
+    const job = await knex('receipt_delivery_jobs').where({ invoice_id: invId }).first();
+    expect(job).toBeTruthy();
+    expect(job.source).toBe('check_deposit_matched');
   });
 });

@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CHECK_DEPOSIT_RECEIPTS=true (owner 2026-12-15 "do your picks", est. ~$0.07-$0.13/mo Twilio SMS at ~6.6 checks/mo, dark by default [modes: off | shadow | true]: controls whether check-deposit-reconciler enqueues paid invoice receipts via receipt-delivery-queue when a recorded paper check matches a posted Capital One Mobile Deposit in Plaid; off = match/GL only with zero receipts [$0 spend], shadow = log matched checks only with zero receipts [$0 spend], true = enqueue self-pay paid invoice receipts. Owner-flip only. Kill = unset.)
  *   GATE_COLD_TEXT_AUTO_REPLY=true (owner 2026-12-14 "do auto text", ~$0.06/mo Twilio SMS, dark by default: sends one immediate 1-segment GSM-7 auto-reply asking for name and street address [plus wavespestcontrol.com/quote only when the texter asked for a quote/price] to verified clean unknown US/NANP non-toll-free service inquiries on non-spoke Waves lines [all 16 spoke domains, lawn spokes, AI chat, tech, and internal lines excluded; daily cap 5/ET day; thread stays unread/needs-reply with bell intact]. Read at call time via coldTextAutoReplyLive(), strict 'true'. Off = no-op [$0 spend]. Owner-flip only. Kill = unset.)
  *   GATE_SMS_HOUSEHOLD_AUTO_LINK=true (owner 2026-12-14 "ok do your picks,m i want auto for all thiugh", $0/mo, dark by default [modes: off | shadow | true]: enables deterministic non-LLM 2-factor household SMS contact auto-linking when an unknown inbound SMS matches exactly 1 active customer by exact unique street address [sameHouseNumberStreet] AND account-holder name agreement with zero unit/ZIP/directional conflicts; shadow logs activity_log only, true stores the unconfirmed link ONLY in server-owned service_preferences.auto_linked_sms_contacts [for admin inbox/bell attribution only — never touches service_contact*_phone, service_contacts_consent_at, conversations.customer_id, voice screening, portal preferences, login, emails, or visit-tech relay until staff confirm]. Read at call time via smsHouseholdAutoLinkMode(). Kill = unset.)
  *   GATE_ESTIMATE_REPLY_AUTO_CLOSE=true (owner 2026-12-14 "BUILD SHAWDOWN", $0/mo, dark by default: enables auto-closing residential estimates in the 6 AM sweep when a strict-authenticated customer email reply to the final close-out email [estimate.engage_expiring] is <=40 words, carries an unambiguous close-out or competitor-chosen decline with zero veto/question/conditional/template-leak tokens, and passes single-open-quote, zero-deposit, non-commercial, non-recurring, non-shared-email, zero-future-visit, and zero-newer-SMS guards; marks linked lead lost when no other active quote exists, sends zero customer messages, and logs every close to the owner ops digest. Read at call time via estimateReplyAutoCloseLive(), strict 'true'. Off = shadow mode only [stamps replyAutoCloseShadow audit + logs "would close" digest entries, mutates zero quote/lead statuses]. Kill = unset.)
@@ -9571,3 +9572,24 @@ function estimateConvertOnsiteAssessmentLive(env = process.env) {
 }
 // GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT reader, on its own line so gate PRs never conflict.
 module.exports.estimateConvertOnsiteAssessmentLive = estimateConvertOnsiteAssessmentLive;
+
+// GATE_CHECK_DEPOSIT_RECEIPTS read at CALL time (owner 2026-12-15 "do your picks", DARK by default).
+// Values: 'shadow' (log matched check deposits only, 0 customer receipts), 'true' (enqueue paid
+// self-pay invoice receipts via receipt-delivery-queue when a recorded check matches a posted
+// Capital One Mobile Deposit in Plaid), or unset/'false' (off). Est. ~$0.07-$0.13/mo SMS.
+// Owner-flip only. Kill = unset.
+function checkDepositReceiptsMode(env = process.env) {
+  const raw = String(env.GATE_CHECK_DEPOSIT_RECEIPTS || '').trim().toLowerCase();
+  if (raw === 'true' || raw === 'shadow') return raw;
+  return 'off';
+}
+function checkDepositReceiptsLive(env = process.env) {
+  return checkDepositReceiptsMode(env) === 'true';
+}
+function checkDepositReceiptsShadow(env = process.env) {
+  return checkDepositReceiptsMode(env) === 'shadow';
+}
+// GATE_CHECK_DEPOSIT_RECEIPTS readers, on their own lines so gate PRs never conflict.
+module.exports.checkDepositReceiptsMode = checkDepositReceiptsMode;
+module.exports.checkDepositReceiptsLive = checkDepositReceiptsLive;
+module.exports.checkDepositReceiptsShadow = checkDepositReceiptsShadow;

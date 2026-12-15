@@ -2836,6 +2836,67 @@ async function syncStripePayouts(conn, from, to, ctx) {
   }
 }
 
+const INVALIDATING_CHECK_BANK_KEYS = ['plaidModified', 'plaidRemoved', 'plaidDismissed', 'personal'];
+function checkDepositBankEvidenceValid(row, depositDate, amountCents, checkDepositId = null) {
+  if (!row.bt_id || row.bt_direction !== 'credit' || Math.round(Number(row.bt_amount || 0) * 100) !== amountCents) return false;
+  if (dateCellText(row.bt_txn_date) !== depositDate || String(row.bt_status || '').toLowerCase() !== 'ignored') return false;
+  const sug = row.bt_suggestion && typeof row.bt_suggestion === 'object' ? row.bt_suggestion : {};
+  if (INVALIDATING_CHECK_BANK_KEYS.some((k) => Boolean(sug[k]))) return false;
+  return Boolean(sug.checkDepositId) && (!checkDepositId || String(sug.checkDepositId) === String(checkDepositId));
+}
+
+async function flagInvalidatedCheckDepositEntries(conn, from, to, ctx, bankCaps) {
+  const posted = await conn('gl_journal_entries as e')
+    .leftJoin('check_deposits as cd', conn.raw('cd.id::text = e.source_id'))
+    .leftJoin('bank_transactions as bt', 'bt.id', 'cd.bank_transaction_id')
+    .where({ 'e.source_type': 'check_deposit', 'e.status': 'posted' }).whereNull('e.reversed_by_entry_id')
+    .where((w) => {
+      w.whereBetween('e.entry_date', [from, to])
+        .orWhereRaw("bt.updated_at IS NOT NULL AND DATE(bt.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to])
+        .orWhereRaw("cd.updated_at IS NOT NULL AND DATE(cd.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to]);
+    })
+    .select('e.id as entry_id', 'e.source_id', 'cd.status as cd_status', 'cd.amount_cents', conn.raw('cd.deposit_txn_date::text as deposit_txn_date'), 'bt.id as bt_id', 'bt.direction as bt_direction', 'bt.amount as bt_amount', 'bt.status as bt_status', conn.raw('bt.txn_date::text as bt_txn_date'), ...(bankCaps?.hasSuggestionCol ? ['bt.suggestion as bt_suggestion'] : []));
+  for (const row of posted) {
+    if (row.cd_status === 'deposited' && checkDepositBankEvidenceValid(row, dateCellText(row.deposit_txn_date), Math.trunc(Number(row.amount_cents) || 0), row.source_id)) continue;
+    ctx.stats.check_deposits.needs_review.push({ entry_id: row.entry_id, check_deposit_id: row.source_id, reason: 'bank_evidence_invalidated' });
+    ctx.stats.check_deposits.errors.push(`Check deposit ${row.source_id} GL transfer ${row.entry_id} lost valid bank evidence`);
+    if (!ctx.dryRun) {
+      await require('../admin-alert-compose').raiseAdminAlert('payment', {
+        area: 'Billing', action: 'review changed check deposit ledger entry', why: 'A posted bank deposit transfer lost matching Capital One evidence and needs review.',
+        severity: 'needs-you', link: '/admin/invoices', subject: { type: 'check', id: String(row.source_id) }, doneWhen: 'check_deposit_reviewed', who: 'person',
+      }, { dedupeKey: `check-gl-invalidated:${row.source_id}`, bellDefault: true }).catch(() => {});
+    }
+  }
+}
+
+async function syncCheckDepositTransfers(conn, from, to, ctx, plaidGlLookup, bankCaps) {
+  if (!(await conn.schema.hasTable('check_deposits')) || !bankCaps?.hasBankTxns) return;
+  const cols = ['cd.id', 'cd.check_number', 'cd.amount_cents', 'cd.bank_transaction_id', conn.raw('cd.deposit_txn_date::text as deposit_txn_date'), 'bt.id as bt_id', 'bt.direction as bt_direction', 'bt.amount as bt_amount', 'bt.status as bt_status', 'bt.account_label', conn.raw('bt.txn_date::text as bt_txn_date'), ...(bankCaps.hasSuggestionCol ? ['bt.suggestion as bt_suggestion'] : []), ...(bankCaps.hasPlaidCol ? ['bt.plaid_account_id'] : [])];
+  const rows = await conn('check_deposits as cd').leftJoin('bank_transactions as bt', 'bt.id', 'cd.bank_transaction_id')
+    .where({ 'cd.status': 'deposited' }).whereNotNull('cd.deposit_txn_date')
+    .where((w) => {
+      w.whereBetween('cd.deposit_txn_date', [from, to])
+        .orWhereRaw("cd.deposited_at IS NOT NULL AND DATE(cd.deposited_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to])
+        .orWhereRaw("cd.updated_at IS NOT NULL AND DATE(cd.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to]);
+    }).select(...cols);
+  for (const row of rows) {
+    const depositDate = dateCellText(row.deposit_txn_date);
+    const amountCents = Math.trunc(Number(row.amount_cents) || 0);
+    if (!depositDate || amountCents <= 0) continue;
+    if (!checkDepositBankEvidenceValid(row, depositDate, amountCents, row.id)) {
+      ctx.stats.check_deposits.skipped += 1;
+      ctx.stats.check_deposits.needs_review.push({ check_deposit_id: row.id, reason: 'bank_evidence_missing_or_changed' });
+      continue;
+    }
+    const bankAcct = resolveBankTxnGlAccount(row, plaidGlLookup, SYSTEM_CODES.CHECKING_PRIMARY);
+    await postOrPreview(rules.buildCheckDepositTransferEntry({
+      checkDepositId: row.id, depositDate, amountCents, bankAccountId: bankAcct.accountId, bankAccountCode: bankAcct.accountCode,
+      bankTransactionId: row.bank_transaction_id, reference: row.check_number ? `Check #${row.check_number}` : `Check ${String(row.id).slice(0, 8)}`,
+    }), ctx, 'check_deposits');
+  }
+  await flagInvalidatedCheckDepositEntries(conn, from, to, ctx, bankCaps);
+}
+
 // ── 6. Expenses (Shared-Bill Split, Linked Bank Accounts, Vendor Backfill, Deltas & Deletions) ─
 
 async function loadPlaidGlAccountLookup(conn) {
@@ -4536,6 +4597,7 @@ async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = fal
     refunds: makeBucket({ reversed: 0, would_reverse: 0, needs_review: [] }),
     stripe_fees: makeBucket(),
     stripe_payouts: makeBucket(),
+    check_deposits: makeBucket({ needs_review: [] }),
     expenses: makeBucket({
       adjusted: 0,
       would_adjust: 0,
@@ -4562,6 +4624,7 @@ async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = fal
   await syncManualRefunds(conn, from, to, ctx);
   await syncStripeFees(conn, from, to, ctx);
   await syncStripePayouts(conn, from, to, ctx);
+  await syncCheckDepositTransfers(conn, from, to, ctx, plaidGlLookup, bankCaps);
   await syncExpenses(conn, from, to, ctx, plaidGlLookup, bankCaps);
   await syncPayrollRuns(conn, from, to, ctx);
   await syncPayrollSettlements(conn, from, to, ctx, plaidGlLookup, bankCaps);
@@ -4610,4 +4673,5 @@ module.exports = {
   buildRefundedDepositRestorePayload,
   buildInvoiceDeltaEntry,
   timestampToUtcDate,
+  checkDepositBankEvidenceValid,
 };

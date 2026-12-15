@@ -1,0 +1,396 @@
+'use strict';
+
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+}));
+
+jest.mock('../services/admin-alert-episodes', () => ({
+  closeAdminAlertKeys: jest.fn(async () => ({ closed: 1 })),
+}));
+
+jest.mock('../services/receipt-delivery-queue', () => ({
+  enqueueReceiptDelivery: jest.fn(async ({ invoiceId }) => ({ enqueued: true, job: { invoice_id: invoiceId } })),
+  scheduleReceiptDeliveryDrain: jest.fn(),
+}));
+
+const {
+  isDesignatedDepositAccount,
+  bankRowHasCompetingClaim,
+  isMobileDepositCredit,
+  isPossibleReturnedCheckDebit,
+  hasElapsedBusinessDays,
+  computeDepositScanFloor,
+  buildUnambiguousMatches,
+  reconcileCheckDeposits,
+} = require('../services/check-deposit-reconciler');
+const { defaultLabel } = require('../services/plaid-sync');
+const { checkDepositReceiptsMode, checkDepositReceiptsLive, checkDepositReceiptsShadow } = require('../config/feature-gates');
+const { buildCheckDepositTransferEntry } = require('../services/accounting/posting-rules');
+const { SYSTEM_CODES } = require('../services/accounting/coa-seed');
+const { checkDepositBankEvidenceValid } = require('../services/accounting/sync-bridge');
+const { composeAdminAlert } = require('../services/admin-alert-compose');
+const { closeAdminAlertKeys } = require('../services/admin-alert-episodes');
+const { scheduleReceiptDeliveryDrain } = require('../services/receipt-delivery-queue');
+
+function makeDbStub(tables = {}) {
+  const state = {
+    bank_transactions: [],
+    inbound_payment_notices: [],
+    payments: [],
+    plaid_items: [],
+    plaid_accounts: [],
+    invoices: [],
+    check_deposits: [],
+    check_deposit_invoices: [],
+    check_deposit_orphans: [],
+    ...tables,
+  };
+  const fn = (tableName) => {
+    const base = String(tableName).split(/\s+as\s+/i)[0];
+    let rows = [...(state[base] || [])];
+    const colKey = (k) => (k.includes('.') ? k.split('.')[1] : k);
+    const chain = {
+      where(cond, op, val) {
+        if (typeof cond === 'object' && cond !== null) {
+          rows = rows.filter((r) => Object.entries(cond).every(([k, v]) => r[colKey(k)] === v));
+        } else if (typeof cond === 'string' && op === '>=') {
+          rows = rows.filter((r) => String(r[colKey(cond)] || '') >= String(val));
+        }
+        return chain;
+      },
+      whereIn(col, vals) {
+        const set = new Set((vals || []).map(String));
+        rows = rows.filter((r) => set.has(String(r[colKey(col)])));
+        return chain;
+      },
+      whereNotIn(col, vals) {
+        const set = new Set((vals || []).map(String));
+        rows = rows.filter((r) => !set.has(String(r[colKey(col)])));
+        return chain;
+      },
+      whereNull(col) { rows = rows.filter((r) => r[colKey(col)] == null); return chain; },
+      whereNotNull(col) { rows = rows.filter((r) => r[colKey(col)] != null); return chain; },
+      whereRaw(sql, bindings = []) {
+        const s = String(sql);
+        if (s.includes("metadata::jsonb ->> 'invoice_id' = ?")) {
+          rows = rows.filter((r) => {
+            const m = typeof r.metadata === 'string' ? JSON.parse(r.metadata) : (r.metadata || {});
+            return String(m.invoice_id || '') === String(bindings[0]);
+          });
+        }
+        if (s.includes("metadata::jsonb ->> 'check_deposit_id', '') <> ?")) {
+          rows = rows.filter((r) => {
+            const m = typeof r.metadata === 'string' ? JSON.parse(r.metadata) : (r.metadata || {});
+            return String(m.check_deposit_id || '') !== String(bindings[0]);
+          });
+        }
+        return chain;
+      },
+      join(target) {
+        const t = String(target).split(/\s+as\s+/i)[0];
+        if (base === 'check_deposit_invoices' && t === 'invoices') {
+          rows = rows.map((link) => {
+            const inv = state.invoices.find((i) => i.id === link.invoice_id) || {};
+            return { ...link, ...inv, id: inv.id, check_amount_cents: link.amount_cents };
+          });
+        } else if (base === 'plaid_accounts' && t === 'plaid_items') {
+          rows = rows.map((pa) => {
+            const pi = state.plaid_items.find((i) => i.id === pa.plaid_item_id) || {};
+            return { ...pa, status: pi.status, institution_name: pi.institution_name, last_synced_at: pi.last_synced_at };
+          });
+        }
+        return chain;
+      },
+      leftJoin(target) {
+        const t = String(target).split(/\s+as\s+/i)[0];
+        if (base === 'check_deposits' && t === 'bank_transactions') {
+          rows = rows.map((cd) => {
+            const bt = state.bank_transactions.find((b) => b.id === cd.bank_transaction_id) || {};
+            return { ...cd, account_label: bt.account_label, plaid_account_id: bt.plaid_account_id };
+          });
+        } else if (base === 'check_deposit_orphans' && t === 'bank_transactions') {
+          rows = rows.map((o) => {
+            const bt = state.bank_transactions.find((b) => b.id === o.bank_transaction_id) || {};
+            return { ...o, bt_id: bt.id || null, bt_status: bt.status, direction: bt.direction, account_type: bt.account_type, account_label: bt.account_label, plaid_account_id: bt.plaid_account_id, amount: bt.amount, bt_txn_date: bt.txn_date, description: bt.description, original_description: bt.original_description, suggestion: bt.suggestion, matched_expense_id: bt.matched_expense_id, matched_payout_id: bt.matched_payout_id };
+          });
+        }
+        return chain;
+      },
+      forUpdate() { return chain; },
+      select() { return Promise.resolve(rows); },
+      first() { return Promise.resolve(rows[0] || null); },
+      insert(payload) {
+        const arr = Array.isArray(payload) ? payload : [payload];
+        const inserted = [];
+        const doInsert = (ignoreConflict) => {
+          for (const item of arr) {
+            if (ignoreConflict && item.plaid_transaction_id && state[base].some((r) => r.plaid_transaction_id === item.plaid_transaction_id)) continue;
+            const full = { id: item.id || `gen-${state[base].length + 1}`, ...item };
+            state[base].push(full);
+            inserted.push(full);
+          }
+          return inserted;
+        };
+        return {
+          onConflict() {
+            return {
+              ignore() {
+                const res = doInsert(true);
+                return { returning: () => Promise.resolve(res), then: (r, j) => Promise.resolve(res).then(r, j) };
+              },
+            };
+          },
+          returning() { return Promise.resolve(doInsert(false)); },
+          then(r, j) { return Promise.resolve(doInsert(false)).then(r, j); },
+        };
+      },
+      update(patch) {
+        const updated = [];
+        for (const r of rows) { Object.assign(r, patch); updated.push(r); }
+        return { returning: () => Promise.resolve(updated), then: (r, j) => Promise.resolve(updated.length).then(r, j) };
+      },
+      then(r, j) { return Promise.resolve(rows).then(r, j); },
+    };
+    return chain;
+  };
+  fn.fn = { now: () => new Date().toISOString() };
+  fn.transaction = async (cb) => cb(fn);
+  fn._state = state;
+  return fn;
+}
+
+const validatingAlertSpy = () => jest.fn(async (_cat, spec) => {
+  composeAdminAlert(spec);
+  return { id: 'notif-1' };
+});
+
+beforeEach(() => jest.clearAllMocks());
+
+describe('GATE_CHECK_DEPOSIT_RECEIPTS mode reader (dark by default)', () => {
+  test('defaults to off and recognizes only shadow and true', () => {
+    expect(checkDepositReceiptsMode({})).toBe('off');
+    expect(checkDepositReceiptsLive({})).toBe(false);
+    expect(checkDepositReceiptsShadow({})).toBe(false);
+    expect(checkDepositReceiptsMode({ GATE_CHECK_DEPOSIT_RECEIPTS: 'false' })).toBe('off');
+    expect(checkDepositReceiptsMode({ GATE_CHECK_DEPOSIT_RECEIPTS: 'shadow' })).toBe('shadow');
+    expect(checkDepositReceiptsShadow({ GATE_CHECK_DEPOSIT_RECEIPTS: 'shadow' })).toBe(true);
+    expect(checkDepositReceiptsLive({ GATE_CHECK_DEPOSIT_RECEIPTS: 'shadow' })).toBe(false);
+    expect(checkDepositReceiptsMode({ GATE_CHECK_DEPOSIT_RECEIPTS: 'true' })).toBe('true');
+    expect(checkDepositReceiptsLive({ GATE_CHECK_DEPOSIT_RECEIPTS: 'true' })).toBe(true);
+  });
+});
+
+describe('Capital One account scoping, classification, business days, and lookback ambiguity safety', () => {
+  test('restricts Mobile Deposit credits (including Plaid defaultLabel hyphenated labels) and return debits to the designated Capital One bank account while rejecting competing claims', () => {
+    const generatedLabel = defaultLabel('Capital One', { subtype: 'checking', mask: '3965' });
+    expect(generatedLabel).toBe('capital-one-checking-3965');
+    const capOne = { direction: 'credit', account_type: 'bank', account_label: generatedLabel, description: 'Mobile Deposit' };
+    const savings = { direction: 'credit', account_type: 'bank', account_label: 'capital-one-savings-9999', description: 'Mobile Deposit' };
+    const mercury = { direction: 'credit', account_type: 'bank', account_label: 'mercury-operating-1111', description: 'Mobile Deposit' };
+    const card = { direction: 'credit', account_type: 'card', account_label: 'capital-one-spark-2222', description: 'Mobile Deposit' };
+    expect(isDesignatedDepositAccount(capOne)).toBe(true);
+    expect(isDesignatedDepositAccount(savings)).toBe(false);
+    expect(isDesignatedDepositAccount(mercury)).toBe(false);
+    expect(isDesignatedDepositAccount(card)).toBe(false);
+    expect(isMobileDepositCredit(capOne)).toBe(true);
+    expect(isMobileDepositCredit(savings)).toBe(false);
+    expect(isMobileDepositCredit(mercury)).toBe(false);
+    expect(isMobileDepositCredit(card)).toBe(false);
+    // Competing Bank Import persisted suggestion shapes (personal, refundCandidates, refundCredit, payoutCandidates) MUST be excluded.
+    expect(bankRowHasCompetingClaim({ suggestion: { personal: true } })).toBe(true);
+    expect(bankRowHasCompetingClaim({ suggestion: { decision: 'personal' } })).toBe(true);
+    expect(bankRowHasCompetingClaim({ suggestion: { payoutCandidates: ['p-1'] } })).toBe(true);
+    expect(bankRowHasCompetingClaim({ suggestion: { refundCandidates: [{ id: 'exp-1' }] } })).toBe(true);
+    expect(bankRowHasCompetingClaim({ suggestion: { refundCredit: true } })).toBe(true);
+    expect(isMobileDepositCredit({ ...capOne, suggestion: { refundCandidates: [{ id: 'exp-1' }] } })).toBe(false);
+
+    const recentDeps = [{ amount_cents: 20000, deposit_txn_date: '2026-12-16', account_label: generatedLabel, plaid_account_id: 'pa-cap' }];
+    // Known Capital One reversal descriptions fire EVEN with zero matched recent checks!
+    expect(isPossibleReturnedCheckDebit({ direction: 'debit', account_type: 'bank', account_label: generatedLabel, txn_date: '2026-12-17', amount: '125.00', description: 'Check Deposit (Mobile) Reversal' }, [])).toBe(true);
+    expect(isPossibleReturnedCheckDebit({ direction: 'debit', account_type: 'bank', account_label: generatedLabel, txn_date: '2026-12-17', amount: '125.00', description: 'Deposit Reversal' }, [])).toBe(true);
+    expect(isPossibleReturnedCheckDebit({ direction: 'debit', account_type: 'bank', account_label: generatedLabel, txn_date: '2026-12-17', amount: '125.00', description: 'Returned Check' }, [])).toBe(true);
+    expect(isPossibleReturnedCheckDebit({ direction: 'debit', account_type: 'bank', account_label: generatedLabel, plaid_account_id: 'pa-cap', txn_date: '2026-12-17', amount: '200.00', description: 'BANK ADJUSTMENT' }, recentDeps)).toBe(true);
+    // Debit predating deposit MUST NOT match by amount alone!
+    expect(isPossibleReturnedCheckDebit({ direction: 'debit', account_type: 'bank', account_label: generatedLabel, plaid_account_id: 'pa-cap', txn_date: '2026-12-15', amount: '200.00', description: 'BANK ADJUSTMENT' }, recentDeps)).toBe(false);
+    // Secondary Capital One account MUST NOT match!
+    expect(isPossibleReturnedCheckDebit({ direction: 'debit', account_type: 'bank', account_label: 'capital-one-savings-9999', plaid_account_id: 'pa-other', txn_date: '2026-12-17', amount: '200.00', description: 'BANK ADJUSTMENT' }, recentDeps)).toBe(false);
+    expect(isPossibleReturnedCheckDebit({ direction: 'debit', account_type: 'bank', account_label: generatedLabel, txn_date: '2026-12-17', amount: '35.00', description: 'NSF CHARGE' }, [{ amount_cents: 3500, deposit_txn_date: '2026-12-10', account_label: generatedLabel }])).toBe(false);
+    expect(isPossibleReturnedCheckDebit({ direction: 'debit', account_type: 'bank', account_label: generatedLabel, txn_date: '2026-12-17', amount: '200.00', description: 'ACH TRANSFER TO SAVINGS' }, recentDeps)).toBe(false);
+  });
+
+  test('hasElapsedBusinessDays respects weekends and computeDepositScanFloor preserves full check ambiguity window past 30 days', () => {
+    expect(hasElapsedBusinessDays('2026-12-14', '2026-12-18', 5)).toBe(false);
+    expect(hasElapsedBusinessDays('2026-12-14', '2026-12-21', 5)).toBe(true);
+
+    // Check received Dec 17 with two matching deposits (Dec 18 & Dec 24), evaluated 40 days later (Jan 26):
+    // rolling 30-day cutoff would drop Dec 18, but computeDepositScanFloor extends back to Dec 15 so ambiguity stays intact!
+    const floor = computeDepositScanFloor('2027-01-26', '2026-12-15', [{ id: 'chk-1', received_date: '2026-12-17' }]);
+    expect(floor).toBe('2026-12-15');
+    const { matches, ambiguousDeposits } = buildUnambiguousMatches(
+      [
+        { id: 'bt-a', plaid_transaction_id: 'p-a', amount: '200.00', txn_date: '2026-12-18' },
+        { id: 'bt-b', plaid_transaction_id: 'p-b', amount: '200.00', txn_date: '2026-12-24' },
+      ],
+      [{ id: 'chk-1', amount_cents: 20000, received_date: '2026-12-17' }],
+    );
+    expect(matches).toHaveLength(0);
+    expect(ambiguousDeposits.has('p-a')).toBe(true);
+    expect(ambiguousDeposits.has('p-b')).toBe(true);
+  });
+});
+
+describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshness, notification retries)', () => {
+  test('reserves unmatched Capital One bank row atomically, ignores already-claimed rows, respects off/shadow/true gate, and skips payer/sent invoices', async () => {
+    const buildFixture = () => makeDbStub({
+      bank_transactions: [
+        { id: 'bt-1', plaid_transaction_id: 'plaid-m1', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: null },
+        { id: 'bt-zelle', plaid_transaction_id: 'plaid-z1', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: null },
+        { id: 'bt-other-acct', plaid_transaction_id: 'plaid-other', status: 'unmatched', account_type: 'bank', account_label: 'Mercury Checking', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: null },
+        { id: 'bt-already-ignored', plaid_transaction_id: 'plaid-ign', status: 'ignored', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: { personal: true } },
+      ],
+      inbound_payment_notices: [{ id: 'ipn-1', plaid_transaction_id: 'plaid-z1' }],
+      invoices: [
+        { id: 'inv-1', status: 'paid', payer_id: null, total: '140.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
+        { id: 'inv-part', status: 'paid', payer_id: null, total: '100.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
+        { id: 'inv-2', status: 'paid', payer_id: 99, total: '100.00', credit_applied: '0', receipt_sent_at: null, receipt_sms_sent_at: null },
+        { id: 'inv-3', status: 'paid', payer_id: null, total: '100.00', credit_applied: '0', receipt_sent_at: '2026-12-15T12:00:00Z', receipt_sms_sent_at: null },
+      ],
+      check_deposits: [
+        { id: 'chk-1', amount_cents: 20000, received_date: '2026-12-15', status: 'received', plaid_transaction_id: null },
+      ],
+      check_deposit_invoices: [
+        { check_deposit_id: 'chk-1', invoice_id: 'inv-1', amount_cents: 14000 },
+        { check_deposit_id: 'chk-1', invoice_id: 'inv-part', amount_cents: 6000 }, // completing $60 on a $100 part-paid bill -> MUST NOT auto-enqueue $100 receipt!
+        { check_deposit_id: 'chk-1', invoice_id: 'inv-2', amount_cents: 10000 },
+        { check_deposit_id: 'chk-1', invoice_id: 'inv-3', amount_cents: 10000 },
+      ],
+      check_deposit_orphans: [{ id: 'orp-1', bank_transaction_id: 'bt-1', plaid_transaction_id: 'plaid-m1', status: 'open' }],
+    });
+
+    // 1. OFF: reserves bank row, matches check, enqueues 0 receipts.
+    const dbOff = buildFixture();
+    const enqueueOff = jest.fn(async () => ({ enqueued: true }));
+    const resOff = await reconcileCheckDeposits({
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbOff, receiptMode: 'off', enqueueFn: enqueueOff, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+    });
+    expect(resOff.matched).toBe(1);
+    expect(resOff.receiptsQueued).toBe(0);
+    expect(enqueueOff).not.toHaveBeenCalled();
+    expect(dbOff._state.check_deposits[0].status).toBe('deposited');
+    expect(dbOff._state.check_deposits[0].receipt_gate_state).toBe('off');
+    expect(dbOff._state.bank_transactions[0].status).toBe('ignored');
+    expect(dbOff._state.bank_transactions[0].match_method).toBe('check_deposit');
+    expect(JSON.parse(dbOff._state.bank_transactions[0].suggestion).checkDepositId).toBe('chk-1');
+    expect(dbOff._state.check_deposit_orphans[0].status).toBe('resolved');
+    expect(closeAdminAlertKeys).toHaveBeenCalledTimes(1);
+
+    // 2. SHADOW: enqueues 0 receipts.
+    const dbShadow = buildFixture();
+    const enqueueShadow = jest.fn(async () => ({ enqueued: true }));
+    const resShadow = await reconcileCheckDeposits({
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbShadow, receiptMode: 'shadow', enqueueFn: enqueueShadow, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+    });
+    expect(resShadow.matched).toBe(1);
+    expect(resShadow.receiptsQueued).toBe(0);
+    expect(enqueueShadow).not.toHaveBeenCalled();
+    expect(dbShadow._state.check_deposits[0].receipt_gate_state).toBe('shadow');
+
+    // 3. TRUE: enqueues ONLY inv-1 (skips third-party inv-2 and already-sent inv-3).
+    const dbLive = buildFixture();
+    const enqueueLive = jest.fn(async () => ({ enqueued: true }));
+    const resLive = await reconcileCheckDeposits({
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbLive, receiptMode: 'true', enqueueFn: enqueueLive, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+    });
+    expect(resLive.matched).toBe(1);
+    expect(resLive.receiptsQueued).toBe(1);
+    expect(dbLive._state.check_deposits[0].receipt_gate_state).toBe('queued');
+    expect(enqueueLive).toHaveBeenCalledTimes(1);
+    expect(enqueueLive).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: 'inv-1', source: 'check_deposit_matched', customerInitiated: false }));
+    expect(scheduleReceiptDeliveryDrain).toHaveBeenCalledTimes(1);
+
+    // 4. TRUE when all invoices are payer-billed / already receipted -> stamps 'skipped' (not 'queued').
+    const dbSkipped = buildFixture();
+    dbSkipped._state.invoices[0].receipt_sent_at = '2026-12-15T12:00:00Z';
+    const resSkipped = await reconcileCheckDeposits({
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbSkipped, receiptMode: 'true', enqueueFn: jest.fn(), raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+    });
+    expect(resSkipped.matched).toBe(1);
+    expect(resSkipped.receiptsQueued).toBe(0);
+    expect(dbSkipped._state.check_deposits[0].receipt_gate_state).toBe('skipped');
+  });
+
+  test('scopes 24h Plaid freshness to Capital One account, retries missing-check alert when notify returns null, and retries open orphan notifications', async () => {
+    const nowMs = Date.parse('2026-12-22T15:00:00Z');
+    // Unrelated fresh card item MUST NOT trigger Capital One missing-check alert when Capital One is stale!
+    const dbCardFreshCapStale = makeDbStub({
+      plaid_items: [
+        { id: 'item-card', status: 'active', institution_name: 'Chase', last_synced_at: new Date(nowMs - 1000).toISOString() },
+        { id: 'item-cap', status: 'active', institution_name: 'Capital One', last_synced_at: new Date(nowMs - 48 * 3600 * 1000).toISOString() },
+      ],
+      plaid_accounts: [
+        { account_id: 'acc-card', plaid_item_id: 'item-card', enabled: true, account_type: 'card', account_label: 'Chase Ink' },
+        { account_id: 'acc-cap', plaid_item_id: 'item-cap', enabled: true, account_type: 'bank', account_label: 'Capital One Checking 3965' },
+      ],
+      check_deposits: [{ id: 'chk-stale', amount_cents: 12500, received_date: '2026-12-14', status: 'received', not_deposited_alerted_at: null }],
+    });
+    const staleRes = await reconcileCheckDeposits({
+      now: nowMs, watchFrom: '2026-12-15', database: dbCardFreshCapStale, receiptMode: 'off', raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+    });
+    expect(staleRes.notDepositedAlerts).toBe(0);
+
+    // When Capital One is fresh but notifyAdmin returns null -> MUST NOT stamp not_deposited_alerted_at!
+    const dbFresh = makeDbStub({
+      plaid_items: [{ id: 'item-cap', status: 'active', institution_name: 'Capital One', last_synced_at: new Date(nowMs - 1000).toISOString() }],
+      plaid_accounts: [{ account_id: 'acc-cap', plaid_item_id: 'item-cap', enabled: true, account_type: 'bank', account_label: 'Capital One Checking 3965' }],
+      bank_transactions: [
+        { id: 'bt-orphan', plaid_transaction_id: 'plaid-o1', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '310.00', txn_date: '2026-12-21', description: 'Mobile Deposit' },
+      ],
+      check_deposits: [{ id: 'chk-stale', amount_cents: 12500, received_date: '2026-12-14', status: 'received', not_deposited_alerted_at: null }],
+    });
+    const failingAlert = jest.fn(async () => null);
+    const openInvoicesFn = async () => [{ id: 'inv-open', customer_id: 'cust-2', invoice_number: 'WPC-TEST-5001', status: 'overdue', total: '310.00', credit_applied: '0', amount_paid: '0' }];
+
+    const pass1 = await reconcileCheckDeposits({
+      now: nowMs, watchFrom: '2026-12-15', database: dbFresh, receiptMode: 'off', raiseAlertFn: failingAlert, openInvoicesFn, selfPayFn: async () => true,
+    });
+    expect(pass1.notDepositedAlerts).toBe(0);
+    expect(dbFresh._state.check_deposits[0].not_deposited_alerted_at).toBeNull();
+    expect(pass1.orphansCreated).toBe(1);
+
+    // Pass 2 with working notifications: stamps missing-check alert AND retries the open orphan bell!
+    const okAlert = validatingAlertSpy();
+    const pass2 = await reconcileCheckDeposits({
+      now: nowMs, watchFrom: '2026-12-15', database: dbFresh, receiptMode: 'off', raiseAlertFn: okAlert, openInvoicesFn, selfPayFn: async () => true,
+    });
+    expect(pass2.notDepositedAlerts).toBe(1);
+    expect(dbFresh._state.check_deposits[0].not_deposited_alerted_at).toBeTruthy();
+    expect(okAlert).toHaveBeenCalledTimes(2); // retried orphan bell + missing-check bell
+  });
+});
+
+describe('GL buildCheckDepositTransferEntry & live bank-evidence guard', () => {
+  test('builds balanced DR 1010 Checking / CR 1060 Undeposited Funds entry and rejects withdrawn/modified/missing bank evidence', () => {
+    const entry = buildCheckDepositTransferEntry({
+      checkDepositId: 'chk-1', depositDate: '2026-12-16', amountCents: 20000, bankAccountId: 42, bankTransactionId: 'bt-1', reference: 'Check #1042',
+    });
+    expect(entry.entryType).toBe('transfer');
+    expect(entry.sourceType).toBe('check_deposit');
+    expect(entry.idempotencyKey).toBe('check-deposit:chk-1');
+    expect(entry.lines).toEqual([
+      { accountId: 42, accountCode: null, debitCents: 20000, creditCents: 0, bankTransactionId: 'bt-1' },
+      { accountCode: SYSTEM_CODES.UNDEPOSITED_FUNDS, debitCents: 0, creditCents: 20000 },
+    ]);
+
+    const validRow = { bt_id: 'bt-1', bt_direction: 'credit', bt_amount: '200.00', bt_txn_date: '2026-12-16', bt_status: 'ignored', bt_suggestion: { checkDepositId: 'chk-1' } };
+    expect(checkDepositBankEvidenceValid(validRow, '2026-12-16', 20000, 'chk-1')).toBe(true);
+    expect(checkDepositBankEvidenceValid({ ...validRow, bt_status: 'unmatched' }, '2026-12-16', 20000, 'chk-1')).toBe(false);
+    expect(checkDepositBankEvidenceValid({ ...validRow, bt_suggestion: { checkDepositId: 'chk-other' } }, '2026-12-16', 20000, 'chk-1')).toBe(false);
+    expect(checkDepositBankEvidenceValid({ ...validRow, bt_id: null }, '2026-12-16', 20000, 'chk-1')).toBe(false);
+    expect(checkDepositBankEvidenceValid({ ...validRow, bt_suggestion: { checkDepositId: 'chk-1', plaidRemoved: true } }, '2026-12-16', 20000, 'chk-1')).toBe(false);
+    expect(checkDepositBankEvidenceValid({ ...validRow, bt_suggestion: { checkDepositId: 'chk-1', plaidModified: { amount: 150 } } }, '2026-12-16', 20000, 'chk-1')).toBe(false);
+    expect(checkDepositBankEvidenceValid({ ...validRow, bt_amount: '150.00' }, '2026-12-16', 20000, 'chk-1')).toBe(false);
+    expect(checkDepositBankEvidenceValid({ ...validRow, bt_status: 'matched_expense' }, '2026-12-16', 20000, 'chk-1')).toBe(false);
+  });
+});
