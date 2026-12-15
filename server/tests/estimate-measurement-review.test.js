@@ -30,7 +30,12 @@ jest.mock('../services/estimate-add-service-request', () => {
 
 const NotificationService = require('../services/notification-service');
 const {
+  MEASUREMENT_REVIEW_SERVICE_KEY,
+  TREE_SHRUB_REVIEW_SERVICE_KEY,
   MEASUREMENT_REVIEW_REASONS,
+  TREE_SHRUB_REVIEW_REASONS,
+  normalizeScope,
+  normalizeReportedPalmCount,
   normalizeReasons,
   isMeasurementReviewEligible,
   createEstimateMeasurementReview,
@@ -41,6 +46,7 @@ const ESTIMATE_ROW = {
   token: 'tok-1',
   status: 'sent',
   estimate_number: 'EST-2026-0042',
+  address: '101 Palm Way, Sarasota, FL',
   customer_id: 'cust-1',
 };
 
@@ -48,6 +54,7 @@ const ESTIMATE_ROW = {
 // terminal calls resolve from per-table programmed results.
 function mockDb({ estimate = ESTIMATE_ROW, insertResult, insertError, dupeRow } = {}) {
   const inserts = [];
+  const serviceRequestWhereClauses = [];
   const database = (table) => {
     if (table === 'estimates') {
       return { where: () => ({ first: async () => estimate }) };
@@ -61,17 +68,21 @@ function mockDb({ estimate = ESTIMATE_ROW, insertResult, insertError, dupeRow } 
             return [insertResult || { id: 'req-1', ...row }];
           },
         }),
-        where: () => ({
-          whereNotIn: () => ({ first: async () => (typeof dupeRow === 'function' ? dupeRow() : dupeRow) }),
-          whereRaw: function whereRaw() { return { whereRaw, update: async () => 1 }; },
-          update: async () => 1,
-        }),
+        where: (clause) => {
+          serviceRequestWhereClauses.push(clause);
+          return {
+            whereNotIn: () => ({ first: async () => (typeof dupeRow === 'function' ? dupeRow(clause) : dupeRow) }),
+            whereRaw: function whereRaw() { return { whereRaw, update: async () => 1 }; },
+            update: async () => 1,
+          };
+        },
       };
     }
     throw new Error(`unexpected table ${table}`);
   };
   database.raw = (s) => s;
   database.inserts = inserts;
+  database.serviceRequestWhereClauses = serviceRequestWhereClauses;
   return database;
 }
 
@@ -88,6 +99,35 @@ describe('normalizeReasons', () => {
       .toEqual(['bigger', 'less_lawn']);
     expect(normalizeReasons('bigger')).toEqual([]);
     expect(normalizeReasons(undefined)).toEqual([]);
+  });
+
+  test('scopes tree_shrub keys cleanly and ignores prototype properties', () => {
+    expect(normalizeReasons(['different_palm_count', 'bigger', 'constructor', '__proto__', 'smaller_beds', 'different_palm_count'], 'tree_shrub'))
+      .toEqual(['different_palm_count', 'smaller_beds']);
+    expect(normalizeReasons(['constructor', 'toString', 'different_palm_count'], 'lawn')).toEqual([]);
+  });
+});
+
+describe('normalizeScope', () => {
+  test('defaults omitted scope to lawn, accepts tree_shrub, rejects explicit null/empty/invalid values', () => {
+    expect(normalizeScope(undefined)).toBe('lawn');
+    expect(normalizeScope('lawn')).toBe('lawn');
+    expect(normalizeScope('tree_shrub')).toBe('tree_shrub');
+    for (const bad of [null, '', '   ', '__proto__', 'constructor', 'pest_control', ['tree_shrub'], 42, {}]) {
+      expect(normalizeScope(bad)).toBeNull();
+    }
+  });
+});
+
+describe('normalizeReportedPalmCount', () => {
+  test('accepts integer 0..200 (avoiding falsy-zero trap) and drops blank or invalid values', () => {
+    expect(normalizeReportedPalmCount(0)).toBe(0);
+    expect(normalizeReportedPalmCount('0')).toBe(0);
+    expect(normalizeReportedPalmCount(' 8 ')).toBe(8);
+    expect(normalizeReportedPalmCount(200)).toBe(200);
+    for (const absent of [undefined, null, '', '   ', -1, 201, 3.5, '3.5', 'abc', '1e2', [], {}]) {
+      expect(normalizeReportedPalmCount(absent)).toBeNull();
+    }
   });
 });
 
@@ -477,6 +517,162 @@ describe('createEstimateMeasurementReview', () => {
       "A fenced area shouldn't be treated",
       "It's bigger than that",
     ]);
+    expect(Object.values(TREE_SHRUB_REVIEW_REASONS)).toEqual([
+      'Palm count looks off',
+      'Leave palms out',
+      'Plant beds look smaller',
+      'Plant beds look larger',
+    ]);
+  });
+
+  test('tree_shrub review parks tree_shrub_area_review row with shown + reported counts and notifies ADMIN only', async () => {
+    const database = mockDb();
+    const result = await createEstimateMeasurementReview({
+      estimateToken: 'tok-1',
+      scope: 'tree_shrub',
+      reasons: ['different_palm_count', 'smaller_beds'],
+      reportedPalmCount: '8',
+      note: 'Two small palms by the lanai <img/>',
+      database,
+      viewabilityCheck: viewable,
+      basisFor: (_row, s) => (s === 'tree_shrub'
+        ? { scope: 'tree_shrub', bedAreaSqFt: 620, palmCount: 5, source: 'Our estimate for your property' }
+        : null),
+    });
+    expect(result).toEqual({ success: true, deduped: false });
+    expect(database.inserts).toHaveLength(1);
+    const row = database.inserts[0];
+    expect(row.requested_service).toBe(TREE_SHRUB_REVIEW_SERVICE_KEY);
+    expect(row.category).toBe('measurement_review');
+    expect(row.subject).toBe('Re-check palms/beds for estimate #EST-2026-0042');
+    expect(row.description).toContain('101 Palm Way, Sarasota, FL');
+    expect(row.description).toContain('Estimate priced 5 palms and about 620 sq ft of plant beds.');
+    expect(row.description).toContain('Customer reported: 8 palms.');
+    expect(row.description).toContain('Reasons: Palm count looks off; Plant beds look smaller.');
+    expect(row.description).toContain('Customer note: Two small palms by the lanai img/');
+    expect(row.description).toContain('normal date');
+    const revision = JSON.parse(row.pricing_revision);
+    expect(revision).toEqual({
+      type: 'tree_shrub_area_review',
+      reasons: ['different_palm_count', 'smaller_beds'],
+      note: 'Two small palms by the lanai img/',
+      shownBedAreaSqFt: 620,
+      shownPalmCount: 5,
+      reportedPalmCount: 8,
+      shownSource: 'Our estimate for your property',
+    });
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    expect(NotificationService.notifyAdmin.mock.calls[0][1]).toBe('Re-check palms/beds for estimate #EST-2026-0042');
+  });
+
+  test('tree_shrub accepts reportedPalmCount 0 alone (no chips, no note) without falling into the falsy-zero trap', async () => {
+    const database = mockDb();
+    const result = await createEstimateMeasurementReview({
+      estimateToken: 'tok-1',
+      scope: 'tree_shrub',
+      reasons: [],
+      note: '',
+      reportedPalmCount: 0,
+      database,
+      viewabilityCheck: viewable,
+      basisFor: () => ({ scope: 'tree_shrub', bedAreaSqFt: 600, palmCount: 5, source: 'Our estimate for your property' }),
+    });
+    expect(result).toEqual({ success: true, deduped: false });
+    const revision = JSON.parse(database.inserts[0].pricing_revision);
+    expect(revision.reportedPalmCount).toBe(0);
+    expect(database.inserts[0].description).toContain('Customer reported: 0 palms.');
+  });
+
+  test('tree_shrub treats blank or invalid reportedPalmCount as absent and falls into the standard 400 path', async () => {
+    for (const bad of ['', 'abc', -3, 250]) {
+      await expect(createEstimateMeasurementReview({
+        estimateToken: 'tok-1',
+        scope: 'tree_shrub',
+        reasons: [],
+        note: '',
+        reportedPalmCount: bad,
+        database: mockDb(),
+        viewabilityCheck: viewable,
+        basisFor: () => ({ scope: 'tree_shrub', bedAreaSqFt: 600, palmCount: 5, source: 'Our estimate for your property' }),
+      })).rejects.toMatchObject({ status: 400 });
+    }
+  });
+
+  test('lawn scope ignores reportedPalmCount and never stores it on lawn pricing_revision', async () => {
+    await expect(createEstimateMeasurementReview({
+      estimateToken: 'tok-1',
+      scope: 'lawn',
+      reasons: [],
+      note: '',
+      reportedPalmCount: 8,
+      database: mockDb(),
+      viewabilityCheck: viewable,
+      basisFor: () => ({ scope: 'lawn', sqft: 7500, source: 'AI satellite measurement' }),
+    })).rejects.toMatchObject({ status: 400 });
+
+    const database = mockDb();
+    await createEstimateMeasurementReview({
+      estimateToken: 'tok-1',
+      scope: 'lawn',
+      reasons: ['bigger'],
+      reportedPalmCount: 8,
+      database,
+      viewabilityCheck: viewable,
+      basisFor: () => ({ scope: 'lawn', sqft: 7500, source: 'AI satellite measurement' }),
+    });
+    const revision = JSON.parse(database.inserts[0].pricing_revision);
+    expect(revision.reportedPalmCount).toBeUndefined();
+    expect(database.inserts[0].requested_service).toBe(MEASUREMENT_REVIEW_SERVICE_KEY);
+  });
+
+  test('invalid scope or cross-scope mismatch 404s even with empty body (no gate-state oracle)', async () => {
+    const database = mockDb();
+    await expect(createEstimateMeasurementReview({
+      estimateToken: 'tok-1',
+      scope: '__proto__',
+      reasons: [],
+      note: '',
+      database,
+      viewabilityCheck: viewable,
+      basisFor: () => ({ scope: 'lawn', sqft: 7500, source: 'AI satellite measurement' }),
+    })).rejects.toMatchObject({ status: 404, message: 'Estimate not found' });
+
+    await expect(createEstimateMeasurementReview({
+      estimateToken: 'tok-1',
+      scope: 'tree_shrub',
+      reasons: [],
+      note: '',
+      reportedPalmCount: 'bad',
+      database,
+      viewabilityCheck: viewable,
+      basisFor: (_row, s) => (s === 'lawn' ? { scope: 'lawn', sqft: 7500, source: 'AI satellite measurement' } : null),
+    })).rejects.toMatchObject({ status: 404, message: 'Estimate not found' });
+    expect(database.inserts).toHaveLength(0);
+    expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  });
+
+  test('open lawn_area_review does NOT block or dedupe a tree_shrub_area_review on the same bundle estimate', async () => {
+    const openRows = {
+      [MEASUREMENT_REVIEW_SERVICE_KEY]: { id: 'req-lawn', pricing_revision: JSON.stringify({ notifiedAt: '2026-12-15' }) },
+    };
+    const database = mockDb({
+      dupeRow: (clause) => openRows[clause?.requested_service] || null,
+    });
+    const result = await createEstimateMeasurementReview({
+      estimateToken: 'tok-1',
+      scope: 'tree_shrub',
+      reasons: ['larger_beds'],
+      database,
+      viewabilityCheck: viewable,
+      basisFor: () => ({ scope: 'tree_shrub', bedAreaSqFt: 600, palmCount: null, source: 'Our estimate for your property' }),
+    });
+    expect(result).toEqual({ success: true, deduped: false });
+    expect(database.inserts).toHaveLength(1);
+    expect(database.inserts[0].requested_service).toBe(TREE_SHRUB_REVIEW_SERVICE_KEY);
+    expect(database.serviceRequestWhereClauses).toContainEqual({
+      estimate_id: 'est-1',
+      requested_service: TREE_SHRUB_REVIEW_SERVICE_KEY,
+    });
   });
 });
 

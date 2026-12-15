@@ -22,12 +22,13 @@
 
 const estimatePublic = require('../routes/estimate-public');
 
-const { measuredBasisForSection, attachMeasuredBasis } = estimatePublic;
+const { measuredBasisForSection, attachMeasuredBasis, stampTreeShrubPalmCount } = estimatePublic;
 
 const v1Result = (lawnMeta, extra = {}) => ({ results: { lawnMeta }, ...extra });
+const tsV1Result = (tsMeta, extra = {}) => ({ results: { tsMeta }, ...extra });
 
 describe('measuredBasisForSection', () => {
-  test('returns null for non-lawn sections and the bundle card', () => {
+  test('returns null for non-basis sections, bundle card, and tree_shrub without T&S basis data', () => {
     const result = v1Result({ lsf: 7500, turfBasis: 'estimatedTurfSf' });
     for (const key of ['pest_control', 'mosquito', 'termite_bait', 'tree_shrub', 'bundle']) {
       expect(measuredBasisForSection(key, result)).toBeNull();
@@ -108,21 +109,211 @@ describe('measuredBasisForSection', () => {
     expect(measuredBasisForSection('lawn_care', v1Result({}))).toBeNull();
     expect(measuredBasisForSection('lawn_care', {})).toBeNull();
   });
+
+  test('tree_shrub formats rounded plant beds and carries priced palmCount without repeating palms in value', () => {
+    const out = measuredBasisForSection('tree_shrub', tsV1Result({
+      eb: 620,
+      palmCount: 8,
+      palmCountSource: 'service_line',
+    }));
+    expect(out).toEqual({
+      scope: 'tree_shrub',
+      label: 'Plant beds',
+      value: 'about 600 sq ft',
+      source: 'Our estimate for your property',
+      bedAreaSqFt: 620,
+      palmCount: 8,
+    });
+    expect(out.value).not.toMatch(/palm/i);
+    expect(out.source).not.toMatch(/verify|verified|first visit|tech|satellite/i);
+  });
+
+  test('tree_shrub rounds bed area to nearest 50 at/above 50 sq ft and preserves exact small beds', () => {
+    expect(measuredBasisForSection('tree_shrub', tsV1Result({ eb: 575 })).value).toBe('about 600 sq ft');
+    expect(measuredBasisForSection('tree_shrub', tsV1Result({ eb: 1230 })).value).toBe('about 1,250 sq ft');
+    expect(measuredBasisForSection('tree_shrub', tsV1Result({ eb: 35 })).value).toBe('about 35 sq ft');
+  });
+
+  test('tree_shrub beds-only quote (zero or unpriced legacy palms) returns palmCount null', () => {
+    const unpricedLegacy = tsV1Result({
+      eb: 600,
+      palmCount: 5,
+      palmCountSource: 'property',
+      pricingKnobs: { routinePalmCarePerPalmMonthly: 0 },
+    });
+    expect(measuredBasisForSection('tree_shrub', unpricedLegacy)).toEqual({
+      scope: 'tree_shrub',
+      label: 'Plant beds',
+      value: 'about 600 sq ft',
+      source: 'Our estimate for your property',
+      bedAreaSqFt: 600,
+      palmCount: null,
+    });
+  });
+
+  test('tree_shrub mapped tsMeta is exclusive over stale raw lineItems (both palmCount and zero eb)', () => {
+    const revisedNoPalms = {
+      results: {
+        tsMeta: {
+          eb: 600,
+          palmCount: 0,
+          palmCountSource: 'none',
+        },
+      },
+      lineItems: [{
+        service: 'tree_shrub',
+        bedArea: 600,
+        palmCount: 7,
+        palmCountSource: 'service_line',
+      }],
+    };
+    expect(measuredBasisForSection('tree_shrub', revisedNoPalms).palmCount).toBeNull();
+
+    const revisedPalmsOnly = {
+      results: {
+        tsMeta: {
+          eb: 0,
+          palmCount: 5,
+          palmCountSource: 'service_line',
+        },
+      },
+      lineItems: [{
+        service: 'tree_shrub',
+        bedArea: 900,
+        palmCount: 5,
+        palmCountSource: 'service_line',
+      }],
+    };
+    expect(measuredBasisForSection('tree_shrub', revisedPalmsOnly)).toEqual({
+      scope: 'tree_shrub',
+      label: 'Palms',
+      value: '5 palms',
+      source: 'Our estimate for your property',
+      bedAreaSqFt: null,
+      palmCount: 5,
+    });
+  });
+
+  test('tree_shrub falls back to Palms label only on palms-only quotes (zero bed area)', () => {
+    expect(measuredBasisForSection('tree_shrub', {
+      lineItems: [{ service: 'tree_shrub', bedArea: 0, palmCount: 5, palmCountSource: 'service_line' }],
+    })).toEqual({
+      scope: 'tree_shrub',
+      label: 'Palms',
+      value: '5 palms',
+      source: 'Our estimate for your property',
+      bedAreaSqFt: null,
+      palmCount: 5,
+    });
+    expect(measuredBasisForSection('tree_shrub', {
+      recurring: { services: [{ service: 'tree_shrub', bedArea: 0, palmCount: 1, palmCountSource: 'service_line' }] },
+    })).toEqual({
+      scope: 'tree_shrub',
+      label: 'Palms',
+      value: '1 palm',
+      source: 'Our estimate for your property',
+      bedAreaSqFt: null,
+      palmCount: 1,
+    });
+  });
+
+  test('tree_shrub returns null when quoteRequired or when neither beds nor priced palms exist', () => {
+    expect(measuredBasisForSection('tree_shrub', {
+      lineItems: [{ service: 'tree_shrub', bedArea: 900, palmCount: 6, palmCountSource: 'service_line', quoteRequired: true }],
+    })).toBeNull();
+    expect(measuredBasisForSection('tree_shrub', tsV1Result({ eb: 0, palmCount: 0 }))).toBeNull();
+  });
 });
 
 describe('attachMeasuredBasis', () => {
   const sections = () => ([
     { key: 'lawn_care', intelligence: { metrics: [], chips: [] } },
+    { key: 'tree_shrub', intelligence: { metrics: [], chips: [] } },
     { key: 'pest_control', intelligence: { metrics: [], chips: [] } },
     { key: 'bundle', intelligence: { metrics: [], chips: [] } },
   ]);
 
-  test('stamps only the lawn section, never the bundle card', () => {
+  test('stamps lawn and tree_shrub independently, never pest_control or bundle', () => {
     const services = sections();
-    attachMeasuredBasis(services, v1Result({ lsf: 7500, turfBasis: 'estimatedTurfSf' }));
+    attachMeasuredBasis(services, {
+      results: {
+        lawnMeta: { lsf: 7500, turfBasis: 'estimatedTurfSf' },
+        tsMeta: { eb: 620, palmCount: 8, palmCountSource: 'service_line' },
+      },
+    });
     expect(services[0].intelligence.measuredBasis.value).toBe('7,500 sq ft');
-    expect(services[1].intelligence.measuredBasis).toBeUndefined();
+    expect(services[1].intelligence.measuredBasis).toMatchObject({
+      scope: 'tree_shrub',
+      label: 'Plant beds',
+      value: 'about 600 sq ft',
+      palmCount: 8,
+    });
     expect(services[2].intelligence.measuredBasis).toBeUndefined();
+    expect(services[3].intelligence.measuredBasis).toBeUndefined();
+  });
+
+  test('skips tree_shrub when section is marked quoteRequired', () => {
+    const services = [{ key: 'tree_shrub', quoteRequired: true, intelligence: { metrics: [], chips: [] } }];
+    attachMeasuredBasis(services, tsV1Result({ eb: 600, palmCount: 4, palmCountSource: 'service_line' }));
+    expect(services[0].intelligence.measuredBasis).toBeUndefined();
+  });
+
+  test('stampTreeShrubPalmCount synchronizes measuredBasis.palmCount and strips stale palms-only basis', () => {
+    const bedsBundle = {
+      services: [{
+        key: 'tree_shrub',
+        frequencies: [{ key: 'bi_monthly', perServiceTreatments: [{ service: 'tree_shrub', perTreatment: 85 }] }],
+        intelligence: {
+          measuredBasis: {
+            scope: 'tree_shrub',
+            label: 'Plant beds',
+            value: 'about 600 sq ft',
+            source: 'Our estimate for your property',
+            bedAreaSqFt: 600,
+            palmCount: 3,
+          },
+        },
+      }],
+    };
+    const synced = stampTreeShrubPalmCount(bedsBundle, 8);
+    expect(synced.services[0].intelligence.measuredBasis.palmCount).toBe(8);
+    expect(synced.services[0].frequencies[0].perServiceTreatments[0].palmCount).toBe(8);
+
+    const palmsOnlyBundle = {
+      services: [{
+        key: 'tree_shrub',
+        frequencies: [{ key: 'bi_monthly', perServiceTreatments: [{ service: 'tree_shrub', perTreatment: 85, palmCount: 5 }] }],
+        intelligence: {
+          measuredBasis: {
+            scope: 'tree_shrub',
+            label: 'Palms',
+            value: '5 palms',
+            source: 'Our estimate for your property',
+            bedAreaSqFt: null,
+            palmCount: 5,
+          },
+        },
+      }],
+    };
+    const cleared = stampTreeShrubPalmCount(palmsOnlyBundle, null);
+    expect(cleared.services[0].intelligence.measuredBasis).toBeUndefined();
+
+    const snapshotOnlyBundle = {
+      services: [{
+        key: 'tree_shrub',
+        frequencies: [{ key: 'bi_monthly', perServiceTreatments: [{ service: 'tree_shrub', perTreatment: 85, palmCount: 4 }] }],
+        intelligence: { metrics: [], chips: [] },
+      }],
+    };
+    const synthesized = stampTreeShrubPalmCount(snapshotOnlyBundle, 4);
+    expect(synthesized.services[0].intelligence.measuredBasis).toEqual({
+      scope: 'tree_shrub',
+      label: 'Palms',
+      value: '4 palms',
+      source: 'Our estimate for your property',
+      bedAreaSqFt: null,
+      palmCount: 4,
+    });
   });
 
   test('is a no-op on malformed input rather than throwing', () => {

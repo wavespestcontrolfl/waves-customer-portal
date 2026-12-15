@@ -29,6 +29,9 @@ const {
 } = require('./estimate-add-service-request');
 
 const MEASUREMENT_REVIEW_SERVICE_KEY = 'lawn_area_review';
+const TREE_SHRUB_REVIEW_SERVICE_KEY = 'tree_shrub_area_review';
+const MEASUREMENT_REVIEW_SCOPES = new Set(['lawn', 'tree_shrub']);
+const MAX_REPORTED_PALM_COUNT = 200;
 
 // Chip set shown on the sheet — keys are the API contract, labels are what
 // the office reads on the request. Free-text arrives separately via `note`.
@@ -40,17 +43,48 @@ const MEASUREMENT_REVIEW_REASONS = {
   bigger: "It's bigger than that",
 };
 
+// Tree & Shrub chip set (owner 2026-12-15, Fable-trimmed to 4 actionable chips).
+const TREE_SHRUB_REVIEW_REASONS = {
+  different_palm_count: 'Palm count looks off',
+  leave_palms_out: 'Leave palms out',
+  smaller_beds: 'Plant beds look smaller',
+  larger_beds: 'Plant beds look larger',
+};
+
 function cleanText(value, max = 500) {
   return String(value || '').replace(/[<>]/g, '').trim().slice(0, max);
 }
 
-function normalizeReasons(reasons) {
+function normalizeScope(raw) {
+  if (raw === undefined) return 'lawn';
+  if (typeof raw !== 'string') return null;
+  return MEASUREMENT_REVIEW_SCOPES.has(raw) ? raw : null;
+}
+
+// Strict integer parser (0..200) that avoids the JS falsy-zero trap:
+// "" / null / undefined / invalid strings return null (absent), while 0 / "0" return 0.
+function normalizeReportedPalmCount(raw, scope = 'tree_shrub') {
+  if (scope !== 'tree_shrub') return null;
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw >= 0 && raw <= MAX_REPORTED_PALM_COUNT ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d{1,3}$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isInteger(parsed) && parsed >= 0 && parsed <= MAX_REPORTED_PALM_COUNT ? parsed : null;
+  }
+  return null;
+}
+
+function normalizeReasons(reasons, scope = 'lawn') {
   if (!Array.isArray(reasons)) return [];
+  const allowed = scope === 'tree_shrub' ? TREE_SHRUB_REVIEW_REASONS : MEASUREMENT_REVIEW_REASONS;
   const seen = new Set();
   const keys = [];
   for (const raw of reasons) {
     const key = String(raw || '').trim();
-    if (MEASUREMENT_REVIEW_REASONS[key] && !seen.has(key)) {
+    if (Object.prototype.hasOwnProperty.call(allowed, key) && !seen.has(key)) {
       seen.add(key);
       keys.push(key);
     }
@@ -75,10 +109,16 @@ function defaultViewabilityCheck(estimate) {
   return isEstimateCustomerViewable(estimate);
 }
 
+function isReviewableForBasis(estimate, basis, viewabilityCheck) {
+  return !!estimate && !!basis && viewabilityCheck(estimate) && isMeasurementReviewEligible(estimate);
+}
+
 async function createEstimateMeasurementReview({
   estimateToken,
+  scope,
   reasons,
   note,
+  reportedPalmCount,
   database = db,
   viewabilityCheck = defaultViewabilityCheck,
   // callSideBlockedFor(dbx, estimateRow) -> Promise<bool> — the DURABLE
@@ -90,32 +130,35 @@ async function createEstimateMeasurementReview({
   // with the locked row. Default fail-OPEN only for direct unit callers;
   // the route always passes the real check.
   callSideBlockedFor = async () => false,
-  // basisFor(estimateRow) -> Promise<{ sqft, source } | null> — the basis
-  // built by the route from the SAME helpers that render the area line.
-  // Called TWICE: pre-lock for the fast 404 (pest-only estimates take no
-  // lawn challenge, indistinguishable from an unknown token) and AGAIN on
-  // the LOCKED row (local audit P1: a concurrent revision can change or
-  // remove the basis while this request waits — stored metadata must come
-  // from the locked row, never the pre-lock read).
+  // basisFor(estimateRow, scope) -> Promise<object | null> — the basis
+  // built by the route from the SAME helpers that render the basis line.
+  // Called TWICE: pre-lock for the fast 404 (estimates without that scope's
+  // basis are indistinguishable from an unknown token) and AGAIN on the
+  // LOCKED row (local audit P1: a concurrent revision can change or remove
+  // the basis while this request waits — stored metadata must come from the
+  // locked row, never the pre-lock read).
   basisFor = () => null,
 } = {}) {
   const token = String(estimateToken || '').trim();
-  if (!token) {
+  const normalizedScope = normalizeScope(scope);
+  if (!token || !normalizedScope) {
     const err = new Error('Estimate not found');
     err.status = 404;
     throw err;
   }
 
-  const reasonKeys = normalizeReasons(reasons);
+  const reasonKeys = normalizeReasons(reasons, normalizedScope);
   const cleanNote = cleanText(note, 500);
+  const parsedPalmCount = normalizeReportedPalmCount(reportedPalmCount, normalizedScope);
 
   const estimate = await database('estimates').where({ token }).first();
   // All three gates, all 404 (indistinguishable): the full customer-
   // viewability contract; this flow's own accepted/declined exclusion (a
   // customer who accepted the price challenges through the office, not the
   // sheet — viewability alone still renders accepted estimates); and the
-  // lawn-basis requirement (no lawn line, no lawn challenge).
-  if (!estimate || !viewabilityCheck(estimate) || !isMeasurementReviewEligible(estimate) || !(await basisFor(estimate))) {
+  // scope's basis requirement (no basis for this scope, no challenge).
+  const preLockBasis = estimate ? await basisFor(estimate, normalizedScope) : null;
+  if (!isReviewableForBasis(estimate, preLockBasis, viewabilityCheck)) {
     const err = new Error('Estimate not found');
     err.status = 404;
     throw err;
@@ -127,7 +170,7 @@ async function createEstimateMeasurementReview({
   // anonymous probes distinguish gate state and breaking the required
   // gate-off/unknown/malformed 404 indistinguishability. A real customer
   // with an empty sheet still gets the helpful 400.
-  if (!reasonKeys.length && !cleanNote) {
+  if (!reasonKeys.length && !cleanNote && parsedPalmCount === null) {
     const err = new Error('Tell us what looks off so we can re-check it.');
     err.status = 400;
     throw err;
@@ -139,28 +182,24 @@ async function createEstimateMeasurementReview({
   // insert hits the dedupe index. A row lock on the estimate makes the
   // second request wait, see the first's customer_id backfill, and dedupe
   // normally. Falls back to unserialized on databases without transaction
-  // support (unit-test mocks) — the route always passes real knex.
-  const runSerialized = typeof database.transaction === 'function'
+  // support (unit-test mocks) — the route always passes knex.
+  const serialized = typeof database.transaction === 'function';
+  const runSerialized = serialized
     ? (fn) => database.transaction(async (trx) => {
       await trx('estimates').where({ id: estimate.id }).forUpdate().first();
       const locked = await trx('estimates').where({ id: estimate.id }).first();
       return fn(trx, locked || estimate);
     })
     : (fn) => fn(database, estimate);
-  // Unserialized fallback: no lock exists, so the pre-lock basis is the best
-  // available — used only by unit-test mocks; the route always passes knex.
-
-
-  const serialized = typeof database.transaction === 'function';
   const outcome = await runSerialized(async (dbx, lockedEstimate) => {
     // Re-validate EVERYTHING on the LOCKED row (local audit P1s): a
     // concurrent accept/decline/archive/expiry/linkage-invalidation — or a
-    // revision that changes/removes the lawn basis — can commit while this
+    // revision that changes/removes the basis — can commit while this
     // request waited on the lock. Status checks and the basis both re-derive
     // from the locked row; the stored metadata is the locked basis, never
     // the pre-lock read.
-    const lockedBasis = await basisFor(lockedEstimate);
-    if (!viewabilityCheck(lockedEstimate) || !isMeasurementReviewEligible(lockedEstimate) || !lockedBasis) {
+    const lockedBasis = await basisFor(lockedEstimate, normalizedScope);
+    if (!isReviewableForBasis(lockedEstimate, lockedBasis, viewabilityCheck)) {
       const err = new Error('Estimate not found');
       err.status = 404;
       throw err;
@@ -175,10 +214,11 @@ async function createEstimateMeasurementReview({
     return createReviewRow({
       database: dbx,
       estimate: lockedEstimate,
+      scope: normalizedScope,
       reasonKeys,
       cleanNote,
-      shownSqFt: lockedBasis.sqft,
-      shownSource: lockedBasis.source,
+      reportedPalmCount: parsedPalmCount,
+      basis: lockedBasis,
       serialized,
     });
   });
@@ -187,7 +227,7 @@ async function createEstimateMeasurementReview({
   // inside the trx a later commit failure would leave a notification
   // pointing at a rolled-back request, and notifyAdmin's own DB/network
   // round-trips would hold the estimate row lock for their duration.
-  if (outcome && outcome.notify) {
+  if (outcome.notify) {
     await sendOfficeNotification(database, outcome.notify);
     delete outcome.notify;
   }
@@ -399,14 +439,89 @@ function dedupedOutcome(existingRow, estimateId, nowMs = Date.now()) {
   };
 }
 
-async function createReviewRow({ database, estimate, reasonKeys, cleanNote, shownSqFt, shownSource, serialized = false }) {
+function positiveIntOrNull(raw) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+function palmCountPhrase(n) {
+  return `${n} ${n === 1 ? 'palm' : 'palms'}`;
+}
+
+function formatTreeShrubShownLine(shownBedAreaSqFt, shownPalmCount) {
+  if (shownBedAreaSqFt && shownPalmCount) {
+    return `Estimate priced ${palmCountPhrase(shownPalmCount)} and about ${shownBedAreaSqFt.toLocaleString()} sq ft of plant beds.`;
+  }
+  if (shownBedAreaSqFt) {
+    return `Estimate priced about ${shownBedAreaSqFt.toLocaleString()} sq ft of plant beds (no palms priced).`;
+  }
+  return shownPalmCount ? `Estimate priced ${palmCountPhrase(shownPalmCount)}.` : null;
+}
+
+function buildTreeShrubReviewRecord({ estimate, estimateNumber, reasonKeys, cleanNote, reportedPalmCount, basis }) {
+  const safeBasis = basis || {};
+  const reasonLabels = reasonKeys.map((k) => TREE_SHRUB_REVIEW_REASONS[k]);
+  const shownBedAreaSqFt = positiveIntOrNull(safeBasis.bedAreaSqFt);
+  const shownPalmCount = Number.isInteger(safeBasis.palmCount) && safeBasis.palmCount > 0 ? safeBasis.palmCount : null;
+  const shownSource = cleanText(safeBasis.source, 80) || null;
+  const address = cleanText(estimate.address, 140) || null;
+  const shownLine = formatTreeShrubShownLine(shownBedAreaSqFt, shownPalmCount);
+  const reportedLine = reportedPalmCount !== null ? `Customer reported: ${palmCountPhrase(reportedPalmCount)}.` : null;
+
+  return {
+    serviceKey: TREE_SHRUB_REVIEW_SERVICE_KEY,
+    subject: `Re-check palms/beds for estimate #${estimateNumber}`,
+    description: [
+      `Customer says the palms or plant beds look off on estimate ${estimateNumber}${address ? ` (${address})` : ''}.`,
+      shownLine,
+      reportedLine,
+      reasonLabels.length ? `Reasons: ${reasonLabels.join('; ')}.` : null,
+      cleanNote ? `Customer note: ${cleanNote}` : null,
+      'Re-check and send a revised estimate; the sent estimate stays as-is until then but still expires on its normal date.',
+    ].filter(Boolean).join(' '),
+    pricingRevision: {
+      type: TREE_SHRUB_REVIEW_SERVICE_KEY,
+      reasons: reasonKeys,
+      note: cleanNote || null,
+      shownBedAreaSqFt,
+      shownPalmCount,
+      reportedPalmCount,
+      shownSource,
+    },
+  };
+}
+
+function buildLawnReviewRecord({ estimateNumber, reasonKeys, cleanNote, basis }) {
+  const reasonLabels = reasonKeys.map((k) => MEASUREMENT_REVIEW_REASONS[k]);
+  const shownSqFt = positiveIntOrNull(basis && basis.sqft);
+  const shownSource = cleanText(basis && basis.source, 80) || null;
+  const shownLine = shownSqFt ? `Estimate showed ${shownSqFt.toLocaleString()} sq ft${shownSource ? ` (${shownSource})` : ''}.` : null;
+  return {
+    serviceKey: MEASUREMENT_REVIEW_SERVICE_KEY,
+    subject: `Re-measure lawn for estimate #${estimateNumber}`,
+    description: [
+      `Customer says the treatable lawn area looks off on estimate ${estimateNumber}.`,
+      reasonLabels.length ? `Reasons: ${reasonLabels.join('; ')}.` : null,
+      shownLine,
+      cleanNote ? `Customer note: ${cleanNote}` : null,
+      'Re-measure and send a revised estimate; the sent estimate stays as-is until then but still expires on its normal date.',
+    ].filter(Boolean).join(' '),
+    pricingRevision: { type: 'lawn_area_review', reasons: reasonKeys, note: cleanNote || null, shownSqFt, shownSource },
+  };
+}
+
+async function createReviewRow({ database, estimate, scope = 'lawn', reasonKeys, cleanNote, reportedPalmCount = null, basis, serialized = false }) {
+  const estimateNumber = estimate.estimate_number || estimate.estimate_slug || estimate.id;
+  const record = scope === 'tree_shrub'
+    ? buildTreeShrubReviewRecord({ estimate, estimateNumber, reasonKeys, cleanNote, reportedPalmCount, basis })
+    : buildLawnReviewRecord({ estimateNumber, reasonKeys, cleanNote, basis });
   // Pre-insert dedupe. Under the serialized path this runs while HOLDING the
   // estimate row lock, so it is authoritative — and it must be, because on
   // Postgres a 23505 unique violation ABORTS the surrounding transaction and
   // any follow-up query in the catch would 500 (local audit P1). The catch
   // below only services the unserialized (mock/test) path.
   const existingOpen = await database('service_requests')
-    .where({ estimate_id: estimate.id, requested_service: MEASUREMENT_REVIEW_SERVICE_KEY })
+    .where({ estimate_id: estimate.id, requested_service: record.serviceKey })
     .whereNotIn(database.raw("COALESCE(status, 'new')"), OPEN_REQUEST_TERMINAL_STATUSES)
     .first();
   if (existingOpen) return dedupedOutcome(existingOpen, estimate.id);
@@ -421,48 +536,23 @@ async function createReviewRow({ database, estimate, reasonKeys, cleanNote, show
     skipEstimateBackfill: true,
   });
 
-  const estimateNumber = estimate.estimate_number || estimate.id;
-  const reasonLabels = reasonKeys.map((k) => MEASUREMENT_REVIEW_REASONS[k]);
-  const shown = Number(shownSqFt);
-  const shownLine = Number.isFinite(shown) && shown > 0
-    ? `Estimate showed ${Math.round(shown).toLocaleString()} sq ft${shownSource ? ` (${cleanText(shownSource, 80)})` : ''}.`
-    : null;
-
-  const subject = `Re-measure lawn for estimate #${estimateNumber}`;
-  const description = [
-    `Customer says the treatable lawn area looks off on estimate ${estimateNumber}.`,
-    reasonLabels.length ? `Reasons: ${reasonLabels.join('; ')}.` : null,
-    shownLine,
-    cleanNote ? `Customer note: ${cleanNote}` : null,
-    // Same expiry qualification as the customer copy (codex #3376): a
-    // challenge does NOT extend the estimate, so staff must not assure a
-    // customer the old quote outlives its normal expiration.
-    'Re-measure and send a revised estimate; the sent estimate stays as-is until then but still expires on its normal date.',
-  ].filter(Boolean).join(' ');
-
   let request;
   try {
     [request] = await database('service_requests').insert({
       customer_id: customer.id,
       estimate_id: estimate.id,
-      requested_service: MEASUREMENT_REVIEW_SERVICE_KEY,
+      requested_service: record.serviceKey,
       source: SOURCE_PUBLIC_ESTIMATE,
       category: 'measurement_review',
-      subject,
-      description,
+      subject: record.subject,
+      description: record.description,
       urgency: 'routine',
       status: 'new',
-      pricing_revision: JSON.stringify({
-        type: 'lawn_area_review',
-        reasons: reasonKeys,
-        note: cleanNote || null,
-        shownSqFt: Number.isFinite(shown) && shown > 0 ? Math.round(shown) : null,
-        shownSource: cleanText(shownSource, 80) || null,
-      }),
+      pricing_revision: JSON.stringify(record.pricingRevision),
     }).returning('*');
   } catch (err) {
     // Partial unique index on open (estimate_id, requested_service): a second
-    // open challenge on the same estimate is the same ask — return the
+    // open challenge on the same estimate+scope is the same ask — return the
     // existing one instead of erroring the sheet.
     if (err.code === '23505') {
       // Serialized path: the row lock made the pre-check authoritative, and
@@ -470,7 +560,7 @@ async function createReviewRow({ database, estimate, reasonKeys, cleanNote, show
       // the transaction roll back (this indicates a bug, not a normal race).
       if (serialized) throw err;
       const dupe = await database('service_requests')
-        .where({ estimate_id: estimate.id, requested_service: MEASUREMENT_REVIEW_SERVICE_KEY })
+        .where({ estimate_id: estimate.id, requested_service: record.serviceKey })
         .whereNotIn(database.raw("COALESCE(status, 'new')"), OPEN_REQUEST_TERMINAL_STATUSES)
         .first();
       if (dupe) return dedupedOutcome(dupe, estimate.id);
@@ -478,7 +568,7 @@ async function createReviewRow({ database, estimate, reasonKeys, cleanNote, show
     throw err;
   }
 
-  logger.info(`[estimate-measurement-review] request ${request.id} for estimate ${estimate.id} (${reasonKeys.join(',') || 'note-only'})`);
+  logger.info(`[estimate-measurement-review] request ${request.id} for estimate ${estimate.id} (${scope}: ${reasonKeys.join(',') || (reportedPalmCount !== null ? `palms=${reportedPalmCount}` : 'note-only')})`);
 
   // Notification payload only — the SEND happens after the transaction
   // commits (local audit P1: an in-trx send can point at a rolled-back
@@ -487,8 +577,8 @@ async function createReviewRow({ database, estimate, reasonKeys, cleanNote, show
     success: true,
     deduped: false,
     notify: {
-      subject,
-      description,
+      subject: record.subject,
+      description: record.description,
       customerId: customer.id,
       estimateId: estimate.id,
       requestId: request.id,
@@ -498,7 +588,12 @@ async function createReviewRow({ database, estimate, reasonKeys, cleanNote, show
 
 module.exports = {
   MEASUREMENT_REVIEW_SERVICE_KEY,
+  TREE_SHRUB_REVIEW_SERVICE_KEY,
+  MEASUREMENT_REVIEW_SCOPES,
   MEASUREMENT_REVIEW_REASONS,
+  TREE_SHRUB_REVIEW_REASONS,
+  normalizeScope,
+  normalizeReportedPalmCount,
   normalizeReasons,
   isMeasurementReviewEligible,
   createEstimateMeasurementReview,

@@ -10525,24 +10525,29 @@ mirror /api/public/mcp: GATE_A2A_PUBLIC (404 dark until flipped), per-client
 rate limit (60/15min via the shared /64-collapsing key), 64kb body cap
 ahead of the global parsers, GET 405. Treat the gate, the rate limit, and
 the static-reply-only surface as security-critical).
-`/api/estimates/:token/measurement-review` (POST; while its gate is dark the generic 404 is answered by `darkEstimateRoutePreGuard` (server/index.js) BEFORE the global `/api/` limiter, with the route's own body and headers; the "does the lawn size
-look off?" challenge on a sent estimate — parks ONE `service_requests` row
-(`requested_service='lawn_area_review'`) + an admin bell; the estimate is
-NEVER mutated and the customer is NEVER auto-messaged (owner sends all
-comms). Guards: `GATE_ESTIMATE_MEASUREMENT_REVIEW` dark by default with a
-gate-aware limiter skip so dark-gate probes see the same generic 404 as
-unknown/malformed tokens; estimate token format gate; 5/hr rate limit on
-the shared IPv6-safe key; full customer-viewability + accepted/declined
-exclusion + priced-lawn-basis requirement, ALL re-validated on the LOCKED
-estimate row inside the write transaction; the durable call-side linkage
-verdict re-checked under the estimates → leads → call_log lock order and
-HELD through customer resolution and the insert; open-request dedupe on
-the `service_requests` partial unique index, pre-checked under the lock
-(a 23505 inside the transaction is a bug, not a race); `shownSqFt`/
-`shownSource` derived server-side from the authoritative measured basis —
-request-body figures are ignored. Treat the gate, the lock ordering, the
-generic-404 indistinguishability, and the no-comms contract as
-security-critical.)
+`/api/estimates/:token/measurement-review` (POST; while its gate is dark the generic 404 is answered by `darkEstimateRoutePreGuard` (server/index.js) BEFORE the global `/api/` limiter, with the route's own body and headers; the "does this look
+off?" challenge on a sent estimate for `scope: 'lawn'` (default when omitted) or
+`scope: 'tree_shrub'` (owner 2026-12-15) — parks ONE `service_requests` row per
+scope (`requested_service='lawn_area_review'` or `'tree_shrub_area_review'`,
+`category='measurement_review'`) + an admin bell; the estimate is NEVER mutated
+and the customer is NEVER auto-messaged (owner sends all comms). Guards:
+`GATE_ESTIMATE_MEASUREMENT_REVIEW` dark by default with a gate-aware limiter
+skip so dark-gate probes see the same generic 404 as unknown/malformed tokens;
+estimate token format gate; strict `scope` allowlist (unknown/non-string scope
+= 404); 5/hr rate limit on the shared IPv6-safe key; full customer-viewability
++ accepted/declined exclusion + scope-specific priced-basis requirement, ALL
+re-validated on the LOCKED estimate row inside the write transaction; the
+durable call-side linkage verdict re-checked under the estimates → leads →
+call_log lock order and HELD through customer resolution and the insert;
+open-request dedupe on the `service_requests` partial unique index per
+`(estimate_id, requested_service)`, pre-checked under the lock (a 23505 inside
+the transaction is a bug, not a race); `shownSqFt` / `shownBedAreaSqFt` /
+`shownPalmCount` / `shownSource` derived server-side from the authoritative
+measured basis — request-body shown figures are ignored; optional
+`reportedPalmCount` (integer 0..200) is accepted only on `scope='tree_shrub'`
+and stored in `pricing_revision` without altering estimate pricing. Treat the
+gate, the lock ordering, the generic-404 indistinguishability, and the no-comms
+contract as security-critical.)
 `/api/estimates/:token/referral-link` (POST; while its gate is dark the generic 404 is answered by `darkEstimateRoutePreGuard` (server/index.js) BEFORE the global `/api/` limiter, with the route's own body and headers; the referral card's "Send My
 Referral Link" tap on an ACCEPTED estimate, GATE_ESTIMATE_SUCCESS_REFERRAL.
 Same composer as the service report's tap — `services/referral-share.js`
