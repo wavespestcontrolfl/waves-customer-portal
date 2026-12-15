@@ -31,7 +31,13 @@ const EXPLICIT_DECLINE_RULES = [
 const NO_HOLD_ONLY_RE = /^(?:stop|stopall|unsubscribe|cancel|end|quit)[\s.!]*$|^(?:way\s+)?too\s+(?:expensive|much|high|pricey)[\s.!]*$/i;
 const VETO_CLASSIFIER_CATEGORIES = new Set(['scheduling', 'complaint']);
 
-const stripHtmlToText = (html) => String(html || '').replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ').replace(/<br\s*\/?>|<\/(?:p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&#39;|&apos;/gi, "'").replace(/&quot;/gi, '"');
+function stripHtmlToText(html) {
+  let s = String(html || '').replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ');
+  s = s.replace(/<div\b[^>]*(?:class=["'][^"']*(?:gmail_quote|yahoo_quoted|OutlookMessageHeader|moz-cite-prefix)[^"']*["']|id=["'](?:appendonsend|divRplyFwdMsg)["'])[\s\S]*$/i, ' ');
+  for (let prev = ''; prev !== s; ) { prev = s; s = s.replace(/<blockquote\b[^>]*>[\s\S]*?<\/blockquote>/gi, ' '); }
+  return s.replace(/<br\s*\/?>|<\/(?:p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&#39;|&apos;/gi, "'").replace(/&quot;/gi, '"');
+}
 const normalizePunctuation = (t) => String(t || '').replace(/[\u2018\u2019\u2032]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/[\u034F\u200B-\u200F\u00AD\uFEFF]+/g, '').replace(/\u00A0/g, ' ');
 const normalizeReplySubject = (s) => normalizePunctuation(s).replace(/\s+/g, ' ').trim();
 function extractSenderProse(rawText, rawHtml = '') {

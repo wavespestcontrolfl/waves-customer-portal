@@ -126,16 +126,26 @@ function applyCustomerSmsMatch(qb, customerId, phones) {
   return true;
 }
 
-async function customerHasOtherOpenEstimate(conn, est) {
-  if (!est?.customer_id || !est?.id) return false;
+const ESTIMATE_SUBJECT_RE = /\b(?:estimate|quote)\b/i;
+const ANY_SLUG_RE = /\bEST-\d{4}-\d+\b/i;
+
+async function customerHasOtherOpenEstimate(conn, est, emailAddresses = []) {
+  if (!est?.id) return true;
+  const { forms, nanpTen, intlDigits } = phoneMatchInfo(est.customer_phone);
+  const addrs = [...new Set([est.customer_email, ...emailAddresses].map((a) => String(a || '').trim().toLowerCase()).filter(Boolean))];
+  if (!est.customer_id && !forms.length && !addrs.length) return true;
   const q = conn('estimates');
   if (!q || typeof q.whereNot !== 'function' || typeof q.first !== 'function') return false;
-  const other = await q.where({ customer_id: est.customer_id }).whereNot({ id: est.id })
-    .whereNull('archived_at').whereIn('status', ['sent', 'viewed']).first('id');
+  const other = await q.whereNot({ id: est.id }).whereNull('archived_at').whereIn('status', ['sent', 'viewed'])
+    .andWhere(function () {
+      if (est.customer_id) this.orWhere('customer_id', est.customer_id);
+      if (addrs.length) this.orWhereRaw('LOWER(customer_email) = ANY(?)', [addrs]);
+      for (const p of forms) this.orWhere('customer_phone', p);
+      if (nanpTen) this.orWhereRaw("(COALESCE(customer_phone, '') NOT LIKE '+%' OR customer_phone LIKE '+1%') AND regexp_replace(COALESCE(customer_phone, ''), '[^0-9]', '', 'g') IN (?, ?)", [nanpTen, `1${nanpTen}`]);
+      else if (intlDigits) this.orWhereRaw("regexp_replace(COALESCE(customer_phone, ''), '[^0-9]', '', 'g') = ?", [intlDigits]);
+    }).first('id');
   return Boolean(other);
 }
-
-const ESTIMATE_SUBJECT_RE = /\b(?:estimate|quote)\b/i;
 
 function smsCandidatePage(conn, est, cutoff, cursor) {
   const q = conn('messages').join('conversations', 'messages.conversation_id', 'conversations.id')
@@ -252,6 +262,11 @@ function nextEmailCursor(rows) {
   return last?.id && last?.received_at ? { receivedAt: last.received_at, id: last.id } : null;
 }
 
+function isEstimateSubjectWithoutOtherSlug(subject) {
+  const s = String(subject || '');
+  return !ANY_SLUG_RE.test(s) && ESTIMATE_SUBJECT_RE.test(s);
+}
+
 async function latestInboundEmailReply(conn, est, cutoff) {
   const addresses = await expectedEmails(conn, est);
   const rawSlug = String(est.estimate_slug || '').trim();
@@ -266,8 +281,8 @@ async function latestInboundEmailReply(conn, est, cutoff) {
       if (!(await qualifiesEmailReply(conn, row, addresses, slug))) continue;
       const res = emailReplyResult(row);
       if (res.active || subjectMentionsSlug(row.subject, slug)) return res;
-      if (!ESTIMATE_SUBJECT_RE.test(String(row.subject || ''))) continue;
-      if (otherOpen === null) otherOpen = await customerHasOtherOpenEstimate(conn, est);
+      if (!isEstimateSubjectWithoutOtherSlug(row.subject)) continue;
+      if (otherOpen === null) otherOpen = await customerHasOtherOpenEstimate(conn, est, addresses);
       if (!otherOpen) return res;
     }
     cursor = nextEmailCursor(rows);

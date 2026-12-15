@@ -21,7 +21,6 @@ const { classifyEstimateReplyDecline, isBreakupSubjectReply, normalizeReplySubje
 const BREAKUP_TEMPLATE_KEY = 'estimate.engage_expiring';
 const BREAKUP_SENT_STATUSES = ['sent', 'delivered', 'opened', 'clicked', 'unsubscribed'];
 const CANDIDATE_PAGE_SIZE = 100;
-const MAX_CANDIDATE_PAGES = 10;
 const DIGEST_KEY = 'estimate-reply-decline';
 const CONTACT_EMAIL_COLS = ['email', 'service_contact_email', 'service_contact2_email', 'service_contact3_email'];
 const CUST_COLS = [...CONTACT_EMAIL_COLS, 'phone', 'monthly_rate', 'waveguard_tier', 'billing_mode', 'pipeline_stage'];
@@ -41,8 +40,7 @@ const customerContactEmails = (custRow, fallbackEmail) => [...new Set([fallbackE
 const isActiveOrMemberCustomer = (c) => Boolean(c) && (isMembershipTier(c.waveguard_tier) || resolveBillingLane(c)?.mode === 'monthly_membership' || Number(c.monthly_rate || 0) > 0 || ACTIVE_CUSTOMER_STAGES.has(String(c.pipeline_stage || '').toLowerCase()));
 const recipientStillMatches = (locked, custRow, est, fromLower) => {
   const primary = String(custRow?.email || locked.customer_email || '').trim().toLowerCase();
-  const snap = String(est.breakup_recipient_email || '').trim().toLowerCase();
-  return Boolean(primary && snap && primary === fromLower && snap === fromLower);
+  return Boolean(primary && primary === fromLower && String(est.breakup_recipient_email || '').trim().toLowerCase() === fromLower);
 };
 function breakupMatchesCurrentDeadline(triggerEventId, estId, expiresAt) {
   const prefix = `estimate_followup_engage_expiring_engaged:${estId}`;
@@ -74,7 +72,7 @@ function queryCoreBlockers(conn, est, custRow, inboundReceivedAt, emailLower, br
     conn('email_messages').where({ template_key: BREAKUP_TEMPLATE_KEY }).whereIn('status', BREAKUP_SENT_STATUSES).whereNotNull('sent_at')
       .whereRaw('LOWER(TRIM(recipient_email_snapshot)) = ?', [emailLower])
       .whereRaw("LOWER(TRIM(regexp_replace(COALESCE(subject_snapshot, ''), '\\s+', ' ', 'g'))) = ?", [normSubj])
-      .whereRaw('(estimate_id IS NULL OR estimate_id <> ?)', [est.id]).whereRaw("sent_at >= NOW() - INTERVAL '180 days'").first('id'),
+      .whereNot({ id: est.breakup_message_id }).first('id'),
   ]);
 }
 async function fetchCandidatePage(conn, cursor) {
@@ -94,22 +92,18 @@ async function fetchCandidatePage(conn, cursor) {
 async function fetchOpenBreakupCandidates(conn) {
   const seen = new Set();
   const out = [];
-  let cursor = null;
-  for (let page = 0; page < MAX_CANDIDATE_PAGES; page += 1) {
+  for (let cursor = null; ; ) {
     const rows = (await fetchCandidatePage(conn, cursor)) || [];
     for (const r of rows) { if (r?.id && !seen.has(r.id)) { seen.add(r.id); out.push(r); } }
     const last = rows.length === CANDIDATE_PAGE_SIZE ? rows[rows.length - 1] : null;
-    if (!last?.breakup_sent_at || !last?.breakup_message_id) break;
+    if (!last?.breakup_sent_at || !last?.breakup_message_id) return out;
     cursor = { sentAt: last.breakup_sent_at, id: last.breakup_message_id };
   }
-  return out;
 }
 async function recordShadowHit(conn, est, inbound, verdict, now) {
   if (parseJsonObject(est.estimate_data)?.replyAutoCloseShadow?.emailId === String(inbound.id)) return false;
   const stamp = JSON.stringify({ replyAutoCloseShadow: { at: now.toISOString(), emailId: String(inbound.id), disposition: verdict.disposition, declineReason: verdict.declineReason, wordCount: verdict.wordCount, digestPending: true } });
-  const updated = await conn('estimates').where({ id: est.id }).whereIn('status', ['sent', 'viewed']).whereNull('archived_at')
-    .update({ estimate_data: conn.raw("COALESCE(estimate_data, '{}'::jsonb) || ?::jsonb", [stamp]) });
-  return Number(updated) > 0;
+  return Number(await conn('estimates').where({ id: est.id }).whereIn('status', ['sent', 'viewed']).whereNull('archived_at').update({ estimate_data: conn.raw("COALESCE(estimate_data, '{}'::jsonb) || ?::jsonb", [stamp]) })) > 0;
 }
 const lockedEstimateEligible = (locked, est, d) => Boolean(locked && locked.customer_id === est.customer_id && ['sent', 'viewed'].includes(locked.status) && !locked.archived_at && !locked.accepted_at && !locked.declined_at && !isCommercialEstimate(locked) && !hasLinkageMarker(d) && breakupMatchesCurrentDeadline(est.breakup_trigger_event_id, est.id, locked.expires_at));
 const blockersClearForLive = ([openRow, depRow, visitRow, recurringRow, newerSms, sharedRow, conflictBreakup], newerEmail) => !depRow && Number(openRow?.c || 0) === 1 && !visitRow && !recurringRow && !newerSms && !newerEmail && Number(sharedRow?.c || 0) === 1 && !conflictBreakup;
@@ -125,7 +119,7 @@ async function livePreconditionsHold(trx, est, inbound, fromLower) {
   const custRow = await trx('customers').where({ id: locked.customer_id }).forUpdate().first(...CUST_COLS);
   if (!recipientStillMatches(locked, custRow, est, fromLower) || isActiveOrMemberCustomer(custRow)) return false;
   const [blockers, newerEmail] = await Promise.all([
-    queryCoreBlockers(trx, locked, custRow, inbound.received_at, fromLower, est.breakup_subject),
+    queryCoreBlockers(trx, { ...locked, breakup_message_id: est.breakup_message_id }, custRow, inbound.received_at, fromLower, est.breakup_subject),
     inboundCustomerEmailQuery(trx, customerContactEmails(custRow, locked.customer_email), '>', inbound.received_at).first('id'),
   ]);
   return blockersClearForLive(blockers, newerEmail);
@@ -154,12 +148,8 @@ async function commitLiveAutoClose(conn, est, inbound, verdict, now, fromLower) 
 }
 async function loadPendingDigestHits(conn, mode) {
   const field = mode === 'live' ? 'replyAutoClose' : 'replyAutoCloseShadow';
-  const rows = await conn('estimates').whereNull('archived_at').whereRaw("estimate_data->? ->>'digestPending' = 'true'", [field])
-    .limit(CANDIDATE_PAGE_SIZE).select('id', 'estimate_slug', 'customer_name', 'monthly_total', 'onetime_total', 'estimate_data');
-  return (rows || []).map((r) => {
-    const meta = parseJsonObject(r.estimate_data)?.[field] || {};
-    return { id: r.id, slug: r.estimate_slug || r.id, customerName: r.customer_name || 'Customer', value: formatYearOneValue(r), disposition: meta.disposition || null, declineReason: meta.declineReason || 'Customer declined by email' };
-  });
+  const rows = await conn('estimates').whereNull('archived_at').whereRaw("estimate_data->? ->>'digestPending' = 'true'", [field]).limit(CANDIDATE_PAGE_SIZE).select('id', 'estimate_slug', 'customer_name', 'monthly_total', 'onetime_total', 'estimate_data');
+  return (rows || []).map((r) => { const m = parseJsonObject(r.estimate_data)?.[field] || {}; return { id: r.id, slug: r.estimate_slug || r.id, customerName: r.customer_name || 'Customer', value: formatYearOneValue(r), disposition: m.disposition || null, declineReason: m.declineReason || 'Customer declined by email' }; });
 }
 function buildDigestPayload(mode, hits) {
   const isShadow = mode === 'shadow';
@@ -168,20 +158,16 @@ function buildDigestPayload(mode, hits) {
   const headline = isShadow ? `Estimate decline shadow — ${count} quote${count === 1 ? '' : 's'} would close` : `Estimates auto-closed — ${count} declined by email`;
   const summary = single ? `${single.customerName} (${single.slug}, ${single.value}): ${single.declineReason}.` : `${count} residential quotes matched explicit close-out replies.`;
   const lines = hits.map((h) => `• ${isShadow ? '[SHADOW would close]' : '[CLOSED]'} ${h.slug} — ${h.customerName} (${h.value}) — ${h.declineReason} · Review/reopen: /admin/estimates?estimateId=${h.id}`);
-  return {
-    key: DIGEST_KEY, subject: `${isShadow ? 'FYI' : 'ACT'}: ${headline}`, headline, summary, text: lines.join('\n'),
-    link: single ? `/admin/estimates?estimateId=${single.id}` : '/admin/estimates', audience: 'owner', count, newCount: count,
-    itemKeys: hits.map((h) => String(h.id)), supersedePrior: true, metadata: { mode, estimateIds: hits.map((h) => String(h.id)) }, sendEmail: async () => ({ skipped: true }),
-  };
+  return { key: DIGEST_KEY, subject: `${isShadow ? 'FYI' : 'ACT'}: ${headline}`, headline, summary, text: lines.join('\n'), link: single ? `/admin/estimates?estimateId=${single.id}` : '/admin/estimates', audience: 'owner', count, newCount: count, itemKeys: hits.map((h) => String(h.id)), supersedePrior: true, metadata: { mode, estimateIds: hits.map((h) => String(h.id)) }, sendEmail: async () => ({ skipped: true }) };
 }
 async function deliverOwnerNotification(payload) {
   const res = await require('./ops-digest').deliverOpsDigest(payload);
-  if (res?.ok && res?.channel === 'in_app') return true;
-  return Boolean(await require('./notification-service').notifyAdmin('ops_digest', payload.headline, payload.summary, { bell: true, link: payload.link, detail: payload.text, metadata: { opsKey: DIGEST_KEY, ...payload.metadata } }));
+  if (res?.ok && res?.channel === 'in_app' && res?.id) return true;
+  const row = await require('./notification-service').notifyAdmin('ops_digest', payload.headline, payload.summary, { bell: true, link: payload.link, detail: payload.text, metadata: { opsKey: DIGEST_KEY, ...payload.metadata } });
+  return Boolean(row?.id);
 }
 async function flushPendingDigests(conn, mode, newHits, now) {
-  const pending = await loadPendingDigestHits(conn, mode).catch(() => []);
-  const hits = [...new Map([...pending, ...newHits].map((h) => [String(h.id), h])).values()];
+  const hits = [...new Map([...(await loadPendingDigestHits(conn, mode).catch(() => [])), ...newHits].map((h) => [String(h.id), h])).values()];
   if (!hits.length) return;
   try {
     if (await deliverOwnerNotification(buildDigestPayload(mode, hits))) {
@@ -189,9 +175,7 @@ async function flushPendingDigests(conn, mode, newHits, now) {
       const patch = JSON.stringify({ digestPending: false, digestSentAt: now.toISOString() });
       await conn('estimates').whereIn('id', hits.map((h) => h.id)).update({ estimate_data: conn.raw("jsonb_set(COALESCE(estimate_data, '{}'::jsonb), ARRAY[?], COALESCE(estimate_data->?, '{}'::jsonb) || ?::jsonb, true)", [field, field, patch]) });
     }
-  } catch (err) {
-    logger.warn(`[estimate-reply-decline] digest failed (${err?.code || err?.name || 'error'}); will retry`);
-  }
+  } catch (err) { logger.warn(`[estimate-reply-decline] digest failed (${err?.code || err?.name || 'error'}); will retry`); }
 }
 const classifyCandidateReply = (est, inbound, custRow, [openRow, depRow, visitRow, recurringRow, , sharedRow]) => classifyEstimateReplyDecline({
   channel: 'email', bodyText: inbound.body_text, bodyHtml: inbound.body_html, subject: inbound.subject,
@@ -213,8 +197,7 @@ async function evaluateOneCandidate(conn, est, { live, now }) {
   const verdict = classifyCandidateReply(est, inbound, custRow, blockers);
   if (verdict.action !== 'close') return null;
   const applied = live ? await commitLiveAutoClose(conn, est, inbound, verdict, now, fromLower) : await recordShadowHit(conn, est, inbound, verdict, now);
-  if (!applied) return null;
-  return { id: est.id, slug: est.estimate_slug || est.id, customerName: est.customer_name || 'Customer', value: formatYearOneValue(est), disposition: verdict.disposition, declineReason: verdict.declineReason };
+  return applied ? { id: est.id, slug: est.estimate_slug || est.id, customerName: est.customer_name || 'Customer', value: formatYearOneValue(est), disposition: verdict.disposition, declineReason: verdict.declineReason } : null;
 }
 async function sweepEstimateReplyDeclines(rawOpts) {
   const opts = rawOpts || {};
@@ -224,9 +207,7 @@ async function sweepEstimateReplyDeclines(rawOpts) {
   const candidates = await fetchOpenBreakupCandidates(conn);
   const hits = [];
   for (const est of candidates) {
-    try { const hit = await evaluateOneCandidate(conn, est, { live, now }); if (hit) hits.push(hit); } catch (err) {
-      logger.warn(`[estimate-reply-decline] candidate ${est.id} failed (${err?.code || err?.name || 'error'}); continuing`);
-    }
+    try { const hit = await evaluateOneCandidate(conn, est, { live, now }); if (hit) hits.push(hit); } catch (err) { logger.warn(`[estimate-reply-decline] candidate ${est.id} failed (${err?.code || err?.name || 'error'}); continuing`); }
   }
   const mode = live ? 'live' : 'shadow';
   await flushPendingDigests(conn, 'shadow', mode === 'shadow' ? hits : [], now);

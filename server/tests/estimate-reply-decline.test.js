@@ -137,11 +137,13 @@ describe('estimate-reply-decline pure classifier', () => {
     expect(isBreakupSubjectReply('Re: Your Waves estimate is ready', sent)).toBe(false);
   });
 
-  test('extractSenderProse strips quoted reply blocks, normalizes smart quotes, and parses HTML fallback', () => {
+  test('extractSenderProse strips quoted reply blocks, HTML blockquotes, smart quotes, and parses HTML fallback', () => {
     const quoted = 'Please close my estimate.\n\nOn Mon, Dec 14, 2026 Waves wrote:\n> Should we close your file out?';
     expect(extractSenderProse(quoted)).toBe('Please close my estimate.');
     expect(extractSenderProse('Please don\u2019t close my estimate.')).toBe("Please don't close my estimate.");
     expect(extractSenderProse('', '<p>We went with another company.</p>')).toBe('We went with another company.');
+    expect(extractSenderProse('', '<blockquote><p>Please close my estimate.</p></blockquote>')).toBe('');
+    expect(classifyEstimateReplyDecline({ ...safeEmailBase, bodyText: '', bodyHtml: '<blockquote><p>Please close my estimate.</p></blockquote>' }).action).toBe('none');
     expect(isDeclineOrNoHoldReply({ channel: 'email', bodyText: quoted })).toBe(true);
   });
 });
@@ -225,6 +227,20 @@ describe('estimate-expiry-reply-guard live hold bug fix', () => {
       }],
     });
     expect(await shouldPauseEstimateExpiry(snippetOnlyConn, baseEst, { explicitExpiry: true, now })).toBe(true);
+
+    // Email explicitly naming a DIFFERENT estimate slug must NOT cancel this estimate's SMS hold
+    const wrongSlugConn = makeConn({
+      smsRows: [{ id: 's1', body: 'Can we start next week?', created_at: '2026-12-02T14:00:00Z' }],
+      emailRows: [{
+        id: 'e-old-slug',
+        received_at: '2026-12-06T22:00:00Z',
+        from_address: 'alex.demo@example.test',
+        subject: 'Re: Estimate EST-2026-0001',
+        body_text: 'Please close my estimate.',
+        authentication_results: 'dkim=pass header.d=example.test',
+      }],
+    });
+    expect(await shouldPauseEstimateExpiry(wrongSlugConn, baseEst, { explicitExpiry: true, now })).toBe(true);
 
     // Unrelated newsletter Unsubscribe email must NOT cancel an existing SMS expiry hold
     const newsletterConn = makeConn({
@@ -437,9 +453,9 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
     expect(notifyAdmin).toHaveBeenCalledTimes(1);
     expect(fallbackRun.updates).toHaveLength(2);
 
-    // When both deliverOpsDigest and notifyAdmin fail to write a bell, digestPending stays true for retry
-    deliverOpsDigest.mockResolvedValueOnce({ ok: true, channel: 'email' });
-    notifyAdmin.mockResolvedValueOnce(null);
+    // When deliverOpsDigest returns suppressed (id: null) and notifyAdmin also returns suppressed (no id), digestPending stays true
+    deliverOpsDigest.mockResolvedValueOnce({ ok: true, channel: 'in_app', id: null });
+    notifyAdmin.mockResolvedValueOnce({ suppressed: true });
     const retryRun = makeSweepDb();
     await sweepEstimateReplyDeclines({ conn: retryRun.conn, now, env: {} });
     expect(retryRun.updates).toHaveLength(1);
