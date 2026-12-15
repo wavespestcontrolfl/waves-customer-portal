@@ -18,8 +18,29 @@ const { hasOpenCrossCallConsentHold } = require('./unified-card-add-sweep');
 const OFFICE_REVIEW_SOURCE_ACTIONS = require('./call-booking-source-actions').OFFICE_REVIEW_PENDING_SOURCE_ACTIONS;
 const LIVE_VISIT_STATUSES = ['pending', 'confirmed'];
 const WDO_ONETIME_COVERAGE_OPS_KEY = 'wdo-onetime-card-coverage';
+const QUERY_LIMIT = 500;
 // Postgres ARE-compatible non-alphanumeric word boundary (matches no-cost-visit-types.js).
 const WDO_LABEL_SQL_REGEX = '(^|[^a-z0-9])wdo($|[^a-z0-9])';
+
+function applyPricedCardCoverageFilters(qb, dbh) {
+  return qb
+    .where('s.estimated_price', '>', 0)
+    .whereNull('s.card_link_sent_at')
+    .where((payer) => payer
+      .where((j) => j.whereNotNull('s.payer_id').whereRaw('pj.active IS DISTINCT FROM TRUE'))
+      .orWhere((p) => p.whereNull('s.payer_id').where('s.self_pay_override', true))
+      .orWhere((a) => a.whereNull('s.payer_id').where((a2) => a2.whereNull('c.payer_id').orWhereRaw('pa.active IS DISTINCT FROM TRUE'))))
+    .whereRaw(notMembershipCustomerSql('c'))
+    .whereNotExists(function rp() {
+      this.select(dbh.raw('1')).from('scheduled_services as rec').whereRaw('rec.customer_id = s.customer_id').whereNotIn('rec.status', TERMINAL_STATUSES)
+        .where((recQb) => recQb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereNotNull('rec.recurring_pattern'));
+    })
+    .whereNotExists(function ch() { this.select(dbh.raw('1')).from('estimate_card_holds as h').whereRaw('h.scheduled_service_id = s.id'); })
+    .whereNotExists(function hr() { this.select(dbh.raw('1')).from('appointment_card_requests as r').whereRaw('r.scheduled_service_id = s.id'); })
+    .whereNotExists(function pc() { this.select(dbh.raw('1')).from('scheduled_services as done').whereRaw('done.customer_id = s.customer_id').where('done.status', 'completed'); })
+    .whereNotExists(function hrCust() { this.select(dbh.raw('1')).from('appointment_card_requests as r2').join('scheduled_services as v2', 'r2.scheduled_service_id', 'v2.id').whereRaw('v2.customer_id = s.customer_id'); })
+    .whereNotExists(function hsCust() { this.select(dbh.raw('1')).from('scheduled_services as v3').whereRaw('v3.customer_id = s.customer_id').whereNotNull('v3.card_link_sent_at'); });
+}
 
 function queryWdoBlankPriceAndCoverageRows(dbh, { now = new Date(), todayEt, horizonEt }) {
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
@@ -32,28 +53,13 @@ function queryWdoBlankPriceAndCoverageRows(dbh, { now = new Date(), todayEt, hor
   )
     .whereBetween('s.scheduled_date', [todayEt, horizonEt])
     .where('s.created_at', '<=', oneHourAgo)
-    .whereNull('s.card_link_sent_at')
     .where((qb) => qb.where('s.is_callback', false).orWhereNull('s.is_callback'))
     .where((qb) => qb.where('s.followup_included', false).orWhereNull('s.followup_included'))
     .where((qb) => qb.where('s.is_recurring', false).orWhereNull('s.is_recurring'))
     .whereNull('s.recurring_parent_id').whereNull('s.recurring_pattern')
     .whereRaw("COALESCE(s.service_type, '') !~* ?", [ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX])
     .where((qb) => qb
-      .where((j) => j.whereNotNull('s.payer_id').whereRaw('pj.active IS DISTINCT FROM TRUE'))
-      .orWhere((p) => p.whereNull('s.payer_id').where('s.self_pay_override', true))
-      .orWhere((a) => a.whereNull('s.payer_id').where((a2) => a2.whereNull('c.payer_id').orWhereRaw('pa.active IS DISTINCT FROM TRUE'))))
-    .whereRaw(notMembershipCustomerSql('c'))
-    .whereNotExists(function rp() {
-      this.select(dbh.raw('1')).from('scheduled_services as rec').whereRaw('rec.customer_id = s.customer_id').whereNotIn('rec.status', TERMINAL_STATUSES)
-        .where((qb) => qb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereNotNull('rec.recurring_pattern'));
-    })
-    .whereNotExists(function ch() { this.select(dbh.raw('1')).from('estimate_card_holds as h').whereRaw('h.scheduled_service_id = s.id'); })
-    .whereNotExists(function hr() { this.select(dbh.raw('1')).from('appointment_card_requests as r').whereRaw('r.scheduled_service_id = s.id'); })
-    .where((qb) => qb
-      .where((priced) => priced.where('s.estimated_price', '>', 0)
-        .whereNotExists(function pc() { this.select(dbh.raw('1')).from('scheduled_services as done').whereRaw('done.customer_id = s.customer_id').where('done.status', 'completed'); })
-        .whereNotExists(function hrCust() { this.select(dbh.raw('1')).from('appointment_card_requests as r2').join('scheduled_services as v2', 'r2.scheduled_service_id', 'v2.id').whereRaw('v2.customer_id = s.customer_id'); })
-        .whereNotExists(function hsCust() { this.select(dbh.raw('1')).from('scheduled_services as v3').whereRaw('v3.customer_id = s.customer_id').whereNotNull('v3.card_link_sent_at'); }))
+      .where((priced) => applyPricedCardCoverageFilters(priced, dbh))
       .orWhere((blank) => blank.whereNull('s.estimated_price').where((svcMatch) => svcMatch
         .where('svc.service_key', 'wdo_inspection')
         .orWhere((fixedOneTime) => fixedOneTime.where('svc.pricing_type', 'fixed').where('svc.billing_type', 'one_time').where('svc.base_price', '>', 0))
@@ -63,14 +69,18 @@ function queryWdoBlankPriceAndCoverageRows(dbh, { now = new Date(), todayEt, hor
       's.id', 's.customer_id', 's.scheduled_date', 's.service_type', 's.estimated_price', 's.booking_source',
       's.source_call_log_id', 's.source_action', 's.call_sms_cleared_at', 's.call_sms_cleared_recipient', 'c.phone as customer_phone',
     )
-    .limit(200);
+    .limit(QUERY_LIMIT + 1);
 }
 
 async function checkVisitWithin48h(visitId, { getApptTime, nowMs, maxMs }) {
   try {
     const apptTime = await getApptTime(visitId, { throwOnError: true });
     const apptMs = apptTime ? apptTime.getTime() : Number.NaN;
-    return Number.isFinite(apptMs) && apptMs > nowMs && apptMs <= maxMs ? 'in' : 'out';
+    if (!Number.isFinite(apptMs)) {
+      logger.warn(`[wdo-onetime-coverage] appt time unresolved for ${visitId}`);
+      return 'error';
+    }
+    return apptMs > nowMs && apptMs <= maxMs ? 'in' : 'out';
   } catch (err) {
     logger.warn(`[wdo-onetime-coverage] appt time lookup failed for ${visitId}: ${err.message}`);
     return 'error';
@@ -156,7 +166,9 @@ async function deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors
 }
 
 async function runWdoOneTimeCardCoverageCheck(dbh = db, { now = new Date(), deliver = null, retire = null, apptTimeLookup = null } = {}) {
-  const rows = await queryWdoBlankPriceAndCoverageRows(dbh, { now, todayEt: etDateString(now), horizonEt: etDateString(addETDays(now, 2)) });
+  const rawRows = await queryWdoBlankPriceAndCoverageRows(dbh, { now, todayEt: etDateString(now), horizonEt: etDateString(addETDays(now, 2)) });
+  const truncated = Array.isArray(rawRows) && rawRows.length > QUERY_LIMIT;
+  const rows = truncated ? rawRows.slice(0, QUERY_LIMIT) : rawRows;
   const getApptTime = apptTimeLookup || require('./appointment-reminders').scheduledServiceApptTime;
   const nowMs = now.getTime();
   const { blankPrice, uncoveredPriced, lookupErrors } = await scanCoverageVisits(dbh, rows, {
@@ -165,12 +177,12 @@ async function runWdoOneTimeCardCoverageCheck(dbh = db, { now = new Date(), deli
   if (blankPrice.length + uncoveredPriced.length > 0) {
     return deliverCoverageDigest({ blankPrice, uncoveredPriced, lookupErrors, deliver });
   }
-  if (lookupErrors > 0) {
-    logger.warn(`[wdo-onetime-coverage] preserving standing alert — ${lookupErrors} lookup error(s) prevented full verification`);
-    return { total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors, retired: false };
+  if (lookupErrors > 0 || truncated) {
+    logger.warn(`[wdo-onetime-coverage] preserving standing alert — ${lookupErrors} lookup error(s), truncated=${truncated}`);
+    return { total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors, truncated, retired: false };
   }
   await (retire || require('./ops-digest-fall-off').retireIfClean)(WDO_ONETIME_COVERAGE_OPS_KEY).catch((e) => logger.warn(`[wdo-onetime-coverage] retire failed: ${e.message}`));
-  return { total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 0, retired: true };
+  return { total: 0, blankPrice: 0, uncoveredPriced: 0, lookupErrors: 0, truncated: false, retired: true };
 }
 
 async function runDailyCardMonitors(runExclusive) {
@@ -192,6 +204,7 @@ async function runDailyCardMonitors(runExclusive) {
 module.exports = {
   WDO_ONETIME_COVERAGE_OPS_KEY,
   WDO_LABEL_SQL_REGEX,
+  QUERY_LIMIT,
   runWdoOneTimeCardCoverageCheck,
   runDailyCardMonitors,
 };
