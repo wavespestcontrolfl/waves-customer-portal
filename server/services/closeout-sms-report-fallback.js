@@ -1,11 +1,12 @@
 'use strict';
 
 const { isLegacyShortCode, normalizeShortCode } = require('./short-url');
-const { ownedPortalHosts } = require('./composer-customer-links');
+const { ownedPortalHosts, shedLinkRun, splitOwnedRuns } = require('./composer-customer-links');
 const { shortlinkLegacyExpireLive } = require('../config/feature-gates');
 
 const SENT_REPORT_CHANNELS = new Set(['sms', 'mms']);
-const URL_IN_TEXT_RE = /(?:^|[\s<>"'(])((?:[a-z][a-z0-9+.-]*:\/\/)?[a-z0-9.-]+(?::\d+)?[/?][^\s<>"')]*)/gi;
+const REPORT_PATH_RE = /^\/report\/([^/]+)\/?$/i;
+const SHORTLINK_PATH_RE = /^\/l\/([^/]+)\/?$/i;
 
 function hostKey(host) {
   return String(host || '').toLowerCase().replace(/\.$/, '');
@@ -20,14 +21,19 @@ function configuredPortalHosts() {
 }
 
 function parsePortalUrls(text, hosts) {
-  if (!text || !hosts.size) return [];
+  const hostList = [...hosts];
+  if (!text || !hostList.length) return [];
   const out = [];
-  for (const m of String(text).matchAll(URL_IN_TEXT_RE)) {
-    const raw = m[1].replace(/[.,;!?]+$/, '');
-    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && !/^https:\/\//i.test(raw)) continue;
+  for (const piece of splitOwnedRuns(text, hostList)) {
+    const raw = piece.raw;
+    if (raw.includes('\\')) continue;
+    const core = shedLinkRun(raw);
+    if (!core || (/^[a-z][a-z0-9+.-]*:\/\//i.test(core) && !/^https:\/\//i.test(core))) continue;
     try {
-      const u = new URL(/^https:\/\//i.test(raw) ? raw : `https://${raw}`);
-      if (hosts.has(hostKey(u.host))) out.push(u);
+      const u = new URL(/^https:\/\//i.test(core) ? core : `https://${core}`);
+      if (u.protocol === 'https:' && !u.username && !u.password && hosts.has(hostKey(u.host))) {
+        out.push(u);
+      }
     } catch { /* ignore non-URL */ }
   }
   return out;
@@ -35,16 +41,15 @@ function parsePortalUrls(text, hosts) {
 
 function isDirectReportPathname(pathname, token) {
   if (!token || !pathname) return false;
-  let decoded = pathname;
-  try { decoded = decodeURIComponent(pathname); } catch { /* keep raw */ }
-  return pathname === `/report/${token}` || decoded === `/report/${token}`;
+  const match = REPORT_PATH_RE.exec(String(pathname));
+  if (!match) return false;
+  if (match[1] === token) return true;
+  try { return decodeURIComponent(match[1]) === token; } catch { return false; }
 }
 
 function extractShortCodeFromUrl(u) {
-  const pathname = String(u?.pathname || '');
-  if (!pathname.startsWith('/l/')) return null;
-  const rawCode = pathname.slice(3);
-  return rawCode.includes('/') ? null : normalizeShortCode(rawCode);
+  const match = SHORTLINK_PATH_RE.exec(String(u?.pathname || ''));
+  return match ? normalizeShortCode(match[1]) : null;
 }
 
 function isShortCodeActiveAt(sc, code, sentAtMs) {

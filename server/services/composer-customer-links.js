@@ -3306,6 +3306,8 @@ module.exports = {
   visitsLinkedInBody,
   ownedPortalLinkSpans,
   ownedPortalHosts,
+  shedLinkRun,
+  splitOwnedRuns,
   OPEN_ESTIMATE_STATUSES,
   REVIEW_GATE_REASONS,
   buildReviewRequestLink,

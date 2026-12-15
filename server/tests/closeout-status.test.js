@@ -614,6 +614,23 @@ describe('closeout-status: report + report delivery', () => {
       deliveredAt: '2026-08-30T18:06:00.000Z',
     });
 
+    // Label-attached, bracketed, case-insensitive, and trailing-slash forms match React Router / Express; encoded slash is rejected
+    expect(withSmsReport({
+      sentSmsBody: `Report:portal.wavespestcontrol.com/l/${shortCode}`,
+    }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
+    expect(withSmsReport({
+      sentSmsBody: `See [portal.wavespestcontrol.com/l/${shortCode}]`,
+    }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: https://portal.wavespestcontrol.com/report/${token}/`,
+    }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: https://portal.wavespestcontrol.com/REPORT/${token}`,
+    }).facts.reportDelivery).toMatchObject({ state: 'done', reason: 'delivery_sent_via_sms' });
+    expect(withSmsReport({
+      sentSmsBody: `Report: https://portal.wavespestcontrol.com/report%2F${token}`,
+    }).facts.reportDelivery).toMatchObject({ state: 'failed', reason: 'delivery_skipped_no_recipient' });
+
     // Short-code lookup failure returns unknown ONLY when body has a candidate portal short link
     expect(withSmsReport({
       sentSmsBody: `Report: portal.wavespestcontrol.com/l/${shortCode}`,
