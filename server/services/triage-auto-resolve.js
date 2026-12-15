@@ -353,6 +353,19 @@ function strictlyAfter(value, boundary) {
   return Boolean(a && b && a > b);
 }
 
+// Canonicalize Florida state-highway spellings right after the house number
+// ("10106 Florida 64 East" / "10106 State Road 64 E" / "10106 State Route 64" /
+// "10106 S.R. 64 E" / "10106 FL-64 E" → "10106 SR 64 E") so Google Address
+// Validation's "Florida 64" agrees with staff-typed "SR 64". Anchored to the
+// leading house number + 1–4 digit route number so non-highway streets and
+// 5-digit ZIP codes stay untouched, and directionals stay intact.
+function normalizeHighwayStreet(street) {
+  return String(street || '').replace(
+    /^(\d+[a-z]?\s+(?:(?:north|south|east|west|northeast|northwest|southeast|southwest|n\.?|s\.?|e\.?|w\.?|ne|nw|se|sw)\s+)?)(?:state\s+(?:road|route)|s\.?\s*r\.?|florida|fl)[\s-]+(\d{1,4})\b/i,
+    '$1SR $2',
+  );
+}
+
 // The shared suffix-canonical, unit-stripped street key (customer-properties):
 // "1234 Palm Ave" == "1234 Palm Avenue Unit 2", but != "1234 Palm St". Heard
 // addresses may carry a trailing ", City" — only the street segment keys.
@@ -361,7 +374,7 @@ function addressKey(text) {
   const { streetKey } = require('./customer-properties');
   const street = String(text || '').split(',')[0].trim();
   if (!/^\d/.test(street)) return null;
-  return streetKey(street) || null;
+  return streetKey(normalizeHighwayStreet(street)) || null;
 }
 
 // Every address the CALL supplied (payload as-heard, the snapshotted V2
@@ -1525,13 +1538,13 @@ async function loadEstimateEvidence(conn, items, flag) {
 // human-claimed sibling is never in either. Returns null — not an empty
 // map — when the lookup fails: unknown is not "no sibling", so callers fail
 // closed.
-async function loadCardClaimants(conn, customerIds, reasonCode) {
+async function loadCardClaimants(conn, customerIds, reasonCode, { statuses = ['open', 'in_progress'] } = {}) {
   if (!customerIds.length) return new Map();
   try {
     const rows = await conn('triage_items as t')
       .leftJoin('call_log as cl', 'cl.id', 't.call_log_id')
       .where('t.reason_code', reasonCode)
-      .whereIn('t.status', ['open', 'in_progress'])
+      .whereIn('t.status', statuses)
       .whereIn('cl.customer_id', customerIds)
       .select('t.id', 'cl.customer_id as call_customer_id');
     const out = new Map();
@@ -1558,23 +1571,48 @@ function soleClaimant(item, claimants, batch) {
   return ids.size === 1 && ids.has(String(item.id));
 }
 
-// quote_promised → an estimate to the call's CURRENT customer, linked to the
-// call or not, really handed off after the card (a post-card delivery or
-// customer-acceptance witness — directEstimatesSentAfter's customerWide
-// route; never the current status alone) within STAFF_WORK_MAX_AGE_DAYS,
-// that COVERS the card's quote_scope (estimateCoversAsk, as the linked rule
-// does). A quote typed by hand in the admin carries no call tie — 2026-10-05
-// audit — and that tie is the only thing waived. Single claimant: a
-// customer with two open quote cards keeps both for a human.
+// Verified estimate email (To or CC, never fuzzy hintOnly) delivered to the
+// caller's own non-shared mailbox within STAFF_WORK_MAX_AGE_DAYS — catches
+// quotes emailed on a colleague's lead with this caller CC'd.
+async function loadStaffCcEstimateEvidence(conn, items, flag) {
+  const { estimateEmailDeliveredTo } = require('./call-commitments');
+  for (const item of items) {
+    const created = toDate(item.created_at);
+    if (!created) continue;
+    try {
+      const hit = await estimateEmailDeliveredTo(conn, {
+        call: { id: item.call_log_id, twilio_call_sid: item.call_twilio_call_sid, created_at: item.call_created_at },
+        customerId: item.call_customer_id,
+        leadIds: [],
+        associated: { after: cardBoundary(item), until: new Date(created.getTime() + STAFF_WORK_MAX_AGE_DAYS * 86400000) },
+      }, (row, siblings = []) => estimateCoversAsk(item, row, siblings, { sentAt: row._hit?.msg?.sent_at }), { keepEstimateData: true });
+      if (hit && !hit.hintOnly && strictlyAfter(hit.at, item.created_at)
+        && ageDays(item.created_at, toDate(hit.at)) <= STAFF_WORK_MAX_AGE_DAYS) {
+        flag(item.id, 'estimate_sent_to_customer');
+      }
+    } catch (err) {
+      logger.warn(`[triage-sweep] staff cc estimate lookup failed: ${err.message}`);
+    }
+  }
+}
+
+// quote_promised → an estimate to the call's CURRENT customer (linked or not)
+// OR a verified To/CC estimate email delivered to the caller's mailbox within
+// STAFF_WORK_MAX_AGE_DAYS that COVERS the card's quote_scope (estimateCoversAsk).
+// Multiple open chase cards for the same quote are each judged individually on
+// scope + post-card timing; any human-claimed (in_progress) sibling still holds
+// the customer's quote cards back for that human.
 async function loadStaffEstimateEvidence(conn, items, flag) {
   const quoteItems = items.filter((i) => i.reason_code === 'quote_promised' && i.call_customer_id);
   if (!quoteItems.length) return;
-  const claimants = await loadCardClaimants(conn, [...new Set(quoteItems.map((i) => i.call_customer_id))], 'quote_promised');
-  if (!claimants) return;
+  const inProgress = await loadCardClaimants(conn, [...new Set(quoteItems.map((i) => i.call_customer_id))], 'quote_promised', { statuses: ['in_progress'] });
+  if (!inProgress) return;
+  const eligible = quoteItems.filter((item) => !(inProgress.get(String(item.call_customer_id))?.size));
+  if (!eligible.length) return;
   const { directEstimatesSentAfter } = require('./call-commitments');
-  const sole = quoteItems.filter((item) => soleClaimant(item, claimants, quoteItems));
+  const matched = new Set();
   try {
-    const proofs = await directEstimatesSentAfter(conn, sole.map((item) => ({
+    const proofs = await directEstimatesSentAfter(conn, eligible.map((item) => ({
       key: item.id,
       callId: item.call_log_id,
       twilioCallSid: null,
@@ -1584,13 +1622,18 @@ async function loadStaffEstimateEvidence(conn, items, flag) {
       after: cardBoundary(item),
       covers: (row, siblings) => estimateCoversAsk(item, row, siblings),
     })));
-    for (const item of sole) {
+    for (const item of eligible) {
       const proof = proofs.get(item.id);
-      if (proof && strictlyAfter(proof.matched_at, item.created_at) && ageDays(item.created_at, toDate(proof.matched_at)) <= STAFF_WORK_MAX_AGE_DAYS) flag(item.id, 'estimate_sent_to_customer');
+      if (proof && strictlyAfter(proof.matched_at, item.created_at)
+        && ageDays(item.created_at, toDate(proof.matched_at)) <= STAFF_WORK_MAX_AGE_DAYS) {
+        flag(item.id, 'estimate_sent_to_customer');
+        matched.add(item.id);
+      }
     }
   } catch (err) {
     logger.warn(`[triage-sweep] staff estimate evidence lookup failed: ${err.message}`);
   }
+  await loadStaffCcEstimateEvidence(conn, eligible.filter((item) => !matched.has(item.id)), flag);
 }
 
 // email_unverified → the card's release target ENGAGED (opened/clicked — a
@@ -2455,10 +2498,27 @@ function deliveredEstimateScope(row) {
 // GROUP's, stamped alike on the anchor and the siblings it published — so
 // scopes one handoff delivered together can be paired; the fallback
 // carries none.
-function deliveredScopesOf(row, after) {
+const CC_SCOPE_MATCH_TOLERANCE_MS = 5 * 60 * 1000;
+function deliveredScopesOf(row, after, { sentAt = null } = {}) {
   const snap = (require('./estimate-service-lines').parseEstimateData(row.estimate_data) || {}).sendSnapshot;
   const valid = (scope) => Boolean(scope && typeof scope === 'object' && Array.isArray(scope.lines));
-  const revisions = (Array.isArray(snap?.scopeHistory) ? snap.scopeHistory : [])
+  const rawHistory = Array.isArray(snap?.scopeHistory) ? snap.scopeHistory : [];
+  if (sentAt !== null && sentAt !== undefined) {
+    const sentDate = toDate(sentAt);
+    if (!sentDate || !rawHistory.length) return [];
+    // Require a single revision in the tolerance window BEFORE filtering by
+    // card creation time: two sends straddling card creation are still
+    // ambiguous and fail closed.
+    const inWindow = rawHistory
+      .filter((h) => {
+        if (!h || typeof h !== 'object' || !valid(h.scope)) return false;
+        const d = toDate(h.deliveredAt);
+        return Boolean(d && Math.abs(d.getTime() - sentDate.getTime()) <= CC_SCOPE_MATCH_TOLERANCE_MS);
+      })
+      .map((h) => ({ deliveredAt: h.deliveredAt, scope: h.scope }));
+    return inWindow.length === 1 && strictlyAfter(inWindow[0].deliveredAt, after) ? inWindow : [];
+  }
+  const revisions = rawHistory
     .filter((h) => h && typeof h === 'object' && valid(h.scope) && strictlyAfter(h.deliveredAt, after))
     .map((h) => ({ deliveredAt: h.deliveredAt, scope: h.scope }));
   if (revisions.length) return revisions;
@@ -2504,7 +2564,7 @@ function estimateAsVisit(scope) {
 // snapshot existed) has no ask to cover, so nothing qualifies. Every
 // estimate is read as its last send DELIVERED it (deliveredScopeOf) — the
 // live row is not the quote the customer holds (codex r25 P1).
-function estimateCoversAsk(item, row, siblings = []) {
+function estimateCoversAsk(item, row, siblings = [], { sentAt = null } = {}) {
   const requirements = requestedServiceTokens(item);
   if (!requirements.length) return false;
   const rule = intentRule(item);
@@ -2529,8 +2589,8 @@ function estimateCoversAsk(item, row, siblings = []) {
   // sibling complete only at property B in delivery 2 is two incomplete
   // handoffs, not one quote (codex r33 P1). Legacy stamps with no
   // history pair on their absent instant, as before.
-  const siblingRevisions = siblings.map((s) => deliveredScopesOf(s, item.created_at));
-  return deliveredScopesOf(row, item.created_at).some(({ deliveredAt, scope: citedScope }) => {
+  const siblingRevisions = siblings.map((s) => deliveredScopesOf(s, item.created_at, { sentAt }));
+  return deliveredScopesOf(row, item.created_at, { sentAt }).some(({ deliveredAt, scope: citedScope }) => {
     const cited = estimateAsVisit(citedScope);
     if (!cited || !bookingAtRequestedAddress(item, cited, new Map())) return false;
     const siblingScopes = siblingRevisions.map((revs) => revs.find((h) => h.deliveredAt === deliveredAt)?.scope).filter(Boolean);
@@ -3213,6 +3273,8 @@ module.exports = {
   STAFF_WORK_MAX_AGE_DAYS,
   staffBookingsAfterCard,
   visitAtSoleProperty,
+  addressKey,
+  normalizeHighwayStreet,
   soleClaimant,
   filedAgainstProperty,
 };

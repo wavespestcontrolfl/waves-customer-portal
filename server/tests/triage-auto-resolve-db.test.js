@@ -15,7 +15,7 @@ const PHONE = '+15555550188';
 maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
   let db;
   let sweep;
-  const ids = { customers: [], calls: [], visits: [], estimates: [], properties: [], emails: [] };
+  const ids = { customers: [], calls: [], visits: [], estimates: [], properties: [], emails: [], webhookMessageIds: [] };
   const OLD_ENV = { base: process.env.GATE_TRIAGE_AUTO_RESOLVE, ev: process.env.GATE_TRIAGE_AUTO_RESOLVE_EVIDENCE };
 
   beforeAll(async () => {
@@ -46,6 +46,7 @@ maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
   afterAll(async () => {
     if (ids.visits.length) await db('scheduled_services').whereIn('id', ids.visits).del();
     if (ids.estimates.length) await db('estimates').whereIn('id', ids.estimates).del();
+    if (ids.webhookMessageIds.length) await db('sendgrid_webhook_events').whereIn('message_id', ids.webhookMessageIds).del();
     if (ids.emails.length) await db('email_messages').whereIn('id', ids.emails).del();
     if (ids.calls.length) await db('first_touch_holds').whereIn('call_log_id', ids.calls).del();
     if (ids.calls.length) await db('triage_items').whereIn('call_log_id', ids.calls).del();
@@ -430,12 +431,12 @@ maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
     ids.visits.push(visit.id);
   }
 
-  test('quote_promised closes on a hand-made estimate delivered to the call\'s customer after the card that COVERS its ask — single claimant, within 14 days, a real post-card witness', async () => {
+  test('quote_promised closes on a hand-made estimate delivered to the call\'s customer after the card that COVERS its ask — including multi-card chases, within 14 days, a real post-card witness', async () => {
     const sent = await seedStaffCall(SID.replace(/e2$/, 's1'), { reason: 'quote_promised' });
     await seedHandEstimate(sent.customerId, { sentAgeMin: 10 });
     const before = await seedStaffCall(SID.replace(/e2$/, 's2'), { reason: 'quote_promised', cardAges: [10] });
     await seedHandEstimate(before.customerId, { sentAgeMin: 60 });
-    // Two open quote cards for one customer: one estimate cannot answer both.
+    // Two open same-scope quote chase cards for one customer: one covering estimate answers both.
     const two = await seedStaffCall(SID.replace(/e2$/, 's3'), { reason: 'quote_promised', cardAges: [120, 60] });
     await seedHandEstimate(two.customerId, { sentAgeMin: 10 });
     const late = await seedStaffCall(SID.replace(/e2$/, 's4'), { reason: 'quote_promised', cardAges: [30 * 24 * 60] });
@@ -467,7 +468,204 @@ maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
     expect(sentRow.resolution_rule).toBe('quote_sent_to_customer');
     expect((await cardRow(accepted.calls[0].cardId)).resolution_rule).toBe('quote_sent_to_customer');
     for (const c of [before, late, suppressed, manual, staleViewed, otherService, otherAddress]) expect((await cardRow(c.calls[0].cardId)).status).toBe('open');
-    for (const c of two.calls) expect((await cardRow(c.cardId)).status).toBe('open');
+    for (const c of two.calls) {
+      const r = await cardRow(c.cardId);
+      expect(r.status).toBe('resolved');
+      expect(r.resolution_rule).toBe('quote_sent_to_customer');
+    }
+  });
+
+  test('quote_promised closes on CC estimate emails (with Florida highway synonyms) across matching chase cards, while keeping different-service, directional-mismatch, in_progress-held, and fuzzy-typo cards open', async () => {
+    const { deliveredEstimateScope } = require('../services/triage-auto-resolve');
+    const now = Date.now();
+    // 1. Different-service multi-card customer: only the covered service closes.
+    const mixed = await seedStaffCall(SID.replace(/e2$/, 'c1'), { reason: 'quote_promised', cardAges: [120, 60] });
+    await db('triage_items').where({ id: mixed.calls[1].cardId }).update({
+      payload: JSON.stringify({
+        flag: 'quote_promised',
+        scheduling_status: 'requested',
+        on_file_address: ON_FILE,
+        quote_scope: {
+          requested_service_categories: ['lawn_care'],
+          requested_specific_service: null,
+          requested_service_intent: 'preventative_one_time',
+          requested_address: NO_ADDRESS,
+        },
+      }),
+    });
+    await seedHandEstimate(mixed.customerId, { sentAgeMin: 10, service: 'Pest Control' });
+
+    // 2. Human-claimed (in_progress) sibling holds back the customer's open quote card.
+    const claimed = await seedStaffCall(SID.replace(/e2$/, 'c2'), { reason: 'quote_promised', cardAges: [120, 60] });
+    await db('triage_items').where({ id: claimed.calls[0].cardId }).update({ status: 'in_progress' });
+    await seedHandEstimate(claimed.customerId, { sentAgeMin: 10, service: 'Pest Control' });
+
+    // 3. CC'd lead-owned estimate (customer_id NULL) with "10106 SR 64 E, Bradenton, FL"
+    //    closes "10106 Florida 64 East" chase cards, but leaves a directional mismatch ("10106 North State Route 64") open.
+    const ccCase = await seedStaffCall(SID.replace(/e2$/, 'c3'), {
+      reason: 'quote_promised',
+      cardAges: [180, 120, 60],
+      onFile: { address_line1: '10106 Florida 64 East', address_line2: null, city: 'Bradenton', zip: '34212' },
+    });
+    const ccEmail = 'buyer-m3@corp-fixture.invalid';
+    await db('customers').where({ id: ccCase.customerId }).update({ email: ccEmail });
+    await db('triage_items').where({ id: ccCase.calls[2].cardId }).update({
+      payload: JSON.stringify({
+        flag: 'quote_promised',
+        scheduling_status: 'requested',
+        on_file_address: { address_line1: '10106 Florida 64 East', address_line2: null, city: 'Bradenton', zip: '34212' },
+        quote_scope: {
+          requested_service_categories: ['pest_control'],
+          requested_specific_service: null,
+          requested_service_intent: 'preventative_one_time',
+          requested_address: { street_line_1: '10106 North State Route 64', street_line_2: null, city: 'Bradenton', postal_code: '34212', raw_text: '10106 North State Route 64, Bradenton, FL 34212', additional_properties: 0 },
+        },
+      }),
+    });
+    const ccSentAt = new Date(now - 10 * 60000);
+    const ccEstRow = { service_interest: 'Pest Control', onetime_total: 2596, address: '10106 SR 64 E, Bradenton, FL' };
+    const ccScope = deliveredEstimateScope({ ...ccEstRow, estimate_data: {} });
+    const [ccEst] = await db('estimates').insert({
+      customer_id: null,
+      status: 'sent',
+      source: 'manual',
+      ...ccEstRow,
+      sent_at: ccSentAt,
+      estimate_data: JSON.stringify({
+        sendSnapshot: { scope: ccScope, scopeHistory: [{ deliveredAt: ccSentAt.toISOString(), scope: ccScope }] },
+        deliveryState: { lastDeliveredAt: ccSentAt.toISOString() },
+      }),
+    }).returning('id');
+    ids.estimates.push(ccEst.id);
+    const ccProviderId = `sg-cc-m3-${now}`;
+    ids.webhookMessageIds.push(ccProviderId);
+    const [ccEmailMsg] = await db('email_messages').insert({
+      template_key: 'estimate.delivery',
+      estimate_id: ccEst.id,
+      status: 'delivered',
+      provider_message_id: ccProviderId,
+      recipient_email_snapshot: 'colleague-m3@corp-fixture.invalid',
+      cc_email_snapshot: JSON.stringify([ccEmail]),
+      sent_at: ccSentAt,
+      delivered_at: ccSentAt,
+    }).returning('id');
+    ids.emails.push(ccEmailMsg.id);
+    await db('sendgrid_webhook_events').insert({
+      event_id: `ev-cc-m3-${now}`,
+      message_id: ccProviderId,
+      email: ccEmail,
+      event_type: 'delivered',
+      occurred_at: ccSentAt,
+    });
+
+    // 4. Fuzzy 1-char typo CC email (hintOnly) must NOT auto-close quote_promised.
+    const fuzzy = await seedStaffCall(SID.replace(/e2$/, 'c4'), {
+      reason: 'quote_promised',
+      cardAges: [90],
+      onFile: { address_line1: '10106 Florida 64 East', address_line2: null, city: 'Bradenton', zip: '34212' },
+    });
+    await db('customers').where({ id: fuzzy.customerId }).update({ email: 'alecm@corp-fuzzy.invalid' });
+    const fuzzyProviderId = `sg-cc-m4-${now}`;
+    ids.webhookMessageIds.push(fuzzyProviderId);
+    const [fuzzyMsg] = await db('email_messages').insert({
+      template_key: 'estimate.delivery',
+      estimate_id: ccEst.id,
+      status: 'delivered',
+      provider_message_id: fuzzyProviderId,
+      recipient_email_snapshot: 'colleague-m4@corp-fuzzy.invalid',
+      cc_email_snapshot: JSON.stringify(['alecn@corp-fuzzy.invalid']),
+      sent_at: ccSentAt,
+      delivered_at: ccSentAt,
+    }).returning('id');
+    ids.emails.push(fuzzyMsg.id);
+    await db('sendgrid_webhook_events').insert({
+      event_id: `ev-cc-m4-${now}`,
+      message_id: fuzzyProviderId,
+      email: 'alecn@corp-fuzzy.invalid',
+      event_type: 'delivered',
+      occurred_at: ccSentAt,
+    });
+
+    // 5. Grouped CC estimate (anchor + sibling published in the same handoff) closes a multi-service ask.
+    const grouped = await seedStaffCall(SID.replace(/e2$/, 'c5'), {
+      reason: 'quote_promised',
+      cardAges: [90],
+      categories: ['pest_control', 'lawn_care'],
+      onFile: { address_line1: '10106 Florida 64 East', address_line2: null, city: 'Bradenton', zip: '34212' },
+    });
+    const grpEmail = 'buyer-c5@corp-group.invalid';
+    await db('customers').where({ id: grouped.customerId }).update({ email: grpEmail });
+    const groupId = require('crypto').randomUUID();
+    const grpSentAt = new Date(now - 10 * 60000);
+    const pestRow = { service_interest: 'Pest Control', onetime_total: 400, address: '10106 SR 64 E, Bradenton, FL' };
+    const lawnRow = { service_interest: 'Lawn Care', onetime_total: 600, address: '10106 SR 64 E, Bradenton, FL' };
+    const pestScope = deliveredEstimateScope({ ...pestRow, estimate_data: {} });
+    const lawnScope = deliveredEstimateScope({ ...lawnRow, estimate_data: {} });
+    const grpCreatedAt = new Date(now - 20 * 60000);
+    const [grpAnchor] = await db('estimates').insert({
+      customer_id: null, estimate_group_id: groupId, status: 'sent', source: 'manual', ...pestRow, created_at: grpCreatedAt, sent_at: grpSentAt,
+      estimate_data: JSON.stringify({
+        sendSnapshot: { scope: pestScope, scopeHistory: [{ deliveredAt: grpSentAt.toISOString(), scope: pestScope }] },
+        deliveryState: { lastDeliveredAt: grpSentAt.toISOString() },
+      }),
+    }).returning('id');
+    const [grpSibling] = await db('estimates').insert({
+      customer_id: null, estimate_group_id: groupId, status: 'sent', source: 'manual', ...lawnRow, created_at: grpCreatedAt, sent_at: grpSentAt,
+      estimate_data: JSON.stringify({
+        sendSnapshot: { scope: lawnScope, scopeHistory: [{ deliveredAt: grpSentAt.toISOString(), scope: lawnScope }] },
+        deliveryState: { lastDeliveredAt: grpSentAt.toISOString() },
+      }),
+    }).returning('id');
+    ids.estimates.push(grpAnchor.id, grpSibling.id);
+    const grpProviderId = `sg-cc-c5-${now}`;
+    ids.webhookMessageIds.push(grpProviderId);
+    const [grpMsg] = await db('email_messages').insert({
+      template_key: 'estimate.delivery', estimate_id: grpAnchor.id, status: 'delivered', provider_message_id: grpProviderId,
+      recipient_email_snapshot: 'colleague-c5@corp-group.invalid', cc_email_snapshot: JSON.stringify([grpEmail]),
+      sent_at: grpSentAt, delivered_at: grpSentAt,
+    }).returning('id');
+    ids.emails.push(grpMsg.id);
+    await db('sendgrid_webhook_events').insert({
+      event_id: `ev-cc-c5-${now}`, message_id: grpProviderId, email: grpEmail, event_type: 'delivered', occurred_at: grpSentAt,
+    });
+
+    // 6. Unowned CC estimate to a mailbox shared via another customer's service_contact_email stays open.
+    const sharedContact = await seedStaffCall(SID.replace(/e2$/, 'c6'), {
+      reason: 'quote_promised',
+      cardAges: [90],
+      onFile: { address_line1: '10106 Florida 64 East', address_line2: null, city: 'Bradenton', zip: '34212' },
+    });
+    const sharedCcEmail = 'shared-cc-c6@corp-shared.invalid';
+    await db('customers').where({ id: sharedContact.customerId }).update({ email: sharedCcEmail });
+    const [otherHolder] = await db('customers').insert({
+      first_name: 'Other', last_name: 'Holder', phone: '+15555550199',
+      email: 'other-holder-c6@corp-shared.invalid', service_contact_email: `Contact <${sharedCcEmail}>`,
+      pipeline_stage: 'active_customer', created_at: new Date(now - 30 * 86400000),
+    }).returning('id');
+    ids.customers.push(otherHolder.id);
+    const sharedProviderId = `sg-cc-c6-${now}`;
+    ids.webhookMessageIds.push(sharedProviderId);
+    const [sharedMsg] = await db('email_messages').insert({
+      template_key: 'estimate.delivery', estimate_id: ccEst.id, status: 'delivered', provider_message_id: sharedProviderId,
+      recipient_email_snapshot: 'colleague-c6@corp-shared.invalid', cc_email_snapshot: JSON.stringify([sharedCcEmail]),
+      sent_at: ccSentAt, delivered_at: ccSentAt,
+    }).returning('id');
+    ids.emails.push(sharedMsg.id);
+    await db('sendgrid_webhook_events').insert({
+      event_id: `ev-cc-c6-${now}`, message_id: sharedProviderId, email: sharedCcEmail, event_type: 'delivered', occurred_at: ccSentAt,
+    });
+
+    await sweep.runTriageAutoResolve({ now: new Date() });
+
+    expect((await cardRow(mixed.calls[0].cardId)).resolution_rule).toBe('quote_sent_to_customer');
+    expect((await cardRow(mixed.calls[1].cardId)).status).toBe('open');
+    expect((await cardRow(claimed.calls[1].cardId)).status).toBe('open');
+    expect((await cardRow(ccCase.calls[0].cardId)).resolution_rule).toBe('quote_sent_to_customer');
+    expect((await cardRow(ccCase.calls[1].cardId)).resolution_rule).toBe('quote_sent_to_customer');
+    expect((await cardRow(ccCase.calls[2].cardId)).status).toBe('open');
+    expect((await cardRow(fuzzy.calls[0].cardId)).status).toBe('open');
+    expect((await cardRow(grouped.calls[0].cardId)).resolution_rule).toBe('quote_sent_to_customer');
+    expect((await cardRow(sharedContact.calls[0].cardId)).status).toBe('open');
   });
 
   test('not_confirmed closes on a hand-made booking that ANSWERS the card\'s ask — not another service or cadence, not two cards, not another call\'s or a cancelled booking', async () => {

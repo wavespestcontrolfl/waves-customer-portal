@@ -1,6 +1,8 @@
 'use strict';
 
 const addressparser = require('nodemailer/lib/addressparser');
+const { normalizeIrrigationEmailContacts } = require('../irrigation-email-contacts');
+const CUSTOMER_EMAIL_COLS = Object.freeze(['email', 'service_contact_email', 'service_contact2_email', 'service_contact3_email']);
 
 // Shared customer-linkage helper for a Gmail SENT row (a person's reply, not
 // an automated send — email-sync.js never classifies or links these at sync
@@ -54,6 +56,15 @@ function extractEmailAddresses(raw) {
     .map((a) => String(a || '').trim().toLowerCase())
     .filter((a) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a));
   return [...new Set(addresses)];
+}
+
+// All normalized mailbox addresses on a customers row (primary, service
+// contacts 1–3, and JSONB irrigation_email_contacts array).
+function customerContactEmails(row) {
+  if (!row || typeof row !== 'object') return [];
+  const scalar = CUSTOMER_EMAIL_COLS.flatMap((col) => extractEmailAddresses(row[col]));
+  const irrigation = normalizeIrrigationEmailContacts(row.irrigation_email_contacts);
+  return [...new Set([...scalar, ...irrigation])];
 }
 
 // Every recipient of a send: To, Cc AND Bcc, parsed the same way. A staff
@@ -140,4 +151,7 @@ async function emailCustomerLink(conn, row, { asOf } = {}) {
   return { customerId: null, namesNoCustomer: distinct.length === 0 };
 }
 
-module.exports = { personSentFilter, emailCustomerLink, extractEmailAddresses, capturedRecipients };
+module.exports = {
+  personSentFilter, emailCustomerLink, extractEmailAddresses, capturedRecipients,
+  CUSTOMER_EMAIL_COLS, customerContactEmails,
+};

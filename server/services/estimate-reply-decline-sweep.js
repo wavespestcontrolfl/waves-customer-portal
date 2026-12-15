@@ -170,7 +170,7 @@ async function deliverOwnerNotification(mode, hits, payload) {
     action: isShadow ? `${count} decline shadow match${count === 1 ? '' : 'es'}` : `${count} estimate${count === 1 ? '' : 's'} auto-closed`,
     why: isShadow ? 'Breakup email replies matched shadow decline rules.' : 'Breakup email replies closed open residential quotes.',
     severity: 'needs-you', who: 'person', link: payload.link, subject: { type: 'estimate', id: String(hits[0].id) }, doneWhen: 'estimate_reviewed',
-  }, { bell: true, detail: payload.text, metadata: { opsKey: DIGEST_KEY, ...payload.metadata } });
+  }, { bell: true, dedupeKey: `${DIGEST_KEY}:${mode}`, refreshOnDedupe: true, detail: payload.text, metadata: { opsKey: DIGEST_KEY, ...payload.metadata } });
   return Boolean(row?.id);
 }
 async function flushPendingDigests(conn, mode, newHits, now) {
