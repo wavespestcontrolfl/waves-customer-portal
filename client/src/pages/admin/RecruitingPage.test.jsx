@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import RecruitingPage, { inviteDelivered } from './RecruitingPage';
+import { buildPart2ConsentHtml } from '../../components/admin/recruiting/PrehireVettingSection';
 
 function apiResponse(body) {
   return { ok: true, json: vi.fn(async () => body) };
@@ -614,5 +615,58 @@ describe('inviteDelivered', () => {
     for (const outcome of ['sent', 'uncertain', 'handoff']) {
       expect(inviteDelivered({ comms_history: [{ stage: 'interview_invite', outcome }] })).toBe(true);
     }
+  });
+});
+
+describe('RecruitingPage — pre-hire verification checklist', () => {
+  it('renders public lookup links and saves pre-hire checks via PATCH', async () => {
+    let savedPatch = null;
+    const detail = detailFixture({
+      contact_snapshot: { name: 'Alex Sample', phone: '9415550199', email: 'alex@example.com', city: 'Sarasota' },
+      prehire_checks: {
+        part2_signed: { done: false, checked_at: null, initials: null, note: null },
+        fdle_reviewed: { done: false, checked_at: null, initials: null, note: null },
+        mvr_insurer_approved: { done: false, checked_at: null, initials: null, note: null },
+        references_called: { done: false, checked_at: null, initials: null, note: null },
+        interview_completed: { done: false, checked_at: null, initials: null, note: null },
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
+      const method = options.method || 'GET';
+      if (url.includes('/admin/careers?status=')) {
+        return Promise.resolve(apiResponse({
+          applications: [{ id: 'app-1', role: 'technician', status: 'new', contact_snapshot: detail.contact_snapshot, ai_score: 80, ai_recommendation: 'strong', created_at: '2026-11-30T12:00:00Z' }],
+          counts: { new: 1 },
+        }));
+      }
+      if (url.endsWith('/admin/careers/app-1/prehire-checks') && method === 'PATCH') {
+        savedPatch = JSON.parse(options.body);
+        return Promise.resolve(apiResponse({
+          application: { ...detail, prehire_checks: { ...detail.prehire_checks, fdle_reviewed: { done: true, checked_at: '2026-12-15T14:00:00Z', initials: null, note: null } } },
+        }));
+      }
+      if (url.endsWith('/admin/careers/app-1')) return Promise.resolve(apiResponse({ application: detail }));
+      return Promise.resolve(apiResponse({}));
+    }));
+
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Alex Sample'));
+    expect(await screen.findByText('Pre-hire verification (0/5)')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /FDACS Licenses/ })).toHaveAttribute('href', 'https://aeslicensing.fdacs.gov/');
+    expect(screen.getByRole('link', { name: /NSOPW Sex Offender/ })).toHaveAttribute('href', 'https://www.nsopw.gov/');
+
+    fireEvent.click(screen.getByLabelText('FDLE Florida criminal check reviewed ($25)'));
+    await waitFor(() => expect(savedPatch).toMatchObject({ key: 'fdle_reviewed', done: true }));
+    expect(await screen.findByText('Pre-hire verification (1/5)')).toBeInTheDocument();
+  });
+
+  it('buildPart2ConsentHtml escapes applicant names and includes F.S. 768.096(1)(c)-(d) + DPPA wording', () => {
+    const html = buildPart2ConsentHtml('<script>alert(1)</script> Jane & Bob', 'Dec 15, 2026');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt; Jane &amp; Bob');
+    expect(html).toContain('768.096(1)(c)');
+    expect(html).toContain('intentional tort');
+    expect(html).toContain('768.096(1)(d)');
+    expect(html).toContain('18 U.S.C.');
   });
 });
