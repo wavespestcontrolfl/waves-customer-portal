@@ -7,6 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const yaml = require('js-yaml');
 const { computeSchemaCacheKey, DEFAULT_PG_IMAGE } = require('../../scripts/ci-pg-schema-cache-key');
+const { verifyRuntimeManifests } = require('../../scripts/ci-pg-record-migration-deps');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -24,10 +25,12 @@ function makeMiniRepo() {
 }
 
 describe('ci-pg-schema-cache-key and runtime dependency manifest', () => {
-  test('real repo is cacheable and hashes knexfile, lockfile, migrations, and plumbing', () => {
-    const res = computeSchemaCacheKey({ repoRoot: REPO_ROOT });
+  test('real repo is cacheable and hashes knexfile, lockfile, migrations, date, and plumbing', () => {
+    const res = computeSchemaCacheKey({ repoRoot: REPO_ROOT, seedDate: '2026-12-15' });
     expect(res.cacheable).toBe(true);
-    expect(res.cacheKey).toMatch(/^pg-schema-v1-pgvector_pgvector_pg18-[0-9a-f]{24}$/);
+    expect(res.cacheKey).toMatch(/^pg-schema-v1-pgvector_pgvector_pg18-2026-12-15-[0-9a-f]{24}$/);
+    const nextDay = computeSchemaCacheKey({ repoRoot: REPO_ROOT, seedDate: '2026-12-16' });
+    expect(nextDay.cacheKey).not.toBe(res.cacheKey);
     expect(res.files).toContain('server/knexfile.js');
     expect(res.files).toContain('package.json');
     expect(res.files).toContain('package-lock.json');
@@ -187,8 +190,52 @@ describe('ci-pg-schema-cache-key and runtime dependency manifest', () => {
       const absent = fs.readFileSync(absentPath, 'utf8').trim().split('\n').filter(Boolean);
       expect(absent).toContain('server/models/migrations/package.json');
       expect(absent).toContain('server/models/package.json');
+      expect(verifyRuntimeManifests(tmpDir, REPO_ROOT)).toEqual({ ok: true, reason: 'ok' });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('verifyRuntimeManifests invalidates when a newly added file shadows a directory index resolution', () => {
+    const { dir, write } = makeMiniRepo();
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-deps-shadow-'));
+    try {
+      write('server/cfg/index.js', 'module.exports = { v: 1 };\n');
+      write('server/use-cfg.js', "module.exports = require('./cfg');\n");
+      const manifest = path.join(cacheDir, 'deps-sha256.txt');
+      const script = path.join(REPO_ROOT, 'scripts/ci-pg-record-migration-deps.js');
+      execFileSync(
+        process.execPath,
+        ['-r', script, '-e', "require('./server/use-cfg');"],
+        { cwd: dir, env: { ...process.env, PG_DEPS_MANIFEST: manifest, PG_DEPS_REPO_ROOT: dir }, stdio: 'pipe' },
+      );
+      const resolutions = JSON.parse(fs.readFileSync(path.join(cacheDir, 'resolutions.json'), 'utf8'));
+      expect(resolutions).toContainEqual(['server/use-cfg.js', './cfg', 'server/cfg/index.js']);
+
+      // Fresh process verify passes before shadowing file exists.
+      execFileSync(process.execPath, [script, '--verify', cacheDir], {
+        cwd: dir,
+        env: { ...process.env, PG_DEPS_REPO_ROOT: dir },
+        stdio: 'pipe',
+      });
+
+      // Adding server/cfg.js shadows server/cfg/index.js without editing any existing file.
+      write('server/cfg.js', 'module.exports = { v: 2 };\n');
+      let stderr = '';
+      try {
+        execFileSync(process.execPath, [script, '--verify', cacheDir], {
+          cwd: dir,
+          env: { ...process.env, PG_DEPS_REPO_ROOT: dir },
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch (err) {
+        stderr = String(err.stderr || '');
+      }
+      expect(stderr).toMatch(/resolution shifted/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(cacheDir, { recursive: true, force: true });
     }
   });
 

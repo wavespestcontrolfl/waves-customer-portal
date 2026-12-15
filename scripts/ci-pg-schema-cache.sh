@@ -49,7 +49,7 @@ migrate_ports_parallel() {
 
 migrate_primary_with_deps() {
   mkdir -p "$CACHE_DIR"
-  rm -f "$CACHE_DIR/deps-sha256.txt" "$CACHE_DIR/absent-files.txt"
+  rm -f "$CACHE_DIR/deps-sha256.txt" "$CACHE_DIR/absent-files.txt" "$CACHE_DIR/resolutions.json"
   DATABASE_URL="postgresql://waves:waves@localhost:${PRIMARY_PORT}/waves_test" \
     PG_DEPS_MANIFEST="$CACHE_DIR/deps-sha256.txt" \
     node -r ./scripts/ci-pg-record-migration-deps.js "$KNEX_BIN" migrate:latest --knexfile server/knexfile.js
@@ -77,7 +77,7 @@ dump_primary() {
   mkdir -p "$CACHE_DIR" || return 1
   rm -f "$CACHE_DIR/globals.sql" "$CACHE_DIR/waves_test.dump" "$CACHE_DIR/sha256.txt" \
         "$CACHE_DIR/globals.sql.tmp" "$CACHE_DIR/waves_test.dump.tmp" || return 1
-  if [ ! -s "$CACHE_DIR/deps-sha256.txt" ] || [ ! -f "$CACHE_DIR/absent-files.txt" ] || ! grep -q '  server/knexfile\.js$' "$CACHE_DIR/deps-sha256.txt"; then
+  if [ ! -s "$CACHE_DIR/deps-sha256.txt" ] || [ ! -f "$CACHE_DIR/absent-files.txt" ] || [ ! -s "$CACHE_DIR/resolutions.json" ] || ! grep -q '  server/knexfile\.js$' "$CACHE_DIR/deps-sha256.txt"; then
     echo "::warning::Runtime migration dependency manifest missing or incomplete; skipping cache dump."
     return 1
   fi
@@ -93,25 +93,20 @@ dump_primary() {
     rm -rf "$CACHE_DIR"; return 1
   fi
   [ -s "$CACHE_DIR/globals.sql" ] && [ -s "$CACHE_DIR/waves_test.dump" ] \
-    && (cd "$CACHE_DIR" && sha256sum globals.sql waves_test.dump deps-sha256.txt absent-files.txt > sha256.txt) \
+    && (cd "$CACHE_DIR" && sha256sum globals.sql waves_test.dump deps-sha256.txt absent-files.txt resolutions.json > sha256.txt) \
     || { rm -rf "$CACHE_DIR"; return 1; }
 }
 
 verify_cache_archive() {
   [ -s "$CACHE_DIR/globals.sql" ] && [ -s "$CACHE_DIR/waves_test.dump" ] \
     && [ -s "$CACHE_DIR/deps-sha256.txt" ] && [ -f "$CACHE_DIR/absent-files.txt" ] \
-    && [ -s "$CACHE_DIR/sha256.txt" ] \
+    && [ -s "$CACHE_DIR/resolutions.json" ] && [ -s "$CACHE_DIR/sha256.txt" ] \
     && grep -q '  server/knexfile\.js$' "$CACHE_DIR/deps-sha256.txt" \
     && (cd "$CACHE_DIR" && sha256sum -c --status sha256.txt)
 }
 
 verify_runtime_deps() {
-  sha256sum -c --status "$CACHE_DIR/deps-sha256.txt" || return 1
-  local absent_path
-  while IFS= read -r absent_path; do
-    [ -n "$absent_path" ] || continue
-    [ ! -e "$absent_path" ] || return 1
-  done < "$CACHE_DIR/absent-files.txt"
+  node scripts/ci-pg-record-migration-deps.js --verify "$CACHE_DIR"
 }
 
 restore_ports() {
@@ -157,7 +152,7 @@ fi
 migrate_primary_with_deps
 
 if dump_primary; then
-  DEPS_HASH=$(cat "$CACHE_DIR/deps-sha256.txt" "$CACHE_DIR/absent-files.txt" | sha256sum | cut -c1-16)
+  DEPS_HASH=$(cat "$CACHE_DIR/deps-sha256.txt" "$CACHE_DIR/absent-files.txt" "$CACHE_DIR/resolutions.json" | sha256sum | cut -c1-16)
   SAVE_KEY="${CACHE_BASE_KEY}-${DEPS_HASH}"
   SHOULD_SAVE="false"
   if [ "$CACHE_ALLOWED" = "true" ] && [ -n "$CACHE_BASE_KEY" ] && [ "$SAVE_KEY" != "$CACHE_MATCHED_KEY" ]; then

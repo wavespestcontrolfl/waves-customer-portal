@@ -48,11 +48,18 @@ function walkFiles(dirAbs, out = []) {
   return out;
 }
 
+function resolveOptions(options = {}) {
+  return {
+    repoRoot: options.repoRoot ?? path.resolve(__dirname, '..'),
+    pgImage: options.pgImage ?? process.env.PG_IMAGE ?? DEFAULT_PG_IMAGE,
+    nodeEnv: options.nodeEnv ?? process.env.NODE_ENV ?? 'test',
+    seedDate: options.seedDate ?? process.env.PG_CACHE_DATE ?? new Date().toISOString().slice(0, 10),
+    includePlumbing: options.includePlumbing ?? true,
+  };
+}
+
 function computeSchemaCacheKey(options = {}) {
-  const repoRoot = options.repoRoot ?? path.resolve(__dirname, '..');
-  const pgImage = options.pgImage ?? process.env.PG_IMAGE ?? DEFAULT_PG_IMAGE;
-  const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'test';
-  const includePlumbing = options.includePlumbing ?? true;
+  const { repoRoot, pgImage, nodeEnv, seedDate, includePlumbing } = resolveOptions(options);
 
   const knexfileAbs = path.join(repoRoot, 'server/knexfile.js');
   if (!fs.existsSync(knexfileAbs)) {
@@ -72,7 +79,7 @@ function computeSchemaCacheKey(options = {}) {
 
   const sortedFiles = [...files].sort();
   const hash = crypto.createHash('sha256');
-  hash.update(`format=${CACHE_FORMAT_VERSION}\0pgImage=${pgImage}\0nodeEnv=${nodeEnv}\0`);
+  hash.update(`format=${CACHE_FORMAT_VERSION}\0pgImage=${pgImage}\0nodeEnv=${nodeEnv}\0seedDate=${seedDate}\0`);
   for (const rel of sortedFiles) {
     const bytes = fs.readFileSync(path.join(repoRoot, rel));
     hash.update(`file=${rel}\0len=${bytes.length}\0`);
@@ -81,7 +88,7 @@ function computeSchemaCacheKey(options = {}) {
   }
 
   const pgTag = String(pgImage).replace(/[^a-zA-Z0-9._-]/g, '_');
-  const cacheKey = `pg-schema-${CACHE_FORMAT_VERSION}-${pgTag}-${hash.digest('hex').slice(0, 24)}`;
+  const cacheKey = `pg-schema-${CACHE_FORMAT_VERSION}-${pgTag}-${seedDate}-${hash.digest('hex').slice(0, 24)}`;
   return { cacheable: true, reason: 'ok', cacheKey, fileCount: sortedFiles.length, files: sortedFiles };
 }
 
