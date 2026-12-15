@@ -233,8 +233,9 @@ function TriageFlagPills({ flags, className }) {
   );
 }
 
-function UntouchedApplicationsBanner({ count, tab, onViewNew }) {
+function UntouchedApplicationsBanner({ count, tab, hasSearch, onViewNew }) {
   if (!(count > 0)) return null;
+  const canJump = tab !== "new" || hasSearch;
   return (
     <div
       className="mb-3 rounded border border-red-200 bg-red-50/40 px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
@@ -243,7 +244,7 @@ function UntouchedApplicationsBanner({ count, tab, onViewNew }) {
       <span className="text-14 font-medium text-alert-fg">
         {count} new {count === 1 ? "application" : "applications"} untouched over 3 days
       </span>
-      {tab !== "new" && (
+      {canJump && (
         <Button size="sm" variant="secondary" onClick={onViewNew}>
           View New
         </Button>
@@ -1643,7 +1644,7 @@ export default function RecruitingPage() {
         detailLoading={detailLoading}
       />
 
-      <UntouchedApplicationsBanner count={untouchedOver3d} tab={tab} onViewNew={() => handleTabChange("new")} />
+      <UntouchedApplicationsBanner count={untouchedOver3d} tab={tab} hasSearch={Boolean(searchQuery.trim())} onViewNew={() => { setSearchInput(""); setSearchQuery(""); handleTabChange("new"); }} />
 
       {error && (
         <ActionFeedback

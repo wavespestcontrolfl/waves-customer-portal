@@ -658,4 +658,56 @@ describe('RecruitingPage — triage flags and untouched banner', () => {
     fireEvent.click(screen.getByText('Alex Sample'));
     expect(await screen.findByText('Capped from 88')).toBeInTheDocument();
   });
+
+  it('clears active search when clicking View New from another tab or filtered New queue', async () => {
+    const fetchMock = vi.fn((url) => {
+      if (url.includes('/admin/careers?status=')) {
+        const hasQ = url.includes('q=nobody');
+        return Promise.resolve(apiResponse({
+          applications: hasQ ? [] : [{
+            id: 'app-1',
+            role: 'technician',
+            status: 'new',
+            contact_snapshot: { name: 'Alex Sample', phone: '9415550199', email: 'alex@example.com' },
+            ai_score: 88,
+            ai_recommendation: 'strong_fit',
+            triage_flags: [],
+            created_at: '2026-11-30T12:00:00Z',
+          }],
+          counts: { new: 2, reviewed: 1 },
+          untouched_over_3d: 2,
+        }));
+      }
+      return Promise.resolve(apiResponse({}));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    expect(await screen.findByText('2 new applications untouched over 3 days')).toBeInTheDocument();
+
+    // Switch to Reviewed and apply a search query that matches nothing.
+    fireEvent.click(screen.getByRole('tab', { name: /Reviewed/ }));
+    const searchBox = screen.getByLabelText('Search applicants');
+    fireEvent.change(searchBox, { target: { value: 'nobody' } });
+    fireEvent.submit(searchBox.closest('form'));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([u]) => u.includes('status=reviewed') && u.includes('q=nobody'))).toBe(true);
+    });
+
+    // Clicking View New returns to New AND clears the search filter so untouched apps appear.
+    fireEvent.click(screen.getByRole('button', { name: 'View New' }));
+    expect(await screen.findByText('Alex Sample')).toBeInTheDocument();
+    expect(searchBox).toHaveValue('');
+    const lastListUrl = [...fetchMock.mock.calls].reverse().find(([u]) => u.includes('/admin/careers?'))[0];
+    expect(lastListUrl).toContain('status=new');
+    expect(lastListUrl).not.toContain('q=');
+
+    // On the New tab itself, an active search still exposes View New so the banner stays reachable.
+    fireEvent.change(searchBox, { target: { value: 'nobody' } });
+    fireEvent.submit(searchBox.closest('form'));
+    expect(await screen.findByRole('button', { name: 'View New' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View New' }));
+    expect(await screen.findByText('Alex Sample')).toBeInTheDocument();
+    expect(searchBox).toHaveValue('');
+  });
 });
