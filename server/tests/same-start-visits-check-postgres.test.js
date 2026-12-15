@@ -222,7 +222,7 @@ postgres('same-start visits check on Postgres', () => {
     });
     expect((await _findSameStartVisits(TODAY)).filter((r) => String(r.customer_id) === cust)).toEqual([]);
 
-    // 2. Two different properties at the same slot (Robert Duncan scenario) -> MUST alert even if moved by admin.
+    // 2. Two different properties at the same slot -> MUST alert even if moved by admin.
     const twoProps = [
       await visit(cust, { scheduled_date: '2040-01-19', technician_id: tech, property_id: propA, service_type: 'Lawn Care Service' }),
       await visit(cust, { scheduled_date: '2040-01-19', technician_id: tech, property_id: propB, service_type: 'Pest Control Service' }),
