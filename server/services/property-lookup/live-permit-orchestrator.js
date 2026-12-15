@@ -22,7 +22,9 @@ const LIVE_PERMIT_NOT_FOUND_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const LIVE_PERMIT_RETRY_TTL_MS = 6 * 60 * 60 * 1000;
 const LIVE_PERMIT_TRANSIENT_OUTCOMES = new Set(['unavailable', 'timeout', 'incomplete']);
 const hasConditionedSqft = (facts) => Number(facts?.conditionedSqft) > 0;
+const hasLiveBuildingFacts = (facts) => hasConditionedSqft(facts) && facts?.source === 'accela_live';
 const hasPoolPermitEvidence = (permits) => Boolean(permits && (permits.poolPermit || permits.enclosurePermit));
+const isSyncedPoolPermit = (permit) => Boolean(permit && permit.status !== undefined && permit.source !== 'accela_live');
 
 function mergePoolPermitsInMemory(existing, incoming) {
   if (!hasPoolPermitEvidence(incoming)) return existing;
@@ -95,7 +97,7 @@ async function applyLivePermitLookupResult(record, liveResult, { priorPermitFact
   if (foundFacts) {
     record._permitBuildingFacts = foundFacts;
     record._permitLiveStatus = buildPermitLiveStatus('found', agency);
-  } else if (hasConditionedSqft(priorPermitFacts) && LIVE_PERMIT_TRANSIENT_OUTCOMES.has(outcome)) {
+  } else if (hasLiveBuildingFacts(priorPermitFacts) && LIVE_PERMIT_TRANSIENT_OUTCOMES.has(outcome)) {
     record._permitBuildingFacts = priorPermitFacts;
     record._permitLiveStatus = buildPermitLiveStatus(outcome, agency);
   } else if (outcome && outcome !== 'disabled' && outcome !== 'unsupported') {
@@ -127,18 +129,19 @@ function launchFreshLivePermitLookup(record, address, options, ctx) {
 async function finishFreshLivePermitLookup(record, run, { address }) {
   if (!record) return;
   const liveOut = run?.promise ? await run.promise : null;
-  const needPrior = (!liveOut && run?.budgetMs < 1500) || LIVE_PERMIT_TRANSIENT_OUTCOMES.has(liveOut?.outcome);
+  const needPrior = !liveOut || LIVE_PERMIT_TRANSIENT_OUTCOMES.has(liveOut?.outcome);
   const priorPermitFacts = needPrior && !record.squareFootage ? await readPriorPermitFacts(address) : null;
   if (liveOut) {
     await applyLivePermitLookupResult(record, liveOut, { priorPermitFacts, address, persist: false });
     return;
   }
-  if (hasConditionedSqft(priorPermitFacts) && !hasConditionedSqft(record._permitBuildingFacts)) {
+  if (hasLiveBuildingFacts(priorPermitFacts) && !hasConditionedSqft(record._permitBuildingFacts)) {
     record._permitBuildingFacts = priorPermitFacts;
   }
 }
 
 module.exports = {
+  isSyncedPoolPermit,
   capLivePermitBudget,
   backfillCachedLivePermit,
   launchFreshLivePermitLookup,

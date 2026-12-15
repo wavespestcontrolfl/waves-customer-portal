@@ -368,6 +368,14 @@ function precheckLiveLookup({ address, county, zip, streetMatcher, now }) {
   return { agencyCode, parts };
 }
 
+function normalizeDedupeStreet(address) {
+  return String(address || '')
+    .split(',')[0]
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 async function lookupLiveAccelaPermits({
   address, county = null, zip = null, streetMatcher,
   budgetMs = DEFAULT_BUDGET_MS, hopGapMs = DEFAULT_HOP_GAP_MS, fetchImpl = global.fetch, now = Date.now,
@@ -375,7 +383,7 @@ async function lookupLiveAccelaPermits({
   const check = precheckLiveLookup({ address, county, zip, streetMatcher, now });
   if (check.skip) return check.skip;
   const { agencyCode, parts } = check;
-  const dedupeKey = `${agencyCode}:${parts.houseNumber}:${parts.streetWord}:${parts.zip}`;
+  const dedupeKey = `${agencyCode}:${normalizeDedupeStreet(address)}:${parts.zip}`;
   if (inFlightLookups.has(dedupeKey)) return inFlightLookups.get(dedupeKey);
   const t0 = now();
   const cappedBudget = Math.min(DEFAULT_BUDGET_MS, Math.max(1500, Number(budgetMs) || DEFAULT_BUDGET_MS));

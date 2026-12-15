@@ -358,6 +358,31 @@ describe('accela-live-permit-lookup — routing, parsing, and safety guards', ()
     expect(a.outcome).toBe('not_found');
     expect(b.outcome).toBe('not_found');
     expect(fetchImpl).toHaveBeenCalledTimes(2); // 1 GET + 1 POST shared across both callers
+
+    // Distinct suffixes sharing house number + first street word + ZIP must NOT share an in-flight lookup
+    const loopGrid = makeGridHtml({
+      headers: ['Date', 'Record Number', 'Record Type', 'Address', 'Status'],
+      rows: [{ cells: ['06/08/2026', 'BRNEW-99-00101', 'Residential New', '410 PINECREST LOOP, VENICE FL 34293', 'Closed'], link: 'CapDetail.aspx?Module=Building&capID3=00AAA&agencyCode=NORTHPORT' }],
+    });
+    const loopDetail = makeDetailHtml([
+      ['What is the total square footage of the entire structure?:', '3200'],
+      ['What is the square footage under air conditioning?:', '2500'],
+      ['How many dwelling units are in the structure?:', '1'],
+    ]);
+    const splitFetch = jest.fn(async (url, opts) => {
+      await new Promise((r) => setTimeout(r, 15));
+      if (url === npHome && opts.method === 'GET') return mockResp({ url: npHome, text: HOME_FORM_HTML(true) });
+      if (url === npHome && opts.method === 'POST') return mockResp({ url: npHome, text: loopGrid });
+      return mockResp({ url, text: loopDetail });
+    });
+    const [loopRes, laneRes] = await Promise.all([
+      lookupLiveAccelaPermits({ address: '410 Pinecrest Loop, Venice, FL 34293', county: 'Sarasota', streetMatcher: permitStreetMatchesTyped, hopGapMs: 0, fetchImpl: splitFetch }),
+      lookupLiveAccelaPermits({ address: '410 Pinecrest Lane, Venice, FL 34293', county: 'Sarasota', streetMatcher: permitStreetMatchesTyped, hopGapMs: 0, fetchImpl: splitFetch }),
+    ]);
+    expect(loopRes.outcome).toBe('found');
+    expect(loopRes.facts.conditionedSqft).toBe(2500);
+    expect(laneRes.outcome).toBe('not_found');
+    expect(laneRes.facts).toBeNull();
   });
 });
 
@@ -465,7 +490,7 @@ describe('performPropertyLookup — live permit wiring, refresh carry-forward, a
     expect(res.enriched.enclosurePermit).toMatchObject({ permitNo: 'BRSE-99-00103' });
   });
 
-  test('carries forward prior live permit facts across a refresh when Accela is unavailable', async () => {
+  test('carries forward prior live permit facts across both Accela outage and non-opted-in refreshes', async () => {
     const priorFacts = {
       source: 'accela_live',
       agency: 'NORTHPORT',
@@ -490,6 +515,39 @@ describe('performPropertyLookup — live permit wiring, refresh carry-forward, a
     const res = await performPropertyLookup(ADDRESS, { refresh: true, livePermitLookup: true, _livePermitLookupFn: outageFn });
     expect(outageFn).toHaveBeenCalledTimes(1);
     expect(res.enriched.permitBuildingFacts).toMatchObject({ conditionedSqft: 4661, permitNo: 'BRNEW-99-00101' });
+
+    // Non-opted-in refresh (e.g. property_service_areas) skips Accela but still preserves prior live facts
+    const skippedRefresh = await performPropertyLookup(ADDRESS, { refresh: true });
+    expect(skippedRefresh.enriched.permitBuildingFacts).toMatchObject({ conditionedSqft: 4661, permitNo: 'BRNEW-99-00101' });
+  });
+
+  test('Manatee cache hit preserves accela_live pool permit when weekly synced table has no matching row', async () => {
+    const manateeAddr = '410 Pinecrest Loop, Parrish, FL 34219';
+    const livePool = { permitNo: 'BLD9908-0001', type: 'Pool-Spa', issuedAt: '2026-08-20', status: 'Permit Issued', source: 'accela_live' };
+    const cachedRow = {
+      normalized_address: manateeAddr.toUpperCase(),
+      lat: 27.58,
+      lng: -82.42,
+      property_record: {
+        ...trioRecord.current(),
+        county: 'Manatee',
+        zipCode: '34219',
+        _parcel: { parcelId: '900000801', paoParcelId: '9000008019', county: 'Manatee', dorUseCode: '00', landUseDescription: 'Vacant Residential Platted', lotSqft: 10578 },
+        _floodZone: { floodZone: 'X' },
+        _waterGis: { checked: true },
+        _poolPermits: { poolPermit: livePool, enclosurePermit: null },
+        _addressAudit: { county: 'Manatee', houseNumber: '410', streetExists: true, hasExactMatch: true, parcelCount: 1, nearestNumbers: [] },
+        _permitBuildingFacts: { source: 'accela_live', agency: 'MANATEE', agencyLabel: 'Manatee', permitNo: 'BLD9902-0001', conditionedSqft: 4282, stories: 2, issuedAt: '2026-02-24' },
+      },
+      ai_analysis: {},
+      verified_overrides: {},
+      expires_at: new Date(Date.now() + 86400_000).toISOString(),
+      data_saved_at: new Date().toISOString(),
+    };
+    mockDbHandler = (table) => (table === 'property_lookups' ? fakeTable(cachedRow) : fakeTable(null));
+
+    const hit = await performPropertyLookup(manateeAddr, { livePermitLookup: true });
+    expect(hit.enriched.poolPermit).toMatchObject({ permitNo: 'BLD9908-0001', source: 'accela_live' });
   });
 
   test('cache hit preserves accela_live facts and respects 6h transient cooldown without re-hitting Accela', async () => {

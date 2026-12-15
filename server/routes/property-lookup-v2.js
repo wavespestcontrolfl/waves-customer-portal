@@ -61,6 +61,7 @@ const {
   addressKey: cacheAddressKey,
 } = require('../services/property-lookup/lookup-cache');
 const {
+  isSyncedPoolPermit,
   capLivePermitBudget,
   backfillCachedLivePermit,
   launchFreshLivePermitLookup,
@@ -586,11 +587,10 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
           const looseKey = looseKeyFromFreeform(address);
           const parcelPin = cached.property_record._parcel.paoParcelId;
           const cachedPermits = cached.property_record._poolPermits;
-          // Sync-sourced permits carry a `status` key (GIS permits never
-          // do). Revalidate them on every hit — a permit cached while
-          // active and since Canceled must CLEAR, not ride the TTL — and
-          // fill empty markers. GIS-sourced evidence is never touched.
-          const syncSourced = Boolean(cachedPermits?.poolPermit && cachedPermits.poolPermit.status !== undefined);
+          // Sync-sourced permits carry a `status` key (GIS permits never do),
+          // while live Accela permits carry `source: 'accela_live'` and must
+          // survive when the weekly synced table lags behind.
+          const syncSourced = isSyncedPoolPermit(cachedPermits?.poolPermit);
           if (cachedPermits && (!cachedPermits.poolPermit || syncSourced)) {
             const synced = await findSyncedPoolPermit({ parcelPin, looseKey });
             cached.property_record._poolPermits = {
