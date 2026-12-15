@@ -442,7 +442,7 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
     jest.resetModules();
   });
 
-  test('shadow mode (gate off) stamps audit with digestPending, clears via in_app or notifyAdmin fallback, and retains pending on write failure', async () => {
+  test('shadow mode (gate off) stamps audit with digestPending, clears via in_app or raiseAdminAlert fallback, and retains pending on write failure', async () => {
     const deliverOpsDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'notif-1' }));
     const notifyAdmin = jest.fn(async () => ({ id: 'bell-fallback-1' }));
     jest.doMock('../services/ops-digest', () => ({ deliverOpsDigest }));
@@ -463,14 +463,14 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
     expect(deliverOpsDigest).toHaveBeenCalledTimes(1);
     expect(deliverOpsDigest.mock.calls[0][0].text).toContain('[SHADOW would close] EST-2026-7777');
 
-    // When in-app digest gate is off, direct notifyAdmin fallback delivers the bell and clears digestPending
+    // When in-app digest gate is off, raiseAdminAlert fallback validates via composeAdminAlert, delivers bell, and clears digestPending
     deliverOpsDigest.mockResolvedValueOnce({ ok: true, channel: 'email' });
     const fallbackRun = makeSweepDb();
     await sweepEstimateReplyDeclines({ conn: fallbackRun.conn, now, env: {} });
     expect(notifyAdmin).toHaveBeenCalledTimes(1);
     expect(fallbackRun.updates).toHaveLength(2);
 
-    // When deliverOpsDigest returns suppressed (id: null) and notifyAdmin also returns suppressed (no id), digestPending stays true
+    // When deliverOpsDigest returns suppressed (id: null) and raiseAdminAlert returns suppressed (no id), digestPending stays true
     deliverOpsDigest.mockResolvedValueOnce({ ok: true, channel: 'in_app', id: null });
     notifyAdmin.mockResolvedValueOnce({ suppressed: true });
     const retryRun = makeSweepDb();

@@ -160,17 +160,24 @@ function buildDigestPayload(mode, hits) {
   const lines = hits.map((h) => `• ${isShadow ? '[SHADOW would close]' : '[CLOSED]'} ${h.slug} — ${h.customerName} (${h.value}) — ${h.declineReason} · Review/reopen: /admin/estimates?estimateId=${h.id}`);
   return { key: DIGEST_KEY, subject: `${isShadow ? 'FYI' : 'ACT'}: ${headline}`, headline, summary, text: lines.join('\n'), link: single ? `/admin/estimates?estimateId=${single.id}` : '/admin/estimates', audience: 'owner', count, newCount: count, itemKeys: hits.map((h) => String(h.id)), supersedePrior: true, metadata: { mode, estimateIds: hits.map((h) => String(h.id)) }, sendEmail: async () => ({ skipped: true }) };
 }
-async function deliverOwnerNotification(payload) {
+async function deliverOwnerNotification(mode, hits, payload) {
   const res = await require('./ops-digest').deliverOpsDigest(payload);
   if (res?.ok && res?.channel === 'in_app' && res?.id) return true;
-  const row = await require('./notification-service').notifyAdmin('ops_digest', payload.headline, payload.summary, { bell: true, link: payload.link, detail: payload.text, metadata: { opsKey: DIGEST_KEY, ...payload.metadata } });
+  const isShadow = mode === 'shadow';
+  const count = hits.length;
+  const row = await require('./admin-alert-compose').raiseAdminAlert('ops_digest', {
+    area: 'Estimates',
+    action: isShadow ? `${count} decline shadow match${count === 1 ? '' : 'es'}` : `${count} estimate${count === 1 ? '' : 's'} auto-closed`,
+    why: isShadow ? 'Breakup email replies matched shadow decline rules.' : 'Breakup email replies closed open residential quotes.',
+    severity: 'needs-you', who: 'person', link: payload.link, subject: { type: 'estimate', id: String(hits[0].id) }, doneWhen: 'estimate_reviewed',
+  }, { bell: true, detail: payload.text, metadata: { opsKey: DIGEST_KEY, ...payload.metadata } });
   return Boolean(row?.id);
 }
 async function flushPendingDigests(conn, mode, newHits, now) {
   const hits = [...new Map([...(await loadPendingDigestHits(conn, mode).catch(() => [])), ...newHits].map((h) => [String(h.id), h])).values()];
   if (!hits.length) return;
   try {
-    if (await deliverOwnerNotification(buildDigestPayload(mode, hits))) {
+    if (await deliverOwnerNotification(mode, hits, buildDigestPayload(mode, hits))) {
       const field = mode === 'live' ? 'replyAutoClose' : 'replyAutoCloseShadow';
       const patch = JSON.stringify({ digestPending: false, digestSentAt: now.toISOString() });
       await conn('estimates').whereIn('id', hits.map((h) => h.id)).update({ estimate_data: conn.raw("jsonb_set(COALESCE(estimate_data, '{}'::jsonb), ARRAY[?], COALESCE(estimate_data->?, '{}'::jsonb) || ?::jsonb, true)", [field, field, patch]) });
