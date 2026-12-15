@@ -10,6 +10,7 @@ const RESOLVED_FAMILY_TARGET = Symbol('resolvedFamilyTarget');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isCustomerOpts = (opts) => opts?.customerFacing === true || opts?.noCustomerReads === true;
 const pendingServiceTypes = (opts) => (Array.isArray(opts?.serviceTypes) ? opts.serviceTypes.filter((t) => typeof t === 'string' && t.trim()) : []);
+const explicitAddons = (opts) => (Array.isArray(opts?.serviceAddons) ? opts.serviceAddons.filter(Boolean) : null);
 const storedTargetServices = (target) => (Array.isArray(target?.memberServices) && target.memberServices.length ? target.memberServices : (target?.service_type ? [target] : []));
 const singleServiceEntry = (opts) => {
   const single = opts?.serviceType || opts?.serviceKey || '';
@@ -157,7 +158,7 @@ function storedUnitAddonIds(opts, target) {
 }
 
 async function arrivalUnitItems(db, opts, target, prospective = false) {
-  const addons = Array.isArray(opts.serviceAddons) ? opts.serviceAddons.filter(Boolean) : null;
+  const addons = explicitAddons(opts);
   const stored = prospective ? [] : storedTargetServices(target);
   if (!stored.length) return [...requestedServiceEntries(opts), ...(addons || [])];
   if (pendingServiceTypes(opts).length) {
@@ -194,17 +195,18 @@ async function optsWithStoredAddons(db, opts, routes) {
   return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, items) };
 }
 
-async function optsWithCapacityFamily(db, opts, candidates, requestedServices = null) {
+async function optsWithCapacityFamily(db, opts, candidates = [], requestedServices = null) {
   if (!opts || isCustomerOpts(opts)) return opts;
-  await attachStopCatalogFamilies(db, (candidates || []).flatMap((c) => c?.context?.rows || []));
-  const firstCtx = Array.isArray(candidates) ? candidates[0]?.context : null;
+  const list = Array.isArray(candidates) ? candidates : [];
+  await attachStopCatalogFamilies(db, list.flatMap((c) => c?.context?.rows || []));
+  const firstCtx = list[0]?.context;
   if (firstCtx && !isProspectiveContext(firstCtx, opts) && storedTargetServices(firstCtx.target).length) {
     return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, await arrivalUnitItems(db, opts, firstCtx.target, false)) };
   }
-  const useReqEntries = pendingServiceTypes(opts).length || (opts.familyScopedToTech && !opts.familyAuthorizedServiceId);
-  const items = useReqEntries
-    ? [...requestedServiceEntries(opts), ...(Array.isArray(opts.serviceAddons) ? opts.serviceAddons.filter(Boolean) : [])]
-    : (Array.isArray(requestedServices) && requestedServices.length ? requestedServices : requestedServiceEntries(opts));
+  const trustReq = !pendingServiceTypes(opts).length && !(opts.familyScopedToTech && !opts.familyAuthorizedServiceId);
+  const items = trustReq && requestedServices?.length
+    ? requestedServices
+    : [...requestedServiceEntries(opts), ...(explicitAddons(opts) || [])];
   return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, items) };
 }
 
@@ -260,7 +262,7 @@ function requestedGapItems(opts, addons) {
 async function resolveStaffFamilyContext(db, opts, wantsPackedEnds, dayServiceRows = null) {
   if (wantsPackedEnds || isCustomerOpts(opts)) return { target: null, excludeIds: [] };
   if (Array.isArray(dayServiceRows) && dayServiceRows.length) await attachStopCatalogFamilies(db, dayServiceRows);
-  const addons = Array.isArray(opts?.serviceAddons) ? opts.serviceAddons.filter(Boolean) : null;
+  const addons = explicitAddons(opts);
   const pending = pendingServiceTypes(opts).length ? requestedServiceEntries(opts) : [];
   const stored = await resolveStoredGapFamily(db, opts, pending, addons);
   if (stored !== undefined) return stored;
