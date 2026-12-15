@@ -281,7 +281,10 @@ async function findOppositeBillingNotice(conn, email, amount, invoiceDate, dateF
   const rows = await conn('expenses as x')
     .join('emails as e', 'e.expense_id', 'x.id')
     .whereRaw('x.amount = round(?::numeric, 2)', [String(amount)])
-    .whereRaw('x.expense_date BETWEEN (?::date - 7) AND (?::date + 7)', [centerDate, centerDate])
+    .whereRaw(
+      "(x.expense_date BETWEEN (?::date - 7) AND (?::date + 7) OR (e.received_at IS NOT NULL AND DATE(e.received_at AT TIME ZONE 'America/New_York') BETWEEN (?::date - 7) AND (?::date + 7)))",
+      [centerDate, centerDate, centerDate, centerDate],
+    )
     .whereRaw('lower(e.from_address) = lower(?)', [String(email.from_address)])
     .whereNot('e.id', email.id)
     .orderByRaw('abs(x.expense_date - ?::date) asc, x.created_at asc', [centerDate])
@@ -303,7 +306,8 @@ function hasSettledAmountMismatch(parsedInvoice, bookedAmount) {
   if (due !== 0) return false;
   if (typeof paid !== 'number' || !Number.isFinite(paid) || paid < 0) return false;
   const expected = parsedInvoice.total != null ? parsedInvoice.total : bookedAmount;
-  return typeof expected === 'number' && Number.isFinite(expected) && expected > 0 && paid < expected;
+  return typeof expected === 'number' && Number.isFinite(expected) && expected > 0
+    && Math.round(paid * 100) !== Math.round(expected * 100);
 }
 
 async function findClosedPeriod(trx, invoiceDate) {
@@ -574,7 +578,7 @@ async function processVendorInvoice(email, classification) {
       // A confirmed-stale link (its expense is gone) is cleared with the marker,
       // guarded on the id read above so a link made meanwhile is not overwritten.
       const where = email.expense_id ? { id: email.id, expense_id: email.expense_id } : { id: email.id };
-      await db('emails').where(where).update({
+      await db('emails').where(where).whereRaw(REVIEW_HOLD_LIST_SQL).update({
         auto_action: 'invoice_detected:unauthenticated',
         ...(email.expense_id ? { expense_id: null } : {}),
         updated_at: new Date(),

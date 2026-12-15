@@ -72,7 +72,11 @@ jest.mock('../models/db', () => {
         }
         return null;
       },
-      update: async (row) => { mockWrites.push([table, 'update', row]); return 1; },
+      update: async (row) => {
+        if (table === 'emails') mockState.lastEmailUpdateRaws = filters.raws || [];
+        mockWrites.push([table, 'update', row]);
+        return 1;
+      },
       insert: (row) => { mockWrites.push([table, 'insert', row]); return { returning: async () => [{ id: 'exp-new' }] }; },
       then: (resolve) => resolve(
         table === 'email_attachments'
@@ -304,6 +308,23 @@ describe('settled receipt amount-mismatch review guard', () => {
     })]);
   });
 
+  test('holds settled receipts without a PDF total when amount_paid differs from classifier fallback in either direction (cent precision)', async () => {
+    expect(hasSettledAmountMismatch({ total: null, amount_paid: 100, amount_due: 0 }, 60)).toBe(true);
+    expect(hasSettledAmountMismatch({ total: null, amount_paid: 100, amount_due: 0 }, 100.004)).toBe(false);
+    expect(hasSettledAmountMismatch({ total: null, amount_paid: 100, amount_due: 0 }, 100.01)).toBe(true);
+
+    mockState.vendors = [{ domain: 'cloud-host.example', vendor_name: 'Cloud Host', expense_category: 'Software & Technology' }];
+    extraction({ invoice_number: 'CH-13', invoice_date: '2026-12-03', amount_paid: 100, amount_due: 0 });
+    await processVendorInvoice(
+      { id: 'e-paid-gt-cls', gmail_id: 'g-4e', from_address: 'billing@cloud-host.example', subject: 'Your receipt' },
+      { extracted: { payment_status: 'paid', invoice_amount: '$60.00' } },
+    );
+    expect(inserted()).toBeUndefined();
+    expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({
+      auto_action: 'invoice_detected:amount_mismatch',
+    })]);
+  });
+
   test('unpaid Net-30, partial-payment bills with open balance, and missing/malformed amount_due still book full total', async () => {
     expect(hasSettledAmountMismatch({ total: 271.89, amount_paid: 0, amount_due: 271.89 }, 271.89)).toBe(false);
     expect(hasSettledAmountMismatch({ total: 271.89, amount_paid: 0, amount_due: null }, 271.89)).toBe(false);
@@ -425,6 +446,46 @@ describe('opposite-kind billing notice review guard & exact resend priority', ()
     );
     expect(inserted()).toBeUndefined();
     expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({ auto_action: 'invoice_detected:possible_duplicate' })]);
+  });
+
+  test('opposite-notice query matches historical backfill expenses via linked email Eastern received_at date as well as expense_date', async () => {
+    mockState.vendors = [{ domain: 'mailer.example', vendor_name: 'Mailer', expense_category: 'Software & Technology' }];
+    mockState.billingPairRows = [
+      { expense_id: 'exp-backfill-pay', subject: 'Your payment to Mailer was successful (P-77)' },
+    ];
+    extraction({ invoice_number: 'INV-77', invoice_date: '2026-06-01', total: 19.95 });
+    await processVendorInvoice(
+      {
+        id: 'e-hist-inv',
+        gmail_id: 'g-h1',
+        from_address: 'noreply@mailer.example',
+        subject: 'You have a new invoice from Mailer (INV-77)',
+        received_at: '2026-06-02T14:00:00.000Z',
+      },
+      { extracted: {} },
+    );
+    expect(inserted()).toBeUndefined();
+    expect(mockState.lastPairQuery.raws.some(([sql]) => /received_at AT TIME ZONE 'America\/New_York'/.test(sql))).toBe(true);
+    expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({
+      auto_action: 'invoice_detected:possible_duplicate',
+    })]);
+  });
+
+  test('unauthenticated replay SQL guards against overwriting existing sticky review holds', async () => {
+    process.env.GATE_EMAIL_AUTH_STRICT = 'true';
+    try {
+      await processVendorInvoice(
+        { id: 'e-unauth-hold', gmail_id: 'g-uh', from_address: 'billing@cloud-host.example', subject: 'Invoice', authentication_results: null },
+        { extracted: { payment_status: 'paid', invoice_amount: '$42.94' } },
+      );
+      expect(inserted()).toBeUndefined();
+      expect(mockWrites).toContainEqual(['emails', 'update', expect.objectContaining({
+        auto_action: 'invoice_detected:unauthenticated',
+      })]);
+      expect(mockState.lastEmailUpdateRaws.some(([sql]) => /invoice_detected:amount_mismatch/.test(sql) && /NOT IN/.test(sql))).toBe(true);
+    } finally {
+      delete process.env.GATE_EMAIL_AUTH_STRICT;
+    }
   });
 
   test('two plain receipts of the same amount (e.g. two $200 AI plans) never run the opposite-notice check', async () => {
