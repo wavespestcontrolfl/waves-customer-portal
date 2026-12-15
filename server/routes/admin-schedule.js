@@ -8739,10 +8739,8 @@ router.get('/week', async (req, res, next) => {
 
     await attachOfficeToldFields(req, days.flatMap((day) => day.services));
     stripTechOwnerOnlyMoney(req, days.flatMap((day) => day.services));
-    if (isTechnicianRequest(req)) {
-      // Coworker absences are the office's view; the caller's own stays.
-      for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
-    }
+    // Coworker absences are the office's view; the caller's own stays.
+    if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
     await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
     res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
   } catch (err) { next(err); }
