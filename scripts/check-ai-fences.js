@@ -4,6 +4,7 @@
 const { execFileSync } = require('child_process');
 const { AI_FENCE_BASELINE_REL, DEFAULT_GOD_FILE_MIN_LINES, DEFAULT_GOD_FILE_NET_CAP, countLines, parseNumstatZ, evaluateGodFileGrowth, checkAiFenceBaselineGrowth } = require('./lib/ai-fences');
 const { DEAD_BELL_BASELINE_REL, checkDeadBellBaselineGrowth } = require('./lib/dead-bell-guards');
+const { PAID_SDK_BASELINE_REL, checkPaidSdkBaselineGrowth } = require('./lib/paid-sdk-guards');
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 const gitStrict = (cwd, args, env) => execFileSync('git', args, { cwd, ...GIT_OPTS, ...(env ? { env } : {}) });
@@ -31,6 +32,10 @@ function checkBaselineDiff(cwd, mergeBase, headRef, env) {
     ...checkOneShrinkBaseline(
       cwd, mergeBase, headRef, DEAD_BELL_BASELINE_REL, checkDeadBellBaselineGrowth,
       (r) => `deadBell[${r.file}.${r.kind}]: ${r.headVal} > ${r.baseVal} (${r.reason})`, env,
+    ),
+    ...checkOneShrinkBaseline(
+      cwd, mergeBase, headRef, PAID_SDK_BASELINE_REL, checkPaidSdkBaselineGrowth,
+      (r) => `paidSdk[${r.file}.${r.kind}]: ${r.headVal} > ${r.baseVal} (${r.reason})`, env,
     ),
   ];
 }

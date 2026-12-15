@@ -1,0 +1,208 @@
+{
+  "_note": "Shrink-only baseline for Rule 20 (no-unwrapped-paid-sdk). Remove or lower counts as legacy direct SDK/URL call sites migrate to server/services/llm/. Never raise counts.",
+  "files": {
+    "server/index.js": {
+      "raw-provider-url": 1
+    },
+    "server/routes/admin-intelligence-bar.js": {
+      "paid-sdk-import": 1
+    },
+    "server/routes/admin-inventory.js": {
+      "paid-sdk-import": 2
+    },
+    "server/services/address-validation/recovery.js": {
+      "raw-provider-url": 1
+    },
+    "server/services/agent-control/session-guard.js": {
+      "raw-provider-url": 2
+    },
+    "server/services/ai-assistant/assistant.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/alert-clear-agent.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/bi-agent.js": {
+      "raw-provider-url": 3
+    },
+    "server/services/call-recording-processor.js": {
+      "paid-sdk-import": 1,
+      "raw-provider-url": 4
+    },
+    "server/services/call-self-audit.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/collections/outbound-voice/collections-conversation.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/contact-quarantine-arbiter.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/content/agents/agent-dispatcher.js": {
+      "raw-provider-url": 3
+    },
+    "server/services/content/image-generator.js": {
+      "raw-provider-url": 4
+    },
+    "server/services/content/video-generator.js": {
+      "raw-provider-url": 3
+    },
+    "server/services/dictation-cleanup.js": {
+      "raw-provider-url": 1
+    },
+    "server/services/dictation-live.js": {
+      "raw-provider-url": 1
+    },
+    "server/services/email/invoice-processor.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/estimate-assistant.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/estimate-conversion-agent.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/eval/voice-relay-replay.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/intelligence-bar/comms-tools.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/intelligence-bar/email-tools.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/intelligence-bar/managed-agents-ops-tools.js": {
+      "raw-provider-url": 1
+    },
+    "server/services/intelligence-bar/procurement-tools.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/intelligence-bar/tax-tools.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/knowledge-base.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/knowledge-bridge.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/knowledge/wiki-compiler.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/lawn-assessment.js": {
+      "paid-sdk-import": 1,
+      "raw-provider-url": 1
+    },
+    "server/services/lawn-diagnostic-prompt.js": {
+      "paid-sdk-import": 1,
+      "raw-provider-url": 2
+    },
+    "server/services/lead-response-agent.js": {
+      "raw-provider-url": 3
+    },
+    "server/services/lead-triage.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/live-call-assist.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/live-call-early-summary.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/live-call-spoken-notes.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/live-call-upset-alert.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/model-discovery.js": {
+      "raw-provider-url": 6
+    },
+    "server/services/pest-identification.js": {
+      "raw-provider-url": 1
+    },
+    "server/services/procurement/siteone-deal-end-date.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/property-lookup/ai-property-lookup.js": {
+      "paid-sdk-import": 2,
+      "raw-provider-url": 2
+    },
+    "server/services/property-lookup/wdo-history-lookup.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/seo/backlink-outreach-drafter.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/seo/backlink-strategy-agent.js": {
+      "raw-provider-url": 3
+    },
+    "server/services/seo/browser-form-filler.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/seo/llm-mention-prober.js": {
+      "paid-sdk-import": 1,
+      "raw-provider-url": 2
+    },
+    "server/services/seo/prospect-scorer.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/seo/seo-diagnosis-tools.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/seo/signup-classifier.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/sms-gratitude-qualification.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/sms-pathology-ledger.js": {
+      "paid-sdk-import": 3
+    },
+    "server/services/sms-sealed-eval.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/sms-shadow-drafter.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/sms-shadow-judge.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/sms-translation.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/tax-advisor.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/token-health.js": {
+      "raw-provider-url": 3
+    },
+    "server/services/treatment-zone-suggest.js": {
+      "paid-sdk-import": 1,
+      "raw-provider-url": 1
+    },
+    "server/services/tree-shrub-assessment.js": {
+      "paid-sdk-import": 1,
+      "raw-provider-url": 1
+    },
+    "server/services/turf-height-ocr.js": {
+      "paid-sdk-import": 1,
+      "raw-provider-url": 1
+    },
+    "server/services/voice-agent/live-bridge.js": {
+      "raw-provider-url": 1
+    },
+    "server/services/voice-agent/realtime-v2-bridge.js": {
+      "raw-provider-url": 2
+    },
+    "server/services/voice-agent/relay-conversation.js": {
+      "paid-sdk-import": 1
+    },
+    "server/services/voice-agent/relay-openai-client.js": {
+      "raw-provider-url": 1
+    },
+    "server/services/voice-profile-distiller.js": {
+      "paid-sdk-import": 1
+    }
+  }
+}
