@@ -206,4 +206,51 @@ describe('buildEmailDraftFacts', () => {
     expect(order.indexOf('where', order.indexOf('whereBetween'))).toBeLessThan(order.indexOf('limit'));
   });
 
+  test('gated payment decline diagnosis stays dark by default and requires SPF/DKIM + payer match when enabled', async () => {
+    const prevGate = process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+    const makeBillingConn = (paymentRows) => jest.fn((table) => {
+      const builder = {};
+      for (const m of ['leftJoin', 'where', 'whereNot', 'whereNull', 'orWhere', 'whereIn', 'whereBetween', 'whereRaw', 'orderBy', 'limit', 'select', 'first']) {
+        builder[m] = jest.fn(() => builder);
+      }
+      builder.then = (resolve) => resolve(table === 'payments' ? paymentRows : (table.startsWith('scheduled_services') ? [VISIT] : []));
+      return builder;
+    });
+    const failedRow = [{
+      amount: '55.02',
+      payment_date: '2026-12-03',
+      metadata: {
+        stripe_decline: {
+          decline_code: 'invalid_account',
+          network_decline_code: '46',
+          wallet_type: 'apple_pay',
+          card_last4: '6412',
+          pm_created_at: '2026-08-05T15:00:00.000Z',
+        },
+      },
+    }];
+    try {
+      delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+      const offFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(offFacts).not.toContain('Apple Pay');
+
+      process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = 'true';
+      const unauthFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: false, senderMatchesPayer: true,
+      });
+      expect(unauthFacts).not.toContain('Apple Pay');
+
+      const authFacts = await buildEmailDraftFacts({
+        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: true, senderMatchesPayer: true,
+      });
+      expect(authFacts).toContain('Payment decline diagnosis (verified payer):');
+      expect(authFacts).toContain('Apple Pay');
+      expect(authFacts).toContain('6412');
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+      else process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = prevGate;
+    }
+  });
 });

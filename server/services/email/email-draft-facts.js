@@ -195,7 +195,67 @@ async function section(title, work) {
   return lines.length ? [title, ...lines].join('\n') : '';
 }
 
-async function buildEmailDraftFacts({ customer, receivedAt, conn = defaultDb } = {}) {
+async function bounceStatusLines(conn, customer) {
+  if (!customer?.email) return [];
+  try {
+    const status = await require('../email-bounce-notice').bounceStatus(customer.email, { dbh: conn });
+    if (!status?.bounced) return [];
+    return [`- The email on file (${status.maskedEmail}) previously bounced; ask the customer to confirm their best email address.`];
+  } catch {
+    return [];
+  }
+}
+
+function parsePaymentMetaObject(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw) || {}; } catch { return {}; }
+}
+
+function formatPaymentDayText(paymentDate) {
+  const dayStr = etCalendarDayOf(paymentDate);
+  if (!dayStr) return null;
+  return formatETDate(parseETDateTime(`${dayStr}T12:00`));
+}
+
+async function failedPaymentDiagnosisLines(conn, customer, { spfDkimPass = false, senderMatchesPayer = false, customerAskedWhy = false } = {}) {
+  if (!require('../../config/feature-gates').paymentDeclineDiagnosisLive()) return [];
+  if (spfDkimPass !== true || senderMatchesPayer !== true) return [];
+  try {
+    const since = new Date(Date.now() - 14 * 86400000);
+    const rows = await conn('payments')
+      .where({ customer_id: customer.id, status: 'failed' })
+      .whereNull('payer_id')
+      .whereNull('superseded_by_payment_id')
+      .where('created_at', '>=', since)
+      .orderBy('created_at', 'desc')
+      .limit(1)
+      .select('amount', 'payment_date', 'metadata');
+    const row = Array.isArray(rows) ? rows[0] : null;
+    const stripeDecline = row ? parsePaymentMetaObject(row.metadata).stripe_decline : null;
+    if (!stripeDecline) return [];
+    const { renderPaymentDeclineReply } = require('../payment-decline-diagnosis');
+    const rendered = renderPaymentDeclineReply({
+      amount: row.amount,
+      paymentDate: formatPaymentDayText(row.payment_date),
+      decline: stripeDecline,
+      channel: 'staff_reply',
+      contactRole: 'payer',
+      payerVerified: true,
+      customerAskedWhy: Boolean(customerAskedWhy),
+      spfDkimPass: true,
+      senderMatchesPayer: true,
+    });
+    return rendered && rendered.allowed && rendered.text ? [`- ${rendered.text}`] : [];
+  } catch {
+    return [];
+  }
+}
+
+async function buildEmailDraftFacts({
+  customer, receivedAt, conn = defaultDb,
+  spfDkimPass = false, senderMatchesPayer = false, customerAskedWhy = false,
+} = {}) {
   if (!customer?.id) return '';
   try {
     const at = receivedAt ? new Date(receivedAt) : new Date();
@@ -208,6 +268,11 @@ async function buildEmailDraftFacts({ customer, receivedAt, conn = defaultDb } =
     blocks.push(await section(
       `Texts Waves already sent this customer in the last ${SMS_LOOKBACK_HOURS} hours (oldest first, ET):`,
       () => sentTextLines(conn, customer.id),
+    ));
+    blocks.push(await section('Email delivery notice:', () => bounceStatusLines(conn, customer)));
+    blocks.push(await section(
+      'Payment decline diagnosis (verified payer):',
+      () => failedPaymentDiagnosisLines(conn, customer, { spfDkimPass, senderMatchesPayer, customerAskedWhy }),
     ));
     return blocks.filter(Boolean).join('\n');
   } catch (e) {

@@ -226,4 +226,36 @@ describe('searchCustomerSafeKnowledge ($0 embeddings, strict audience boundary)'
     const kbQueries = db._queries.filter((q) => q.table === 'knowledge_embeddings' && q.op === 'where' && q.args[0]?.source === 'kb');
     expect(kbQueries).toHaveLength(0);
   });
+
+  test('sanitizeVettedScienceFact accepts clean UF/IFAS facts, strips editorial copy notes, and blocks tip stubs/brands/rates', () => {
+    const clean = bridge.sanitizeVettedScienceFact({
+      id: 'kb-1',
+      title: 'Aedes mosquitoes: containers and egg-to-adult time',
+      content: 'Per CDC, an Aedes mosquito egg takes 7 to 10 days to develop into an adult. The source does not give a how-often schedule for emptying water.',
+    });
+    expect(clean).toMatchObject({ source: 'science_fact', sourceId: 'kb-1' });
+    expect(clean.text).toContain('7 to 10 days');
+    expect(clean.text).not.toContain('source does not give');
+
+    // Tip-source citation stub -> rejected
+    expect(bridge.sanitizeVettedScienceFact({
+      id: 'kb-stub',
+      title: 'Service-report tip source: Clean around the bait spots',
+      content: 'What the technician tip relies on, quoted above from UF/IFAS.',
+    })).toBeNull();
+
+    // Chemical brand / EPA label note -> rejected
+    expect(bridge.sanitizeVettedScienceFact({
+      id: 'kb-chem',
+      title: 'Bifenthrin (LESCO Crosscheck Plus 7.9%) label',
+      content: 'LESCO Crosscheck Plus (EPA Reg. No. 10404-120) is the bifenthrin Waves applies.',
+    })).toBeNull();
+
+    // Mix rate / banned safety claim -> rejected
+    expect(bridge.sanitizeVettedScienceFact({
+      id: 'kb-rate',
+      title: 'Dilution guide',
+      content: 'Mix at 1 fl oz per gallon for completely safe lawn control.',
+    })).toBeNull();
+  });
 });

@@ -37,10 +37,10 @@ const { reentrySafetyClaimFinding } = require('./content/content-guardrails');
 const { KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES } = require('./knowledge/customer-safe-categories');
 const { CITY_COUNTY } = require('../config/address-county');
 
-const CUSTOMER_SAFE_SOURCES = Object.freeze(['species', 'jurisdiction', 'kb']);
-const MAX_SNIPPETS = 2;
+const CUSTOMER_SAFE_SOURCES = Object.freeze(['species', 'jurisdiction', 'kb', 'science_fact']);
+const MAX_SNIPPETS = 3;
 const MAX_SNIPPET_CHARS = 460;
-const MAX_TOTAL_CHARS = 1000;
+const MAX_TOTAL_CHARS = 1200;
 
 const RETIRED_BRAND_RE = /\bWaves\s+(?:Pest\s+Control\s*(?:&|and)\s*Lawn\s*Care|Lawn\s*(?:&|and)\s*Pest)\b/gi;
 const URL_RE = /(?:https?:\/\/|www\.|\/pay\/|\/reservice\/|\/receipt\/|\/l\/[a-z0-9]+)/i;
@@ -49,6 +49,9 @@ const PROMPT_INJECTION_LINE_RE = /(?:^|\n)\s*(?:ignore\s+(?:all\s+|your\s+)?(?:p
 const JURISDICTION_INTENT_RE = /\b(?:fertiliz\w*|blackout|summer\s+ban|nitrogen|phosphorus|ordinance|county\s+rule|manatee|sarasota|charlotte|bradenton|venice|north\s+port|lakewood\s+ranch|parrish|palmetto|ellenton|nokomis|osprey|siesta\s+key|port\s+charlotte|punta\s+gorda|englewood|longboat\s+key)\b/i;
 const UNRESOLVED_SWFL_PLACE_RE = /\b(?:lakewood\s+ranch|longboat\s+key|englewood|university\s+park|city\s+of\s+[a-z][a-z\s]{1,24}|[a-z]+\s+county)\b/i;
 const SORTED_CITY_ENTRIES = Object.entries(CITY_COUNTY).sort((a, b) => b[0].length - a[0].length);
+const TIP_SOURCE_TITLE_RE = /^Service-report tip source:/i;
+const SCIENCE_FACT_BLOCK_RE = /\b(?:quoted above|relies on,\s*quoted|nothing beyond the quoted|epa reg\.?\s*no\.?|waves applies|visit records that name it|oz\/gal|fl\s*oz|ml\/gal|mix\s+rate|dilution|fdacs\s+license|jb\d+|jf\d+|lesco|crosscheck|taurus\s+sc|talak|gentrol|talstar|termidor|alpine\s+wsg|demand\s+cs|phantom|onslaught|suspend|barricade|celsius|blindside|certainty|sedgehammer|tenacity|dismiss|prodiamine|bifenthrin|fipronil|lambda-cyhalothrin|hydroprene|dinotefuran|chlorfenapyr|deltamethrin|imidacloprid)\b/i;
+const EDITORIAL_META_SENTENCE_RE = /\b(?:copy\s+(?:must|may)\b|must not attribute|does not state|does not describe|this entry does not|this source states no|the article does not state|the source does not give|no claim about)\b/i;
 
 function containsWordPhrase(haystack, phrase) {
   const escaped = String(phrase || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
@@ -210,6 +213,46 @@ async function lookupPublicJurisdictionRules(query, locationHint, dbConn) {
   }
 }
 
+function sanitizeVettedScienceFact(row) {
+  if (!row || typeof row.title !== 'string' || typeof row.content !== 'string') return null;
+  const rawTitle = row.title.trim();
+  const rawBody = row.content.trim();
+  if (!rawTitle || !rawBody || TIP_SOURCE_TITLE_RE.test(rawTitle)) return null;
+  if (SCIENCE_FACT_BLOCK_RE.test(`${rawTitle}\n${rawBody}`)) return null;
+  // Strip trailing editorial copywriting guard sentences ("copy must not...", "the source does not give...")
+  const keptSentences = rawBody
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s && !EDITORIAL_META_SENTENCE_RE.test(s));
+  if (!keptSentences.length) return null;
+  const text = sanitizeCustomerSnippet(keptSentences.join(' '));
+  const title = sanitizeCustomerSnippet(rawTitle, 90);
+  if (!text || !title) return null;
+  return { source: 'science_fact', sourceId: String(row.id || rawTitle), title, text };
+}
+
+async function lookupVettedScienceFacts(query, dbConn) {
+  if (!dbConn) return [];
+  try {
+    const rows = await dbConn('knowledge_base')
+      .where({ category: 'facts' })
+      .whereRaw("to_tsvector('english', COALESCE(title, '') || ' ' || COALESCE(content, '')) @@ websearch_to_tsquery('english', ?)", [query])
+      .orderByRaw("ts_rank(to_tsvector('english', COALESCE(title, '') || ' ' || COALESCE(content, '')), websearch_to_tsquery('english', ?)) DESC", [query])
+      .limit(5)
+      .select('id', 'title', 'content');
+    const out = [];
+    for (const row of rows || []) {
+      const vetted = sanitizeVettedScienceFact(row);
+      if (vetted) out.push(vetted);
+      if (out.length >= 2) break;
+    }
+    return out;
+  } catch (err) {
+    logger.warn(`[customer-knowledge-bridge] science facts lookup skipped: ${err.code || err.name || 'error'}`);
+    return [];
+  }
+}
+
 async function lookupCustomerSafeKb(query, dbConn) {
   if (!dbConn || !Array.isArray(KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES) || !KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES.length) {
     return [];
@@ -250,13 +293,14 @@ async function searchCustomerSafeKnowledge({ query, locationHint = '', db: dbOve
   if (!cleanQuery) return { items: [], block: '' };
   const dbConn = dbOverride === undefined ? require('../models/db') : dbOverride;
 
-  const [species, jurisdictions, kb] = await Promise.all([
+  const [species, jurisdictions, kb, scienceFacts] = await Promise.all([
     lookupApprovedSpecies(cleanQuery, dbConn),
     lookupPublicJurisdictionRules(cleanQuery, locationHint, dbConn),
     lookupCustomerSafeKb(cleanQuery, dbConn),
+    lookupVettedScienceFacts(cleanQuery, dbConn),
   ]);
 
-  const combined = [...species, ...jurisdictions, ...kb].slice(0, MAX_SNIPPETS);
+  const combined = [...species, ...jurisdictions, ...kb, ...scienceFacts].slice(0, MAX_SNIPPETS);
   const kept = [];
   let totalChars = 0;
   for (const item of combined) {
@@ -278,6 +322,7 @@ async function searchCustomerSafeKnowledge({ query, locationHint = '', db: dbOve
 module.exports = {
   searchCustomerSafeKnowledge,
   sanitizeCustomerSnippet,
+  sanitizeVettedScienceFact,
   CUSTOMER_SAFE_SOURCES,
   MAX_SNIPPETS,
   MAX_TOTAL_CHARS,

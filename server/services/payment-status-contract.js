@@ -75,12 +75,22 @@ const INVOICE = '[A-Za-z0-9][A-Za-z0-9-]{0,29}';
 // a service name inside an estimate or prepaid-plan sentence (no period or comma, so the sentence cannot split or pose as another one)
 const PLAN_LABEL = "[A-Za-z][A-Za-z0-9 &'()/+-]{1,58}";
 const FOR_PLAN_LABEL = `(?: for ${PLAN_LABEL})?`;
+const DECLINE_DIAGNOSIS_TAILS = [
+  'Your bank declined it\\. Banks do not tell us why\\.',
+  'The card (?:ending in \\d{4}|on file) was saved through (?:Apple|Google) Pay(?: in [A-Z][a-z]+ \\d{4})?; wallet cards stop working when a phone or card is replaced\\. Re-entering your card on your pay link fixes it\\.',
+  'The card (?:ending in \\d{4}|on file) is expired\\. Updating it on your pay link will take care of it\\.',
+  "The security code on the card didn't match\\. Re-entering it on your pay link should go through\\.",
+  "The card number didn't match\\. Re-entering it on your pay link should go through\\.",
+  "The billing ZIP code didn't match what your bank has on file\\. Re-entering your card with the matching ZIP should go through\\.",
+  'Your bank asked for extra card verification before approving it\\. Completing it through your pay link will let it go through\\.',
+].join('|');
 const SHAPES = Object.freeze({
   payment_received: new RegExp(`^We received your ${AMT}${TENDER} payment on ${DAY}\\.$`),
   payment_partly_refunded: new RegExp(`^We received your ${AMT}${TENDER} payment on ${DAY}, and ${AMT} of it was refunded\\.$`),
   payment_refunded: new RegExp(`^Your ${AMT}${TENDER} payment on ${DAY} was refunded in full\\.$`),
   payment_processing: new RegExp(`^Your ${AMT}${TENDER} payment from ${DAY} is still processing\\.$`),
   payment_failed: new RegExp(`^A ${AMT}${TENDER} payment attempt on ${DAY} did not go through\\.$`),
+  payment_failed_diagnosed: new RegExp(`^A ${AMT}${TENDER} payment attempt on ${DAY} did not go through\\. (?:${DECLINE_DIAGNOSIS_TAILS})$`),
   invoice_paid: new RegExp(`^Invoice ${INVOICE} for ${AMT} is paid\\.$`),
   invoice_refunded: new RegExp(`^Invoice ${INVOICE} for ${AMT} was refunded\\.$`),
   invoice_due: new RegExp(`^Invoice ${INVOICE} has ${AMT} due(?: by ${DAY})?\\.$`),
@@ -187,7 +197,15 @@ function inFlightPaymentSentence(f) {
 function failedPaymentSentence(f) {
   const { p, total, date, tender } = f;
   if (p?.superseded_by_payment_id != null) return null; // a retry collected it
-  return { kind: 'payment_failed', text: `A ${money(total)}${tender ? ` ${tender}` : ''} payment attempt on ${dateText(date)} did not go through.` };
+  const baseText = `A ${money(total)}${tender ? ` ${tender}` : ''} payment attempt on ${dateText(date)} did not go through.`;
+  if (!require('../config/feature-gates').paymentDeclineDiagnosisLive()) {
+    return { kind: 'payment_failed', text: baseText };
+  }
+  const meta = paymentMetadata(p);
+  if (!meta.stripe_decline) return { kind: 'payment_failed', text: baseText };
+  const { classifyStripeDecline } = require('./payment-decline-diagnosis');
+  const diag = classifyStripeDecline(meta.stripe_decline, { channel: 'auto_notice', payerVerified: true, customerAskedWhy: false });
+  return { kind: 'payment_failed_diagnosed', text: `${baseText} ${diag.customerCopy}` };
 }
 // disputed, requires_action, canceled, void, unknown, ...: no entry here - a person answers
 const PAYMENT_STATUS_RENDERERS = new Map([

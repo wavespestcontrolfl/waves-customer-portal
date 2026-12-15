@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_PAYMENT_DECLINE_DIAGNOSIS=true (owner 2026-12-15 "ok go" / "do your picks", $0/mo deterministic templates, dark by default [modes: off | shadow | true]: enables Three-Class Stripe decline diagnosis in payment-status-contract.js and email-draft-facts.js using persisted payments.metadata.stripe_decline — Class A states exact safe causes [wallet Apple/Google Pay closed token with physical last4 only, expired card, CVC/number/ZIP mismatch, 3DS verification], Class B and Class C [fraud/stolen/radar/stop-payment] both render identical generic bank-decline copy while Class C raises an admin alert, and insufficient_funds stays generic in automated/unverified contexts and reveals only in staff-approved replies when the verified Bill-To payer asks why. Read at call time via paymentDeclineDiagnosisMode() / paymentDeclineDiagnosisLive(). Off = legacy generic payment-failed wording byte-identically. Kill = unset.)
  *   GATE_COLD_TEXT_AUTO_REPLY=true (owner 2026-12-14 "do auto text", ~$0.06/mo Twilio SMS, dark by default: sends one immediate 1-segment GSM-7 auto-reply asking for name and street address [plus wavespestcontrol.com/quote only when the texter asked for a quote/price] to verified clean unknown US/NANP non-toll-free service inquiries on non-spoke Waves lines [all 16 spoke domains, lawn spokes, AI chat, tech, and internal lines excluded; daily cap 5/ET day; thread stays unread/needs-reply with bell intact]. Read at call time via coldTextAutoReplyLive(), strict 'true'. Off = no-op [$0 spend]. Owner-flip only. Kill = unset.)
  *   GATE_SMS_HOUSEHOLD_AUTO_LINK=true (owner 2026-12-14 "ok do your picks,m i want auto for all thiugh", $0/mo, dark by default [modes: off | shadow | true]: enables deterministic non-LLM 2-factor household SMS contact auto-linking when an unknown inbound SMS matches exactly 1 active customer by exact unique street address [sameHouseNumberStreet] AND account-holder name agreement with zero unit/ZIP/directional conflicts; shadow logs activity_log only, true stores the unconfirmed link ONLY in server-owned service_preferences.auto_linked_sms_contacts [for admin inbox/bell attribution only — never touches service_contact*_phone, service_contacts_consent_at, conversations.customer_id, voice screening, portal preferences, login, emails, or visit-tech relay until staff confirm]. Read at call time via smsHouseholdAutoLinkMode(). Kill = unset.)
  *   GATE_ESTIMATE_REPLY_AUTO_CLOSE=true (owner 2026-12-14 "BUILD SHAWDOWN", $0/mo, dark by default: enables auto-closing residential estimates in the 6 AM sweep when a strict-authenticated customer email reply to the final close-out email [estimate.engage_expiring] is <=40 words, carries an unambiguous close-out or competitor-chosen decline with zero veto/question/conditional/template-leak tokens, and passes single-open-quote, zero-deposit, non-commercial, non-recurring, non-shared-email, zero-future-visit, and zero-newer-SMS guards; marks linked lead lost when no other active quote exists, sends zero customer messages, and logs every close to the owner ops digest. Read at call time via estimateReplyAutoCloseLive(), strict 'true'. Off = shadow mode only [stamps replyAutoCloseShadow audit + logs "would close" digest entries, mutates zero quote/lead statuses]. Kill = unset.)
@@ -9557,3 +9558,24 @@ function smsHouseholdAutoLinkShadow(env = process.env) {
 module.exports.smsHouseholdAutoLinkMode = smsHouseholdAutoLinkMode;
 module.exports.smsHouseholdAutoLinkLive = smsHouseholdAutoLinkLive;
 module.exports.smsHouseholdAutoLinkShadow = smsHouseholdAutoLinkShadow;
+
+// GATE_PAYMENT_DECLINE_DIAGNOSIS read at CALL time (owner 2026-12-15 "ok go" / "do your picks", DARK by default).
+// Values: 'shadow' (compute 3-class payment decline diagnosis without emitting customer copy),
+// 'true' (enable deterministic Class A/B decline diagnosis copy in payment-status-contract and
+// SPF/DKIM-verified email draft facts; Class C stays byte-identical to Class B + admin bell;
+// insufficient_funds stays staff-reply-only), or unset/'false' (off = byte-identical legacy). $0/mo. Kill = unset.
+function paymentDeclineDiagnosisMode(env = process.env) {
+  const raw = String(env.GATE_PAYMENT_DECLINE_DIAGNOSIS || '').trim().toLowerCase();
+  if (raw === 'true' || raw === 'shadow') return raw;
+  return 'off';
+}
+function paymentDeclineDiagnosisEnabled(env = process.env) {
+  return paymentDeclineDiagnosisMode(env) !== 'off';
+}
+function paymentDeclineDiagnosisLive(env = process.env) {
+  return paymentDeclineDiagnosisMode(env) === 'true';
+}
+// GATE_PAYMENT_DECLINE_DIAGNOSIS readers, on their own lines so gate PRs never conflict.
+module.exports.paymentDeclineDiagnosisMode = paymentDeclineDiagnosisMode;
+module.exports.paymentDeclineDiagnosisEnabled = paymentDeclineDiagnosisEnabled;
+module.exports.paymentDeclineDiagnosisLive = paymentDeclineDiagnosisLive;
