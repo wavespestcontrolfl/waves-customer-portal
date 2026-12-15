@@ -2064,9 +2064,12 @@ export function TimecardSignoffCard({ techName }) {
 // lives on the admin appointment detail sheet.
 const RAIN_REASONS = [
   { code: 'weather_rain', label: 'Rain' },
-  { code: 'weather_lightning', label: 'Lightning' },
-  { code: 'weather_wind', label: 'Wind' },
-  { code: 'weather_heat', label: 'Heat' },
+  { code: 'weather_lightning', label: 'Thunderstorms & lightning' },
+  { code: 'weather_flood', label: 'Flooding / flood watch' },
+  { code: 'weather_tropical', label: 'Tropical storm' },
+  { code: 'weather_hurricane', label: 'Hurricane' },
+  { code: 'weather_wind', label: 'High winds' },
+  { code: 'weather_heat', label: 'Extreme heat' },
 ];
 const EXTRA_REASONS = [
   { code: 'running_late', label: 'Running late' },

@@ -55,7 +55,9 @@ const BATCH_STOP_KEY_PREFIX = 'schedule.rain_batch.stop:';
 const DEFERRED_ENTRY_POINT = 'rain_out_batch_deferred';
 const DEFAULT_CLAIM_LEASE_MS = 2 * 60 * 1000;
 
-const WEATHER_REASONS = new Set(['weather_rain', 'weather_wind', 'weather_lightning', 'weather_heat']);
+const WEATHER_REASONS = new Set([
+  'weather_rain', 'weather_lightning', 'weather_flood', 'weather_tropical', 'weather_hurricane', 'weather_wind', 'weather_heat',
+]);
 const BATCH_TEXT_START_MIN = 7 * 60 + 30; // 07:30 ET
 const BATCH_TEXT_END_MIN = 20 * 60; // 20:00 ET
 const MORNING_BLOCK = Object.freeze({ startMin: 8 * 60, endMin: 13 * 60, key: 'morning' });

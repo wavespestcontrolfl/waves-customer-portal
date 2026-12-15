@@ -34,46 +34,53 @@ const { etParts, etDateString, deriveWindowEnd, dateOnlyString, addETDays } = re
 const { DAY_START_HOUR, DAY_END_HOUR } = require('./scheduling/find-time');
 const { arrivalWindowRange, formatSmsTimeRange, ARRIVAL_WINDOW_MINUTES } = require('../utils/sms-time-format');
 
+const QUICK_MOVE_ALERT_CATEGORIES = new Set(['flood_watch', 'heat_advisory', 'wind_advisory']);
+
 const WEATHER_PHRASES = {
-  weather_rain: 'heavy rain',
+  weather_rain: 'rain',
+  weather_lightning: 'thunderstorms and lightning',
+  weather_flood: 'flood risk',
+  weather_tropical: 'the tropical storm',
+  weather_hurricane: 'the hurricane',
   weather_wind: 'high winds',
-  weather_lightning: 'lightning',
   weather_heat: 'extreme heat',
 };
 
 // Non-weather "Quick Move" reasons: the same move-first flow and SMS
-// machinery, but the lead states the real operational cause and the copy
+// machinery, but the reason states the real operational cause and the copy
 // makes no weather claims (no forecast fetch, no forecast link, no
-// better-day/efficacy clauses — those already gate on rain/lightning).
+// better-day/efficacy clauses).
 // customer_noshow here is the SOFT path — visit rebooked + texted; the
 // terminal no_show status flip (card-hold fee, invoice void, missed-you
 // notice) stays on the appointment detail sheet. The rebooker's
 // reschedule_log row (reason_code customer_noshow, customer_id) feeds the
 // 2-in-90-days missed-appointment outreach counter automatically
 // (workflows/missed-appointment.js counts rows by that reason code).
-// All four are dark until the owner flips GATE_QUICKMOVE_EXTRA_REASONS:
+// All five are dark until the owner flips GATE_QUICKMOVE_EXTRA_REASONS:
 // the chips are hidden in both sheets (options payload flag) and commit()
 // rejects the codes, so the kill switch is a plain unset.
 const EXTRA_REASON_LEADS = {
-  running_late: "we're running behind schedule today",
-  equipment_issue: 'we had equipment trouble today',
-  tech_emergency: 'an emergency came up on our end',
+  running_late: "we're running behind today",
+  equipment_issue: 'we had an equipment issue today',
+  tech_emergency: 'your technician is unavailable today',
   customer_noshow: 'we missed you today',
-  gate_locked: "we couldn't get through your gate today",
+  gate_locked: "we couldn't access your gate today",
+};
+const EXTRA_REASON_CLAUSES = {
+  running_late: " because we're running behind today",
+  equipment_issue: ' due to an equipment issue',
+  tech_emergency: ' because your technician is unavailable today',
+  customer_noshow: ' because we missed you today',
+  gate_locked: " because we couldn't access your gate today",
 };
 // gate_locked reuses the reason_code vocabulary the reschedule_log schema
 // and the admin Schedule page's manual-reschedule dropdown already carry —
 // one code for "couldn't get in", whichever surface moved the visit.
 // Like customer_noshow it is about THIS property only (route scope would
 // text "your gate" to strangers), so commit() rejects route scope.
-// The moved-SMS closes with this fix-it nudge ahead of the reschedule
-// link on EVERY rung (v3 link_clause, v2 alt_clause): the portal's My
-// Property section stores gate/access codes (property.js prefs), so the
-// customer can solve next time's visit themselves. GSM-7 only, portal
-// link scheme-stripped per house SMS style, and SHORT on purpose — a
-// representative v3 render must stay inside the template's 2-segment
-// design budget (regression-tested against the real template body).
-const GATE_ACCESS_CLAUSE = ' Add gate access for next time: portal.wavespestcontrol.com.';
+// Owner 2026-12-14 & 2026-12-15: guide customers to the Waves app instead of
+// packing a second URL into the SMS (1 URL total, GSM-7 only).
+const GATE_ACCESS_CLAUSE = ' Add your gate code in the Waves app.';
 function extraReasonsEnabled() {
   return process.env.GATE_QUICKMOVE_EXTRA_REASONS === 'true';
 }
@@ -81,23 +88,14 @@ function isExtraReason(reasonCode) {
   return Object.prototype.hasOwnProperty.call(EXTRA_REASON_LEADS, reasonCode);
 }
 
-// Custom reason (owner ask 2026-08-11, from a move no preset covered —
-// the property limited vendor entry after 6 PM): for a cause outside the
-// preset list, the dispatcher's own words open the SMS and the
-// templated move line + reschedule link close it. Single-stop only (the
-// message is inherently stop-specific, like the note), and the assembled
-// SMS is hard-capped at 2 segments — commit() renders the exact body
-// pre-move and rejects a third segment. Dark until the owner flips
-// GATE_QUICKMOVE_CUSTOM_REASON: the sheet hides the option (options payload
-// flag) and commit() rejects the code, so the kill switch is a plain unset.
+// Custom reason (owner ask 2026-08-11, updated 2026-12-15): for a cause outside
+// the preset list, the dispatcher's own words open the SMS and the templated
+// move line + reschedule link close it. Single-stop only, hard-capped at 2
+// segments. Leaving the box blank sends the plain move text with no opener.
 const CUSTOM_REASON = 'custom';
-const CUSTOM_TEMPLATE_KEY = 'rain_out_moved_custom_v1';
-// Owner ruling 2026-08-24: the typed front is OPTIONAL — the template row
-// already carries a complete notice (greeting + move line + reschedule
-// link), so a blank box sends this neutral opener instead of blocking the
-// move. GSM-7 only (a non-GSM char would flip the encoding and shrink the
-// 2-segment budget the cap is tuned for).
-const CUSTOM_DEFAULT_MESSAGE = 'quick update on your upcoming appointment.';
+const MOVED_TEMPLATE_KEY = 'rain_out_moved_v4';
+const DAY_MOVED_TEMPLATE_KEY = 'rain_out_moved_day_v2';
+const CUSTOM_TEMPLATE_KEY = 'rain_out_moved_custom_v2';
 function customReasonEnabled() {
   return process.env.GATE_QUICKMOVE_CUSTOM_REASON === 'true';
 }
@@ -107,42 +105,52 @@ function isValidReason(reasonCode) {
     || (reasonCode === CUSTOM_REASON && customReasonEnabled());
 }
 
-// Same wording as v3's non-weather link clause — a custom move makes no
-// weather claims, so no "forecast" in the link text.
+// Catalog service label for Quick Move texts (owner 2026-11-01 & 2026-12-15):
+// exact stored catalog casing with admin-only parentheticals stripped.
+// Guards against bare appointment-reminders mocks that omit smsServiceLabelStored.
+function formatQuickMoveServiceLabel(serviceType) {
+  const reminders = require('./appointment-reminders');
+  if (typeof reminders?.smsServiceLabelStored === 'function') {
+    return reminders.smsServiceLabelStored(serviceType);
+  }
+  if (!serviceType) return 'service';
+  const cleaned = String(serviceType)
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s+[—–]\s+[^&,]+?(?=\s+&\s+|,\s+|\s*$)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || String(serviceType);
+}
+
+// Single link-clause helper across every concise Quick Move template so a
+// missing URL never prints a dangling label (Fable 5.2 blocker #2).
+function buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly = false } = {}) {
+  const gateAccessClause = reasonCode === 'gate_locked' ? GATE_ACCESS_CLAUSE : '';
+  if (rescheduleUrl) {
+    return `${gateAccessClause} ${dayOnly ? 'Change day' : 'Change time'}: ${rescheduleUrl}`;
+  }
+  return `${gateAccessClause} ${dayOnly ? 'Need another day? Reply here.' : 'Need another time? Reply here.'}`;
+}
+
 function customLinkClause(rescheduleUrl) {
-  return rescheduleUrl
-    ? ` New time & other options: ${rescheduleUrl}`
-    : ' Need a different time? Reply to this message.';
+  return buildMoveLinkClause({ reasonCode: CUSTOM_REASON, rescheduleUrl, dayOnly: false });
+}
+
+function formatCustomLead(customMessage) {
+  const trimmed = String(customMessage == null ? '' : customMessage).trim();
+  return trimmed ? `${trimmed}\n\n` : '';
 }
 
 // The custom rung's single render path — commit()'s pre-move segment check
 // and sendMovedSms both call THIS, so the body the cap was checked against
 // is the body that sends (same vars, same template row, same GSM
 // normalization + portal scheme-strip inside renderSmsTemplate).
-//   noVariants: this flow contracts on ONE exact body (pre-move segment
-//     cap + the sheet's counter previews the base row getOptions serves) —
-//     a weighted random variant can't be predicted by either, so variants
-//     are deliberately inert on this key (codex r3 P1).
-//   requiredVars: an admin edit that deletes a load-bearing placeholder
-//     must fail the render (→ custom_message_unavailable pre-move), not
-//     send a body with the promised content silently gone — enforced on
-//     the template body pre-substitution, so a note that happens to match
-//     static template text can't mask the loss (codex r3 P2). The list is
-//     the SHARED map the template write validator enforces at save time
-//     (codex r8 P1) — one source, so save and render can never disagree.
-//   templateBody: render THIS snapshot of the row's body instead of
-//     re-reading it (customTemplateSnapshot) — the send-time re-render that
-//     drops a link the landed-state check just revoked must not touch the
-//     live row a second time: an admin edit, disable, or a required-
-//     placeholder removal between the pre-move check and the send would
-//     otherwise strand the customer with NO move notice at all, even
-//     though the visit already moved (codex round-2 P1 on PR #5308).
 async function renderCustomMovedBody({ firstName, serviceType, date, window, customMessage, rescheduleUrl, serviceId, templateBody = null }) {
   const { REQUIRED_TEMPLATE_PLACEHOLDERS } = require('../routes/admin-sms-templates');
   return renderSmsTemplate(CUSTOM_TEMPLATE_KEY, {
     first_name: firstName || 'there',
-    custom_message: customMessage,
-    service_type: (serviceType || 'service').toLowerCase(),
+    custom_lead: formatCustomLead(customMessage),
+    service_type: formatQuickMoveServiceLabel(serviceType),
     new_option: customerArrivalOption(date, window),
     link_clause: customLinkClause(rescheduleUrl),
   }, {
@@ -227,55 +235,26 @@ async function measureWorstLinkVariant(renderWithUrl, url) {
   };
 }
 
-// The v3 rung's single render path — sendMovedSms and commit()'s pre-move
-// note cap both call THIS, so the body the cap was measured against is
-// shaped exactly like the body that sends (same template row, same link
-// clause wording, same gate_locked nudge).
-//   templateBody: the row snapshot the pre-move cap measured (see
-//     v3TemplateSnapshot) — the send renders from it, never from a re-read
-//     row an admin edit could have grown in between (codex pre-push P1).
-async function renderV3MovedBody({ firstName, serviceType, date, window, weatherLead, reasonCode, rescheduleUrl, serviceId, templateBody = null }) {
-  // gate_locked leads with the portal fix-it nudge so the reschedule
-  // link still closes the message (owner ask 2026-08-25). "forecast"
-  // only when the page's banner will actually show one — a non-weather
-  // move renders the banner without weather chips.
-  const gateAccessClause = reasonCode === 'gate_locked' ? GATE_ACCESS_CLAUSE : '';
-  const linkClause = gateAccessClause + (rescheduleUrl
-    ? (isExtraReason(reasonCode)
-      ? ` New time & other options: ${rescheduleUrl}`
-      : ` New time, forecast & other options: ${rescheduleUrl}`)
-    : ' Need a different time? Reply to this message.');
-  return renderSmsTemplate('rain_out_moved_v3', {
+// Concise moved-SMS single render path (rain_out_moved_v4) — sendMovedSms and
+// commit()'s pre-move note cap both call THIS, so the body the cap measures
+// matches the body that sends.
+async function renderV3MovedBody({ firstName, serviceType, date, window, reasonClause, reasonCode, rescheduleUrl, serviceId, templateBody = null }) {
+  const { REQUIRED_TEMPLATE_PLACEHOLDERS } = require('../routes/admin-sms-templates');
+  return renderSmsTemplate(MOVED_TEMPLATE_KEY, {
     first_name: firstName || 'there',
-    service_type: (serviceType || 'service').toLowerCase(),
+    service_type: formatQuickMoveServiceLabel(serviceType),
     new_option: customerArrivalOption(date, window),
-    weather_lead: weatherLead,
-    link_clause: linkClause,
+    reason_clause: reasonClause != null ? reasonClause : composeReasonClause({ reasonCode }),
+    link_clause: buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly: false }),
   }, { workflow: 'tech_rain_out', entity_type: 'scheduled_service', entity_id: serviceId }, {
-    // Base row only: the pre-move cap and the sheet's counter measure ONE
-    // body, and a weighted random variant at send time could be longer
-    // than the one measured (same contract the Custom rung has — codex
-    // r3 P1 there, pre-push P1 here). No variant rows exist for this key
-    // in prod, so today's sends are byte-identical.
     noVariants: true,
+    requiredVars: REQUIRED_TEMPLATE_PLACEHOLDERS[MOVED_TEMPLATE_KEY],
     ...(templateBody != null ? { templateBody } : {}),
   });
 }
 
-// The Custom rung's row as it stands NOW — the ONE observation the
-// pre-move segment cap measures against, pinned onto prebuiltSms so the
-// SEND (including a link-revoked re-render — see renderCustomMovedBody's
-// templateBody param) renders from this snapshot and never re-reads the
-// live row (codex round-2 P1 on PR #5308: a second read means a row an
-// admin disabled, or edited to drop a required placeholder or grow past
-// the segment cap, between the pre-move check and the send would silently
-// strand an already-moved visit with no notice at all). Unlike
-// v3TemplateSnapshot there is no dark-gate/absent-row fallback rung for
-// Custom (renderCustomMovedBody's own header: "there is no honest fallback
-// rung") — { state: 'absent' } / { state: 'disabled' } both end the move
-// notice at custom_message_unavailable, exactly like a render returning
-// null does today. A READ FAILURE throws — callers fail the move closed
-// (note_cap_unavailable), same posture as v3TemplateSnapshot.
+// The Custom rung's row as it stands NOW — pinned onto prebuiltSms so the send
+// renders from this snapshot and never re-reads the live row.
 async function customTemplateSnapshot() {
   const row = await db('sms_templates').where({ template_key: CUSTOM_TEMPLATE_KEY }).first('body', 'is_active');
   if (!row) return { state: 'absent' };
@@ -283,40 +262,19 @@ async function customTemplateSnapshot() {
   return { state: 'live', body: String(row.body) };
 }
 
-// The v3 row as it stands NOW — the one observation both the pre-move cap
-// and the send act on. Null = the gate is dark (v2 is the long copy that
-// bills 4+ segments by design; env can't flip mid-request). Otherwise
-// { state: 'live', body } — the snapshot the cap measures and the send
-// renders from — or { state: 'disabled' } / { state: 'absent' }, which
-// commit() pins through the send so a row an admin enables or creates
-// between the check and the send cannot render a body the cap never saw
-// (codex #4122 r2 P2): the send honours the observed state (disabled →
-// no SMS, absent → the v2 fallback) exactly as it would have at check
-// time. A READ FAILURE throws — treating it as uncapped would let a 3+
-// segment text escape exactly while the DB blips (codex #4122 P2);
-// callers fail the move closed as note_cap_unavailable.
+// The concise moved-SMS row (rain_out_moved_v4) as it stands NOW — the one
+// observation both the pre-move cap and the send act on. Null = gate is dark.
 async function v3TemplateSnapshot() {
   if (process.env.GATE_RAINOUT_MOVE_BANNER !== 'true') return null;
-  const row = await db('sms_templates').where({ template_key: 'rain_out_moved_v3' }).first('body', 'is_active');
+  const row = await db('sms_templates').where({ template_key: MOVED_TEMPLATE_KEY }).first('body', 'is_active');
   if (!row) return { state: 'absent' };
   if (row.is_active === false || !row.body) return { state: 'disabled' };
   return { state: 'live', body: String(row.body) };
 }
 
 // Pre-move body for a PRESET reason's notice + note, measured against the
-// same cap the Custom rung wears, rendered from the v3 row snapshot
-// (v3TemplateSnapshot; null snapshot = uncapped, null here too). The
-// weather lead is the LONGEST composeWeatherLead can produce for the
-// reason, whatever the clock or calendar says now: for rain that is the
-// same-day "afternoon" part-of-day wording (47 chars — longer than any
-// forecast-chance wording, and "morning"/"evening" are two slots
-// shorter), measured even for a next-day target because the send re-reads
-// the ET date and hour after the move — a move started just before
-// midnight or noon would otherwise grow the lead past the measurement
-// (pre-push P1, codex #4122 r3 P2). The count never understates the send:
-// the real lead is forecast-, clock- and calendar-dependent and rendered
-// at send time, but it is at most this long.
-const LONGEST_LEAD = { isSameDay: true, hour: 13 };
+// 2-segment cap using the longest possible arrival window label so a grouped
+// stop's landed start can never grow past the measurement.
 async function renderPresetMovedNotice({ service, reasonCode, target, note, rescheduleUrl, serviceId, templateBody }) {
   if (!templateBody) return null;
   const body = await renderV3MovedBody({
@@ -324,7 +282,7 @@ async function renderPresetMovedNotice({ service, reasonCode, target, note, resc
     serviceType: service.service_type,
     date: target.date,
     window: LONGEST_ARRIVAL_WINDOW,
-    weatherLead: composeWeatherLead({ reasonCode, ...LONGEST_LEAD }),
+    reasonClause: composeReasonClause({ reasonCode }),
     reasonCode,
     rescheduleUrl,
     serviceId,
@@ -446,7 +404,7 @@ async function previewMovedSms({ serviceId, reasonCode, customMessage, target })
       serviceType: service.service_type,
       date: target.date,
       window: customWindow,
-      customMessage: message || CUSTOM_DEFAULT_MESSAGE,
+      customMessage: message,
       rescheduleUrl,
       serviceId,
     })
@@ -460,6 +418,9 @@ async function previewMovedSms({ serviceId, reasonCode, customMessage, target })
       reason: isCustom ? 'custom_message_unavailable' : (templateBody ? 'note_cap_unavailable' : 'uncapped'),
     };
   }
+  const previewBody = await buildMovedSmsPreviewBody({
+    isCustom, service, reasonCode, target, customWindow, message, url, templateBody, measured,
+  });
   const seg = measured.worst;
   const perSegment = seg.encoding === 'GSM_7' ? 153 : 67;
   const used = usedCapacity(seg);
@@ -470,7 +431,73 @@ async function previewMovedSms({ serviceId, reasonCode, customMessage, target })
     withinCap: seg.segmentCount <= MOVED_SMS_MAX_SEGMENTS,
     remaining: perSegment * MOVED_SMS_MAX_SEGMENTS - used,
     encoding: seg.encoding,
+    previewBody,
   };
+}
+
+function previewLinkSuppressedByNoticeWindow(service, target, projectedWindow, now = new Date()) {
+  const landed = {
+    ...service,
+    status: 'confirmed',
+    customer_confirmed: true,
+    scheduled_date: target.date,
+    window_start: projectedWindow?.start || target.window?.start || null,
+    window_end: projectedWindow?.end || target.window?.end || null,
+    office_move_approved_for: null,
+    customer_pick_by: null,
+  };
+  const { eligibility } = require('./reschedule-eligibility');
+  const { tooSoonToSelfServeMove } = require('./reschedule-link-promises');
+  return !!tooSoonToSelfServeMove(landed, eligibility(landed, now), now);
+}
+
+// Read-only rendered SMS text for the Quick Move sheet preview box (owner
+// 2026-12-15): masks any real shortlink code so the preview never exposes a
+// live token, suppresses the link when the projected slot lands inside the
+// self-serve move notice window (matching sendMovedSms), and renders the
+// selected target window (or day-only notice when moving >24.25 h out with
+// no custom note). Never sends or writes.
+async function buildMovedSmsPreviewBody({ isCustom, service, reasonCode, target, customWindow, message, url, templateBody, measured }) {
+  const projectedWindow = isCustom
+    ? customWindow
+    : await projectedStopWindow(service, target).catch(() => target.window);
+  const effectiveUrl = (url && !previewLinkSuppressedByNoticeWindow(service, target, projectedWindow)) ? url : null;
+  const maskedUrl = effectiveUrl ? placeholderOfLength(effectiveUrl) : null;
+  const fallback = effectiveUrl ? measured.withLinkBody : measured.noLinkBody;
+  const raw = isCustom
+    ? fallback
+    : await renderPresetPreviewBody({ service, reasonCode, target, projectedWindow, message, maskedUrl, templateBody, fallback });
+  if (!raw) return null;
+  let sent = measureAsSent(raw).sent;
+  if (effectiveUrl && maskedUrl) {
+    const { stripSmsUrlScheme } = require('./messaging/sms-link-policy');
+    const sentUrl = stripSmsUrlScheme(effectiveUrl);
+    const sentMasked = stripSmsUrlScheme(maskedUrl);
+    if (sentUrl && sentUrl !== sentMasked) sent = sent.split(sentUrl).join(sentMasked);
+    if (effectiveUrl !== maskedUrl) sent = sent.split(effectiveUrl).join(maskedUrl);
+  }
+  return sent;
+}
+
+async function renderPresetPreviewBody({ service, reasonCode, target, projectedWindow, message, maskedUrl, templateBody, fallback }) {
+  const reasonClause = composeReasonClause({ reasonCode });
+  if (!message) {
+    const dayOnly = await rainMoveDayOnly({
+      job: service, customer: { id: service.cust_id || service.customer_id }, chosen: target, customerNote: message, isCustom: false,
+    });
+    if (dayOnly) {
+      const dayBody = await renderDayRainBody({
+        firstName: service.first_name, serviceType: service.service_type, date: target.date,
+        reasonClause, reasonCode, rescheduleUrl: maskedUrl, serviceId: service.id,
+      });
+      if (dayBody) return dayBody;
+    }
+  }
+  const rendered = await renderV3MovedBody({
+    firstName: service.first_name, serviceType: service.service_type, date: target.date, window: projectedWindow,
+    reasonClause, reasonCode, rescheduleUrl: maskedUrl, serviceId: service.id, templateBody,
+  });
+  return rendered ? withTeamNote(rendered, message) : fallback;
 }
 
 
@@ -605,36 +632,64 @@ function sanitizeCustomerNote(raw) {
   return { note };
 }
 
-// Customer-facing lead for the moved SMS, grounded in what we actually know
-// instead of a fixed "heavy rain rolled through" claim (owner call,
-// 2026-07-18). A same-day push means the tech is standing in the weather —
-// present tense. A day move quotes today's NWS chance when we have one, and
-// degrades to an honest generic when we don't (NWS is fail-open). Non-rain
-// reasons state the real operational constraint rather than a weather label.
-function composeDayBeforeWeatherLead({ reasonCode, sourceDate, sourceChance, todayStr }) {
+// Plain day word for day-before weather copy: "tomorrow" lowercase, proper
+// capitalization for weekday names ("Thursday", never "thursday").
+function dayBeforeWord(sourceDate, todayStr) {
   const label = (sourceDate && todayStr ? dayLabel(sourceDate, todayStr) : null) || 'Tomorrow';
-  const dayWord = label.toLowerCase();
-  if (reasonCode === 'weather_wind') return `high winds are expected ${dayWord}`;
-  if (reasonCode === 'weather_lightning') return `storms are expected ${dayWord}`;
-  if (reasonCode === 'weather_heat') return `extreme heat is expected ${dayWord}`;
-  if (sourceChance != null && sourceChance >= 60) return `storms are expected ${dayWord} (${sourceChance}% chance)`;
-  if (sourceChance != null && sourceChance >= 30) return `rain is expected ${dayWord} (${sourceChance}% chance)`;
-  return `rain is expected ${dayWord}`;
+  return label === 'Tomorrow' ? 'tomorrow' : label;
 }
 
-function composeWeatherLead({ reasonCode, isSameDay, hour, todayChance, isDayBefore = false, sourceDate = null, sourceChance = null, todayStr = null }) {
-  if (EXTRA_REASON_LEADS[reasonCode]) return EXTRA_REASON_LEADS[reasonCode];
-  if (isDayBefore) return composeDayBeforeWeatherLead({ reasonCode, sourceDate, sourceChance, todayStr });
-  if (reasonCode === 'weather_wind') return 'winds are too high to spray safely today';
-  if (reasonCode === 'weather_lightning') return "there's lightning in the area";
-  if (reasonCode === 'weather_heat') return "today's heat is too extreme to treat safely";
-  if (isSameDay) {
-    const partOfDay = hour < 12 ? 'morning' : (hour < 17 ? 'afternoon' : 'evening');
-    return `rain is moving through your area this ${partOfDay}`;
+const TODAY_WEATHER_CLAUSES = {
+  weather_rain: ' due to rain',
+  weather_lightning: ' due to thunderstorms and lightning',
+  weather_flood: ' due to flood risk',
+  weather_tropical: ' due to the tropical storm',
+  weather_hurricane: ' due to the hurricane',
+  weather_wind: ' due to high winds',
+  weather_heat: ' due to extreme heat',
+};
+
+const DAY_BEFORE_WEATHER_SUBJECTS = {
+  weather_rain: 'rain is',
+  weather_lightning: 'storms are',
+  weather_flood: 'flooding is',
+  weather_tropical: 'a tropical storm is',
+  weather_hurricane: 'a hurricane is',
+  weather_wind: 'high winds are',
+  weather_heat: 'extreme heat is',
+};
+
+// Concise, percentage-free reason clause for the unified Quick Move templates
+// (owner 2026-12-15: "using percentages is stupid, it should be short, to the
+// point, they know its raining" + "add swfl"). Carries its own leading space,
+// or '' for blank Custom moves.
+function composeReasonClause({ reasonCode, isDayBefore = false, sourceDate = null, todayStr = null } = {}) {
+  if (reasonCode === CUSTOM_REASON) return '';
+  if (EXTRA_REASON_CLAUSES[reasonCode]) return EXTRA_REASON_CLAUSES[reasonCode];
+  if (isDayBefore) {
+    const subject = DAY_BEFORE_WEATHER_SUBJECTS[reasonCode] || 'severe weather is';
+    return ` because ${subject} expected ${dayBeforeWord(sourceDate, todayStr)}`;
   }
-  if (todayChance != null && todayChance >= 60) return `storms are likely today (${todayChance}% chance)`;
-  if (todayChance != null && todayChance >= 30) return `rain is in today's forecast (${todayChance}% chance)`;
-  return "the weather isn't cooperating today";
+  return TODAY_WEATHER_CLAUSES[reasonCode] || ' due to weather';
+}
+
+// Percentage-free lead retained for the legacy v2 fallback rung so no
+// fallback path can ever send rain percentages either.
+function composeDayBeforeWeatherLead({ reasonCode, sourceDate, todayStr }) {
+  const subject = DAY_BEFORE_WEATHER_SUBJECTS[reasonCode] || 'rain is';
+  return `${subject} expected ${dayBeforeWord(sourceDate, todayStr)}`;
+}
+
+function composeWeatherLead({ reasonCode, isDayBefore = false, sourceDate = null, todayStr = null }) {
+  if (EXTRA_REASON_LEADS[reasonCode]) return EXTRA_REASON_LEADS[reasonCode];
+  if (isDayBefore) return composeDayBeforeWeatherLead({ reasonCode, sourceDate, todayStr });
+  if (reasonCode === 'weather_wind') return 'high winds are affecting our route today';
+  if (reasonCode === 'weather_lightning') return 'thunderstorms and lightning are in the area';
+  if (reasonCode === 'weather_flood') return 'flood risk is affecting our route today';
+  if (reasonCode === 'weather_tropical') return 'the tropical storm is affecting our route today';
+  if (reasonCode === 'weather_hurricane') return 'the hurricane is affecting our route today';
+  if (reasonCode === 'weather_heat') return 'extreme heat is affecting our route today';
+  return 'rain is affecting our route today';
 }
 
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -649,10 +704,6 @@ function dayLabel(dateStr, todayStr) {
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   if (tomorrow.toISOString().slice(0, 10) === String(dateStr)) return 'Tomorrow';
   return WEEKDAY_NAMES[chosen.getUTCDay()];
-}
-
-function partOfDay(hour) {
-  return hour < 12 ? 'morning' : (hour < 17 ? 'afternoon' : 'evening');
 }
 
 // Max precip chance across the customer-facing arrival window from NWS
@@ -680,39 +731,11 @@ function windowRainChance(hours, dateStr, windowStartHHMM) {
   return max;
 }
 
-// " Tomorrow morning looks a lot better - just a 10% chance of rain around
-// your new time." Only claims what the forecast supports. Preferred source
-// is the HOURLY chance scored on the actual booked arrival window (that's
-// what lets us say morning vs afternoon, and lets a same-day push say
-// "later today"); day-level chance is the fallback. Thresholds: window
-// claims need ≤40% (≤30% same-day — same storm system, be conservative)
-// and, when today's number is known, today ≥20 points worse. Always
-// "looks better", never a dry-weather promise.
-function composeBetterDayClause({
-  reasonCode, isSameDay, chosenDate, todayStr, todayChance, newChance, windowChance, windowStart,
-}) {
-  if (reasonCode !== 'weather_rain' && reasonCode !== 'weather_lightning') return '';
-
-  if (windowChance != null) {
-    const cap = isSameDay ? 30 : 40;
-    if (windowChance > cap) return '';
-    if (todayChance != null && todayChance - windowChance < 20) return '';
-    const day = isSameDay ? null : dayLabel(chosenDate, todayStr);
-    if (!isSameDay && !day) return '';
-    const startHour = Math.floor((hhmmToMinutes(windowStart) ?? 0) / 60);
-    const label = isSameDay ? 'Later today' : `${day} ${partOfDay(startHour)}`;
-    return windowChance <= 20
-      ? ` ${label} looks a lot better - just a ${windowChance}% chance of rain around your new time.`
-      : ` ${label} looks better - a ${windowChance}% chance of rain around your new time.`;
-  }
-
-  if (isSameDay || newChance == null || newChance > 40) return '';
-  if (todayChance != null && todayChance - newChance < 20) return '';
-  const label = dayLabel(chosenDate, todayStr);
-  if (!label) return '';
-  return newChance <= 20
-    ? ` ${label} looks a lot better - just a ${newChance}% chance of rain.`
-    : ` ${label} looks better - a ${newChance}% chance of rain.`;
+// Retired percentage-based better-day clause (owner 2026-12-15: never quote
+// rain percentages in customer Quick Move texts). Kept exported as a no-op so
+// legacy v2 fallback never sends forecast percentages.
+function composeBetterDayClause() {
+  return '';
 }
 
 // Explains WHY rain moves a spray visit. Dark until the owner flips
@@ -839,31 +862,25 @@ function renderedSlotArg(chosen) {
 // The day-only rung of the moved text (GATE_DAY_ONLY_PROMISE part B2): { body, sendArgs, metadata }. body is null when the
 // rung does not apply (a body already rendered, a custom message or a dispatcher note, a move inside the cutoff or a set
 // time, or a day row that is missing), so today's ladder renders; sendArgs and metadata then add nothing.
-async function dayRainRung({ skip, job, customer, chosen, customerNote, isCustom, weatherLead, reasonCode, rescheduleUrl, serviceId, now = undefined }) {
+async function dayRainRung({ skip, job, customer, chosen, customerNote, isCustom, reasonClause, reasonCode, rescheduleUrl, serviceId, now = undefined }) {
   const none = { body: null, sendArgs: {}, metadata: {} };
   if (skip || !(await rainMoveDayOnly({ job, customer, chosen, customerNote, isCustom, now }))) return none;
   const body = await renderDayRainBody({
-    firstName: customer.first_name, serviceType: job.service_type, date: chosen.date, weatherLead, reasonCode, rescheduleUrl, serviceId,
+    firstName: customer.first_name, serviceType: job.service_type, date: chosen.date, reasonClause, reasonCode, rescheduleUrl, serviceId,
   });
   if (!body) return none;
   return { body, sendArgs: { promisedWindowUnknown: true }, metadata: require('./day-only-move-notice').dayMoveMeta(chosenSlotMs(chosen)) };
 }
 
-// The day-only rain-out text (rain_out_moved_day_v1): v3's shape with the day in {new_option} and the day-before line.
-// Null when the row is missing, disabled or unrenderable: the caller then renders today's ladder.
-async function renderDayRainBody({ firstName, serviceType, date, weatherLead, reasonCode, rescheduleUrl, serviceId }) {
-  const gateAccessClause = reasonCode === 'gate_locked' ? GATE_ACCESS_CLAUSE : '';
-  const linkClause = gateAccessClause + (rescheduleUrl
-    ? (isExtraReason(reasonCode)
-      ? ` New time & other options: ${rescheduleUrl}`
-      : ` New time, forecast & other options: ${rescheduleUrl}`)
-    : ' Need a different time? Reply to this message.');
-  return require('./day-only-move-notice').renderDayRow('rain_out_moved_day_v1', {
+// The concise day-only Quick Move text (rain_out_moved_day_v2): v4's shape
+// with the day in {new_option}, the day-before window note, and Change day.
+async function renderDayRainBody({ firstName, serviceType, date, reasonClause, reasonCode, rescheduleUrl, serviceId }) {
+  return require('./day-only-move-notice').renderDayRow(DAY_MOVED_TEMPLATE_KEY, {
     first_name: firstName || 'there',
-    service_type: (serviceType || 'service').toLowerCase(),
+    service_type: formatQuickMoveServiceLabel(serviceType),
     new_option: displayDate(date),
-    weather_lead: weatherLead,
-    link_clause: linkClause,
+    reason_clause: reasonClause != null ? reasonClause : composeReasonClause({ reasonCode }),
+    link_clause: buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly: true }),
   }, { workflow: 'tech_rain_out', entity_type: 'scheduled_service', entity_id: serviceId });
 }
 
@@ -1909,7 +1926,7 @@ async function getOptions(serviceId, { caller = null, reasonCode, initiatedBy = 
       alertsPromise,
     ]);
     if (Array.isArray(rawAlerts)) {
-      weatherAlerts = rawAlerts.filter((a) => a.moveTrigger || a.category === 'heat_advisory' || a.category === 'wind_advisory');
+      weatherAlerts = rawAlerts.filter((a) => a.moveTrigger || QUICK_MOVE_ALERT_CATEGORIES.has(a.category));
     }
   } catch (err) {
     logger.info(`[rain-out] outlook lookup failed for ${serviceId}: ${err.message}`);
@@ -2091,7 +2108,13 @@ function resolveMoveWeatherContext({ reasonCode, isSameDay, todayStr, sourceDate
     sourceChance,
     todayStr,
   });
-  return { baseChance: sourceChance, weatherLead, isDayBefore };
+  const reasonClause = composeReasonClause({
+    reasonCode,
+    isDayBefore,
+    sourceDate: sourceYmd,
+    todayStr,
+  });
+  return { baseChance: sourceChance, weatherLead, reasonClause, isDayBefore };
 }
 
 async function deliverMovedSms({
@@ -2203,7 +2226,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
       forecastHealth.degraded = true;
     }
   }
-  const { baseChance: todayChance, weatherLead } = resolveMoveWeatherContext({
+  const { baseChance: todayChance, weatherLead, reasonClause } = resolveMoveWeatherContext({
     reasonCode, isSameDay, todayStr, sourceDate, outlook, now,
   });
   const newChance = outlook?.[String(chosen.date)]?.rainChance ?? null;
@@ -2211,7 +2234,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
 
   const sharedVars = {
     first_name: customer.first_name || 'there',
-    service_type: (job.service_type || 'service').toLowerCase(),
+    service_type: formatQuickMoveServiceLabel(job.service_type),
     new_option: customerArrivalOption(chosen.date, chosen.window),
   };
   // v2/legacy only — v3's link_clause replaces both (the page the link
@@ -2283,7 +2306,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
         serviceType: job.service_type,
         date: chosen.date,
         window: chosen.window,
-        customMessage: customerNote || CUSTOM_DEFAULT_MESSAGE,
+        customMessage: customerNote || '',
         rescheduleUrl,
         serviceId,
       });
@@ -2302,52 +2325,33 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
     }
     renderedKey = CUSTOM_TEMPLATE_KEY;
   }
-  // The day-only rung (GATE_DAY_ONLY_PROMISE part B2) goes ahead of v3/v2; any failure falls through to today's ladder.
-  const dayRung = await dayRainRung({ skip: !!body, job, customer, chosen, customerNote, isCustom, weatherLead, reasonCode, rescheduleUrl, serviceId, now });
-  if (dayRung.body) { body = dayRung.body; renderedKey = 'rain_out_moved_day_v1'; }
+  // The day-only rung (GATE_DAY_ONLY_PROMISE part B2) goes ahead of v4/v2; any failure falls through to today's ladder.
+  const dayRung = await dayRainRung({ skip: !!body, job, customer, chosen, customerNote, isCustom, reasonClause, reasonCode, rescheduleUrl, serviceId, now });
+  if (dayRung.body) { body = dayRung.body; renderedKey = DAY_MOVED_TEMPLATE_KEY; }
   if (!body && process.env.GATE_RAINOUT_MOVE_BANNER === 'true') {
-    // The v3 row state the pre-move note cap OBSERVED wins over a re-read:
-    // a disabled row stays the kill switch and an absent row stays the v2
-    // fallback even if an admin flipped it in between — a newly live row
-    // would render a body the cap never measured (r2 P2).
     const pinnedState = prebuiltSms?.v3 || null;
     if (pinnedState === 'disabled') {
-      logger.warn(`[rain-out] rain_out_moved_v3 disabled — moved ${serviceId} without SMS`);
+      logger.warn(`[rain-out] ${MOVED_TEMPLATE_KEY} disabled — moved ${serviceId} without SMS`);
       return { sent: false, reason: 'missing_template' };
     }
     if (pinnedState !== 'absent') {
-      // Unlike the Custom rung, v3 ALWAYS re-renders here rather than
-      // reusing a pre-move body verbatim — two of its inputs are allowed to
-      // differ from what the pre-move cap measured (a grouped stop's landed
-      // window, and the weather lead's real clock/calendar-dependent
-      // wording; both were measured at their LONGEST pre-move, never
-      // understated). A pinned noLinkBody from commit() would freeze those
-      // at their pre-move (target-based, worst-case) values, which could
-      // name the WRONG window for a grouped stop by the time this send
-      // actually runs (independent-reviewer finding, round 3) — so the
-      // landed-state link revocation (rescheduleUrl, resolved above) simply
-      // flows into this SAME render, never a separate frozen swap.
-      // templateBody still pins commit()'s row snapshot, so this never
-      // re-reads the live row regardless of which url it renders with.
       body = await renderV3MovedBody({
         firstName: customer.first_name,
         serviceType: job.service_type,
         date: chosen.date,
         window: chosen.window,
-        weatherLead,
+        reasonClause,
         reasonCode,
         rescheduleUrl,
         serviceId,
-        // The row snapshot the pre-move note cap measured, when there was
-        // one — the send never re-reads a row an edit could have grown.
         templateBody: prebuiltSms?.templateBody || null,
       });
       if (body) {
-        renderedKey = 'rain_out_moved_v3';
+        renderedKey = MOVED_TEMPLATE_KEY;
       } else {
-        const v3Row = await db('sms_templates').where({ template_key: 'rain_out_moved_v3' }).first('id');
-        if (v3Row) {
-          logger.warn(`[rain-out] rain_out_moved_v3 disabled — moved ${serviceId} without SMS`);
+        const v4Row = await db('sms_templates').where({ template_key: MOVED_TEMPLATE_KEY }).first('id');
+        if (v4Row) {
+          logger.warn(`[rain-out] ${MOVED_TEMPLATE_KEY} disabled — moved ${serviceId} without SMS`);
           return { sent: false, reason: 'missing_template' };
         }
       }
@@ -2541,7 +2545,7 @@ async function prepareCustomRungSms({ serviceId, service, target, note, notifyCu
     serviceType: service.service_type,
     date: target.date,
     window: target.window,
-    customMessage: note || CUSTOM_DEFAULT_MESSAGE,
+    customMessage: note || '',
     rescheduleUrl,
     serviceId,
     templateBody: snap.body,
@@ -3356,7 +3360,7 @@ function summarizeCommitResults(results) {
 // build or provider failure) leaves the visit handed off and says so
 // (textSent false + needsAttention), like a Quick Move whose moved-SMS did not
 // send.
-const PICK_TEMPLATE_KEY = 'rain_out_customer_pick_v1';
+const PICK_TEMPLATE_KEY = 'rain_out_customer_pick_v2';
 const PICK_DUE_DAYS = 8;
 // The customer has 24 hours from the text to pick (owner 2026-11-02; the text
 // goes out in the same request, seconds after the hand-off). The deadline is
@@ -3463,7 +3467,7 @@ async function pickTemplateSnapshot() {
 // short link (the one the send reuses) or of a fresh code's placeholder,
 // masked, so a measured body or a staff preview never carries a working link.
 function placeholderOfLength(url) {
-  return String(url).replace(/\/l\/([^/?#\s]+)$/, (_match, code) => `/l/${'x'.repeat(code.length)}`);
+  return String(url).replace(/(\/(?:l|reschedule)\/)([^/?#\s]+)$/, (_match, prefix, code) => `${prefix}${'x'.repeat(code.length)}`);
 }
 
 // Every check before the write except the reason's own text: the visit, the
@@ -3527,28 +3531,18 @@ async function pickContext(service, now) {
   return { ok: true, templateBody, previewUrl: placeholderOfLength(built.url) };
 }
 
-// The pick text's rain lead (owner 2026-11-17). The same-day rain lead says
-// the rain is already here and names the part of the day from the moment of
-// the hand-off ("rain is moving through your area this morning" for a 9 AM
-// hand-off ahead of 2 PM rain), so the pick text says only that rain is in
-// today's forecast. The moved text keeps its own lead.
-const PICK_RAIN_LEAD = "rain is in today's forecast";
-
-// The hand-off text for one reason, rendered from the template snapshot (base
-// row, noVariants; requiredVars from the shared map) with the given link and
-// the renderer's own GSM normalization and scheme strip. service_type is the
-// stored service name in the reminders' label form, catalog casing, never
-// lower-cased (owner ruling). The lead is today's cause: PICK_RAIN_LEAD for
-// rain, the same-day wording for every other reason.
-async function renderPickBody({ service, reasonCode, url, templateBody, now, pickBy }) {
+// The hand-off text for one reason (rain_out_customer_pick_v2): puts "Waves"
+// up front and uses the same concise percentage-free reason clause as moved
+// texts, with exact catalog service casing. Also supplies `reason_lead` so
+// pre-deploy persisted v1 snapshots recovered by rain-out-batch.js render
+// cleanly with zero unresolved placeholders and zero percentages.
+async function renderPickBody({ service, reasonCode, url, templateBody, pickBy }) {
   const { REQUIRED_TEMPLATE_PLACEHOLDERS } = require('../routes/admin-sms-templates');
-  const { smsServiceLabelStored } = require('./appointment-reminders');
   return renderSmsTemplate(PICK_TEMPLATE_KEY, {
     first_name: service.first_name || 'there',
-    reason_lead: reasonCode === 'weather_rain'
-      ? PICK_RAIN_LEAD
-      : composeWeatherLead({ reasonCode, isSameDay: true, hour: etParts(now).hour }),
-    service_type: smsServiceLabelStored(service.service_type),
+    reason_clause: composeReasonClause({ reasonCode }),
+    reason_lead: composeWeatherLead({ reasonCode }),
+    service_type: formatQuickMoveServiceLabel(service.service_type),
     pick_url: url,
     pick_by: pickByLabel(pickBy),
   }, { workflow: 'tech_rain_out', entity_type: 'scheduled_service', entity_id: service.id }, {
@@ -3912,9 +3906,10 @@ module.exports = {
     summarizeCommitResults,
     coveredIdsFrom,
     sameDayOptions, customerArrivalOption, minutesToHHMM, hhmmToMinutes, WEATHER_PHRASES,
+    composeReasonClause, buildMoveLinkClause, formatQuickMoveServiceLabel, formatCustomLead,
     composeWeatherLead, composeDayBeforeWeatherLead, composeBetterDayClause, composeEfficacyClause, dayLabel, windowRainChance,
-    EXTRA_REASON_LEADS, GATE_ACCESS_CLAUSE, isValidReason, sanitizeCustomerNote,
-    CUSTOM_REASON, CUSTOM_TEMPLATE_KEY, customLinkClause, renderCustomMovedBody,
+    EXTRA_REASON_LEADS, EXTRA_REASON_CLAUSES, GATE_ACCESS_CLAUSE, isValidReason, sanitizeCustomerNote,
+    MOVED_TEMPLATE_KEY, DAY_MOVED_TEMPLATE_KEY, CUSTOM_REASON, CUSTOM_TEMPLATE_KEY, customLinkClause, renderCustomMovedBody,
     conflictsForTarget,
     pickDates, pickByLabel,
   },

@@ -19,7 +19,7 @@ const { renderSmsTemplate } = require('./sms-template-renderer');
 const { formatETDay, formatETDate, etDateString } = require('../utils/datetime-et');
 
 const DAY_RESCHEDULED_KEY = 'appointment_rescheduled_day_v1';
-const DAY_RAIN_KEY = 'rain_out_moved_day_v1';
+const DAY_RAIN_KEY = 'rain_out_moved_day_v2';
 const DAY_SERIES_KEYS = Object.freeze({
   appointment_series_rescheduled: 'appointment_series_rescheduled_day_v1',
   appointment_recurring_placement_confirmed: 'appointment_recurring_placement_confirmed_day_v1',

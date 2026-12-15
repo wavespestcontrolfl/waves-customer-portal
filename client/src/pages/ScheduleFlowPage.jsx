@@ -619,8 +619,11 @@ const WEATHER_MOVE_BLUE = '#0369A1';
 
 const WEATHER_MOVE_LEADS = {
   weather_rain: 'rain moved your',
-  weather_lightning: 'lightning moved your',
-  weather_wind: 'wind moved your',
+  weather_lightning: 'thunderstorms and lightning moved your',
+  weather_flood: 'flood risk moved your',
+  weather_tropical: 'the tropical storm moved your',
+  weather_hurricane: 'the hurricane moved your',
+  weather_wind: 'high winds moved your',
   weather_heat: 'extreme heat moved your',
 };
 
@@ -646,26 +649,7 @@ function showsWhyMove(move, serviceType) {
     && !WHY_MOVE_EXEMPT_SERVICE.test(st);
 }
 
-function WeatherMoveChip({ chance }) {
-  if (chance == null || !Number.isFinite(Number(chance))) return null;
-  // Icon follows the FORECAST, not which row it sits on — the rain-out
-  // chooser doesn't guarantee a dry destination, so a sun beside "90% rain"
-  // must be impossible (codex r3 P2). Same ≤40% bar as the dry-heading rule.
-  const sunny = Number(chance) <= 40;
-  return (
-    <span data-glass="chip" data-glass-pill="" style={{
-      display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0,
-      fontSize: 14, fontWeight: 700, color: WEATHER_MOVE_BLUE,
-      background: `${WEATHER_MOVE_BLUE}1A`, padding: '4px 10px', borderRadius: 9999,
-      whiteSpace: 'nowrap',
-    }}>
-      <Icon name={sunny ? 'sun' : 'cloudRain'} size={12} style={{ verticalAlign: '-2px' }} />
-      {' '}{Math.round(Number(chance))}% rain
-    </span>
-  );
-}
-
-function WeatherMoveRow({ label, date, windowStart, chance, isNow }) {
+function WeatherMoveRow({ label, date, windowStart, isNow }) {
   return (
     <div data-glass="soft" style={{
       display: 'flex', alignItems: 'center', gap: 12,
@@ -691,7 +675,6 @@ function WeatherMoveRow({ label, date, windowStart, chance, isNow }) {
           </small>
         ) : null}
       </span>
-      <WeatherMoveChip chance={chance} />
     </div>
   );
 }
@@ -704,38 +687,37 @@ function WeatherMoveRow({ label, date, windowStart, chance, isNow }) {
 // right below carry the actual dates.
 const SCHEDULE_MOVE_LEADS = {
   running_late: 'our schedule ran behind',
-  equipment_issue: 'equipment trouble slowed us down',
-  tech_emergency: 'an emergency came up on our end',
+  equipment_issue: 'an equipment issue came up',
+  tech_emergency: 'your technician is unavailable',
   customer_noshow: 'we missed you',
-  gate_locked: "we couldn't get through the gate",
+  gate_locked: "we couldn't access your gate",
   // Custom Quick Move: the dispatcher's specific reason lives only in the
   // SMS itself — the banner keeps a generic honest lead (the was/now rows
   // below carry the facts).
   custom: 'our schedule changed',
 };
 
+function weatherMoveServiceLabel(serviceType) {
+  const cleaned = String(serviceType || '').replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  return cleaned || 'service';
+}
+
 function weatherMoveHeading({ move, firstName, serviceType }) {
   const hi = firstName ? `Hi ${firstName} — ` : '';
-  const svc = (serviceType || 'service').toLowerCase();
+  const svc = weatherMoveServiceLabel(serviceType);
   if (SCHEDULE_MOVE_LEADS[move.reasonCode]) {
     return `${hi}${SCHEDULE_MOVE_LEADS[move.reasonCode]}, so we moved your ${svc} to a new window.`;
   }
   const lead = WEATHER_MOVE_LEADS[move.reasonCode] || 'weather moved your';
-  // "Dry" only when the forecast actually supports it — same ≤40% bar the
-  // SMS better-day clause uses; no forecast coverage means no dry claim
-  // (the rain-out chooser doesn't enforce a dry target, so reasonCode alone
-  // can't promise one).
-  const dry = (move.reasonCode === 'weather_rain' || move.reasonCode === 'weather_lightning')
-    && move.toChance != null && Number(move.toChance) <= 40;
-  return `${hi}${lead} ${svc} to a ${dry ? 'dry' : 'better'} window.`;
+  return `${hi}${lead} ${svc} to a new window.`;
 }
 
 function WeatherMoveBanner({ move, serviceType }) {
   if (!move) return null;
   return (
     <Card style={{ borderTop: `3px solid ${WEATHER_MOVE_BLUE}` }}>
-      <WeatherMoveRow label="Was" date={move.from?.date} windowStart={move.from?.windowStart} chance={move.fromChance} isNow={false} />
-      <WeatherMoveRow label="Now" date={move.to?.date} windowStart={move.to?.windowStart} chance={move.toChance} isNow />
+      <WeatherMoveRow label="Was" date={move.from?.date} windowStart={move.from?.windowStart} isNow={false} />
+      <WeatherMoveRow label="Now" date={move.to?.date} windowStart={move.to?.windowStart} isNow />
 
       {showsWhyMove(move, serviceType) ? (
         <details data-glass="soft" style={{

@@ -61,7 +61,6 @@ const { recordPageView } = require('../services/customer-page-views');
 router.use(noStore);
 const { etDateString, addETDays, etParts, formatETDayDate } = require('../utils/datetime-et');
 const { stampedDivergesSql } = require('../services/stamped-address');
-const { getDailyRainOutlookBounded } = require('../services/weather-forecast');
 
 // The customer-facing appointment verdict (status, dispatch-owned guard,
 // missed-appointment rule) lives in a service so the promised-link worker
@@ -615,13 +614,12 @@ function accountInactive(svc) {
 // same flow: the banner narrates the was/now move with a schedule heading
 // and no rain chips (the chip fetch below is already rain/lightning-only).
 const WEATHER_REASON_CODES = new Set([
-  'weather_rain', 'weather_wind', 'weather_lightning', 'weather_heat',
+  'weather_rain', 'weather_lightning', 'weather_flood', 'weather_tropical', 'weather_hurricane', 'weather_wind', 'weather_heat',
   'running_late', 'equipment_issue', 'tech_emergency', 'customer_noshow', 'gate_locked',
   // Custom Quick Move (GATE_QUICKMOVE_CUSTOM_REASON): the SMS's link
-  // promises "New time & other options", so the page must banner the
-  // was/now context like every other Quick Move; the client heading map
-  // carries a generic non-weather lead ('custom_series' is normalized
-  // below like the rest).
+  // promises a reschedule page, so the page banners the was/now context like
+  // every other Quick Move; the client heading map carries a generic
+  // non-weather lead ('custom_series' is normalized below like the rest).
   'custom',
 ]);
 // Waves-initiated actors only: a customer answering an earlier reply-based
@@ -631,11 +629,6 @@ const WEATHER_REASON_CODES = new Set([
 // than be narrated by it (codex r3 P2).
 const WEATHER_MOVE_INITIATORS = new Set(['tech', 'admin', 'weather_auto']);
 const WEATHER_MOVE_MAX_AGE_DAYS = 14;
-// Fail-open decoration budget. The BOUNDED lookup (not a raw race) is the
-// right tool for a public page: it shares one in-flight NWS lookup per
-// coordinate and enters a failure cooldown, so concurrent page loads
-// during an NWS outage never herd outbound requests (codex r2 P2).
-const WEATHER_FORECAST_DEADLINE_MS = 1500;
 
 async function loadWeatherMove(svc, now = new Date()) {
   if (process.env.GATE_RAINOUT_MOVE_BANNER !== 'true') return null;
@@ -661,7 +654,10 @@ async function loadWeatherMove(svc, now = new Date()) {
   const loggedStart = hhmm(String(log.new_window || '').split('-')[0] || null);
   if (loggedStart && hhmm(svc.window_start) && loggedStart !== hhmm(svc.window_start)) return null;
 
-  const move = {
+  // Rain percentage chips were removed from the customer reschedule banner
+  // (owner 2026-12-15: "remove page %"); keep null keys for payload shape
+  // compatibility and skip the NWS forecast lookup.
+  return {
     reasonCode,
     from: {
       date: apptDateStr(log.original_date),
@@ -671,30 +667,9 @@ async function loadWeatherMove(svc, now = new Date()) {
       date: apptDateStr(svc.scheduled_date),
       windowStart: hhmm(svc.window_start),
     },
-    // Day-level NWS rain chance for each side; null (chip hidden) when the
-    // forecast has no coverage — original dates in the past age out of the
-    // outlook naturally.
     fromChance: null,
     toChance: null,
   };
-  // Rain chips only make sense on rain-driven moves: wind and heat
-  // decisions run on wind speed and temperature (reschedule-rules.js), and
-  // "0% rain" beside a wind-out obscures the move instead of explaining it
-  // (codex r4 P2). Non-rain reasons render the banner without chips.
-  if (reasonCode === 'weather_rain' || reasonCode === 'weather_lightning') {
-    try {
-      // Bounded lookup handles null/invalid coordinates itself and returns
-      // null on deadline/failure — banner renders without chips either way.
-      const outlook = await getDailyRainOutlookBounded(svc.latitude, svc.longitude, {
-        deadlineMs: WEATHER_FORECAST_DEADLINE_MS,
-      });
-      if (outlook) {
-        move.fromChance = outlook[move.from.date]?.rainChance ?? null;
-        move.toChance = outlook[move.to.date]?.rainChance ?? null;
-      }
-    } catch { /* fail-open — banner renders without chips */ }
-  }
-  return move;
 }
 
 // ── Quick Move "let the customer pick a day" (owner 2026-11-01) ──────────

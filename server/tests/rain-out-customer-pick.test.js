@@ -72,8 +72,10 @@ const { isCustomerRecurringDispatchEnabled } = require('../services/auto-dispatc
 const { detectEncoding, countSegments } = require('../services/messaging/segment-counter');
 const { REQUIRED_TEMPLATE_PLACEHOLDERS } = require('../routes/admin-sms-templates');
 const { BODY: SEEDED_BODY } = require('../models/migrations/20261101164500_rain_out_customer_pick')._test;
-// The live body since 2026-11-02 (owner: 24 hours to pick, a shorter text).
-const { _AFTER: BODY } = require('../models/migrations/20261102170000_rain_out_customer_pick_concise');
+const { _AFTER: V1_CONCISE_BODY } = require('../models/migrations/20261102170000_rain_out_customer_pick_concise');
+// The live body since 2026-12-15 (owner: short, "Waves" up front, shared concise reason clause).
+const BODY = require('../models/migrations/20261215090000_quick_move_concise_sms_templates')._test.SMS_TEMPLATES
+  .find((t) => t.key === 'rain_out_customer_pick_v2').body;
 const RainOut = require('../services/rain-out');
 
 const NOW = new Date('2026-11-03T14:00:00Z'); // Tue 9:00 AM EST
@@ -82,7 +84,7 @@ const DUE = '2026-11-11';
 const PICK_BY = new Date('2026-11-04T14:00:00Z'); // Wed 9:00 AM EST: 24 hours after NOW
 const LINK = 'https://portal.wavespestcontrol.com/l/k3j9m2x7qp';
 const SID = `SM${'a'.repeat(32)}`;
-const REFERENCE_TEXT = "Hi Maria - rain is in today's forecast, so we need to move your Quarterly Pest Control Service.\n\nPick a new time by Wed 9 AM: portal.wavespestcontrol.com/l/k3j9m2x7qp\n\nIf you don't, we'll book one and text you.";
+const REFERENCE_TEXT = "Hi Maria, Waves needs to move your Quarterly Pest Control Service due to rain.\n\nPick a time by Wed 9 AM: portal.wavespestcontrol.com/l/k3j9m2x7qp\n\nOr we'll book one and text you.";
 
 // The visit columns (what the locked read returns) and the joined customer columns.
 const VISIT = {
@@ -188,18 +190,18 @@ function expectNothingWritten() {
   expect(resolveForService).not.toHaveBeenCalled();
 }
 
-describe('rain_out_customer_pick_v1 template', () => {
-  test('the live body is GSM-7, carries the same placeholders as the seeded one and only rewrites that body', () => {
+describe('rain_out_customer_pick_v2 template', () => {
+  test('the live v2 body is GSM-7, carries the expected placeholders, and legacy v1 migration still rewrites only the seeded row', () => {
     expect(detectEncoding(BODY).encoding).toBe('GSM_7');
     const placeholders = (body) => [...body.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]).sort();
-    expect(placeholders(BODY)).toEqual(['first_name', 'pick_by', 'pick_url', 'reason_lead', 'service_type']);
-    expect(placeholders(BODY)).toEqual(placeholders(SEEDED_BODY));
+    expect(placeholders(BODY)).toEqual(['first_name', 'pick_by', 'pick_url', 'reason_clause', 'service_type']);
+    expect(REQUIRED_TEMPLATE_PLACEHOLDERS.rain_out_customer_pick_v2).toEqual(['pick_url', 'pick_by']);
     expect(REQUIRED_TEMPLATE_PLACEHOLDERS.rain_out_customer_pick_v1).toEqual(['pick_url', 'pick_by']);
-    // The migration's exact-body swap matches the seeded row, so an admin edit is left alone.
+    // The historical v1 migration's exact-body swap matches the seeded row, so an admin edit is left alone.
     expect(require('../models/migrations/20261102170000_rain_out_customer_pick_concise')._BEFORE).toBe(SEEDED_BODY);
   });
 
-  test('the migration rewrites only the seeded row; an edited row and other keys stay', async () => {
+  test('the historical v1 migration rewrites only the seeded row; an edited row and other keys stay', async () => {
     const rows = [
       { id: 1, template_key: 'rain_out_customer_pick_v1', body: SEEDED_BODY },
       { id: 2, template_key: 'rain_out_customer_pick_v1', body: 'An office edit: {pick_url} by {pick_by}' },
@@ -216,14 +218,14 @@ describe('rain_out_customer_pick_v1 template', () => {
     knex.schema = { hasTable: async (t) => t === 'sms_templates' };
     knex.fn = { now: () => 'now()' };
     await require('../models/migrations/20261102170000_rain_out_customer_pick_concise').up(knex);
-    expect(rows.map((r) => r.body)).toEqual([BODY, 'An office edit: {pick_url} by {pick_by}', SEEDED_BODY]);
+    expect(rows.map((r) => r.body)).toEqual([V1_CONCISE_BODY, 'An office edit: {pick_url} by {pick_by}', SEEDED_BODY]);
   });
 
-  test('the reference render is the exact text sent: 210 characters, GSM-7, 2 segments', async () => {
+  test('the reference render is the exact text sent: 178 characters, GSM-7, 2 segments', async () => {
     const r = await handOff();
     expect(r.ok).toBe(true);
     expect(sentBody()).toBe(REFERENCE_TEXT);
-    expect(REFERENCE_TEXT).toHaveLength(210);
+    expect(REFERENCE_TEXT).toHaveLength(178);
     expect(countSegments(REFERENCE_TEXT)).toEqual(expect.objectContaining({ encoding: 'GSM_7', segmentCount: 2 }));
   });
 
@@ -369,7 +371,7 @@ describe('handOffToCustomer refusals write nothing', () => {
   });
 
   test('a text that cannot fit two segments even without its closing sentence: pick_text_too_long', async () => {
-    state.service.service_type = `Quarterly Pest Control Service ${'and Perimeter Barrier Treatment '.repeat(4)}`.trim();
+    state.service.service_type = `Quarterly Pest Control Service ${'and Perimeter Barrier Treatment '.repeat(5)}`.trim();
     expect(await handOff()).toEqual({ ok: false, reason: 'pick_text_too_long' });
     expectNothingWritten();
   });
@@ -460,10 +462,10 @@ describe('handOffToCustomer writes and texts', () => {
       identityTrustLevel: 'phone_matches_customer',
       operatorInitiated: true,
       metadata: {
-        original_message_type: 'rain_out_customer_pick_v1',
+        original_message_type: 'rain_out_customer_pick_v2',
         reason_code: 'weather_rain',
         adminUserId: 'tech-1',
-        templateKey: 'rain_out_customer_pick_v1',
+        templateKey: 'rain_out_customer_pick_v2',
       },
     });
 
@@ -538,7 +540,7 @@ describe('handOffToCustomer writes and texts', () => {
   test('an extra reason while its gate is on states the operational cause', async () => {
     process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
     await handOff({ reasonCode: 'running_late' });
-    expect(sentBody()).toMatch(/^Hi Maria - we're running behind schedule today, so we need to move your Quarterly Pest Control Service\./);
+    expect(sentBody()).toMatch(/^Hi Maria, Waves needs to move your Quarterly Pest Control Service because we're running behind today\./);
     expect(sendCustomerMessage.mock.calls[0][0].metadata.reason_code).toBe('running_late');
   });
 
@@ -548,19 +550,19 @@ describe('handOffToCustomer writes and texts', () => {
     const r = await handOff();
 
     expect(r.textSent).toBe(true);
-    expect(sentBody().endsWith("If you don't, we'll book one and text you.")).toBe(true);
+    expect(sentBody().endsWith("Or we'll book one and text you.")).toBe(true);
     expect(countSegments(sentBody()).segmentCount).toBe(2);
   });
 
-  test('a row that kept the 2026-11-01 wording: a long name sends without its closing "Questions? Reply here."', async () => {
-    state.template = { body: SEEDED_BODY, is_active: true };
+  test('an admin-edited row with a closing "Questions? Reply here." trims that tail when needed to stay inside 2 segments', async () => {
+    state.template = { body: `${BODY} Questions? Reply here.`, is_active: true };
     state.service.first_name = 'Maximiliana-Josephine';
-    state.service.service_type = 'Quarterly Pest Control Service Plus Interior Add-On';
+    state.service.service_type = 'Quarterly Pest Control Service Plus Interior Perimeter Barrier Treatment, Rodent Bait Station Service, and Fire Ant Yard Treatment';
     const r = await handOff();
 
     expect(r.textSent).toBe(true);
     const body = sentBody();
-    expect(body.endsWith("we'll book the best open time and text you.")).toBe(true);
+    expect(body.endsWith("Or we'll book one and text you.")).toBe(true);
     expect(body).not.toMatch(/Questions\? Reply here\./);
     expect(countSegments(body).segmentCount).toBe(2);
     expect(countSegments(`${body} Questions? Reply here.`).segmentCount).toBe(3);
@@ -569,7 +571,7 @@ describe('handOffToCustomer writes and texts', () => {
   test('the service name keeps its catalog casing and loses only an admin suffix', async () => {
     state.service.service_type = 'Quarterly Pest Control Service (Monthly)';
     await handOff();
-    expect(sentBody()).toContain('so we need to move your Quarterly Pest Control Service.\n\nPick');
+    expect(sentBody()).toContain('Waves needs to move your Quarterly Pest Control Service due to rain.\n\nPick');
   });
 
   describe('the visit is handed off but the text does not go: textSent false and a follow-up', () => {
@@ -596,7 +598,7 @@ describe('handOffToCustomer writes and texts', () => {
 
     test('a landed link long enough to bill a third segment even trimmed: not sent', async () => {
       buildRescheduleLink.mockResolvedValueOnce({ url: LINK })
-        .mockResolvedValueOnce({ url: `https://portal.wavespestcontrol.com/reschedule/${'t'.repeat(110)}` });
+        .mockResolvedValueOnce({ url: `https://portal.wavespestcontrol.com/reschedule/${'t'.repeat(140)}` });
       const r = await handOff();
       expect(sendCustomerMessage).not.toHaveBeenCalled();
       expect(r).toEqual(expect.objectContaining(notTexted('text_unavailable')));
@@ -615,9 +617,12 @@ describe('customerPickOffer (the sheets\' offer)', () => {
       previewByReason: {
         // The preview carries a placeholder of the link's real length, never the working link.
         weather_rain: REFERENCE_TEXT.replace('k3j9m2x7qp', 'xxxxxxxxxx'),
-        weather_wind: expect.stringContaining('Hi Maria - winds are too high to spray safely today, so we need to move your Quarterly Pest Control Service.'),
-        weather_lightning: expect.stringContaining("Hi Maria - there's lightning in the area, so we need"),
-        weather_heat: expect.stringContaining("Hi Maria - today's heat is too extreme to treat safely, so we need"),
+        weather_lightning: expect.stringContaining('Hi Maria, Waves needs to move your Quarterly Pest Control Service due to thunderstorms and lightning.'),
+        weather_flood: expect.stringContaining('Hi Maria, Waves needs to move your Quarterly Pest Control Service due to flood risk.'),
+        weather_tropical: expect.stringContaining('Hi Maria, Waves needs to move your Quarterly Pest Control Service due to the tropical storm.'),
+        weather_hurricane: expect.stringContaining('Hi Maria, Waves needs to move your Quarterly Pest Control Service due to the hurricane.'),
+        weather_wind: expect.stringContaining('Hi Maria, Waves needs to move your Quarterly Pest Control Service due to high winds.'),
+        weather_heat: expect.stringContaining('Hi Maria, Waves needs to move your Quarterly Pest Control Service due to extreme heat.'),
       },
       segments: { count: 2, remaining: expect.any(Number) },
     });
@@ -634,14 +639,14 @@ describe('customerPickOffer (the sheets\' offer)', () => {
   test("a legacy 5-character code is measured at its own length (the send reuses it)", async () => {
     buildRescheduleLink.mockResolvedValue({ url: 'https://portal.wavespestcontrol.com/l/ab12c' });
     const offer = await RainOut.customerPickOffer('svc-1');
-    expect(offer.previewByReason.weather_rain).toContain('Pick a new time by Wed 9 AM: portal.wavespestcontrol.com/l/xxxxx\n\n');
+    expect(offer.previewByReason.weather_rain).toContain('Pick a time by Wed 9 AM: portal.wavespestcontrol.com/l/xxxxx\n\n');
   });
 
   test('the extra reasons are offered while their gate is on (never custom)', async () => {
     process.env.GATE_QUICKMOVE_EXTRA_REASONS = 'true';
     const offer = await RainOut.customerPickOffer({ ...VISIT, ...CUSTOMER });
     expect(Object.keys(offer.previewByReason)).toEqual([
-      'weather_rain', 'weather_wind', 'weather_lightning', 'weather_heat',
+      'weather_rain', 'weather_lightning', 'weather_flood', 'weather_tropical', 'weather_hurricane', 'weather_wind', 'weather_heat',
       'running_late', 'equipment_issue', 'tech_emergency', 'customer_noshow', 'gate_locked',
     ]);
   });
@@ -652,7 +657,7 @@ describe('customerPickOffer (the sheets\' offer)', () => {
     ['the customer opted out', () => suppression.checkSuppression.mockResolvedValue({ ok: false, code: 'SUPPRESSED' }), 'customer_texts_off'],
     ['a gone visit', () => { state.service = null; }, 'not_found'],
     ['a read failure', () => { state.templateError = new Error('connection reset'); }, 'pick_check_failed'],
-    ['no reason fits two segments', () => { state.service.service_type = 'Quarterly Pest Control Service and Perimeter Barrier Treatment and Interior Spot Treatment and Rodent Check and Fire Ant Mound Treatment'; }, 'pick_text_too_long'],
+    ['no reason fits two segments', () => { state.service.service_type = 'Quarterly Pest Control Service and Perimeter Barrier Treatment and Interior Spot Treatment and Rodent Check and Fire Ant Mound Treatment and Granular Lawn Application'; }, 'pick_text_too_long'],
     ['a template edit that dropped {pick_by}', () => { state.template = { body: BODY.replace('{pick_by}', 'tomorrow night'), is_active: true }; }, 'pick_text_unavailable'],
   ])('%s: unavailable with the reason, no previews', async (_label, arrange, reason) => {
     arrange();

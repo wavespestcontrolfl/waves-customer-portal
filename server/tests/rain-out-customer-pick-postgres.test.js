@@ -34,8 +34,9 @@ describeWithDatabase('Quick Move customer-pick hand-off on PostgreSQL', () => {
   const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
   const SmartRebooker = require('../services/rebooker');
   const { etDateString, addETDays } = require('../utils/datetime-et');
-  // The live body since 2026-11-02 (owner: 24 hours to pick, a shorter text).
-  const { _AFTER: BODY } = require('../models/migrations/20261102170000_rain_out_customer_pick_concise');
+  // The live body since 2026-12-15 (owner: short, "Waves" up front, shared concise reason clause).
+  const BODY = require('../models/migrations/20261215090000_quick_move_concise_sms_templates')._test.SMS_TEMPLATES
+    .find((t) => t.key === 'rain_out_customer_pick_v2').body;
   const RainOut = require('../services/rain-out');
   let database;
   let trx;
@@ -82,7 +83,7 @@ describeWithDatabase('Quick Move customer-pick hand-off on PostgreSQL', () => {
     serviceId = randomUUID();
     await trx('customers').insert({ id: customerId, first_name: 'Maria', last_name: 'Sample', phone: PHONE, active: true, latitude: 27.49, longitude: -82.57 });
     await trx('sms_templates').insert({
-      id: randomUUID(), template_key: 'rain_out_customer_pick_v1', name: 'Quick Move - Customer Picks a Day',
+      id: randomUUID(), template_key: 'rain_out_customer_pick_v2', name: 'Quick Move - Customer Picks a Day (Concise)',
       category: 'service', body: BODY, is_active: true, created_at: new Date(), updated_at: new Date(),
     });
     buildRescheduleLink.mockResolvedValue({ url: LINK, line: '' });
@@ -164,7 +165,7 @@ describeWithDatabase('Quick Move customer-pick hand-off on PostgreSQL', () => {
     expect(await trx('job_status_history').where({ job_id: serviceId })).toEqual([]);
 
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
-    expect(sendCustomerMessage.mock.calls[0][0].body).toMatch(/^Hi Maria - rain is in today's forecast, so we need to move your Quarterly Pest Control Service\.\n\nPick a new time by \w{3} \d{1,2}(:\d{2})? [AP]M: portal\.wavespestcontrol\.com\/l\/k3j9m2x7qp\n\nIf you don't, we'll book one and text you\.$/);
+    expect(sendCustomerMessage.mock.calls[0][0].body).toMatch(/^Hi Maria, Waves needs to move your Quarterly Pest Control Service due to rain\.\n\nPick a time by \w{3} \d{1,2}(:\d{2})? [AP]M: portal\.wavespestcontrol\.com\/l\/k3j9m2x7qp\n\nOr we'll book one and text you\.$/);
   });
 
   test('a "customer not home" hand-off counts once toward the 2-in-90 missed-visit outreach, like a no-show Quick Move', async () => {
