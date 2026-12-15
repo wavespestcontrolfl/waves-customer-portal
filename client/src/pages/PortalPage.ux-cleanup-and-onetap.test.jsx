@@ -343,10 +343,12 @@ describe('Item 2: iPhone taps, Face ID privacy, pull-to-refresh, Camera Roll, an
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: /submit request/i }));
       });
-      // Close early before 2.5s auto-close fires.
+      // Close early before 2.5s auto-close fires; submitted fields are cleared on close.
       view.rerender(<ReportIssueOverlay open={false} onClose={onClose} customer={baseCustomer} />);
       await act(async () => { vi.advanceTimersByTime(3000); });
       expect(onClose).not.toHaveBeenCalled();
+      view.rerender(<ReportIssueOverlay open onClose={onClose} customer={baseCustomer} />);
+      expect(screen.getByLabelText("Describe what's happening")).toHaveValue('');
     } finally {
       vi.useRealTimers();
     }

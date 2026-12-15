@@ -7609,8 +7609,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         setLoading(false);
       }).catch(err => {
         console.error(err);
-        setLoadError(err?.message || 'Could not load billing details.');
-        setLoading(false);
+        if (!silent) { setLoadError(err?.message || 'Could not load billing details.'); setLoading(false); }
       });
   }, [cancelledAccount]);
 
@@ -17127,16 +17126,15 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
   // next handoff — never inherits it either.
   const wasOpenRef = useRef(false);
   const seededByHandoffRef = useRef(false);
+  const submittedRef = useRef(false);
+  submittedRef.current = submitted;
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       if (initialValues) {
         seededByHandoffRef.current = true;
         setCategory(initialValues.category || '');
         setDescription(initialValues.note || '');
-        // A cancelled manual entry (Urgent selected, then closed) must not
-        // leak into a Photo ID handoff — Photo ID never sets urgency itself,
-        // so every handoff restores the routine default explicitly (Codex
-        // r7 P2).
+        // Restore routine urgency on handoff (Codex r7 P2).
         setUrgency('routine');
         setLocation(initialValues.location || '');
         setPhotos(Array.isArray(initialValues.photos) ? initialValues.photos.slice(0, photoLimit) : []);
@@ -17146,12 +17144,9 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
         setPhotoIdSource(null);
       }
     } else if (!open && wasOpenRef.current) {
-      if (seededByHandoffRef.current) {
-        setCategory('');
-        setDescription('');
-        setUrgency('routine');
-        setLocation('');
-        setPhotos([]);
+      if (seededByHandoffRef.current || submittedRef.current) {
+        setCategory(''); setDescription(''); setUrgency('routine');
+        setLocation(''); setPhotos([]);
       }
       setSubmitted(false);
       setSubmittedNote('');
