@@ -339,11 +339,13 @@ function customerDisplayName(customer) {
 }
 
 const { resolveMessageHouseholdIdentity } = require('../services/sms-household-link');
+const { isStandaloneMessageRow } = require('../utils/call-link-override');
 
 function collectFallbackPhoneBuckets(rows) {
   const unlinkedPhones = new Map();
   const linkedOtherPhones = new Map();
   for (const row of rows || []) {
+    if (isStandaloneMessageRow(row)) continue;
     const contactPhone = row.effective_contact_phone || row.contact_phone || row.customer_phone;
     // phoneIdentityKey (utils/phone.js) — NOT normalizePhoneLast10 — so an
     // international contact never buckets under the same key as a US customer.

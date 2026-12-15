@@ -6,7 +6,9 @@
  */
 const db = require('../models/db');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
-const { isValidNanpNumber, toE164 } = require('../utils/phone');
+const { isValidNanpNumber, toE164, phoneMatchDigits } = require('../utils/phone');
+const { parseMetaObj } = require('../utils/call-link-override');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const { websiteLineRefusal } = require('./website-line-contact');
 const { resolveVisitContact, isOnSiteSmsBlocked, phoneKeyOf } = require('./onsite-contact');
@@ -19,19 +21,10 @@ const ONSITE_HANDOFF_CONFLICT_CODES = new Set([
   'INTERNAL_PHONE', 'INVALID_ONSITE_PHONE', 'MATCHES_CUSTOMER_PHONE',
 ]);
 
-function hasOnSiteVisitId(req) {
-  const raw = req?.body?.onSiteVisitId;
-  return raw !== undefined && raw !== null && raw !== '';
-}
-
-function sendError(res, status, error, code) {
-  return res.status(status).json({ error, ...(code ? { code } : {}) });
-}
-
-function hasAttachments(body) {
-  return (Array.isArray(body.mediaUrls) && body.mediaUrls.length > 0)
-    || (Array.isArray(body.mediaAttachments) && body.mediaAttachments.length > 0);
-}
+const hasOnSiteVisitId = (req) => req?.body?.onSiteVisitId !== undefined && req.body.onSiteVisitId !== null && req.body.onSiteVisitId !== '';
+const sendError = (res, status, error, code) => res.status(status).json({ error, ...(code ? { code } : {}) });
+const hasAttachments = (body) => (Array.isArray(body.mediaUrls) && body.mediaUrls.length > 0)
+  || (Array.isArray(body.mediaAttachments) && body.mediaAttachments.length > 0);
 
 function validateOnSiteSmsEnvelope(req) {
   const b = req.body || {};
@@ -200,17 +193,46 @@ async function handleOnSiteBridgeCall(req, res, next) {
   }
 }
 
-function onSiteSmsMiddleware(req, res, next) {
-  if (!hasOnSiteVisitId(req)) return next();
-  return handleOnSiteSmsSend(req, res, next);
+const STANDALONE_REPLY_WINDOW_HOURS = 24;
+
+async function matchStandaloneOnSiteReply(conn, { fromPhone, toPhone }) {
+  const fromVars = phoneMatchDigits(fromPhone);
+  const toVars = phoneMatchDigits(toPhone);
+  if (!fromVars.length || !toVars.length) return null;
+  const cutoff = new Date(Date.now() - STANDALONE_REPLY_WINDOW_HOURS * 3600 * 1000);
+  const latestOutbound = await excludeUnresolvedSendReservations(conn('sms_log'))
+    .where({ direction: 'outbound' }).where('created_at', '>=', cutoff)
+    .whereRaw("COALESCE(status, '') NOT IN ('failed', 'undelivered', 'blocked')")
+    .whereRaw("regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [fromVars])
+    .whereRaw("regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [toVars])
+    .orderBy('created_at', 'desc').orderBy('id', 'desc').first('id', 'customer_id', 'metadata');
+  if (!latestOutbound || latestOutbound.customer_id) return null;
+  const meta = parseMetaObj(latestOutbound.metadata);
+  if (meta.standalone_contact !== true && meta.onsite_contact !== true) return null;
+  return { standalone: true, scheduledServiceId: meta.scheduled_service_id || null };
 }
 
-function onSiteCallMiddleware(req, res, next) {
-  if (!hasOnSiteVisitId(req)) return next();
-  return handleOnSiteBridgeCall(req, res, next);
+async function resolveInboundCustomerOrStandalone(conn, { fromPhone, toPhone, body, findCustomer }) {
+  const rawOpt = require('./messaging/opt-out-detector').detectSmsOptCommand(body || '');
+  const bareYes = rawOpt.action === 'opt_in' && rawOpt.sourceKeyword === 'YES';
+  if (!rawOpt.action || (bareYes && require('../config/feature-gates').smsBareYesReplyLive?.() === true)) {
+    const standalone = await matchStandaloneOnSiteReply(conn, { fromPhone, toPhone });
+    if (standalone) {
+      const allowBareYes = !bareYes || await require('./messaging/bare-yes-reply')
+        .bareYesIsReply({ phone: toE164(fromPhone) || fromPhone, customerId: null }).catch(() => false);
+      if (allowBareYes) return { customer: null, standaloneReply: standalone };
+    }
+  }
+  return { customer: await findCustomer(fromPhone), standaloneReply: null };
 }
+
+const standaloneTouchpointPatch = (standaloneReply) => (standaloneReply ? { standaloneContact: true } : {});
+const standaloneMetadataPatch = (r) => (r ? { standalone_contact: true, onsite_contact: true, ...(r.scheduledServiceId ? { scheduled_service_id: r.scheduledServiceId } : {}) } : {});
+const onSiteSmsMiddleware = (req, res, next) => (hasOnSiteVisitId(req) ? handleOnSiteSmsSend(req, res, next) : next());
+const onSiteCallMiddleware = (req, res, next) => (hasOnSiteVisitId(req) ? handleOnSiteBridgeCall(req, res, next) : next());
 
 module.exports = {
   ONSITE_HANDOFF_CONFLICT_CODES, resolveAdminOnSiteTarget, bearerCheckHasCustomerBoundLink,
-  checkOnSiteSmsBodyPolicy, onSiteSmsMiddleware, onSiteCallMiddleware,
+  checkOnSiteSmsBodyPolicy, matchStandaloneOnSiteReply, resolveInboundCustomerOrStandalone,
+  standaloneTouchpointPatch, standaloneMetadataPatch, onSiteSmsMiddleware, onSiteCallMiddleware,
 };

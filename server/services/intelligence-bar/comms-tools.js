@@ -965,7 +965,8 @@ function hasPriorSendAttempt(metadata) {
     || Object.keys(meta).some((k) => PRIOR_ATTEMPT_KEY_RE.test(k));
 }
 
-const NOT_STANDALONE_SMS_LOG_SQL = "(COALESCE(sms_log.metadata->>'standalone_contact', 'false') <> 'true' AND COALESCE(sms_log.metadata->>'onsite_contact', 'false') <> 'true')";
+const { notStandaloneSmsSql } = require('../../utils/call-link-override');
+const NOT_STANDALONE_SMS_LOG_SQL = notStandaloneSmsSql('sms_log');
 
 async function getConversationThread(input) {
   const { limit: rawLimit } = input;

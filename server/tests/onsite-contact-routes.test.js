@@ -451,4 +451,39 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     expect(regular.customer?.id).toBe(CUSTOMER_ID);
     expect(regular.prefs?.sms_enabled).toBe(false);
   });
+
+  test('resolveMessageHouseholdIdentity skips customer/household fallback attribution for standalone messages', () => {
+    const { resolveMessageHouseholdIdentity } = require('../services/sms-household-link');
+    const fallbackCustomers = new Map([
+      [ONSITE_KEY, { id: CUSTOMER_ID, first_name: 'Chris', last_name: 'Carter', phone: ONSITE_PHONE }],
+    ]);
+    const displayName = (c) => (c ? `${c.first_name} ${c.last_name}`.trim() : null);
+
+    const standalone = resolveMessageHouseholdIdentity(
+      { customer_id: null, contact_phone: ONSITE_PHONE, metadata: { standalone_contact: true, onsite_contact: true } },
+      fallbackCustomers,
+      displayName,
+    );
+    expect(standalone.fallbackCustomer).toBeNull();
+    expect(standalone.customerName).toBeNull();
+    expect(standalone.recipientCustomerId).toBeNull();
+    expect(standalone.householdContact).toBeNull();
+
+    const byConvMeta = resolveMessageHouseholdIdentity(
+      { customer_id: null, contact_phone: ONSITE_PHONE, metadata: {}, conv_metadata: { standalone_contact: true } },
+      fallbackCustomers,
+      displayName,
+    );
+    expect(byConvMeta.fallbackCustomer).toBeNull();
+    expect(byConvMeta.recipientCustomerId).toBeNull();
+
+    const ordinary = resolveMessageHouseholdIdentity(
+      { customer_id: null, contact_phone: ONSITE_PHONE, metadata: {} },
+      fallbackCustomers,
+      displayName,
+    );
+    expect(ordinary.fallbackCustomer?.id).toBe(CUSTOMER_ID);
+    expect(ordinary.recipientCustomerId).toBe(CUSTOMER_ID);
+    expect(ordinary.customerName).toBe('Chris Carter');
+  });
 });

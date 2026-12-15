@@ -8,6 +8,7 @@ const { isEnabled } = require('../config/feature-gates');
 const ContextAggregator = require('./context-aggregator');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { notStandaloneSmsSql, notStandaloneCallSql } = require('../utils/call-link-override');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { phoneMatchDigits, phoneIdentityKey, toE164 } = require('../utils/phone');
 const { applyOpenLeadPredicate } = require('./lead-statuses');
@@ -337,6 +338,7 @@ async function loadThreadSms(dbi, phoneSpec, activeLineNumber, cutoff) {
   const lineVars = phoneMatchDigits(String(activeLineNumber || ''));
   const rows = await excludeUnresolvedSendReservations(dbi('sms_log').where(lineVars.length ? byExactPhoneAndLine(phoneSpec, lineVars) : byExactPhonePair(phoneSpec)))
     .where('created_at', '>=', cutoff).where(keepDeliveredSms)
+    .whereRaw(notStandaloneSmsSql())
     .whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
     .whereRaw("NULLIF(TRIM(COALESCE(message_body, '')), '') IS NOT NULL")
     .orderBy('created_at', 'desc').limit(15).select('id', 'direction', 'message_body', 'created_at');
@@ -456,7 +458,7 @@ function isLeadEstimateExplicitlyOwned(est, primaryLead, disputedEstIds, phoneSp
 async function loadLeadScope(dbi, phoneSpec, activeLineNumber, cutoff, clock) {
   const [sms, calls, leads, primaryLead] = await Promise.all([
     loadThreadSms(dbi, phoneSpec, activeLineNumber, cutoff),
-    safeRows(whereNotSandboxCall(dbi('call_log')).where(byExternalCallPhone(phoneSpec)).where('created_at', '>=', cutoff)
+    safeRows(whereNotSandboxCall(dbi('call_log')).whereRaw(notStandaloneCallSql()).where(byExternalCallPhone(phoneSpec)).where('created_at', '>=', cutoff)
       .where(function keepNonSpam() { this.whereNull('call_outcome').orWhereNotIn('call_outcome', ['wrong_number', 'spam']); })
       .orderBy('created_at', 'desc').limit(10)
       .select('id', 'direction', 'status', 'call_outcome', 'classification', 'call_summary', 'transcription', 'ai_extraction', 'processing_status', 'ai_extraction_enriched', 'v2_extraction_status', 'created_at')),

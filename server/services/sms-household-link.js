@@ -7,6 +7,7 @@
 // street-address + account-holder-name auto-link, voice-isolated, no-login, unconsented.
 
 const { KNOWN_CALLER_PHONE_COLS, customerPhoneLookupKey } = require('../utils/known-caller-phone');
+const { isStandaloneMessageRow } = require('../utils/call-link-override');
 const { phoneIdentityKey, phoneMatchDigits, toE164 } = require('../utils/phone');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
@@ -270,7 +271,7 @@ function resolveRecipientCustomerId(m, contactKey, hh, fallbackCustomer) {
 
 function resolveMessageHouseholdIdentity(m, fallbackCustomers, customerDisplayName) {
   const initialContact = m.effective_contact_phone || m.contact_phone || m.customer_phone;
-  const fallbackEntry = initialContact ? fallbackCustomers.get(phoneIdentityKey(initialContact)) : null;
+  const fallbackEntry = !isStandaloneMessageRow(m) && initialContact ? fallbackCustomers.get(phoneIdentityKey(initialContact)) : null;
   const fallbackCustomer = m.customer_id ? null : fallbackEntry;
   const hh = matchedHouseholdForMessage(m, fallbackEntry);
   const contact = initialContact || fallbackCustomer?.phone;

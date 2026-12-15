@@ -10,6 +10,7 @@ const SKIP = !process.env.DATABASE_URL;
 jest.setTimeout(60000);
 
 const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
 
 jest.mock('../services/logger', () => ({
   info: jest.fn(),
@@ -17,12 +18,23 @@ jest.mock('../services/logger', () => ({
   error: jest.fn(),
   debug: jest.fn(),
 }));
+jest.mock('../services/sms-reply-alert-delivery', () => ({
+  ringSmsReplyBell: jest.fn(async () => ({ bellWritten: false })),
+  ringUnknownOfficeText: jest.fn(async () => false),
+  ringTrackingLineTextBell: jest.fn(async () => ({})),
+}));
+jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => ({})) }));
+jest.mock('../middleware/spam-block', () => ({ checkInboundBlock: jest.fn(async () => ({ blocked: false })) }));
 
 const db = require('../models/db');
 const conversations = require('../services/conversations');
 const { relinkUnattributedCalls } = require('../services/call-log-relink');
 const { executeCommsTool } = require('../services/intelligence-bar/comms-tools');
 const { checkOnSiteSmsBodyPolicy } = require('../services/onsite-contact-comms');
+const { buildRichSmsContext } = require('../services/sms-rich-context');
+const { loadDecisionContext } = require('../routes/admin-agent-decisions')._test;
+const twilioWebhookRouter = require('../routes/twilio-webhook');
+const inboundSmsHandler = twilioWebhookRouter.stack.find((l) => l.route?.path === '/sms').route.stack[0].handle;
 
 const runDigits = String(Math.floor(10000 + Math.random() * 89999));
 const SHARED_PHONE = `+1941${runDigits}62`;
@@ -36,12 +48,14 @@ describePg('standalone on-site comms isolation on real PostgreSQL', () => {
   const createdSmsLogIds = [];
   const createdCallIds = [];
   const createdShortCodes = [];
+  const createdWebhookSids = [];
 
   beforeEach(async () => {
     createdConvIds.length = 0;
     createdSmsLogIds.length = 0;
     createdCallIds.length = 0;
     createdShortCodes.length = 0;
+    createdWebhookSids.length = 0;
     const [cust] = await db('customers').insert({
       first_name: 'Chris',
       last_name: `Realtor${runDigits}`,
@@ -53,6 +67,11 @@ describePg('standalone on-site comms isolation on real PostgreSQL', () => {
   });
 
   afterEach(async () => {
+    if (createdWebhookSids.length) {
+      await db('inbound_webhook_events').whereIn('twilio_sid', createdWebhookSids).del().catch(() => {});
+      await db('sms_log').whereIn('twilio_sid', createdWebhookSids).del().catch(() => {});
+      await db('messages').whereIn('twilio_sid', createdWebhookSids).del().catch(() => {});
+    }
     if (createdShortCodes.length) await db('short_codes').whereIn('code', createdShortCodes).del().catch(() => {});
     if (createdConvIds.length) await db('conversations').whereIn('id', createdConvIds).del().catch(() => {});
     if (createdSmsLogIds.length) await db('sms_log').whereIn('id', createdSmsLogIds).del().catch(() => {});
@@ -170,9 +189,13 @@ describePg('standalone on-site comms isolation on real PostgreSQL', () => {
     const meta = typeof voiceThread.metadata === 'string' ? JSON.parse(voiceThread.metadata) : voiceThread.metadata;
     expect(meta?.standalone_contact).toBe(true);
 
-    // Scope call_log queries to only this test's inserted rows so we never touch unrelated DB rows.
+    // Scope both literal call_log and call_log as cl queries to only this test's fixture IDs.
     const scopedConn = Object.assign(
-      (table) => (table === 'call_log' ? db('call_log').whereIn('call_log.id', [call.id, controlCall.id]) : db(table)),
+      (table) => {
+        if (table === 'call_log') return db('call_log').whereIn('call_log.id', [call.id, controlCall.id]);
+        if (table === 'call_log as cl') return db('call_log as cl').whereIn('cl.id', [call.id, controlCall.id]);
+        return db(table);
+      },
       { raw: (...a) => db.raw(...a) },
     );
     await relinkUnattributedCalls({ conn: scopedConn });
@@ -248,5 +271,137 @@ describePg('standalone on-site comms isolation on real PostgreSQL', () => {
     const priceErr = await checkOnSiteSmsBodyPolicy(`Rate note: https://portal.wavespestcontrol.com/l/${priceCode}`, SHARED_PHONE, db);
     expect(visitErr?.status).toBe(409);
     expect(priceErr?.status).toBe(409);
+  });
+
+  test('inbound webhook reply to a standalone on-site text stays isolated from a matching customer account across both stores', async () => {
+    const prevWebhooks = process.env.GATE_TWILIO_WEBHOOKS;
+    process.env.GATE_TWILIO_WEBHOOKS = 'true';
+    const visitId = crypto.randomUUID();
+    const replySid = `SMonsitereply${runDigits}${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    createdWebhookSids.push(replySid);
+    try {
+      const [outSms] = await db('sms_log').insert({
+        customer_id: null,
+        direction: 'outbound',
+        from_phone: ENDPOINT,
+        to_phone: SHARED_PHONE,
+        message_body: 'Waves Pest Control here — can our tech enter through the side gate?',
+        status: 'sent',
+        message_type: 'manual',
+        metadata: JSON.stringify({ standalone_contact: true, onsite_contact: true, scheduled_service_id: visitId }),
+      }).returning('id');
+      createdSmsLogIds.push(outSms.id);
+
+      const res = Object.assign(new EventEmitter(), {
+        statusCode: 200,
+        status(code) { this.statusCode = code; return this; },
+        type() { return this; },
+        send(body) { this.body = body; this.emit('finish'); return this; },
+      });
+      await inboundSmsHandler({
+        body: {
+          From: SHARED_PHONE,
+          To: ENDPOINT,
+          Body: 'Buyer property gate code 4821, lockbox on back porch.',
+          MessageSid: replySid,
+          NumMedia: '0',
+        },
+        headers: {},
+      }, res);
+      expect(res.statusCode).toBe(200);
+
+      const smsRow = await db('sms_log').where({ twilio_sid: replySid }).first('customer_id', 'metadata');
+      expect(smsRow).toBeTruthy();
+      expect(smsRow.customer_id).toBeNull();
+      const smsMeta = typeof smsRow.metadata === 'string' ? JSON.parse(smsRow.metadata) : smsRow.metadata;
+      expect(smsMeta).toMatchObject({ standalone_contact: true, onsite_contact: true, scheduled_service_id: visitId });
+
+      const msgRow = await db('messages')
+        .join('conversations', 'messages.conversation_id', 'conversations.id')
+        .where('messages.twilio_sid', replySid)
+        .first('conversations.id as conv_id', 'conversations.customer_id', 'conversations.metadata as conv_metadata', 'messages.metadata');
+      expect(msgRow).toBeTruthy();
+      createdConvIds.push(msgRow.conv_id);
+      expect(msgRow.customer_id).toBeNull();
+      const msgMeta = typeof msgRow.metadata === 'string' ? JSON.parse(msgRow.metadata) : msgRow.metadata;
+      expect(msgMeta).toMatchObject({ standalone_contact: true, onsite_contact: true });
+
+      const customerConvs = await db('conversations').where({ customer_id: sharedCustomerId }).select('id');
+      expect(customerConvs).toEqual([]);
+    } finally {
+      if (prevWebhooks === undefined) delete process.env.GATE_TWILIO_WEBHOOKS;
+      else process.env.GATE_TWILIO_WEBHOOKS = prevWebhooks;
+    }
+  });
+
+  test('sms-rich-context and admin-agent-decisions exclude standalone on-site texts and calls from customer context', async () => {
+    const canary = `richctx${runDigits}`;
+    const [standaloneSms] = await db('sms_log').insert({
+      customer_id: null,
+      direction: 'outbound',
+      from_phone: ENDPOINT,
+      to_phone: SHARED_PHONE,
+      message_body: `Standalone secret ${canary}`,
+      status: 'sent',
+      message_type: 'manual',
+      metadata: JSON.stringify({ standalone_contact: true, onsite_contact: true }),
+    }).returning('id');
+    const [ownSms] = await db('sms_log').insert({
+      customer_id: sharedCustomerId,
+      direction: 'outbound',
+      from_phone: ENDPOINT,
+      to_phone: SHARED_PHONE,
+      message_body: `Customer own note ${canary}`,
+      status: 'sent',
+      message_type: 'manual',
+      metadata: JSON.stringify({}),
+    }).returning('id');
+    const [standaloneCall] = await db('call_log').insert({
+      twilio_call_sid: `CActxos${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`,
+      direction: 'outbound',
+      from_phone: ENDPOINT,
+      to_phone: SHARED_PHONE,
+      status: 'completed',
+      customer_id: null,
+      source: 'admin-onsite',
+      call_summary: `Standalone call summary ${canary}`,
+      metadata: JSON.stringify({ onsiteContact: true }),
+    }).returning('id');
+    const [ownCall] = await db('call_log').insert({
+      twilio_call_sid: `CActxown${crypto.randomUUID().replace(/-/g, '').slice(0, 23)}`,
+      direction: 'outbound',
+      from_phone: ENDPOINT,
+      to_phone: SHARED_PHONE,
+      status: 'completed',
+      customer_id: sharedCustomerId,
+      source: 'admin-click',
+      call_summary: `Own customer call ${canary}`,
+      metadata: JSON.stringify({}),
+    }).returning('id');
+    createdSmsLogIds.push(standaloneSms.id, ownSms.id);
+    createdCallIds.push(standaloneCall.id, ownCall.id);
+
+    const decisionCtx = await loadDecisionContext({
+      customerId: sharedCustomerId,
+      customerPhone: SHARED_PHONE,
+      inputSnapshot: {},
+    });
+    const decisionSmsBodies = (decisionCtx.smsThread || []).map((m) => m.body);
+    expect(decisionSmsBodies).toContain(`Customer own note ${canary}`);
+    expect(decisionSmsBodies).not.toContain(`Standalone secret ${canary}`);
+    const decisionCallIds = (decisionCtx.recentCalls || decisionCtx.calls || []).map((c) => c.id);
+    expect(decisionCallIds).toContain(ownCall.id);
+    expect(decisionCallIds).not.toContain(standaloneCall.id);
+
+    const richCtx = await buildRichSmsContext({
+      phone: SHARED_PHONE,
+      activeLineNumber: ENDPOINT,
+      customer: { id: sharedCustomerId, first_name: 'Chris', last_name: `Realtor${runDigits}`, phone: SHARED_PHONE },
+      db,
+    });
+    const serialized = JSON.stringify(richCtx);
+    expect(serialized).toContain(`Customer own note ${canary}`);
+    expect(serialized).not.toContain(`Standalone secret ${canary}`);
+    expect(serialized).not.toContain(`Standalone call summary ${canary}`);
   });
 });
