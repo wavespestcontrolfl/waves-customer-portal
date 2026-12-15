@@ -112,7 +112,7 @@ describe('stripe-decline-metadata', () => {
       card_last4: '9876',
       card_funding: 'credit',
       wallet_type: null,
-      pm_created_at: '2025-08-01T12:00:00.000Z',
+      pm_created_at: null,
     });
   });
 

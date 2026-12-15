@@ -115,7 +115,8 @@ function isCardMethod(pmType) {
 function extractCardSummary(pm, cardRow) {
   const row = asObj(cardRow) || {};
   const pmType = firstStr([pm && pm.type, row.method_type], 40);
-  const pmCreatedAt = toIsoTimestamp(pm && pm.created) || toIsoTimestamp(row.created_at);
+  // Stripe PaymentMethod creation timestamp only — never substitute local payment_methods.created_at.
+  const pmCreatedAt = toIsoTimestamp(pm && pm.created);
   if (!isCardMethod(pmType)) {
     return {
       payment_method_type: pmType,
