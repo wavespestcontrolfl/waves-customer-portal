@@ -2,9 +2,9 @@
 
 // Preloaded via `node -r ./scripts/ci-pg-record-migration-deps.js` when running
 // `knex migrate:latest` in CI. Records every repo-local file loaded via require
-// or read via fs into a sha256sum manifest ($PG_DEPS_MANIFEST) so cached PG18
-// schema restores invalidate automatically whenever ANY transitive JS, JSON, or
-// data file touched by migrations changes.
+// or read via fs into a sha256sum manifest ($PG_DEPS_MANIFEST). If a migration
+// encounters an unresolved local require or fs read (optional fallback module),
+// omits the manifest so CI disables caching rather than caching fallback rows.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -17,26 +17,33 @@ const MANIFEST_PATH = process.env.PG_DEPS_MANIFEST || '';
 
 const toPosix = (p) => String(p || '').replace(/\\/g, '/');
 
+const IGNORED_REL_RE = /^(?:\.env(?:\.|$)|\.git(?:\/|$)|node_modules\/)|\/node_modules\//;
+
+function coercePathString(target) {
+  if (typeof target === 'string') return target;
+  if (Buffer.isBuffer(target)) return target.toString('utf8');
+  if (target instanceof URL && target.protocol === 'file:') return fileURLToPath(target);
+  return null;
+}
+
 function toRepoRelative(target) {
-  if (!target) return null;
-  let str;
-  if (target instanceof URL) {
-    if (target.protocol !== 'file:') return null;
-    str = fileURLToPath(target);
-  } else if (Buffer.isBuffer(target)) {
-    str = target.toString('utf8');
-  } else if (typeof target === 'string') {
-    str = target;
-  } else {
-    return null;
-  }
-  const abs = path.resolve(str);
-  const rel = toPosix(path.relative(REPO_ROOT, abs));
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || /[\r\n\\]/.test(rel)) return null;
-  if (rel.startsWith('.git/') || rel === '.git' || rel.startsWith('node_modules/') || rel.includes('/node_modules/')) {
+  const str = coercePathString(target);
+  if (!str) return null;
+  const rel = toPosix(path.relative(REPO_ROOT, path.resolve(str)));
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || /[\r\n\\]/.test(rel) || IGNORED_REL_RE.test(rel)) {
     return null;
   }
   return rel;
+}
+
+function isLocalModuleRequest(request, parent) {
+  if (typeof request !== 'string') return false;
+  if (request.startsWith('@waves/')) return true;
+  if (request.startsWith('./') || request.startsWith('../')) {
+    const parentFile = parent && typeof parent.filename === 'string' ? parent.filename : null;
+    return !parentFile || toRepoRelative(parentFile) !== null;
+  }
+  return toRepoRelative(request) !== null;
 }
 
 function writeManifest(recordedPaths, manifestPath, repoRoot = REPO_ROOT) {
@@ -48,7 +55,7 @@ function writeManifest(recordedPaths, manifestPath, repoRoot = REPO_ROOT) {
       const digest = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
       realFiles.push(`${digest}  ${rel}`);
     } catch {
-      // Ignore transient/deleted paths not present as regular files.
+      return -1;
     }
   }
   fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
@@ -61,6 +68,7 @@ function writeManifest(recordedPaths, manifestPath, repoRoot = REPO_ROOT) {
 function installRecorder(manifestPath = MANIFEST_PATH) {
   if (!manifestPath) return null;
   const recorded = new Set();
+  const missingLocal = [];
   const track = (target) => {
     const rel = toRepoRelative(target);
     if (rel) recorded.add(rel);
@@ -68,34 +76,67 @@ function installRecorder(manifestPath = MANIFEST_PATH) {
 
   const origResolveFilename = Module._resolveFilename;
   Module._resolveFilename = function patchedResolveFilename(request, parent, isMain, options) {
-    const resolved = origResolveFilename.call(this, request, parent, isMain, options);
-    track(resolved);
-    return resolved;
+    try {
+      const resolved = origResolveFilename.call(this, request, parent, isMain, options);
+      if (typeof resolved === 'string' && path.isAbsolute(resolved)) track(resolved);
+      return resolved;
+    } catch (err) {
+      if (isLocalModuleRequest(request, parent)) missingLocal.push(String(request));
+      throw err;
+    }
   };
 
   const origReadFileSync = fs.readFileSync;
   fs.readFileSync = function patchedReadFileSync(filePath, ...rest) {
-    track(filePath);
-    return origReadFileSync.call(this, filePath, ...rest);
+    const rel = toRepoRelative(filePath);
+    try {
+      const data = origReadFileSync.call(this, filePath, ...rest);
+      if (rel) recorded.add(rel);
+      return data;
+    } catch (err) {
+      if (rel) missingLocal.push(rel);
+      throw err;
+    }
   };
 
   const origReadFile = fs.readFile;
   fs.readFile = function patchedReadFile(filePath, ...rest) {
-    track(filePath);
+    const rel = toRepoRelative(filePath);
+    const cbIdx = rest.length - 1;
+    if (rel && typeof rest[cbIdx] === 'function') {
+      const origCb = rest[cbIdx];
+      rest[cbIdx] = function wrappedCb(err, data) {
+        if (err) missingLocal.push(rel);
+        else recorded.add(rel);
+        return origCb.call(this, err, data);
+      };
+    } else if (rel) {
+      recorded.add(rel);
+    }
     return origReadFile.call(this, filePath, ...rest);
   };
 
   const origPromisesReadFile = fs.promises.readFile;
-  fs.promises.readFile = function patchedPromisesReadFile(filePath, ...rest) {
-    track(filePath);
-    return origPromisesReadFile.call(this, filePath, ...rest);
+  fs.promises.readFile = async function patchedPromisesReadFile(filePath, ...rest) {
+    const rel = toRepoRelative(filePath);
+    try {
+      const data = await origPromisesReadFile.call(this, filePath, ...rest);
+      if (rel) recorded.add(rel);
+      return data;
+    } catch (err) {
+      if (rel) missingLocal.push(rel);
+      throw err;
+    }
   };
 
   process.on('exit', (code) => {
     if (code !== 0) return;
-    for (const cachedPath of Object.keys(require.cache)) track(cachedPath);
-    // Restore original readFileSync before hashing files so manifest creation is clean.
     fs.readFileSync = origReadFileSync;
+    if (missingLocal.length > 0) {
+      process.stderr.write(`pg-record-migration-deps: skipping manifest due to unresolved local lookup(s): ${missingLocal.slice(0, 5).join(', ')}\n`);
+      return;
+    }
+    for (const cachedPath of Object.keys(require.cache)) track(cachedPath);
     try {
       writeManifest(recorded, manifestPath, REPO_ROOT);
     } catch (err) {
@@ -108,4 +149,4 @@ function installRecorder(manifestPath = MANIFEST_PATH) {
 
 if (MANIFEST_PATH) installRecorder(MANIFEST_PATH);
 
-module.exports = { toRepoRelative, writeManifest, installRecorder };
+module.exports = { toRepoRelative, isLocalModuleRequest, writeManifest, installRecorder };

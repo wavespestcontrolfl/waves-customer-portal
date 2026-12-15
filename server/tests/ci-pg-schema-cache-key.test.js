@@ -98,6 +98,29 @@ describe('ci-pg-schema-cache-key and runtime dependency manifest', () => {
     }
   });
 
+  test('runtime recorder omits manifest when a migration catches an unresolved optional local require', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-deps-missing-'));
+    try {
+      const manifest = path.join(tmpDir, 'deps-sha256.txt');
+      execFileSync(
+        process.execPath,
+        [
+          '-r', path.join(REPO_ROOT, 'scripts/ci-pg-record-migration-deps.js'),
+          '-e',
+          "require('./server/knexfile'); try { require('./server/services/does-not-exist-optional'); } catch {}",
+        ],
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, PG_DEPS_MANIFEST: manifest, PG_DEPS_REPO_ROOT: REPO_ROOT },
+          stdio: 'pipe',
+        },
+      );
+      expect(fs.existsSync(manifest)).toBe(false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test('tests.yml keeps server on unconditional from-empty migration and matches pg-image', () => {
     const workflow = yaml.load(fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/tests.yml'), 'utf8'));
     const action = yaml.load(fs.readFileSync(path.join(REPO_ROOT, '.github/actions/pg-migrate-cached/action.yml'), 'utf8'));

@@ -17,7 +17,8 @@ PG_PORTS="${PG_PORTS:?PG_PORTS must be set (e.g. '5432 5433 5434')}"
 PG_IMAGE="${PG_IMAGE:-pgvector/pgvector:pg18}"
 CACHE_DIR="${CACHE_DIR:?CACHE_DIR must be set}"
 CACHE_ALLOWED="${CACHE_ALLOWED:-false}"
-CACHE_HIT="${CACHE_HIT:-false}"
+CACHE_BASE_KEY="${CACHE_BASE_KEY:-}"
+CACHE_MATCHED_KEY="${CACHE_MATCHED_KEY:-}"
 FROM_EMPTY="${FROM_EMPTY:-false}"
 KNEX_BIN="./node_modules/knex/bin/cli.js"
 
@@ -162,12 +163,12 @@ restore_ports() {
     ' _ "$@"
 }
 
-if [ "$FROM_EMPTY" != "true" ] && [ "$CACHE_ALLOWED" = "true" ] && [ "$CACHE_HIT" = "true" ]; then
+if [ "$FROM_EMPTY" != "true" ] && [ "$CACHE_ALLOWED" = "true" ] && [ -n "$CACHE_MATCHED_KEY" ]; then
   if verify_cache_archive; then
     if verify_runtime_deps; then
       if restore_ports "${PORTS[@]}" && migrate_ports_parallel "${PORTS[@]}"; then
         elapsed=$((SECONDS - START_SEC))
-        echo "pg-schema-cache: mode=cache-hit ports=${PG_PORTS} elapsed=${elapsed}s"
+        echo "pg-schema-cache: mode=cache-hit key=${CACHE_MATCHED_KEY} ports=${PG_PORTS} elapsed=${elapsed}s"
         write_output "mode" "cache-hit"
         write_output "should_save" "false"
         exit 0
@@ -181,7 +182,7 @@ if [ "$FROM_EMPTY" != "true" ] && [ "$CACHE_ALLOWED" = "true" ] && [ "$CACHE_HIT
       write_output "should_save" "false"
       exit 0
     fi
-    echo "pg-schema-cache: runtime migration dependency changed since cache was built; migrating fresh."
+    echo "pg-schema-cache: runtime migration dependency changed since ${CACHE_MATCHED_KEY}; migrating fresh."
     rm -rf "$CACHE_DIR"
   else
     echo "::warning::Cached Postgres 18 archive failed integrity check; migrating fresh."
@@ -193,27 +194,30 @@ fi
 # migrate primary from empty DB while recording exact runtime dependencies.
 migrate_primary_with_deps
 
-SHOULD_SAVE="false"
-if [ "$CACHE_ALLOWED" = "true" ] && [ "$CACHE_HIT" != "true" ]; then
-  SHOULD_SAVE="true"
-fi
-
 if dump_primary; then
+  DEPS_HASH=$(sha256sum "$CACHE_DIR/deps-sha256.txt" | cut -c1-16)
+  SAVE_KEY="${CACHE_BASE_KEY}-${DEPS_HASH}"
+  SHOULD_SAVE="false"
+  if [ "$CACHE_ALLOWED" = "true" ] && [ -n "$CACHE_BASE_KEY" ] && [ "$SAVE_KEY" != "$CACHE_MATCHED_KEY" ]; then
+    SHOULD_SAVE="true"
+  fi
   mode="cache-miss-dumped"
   if [ "$FROM_EMPTY" = "true" ]; then
     mode="from-empty-dumped"
   fi
   if [ "${#SIBLING_PORTS[@]}" -eq 0 ]; then
     elapsed=$((SECONDS - START_SEC))
-    echo "pg-schema-cache: mode=${mode} ports=${PG_PORTS} elapsed=${elapsed}s"
+    echo "pg-schema-cache: mode=${mode} save_key=${SAVE_KEY} should_save=${SHOULD_SAVE} ports=${PG_PORTS} elapsed=${elapsed}s"
     write_output "mode" "$mode"
+    write_output "save_key" "$SAVE_KEY"
     write_output "should_save" "$SHOULD_SAVE"
     exit 0
   fi
   if restore_ports "${SIBLING_PORTS[@]}" && migrate_ports_parallel "${SIBLING_PORTS[@]}"; then
     elapsed=$((SECONDS - START_SEC))
-    echo "pg-schema-cache: mode=${mode} ports=${PG_PORTS} elapsed=${elapsed}s"
+    echo "pg-schema-cache: mode=${mode} save_key=${SAVE_KEY} should_save=${SHOULD_SAVE} ports=${PG_PORTS} elapsed=${elapsed}s"
     write_output "mode" "$mode"
+    write_output "save_key" "$SAVE_KEY"
     write_output "should_save" "$SHOULD_SAVE"
     exit 0
   fi
