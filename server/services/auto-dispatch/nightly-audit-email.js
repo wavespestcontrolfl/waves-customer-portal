@@ -65,16 +65,6 @@ function fmtTime(val) {
   return m[2] === '00' ? `${h12} ${suffix}` : `${h12}:${m[2]} ${suffix}`;
 }
 
-function fmtSlotRange(val) {
-  const m = String(val || '').match(/^(\d{2}):(\d{2})/);
-  if (!m) return val ? String(val) : '?';
-  const h = Number(m[1]); const endH = (h + 1) % 24;
-  const sSuf = h >= 12 ? 'PM' : 'AM'; const eSuf = endH >= 12 ? 'PM' : 'AM';
-  const min = m[2] === '00' ? '' : `:${m[2]}`;
-  const s = `${h % 12 || 12}${min}`; const e = `${endH % 12 || 12}${min}`;
-  return sSuf === eSuf ? `${s}–${e} ${eSuf}` : `${s} ${sSuf}–${e} ${eSuf}`;
-}
-
 function finiteNum(val) {
   return val != null && val !== '' && Number.isFinite(Number(val)) ? Number(val) : null;
 }
@@ -255,7 +245,7 @@ function buildPlanMoveEntries(plan, svcById) {
     customerKeys.add(key);
     if (seen.has(sig)) continue;
     seen.add(sig);
-    entries.push({ label: customerLabel(svc), span: `${fmtSlotRange(c.from)} → ${fmtSlotRange(c.to)}` });
+    entries.push({ label: customerLabel(svc), span: `${fmtTime(c.from)} → ${fmtTime(c.to)}` });
   }
   return { entries, customerKeys: [...customerKeys] };
 }
@@ -340,9 +330,12 @@ async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverr
     f.customerKeys.forEach((k) => customerKeys.add(k));
     return f.line;
   });
+  const recordedMode = appliedPlans.length > 0 || allPlans.some((p) => p.mode === 'apply')
+    ? 'apply'
+    : (allPlans.find((p) => p.mode)?.mode || mode);
   return {
-    ...resolveDayReplanStatus({ mode, plans: allPlans, failedPlans, jobHealth: healthRows?.[0] || null, todayEt }),
-    mode, plannedCount: allPlans.length, appliedPlanCount: appliedPlans.length,
+    ...resolveDayReplanStatus({ mode: recordedMode, plans: allPlans, failedPlans, jobHealth: healthRows?.[0] || null, todayEt }),
+    mode: recordedMode, plannedCount: allPlans.length, appliedPlanCount: appliedPlans.length,
     appliedCustomerCount: customerKeys.size, appliedLines,
     unappliedOverlapCount: unappliedOverlapPlans.length,
     unappliedOverlapLines: unappliedOverlapPlans.map((p) => formatUnappliedOverlapLine(p, svcById)),

@@ -2557,8 +2557,10 @@ function initScheduledJobs() {
       await runExclusive('auto-dispatch-catch-up', async () => {
         const { runCatchUp } = require('./auto-dispatch/catch-up');
         // recordHealth:false — this only BORROWS the 4:10 writer lock; the
-        // outer 'auto-dispatch-catch-up' job records the health.
-        const inner = await runExclusive('auto-dispatch-recurring', () => runCatchUp({ nowDate: new Date() }), { recordHealth: false });
+        // outer 'auto-dispatch-catch-up' job records the health. Wait boundedly
+        // so a late 4:40 audit email holding the lock at 5:00 AM never aborts
+        // the night's only catch-up recovery attempt.
+        const inner = await runExclusive('auto-dispatch-recurring', () => runCatchUp({ nowDate: new Date() }), { recordHealth: false, waitForLockMs: AUDIT_LOCK_WAIT_MS });
         if (inner && inner.skipped === true) {
           logger.warn(`[auto-dispatch] catch-up skipped (${inner.reason}) - another auto-dispatch run holds the writer lock`);
           throw new Error(`auto-dispatch catch-up skipped (${inner.reason}) - the run lock was held`);

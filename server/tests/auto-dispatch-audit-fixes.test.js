@@ -1247,15 +1247,15 @@ describe('5. Day replan DB status, plain owner copy, unnetted savings, and combi
     expect(composed.dayReplanCustomerCount).toBe(2);
     expect(composed.text).toContain('Visits moved overnight (2 customers):');
     expect(composed.html).toContain('<h3>Visits moved overnight (2 customers)</h3>');
-    expect(composed.text).toContain('Fri Dec 11, Sample Alpha (Sarasota): 1–2 PM → 11 AM–12 PM. Shorter route. Saved 27 min (est.).');
-    expect(composed.text).toContain('Thu Dec 10, Sample Beta (Bradenton): 9–10 AM → 10–11 AM. Fixed a double-booking. Drive +7 min (est.).');
+    expect(composed.text).toContain('Fri Dec 11, Sample Alpha (Sarasota): 1 PM → 11 AM. Shorter route. Saved 27 min (est.).');
+    expect(composed.text).toContain('Thu Dec 10, Sample Beta (Bradenton): 9 AM → 10 AM. Fixed a double-booking. Drive +7 min (est.).');
     // Unnetted separate savings vs double-booking spend lines
     expect(composed.text).toContain('Saved ~$23 (~27 min estimated) on 1 day.');
     expect(composed.text).toContain('Spent ~$6 (+7 min estimated) fixing 1 double-booking.');
     expect(composed.text).not.toContain('$17');
     // Overflow overlap plan surfaced clearly for PR 2B cap of 3/night
     expect(composed.text).toContain('Double-Booking Fixes Not Applied — Needs Person (1):');
-    expect(composed.text).toContain('Sat Dec 12: Sample Gamma (Parrish) (9–10 AM → 10–11 AM) — nightly cap reached — not applied. Drive +5 min (est.).');
+    expect(composed.text).toContain('Sat Dec 12: Sample Gamma (Parrish) (9 AM → 10 AM) — nightly cap reached — not applied. Drive +5 min (est.).');
     expect(composed.html).toContain('<h3>Double-Booking Fixes Not Applied — Needs Person (1)</h3>');
     // Zero internal jargon in owner copy
     for (const jargon of ['Day Replan Applied', 'overlap_cleared', 'model-min', 'model min']) {
@@ -1347,7 +1347,7 @@ describe('5. Day replan DB status, plain owner copy, unnetted savings, and combi
     expect(res.text).toContain('Overnight route re-plan: ran.');
     expect(res.text).toContain('Visits moved overnight (1 customer):');
     expect(res.text).toContain('Fixed 1 double-booking with $0 extra drive (+0 min estimated).');
-    expect(res.text).toContain('Thu Dec 10, Sample OverlapFixed (Bradenton): 9–10 AM → 10–11 AM. Fixed a double-booking. Drive +0 min (est.).');
+    expect(res.text).toContain('Thu Dec 10, Sample OverlapFixed (Bradenton): 9 AM → 10 AM. Fixed a double-booking. Drive +0 min (est.).');
     // #9325 bell: true intact and passes real bellAllowed policy
     expect(alerts).toHaveLength(1);
     expect(alerts[0].opts.bell).toBe(true);
@@ -1366,5 +1366,40 @@ describe('5. Day replan DB status, plain owner copy, unnetted savings, and combi
     });
     expect(blocked.skipped).toBe('recipient');
     expect(extSent).toHaveLength(0);
+  });
+
+  test('uses persisted plan mode over current gate when GATE_DAY_REPLAN flips between 4:40 AM run and 5:15 AM catch-up', async () => {
+    const dayStart = new Date('2026-12-10T05:00:00Z');
+    const dayEnd = new Date('2026-12-11T05:00:00Z');
+
+    // Gate flipped apply -> shadow after 4:40 AM applied a move: report must NOT claim "shadow only — no visits moved"
+    const applyThenShadow = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({
+        plans: [{
+          id: 'p-1', mode: 'apply', service_date: '2026-12-11', accepted: true, reason: 'accepted',
+          saved_min: '15.00', apply_status: 'applied',
+          changes: [{ id: 's-1', from: '13:00', to: '11:00' }],
+        }],
+        healthRows: [{ last_started_at: '2026-12-10T09:40:00Z', last_success_at: '2026-12-10T09:41:00Z', last_status: 'success' }],
+        svcRows: [{ id: 's-1', customer_id: 'c-1', first_name: 'Sample', last_name: 'FlippedGate', city: 'Bradenton' }],
+      }),
+      dayStart, dayEnd, '2026-12-10', 'shadow',
+    );
+    expect(applyThenShadow.mode).toBe('apply');
+    expect(nightlyAuditEmail._private.formatDayReplanStatusLine(applyThenShadow)).toBe('Overnight route re-plan: ran.');
+
+    // Gate flipped shadow -> apply after 4:40 AM ran in shadow: report accurately says shadow only
+    const shadowThenApply = await nightlyAuditEmail._private.loadDayReplanAuditData(
+      makeReplanConn({
+        plans: [{
+          id: 'p-2', mode: 'shadow', service_date: '2026-12-11', accepted: true, reason: 'accepted',
+          saved_min: '15.00', apply_status: null, changes: [],
+        }],
+        healthRows: [{ last_started_at: '2026-12-10T09:40:00Z', last_success_at: '2026-12-10T09:41:00Z', last_status: 'success' }],
+      }),
+      dayStart, dayEnd, '2026-12-10', 'apply',
+    );
+    expect(shadowThenApply.mode).toBe('shadow');
+    expect(nightlyAuditEmail._private.formatDayReplanStatusLine(shadowThenApply)).toBe('Overnight route re-plan: ran (shadow only — no visits moved).');
   });
 });
