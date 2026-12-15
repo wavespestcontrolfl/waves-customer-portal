@@ -1347,6 +1347,20 @@ router.get('/customers/:customerId/property-map', requireAdmin, async (req, res,
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/dispatch/customers/:customerId/property-outlines — optional
+// Customer 360 desktop view of a property's hand-saved Pest/Lawn/Mosquito
+// outlines plus the target visit for opening TechTreatmentZoneModal (0 migrations).
+router.get('/customers/:customerId/property-outlines', requireAdmin, async (req, res, next) => {
+  try {
+    const payload = await require('../services/customer-property-outlines').loadCustomerPropertyOutlines(
+      req.params.customerId,
+      { knex: db },
+    );
+    if (!payload) return res.status(404).json({ error: 'Customer not found' });
+    return res.json(payload);
+  } catch (err) { next(err); }
+});
+
 // PUT /api/admin/dispatch/customers/:customerId/property-zones — office desk
 // backfill: apply satellite marks outside a completion (re-mark a drifted
 // property, or backfill shapes onto zones created before the capture UI
