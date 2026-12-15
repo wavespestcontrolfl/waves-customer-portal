@@ -14,7 +14,7 @@ const defaultDb = require('../models/db');
 const { callLiveCopilotActionsLive } = require('../config/feature-gates');
 const { dateOnlyString, diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
-const { findOnlyKnownCallerCustomer } = require('../utils/known-caller-phone');
+const { findOnlyVoiceKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
 const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
@@ -115,7 +115,7 @@ async function resolveLiveCallCustomerContext(callId, conn, deps) {
 
   let resolvedCustomerId = call.customer_id || null;
   if (!resolvedCustomerId) {
-    const findKnown = deps?.findKnownCallerFn || findOnlyKnownCallerCustomer;
+    const findKnown = deps?.findKnownCallerFn || findOnlyVoiceKnownCallerCustomer;
     const known = await findKnown(conn, callPeerPhone(call), ['id']);
     if (known?.id) resolvedCustomerId = known.id;
   }

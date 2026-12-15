@@ -28,7 +28,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { phoneKeySql } = require('../middleware/spam-block');
-const { knownCallerPhoneExists } = require('../utils/known-caller-phone');
+const { voiceKnownCallerPhoneExists } = require('../utils/known-caller-phone');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const READ_TIMEOUT_MS = 1500;
@@ -167,7 +167,7 @@ async function onBoundedConnection(fn) {
 // The customer-slot check (utils/known-caller-phone), on a bounded connection.
 // A timeout counts as known: no challenge.
 async function knownCallerWithinLimit(from) {
-  const answer = await onBoundedConnection((connection, left) => knownCallerPhoneExists((table) => db(table).connection(connection), from, left));
+  const answer = await onBoundedConnection((connection, left) => voiceKnownCallerPhoneExists((table) => db(table).connection(connection), from, left));
   return answer === 'timeout' ? true : answer;
 }
 

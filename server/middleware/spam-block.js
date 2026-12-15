@@ -25,7 +25,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { normalizePhone, isValidNanpNumber } = require('../utils/phone');
-const { knownCallerPhoneExists, customerPhoneLookupKey } = require('../utils/known-caller-phone');
+const { knownCallerPhoneExists, voiceKnownCallerPhoneExists, customerPhoneLookupKey } = require('../utils/known-caller-phone');
 const { applyOpenLeadPredicate } = require('../services/lead-statuses');
 
 const SILENT_VOICEMAIL_TTL_DAYS = 90;
@@ -134,7 +134,7 @@ async function recordBlockedAttempt({ from, to, channel, blockType, twilioSid, s
 async function handleSilentVoicemailBlock({ from, to, channel, twilioSid, signalsJson, recordAttempt }) {
   if (channel !== 'voice') return { blocked: false };
   try {
-    if (await knownCallerPhoneExists(db, from)) {
+    if (await voiceKnownCallerPhoneExists(db, from)) {
       logger.info(`[spam-block] Bypassed silent_voicemail for known customer ${maskPhone(from)} (sid=${twilioSid || 'n/a'})`);
       return { blocked: false };
     }
