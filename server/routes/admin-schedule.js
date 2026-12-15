@@ -8741,7 +8741,6 @@ router.get('/week', async (req, res, next) => {
       for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
     }
     await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
-
     res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
   } catch (err) { next(err); }
 });

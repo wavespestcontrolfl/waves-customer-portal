@@ -94,6 +94,28 @@ async function resolveStartPoints(conn, allTechIds, providedStartPoints, loadTec
   return loadTechStartPoints(conn, allTechIds).catch(() => new Map());
 }
 
+async function loadDayFeedInputs({ conn, date, req, legsToday, listRemindersFn }) {
+  const actor = actorFromReq(req);
+  const techScoped = isTechScoped(req);
+  const scopedTechId = techScoped ? (req?.technicianId || null) : null;
+  if (techScoped && !scopedTechId) {
+    return { calendarReminders: [], scheduleBlocks: [], dayBlocks: [] };
+  }
+  const [calendarReminders, scheduleBlocks, dayBlocks] = await Promise.all([
+    listRemindersFn({ date, actor }).then((rows) => (rows || []).filter((r) => r.reminderDate === date)).catch(() => []),
+    loadRawScheduleBlocks(conn, { dates: [date], req }).catch(() => []),
+    loadDayBlocks(conn, {
+      date,
+      technicianId: scopedTechId,
+      includeScheduleBlocks: true,
+      includeReminders: true,
+      includeCompletedReminders: legsToday,
+      keepInvalid: true,
+    }).catch(() => []),
+  ]);
+  return { calendarReminders, scheduleBlocks, dayBlocks };
+}
+
 async function enrichScheduleDayWithReminders({
   conn,
   date,
@@ -106,26 +128,9 @@ async function enrichScheduleDayWithReminders({
   homeFromMap,
   listRemindersFn = listReminders,
 }) {
-  const actor = actorFromReq(req);
-  const techScoped = isTechScoped(req);
-  const scopedTechId = techScoped ? (req?.technicianId || null) : null;
-  const canLoadReminders = !techScoped || Boolean(scopedTechId);
-  const [calendarReminders, scheduleBlocks, dayBlocks] = await Promise.all([
-    canLoadReminders
-      ? listRemindersFn({ date, actor }).then((rows) => (rows || []).filter((r) => r.reminderDate === date)).catch(() => [])
-      : Promise.resolve([]),
-    loadRawScheduleBlocks(conn, { dates: [date], req }).catch(() => []),
-    canLoadReminders
-      ? loadDayBlocks(conn, {
-        date,
-        technicianId: scopedTechId,
-        includeScheduleBlocks: true,
-        includeReminders: true,
-        includeCompletedReminders: legsToday,
-        keepInvalid: true,
-      }).catch(() => [])
-      : Promise.resolve([]),
-  ]);
+  const { calendarReminders, scheduleBlocks, dayBlocks } = await loadDayFeedInputs({
+    conn, date, req, legsToday, listRemindersFn,
+  });
 
   const allTechIds = collectScheduleTechIds(byTech, calendarReminders, legsToday);
   const startPoints = await resolveStartPoints(conn, allTechIds, providedStartPoints, loadTechStartPoints);
