@@ -572,6 +572,18 @@ describe('buying a chosen service (My Plan "Add a service")', () => {
     expect(out.offers).toEqual([]);
     expect(buildPortalPurchaseBasis).not.toHaveBeenCalled();
   });
+
+  test('listOffers passes a single sharedContext across families and stops early when premises fail', async () => {
+    const seenContexts = [];
+    buildPortalPurchaseBasis.mockImplementation(async (_id, _db, { sharedContext }) => {
+      seenContexts.push(sharedContext);
+      sharedContext.premises = null;
+      return null;
+    });
+    const out = await oneTap.listOffers({ customerId: 'cust-1' });
+    expect(out.offers).toEqual([]);
+    expect(seenContexts).toHaveLength(1);
+  });
 });
 
 describe('initPurchase — GH r5 hardening', () => {
@@ -688,7 +700,14 @@ describe('confirm', () => {
   const SNAPSHOT_EST_DATA = () => JSON.stringify({
     result: { recurring: { services: [{ ...LAWN_LINE, selected: true, isSelected: true }] } },
     priorQualifyingServices: ['pest_control'],
-    oneTapPurchase: { fingerprint: 'fp-1', optionId: 'lawn-enhanced', perVisit: 84 },
+    oneTapPurchase: {
+      fingerprint: 'fp-1',
+      optionId: 'lawn-enhanced',
+      perVisit: 84,
+      pricedPremisesKey: require('../services/estimate-property-linkage').normalizedStampedStreet(
+        CUSTOMER.address_line1, CUSTOMER.address_line2, CUSTOMER.city, CUSTOMER.zip,
+      ),
+    },
   });
 
   const seedReserved = () => {
@@ -699,6 +718,7 @@ describe('confirm', () => {
     });
     db.__state.tables.estimates.push({
       id: 'est-1', customer_id: 'cust-1', status: 'draft', expires_at: futureIso(),
+      address: '123 Ocean Ave, Bradenton, FL 34205',
       annual_total: 756, monthly_total: 63, price_locked_at: null,
       estimate_data: SNAPSHOT_EST_DATA(),
     });
@@ -985,6 +1005,42 @@ describe('confirm', () => {
     expect(EstimateConverter.convertEstimate).not.toHaveBeenCalled();
   });
 
+  test('refuses with 409 if the customer primary address changed away from the draft estimate address before confirm', async () => {
+    db.__state.tables.estimates[0].address = '88 Old Palm Ave, Venice, FL 34285';
+    await expect(confirmPlan()).rejects.toMatchObject({ status: 409 });
+    expect(EstimateConverter.convertEstimate).not.toHaveBeenCalled();
+    expect(db.__state.tables.estimates[0].status).toBe('draft');
+  });
+
+  test('refuses with 409 if the draft estimate address is missing', async () => {
+    db.__state.tables.estimates[0].address = null;
+    await expect(confirmPlan()).rejects.toMatchObject({ status: 409 });
+    expect(EstimateConverter.convertEstimate).not.toHaveBeenCalled();
+  });
+
+  test('refuses with 409 if the draft estimate lacks a frozen pricedPremisesKey (unverified legacy draft)', async () => {
+    const data = JSON.parse(db.__state.tables.estimates[0].estimate_data);
+    delete data.oneTapPurchase.pricedPremisesKey;
+    db.__state.tables.estimates[0].estimate_data = JSON.stringify(data);
+    await expect(confirmPlan()).rejects.toMatchObject({ status: 409 });
+    expect(EstimateConverter.convertEstimate).not.toHaveBeenCalled();
+  });
+
+  test('refuses with 409 if address fanout rewrote est.address after pricing was frozen for a previous property', async () => {
+    // Customer moved AND customer-address-fanout rewrote est.address to the new house,
+    // while estimate_data.oneTapPurchase.pricedPremisesKey stays frozen on the old house.
+    db.__state.tables.customers[0].address_line1 = '500 New Bay Blvd';
+    db.__state.tables.customers[0].city = 'Sarasota';
+    db.__state.tables.customers[0].zip = '34231';
+    db.__state.tables.estimates[0].address = '500 New Bay Blvd, Sarasota, FL 34231';
+    const linkage = require('../services/estimate-property-linkage');
+    const data = JSON.parse(db.__state.tables.estimates[0].estimate_data);
+    data.oneTapPurchase.pricedPremisesKey = linkage.normalizedStampedStreet('123 Ocean Ave', null, 'Bradenton', '34205');
+    db.__state.tables.estimates[0].estimate_data = JSON.stringify(data);
+    await expect(confirmPlan()).rejects.toMatchObject({ status: 409 });
+    expect(EstimateConverter.convertEstimate).not.toHaveBeenCalled();
+  });
+
   test('the done screen lists the current services the accept repriced', async () => {
     gates.waveguardExtendExisting = true;
     convertWithOutcome(withShownPlan(), { applied: true, appliedFamilies: ['pest_control'] });
@@ -1061,7 +1117,14 @@ describe('confirm', () => {
     // revalidation reasserts fingerprint/option/per-visit).
     db.__state.tables.estimates[0].estimate_data = JSON.stringify({
       result: { recurring: { services: [{ ...LAWN_LINE, name: 'Standard tree & shrub care' }] } },
-      oneTapPurchase: { fingerprint: 'fp-1', optionId: 'tree-standard', perVisit: 84 },
+      oneTapPurchase: {
+        fingerprint: 'fp-1',
+        optionId: 'tree-standard',
+        perVisit: 84,
+        pricedPremisesKey: require('../services/estimate-property-linkage').normalizedStampedStreet(
+          CUSTOMER.address_line1, CUSTOMER.address_line2, CUSTOMER.city, CUSTOMER.zip,
+        ),
+      },
     });
     treeShrubTierCatalogStamp.mockResolvedValueOnce({
       service_id: 'svc-ts', service_type: 'Bi-Monthly Tree & Shrub Care Service',
