@@ -3,8 +3,17 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
-const { runStaticRatchets, extractExportedFunctions } = require('../../scripts/check-static-ratchets');
+const { execFileSync, spawnSync } = require('node:child_process');
+const acorn = require('acorn');
+const {
+  runStaticRatchets,
+  extractExportedFunctions,
+  buildDateRules,
+  countRule,
+  stripComments,
+  invoiceOwedLines,
+  RATCHET_CONFIG,
+} = require('../../scripts/check-static-ratchets');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const CLEAN_GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
@@ -283,6 +292,104 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(joined).toContain('[admin-alert-raw-callsite] services/z-after-newline.js');
     expect(joined).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export etDateString');
     expect(joined).toContain('[date-arithmetic-home] server/utils/datetime-et.js: missing required export formatETDate');
+  });
+
+  test('fails closed with nonzero exit and diagnostic when git merge-base cannot be established', () => {
+    const { dir, baseSha } = makeFixtureRepo();
+    dirs.push(dir);
+    const badHead = 'nonexistent-ref-000000000000000000000000';
+    const res = runStaticRatchets({ cwd: dir, base: baseSha, head: badHead });
+    expect(res.ok).toBe(false);
+    expect(res.failures.join('\n')).toContain('cannot establish git merge-base');
+
+    const cli = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'scripts/check-static-ratchets.js'), '--cwd', dir, '--base', baseSha, '--head', badHead],
+      { encoding: 'utf8', env: CLEAN_GIT_ENV },
+    );
+    expect(cli.status).toBe(1);
+    expect(cli.stderr).toContain('cannot establish git merge-base');
+  });
+
+  test('stays in mechanical parity with the 4 authoritative Jest ratchet suites', () => {
+    const parseFile = (rel) => acorn.parse(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'), { ecmaVersion: 'latest', sourceType: 'script' });
+    const topInit = (ast, name) => {
+      for (const s of ast.body) {
+        if (s.type !== 'VariableDeclaration') continue;
+        for (const d of s.declarations) {
+          if (d.id.type === 'Identifier' && d.id.name === name) return d.init;
+        }
+      }
+      throw new Error(`Missing top-level declaration ${name}`);
+    };
+    const strArray = (node) => node.elements.map((e) => e.value);
+    const strSetFromNewSet = (node) => new Set(strArray(node.arguments[0]));
+    const strObj = (node) => Object.fromEntries(node.properties.map((p) => [p.key.name || p.key.value, p.value.value]));
+
+    // 1. admin-alert-raw-callsite-ratchet.test.js
+    const adminAst = parseFile('server/tests/admin-alert-raw-callsite-ratchet.test.js');
+    expect(RATCHET_CONFIG.ADMIN_SKIP_DIRS).toEqual(strSetFromNewSet(topInit(adminAst, 'SKIP_DIRS')));
+    expect(RATCHET_CONFIG.ADMIN_EXCLUDED).toEqual(strSetFromNewSet(topInit(adminAst, 'EXCLUDED')));
+    expect(RATCHET_CONFIG.RAW_NOTIFY_RE.source).toBe(topInit(adminAst, 'RAW_CALL').regex.pattern);
+    expect(RATCHET_CONFIG.RAW_NOTIFY_RE.flags).toBe(topInit(adminAst, 'RAW_CALL').regex.flags);
+
+    // 2. billing-rule-home-ratchet.test.js
+    const billingAst = parseFile('server/tests/billing-rule-home-ratchet.test.js');
+    expect(RATCHET_CONFIG.BILLING_SKIP_DIRS).toEqual(strSetFromNewSet(topInit(billingAst, 'SKIP_DIRS')));
+    expect(RATCHET_CONFIG.BILLING_HELPER_HOMES).toEqual(strObj(topInit(billingAst, 'HELPER_HOMES')));
+    const authBillingRules = topInit(billingAst, 'RULES').elements.map((el) => {
+      const props = Object.fromEntries(el.properties.map((p) => [p.key.name, p.value]));
+      return { id: props.id.value, homes: strArray(props.homes), re: props.signature.regex };
+    });
+    for (const authRule of authBillingRules) {
+      const ours = RATCHET_CONFIG.BILLING_RULES.find((r) => r.id === authRule.id);
+      expect(ours).toBeDefined();
+      expect(ours.homes).toEqual(authRule.homes);
+      expect(ours.re.source).toBe(authRule.re.pattern);
+      expect(ours.re.flags).toBe(authRule.re.flags);
+    }
+
+    // 3. date-arithmetic-home-ratchet.test.js
+    const dateAst = parseFile('server/tests/date-arithmetic-home-ratchet.test.js');
+    expect(RATCHET_CONFIG.BILLING_SKIP_DIRS).toEqual(strSetFromNewSet(topInit(dateAst, 'SKIP_DIRS')));
+    expect(RATCHET_CONFIG.DATE_HOMES).toEqual(strArray(topInit(dateAst, 'HOMES')));
+    expect(RATCHET_CONFIG.ONE_DAY_MS).toBe(topInit(dateAst, 'ONE_DAY_MS').value);
+    expect(RATCHET_CONFIG.DAY_MS_NAME.source).toBe(topInit(dateAst, 'DAY_MS_NAME').regex.pattern);
+    expect(RATCHET_CONFIG.DAY_STEP).toBe(topInit(dateAst, 'DAY_STEP_NAME').value);
+    const dateLit = topInit(dateAst, 'DATE_ONLY_LITERAL').regex.pattern;
+    const dateStr = topInit(dateAst, 'DATE_ONLY_STRING').regex.pattern;
+    expect(RATCHET_CONFIG.DATE_ONLY_RE.source).toBe(`${dateLit}|${dateStr}`);
+    const dateBlobs = new Map(RATCHET_CONFIG.DATE_HOMES.map((h) => [`server/${h}`, fs.readFileSync(path.join(REPO_ROOT, 'server', h), 'utf8')]));
+    const { rules: builtDateRules, errors: builtErrors } = buildDateRules(REPO_ROOT, 'HEAD', dateBlobs);
+    expect(builtErrors).toEqual([]);
+    const mustCount = topInit(dateAst, 'MUST_COUNT').elements.map((pair) => [pair.elements[0].value, pair.elements[1].value]);
+    const mustNotCount = topInit(dateAst, 'MUST_NOT_COUNT').elements.map((pair) => [pair.elements[0].value, pair.elements[1].value]);
+    for (const [id, sample] of mustCount) {
+      const rule = builtDateRules.find((r) => r.id === id);
+      expect(countRule(rule, 'sample.js', stripComments(sample))).toBeGreaterThan(0);
+    }
+    for (const [id, sample] of mustNotCount) {
+      const rule = builtDateRules.find((r) => r.id === id);
+      expect(countRule(rule, 'sample.js', stripComments(sample))).toBe(0);
+    }
+    const allRequiredDateExports = new Set(Object.values(RATCHET_CONFIG.REQUIRED_DATE_EXPORTS).flat());
+    for (const name of ['addETDays', 'etDateString', 'formatETDate', 'etCalendarDaysUntil', 'validCalendarDate', 'dateOnlyString', 'validDateOnly', 'addStaffWorkDays', 'staffWorkDate']) {
+      expect(allRequiredDateExports.has(name)).toBe(true);
+    }
+
+    // 4. invoice-amount-owed-ratchet.test.js
+    const invoiceAst = parseFile('server/tests/invoice-amount-owed-ratchet.test.js');
+    expect(RATCHET_CONFIG.INVOICE_SKIP_DIRS).toEqual(strSetFromNewSet(topInit(invoiceAst, 'SKIP_DIRS')));
+    const invoiceSrc = fs.readFileSync(path.join(REPO_ROOT, 'server/tests/invoice-amount-owed-ratchet.test.js'), 'utf8');
+    const readersMatch = invoiceSrc.match(/for \(const rel of \[([\s\S]*?)\]\)/);
+    expect(readersMatch).not.toBeNull();
+    const authReaders = [...readersMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(RATCHET_CONFIG.INVOICE_REQUIRED_READERS).toEqual(authReaders);
+    expect(invoiceOwedLines("db.raw('SUM(GREATEST(total - COALESCE(credit_applied, 0), 0)) as owed')")).toEqual([1]);
+    expect(invoiceOwedLines("db.raw('SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) as owed')")).toEqual([]);
+    expect(invoiceOwedLines('// total - credit_applied is in a comment\nconst x = 1;')).toEqual([]);
+    expect(invoiceOwedLines("const select = ['total', 'credit_applied'];")).toEqual([1]);
+    expect(invoiceOwedLines("const select = ['total', 'credit_applied', 'amount_paid'];")).toEqual([]);
   });
 
   test('static AST date-sink extraction matches runtime exports on the real Waves date helper modules', () => {

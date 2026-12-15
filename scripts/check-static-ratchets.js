@@ -68,7 +68,6 @@ const CLEAN_GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: CLEAN_GIT_ENV };
 
 const gitStrict = (cwd, args) => execFileSync('git', args, { cwd, ...GIT_OPTS });
-const gitProbe = (cwd, args) => { try { return gitStrict(cwd, args); } catch { return null; } };
 const hasSkipDir = (rel, skipDirs) => rel.split('/').slice(0, -1).some((p) => skipDirs.has(p));
 const isPlainObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -497,8 +496,14 @@ function classifyDiffEntries(entries) {
 }
 
 function runStaticRatchets({ cwd, base, head }) {
-  const mergeBase = (gitProbe(cwd, ['merge-base', base, head]) || '').trim();
-  if (!mergeBase) return { ok: true, skipped: true, failures: [] };
+  let mergeBase;
+  try {
+    mergeBase = gitStrict(cwd, ['merge-base', base, head]).trim();
+  } catch (err) {
+    const detail = (err.stderr && String(err.stderr).trim()) || err.message;
+    return { ok: false, skipped: false, failures: [`[static-ratchets] cannot establish git merge-base between ${base} and ${head}: ${detail}`] };
+  }
+  if (!mergeBase) return { ok: false, skipped: false, failures: [`[static-ratchets] empty git merge-base between ${base} and ${head}`] };
   const entries = parseNameStatusZ(gitStrict(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', mergeBase, head]));
   if (entries.length === 0) return { ok: true, skipped: false, failures: [] };
 
@@ -555,4 +560,9 @@ function main() {
 }
 
 if (require.main === module) process.exit(main());
-module.exports = { runStaticRatchets, extractExportedFunctions };
+const RATCHET_CONFIG = {
+  ADMIN_SKIP_DIRS, ADMIN_EXCLUDED, RAW_NOTIFY_RE, BILLING_SKIP_DIRS, BILLING_HELPER_HOMES, BILLING_RULES,
+  DATE_HOMES, REQUIRED_DATE_EXPORTS, ONE_DAY_MS, DAY_MS_NAME, DAY_STEP, DATE_ONLY_RE,
+  INVOICE_SKIP_DIRS, INVOICE_REQUIRED_READERS,
+};
+module.exports = { runStaticRatchets, extractExportedFunctions, buildDateRules, countRule, stripComments, invoiceOwedLines, RATCHET_CONFIG };
