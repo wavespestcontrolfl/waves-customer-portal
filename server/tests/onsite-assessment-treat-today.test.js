@@ -431,7 +431,7 @@ describe('onsite-assessment-treat-today (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT
       status: 'on_site',
       estimated_price: 105,
       source_estimate_id: 'est-treat-today-1',
-      idempotency_key: 'onsite-assess-v1:est-treat-today-1',
+      idempotency_key: 'onsite-assess-v1:visit-assess-1',
     });
     // Offer cleared atomically so it can never re-trigger
     expect(storedEst.estimate_data.onsiteAssessmentOffer).toBeUndefined();
@@ -716,5 +716,135 @@ describe('onsite-assessment-treat-today (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT
 
     // 15. createOnsiteVisit1FromAssessment calls ensurePackageFollowUpVisit for included package follow-ups
     expect(ensurePackageFollowUpVisit).toHaveBeenCalledWith(expect.objectContaining({ trx: expect.anything(), primary: expect.objectContaining({ id: 'visit-fresh-v1' }) }));
+  });
+
+  test('Codex P2 guards: atomic assessment claim blocks competing armed estimates and cancelled next-stop preserves departure evidence', async () => {
+    // 16. Two estimates armed on the same assessment: once Estimate 1 creates Visit 1,
+    // Estimate 2 cannot display, accept, or create a second Visit 1 even before quiet closeout runs,
+    // and Estimate 2's lingering armed offer never blocks closeout (hasActiveTreatTodayHold = false).
+    const est1 = makeSinglePestEstimate({ id: 'est-comp-1' });
+    const est2 = makeSinglePestEstimate({ id: 'est-comp-2' });
+    const est3 = makeSinglePestEstimate({ id: 'est-comp-3' });
+    const assess = makeAssessmentRow({ id: 'visit-assess-atomic' });
+    const catalog = {
+      id: 'svc-q-pest',
+      service_key: 'pest_general_quarterly',
+      name: 'Quarterly Pest Control Service',
+      category: 'pest',
+      default_duration_minutes: 60,
+      is_active: true,
+      is_archived: false,
+    };
+    const db = makeFakeDb({ visits: [assess], estimates: [est1, est2, est3], services: [catalog] });
+    await svc.setOnsiteAssessmentOffer(db, { estimate: est1, enabled: true, armedBy: 'tech-1', now: NOW });
+    await svc.setOnsiteAssessmentOffer(db, { estimate: est2, enabled: true, armedBy: 'tech-1', now: NOW });
+
+    createScheduledService.mockImplementationOnce(async ({ insertData, idempotencyKey }) => {
+      const created = { id: 'visit-fresh-comp-1', ...insertData, ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}) };
+      db.state.visits.push(created);
+      return created;
+    });
+
+    const storedEst1 = db.state.estimates[0];
+    const storedEst2 = db.state.estimates[1];
+
+    const first = await svc.acceptOnsiteAssessmentVisit1(db, {
+      treatTodayAssessmentId: 'visit-assess-atomic',
+      estimate: storedEst1,
+      estData: storedEst1.estimate_data,
+      customerId: 'cust-jordan',
+      selectedFrequency: 'quarterly',
+      treatAsOneTime: false,
+      paymentMethodPreference: 'pay_at_visit',
+      visitEstimatedPrice: 105,
+      now: new Date(NOW.getTime() + 4 * 60 * 1000),
+    });
+    expect(first.freshVisit1.idempotency_key).toBe('onsite-assess-v1:visit-assess-atomic');
+
+    // Before quiet closeout runs (assess.status is still 'on_site'), Estimate 2 is immediately blocked
+    const checkNow = new Date(NOW.getTime() + 5 * 60 * 1000);
+    expect(await svc.resolveLiveOnsiteAssessmentOffer(db, storedEst2, null, { now: checkNow })).toEqual({
+      live: false,
+      reason: 'assessment_already_converted',
+    });
+    await expect(svc.acceptOnsiteAssessmentVisit1(db, {
+      treatTodayAssessmentId: 'visit-assess-atomic',
+      estimate: storedEst2,
+      estData: storedEst2.estimate_data,
+      customerId: 'cust-jordan',
+      selectedFrequency: 'quarterly',
+      treatAsOneTime: false,
+      paymentMethodPreference: 'pay_at_visit',
+      visitEstimatedPrice: 105,
+      now: checkNow,
+    })).rejects.toMatchObject({ status: 409, code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
+
+    // Direct createOnsiteVisit1FromAssessment on unique-key conflict for a different estimate also refuses 409,
+    // while an idempotent replay for the SAME estimate returns the original Visit 1 cleanly.
+    createScheduledService.mockResolvedValueOnce(null);
+    await expect(svc.createOnsiteVisit1FromAssessment(db, {
+      assessment: assess,
+      estimate: storedEst2,
+      estData: storedEst2.estimate_data,
+      customerId: 'cust-jordan',
+      selectedFrequency: 'quarterly',
+      treatAsOneTime: false,
+      paymentMethodPreference: 'pay_at_visit',
+      visitEstimatedPrice: 105,
+      now: checkNow,
+    })).rejects.toMatchObject({ status: 409, code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
+    createScheduledService.mockResolvedValueOnce(null);
+    const replayed = await svc.createOnsiteVisit1FromAssessment(db, {
+      assessment: assess,
+      estimate: storedEst1,
+      estData: storedEst1.estimate_data,
+      customerId: 'cust-jordan',
+      selectedFrequency: 'quarterly',
+      treatAsOneTime: false,
+      paymentMethodPreference: 'pay_at_visit',
+      visitEstimatedPrice: 105,
+      now: checkNow,
+    });
+    expect(replayed.id).toBe('visit-fresh-comp-1');
+
+    // Cannot arm a third estimate on the consumed assessment, and sibling offer no longer holds closeout
+    expect(await svc.findEligibleOnsiteAssessment(db, est3, null, { now: checkNow })).toBeNull();
+    expect(await svc.hasActiveTreatTodayHold(db, assess, { now: checkNow })).toBe(false);
+
+    // 17. Cancelling a stop after the tech started driving there preserves departure evidence
+    const estDep = makeSinglePestEstimate({ id: 'est-dep-cancel' });
+    const assessDep = makeAssessmentRow({ id: 'visit-assess-dep' });
+    const cancelledNextStop = {
+      id: 'visit-next-cancelled',
+      customer_id: 'cust-other',
+      technician_id: 'tech-1',
+      scheduled_date: TODAY,
+      status: 'cancelled',
+      en_route_at: new Date(NOW.getTime() + 5 * 60 * 1000),
+      arrived_at: null,
+    };
+    const dbDep = makeFakeDb({ visits: [assessDep], estimates: [estDep] });
+    await svc.setOnsiteAssessmentOffer(dbDep, { estimate: estDep, enabled: true, armedBy: 'tech-1', now: NOW });
+    dbDep.state.visits.push(cancelledNextStop);
+    const storedEstDep = dbDep.state.estimates[0];
+
+    const afterCancel = new Date(NOW.getTime() + 6 * 60 * 1000);
+    expect(await svc.resolveLiveOnsiteAssessmentOffer(dbDep, storedEstDep, null, { now: afterCancel })).toEqual({
+      live: false,
+      reason: 'tech_left_for_next_stop',
+    });
+    expect(await svc.findEligibleOnsiteAssessment(dbDep, storedEstDep, null, { now: afterCancel })).toBeNull();
+    expect(await svc.hasActiveTreatTodayHold(dbDep, assessDep, { now: afterCancel })).toBe(false);
+    await expect(svc.acceptOnsiteAssessmentVisit1(dbDep, {
+      treatTodayAssessmentId: 'visit-assess-dep',
+      estimate: storedEstDep,
+      estData: storedEstDep.estimate_data,
+      customerId: 'cust-jordan',
+      selectedFrequency: 'quarterly',
+      treatAsOneTime: false,
+      paymentMethodPreference: 'pay_at_visit',
+      visitEstimatedPrice: 105,
+      now: afterCancel,
+    })).rejects.toMatchObject({ status: 409, code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
   });
 });

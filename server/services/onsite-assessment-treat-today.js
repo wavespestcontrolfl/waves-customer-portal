@@ -247,7 +247,6 @@ async function techStartedAnotherStopSince(conn, { technicianId, assessmentId, s
   const other = await conn('scheduled_services')
     .where({ technician_id: technicianId, scheduled_date: today || etDateString() })
     .whereNot({ id: assessmentId })
-    .whereNotIn('status', ['cancelled', 'no_show', 'skipped', 'rescheduled'])
     .andWhere((q) => {
       q.where('en_route_at', '>', sinceDate)
         .orWhere('arrived_at', '>', sinceDate);
@@ -260,6 +259,18 @@ function assessmentCarriesCharge(row) {
   if (!row) return true;
   const price = row.estimated_price != null ? Number(row.estimated_price) : Number(row.primary_line_price);
   return price > 0 || Number(row.prepaid_amount) > 0;
+}
+
+function assessmentConversionKey(assessmentId) {
+  return `onsite-assess-v1:${assessmentId}`;
+}
+
+async function assessmentAlreadyConsumed(conn, assessmentId) {
+  if (!assessmentId) return false;
+  const existing = await conn('scheduled_services')
+    .where({ idempotency_key: assessmentConversionKey(assessmentId) })
+    .first('id');
+  return Boolean(existing);
 }
 
 async function assessmentHasLinkedInvoice(conn, assessmentId) {
@@ -285,6 +296,7 @@ async function matchesEligibleAssessmentCandidate(conn, { row, estimate, today, 
   if (expectedVisitId && String(row.id) !== String(expectedVisitId)) return false;
   if (!isLiveOnsiteAssessmentRow(row, { customerId: estimate.customer_id, today })) return false;
   if (await assessmentHasLinkedInvoice(conn, row.id)) return false;
+  if (await assessmentAlreadyConsumed(conn, row.id)) return false;
   if (!(await assessmentMatchesEstimateProperty(conn, estimate, row))) return false;
   // Block arming/rearming if the assigned technician already started driving
   // to or arrived at another stop after arriving at this assessment.
@@ -352,6 +364,9 @@ async function validateOfferAssessmentLive(conn, { estimate, assessment, offer, 
   if (await assessmentHasLinkedInvoice(conn, assessment.id)) {
     return 'assessment_has_invoice';
   }
+  if (await assessmentAlreadyConsumed(conn, assessment.id)) {
+    return 'assessment_already_converted';
+  }
   if (!(await assessmentMatchesEstimateProperty(conn, estimate, assessment))) {
     return 'property_mismatch';
   }
@@ -410,6 +425,7 @@ function isVisitHoldCandidate(visit, today) {
 async function hasActiveTreatTodayHold(conn, visit, { now = new Date() } = {}) {
   const today = etDateString(now);
   if (!isGateLive() || !isVisitHoldCandidate(visit, today)) return false;
+  if (await assessmentAlreadyConsumed(conn, visit.id)) return false;
   const rows = await conn('estimates')
     .where({ customer_id: visit.customer_id })
     .whereNotIn('status', ['accepted', 'declined', 'expired'])
@@ -423,7 +439,7 @@ async function hasActiveTreatTodayHold(conn, visit, { now = new Date() } = {}) {
     const techMoved = await techStartedAnotherStopSince(conn, {
       technicianId: visit.technician_id || offer.technicianId || null,
       assessmentId: visit.id,
-      sinceIso: offer.armedAt,
+      sinceIso: visit.arrived_at || offer.armedAt,
       today,
     });
     if (!techMoved) return true;
@@ -636,13 +652,25 @@ async function estimateAlreadyHasActiveBookedVisit(trx, estimateId, idempotencyK
   return !idempotencyKey || String(existing.idempotency_key || '') !== String(idempotencyKey);
 }
 
+async function resolveCreatedVisit1(trx, { created, idempotencyKey, estimateId }) {
+  if (created || !idempotencyKey) return created;
+  const existing = await trx('scheduled_services').where({ idempotency_key: idempotencyKey }).first();
+  if (!existing || String(existing.source_estimate_id || '') !== String(estimateId)) {
+    const err = new Error('Your tech has left — please pick a day below.');
+    err.status = 409;
+    err.code = 'ONSITE_ASSESSMENT_UNAVAILABLE';
+    throw err;
+  }
+  return existing;
+}
+
 async function createOnsiteVisit1FromAssessment(trx, {
   assessment, estimate, estData, customerId, selectedFrequency, treatAsOneTime,
   paymentMethodPreference, visitEstimatedPrice, now = new Date(),
 }) {
   const today = etDateString(now);
   const cols = await trx('scheduled_services').columnInfo();
-  const idempotencyKey = cols.idempotency_key ? `onsite-assess-v1:${estimate.id}` : undefined;
+  const idempotencyKey = cols.idempotency_key ? assessmentConversionKey(assessment.id) : undefined;
   if (await estimateAlreadyHasActiveBookedVisit(trx, estimate.id, idempotencyKey)) {
     const err = new Error('This estimate already has a scheduled visit — please refresh the page.');
     err.status = 409;
@@ -678,9 +706,7 @@ async function createOnsiteVisit1FromAssessment(trx, {
     source: { sourceAction: BOOKING_ATTRIBUTION, bookingSource: BOOKING_ATTRIBUTION },
     idempotencyKey,
   });
-  if (!created && idempotencyKey) {
-    created = await trx('scheduled_services').where({ idempotency_key: idempotencyKey }).first();
-  }
+  created = await resolveCreatedVisit1(trx, { created, idempotencyKey, estimateId: estimate.id });
   // Clear offer atomically so it can never re-trigger.
   await trx('estimates').where({ id: estimate.id }).update({
     estimate_data: trx.raw("COALESCE(estimate_data, '{}'::jsonb) - ?", [OFFER_JSON_KEY]),
