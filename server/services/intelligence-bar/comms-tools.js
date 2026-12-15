@@ -988,7 +988,11 @@ async function getConversationThread(input) {
   if (!phone) return { error: 'No phone number found' };
   const digits = phone.replace(/\D/g, '').slice(-10);
 
-  const fetched = await db('sms_log')
+  // Unresolved review-ask reservations excluded BEFORE the limit (Codex
+  // #4331 P2): the in-flight placeholder must not displace a real message
+  // out of this bounded conversation window — a resolved row still shows.
+  // A cancelled-and-kept text stays visible here on purpose, labelled below.
+  const fetched = await excludeUnresolvedSendReservations(db('sms_log'), 'sms_log', { keepNeverSent: true })
     .where(function () {
       this.whereRaw("RIGHT(REPLACE(from_phone, '+', ''), 10) = ?", [digits])
         .orWhereRaw("RIGHT(REPLACE(to_phone, '+', ''), 10) = ?", [digits]);
@@ -1000,11 +1004,6 @@ async function getConversationThread(input) {
           .orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').whereRaw(NOT_STANDALONE_SMS_LOG_SQL)));
       }
     })
-    // Unresolved review-ask reservations excluded BEFORE the limit (Codex
-    // #4331 P2): the in-flight placeholder must not displace a real message
-    // out of this bounded conversation window — a resolved row still shows.
-    // A cancelled-and-kept text stays visible here on purpose, labelled below.
-    .modify((qb) => excludeUnresolvedSendReservations(qb, 'sms_log', { keepNeverSent: true }))
     // Recruiting rows stay out of the Intelligence Bar (Codex #4623 r29 P1).
     .modify((qb) => excludeRecruitingSmsLog(qb))
     .select(
