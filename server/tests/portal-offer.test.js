@@ -12,28 +12,40 @@ jest.mock('../services/property-lookup/lookup-cache', () => ({
 // The lookup itself is never run here: a test passes its own, or reads the options the default one is called with.
 jest.mock('../routes/property-lookup-v2', () => ({ performPropertyLookup: jest.fn(async () => null) }));
 
-const { buildPortalOffer, buildOfferForFamily, buildStartOffer } = require('../services/service-report/cross-sell');
+const { buildPortalOffer, buildOfferForFamily, buildPortalPurchaseBasis, buildStartOffer, PURCHASE_FAMILIES } = require('../services/service-report/cross-sell');
 const { hasVerifiedOverrides } = require('../services/property-lookup/lookup-cache');
 
 const FUTURE_SCHEDULED_DATE = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString().slice(0, 10);
 
 // Same minimal knex fake as the report suite (kept in sync by hand — the
 // fixture builder is test scaffolding, not a production surface).
-function dbForTables(tables = {}) {
+function dbForTables(tables = {}, { onQuery } = {}) {
   const dbFn = (table) => {
+    if (onQuery) onQuery(table);
     const rows = tables[table] || [];
+    const predicates = [];
+    const visible = () => rows.filter((row) => predicates.every((fn) => fn(row)));
     const q = {
       where() { return q; },
+      whereRaw(sql, bindings = []) {
+        if (/COALESCE\(active,\s*true\)\s*=\s*true/i.test(sql)) {
+          predicates.push((row) => (row.active ?? true) === true);
+        } else if (/COALESCE\(status,\s*''\)\s*NOT IN/i.test(sql)) {
+          const excluded = new Set(bindings);
+          predicates.push((row) => !excluded.has(row.status ?? ''));
+        }
+        return q;
+      },
       whereNotIn() { return q; },
       whereIn() { return q; },
       orWhereNull() { return q; },
       leftJoin() { return q; },
       orderBy() { return q; },
-      select() { return rows; },
+      select() { return visible(); },
       limit() { return q; },
-      first() { return rows[0] || null; },
+      first() { return visible()[0] || null; },
       whereNotNull() { return q; },
-      distinct() { return rows; },
+      distinct() { return visible(); },
       columnInfo() {
         return table === 'scheduled_services'
           ? {
@@ -181,6 +193,142 @@ describe('buildPortalOffer', () => {
     await expectPricedLawnControl();
     const db = dbFor({ ...PRICED_LAWN_SEED, planRates: [{ family_key: 'lawn_care', monthly_rate: 40 }] });
     expect(await buildPortalOffer('cust-1', db, { propertyLookup: missLookup })).toBeNull();
+  });
+
+  test('moved customer: clean customer priced solely from current-address propertyLookup receives live priced offer; stale turf profile demotes to quote_cta', async () => {
+    const scheduled = [
+      {
+        id: 'svc-old', service_type: 'Quarterly Pest Control', scheduled_date: '2025-05-01',
+        status: 'completed', is_recurring: true,
+        service_address_line1: '88 Old Palm Ave', service_address_city: 'Venice', service_address_zip: '34285',
+      },
+      {
+        id: 'svc-new', service_type: 'Quarterly Pest Control', scheduled_date: FUTURE_SCHEDULED_DATE,
+        status: 'scheduled', is_recurring: true,
+        service_address_line1: '123 Gulf Dr', service_address_city: 'Sarasota', service_address_zip: '34236',
+      },
+    ];
+    const movedTables = {
+      customer_properties: [
+        { id: 'prop-old', address_line1: '88 Old Palm Ave', city: 'Venice', zip: '34285', active: false },
+        { id: 'prop-new', address_line1: '123 Gulf Dr', city: 'Sarasota', zip: '34236', active: true },
+      ],
+      scheduled_services: scheduled,
+      'scheduled_services as s': scheduled,
+    };
+
+    // 1. Moved customer carrying an unverified customer_turf_profiles row from the prior home
+    // must NOT auto-price — demotes cleanly to quote_cta.
+    const withStaleTurf = dbFor({ ...PRICED_LAWN_SEED, tables: movedTables });
+    const demotedOffer = await buildPortalOffer('cust-1', withStaleTurf, { propertyLookup: missLookup });
+    expect(demotedOffer?.serviceKey).toBe('lawn_care');
+    expect(demotedOffer?.mode).toBe('quote_cta');
+    expect(demotedOffer?.option).toBeNull();
+
+    // 2. Moved customer with retained customer.lawn_type (even with null *_sqft & no turf profile)
+    // must also demote to quote_cta so old-home grass track cannot price the new lawn.
+    const currentHomeLookup = async () => ({
+      enriched: { homeSqFt: 2400, lotSqFt: 8000, stories: 1 },
+      propertyRecord: {},
+    });
+    const withRetainedLawnType = dbFor({
+      serviceTypes: ['Quarterly Pest Control'],
+      customer: CUSTOMER({ lot_sqft: null, property_sqft: null, bed_sqft: null, palm_count: null, lawn_type: 'St. Augustine' }),
+      turfProfile: null,
+      tables: movedTables,
+    });
+    const lawnTypeOffer = await buildPortalOffer('cust-1', withRetainedLawnType, { propertyLookup: currentHomeLookup });
+    expect(lawnTypeOffer?.mode).toBe('quote_cta');
+    const lawnTypeBasis = await buildPortalPurchaseBasis('cust-1', withRetainedLawnType, { targetKey: 'mosquito', propertyLookup: currentHomeLookup });
+    expect(lawnTypeBasis).toBeNull();
+
+    // 3. Moved customer with NO unverified customer-level measurements prices cleanly from
+    // current-address propertyLookup for the active home.
+    const cleanMoved = dbFor({
+      serviceTypes: ['Quarterly Pest Control'],
+      customer: CUSTOMER({ lot_sqft: null, property_sqft: null, bed_sqft: null, palm_count: null, lawn_type: null }),
+      turfProfile: null,
+      tables: movedTables,
+    });
+    const pricedBasis = await buildPortalPurchaseBasis('cust-1', cleanMoved, { targetKey: 'mosquito', propertyLookup: currentHomeLookup });
+    expect(pricedBasis?.payload?.serviceKey).toBe('mosquito');
+    expect(pricedBasis?.payload?.mode).toBe('priced');
+
+    // 4. Dispatch-time throwOnError rethrows transient turf-profile failures instead of demoting.
+    const failingTurfDb = (table) => {
+      if (table === 'customer_turf_profiles') throw new Error('turf lookup down');
+      return cleanMoved(table);
+    };
+    failingTurfDb.schema = cleanMoved.schema;
+    await expect(
+      buildOfferForFamily('cust-1', failingTurfDb, 'lawn_care', { propertyLookup: currentHomeLookup, throwOnError: true }),
+    ).rejects.toThrow('turf lookup down');
+  });
+
+  test('moved customer STILL blocked when a second active property OR a live upcoming visit at another address exists', async () => {
+    const twoActive = dbFor({
+      ...PRICED_LAWN_SEED,
+      tables: {
+        customer_properties: [
+          { id: 'prop-1', address_line1: '123 Gulf Dr', city: 'Sarasota', zip: '34236', active: true },
+          { id: 'prop-2', address_line1: '88 Old Palm Ave', city: 'Venice', zip: '34285', active: true },
+        ],
+      },
+    });
+    expect(await buildPortalOffer('cust-1', twoActive, { propertyLookup: missLookup })).toBeNull();
+
+    const liveOtherVisit = [
+      ...recurringRows(['Quarterly Pest Control']),
+      {
+        id: 'svc-other-live', service_type: 'Quarterly Pest Control', scheduled_date: FUTURE_SCHEDULED_DATE,
+        status: 'scheduled', is_recurring: true,
+        service_address_line1: '88 Old Palm Ave', service_address_city: 'Venice', service_address_zip: '34285',
+      },
+    ];
+    const withLiveOther = dbFor({
+      ...PRICED_LAWN_SEED,
+      tables: {
+        customer_properties: [
+          { id: 'prop-old', address_line1: '88 Old Palm Ave', city: 'Venice', zip: '34285', active: false },
+          { id: 'prop-new', address_line1: '123 Gulf Dr', city: 'Sarasota', zip: '34236', active: true },
+        ],
+        scheduled_services: liveOtherVisit,
+        'scheduled_services as s': liveOtherVisit,
+      },
+    });
+    expect(await buildPortalOffer('cust-1', withLiveOther, { propertyLookup: missLookup })).toBeNull();
+  });
+
+  test('sharedContext hoists premises, customer_properties, plan-rate, and seed reads to 1x across all 5 PURCHASE_FAMILIES', async () => {
+    const runLoop = async (useShared) => {
+      const counts = {};
+      const scheduled = recurringRows(['Quarterly Pest Control']);
+      const db = dbForTables({
+        customers: [CUSTOMER()],
+        customer_properties: [{ id: 'prop-new', address_line1: '123 Gulf Dr', city: 'Sarasota', zip: '34236', active: true }],
+        scheduled_services: scheduled,
+        'scheduled_services as s': scheduled,
+        customer_turf_profiles: [{ customer_id: 'cust-1', lawn_sqft: 4500, grass_type: 'St. Augustine' }],
+        estimates: [],
+        customer_plan_rates: [],
+      }, { onQuery: (t) => { counts[t] = (counts[t] || 0) + 1; } });
+
+      const sharedContext = useShared ? {} : null;
+      for (const targetKey of PURCHASE_FAMILIES) {
+        await buildPortalPurchaseBasis('cust-1', db, { targetKey, propertyLookup: missLookup, sharedContext });
+      }
+      return counts;
+    };
+
+    const unhoisted = await runLoop(false);
+    const hoisted = await runLoop(true);
+
+    expect(unhoisted.customer_properties).toBe(5);
+    expect(unhoisted.customer_plan_rates).toBe(5);
+    expect(hoisted.customer_properties).toBe(1);
+    expect(hoisted.customer_plan_rates).toBe(1);
+    expect(hoisted.estimates).toBe(1);
+    expect(hoisted.customers).toBeLessThan(unhoisted.customers);
   });
 });
 
