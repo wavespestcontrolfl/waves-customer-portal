@@ -360,6 +360,16 @@ describe('reconcileCheckDeposits (reservation, receipt gate, Capital One freshne
     expect(resNoPay.matched).toBe(1);
     expect(resNoPay.receiptsQueued).toBe(0);
     expect(enqueueNoPay).not.toHaveBeenCalled();
+
+    // 7. Competing same-amount deposit with unresolved payoutCandidates suggestion MUST prevent false unique match!
+    const dbAmbigSug = buildFixture();
+    dbAmbigSug._state.bank_transactions.push({ id: 'bt-comp', plaid_transaction_id: 'plaid-comp', plaid_account_id: 'acc-cap', status: 'unmatched', account_type: 'bank', account_label: 'Capital One Checking 3965', direction: 'credit', source: 'plaid', amount: '200.00', txn_date: '2026-12-16', description: 'Mobile Deposit', suggestion: { payoutCandidates: ['po-1'] } });
+    const resAmbigSug = await reconcileCheckDeposits({
+      now: Date.parse('2026-12-16T15:00:00Z'), database: dbAmbigSug, receiptMode: 'true', enqueueFn: jest.fn(), resolvePayerFn, raiseAlertFn: validatingAlertSpy(), openInvoicesFn: async () => [],
+    });
+    expect(resAmbigSug.matched).toBe(0);
+    expect(resAmbigSug.ambiguousAlerts).toBe(1);
+    expect(dbAmbigSug._state.check_deposits[0].status).toBe('received');
   });
 
   test('scopes 24h Plaid freshness to Capital One account, retries missing-check alert when notify returns null, and retries open orphan notifications', async () => {

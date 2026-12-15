@@ -1,8 +1,6 @@
 'use strict';
-
 const { SYSTEM_CODES, dollarsToCents, dateCellText } = require('./coa-seed');
 const rules = require('./posting-rules');
-
 const INVALIDATING_CHECK_BANK_KEYS = ['plaidModified', 'plaidRemoved', 'plaidDismissed', 'personal'];
 
 function parseMeta(raw) {
@@ -47,32 +45,45 @@ async function flagInvalidatedCheckDepositEntries(conn, from, to, ctx, bankCaps)
     if (row.cd_status === 'deposited' && checkDepositBankEvidenceValid(row, dateCellText(row.deposit_txn_date), amt, row.source_id) && (await checkDepositUndepositedBacked(conn, row.source_id, amt, previewMap))) continue;
     ctx.stats.check_deposits.needs_review.push({ entry_id: row.entry_id, check_deposit_id: row.source_id, reason: 'bank_evidence_invalidated' });
     ctx.stats.check_deposits.errors.push(`Check deposit ${row.source_id} GL transfer ${row.entry_id} lost valid bank or payment evidence`);
-    if (!ctx.dryRun) {
-      await require('../admin-alert-compose').raiseAdminAlert('payment', {
-        area: 'Billing', action: 'review changed check deposit ledger entry', why: 'A posted bank deposit transfer lost matching Capital One or payment evidence and needs review.',
-        severity: 'needs-you', link: '/admin/invoices', subject: { type: 'check', id: String(row.source_id) }, doneWhen: 'check_deposit_reviewed', who: 'person',
-      }, { dedupeKey: `check-gl-invalidated:${row.source_id}`, bellDefault: true }).catch(() => {});
-    }
+    if (!ctx.dryRun) await require('../admin-alert-compose').raiseAdminAlert('payment', { area: 'Billing', action: 'review changed check deposit ledger entry', why: 'A posted bank deposit transfer lost matching Capital One or payment evidence and needs review.', severity: 'needs-you', link: '/admin/invoices', subject: { type: 'check', id: String(row.source_id) }, doneWhen: 'check_deposit_reviewed', who: 'person' }, { dedupeKey: `check-gl-invalidated:${row.source_id}`, bellDefault: true }).catch(() => {});
   }
 }
 function checkDepositQueryCols(conn, bankCaps) {
   return ['cd.id', 'cd.customer_id', 'cd.check_number', 'cd.amount_cents', 'cd.bank_transaction_id', conn.raw('cd.deposit_txn_date::text as deposit_txn_date'), 'c.first_name', 'c.last_name', 'c.email', 'c.phone', 'c.property_type', 'bt.id as bt_id', 'bt.direction as bt_direction', 'bt.amount as bt_amount', 'bt.status as bt_status', 'bt.account_label', conn.raw('bt.txn_date::text as bt_txn_date'), ...(bankCaps.hasSuggestionCol ? ['bt.suggestion as bt_suggestion'] : []), ...(bankCaps.hasPlaidCol ? ['bt.plaid_account_id'] : [])];
 }
+async function postLockedCheckTransfer(conn, row, entryInput, ctx, bankCaps, helpers) {
+  if (ctx.dryRun) return helpers.postOrPreview(entryInput, ctx, 'check_deposits');
+  return conn.transaction(async (trx) => {
+    const cd = await trx('check_deposits').where({ id: row.id, status: 'deposited' }).forUpdate().first('id', 'amount_cents', 'bank_transaction_id', trx.raw('deposit_txn_date::text as deposit_txn_date'));
+    const bt = cd?.bank_transaction_id ? await trx('bank_transactions').where({ id: cd.bank_transaction_id }).forUpdate().first('id as bt_id', 'direction as bt_direction', 'amount as bt_amount', 'status as bt_status', trx.raw('txn_date::text as bt_txn_date'), ...(bankCaps.hasSuggestionCol ? ['suggestion as bt_suggestion'] : [])) : null;
+    const amt = Math.trunc(Number(cd?.amount_cents) || 0);
+    if (!bt || !checkDepositBankEvidenceValid(bt, dateCellText(cd?.deposit_txn_date), amt, cd.id) || !(await checkDepositUndepositedBacked(trx, cd.id, amt))) {
+      ctx.stats.check_deposits.skipped += 1; ctx.stats.check_deposits.needs_review.push({ check_deposit_id: row.id, reason: 'bank_or_payment_evidence_changed' }); return false;
+    }
+    return helpers.postOrPreview(entryInput, ctx, 'check_deposits', { connOverride: trx });
+  });
+}
+async function processCheckDepositRow(conn, row, { ctx, plaidGlLookup, bankCaps, helpers, cutovers, previewMap }) {
+  const depositDate = dateCellText(row.deposit_txn_date); const amountCents = Math.trunc(Number(row.amount_cents) || 0);
+  if (helpers.isTestCustomerRow(row) || !depositDate || amountCents <= 0) return;
+  const bankAcct = helpers.resolveBankTxnGlAccount(row, plaidGlLookup, SYSTEM_CODES.CHECKING_PRIMARY);
+  const bankGlId = bankAcct.accountId || ctx.caches?.accountByCode?.get(bankAcct.accountCode)?.id;
+  const cutover = bankGlId ? cutovers.get(String(bankGlId).toLowerCase()) : null;
+  if (cutover && depositDate <= cutover) { ctx.stats.check_deposits.skipped += 1; ctx.stats.check_deposits.needs_review.push({ check_deposit_id: row.id, reason: 'before_bank_reconciliation_cutover', cutover }); return; }
+  if (!checkDepositBankEvidenceValid(row, depositDate, amountCents, row.id) || !(await checkDepositUndepositedBacked(conn, row.id, amountCents, previewMap))) {
+    ctx.stats.check_deposits.skipped += 1; ctx.stats.check_deposits.needs_review.push({ check_deposit_id: row.id, reason: 'bank_or_payment_evidence_missing' }); return;
+  }
+  const entry = rules.buildCheckDepositTransferEntry({ checkDepositId: row.id, depositDate, amountCents, bankAccountId: bankAcct.accountId, bankAccountCode: bankAcct.accountCode, bankTransactionId: row.bank_transaction_id, reference: row.check_number ? `Check #${row.check_number}` : `Check ${String(row.id).slice(0, 8)}` });
+  await postLockedCheckTransfer(conn, row, entry, ctx, bankCaps, helpers);
+}
 async function syncCheckDepositTransfers(conn, from, to, ctx, plaidGlLookup, bankCaps, helpers) {
   if (!(await conn.schema.hasTable('check_deposits')) || !bankCaps?.hasBankTxns) return;
-  const rows = await conn('check_deposits as cd').leftJoin('customers as c', 'c.id', 'cd.customer_id').leftJoin('bank_transactions as bt', 'bt.id', 'cd.bank_transaction_id')
-    .where({ 'cd.status': 'deposited' }).whereNotNull('cd.deposit_txn_date').where((w) => applyEtDateWindow(w, 'cd.deposit_txn_date', ['cd.deposited_at', 'cd.updated_at'], from, to)).select(...checkDepositQueryCols(conn, bankCaps));
+  const [rows, cutovers] = await Promise.all([
+    conn('check_deposits as cd').leftJoin('customers as c', 'c.id', 'cd.customer_id').leftJoin('bank_transactions as bt', 'bt.id', 'cd.bank_transaction_id').where({ 'cd.status': 'deposited' }).whereNotNull('cd.deposit_txn_date').where((w) => applyEtDateWindow(w, 'cd.deposit_txn_date', ['cd.deposited_at', 'cd.updated_at'], from, to)).select(...checkDepositQueryCols(conn, bankCaps)),
+    typeof helpers.loadBankFlowCutovers === 'function' ? helpers.loadBankFlowCutovers(conn) : Promise.resolve(new Map()),
+  ]);
   const previewMap = ctx.dryRun ? ctx.caches?.previewUndepositedDebits : null;
-  for (const row of rows) {
-    if (helpers.isTestCustomerRow(row)) continue;
-    const depositDate = dateCellText(row.deposit_txn_date);
-    const amountCents = Math.trunc(Number(row.amount_cents) || 0);
-    if (!depositDate || amountCents <= 0) continue;
-    const valid = checkDepositBankEvidenceValid(row, depositDate, amountCents, row.id) && (await checkDepositUndepositedBacked(conn, row.id, amountCents, previewMap));
-    if (!valid) { ctx.stats.check_deposits.skipped += 1; ctx.stats.check_deposits.needs_review.push({ check_deposit_id: row.id, reason: 'bank_or_payment_evidence_missing' }); continue; }
-    const bankAcct = helpers.resolveBankTxnGlAccount(row, plaidGlLookup, SYSTEM_CODES.CHECKING_PRIMARY);
-    await helpers.postOrPreview(rules.buildCheckDepositTransferEntry({ checkDepositId: row.id, depositDate, amountCents, bankAccountId: bankAcct.accountId, bankAccountCode: bankAcct.accountCode, bankTransactionId: row.bank_transaction_id, reference: row.check_number ? `Check #${row.check_number}` : `Check ${String(row.id).slice(0, 8)}` }), ctx, 'check_deposits');
-  }
+  for (const row of rows) await processCheckDepositRow(conn, row, { ctx, plaidGlLookup, bankCaps, helpers, cutovers, previewMap });
   await flagInvalidatedCheckDepositEntries(conn, from, to, ctx, bankCaps);
 }
 function recordPreviewUndepositedDebit(ctx, key, entryInput) {

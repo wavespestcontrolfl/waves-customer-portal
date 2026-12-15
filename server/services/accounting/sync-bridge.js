@@ -4565,7 +4565,7 @@ async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = fal
   await syncManualRefunds(conn, from, to, ctx);
   await syncStripeFees(conn, from, to, ctx);
   await syncStripePayouts(conn, from, to, ctx);
-  await syncCheckDepositTransfers(conn, from, to, ctx, plaidGlLookup, bankCaps, { isTestCustomerRow, resolveBankTxnGlAccount, postOrPreview });
+  await syncCheckDepositTransfers(conn, from, to, ctx, plaidGlLookup, bankCaps, { isTestCustomerRow, resolveBankTxnGlAccount, postOrPreview, loadBankFlowCutovers });
   await syncExpenses(conn, from, to, ctx, plaidGlLookup, bankCaps);
   await syncPayrollRuns(conn, from, to, ctx);
   await syncPayrollSettlements(conn, from, to, ctx, plaidGlLookup, bankCaps);
