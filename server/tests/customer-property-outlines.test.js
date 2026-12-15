@@ -48,7 +48,7 @@ describe('customer-property-outlines (Customer 360 desktop outliner)', () => {
 
   test('loads saved outlines per family and prefers upcoming target visits over completed ones', async () => {
     const tables = {
-      customers: [{ id: 'c1', name: 'Jane Doe', address: '123 Palm Ave', latitude: 27.3, longitude: -82.5 }],
+      customers: [{ id: 'c1', first_name: 'Jane', last_name: 'Doe', address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232', latitude: 27.3, longitude: -82.5 }],
       customer_properties: [{ id: 'p1', customer_id: 'c1', active: true, is_primary: true, address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232', latitude: 27.3, longitude: -82.5 }],
       treatment_zone_maps: [{
         id: 'tz1', scheduled_service_id: 's-old', service_type: 'Quarterly Pest Control',

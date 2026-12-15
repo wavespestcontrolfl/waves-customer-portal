@@ -52,9 +52,13 @@ async function signSnapshotUrl(key) {
   }
 }
 
+function formatCustomerName(customer) {
+  return [customer?.first_name, customer?.last_name].filter(Boolean).join(' ').trim();
+}
+
 function formatPropertyAddress(prop, customer) {
-  if (!prop?.address_line1) return customer.address || '';
-  return [prop.address_line1, prop.city, prop.state, prop.zip].filter(Boolean).join(', ');
+  const src = prop?.address_line1 ? prop : customer;
+  return [src?.address_line1, src?.city, src?.state, src?.zip].filter(Boolean).join(', ');
 }
 
 function finiteCoord(primary, fallback) {
@@ -90,7 +94,9 @@ async function buildFamilyItem(family, savedRows, visits, signFn) {
 }
 
 async function loadCustomerPropertyOutlines(customerId, { knex = db, signS3Key = signSnapshotUrl } = {}) {
-  const customer = await knex('customers').where({ id: customerId }).first('id', 'name', 'address', 'latitude', 'longitude');
+  const customer = await knex('customers')
+    .where({ id: customerId })
+    .first('id', 'first_name', 'last_name', 'address_line1', 'city', 'state', 'zip', 'latitude', 'longitude');
   if (!customer) return null;
   const primaryProp = await knex('customer_properties')
     .where({ customer_id: customerId, active: true })
@@ -116,7 +122,7 @@ async function loadCustomerPropertyOutlines(customerId, { knex = db, signS3Key =
   }
   return {
     enabled: featureGates.isEnabled('treatmentZoneMap'),
-    customerName: customer.name || '',
+    customerName: formatCustomerName(customer),
     address: formatPropertyAddress(primaryProp, customer),
     lat: finiteCoord(primaryProp?.latitude, customer.latitude),
     lng: finiteCoord(primaryProp?.longitude, customer.longitude),
