@@ -1,9 +1,10 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDateOnly } from '../../lib/timezone';
+import { lazyPanel } from '../LazyPanel';
 import { Button } from '../ui';
 
-const TechTreatmentZoneModal = lazy(() => import('../tech/TechTreatmentZoneModal'));
+const TechTreatmentZoneModal = lazyPanel(() => import('../tech/TechTreatmentZoneModal'), { dialog: 'Property outline' });
 
 const FAMILY_META = {
   pest: { label: 'Pest perimeter', buttonLabel: 'Outline pest' },
