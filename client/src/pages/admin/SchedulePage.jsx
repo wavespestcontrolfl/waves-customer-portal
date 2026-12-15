@@ -8,6 +8,7 @@ import {
   STATION_TAP_RADIUS_PX,
   clampStationView,
   createStationPointerGesture,
+  draggedPinPoint,
   findNearestPin,
   nudgeStationPoint,
   overlapsOtherPin,
@@ -11767,7 +11768,7 @@ export function StationMarkingStep({
   };
 
   const handlePointerDown = (evt) => {
-    if (disabled || armedMoveKey || gestureRef.current || (evt.button != null && evt.button !== 0)) return;
+    if (disabled || gestureRef.current || (evt.button != null && evt.button !== 0)) return;
     const el = svgRef.current;
     const gesture = createStationPointerGesture({
       clientX: evt.clientX,
@@ -11777,7 +11778,7 @@ export function StationMarkingStep({
       view,
       pinned,
       canPan,
-      allowPinMove: typeof onMoveStation === "function",
+      allowPinMove: !armedMoveKey && typeof onMoveStation === "function",
     });
     if (!gesture) return;
     gestureRef.current = gesture;
@@ -11795,7 +11796,7 @@ export function StationMarkingStep({
     if (!gesture.moved && Math.abs(dxPx) + Math.abs(dyPx) <= STATION_DRAG_SLOP) return;
     gesture.moved = true;
     if (gesture.kind === "pin") {
-      const nextPt = svgPointFromClient({ clientX: evt.clientX, clientY: evt.clientY, rect: gesture.rect, view: gesture.view });
+      const nextPt = draggedPinPoint(gesture, evt.clientX, evt.clientY);
       if (!nextPt) return;
       const blocked = overlapsOtherPin(pinned, nextPt, { excludeKey: gesture.stationKey, rect: gesture.rect, view: gesture.view });
       setDragPreview({ key: gesture.stationKey, cx: nextPt.x, cy: nextPt.y, origin: gesture.origin, blocked });
@@ -11808,7 +11809,7 @@ export function StationMarkingStep({
 
   const finishPinDrag = (gesture, evt) => {
     setDragPreview(null);
-    const dropPt = svgPointFromClient({ clientX: evt.clientX, clientY: evt.clientY, rect: gesture.rect, view: gesture.view });
+    const dropPt = draggedPinPoint(gesture, evt.clientX, evt.clientY);
     if (!dropPt) return;
     if (overlapsOtherPin(pinned, dropPt, { excludeKey: gesture.stationKey, rect: gesture.rect, view: gesture.view })) {
       setMoveHint("Drop slightly clear of the other pin.");
@@ -11869,7 +11870,11 @@ export function StationMarkingStep({
 
   const undoSelectedMove = () => {
     if (disabled || !selected || lastMove?.key !== selected.key) return;
-    onMoveStation(selected.key, { cx: lastMove.prev.cx, cy: lastMove.prev.cy });
+    if (overlapsOtherPin(pinned, { x: lastMove.prev.cx, y: lastMove.prev.cy }, { excludeKey: selected.key, rect: svgRef.current?.getBoundingClientRect(), view })) {
+      setMoveHint("Original spot is occupied by another pin.");
+      return;
+    }
+    onMoveStation(selected.key, lastMove.prev);
     setLastMove(null);
     setMoveHint("");
   };

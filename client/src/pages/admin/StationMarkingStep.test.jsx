@@ -516,5 +516,72 @@ describe('StationMarkingStep', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Reset zoom' }));
       expect(svg).toHaveAttribute('viewBox', '0 0 640 340');
     });
+
+    it('preserves the initial grab offset when dragging off-center inside the 22px tap radius', () => {
+      const onMoveStation = vi.fn();
+      const { container } = render(
+        <StationMarkingStep
+          {...baseProps}
+          stations={[station('st-1', 1, 0.25, 0.5)]}
+          onMoveStation={onMoveStation}
+        />,
+      );
+      const svg = stubSvgRect(container);
+      // Pin center is at (160, 170). Grab 18px right of center (178, 170) and drag 10px left to (168, 170).
+      // Pin must move 10px LEFT (to x=150 -> 0.23438), never jump right toward 168.
+      firePointer(svg, 'pointerdown', 178, 170);
+      firePointer(svg, 'pointermove', 168, 170);
+      firePointer(svg, 'pointerup', 168, 170);
+      expect(onMoveStation).toHaveBeenCalledWith('st-1', { cx: 0.23438, cy: 0.5 });
+    });
+
+    it('keeps zoomed panning working while Move pin is armed without placing on drag release', () => {
+      const onMoveStation = vi.fn();
+      const { container } = render(
+        <StationMarkingStep
+          {...baseProps}
+          stations={[station('st-1', 1, 0.5, 0.5)]}
+          onMoveStation={onMoveStation}
+        />,
+      );
+      const svg = stubSvgRect(container);
+      firePointer(svg, 'pointerup', 320, 170);
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Move pin' }));
+      // Drag open ground while zoomed and armed -> pans viewBox, does NOT call onMoveStation
+      firePointer(svg, 'pointerdown', 100, 100);
+      firePointer(svg, 'pointermove', 200, 100);
+      firePointer(svg, 'pointerup', 200, 100);
+      expect(onMoveStation).not.toHaveBeenCalled();
+      expect(svg).toHaveAttribute('viewBox', '110 85 320 170');
+    });
+
+    it('refuses Undo move when another pin now occupies the original coordinates', () => {
+      const onMoveStation = vi.fn();
+      const { container, rerender } = render(
+        <StationMarkingStep
+          {...baseProps}
+          stations={[station('st-1', 1, 0.25, 0.5)]}
+          onMoveStation={onMoveStation}
+        />,
+      );
+      const svg = stubSvgRect(container);
+      firePointer(svg, 'pointerdown', 160, 170);
+      firePointer(svg, 'pointermove', 320, 170);
+      firePointer(svg, 'pointerup', 320, 170);
+      expect(onMoveStation).toHaveBeenCalledTimes(1);
+
+      // Another station is placed at st-1's former spot (0.25, 0.5)
+      rerender(
+        <StationMarkingStep
+          {...baseProps}
+          stations={[station('st-1', 1, 0.5, 0.5), station('st-2', 2, 0.25, 0.5)]}
+          onMoveStation={onMoveStation}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Undo move' }));
+      expect(onMoveStation).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('status')).toHaveTextContent(/occupied by another pin/i);
+    });
   });
 });

@@ -92,6 +92,19 @@ export function nudgeStationPoint(shape, dirX, dirY, view = STATION_FULL_VIEW) {
   };
 }
 
+// Compute the dragged pin's center from its initial origin plus pointer
+// displacement, preserving the initial grab offset within the 22px tap radius
+// so small drags never snap or reverse direction.
+export function draggedPinPoint(gesture, clientX, clientY) {
+  if (!gesture?.rect?.width || !gesture?.rect?.height || !gesture?.origin) return null;
+  const dxNorm = (((clientX - gesture.clientX) / gesture.rect.width) * gesture.view.w) / STATION_FRAME_W;
+  const dyNorm = (((clientY - gesture.clientY) / gesture.rect.height) * gesture.view.h) / STATION_FRAME_H;
+  return {
+    x: clampNorm(gesture.origin.cx + dxNorm),
+    y: clampNorm(gesture.origin.cy + dyNorm),
+  };
+}
+
 export function createStationPointerGesture({ clientX, clientY, pointerId, rect, view, pinned, canPan, allowPinMove }) {
   const pt = svgPointFromClient({ clientX, clientY, rect, view });
   if (!pt) return null;
