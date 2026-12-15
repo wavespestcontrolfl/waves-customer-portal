@@ -324,10 +324,10 @@ async function checkRecentVisionConfidenceScale(conn = db) {
       FROM property_lookups
       WHERE updated_at >= NOW() - INTERVAL '24 hours'
         AND (
-          (ai_analysis->>'confidenceScore' ~ '^[0-9]+(\\.[0-9]+)?$'
+          (ai_analysis->>'confidenceScore' ~ '^[0-9]+(\\.[0-9]+){0,1}$'
             AND (ai_analysis->>'confidenceScore')::numeric > 0
             AND (ai_analysis->>'confidenceScore')::numeric <= 1)
-          OR (enriched_snapshot->>'aiConfidence' ~ '^[0-9]+(\\.[0-9]+)?$'
+          OR (enriched_snapshot->>'aiConfidence' ~ '^[0-9]+(\\.[0-9]+){0,1}$'
             AND (enriched_snapshot->>'aiConfidence')::numeric > 0
             AND (enriched_snapshot->>'aiConfidence')::numeric <= 1)
         )
