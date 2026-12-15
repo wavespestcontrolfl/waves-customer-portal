@@ -901,8 +901,8 @@ describe('on-site contact opt-in ask', () => {
     expect(pre.indexOf("onSiteAlreadyConfirmed = existing?.status === 'confirmed';")).toBeGreaterThan(pre.indexOf('onSiteBlockedBeforeWrite = true;\n          }'));
     const block = src.indexOf('if (newKey && !knownKeys.includes(newKey)) {');
     expect(block).toBeLessThan(src.indexOf('const result = await persistSecondaryWithExplicitOptinHold({', block));
-    // The same-call fan-out gate is the original one.
-    expect(src).toContain('const extraContacts = !v2SmsConsentExplicit ? [] : (await filterRecipientsByOptin(');
+    // The same-call fan-out gate keeps explicit consent (plus the verified, consented promoted caller only).
+    expect(src).toContain('const extraContacts = (!v2SmsConsentExplicit && !promotedCallerConfirmedKey) ? [] : selectSameCallConfirmationExtraContacts({');
     // No booking landed: the card says so.
     expect(src).toContain("for (const { entry } of pendingOnSiteAsks) await markOptinAsk(entry, 'not_sent:no_booking');");
   });

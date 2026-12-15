@@ -463,7 +463,7 @@ test.each([
     // terminal enforce verdict — `body` matches the regex fast path (see
     // isSolicitationPitch), but in enforce mode that only routes it to the
     // model below; only the model's OWN confident verdict may enforce.
-    dispatchWithFallback.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.95 } });
+    dispatchWithFallback.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.95, kind: 'b2b_pitch' } });
     const line = numbers.allNumbers.find((entry) => entry.type === (type === 'domain_tracking' ? 'pest_domain' : type));
     // Turn on tech-line routing only inside this test, using its actual registry.
     const savedTechGate = process.env.GATE_TECH_LINES;
@@ -530,7 +530,7 @@ test('a regex-strength pitch never enforces when the model is unavailable', asyn
 test('an MMS with a regex-strength caption is never screened — media content was never classified', async () => {
   process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
   uploadTwilioMedia.mockResolvedValueOnce([{ url: 'https://example.com/photo.jpg', contentType: 'image/jpeg' }]);
-  dispatchWithFallback.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.95 } });
+  dispatchWithFallback.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.95, kind: 'b2b_pitch' } });
   await receive(PITCH);
   expect(dispatchWithFallback).not.toHaveBeenCalled();
   expect(recordTouchpoint.mock.calls[0][0].isRead).toBe(false);
@@ -611,7 +611,7 @@ test.each([
   ['a failed verdict write (error)', PITCH, () => updateByTwilioSid.mockRejectedValueOnce(new Error('metadata unavailable'))],
   ['a non-solicitation model verdict', 'Checking in about last week. Reply STOP to stop messages.', () => {}],
   ['a low-confidence solicitation verdict', 'Checking in about last week. Reply STOP to stop messages.',
-    () => dispatchWithFallback.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.5 } })],
+    () => dispatchWithFallback.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.5, kind: 'b2b_pitch' } })],
 ])('%s never lets a non-eligible sender\'s reply footer become an opt-out in enforcement mode', async (_label, body, arrange) => {
   process.env.GATE_SMS_SPAM_CLASSIFIER = 'true';
   arrange();
@@ -695,7 +695,7 @@ test('the unified copy is marked read only after the legacy sms_log row is persi
   // but enforce mode routes it through the model regardless — only the
   // model's own confident verdict enforces (and reaches the read-mark path
   // this test exercises).
-  dispatchWithFallback.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.95 } });
+  dispatchWithFallback.mockResolvedValue({ ok: true, json: { solicitation: true, confidence: 0.95, kind: 'b2b_pitch' } });
   const callOrder = [];
   updateByTwilioSid.mockImplementation(async (sid, patch) => {
     callOrder.push({

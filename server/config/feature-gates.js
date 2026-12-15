@@ -8,6 +8,7 @@
  * Set these as environment variables on Railway:
  *   GATE_ESTIMATE_REPLY_AUTO_CLOSE=true (owner 2026-12-14 "BUILD SHAWDOWN", $0/mo, dark by default: enables auto-closing residential estimates in the 6 AM sweep when a strict-authenticated customer email reply to the final close-out email [estimate.engage_expiring] is <=40 words, carries an unambiguous close-out or competitor-chosen decline with zero veto/question/conditional/template-leak tokens, and passes single-open-quote, zero-deposit, non-commercial, non-recurring, non-shared-email, zero-future-visit, and zero-newer-SMS guards; marks linked lead lost when no other active quote exists, sends zero customer messages, and logs every close to the owner ops digest. Read at call time via estimateReplyAutoCloseLive(), strict 'true'. Off = shadow mode only [stamps replyAutoCloseShadow audit + logs "would close" digest entries, mutates zero quote/lead statuses]. Kill = unset.)
  *   GATE_NEWSLETTER_TURNSTILE=true (owner 2026-12-14 "ADD TUNSTILE", $0/mo existing free Cloudflare Turnstile tier, dark by default: enforces Cloudflare Turnstile token verification on POST /api/public/newsletter/subscribe across all public signup sources after honeypot/rate-limit/email-validation checks, using strict Origin/Referer header host extraction with zero raw body fields or PII in logs and fail-open on Turnstile network/5xx errors. Separate from GATE_LEAD_TURNSTILE so Astro newsletter forms deploy first before enforcement flips on, and acts as an instant kill switch. Read at call time via newsletterTurnstileLive(), strict 'true'. Off = shadow verification logs only, zero 403 blocks. Kill = unset.)
+ *   GATE_CALL_REALTOR_BUYER_BOOKING=true (owner 2026-12-14 "build direct", est. ~$0.09/mo Twilio SMS / $0 extra AI, dark by default: when a real_estate_agent or lender calls about a new home and names one clear paying home_buyer with full name, valid NANP phone, and valid email — and no unrelated active customer already owns that property — creates/links the customer under the buyer at creation time [on both booked and held calls], places the realtor caller in Service Contact 1 [preserving caller's SMS consent] and any listing agent in Service Contact 2, routes confirmation & AutoPay directly to the buyer, and extends realtor/lender/home_buyer auto-booking to paid Rodent Inspection Service [inspection_only, confirmed time] only when Buyer-as-Customer is active. Read at call time via callRealtorBuyerBookingLive(), strict 'true'. Off = legacy caller-as-customer and WDO-only arranger booking byte-identical. Kill = unset.)
  *   GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL=true (owner 2026-12-08 "all rec", reversing 2026-12-03 no-autofill rule, $0 extra spend, dark by default: pre-fills editable property-sized tank gallons and product amounts on Fast Complete closeout sheets — General Pest 3/4/6/8 gal tiers by home sq ft with Taurus SC always stamped at 0.4 fl oz/gal = 0.03% and Crosscheck Plus <= 0.64 fl oz/gal, plus Mosquito, Fire Ant, and Tick from verified or estimated treatable area while skipping termite/rodent bait station cartridges and failing closed on Taurus 4x/yr and TopChoice EPA 432-1217 1x/12-month caps. Unknown home size keeps editable 4 gal clearly labeled "Default · size unknown". Read at call time via propertySizedProductAutofillLive(), strict 'true'. Off = GET /api/admin/dispatch/:id/pest-recap/context and FastCompleteSheet stay byte-identical with no auto-fill. Kill = unset.)
  *   GATE_TECH_REPORT_CALL_COMMS=true (owner 2026-12-08 "all rec", amending 2026-11-04 D1 A, $0 extra spend, dark by default: when ON alongside GATE_REPORT_WRITER_RULES, allows technician report drafts in POST /api/admin/schedule/generate-report to include strictly allowlisted {issue, location, date} customer call concerns from structured extraction alongside inbound texts and emails while dropping lead_synopsis, raw transcripts, prices, billing, refunds, past-due/balance, complaints, cancellations, staff promises, landlord chatter, and access codes. Read at call time via techReportCallCommsLive(), strict 'true'. Off = technician drafts stay excludeCalls: true. Kill = unset.)
  *   GATE_FIELD_AI_SPOT_MIX=true (owner 2026-12-08 "okdo your picks", Wave 1 PR 2, est. ~$1.00-$1.75/mo once flipped, dark by default: enables POST /api/tech/spot-mix/evaluate AI spot-treatment mix governor for Lawn visits with strict base lawn fertilizer lock, owner-signed allowlist and code-owned label rates, fail-closed unconfirmed grass and curb-zoom EXIF guard, 20-stop silent shadow check before auto-load, and 3-second hands-on check before curative fungicides/insecticides. Read at call time via fieldAiSpotMixLive(), strict 'true'. Off = route answers 404 {enabled:false} with zero DB queries or AI spend. Kill = unset.)
@@ -77,6 +78,7 @@
  *   GATE_CALL_SCREEN_ALL_UNKNOWN=true (owner 2026-11-24 "trial", 14-day trial; needs GATE_CALL_PRECONNECT_SCREEN: every caller not on a customer record hears the press-1 prompt on any attestation, except a staff phone, a number on a live lead, or a remembered caller who talked with the office 30 s or more or left a message over 10 s on an earlier call; a failed-screen call writes its missed-call bell without a push. Named risk: a real caller who does not press 1 goes to voicemail. Kill = unset, instant off. Off = today's behavior, no extra read.)
  *   GATE_CALL_SCREEN_SMART_SIGNALS=true (owner 2026-12-08 "smart lookup"; needs GATE_CALL_PRECONNECT_SCREEN: expands safe bypasses across all press-1 screening including STIR-B — customers across 5 slots, live leads, staff/active techs, Google Ask Maps 833, remembered callers, and staff-replied SMS threads — and screens risky unknowns via $0 behavioral/network signals: active 7-digit spam blocks, repeat/cross-line silent callers, prior undelivered non-landline SMS, toll-free lines, and 180-day cached nonFixedVoip; fails open on timeout/error. Read at call time via callScreenSmartSignalsLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOIP_LOOKUP=true (owner 2026-12-08 "smart lookup", ~$0.48-$0.80/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: runs Twilio Lookup v2 line_type_intelligence on cache miss/expiry with a hard 800 ms fail-open timeout and 180-day cache in phone_line_types, screening only nonFixedVoip and never landline/fixedVoip or broken-cache reads. Read at call time via callScreenVoipLookupLive(); dark by default. Kill = unset.)
+ *   GATE_CALL_SCREEN_VOICE_KEY=true (owner 2026-12-14 "OK DO THIS — Hands-free Press 1 or Say Hello", ~$1.95/mo at ~95 screened calls/mo; needs GATE_CALL_PRECONNECT_SCREEN: plays opening + FL §934.03 recording/transcription disclosure before a single <Gather input="dtmf speech"> ("press 1 or say hello", 1-5 spoken words or any key passes; Gather #2 stays $0 DTMF-only fallback and retries failed/over-cap speech; disclosed=1 prevents double disclosure). Read at call time via callScreenVoiceKeyLive(); dark by default. Kill = unset.)
  *   GATE_CUSTOMER_APP_NOTIFICATIONS=true (customer App first preferences, account device resolution; strict opt-in via gateEnvValue)
  *   GATE_CARD_DETAILS_SYNC=true (owner 2026-11-05, Stripe audit: Stripe's card account updater renews saved cards and the portal never heard, so Auto Pay skipped a renewed card it read as expired. On, the payment_method.automatically_updated webhook and a daily 8:31 AM ET job re-read the card from Stripe and refresh the stored expiry, last four, brand and funding (services/card-details-sync.js). Sends nothing to a customer. Read at boot; dark by default in production; off = nothing is read or written. Kill switch: unset.)
  *   GATE_CALL_LIVE_ASSIST=true (owner 2026-11-16 "ok build all, use haiku", live-call suite parts 13 and 14: on the Live call panel, each call shows what the caller is asking for, the price and the next open times. While someone watches the panel, a Claude Haiku 5.5 read of the last 3 minutes runs at most once per 45 seconds and 12 times per call. The price is the pricing engine's own text; the open times come from the booking engine at the customer's account address or the address the caller said, and can call the paid Google geocoder. Text on the staff screen only; nothing reaches a customer. Off = no model call, no lookup, panel unchanged. Kill: unset)
@@ -520,6 +522,8 @@ const isProd = process.env.NODE_ENV === 'production';
 const isTest = process.env.NODE_ENV === 'test';
 
 const gates = {
+  // GATE_CALL_REALTOR_BUYER_BOOKING (owner 2026-12-14 "build direct", dark). Boot-log entry only; call-time reader is callRealtorBuyerBookingLive().
+  callRealtorBuyerBooking: process.env.GATE_CALL_REALTOR_BUYER_BOOKING === 'true',
   // GATE_AI_CREDIT_KEYS (credit-only API key pool for Anthropic and OpenAI calls, dark). Boot-log entry only; the wrapper is installed at boot by credit-key-pool.js.
   aiCreditKeys: process.env.GATE_AI_CREDIT_KEYS === 'true',
   // GATE_MONEY_NOTICE_CATCHUP (money-notice jobs catch up after one lost tick, dark). Boot-log entry only; the call-time reader is moneyNoticeCatchupLive().
@@ -1965,6 +1969,12 @@ const gates = {
   // Needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS; read at call
   // time via callScreenVoipLookupLive(). Kill = unset (falls back to $0 smart signals).
   callScreenVoipLookup: process.env.GATE_CALL_SCREEN_VOIP_LOOKUP === 'true',
+  // Hands-free "Press 1 or Say Hello" pre-connect challenge (owner 2026-12-14,
+  // ~$1.95/mo at ~95 screened calls/mo; needs GATE_CALL_PRECONNECT_SCREEN; read
+  // at call time via callScreenVoiceKeyLive()). Plays opening + FL §934.03
+  // disclosure before a single <Gather input="dtmf speech"> (1-5 words or any
+  // key passes; Gather #2 stays $0 DTMF-only fallback). Kill = unset.
+  callScreenVoiceKey: process.env.GATE_CALL_SCREEN_VOICE_KEY === 'true',
 
   // Live call transcription (live-call suite PR 1, owner 2026-11-16 "ok build all"): after a staff
   // press 1, Twilio Real-Time Transcription runs on the caller's call and posts each final utterance to
@@ -9462,6 +9472,27 @@ function newsletterTurnstileLive(env = process.env) {
 }
 // GATE_NEWSLETTER_TURNSTILE reader, on its own line so gate PRs never conflict.
 module.exports.newsletterTurnstileLive = newsletterTurnstileLive;
+
+// GATE_CALL_REALTOR_BUYER_BOOKING read at CALL time (owner 2026-12-14 "build direct", DARK by default).
+// Strict 'true'. Promotes a single unambiguous paying home_buyer on realtor/lender calls to primary
+// customer (realtor in slot 1, listing agent in slot 2, direct buyer AutoPay/confirmations) and extends
+// realtor/lender/home_buyer auto-booking to paid Rodent Inspection Service (never onto a realtor account).
+// Est. spend ~$0.09/mo SMS, $0 extra AI. Off = byte-identical legacy behavior. Kill = unset.
+function callRealtorBuyerBookingLive(env = process.env) {
+  return env.GATE_CALL_REALTOR_BUYER_BOOKING === 'true';
+}
+// GATE_CALL_REALTOR_BUYER_BOOKING reader, on its own line so gate PRs never conflict.
+module.exports.callRealtorBuyerBookingLive = callRealtorBuyerBookingLive;
+
+// GATE_CALL_SCREEN_VOICE_KEY read at CALL time (owner 2026-12-14, DARK by default).
+// Strict 'true'. Upgrades pre-connect screen to hands-free "Press 1 or Say Hello"
+// (single <Gather input="dtmf speech"> after opening + FL §934.03 disclosure; Gather #2
+// stays $0 DTMF-only; requires GATE_CALL_PRECONNECT_SCREEN). Est. ~$1.95/mo. Kill = unset.
+function callScreenVoiceKeyLive(env = process.env) {
+  return env.GATE_CALL_SCREEN_VOICE_KEY === 'true';
+}
+// GATE_CALL_SCREEN_VOICE_KEY reader, on its own line so gate PRs never conflict.
+module.exports.callScreenVoiceKeyLive = callScreenVoiceKeyLive;
 
 // GATE_ESTIMATE_REPLY_AUTO_CLOSE read at CALL time (owner 2026-12-14 "BUILD SHAWDOWN", DARK by default).
 // Strict 'true'. Enables auto-closing residential estimates on strict-authenticated, short (<=40w),

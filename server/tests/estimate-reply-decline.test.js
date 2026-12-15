@@ -143,7 +143,10 @@ describe('estimate-reply-decline pure classifier', () => {
     expect(extractSenderProse('Please don\u2019t close my estimate.')).toBe("Please don't close my estimate.");
     expect(extractSenderProse('', '<p>We went with another company.</p>')).toBe('We went with another company.');
     expect(extractSenderProse('', '<blockquote><p>Please close my estimate.</p></blockquote>')).toBe('');
+    const nestedQuoteHtml = '<p>Thanks.</p><blockquote><blockquote>Old message</blockquote>Please close my estimate.</blockquote>';
+    expect(extractSenderProse('', nestedQuoteHtml)).toBe('Thanks.');
     expect(classifyEstimateReplyDecline({ ...safeEmailBase, bodyText: '', bodyHtml: '<blockquote><p>Please close my estimate.</p></blockquote>' }).action).toBe('none');
+    expect(classifyEstimateReplyDecline({ ...safeEmailBase, bodyText: '', bodyHtml: nestedQuoteHtml }).action).toBe('none');
     expect(isDeclineOrNoHoldReply({ channel: 'email', bodyText: quoted })).toBe(true);
   });
 });
@@ -227,6 +230,20 @@ describe('estimate-expiry-reply-guard live hold bug fix', () => {
       }],
     });
     expect(await shouldPauseEstimateExpiry(snippetOnlyConn, baseEst, { explicitExpiry: true, now })).toBe(true);
+
+    // Nested blockquote in HTML-only reply must NOT drop expiry hold
+    const nestedQuoteConn = makeConn({
+      emailRows: [{
+        id: 'e-nested-bq',
+        received_at: '2026-12-06T22:00:00Z',
+        from_address: 'alex.demo@example.test',
+        subject: 'Re: Should I close out your pest control estimate, Alex?',
+        body_text: '',
+        body_html: '<p>Thanks.</p><blockquote><blockquote>Old message</blockquote>Please close my estimate.</blockquote>',
+        authentication_results: 'dkim=pass header.d=example.test',
+      }],
+    });
+    expect(await shouldPauseEstimateExpiry(nestedQuoteConn, baseEst, { explicitExpiry: true, now })).toBe(true);
 
     // Email explicitly naming a DIFFERENT estimate slug must NOT cancel this estimate's SMS hold
     const wrongSlugConn = makeConn({
@@ -519,6 +536,10 @@ describe('sweepEstimateReplyDeclines shadow and live modes', () => {
     // Pending linkage invalidation aborts live close
     const linkRun = makeSweepDb({ liveLockedEstimateData: { estimatorEngine: { invalidation_pending_at: '2026-12-10T10:00:00Z' } } });
     expect((await sweepEstimateReplyDeclines({ conn: linkRun.conn, now, env: liveEnv })).matched).toBe(0);
+
+    // Lead-less call estimate carrying nested estimatorEngine.callLogId still runs staleCallLinkageReason and aborts on missing/quarantined call
+    const nestedCallRun = makeSweepDb({ liveLockedEstimateData: { estimatorEngine: { callLogId: 'call-missing-1' } } });
+    expect((await sweepEstimateReplyDeclines({ conn: nestedCallRun.conn, now, env: liveEnv })).matched).toBe(0);
 
     // Concurrent acceptance wins
     expect((await sweepEstimateReplyDeclines({ conn: makeSweepDb({ liveLockedStatus: 'accepted' }).conn, now, env: liveEnv })).matched).toBe(0);

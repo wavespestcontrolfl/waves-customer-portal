@@ -31,13 +31,17 @@ const EXPLICIT_DECLINE_RULES = [
 const NO_HOLD_ONLY_RE = /^(?:stop|stopall|unsubscribe|cancel|end|quit)[\s.!]*$|^(?:way\s+)?too\s+(?:expensive|much|high|pricey)[\s.!]*$/i;
 const VETO_CLASSIFIER_CATEGORIES = new Set(['scheduling', 'complaint']);
 
-function stripHtmlToText(html) {
-  let s = String(html || '').replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ');
-  s = s.replace(/<div\b[^>]*(?:class=["'][^"']*(?:gmail_quote|yahoo_quoted|OutlookMessageHeader|moz-cite-prefix)[^"']*["']|id=["'](?:appendonsend|divRplyFwdMsg)["'])[\s\S]*$/i, ' ');
-  for (let prev = ''; prev !== s; ) { prev = s; s = s.replace(/<blockquote\b[^>]*>[\s\S]*?<\/blockquote>/gi, ' '); }
-  return s.replace(/<br\s*\/?>|<\/(?:p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&#39;|&apos;/gi, "'").replace(/&quot;/gi, '"');
+function stripBlockquotes(html) {
+  const re = /<\s*(\/?)\s*blockquote\b[^>]*>/gi;
+  let out = '', depth = 0, last = 0;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    if (depth === 0) out += html.slice(last, m.index);
+    depth = m[1] ? Math.max(0, depth - 1) : depth + 1;
+    last = re.lastIndex;
+  }
+  return depth === 0 ? out + html.slice(last) : out;
 }
+const stripHtmlToText = (html) => stripBlockquotes(String(html || '').replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ').replace(/<div\b[^>]*(?:class=["'][^"']*(?:gmail_quote|yahoo_quoted|OutlookMessageHeader|moz-cite-prefix)[^"']*["']|id=["'](?:appendonsend|divRplyFwdMsg)["'])[\s\S]*$/i, ' ')).replace(/<br\s*\/?>|<\/(?:p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&#39;|&apos;/gi, "'").replace(/&quot;/gi, '"');
 const normalizePunctuation = (t) => String(t || '').replace(/[\u2018\u2019\u2032]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/[\u034F\u200B-\u200F\u00AD\uFEFF]+/g, '').replace(/\u00A0/g, ' ');
 const normalizeReplySubject = (s) => normalizePunctuation(s).replace(/\s+/g, ' ').trim();
 function extractSenderProse(rawText, rawHtml = '') {
@@ -81,13 +85,7 @@ function matchWholeReplyDecline(prose, allowNoHoldSentence) {
   return matched;
 }
 function checkAutoCloseGuards(o) {
-  const hit = [
-    [!o.authOk, 'none', 'unauthenticated_email'], [!o.isBreakupReply, 'no_hold', 'not_breakup_email_reply'],
-    [o.wordCount > MAX_AUTO_CLOSE_WORDS, 'no_hold', 'reply_too_long'], [o.openCount !== 1, 'no_hold', 'ambiguous_open_estimate_count'],
-    [o.hasDeposit, 'no_hold', 'has_active_deposit'], [o.isCommercial, 'no_hold', 'commercial_estimate'],
-    [o.hasActiveRecurring, 'no_hold', 'active_recurring_customer'], [o.sharedEmailCustCount !== 1, 'no_hold', 'shared_or_unmatched_email'],
-    [o.hasFutureVisit, 'no_hold', 'has_future_visit'],
-  ].find(([failed]) => failed);
+  const hit = [[!o.authOk, 'none', 'unauthenticated_email'], [!o.isBreakupReply, 'no_hold', 'not_breakup_email_reply'], [o.wordCount > MAX_AUTO_CLOSE_WORDS, 'no_hold', 'reply_too_long'], [o.openCount !== 1, 'no_hold', 'ambiguous_open_estimate_count'], [o.hasDeposit, 'no_hold', 'has_active_deposit'], [o.isCommercial, 'no_hold', 'commercial_estimate'], [o.hasActiveRecurring, 'no_hold', 'active_recurring_customer'], [o.sharedEmailCustCount !== 1, 'no_hold', 'shared_or_unmatched_email'], [o.hasFutureVisit, 'no_hold', 'has_future_visit']].find(([failed]) => failed);
   return hit ? { action: hit[1], reason: hit[2] } : null;
 }
 function hasTextVeto(prose, classifierCategory) {

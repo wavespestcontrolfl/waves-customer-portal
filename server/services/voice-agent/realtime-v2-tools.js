@@ -1,7 +1,7 @@
 /** Waves Front Desk V2 — 7 deterministic voice tools wrapping canonical context, pricing, availability, booking, SmartRebooker, leads, and transfer. Zero DB migrations or unasked SMS. */
 const logger = require('../logger');
 const { toE164, isLikelyE164 } = require('../../utils/phone');
-const { zipToCity, cityAcceptedForZip } = require('../../utils/zip-to-city');
+const { zipToCity, ZIP_CITY_ALIASES, cityAcceptedForZip } = require('../../utils/zip-to-city');
 const { etDateString } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
 
@@ -23,7 +23,7 @@ const REALTIME_V2_TOOL_DEFS = Object.freeze([
   }, ['service']),
   fnTool('find_slots', 'Look up real open appointment windows (8 AM–6 PM) and return slot_ref handles (S1, S2).', { when: strProp(), address_line1: strProp(), city: strProp(), zip: strProp() }),
   fnTool('book_visit', 'Book an appointment from find_slots slot_ref. New callers require confirmed street address + ZIP read-back first.', {
-    slot_ref: strProp(), service: strProp(), first_name: strProp(), last_name: strProp(), address_line1: strProp(), city: strProp(), zip: strProp(), address_confirmed: { type: 'boolean' }, callback_phone: strProp(),
+    slot_ref: strProp(), service: strProp('Service name (e.g., "Quarterly Pest Control Service", "One-Time Pest Control Service", "Rodent Trapping Service", "Waves Assessment").'), first_name: strProp(), last_name: strProp(), address_line1: strProp(), city: strProp(), zip: strProp(), address_confirmed: { type: 'boolean' }, callback_phone: strProp(),
   }, ['slot_ref', 'service']),
   fnTool('reschedule_visit', 'Move a verified primary caller upcoming visit, or give live ETA + alert office inside the notice window.', { slot_ref: strProp(), visit_ref: strProp(), reason: strProp() }),
   fnTool('log_callback', 'Save a lead, callback note, contact opt-out/preference, or between-visit re-service ticket without hanging up.', {
@@ -128,14 +128,18 @@ async function handleGetPricing(args, ctx) {
 
 async function handleFindSlots(args, ctx) {
   const zip = normalizeZip(args.zip);
-  if (zip && !zipToCity(zip)) {
-    if (typeof ctx.revokeAccountSlots === 'function') ctx.revokeAccountSlots();
+  const derivedCity = zipToCity(zip);
+  if (zip && !derivedCity) {
+    ctx.revokeAccountSlots?.();
     return `ZIP ${zip} is outside Waves Pest Control's service area. Do not offer times; explain politely or call log_callback.`;
   }
   const whenStr = trimStr(args.when);
-  const useTimed = ctx.practiceLine !== true && Boolean(whenStr) && !/^soonest$/i.test(whenStr);
-  const out = await require('./relay-tools').executeTool(useTimed ? 'find_slots' : 'get_availability', args, ctx);
-  if (ctx.practiceLine === true) return out;
+  const useTimed = !ctx.practiceLine && Boolean(whenStr) && !/^soonest$/i.test(whenStr);
+  const canFillPracticeCity = ctx.practiceLine && !trimStr(args.city) && derivedCity
+    && !ZIP_CITY_ALIASES[zip]?.length && !require('../service-area').namesSharedZipWithoutCity({ city: null, zip });
+  const effectiveArgs = canFillPracticeCity ? { ...args, city: derivedCity } : args;
+  const out = await require('./relay-tools').executeTool(useTimed ? 'find_slots' : 'get_availability', effectiveArgs, ctx);
+  if (ctx.practiceLine) return out;
   return `${String(out || '').replace(/\s*After they choose,[\s\S]*$/i, '').trim()} Confirm allowlisted visits with book_visit, move existing visits with reschedule_visit, or save callback notes with log_callback.`.trim();
 }
 
@@ -330,6 +334,16 @@ async function handleAllowlistDirectBook(args, ctx, offer, catalogRow, slotRef) 
   return commitAllowlistBookingAndRemind({ db, ctx, args, offer, catalogRow, validated, recheck, callRow, slotRef });
 }
 
+const WAVES_ASSESSMENT_ALIAS_RE = /^(?:free[\s_-]+)?waves[\s_-]+assessment$/i;
+const AMBIGUOUS_GENERAL_PEST_RE = /^(?:general[\s_-]+)?pest(?:[\s_-]+control)?$/i;
+const GENERAL_PEST_KEYS = new Set(['pest_general_quarterly', 'pest_general_bimonthly', 'pest_general_monthly', 'pest_general_semiannual', 'one_time_pest_control']);
+
+function normalizeBookVisitService(rawService) {
+  const cleaned = trimStr(rawService).replace(/[.!?,]+$/, '').trim();
+  if (WAVES_ASSESSMENT_ALIAS_RE.test(cleaned)) return 'Waves Assessment';
+  return cleaned;
+}
+
 async function handleBookVisit(args, ctx) {
   const gates = require('../../config/feature-gates');
   const relayBooking = require('./relay-booking');
@@ -337,8 +351,16 @@ async function handleBookVisit(args, ctx) {
   const slotRef = trimStr(args.slot_ref);
   const offer = slotRef && typeof ctx.resolveSlotRef === 'function' ? ctx.resolveSlotRef(slotRef) : null;
   if (!offer) return 'Pass the exact slot_ref from find_slots (e.g. S1). Call find_slots first if needed.';
-  const catalogRow = await relayBooking.resolveBookableService(ctx.db || require('../../models/db'), args.service, { fallbackToAssessment: false });
-  if (Boolean(gates.voiceAiAllowlistBookingLive?.()) && relayBooking.isBookingGateOn() && relayBooking.isAllowlistBookingService(catalogRow)) return handleAllowlistDirectBook(args, ctx, offer, catalogRow, slotRef);
+  const db = ctx.db || require('../../models/db');
+  const requestedService = normalizeBookVisitService(args.service);
+  const catalogRow = await relayBooking.resolveBookableService(db, requestedService, { fallbackToAssessment: false });
+  const directBookingOn = Boolean(gates.voiceAiAllowlistBookingLive?.()) && relayBooking.isBookingGateOn();
+  if (directBookingOn && !catalogRow && AMBIGUOUS_GENERAL_PEST_RE.test(requestedService)) {
+    const services = await require('../call-booking-catalog').loadBookableCallServices(db).catch(() => []);
+    const names = services.filter((s) => GENERAL_PEST_KEYS.has(s.service_key) && s.name).map((s) => s.name);
+    if (names.length) return `Ask which service the caller wants (${names.join(', ')}), then call book_visit with that exact service name.`;
+  }
+  if (directBookingOn && relayBooking.isAllowlistBookingService(catalogRow)) return handleAllowlistDirectBook(args, ctx, offer, catalogRow, slotRef);
   return routeBookingForOfficeReview(args, ctx, slotRef, 'Direct confirmation is only for allowlisted services; save the caller request with log_callback.');
 }
 

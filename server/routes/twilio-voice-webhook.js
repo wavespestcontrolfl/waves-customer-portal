@@ -82,6 +82,7 @@ function phoneDigits(value) {
 const { customerPhoneLookupKey, knownCallerPhoneExists } = require('../utils/known-caller-phone');
 const press1ScreenAllUnknown = require('../services/press1-screen-all-unknown');
 const callSmartScreen = require('../services/call-smart-screen');
+const callScreenVoiceKey = require('../services/call-screen-voice-key');
 const {
   isVoicemailAnsweredBy,
   sendOutboundVoicemailText,
@@ -961,9 +962,16 @@ function preconnectOpening(numberConfig) {
 // Pass/fail re-enter THIS route via query params (?screened=1 / ?screenfail=1)
 // so the normal routing, idempotency claim, and voicemail flows are reused
 // verbatim — no new public webhook route exists.
-// Words: owner 2026-11-20. Spoke-site lines never say "Waves in" a town (they
-// say the site's own name). Any key still passes (any digit hits ?screened=1).
-function buildPreconnectChallengeTwiML(numberConfig = null) {
+// Words: owner 2026-11-20 (DTMF-only) & owner 2026-12-14 (GATE_CALL_SCREEN_VOICE_KEY).
+// Spoke-site lines never say "Waves in" a town (they say the site's own name).
+// Gate off = byte-identical DTMF-only TwiML.
+function buildPreconnectChallengeTwiML(numberConfig = null, { voiceKey = false } = {}) {
+  if (voiceKey) {
+    return callScreenVoiceKey.buildVoiceKeyChallengeTwiML({
+      opening: preconnectOpening(numberConfig),
+      sayVoice: SAY_VOICE,
+    });
+  }
   const twiml = new VoiceResponse();
   const gatherOpts = {
     input: 'dtmf',
@@ -986,24 +994,20 @@ function buildPreconnectChallengeTwiML(numberConfig = null) {
   return twiml.toString();
 }
 
-async function stampPreconnectScreen(callSid, value) {
+async function stampPreconnectScreen(callSid, value, extra = null) {
   try {
     const row = await db('call_log')
       .where('twilio_call_sid', callSid)
       .orderBy('created_at', 'desc')
       .first('id');
     if (!row) return;
-    await db('call_log')
-      .where({ id: row.id })
-      .update({
-        metadata: db.raw(
-          "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{preconnect_screen}', ?::jsonb, true)",
-          [JSON.stringify(value)],
-        ),
-        updated_at: new Date(),
-      });
+    const patch = { ...(value ? { preconnect_screen: value } : {}), ...(extra || {}) };
+    const metadataExpr = extra
+      ? db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)])
+      : db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{preconnect_screen}', ?::jsonb, true)", [JSON.stringify(value)]);
+    await db('call_log').where({ id: row.id }).update({ metadata: metadataExpr, updated_at: new Date() });
   } catch (err) {
-    logger.warn(`[preconnect-screen] stamp '${value}' failed for ${maskSid(callSid)}: ${err.message}`);
+    logger.warn(`[preconnect-screen] stamp '${value || 'meta'}' failed for ${maskSid(callSid)}: ${err.message}`);
   }
 }
 
@@ -1475,6 +1479,14 @@ function skipInternalForwardCallbackStatus(req, res, next) {
   return internalForwardGuards.skipInternalForwardCallbackStatus(req, res, next);
 }
 
+function requireSignedVoiceKeyCallback(req, res, next) {
+  if (req.query?.attempt === undefined && req.query?.disclosed === undefined) return next();
+  if (gptLiveRequestSigned(req)) return next();
+  logger.warn(`[preconnect-screen] unsigned or invalid Twilio signature on Voice+Key callback — refused (${maskSid(req.body?.CallSid)})`);
+  return res.status(403).type('text/plain').send('Forbidden');
+}
+
+router.use('/voice', requireSignedVoiceKeyCallback);
 router.use('/voice', rejectInternalForwardCallback);
 
 // =========================================================================
@@ -1683,18 +1695,10 @@ router.post('/voice', async (req, res) => {
     // WAVES_GREETING_URL exists so the asset can be swapped without a
     // code deploy; fallback to the production URL is documented and
     // intentional.
-    const greetingUrl = wavesGreetingUrl();
-
-    // ── Silent voicemail & pre-connect caller screen (before any staff ring / agent leg) ──
+    const greetingUrl = greetingUrlForVoiceReentry(screenReentry, req);
     const screenTwiml = await resolvePreconnectScreenTwiML({
-      silentVoicemailRoute,
-      screenReentry,
-      screenDecision,
-      callSid: CallSid,
-      callStatus: CallStatus,
-      from: From,
-      greetingUrl,
-      numberConfig,
+      silentVoicemailRoute, screenReentry, screenDecision, callSid: CallSid,
+      callStatus: CallStatus, from: From, greetingUrl, numberConfig, body: req.body, query: req.query,
     });
     if (screenTwiml) return res.type('text/xml').send(screenTwiml);
 
@@ -5420,31 +5424,85 @@ function fireRingScreenPop(callSid, silentVoicemailRoute) {
     .catch((err) => logger.warn(`[call-screen-pop] ring notify skipped: ${err?.code || err?.name || 'error'}`));
 }
 
-async function resolvePreconnectScreenTwiML({ silentVoicemailRoute, screenReentry, screenDecision, callSid, callStatus, from, greetingUrl, numberConfig }) {
+// Skip replaying the FL §934.03 greeting clip when Voice+Key already spoke the
+// full disclosure prior to <Gather input="dtmf speech"> (disclosed=1 verified by
+// requireSignedVoiceKeyCallback + checked directly here as defense in depth).
+function greetingUrlForVoiceReentry(screenReentry, req) {
+  const disclosed = Boolean(screenReentry) && req?.query?.disclosed === '1' && gptLiveRequestSigned(req);
+  return disclosed ? null : wavesGreetingUrl();
+}
+
+async function resolvePreconnectFailedTwiML({ callSid, callStatus, from, greetingUrl, numberConfig }) {
+  if (isPreconnectScreenAbandoned(callStatus)) {
+    await stampPreconnectScreen(callSid, 'abandoned');
+    logger.info(`[preconnect-screen] caller ${maskPhone(from)} hung up mid-prompt (${maskSid(callSid)}, status=${String(callStatus || '').trim().toLowerCase()})`);
+    return '<?xml version="1.0" encoding="UTF-8"?><Response/>';
+  }
+  await stampPreconnectScreen(callSid, 'failed');
+  await db('call_log').where('twilio_call_sid', callSid).update({ answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() })
+    .catch((err) => logger.warn(`[preconnect-screen] failed-outcome update skipped for ${maskSid(callSid)}: ${err.message}`));
+  logger.info(`[preconnect-screen] no key from ${maskPhone(from)} (${maskSid(callSid)}) — routing to Waves voicemail`);
+  return buildSilentVoicemailTwiML({ greetingUrl, numberConfig });
+}
+
+function voiceKeyPassMetadata(attempt, input) {
+  const extra = { preconnect_screen_method: input.method, preconnect_screen_attempt: attempt };
+  if (input.method !== 'speech') return extra;
+  extra.preconnect_screen_speech_words = input.wordCount;
+  if (input.confidence !== null) extra.preconnect_screen_speech_confidence = input.confidence;
+  return extra;
+}
+
+async function resolvePreconnectPassedTwiML({ callSid, callStatus, from, greetingUrl, numberConfig, body, query }) {
+  if (isPreconnectScreenAbandoned(callStatus)) {
+    await stampPreconnectScreen(callSid, 'abandoned');
+    logger.info(`[preconnect-screen] caller ${maskPhone(from)} hung up on screen pass callback (${maskSid(callSid)}, status=${String(callStatus || '').trim().toLowerCase()})`);
+    return '<?xml version="1.0" encoding="UTF-8"?><Response/>';
+  }
+  // Decide speech handling from the signed callback params (never re-read the gate
+  // at callback time so a mid-call gate flip never drops an in-flight caller).
+  const attempt = callScreenVoiceKey.parseScreenAttempt(query);
+  if (!attempt) {
+    await stampPreconnectScreen(callSid, 'passed');
+    logger.info(`[preconnect-screen] caller ${maskPhone(from)} passed (${maskSid(callSid)}) — continuing normal routing`);
+    return null;
+  }
+  const input = callScreenVoiceKey.classifyPreconnectScreenInput(body);
+  if (input.passed) {
+    await stampPreconnectScreen(callSid, 'passed', voiceKeyPassMetadata(attempt, input));
+    logger.info(`[preconnect-screen] caller ${maskPhone(from)} passed via ${input.method} attempt=${attempt} (${maskSid(callSid)})`);
+    return null;
+  }
+  if (attempt === 1) {
+    const missMeta = {
+      preconnect_screen_speech_miss: input.missReason,
+      preconnect_screen_speech_words: input.wordCount,
+      ...(input.confidence !== null ? { preconnect_screen_speech_confidence: input.confidence } : {}),
+    };
+    await stampPreconnectScreen(callSid, null, missMeta);
+    logger.info(`[preconnect-screen] speech miss (${input.missReason}, words=${input.wordCount}) from ${maskPhone(from)} (${maskSid(callSid)}) — retrying DTMF`);
+    return callScreenVoiceKey.buildVoiceKeySecondTryTwiML({ sayVoice: SAY_VOICE });
+  }
+  return resolvePreconnectFailedTwiML({ callSid, callStatus, from, greetingUrl, numberConfig });
+}
+
+async function resolvePreconnectScreenTwiML({
+  silentVoicemailRoute, screenReentry, screenDecision, callSid, callStatus, from, greetingUrl, numberConfig, body, query,
+}) {
   if (silentVoicemailRoute) {
     logger.info(`[spam-block] silent_voicemail for ${maskPhone(from)} (${maskSid(callSid)}) — routing directly to Waves voicemail`);
     return buildSilentVoicemailTwiML({ greetingUrl, numberConfig });
   }
   if (screenReentry === 'failed') {
-    if (isPreconnectScreenAbandoned(callStatus)) {
-      await stampPreconnectScreen(callSid, 'abandoned');
-      logger.info(`[preconnect-screen] caller ${maskPhone(from)} hung up mid-prompt (${maskSid(callSid)}, status=${String(callStatus || '').trim().toLowerCase()})`);
-      return '<?xml version="1.0" encoding="UTF-8"?><Response/>';
-    }
-    await stampPreconnectScreen(callSid, 'failed');
-    await db('call_log').where('twilio_call_sid', callSid).update({ answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() })
-      .catch((err) => logger.warn(`[preconnect-screen] failed-outcome update skipped for ${maskSid(callSid)}: ${err.message}`));
-    logger.info(`[preconnect-screen] no key from ${maskPhone(from)} (${maskSid(callSid)}) — routing to Waves voicemail`);
-    return buildSilentVoicemailTwiML({ greetingUrl, numberConfig });
+    return resolvePreconnectFailedTwiML({ callSid, callStatus, from, greetingUrl, numberConfig });
   }
   if (screenReentry === 'passed') {
-    await stampPreconnectScreen(callSid, 'passed');
-    logger.info(`[preconnect-screen] caller ${maskPhone(from)} passed (${maskSid(callSid)}) — continuing normal routing`);
-    return null;
+    return resolvePreconnectPassedTwiML({ callSid, callStatus, from, greetingUrl, numberConfig, body, query });
   }
   if (screenDecision === 'gate') {
-    logger.info(`[preconnect-screen] challenging unknown caller ${maskPhone(from)} (${maskSid(callSid)})`);
-    return buildPreconnectChallengeTwiML(numberConfig);
+    const voiceKey = require('../config/feature-gates').callScreenVoiceKeyLive();
+    logger.info(`[preconnect-screen] challenging unknown caller ${maskPhone(from)} (${maskSid(callSid)}, voiceKey=${voiceKey})`);
+    return buildPreconnectChallengeTwiML(numberConfig, { voiceKey });
   }
   return null;
 }
@@ -5472,6 +5530,8 @@ router._test = {
   SPANISH_MENU_PROMPT,
   LANGUAGE_MENU_ACTION,
   buildPreconnectChallengeTwiML,
+  resolvePreconnectScreenTwiML,
+  requireSignedVoiceKeyCallback,
   buildSilentVoicemailTwiML,
   callStatusMetadataPatch,
   isPreconnectScreenAbandoned,

@@ -10,6 +10,10 @@ const SERVER_OWNED_PREF_KEYS = [
   // The phones the signed-in holder's own portal contacts save listed for contact login
   // (GATE_CONTACT_LOGIN_HOLDER_ONLY): written only by that save, never client-writable.
   'login_attested_phone_keys',
+  // Third-party slot phones (e.g. realtor/lender arranger on a buyer-created account)
+  // that may receive appointment texts but may never use contact login unless the
+  // account holder explicitly attests them in the portal.
+  'no_login_slot_phone_keys',
 ];
 
 // `next` with every server-owned key carried over from `raw` (the stored blob).

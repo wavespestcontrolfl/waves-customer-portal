@@ -108,8 +108,8 @@ async function recordShadowHit(conn, est, inbound, verdict, now) {
 const lockedEstimateEligible = (locked, est, d) => Boolean(locked && locked.customer_id === est.customer_id && ['sent', 'viewed'].includes(locked.status) && !locked.archived_at && !locked.accepted_at && !locked.declined_at && !isCommercialEstimate(locked) && !hasLinkageMarker(d) && breakupMatchesCurrentDeadline(est.breakup_trigger_event_id, est.id, locked.expires_at));
 const blockersClearForLive = ([openRow, depRow, visitRow, recurringRow, newerSms, sharedRow, conflictBreakup], newerEmail) => !depRow && Number(openRow?.c || 0) === 1 && !visitRow && !recurringRow && !newerSms && !newerEmail && Number(sharedRow?.c || 0) === 1 && !conflictBreakup;
 async function hasStaleCallLinkageUnderLock(trx, lockedData, status) {
-  if (!lockedData?.lead_id && !lockedData?.call_id) return false;
-  if (lockedData?.lead_id && ['sid', 'stamp'].includes(lockedData?.lead_linkage)) await trx('leads').where({ id: String(lockedData.lead_id) }).forUpdate().first('id');
+  if (!lockedData) return false;
+  if (lockedData.lead_id && ['sid', 'stamp'].includes(lockedData.lead_linkage)) await trx('leads').where({ id: String(lockedData.lead_id) }).forUpdate().first('id');
   return Boolean(await require('./admin-estimate-persistence').staleCallLinkageReason(trx, lockedData, { lockCallRow: true, estimateStatus: status }));
 }
 async function livePreconditionsHold(trx, est, inbound, fromLower) {
