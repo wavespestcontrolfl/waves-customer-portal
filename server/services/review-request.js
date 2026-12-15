@@ -4923,9 +4923,6 @@ const ReviewService = {
     // the channel, so an unavailable channel is a refusal, never a swap to
     // the other one. Default false keeps the cadence's cross-channel fallback.
     strictChannel = false,
-    // The yearly review ask (started_by 'yearly') goes by text only: no email leg, no swap to
-    // email when the phone is missing, suppressed or opted out. Those end the cadence instead.
-    smsOnly = false,
     // Quick Links manual composer send (owner 10-01 ruling "send anytime"):
     // skips click guard and 72h spacing while preserving consent/opt-out,
     // already-reviewed, and duplicate/unresolved send locks.
@@ -5030,18 +5027,7 @@ const ReviewService = {
     const { getServiceContact } = require("./customer-contact");
     // The SMS identity also waits for a contact's own YES (recipient-optin.js).
     const { resolveServiceContactSmsRecipient } = require("./recipient-optin");
-    // A yearly (SMS-only) send resolves strictly: a failed recipient read retries the step
-    // instead of texting the account holder on a fallback. Other sends keep the fallback.
-    let contact;
-    try {
-      contact = await resolveServiceContactSmsRecipient(customer, { failClosed: smsOnly });
-    } catch (err) {
-      if (!smsOnly) throw err;
-      logger.warn(`[review] yearly recipient lookup failed (customerId=${customer.id}): ${err.code || "error"}`);
-      return manageRetryVia === "sequence"
-        ? { ok: false, retryable: true, reason: "recipient_unavailable" }
-        : { ok: false, terminal: true, reason: "recipient_unavailable" };
-    }
+    const contact = await resolveServiceContactSmsRecipient(customer);
     const emailContact = getServiceContact(customer);
 
     // Load consent prefs once. Channel resolution is OPT-OUT-AWARE and honors
@@ -5084,10 +5070,7 @@ const ReviewService = {
     // consent gate, so it fails CLOSED: it requires an existing prefs row with
     // review + email enabled (parity with SMS's NO_CONSENT_RECORD on a missing
     // row) and a clean prefs read.
-    // An SMS-only (yearly) ask texts a valid US / Canada number only, the same rule the picker
-    // applied (the dispatch normalizer reads any ten digits as +1).
-    const nanpOk = !smsOnly || require("../utils/phone").isValidNanpNumber(contact.phone);
-    const canSms = !!contact.phone && !smsBlocked && !phoneSuppressed && nanpOk;
+    const canSms = !!contact.phone && !smsBlocked && !phoneSuppressed;
     const canEmail = !!emailContact.email && !!prefs && !emailBlocked && !prefsLookupFailed;
 
     // A no-link private check-in (resolution_check / satisfaction_confirm) must
@@ -5104,10 +5087,9 @@ const ReviewService = {
     // step working. 'both' / unset allow either with fallback.
     const prefChannel = prefs && prefs.review_request_channel;
     const allowSms = canSms && (noLinkSend || prefChannel !== "email");
-    const allowEmail = canEmail && !noLinkSend && !smsOnly;
+    const allowEmail = canEmail && !noLinkSend;
     let intended = noLinkSend ? "sms" : channel === "email" ? "email" : "sms";
     if (!noLinkSend && prefChannel === "email") intended = "email";
-    if (smsOnly) intended = "sms";
 
     // The intended channel when allowed; else the other one unless the
     // operator chose the channel (strictChannel — Quick Links Email-only,
@@ -5239,13 +5221,13 @@ const ReviewService = {
     // template.
     // Always check recent cancellation / complaint / billing friction right
     // before ANY automated cadence SMS ask (fixed Day-0, day0Controlled,
-    // follow-up, yearly_ask, or retry) so a cancel text never gets a review
+    // follow-up, or retry) so a cancel text never gets a review
     // link (owner 2026-12-04). Manual sends (sequenceId == null) stay exempt.
     const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
 
     persistedBody = await require("./post-visit-followup").resolveCustomReviewBodyForSend({ channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact, voiceVisit, voiceTechName, techName });
 
-    if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled && templateId !== "yearly_ask") {
+    if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled) {
       // Identity guard (Codex P1, r1): the SMS goes to the RESOLVED service
       // contact. The account's call/SMS history only belongs to the account
       // holder — when the recipient is someone else (tenant, buyer, realtor),
@@ -7543,13 +7525,8 @@ const ReviewService = {
 
     if (manualAskRecent) return stop("manual_ask_recent");
 
-    // Yearly review ask: its gate is a live kill (off retires the row) and the 180-day tap pause
-    // applies at dispatch too (services/review-yearly-ask.js dispatchStopReason).
-    if (seq.started_by === "yearly") {
-      const yearlyStop = await require("./review-yearly-ask").dispatchStopReason(seq);
-      if (yearlyStop === "lookup_failed") askLookupFailed = true;
-      else if (yearlyStop) return stop(yearlyStop);
-    }
+    // Yearly review ask was removed (owner 2026-12-14); retire any historical active row without sending.
+    if (seq.started_by === "yearly") return stop("yearly_removed");
 
     // Tap pause (owner 2026-11-02, D3): an automatic cadence stands down when the customer
     // tapped a tracked review link in the last 180 days (a tap on this cadence stopped it above). A
@@ -7652,7 +7629,7 @@ const ReviewService = {
         sequenceStep: seq.current_step,
         triggeredBy: "sequence",
         manageRetryVia: "sequence",
-        smsOnly: seq.started_by === "yearly", askContext: seq.ask_context,
+        askContext: seq.ask_context,
       });
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:
@@ -8677,38 +8654,17 @@ const ReviewService = {
 // aborting that transaction.
 // Hard suppression (DNC / wrong-number) on a phone. messaging_suppression.phone is E.164 (written by
 // the Twilio path), so normalize before matching or a formatted "(941)…" number misses the DNC row.
-// failClosed: a failed read throws instead of reading as "not suppressed" (the yearly picker).
-async function phoneIsSuppressed(phone, { failClosed = false } = {}) {
+async function phoneIsSuppressed(phone) {
   if (!phone) return false;
   try {
     const e164 = toE164(phone) || phone;
     return !!(await db("messaging_suppression").where({ phone: e164, active: true }).first());
-  } catch (err) {
-    // Knex puts bound values (the phone) in its error message: rethrow without them.
-    if (failClosed) throw Object.assign(new Error(`suppression lookup failed (${err.code || "error"})`), { code: err.code });
+  } catch {
     return false; // table may not exist → treat as not suppressed
   }
 }
 
-// The dispatcher's own SMS recipient and suppression checks, for a caller that must know before it
-// enrolls whether a text could reach the customer. { reachable, reason }.
-async function smsRecipientReachable(customer) {
-  const { resolveServiceContactSmsRecipient } = require("./recipient-optin");
-  // failClosed: a failed opt-in read throws (the picker skips this customer) instead of a primary fallback.
-  const contact = await resolveServiceContactSmsRecipient(customer, { failClosed: true });
-  if (!contact || !contact.phone) return { reachable: false, reason: "no_phone" };
-  // US / Canada numbers only: the dispatch normalizer reads any ten digits as +1, so a non-NANP
-  // number could be checked here and texted at a different destination. Not NANP = no yearly ask.
-  if (!require("../utils/phone").isValidNanpNumber(contact.phone)) return { reachable: false, reason: "invalid_phone" };
-  if (await phoneIsSuppressed(contact.phone, { failClosed: true })) return { reachable: false, reason: "phone_suppressed" };
-  // A number the line-type cache already marks non-SMS (landline / fixed VoIP) is rejected at send.
-  const { cachedLineTypeBlocks } = require("./messaging/validators/line-type");
-  if (await cachedLineTypeBlocks(contact.phone)) return { reachable: false, reason: "non_sms_line_type" };
-  return { reachable: true, reason: null };
-}
-
-// The one linked-review predicate: ANY google_reviews row linked to the customer (the cadence runner
-// stops on it, and the yearly picker selects on it). A read failure throws.
+// The one linked-review predicate: ANY google_reviews row linked to the customer.
 async function customerHasLinkedGoogleReview(customerId, database = db) {
   return Boolean(await database("google_reviews").where({ customer_id: customerId }).first("id"));
 }
@@ -8832,7 +8788,6 @@ ReviewService.LEGACY_REVIEW_DELAY_MINUTES = LEGACY_REVIEW_DELAY_MINUTES;
 ReviewService.REVIEW_AFTER_REPORT_DELAY_MINUTES = REVIEW_AFTER_REPORT_DELAY_MINUTES;
 ReviewService.supersedeQueuedAsks = supersedeQueuedAsks;
 ReviewService.customerNeverAskedForReview = customerNeverAskedForReview;
-ReviewService.smsRecipientReachable = smsRecipientReachable;
 ReviewService.customerHasLinkedGoogleReview = customerHasLinkedGoogleReview;
 ReviewService.firstAskLockVisit = firstAskLockVisit;
 ReviewService.firstAskLockChoice = firstAskLockChoice;

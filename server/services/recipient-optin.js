@@ -924,7 +924,7 @@ async function optinHeldPhoneKeys(customerIds = [], { dbh = db, failClosed = fal
 // error holds the contact. On a transaction handle the error is rethrown
 // (Postgres has already aborted that transaction).
 // failClosed: a failed opt-in read throws instead of falling back to the primary contact (a caller
-// that must not act on a guess, e.g. the yearly review picker before it enrolls).
+// that must not act on a guess, e.g. post-visit-followup.js).
 async function resolveServiceContactSmsRecipient(customer, { dbh = db, failClosed = false } = {}) {
   const { getServiceContactSmsRecipient, getPrimaryContact } = require('./customer-contact');
   const primary = () => ({ ...getPrimaryContact(customer), role: 'primary' });

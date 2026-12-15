@@ -278,10 +278,8 @@ const TEMPLATES = [
     sentiment: "happy",
     body: "Hey {first}, it's Waves - great seeing you today. Here's that link to share your take:\n\n{review_url}",
   },
-  // first_treatment_ask and yearly_ask are deliberately NOT offered here
-  // (cadence-internal plan templates: first_treatment_ask is cap-exempt and
-  // tied to a treatment series; yearly_ask is enrolled only by the daily
-  // anniversary job behind GATE_REVIEW_YEARLY_ASK).
+  // first_treatment_ask is deliberately NOT offered here (cadence-internal
+  // plan template, cap-exempt and tied to a multi-treatment series).
 ];
 
 // ── Helpers ──

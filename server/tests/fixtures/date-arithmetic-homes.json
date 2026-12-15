@@ -272,7 +272,6 @@
     "services/review-link-evidence.js": 1,
     "services/review-reply/grounding.js": 2,
     "services/review-visit-day.js": 1,
-    "services/review-yearly-ask.js": 1,
     "services/scheduling/customer-route-check.js": 2,
     "services/scheduling/find-time-hints.js": 1,
     "services/scheduling/holidays.js": 1,
