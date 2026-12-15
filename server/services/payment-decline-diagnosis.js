@@ -242,8 +242,8 @@ async function notifyClassCDeclineAlert({
   if (!customerId && !paymentId) return false;
   try {
     const emit = raiseAlert || require('./admin-alert-compose').raiseAdminAlert;
-    const dedupeId = paymentId ? String(paymentId) : `cust:${customerId}:${normCode(declineCode) || 'restricted'}`;
-    const subjectId = String(customerId || paymentId);
+    const code = normCode(declineCode) || null;
+    const dedupeId = paymentId ? String(paymentId) : `cust:${customerId}:${code || 'restricted'}`;
     const link = customerId
       ? `/admin/customers?customerId=${encodeURIComponent(String(customerId))}&tab=billing`
       : '/admin/invoices';
@@ -255,17 +255,17 @@ async function notifyClassCDeclineAlert({
         why: 'Stripe returned a restricted bank code, so customer copy stayed generic until staff reviews the account.',
         severity: 'needs-you',
         who: 'person',
-        subject: { type: 'customer', id: subjectId },
+        subject: { type: 'customer', id: String(customerId || paymentId) },
         doneWhen: 'staff_reviewed',
         link,
       },
       {
-        customerId: customerId || null,
+        customerId,
         dedupeKey: `stripe-class-c-decline:${dedupeId}`,
         metadata: {
           paymentId: paymentId ? String(paymentId) : null,
           declineClass: 'C',
-          declineCode: normCode(declineCode) || null,
+          declineCode: code,
         },
       },
     );
