@@ -126,3 +126,92 @@ describe('DataForSEO checkIndexed / siteSearchVerdict', () => {
     expect(_test.hasUrlBoundary('example.com/page-2', 'example.com/page')).toBe(false);
   });
 });
+
+describe('DataForSEO 402 Payment Required cooldown circuit breaker', () => {
+  const featureGates = require('../config/feature-gates');
+  const logger = require('../services/logger');
+  const origFetch = global.fetch;
+  let gateSpy;
+  let warnSpy;
+  let errorSpy;
+
+  beforeEach(() => {
+    gateSpy = jest.spyOn(featureGates, 'isEnabled').mockReturnValue(true);
+    warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    global.fetch = origFetch;
+    gateSpy.mockRestore();
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  test('pauses outbound requests on HTTP 402, logs one warning, and signals paymentRequired', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 402,
+      statusText: 'Payment Required',
+    });
+    global.fetch = fetchMock;
+
+    const client = new DataForSEO();
+    client.login = 'test-login';
+    client.password = 'test-pass';
+
+    const first = await client.checkIndexedDetailed('https://example.com/one');
+    expect(first).toEqual({ verdict: 'unknown', cost: 0, paymentRequired: true });
+    expect(client.isPaymentRequired()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    // Second call during cooldown makes zero HTTP requests and logs zero warnings.
+    const second = await client.checkIndexedDetailed('https://example.com/two');
+    expect(second).toEqual({ verdict: 'unknown', cost: 0, paymentRequired: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    // Direct request() during cooldown also short-circuits cleanly.
+    await expect(client.request('/serp/google/organic/live/advanced', [{}])).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // After clearing cooldown, requests resume normally.
+    client.clearPaymentRequired();
+    expect(client.isPaymentRequired()).toBe(false);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status_code: 20000,
+        tasks: [{ status_code: 20000, cost: 0.01, result: [{ items: [{ url: 'https://example.com/three' }] }] }],
+      }),
+    });
+    const third = await client.checkIndexedDetailed('https://example.com/three');
+    expect(third).toEqual({ verdict: 'indexed', cost: 0.01 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('pauses outbound requests on HTTP 200 with DataForSEO 40200 Payment Required status_code', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status_code: 20000,
+        tasks: [{ status_code: 40200, status_message: 'Payment Required.' }],
+      }),
+    });
+    global.fetch = fetchMock;
+
+    const client = new DataForSEO();
+    client.login = 'test-login';
+    client.password = 'test-pass';
+
+    const first = await client.checkIndexedDetailed('https://example.com/one');
+    expect(first).toEqual({ verdict: 'unknown', cost: 0, paymentRequired: true });
+    expect(client.isPaymentRequired()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+});
