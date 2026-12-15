@@ -20,7 +20,8 @@ function returningCardInviteWindow(now = new Date()) {
 
 function returningOneTimeVisitEligible(visit, sinceDate) {
   if (!visit || !sinceDate) return false;
-  if (isRecurringLineageVisit(visit) || visit.is_callback === true || visit.followup_included === true) return false;
+  const pattern = String(visit.recurring_pattern || '').trim().toLowerCase() === 'one_time' ? null : visit.recurring_pattern;
+  if (isRecurringLineageVisit({ ...visit, recurring_pattern: pattern }) || visit.is_callback === true || visit.followup_included === true) return false;
   if (isAlwaysFreeServiceType(visit.service_type) || !(Number(visit.estimated_price) > 0)) return false;
   const createdMs = visit.created_at ? new Date(visit.created_at).getTime() : Number.NaN;
   return Number.isFinite(createdMs) && createdMs >= sinceDate.getTime();
@@ -31,7 +32,7 @@ async function probeReturningOneTimeBlockReason(dbh, visit, now = new Date()) {
   const [cust, liveRecurring, recentReq, recentStamp] = await Promise.all([
     dbh('customers').where({ id: visit.customer_id }).whereNull('deleted_at').first('id', 'waveguard_tier', 'monthly_rate'),
     dbh('scheduled_services as rec').where('rec.customer_id', visit.customer_id).whereNotIn('rec.status', TERMINAL_STATUSES)
-      .where((qb) => qb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereNotNull('rec.recurring_pattern')).first('rec.id'),
+      .where((qb) => qb.where('rec.is_recurring', true).orWhereNotNull('rec.recurring_parent_id').orWhereRaw("COALESCE(rec.recurring_pattern, '') NOT IN ('', 'one_time')")).first('rec.id'),
     // Count only sent invitations (sent_at stamped — excludes auto-secure satisfied rows & abandoned inline drafts),
     // covering both visit-linked and standalone customer-scoped setup requests (scheduled_service_id IS NULL).
     dbh('appointment_card_requests as r').where('r.customer_id', visit.customer_id)
