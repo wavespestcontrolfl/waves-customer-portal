@@ -244,6 +244,7 @@ async function preflightClassifyGuard(email, nowDate) {
 const RETRY_OR_LEASE_ACTIONS = [CLASSIFY_CAP_PROCESSING, ...[1, 2].flatMap((n) => [`${CLASSIFY_CAP_DEFERRED}:${n}`, `${CLASSIFY_CAP_PROCESSING}:${n}`])];
 const whereDeferredEligible = (q, nowMs) => q.where({ is_archived: false })
   .where((c) => c.whereNull('classification').orWhere('classification', 'vendor'))
+  .whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_settled_at IS NOT NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - DEFERRED_RETRY_MS)])
   .where((s) => s.where({ auto_action: CLASSIFY_CAP_DEFERRED }).orWhere((r) => r.whereIn('auto_action', RETRY_OR_LEASE_ACTIONS).where('updated_at', '<', new Date(nowMs - DEFERRED_RETRY_MS))));
 async function sweepDeferredClassifications({ now, batchSize = 25 } = {}) {
   if (deferredSweepInFlight) return 0;

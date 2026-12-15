@@ -8,14 +8,16 @@ const { STALE_EMAIL_MAX_AGE_MS, STALE_EMAIL_SKIPPED, isStaleInboundEmail } = req
 const RECOVERY_LOOKBACK_BUFFER_MS = 2 * 24 * 60 * 60 * 1000;
 const isHistoryExpiredError = (err) => Boolean(err)
   && (Number(err.code) === 404 || Number(err.status) === 404 || Number(err.response?.status) === 404 || err.code === 'HISTORY_BACKLOG_EXCEEDED');
+const HISTORY_EXPIRED_ERROR = 'History expired, will full sync next run';
 function buildRecoveryPlan(state, now = new Date()) {
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
   const maxLookbackMs = nowMs - STALE_EMAIL_MAX_AGE_MS;
-  const lastSyncMs = (!state?.errors && state?.last_sync_at) ? new Date(state.last_sync_at).getTime() : NaN;
-  const rawStartMs = Number.isFinite(lastSyncMs) ? Math.max(lastSyncMs - RECOVERY_LOOKBACK_BUFFER_MS, maxLookbackMs) : maxLookbackMs;
+  const rawLastSyncMs = state?.last_sync_at ? new Date(state.last_sync_at).getTime() : NaN;
+  const trustedLastSyncMs = (!state?.errors || state.errors === HISTORY_EXPIRED_ERROR) ? rawLastSyncMs : NaN;
+  const rawStartMs = Number.isFinite(trustedLastSyncMs) ? Math.max(trustedLastSyncMs - RECOVERY_LOOKBACK_BUFFER_MS, maxLookbackMs) : maxLookbackMs;
   const safeStartMs = Math.min(rawStartMs, nowMs - RECOVERY_LOOKBACK_BUFFER_MS);
-  const gapTruncated = Number.isFinite(lastSyncMs) && lastSyncMs < maxLookbackMs;
-  return { query: `after:${Math.floor(safeStartMs / 1000)}`, gapTruncated, gapStartAt: gapTruncated ? new Date(lastSyncMs) : null, windowStartAt: new Date(safeStartMs) };
+  const gapTruncated = Number.isFinite(rawLastSyncMs) && rawLastSyncMs < maxLookbackMs;
+  return { query: `after:${Math.floor(safeStartMs / 1000)}`, gapTruncated, gapStartAt: gapTruncated ? new Date(rawLastSyncMs) : null, windowStartAt: new Date(safeStartMs) };
 }
 const buildRecoveryListQuery = (state, now = new Date()) => buildRecoveryPlan(state, now).query;
 function fullSyncListPlan(state, initialConnect) {
@@ -825,7 +827,8 @@ async function recoverLostCustomerEmailBell(existing, { customerId, parsed, back
   // bell candidate — otherwise spam without a List-Unsubscribe header could
   // ring through the recovery lane (codex r4). Classifier failure keeps the
   // insert path's fallback: ring (classified:false).
-  const classified = existing.classification ? true : await classifyOwned(existing);
+  const classified = (existing.classification || String(existing.auto_action || '').startsWith('classify_cap_processing'))
+    ? true : await classifyOwned(existing);
   await ringCustomerEmailBell(existing, {
     customerId: existing.customer_id || customerId, parsed, classified, lease,
     // A stale lease we took over may have died AFTER its bell was written.

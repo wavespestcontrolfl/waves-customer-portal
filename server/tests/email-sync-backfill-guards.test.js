@@ -223,6 +223,7 @@ function makeGroup() {
       return api;
     },
     whereNull(col) { addBranch('and', (row) => row[col] == null); return api; },
+    whereRaw() { return api; },
     whereIn(col, list) { addBranch('and', (row) => list.includes(row[col])); return api; },
     evalRow(row) {
       let acc = true;
