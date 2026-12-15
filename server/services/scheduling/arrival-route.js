@@ -41,7 +41,7 @@ const COLUMNS = [
   'id', 'customer_id', 'property_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end',
   'estimated_duration_minutes', 'status', 'route_order', 'created_at', 'visit_id',
   'reservation_expires_at', 'actual_end_time', 'check_out_time', 'completed_at', 'time_window',
-  'service_type', 'service_id', 'source_estimate_id', 'updated_at',
+  'service_type', 'service_id', 'service_key_snapshot', 'source_estimate_id', 'updated_at',
   // Premise identity for the co-visit merge — premiseStampConflicts reads
   // all four (street, unit, zip, city).
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
@@ -150,7 +150,7 @@ function foldVisitUnit(target, stored, siblings) {
     // per-member ramp (evaluateArrivalPlacement attaches ramp once per stop);
     // only the tapped row is exempt, as every target is.
     siblingWorkMinutes: siblings.reduce((sum, row) => sum + baseWorkDuration(row), 0),
-    memberServices: [target, ...siblings].map(row => ({ service_type: row.service_type, service_id: row.service_id })),
+    memberServices: [target, ...siblings].map(row => ({ service_type: row.service_type, service_id: row.service_id, ...(row.service_key_snapshot ? { service_key_snapshot: row.service_key_snapshot } : {}) })),
   };
 }
 

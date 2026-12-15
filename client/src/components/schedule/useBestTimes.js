@@ -80,6 +80,12 @@ export function normalizeOpenTimes(data, { date }) {
 // What the box shows while the first list search runs.
 const OPEN_TIMES_PENDING = Object.freeze({ openTimes: { pending: true }, days: [], best: null, picked: null });
 
+function familyScoreField(h) {
+  return Number.isFinite(h.service_family_score) && h.service_family_score !== 0
+    ? { serviceFamilyScore: h.service_family_score }
+    : {};
+}
+
 // One summary hour in the open-times box's shape.
 function summaryHour(h) {
   return {
@@ -93,6 +99,7 @@ function summaryHour(h) {
     driveSource: h.drive_source || null,
     rainChance: h.rain_chance ?? null,
     stopsThatDay: h.stops_that_day ?? null,
+    ...familyScoreField(h),
     technicianId: h.technician?.id || null,
     technicianName: h.technician?.name || null,
     ...(h.day_already_late === true ? { dayAlreadyLate: true } : {}),

@@ -27,6 +27,10 @@ const { SHIFT, capacityEnabled, placementFitsShift, customerMaxDetourMinutes, se
 const { zoneRouteDaysLive, schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { readZoneRouteDays } = require('./zone-route-days');
 const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
+const {
+  STAFF_FAMILY_TIE, staffFamilyServiceTypeFor, arrivalSlotFamilyTie, capacitySlotFamilyFields, gapFamilyTie,
+  requestedServiceEntries, optsWithStoredAddons, optsWithCapacityFamily, resolveStaffFamilyContext,
+} = require('./family-tie-break');
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
 const { ensureCatalogLoaded, expectedMinutesSync } = require('./expected-service-minutes');
@@ -174,14 +178,17 @@ async function preloadBandLegs(travel, routes) {
 // A fit whose every leg came back from Google (with or without traffic).
 const GOOGLE_SOURCES = new Set(['google_traffic', 'google_road']);
 
-function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin }) {
+function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin, opts }) {
   const daysOut = Math.max(0, (new Date(`${date}T12:00:00Z`) - new Date(`${dateFrom}T12:00:00Z`)) / 86400000);
   const stopsThatDay = fit.arrivals.length - 1;
+  const familyTie = arrivalSlotFamilyTie(context, tech.id, fit, opts);
   return {
     date, technician: { id: tech.id, name: tech.name },
     start_time: windowStart, end_time: windowEnd,
     detour_minutes: fit.detourMinutes, total_drive_minutes: fit.driveMinutes,
-    score: fit.detourMinutes + daysOut * 0.5,
+    score: fit.detourMinutes + daysOut * 0.5 - familyTie,
+    [STAFF_FAMILY_TIE]: familyTie,
+    ...(familyTie ? { service_family_score: familyTie } : {}),
     waiting_minutes: fit.waitingMinutes, arrival_delay_minutes: fit.arrivalDelayMinutes,
     estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
     ...(Number.isFinite(fit.arrivalMarginMinutes) ? { arrival_margin_minutes: fit.arrivalMarginMinutes } : {}),
@@ -224,9 +231,7 @@ function recordDateRejection(rejectionsByDate, date, reason) {
 }
 
 async function resolveCapacityRequestedServices(opts) {
-  let requested = (opts.serviceTypes || [opts.serviceType || opts.serviceKey || ''])
-    .filter(Boolean)
-    .map((service_type) => ({ service_type, ...(!opts.serviceTypes && opts.serviceKey ? { service_key: opts.serviceKey } : {}) }));
+  let requested = requestedServiceEntries(opts);
   if (opts.excludeServiceIds?.length && !requested.length) {
     requested = await db('scheduled_services').whereIn('id', opts.excludeServiceIds).select('service_type', 'service_id', 'service_key_snapshot');
   }
@@ -348,6 +353,7 @@ async function findArrivalWindowSlots(opts) {
   onRoads.forEach((route) => { route.context.travel = roadTravel; });
   require('./water-crossing').applyOffRoadWaterCalibration(routes, onRoads, opts.waterCrossingCalibration);
   if (onRoads.length) await preloadBandLegs(roadTravel, onRoads);
+  const slotOpts = await optsWithStoredAddons(db, opts, routes);
   for (const route of routes) {
     const { date, tech, context, limits, day } = route;
     const candidates = enumerateArrivalPlacements(context, limits);
@@ -357,7 +363,7 @@ async function findArrivalWindowSlots(opts) {
       rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + count;
     }
     route.slots = candidates.placements.map(({ windowStart, windowEnd, fit }) => arrivalSlot({
-      date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin: limits.earliestStartMin,
+      date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin: limits.earliestStartMin, opts: slotOpts,
     }));
     slots.push(...route.slots);
   }
@@ -608,7 +614,7 @@ async function findCapacitySlots(opts) {
   // for affected legs at their predicted departures. All Google work shares
   // one bounded, request-local budget across the complete calendar horizon.
   await preloadCandidateTravel(candidates, travel, opts);
-  const slots = [];
+  const [capacityFamilyOpts, slots] = [await optsWithCapacityFamily(db, opts, candidates, requestedServices), []];
   // Zone route days (GATE_ZONE_ROUTE_DAYS): a customer-facing caller that
   // resolved the request's zone (opts.zoneSlug — /book and the estimate
   // picker) gets a per-candidate cap, lifted on that zone's route weekday
@@ -641,7 +647,7 @@ async function findCapacitySlots(opts) {
       // The drive into this stop as the simulation drove it, so a picker can
       // show "N min here". from_name stays null: route rows carry no name.
       drive_in_minutes: legs.driveIn, from_home_base: legs.fromHome, from_name: null,
-      score: fit.detourMinutes + daysOut * 0.5 - familyScore, service_family_score: familyScore,
+      ...capacitySlotFamilyFields({ fit, daysOut, context, techId: tech.id, capacityFamilyOpts, familyScore }),
       occupied_minutes: fit.occupiedMinutes, waiting_minutes: fit.waitingMinutes,
       estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
       ...(Number.isFinite(fit.arrivalMarginMinutes) ? { arrival_margin_minutes: fit.arrivalMarginMinutes } : {}),
@@ -1097,6 +1103,8 @@ function buildDayStops(services, {
         customer: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Unknown',
         city: s.city,
         service_type: s.service_type,
+        ...(s.service_family ? { service_family: s.service_family } : {}),
+        estimated_duration_minutes: s.estimated_duration_minutes,
         ...(isHoldStop(s) ? { hold: true } : {}),
         // Expected-minutes padding credit (owner ruling 2026-09-23) — only
         // resolved for a customer-facing caller; a plain endMin-startMin
@@ -1224,15 +1232,12 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
   // it — skipping here starved otherwise-valid slots around every
   // coordless stop (codex round-9 P2).
 
-  // Day delay penalty — prefer sooner days (0.5 min/day)
+  // Day delay penalty (0.5 min/day) minus bounded staff-only <=3 min family tie-break.
   const daysOut = Math.max(0, (new Date(date + 'T12:00:00') - new Date(dateFrom + 'T12:00:00')) / (1000 * 60 * 60 * 24));
-  const score = extraDrive + daysOut * 0.5;
+  const familyTie = gapFamilyTie(dayStops, geo.staffFamilyServiceType, prevIsStop ? prev : null, nextIsStop ? next : null, geo.staffFamilyExcludeIds);
+  const score = extraDrive + daysOut * 0.5 - familyTie;
 
-  const effectiveOpenMin = Math.max(
-    dayOpen,
-    startFloorFor(date, earliestStartMin, startFloorByDate),
-    date === todayEt ? todayFloorMin : 0,
-  );
+  const effectiveOpenMin = Math.max(dayOpen, startFloorFor(date, earliestStartMin, startFloorByDate), date === todayEt ? todayFloorMin : 0);
 
   const makeCandidate = (candidateStartMin) => {
     const candidateEndMin = candidateStartMin + durationMinutes;
@@ -1253,7 +1258,8 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
       // (Codex #4120 r2 P2).
       drive_in_minutes: hasCoords(prev) ? driveIn : null,
       drive_out_minutes: hasCoords(next) ? driveOut : null,
-      score,
+      score, [STAFF_FAMILY_TIE]: familyTie,
+      ...(familyTie ? { service_family_score: familyTie } : {}),
       // Last start this gap can hold (its end still clears the drive to
       // the next anchor). Availability surfaces that only offer clean
       // grid-aligned times use this to fan out EVERY aligned start the gap
@@ -1584,6 +1590,7 @@ const FIND_TIME_SERVICE_COLUMNS = [
   'scheduled_services.window_start',
   'scheduled_services.window_end',
   'scheduled_services.service_type',
+  'scheduled_services.service_id',
   'scheduled_services.service_key_snapshot',
   'scheduled_services.estimated_duration_minutes',
   'scheduled_services.is_recurring',
@@ -1763,10 +1770,10 @@ async function findAvailableSlots(opts) {
   });
   // Invariants every gap's geometry (evaluateGap) needs, bundled once so the
   // per-gap call site stays a single readable line.
+  const staffFamily = await resolveStaffFamilyContext(db, opts, wantsPackedEnds, services);
   const geo = {
-    newStop, dateFrom, stopBuffer, candidateExpectedMinutes,
-    durationMinutes, dayOpen, earliestStartMin, startFloorByDate, todayEt, todayFloorMin,
-    arrivalGraceMinutes: wantsExpectedMinutesCredit ? travelGapArrivalGraceMinutes() : 0,
+    newStop, dateFrom, stopBuffer, candidateExpectedMinutes, durationMinutes, dayOpen, earliestStartMin, startFloorByDate, todayEt, todayFloorMin,
+    arrivalGraceMinutes: wantsExpectedMinutesCredit ? travelGapArrivalGraceMinutes() : 0, staffFamilyServiceType: staffFamily.target, staffFamilyExcludeIds: staffFamily.excludeIds,
   };
 
   const dayParams = {
@@ -1809,6 +1816,7 @@ async function findAvailableSlots(opts) {
 module.exports = {
   findAvailableSlots,
   GAP_LEGS,
+  STAFF_FAMILY_TIE,
   // Service-day bounds (ET hours) — the one place they are defined; other
   // offer surfaces (rain-out same-day presets) clamp to these.
   DAY_START_HOUR,
@@ -1822,6 +1830,9 @@ module.exports = {
     buildDayStops,
     // GATE_TECH_START_POINTS: one (date, tech) day's candidates, anchored at the tech's start point.
     candidatesForDay,
+    staffFamilyServiceTypeFor,
+    arrivalSlotFamilyTie,
+    resolveCapacityRequestedServices,
     // Shared travel-gap neighbour shape (Codex r4 on #5314) — reused by
     // slot-reservation.js's reserve-time rival-hold check so it builds the
     // EXACT same entity shape the offer side does, never a hand-rolled one.

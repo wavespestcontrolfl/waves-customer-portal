@@ -1,7 +1,14 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { serviceFamilyPreference, defaultTimeWindow, timeWindowForPreferenceKey } = require('../services/auto-dispatch/service-category');
+const {
+  serviceFamilyPreference,
+  serviceFamilyTieBreak,
+  combineServiceTypes,
+  FAMILY_TIE_BREAK_MAX_MIN,
+  defaultTimeWindow,
+  timeWindowForPreferenceKey,
+} = require('../services/auto-dispatch/service-category');
 const { withSchedulingDuration, serviceDurationMinutes } = require('../services/service-library');
 const { capacityForServices, capacityFromReservation, windowForCapacityService } = require('../services/combined-visit-capacity');
 const RouteOptimizer = require('../services/route-optimizer');
@@ -67,6 +74,40 @@ test('service-family preference is finite, weighted by work, and unknown work st
   expect(serviceFamilyPreference([], 'Lawn Care')).toBe(0);
   expect(defaultTimeWindow('Lawn Care')).toMatchObject({ startMin: 600, endMin: 720 });
   expect(defaultTimeWindow('Pest Control')).toMatchObject({ startMin: 480, endMin: 600 });
+});
+
+test('serviceFamilyTieBreak is bounded to +-1.5 min (<=3 min swing), 0.5-stepped, self-excluding, and leaves legacy preference unchanged', () => {
+  const allLawn = [stop('l1', 480, 60, { service_type: 'Lawn Care' }), stop('l2', 540, 60, { service_type: 'Lawn Care' })];
+  const allPest = [stop('p1', 480, 60, { service_type: 'Pest Control' }), stop('p2', 540, 60, { service_type: 'Pest Control' })];
+  const mixed = [stop('l1', 480, 40, { service_type: 'Lawn Care' }), stop('p1', 540, 20, { service_type: 'Pest Control' })];
+
+  expect(FAMILY_TIE_BREAK_MAX_MIN).toBe(1.5);
+  expect(serviceFamilyTieBreak(allLawn, 'Lawn Care')).toBe(1.5);
+  expect(serviceFamilyTieBreak(allPest, 'Lawn Care')).toBe(-1.5);
+  // Even with opposite-family neighbors on both sides, the floor stays clamped at -1.5 (max swing 3.0 min).
+  expect(serviceFamilyTieBreak(allPest, 'Lawn Care', { before: allPest[0], after: allPest[1] })).toBe(-1.5);
+  expect(serviceFamilyTieBreak(allLawn, 'Lawn Care') - serviceFamilyTieBreak(allPest, 'Lawn Care')).toBe(3);
+
+  // Mixed day rounds to 0.5-min steps (dominance = (40-20)/60 = 1/3 -> 1.5/3 = 0.5).
+  expect(serviceFamilyTieBreak(mixed, 'Lawn Care')).toBe(0.5);
+
+  // Self-exclusion: a lone visit or moving sibling group never counts itself on its own day.
+  expect(serviceFamilyTieBreak([allLawn[0]], 'Lawn Care', { excludeId: 'l1' })).toBe(0);
+  expect(serviceFamilyTieBreak(allLawn, 'Lawn Care', { excludeId: 'l1' })).toBe(1.5);
+  expect(serviceFamilyTieBreak(allLawn, 'Lawn Care', { excludeIds: ['l1', 'l2'] })).toBe(0);
+
+  // Mixed moving units stay neutral (0); same-family multi-service units keep their family.
+  expect(serviceFamilyTieBreak(allLawn, combineServiceTypes([{ service_type: 'Lawn Care' }, { service_type: 'Pest Control' }]))).toBe(0);
+  expect(serviceFamilyTieBreak(allLawn, combineServiceTypes([{ service_type: 'Lawn Care' }, { service_type: 'Tree & Shrub' }]))).toBe(1.5);
+
+  // Empty, unknown, and combined lawn+pest work stay neutral (0).
+  expect(serviceFamilyTieBreak([], 'Lawn Care')).toBe(0);
+  expect(serviceFamilyTieBreak(allLawn, 'Consultation')).toBe(0);
+  expect(serviceFamilyTieBreak(allLawn, 'Lawn Care + Pest Control')).toBe(0);
+
+  // Legacy serviceFamilyPreference (capacity-mode 8/3 formula) stays unchanged.
+  expect(serviceFamilyPreference(allLawn, 'Lawn Care')).toBe(8);
+  expect(serviceFamilyPreference(allPest, 'Lawn Care')).toBe(-8);
 });
 
 test('every afternoon anchor leaves room for the two-hour arrival promise', () => {
