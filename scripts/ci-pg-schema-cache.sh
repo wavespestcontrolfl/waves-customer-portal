@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Migrates CI Postgres test servers using a cached Postgres 18 dump when
-# available, falling back cleanly to `knex migrate:latest` on any cache miss,
-# checksum failure, or restore error.
+# Migrates CI Postgres 18 test servers using a cached dump when valid, falling
+# back cleanly to `knex migrate:latest` on any cache miss, transitive dependency
+# change, checksum failure, or restore error.
 #
 # Uses the already-pulled `pgvector/pgvector:pg18` Docker image for pg_dump /
 # pg_dumpall / pg_restore / psql so client binaries always match Postgres 18
@@ -19,6 +19,7 @@ CACHE_DIR="${CACHE_DIR:?CACHE_DIR must be set}"
 CACHE_ALLOWED="${CACHE_ALLOWED:-false}"
 CACHE_HIT="${CACHE_HIT:-false}"
 FROM_EMPTY="${FROM_EMPTY:-false}"
+KNEX_BIN="./node_modules/knex/bin/cli.js"
 
 read -r -a PORTS <<< "$PG_PORTS"
 if [ "${#PORTS[@]}" -eq 0 ]; then
@@ -43,19 +44,24 @@ write_output() {
 }
 
 migrate_ports_parallel() {
-  local pids=()
-  local port
+  local pids=() port fail=0 pid
   for port in "$@"; do
     DATABASE_URL="postgresql://waves:waves@localhost:${port}/waves_test" \
-      npx knex migrate:latest --knexfile server/knexfile.js &
+      node "$KNEX_BIN" migrate:latest --knexfile server/knexfile.js &
     pids+=($!)
   done
-  local fail=0
-  local pid
   for pid in "${pids[@]}"; do
     wait "$pid" || fail=1
   done
   return "$fail"
+}
+
+migrate_primary_with_deps() {
+  mkdir -p "$CACHE_DIR"
+  rm -f "$CACHE_DIR/deps-sha256.txt"
+  DATABASE_URL="postgresql://waves:waves@localhost:${PRIMARY_PORT}/waves_test" \
+    PG_DEPS_MANIFEST="$CACHE_DIR/deps-sha256.txt" \
+    node -r ./scripts/ci-pg-record-migration-deps.js "$KNEX_BIN" migrate:latest --knexfile server/knexfile.js
 }
 
 reset_databases() {
@@ -63,9 +69,8 @@ reset_databases() {
   # role (`aichart_readonly`). Never touches any other role on the cluster.
   node -e '
     const { Client } = require("pg");
-    const ports = process.argv.slice(1);
     (async () => {
-      for (const port of ports) {
+      for (const port of process.argv.slice(1)) {
         const c = new Client({ connectionString: `postgresql://waves:waves@127.0.0.1:${port}/postgres` });
         await c.connect();
         try {
@@ -84,16 +89,13 @@ dump_primary() {
   mkdir -p "$CACHE_DIR" || return 1
   rm -f "$CACHE_DIR/globals.sql" "$CACHE_DIR/waves_test.dump" "$CACHE_DIR/sha256.txt" \
         "$CACHE_DIR/globals.sql.tmp" "$CACHE_DIR/waves_test.dump.tmp" || return 1
-  if ! docker run --rm --network host \
-    --entrypoint bash \
-    -u "$(id -u):$(id -g)" \
-    -e HOME=/tmp \
-    -e PGHOST=127.0.0.1 \
-    -e PGUSER=waves \
-    -e PGPASSWORD=waves \
-    -v "$CACHE_DIR:/cache" \
-    "$PG_IMAGE" \
-    -euo pipefail -c '
+  if [ ! -s "$CACHE_DIR/deps-sha256.txt" ] || ! grep -q '  server/knexfile\.js$' "$CACHE_DIR/deps-sha256.txt"; then
+    echo "::warning::Runtime migration dependency manifest missing or incomplete; skipping cache dump."
+    return 1
+  fi
+  if ! docker run --rm --network host --entrypoint bash \
+    -u "$(id -u):$(id -g)" -e HOME=/tmp -e PGHOST=127.0.0.1 -e PGUSER=waves -e PGPASSWORD=waves \
+    -v "$CACHE_DIR:/cache" "$PG_IMAGE" -euo pipefail -c '
       port="$1"
       pg_dumpall --port="$port" --database=postgres --globals-only --no-role-passwords > /cache/globals.sql.tmp
       pg_dump --port="$port" --dbname=waves_test --format=custom --compress=1 --no-owner --file=/cache/waves_test.dump.tmp
@@ -107,42 +109,38 @@ dump_primary() {
     rm -rf "$CACHE_DIR"
     return 1
   fi
-  if ! (cd "$CACHE_DIR" && sha256sum globals.sql waves_test.dump > sha256.txt); then
+  if ! (cd "$CACHE_DIR" && sha256sum globals.sql waves_test.dump deps-sha256.txt > sha256.txt); then
     rm -rf "$CACHE_DIR"
     return 1
   fi
   return 0
 }
 
-verify_cache_files() {
+verify_cache_archive() {
   [ -s "$CACHE_DIR/globals.sql" ] \
     && [ -s "$CACHE_DIR/waves_test.dump" ] \
+    && [ -s "$CACHE_DIR/deps-sha256.txt" ] \
     && [ -s "$CACHE_DIR/sha256.txt" ] \
+    && grep -q '  server/knexfile\.js$' "$CACHE_DIR/deps-sha256.txt" \
     && (cd "$CACHE_DIR" && sha256sum -c --status sha256.txt)
 }
 
+verify_runtime_deps() {
+  sha256sum -c --status "$CACHE_DIR/deps-sha256.txt"
+}
+
 restore_ports() {
-  docker run --rm --network host \
-    --entrypoint bash \
-    -u "$(id -u):$(id -g)" \
-    -e HOME=/tmp \
-    -e PGHOST=127.0.0.1 \
-    -e PGUSER=waves \
-    -e PGPASSWORD=waves \
-    -v "$CACHE_DIR:/cache:ro" \
-    "$PG_IMAGE" \
-    -euo pipefail -c '
+  docker run --rm --network host --entrypoint bash \
+    -u "$(id -u):$(id -g)" -e HOME=/tmp -e PGHOST=127.0.0.1 -e PGUSER=waves -e PGPASSWORD=waves \
+    -v "$CACHE_DIR:/cache:ro" "$PG_IMAGE" -euo pipefail -c '
       restore_one() {
-        local port="$1"
-        local err_file="/tmp/globals-${port}.err"
-        local psql_rc=0
+        local port="$1" err_file="/tmp/globals-${1}.err" psql_rc=0 errs
         sed -E "s/ GRANTED BY \"?[A-Za-z0-9_]+\"?;/;/" /cache/globals.sql \
           | psql --port="$port" --dbname=postgres -f - >/dev/null 2>"$err_file" || psql_rc=$?
         if [ "$psql_rc" -ne 0 ]; then
           cat "$err_file" >&2
           return "$psql_rc"
         fi
-        local errs
         errs=$(grep -Ei "error|fatal" "$err_file" | grep -v "already exists" || true)
         if [ -n "$errs" ]; then
           echo "globals.sql failed on port $port:" >&2
@@ -165,25 +163,35 @@ restore_ports() {
 }
 
 if [ "$FROM_EMPTY" != "true" ] && [ "$CACHE_ALLOWED" = "true" ] && [ "$CACHE_HIT" = "true" ]; then
-  if verify_cache_files && restore_ports "${PORTS[@]}" && migrate_ports_parallel "${PORTS[@]}"; then
-    elapsed=$((SECONDS - START_SEC))
-    echo "pg-schema-cache: mode=cache-hit ports=${PG_PORTS} elapsed=${elapsed}s"
-    write_output "mode" "cache-hit"
-    write_output "should_save" "false"
-    exit 0
+  if verify_cache_archive; then
+    if verify_runtime_deps; then
+      if restore_ports "${PORTS[@]}" && migrate_ports_parallel "${PORTS[@]}"; then
+        elapsed=$((SECONDS - START_SEC))
+        echo "pg-schema-cache: mode=cache-hit ports=${PG_PORTS} elapsed=${elapsed}s"
+        write_output "mode" "cache-hit"
+        write_output "should_save" "false"
+        exit 0
+      fi
+      echo "::warning::Cached Postgres 18 schema restore failed; resetting databases and falling back to knex migrate:latest."
+      reset_databases "${PORTS[@]}"
+      migrate_ports_parallel "${PORTS[@]}"
+      elapsed=$((SECONDS - START_SEC))
+      echo "pg-schema-cache: mode=fallback-after-bad-cache ports=${PG_PORTS} elapsed=${elapsed}s"
+      write_output "mode" "fallback-after-bad-cache"
+      write_output "should_save" "false"
+      exit 0
+    fi
+    echo "pg-schema-cache: runtime migration dependency changed since cache was built; migrating fresh."
+    rm -rf "$CACHE_DIR"
+  else
+    echo "::warning::Cached Postgres 18 archive failed integrity check; migrating fresh."
+    rm -rf "$CACHE_DIR"
   fi
-  echo "::warning::Cached Postgres 18 schema restore failed; resetting databases and falling back to knex migrate:latest."
-  reset_databases "${PORTS[@]}"
-  migrate_ports_parallel "${PORTS[@]}"
-  elapsed=$((SECONDS - START_SEC))
-  echo "pg-schema-cache: mode=fallback-after-bad-cache ports=${PG_PORTS} elapsed=${elapsed}s"
-  write_output "mode" "fallback-after-bad-cache"
-  write_output "should_save" "false"
-  exit 0
 fi
 
-# Unconditional from-empty gate, cache miss, or uncacheable key: migrate primary from empty DB first.
-migrate_ports_parallel "$PRIMARY_PORT"
+# Unconditional from-empty gate, cache miss, or dependency-invalidated cache:
+# migrate primary from empty DB while recording exact runtime dependencies.
+migrate_primary_with_deps
 
 SHOULD_SAVE="false"
 if [ "$CACHE_ALLOWED" = "true" ] && [ "$CACHE_HIT" != "true" ]; then

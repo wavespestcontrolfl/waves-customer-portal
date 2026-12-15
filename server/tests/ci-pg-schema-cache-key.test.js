@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -16,29 +17,24 @@ function makeMiniRepo() {
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, content);
   };
+  write('package-lock.json', '{"lockfileVersion":3}\n');
   write('server/knexfile.js', "module.exports = { development: { client: 'pg' } };\n");
-  write('server/config/seed-data.json', '{"items":["a"]}\n');
-  write('server/services/helper.js', "const data = require('../config/seed-data.json');\nmodule.exports = { data };\n");
-  write('server/models/migrations/20260101000001_init.js', "const h = require('../../services/helper');\nexports.up = async () => h.data;\n");
+  write('server/models/migrations/20260101000001_init.js', 'exports.up = async () => {};\n');
   return { dir, write };
 }
 
-describe('ci-pg-schema-cache-key', () => {
-  test('real repo is cacheable, hashes migration deps, and stays compact', () => {
+describe('ci-pg-schema-cache-key and runtime dependency manifest', () => {
+  test('real repo is cacheable and hashes knexfile, lockfile, migrations, and plumbing', () => {
     const res = computeSchemaCacheKey({ repoRoot: REPO_ROOT });
     expect(res.cacheable).toBe(true);
     expect(res.cacheKey).toMatch(/^pg-schema-v1-pgvector_pgvector_pg18-[0-9a-f]{24}$/);
     expect(res.files).toContain('server/knexfile.js');
     expect(res.files).toContain('package-lock.json');
-    expect(res.files).toContain('server/config/twilio-numbers.js');
-    expect(res.files).toContain('server/config/protocols.json');
+    expect(res.files).toContain('scripts/ci-pg-record-migration-deps.js');
     expect(res.files).toContain('scripts/ci-pg-schema-cache.sh');
-
-    const nonMigrationFiles = res.files.filter((f) => !f.startsWith('server/models/migrations/'));
-    expect(nonMigrationFiles.length).toBeLessThan(200);
   });
 
-  test('changing migration, direct helper, 1-hop JSON, or pgImage rotates the key', () => {
+  test('changing migration, lockfile, or pgImage rotates the primary key', () => {
     const { dir, write } = makeMiniRepo();
     try {
       const base = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
@@ -47,44 +43,58 @@ describe('ci-pg-schema-cache-key', () => {
       const pg19 = computeSchemaCacheKey({ repoRoot: dir, pgImage: 'pgvector/pgvector:pg19', includePlumbing: false });
       expect(pg19.cacheKey).not.toBe(base.cacheKey);
 
-      write('server/config/seed-data.json', '{"items":["a","b"]}\n');
-      const jsonChanged = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
-      expect(jsonChanged.cacheKey).not.toBe(base.cacheKey);
-
-      write('server/services/helper.js', "const data = require('../config/seed-data.json');\nmodule.exports = { data, v: 2 };\n");
-      const helperChanged = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
-      expect(helperChanged.cacheKey).not.toBe(jsonChanged.cacheKey);
+      write('package-lock.json', '{"lockfileVersion":3,"packages":{"a":{}}}\n');
+      const lockChanged = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
+      expect(lockChanged.cacheKey).not.toBe(base.cacheKey);
 
       write('server/models/migrations/20260101000002_next.js', 'exports.up = async () => {};\n');
       const migAdded = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
-      expect(migAdded.cacheKey).not.toBe(helperChanged.cacheKey);
+      expect(migAdded.cacheKey).not.toBe(lockChanged.cacheKey);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test('unresolved or dynamic require in a migration fails safe (cacheable=false)', () => {
-    const { dir, write } = makeMiniRepo();
+  test('runtime recorder captures transitive JS deps (including server/constants/business.js) and fs reads', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-deps-rec-'));
     try {
-      write('server/models/migrations/20260101000002_bad.js', "const x = require('./missing-file');\nexports.up = async () => x;\n");
-      const missing = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
-      expect(missing.cacheable).toBe(false);
+      const manifest = path.join(tmpDir, 'deps-sha256.txt');
+      execFileSync(
+        process.execPath,
+        [
+          '-r', path.join(REPO_ROOT, 'scripts/ci-pg-record-migration-deps.js'),
+          '-e',
+          "require('./server/knexfile'); require('./server/services/payment-method-consent-text'); require('fs').readFileSync('./server/config/protocols.json', 'utf8');",
+        ],
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, PG_DEPS_MANIFEST: manifest, PG_DEPS_REPO_ROOT: REPO_ROOT },
+          stdio: 'pipe',
+        },
+      );
 
-      write('server/models/migrations/20260101000002_bad.js', 'const name = "foo";\nconst x = require(name);\nexports.up = async () => x;\n');
-      const dynamic = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
-      expect(dynamic.cacheable).toBe(false);
+      const lines = fs.readFileSync(manifest, 'utf8').trim().split('\n');
+      const byFile = new Map(lines.map((line) => {
+        const [digest, rel] = line.split('  ');
+        return [rel, digest];
+      }));
 
-      // Commented-out require must not break caching.
-      write('server/models/migrations/20260101000002_bad.js', "// require('./not-real')\nexports.up = async () => {};\n");
-      const commented = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
-      expect(commented.cacheable).toBe(true);
+      // Regression guard: transitive dep `server/constants/business.js` loaded via
+      // `payment-method-consent-text.js` must be recorded with its exact SHA-256.
+      expect(byFile.has('server/knexfile.js')).toBe(true);
+      expect(byFile.has('server/services/payment-method-consent-text.js')).toBe(true);
+      expect(byFile.has('server/constants/business.js')).toBe(true);
+      expect(byFile.has('server/config/protocols.json')).toBe(true);
 
-      // Regex literal with an odd single quote must not mask a real require below it.
-      write('server/models/migrations/20260101000002_bad.js', "const re = /don't/;\nconst x = require('./missing-after-regex');\nexports.up = async () => [re, x];\n");
-      const afterRegex = computeSchemaCacheKey({ repoRoot: dir, includePlumbing: false });
-      expect(afterRegex.cacheable).toBe(false);
+      const expectedHash = crypto.createHash('sha256')
+        .update(fs.readFileSync(path.join(REPO_ROOT, 'server/constants/business.js')))
+        .digest('hex');
+      expect(byFile.get('server/constants/business.js')).toBe(expectedHash);
+
+      // Zero node_modules entries leak into the manifest.
+      expect([...byFile.keys()].some((k) => k.includes('node_modules'))).toBe(false);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
