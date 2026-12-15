@@ -172,4 +172,23 @@ describe('sms-rich-drafter', () => {
     expect(res.segments).toBe(1);
     expect(res.encoding).toBe('GSM_7');
   });
+
+  test('leadAutoDraft adds explicit no-dollar/no-phone guidance and validateRichSmsDraft blocks invented addresses & teammate promises', async () => {
+    const dispatchSpy = jest.fn(async () => ({
+      ok: true,
+      text: JSON.stringify({ draft: 'Hi, this is Waves. Thanks for sending your address. We can get a quote put together for you.', extractedServices: ['pest'] }),
+    }));
+    const res = await draftRichSmsReply(
+      baseCtx({ factsBlock: 'ET CALENDAR: Mon Dec 14\nCUSTOMER: Lead, Sarasota FL' }),
+      { dispatchWithFallback: dispatchSpy, laneId: 'sms_rich_lead_draft', leadAutoDraft: true },
+    );
+    expect(res.ok).toBe(true);
+    expect(dispatchSpy.mock.calls[0][1].system).toContain('AUTOMATIC NEW-LEAD DRAFT RULE');
+    expect(dispatchSpy.mock.calls[0][1].system).toContain('ZERO dollar amounts');
+
+    const ctx = baseCtx({ factsBlock: 'CUSTOMER: Synthetic Tester, 1420 Palm Tree Ln, Sarasota, FL' });
+    expect(validateRichSmsDraft('We have you at 410 Maravyia Blvd in Nokomis.', ctx).violations).toContain('ungrounded_street_address');
+    expect(validateRichSmsDraft('Please wait at least six days before cleaning.', ctx).violations).toContain('ungrounded_wait_window');
+    expect(validateRichSmsDraft('A teammate will text your free re-service booking link.', ctx).violations).toContain('unowned_teammate_promise');
+  });
 });

@@ -6421,7 +6421,7 @@ function initScheduledJobs() {
       // on what was held back and why (docs/sms-unanswered-reply.md).
       if (result?.scanned || result?.attempted) {
         const refused = Object.entries(result.refused || {}).map(([why, n]) => `${why}=${n}`).join(' ') || 'none';
-        logger.info(`[sms-unanswered] sweep: scanned=${result.scanned} attempted=${result.attempted} sent=${result.sent} refused: ${refused}`);
+        logger.info(`[sms-unanswered] sweep: scanned=${result.scanned} attempted=${result.attempted} sent=${result.sent} shadow=${result.shadowWouldSend || 0} refused: ${refused}`);
       }
     } catch (err) {
       // name/code only: knex errors can carry bound customer text (PII)

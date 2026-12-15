@@ -1,0 +1,153 @@
+'use strict';
+
+const {
+  validateGroundedSmsDraft,
+  ungroundedStreetAddresses,
+  ungroundedWaitWindows,
+  ungroundedCalendarDates,
+  ungroundedDollarAmounts,
+  hasUnownedTeammatePromise,
+} = require('../services/sms-grounded-facts-guard');
+
+describe('sms-grounded-facts-guard ($0 deterministic SMS safety check)', () => {
+  const BASE_FACTS = [
+    'CUSTOMER: Synthetic Tester, 1420 Palm Tree Ln, Sarasota, FL 34240',
+    'UPCOMING SERVICES: Thursday, Dec 18, 2026 (2026-12-18) 9:00 AM - 11:00 AM General Pest',
+    'BALANCE: Current balance is $117.00.',
+    'LABEL FACTS: Keep people and pets off treated lawn areas until sprays have dried.',
+  ].join('\n');
+
+  test('blocks invented street address not present in facts or inbound message', () => {
+    const res = validateGroundedSmsDraft({
+      reply: 'We have your service listed at 999 Fake Maple Blvd in Sarasota for Thursday.',
+      factsBlock: BASE_FACTS,
+      inboundMessage: 'Can you come to my Sarasota home?',
+    });
+    expect(res.ok).toBe(false);
+    expect(res.codes).toContain('ungrounded_street_address');
+    expect(ungroundedStreetAddresses('Visit at 1420 Palm Tree Ln on Thursday.', BASE_FACTS.toLowerCase())).toEqual([]);
+  });
+
+  test('allows street address that the customer wrote in their inbound text', () => {
+    const res = validateGroundedSmsDraft({
+      reply: 'Got it, we noted 5300 Avenida Del Mare Rd for your quote request.',
+      factsBlock: BASE_FACTS,
+      inboundMessage: 'My new house is 5300 Avenida Del Mare Rd, Sarasota.',
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  test('blocks invented post-treatment/cleaning wait windows not grounded in facts', () => {
+    const res = validateGroundedSmsDraft({
+      reply: 'Please wait at least six days before mopping or cleaning the baseboards.',
+      factsBlock: BASE_FACTS,
+      inboundMessage: 'When can my cleaner come?',
+    });
+    expect(res.ok).toBe(false);
+    expect(res.codes).toContain('ungrounded_wait_window');
+    expect(ungroundedWaitWindows('Wait 2 hours before watering.', 'LABEL FACTS: wait 2 hours before watering.'.toLowerCase())).toEqual([]);
+  });
+
+  test('blocks invented calendar month-day dates while allowing facts/inbound dates', () => {
+    const bad = validateGroundedSmsDraft({
+      reply: 'Your next visit is booked for Dec 22.',
+      factsBlock: BASE_FACTS,
+      inboundMessage: 'When is my next visit?',
+    });
+    expect(bad.ok).toBe(false);
+    expect(bad.codes).toContain('ungrounded_calendar_date');
+
+    const good = validateGroundedSmsDraft({
+      reply: 'Your next visit is booked for Dec 18 between 9:00 AM and 11:00 AM.',
+      factsBlock: BASE_FACTS,
+      inboundMessage: 'When is my next visit?',
+    });
+    expect(good.ok).toBe(true);
+    expect(ungroundedCalendarDates('See you Dec 18.', 'upcoming: 2026-12-18')).toEqual([]);
+  });
+
+  test('blocks invented dollar figures while allowing grounded amounts', () => {
+    const bad = validateGroundedSmsDraft({
+      reply: 'A quote inspection is $199 and your plan is $99.',
+      factsBlock: BASE_FACTS,
+      inboundMessage: 'How much is a WDO?',
+    });
+    expect(bad.ok).toBe(false);
+    expect(bad.codes).toContain('ungrounded_dollar_amount');
+
+    const good = validateGroundedSmsDraft({
+      reply: 'Your current balance is $117.00.',
+      factsBlock: BASE_FACTS,
+      inboundMessage: 'What is my balance?',
+    });
+    expect(good.ok).toBe(true);
+    expect(ungroundedDollarAmounts('Total is $117.', 'balance: $117.00')).toEqual([]);
+  });
+
+  test('blocks unowned teammate promises when handoff is disallowed or ungrounded in facts', () => {
+    const reserviceOverreach = validateGroundedSmsDraft({
+      reply: 'A teammate will text your free re-service booking link.',
+      factsBlock: BASE_FACTS, // no FREE RE-SERVICE section!
+      inboundMessage: 'I see a couple weeds in my yard.',
+      allowTeammateLinkHandoff: true,
+    });
+    expect(reserviceOverreach.ok).toBe(false);
+    expect(reserviceOverreach.codes).toContain('unowned_teammate_promise');
+
+    const autonomousPromise = validateGroundedSmsDraft({
+      reply: 'A teammate will text your free re-service booking link.',
+      factsBlock: `${BASE_FACTS}\nFREE RE-SERVICE: Eligible for free return visit.`,
+      inboundMessage: 'I still see ants.',
+      allowTeammateLinkHandoff: false,
+    });
+    expect(autonomousPromise.ok).toBe(false);
+    expect(autonomousPromise.codes).toContain('unowned_teammate_promise');
+
+    const groundedB1Handoff = validateGroundedSmsDraft({
+      reply: 'A teammate will text your free re-service booking link.',
+      factsBlock: `${BASE_FACTS}\nFREE RE-SERVICE: Eligible for free return visit.`,
+      inboundMessage: 'I still see ants.',
+      allowTeammateLinkHandoff: true,
+    });
+    expect(groundedB1Handoff.ok).toBe(true);
+    expect(hasUnownedTeammatePromise('A person will check within the hour.', BASE_FACTS.toLowerCase(), true)).toBe(true);
+  });
+
+  test('blocks invented street addresses sharing house number and street prefix, and allows normalized suffix matches', () => {
+    const partial = validateGroundedSmsDraft({
+      reply: 'We have your service at 1420 Palm Grove Blvd.',
+      factsBlock: BASE_FACTS,
+    });
+    expect(partial.ok).toBe(false);
+    expect(partial.codes).toContain('ungrounded_street_address');
+
+    const normalized = validateGroundedSmsDraft({
+      reply: 'We have your service at 1420 Palm Tree Lane.',
+      factsBlock: BASE_FACTS,
+    });
+    expect(normalized.ok).toBe(true);
+  });
+
+  test('does not let unrelated arrival-window durations authorize treatment wait instructions', () => {
+    const res = validateGroundedSmsDraft({
+      reply: 'Wait 2 hours before mopping the floors.',
+      factsBlock: `${BASE_FACTS}\nArrival window: 2 hours`,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.codes).toContain('ungrounded_wait_window');
+  });
+
+  test('still blocks ungrounded claims when factsBlock is empty', () => {
+    const res = validateGroundedSmsDraft({
+      reply: 'Your visit at 999 Fake Maple Blvd is set for June 25 at $199.',
+      factsBlock: '',
+      inboundMessage: 'When are you coming?',
+    });
+    expect(res.ok).toBe(false);
+    expect(res.codes).toEqual(expect.arrayContaining([
+      'ungrounded_street_address',
+      'ungrounded_calendar_date',
+      'ungrounded_dollar_amount',
+    ]));
+  });
+});
