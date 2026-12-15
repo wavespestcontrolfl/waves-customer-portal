@@ -22,6 +22,12 @@ const DOCUMENT_SIGNED_COPY_EMAIL = Object.freeze({
   suppression_group_key: 'transactional_required',
 });
 
+const CUSTOMER_DOCUMENT_EMAIL = Object.freeze({
+  template_key: 'customer_document_uploaded',
+  send_stream: 'service_operational',
+  suppression_group_key: 'service_operational',
+});
+
 // Lazy: the template library is a large module, and a lazy require keeps it out of every suite that loads these
 // senders without sending.
 function library() {
@@ -30,9 +36,9 @@ function library() {
 
 // The active suppression row that blocks this email to this address, or null. Throws on a read failure: callers
 // fail closed (nothing is sent) rather than send to an address they could not check.
-async function documentEmailSuppression(template, email) {
+async function documentEmailSuppression(template, email, database) {
   if (!email) return null;
-  return library().activeSuppressionFor(template, email, template.suppression_group_key);
+  return library().activeSuppressionFor(template, email, template.suppression_group_key, database);
 }
 
 // One "Email blocked by suppression" admin alert per address per week (the library's own dedupe), the same alert a
@@ -58,6 +64,7 @@ function suppressionReason(suppression) {
 module.exports = {
   DOCUMENT_REQUEST_EMAIL,
   DOCUMENT_SIGNED_COPY_EMAIL,
+  CUSTOMER_DOCUMENT_EMAIL,
   documentEmailSuppression,
   alertBlockedDocumentEmail,
   suppressionReason,

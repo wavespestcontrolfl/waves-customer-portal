@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CUSTOMER_DOC_UPLOAD_EMAIL=true (owner 2026-12-15 "EMAIL TOO", $0/mo existing SendGrid plan, dark by default: enables the admin-only manual email endpoint POST /api/admin/customers/:customerId/documents/:docId/email for already-uploaded customer_documents rows [backend API PR 1; Customer 360 UI ships in follow-up PR 2] — uploads stay silent, wdo_inspection/service_report/invoice stay blocked, requires expectedEmail match under customer-comms + email locks, fail-closed suppression check, <=7 MB attachment cap, and atomic send-once claim. Read at call time via customerDocUploadEmailLive(), strict 'true'. Off = email route returns 403 [$0 spend]. Owner-flip only after sample email review. Kill = unset.)
  *   GATE_CHECK_DEPOSIT_RECEIPTS=true (owner 2026-12-15 "do your picks", est. ~$0.07-$0.13/mo Twilio SMS at ~6.6 checks/mo, dark by default [modes: off | shadow | true]: controls whether check-deposit-reconciler enqueues paid invoice receipts via receipt-delivery-queue when a recorded paper check matches a posted Capital One Mobile Deposit in Plaid; off = match/GL only with zero receipts [$0 spend], shadow = log matched checks only with zero receipts [$0 spend], true = enqueue self-pay paid invoice receipts. Owner-flip only. Kill = unset.)
  *   GATE_CUSTOMER_GPS_VISIT_TIMES=true (owner 2026-12-15 "gps when matching", $0/mo, dark by default: allows customer-facing visit-proof drafts from server/services/visit-gps-proof.js to state technician arrival and departure clock times ONLY when Bouncie GPS stops and the visit record agree within 15 minutes; disagreement returns a "checking with the tech" fallback and raises a deduped Schedule admin alert, and coordinates, IMEIs, live truck location, and other customers' stops are never exposed. Read at call time via customerGpsVisitTimesLive(), strict 'true'. Off = returns {enabled:false,status:'gate_off'} with zero DB or Bouncie queries. Kill = unset.)
  *   GATE_PAYMENT_DECLINE_DIAGNOSIS=true (owner 2026-12-15 "ok go" / "do your picks", $0/mo deterministic templates, dark by default: enables Three-Class Stripe decline diagnosis in payment-status-contract.js and email-draft-facts.js using persisted payments.metadata.stripe_decline — Class A states exact safe causes [wallet Apple/Google Pay closed token with physical last4 only, expired card, CVC/number/ZIP mismatch, 3DS verification], Class B and Class C [fraud/stolen/radar/stop-payment] both render identical generic bank-decline copy while Class C raises an admin alert, and insufficient_funds stays generic in automated/unverified contexts and reveals only in staff-approved replies when the verified Bill-To payer asks why. Read at call time via paymentDeclineDiagnosisLive(). Off = legacy generic payment-failed wording byte-identically. Kill = unset.)
@@ -9629,3 +9630,15 @@ function callCrmAddressLinkShadow(env = process.env) {
 module.exports.callCrmAddressLinkMode = callCrmAddressLinkMode;
 module.exports.callCrmAddressLinkLive = callCrmAddressLinkLive;
 module.exports.callCrmAddressLinkShadow = callCrmAddressLinkShadow;
+
+// GATE_CUSTOMER_DOC_UPLOAD_EMAIL read at CALL time (owner 2026-12-15 "EMAIL TOO", DARK by default).
+// Strict 'true'. Enables the admin-only manual email endpoint POST /api/admin/customers/:customerId/documents/:docId/email
+// for already-uploaded customer_documents rows (backend API PR 1; Customer 360 UI ships in follow-up PR 2; uploads stay
+// silent; excludes wdo_inspection, service_report, and invoice; requires expectedEmail match under customer-comms + email
+// locks, fail-closed suppression check, and atomic send-once claim). $0/mo on existing SendGrid plan. Owner-flip only
+// after inspecting one sample email. Kill = unset.
+function customerDocUploadEmailLive(env = process.env) {
+  return env.GATE_CUSTOMER_DOC_UPLOAD_EMAIL === 'true';
+}
+// GATE_CUSTOMER_DOC_UPLOAD_EMAIL reader, on its own line so gate PRs never conflict.
+module.exports.customerDocUploadEmailLive = customerDocUploadEmailLive;

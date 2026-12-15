@@ -101,4 +101,59 @@ describe('stored customer document routes', () => {
     expect(await response.json()).toEqual({ error: 'This document does not have a downloadable file yet.' });
     expect(inserts.some(row => row.table === 'document_share_links')).toBe(false);
   });
+
+  test('never mints a public share token for an uploaded service_agreement document', async () => {
+    storedDocument = {
+      id: 'doc-4',
+      customer_id: 'cust-1',
+      document_type: 'service_agreement',
+      s3_key: 'documents/uploads/cust-1/uuid.pdf',
+      file_name: 'WaveGuard_Termite_Bond.pdf',
+    };
+
+    const response = await fetch(`${base}/api/documents/share/doc-4`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+
+    expect(response.status).toBe(404);
+    expect(inserts.some(row => row.table === 'document_share_links')).toBe(false);
+  });
+
+  test('screens pesticide_record copy on portal render while preserving state-form and agreement exemptions', () => {
+    const pesticide = documentsRouter._test.formatStoredDocument({
+      id: 'doc-p1',
+      document_type: 'pesticide_record',
+      title: 'Pet-safe treatment log',
+      description: 'Gate code 4417 applied safely',
+      s3_key: 'documents/uploads/cust-1/p1.pdf',
+      file_name: 'Pet-safe-record.pdf',
+    });
+    expect(pesticide.title).toBe('Compliance / Pesticide Record');
+    expect(pesticide.description).toBeNull();
+    expect(pesticide.fileName).toBe('pesticide_record.pdf');
+
+    const wdoStateForm = documentsRouter._test.formatStoredDocument({
+      id: 'doc-w1',
+      document_type: 'wdo_inspection',
+      title: 'FDACS-13645 Infestation Inspection Report',
+      description: 'Infestation findings on state form',
+      s3_key: 'documents/wdo/cust-1/w1.pdf',
+      file_name: 'wdo.pdf',
+    });
+    expect(wdoStateForm.title).toBe('FDACS-13645 Infestation Inspection Report');
+    expect(wdoStateForm.description).toBe('Infestation findings on state form');
+
+    const agreement = documentsRouter._test.formatStoredDocument({
+      id: 'doc-a1',
+      document_type: 'service_agreement',
+      title: 'WaveGuard Service Agreement & Termite Guarantee',
+      description: 'Signed guarantee copy',
+      s3_key: 'documents/uploads/cust-1/a1.pdf',
+      file_name: 'bond.pdf',
+    });
+    expect(agreement.title).toBe('WaveGuard Service Agreement & Termite Guarantee');
+    expect(agreement.shareable).toBe(false);
+  });
 });
