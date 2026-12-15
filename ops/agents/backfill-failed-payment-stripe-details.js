@@ -101,9 +101,12 @@ function piMetaMatches(piMeta, invoiceId, attemptId) {
   return true;
 }
 
+function isFailedPi(pi) {
+  return Boolean(pi && pi.last_payment_error && pi.status !== 'processing' && pi.status !== 'succeeded');
+}
+
 function piMatchesFailedRow(pi, { targetCents, invoiceId, attemptId, expectedPmId }) {
-  if (!pi || pi.amount !== targetCents || !pi.last_payment_error) return false;
-  if (pi.status === 'processing' || pi.status === 'succeeded') return false;
+  if (!isFailedPi(pi) || pi.amount !== targetCents) return false;
   if (!attemptId && !invoiceId && !expectedPmId) return false;
   if (!piMetaMatches(pi.metadata || {}, invoiceId, attemptId)) return false;
   const pmId = piPaymentMethodId(pi);
@@ -112,18 +115,12 @@ function piMatchesFailedRow(pi, { targetCents, invoiceId, attemptId, expectedPmI
 }
 
 async function resolveStripePiForRow(row, meta, cardRow, attemptRow, fetchImpl) {
-  const criteria = {
-    targetCents: Math.round(Number(row.amount) * 100),
-    invoiceId: meta.invoice_id || null,
-    attemptId: meta.saved_card_attempt_id || null,
-    expectedPmId: cardRow ? cardRow.stripe_payment_method_id : null,
-  };
-  const directPiId = row.stripe_payment_intent_id || (attemptRow ? attemptRow.stripe_payment_intent_id : null);
+  const directPiId = row.stripe_payment_intent_id || (attemptRow && attemptRow.stripe_payment_intent_id);
   if (directPiId) {
     const pi = await stripeGet(`/v1/payment_intents/${encodeURIComponent(directPiId)}`, { 'expand[]': ['latest_charge'] }, fetchImpl);
-    return pi && pi.last_payment_error && pi.status !== 'succeeded' && pi.status !== 'processing' ? pi : null;
+    return isFailedPi(pi) ? pi : null;
   }
-  const stripeCustomerId = (cardRow ? cardRow.stripe_customer_id : null) || row.customer_stripe_id;
+  const stripeCustomerId = (cardRow && cardRow.stripe_customer_id) || row.customer_stripe_id;
   const createdSec = Math.floor(new Date(row.created_at).getTime() / 1000);
   if (!stripeCustomerId || !Number.isFinite(createdSec)) return null;
   const list = await stripeGet('/v1/payment_intents', {
@@ -133,8 +130,14 @@ async function resolveStripePiForRow(row, meta, cardRow, attemptRow, fetchImpl) 
     limit: 25,
     'expand[]': ['data.latest_charge'],
   }, fetchImpl);
-  if (list.has_more) return null;
-  const candidates = (list.data || []).filter((pi) => piMatchesFailedRow(pi, criteria));
+  if (list.has_more || !Array.isArray(list.data)) return null;
+  const criteria = {
+    targetCents: Math.round(Number(row.amount) * 100),
+    invoiceId: meta.invoice_id,
+    attemptId: meta.saved_card_attempt_id,
+    expectedPmId: cardRow && cardRow.stripe_payment_method_id,
+  };
+  const candidates = list.data.filter((pi) => piMatchesFailedRow(pi, criteria));
   return candidates.length === 1 ? candidates[0] : null;
 }
 
