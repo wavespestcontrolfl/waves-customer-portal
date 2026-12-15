@@ -908,6 +908,9 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2({
       property: { property_type: 'multi_family', service_address: { raw_text: '100 Example Loop #B', street_line_1: '100 Example Loop #B' } },
     }))).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2({
+      property: { property_type: 'mobile_home', service_address: { raw_text: 'Lot 12, 100 Example Loop', street_line_1: 'Lot 12, 100 Example Loop' } },
+    }))).toBe(AV_UNIT_MISSING);
     expect(run(baseV2({ triage_flags: ['ambiguous_pest_or_service'] }))).toBe(AV_UNIT_MISSING);
     expect(run(null)).toBe(AV_UNIT_MISSING);
   });

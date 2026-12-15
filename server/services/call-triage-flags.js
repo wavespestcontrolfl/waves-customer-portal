@@ -1281,7 +1281,7 @@ function applyWholeStructureUnitWaiver(av, opts = {}) {
   if (!isMissingUnitNumber(av)) return av;
   if (av.inServiceArea !== true || av.hasUnconfirmed || av.hasReplaced) return av;
   if ([opts.commercial, opts.partialOccupancy, opts.hasUnitLine].includes(true)) return av;
-  if ((opts.addressLines || []).some((l) => Boolean(splitStreetLineUnit(String(l || '')).unit))) return av;
+  if ((opts.addressLines || []).some((l) => Boolean(unitAnywhereOnLine(String(l || ''))))) return av;
   if (!WHOLE_STRUCTURE_PROPERTY_TYPES.has(String(opts.propertyType || ''))) return av;
   if (UNIT_LEVEL_WORDING_RE.test(String(opts.text || ''))) return av;
   return {
