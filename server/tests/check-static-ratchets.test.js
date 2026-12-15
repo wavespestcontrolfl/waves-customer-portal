@@ -177,7 +177,10 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(ruleRes.ok).toBe(false);
     expect(ruleRes.failures.join('\n')).toContain('[admin-alert-raw-callsite] services/preexisting-bad.js');
 
-    // CRLF copy of exact loaded matcher passes parity check
+    // CRLF copy of exact loaded matcher + real date helpers passes parity & export sync checks
+    for (const rel of ['server/utils/datetime-et.js', 'server/utils/staff-time-work-date.js', 'server/utils/date-only.js']) {
+      writeRel(dir, rel, fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'));
+    }
     const realMatcher = fs.readFileSync(path.join(REPO_ROOT, 'scripts/lib/static-ratchet-matchers.js'), 'utf8');
     writeRel(dir, 'scripts/lib/static-ratchet-matchers.js', realMatcher.replace(/\n/g, '\r\n'));
     writeRel(dir, 'server/services/preexisting-bad.js', 'module.exports = { clean: true };\n');
@@ -185,6 +188,25 @@ describe('scripts/check-static-ratchets.js', () => {
     git(dir, ['commit', '-m', 'crlf matcher copy']);
     const crlfHead = git(dir, ['rev-parse', 'HEAD']);
     expect(runStaticRatchets({ cwd: dir, base: base2, head: crlfHead })).toEqual({ ok: true, skipped: false, failures: [] });
+
+    // Editing matcher alone when a committed helper lacks required exports must trigger export verification
+    const badDateOnly = fs.readFileSync(path.join(REPO_ROOT, 'server/utils/date-only.js'), 'utf8').replace('  dateOnlyString,\n', '');
+    writeRel(dir, 'server/utils/date-only.js', badDateOnly);
+    git(dir, ['add', '.']);
+    git(dir, ['commit', '-m', 'drop dateOnlyString from date-only.js']);
+    const missingFromDateOnlyHead = git(dir, ['rev-parse', 'HEAD']);
+    const perModRes = runStaticRatchets({ cwd: dir, base: crlfHead, head: missingFromDateOnlyHead });
+    expect(perModRes.ok).toBe(false);
+    expect(perModRes.failures.join('\n')).toContain('[date-arithmetic-home] server/utils/date-only.js: missing required export dateOnlyString');
+
+    // Touching static-ratchet-matchers.js alone against that broken tree also catches the drift
+    writeRel(dir, 'scripts/lib/static-ratchet-matchers.js', realMatcher);
+    git(dir, ['add', 'scripts/lib/static-ratchet-matchers.js']);
+    git(dir, ['commit', '-m', 'touch matcher with LF endings']);
+    const matcherTouchHead = git(dir, ['rev-parse', 'HEAD']);
+    const matcherSyncRes = runStaticRatchets({ cwd: dir, base: missingFromDateOnlyHead, head: matcherTouchHead });
+    expect(matcherSyncRes.ok).toBe(false);
+    expect(matcherSyncRes.failures.join('\n')).toContain('[date-arithmetic-home] server/utils/date-only.js: missing required export dateOnlyString');
 
     // Diverged matcher blob fails closed
     writeRel(dir, 'scripts/lib/static-ratchet-matchers.js', '// diverged matcher blob\n');

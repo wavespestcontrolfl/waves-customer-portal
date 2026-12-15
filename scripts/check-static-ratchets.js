@@ -17,7 +17,7 @@ const walk = require('acorn-walk');
 const { isExcludedSource, scanSource, compareAgainstBaseline } = require('./lib/compat-shim-scan');
 const {
   ADMIN_ALERT_SKIP_DIRS, ADMIN_ALERT_EXCLUDED, countRawNotifyCalls,
-  DATE_SKIP_DIRS, DATE_HOMES, DATE_SINK_NAMES, DATE_NON_FN_EXPORTS,
+  DATE_SKIP_DIRS, DATE_HOMES, DATE_SINK_NAMES, DATE_NON_FN_EXPORTS, REQUIRED_DATE_EXPORTS,
   stripDateComments, buildDateRules, countDateRuleLines,
 } = require('./lib/static-ratchet-matchers');
 const COMPAT_BASELINE = 'scripts/compat-shim-baseline.json';
@@ -28,6 +28,7 @@ const normalizeLf = (text) => text.replace(/\r\n/g, '\n');
 const MATCHER_FILES = ['scripts/lib/compat-shim-scan.js', 'scripts/lib/static-ratchet-matchers.js'];
 const LOADED_MATCHER_TEXT = new Map(MATCHER_FILES.map((rel) => [rel, normalizeLf(fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8'))]));
 const DATE_HOME_RELS = new Set(DATE_HOMES.map((h) => `server/${h}`));
+const DATE_EXPORT_TRIGGERS = new Set([...DATE_HOME_RELS, 'scripts/lib/static-ratchet-matchers.js', 'scripts/check-static-ratchets.js']);
 const DATE_RULES = buildDateRules(DATE_SINK_NAMES);
 const FULL_SCAN_TRIGGERS = new Set([
   ...ALL_BASELINES, ...DATE_HOME_RELS, ...MATCHER_FILES, 'scripts/check-static-ratchets.js',
@@ -209,7 +210,11 @@ function verifyCommittedDateHomes(blobs, errors) {
   for (const rel of DATE_HOME_RELS) {
     const src = blobs.get(rel);
     if (src == null) continue;
-    readDateHomeExports(rel, src, errors).forEach((s) => foundSinks.add(s));
+    const modSinks = readDateHomeExports(rel, src, errors);
+    for (const reqName of REQUIRED_DATE_EXPORTS[rel] || []) {
+      if (!modSinks.has(reqName)) errors.push(`[date-arithmetic-home] ${rel}: missing required export ${reqName}`);
+    }
+    modSinks.forEach((s) => foundSinks.add(s));
   }
   if (errors.length > 0) return buildDateRules([...new Set([...DATE_SINK_NAMES, ...foundSinks])]);
   const expected = new Set(DATE_SINK_NAMES);
@@ -330,7 +335,7 @@ function classifyDiffEntries(entries) {
   let dateHomeChanged = false;
   for (const e of entries) {
     if (FULL_SCAN_TRIGGERS.has(e.oldPath) || FULL_SCAN_TRIGGERS.has(e.newPath)) needFullScan = true;
-    if (DATE_HOME_RELS.has(e.oldPath) || DATE_HOME_RELS.has(e.newPath)) dateHomeChanged = true;
+    if (DATE_EXPORT_TRIGGERS.has(e.oldPath) || DATE_EXPORT_TRIGGERS.has(e.newPath)) dateHomeChanged = true;
     if (e.status === 'D') deletedFiles.push(e.oldPath);
     else {
       if (e.status.startsWith('R') && e.oldPath !== e.newPath) deletedFiles.push(e.oldPath);

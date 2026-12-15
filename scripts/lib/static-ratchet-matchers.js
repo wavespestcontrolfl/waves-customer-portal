@@ -32,6 +32,11 @@ const DATE_SINK_NAMES = [
   'validDateOnly', 'validScheduleDate', 'validateWorkDate',
 ];
 const DATE_NON_FN_EXPORTS = new Set(['STAFF_DAILY_WORK_SQL', 'STAFF_TIME_ZONE', 'STAFF_WORK_DATE_SQL', 'TZ']);
+const REQUIRED_DATE_EXPORTS = {
+  'server/utils/datetime-et.js': ['addETDays', 'etDateString', 'formatETDate', 'etCalendarDaysUntil', 'validCalendarDate'],
+  'server/utils/date-only.js': ['dateOnlyString', 'validDateOnly'],
+  'server/utils/staff-time-work-date.js': ['addStaffWorkDays', 'staffWorkDate'],
+};
 const DATE_USE = [
   'Use addETDays / etDateString / etCalendarDaysUntil / validCalendarDate (server/utils/datetime-et.js),',
   'addStaffWorkDays (server/utils/staff-time-work-date.js)',
@@ -116,6 +121,7 @@ module.exports = {
   DATE_HOMES,
   DATE_SINK_NAMES,
   DATE_NON_FN_EXPORTS,
+  REQUIRED_DATE_EXPORTS,
   stripDateComments,
   buildDateRules,
   countDateRuleLines,
