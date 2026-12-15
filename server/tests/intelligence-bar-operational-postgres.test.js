@@ -202,9 +202,10 @@ postgres('Intelligence Bar operational flows on PostgreSQL', () => {
 
   test('auto-dispatch rejects a destination changed after scoring', async () => {
     const { revalidatePlacement } = require('../services/auto-dispatch/apply');
-    const scored = await mockDb('scheduled_services').where({ id: ids.template }).first();
+    // ids.future is recurring Visit 2 (recurring_parent_id = ids.template); Visit 1 (ids.template) is locked from auto-dispatch.
+    const scored = await mockDb('scheduled_services').where({ id: ids.future }).first();
     expect(await revalidatePlacement(scored)).toMatchObject({ ok: true });
-    await mockDb('scheduled_services').where({ id: ids.template }).update({ property_id: ids.rental });
+    await mockDb('scheduled_services').where({ id: ids.future }).update({ property_id: ids.rental });
     expect(await revalidatePlacement(scored)).toMatchObject({ ok: false, code: 'STALE_PLACEMENT' });
   });
 

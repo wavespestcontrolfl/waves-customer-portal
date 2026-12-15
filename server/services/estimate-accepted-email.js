@@ -328,19 +328,66 @@ async function resolveRecipient({ customerId, estimateId }) {
   return { email, handoffCheck, firstName: clean(customer?.first_name || greetingFirstToken({ customerName: own?.customer_name, customer })) || 'there' };
 }
 
+const DEAD_APPOINTMENT_STATUSES = new Set(['cancelled', 'rescheduled', 'no_show']);
+
+// Acquire the shared per-customer comms advisory lock on its OWN non-pooled
+// connection (same pool-starvation avoidance as serializedPerAccount above) so
+// auto-dispatch/apply.js and day-replan/apply.js (which take non-blocking
+// tryLockCustomerComms on the exact same hashtextextended key) cannot move the
+// visit mid-send. Inside the lock we reload the visit's live slot so a move
+// that committed right before the lock is reflected in appointment_line instead
+// of dropping the email or sending a stale time.
+async function withRawCustomerCommsLock(customerId, fn) {
+  if (!customerId || typeof db?.client?.acquireRawConnection !== 'function') return fn();
+  const key = `customer-comms:${customerId}`;
+  let conn = null;
+  let locked = false;
+  try {
+    conn = await db.client.acquireRawConnection();
+    await conn.query(`SET lock_timeout = ${SIGNUP_LOCK_TIMEOUT_MS}`);
+    await conn.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [key]);
+    locked = true;
+  } catch (err) {
+    logger.warn(`[estimate-accepted-email] customer-comms lock unavailable (${EmailTemplateLibrary.redactEmailAddresses(err.message)}); sending unlocked`);
+  }
+  try {
+    return await fn();
+  } finally {
+    if (conn) {
+      if (locked) await conn.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]).catch(() => {});
+      await db.client.destroyRawConnection(conn).catch(() => {});
+    }
+  }
+}
+
+async function resolveLiveAppointmentForEmail(appointment) {
+  if (!appointment?.id) return appointment;
+  try {
+    const fresh = await db('scheduled_services')
+      .where({ id: appointment.id })
+      .first('scheduled_date', 'window_start', 'status');
+    if (!fresh) return appointment;
+    if (DEAD_APPOINTMENT_STATUSES.has(String(fresh.status || '').toLowerCase())) return null;
+    return fresh.scheduled_date ? { ...appointment, scheduled_date: fresh.scheduled_date, window_start: fresh.window_start } : appointment;
+  } catch {
+    return appointment;
+  }
+}
+
 // One send of the onboarding email: the combined signup variant when given,
 // else the plain email. When the combined template (or the short one) is
 // unavailable the customer still gets the plain email exactly as today, and
 // membership.started goes out separately because nothing was folded in.
 // Returns the sendTemplate result and the variant that actually went out.
-async function sendOnboardingTemplate(ctx, variant) {
+async function sendOnboardingTemplateCore(ctx, variant) {
+  const liveAppointment = ctx.appointment?.id ? await resolveLiveAppointmentForEmail(ctx.appointment) : ctx.appointment;
   const send = (v) => EmailTemplateLibrary.sendTemplate({
     templateKey: v ? v.templateKey : BASE_TEMPLATE_KEY,
     to: ctx.recipient.email,
     payload: {
       first_name: ctx.recipient.firstName,
       service_type: clean(ctx.serviceLabel) || 'service',
-      appointment_line: appointmentLineFor(ctx.appointment),
+      appointment_line: appointmentLineFor(liveAppointment),
       acceptance_note: ctx.acceptanceNote,
       customer_portal_url: portalUrl('/login'),
       company_phone: WAVES_SUPPORT_PHONE_DISPLAY,
@@ -351,17 +398,7 @@ async function sendOnboardingTemplate(ctx, variant) {
     idempotencyKey: ctx.idempotencyKey || ctx.ownKey,
     triggerEventId: ctx.ownKey,
     categories: v ? ['estimate_accepted_onboarding', v.category] : ['estimate_accepted_onboarding'],
-    // SendGrid 4xx bodies can echo the recipient address — keep provider
-    // errors out of the logs and log a redacted reason below.
     suppressProviderErrorLog: true,
-    // A contact's address re-checked immediately before the provider call
-    // (codex #6363 r27 P2): a decline that lands during the library's own
-    // template / idempotency / suppression awaits aborts the send; an
-    // unreadable table aborts too (fail closed). An address that matched a
-    // contact slot at resolution must still occupy one (requireSlot, r28
-    // security P2); an unmatched estimate address is only re-read for a
-    // decline. The holder's own address and a customer-less accept were
-    // never checked and are not re-checked.
     ...(ctx.recipient.handoffCheck ? {
       onQueued: async () => {
         try {
@@ -382,13 +419,17 @@ async function sendOnboardingTemplate(ctx, variant) {
     logger.warn(`[estimate-accepted-email] ${variant.templateKey} unavailable for estimate ${ctx.estimateId}; sending the plain onboarding email`);
     sent = { result: await send(null), variant: null };
   }
-  // Aborted at the handoff: nothing reached the provider; the contact's
-  // decline is terminal for this address, like a suppression.
   if (sent.result?.aborted) sent = { ...sent, result: { sent: false, blocked: true, reason: 'contact_declined' } };
   const { result } = sent;
   if (result?.sent) logger.info(`[estimate-accepted-email] onboarding email sent for estimate ${ctx.estimateId}`);
   else logger.info(`[estimate-accepted-email] onboarding email NOT sent for estimate ${ctx.estimateId} (${result?.blocked ? 'suppression-blocked' : (result?.reason || 'not sent')})`);
   return sent;
+}
+
+async function sendOnboardingTemplate(ctx, variant) {
+  return ctx.appointment?.id && ctx.customerId && !ctx.accountLockHeld
+    ? withRawCustomerCommsLock(ctx.customerId, () => sendOnboardingTemplateCore(ctx, variant))
+    : sendOnboardingTemplateCore(ctx, variant);
 }
 
 // The copy went out (a deduped sent-ish row counts) — but only stamp fulfilment
@@ -433,7 +474,7 @@ async function sendEstimateAcceptedOnboarding(args = {}) {
     // always been.
     const decideAndSend = async () => {
       const wanted = await buildSignupEmail({ ...args, email: recipient.email, ownKey });
-      return sendOnboardingTemplate({ ...args, recipient, acceptanceNote, ownKey }, wanted);
+      return sendOnboardingTemplate({ ...args, recipient, acceptanceNote, ownKey, accountLockHeld: true }, wanted);
     };
     const { result, variant } = signup && signupGateLive()
       ? await serializedPerAccount(customerId, decideAndSend)

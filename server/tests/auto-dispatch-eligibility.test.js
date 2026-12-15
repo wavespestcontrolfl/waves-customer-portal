@@ -32,14 +32,16 @@ describe('isEligibleForAutoDispatch', () => {
     expect(r).toMatchObject({ eligible: false, reason_code: 'NON_RECURRING' });
   });
 
-  // Owner 2026-11-26: "all visits should be checked": a one-time visit and a plan's first visit may move too.
+  // Owner 2026-11-26 + 2026-12-15: un-told one-time visits remain eligible,
+  // while a recurring plan's FIRST visit (parent row) is locked and cannot be auto-dispatched.
   test('a one-time visit is eligible', () => {
     expect(isEligibleForAutoDispatch(svc({ is_recurring: false, recurring_parent_id: null }), CTX)).toMatchObject({ eligible: true });
     expect(isEligibleForAutoDispatch(svc({ is_recurring: null, recurring_parent_id: null }), CTX)).toMatchObject({ eligible: true });
   });
 
-  test("a plan's first visit (the parent row) is eligible", () => {
-    expect(isEligibleForAutoDispatch(svc({ recurring_parent_id: null }), CTX)).toMatchObject({ eligible: true });
+  test("a plan's first visit (the parent row) is locked as RECURRING_FIRST_VISIT (owner 2026-12-15)", () => {
+    expect(isEligibleForAutoDispatch(svc({ is_recurring: true, recurring_parent_id: null }), CTX))
+      .toMatchObject({ eligible: false, reason_code: 'RECURRING_FIRST_VISIT' });
   });
 
   test('inside the 14-day lock window is INSIDE_LOCK_WINDOW', () => {
@@ -177,8 +179,9 @@ test.each([null, '09:00'])('a customer confirmation does not change a deferred o
 describe('GATE_AUTO_DISPATCH_FLEX_TIER ctx', () => {
   const FLEX_CTX = { ...CTX, flexTier: { enabled: true } };
 
-  test('a series first visit and a one-time visit are eligible with the flex ctx', () => {
-    expect(isEligibleForAutoDispatch(svc({ recurring_parent_id: null }), FLEX_CTX)).toMatchObject({ eligible: true });
+  test('a one-time visit stays eligible while a recurring first visit is locked under the flex ctx', () => {
+    expect(isEligibleForAutoDispatch(svc({ is_recurring: true, recurring_parent_id: null }), FLEX_CTX))
+      .toMatchObject({ eligible: false, reason_code: 'RECURRING_FIRST_VISIT' });
     expect(isEligibleForAutoDispatch(svc({ is_recurring: false, recurring_parent_id: null }), FLEX_CTX)).toMatchObject({ eligible: true });
   });
 
