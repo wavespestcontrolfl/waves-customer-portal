@@ -6860,23 +6860,6 @@ const POSITIVE_OFF_GATES = new Set(['PAYROLL_TIME_OFF', 'IB_STAFF_AUTOPAY_OFF'].
 const isInvertedGateName = (name) => INVERTED_GATE_RE.test(name) && !POSITIVE_OFF_GATES.has(name);
 let gateCatalogCache = null;
 
-const NON_TRUE_MODE_GATES = Object.freeze({
-  GATE_TRUCK_CLOCK_IN: { values: new Set(['off', 'shadow', 'start']) },
-  GATE_ALERT_CATALOG: { values: new Set(['off', 'watch']) },
-  GATE_ONETIME_PLAN_OFFER: { values: new Set(['off', 'shadow', 'live']), caseSensitive: true },
-  GATE_REVIEW_AUTO_REPLY: { values: new Set(['off', 'shadow', 'auto']) },
-  GATE_VISIT_ACCESS_FLAGS: { values: new Set(['off', 'shadow', 'on']) },
-  GATE_ASK_WAVES_JEV_CHECK: { values: new Set(['off', 'shadow', 'enforce']) },
-  GATE_LSA_LEAD_FEEDBACK: { values: new Set(['off', 'shadow', 'live']) },
-  GATE_CALL_CONFERENCE_PATH: { values: new Set(['off', 'test', 'true']) },
-  GATE_SCHEDULING_CAPACITY: { values: new Set(['false', 'plan', 'true', '1', 'on', 'off', '0']) },
-  GATE_UNIFIED_CARD_ADD_TRIGGER: { values: new Set(['off', 'shadow', 'live']) },
-  GATE_SMS_30007_LINK_FALLBACK: { values: new Set(['off', 'false', 'shadow', 'true']) },
-  GATE_SMS_HOUSEHOLD_AUTO_LINK: { values: new Set(['off', 'false', 'shadow', 'true']) },
-  GATE_CHECK_DEPOSIT_RECEIPTS: { values: new Set(['off', 'false', 'shadow', 'true']) },
-  GATE_CALL_CRM_ADDRESS_LINK: { values: new Set(['off', 'false', 'shadow', 'true']) },
-});
-
 function knownGateCatalog() {
   if (gateCatalogCache) return gateCatalogCache;
   const src = require('fs').readFileSync(__filename, 'utf8');
@@ -6895,7 +6878,7 @@ function knownGateCatalog() {
   }
   const strictEvidence = new Set();
   const looseEvidence = new Set();
-  const modeEvidence = new Set(Object.keys(NON_TRUE_MODE_GATES));
+  const modeEvidence = new Set();
   for (const line of src.slice(headerEnd).split('\n')) {
     for (const name of line.match(tokenRe) || []) {
       if (/['"](shadow|auto)['"]/.test(line) || /(=|\|)\s*(shadow|auto)\b/.test(line) || /<ISO/.test(line)) modeEvidence.add(name);
@@ -6925,6 +6908,17 @@ function knownGateCatalog() {
   return catalog;
 }
 
+const NON_TRUE_MODE_GATES = Object.freeze({
+  GATE_TRUCK_CLOCK_IN: { values: new Set(['off', 'shadow', 'start']) },
+  GATE_ALERT_CATALOG: { values: new Set(['off', 'watch']) },
+  GATE_ONETIME_PLAN_OFFER: { values: new Set(['off', 'shadow', 'live']), caseSensitive: true },
+  GATE_REVIEW_AUTO_REPLY: { values: new Set(['off', 'shadow', 'auto']) },
+  GATE_VISIT_ACCESS_FLAGS: { values: new Set(['off', 'shadow', 'on']) },
+  GATE_ASK_WAVES_JEV_CHECK: { values: new Set(['off', 'shadow', 'enforce']) },
+  GATE_LSA_LEAD_FEEDBACK: { values: new Set(['off', 'shadow', 'live']) },
+  GATE_CALL_CONFERENCE_PATH: { values: new Set(['off', 'test', 'true']) },
+  GATE_SCHEDULING_CAPACITY: { values: new Set(['false', 'plan', 'true', '1', 'on', 'off', '0']) },
+});
 const STRICT_BOOLEAN_VALUES = new Set(['true', 'false']);
 const LOOSE_BOOLEAN_VALUES = new Set(['true', 'false', '1', '0', 'on', 'off']);
 let indexGateSetCache = null;

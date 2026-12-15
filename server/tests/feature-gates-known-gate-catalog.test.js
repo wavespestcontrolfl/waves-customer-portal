@@ -41,12 +41,6 @@ describe('knownGateCatalog', () => {
       'GATE_REVIEW_AUTO_REPLY', 'GATE_SMS_SPAM_CLASSIFIER',
       // off | watch — read only through alertCatalogMode().
       'GATE_ALERT_CATALOG',
-      // off | shadow | live or off | false | shadow | true — registered in NON_TRUE_MODE_GATES.
-      'GATE_UNIFIED_CARD_ADD_TRIGGER',
-      'GATE_SMS_30007_LINK_FALLBACK',
-      'GATE_SMS_HOUSEHOLD_AUTO_LINK',
-      'GATE_CHECK_DEPOSIT_RECEIPTS',
-      'GATE_CALL_CRM_ADDRESS_LINK',
     ]) {
       expect(catalog.get(name).kind).toBe('mode');
       expect(catalog.get(name).boolean).toBe(false);

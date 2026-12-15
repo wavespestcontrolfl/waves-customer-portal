@@ -1112,13 +1112,13 @@ async function findExistingCustomerForLead(email, extracted) {
           };
           if (last10s.length === 1) {
             addRaw(
-              "(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1{0,1}[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?)",
+              "(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1?[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?)",
               [last10s[0]],
             );
           } else if (last10s.length > 1) {
             const marks = last10s.map(() => '?').join(', ');
             addRaw(
-              `(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1{0,1}[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) IN (${marks}))`,
+              `(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1?[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) IN (${marks}))`,
               last10s,
             );
           }
