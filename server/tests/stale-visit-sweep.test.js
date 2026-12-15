@@ -164,6 +164,7 @@ describe('runStaleVisitSweep', () => {
     expect(body).toContain('3 past-dated visits still open');
     expect(body).toContain('2 from the last 7 days (inside review-ask window)');
     expect(opts.link).toBe('/admin/dashboard');
+    expect(opts.bell).toBe(true);
     expect(opts.metadata.feed).toBe('activity');
     expect(opts.metadata.summary_signature).toBe(_private.summarySignature(BACKLOG));
     expect(opts.metadata.counts).toEqual({ pending: 2, confirmed: 0, en_route: 0, on_site: 1 });

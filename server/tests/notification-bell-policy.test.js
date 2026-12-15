@@ -641,6 +641,11 @@ describe('bellAllowed decision order', () => {
     bellPolicy.clearOverrideCache();
     mockTables({ notification_preferences: chainMock([{ trigger_key: 'category:billing', bell_enabled: true }]) });
     await expect(bellPolicy.bellAllowed({ category: 'billing', triggerKey: 'card_spend_alert' })).resolves.toBe(true);
+    // Activity-only stale_visit_sweep admits the row via bell:true even when category has no override.
+    bellPolicy.clearOverrideCache();
+    mockTables({ notification_preferences: chainMock([]) });
+    await expect(bellPolicy.bellAllowed({ category: 'stale_visit_sweep', triggerKey: null, options: { bell: true } })).resolves.toBe(true);
+    await expect(bellPolicy.bellAllowed({ category: 'stale_visit_sweep', triggerKey: null })).resolves.toBe(false);
   });
 });
 
