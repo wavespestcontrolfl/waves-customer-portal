@@ -75,20 +75,22 @@ const RAW_OPEN_DISPUTE_SQL = `
   ) AS open_dispute
 `;
 
+async function hasOpenCustomerDisputeRaw(customerId, conn) {
+  const res = await conn.raw(RAW_OPEN_DISPUTE_SQL, [
+    customerId, customerId, customerId, customerId, customerId, customerId, customerId,
+  ]);
+  const val = res?.rows?.[0]?.open_dispute;
+  if (typeof val !== 'boolean') return { open: true, reasons: ['lookup_failed'] };
+  return { open: val, reasons: val ? ['open_dispute_raw'] : [] };
+}
+
 async function hasOpenCustomerDispute(customerId, conn = db) {
   if (!customerId) {
     return { open: true, reasons: ['missing_customer_id'] };
   }
   try {
     if (typeof conn !== 'function' && conn && typeof conn.raw === 'function') {
-      const res = await conn.raw(RAW_OPEN_DISPUTE_SQL, [
-        customerId, customerId, customerId, customerId, customerId, customerId, customerId,
-      ]);
-      const val = res?.rows?.[0]?.open_dispute;
-      if (typeof val !== 'boolean') {
-        return { open: true, reasons: ['lookup_failed'] };
-      }
-      return { open: val, reasons: val ? ['open_dispute_raw'] : [] };
+      return await hasOpenCustomerDisputeRaw(customerId, conn);
     }
     const cidText = String(customerId);
     const [disputedPayment, collectionHold, prepaySuspended, partialDispute] = await Promise.all([
