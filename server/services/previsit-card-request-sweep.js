@@ -101,17 +101,25 @@ function previsitCardInviteEligible({
 
 async function runSweep(dbh = db) {
   if (!sweepGateEnabled()) return { skipped: true, reason: 'gate_off' };
-  const { isSecureCardLaneReady, requestCardForAppointment } = require('./appointment-card-request');
+  const {
+    isSecureCardLaneReady,
+    requestCardForAppointment,
+    returningCardInviteWindow,
+    applyReturningCardHistoryFilters,
+    applyReturningInviteDedupeFilters,
+    loadLockedCardInviteHistory,
+  } = require('./appointment-card-request');
   if (!(await isSecureCardLaneReady())) return { skipped: true, reason: 'card_lane_dark' };
 
   const todayEt = etDateString();
   const horizonEt = etDateString(addETDays(parseETDateTime(`${todayEt}T12:00`), LEAD_DAYS));
+  const returningWindow = returningCardInviteWindow();
 
   // Soonest live visit per customer inside the window, minus callbacks,
   // outbound-review holds, already-texted visits, archived customers, and
   // ever-invited customers (all in the query — the per-customer advisory
   // lock below re-checks history at send time for the race window only).
-  const candidates = await require('./visit-hold').excludeHeld(dbh('scheduled_services as s')
+  const candidateQuery = require('./visit-hold').excludeHeld(dbh('scheduled_services as s')
     // Archived customers never get a payment-adjacent invite (codex #3234 r1
     // P1 — the archive route only stamps customers.deleted_at, and the
     // funnel has no deleted-customer guard of its own). Same join the
@@ -186,18 +194,14 @@ async function runSweep(dbh = db) {
     // deterministically (booking triggers fire within their own flow,
     // never 15+ minutes later); the advisory lock below still serializes
     // sweep-vs-sweep, including across replicas.
-    .where('s.created_at', '<', dbh.raw("now() - interval '15 minutes'"))
-    // First-time customers only, IN the query (codex r2 P1): the funnel
-    // skips established customers anyway (owner rule 2026-07-30 —
-    // completed history means an established payment relationship), but a
-    // post-attempt skip burns the batch cap; mirror the funnel's predicate
-    // here so established customers never consume allowance.
-    .whereNotExists(function priorCompleted() {
-      this.select(dbh.raw('1'))
-        .from('scheduled_services as done')
-        .whereRaw('done.customer_id = s.customer_id')
-        .where('done.status', 'completed');
-    })
+    .where('s.created_at', '<', dbh.raw("now() - interval '15 minutes'"));
+  // First-time customers only, IN the query (codex r2 P1): the funnel
+  // skips established customers anyway (owner rule 2026-07-30 —
+  // completed history means an established payment relationship), but a
+  // post-attempt skip burns the batch cap; mirror the funnel's predicate
+  // here so established customers never consume allowance.
+  applyReturningCardHistoryFilters(candidateQuery, dbh, returningWindow);
+  candidateQuery
     // Existing RECURRING customers are never backstopped (owner ruling
     // 2026-08-15). The completed-history predicate above misses members
     // whose service history predates the portal's visit rows (pre-portal
@@ -226,22 +230,12 @@ async function runSweep(dbh = db) {
     // exported by the SAME module so the tier vocabulary and the legacy
     // monthly_rate fallback can never fork; the JS legs below stay as
     // defense in depth.
-    .whereRaw(notMembershipCustomerSql('c'))
-    // Never-invited is part of the QUERY (codex r1 P2): applying it after a
-    // LIMIT let already-invited customers' visits starve eligible first-time
-    // customers out of the window entirely.
-    .whereNotExists(function historyRequest() {
-      this.select(dbh.raw('1'))
-        .from('appointment_card_requests as r')
-        .join('scheduled_services as v', 'r.scheduled_service_id', 'v.id')
-        .whereRaw('v.customer_id = s.customer_id');
-    })
-    .whereNotExists(function historyStamp() {
-      this.select(dbh.raw('1'))
-        .from('scheduled_services as v2')
-        .whereRaw('v2.customer_id = s.customer_id')
-        .whereNotNull('v2.card_link_sent_at');
-    })
+    .whereRaw(notMembershipCustomerSql('c'));
+  // Never-invited is part of the QUERY (codex r1 P2): applying it after a
+  // LIMIT let already-invited customers' visits starve eligible first-time
+  // customers out of the window entirely.
+  applyReturningInviteDedupeFilters(candidateQuery, dbh, returningWindow);
+  const candidates = await candidateQuery
     .orderBy([{ column: 's.scheduled_date', order: 'asc' }, { column: 's.window_start', order: 'asc' }])
     // Customer-LEVEL plan evidence rides along for the shared membership
     // predicate below (codex #3426 r3 P1): a legacy/pre-portal member can
@@ -252,7 +246,7 @@ async function runSweep(dbh = db) {
     // canonical evidence the admin "No Plan" badge and the estimate
     // repricer read), applied in JS on the selected columns rather than
     // re-encoded in SQL, so the vocabulary can never fork.
-    .select('s.id', 's.customer_id', 's.scheduled_date', 's.status', 's.is_callback', 's.service_type', 's.source_action', 's.card_link_sent_at', 's.call_sms_cleared_at', 's.call_sms_cleared_recipient', 'c.waveguard_tier as customer_waveguard_tier', 'c.monthly_rate as customer_monthly_rate')
+    .select('s.id', 's.customer_id', 's.scheduled_date', 's.status', 's.is_callback', 's.service_type', 's.source_action', 's.card_link_sent_at', 's.call_sms_cleared_at', 's.call_sms_cleared_recipient', 's.created_at', 'c.waveguard_tier as customer_waveguard_tier', 'c.monthly_rate as customer_monthly_rate')
     .limit(500);
 
   const seenCustomers = new Set();
@@ -333,15 +327,8 @@ async function runSweep(dbh = db) {
         // free of cycles: this sweep is that key's only taker.
         await lockCustomerComms(trx, visit.customer_id);
         await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['previsit-card-invite', String(visit.customer_id)]);
-        const [reqRow, stampRow, liveCustomer, recurringRow] = await Promise.all([
-          trx('appointment_card_requests as r')
-            .join('scheduled_services as v', 'r.scheduled_service_id', 'v.id')
-            .where('v.customer_id', visit.customer_id)
-            .first('r.id'),
-          trx('scheduled_services')
-            .where({ customer_id: visit.customer_id })
-            .whereNotNull('card_link_sent_at')
-            .first('id'),
+        const [{ reqRow, stampRow, isReturning }, liveCustomer, recurringRow] = await Promise.all([
+          loadLockedCardInviteHistory(trx, visit),
           // Archive race (codex r5): an admin archiving the customer between
           // the candidate query and this send must win — recheck under the
           // lock, fail toward not texting.
@@ -377,6 +364,7 @@ async function runSweep(dbh = db) {
           // caller's ANI, not customers.phone); non-call rows carry null and
           // take the funnel's normal recipient resolution.
           recipientPhone: visit.call_sms_cleared_recipient || null,
+          skipAutoSecure: isReturning,
         });
         // Launch metrics tell the truth (codex r4 P2): auto-secure enrolls a
         // saved method SILENTLY — it is not a sent invitation.

@@ -380,6 +380,10 @@ async function deferredCardCustomerBlockReason(svc, meta) {
   if (meta.customer_id && String(meta.customer_id) !== String(svc.customer_id)) return 'customer-changed';
   const exemption = await require('../appointment-card-request').resolveExemption({ customerId: svc.customer_id, scheduledServiceId: meta.scheduled_service_id });
   if (exemption?.exempt) return `exempt:${exemption.reason || 'policy'}`;
+  if (meta.returning_onetime_card_ask === true) {
+    const blocked = await require('../returning-onetime-card-ask').recheckReturningOneTimeLive(db, { ...svc, id: meta.scheduled_service_id });
+    if (blocked) return `returning:${blocked}`;
+  }
   return (await hasDeferredCardCrossCallHold(svc, meta)) ? 'cross-call-consent-hold' : null;
 }
 
@@ -1508,7 +1512,7 @@ const REGISTRY = {
         if (!meta.scheduled_service_id) return { eligible: true };
         const svc = await db('scheduled_services')
           .where({ id: meta.scheduled_service_id })
-          .first('status', 'card_link_sent_at', 'customer_id', 'scheduled_date');
+          .first('id', 'status', 'card_link_sent_at', 'customer_id', 'scheduled_date', 'created_at', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'service_type');
         if (!svc) return { eligible: false, reason: 'visit-missing' };
         const status = String(svc.status || '').toLowerCase();
         // The canonical request path's OWN live-status test: anything
@@ -1552,6 +1556,18 @@ const REGISTRY = {
       } catch (err) {
         return failClosed('card-request', meta.scheduled_service_id, err);
       }
+    },
+    providerPreSendCheck(meta) {
+      if (meta?.returning_onetime_card_ask !== true || !meta?.scheduled_service_id) return undefined;
+      return async () => {
+        const svc = await db('scheduled_services')
+          .where({ id: meta.scheduled_service_id })
+          .first('id', 'customer_id', 'created_at', 'is_recurring', 'recurring_parent_id', 'recurring_pattern', 'is_callback', 'service_type');
+        if (!svc || !svc.customer_id) return { ok: false, code: 'RETURNING_CARD_ASK_INELIGIBLE', reason: 'visit-missing' };
+        const { withCustomerCommsLock } = require('../../utils/customer-comms-lock');
+        const blocked = await withCustomerCommsLock(db, svc.customer_id, (trx) => require('../returning-onetime-card-ask').recheckReturningOneTimeLive(trx, svc));
+        return blocked ? { ok: false, code: 'RETURNING_CARD_ASK_INELIGIBLE', reason: blocked } : { ok: true };
+      };
     },
     async finalize(meta) {
       // The owner's both-channels rule: the replayed SMS just delivered,
