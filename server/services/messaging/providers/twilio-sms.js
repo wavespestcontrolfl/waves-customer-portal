@@ -202,8 +202,6 @@ async function sendViaTwilioOnce(input, {
       // overloaded across automated senders that reuse 'manual'). See
       // services/sms-guard.js.
       humanAuthored: !!(input.metadata && input.metadata.humanAuthored === true),
-      standaloneContact: input.standaloneContact === true,
-      onsiteContact: !!(input.metadata && input.metadata.onsite_contact === true),
       agentDecisionId: input.metadata && input.metadata.agentDecisionId,
       parkedDecisionIds: input.metadata && input.metadata.parkedDecisionIds,
       scheduledSmsLogId: input.metadata && input.metadata.scheduled_sms_log_id,

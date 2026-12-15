@@ -433,13 +433,6 @@ async function dispatchPrepLinkSend(preps, dispatch, actorId, recheck) {
   return outcome;
 }
 
-const {
-  resolveAdminOnSiteTarget,
-  bearerCheckHasCustomerBoundLink,
-  onSiteBodyLinkRefusal,
-  isOnSiteHandoffConflict,
-} = require('../services/onsite-contact-comms');
-
 // POST /api/admin/communications/sms — send an SMS from admin
 const { linkedVisitIdsFrom } = require('../services/street-level-hold');
 
@@ -604,7 +597,7 @@ async function sendSmsHandler(req, res, next) {
   };
   try {
     const {
-      to: rawTo,
+      to,
       body,
       customerId,
       messageType,
@@ -632,11 +625,7 @@ async function sendSmsHandler(req, res, next) {
       // interlock below (the Agent Review claim, thread parking, the
       // auto-send check) still applies.
       leadId,
-      // Single-visit on-site contact send (owner 2026-12-15): verifies against visit_onsite_contacts,
-      // runs the single shared opt-out check, and keeps the thread standalone (never linked to a buyer).
-      onSiteVisitId,
     } = req.body;
-    let to = rawTo;
     const linkedVisitIds = linkedVisitIdsFrom(req.body.linkedVisitIds);
     const trustedLeadId = leadId && UUID_RE.test(String(leadId)) ? String(leadId) : null;
     // The lead whose outreach this send records: ONLY a lead the bearer
@@ -679,14 +668,6 @@ async function sendSmsHandler(req, res, next) {
     const websiteLineBlock = await websiteLineRefusal(fromNumber, to);
     if (websiteLineBlock) return res.status(400).json({ error: websiteLineBlock, code: 'WEBSITE_LINE_FIRST_CONTACT' });
     let trustedCustomerId;
-    const onSiteTarget = await resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocked: true });
-    if (onSiteTarget?.error) {
-      return res.status(onSiteTarget.status).json({ error: onSiteTarget.error, ...(onSiteTarget.code ? { code: onSiteTarget.code } : {}) });
-    }
-    if (onSiteTarget && customerId) {
-      return res.status(400).json({ error: 'Cannot specify customerId for a standalone on-site contact text' });
-    }
-    if (onSiteTarget) to = onSiteTarget.phone;
     if (customerId) {
       const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone');
       if (!customer) return res.status(404).json({ error: 'customerId not found' });
@@ -711,10 +692,7 @@ async function sendSmsHandler(req, res, next) {
     if (recruitingContext?.conflict) {
       return res.status(409).json({ error: recruitingContext.error, code: 'RECRUITING_PHONE_MISMATCH' });
     }
-    if (onSiteTarget && recruitingContext) {
-      return res.status(409).json({ error: 'Cannot reply to a recruiting message as a visit on-site contact.', code: 'RECRUITING_ONSITE_CONFLICT' });
-    }
-    if (recruitingContext || (!trustedCustomerId && !onSiteTarget && await isRecruitingPhone(to, undefined, { activeOnly: true }))) {
+    if (recruitingContext || (!trustedCustomerId && await isRecruitingPhone(to, undefined, { activeOnly: true }))) {
       // Bar only: this branch SENDS (RecruitingComms.sendOwnerReply) before any draft verification, claim or pin, and it settles
       // no Agent Review decision. An Agent Review draft never goes out on an applicant thread: refused before any send or write.
       if (barPins) {
@@ -754,9 +732,6 @@ async function sendSmsHandler(req, res, next) {
     }
 
     const reviewLooking = !!reviewRequestId || require('../services/review-ask-history').looksLikeReviewAsk(cleanBody);
-    if (onSiteTarget && reviewLooking) {
-      return res.status(409).json({ error: 'Review requests cannot be sent to a visit on-site contact.' });
-    }
     // Bar only: a review-ask-looking body takes the review-ask path (spacing history, its reservation, a customer found by phone), which
     // is not the plain Use Draft send. Refused before any claim or write.
     if (barPins && reviewLooking) {
@@ -1051,9 +1026,6 @@ async function sendSmsHandler(req, res, next) {
     try {
       const { autopayLinkSendCheck } = require('../services/composer-customer-links');
       const autopayCheck = await autopayLinkSendCheck(cleanBody, normalizePhoneLast10(to), { trustedCustomerId: trustedCustomerId || null });
-      if (autopayCheck.present && onSiteTarget) {
-        return abortUnsent(409, 'Auto Pay links cannot be sent to a visit on-site contact.');
-      }
       if (autopayCheck.present && !autopayCheck.ok) return abortUnsent(409, autopayCheck.error);
       if (autopayCheck.present) autopayLinkTokens = autopayCheck.tokens;
     } catch (autopayErr) {
@@ -1085,13 +1057,6 @@ async function sendSmsHandler(req, res, next) {
         expectedLeadId: trustedLeadId,
       });
       if (!bearerCheck.ok) return abortUnsent(409, bearerCheck.error);
-      if (onSiteTarget) {
-        if (bearerCheckHasCustomerBoundLink(bearerCheck)) {
-          return abortUnsent(409, 'Customer-bound links cannot be sent to a visit on-site contact.');
-        }
-        const ownedLinkRefusal = await onSiteBodyLinkRefusal(cleanBody);
-        if (ownedLinkRefusal) return abortUnsent(409, ownedLinkRefusal);
-      }
       // The validated consultation lead (pasted link or composer insert)
       // drives the consultation attempt tracking + outreach bookkeeping;
       // validated lead-only estimate links also record lead outreach.
@@ -1362,7 +1327,6 @@ async function sendSmsHandler(req, res, next) {
       audience: trustedCustomerId ? 'customer' : 'lead',
       purpose: cardClaim ? 'card_request' : 'conversational',
       customerId: trustedCustomerId || undefined,
-      ...(onSiteTarget ? { standaloneContact: true } : {}),
       identityTrustLevel: trustedCustomerId ? 'phone_matches_customer' : 'phone_provided_unverified',
       entryPoint: 'admin_communications_manual_sms',
       ...(cardClaim ? { operatorInitiated: true } : {}),
@@ -1443,14 +1407,6 @@ async function sendSmsHandler(req, res, next) {
       onDispatchRejected: outreachLeadId ? (() => deleteConsultationLinkAttempt(consultationAttemptId)) : undefined,
       withSmsHandoff: (dispatch) => db.transaction(async (trx) => {
         await lockSmsPhone(trx, to);
-        if (onSiteTarget) {
-          const liveOnSite = await resolveAdminOnSiteTarget({
-            req, onSiteVisitId, to, checkSmsBlocked: true, conn: trx, lockRow: true,
-          });
-          if (liveOnSite?.error) {
-            return { ok: false, code: liveOnSite.code || 'ONSITE_TARGET_CHANGED', reason: liveOnSite.error, retryable: false };
-          }
-        }
         if (outreachLeadId) {
           const { linkSentRecently, MANUAL_SEND_RACE_GUARD_WINDOW_MS } = require('../services/call-booking-link-text');
           // codex #5196 P2: matchPhone scopes this manual-window check to
@@ -1485,7 +1441,6 @@ async function sendSmsHandler(req, res, next) {
         // the composer called it — the classifier keys on this prefix; a
         // card request link, the funnel's own template key.
         original_message_type: providerMessageType,
-        ...(onSiteTarget ? { scheduled_service_id: onSiteTarget.visit.id, onsite_contact: true } : {}),
         ...(autopayLinkTokens ? { autopay_setup_tokens: autopayLinkTokens } : {}),
         ...(cardClaim ? { scheduled_service_id: cardVisitIds[0], trigger: 'admin', ...(cardVisitIds.length > 1 ? { scheduled_service_ids: cardVisitIds } : {}) } : {}),
         // The visits the draft's reschedule / appointment links point at: the shared send step holds
@@ -1675,9 +1630,7 @@ async function sendSmsHandler(req, res, next) {
       // early short-circuit blocks above that set one directly) — mapped
       // to 409 here, same status the pre-push review-claim-lost block uses
       // for "conflicts with something that just happened".
-      const statusCode = (result.code === 'LINK_SENT_RECENTLY_RACE' || isOnSiteHandoffConflict(result.code))
-        ? 409
-        : (result.httpStatus || 422);
+      const statusCode = result.code === 'LINK_SENT_RECENTLY_RACE' ? 409 : (result.httpStatus || 422);
       return res.status(statusCode).json({
         ...result,
         error: result.reason || result.code || 'SMS send blocked/failed',
@@ -1789,7 +1742,7 @@ async function sendSmsHandler(req, res, next) {
     // where nothing actually left. Fail-soft — bookkeeping never breaks a send.
     try {
       const { isRealProviderSend } = require('../services/sms-auto-send');
-      if (!onSiteTarget && isRealProviderSend(result)) {
+      if (isRealProviderSend(result)) {
         const { stampFirstResponseByContact } = require('../services/lead-estimate-link');
         await stampFirstResponseByContact({
           phone: to,
@@ -2250,7 +2203,7 @@ async function callHandler(req, res, next) {
   let attemptedFrom = req.body?.fromNumber || null;
   let attemptedTo = req.body?.to || null;
   try {
-    const { to, fromNumber, customerId, customerIdHint, source: rawSource, relatedCallId, relatedCommitmentId, onSiteVisitId } = req.body;
+    const { to, fromNumber, customerId, customerIdHint, source: rawSource, relatedCallId, relatedCommitmentId } = req.body;
     if (relatedCommitmentId && !UUID_RE.test(String(relatedCommitmentId))) {
       return res.status(400).json({ error: 'Invalid callback id' });
     }
@@ -2288,22 +2241,12 @@ async function callHandler(req, res, next) {
     // A commitment callback carries BOTH links: relatedCallId is set from the
     // promise row (authoritative, never the body) once it is locked below, so
     // the spam settlement and its correction always find the parent voicemail.
-    const onSiteCallTarget = await resolveAdminOnSiteTarget({ req, onSiteVisitId, to });
-    if (onSiteCallTarget?.error) {
-      return res.status(onSiteCallTarget.status).json({ error: onSiteCallTarget.error, ...(onSiteCallTarget.code ? { code: onSiteCallTarget.code } : {}) });
-    }
-    if (onSiteCallTarget && customerId) {
-      return res.status(400).json({ error: 'Cannot specify customerId for a standalone on-site contact call' });
-    }
-    const baseMetadata = relatedCommitmentId ? { relatedCommitmentId, ...placedBy } : relatedCallId ? { relatedCallId, ...placedBy } : null;
-    const metadata = onSiteCallTarget
-      ? { ...(baseMetadata || {}), onSiteVisitId: onSiteCallTarget.visit.id, onsiteContact: true }
-      : baseMetadata;
+    const metadata = relatedCommitmentId ? { relatedCommitmentId, ...placedBy } : relatedCallId ? { relatedCallId, ...placedBy } : null;
     const cardPolicy = !!metadata && source === 'admin-callback' && require('../services/callback-cards').enabled();
     if (cardPolicy) metadata.callback_policy = 'card';
     // The dial target is persisted canonical so the live-call interlock can
     // match it exactly.
-    const dialTo = onSiteCallTarget ? onSiteCallTarget.phone : (normalizePhone(to) || to);
+    const dialTo = normalizePhone(to) || to;
 
     const adminPhone = process.env.ADAM_PHONE || '+19415993489';
     const toLast10 = normalizePhoneLast10(to);
@@ -2341,7 +2284,7 @@ async function callHandler(req, res, next) {
       if (!normalizedTo || !(await matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relatedCommitmentId))) {
         return res.status(400).json({ error: 'to must match the selected customer phone' });
       }
-    } else if (!relatedCommitmentId && !onSiteCallTarget) {
+    } else if (!relatedCommitmentId) {
       // The Call Log callback action omits customerId when it dials one of
       // the linked customer's OTHER numbers (service contact, secondary):
       // that customer is the source call's, so the attempt is linked to
@@ -2360,11 +2303,9 @@ async function callHandler(req, res, next) {
         return null;
       });
     }
-    const leadName = onSiteCallTarget
-      ? onSiteCallTarget.name
-      : customer
-        ? `${customer.first_name || ''} ${customer.last_name || ''}`.trim()
-        : '';
+    const leadName = customer
+      ? `${customer.first_name || ''} ${customer.last_name || ''}`.trim()
+      : '';
     const from = require('../services/home-line').homeLineCallerId(customer);
     attemptedFrom = from;
 

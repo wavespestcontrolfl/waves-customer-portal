@@ -10,7 +10,6 @@ jest.mock('../services/logger', () => ({
 
 const db = require('../models/db');
 const onsite = require('../services/onsite-contact');
-const consent = require('../services/messaging/validators/consent');
 const migration = require('../models/migrations/20261215153000_visit_onsite_contacts');
 
 const VISIT_ID = '11111111-1111-4111-8111-111111111111';
@@ -245,32 +244,42 @@ describe('onsite-contact service', () => {
     });
   });
 
-  describe('consent.loadContactState standaloneContact isolation', () => {
-    test('skips customers phone fallback when standaloneContact=true so shared phone never loads another customer prefs', async () => {
-      const conn = makeFakeConn({
-        customers: [{ id: OTHER_CUSTOMER_ID, first_name: 'Chris', last_name: 'Realtor', phone: CANARY_E164 }],
-        notification_prefs: [{ customer_id: OTHER_CUSTOMER_ID, sms_enabled: false }],
-      });
-      const state = await consent.loadContactState(
-        { to: CANARY_E164, audience: 'lead', purpose: 'conversational', standaloneContact: true },
-        conn,
+  describe('DB error redaction (zero PII in propagated errors)', () => {
+    test('strips bound contact name and phone from thrown DB errors while preserving pg error code', async () => {
+      const piiErr = Object.assign(
+        new Error(`insert into "visit_onsite_contacts" values ('${VISIT_ID}', 'Chris Carter', '${CANARY_E164}') - deadlock detected`),
+        { code: '40P01' },
       );
-      expect(state.customer).toBeNull();
-      expect(state.prefs).toBeNull();
-      expect(conn._calls.some((c) => c.table === 'customers')).toBe(false);
-    });
+      const failingTrx = jest.fn(() => ({
+        insert: () => ({ onConflict: () => ({ merge: () => Promise.reject(piiErr) }) }),
+      }));
+      failingTrx.fn = { now: () => 'NOW()' };
+      const parsed = onsite.parseOnSiteContactInput({ name: 'Chris Carter', phone: CANARY_E164, role: 'listing_agent' });
+      let caught = null;
+      try {
+        await onsite.saveOnSiteContactInTx(failingTrx, { scheduledServiceId: VISIT_ID, parsed });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeTruthy();
+      expect(caught.code).toBe('40P01');
+      expect(caught.message).toContain('code=40P01');
+      expect(caught.message).not.toContain('Chris Carter');
+      expect(caught.message).not.toContain(CANARY_KEY);
+      expect(caught.message).not.toContain('8391');
 
-    test('still queries customers phone fallback when standaloneContact is not set', async () => {
-      const conn = makeFakeConn({
-        customers: [{ id: OTHER_CUSTOMER_ID, first_name: 'Chris', last_name: 'Realtor', phone: CANARY_E164 }],
-        notification_prefs: [{ customer_id: OTHER_CUSTOMER_ID, sms_enabled: false }],
-      });
-      const state = await consent.loadContactState(
-        { to: CANARY_E164, audience: 'lead', purpose: 'conversational' },
-        conn,
-      );
-      expect(state.customer?.id).toBe(OTHER_CUSTOMER_ID);
-      expect(state.prefs?.sms_enabled).toBe(false);
+      const failingStrict = jest.fn(() => ({
+        where: () => ({ whereRaw: () => ({ select: () => Promise.reject(piiErr) }) }),
+      }));
+      let strictErr = null;
+      try {
+        await onsite.isOnSiteSmsBlocked({ phoneE164: CANARY_E164, customerId: CUSTOMER_ID, conn: failingStrict, strict: true });
+      } catch (err) {
+        strictErr = err;
+      }
+      expect(strictErr?.code).toBe('40P01');
+      expect(strictErr?.message).not.toContain(CANARY_KEY);
+      expect(strictErr?.message).not.toContain('Chris Carter');
     });
   });
 

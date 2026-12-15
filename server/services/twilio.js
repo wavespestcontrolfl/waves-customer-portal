@@ -1795,14 +1795,7 @@ const fallbackProvenanceStamp = (opts) => ({
           media: options.media || explicitMedia,
           messageType: options.messageType || "manual",
           deliveryStatus: "sent",
-          ...(options.standaloneContact || options.onsiteContact ? { standaloneContact: true } : {}),
-          ...((sentToKnownOwnerPhone || options.standaloneContact || options.onsiteContact) ? {
-            metadata: {
-              ...(sentToKnownOwnerPhone ? { to_owner_phone_at_send: true } : {}),
-              ...(options.standaloneContact || options.onsiteContact ? { standalone_contact: true } : {}),
-              ...(options.onsiteContact ? { onsite_contact: true } : {}),
-            },
-          } : {}),
+          ...(sentToKnownOwnerPhone ? { metadata: { to_owner_phone_at_send: true } } : {}),
         })
         .then((recorded) => {
           if (!recorded?.message) return null;

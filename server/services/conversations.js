@@ -137,23 +137,6 @@ async function transferUnknownThreadInboxTriage(conn, unknownThread, targetThrea
   return peerKey;
 }
 
-const STANDALONE_MSG_SQL = "(COALESCE(metadata->>'standalone_contact', 'false') = 'true' OR COALESCE(metadata->>'onsite_contact', 'false') = 'true')";
-
-async function splitStandalonePromotion(conn, { customerId, channel, ourEndpointId, unknownThread, targetThread }) {
-  const nonStandalone = await conn('messages')
-    .where({ conversation_id: unknownThread.id }).whereRaw(`NOT ${STANDALONE_MSG_SQL}`).first('id');
-  if (!nonStandalone?.id) return targetThread;
-  const dst = targetThread || (await conn('conversations').insert({
-    customer_id: customerId, channel, our_endpoint_id: ourEndpointId || null, unknown_contact: false,
-  }).returning('*'))[0];
-  await conn('messages')
-    .where({ conversation_id: unknownThread.id }).whereRaw(`NOT ${STANDALONE_MSG_SQL}`)
-    .update({ conversation_id: dst.id, updated_at: new Date() });
-  await refreshConversationStats(conn, unknownThread.id);
-  await refreshConversationStats(conn, dst.id);
-  return dst;
-}
-
 async function promoteUnknownPhoneThreadWith(conn, {
   customerId,
   channel,
@@ -165,13 +148,6 @@ async function promoteUnknownPhoneThreadWith(conn, {
 
   const unknownThread = await findUnknownPhoneThreadWith(conn, { channel, ourEndpointId, contactPhone });
   if (!unknownThread) return targetThread;
-
-  const standaloneRow = parseConversationMetadata(unknownThread.metadata).standalone_contact === true
-    ? { id: unknownThread.id }
-    : await conn('messages').where({ conversation_id: unknownThread.id }).whereRaw(STANDALONE_MSG_SQL).first('id');
-  if (standaloneRow?.id) {
-    return splitStandalonePromotion(conn, { customerId, channel, ourEndpointId, unknownThread, targetThread });
-  }
 
   if (targetThread) {
     await conn('messages')
@@ -241,7 +217,6 @@ async function findOrCreateThreadWith(conn, {
   // other account on that phone) into this customer. Only the current
   // message joins the customer's thread; the unknown thread stays as it is.
   preserveUnknownThread = false,
-  standaloneContact = false,
 }) {
   if (!channel) throw new Error('findOrCreateThread: channel is required');
 
@@ -292,22 +267,13 @@ async function findOrCreateThreadWith(conn, {
       .where({ contact_phone: contactPhone, channel, our_endpoint_id: ourEndpointId || null })
       .whereNull('customer_id')
       .first();
-    if (existing) {
-      if (standaloneContact && parseConversationMetadata(existing.metadata).standalone_contact !== true) {
-        await conn('conversations').where({ id: existing.id }).update({
-          metadata: conn.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{standalone_contact}', 'true'::jsonb, true)"),
-          updated_at: new Date(),
-        });
-      }
-      return existing;
-    }
+    if (existing) return existing;
     const [row] = await conn('conversations').insert({
       channel,
       our_endpoint_id: ourEndpointId || null,
       contact_phone: contactPhone,
       contact_label: contactLabel || null,
       unknown_contact: true,
-      ...(standaloneContact ? { metadata: JSON.stringify({ standalone_contact: true }) } : {}),
     }).returning('*');
     return row;
   }
@@ -671,7 +637,6 @@ async function recordTouchpoint(opts) {
       contactExternalId: opts.contactExternalId,
       contactLabel: opts.contactLabel,
       preserveUnknownThread: opts.preserveUnknownThread === true,
-      standaloneContact: opts.standaloneContact === true,
     });
     const message = await appendMessage({
       ...opts,

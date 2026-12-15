@@ -1,10 +1,4 @@
-/**
- * Single-visit on-site contact authority (owner 2026-12-15, "build onsite").
- *
- * Owns validation, storage (`visit_onsite_contacts`), allowlisted read projection
- * (only `admin` sees phone + opt-out state; technicians and all other roles see name + role
- * only), unified SMS opt-out/suppression checks, and visit-target resolution.
- */
+/** Single-visit on-site contact authority (owner 2026-12-15, "build onsite"). */
 const db = require('../models/db');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { toE164, isValidNanpNumber, isLikelyE164 } = require('../utils/phone');
@@ -36,43 +30,30 @@ function validateOnSiteName(name) {
 }
 
 function validateOnSitePhone(rawPhone, customerPhone) {
-  if (!rawPhone || !isValidNanpNumber(rawPhone)) {
-    return { err: validationError('Enter a valid 10-digit phone number for the on-site contact.') };
-  }
+  if (!rawPhone || !isValidNanpNumber(rawPhone)) return { err: validationError('Enter a valid 10-digit phone number for the on-site contact.') };
   const phoneE164 = toE164(rawPhone);
   const phoneKey = phoneKeyOf(phoneE164);
-  if (!phoneE164 || !isLikelyE164(phoneE164) || !phoneKey) {
-    return { err: validationError('Enter a valid 10-digit phone number for the on-site contact.') };
-  }
-  if (TWILIO_NUMBERS.isInternalNumber(phoneE164)) {
-    return { err: validationError('On-site contact phone cannot be a Waves number.') };
-  }
+  if (!phoneE164 || !isLikelyE164(phoneE164) || !phoneKey) return { err: validationError('Enter a valid 10-digit phone number for the on-site contact.') };
+  if (TWILIO_NUMBERS.isInternalNumber(phoneE164)) return { err: validationError('On-site contact phone cannot be a Waves number.') };
   const customerKey = phoneKeyOf(customerPhone);
-  if (customerKey && phoneKey === customerKey) {
-    return { err: validationError("That is already the customer's main phone number.") };
-  }
+  if (customerKey && phoneKey === customerKey) return { err: validationError("That is already the customer's main phone number.") };
   return { phoneE164, phoneKey };
 }
 
 function validateOnSiteRole(rawRole) {
   if (!rawRole) return { role: null };
-  if (!Object.prototype.hasOwnProperty.call(ONSITE_CONTACT_ROLES, rawRole)) {
-    return { err: validationError('Choose a valid on-site contact role.') };
-  }
+  if (!Object.prototype.hasOwnProperty.call(ONSITE_CONTACT_ROLES, rawRole)) return { err: validationError('Choose a valid on-site contact role.') };
   return { role: rawRole };
 }
 
 function parseOnSiteContactInput(raw, { customerPhone = null } = {}) {
   if (raw === undefined) return { action: 'omit' };
   if (raw === null) return { action: 'clear' };
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
-    return validationError('On-site contact must be an object or null.');
-  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) return validationError('On-site contact must be an object or null.');
   const name = trimText(raw.name);
   const rawPhone = trimText(raw.phone);
   const rawRole = trimText(raw.role).toLowerCase();
   if (!name && !rawPhone && !rawRole) return { action: 'clear' };
-
   const nameErr = validateOnSiteName(name);
   if (nameErr) return nameErr;
   const phoneRes = validateOnSitePhone(rawPhone, customerPhone);
@@ -82,46 +63,53 @@ function parseOnSiteContactInput(raw, { customerPhone = null } = {}) {
   return { action: 'set', contact: { name, phone_e164: phoneRes.phoneE164, phone_key: phoneRes.phoneKey, role: roleRes.role } };
 }
 
+function sanitizeDbError(err, op) {
+  const out = new Error(`[onsite-contact] ${op} failed (code=${err?.code || 'unknown'})`);
+  if (err?.code) out.code = err.code;
+  return out;
+}
+
 async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedBy = null }) {
   if (!scheduledServiceId || !parsed || parsed.action === 'omit') return { changed: false, action: 'omit' };
-  if (parsed.action === 'clear') {
-    const deleted = await trx(TABLE).where({ scheduled_service_id: scheduledServiceId }).del();
-    return { changed: deleted > 0, action: 'clear' };
-  }
-  const c = parsed.contact;
-  const now = trx.fn.now();
-  await trx(TABLE)
-    .insert({
-      scheduled_service_id: scheduledServiceId,
-      name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key, role: c.role,
-      updated_by: updatedBy || null, created_at: now, updated_at: now,
-    })
-    .onConflict('scheduled_service_id')
-    .merge({
-      name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key, role: c.role,
-      updated_by: updatedBy || null, updated_at: now,
-    });
-  return { changed: true, action: 'set' };
+  try {
+    if (parsed.action === 'clear') {
+      const deleted = await trx(TABLE).where({ scheduled_service_id: scheduledServiceId }).del();
+      return { changed: deleted > 0, action: 'clear' };
+    }
+    const c = parsed.contact;
+    const now = trx.fn.now();
+    await trx(TABLE)
+      .insert({
+        scheduled_service_id: scheduledServiceId, name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key,
+        role: c.role, updated_by: updatedBy || null, created_at: now, updated_at: now,
+      })
+      .onConflict('scheduled_service_id')
+      .merge({
+        name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key, role: c.role,
+        updated_by: updatedBy || null, updated_at: now,
+      });
+    return { changed: true, action: 'set' };
+  } catch (err) { throw sanitizeDbError(err, 'save'); }
 }
 
 async function copyOnSiteContactForReplacement(trx, { fromVisitId, toVisitId, updatedBy = null }) {
   if (!fromVisitId || !toVisitId || String(fromVisitId) === String(toVisitId)) return false;
-  const row = await trx(TABLE).where({ scheduled_service_id: fromVisitId }).first();
-  if (!row) return false;
-  const now = trx.fn.now();
-  await trx(TABLE)
-    .insert({
-      scheduled_service_id: toVisitId,
-      name: row.name, phone_e164: row.phone_e164, phone_key: row.phone_key, role: row.role,
-      updated_by: updatedBy || row.updated_by || null, created_at: now, updated_at: now,
-    })
-    .onConflict('scheduled_service_id')
-    .ignore();
-  return true;
+  try {
+    const row = await trx(TABLE).where({ scheduled_service_id: fromVisitId }).first();
+    if (!row) return false;
+    const now = trx.fn.now();
+    await trx(TABLE)
+      .insert({
+        scheduled_service_id: toVisitId, name: row.name, phone_e164: row.phone_e164, phone_key: row.phone_key,
+        role: row.role, updated_by: updatedBy || row.updated_by || null, created_at: now, updated_at: now,
+      })
+      .onConflict('scheduled_service_id').ignore();
+    return true;
+  } catch (err) { throw sanitizeDbError(err, 'copy'); }
 }
 
-function rethrowIfUnexpectedBlockErr(err, strict) {
-  if (strict || !isMissingTableError(err)) throw err;
+function rethrowIfUnexpectedBlockErr(err, strict, op) {
+  if (strict || !isMissingTableError(err)) throw sanitizeDbError(err, op);
 }
 
 async function queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, strict) {
@@ -132,7 +120,7 @@ async function queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, 
       .whereIn('customer_id', customerIds).whereIn('phone_key', phoneKeys).where({ status: 'declined' })
       .select('customer_id', 'phone_key');
     for (const r of optins) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
-  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict); }
+  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'optin_lookup'); }
   try {
     const prefs = await conn('service_contact_notification_prefs')
       .whereIn('customer_id', customerIds).whereIn('phone_key', phoneKeys)
@@ -140,7 +128,7 @@ async function queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, 
     for (const r of prefs) {
       if (!contactAllows(r, null, 'sms')) customerBlocked.add(`${r.customer_id}:${r.phone_key}`);
     }
-  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict); }
+  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'contact_prefs_lookup'); }
   const seenPairs = new Set();
   for (const e of entries) {
     if (!e.customer_id || !e.phone_key) continue;
@@ -152,7 +140,7 @@ async function queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, 
         .whereRaw(stoppedSql('?', '?'), [e.phone_key, e.customer_id, e.customer_id, e.customer_id, e.phone_key])
         .first('id');
       if (hit) customerBlocked.add(pairKey);
-    } catch (err) { rethrowIfUnexpectedBlockErr(err, strict); }
+    } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'reminder_stop_lookup'); }
   }
   return customerBlocked;
 }
@@ -165,7 +153,7 @@ async function queryBlockedKeys(conn, entries, phoneKeys, customerIds, { strict 
       .whereRaw(`right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) IN (${phoneKeys.map(() => '?').join(', ')})`, phoneKeys)
       .select('phone');
     for (const r of suppRows) { const k = phoneKeyOf(r.phone); if (k) suppressedKeys.add(k); }
-  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict); }
+  } catch (err) { rethrowIfUnexpectedBlockErr(err, strict, 'suppression_lookup'); }
   const customerBlocked = await queryCustomerScopedBlocks(conn, entries, phoneKeys, customerIds, strict);
   return { suppressedKeys, customerBlocked };
 }
@@ -217,7 +205,7 @@ async function loadOnSiteContactsByVisitIds(conn, visits, { includePhone = false
     rows = await conn(TABLE).whereIn('scheduled_service_id', ids).select('scheduled_service_id', 'name', 'phone_e164', 'phone_key', 'role');
   } catch (err) {
     if (isMissingTableError(err)) return byId;
-    throw err;
+    throw sanitizeDbError(err, 'load_by_visits');
   }
   if (!rows.length) return byId;
   const customerByVisit = new Map(list.map((v) => [String(v.id), v.customer_id || v.customerId || null]));
@@ -236,9 +224,12 @@ async function loadOnSiteContactsByVisitIds(conn, visits, { includePhone = false
 }
 
 async function resolveOnSiteVisitTarget(conn, visit, { lockRow = false } = {}) {
-  const query = conn(TABLE).where({ scheduled_service_id: visit.id });
-  if (lockRow && typeof query.forUpdate === 'function') query.forUpdate();
-  const onsite = await query.first();
+  let onsite;
+  try {
+    const query = conn(TABLE).where({ scheduled_service_id: visit.id });
+    if (lockRow && typeof query.forUpdate === 'function') query.forUpdate();
+    onsite = await query.first();
+  } catch (err) { throw sanitizeDbError(err, 'resolve_onsite'); }
   if (!onsite) return { error: 'No on-site contact on this visit', status: 404, code: 'ONSITE_CONTACT_NOT_FOUND' };
   const phone = toE164(onsite.phone_e164);
   if (!phone || !isLikelyE164(phone)) return { error: 'On-site contact phone is invalid', status: 409, code: 'INVALID_ONSITE_PHONE' };
@@ -253,9 +244,10 @@ async function resolveOnSiteVisitTarget(conn, visit, { lockRow = false } = {}) {
 }
 
 async function resolveCustomerVisitTarget(conn, visit) {
-  const customer = visit.customer_id
-    ? await conn('customers').where({ id: visit.customer_id }).whereNull('deleted_at').first()
-    : null;
+  let customer = null;
+  try {
+    customer = visit.customer_id ? await conn('customers').where({ id: visit.customer_id }).whereNull('deleted_at').first() : null;
+  } catch (err) { throw sanitizeDbError(err, 'resolve_customer'); }
   if (!customer) return { error: 'Customer not found', status: 404, code: 'CUSTOMER_NOT_FOUND' };
   const phone = toE164(customer.phone);
   if (!phone || !isLikelyE164(phone)) return { error: 'This customer has no phone on file', status: 409, code: 'NO_CUSTOMER_PHONE' };
@@ -270,12 +262,11 @@ async function resolveCustomerVisitTarget(conn, visit) {
 }
 
 async function resolveVisitContact(conn, { scheduledServiceId, target = 'customer', lockRow = false }) {
-  if (!UUID_RE.test(String(scheduledServiceId || ''))) {
-    return { error: 'Invalid visit id', status: 400, code: 'INVALID_VISIT_ID' };
-  }
-  const visit = await conn('scheduled_services')
-    .where({ id: scheduledServiceId })
-    .first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
+  if (!UUID_RE.test(String(scheduledServiceId || ''))) return { error: 'Invalid visit id', status: 400, code: 'INVALID_VISIT_ID' };
+  let visit;
+  try {
+    visit = await conn('scheduled_services').where({ id: scheduledServiceId }).first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
+  } catch (err) { throw sanitizeDbError(err, 'resolve_visit'); }
   if (!visit) return { error: 'Visit not found', status: 404, code: 'VISIT_NOT_FOUND' };
   return target === 'onsite' ? resolveOnSiteVisitTarget(conn, visit, { lockRow }) : resolveCustomerVisitTarget(conn, visit);
 }

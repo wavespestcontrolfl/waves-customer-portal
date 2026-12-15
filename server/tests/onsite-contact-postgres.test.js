@@ -42,7 +42,6 @@ jest.mock('../middleware/admin-auth', () => ({
 
 const db = require('../models/db');
 const onsite = require('../services/onsite-contact');
-const conversations = require('../services/conversations');
 const { etDateString } = require('../utils/datetime-et');
 
 const runDigits = String(Math.floor(10000 + Math.random() * 89999));
@@ -59,11 +58,9 @@ describePg('visit_onsite_contacts on real PostgreSQL', () => {
   let baseUrl;
   let customerId;
   let mergedLoserCustomerId = null;
-  let sharedPhoneCustomerId = null;
   let suppressionInserted = false;
   let techId;
   const createdVisitIds = [];
-  const createdConversationIds = [];
 
   async function reqJson(method, path, body = undefined) {
     const res = await fetch(`${baseUrl}${path}`, {
@@ -87,9 +84,7 @@ describePg('visit_onsite_contacts on real PostgreSQL', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     createdVisitIds.length = 0;
-    createdConversationIds.length = 0;
     mergedLoserCustomerId = null;
-    sharedPhoneCustomerId = null;
     suppressionInserted = false;
 
     const [tech] = await db('technicians').insert({
@@ -125,13 +120,6 @@ describePg('visit_onsite_contacts on real PostgreSQL', () => {
     await db('service_contact_notification_prefs').where({ customer_id: customerId }).del().catch(() => {});
     await db('recipient_optin').where({ customer_id: customerId }).del().catch(() => {});
     await db('customer_reminder_contacts').where({ customer_id: customerId }).del().catch(() => {});
-    if (createdConversationIds.length) {
-      await db('conversations').whereIn('id', createdConversationIds).del().catch(() => {});
-    }
-    if (sharedPhoneCustomerId) {
-      await db('conversations').where({ customer_id: sharedPhoneCustomerId }).del().catch(() => {});
-      await db('customers').where({ id: sharedPhoneCustomerId }).del().catch(() => {});
-    }
     if (mergedLoserCustomerId) {
       await db('customer_merge_journal').where({ loser_customer_id: mergedLoserCustomerId }).del().catch(() => {});
       await db('customer_reminder_contacts').where({ customer_id: mergedLoserCustomerId }).del().catch(() => {});
@@ -395,61 +383,5 @@ describePg('visit_onsite_contacts on real PostgreSQL', () => {
     expect(editCompleted).toBe(true);
     const after = await onsite.resolveVisitContact(db, { scheduledServiceId: visit.id, target: 'onsite' });
     expect(after.phone).toBe(`+1941${runDigits}88`);
-  });
-
-  test('standalone on-site SMS stays excluded from automatic conversation promotion into another customer', async () => {
-    const endpoint = '+19412975749';
-    const [otherCustomer] = await db('customers').insert({
-      first_name: 'Chris',
-      last_name: `Realtor${runDigits}`,
-      phone: CANARY_E164,
-      email: `realtor-${runDigits}-${crypto.randomUUID().slice(0, 6)}@test.invalid`,
-      active: true,
-    }).returning('id');
-    sharedPhoneCustomerId = otherCustomer.id;
-
-    // 1. Standalone on-site SMS creates/marks an unknown-phone thread as standalone
-    const standaloneRec = await conversations.recordTouchpoint({
-      customerId: null,
-      channel: 'sms',
-      ourEndpointId: endpoint,
-      contactPhone: CANARY_E164,
-      direction: 'outbound',
-      body: 'On-site gate code for buyer appointment',
-      authorType: 'admin',
-      standaloneContact: true,
-      metadata: { standalone_contact: true, onsite_contact: true },
-    });
-    expect(standaloneRec?.thread?.customer_id).toBeNull();
-    createdConversationIds.push(standaloneRec.thread.id);
-
-    // 2. Also add a normal non-standalone unknown-phone message to verify mixed-thread split
-    const normalRec = await conversations.recordTouchpoint({
-      customerId: null,
-      channel: 'sms',
-      ourEndpointId: endpoint,
-      contactPhone: CANARY_E164,
-      direction: 'inbound',
-      body: 'Hi, question about my own lawn plan',
-      authorType: 'customer',
-    });
-    expect(normalRec?.thread?.id).toBe(standaloneRec.thread.id);
-
-    // 3. Later customer-linked thread lookup MUST NOT promote the standalone on-site message
-    const customerThread = await conversations.findOrCreateThread({
-      customerId: sharedPhoneCustomerId,
-      channel: 'sms',
-      ourEndpointId: endpoint,
-      contactPhone: CANARY_E164,
-    });
-    createdConversationIds.push(customerThread.id);
-    expect(customerThread.customer_id).toBe(sharedPhoneCustomerId);
-    expect(customerThread.id).not.toBe(standaloneRec.thread.id);
-
-    const customerMsgs = await db('messages').where({ conversation_id: customerThread.id }).select('body', 'metadata');
-    expect(customerMsgs.map((m) => m.body)).toEqual(['Hi, question about my own lawn plan']);
-
-    const standaloneMsgs = await db('messages').where({ conversation_id: standaloneRec.thread.id }).select('body');
-    expect(standaloneMsgs.map((m) => m.body)).toEqual(['On-site gate code for buyer appointment']);
   });
 });
