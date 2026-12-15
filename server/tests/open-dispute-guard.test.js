@@ -41,7 +41,7 @@ describe('open-dispute-guard (AI kill-switch)', () => {
     expect(mockDb._calls.some((c) => c.table === 'annual_prepay_terms' && c.m === 'where' && c.a[0]?.status === 'payment_pending')).toBe(true);
     expect(mockDb._calls.some((c) => c.table === 'annual_prepay_terms' && c.m === 'whereRaw' && String(c.a[0]).includes('dispute_final'))).toBe(true);
     expect(mockDb._calls.some((c) => c.table === 'payments' && c.m === 'whereRaw' && String(c.a[0]).includes("waves_customer_id"))).toBe(true);
-    expect(mockDb._calls.some((c) => c.table === 'stripe_orphan_charges' && c.m === 'whereRaw' && String(c.a[0]).includes('SPLIT_PART'))).toBe(true);
+    expect(mockDb._calls.some((c) => c.table === 'stripe_orphan_charges' && c.m === 'whereRaw' && String(c.a[0]).includes('SPLIT_PART') && String(c.a[0]).includes('invoices'))).toBe(true);
   });
 
   test('raw handoff query checks collections_flags.flag, pre-settlement combined disputes, active prepay status, and fails closed on non-boolean results', async () => {
@@ -55,6 +55,7 @@ describe('open-dispute-guard (AI kill-switch)', () => {
     expect(seenSql).toContain("apt.status = 'payment_pending'");
     expect(seenSql).toContain("waves_customer_id");
     expect(seenSql).toContain('SPLIT_PART');
+    expect(seenSql).toContain('i.stripe_payment_intent_id = SPLIT_PART');
 
     const rawFalse = { raw: jest.fn(async () => ({ rows: [{ open_dispute: false }] })) };
     expect(await hasOpenCustomerDispute('cust-raw', rawFalse)).toEqual({ open: false, reasons: [] });
