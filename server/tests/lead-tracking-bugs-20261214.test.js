@@ -305,7 +305,7 @@ describe('Fix 3: quote_wizard new_lead bells classify and close on real handoff/
   const T0 = new Date('2026-12-07T12:20:55Z');
   const AFTER = new Date('2026-12-07T13:00:00Z');
 
-  test('classifies createdLead:true quote_wizard new_lead bells while leaving duplicates and follow-up drafts untouched', () => {
+  test('classifies createdLead:true and duplicate quote_wizard new_lead bells while leaving follow-up drafts untouched', () => {
     const wizardBell = {
       category: 'new_lead',
       link: `/admin/leads?lead=${LEAD_ID}`,
@@ -325,7 +325,7 @@ describe('Fix 3: quote_wizard new_lead bells classify and close on real handoff/
       metadata: { leadId: LEAD_ID, estimateId: DUP_ID },
     };
     expect(classify(wizardBell)?.key).toBe('quote_wizard_new_lead');
-    expect(classify(duplicateBell)).toBeNull();
+    expect(classify(duplicateBell)?.key).toBe('duplicate_quote_wizard_lead');
     expect(classify(followUpBell)).toBeNull();
   });
 
