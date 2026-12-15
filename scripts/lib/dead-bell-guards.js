@@ -342,8 +342,8 @@ function isNeedsYouOwnerAlert(specArg, metaInfo, scopes) {
   if (!specNode) return Boolean(specArg);
   const sevProp = getObjPropValue(specNode, 'severity');
   const sevs = sevProp.found ? resolveStrings(sevProp.value, scopes) : null;
-  if (!sevs && (sevProp.hasSpread || sevProp.hasComputed || sevProp.overwritten)) return true;
-  if (!sevs || !sevs.includes('needs-you')) return false;
+  const mayBeNeedsYou = sevs ? sevs.includes('needs-you') : (sevProp.found || sevProp.hasSpread || sevProp.hasComputed || sevProp.overwritten);
+  if (!mayBeNeedsYou) return false;
   const whos = resolveStrings(getObjPropValue(specNode, 'who').value, scopes);
   return !(whos && whos.every((w) => w === 'claude'));
 }
@@ -351,11 +351,12 @@ function canRingByDefault(cats, specArg, metaInfo, scopes, catalog) {
   if (metaInfo.bell === true) return true;
   const specNode = resolveObjExpr(specArg, scopes);
   if (readBoolProp(specNode, 'contact') === true || readBoolProp(specNode, 'promise') === true) return true;
-  if (metaInfo.triggerKeys.some((k) => catalog.gatedTriggerAllowlist.has(k) || catalog.triggerAllowlist.has(k))) return true;
-  // Mirror notification-bell-policy.js precedence: trigger denylist beats bellDefault and category allowlists.
-  if (metaInfo.triggerKeys.some((k) => catalog.triggerDenylist.has(k))) return false;
-  if (metaInfo.bellDefault) return true;
-  return Boolean(cats && cats.every((c) => catalog.defaultRingingCategories.has(c)));
+  const fallbackRings = metaInfo.bellDefault || Boolean(cats && cats.every((c) => catalog.defaultRingingCategories.has(c)));
+  if (!metaInfo.triggerKeys.length) return fallbackRings;
+  return metaInfo.triggerKeys.every((k) => {
+    if (catalog.gatedTriggerAllowlist.has(k) || catalog.triggerAllowlist.has(k)) return true;
+    return !catalog.triggerDenylist.has(k) && fallbackRings;
+  });
 }
 function checkAdminCall(fnKind, args, scopes, catalog, emit) {
   const cats = firstArgStrings(args, scopes);
