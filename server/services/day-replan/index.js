@@ -86,6 +86,9 @@ const {
   canShareHour,
   packingPolicyForTech,
 } = require('../scheduling/shared-arrival-windows');
+const {
+  loadDayBlocks, blocksForTechDate, toSimBlock, hasBlockCoords, stripLocatedBlockCoords,
+} = require('../scheduling/day-blocks');
 
 const DEFAULT_DAYS_AHEAD = 14;
 const MAX_DAYS_AHEAD = 30;
@@ -487,13 +490,17 @@ function blockedHoursFor(rows, techId, techBlind) {
 // keepInvalid: every block, also one with no valid span, as dispatch reads them (arrival-route.js), so a caller can
 // leave the day unmeasured where dispatch's simulation refuses it (the route check). Unset: unchanged.
 async function loadBlocks(conn, dateStr, techId, { keepInvalid = false } = {}) {
-  const rows = await conn('tech_schedule_blocks')
-    .where({ date: dateStr }).whereNot('block_type', 'available')
-    .where((q) => q.where('technician_id', techId).orWhereNull('technician_id'))
-    .select('id', 'start_time', 'end_time');
-  const blocks = rows.map((r) => ({ startMin: hhmmToMin(r.start_time), endMin: hhmmToMin(r.end_time) }));
-  return keepInvalid ? blocks
-    : blocks.filter((b) => Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin);
+  const raw = await loadDayBlocks(conn, {
+    date: dateStr,
+    technicianId: techId,
+    includeScheduleBlocks: true,
+    includeReminders: Boolean(techId),
+    keepInvalid,
+  });
+  if (keepInvalid && raw.some((b) => !Number.isFinite(b.startMin) || !Number.isFinite(b.endMin) || b.endMin <= b.startMin)) {
+    return raw.map((b) => ({ startMin: b.startMin, endMin: b.endMin }));
+  }
+  return blocksForTechDate(raw, techId, dateStr).map(toSimBlock);
 }
 
 /** True when one block covers the whole working day (open to close). */
@@ -748,16 +755,37 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   await attachPrefs(conn, entries);
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
   let effectiveEntries = entries;
-  let planned = planEntries(env, { rows, entries: effectiveEntries, blocks, origin, techId, dayContext });
+  let effectiveBlocks = blocks;
+  let locatedBlockDowngraded = false;
+  let planned = planEntries(env, { rows, entries: effectiveEntries, blocks: effectiveBlocks, origin, techId, dayContext });
+  if (!planned.result.best && planned.result.reason !== 'search_budget_exceeded' && effectiveBlocks.some(hasBlockCoords)) {
+    // If a late-added or cross-town located reminder makes the whole day infeasible,
+    // downgrade located blocks to plain time blocks so the day still optimizes safely.
+    const downgraded = stripLocatedBlockCoords(effectiveBlocks);
+    const retry = planEntries(env, { rows, entries: effectiveEntries, blocks: downgraded, origin, techId, dayContext });
+    if (retry.result.best) {
+      effectiveBlocks = downgraded;
+      locatedBlockDowngraded = true;
+      planned = retry;
+    }
+  }
   if (!planned.result.best && planned.result.reason !== 'search_budget_exceeded' && entries.some((e) => e.prefSource === 'dry_time')) {
     const relaxedEntries = relaxDryTimeEntries(entries, dayContext);
-    const retry = planEntries(env, { rows, entries: relaxedEntries, blocks, origin, techId, dayContext });
+    const retry = planEntries(env, { rows, entries: relaxedEntries, blocks: effectiveBlocks, origin, techId, dayContext });
     if (retry.result.best) {
       effectiveEntries = relaxedEntries;
       planned = retry;
     }
   }
-  const plan = { entries: effectiveEntries, blocks, origin, dayContext, ...planned, hash: versionHash(dayContext.allRows) };
+  const plan = {
+    entries: effectiveEntries,
+    blocks,
+    ...(locatedBlockDowngraded ? { effectiveBlocks, locatedBlockDowngraded: true } : {}),
+    origin,
+    dayContext,
+    ...planned,
+    hash: versionHash(dayContext.allRows),
+  };
   // The day's own bounds ride with the plan when a shift or shared-window policy set them (boundsOf / apply.js).
   if (env !== runEnv) {
     Object.assign(plan, {
@@ -837,9 +865,11 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
     },
   });
   // The app's own simulator has the last word on the planner's best plan.
+  const locatedBlocks = (blocks || []).filter(hasBlockCoords);
   const check = appSimCheck({
     groups: rowGroups, baselineOrder: result.current.order, best: result.best, origin,
     departureMin: env.departureMin, marginMin: DEFAULT_OPTIONS.marginMin,
+    ...(locatedBlocks.length ? { locatedBlocks } : {}),
     ...(env.returnByMin != null ? { returnByMin: env.returnByMin } : {}),
   });
   let verdict = finalVerdict(result, check, DEFAULT_OPTIONS.minSavingMin, {

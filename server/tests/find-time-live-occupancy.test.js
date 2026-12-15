@@ -50,9 +50,18 @@ function serviceQuery(input) {
 
 function wire(rows) {
   db.raw = sql => sql;
-  db.mockImplementation(table => table === 'technicians'
-    ? { where() { return this; }, select: async () => [{ id: 'tech-1' }] }
-    : serviceQuery(rows));
+  db.mockImplementation((table) => {
+    if (table === 'technicians') return { where() { return this; }, select: async () => [{ id: 'tech-1' }] };
+    if (table === 'calendar_reminders') {
+      return {
+        where() { return this; },
+        whereIn() { return this; },
+        whereNotNull() { return this; },
+        select: async () => [],
+      };
+    }
+    return serviceQuery(rows);
+  });
 }
 
 const stop = overrides => ({
@@ -102,6 +111,10 @@ test('reports the days it searched: not a closed day, not a day every technician
       if (table === 'technicians') return { where() { return this; }, select: async () => [{ id: 'tech-1' }] };
       if (table === 'technician_absences') {
         const q = { whereBetween: () => q, whereNull: () => q, whereIn: () => q, select: async () => [{ technician_id: 'tech-1', absence_date: d3 }] };
+        return q;
+      }
+      if (table === 'calendar_reminders') {
+        const q = { where: () => q, whereIn: () => q, whereNotNull: () => q, select: async () => [] };
         return q;
       }
       return serviceQuery([]);

@@ -45,6 +45,7 @@ const {
 const {
   loadOutdoorHoldsForBooking, slotBlockedByOutdoorHold, outdoorHoldsAsScheduleBlocks,
 } = require('./rain-outdoor-hold');
+const { loadDayBlocks, blocksForTechDate, hasBlockCoords } = require('./day-blocks');
 
 // customerWindowAdmits (scheduling/customer-windows.js) is the ONE grid /
 // day-end admission rule for customer-facing callers — the
@@ -1346,18 +1347,14 @@ function withShift(dayParams, shift) {
 // `params`: { services, geo, excludeSet, wantsPackedEnds,
 //   wantsExpectedMinutesCredit, slotStepMinutes, durationMinutes, dayOpen, dayClose,
 //   everyStepStart, lastEndMin }.
-function parseBlockMinute(value) {
-  const m = String(value || '').match(/^(\d{1,2}):(\d{2})/);
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
-}
-
 async function loadPracticeScheduleBlocks({ dateFrom, dateTo, noCustomerReads = false }) {
-  if (!noCustomerReads || !capacityEnabled()) return [];
-  const rows = await db('tech_schedule_blocks')
-    .whereBetween('date', [dateFrom, dateTo])
-    .whereNot('block_type', 'available')
-    .select('id', 'date', 'technician_id', 'start_time', 'end_time');
-  return Array.isArray(rows) ? rows : [];
+  const dates = enumerateDates(dateFrom, dateTo, { includeWeekends: true });
+  if (!dates.length) return [];
+  return loadDayBlocks(db, {
+    dates,
+    includeScheduleBlocks: Boolean(noCustomerReads && capacityEnabled()),
+    includeReminders: true,
+  });
 }
 
 function coalesceOccupiedStops(stops) {
@@ -1368,7 +1365,14 @@ function coalesceOccupiedStops(stops) {
     if (!prev || stop.startMin > prev.endMin) {
       merged.push({ ...stop });
     } else if (stop.endMin > prev.endMin) {
-      merged[merged.length - 1] = { ...prev, endMin: stop.endMin, lat: stop.lat, lng: stop.lng };
+      merged[merged.length - 1] = {
+        ...prev,
+        endMin: stop.endMin,
+        lat: hasCoords(stop) ? stop.lat : prev.lat,
+        lng: hasCoords(stop) ? stop.lng : prev.lng,
+      };
+    } else if (!hasCoords(prev) && hasCoords(stop)) {
+      merged[merged.length - 1] = { ...prev, lat: stop.lat, lng: stop.lng };
     }
   }
   return merged;
@@ -1376,18 +1380,15 @@ function coalesceOccupiedStops(stops) {
 
 function mergeScheduleBlockStops(dayStops, scheduleBlocks, date, techId) {
   if (!Array.isArray(scheduleBlocks) || !scheduleBlocks.length) return dayStops;
-  const matching = scheduleBlocks
-    .filter((b) => dateOnlyString(b.date) === date && (b.technician_id == null || String(b.technician_id) === String(techId)))
-    .map((b) => ({ startMin: parseBlockMinute(b.start_time), endMin: parseBlockMinute(b.end_time), id: b.id }))
-    .filter((b) => Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin)
+  const matching = blocksForTechDate(scheduleBlocks, techId, date)
     .map((b, idx) => ({
-      id: `schedule_block:${b.id || idx}`,
-      lat: null,
-      lng: null,
+      id: b.source === 'calendar_reminder' ? `calendar_reminder:${b.id || idx}` : `schedule_block:${b.id || idx}`,
+      lat: hasBlockCoords(b) ? Number(b.lat) : null,
+      lng: hasBlockCoords(b) ? Number(b.lng) : null,
       startMin: b.startMin,
       endMin: b.endMin,
-      customer: 'Schedule block',
-      service_type: 'schedule_block',
+      customer: b.title || 'Schedule block',
+      service_type: b.source === 'calendar_reminder' ? (b.kind || 'reminder') : 'schedule_block',
     }));
   if (!matching.length) return dayStops;
   return coalesceOccupiedStops([...dayStops, ...matching]);

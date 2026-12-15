@@ -48,6 +48,7 @@ const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { isActiveRouteStop } = require('./overlap-predicate');
 const { routeCost, routeOrderCovers, adjacentRouteStopIds, clusterShare } = require('./route-model');
 const { techStartPointsLive, techStartPoint, START_COLUMNS } = require('../scheduling/tech-start-point');
+const { loadDayBlocks, blocksForTechDate, toSimBlock, hasBlockCoords } = require('../scheduling/day-blocks');
 const { loadTechRampMap, rampFromMap } = require('../scheduling/tech-ramp');
 const { ROAD_LEGS, roadLegsOf } = require('./road-check');
 const { occupiedRows, windowsOverlap } = require('../scheduling/occupancy');
@@ -663,6 +664,7 @@ function sharedSlotFits(placement, overlaps, sharedCtx) {
     stops: [...techStops, candidateStop],
     origin: home,
     departureMin,
+    blockedIntervals: sharedCtx.blockedIntervals || [],
     returnByMin: policy.returnByMin,
     allowEqualHourPermutations: true,
     candidateId: candidateStop.id,
@@ -700,6 +702,7 @@ function latePlacementWithinReturnCutoff(placement, sharedCtx) {
     stops: [...techStops, candidateStop],
     origin: home,
     departureMin,
+    blockedIntervals: sharedCtx.blockedIntervals || [],
     returnByMin: policy.returnByMin,
     allowEqualHourPermutations: true,
     candidateId: candidateStop.id,
@@ -961,7 +964,7 @@ function hasAdjacentNearbyMultiProperty(service, techId, stops, visit) {
     || nextIds.some((id) => adjacentPartnerIds.has(String(id)));
 }
 
-function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0, unitAddons = [], unitFamilyTarget = undefined) {
+function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0, unitAddons = [], unitFamilyTarget = undefined, locatedBlocks = []) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
   const visitStop = serviceToRouteStop(
@@ -973,7 +976,7 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     Boolean(certifiedOrder),
     certifiedOrder,
   );
-  const cost = routeCost(stops, visitStop, home, { rampExtraMinutes });
+  const cost = routeCost(stops, visitStop, home, { rampExtraMinutes, locatedBlocks });
   const sameTechCoVisit = hasSameTechCoVisit(service, cand.technician_id, stops);
   const adjacentCoVisit = sameTechCoVisit
     && hasAdjacentSameTechCoVisit(service, cand.technician_id, stops, visitStop, cost);
@@ -1025,27 +1028,18 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
  * (one batched day-stop read). Nothing here writes.
  */
 async function loadBlockedIntervalsByTechDate(db, techIds, dates) {
-  const byKey = new Map();
   if (typeof db !== 'function' || !techIds.length || !dates.length) return () => [];
   try {
-    const rows = await db('tech_schedule_blocks')
-      .whereIn('date', dates)
-      .whereNot('block_type', 'available')
-      .where((q) => q.whereIn('technician_id', techIds).orWhereNull('technician_id'))
-      .select('date', 'technician_id', 'start_time', 'end_time');
-    for (const b of rows || []) {
-      const startMin = hhmmToMin(b.start_time);
-      const endMin = hhmmToMin(b.end_time);
-      if (!Number.isFinite(startMin) || !Number.isFinite(endMin) || endMin <= startMin) continue;
-      const d = toDateStr(b.date);
-      const k = `${b.technician_id == null ? '*' : String(b.technician_id)}|${d}`;
-      if (!byKey.has(k)) byKey.set(k, []);
-      byKey.get(k).push({ startMin, endMin });
-    }
+    const raw = await loadDayBlocks(db, { dates, technicianIds: techIds, includeScheduleBlocks: true, includeReminders: true });
+    const cache = new Map();
+    return (techId, dateStr) => {
+      const k = `${techId}|${dateStr}`;
+      if (!cache.has(k)) cache.set(k, blocksForTechDate(raw, techId, dateStr).map(toSimBlock));
+      return cache.get(k);
+    };
   } catch {
     return () => [];
   }
-  return (techId, dateStr) => [...(byKey.get(`${techId}|${dateStr}`) || []), ...(byKey.get(`*|${dateStr}`) || [])];
 }
 
 async function loadSharedTechContext(db, techIds, ctx, dates = []) {
@@ -1081,12 +1075,14 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
   const dates = candidates.map((c) => c.date);
   const techIds = candidates.map((c) => c.technician_id);
   const includeMeta = sharedArrivalWindowsLive() || ctx.coVisitPairingEnabled === true;
-  const [occupiedByDate, dayStops, sharedTech, unitAddons] = await Promise.all([
+  const [occupiedByDate, dayStops, sharedTech, unitAddons, fallbackBlockedFor] = await Promise.all([
     loadOccupiedSpansByDate(ctx.db, dates, excludeIds, includeMeta),
     loadDayStopRows(ctx.db, { technicianIds: techIds, dates, excludeIds }),
     loadSharedTechContext(ctx.db, techIds, ctx, dates),
     loadStoredAddonsForIds(ctx.db, excludeIds),
+    includeMeta ? Promise.resolve(null) : loadBlockedIntervalsByTechDate(ctx.db, [...new Set(techIds.filter(Boolean).map(String))], [...new Set(dates.filter(Boolean).map(String))]),
   ]);
+  const blockedFor = sharedTech?.blockedFor || fallbackBlockedFor || (() => []);
   const [unitFamilyTarget] = await Promise.all([
     resolveCatalogFamilyLabel(ctx.db, [service, ...siblings, ...unitAddons]),
     attachStopCatalogFamilies(ctx.db, dayStops),
@@ -1128,7 +1124,9 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
       && !certifiedRouteOrderIds(service, effectiveCand, dayStopList, siblings)) {
       continue;
     }
-    kept.push(scoreOnSharedModel(service, geo, effectiveCand, dayStopList, siblings, placement, homeFor(ctx, effectiveCand.technician_id), rampFor(ctx, effectiveCand.technician_id), unitAddons, unitFamilyTarget));
+    const techBlocks = blockedFor(cand.technician_id, cand.date);
+    const locatedBlocks = techBlocks.filter(hasBlockCoords);
+    kept.push(scoreOnSharedModel(service, geo, effectiveCand, dayStopList, siblings, placement, homeFor(ctx, effectiveCand.technician_id), rampFor(ctx, effectiveCand.technician_id), unitAddons, unitFamilyTarget, locatedBlocks));
   }
   return kept;
 }
@@ -1358,15 +1356,19 @@ async function sharedModelCurrentPlacement(service, geo, ctx, dateStr, category)
   if (!autoDispatchSharedModelLive()) return {};
   const { excludeIds, siblings } = await groupContextFor(service, ctx);
   const dayTechs = await currentDayTechs(service, ctx, dateStr, category);
-  const days = await Promise.all(dayTechs.map((technicianId) => loadDayStops(ctx.db, { technicianId, dateStr, excludeIds })));
+  const [days, blockedFor] = await Promise.all([
+    Promise.all(dayTechs.map((technicianId) => loadDayStops(ctx.db, { technicianId, dateStr, excludeIds }))),
+    loadBlockedIntervalsByTechDate(ctx.db, dayTechs, [dateStr]),
+  ]);
   await loadStartPoints(ctx, dayTechs);
   await loadRampMinutes(ctx, dayTechs);
   const startMin = hhmmToMin(service.window_start) ?? DAY_OPEN;
   return leastDrive(dayTechs.map((dayTech, i) => {
     const stops = days[i];
+    const locatedBlocks = blockedFor(dayTech, dateStr).filter(hasBlockCoords);
     // The unit as it stands: every member at its stored window and route_order
     // (route-model's groupUnit sequences it, as a candidate's is).
-    const cost = geo ? routeCost(stops, serviceToRouteStop(service, geo, startMin, siblings), homeFor(ctx, dayTech), { rampExtraMinutes: rampFor(ctx, dayTech) }) : null;
+    const cost = geo ? routeCost(stops, serviceToRouteStop(service, geo, startMin, siblings), homeFor(ctx, dayTech), { rampExtraMinutes: rampFor(ctx, dayTech), locatedBlocks }) : null;
     return {
       ...(cost ? { detour_minutes: cost.detourMinutes, total_drive_minutes: cost.driveWithMinutes, route_minutes: cost.routeTimeWithMinutes } : {}),
       stops_that_day: stops.length + 1,

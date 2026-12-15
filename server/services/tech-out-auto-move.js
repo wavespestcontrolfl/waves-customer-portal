@@ -82,19 +82,16 @@ function minutesToTime(minutes) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-/** A non-available tech_schedule_blocks row (this tech's, or crew-wide) overlapping the window. */
+/** A non-available schedule block or active timed reminder overlapping the window. */
 async function blockedBySchedule(techId, date, startMin, endMin, conn = db) {
-  const blocks = await conn('tech_schedule_blocks')
-    .where({ date })
-    .whereNot('block_type', 'available')
-    .where((q) => q.where('technician_id', techId).orWhereNull('technician_id'))
-    .select('start_time', 'end_time');
-  return blocks.some((b) => {
-    const bStart = timeToMinutes(b.start_time);
-    const bEnd = timeToMinutes(b.end_time);
-    if (bStart == null || bEnd == null) return false;
-    return windowsOverlap(startMin, endMin, bStart, bEnd);
+  const { loadDayBlocks } = require('./scheduling/day-blocks');
+  const blocks = await loadDayBlocks(conn, {
+    date,
+    technicianId: techId,
+    includeScheduleBlocks: true,
+    includeReminders: Boolean(techId),
   });
+  return blocks.some((b) => windowsOverlap(startMin, endMin, b.startMin, b.endMin));
 }
 
 /**

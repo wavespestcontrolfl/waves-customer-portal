@@ -94,12 +94,13 @@ function planSequence(groups, order, slots = {}) {
  *   groups: the co-visit groups (arrays of rows); orders and slots are keyed by each group's first row id.
  * @returns {{ current: {driveMin, endMin}|null, planned: {driveMin, endMin, kept: boolean}|null }}
  */
-function appSimCheck({ groups, baselineOrder, best, origin, departureMin, marginMin, returnByMin = null }) {
-  const currentSim = simulate(planSequence(groups, baselineOrder), { origin, departureMin });
+function appSimCheck({ groups, baselineOrder, best, origin, departureMin, marginMin, returnByMin = null, locatedBlocks = [] }) {
+  const blockedIntervals = Array.isArray(locatedBlocks) && locatedBlocks.length ? locatedBlocks : [];
+  const currentSim = simulate(planSequence(groups, baselineOrder), { origin, departureMin, blockedIntervals });
   let planned = null;
   if (best) {
     const seq = planSequence(groups, best.order, best.slots);
-    const sim = simulate(seq, { origin, departureMin });
+    const sim = simulate(seq, { origin, departureMin, blockedIntervals });
     const promisesOk = sim ? promisesKept(sim, seq, marginMin) : false;
     const returnOk = returnByMin == null || (sim && sim.returnAtMin <= returnByMin);
     planned = sim ? { ...figures(sim), promisesOk, kept: promisesOk && returnOk } : null;
