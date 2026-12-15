@@ -1,0 +1,93 @@
+{
+  "_note": "Shrink-only baseline for Rule 21 (no-direct-visit-move). Pins exact scheduled_services slot/dynamic/raw-SQL update counts across all runtime server/ files including canonical writers. Never raise counts.",
+  "files": {
+    "server/routes/admin-dispatch.js": {
+      "dynamic-slot-payload": 2
+    },
+    "server/routes/admin-schedule.js": {
+      "dynamic-slot-payload": 5
+    },
+    "server/routes/booking.js": {
+      "direct-slot-update": 2,
+      "dynamic-slot-payload": 3
+    },
+    "server/routes/estimate-public.js": {
+      "dynamic-slot-payload": 3
+    },
+    "server/routes/schedule.js": {
+      "dynamic-slot-payload": 2
+    },
+    "server/routes/tech-track.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/annual-prepay-renewals.js": {
+      "dynamic-slot-payload": 5
+    },
+    "server/services/appointment-address.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/auto-dispatch/apply.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/call-recording-processor.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/cancellation-processor.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/complete-scheduled-service.js": {
+      "dynamic-slot-payload": 2
+    },
+    "server/services/completion-pricing.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/customer-properties.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/day-replan/apply.js": {
+      "direct-slot-update": 1
+    },
+    "server/services/estimate-adopted-upgrade.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/estimate-converter.js": {
+      "dynamic-slot-payload": 5
+    },
+    "server/services/lawn-rounds-redate.js": {
+      "dynamic-slot-payload": 3
+    },
+    "server/services/one-tap-purchase.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/one-text-per-day.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/project-completion.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/rain-out.js": {
+      "direct-slot-update": 1
+    },
+    "server/services/recurring-appointment-seeder.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/reservice-fold.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/slot-reservation.js": {
+      "dynamic-slot-payload": 2
+    },
+    "server/services/time-promise.js": {
+      "dynamic-slot-payload": 1
+    },
+    "server/services/track-transitions.js": {
+      "dynamic-slot-payload": 2
+    },
+    "server/services/visit-groups.js": {
+      "dynamic-slot-payload": 2
+    },
+    "server/services/wizard-series-activation-recovery.js": {
+      "dynamic-slot-payload": 1
+    }
+  }
+}
