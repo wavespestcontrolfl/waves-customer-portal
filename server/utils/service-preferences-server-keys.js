@@ -17,6 +17,10 @@ const SERVER_OWNED_PREF_KEYS = [
   // SMS auto-linked household slots (GATE_SMS_HOUSEHOLD_AUTO_LINK): stays voice-isolated
   // across portal preference saves and estimate acceptance until office-confirmed.
   'auto_linked_sms_slot_phones',
+  // Unconfirmed SMS auto-linked household contacts (GATE_SMS_HOUSEHOLD_AUTO_LINK):
+  // stored only in server-owned prefs (never written to service_contact*_phone until
+  // staff confirm), preserved across portal preference saves and estimate acceptance.
+  'auto_linked_sms_contacts',
 ];
 
 // `next` with every server-owned key carried over from `raw` (the stored blob).

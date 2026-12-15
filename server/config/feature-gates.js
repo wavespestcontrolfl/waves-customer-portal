@@ -7,6 +7,7 @@
  *
  * Set these as environment variables on Railway:
  *   GATE_COLD_TEXT_AUTO_REPLY=true (owner 2026-12-14 "do auto text", ~$0.06/mo Twilio SMS, dark by default: sends one immediate 1-segment GSM-7 auto-reply asking for name and street address [plus wavespestcontrol.com/quote only when the texter asked for a quote/price] to verified clean unknown US/NANP non-toll-free service inquiries on non-spoke Waves lines [all 16 spoke domains, lawn spokes, AI chat, tech, and internal lines excluded; daily cap 5/ET day; thread stays unread/needs-reply with bell intact]. Read at call time via coldTextAutoReplyLive(), strict 'true'. Off = no-op [$0 spend]. Owner-flip only. Kill = unset.)
+ *   GATE_SMS_HOUSEHOLD_AUTO_LINK=true (owner 2026-12-14 "ok do your picks,m i want auto for all thiugh", $0/mo, dark by default [modes: off | shadow | true]: enables deterministic non-LLM 2-factor household SMS contact auto-linking when an unknown inbound SMS matches exactly 1 active customer by exact unique street address [sameHouseNumberStreet] AND account-holder name agreement with zero unit/ZIP/directional conflicts; shadow logs activity_log only, true stores the unconfirmed link ONLY in server-owned service_preferences.auto_linked_sms_contacts [for admin inbox/bell attribution only — never touches service_contact*_phone, service_contacts_consent_at, conversations.customer_id, voice screening, portal preferences, login, emails, or visit-tech relay until staff confirm]. Read at call time via smsHouseholdAutoLinkMode(). Kill = unset.)
  *   GATE_ESTIMATE_REPLY_AUTO_CLOSE=true (owner 2026-12-14 "BUILD SHAWDOWN", $0/mo, dark by default: enables auto-closing residential estimates in the 6 AM sweep when a strict-authenticated customer email reply to the final close-out email [estimate.engage_expiring] is <=40 words, carries an unambiguous close-out or competitor-chosen decline with zero veto/question/conditional/template-leak tokens, and passes single-open-quote, zero-deposit, non-commercial, non-recurring, non-shared-email, zero-future-visit, and zero-newer-SMS guards; marks linked lead lost when no other active quote exists, sends zero customer messages, and logs every close to the owner ops digest. Read at call time via estimateReplyAutoCloseLive(), strict 'true'. Off = shadow mode only [stamps replyAutoCloseShadow audit + logs "would close" digest entries, mutates zero quote/lead statuses]. Kill = unset.)
  *   GATE_WALLET_CARD_SAVE=true (owner 2026-12-14 "ALL REC", $0/mo vendor spend, dark by default: enables Apple Pay and Google Pay Express Checkout card-saving under the Card tab on Estimate Auto Pay capture, Secure Appointment links, AutopayCard, and Customer Portal Add Payment Method with strict fail-closed consent enforcement, hidden hand-off mode for Book at the Table, Stripe Link disabled [link: 'never'], and SetupIntent off-session card saving without misleading $0/month Apple Pay recurring sheets. Read at call time via walletCardSaveLive(), strict 'true'. Off = server responses omit walletCardSave byte-identically and client renders nothing. Kill = unset.)
  *   GATE_NEWSLETTER_TURNSTILE=true (owner 2026-12-14 "ADD TUNSTILE", $0/mo existing free Cloudflare Turnstile tier, dark by default: enforces Cloudflare Turnstile token verification on POST /api/public/newsletter/subscribe across all public signup sources after honeypot/rate-limit/email-validation checks, using strict Origin/Referer header host extraction with zero raw body fields or PII in logs and fail-open on Turnstile network/5xx errors. Separate from GATE_LEAD_TURNSTILE so Astro newsletter forms deploy first before enforcement flips on, and acts as an instant kill switch. Read at call time via newsletterTurnstileLive(), strict 'true'. Off = shadow verification logs only, zero 403 blocks. Kill = unset.)
@@ -9536,3 +9537,23 @@ function leadCallFallbackLive(env = process.env) {
 }
 // GATE_LEAD_CALL_FALLBACK reader, on its own line so gate PRs never conflict.
 module.exports.leadCallFallbackLive = leadCallFallbackLive;
+
+// GATE_SMS_HOUSEHOLD_AUTO_LINK read at CALL time (owner 2026-12-14, DARK by default).
+// Values: 'shadow' (log deterministic name+address matches only, 0 customer writes),
+// 'true' (store unconfirmed link in server-owned service_preferences.auto_linked_sms_contacts
+// only — never touches service_contact*_phone until staff confirm), or unset/'false' (off). $0/mo. Kill = unset.
+function smsHouseholdAutoLinkMode(env = process.env) {
+  const raw = String(env.GATE_SMS_HOUSEHOLD_AUTO_LINK || '').trim().toLowerCase();
+  if (raw === 'true' || raw === 'shadow') return raw;
+  return 'off';
+}
+function smsHouseholdAutoLinkLive(env = process.env) {
+  return smsHouseholdAutoLinkMode(env) === 'true';
+}
+function smsHouseholdAutoLinkShadow(env = process.env) {
+  return smsHouseholdAutoLinkMode(env) === 'shadow';
+}
+// GATE_SMS_HOUSEHOLD_AUTO_LINK readers, on their own lines so gate PRs never conflict.
+module.exports.smsHouseholdAutoLinkMode = smsHouseholdAutoLinkMode;
+module.exports.smsHouseholdAutoLinkLive = smsHouseholdAutoLinkLive;
+module.exports.smsHouseholdAutoLinkShadow = smsHouseholdAutoLinkShadow;

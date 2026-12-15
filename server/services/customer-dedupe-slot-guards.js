@@ -75,6 +75,23 @@ function revertWouldLiftSlotRestrictions({
   return mergedRestrictedSlotStillOnWinner({ backfills, priorValues, winner, frozenGroupFields, atomicGroups, mergeWrittenValueUnchanged });
 }
 
+function carryAutoLinkedContacts(loserPrefs, winnerPrefs, winner, backfills) {
+  const loserList = Array.isArray(loserPrefs.auto_linked_sms_contacts) ? loserPrefs.auto_linked_sms_contacts : [];
+  if (!loserList.length) return null;
+  const winnerList = Array.isArray(winnerPrefs.auto_linked_sms_contacts) ? winnerPrefs.auto_linked_sms_contacts : [];
+  const held = new Set([
+    winner.phone, winner.secondary_phone, ...SLOT_PHONE_COLS.map((c) => backfills[c] || winner[c]),
+    ...winnerList.map((e) => e && (e.phone_key || e.phone)),
+  ].map((p) => phoneIdentityKey(String(p || ''))).filter(Boolean));
+  const moving = loserList.filter((e) => {
+    const ck = e ? phoneIdentityKey(String(e.phone_key || e.phone || '')) : null;
+    if (!ck || held.has(ck)) return false;
+    held.add(ck);
+    return true;
+  });
+  return moving.length ? [...winnerList, ...moving] : null;
+}
+
 function carrySlotPreferenceArrays(loserPrefs, winnerPrefs, finalSlotKeys, winner, backfills) {
   const carried = {};
   const finalCanon = new Set(
@@ -110,6 +127,8 @@ function carrySlotPreferenceArrays(loserPrefs, winnerPrefs, finalSlotKeys, winne
     const seen = new Set(existing.map((e) => (e && e.phone_key ? phoneIdentityKey(String(e.phone_key)) : null)).filter(Boolean));
     carried[key] = [...existing, ...moving.filter((e) => !seen.has(phoneIdentityKey(String(e.phone_key))))];
   }
+  const mergedAutoContacts = carryAutoLinkedContacts(loserPrefs, winnerPrefs, winner, backfills);
+  if (mergedAutoContacts) carried.auto_linked_sms_contacts = mergedAutoContacts;
   return carried;
 }
 

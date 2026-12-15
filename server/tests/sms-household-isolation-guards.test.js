@@ -111,13 +111,19 @@ describe('SMS auto-linked household contact isolation guards (PR 2A)', () => {
     expect((await findVoiceKnownCallerCustomer(db, HOUSEHOLD_PHONE))?.id).toBe(CUST_ID);
   });
 
-  test('GUARD: SERVER_OWNED_PREF_KEYS preserves auto_linked_sms_slot_phones and contactSlotMayLogIn blocks no_login slots', () => {
+  test('GUARD: SERVER_OWNED_PREF_KEYS preserves auto_linked_sms_contacts and contactSlotMayLogIn blocks unconfirmed SMS slots even with consent and attestation', () => {
     expect(SERVER_OWNED_PREF_KEYS).toContain('auto_linked_sms_slot_phones');
+    expect(SERVER_OWNED_PREF_KEYS).toContain('auto_linked_sms_contacts');
     const saved = withServerOwnedPrefs(
-      { auto_linked_sms_slot_phones: [{ phone_key: '9415550142' }], no_login_slot_phone_keys: ['9415550142'] },
+      {
+        auto_linked_sms_slot_phones: [{ phone_key: '9415550142' }],
+        auto_linked_sms_contacts: [{ phone: HOUSEHOLD_PHONE, phone_key: '9415550142', name: 'Jordan Rivera' }],
+        no_login_slot_phone_keys: ['9415550142'],
+      },
       { gate_code: '1234' },
     );
     expect(saved.auto_linked_sms_slot_phones).toEqual([{ phone_key: '9415550142' }]);
+    expect(saved.auto_linked_sms_contacts).toEqual([{ phone: HOUSEHOLD_PHONE, phone_key: '9415550142', name: 'Jordan Rivera' }]);
     expect(saved.no_login_slot_phone_keys).toEqual(['9415550142']);
 
     const prevLogin = process.env.GATE_CONTACT_LOGIN;
@@ -128,7 +134,10 @@ describe('SMS auto-linked household contact isolation guards (PR 2A)', () => {
       const stampedCust = makeCustomer({
         service_contact_phone: HOUSEHOLD_PHONE,
         service_contacts_consent_at: '2026-12-14T00:00:00Z',
-        service_preferences: { no_login_slot_phone_keys: ['9415550142'] },
+        service_preferences: {
+          auto_linked_sms_slot_phones: [{ phone_key: '9415550142', at: '2026-12-14T20:00:00Z' }],
+          login_attested_phone_keys: ['9415550142'],
+        },
       });
       expect(contactSlotMayLogIn(stampedCust, HOUSEHOLD_PHONE)).toBe(false);
     } finally {
@@ -171,6 +180,23 @@ describe('SMS auto-linked household contact isolation guards (PR 2A)', () => {
       { service_contact_phone: UK_SAME_SUFFIX },
     );
     expect(intlCarried.auto_linked_sms_slot_phones).toEqual([{ phone_key: UK_SAME_SUFFIX, source: 'sms_auto_link' }]);
+
+    // carrySlotPreferenceArrays also preserves auto_linked_sms_contacts from loser onto winner while deduplicating held phones:
+    const carriedContacts = dedupeTest.carrySlotPreferenceArrays(
+      {
+        auto_linked_sms_contacts: [
+          { phone: HOUSEHOLD_PHONE, phone_key: '9415550142', name: 'Jordan Rivera', source: 'sms_auto_link' },
+          { phone: HOLDER_PHONE, phone_key: '9415550101', name: 'Duplicate Primary', source: 'sms_auto_link' },
+        ],
+      },
+      {},
+      new Set(),
+      makeCustomer(),
+      {},
+    );
+    expect(carriedContacts.auto_linked_sms_contacts).toEqual([
+      { phone: HOUSEHOLD_PHONE, phone_key: '9415550142', name: 'Jordan Rivera', source: 'sms_auto_link' },
+    ]);
 
     const staleConfirm = dedupeTest.carrySlotPreferenceArrays(
       { office_confirmed_slot_phones: [{ phone_key: '9415550142', by: 'old-admin', at: '2026-01-01T00:00:00Z' }] },
