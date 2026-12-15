@@ -218,11 +218,11 @@ test('New Appointment (no visit yet): the box\'s search runs as the route check 
     ],
     evaluated: 2,
   });
-  const res = await post({ ...LIST, arrivalWindows: true, serviceTypes: ['Lawn Care'], serviceKeys: ['lawn_care'] });
+  const res = await post({ ...LIST, arrivalWindows: true, serviceTypes: ['Pest Control', 'Top Dress'], serviceKeys: ['', 'top_dress'] });
   const body = await res.json();
   expect(asked().arrivalWindow).toEqual({ prospective: { lat: 27.4, lng: -82.5, estimated_duration_minutes: 60 } });
-  expect(asked().serviceTypes).toEqual(['Lawn Care']);
-  expect(asked().serviceKeys).toEqual(['lawn_care']);
+  expect(asked().serviceTypes).toEqual(['Pest Control', 'Top Dress']);
+  expect(asked().serviceKeys).toEqual(['', 'top_dress']);
   const sep1 = body.summary.days.find((day) => day.date === '2026-09-01');
   const sep2 = body.summary.days.find((day) => day.date === '2026-09-02');
   expect(sep1.hours[0]).toMatchObject({ detour_minutes: 12, service_family_score: 1.5 });

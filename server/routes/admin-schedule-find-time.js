@@ -294,17 +294,25 @@ async function techsLackingServices(techIds, { serviceType, serviceTypes, servic
   return new Set(inactive.map((row) => String(row.technician_id)));
 }
 
-function cleanServiceList(list) {
-  if (!Array.isArray(list)) return [];
-  return list.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
-}
-
 function forwardedServiceLists(bookingServices) {
-  const serviceTypes = cleanServiceList(bookingServices.serviceTypes);
-  const serviceKeys = cleanServiceList(bookingServices.serviceKeys);
+  if (!Array.isArray(bookingServices.serviceTypes)) {
+    const keys = Array.isArray(bookingServices.serviceKeys)
+      ? bookingServices.serviceKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean)
+      : [];
+    return keys.length ? { serviceKeys: keys } : {};
+  }
+  const rawKeys = Array.isArray(bookingServices.serviceKeys) ? bookingServices.serviceKeys : [];
+  const serviceTypes = [];
+  const serviceKeys = [];
+  bookingServices.serviceTypes.forEach((item, idx) => {
+    const type = typeof item === 'string' ? item.trim() : '';
+    if (!type) return;
+    serviceTypes.push(type);
+    serviceKeys.push(typeof rawKeys[idx] === 'string' ? rawKeys[idx].trim() : '');
+  });
   return {
     ...(serviceTypes.length ? { serviceTypes } : {}),
-    ...(serviceKeys.length ? { serviceKeys } : {}),
+    ...(serviceKeys.some(Boolean) ? { serviceKeys } : {}),
   };
 }
 

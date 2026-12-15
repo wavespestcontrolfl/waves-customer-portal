@@ -173,15 +173,35 @@ async function preloadBandLegs(travel, routes) {
 
 // A fit whose every leg came back from Google (with or without traffic).
 const GOOGLE_SOURCES = new Set(['google_traffic', 'google_road']);
+// Bounded staff same-family tie-break carried separately from capacity mode's
+// legacy service_family_score so mixed moving units stay neutral in staff hints.
+const STAFF_FAMILY_TIE = Symbol('staffFamilyTie');
+
+function nonSelfMemberServices(target) {
+  const members = Array.isArray(target?.memberServices) ? target.memberServices : [];
+  if (!members.length) return [];
+  const selfId = target?.id != null ? String(target.id) : null;
+  return members.filter((m) => !selfId || m?.id == null || String(m.id) !== selfId);
+}
+
+function pendingServiceTypes(opts) {
+  if (!Array.isArray(opts?.serviceTypes)) return [];
+  return opts.serviceTypes.filter((t) => typeof t === 'string' && t.trim());
+}
+
+function storedTargetServices(target) {
+  if (Array.isArray(target?.memberServices) && target.memberServices.length) return target.memberServices;
+  return target?.service_type ? [target.service_type] : [];
+}
 
 function arrivalTargetType(context, opts) {
   if (opts?.customerFacing === true || opts?.noCustomerReads === true) return null;
-  const target = context?.target;
-  const base = Array.isArray(target?.memberServices) && target.memberServices.length
-    ? target.memberServices
-    : [target?.service_type];
   const addons = Array.isArray(opts?.serviceAddons) ? opts.serviceAddons : [];
-  return combineServiceTypes([...base, ...addons]) || (opts ? staffFamilyServiceTypeFor(opts, false) : null);
+  const pending = pendingServiceTypes(opts);
+  const items = pending.length
+    ? [...nonSelfMemberServices(context?.target), ...pending, ...addons]
+    : [...storedTargetServices(context?.target), ...addons];
+  return combineServiceTypes(items) || (opts ? staffFamilyServiceTypeFor(opts, false) : null);
 }
 
 function arrivalNeighbors(rows, fit, targetId) {
@@ -233,6 +253,10 @@ function gapFamilyTie(dayStops, targetServiceType, before, after) {
   return serviceFamilyTieBreak(dayStops, targetServiceType, { before, after });
 }
 
+function capacityStaffTieField(context, techId, fit, opts) {
+  return { [STAFF_FAMILY_TIE]: arrivalSlotFamilyTie(context, techId, fit, opts) };
+}
+
 function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin, opts }) {
   const daysOut = Math.max(0, (new Date(`${date}T12:00:00Z`) - new Date(`${dateFrom}T12:00:00Z`)) / 86400000);
   const stopsThatDay = fit.arrivals.length - 1;
@@ -242,6 +266,7 @@ function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, c
     start_time: windowStart, end_time: windowEnd,
     detour_minutes: fit.detourMinutes, total_drive_minutes: fit.driveMinutes,
     score: fit.detourMinutes + daysOut * 0.5 - familyTie,
+    [STAFF_FAMILY_TIE]: familyTie,
     ...(familyTie ? { service_family_score: familyTie } : {}),
     waiting_minutes: fit.waitingMinutes, arrival_delay_minutes: fit.arrivalDelayMinutes,
     estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
@@ -284,10 +309,24 @@ function recordDateRejection(rejectionsByDate, date, reason) {
   rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + 1;
 }
 
+function requestedServiceEntries(opts) {
+  if (Array.isArray(opts.serviceTypes) && opts.serviceTypes.length) {
+    const keys = Array.isArray(opts.serviceKeys) ? opts.serviceKeys : [];
+    const fallbackKey = !keys.some(Boolean) && opts.serviceTypes.length === 1 && opts.serviceKey ? opts.serviceKey : '';
+    return opts.serviceTypes.reduce((acc, rawType, idx) => {
+      const service_type = typeof rawType === 'string' ? rawType.trim() : '';
+      if (!service_type) return acc;
+      const key = typeof keys[idx] === 'string' ? keys[idx].trim() : fallbackKey;
+      acc.push({ service_type, ...(key ? { service_key: key } : {}) });
+      return acc;
+    }, []);
+  }
+  const single = opts.serviceType || opts.serviceKey || '';
+  return single ? [{ service_type: single, ...(opts.serviceKey ? { service_key: opts.serviceKey } : {}) }] : [];
+}
+
 async function resolveCapacityRequestedServices(opts) {
-  let requested = (opts.serviceTypes || [opts.serviceType || opts.serviceKey || ''])
-    .filter(Boolean)
-    .map((service_type) => ({ service_type, ...(!opts.serviceTypes && opts.serviceKey ? { service_key: opts.serviceKey } : {}) }));
+  let requested = requestedServiceEntries(opts);
   if (opts.excludeServiceIds?.length && !requested.length) {
     requested = await db('scheduled_services').whereIn('id', opts.excludeServiceIds).select('service_type', 'service_id', 'service_key_snapshot');
   }
@@ -715,7 +754,7 @@ async function findCapacitySlots(opts) {
       return_time: minutesToTime(Math.ceil(fit.finishMinute)),
       route_mode: 'arrival_windows', travel_source: fit.travelSource, travel_reasons: fit.travelReasons,
       stops_that_day: fit.arrivals.length - 1, latest_start_min: start,
-      ...withRampField(context.rampExtraMinutes),
+      ...withRampField(context.rampExtraMinutes), ...capacityStaffTieField(context, tech.id, fit, opts),
       ...arrivalBlockFields(fit, day, context, floor),
       // Route neighbours of this placement (packed-ends filter below) — BY
       // TIME, including unassigned fixed blockers (Codex r3 P1; see
@@ -1312,7 +1351,7 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
       // (Codex #4120 r2 P2).
       drive_in_minutes: hasCoords(prev) ? driveIn : null,
       drive_out_minutes: hasCoords(next) ? driveOut : null,
-      score,
+      score, [STAFF_FAMILY_TIE]: familyTie,
       ...(familyTie ? { service_family_score: familyTie } : {}),
       // Last start this gap can hold (its end still clears the drive to
       // the next anchor). Availability surfaces that only offer clean
@@ -1869,6 +1908,7 @@ async function findAvailableSlots(opts) {
 module.exports = {
   findAvailableSlots,
   GAP_LEGS,
+  STAFF_FAMILY_TIE,
   // Service-day bounds (ET hours) — the one place they are defined; other
   // offer surfaces (rain-out same-day presets) clamp to these.
   DAY_START_HOUR,
@@ -1884,6 +1924,7 @@ module.exports = {
     candidatesForDay,
     staffFamilyServiceTypeFor,
     arrivalSlotFamilyTie,
+    resolveCapacityRequestedServices,
     // Shared travel-gap neighbour shape (Codex r4 on #5314) — reused by
     // slot-reservation.js's reserve-time rival-hold check so it builds the
     // EXACT same entity shape the offer side does, never a hand-rolled one.

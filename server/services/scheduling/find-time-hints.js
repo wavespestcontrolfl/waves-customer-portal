@@ -15,7 +15,7 @@ const { rainFitFor, rainAfterHoursFor, rainTierOf, rankingNeedsForecast, bounded
 const logger = require('../logger');
 const { loadOccupancy, conflictsForTarget } = require('../rain-out');
 const { checkArrivalPlacement } = require('./arrival-route');
-const { DAY_START_HOUR, DAY_END_HOUR, GAP_LEGS } = require('./find-time');
+const { DAY_START_HOUR, DAY_END_HOUR, GAP_LEGS, STAFF_FAMILY_TIE } = require('./find-time');
 const {
   BLOCK_METRICS, BLOCK_RANK_SCORE, BLOCK_RANK_POS, DAY_STOP_CONTEXT,
   blockMetricsFromStops, rankSlotsWithBlockSteering,
@@ -27,9 +27,8 @@ const { etParts } = require('../../utils/datetime-et');
 const FAMILY_TIE_SCORE = Symbol('familyTieScore');
 
 function familyTieSymbolField(slot) {
-  return Number.isFinite(slot?.service_family_score) && slot.service_family_score !== 0
-    ? { [FAMILY_TIE_SCORE]: slot.service_family_score }
-    : {};
+  const raw = slot && STAFF_FAMILY_TIE in slot ? slot[STAFF_FAMILY_TIE] : slot?.service_family_score;
+  return Number.isFinite(raw) && raw !== 0 ? { [FAMILY_TIE_SCORE]: raw } : {};
 }
 
 function toMin(hhmm) {

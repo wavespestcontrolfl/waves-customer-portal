@@ -33,7 +33,7 @@ const {
   pickBestRows,
   FAMILY_TIE_SCORE,
 } = require('../services/scheduling/find-time-hints');
-const { _internals: findTimeInternals } = require('../services/scheduling/find-time');
+const { _internals: findTimeInternals, STAFF_FAMILY_TIE } = require('../services/scheduling/find-time');
 const { _internals: bookingInternals } = require('../routes/booking');
 
 const OPEN_MIN = 8 * 60;
@@ -333,8 +333,46 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
       rows: lawnRows,
     };
     expect(arrivalSlotFamilyTie(sameFamUnitCtx, 't1', { routeOrder: ['l1'] })).toBe(0);
+    // Existing visit edit sending pending mixed serviceTypes overrides stored single-service family -> neutral (0).
+    expect(arrivalSlotFamilyTie(existingCtx, 't1', { routeOrder: ['l1', 'l2'] }, { serviceTypes: ['Lawn Care', 'Pest Control'] })).toBe(0);
+    // Existing visit edit switching a single visit from Lawn Care to Pest Control classifies as Pest (-1.5 on all-lawn day).
+    expect(arrivalSlotFamilyTie(existingCtx, 't1', { routeOrder: ['l1', 'l2'] }, { serviceTypes: ['Pest Control'] })).toBe(-1.5);
+    // Shared stop edit keeps other moving siblings when pending serviceTypes only names the edited row.
+    expect(arrivalSlotFamilyTie(mixedUnitCtx, 't1', { routeOrder: ['l1', 'l2'] }, { serviceTypes: ['Lawn Care'] })).toBe(0);
     // Customer-facing callers always stay neutral (0).
     expect(arrivalSlotFamilyTie(prospectiveCtx, 't1', { routeOrder: ['l1', 'l2', '__prospective__'] }, { serviceType: 'Lawn Care', customerFacing: true })).toBe(0);
+  });
+
+  test('resolveCapacityRequestedServices preserves positional catalog keys when serviceTypes is forwarded', async () => {
+    const { resolveCapacityRequestedServices } = findTimeInternals;
+    await expect(resolveCapacityRequestedServices({
+      serviceTypes: ['Pest Control', 'Top Dress'],
+      serviceKeys: ['', 'top_dress'],
+    })).resolves.toEqual([
+      { service_type: 'Pest Control' },
+      { service_type: 'Top Dress', service_key: 'top_dress' },
+    ]);
+    await expect(resolveCapacityRequestedServices({
+      serviceTypes: ['Top Dress'],
+      serviceKey: 'top_dress',
+    })).resolves.toEqual([
+      { service_type: 'Top Dress', service_key: 'top_dress' },
+    ]);
+  });
+
+  test('summarizeHintDays honors explicit STAFF_FAMILY_TIE=0 over legacy capacity service_family_score on mixed visits', () => {
+    const days = summarizeHintDays([{
+      date: '2026-12-02',
+      start_time: '09:00',
+      end_time: '10:00',
+      detour_minutes: 10,
+      drive_in_minutes: 10,
+      stops_that_day: 2,
+      technician: { id: 't1', name: 'Tech One' },
+      service_family_score: 8,
+      [STAFF_FAMILY_TIE]: 0,
+    }], { from: '2026-12-02', to: '2026-12-02' });
+    expect(days[0].hours[0][FAMILY_TIE_SCORE]).toBeUndefined();
   });
 
   test('candidatesForDay applies <=3 min family tie-break to score for staff pickers without altering detour_minutes or customer pickers', () => {
