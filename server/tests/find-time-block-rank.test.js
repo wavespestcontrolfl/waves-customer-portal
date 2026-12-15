@@ -430,6 +430,52 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
       [{ context: editCtx }],
     );
     expect(arrivalSlotFamilyTie(editCtx, 't1', { routeOrder: ['edited-lawn', 'l2'] }, preparedMove)).toBe(0);
+
+    // Standalone stored visit with catalog service_id (Top Dress -> lawn_care) preserves catalog identity.
+    const { optsWithCapacityFamily, capacityStaffTieField } = require('../services/scheduling/family-tie-break');
+    const topDressId = '11111111-1111-4111-8111-111111111111';
+    const topDressDb = (table) => {
+      let qIds = [];
+      const chain = {
+        where(fn) {
+          fn({ whereIn(_c, v) { qIds = v; }, orWhereIn() {} });
+          return chain;
+        },
+        whereIn() { return chain; },
+        select: async () => (table === 'services' && qIds.includes(topDressId)
+          ? [{ id: topDressId, service_key: 'top_dress', category: 'lawn_care', name: 'Top Dress' }]
+          : []),
+      };
+      return chain;
+    };
+    const standaloneTopDressCtx = {
+      target: { id: 'td-row', service_type: 'Top Dress', service_id: topDressId },
+      rows: lawnRows,
+    };
+    const preparedStandalone = await optsWithStoredAddons(
+      topDressDb,
+      { arrivalWindow: { serviceId: 'td-row' } },
+      [{ context: standaloneTopDressCtx }],
+    );
+    expect(arrivalSlotFamilyTie(standaloneTopDressCtx, 't1', { routeOrder: ['td-row', 'l2'] }, preparedStandalone)).toBe(1.5);
+
+    // Capacity mode resolves the full loaded moving unit (memberServices + siblings) even when excludeServiceIds only lists the selected row.
+    const sharedCapacityCtx = {
+      target: {
+        id: 'l1',
+        service_type: 'Lawn Care',
+        memberIds: ['l1', 'p1'],
+        memberServices: [{ service_type: 'Lawn Care' }, { service_type: 'Pest Control' }],
+      },
+      rows: lawnRows,
+    };
+    const capOpts = await optsWithCapacityFamily(
+      fakeDb,
+      { excludeServiceIds: ['l1'] },
+      [{ context: sharedCapacityCtx }],
+      [{ service_type: 'Lawn Care' }],
+    );
+    expect(capacityStaffTieField(sharedCapacityCtx, 't1', { routeOrder: ['l1', 'l2'] }, capOpts)[STAFF_FAMILY_TIE]).toBe(0);
   });
 
   test('resolveCapacityRequestedServices preserves positional catalog keys when serviceTypes is forwarded', async () => {

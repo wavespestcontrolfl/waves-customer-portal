@@ -47,7 +47,7 @@ function pendingServiceTypes(opts) {
 
 function storedTargetServices(target) {
   if (Array.isArray(target?.memberServices) && target.memberServices.length) return target.memberServices;
-  return target?.service_type ? [target.service_type] : [];
+  return target?.service_type ? [target] : [];
 }
 
 function singleServiceEntry(opts) {
@@ -229,22 +229,24 @@ async function optsWithStoredAddons(db, opts, routes) {
   return { ...opts, [RESOLVED_FAMILY_TARGET]: resolved };
 }
 
-async function attachCapacityFamilyTarget(db, opts, requestedServices) {
-  if (!requestedServices || opts?.customerFacing === true || opts?.noCustomerReads === true) return requestedServices;
+async function optsWithCapacityFamily(db, opts, candidates, requestedServices = null) {
+  if (!opts || opts.customerFacing === true || opts.noCustomerReads === true) return opts;
+  const firstTarget = Array.isArray(candidates) ? candidates[0]?.context?.target : null;
+  if (firstTarget && storedTargetServices(firstTarget).length) {
+    const items = await arrivalUnitItems(db, opts, firstTarget);
+    const resolved = await resolveCatalogFamilyLabel(db, items);
+    return { ...opts, [RESOLVED_FAMILY_TARGET]: resolved };
+  }
   const items = pendingServiceTypes(opts).length
     ? [...requestedServiceEntries(opts), ...(Array.isArray(opts.serviceAddons) ? opts.serviceAddons.filter(Boolean) : [])]
-    : requestedServices;
+    : (Array.isArray(requestedServices) ? requestedServices : requestedServiceEntries(opts));
   const resolved = await resolveCatalogFamilyLabel(db, items);
-  Object.defineProperty(requestedServices, RESOLVED_FAMILY_TARGET, { value: resolved, enumerable: false, configurable: true });
-  return requestedServices;
+  return { ...opts, [RESOLVED_FAMILY_TARGET]: resolved };
 }
 
-function capacityStaffTieField(context, techId, fit, opts, requestedServices = null) {
+function capacityStaffTieField(context, techId, fit, opts) {
   if (opts?.customerFacing === true || opts?.noCustomerReads === true) return { [STAFF_FAMILY_TIE]: 0 };
-  const resolvedOpts = requestedServices && RESOLVED_FAMILY_TARGET in requestedServices
-    ? { ...opts, [RESOLVED_FAMILY_TARGET]: requestedServices[RESOLVED_FAMILY_TARGET] }
-    : opts;
-  return { [STAFF_FAMILY_TIE]: arrivalSlotFamilyTie(context, techId, fit, resolvedOpts) };
+  return { [STAFF_FAMILY_TIE]: arrivalSlotFamilyTie(context, techId, fit, opts) };
 }
 
 async function resolveStaffFamilyTarget(db, opts, wantsPackedEnds) {
@@ -267,6 +269,6 @@ module.exports = {
   loadStoredAddonsForIds,
   resolveCatalogFamilyLabel,
   optsWithStoredAddons,
-  attachCapacityFamilyTarget,
+  optsWithCapacityFamily,
   resolveStaffFamilyTarget,
 };

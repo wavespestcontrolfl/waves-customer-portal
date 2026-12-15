@@ -416,7 +416,7 @@ async function loadGroupContext(db, service) {
           'id', 'customer_id', 'property_id', 'source_estimate_id', 'recurring_parent_id',
           'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
           'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
-          'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',
+          'estimated_duration_minutes', 'service_type', 'service_id', 'service_key_snapshot', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',
         ),
       db('service_visits').where({ id: service.visit_id }).first('window_start'),
     ]);
@@ -982,11 +982,13 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
   const familyTarget = unitFamilyTarget !== undefined
     ? unitFamilyTarget
     : combineServiceTypes([...unitRows, ...(Array.isArray(unitAddons) ? unitAddons : [])]);
-  const serviceFamilyTie = serviceFamilyTieBreak(
+  const rawFamilyTie = serviceFamilyTieBreak(
     stops,
     familyTarget,
     { excludeIds: unitRows.map((row) => row?.id) },
   );
+  // A same-house co-visit never takes an opposite-family penalty for pairing with the customer's other service.
+  const serviceFamilyTie = sameTechCoVisit ? Math.max(0, rawFamilyTie) : rawFamilyTie;
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
   return {
     ...candBase,

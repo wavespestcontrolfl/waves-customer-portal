@@ -183,7 +183,7 @@ test('an UNASSIGNED visit on a clustered day scores that day, so an equally clus
 test('scoreOnSharedModel classifies the complete moving sibling unit so mixed lawn+pest units stay neutral', () => {
   const { _internals: { scoreOnSharedModel } } = require('../services/auto-dispatch/candidate-slots');
   const service = {
-    id: 'svc-lawn', customer_id: 'c1', service_type: 'Lawn Care',
+    id: 'svc-lawn', customer_id: 'c1', property_id: 'prop-1', service_type: 'Lawn Care',
     window_start: '09:00', estimated_duration_minutes: 60, lat: 27.43, lng: -82.40,
   };
   const geo = { lat: 27.43, lng: -82.40 };
@@ -215,4 +215,41 @@ test('scoreOnSharedModel classifies the complete moving sibling unit so mixed la
     [{ service_type: 'Pest Control' }],
   );
   expect(withPestAddon.service_family_tie).toBeUndefined();
+
+  // Same-house co-visit on an opposite-family day never takes a negative penalty.
+  const pestDayStops = [
+    { id: 'same-house-pest', technician_id: 't1', customer_id: 'c1', property_id: 'prop-1', service_type: 'Pest Control', startMin: 480, endMin: 540, estimated_duration_minutes: 60, lat: 27.43, lng: -82.40 },
+  ];
+  const coVisit = scoreOnSharedModel(service, geo, cand, pestDayStops, [], { targets: [] });
+  expect(coVisit.same_tech_co_visit).toBe(true);
+  expect(coVisit.service_family_tie).toBeUndefined();
+});
+
+test('loadGroupContext selects sibling service_id and service_key_snapshot for catalog-based family resolution', async () => {
+  const { _internals: { loadGroupContext } } = require('../services/auto-dispatch/candidate-slots');
+  const visitGroups = require('../services/visit-groups');
+  const openSpy = jest.spyOn(visitGroups, 'openMembers').mockResolvedValue([{ id: 's-pest' }, { id: 's-topdress' }]);
+  let selectedCols = [];
+  const fakeDb = (table) => {
+    const chain = {
+      whereIn() { return chain; },
+      where() { return chain; },
+      first: async () => ({ window_start: '09:00' }),
+      select: async (...cols) => {
+        if (table === 'scheduled_services') {
+          selectedCols = cols.flat();
+          return [{ id: 's-topdress', service_type: 'Top Dress', service_id: 'cat-td', service_key_snapshot: 'top_dress' }];
+        }
+        return [];
+      },
+    };
+    return chain;
+  };
+  try {
+    const ctx = await loadGroupContext(fakeDb, { id: 's-pest', visit_id: 'v1', service_type: 'Pest Control' });
+    expect(selectedCols).toEqual(expect.arrayContaining(['service_id', 'service_key_snapshot']));
+    expect(ctx.siblings[0]).toMatchObject({ service_id: 'cat-td', service_key_snapshot: 'top_dress' });
+  } finally {
+    openSpy.mockRestore();
+  }
 });

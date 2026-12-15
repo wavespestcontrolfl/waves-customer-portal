@@ -471,10 +471,9 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
 // Effective drive saving for ordering ALREADY-QUALIFYING candidates (strict
 // weak ordering, transitive across every permutation; never changes which
 // candidates qualify). Bounded to +-1.5 min (<= 3.0 min max swing between a
-// matching-family day and an opposite-family day); same-tech co-visit pairing
-// keeps max bonus so a non-co-visit never outranks a co-visit on equal drive.
+// matching-family day and an opposite-family day); when family ties are neutral
+// (0), raw saving order and equal-saving co-visit tie-breaking stay unchanged.
 function effectiveSaving(row) {
-  if (row.cand && row.cand.same_tech_co_visit === true) return row.saving + FAMILY_TIE_BREAK_MAX_MIN;
   const raw = Number(row.cand && row.cand.service_family_tie) || 0;
   return row.saving + Math.max(-FAMILY_TIE_BREAK_MAX_MIN, Math.min(FAMILY_TIE_BREAK_MAX_MIN, raw));
 }

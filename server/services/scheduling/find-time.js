@@ -29,7 +29,7 @@ const { readZoneRouteDays } = require('./zone-route-days');
 const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
 const {
   STAFF_FAMILY_TIE, staffFamilyServiceTypeFor, arrivalSlotFamilyTie, capacityStaffTieField, gapFamilyTie,
-  requestedServiceEntries, optsWithStoredAddons, attachCapacityFamilyTarget, resolveStaffFamilyTarget,
+  requestedServiceEntries, optsWithStoredAddons, optsWithCapacityFamily, resolveStaffFamilyTarget,
 } = require('./family-tie-break');
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
@@ -243,7 +243,7 @@ async function resolveCapacityRequestedServices(opts) {
       .select('service_name as service_type', 'service_id');
     if (addonRows.length) requested.push(...addonRows);
   }
-  return attachCapacityFamilyTarget(db, opts, requested);
+  return requested;
 }
 
 async function arrivalTargetServicesForCapabilityCheck(baseServices, opts, target) {
@@ -614,7 +614,7 @@ async function findCapacitySlots(opts) {
   // for affected legs at their predicted departures. All Google work shares
   // one bounded, request-local budget across the complete calendar horizon.
   await preloadCandidateTravel(candidates, travel, opts);
-  const slots = [];
+  const [capacityFamilyOpts, slots] = [await optsWithCapacityFamily(db, opts, candidates, requestedServices), []];
   // Zone route days (GATE_ZONE_ROUTE_DAYS): a customer-facing caller that
   // resolved the request's zone (opts.zoneSlug — /book and the estimate
   // picker) gets a per-candidate cap, lifted on that zone's route weekday
@@ -660,7 +660,7 @@ async function findCapacitySlots(opts) {
       return_time: minutesToTime(Math.ceil(fit.finishMinute)),
       route_mode: 'arrival_windows', travel_source: fit.travelSource, travel_reasons: fit.travelReasons,
       stops_that_day: fit.arrivals.length - 1, latest_start_min: start,
-      ...withRampField(context.rampExtraMinutes), ...capacityStaffTieField(context, tech.id, fit, opts, requestedServices),
+      ...withRampField(context.rampExtraMinutes), ...capacityStaffTieField(context, tech.id, fit, capacityFamilyOpts),
       ...arrivalBlockFields(fit, day, context, floor),
       // Route neighbours of this placement (packed-ends filter below) — BY
       // TIME, including unassigned fixed blockers (Codex r3 P1; see

@@ -365,8 +365,16 @@ describe('same-service-family bounded tie-break (owner 2026-12-14)', () => {
     expect(r.qualifies).toBe(false);
   });
 
-  test('same-tech co-visit pairing stays ahead of a non-co-visit on equal drive and preserves transitivity across all permutations', () => {
-    const coVisit = { cand: dayMove({ date: '2026-12-01', detour_minutes: 10, same_tech_co_visit: true, service_family_tie: -1.5 }), sc: score(80) };
+  test('neutral co-visits keep raw saving order, win on equal savings, and ranking stays transitive across all permutations', () => {
+    // Neutral co-visit saving 9 min must NOT beat a neutral ordinary candidate saving 10 min.
+    const neutral = rank([
+      { cand: dayMove({ date: '2026-12-01', detour_minutes: 11, same_tech_co_visit: true }), sc: score(80) }, // 9 min saved
+      { cand: dayMove({ date: '2026-12-02', detour_minutes: 10 }), sc: score(80) }, // 10 min saved
+    ], { current: CUR_TIE });
+    expect(neutral.ranked.map((c) => c.date)).toEqual(['2026-12-02', '2026-12-01']);
+
+    // On equal raw saving with matching/neutral ties, co-visit wins; across all 6 permutations ranking is strictly transitive.
+    const coVisit = { cand: dayMove({ date: '2026-12-01', detour_minutes: 10, same_tech_co_visit: true, service_family_tie: 1.5 }), sc: score(80) };
     const sameFam = { cand: dayMove({ date: '2026-12-02', detour_minutes: 10, service_family_tie: 1.5 }), sc: score(80) };
     const oppFam = { cand: dayMove({ date: '2026-12-04', detour_minutes: 10, service_family_tie: -1.5 }), sc: score(80) };
 
