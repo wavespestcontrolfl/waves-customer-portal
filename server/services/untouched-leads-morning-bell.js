@@ -377,11 +377,12 @@ function composeMorningQuiet(spec) {
   }
 }
 
-const trackedMorningIds = (meta) => {
-  const tracked = Array.isArray(meta.tracked_untouched_lead_ids) && meta.tracked_untouched_lead_ids.length
-    ? meta.tracked_untouched_lead_ids : meta.untouched_lead_ids;
-  return Array.isArray(tracked) ? tracked.map(String) : [];
-};
+const trackedMorningIds = (meta) => [
+  ...new Set([
+    ...(Array.isArray(meta.tracked_untouched_lead_ids) ? meta.tracked_untouched_lead_ids.map(String) : []),
+    ...(Array.isArray(meta.untouched_lead_ids) ? meta.untouched_lead_ids.map(String) : []),
+  ]),
+];
 
 function buildQuietRefreshPatch(conn, row, meta, remainingLeads, trackedIds, now) {
   const alert = composeUntouchedLeadsAlert(remainingLeads, now);

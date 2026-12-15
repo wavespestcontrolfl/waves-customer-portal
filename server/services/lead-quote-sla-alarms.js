@@ -1001,10 +1001,9 @@ function sameStringList(a, b) {
 }
 
 const asIdList = (val) => (Array.isArray(val) ? val.map(String) : []);
-const trackedIdsOf = (meta, trackedField, activeField) => {
-  const tracked = asIdList(meta[trackedField]);
-  return tracked.length ? tracked : asIdList(meta[activeField]);
-};
+const trackedIdsOf = (meta, trackedField, activeField) => [
+  ...new Set([...asIdList(meta[trackedField]), ...asIdList(meta[activeField])]),
+];
 
 function eodSummaryUnchanged(row, meta, stored, alert, nextDraftIds, nextCallIds) {
   if (!sameStringList(asIdList(meta.unsent_draft_ids), nextDraftIds)) return false;

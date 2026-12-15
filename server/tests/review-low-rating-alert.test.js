@@ -186,13 +186,13 @@ describe('syncLowRatingReviewAlerts', () => {
     await syncLowRatingReviewAlerts({ conn });
     const opts = mockEpisodes.raiseAdminAlertWithReopen.mock.calls[0][3];
     expect(opts).toMatchObject({ dedupeVersion: 'customer:cust-7', refreshOnDedupe: true, metadata: { customerId: 'cust-7', subject: { type: 'customer', id: 'cust-7' } } });
-    // a FUNCTION returning false: notification-service rings on any non-function value
+    // a FUNCTION returning false (or explicit boolean false) stays quiet; omitted ringOnRefresh still rings.
     expect(typeof opts.ringOnRefresh).toBe('function');
     expect(opts.ringOnRefresh()).toBe(false);
-    // ...and the real notification service reads it as "do not ring" (a bare false would ring)
     const { resolveRingOnRefresh } = jest.requireActual('../services/notification-service')._private;
     await expect(resolveRingOnRefresh(opts.ringOnRefresh, {}, {})).resolves.toBe(false);
-    await expect(resolveRingOnRefresh(false, {}, {})).resolves.toBe(true);
+    await expect(resolveRingOnRefresh(false, {}, {})).resolves.toBe(false);
+    await expect(resolveRingOnRefresh(undefined, {}, {})).resolves.toBe(true);
   });
 
   test('a failing lock never fails the review sync: the pass returns an error result', async () => {
