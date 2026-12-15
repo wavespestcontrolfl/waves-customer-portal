@@ -317,10 +317,43 @@ async function resolveVisitContact(conn, { scheduledServiceId, target = 'custome
   return target === 'onsite' ? resolveOnSiteVisitTarget(conn, visit, { lockRow }) : resolveCustomerVisitTarget(conn, visit);
 }
 
+function parseOrThrowOnSiteContact(raw, { customerPhone = null } = {}) {
+  const parsed = parseOnSiteContactInput(raw, { customerPhone });
+  if (parsed.action === 'error') {
+    throw Object.assign(new Error(parsed.error), { status: parsed.status, code: parsed.code, isOperational: true });
+  }
+  return parsed;
+}
+
+async function saveCreatedVisitOnSiteContacts(trx, { primaryVisitId, splitVisits = [], parsed, updatedBy = null }) {
+  if (!parsed || parsed.action !== 'set') return;
+  await saveOnSiteContactInTx(trx, { scheduledServiceId: primaryVisitId, parsed, updatedBy });
+  for (const splitRow of splitVisits) {
+    if (splitRow?.id) await saveOnSiteContactInTx(trx, { scheduledServiceId: splitRow.id, parsed, updatedBy });
+  }
+}
+
+async function attachOnSiteContactsForRequest(conn, rows, req, { key = 'onSiteContact' } = {}) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const byId = await loadOnSiteContactsByVisitIds(conn, rows, { includePhone: allowAdminPhone(req) });
+  for (const row of rows) {
+    if (row && row.id) row[key] = byId.get(String(row.id)) || null;
+  }
+  return rows;
+}
+
+async function loadSingleOnSiteContactForRequest(conn, visit, req) {
+  if (!visit?.id) return null;
+  const byId = await loadOnSiteContactsByVisitIds(conn, [visit], { includePhone: allowAdminPhone(req) });
+  return byId.get(String(visit.id)) || null;
+}
+
 module.exports = {
   TABLE, ONSITE_CONTACT_ROLES, ONSITE_ROLE_KEYS,
   phoneKeyOf, formatRoleLabel, formatDisplayPhone, allowAdminPhone,
-  parseOnSiteContactInput, saveOnSiteContactInTx, copyOnSiteContactForReplacement,
+  parseOnSiteContactInput, parseOrThrowOnSiteContact, saveOnSiteContactInTx,
+  saveCreatedVisitOnSiteContacts, copyOnSiteContactForReplacement,
   isOnSiteSmsBlocked, loadBlockedVisitIds, projectOnSiteContact,
-  loadOnSiteContactsByVisitIds, resolveVisitContact,
+  loadOnSiteContactsByVisitIds, attachOnSiteContactsForRequest,
+  loadSingleOnSiteContactForRequest, resolveVisitContact,
 };

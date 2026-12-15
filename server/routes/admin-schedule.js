@@ -1964,6 +1964,11 @@ async function attachOfficeToldFields(req, rows) {
   }
 }
 
+async function attachScheduleFeedExtras(req, rows) {
+  await attachOfficeToldFields(req, rows);
+  await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
+}
+
 // GATE_DAY_ONLY_PROMISE part E: { office } for ONE visit (the same fields attachOfficeToldFields stamps on a feed row), or {} for a
 // technician, or when the visit is gone. Never throws: a failed read leaves the reply as it was.
 async function officeFieldsForVisit(id) {
@@ -7585,9 +7590,6 @@ router.get('/', async (req, res, next) => {
     // every candidate id this membership query found (not just today's
     // `services` ids), so a hidden member's own photos are found too.
     const prepPhotosLive = visitPrepPhotosLive();
-    const onSiteContactsByVisitId = await require('../services/onsite-contact').loadOnSiteContactsByVisitIds(
-      db, services, { includePhone: require('../services/onsite-contact').allowAdminPhone(req) },
-    );
     const customerSentPhotosByServiceId = new Map();
     if (prepPhotosLive) {
       const visitIds = [...new Set(services.map((s) => s.visit_id).filter(Boolean))];
@@ -7979,7 +7981,6 @@ router.get('/', async (req, res, next) => {
         autopayEnabled: s.autopay_enabled !== false,
         ...newCallerRowFields(s),
         customerId: s.customer_id,
-        onSiteContact: onSiteContactsByVisitId.get(String(s.id)) || null,
         // propertyId, address, city, state, lat, lng, customerPhone and
         // checkInTime: shared with the week feed (visitPremiseFields).
         ...visitPremiseFields(s),
@@ -8186,7 +8187,7 @@ router.get('/', async (req, res, next) => {
       attachStopRain(enriched, date, hourlyByZone, forecastZoneOf);
     } catch { /* rain outlook is optional */ }
 
-    await attachOfficeToldFields(req, enriched);
+    await attachScheduleFeedExtras(req, enriched);
     stripTechOwnerOnlyMoney(req, enriched);
     // Final authorization + access-code recheck runs AFTER all enrichment,
     // closeout, roster, weather, and office-told awaits so reassigned visits
@@ -8356,9 +8357,6 @@ router.get('/week', async (req, res, next) => {
       const zones = {};
       services.forEach(s => { const z = s.zone || 'unknown'; zones[z] = (zones[z] || 0) + 1; });
       const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id), { forTech: isTechnicianRequest(req) });
-      const onSiteContactsByVisitId = await require('../services/onsite-contact').loadOnSiteContactsByVisitIds(
-        db, services, { includePhone: require('../services/onsite-contact').allowAdminPhone(req) },
-      );
       const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
       // Same trace-eligibility flag the day feed carries (codex P2 r2):
       // the mobile Week view opens the shared CompletionPanel straight off
@@ -8555,7 +8553,6 @@ router.get('/week', async (req, res, next) => {
         return {
           id: s.id,
           customerId: s.customer_id,
-          onSiteContact: onSiteContactsByVisitId.get(String(s.id)) || null,
           ...newCallerRowFields(s),
           // propertyId and the rest of the premise the day feed carries: the
           // Fast Complete rules and sheets read them off this row too.
@@ -8745,7 +8742,7 @@ router.get('/week', async (req, res, next) => {
       logger.warn(`[admin-schedule] week gate waypoint lookup failed (${err.code || err.name || 'error'})`);
     }
 
-    await attachOfficeToldFields(req, days.flatMap((day) => day.services));
+    await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
     stripTechOwnerOnlyMoney(req, days.flatMap((day) => day.services));
     // Coworker absences are the office's view; the caller's own stays.
     if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
@@ -9592,8 +9589,9 @@ async function planCreateSeriesDates(conn, {
 // that line moves that visit up instead of booking. null = no fold (gate off, a recurring booking, not a re-service, not a
 // free one without add-on lines, no plan visit in range); otherwise services/reservice-fold.js moveFoldTarget's { moved, answer | warning }.
 async function officeReserviceFold({ req, customerId, serviceKey, isRecurring, isCallback, scheduledDate, windowStart, free,
-  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes }) {
+  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact }) {
   if (require('../config/feature-gates').reserviceFoldLive?.() !== true) return null;
+  if (parsedOnSiteContact?.action === 'set') return null;
   const fold = require('../services/reservice-fold');
   const lane = fold.foldLaneForServiceKey(serviceKey);
   if (isRecurring || !isCallback || !free || !lane || !customerId) return null;
@@ -9720,17 +9718,7 @@ async function scheduleCreateHandler(req, res, next) {
 
     const customer = await db('customers').where({ id: customerId }).first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
-
-    const onSiteContactMod = require('../services/onsite-contact');
-    const parsedOnSiteContact = onSiteContactMod.parseOnSiteContactInput(req.body.onSiteContact, {
-      customerPhone: customer.phone,
-    });
-    if (parsedOnSiteContact.action === 'error') {
-      return res.status(parsedOnSiteContact.status).json({
-        error: parsedOnSiteContact.error,
-        code: parsedOnSiteContact.code,
-      });
-    }
+    const parsedOnSiteContact = require('../services/onsite-contact').parseOrThrowOnSiteContact(req.body.onSiteContact, { customerPhone: customer.phone });
 
     // Lawn 9x rounds: decided ONCE, before the prepay
     // preflight, the date plan and every insert, so the parent and all of its
@@ -10416,21 +10404,18 @@ async function scheduleCreateHandler(req, res, next) {
     const zeroCallbackPrice = resolvedIsCallback && customerEligibleForFreeCallback(customer) && !explicitPriceProvided;
 
     // Re-service fold (GATE_RESERVICE_FOLD): after validation and pricing reads, before the first write. Only a FREE re-service
-    // with no add-on line and no on-site contact folds: a priced re-service, an add-on, or an on-site contact carries visit-specific
-    // details that moving an existing plan visit would drop or overwrite.
+    // with no add-on line folds: a priced re-service or an add-on carries a charge or line a moved plan visit would drop.
     // A moved plan visit is the whole answer (nothing is created); a refused move books the re-service as before, with the
     // reason in `warnings`.
     const reserviceFold = await officeReserviceFold({
       req, customerId, serviceKey: serviceRecord?.service_key, isRecurring, isCallback: resolvedIsCallback, scheduledDate, windowStart,
       customerAskedTime,
-      free: zeroCallbackPrice === true
-        && (!serviceAddons || (Array.isArray(serviceAddons) && !serviceAddons.length))
-        && parsedOnSiteContact.action !== 'set',
+      free: zeroCallbackPrice === true && (!serviceAddons || (Array.isArray(serviceAddons) && !serviceAddons.length)),
       // The office's technician choice: an explicit Unassigned = null (the moved visit is unassigned); no technician chosen
       // or found = undefined (the plan visit keeps its own).
       bookingProperty, technicianId: assignmentMode === 'unassigned' ? null : (resolvedTechId || undefined),
       notifyCustomer: sendConfirmationSms === undefined ? true : !!sendConfirmationSms,
-      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null,
+      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact,
     });
     if (reserviceFold?.moved) return res.status(200).json(reserviceFold.answer);
     if (reserviceFold?.warning) bookingWarnings.push(reserviceFold.warning);
@@ -10959,18 +10944,9 @@ async function scheduleCreateHandler(req, res, next) {
       multiServiceSplit = applySplitBookingPrimaryIfActive(insertData, multiServiceSplit, cols, pricing, {
         stampPricingRegimeMarker, discountStackingEnabled: discountStackingLive(),
       });
-      const adminCreateInsert = await completeScheduledServiceInsert(insertData, {
-        trx, cols, source: { sourceAction: 'admin_manual' },
-      });
+      const adminCreateInsert = await completeScheduledServiceInsert(insertData, { trx, cols, source: { sourceAction: 'admin_manual' } });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
       approvalRows.push(svc);
-      if (parsedOnSiteContact.action === 'set') {
-        await onSiteContactMod.saveOnSiteContactInTx(trx, {
-          scheduledServiceId: svc.id,
-          parsed: parsedOnSiteContact,
-          updatedBy: req.technicianId,
-        });
-      }
       if (separateProgram) {
         await trx('activity_log').insert({
           admin_user_id: req.technicianId || null,
@@ -10988,15 +10964,7 @@ async function scheduleCreateHandler(req, res, next) {
         stampPricingRegimeMarker, stampTermiteBaitPctExclusion,
         discountStackingEnabled: discountStackingLive(),
       });
-      if (parsedOnSiteContact.action === 'set' && splitAppointments.length) {
-        for (const splitRow of splitAppointments) {
-          await onSiteContactMod.saveOnSiteContactInTx(trx, {
-            scheduledServiceId: splitRow.id,
-            parsed: parsedOnSiteContact,
-            updatedBy: req.technicianId,
-          });
-        }
-      }
+      await require('../services/onsite-contact').saveCreatedVisitOnSiteContacts(trx, { primaryVisitId: svc.id, splitVisits: splitAppointments, parsed: parsedOnSiteContact, updatedBy: req.technicianId });
       // The sold area (scope) of the linked estimate's area add-ons, rebuilt from the estimate on the server (never from the
       // posted lines) and written by the same writer the customer's accept uses: without it the job card withholds the rate.
       await require('../services/area-addon-visit-rows').writeStaffBookedAreaAddOnScopes(trx, {
@@ -15542,6 +15510,15 @@ async function parseEditOnSiteContact(conn, serviceId, raw) {
   return parsed;
 }
 
+async function maybeBroadcastOnSiteContactOnly({ changed, alreadyBroadcast, jobId, actorId }) {
+  if (!changed || alreadyBroadcast) return;
+  try {
+    await emitDispatchJobUpdate({ jobId, actorId, qualityDates: new Set(), verifiedAdminsOnly: true });
+  } catch (e) {
+    logger.error(`[schedule/update-details] dispatch board broadcast failed: ${e.message}`);
+  }
+}
+
 router.put('/:id/update-details', requireAdmin, scheduleUpdateDetailsHandler);
 async function scheduleUpdateDetailsHandler(req, res, next) {
   try {
@@ -16241,6 +16218,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
     const detailsChanged = Object.keys(updates).length > 0;
     const parsedEditOnSiteContact = await parseEditOnSiteContact(db, req.params.id, req.body.onSiteContact);
     let onSiteContactChanged = false;
+    let dispatchBoardBroadcastDone = false;
     // Set by the series-scope propagation block below when a 'following'
     // save actually rewrote sibling visits — reported back so the modal can
     // say what moved.
@@ -19019,15 +18997,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       if (useArrivalWindows && (scheduleMoveForNotice || assignmentNeedsChange) && !routeNumberTyped) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
-      // Single-visit on-site contact save (never propagates to recurring children or triggers buyer SMS).
-      if (parsedEditOnSiteContact.action !== 'omit') {
-        const saved = await require('../services/onsite-contact').saveOnSiteContactInTx(trx, {
-          scheduledServiceId: req.params.id,
-          parsed: parsedEditOnSiteContact,
-          updatedBy: req.technicianId,
-        });
-        onSiteContactChanged = saved.changed;
-      }
+      onSiteContactChanged = (await require('../services/onsite-contact').saveOnSiteContactInTx(trx, { scheduledServiceId: req.params.id, parsed: parsedEditOnSiteContact, updatedBy: req.technicianId })).changed;
       // Every refusal in this handler has passed: only now do the Stripe cancels of the planned session
       // release run (they are external and cannot roll back with a rejected edit).
       if (applySessionRelease) await applySessionRelease();
@@ -19238,6 +19208,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
     // details, add-ons or addresses, and those dates need the refresh too
     // (codex #4295 r3 P2).
     if (assignmentChanged || detailsChanged || addonsReplaced || addressUpdatedIds.length || recurringUpdatedJobIds.length) {
+      dispatchBoardBroadcastDone = true;
       // One refresh for the whole edit: a cadence resize broadcasts every
       // updated child and booster, and refreshing per broadcast would run
       // that many near-duplicate route passes concurrently (codex #4295 r1 P2).
@@ -19268,16 +19239,8 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       } catch (e) {
         logger.error(`[schedule/update-details] route quality refresh failed: ${e.message}`);
       }
-    } else if (onSiteContactChanged) {
-      try {
-        // Broadcast contact-only change to verified admins only without triggering route-quality repair.
-        await emitDispatchJobUpdate({
-          jobId: req.params.id, actorId: req.technicianId, qualityDates: new Set(), verifiedAdminsOnly: true,
-        });
-      } catch (e) {
-        logger.error(`[schedule/update-details] dispatch board broadcast failed: ${e.message}`);
-      }
     }
+    await maybeBroadcastOnSiteContactOnly({ changed: onSiteContactChanged, alreadyBroadcast: dispatchBoardBroadcastDone, jobId: req.params.id, actorId: req.technicianId });
 
     if (detailsChanged || addonsReplaced || recurringCreated > 0) {
       const touched = await db('scheduled_services').where({ id: req.params.id }).first('customer_id');

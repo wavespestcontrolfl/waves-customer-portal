@@ -1650,10 +1650,6 @@ router.get('/:date?', async (req, res, next) => {
 
     // Truck-GPS time on site for the completed visits (one query); the visit card marks its source.
     const gpsOnSite = await loadGpsOnSiteMinutes(db, orderedServices.filter((s) => s.status === 'completed').map((s) => s.id));
-    const onSiteContactMod = require('../services/onsite-contact');
-    const onSiteContactsByVisitId = await onSiteContactMod.loadOnSiteContactsByVisitIds(
-      db, orderedServices, { includePhone: onSiteContactMod.allowAdminPhone(req) },
-    );
     // Enrich with property preferences and last service
     const activeHomesByCustomer = isTechnicianRequest(req)
       ? await loadActiveHomesByCustomerIds(db, orderedServices.map((s) => s.customer_id))
@@ -1766,7 +1762,6 @@ router.get('/:date?', async (req, res, next) => {
         customerName: `${s.first_name} ${s.last_name}`,
         customerId: s.customer_id,
         customerPhone: s.customer_phone,
-        onSiteContact: onSiteContactsByVisitId.get(String(s.id)) || null,
         address: [[s.address_line1, s.address_line2].filter(Boolean).join(" "), s.city, [s.state, s.zip].filter(Boolean).join(" ")].filter(Boolean).join(", "),
         city: s.city,
         serviceType: s.service_type,
@@ -1906,7 +1901,7 @@ router.get('/:date?', async (req, res, next) => {
       }
     });
     const visibleEnriched = droppedIds.size ? enriched.filter((r) => !droppedIds.has(r.id)) : enriched;
-
+    await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, visibleEnriched, req);
     // Tech summary
     const techs = {};
     visibleEnriched.forEach(s => {
@@ -7844,10 +7839,6 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
 
     const lat = row.svc_lat == null ? (row.cust_lat == null ? null : Number(row.cust_lat)) : Number(row.svc_lat);
     const lng = row.svc_lng == null ? (row.cust_lng == null ? null : Number(row.cust_lng)) : Number(row.svc_lng);
-    const onSiteContactMod = require('../services/onsite-contact');
-    const onSiteContactsByVisitId = await onSiteContactMod.loadOnSiteContactsByVisitIds(
-      db, [{ id: row.job_id, customer_id: row.customer_id }], { includePhone: onSiteContactMod.allowAdminPhone(req) },
-    );
 
     return res.json({
       id: row.job_id,
@@ -7856,7 +7847,7 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
       customer_last_name: row.cust_last_name,   // full last name OK on admin GET
       customer_phone: row.cust_phone || null,
       customer_email: row.cust_email || null,
-      on_site_contact: onSiteContactsByVisitId.get(String(row.job_id)) || null,
+      on_site_contact: await require('../services/onsite-contact').loadSingleOnSiteContactForRequest(db, { id: row.job_id, customer_id: row.customer_id }, req),
       address,
       lat,
       lng,
