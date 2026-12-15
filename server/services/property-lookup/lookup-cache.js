@@ -416,6 +416,10 @@ const EVIDENCE_BACKFILL_KEYS = {
   // Shadow-only Manatee 2025 RGB+NIR pixel-turf measurement (PR 1, never changes price).
   // Allows a later successful retry to replace a transient fallback while preserving an existing 'ok'.
   _pixelTurfShadow: "(NOT (property_record \\? '_pixelTurfShadow') OR COALESCE(property_record->'_pixelTurfShadow'->>'status', '') <> 'ok')",
+  // On-demand live Accela building permit facts: only fills missing/null/zero-sqft stamps so
+  // an existing resolved permit is never overwritten by a later null.
+  _permitBuildingFacts: "(NOT (property_record \\? '_permitBuildingFacts') OR property_record->'_permitBuildingFacts' = 'null'::jsonb OR COALESCE((property_record->'_permitBuildingFacts'->>'conditionedSqft')::int, 0) <= 0)",
+  _permitLiveStatus: 'TRUE',
 };
 
 // The profile as it may be stored. Google's Places policies allow storing a
@@ -485,6 +489,54 @@ async function attachCommercialSuiteSizeToCachedLookup(address, stamp) {
 
 async function attachPixelTurfShadowToCachedLookup(address, shadow, attemptId) {
   return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow, { attemptId });
+}
+
+async function getStoredPermitBuildingFacts(address) {
+  if (isCacheDisabled()) return null;
+  try {
+    const { hash } = addressKey(address);
+    const row = await db('property_lookups')
+      .where({ address_hash: hash })
+      .whereNotNull('property_record')
+      .first('property_record');
+    const facts = row?.property_record?._permitBuildingFacts;
+    return facts && Number(facts.conditionedSqft) > 0 ? facts : null;
+  } catch {
+    return null;
+  }
+}
+
+async function attachPermitBuildingFactsToCachedLookup(address, facts) {
+  return attachEvidenceToCachedLookup(address, '_permitBuildingFacts', facts);
+}
+
+async function attachPermitLiveStatusToCachedLookup(address, status) {
+  return attachEvidenceToCachedLookup(address, '_permitLiveStatus', status);
+}
+
+// Atomic non-clobbering merge for _poolPermits: fills null/absent poolPermit
+// or enclosurePermit fields from a live permit discovery while preserving any
+// already-found permit on the cached row.
+async function mergePoolPermitsToCachedLookup(address, incoming) {
+  if (isCacheDisabled() || !incoming || (!incoming.poolPermit && !incoming.enclosurePermit)) return;
+  try {
+    const { hash } = addressKey(address);
+    const patch = {};
+    if (incoming.poolPermit) patch.poolPermit = incoming.poolPermit;
+    if (incoming.enclosurePermit) patch.enclosurePermit = incoming.enclosurePermit;
+    await db('property_lookups')
+      .where({ address_hash: hash })
+      .whereNotNull('property_record')
+      .update({
+        property_record: db.raw(
+          "jsonb_set(property_record, '{_poolPermits}', jsonb_strip_nulls(?::jsonb) || jsonb_strip_nulls(COALESCE(property_record->'_poolPermits', '{}'::jsonb)), true)",
+          [JSON.stringify(patch)],
+        ),
+        updated_at: db.fn.now(),
+      });
+  } catch (err) {
+    logger.warn('[lookup-cache] pool permit merge failed', { code: err?.code || 'none' });
+  }
 }
 
 // ── Attempt lifecycle (owner ruling 2026-08-11) ─────────────────
@@ -808,6 +860,10 @@ module.exports = {
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
   attachPixelTurfShadowToCachedLookup,
+  getStoredPermitBuildingFacts,
+  attachPermitBuildingFactsToCachedLookup,
+  attachPermitLiveStatusToCachedLookup,
+  mergePoolPermitsToCachedLookup,
   saveLookup,
   enrichedSnapshotForStorage,
   markLookupAttempt,

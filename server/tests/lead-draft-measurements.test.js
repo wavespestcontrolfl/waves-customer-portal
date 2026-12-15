@@ -196,7 +196,7 @@ describe('the draft builder\'s cache read', () => {
     const draft = await buildAutomatedLeadDraftEstimate(lead);
 
     expect(performPropertyLookup).toHaveBeenCalledTimes(1);
-    expect(performPropertyLookup).toHaveBeenCalledWith(ADDRESS, { cacheOnly: true, persist: false });
+    expect(performPropertyLookup).toHaveBeenCalledWith(ADDRESS, { cacheOnly: true, persist: false, livePermitLookup: true });
     expect(draft.automation.sizeSource).toBe('county_assessed');
     expect(draft.automation.measurements).toEqual({
       source: 'county_assessed',
