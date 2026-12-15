@@ -17,7 +17,7 @@ const ESTIMATE_CLARIFY_PREFIX = 'estimate-clarify:';
 const RELAY_HOT_LEAD_PREFIX = 'relay-hot-lead:';
 const EXPLICIT_DISPOSITION_STATUSES = new Set(['lost', 'disqualified', 'spam', 'cancelled']);
 const TERMINAL_CLARIFY_DRAFT_STATUSES = new Set(['rejected', 'expired', 'cancelled', 'archived', 'superseded', 'dismissed']);
-const STATUS_ARROW_RE = /(?:→|->)\s*([a-z_]+)\s*$/i;
+const STATUS_ARROW_RE = /(?:→|->)\s*([a-z_]+)(?:\s*\([^)]*\))?\s*$/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const afterStamp = (at, floor) => !!at && !!floor && new Date(at).getTime() > floor.getTime();
@@ -118,8 +118,10 @@ function estimateClarifySettled(s) {
     const lowStatus = String(s.clarifyDraft.status || '').toLowerCase();
     if (TERMINAL_CLARIFY_DRAFT_STATUSES.has(lowStatus)) return 'Clarifying draft was handled';
     const flags = parseJson(s.clarifyDraft.flags);
-    const currentLeadId = flags.lead_id ? String(flags.lead_id) : null;
-    if (currentLeadId && s.refs.leadId && currentLeadId !== String(s.refs.leadId)) return null;
+    if (s.refs.leadId && Object.prototype.hasOwnProperty.call(flags, 'lead_id')) {
+      const currentLeadId = flags.lead_id ? String(flags.lead_id) : null;
+      if (currentLeadId !== String(s.refs.leadId)) return null;
+    }
   }
   return settledByOutcomeOrDelivery(s);
 }

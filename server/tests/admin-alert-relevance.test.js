@@ -700,6 +700,10 @@ describe('class rules', () => {
       mockTables.lead_activities = [{ lead_id: LEAD, activity_type: 'status_change', description: `Status: new → ${status}`, created_at: AFTER_BELL }];
       expect((await reasonFor(leadNote())).reason).toBe('Lead was closed');
     }
+    // Intelligence Bar status transitions with parenthesized loss reason still close cleanly.
+    mockTables.leads = [lead({ status: 'lost' })];
+    mockTables.lead_activities = [{ lead_id: LEAD, activity_type: 'status_change', description: 'Status: new → lost (price)', created_at: AFTER_BELL }];
+    expect((await reasonFor(leadNote())).reason).toBe('Lead was closed');
     // Auto-marked unresponsive from the daily staleness sweep NEVER closes a lead bell even with a status_change row.
     mockTables.leads = [lead({ status: 'unresponsive' })];
     mockTables.lead_activities = [{ lead_id: LEAD, activity_type: 'status_change', description: 'Status: new → unresponsive', created_at: AFTER_BELL }];
@@ -771,10 +775,12 @@ describe('class rules', () => {
       mockTables.message_drafts = [{ id: DRAFT, status: midSend, sent_at: null, flags: { lead_id: LEAD } }];
       expect((await reasonFor(clarifyRow)).reason).toBeNull();
     }
-    // Merged pending draft re-pointed to a newer lead must NOT close on the old lead's win.
-    mockTables.message_drafts = [{ id: DRAFT, status: 'pending', sent_at: null, flags: { lead_id: OTHER_LEAD } }];
+    // Merged pending draft re-pointed to a newer lead or cleared to null must NOT close on the old lead's win.
     mockTables.leads = [lead({ status: 'won', converted_at: AFTER_BELL })];
-    expect((await reasonFor(clarifyRow)).reason).toBeNull();
+    for (const mergedLeadId of [OTHER_LEAD, null]) {
+      mockTables.message_drafts = [{ id: DRAFT, status: 'pending', sent_at: null, flags: { lead_id: mergedLeadId } }];
+      expect((await reasonFor(clarifyRow)).reason).toBeNull();
+    }
     // Terminal sent_at, rejection, or matching lead win settles cleanly.
     mockTables.message_drafts = [{ id: DRAFT, status: 'approved', sent_at: AFTER_BELL, flags: { lead_id: LEAD } }];
     expect((await reasonFor(clarifyRow)).reason).toBe('Clarifying draft was sent');
