@@ -9,7 +9,7 @@
  * The record is passed as JSON data. Words inside it are evidence, never
  * instructions.
  */
-const PROMPT_VERSION = 'move-proofreader-v3';
+const PROMPT_VERSION = 'move-proofreader-v4';
 
 const VERDICTS = ['allow', 'hold', 'unknown'];
 
@@ -46,6 +46,7 @@ const SYSTEM_PROMPT = [
   '- An automatic (system) reminder, confirmation or receipt. The fixed rules already handle those.',
   '- A 2nd-treatment package follow-up note (such as "Treatment 2 of 2 — included in the package price; booked 14 days after the initial visit" for fleas, cockroaches, bed bugs, etc.): 2nd treatments in a package may move normally unless the customer or staff specifically requested a fixed date or time.',
   '- An internal ops move-log note recording a silent past date shift with no customer text sent (such as "[2026-10-05] Owner: lawn moved from ... to ... No text sent.") unless it states an ongoing day or time rule for future visits.',
+  '- A date for this visit that staff mentioned only in passing, when ALL five are true: (1) the message was about a different visit or topic; (2) the customer had not asked about this visit, and never asked for that date or said they planned around it; (3) the message did not book, move, or confirm this visit; (4) it gave no arrival time or window; (5) it was sent more than 30 days before the date it names. Example: "Your pest control is still on track for December 23", sent October 27 inside a message that fixed a lawn visit, and the customer replied only "Ok thanks". A bare acknowledgement is not a request or a plan. If any one of the five is false or unclear, this bullet does not apply. A day that staff gave in answer to a customer question, or in a message that booked or moved this visit, is still a hold even with no time window.',
   '- A statement about a different service, a past visit, billing, the treatment or anything other than when visits happen.',
   '- A customer who is unhappy, hard to reach or asking for a call: not a timing statement.',
   '',
