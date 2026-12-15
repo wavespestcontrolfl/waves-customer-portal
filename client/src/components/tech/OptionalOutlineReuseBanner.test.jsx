@@ -12,6 +12,7 @@ function OneTapTraceHarness({ trace, onTrace }) {
   return (
     <div>
       <span data-testid="skip-payload">{JSON.stringify(outlineReuse.field())}</span>
+      <span data-testid="tracer-modes">{`${String(outlineReuse.lawnMode)}|${String(outlineReuse.yardMode)}`}</span>
       <TraceSection trace={null} locked={false} onTrace={onTrace} outlineReuse={outlineReuse} />
     </div>
   );
@@ -63,9 +64,20 @@ describe('OptionalOutlineReuseBanner', () => {
     );
     expect(screen.getByTestId('optional-outline-reuse-banner')).toBeTruthy();
     expect(screen.getByTestId('skip-payload').textContent).toBe('{}');
+    expect(screen.getByTestId('tracer-modes').textContent).toBe('false|false');
     fireEvent.click(screen.getByRole('button', { name: 'Skip this visit' }));
     expect(screen.getByTestId('skip-payload').textContent).toBe('{"skipOutlineReuse":true}');
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(onTrace).toHaveBeenCalledTimes(1);
+  });
+
+  it('derives yardMode and lawnMode for mosquito reusable outlines so Edit opens the yard tracer', () => {
+    render(
+      <OneTapTraceHarness
+        trace={{ enabled: true, zone: null, reusableOutline: { available: true, family: 'mosquito', linearFt: 410 } }}
+        onTrace={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('tracer-modes').textContent).toBe('true|true');
   });
 });

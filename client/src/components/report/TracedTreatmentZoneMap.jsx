@@ -6,6 +6,21 @@
 // Lawn renders a clean pulsing outline of the treated lawn instead.
 import { useEffect, useRef, useState } from 'react';
 
+function resolveZoneCaption(traced, { outline, highlightCapture, yardCapture, lawnCapture }) {
+  if (traced.reusedOutline) {
+    if (!outline) return traced.label || 'Saved property perimeter map showing the areas treated today.';
+    if (highlightCapture) return 'Saved property lawn map showing the areas treated today.';
+    if (yardCapture) return 'Saved property yard map — lawn and landscape beds — showing the areas treated today.';
+    if (lawnCapture) return 'Saved property lawn map showing the area treated today.';
+    return 'Saved property map showing the service area treated today.';
+  }
+  if (!outline) return traced.label || 'Treated perimeter traced on-site by your technician.';
+  if (highlightCapture) return 'Treated lawn areas highlighted on-site by your technician.';
+  if (yardCapture) return 'Treated yard — lawn and landscape beds — outlined on-site by your technician.';
+  if (lawnCapture) return 'Treated lawn area outlined on-site by your technician.';
+  return 'Service area traced on-site by your technician.';
+}
+
 export default function TracedTreatmentZoneMap({ traced, live = true, variant = 'spray' }) {
   // Spray replay (owner 2026-07-21): the tech-side mapper animates a
   // spray-mist "applying" the barrier along the traced line — the customer
@@ -65,15 +80,7 @@ export default function TracedTreatmentZoneMap({ traced, live = true, variant = 
   // No linear-ft figure in the customer caption (owner 2026-07-21). The
   // server label speaks perimeter language — the outline variant tells the
   // area story instead.
-  const caption = outline
-    ? (highlightCapture
-      ? 'Treated lawn areas highlighted on-site by your technician.'
-      : (yardCapture
-        ? 'Treated yard — lawn and landscape beds — outlined on-site by your technician.'
-        : (lawnCapture
-          ? 'Treated lawn area outlined on-site by your technician.'
-          : 'Service area traced on-site by your technician.')))
-    : (traced.label || 'Treated perimeter traced on-site by your technician.');
+  const caption = resolveZoneCaption(traced, { outline, highlightCapture, yardCapture, lawnCapture });
   const pathD = canReplay
     ? `M ${points.map((p) => `${Math.round(p.x)} ${Math.round(p.y)}`).join(' L ')}${traced.closedLoop ? ' Z' : ''}`
     : null;

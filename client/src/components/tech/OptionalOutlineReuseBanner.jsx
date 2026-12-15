@@ -12,7 +12,9 @@ export function useOutlineReuseSkip(trace = null, available = true) {
   const toggle = useCallback(() => setSkipped((v) => !v), []);
   const field = useCallback(() => (skipped ? { skipOutlineReuse: true } : {}), [skipped]);
   const reusableOutline = available && trace && !trace.zone ? (trace.reusableOutline || null) : null;
-  return { skipped, toggle, field, reusableOutline };
+  const yardMode = reusableOutline?.family === 'mosquito';
+  const lawnMode = yardMode || reusableOutline?.family === 'lawn';
+  return { skipped, toggle, field, reusableOutline, lawnMode, yardMode };
 }
 
 // Quiet 1-line optional reuse strip shown inside Fast Complete sheets ONLY when

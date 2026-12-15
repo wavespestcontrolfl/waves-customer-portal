@@ -19,6 +19,7 @@ const {
   canonicalAddressMatches,
   isHandSavedOutlineRow,
   isManualSourceOutlineRow,
+  isReusedTreatmentZoneRow,
   hasConfirmedExteriorEvidence,
   findReusablePropertyOutline,
   freezeReusableOutlineForVisit,
@@ -38,6 +39,16 @@ function applyFilters(rows, state) {
       const actual = row[col] !== undefined ? row[col] : row[bare];
       if (op === '=' && actual !== val) return false;
       if (op === '<>' && actual === val) return false;
+      if (op === '<' && String(actual || '') >= String(val || '')) return false;
+    }
+    for (const col of state.notNull || []) {
+      const bare = col.includes('.') ? col.split('.')[1] : col;
+      const actual = row[col] !== undefined ? row[col] : row[bare];
+      if (actual == null) return false;
+    }
+    if (state.manualOnly) {
+      const key = String(row.snapshot_s3_key || '');
+      if (!row.scheduled_service_id || !key.includes(`/${row.scheduled_service_id}/`)) return false;
     }
     for (const col of state.isNull) {
       const bare = col.includes('.') ? col.split('.')[1] : col;
@@ -58,7 +69,7 @@ function makeFakeKnex(tables = {}, { onForShare = null } = {}) {
   const fn = (tableName) => {
     const bare = tableName.split(' ')[0];
     const rows = tables[bare] || [];
-    const state = { filters: [], isNull: [], whereIn: null, locked: false };
+    const state = { filters: [], isNull: [], notNull: [], whereIn: null, locked: false, manualOnly: false, limitVal: null };
     const q = {
       join() { return q; },
       where(col, op, val) {
@@ -69,16 +80,21 @@ function makeFakeKnex(tables = {}, { onForShare = null } = {}) {
       },
       orWhere() { return q; },
       whereNull(col) { state.isNull.push(col); return q; },
+      whereNotNull(col) { state.notNull.push(col); return q; },
+      whereRaw(sql) { if (String(sql).includes('snapshot_s3_key')) state.manualOnly = true; return q; },
       whereIn(col, vals) { state.whereIn = [col, vals]; return q; },
       orderBy() { return q; },
       orderByRaw() { return q; },
-      limit() { return q; },
+      limit(n) { state.limitVal = n; return q; },
       forShare() {
         forShareLocks += 1;
         state.locked = true;
         return q;
       },
-      select() { return Promise.resolve(applyFilters(rows, state)); },
+      select() {
+        const filtered = applyFilters(rows, state);
+        return Promise.resolve(state.limitVal ? filtered.slice(0, state.limitVal) : filtered);
+      },
       first() {
         const hit = applyFilters(rows, state)[0] || null;
         if (state.locked && onForShare) return Promise.resolve(onForShare(hit));
@@ -150,16 +166,53 @@ describe('outline-reuse fail-closed classification, provenance, and evidence rul
       notes: 'Visited home.',
     }).ok).toBe(false);
 
+    // Patio-only or spot-treatment-only pest visit MUST NOT inherit a full perimeter map
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Patio'],
+      products: [{ productId: 'p1', applicationMethod: 'spot_treatment', applicationArea: 'Patio' }],
+      notes: 'Spot treated patio.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Outside'],
+      products: [{ productId: 'p1', applicationMethod: 'spot_treatment', applicationArea: 'Outside' }],
+      notes: 'Spot treated ant mound.',
+    }).ok).toBe(false);
+
+    // Lawn / mosquito products without coverage location or broadcast method MUST fail closed
+    expect(hasConfirmedExteriorEvidence({
+      family: 'lawn',
+      completionAreas: [],
+      products: [{ productId: 'p1', applicationMethod: 'spot_treatment' }],
+      notes: 'Visited lawn.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'lawn',
+      completionAreas: [],
+      products: [{ productId: 'p1', applicationMethod: 'granular_broadcast' }],
+      notes: 'Applied granular fertilizer.',
+    }).ok).toBe(true);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'mosquito',
+      completionAreas: [],
+      products: [{ productId: 'p1' }],
+      notes: 'Visited property.',
+    }).ok).toBe(false);
+
     // camelCase applicationArea / areaPlaces confirms exterior
     expect(hasConfirmedExteriorEvidence({
       family: 'pest',
       completionAreas: [],
-      products: [{ productId: 'p1', applicationArea: 'Exterior Perimeter' }],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
       notes: 'Treated foundation.',
     }).ok).toBe(true);
 
     expect(hasConfirmedExteriorEvidence({
-      family: 'pest',
+      family: 'lawn',
       completionAreas: [],
       products: [{ productId: 'p1', areaPlaces: ['Front yard', 'Back yard'] }],
       notes: 'Treated outside.',
@@ -217,12 +270,11 @@ describe('outline-reuse fail-closed classification, provenance, and evidence rul
     expect(isHandSavedOutlineRow({ ...manualBase, capture_mode: 'perimeter' }, 'lawn')).toBe(false);
     expect(isHandSavedOutlineRow({ ...manualBase, capture_mode: 'perimeter' }, 'pest')).toBe(true);
     expect(isManualSourceOutlineRow({ ...manualBase, capture_mode: 'perimeter' }, 'pest')).toBe(true);
-    // Automatic copy on s2 referencing s1's snapshot cannot become a source outline
-    expect(isManualSourceOutlineRow({
-      ...manualBase,
-      scheduled_service_id: 's2',
-      capture_mode: 'perimeter',
-    }, 'pest')).toBe(false);
+    // Automatic copy on s2 referencing s1's snapshot cannot become a source outline and flags as reused
+    const copiedRow = { ...manualBase, scheduled_service_id: 's2', capture_mode: 'perimeter' };
+    expect(isManualSourceOutlineRow(copiedRow, 'pest')).toBe(false);
+    expect(isReusedTreatmentZoneRow({ ...manualBase, capture_mode: 'perimeter' })).toBe(false);
+    expect(isReusedTreatmentZoneRow(copiedRow)).toBe(true);
   });
 });
 
@@ -284,6 +336,36 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
       family: 'pest',
     })).toBeNull();
 
+    // Stamped appointment address conflicting with linked property address MUST fail closed
+    const stampedConflictKnex = makeFakeKnex({
+      treatment_zone_maps: [oldHomeRow],
+      customer_properties: [{ id: 'prop-1', customer_id: 'cust-1', active: true, address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232' }],
+    });
+    expect(await findReusablePropertyOutline({
+      knex: stampedConflictKnex,
+      scheduledService: {
+        id: 'svc-new', customer_id: 'cust-1', property_id: 'prop-1',
+        service_address_line1: '777 Pine St', service_address_city: 'Sarasota', service_address_state: 'FL', service_address_zip: '34232',
+        service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15',
+      },
+      family: 'pest',
+    })).toBeNull();
+
+    // 20 newer copied rows must NOT hide the original manual trace behind LIMIT 15
+    const twentyCopies = Array.from({ length: 20 }, (_, i) => ({
+      ...oldHomeRow, id: `tz-copy-${i}`, scheduled_service_id: `svc-copy-${i}`, scheduled_date: '2026-11-01',
+    }));
+    const manyCopiesKnex = makeFakeKnex({
+      treatment_zone_maps: [...twentyCopies, oldHomeRow],
+      customer_properties: [{ id: 'prop-1', customer_id: 'cust-1', active: true, address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232' }],
+    });
+    const foundPastCopies = await findReusablePropertyOutline({
+      knex: manyCopiesKnex,
+      scheduledService: { id: 'svc-new', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15' },
+      family: 'pest',
+    });
+    expect(foundPastCopies?.sourceRow.scheduled_service_id).toBe('svc-old');
+
     // Single-home customer at same canonical address matches earlier manual trace
     const sameHomeKnex = makeFakeKnex({
       treatment_zone_maps: [legacyRow],
@@ -303,6 +385,7 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
       id: 'tz-prior',
       scheduled_service_id: 'svc-prior',
       customer_id: 'cust-1',
+      created_by_technician_id: 'tech-original',
       property_id: 'prop-1',
       status: 'completed',
       service_type: 'Quarterly Pest Control',
@@ -375,15 +458,27 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
     expect(raceKnex._forShareLocks()).toBe(1);
     expect(raceKnex._inserts).toHaveLength(0);
 
-    // Valid completion -> acquires FOR SHARE lock, freezes row, updates structuredNotes.traceJudged.seen
+    // Concurrent address change under FOR SHARE lock -> aborts cleanly
+    const addrRaceKnex = makeFakeKnex(baseTables, { onForShare: (r) => ({ ...r, address: '999 Other Rd, Sarasota, FL 34232' }) });
+    const addrRaceOutcome = await freezeReusableOutlineForVisit({
+      trx: addrRaceKnex,
+      svc: baseSvc,
+      visitOutcome: 'completed',
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
+      notes: 'Sprayed exterior.',
+    });
+    expect(addrRaceOutcome).toEqual({ reused: false, reason: 'source_changed' });
+
+    // Valid completion -> acquires FOR SHARE lock, preserves original tracer attribution, updates traceJudged.seen
     const onKnex = makeFakeKnex(baseTables);
     const onNotes = { traceJudged: { seen: null } };
     const onOutcome = await applyCompletionOutlineReuse({
       trx: onKnex,
-      svc: baseSvc,
+      svc: { ...baseSvc, technician_id: 'tech-today' },
       visitOutcome: 'completed',
       completionAreas: ['Exterior Perimeter'],
-      products: [{ productId: 'p1', applicationArea: 'Exterior Perimeter' }],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
       technicianNotes: 'Sprayed exterior perimeter.',
       structuredNotes: onNotes,
     });
@@ -393,6 +488,7 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
     expect(onKnex._inserts).toHaveLength(1);
     expect(onKnex._inserts[0].rec).toMatchObject({
       scheduled_service_id: 'svc-today',
+      created_by_technician_id: 'tech-original',
       snapshot_s3_key: 'service-photos/treatment-zones/svc-prior/map.png',
       capture_mode: 'perimeter',
       linear_ft: 245,

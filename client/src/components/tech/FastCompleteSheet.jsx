@@ -2364,7 +2364,7 @@ function ReportFlowForm({
       inline
       serviceId={service.id}
       expectedPropertyId={loadedPropertyId}
-      openVisitOnly
+      openVisitOnly lawnMode={outlineReuse.lawnMode} yardMode={outlineReuse.yardMode}
       customerName={customerNameOf(ctx.visit, service) || 'Customer'}
       address={service.routedAddress || service.address || ''}
       lat={service.lat}
