@@ -1210,7 +1210,7 @@ async function findExistingOpenLeadForEmail(email, dedupEmailNormalized, leadPho
 async function notifyNewLeadEmailBell(email, lead, classification, fullNameLabel, emailDraft) {
   const drafted = emailDraft?.created === true;
   try {
-    await require('../notification-service').notifyAdmin(
+    const bellResult = await require('../notification-service').notifyAdmin(
       'new_lead',
       drafted
         ? `New lead from email: ${fullNameLabel} — draft estimate ready`
@@ -1229,9 +1229,11 @@ async function notifyNewLeadEmailBell(email, lead, classification, fullNameLabel
         ...ringNewLeadEmailOpts(email.id, 'lead'),
       },
     );
-    const stampedAt = new Date();
-    await db('emails').where({ id: email.id }).whereNull('customer_bell_claimed_at')
-      .update({ customer_bell_claimed_at: stampedAt, customer_bell_settled_at: stampedAt });
+    if (bellResult) {
+      const stampedAt = new Date();
+      await db('emails').where({ id: email.id }).whereNull('customer_bell_claimed_at')
+        .update({ customer_bell_claimed_at: stampedAt, customer_bell_settled_at: stampedAt });
+    }
   } catch (e) { /* non-critical */ }
 }
 

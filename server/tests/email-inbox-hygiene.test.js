@@ -98,8 +98,11 @@ function setupDb(firstResults = {}, selectResults = {}, updateResults = {}) {
     });
     builder.insert = jest.fn((row) => {
       state.inserts.push({ table, row });
-      const promise = Promise.resolve([{ id: 'new-1', ...row }]);
-      return { returning: jest.fn(async () => [{ id: 'new-1', ...row }]), then: promise.then.bind(promise), catch: promise.catch.bind(promise) };
+      const rows = [{ id: 'new-1', ...row }];
+      const promise = Promise.resolve(rows);
+      const returning = jest.fn(async () => rows);
+      const conflictChain = { ignore: jest.fn(() => ({ returning, then: promise.then.bind(promise), catch: promise.catch.bind(promise) })) };
+      return { returning, onConflict: jest.fn(() => conflictChain), then: promise.then.bind(promise), catch: promise.catch.bind(promise) };
     });
     return builder;
   });

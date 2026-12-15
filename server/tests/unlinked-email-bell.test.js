@@ -1,12 +1,12 @@
 /**
  * PR 2: Unified claim-once bell guards for the 4 missed customer email-alert bugs
  * (alerts-only, $0/mo, zero new auto-drafts, strict #9422 isolation):
- *   1. Spam-rescued customer email atomic claim + 48h window + "(was in Spam)" label
+ *   1. Spam-rescued customer email durable upsert/claim + 48h window + dedupeKey + "(was in Spam)"
  *   2. Saved household/service-contact email (never writes emails.customer_id; ambiguous PM rings safely)
- *   3. Unlinked customer complaint (rings once, capped at 3/sender and 5 total per 24h)
- *   4. Open-lead reply (lead.created_at < email.received_at; lead_created never double-rings)
- *      & in-thread reply to Waves SENT (excludes 'other', OOO/bounces, List-Unsubscribe)
- *   5. Auto-close parity in admin-alert-contact-witnesses when customerId is null
+ *   3. Unlinked customer complaint (serialized 3/sender & 5/total 24h cap in system_settings, counts push-only)
+ *   4. Open-lead reply, failed new_lead recovery, in-thread reply (excludes 'other' & real OOO/bounce,
+ *      keeps genuine "on vacation" scheduling requests), and stale-lease recovery sweep
+ *   5. Auto-close parity in admin-alert-contact-witnesses when customerId is null (rejects internal forwards)
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -18,22 +18,37 @@ const unlinkedBell = require('../services/email/unlinked-email-bell');
 const { loadContactBundles } = require('../services/admin-alert-contact-witnesses');
 
 const HOUR_MS = 60 * 60 * 1000;
+const MIN_MS = 60 * 1000;
 const NOW = new Date('2026-12-15T15:00:00Z');
 const ALIGNED = 'mx.google.com; dkim=pass header.d=example.invalid; spf=pass smtp.mailfrom=sender@example.invalid';
 
 let tables;
+let nextId = 1;
 function installDb(overrides = {}) {
+  nextId = 1;
   tables = {
     emails: [],
     customers: [],
     leads: [],
     notifications: [],
+    system_settings: [],
     sms_log: [],
     call_log: [],
     ...overrides,
   };
+  let trxLock = Promise.resolve();
   db.mockReset();
   db.raw = jest.fn((sql) => ({ __raw: sql }));
+  db.transaction = jest.fn((cb) => {
+    const run = trxLock.then(() => {
+      const trx = (t) => db(t);
+      trx.raw = db.raw;
+      trx.fn = { now: () => new Date(NOW.getTime()) };
+      return cb(trx);
+    });
+    trxLock = run.catch(() => {});
+    return run;
+  });
   db.mockImplementation((rawTable) => {
     const table = String(rawTable).split(/\s+as\s+/i)[0].trim();
     if (!(table in tables)) throw new Error(`Unexpected table ${table}`);
@@ -42,18 +57,16 @@ function installDb(overrides = {}) {
     let value;
     let first = false;
     let limitCount = null;
-    const execute = () => {
-      let matched = tables[table].filter((row) => predicates.every((fn) => fn(row)));
-      if (operation === 'update') {
-        matched.forEach((row) => Object.assign(row, value));
-        return returnMode ? matched.map((r) => ({ ...r })) : matched.length;
-      }
-      if (limitCount != null) matched = matched.slice(0, limitCount);
-      return first ? (matched[0] ? { ...matched[0] } : undefined) : matched.map((r) => ({ ...r }));
-    };
     let returnMode = false;
+    let conflictCol = null;
+    let conflictAction = null;
+    let conflictPatch = null;
     const normCol = (c) => String(c || '').replace(/^[a-z0-9_]+\./i, '');
     const compare = (lhs, op, rhs) => {
+      if (String(op).toLowerCase() === 'like') {
+        const re = new RegExp(`^${String(rhs).replace(/%/g, '.*')}$`);
+        return re.test(String(lhs || ''));
+      }
       const l = lhs instanceof Date ? lhs.getTime() : (rhs instanceof Date && lhs ? new Date(lhs).getTime() : lhs);
       const r = rhs instanceof Date ? rhs.getTime() : rhs;
       if (op === '<') return l < r;
@@ -61,6 +74,35 @@ function installDb(overrides = {}) {
       if (op === '>') return l > r;
       if (op === '>=') return l >= r;
       return l === r;
+    };
+    const rawPred = (sql, bindings = []) => (row) => {
+      const s = String(sql || '');
+      const colMatch = s.match(/LOWER\(([a-z0-9_]+)\)\s*=\s*\?/i);
+      if (colMatch) return String(row[colMatch[1]] || '').trim().toLowerCase() === String(bindings[0] || '').toLowerCase();
+      if (s.includes('customer_bell_claimed_at IS NULL OR customer_bell_claimed_at < ?')) {
+        return row.customer_bell_claimed_at == null || new Date(row.customer_bell_claimed_at).getTime() < new Date(bindings[0]).getTime();
+      }
+      if (s.includes("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)")) {
+        const labels = Array.isArray(row.label_ids) ? row.label_ids : [];
+        return !labels.includes('SPAM');
+      }
+      if (s.includes('jsonb_exists') && s.includes("'SENT'")) {
+        const labels = Array.isArray(row.label_ids) ? row.label_ids : [];
+        return labels.includes('SENT') && !labels.includes('INBOX');
+      }
+      if (s.includes("payload'->>'emailId' = ?")) {
+        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
+        return String(meta?.payload?.emailId || '') === String(bindings[0]);
+      }
+      if (s.includes("metadata->>'emailId' = ?")) {
+        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
+        return String(meta?.emailId || '') === String(bindings[0]);
+      }
+      if (s.includes("payload'->>'gmailId' = ?")) {
+        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
+        return String(meta?.payload?.gmailId || '') === String(bindings[0]);
+      }
+      return true;
     };
     const makeGroup = () => {
       const branches = [];
@@ -78,6 +120,9 @@ function installDb(overrides = {}) {
           else branches.push(['or', (r) => r[normCol(a)] === b]);
           return g;
         },
+        whereNull(col) { branches.push(['and', (r) => r[normCol(col)] == null]); return g; },
+        whereNotNull(col) { branches.push(['and', (r) => r[normCol(col)] != null]); return g; },
+        orWhereNotIn(col, list) { branches.push(['or', (r) => !list.includes(r[normCol(col)])]); return g; },
         whereRaw(sql, bindings = []) { branches.push(['and', rawPred(sql, bindings)]); return g; },
         orWhereRaw(sql, bindings = []) { branches.push(['or', rawPred(sql, bindings)]); return g; },
         evalRow(row) {
@@ -91,31 +136,24 @@ function installDb(overrides = {}) {
       };
       return g;
     };
-    const rawPred = (sql, bindings = []) => (row) => {
-      const s = String(sql || '');
-      const colMatch = s.match(/LOWER\(([a-z0-9_]+)\)\s*=\s*\?/i);
-      if (colMatch) return String(row[colMatch[1]] || '').trim().toLowerCase() === String(bindings[0] || '').toLowerCase();
-      if (s.includes("jsonb_exists") && s.includes("'SENT'")) {
-        const labels = Array.isArray(row.label_ids) ? row.label_ids : [];
-        return labels.includes('SENT') && !labels.includes('INBOX');
+    const execute = () => {
+      if (operation === 'insert') {
+        const existing = conflictCol ? tables[table].find((r) => r[conflictCol] === value[conflictCol]) : null;
+        if (existing) {
+          if (conflictAction === 'ignore') return returnMode ? [] : 0;
+          if (conflictAction === 'merge') { Object.assign(existing, conflictPatch); return returnMode ? [{ ...existing }] : 1; }
+        }
+        const created = { id: value.id || `gen-${nextId++}`, ...value };
+        tables[table].push(created);
+        return returnMode ? [{ ...created }] : [created];
       }
-      if (s.includes("bellReason' = 'unlinked_complaint'")) {
-        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        return meta?.payload?.bellReason === 'unlinked_complaint';
+      let matched = tables[table].filter((row) => predicates.every((fn) => fn(row)));
+      if (operation === 'update') {
+        matched.forEach((row) => Object.assign(row, value));
+        return returnMode ? matched.map((r) => ({ ...r })) : matched.length;
       }
-      if (s.includes("payload'->>'emailId' = ?")) {
-        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        return String(meta?.payload?.emailId || '') === String(bindings[0]);
-      }
-      if (s.includes("metadata->>'emailId' = ?")) {
-        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        return String(meta?.emailId || '') === String(bindings[0]);
-      }
-      if (s.includes("payload'->>'gmailId' = ?")) {
-        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        return String(meta?.payload?.gmailId || '') === String(bindings[0]);
-      }
-      return true;
+      if (limitCount != null) matched = matched.slice(0, limitCount);
+      return first ? (matched[0] ? { ...matched[0] } : undefined) : matched.map((r) => ({ ...r }));
     };
     const chain = {
       where(a, b, c) {
@@ -133,9 +171,14 @@ function installDb(overrides = {}) {
       orderBy() { return chain; },
       first() { first = true; return chain; },
       limit(n) { limitCount = n; return chain; },
+      insert(data) { operation = 'insert'; value = data; return chain; },
+      onConflict(col) { conflictCol = col; return chain; },
+      ignore() { conflictAction = 'ignore'; return chain; },
+      merge(patch) { conflictAction = 'merge'; conflictPatch = patch; return chain; },
       update(data) { operation = 'update'; value = data; return chain; },
       returning() { returnMode = true; return chain; },
       then(resolve, reject) { return Promise.resolve().then(execute).then(resolve, reject); },
+      catch(reject) { return Promise.resolve().then(execute).catch(reject); },
     };
     return chain;
   });
@@ -185,7 +228,7 @@ describe('Bug 2: saved household/service-contact email rings without mutating em
       customerId: null,
       emailId: tables.emails[0].id,
       bellReason: 'service_contact',
-    }));
+    }), { dedupeKey: 'customer-email-bell:g-1' });
   });
 
   test('ambiguous property-manager service_contact2_email still rings without guessing a customer name', async () => {
@@ -202,150 +245,176 @@ describe('Bug 2: saved household/service-contact email rings without mutating em
       fromName: 'PM Office',
       customerId: null,
       bellReason: 'service_contact',
-    }));
+    }), { dedupeKey: 'customer-email-bell:g-1' });
   });
 });
 
-describe('Bug 4: open-lead & in-thread customer/scheduling replies + anti-double-ring + noise filters', () => {
-  test('open-lead reply rings when lead existed before email, while lead_created and same-time leads never double-ring', async () => {
+describe('Bug 4: open-lead, lead-bell recovery, in-thread replies, and OOO/vacation precision', () => {
+  test('open-lead reply rings when lead existed before email; lead_created skips if new_lead landed and recovers if new_lead failed', async () => {
     installDb({
       emails: [
-        baseEmail({ id: 'e-open', lead_id: 'lead-1', auto_action: 'linked_to_existing_lead', classification: 'lead_inquiry' }),
-        baseEmail({ id: 'e-new', lead_id: 'lead-2', auto_action: 'lead_created', classification: 'lead_inquiry' }),
-        baseEmail({ id: 'e-race', lead_id: 'lead-3', auto_action: 'linked_to_existing_lead', classification: 'lead_inquiry' }),
+        baseEmail({ id: 'e-open', gmail_id: 'g-open', lead_id: 'lead-1', auto_action: 'linked_to_existing_lead', classification: 'lead_inquiry' }),
+        baseEmail({ id: 'e-new-ok', gmail_id: 'g-ok', lead_id: 'lead-2', auto_action: 'lead_created', classification: 'lead_inquiry' }),
+        baseEmail({ id: 'e-new-fail', gmail_id: 'g-fail', lead_id: 'lead-3', auto_action: 'lead_created', classification: 'lead_inquiry' }),
+        baseEmail({ id: 'e-race', gmail_id: 'g-race', lead_id: 'lead-4', auto_action: 'linked_to_existing_lead', classification: 'lead_inquiry' }),
       ],
       leads: [
         { id: 'lead-1', created_at: new Date(NOW.getTime() - 24 * HOUR_MS), deleted_at: null },
         { id: 'lead-2', created_at: new Date(NOW.getTime() - 2 * HOUR_MS), deleted_at: null },
-        { id: 'lead-3', created_at: new Date(NOW.getTime() - 1 * HOUR_MS), deleted_at: null }, // created AFTER email received
+        { id: 'lead-3', created_at: new Date(NOW.getTime() - 2 * HOUR_MS), deleted_at: null },
+        { id: 'lead-4', created_at: new Date(NOW.getTime() - 1 * HOUR_MS), deleted_at: null },
+      ],
+      notifications: [
+        { id: 'n-lead-ok', recipient_type: 'admin', category: 'new_lead', metadata: { emailId: 'e-new-ok' } },
       ],
     });
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'lead_inquiry' }, { now: NOW })).rang).toBe(true);
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'lead_inquiry' }, { now: NOW })).rang).toBe(false);
-    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[2], { category: 'lead_inquiry' }, { now: NOW })).rang).toBe(false);
-    expect(triggerNotification).toHaveBeenCalledTimes(1);
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[2], { category: 'lead_inquiry' }, { now: NOW })).rang).toBe(true);
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[3], { category: 'lead_inquiry' }, { now: NOW })).rang).toBe(false);
+    expect(triggerNotification).toHaveBeenCalledTimes(2);
     expect(triggerNotification.mock.calls[0][1].bellReason).toBe('open_lead_reply');
+    expect(triggerNotification.mock.calls[1][1].bellReason).toBe('lead_bell_recovery');
   });
 
-  test('in-thread customer reply rings, while directory "other" outreach and OOO/bounces stay silent', async () => {
+  test('in-thread customer reply (including genuine "on vacation" reschedule) rings while "other" and real OOO/bounces stay silent', async () => {
     installDb({
       emails: [
         baseEmail({ id: 'e-sent', gmail_id: 'g-s1', label_ids: ['SENT'], received_at: new Date(NOW.getTime() - 6 * HOUR_MS), from_address: 'contact@wavespestcontrol.com' }),
-        baseEmail({ id: 'e-cust', gmail_id: 'g-c1', classification: 'customer_request' }),
+        baseEmail({ id: 'e-vac', gmail_id: 'g-v1', classification: 'scheduling', subject: 'Reschedule Friday visit', snippet: 'Hi, we will be on vacation until next week, can you move Friday to Tuesday?' }),
         baseEmail({ id: 'e-dir', gmail_id: 'g-d1', classification: 'other' }),
-        baseEmail({ id: 'e-ooo', gmail_id: 'g-o1', classification: 'customer_request', subject: 'Automatic reply: Out of Office' }),
+        baseEmail({ id: 'e-ooo', gmail_id: 'g-o1', classification: 'customer_request', subject: 'Automatic reply: Out of Office', snippet: 'I am currently out of the office.' }),
+        baseEmail({ id: 'e-bnc', gmail_id: 'g-b1', classification: 'customer_request', subject: 'Delivery Status Notification (Failure)', snippet: 'Address not found' }),
       ],
     });
-    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'customer_request' }, { now: NOW })).rang).toBe(true);
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'scheduling' }, { now: NOW })).rang).toBe(true);
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[2], { category: 'other' }, { now: NOW })).rang).toBe(false);
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[3], { category: 'customer_request' }, { now: NOW })).rang).toBe(false);
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[4], { category: 'customer_request' }, { now: NOW })).rang).toBe(false);
     expect(triggerNotification).toHaveBeenCalledTimes(1);
     expect(triggerNotification.mock.calls[0][1].bellReason).toBe('in_thread_reply');
   });
 
-  test('two concurrent helper calls on the same email ring exactly once', async () => {
+  test('failed dispatch and crashed stale leases recover via sweepUnclaimedUnlinkedEmailBells', async () => {
     installDb({
       emails: [
         baseEmail({ id: 'e-sent', gmail_id: 'g-s1', label_ids: ['SENT'], received_at: new Date(NOW.getTime() - 6 * HOUR_MS), from_address: 'contact@wavespestcontrol.com' }),
-        baseEmail({ id: 'e-race', gmail_id: 'g-r1', classification: 'scheduling' }),
+        baseEmail({ id: 'e-fail', gmail_id: 'g-f1', classification: 'scheduling' }),
+        baseEmail({ id: 'e-stale', gmail_id: 'g-st1', classification: 'customer_request', customer_bell_claimed_at: new Date(NOW.getTime() - 15 * MIN_MS), customer_bell_settled_at: null }),
       ],
     });
-    const [a, b] = await Promise.all([
-      unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'scheduling' }, { now: NOW }),
-      unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'scheduling' }, { now: NOW }),
-    ]);
-    expect([a.rang, b.rang].filter(Boolean)).toHaveLength(1);
-    expect(triggerNotification).toHaveBeenCalledTimes(1);
+    // First attempt fails transiently -> lease released
+    triggerNotification.mockResolvedValueOnce({ bellWritten: false, push: null, error: 'db blip' });
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'scheduling' }, { now: NOW })).rang).toBe(false);
+    expect(tables.emails[1].customer_bell_claimed_at).toBeNull();
+
+    // Recovery sweep retries the failed row AND reclaims the 15-min stale lease
+    const rung = await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW);
+    expect(rung).toBe(2);
+    expect(tables.emails[1].customer_bell_settled_at).toBeInstanceOf(Date);
+    expect(tables.emails[2].customer_bell_settled_at).toBeInstanceOf(Date);
   });
 });
 
-describe('Bug 3: unlinked complaints ring once and enforce 3/sender and 5/total 24h cap', () => {
-  test('caps stranger complaints at 3 per sender and 5 total in 24h', async () => {
-    const repeatHash = unlinkedBell.hashSenderAddress('repeat@example.invalid');
-    const existing = [1, 2, 3].map((i) => ({
-      id: `n-${i}`,
-      recipient_type: 'admin',
-      category: 'inbound_email',
-      created_at: new Date(NOW.getTime() - HOUR_MS),
-      metadata: { payload: { bellReason: 'unlinked_complaint', senderHashId: repeatHash } },
+describe('Bug 3: serialized 3/sender and 5/total 24h stranger complaint cap (counts push-only + concurrent safe)', () => {
+  test('enforces 3/sender and 5/total under concurrent push-only bursts and releases slot on failed delivery', async () => {
+    // Push-only delivery (no notifications row written!)
+    triggerNotification.mockResolvedValue({ bellWritten: false, push: { sent: 1 } });
+
+    // 4 concurrent complaints from the SAME sender -> at most 3 ring
+    const sameSenderEmails = [1, 2, 3, 4].map((i) => baseEmail({
+      id: `e-same-${i}`, gmail_id: `g-same-${i}`, from_address: 'repeat@example.invalid', classification: 'complaint',
     }));
+    installDb({ emails: sameSenderEmails });
+    const sameResults = await Promise.all(
+      sameSenderEmails.map((e) => unlinkedBell.maybeRingUnlinkedCustomerBell(e, { category: 'complaint' }, { now: NOW })),
+    );
+    expect(sameResults.filter((r) => r.rang)).toHaveLength(3);
+
+    // 4 more distinct senders concurrently -> total across 24h capped at 5 (so only 2 of 4 ring)
+    const distinctEmails = [1, 2, 3, 4].map((i) => baseEmail({
+      id: `e-dist-${i}`, gmail_id: `g-dist-${i}`, from_address: `u${i}@example.invalid`, classification: 'complaint',
+    }));
+    tables.emails.push(...distinctEmails);
+    const distResults = await Promise.all(
+      distinctEmails.map((e) => unlinkedBell.maybeRingUnlinkedCustomerBell(e, { category: 'complaint' }, { now: NOW })),
+    );
+    expect(distResults.filter((r) => r.rang)).toHaveLength(2);
+
+    // Failed delivery releases its cap slot so the next complaint still rings
     installDb({
       emails: [
-        baseEmail({ id: 'e-repeat', from_address: 'repeat@example.invalid', classification: 'complaint' }),
-        baseEmail({ id: 'e-fresh', from_address: 'fresh@example.invalid', classification: 'complaint' }),
+        baseEmail({ id: 'e-err', gmail_id: 'g-err', from_address: 'a@example.invalid', classification: 'complaint' }),
+        baseEmail({ id: 'e-ok', gmail_id: 'g-ok', from_address: 'a@example.invalid', classification: 'complaint' }),
       ],
-      notifications: existing,
     });
+    triggerNotification
+      .mockResolvedValueOnce({ bellWritten: false, push: null, error: 'transient' })
+      .mockResolvedValueOnce({ bellWritten: true, push: { sent: 1 } });
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'complaint' }, { now: NOW })).rang).toBe(false);
+    expect(JSON.parse(tables.system_settings[0].value)).toHaveLength(0);
     expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[1], { category: 'complaint' }, { now: NOW })).rang).toBe(true);
-    expect(triggerNotification).toHaveBeenCalledWith('customer_email_received', expect.objectContaining({
-      fromName: 'Complaint — Jane Example',
-      bellReason: 'unlinked_complaint',
-      senderHashId: unlinkedBell.hashSenderAddress('fresh@example.invalid'),
-    }));
-
-    // 5 total from distinct senders blocks a 6th distinct sender
-    const fiveDistinct = [1, 2, 3, 4, 5].map((i) => ({
-      id: `t-${i}`,
-      recipient_type: 'admin',
-      category: 'inbound_email',
-      created_at: new Date(NOW.getTime() - HOUR_MS),
-      metadata: { payload: { bellReason: 'unlinked_complaint', senderHashId: unlinkedBell.hashSenderAddress(`u${i}@example.invalid`) } },
-    }));
-    installDb({
-      emails: [baseEmail({ id: 'e-sixth', from_address: 'sixth@example.invalid', classification: 'complaint' })],
-      notifications: fiveDistinct,
-    });
-    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'complaint' }, { now: NOW })).rang).toBe(false);
   });
 });
 
-describe('Bug 1: spam-rescued customer email claims atomically even if sweep previously settled it', () => {
-  test('rescued customer email within 48h claims on customer_bell_claimed_at IS NULL and rings once with (was in Spam)', async () => {
-    const row = baseEmail({
-      id: 'e-spam',
-      gmail_id: 'g-spam-1',
-      customer_id: 'cust-1',
+describe('Bug 1: spam-rescued customer email persists durable claim + emailId + dedupeKey', () => {
+  test('pre-sync rescue inserts durable row with emailId and concurrent rescues ring exactly once', async () => {
+    installDb({ emails: [] });
+    const full = {
+      gmail_id: 'g-presync',
+      gmail_thread_id: 't-presync',
+      from_address: 'jane@example.invalid',
+      from_name: 'Jane Example',
+      subject: 'Where is my report?',
       label_ids: ['SPAM'],
       received_at: new Date(NOW.getTime() - 30 * HOUR_MS),
-      customer_bell_claimed_at: null,
-      customer_bell_settled_at: new Date(NOW.getTime() - 29 * HOUR_MS), // previously settled while in SPAM
-    });
-    installDb({ emails: [row] });
-    const out = await unlinkedBell.ringSpamRescuedCustomerEmail(row, { kind: 'customer', customer: { id: 'cust-1' } }, { now: NOW });
-    expect(out.rang).toBe(true);
+      authentication_results: ALIGNED,
+    };
+    const [a, b] = await Promise.all([
+      unlinkedBell.ringSpamRescuedCustomerEmail(full, { kind: 'customer', customer: { id: 'cust-1' } }, { now: NOW }),
+      unlinkedBell.ringSpamRescuedCustomerEmail(full, { kind: 'customer', customer: { id: 'cust-1' } }, { now: NOW }),
+    ]);
+    expect([a.rang, b.rang].filter(Boolean)).toHaveLength(1);
+    expect(tables.emails).toHaveLength(1);
+    expect(tables.emails[0].customer_bell_claimed_at).toBeInstanceOf(Date);
     expect(tables.emails[0].is_archived).toBe(false);
-    expect(JSON.parse(tables.emails[0].label_ids)).toEqual(expect.arrayContaining(['INBOX', 'IMPORTANT']));
-    expect(JSON.parse(tables.emails[0].label_ids)).not.toContain('SPAM');
+    expect(triggerNotification).toHaveBeenCalledTimes(1);
     expect(triggerNotification).toHaveBeenCalledWith('customer_email_received', expect.objectContaining({
       fromName: 'Jane Example (was in Spam)',
       customerId: 'cust-1',
-      emailId: 'e-spam',
+      emailId: tables.emails[0].id,
+      gmailId: 'g-presync',
       bellReason: 'spam_rescued',
-    }));
-
-    // Second rescue call never rings twice
-    const second = await unlinkedBell.ringSpamRescuedCustomerEmail(row, { kind: 'customer', customer: { id: 'cust-1' } }, { now: NOW });
-    expect(second.rang).toBe(false);
-    expect(triggerNotification).toHaveBeenCalledTimes(1);
+    }), { dedupeKey: 'customer-email-bell:g-presync' });
   });
 });
 
-describe('Auto-close parity: unlinked inbound_email bells close when a person replies in the Gmail thread', () => {
-  test('loadContactBundles attaches replyAt for an unlinked email bell once a person SENT reply lands in the thread', async () => {
+describe('Auto-close parity: unlinked inbound_email bells close ONLY when a person replies to the inbound sender', () => {
+  test('internal forward in the same thread does NOT close the bell; actual reply to sender DOES', async () => {
     const receivedAt = new Date(NOW.getTime() - 3 * HOUR_MS);
+    const forwardedAt = new Date(NOW.getTime() - 2 * HOUR_MS);
     const repliedAt = new Date(NOW.getTime() - 1 * HOUR_MS);
     installDb({
       emails: [
-        baseEmail({ id: 'e-unlinked', gmail_thread_id: 't-unlinked', customer_id: null, received_at: receivedAt }),
-        baseEmail({ id: 'e-reply', gmail_thread_id: 't-unlinked', label_ids: ['SENT'], received_at: repliedAt, from_address: 'contact@wavespestcontrol.com' }),
+        baseEmail({ id: 'e-unlinked', gmail_thread_id: 't-unlinked', from_address: 'sender@example.invalid', customer_id: null, received_at: receivedAt }),
+        baseEmail({ id: 'e-fwd', gmail_thread_id: 't-unlinked', label_ids: ['SENT'], received_at: forwardedAt, from_address: 'contact@wavespestcontrol.com', to_address: 'tech@wavespestcontrol.com' }),
       ],
     });
-    const bundles = await loadContactBundles(
+    const beforeReply = await loadContactBundles(
       [{ id: 'notif-1', kind: 'email', bellAt: receivedAt, refs: { emailId: 'e-unlinked', customerId: null } }],
       { conn: db, bookedVisits: async () => new Map() },
     );
-    expect(bundles.get('notif-1')).toBeTruthy();
-    expect(bundles.get('notif-1').replyAt).toEqual(repliedAt);
+    expect(beforeReply.get('notif-1')).toBeTruthy();
+    expect(beforeReply.get('notif-1').replyAt).toBeNull();
+
+    tables.emails.push(baseEmail({
+      id: 'e-reply', gmail_thread_id: 't-unlinked', label_ids: ['SENT'], received_at: repliedAt,
+      from_address: 'contact@wavespestcontrol.com', to_address: 'Jane Example <sender@example.invalid>',
+    }));
+    const afterReply = await loadContactBundles(
+      [{ id: 'notif-1', kind: 'email', bellAt: receivedAt, refs: { emailId: 'e-unlinked', customerId: null } }],
+      { conn: db, bookedVisits: async () => new Map() },
+    );
+    expect(afterReply.get('notif-1').replyAt).toEqual(repliedAt);
   });
 });

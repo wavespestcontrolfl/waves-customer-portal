@@ -172,6 +172,8 @@ async function syncEmails() {
       await emailActions.sweepPendingRegulatoryAlerts()
         .catch((err) => logger.warn(`[email-sync] regulatory alert sweep failed: ${err.message}`));
     }
+    await require('./unlinked-email-bell').sweepUnclaimedUnlinkedEmailBells()
+      .catch((err) => logger.warn(`[email-sync] unlinked bell sweep failed: ${err.message}`));
     const result = state?.last_history_id ? await incrementalSync(state) : await fullSync(state);
     const { sweepDeferredClassifications } = require('./email-classifier');
     setImmediate(() => sweepDeferredClassifications({ batchSize: 10 }).catch((err) => logger.warn(`[email-sync] deferred classify sweep failed: ${err.message}`)));
@@ -906,30 +908,24 @@ async function ringCustomerEmailBell(email, { customerId, parsed, classified, le
     // notification with the same tag rather than stacking a second one —
     // settling before dispatch would instead turn that crash into a
     // permanent loss (hook P1).
-    const { hasPriorBellForEmail } = require('./unlinked-email-bell');
+    const { hasPriorBellForEmail, isBellDelivered, emailBellDedupeKey } = require('./unlinked-email-bell');
     if (await hasPriorBellForEmail({ emailId: email.id, gmailId: email.gmail_id })) {
       await settleCustomerEmailBell(email.id, lease);
       return;
     }
     const { triggerNotification } = require('../notification-triggers');
+    const dedupeKey = emailBellDedupeKey(email);
     let stats = null;
     try {
       stats = await triggerNotification('customer_email_received', {
         fromName: parsed.from_name || parsed.from_address,
         subject: parsed.subject,
         emailId: email.id,
+        ...(email.gmail_id ? { gmailId: email.gmail_id } : {}),
         customerId,
-      });
+      }, dedupeKey ? { dedupeKey } : undefined);
     } finally {
-      // Settle only on a real outcome: a bell written, a push sent, or a
-      // deliberate suppression (prefs/policy). Any other no-delivery (prefs
-      // lookup failed, empty recipients, insert/push failure) releases the
-      // lease so the sweep can retry (hook P1). Both writes are fenced on
-      // the lease token. A crash here leaves the lease to go stale — the
-      // sweep reclaims it and the bell-row check above prevents a repeat.
-      const delivered = Boolean(stats && !stats.error
-        && (stats.bellWritten || Number(stats.push?.sent || 0) > 0 || stats.suppressed || stats.policySilenced));
-      if (delivered) {
+      if (isBellDelivered(stats)) {
         await settleCustomerEmailBell(email.id, lease).catch(() => {});
       } else {
         await db('emails').where({ id: email.id, customer_bell_claimed_at: lease })
