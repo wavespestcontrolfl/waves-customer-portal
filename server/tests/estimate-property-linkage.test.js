@@ -321,20 +321,34 @@ describe('comma-less full-address primary matching', () => {
     zip: '34219',
   };
 
-  test('matches comma-less primary, abbreviations, ZIP+4, multi-word cities, and unitless estimate at unit-bearing primary', () => {
+  test('matches comma-less primary, abbreviations, ZIP+4, multi-word cities, and primary-only unitless compat', () => {
     expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', primary)).toBe(true);
     expect(matchesStructuredAddressFlat('100 126th Ter E Parrish FL 34219-1234, USA', primary)).toBe(true);
     expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish 34219', primary)).toBe(true);
     expect(matchesStructuredAddressFlat('200 Main St North Port FL 34287', {
       address_line1: '200 Main Street', city: 'North Port', state: 'FL', zip: '34287',
     })).toBe(true);
+    // Unitless estimate does NOT match a unit-bearing property by default (protects secondary
+    // properties and WDO pricing in admin-schedule.js), and only matches when allowUnitlessToUnit
+    // is explicitly granted for the customer's verified primary.
     expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', {
+      ...primary, address_line2: 'Apt 4',
+    })).toBe(false);
+    expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', {
+      ...primary, address_line2: 'Apt 4',
+    }, { allowUnitlessToUnit: true })).toBe(true);
+    expect(estimateQuotesCustomerAddress('100 126th Terrace E Parrish FL 34219', {
+      ...primary, address_line2: 'Apt 4',
+    })).toBe(false);
+    expect(estimateQuotesCustomerAddress('100 126th Terrace E Apt 4 Parrish FL 34219', {
       ...primary, address_line2: 'Apt 4',
     })).toBe(true);
   });
 
-  test('rejects different house, different city/ZIP, mismatched inline unit, or incomplete structured primary', () => {
+  test('rejects different house, numbered-street boundary collisions, # unit mismatches, and preserves hyphenated/hash units', () => {
     expect(matchesStructuredAddressFlat('101 126th Terrace E Parrish FL 34219', primary)).toBe(false);
+    // Token boundaries: house number 1001 on 26th must never collide with house 100 on 126th.
+    expect(matchesStructuredAddressFlat('1001 26th Ter E Parrish FL 34219', primary)).toBe(false);
     expect(matchesStructuredAddressFlat('100 126th Terrace E Bradenton FL 34208', primary)).toBe(false);
     expect(matchesStructuredAddressFlat('100 126th Terrace E Apt 4 Parrish FL 34219', primary)).toBe(false);
     expect(matchesStructuredAddressFlat('100 126th Terrace E Apt 4 Parrish FL 34219', {
@@ -342,6 +356,19 @@ describe('comma-less full-address primary matching', () => {
     })).toBe(false);
     expect(matchesStructuredAddressFlat('100 126th Terrace E Parrish FL 34219', {
       ...primary, city: null,
+    })).toBe(false);
+    // Explicit '#' unit must not collapse into street directional 'East', and must match 'Apt 4' / hyphenated units accurately.
+    const mainEast = { address_line1: '100 Main Street East', address_line2: null, city: 'Parrish', state: 'FL', zip: '34219' };
+    const mainApt4 = { address_line1: '100 Main Street', address_line2: 'Apt 4', city: 'Parrish', state: 'FL', zip: '34219' };
+    const mainAptB = { address_line1: '100 Main Street', address_line2: 'Apt B', city: 'Parrish', state: 'FL', zip: '34219' };
+    const mainApt4B = { address_line1: '100 Main Street', address_line2: 'Apt 4-B', city: 'Parrish', state: 'FL', zip: '34219' };
+    expect(matchesStructuredAddressFlat('100 Main St #E Parrish FL 34219', mainEast)).toBe(false);
+    expect(matchesStructuredAddressFlat('100 Main St #4 Parrish FL 34219', mainApt4)).toBe(true);
+    expect(matchesStructuredAddressFlat('100 Main St#4 Parrish FL 34219', mainApt4)).toBe(true);
+    expect(matchesStructuredAddressFlat('100 Main St #4-B Parrish FL 34219', mainAptB)).toBe(false);
+    expect(matchesStructuredAddressFlat('100 Main St #4-B Parrish FL 34219', mainApt4B)).toBe(true);
+    expect(matchesStructuredAddressFlat('100-A Main St Parrish FL 34219', {
+      address_line1: '100 A Main Street', address_line2: null, city: 'Parrish', state: 'FL', zip: '34219',
     })).toBe(false);
   });
 
@@ -371,6 +398,47 @@ describe('comma-less full-address primary matching', () => {
     };
     try {
       await linkAcceptedEstimateProperty({ estimateId: 'est-1', customerId: 'cust-1', database: fakeDb });
+      expect(updates).toEqual([]);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_CUSTOMER_PROPERTIES;
+      else process.env.GATE_CUSTOMER_PROPERTIES = prevGate;
+    }
+  });
+
+  test('linkAcceptedEstimateProperty (gate on) leaves comma-less primary unstamped without error and does not adopt a secondary unit', async () => {
+    const prevGate = process.env.GATE_CUSTOMER_PROPERTIES;
+    process.env.GATE_CUSTOMER_PROPERTIES = 'true';
+    const logger = require('../services/logger');
+    logger.warn.mockClear();
+    const updates = [];
+    const queriedTables = [];
+    const fakeDb = (table) => {
+      queriedTables.push(table);
+      const chain = {
+        where: () => chain,
+        whereNull: () => chain,
+        whereNotIn: () => chain,
+        modify: () => chain,
+        forUpdate: () => chain,
+        skipLocked: () => chain,
+        first: async () => {
+          if (table === 'estimates') return { source: 'admin', estimate_group_id: null, address: '100 126th Terrace E Parrish FL 34219', property_id: null };
+          if (table === 'customers') return { id: 'cust-1', ...primary };
+          if (table === 'customer_properties') return { id: 'prop-primary', is_primary: true, ...primary };
+          return null;
+        },
+        then: (res) => Promise.resolve(table === 'customer_properties'
+          ? [{ id: 'prop-sec', is_primary: false, ...primary, address_line2: 'Apt 5', active: true }]
+          : []).then(res),
+        update: async (patch) => { updates.push({ table, patch }); return 1; },
+      };
+      return chain;
+    };
+    fakeDb.isTransaction = true;
+    try {
+      await linkAcceptedEstimateProperty({ estimateId: 'est-1', customerId: 'cust-1', database: fakeDb });
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(queriedTables.filter((t) => t === 'customers').length).toBeGreaterThanOrEqual(2);
       expect(updates).toEqual([]);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_CUSTOMER_PROPERTIES;

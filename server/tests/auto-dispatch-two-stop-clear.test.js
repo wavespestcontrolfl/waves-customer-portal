@@ -944,4 +944,34 @@ describe('beyond-14d horizon parity & shared-hour commit stability', () => {
     expect(southRes.ok).toBe(true);
     expect(southRes.bRouteOrderIds.indexOf('__candidate__')).toBeLessThan(southRes.bRouteOrderIds.indexOf('exist-13'));
   });
+
+  test('jointDestinationMetrics rejects >14d certified pair when clearing custom route_order would reorder existing stops, while non-certified leaves ranks intact', () => {
+    const { jointDestinationMetrics, stampRouteOrderWithA } = require('../services/auto-dispatch/two-stop-clear')._internals;
+    const customOrderedDest = [
+      { id: 'exist-late', scheduled_date: JAN_06, window_start: '13:00', window_end: '13:45', startMin: 780, minutes: 45, geo: NORTH_EXIST, route_order: 1 },
+      { id: 'exist-early', scheduled_date: JAN_06, window_start: '10:00', window_end: '10:45', startMin: 600, minutes: 45, geo: MID, route_order: 2 },
+    ];
+    const stopA = { id: 'leg-a', scheduled_date: '2026-12-20', window_start: '09:00', startMin: 540, minutes: 45, geo: NORTH_A };
+    const stopB = { id: 'leg-b', scheduled_date: '2026-12-20', window_start: '10:00', startMin: 600, minutes: 45, geo: NORTH_B };
+    const certifiedACand = { technician_id: 'tech-1', date: JAN_06, start_time: '11:00', end_time: '11:45', route_order_ids: ['exist-late', '__candidate__', 'exist-early'] };
+    const bCand = { technician_id: 'tech-1', date: JAN_06, start_time: '12:00', end_time: '12:45', route_order_ids: null };
+    const metrics = jointDestinationMetrics({
+      destStops: customOrderedDest,
+      destHome: HQ,
+      aStop: stopA,
+      bStop: stopB,
+      aCand: certifiedACand,
+      bCand,
+      bRouteOrderIds: null,
+      currentScoreA: { workload_score: 0 },
+      currentScoreB: { workload_score: 0 },
+      vanDepartureMin: 480,
+      beyondHorizon: true,
+    });
+    expect(metrics).toBeNull();
+    // Without route_order_ids, apply.js:1348 skips writeOrderNumbers so existing ranks remain untouched even >14d out.
+    const uncertified = stampRouteOrderWithA(customOrderedDest, { ...stopA, route_order: null }, null, { beyondHorizon: true });
+    expect(uncertified.find((r) => r.id === 'exist-late').route_order).toBe(1);
+    expect(uncertified.find((r) => r.id === 'exist-early').route_order).toBe(2);
+  });
 });

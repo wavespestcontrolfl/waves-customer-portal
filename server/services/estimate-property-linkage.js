@@ -51,37 +51,54 @@ const normFlatWords = (v) => String(v || '')
   .replace(/[^a-z0-9]+/g, ' ')
   .trim();
 
+const FLAT_INLINE_UNIT_RE = /\s(?:(?:apt|apartment|unit|ste|suite)\b|#)\s*(\S.*)$/i;
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function stripStructuredLocalitySuffix(rawLine, structured) {
+  const { normalizeZip } = require('./customer-property-address-keys');
+  const cityTokens = normFlatWords(structured.city).split(/\s+/).filter(Boolean);
+  const zip = normalizeZip(structured.zip);
+  if (!cityTokens.length || !zip) return null;
+  const stateTokens = normFlatWords(structured.state || 'FL').split(/\s+/).filter(Boolean);
+  const cleaned = String(rawLine || '').replace(/,?\s*(?:usa|united states)\s*$/i, '').trim();
+  const cityPat = cityTokens.map(escapeRegex).join('[\\s.,-]+');
+  const statePat = stateTokens.length ? `(?:[\\s.,-]+${stateTokens.map(escapeRegex).join('[\\s.,-]+')})?` : '';
+  const suffixRe = new RegExp(`[\\s,]+${cityPat}${statePat}[\\s,]+${escapeRegex(zip)}(?:[-\\s]\\d{4})?$`, 'i');
+  const match = cleaned.match(suffixRe);
+  return match ? cleaned.slice(0, match.index).trim() : null;
+}
+
+function splitFlatStreetAndUnit(line1, line2 = '') {
+  const { canonicalizeStreetWords, unitKey } = require('./customer-property-address-keys');
+  const norm = String(line1 || '').replace(/[.,]/g, ' ').replace(/#/g, ' #').replace(/\s+/g, ' ').trim();
+  const inline = norm.match(FLAT_INLINE_UNIT_RE);
+  const rawStreet = inline ? norm.slice(0, inline.index).trim() : norm;
+  const embedded = inline ? unitKey(inline[1]) : '';
+  const extra = unitKey(line2);
+  const unit = embedded && extra && embedded !== extra ? `${embedded}${extra}` : (embedded || extra);
+  return { street: canonicalizeStreetWords(rawStreet), unit };
+}
+
 // Matches a comma-less concatenated full address (e.g. "100 Oak Terrace E Parrish FL 34219")
 // against a structured customer/property record without guessing where street ends and
 // multi-word cities begin. Requires BOTH city and 5-digit ZIP on the structured side so it
-// never loosens wrong-house protection, and enforces unit compatibility when the raw line
-// carries an inline unit.
-function matchesStructuredAddressFlat(rawLine, structured) {
+// never loosens wrong-house protection, preserves token boundaries (house vs numbered street)
+// plus '#' and hyphenated unit identifiers, and enforces unit compatibility.
+function matchesStructuredAddressFlat(rawLine, structured, { allowUnitlessToUnit = false } = {}) {
   if (!rawLine || !structured || !structured.address_line1) return false;
-  const { streetKey, unitKey, streetEmbeddedUnitKey, normalizeZip } = require('./customer-properties');
-  const city = normFlatWords(structured.city);
-  const zip = normalizeZip(structured.zip);
-  if (!city || !zip) return false;
-  const state = normFlatWords(structured.state || 'FL');
-  const normRaw = normFlatWords(rawLine).replace(new RegExp(`\\b${zip}\\s+\\d{4}$`), zip);
-  const suffixes = state ? [`${city} ${state} ${zip}`, `${city} ${zip}`] : [`${city} ${zip}`];
-  const matchedSuffix = suffixes.find((sfx) => normRaw.endsWith(` ${sfx}`));
-  if (!matchedSuffix) return false;
-  const streetPrefix = normRaw.slice(0, -(matchedSuffix.length + 1)).trim();
+  const streetPrefix = stripStructuredLocalitySuffix(rawLine, structured);
   if (!streetPrefix) return false;
-  const rawStreetKey = streetKey(streetPrefix);
-  const candStreetKey = streetKey(structured.address_line1);
-  if (!rawStreetKey || !candStreetKey || rawStreetKey !== candStreetKey) return false;
-  const rawUnit = streetEmbeddedUnitKey(streetPrefix);
-  const candUnit = unitKey(structured.address_line2) || streetEmbeddedUnitKey(structured.address_line1);
-  return !rawUnit || rawUnit === candUnit;
+  const raw = splitFlatStreetAndUnit(streetPrefix);
+  const cand = splitFlatStreetAndUnit(structured.address_line1, structured.address_line2);
+  if (!raw.street || !cand.street || raw.street !== cand.street) return false;
+  return raw.unit === cand.unit || (allowUnitlessToUnit && !raw.unit);
 }
 
 function flatPrimaryMatch(parts, rawAddress, cust) {
-  return Boolean(parts?.partial && matchesStructuredAddressFlat(rawAddress, cust));
+  return Boolean(parts?.partial && matchesStructuredAddressFlat(rawAddress, cust, { allowUnitlessToUnit: true }));
 }
 
-function findPartialPropertyMatch(rows, estimateAddress, parts) {
+function findPartialPropertyMatch(rows, parts) {
   const normalizeStreet = (v) => String(v || '')
     .toLowerCase()
     .replace(/[^a-z0-9 ]+/g, ' ')
@@ -94,11 +111,10 @@ function findPartialPropertyMatch(rows, estimateAddress, parts) {
   const parsedCity = normCity(parts.city);
   const { normalizeZip } = require('./customer-properties');
   const parsedZip = normalizeZip(parts.zip);
-  const direct = rows.filter((p) => normalizeStreet(p.address_line1) === street
+  const candidates = rows.filter((p) => normalizeStreet(p.address_line1) === street
     && (!unit || normalizeStreet(p.address_line2) === unit)
     && (!parsedCity || !normCity(p.city) || normCity(p.city) === parsedCity)
     && (!parsedZip || !normalizeZip(p.zip) || normalizeZip(p.zip) === parsedZip));
-  const candidates = direct.length ? direct : rows.filter((p) => matchesStructuredAddressFlat(estimateAddress, p));
   const exact = (parsedCity || parsedZip)
     ? candidates.filter((p) => (parsedCity && normCity(p.city) === parsedCity)
       || (parsedZip && normalizeZip(p.zip) === parsedZip))
@@ -608,7 +624,7 @@ async function linkAcceptedEstimateProperty({
       // rows; no confident match → skip linkage rather than invent one.
       if (parts.partial) {
         const rows = await database('customer_properties').where({ customer_id: customerId, active: true });
-        const { invalid, matched } = findPartialPropertyMatch(rows, estimate.address, parts);
+        const { invalid, matched } = findPartialPropertyMatch(rows, parts);
         if (invalid) return null;
         if (!matched) {
           const stampUngrouped = await shouldStampPartialUngrouped(database, customerId, estimate, parts);
