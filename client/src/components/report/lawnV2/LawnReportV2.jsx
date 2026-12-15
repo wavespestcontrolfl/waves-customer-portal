@@ -1195,10 +1195,10 @@ function explanationPlace(water, irrOnFile, lead) {
 // Running prose is 16px (customer-surface policy); the rain card's sentences are new prose, every other explanation keeps 14px.
 const explanationSize = (water) => (water.rainCard === true ? 16 : 14);
 const chartTransition = (instant, value) => (instant ? 'none' : value);
-function useInstantChart() {
-  const staticPrint = usePrint();
+function useChartPrintState() {
+  const print = usePrint();
   const browserPrint = usePrintRequested();
-  return staticPrint || browserPrint;
+  return { print, instant: print || browserPrint };
 }
 
 // ── 3. Water This Week (stacked bar vs target band) ──────────────────────────────
@@ -1416,7 +1416,7 @@ function measuredSourceNote(source) {
 }
 
 export function RainLast7DaysChart({ days = [], confidence = null, source = null }) {
-  const instant = useInstantChart();
+  const { instant } = useChartPrintState();
   const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
   const data = (days || []).filter((d) => d && Number.isFinite(Number(d.in)));
@@ -1866,8 +1866,7 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
 // Reusable line chart. points = [{ label, value }]. Needs 2+ scored points to draw
 // (a single visit has no trend — matches V1, which hides the trend until 2+ visits).
 export function LawnTrendChart({ title, sub, points = [], domain, unit = '', accent = COLORS.glassNavy, zeroLine = false, band = null, compact = false, footnote = null, explanation = null }) {
-  const print = usePrint();
-  const instant = useInstantChart();
+  const { print, instant } = useChartPrintState();
   const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
   const gidRef = useRef(`lg-${Math.random().toString(36).slice(2)}`);
