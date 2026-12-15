@@ -468,7 +468,8 @@ function evidenceSupportsImplicitAmount(quote, amount) {
     : [...quote.matchAll(/\b(\d{2,5}(?:\.\d{1,2})?)\b/g)].map((m) => Number(m[1]));
   const finiteNums = rawNums.filter((n) => Number.isFinite(n));
   if (finiteNums.length === 0) return false;
-  return finiteNums.every((n) => Math.abs(n - amount) < 0.01);
+  const expectedCents = Math.round(amount * 100);
+  return finiteNums.every((n) => Math.round(n * 100) === expectedCents);
 }
 
 function isUnhedgedNoResponseAgentQuote(entry) {
@@ -1279,11 +1280,33 @@ function validCommercialRangeBookingPrice(commercialRangePrice) {
   return { low, high };
 }
 
-function resolveCallBookingPrice({ quotedPrice, catalogRow, v2Extraction = null, commercialRangePrice = null } = {}) {
-  if (isReServiceCatalogRow(catalogRow) || isAssessmentCatalogRow(catalogRow)) {
-    return { price: null, source: null };
+const hasRawQuoteValue = (val) => val !== null && val !== undefined && String(val).trim() !== '';
+
+const entryCarriesUnresolvedEvidence = (e) => hasRawQuoteValue(e?.evidence_quote)
+  || e?.amount_usd != null || e?.amount_max_usd != null || Boolean(e?.stated_by)
+  || (e?.caller_response != null && e.caller_response !== 'not_at_issue');
+
+// Production's wdo_inspection row is pricing_type='variable', so unquoted WDO phone calls
+// need explicit catalog fallback for wdoCallBookingPrice ($150-$275 home-size table) — ONLY
+// when the call has zero price discussion or quote evidence (owner lesson 2026-12-15).
+function hasAnyWdoPriceEvidence(v2Extraction, quotedPrice) {
+  const sr = v2Extraction?.service_request;
+  if (hasRawQuoteValue(quotedPrice) || hasRawQuoteValue(sr?.quoted_price_usd)) return true;
+  if (sr?.price_discussed === true || sr?.quote_promised === true || sr?.price_offered_by_staff === true || sr?.price_is_final === true || sr?.price_accepted_by_caller === true) return true;
+  return v2PriceEntries(v2Extraction).some(entryCarriesUnresolvedEvidence);
+}
+
+function resolveCatalogFallbackPrice(catalogRow, v2Extraction, quotedPrice) {
+  const isUnquotedWdo = isWdoCatalogRow(catalogRow) && !hasAnyWdoPriceEvidence(v2Extraction, quotedPrice);
+  const base = Number(catalogRow.base_price);
+  if ((catalogRow.pricing_type === 'fixed' || isUnquotedWdo) && Number.isFinite(base) && base > 0) {
+    return { price: Math.round(base * 100) / 100, source: 'catalog' };
   }
-  if (!catalogRow || catalogRow.billing_type !== 'one_time') {
+  return { price: null, source: null };
+}
+
+function resolveCallBookingPrice({ quotedPrice, catalogRow, v2Extraction = null, commercialRangePrice = null } = {}) {
+  if (isReServiceCatalogRow(catalogRow) || isAssessmentCatalogRow(catalogRow) || !catalogRow || catalogRow.billing_type !== 'one_time') {
     return { price: null, source: null };
   }
   const quoted = classifyOneTimeVisitPrice({ quoted_price: quotedPrice }, v2Extraction, catalogRow);
@@ -1293,11 +1316,7 @@ function resolveCallBookingPrice({ quotedPrice, catalogRow, v2Extraction = null,
   if (quoted.status === 'disputed') return { price: null, source: null };
   const recovered = recoverSttDecimalCallPrice({ quotedPrice, catalogRow, v2Extraction });
   if (recovered !== null) return { price: recovered, source: 'transcript' };
-  const base = Number(catalogRow.base_price);
-  if (catalogRow.pricing_type === 'fixed' && Number.isFinite(base) && base > 0) {
-    return { price: Math.round(base * 100) / 100, source: 'catalog' };
-  }
-  return { price: null, source: null };
+  return resolveCatalogFallbackPrice(catalogRow, v2Extraction, quotedPrice);
 }
 
 /**
@@ -2054,6 +2073,7 @@ module.exports = {
   isDiscountedSinglePackageTreatment,
   v2StructuredPriceEntries,
   isPlanRateV2Price,
+  isWdoCatalogRow,
   callServiceBooksAtPrice,
   shiftCallFollowUpsForParentMove,
   planCallFollowUpShift,
