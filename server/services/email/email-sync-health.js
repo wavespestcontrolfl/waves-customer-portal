@@ -5,16 +5,13 @@
 // triggering live automation, and auto-closes once healthy.
 const db = require('../../models/db');
 const logger = require('../logger');
-
 const MISSING_CURSOR_GRACE_MS = 15 * 60 * 1000;
 const STALE_SYNC_THRESHOLD_MS = 2 * 60 * 60 * 1000;
 const BACKFILL_AUDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const HISTORICAL_AUTO_ACTIONS = ['lead_created', 'spam_quarantined', 'complaint_flagged'];
 const CURSOR_ALERT_KEY = 'email-sync-health:cursor';
 const BACKFILL_ALERT_KEY = 'email-sync-health:backfill';
-
 const parseMs = (value) => { const ms = value ? new Date(value).getTime() : NaN; return Number.isFinite(ms) ? ms : NaN; };
-
 function evaluateCursorHealth(state, nowMs) {
   if (!state?.refresh_token) return { unhealthy: false, connected: false, reason: null, staleMinutes: 0 };
   const lastSyncMs = parseMs(state.last_sync_at);
@@ -27,13 +24,11 @@ function evaluateCursorHealth(state, nowMs) {
   if (Number.isFinite(lastSyncMs) && (nowMs - lastSyncMs) > STALE_SYNC_THRESHOLD_MS) return { unhealthy: true, connected: true, reason: 'stale_sync', staleMinutes };
   return { unhealthy: false, connected: true, reason: null, staleMinutes };
 }
-
 async function closeIfOpen(dedupeKey, reason, resolution, now) {
   const episodes = require('../admin-alert-episodes');
   if (!(await episodes.openAdminAlertKeys(db, dedupeKey)).includes(dedupeKey)) return 0;
   return Number(await episodes.closeAdminAlertKeys(db, [dedupeKey], reason, { now, resolution })) || 0;
 }
-
 async function raiseHealthAlert(dedupeKey, spec, detail, metadata) {
   return require('../admin-alert-compose').raiseAdminAlert('system', spec, {
     bell: true, dedupeKey, dedupeOpenOnly: true, refreshOnDedupe: true, ringOnRefresh: () => false,
@@ -54,9 +49,7 @@ async function countRecentHistoricalAutoActions(nowMs) {
 async function runEmailSyncHealthCheck({ now = new Date() } = {}) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
-  const state = await db('email_sync_state').first(
-    'id', 'last_history_id', 'last_sync_at', 'initial_sync_completed_at', 'initial_scan_started_at', 'refresh_token', 'errors',
-  );
+  const state = await db('email_sync_state').first('id', 'last_history_id', 'last_sync_at', 'initial_sync_completed_at', 'initial_scan_started_at', 'refresh_token', 'errors');
   const cursor = evaluateCursorHealth(state, nowMs);
   if (cursor.unhealthy) {
     const detail = cursor.reason === 'missing_cursor'
@@ -67,9 +60,7 @@ async function runEmailSyncHealthCheck({ now = new Date() } = {}) {
       severity: 'needs-you', link: '/admin/communications#tab=email', subject: { type: 'check', id: CURSOR_ALERT_KEY }, doneWhen: 'email_sync_healthy', who: 'person',
     }, detail, { check: 'cursor', reason: cursor.reason, staleMinutes: cursor.staleMinutes });
     logger.warn(`[email-sync-health] Cursor unhealthy (${cursor.reason}, staleMinutes=${cursor.staleMinutes})`);
-  } else {
-    await closeIfOpen(CURSOR_ALERT_KEY, 'email_sync_recovered', 'Cleared: Gmail inbox sync cursor is healthy again.', nowDate);
-  }
+  } else await closeIfOpen(CURSOR_ALERT_KEY, 'email_sync_recovered', 'Cleared: Gmail inbox sync cursor is healthy again.', nowDate);
   const historicalCount = await countRecentHistoricalAutoActions(nowMs);
   if (historicalCount > 0) {
     await raiseHealthAlert(BACKFILL_ALERT_KEY, {
@@ -77,9 +68,7 @@ async function runEmailSyncHealthCheck({ now = new Date() } = {}) {
       severity: 'needs-you', link: '/admin/communications#tab=email', subject: { type: 'check', id: BACKFILL_ALERT_KEY }, doneWhen: 'email_sync_healthy', who: 'person',
     }, `${historicalCount} email(s) older than 14 days triggered live auto-actions in the last 24 hours.`, { check: 'backfill', historicalCount });
     logger.warn(`[email-sync-health] Historical auto-actions detected: ${historicalCount}`);
-  } else {
-    await closeIfOpen(BACKFILL_ALERT_KEY, 'historical_actions_clear', 'Cleared: no historical emails triggered live inbox automation in the last 24 hours.', nowDate);
-  }
+  } else await closeIfOpen(BACKFILL_ALERT_KEY, 'historical_actions_clear', 'Cleared: no historical emails triggered live inbox automation in the last 24 hours.', nowDate);
   return { cursorHealthy: !cursor.unhealthy, cursorReason: cursor.reason, historicalCount };
 }
 

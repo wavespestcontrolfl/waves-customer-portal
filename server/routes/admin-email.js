@@ -916,6 +916,7 @@ router.post('/message/:id/reclassify', async (req, res) => {
       classification: classification.category,
       classification_confidence: classification.confidence,
       extracted_data: JSON.stringify(mergePreservedDigestMeta(email.extracted_data, { ...classification, manual_reclassified: true })),
+      ...(/^classify_cap_/.test(email.auto_action || '') ? { auto_action: null } : {}),
       updated_at: new Date(),
     });
     if (staffPick) {

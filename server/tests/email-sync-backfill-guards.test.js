@@ -222,6 +222,7 @@ function makeGroup() {
       }
       return api;
     },
+    whereNull(col) { addBranch('and', (row) => row[col] == null); return api; },
     whereIn(col, list) { addBranch('and', (row) => list.includes(row[col])); return api; },
     evalRow(row) {
       let acc = true;
@@ -420,9 +421,9 @@ describe('classifyEmail staleness guard and hourly spend circuit breaker', () =>
     emailClassifier._resetHourlyClassifyCapForTests();
     installDb({
       emails: [
-        { id: 'e-1', from_address: 'a@example.invalid', subject: 'One', body_text: 'x', received_at: NOW, auto_action: null },
-        { id: 'e-2', from_address: 'b@example.invalid', subject: 'Two', body_text: 'x', received_at: NOW, auto_action: null },
-        { id: 'e-3', from_address: 'c@example.invalid', subject: 'Three', body_text: 'x', received_at: NOW, auto_action: null },
+        { id: 'e-1', from_address: 'a@example.invalid', subject: 'One', body_text: 'x', received_at: NOW, auto_action: null, is_archived: false, classification: null },
+        { id: 'e-2', from_address: 'b@example.invalid', subject: 'Two', body_text: 'x', received_at: NOW, auto_action: null, is_archived: false, classification: null },
+        { id: 'e-3', from_address: 'c@example.invalid', subject: 'Three', body_text: 'x', received_at: NOW, auto_action: null, is_archived: false, classification: null },
       ],
       system_settings: [
         { key: emailClassifier.CLASSIFY_CAP_SETTING_KEY, value: JSON.stringify({ bucket: '2026-12-15T12', count: 1 }) },
@@ -459,6 +460,47 @@ describe('classifyEmail staleness guard and hourly spend circuit breaker', () =>
     expect(dispatchWithFallback).toHaveBeenCalledTimes(3);
     expect(tables.emails[1].classification).toBe('other');
     expect(tables.emails[2].classification).toBe('other');
+  });
+
+  test('deferred sweep skips archived/already-classified mail, never resets a newer hour bucket, and parks after 3 failures', async () => {
+    process.env.EMAIL_CLASSIFY_HOURLY_CAP = '10';
+    emailClassifier._resetHourlyClassifyCapForTests();
+    const newerHour = new Date(NOW.getTime() + 60 * 60 * 1000);
+    installDb({
+      emails: [
+        { id: 'e-arch', from_address: 'a@example.invalid', subject: 'Archived', body_text: 'x', received_at: NOW, auto_action: emailClassifier.CLASSIFY_CAP_DEFERRED, is_archived: true, classification: null, updated_at: NOW },
+        { id: 'e-staff', from_address: 'b@example.invalid', subject: 'Staff', body_text: 'x', received_at: NOW, auto_action: emailClassifier.CLASSIFY_CAP_DEFERRED, is_archived: false, classification: 'other', updated_at: NOW },
+        { id: 'e-fail', from_address: 'c@example.invalid', subject: 'Boom', body_text: 'x', received_at: NOW, auto_action: emailClassifier.CLASSIFY_CAP_DEFERRED, is_archived: false, classification: null, updated_at: NOW },
+      ],
+      // Stored bucket is ALREADY ahead of NOW (2026-12-15T13 with count 4)
+      system_settings: [
+        { key: emailClassifier.CLASSIFY_CAP_SETTING_KEY, value: JSON.stringify({ bucket: '2026-12-15T13', count: 4 }) },
+      ],
+    });
+    dispatchWithFallback.mockRejectedValue(new Error('provider 529'));
+
+    // 1st attempt at NOW joins newer bucket 13 (count 4 -> 5, never resets backwards!) and moves e-fail to :1
+    expect(await emailClassifier.sweepDeferredClassifications({ now: NOW })).toBe(0);
+    expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(tables.system_settings[0].value)).toEqual({ bucket: '2026-12-15T13', count: 5 });
+    expect(tables.emails[2].auto_action).toBe(`${emailClassifier.CLASSIFY_CAP_DEFERRED}:1`);
+
+    // Immediate retry within 10m backoff is skipped
+    expect(await emailClassifier.sweepDeferredClassifications({ now: new Date(NOW.getTime() + 2 * 60 * 1000) })).toBe(0);
+    expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
+
+    // 2nd and 3rd failures past backoff park the row permanently as classify_cap_failed
+    tables.emails[2].updated_at = new Date(newerHour.getTime() - 15 * 60 * 1000);
+    await emailClassifier.sweepDeferredClassifications({ now: newerHour });
+    expect(tables.emails[2].auto_action).toBe(`${emailClassifier.CLASSIFY_CAP_DEFERRED}:2`);
+    tables.emails[2].updated_at = new Date(newerHour.getTime() - 15 * 60 * 1000);
+    await emailClassifier.sweepDeferredClassifications({ now: newerHour });
+    expect(tables.emails[2].auto_action).toBe(emailClassifier.CLASSIFY_CAP_FAILED);
+
+    // Parked row is never retried again
+    const callsAfterPark = dispatchWithFallback.mock.calls.length;
+    await emailClassifier.sweepDeferredClassifications({ now: new Date(newerHour.getTime() + 60 * 60 * 1000) });
+    expect(dispatchWithFallback).toHaveBeenCalledTimes(callsAfterPark);
   });
 });
 
