@@ -26059,16 +26059,18 @@ router.post('/:id/onsite-treat-today', async (req, res, next) => {
     const estimateId = typeof req.body?.estimateId === 'string' ? req.body.estimateId.trim() : '';
     if (!estimateId) return res.status(400).json({ error: 'estimateId is required' });
     const out = await db.transaction(async (trx) => {
-      // Lock the visit row FOR UPDATE and verify technician assignment inside the
-      // same transaction as the estimate update so dispatch cannot reassign mid-write.
+      // Match PUT /:token/accept lock order (estimates -> scheduled_services)
+      // so a concurrent toggle and customer accept can never ABBA-deadlock.
+      const estimate = await trx('estimates').where({ id: estimateId }).forUpdate().first();
       const svc = await trx('scheduled_services')
         .where({ 'scheduled_services.id': req.params.id })
         .modify((q) => technicianCurrentVisitFilter(req, q))
         .forUpdate('scheduled_services')
         .first('scheduled_services.id', 'scheduled_services.customer_id');
       if (!svc) return { status: 404, body: { error: 'Scheduled service not found' } };
-      const estimate = await trx('estimates').where({ id: estimateId, customer_id: svc.customer_id }).forUpdate().first();
-      if (!estimate) return { status: 404, body: { error: 'Estimate not found' } };
+      if (!estimate || String(estimate.customer_id || '') !== String(svc.customer_id || '')) {
+        return { status: 404, body: { error: 'Estimate not found' } };
+      }
       const result = await require('../services/onsite-assessment-treat-today').setOnsiteAssessmentOffer(trx, {
         estimate,
         enabled: req.body?.enabled === true,

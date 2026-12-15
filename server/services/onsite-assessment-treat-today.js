@@ -148,10 +148,17 @@ function activeServiceListForPolicy(estData, treatAsOneTime) {
 }
 
 function policyKeysAndLabels(activeList, catalogRow) {
+  // Supply one canonical identity per selected service (never prepend the
+  // resolved catalog key onto the raw estimate key, which would double the
+  // count and trip PACKAGE_COMBO_UNSUPPORTED on single-service quotes).
+  if (catalogRow?.service_key) {
+    return {
+      serviceKeys: [catalogRow.service_key],
+      serviceLabels: [catalogRow.name || activeList[0]?.name || activeList[0]?.label].filter(Boolean),
+    };
+  }
   const serviceKeys = activeList.map((r) => r.service || r.serviceKey || r.catalogServiceKey).filter(Boolean);
   const serviceLabels = activeList.map((r) => r.name || r.label).filter(Boolean);
-  if (catalogRow?.service_key) serviceKeys.unshift(catalogRow.service_key);
-  if (catalogRow?.name) serviceLabels.unshift(catalogRow.name);
   return { serviceKeys, serviceLabels };
 }
 

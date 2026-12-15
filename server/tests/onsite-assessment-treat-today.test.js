@@ -680,5 +680,17 @@ describe('onsite-assessment-treat-today (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT
     });
     const dbDeparted = makeFakeDb({ visits: [makeAssessmentRow(), nextStop], estimates: [makeSinglePestEstimate()] });
     expect(await svc.findEligibleOnsiteAssessment(dbDeparted, dbDeparted.state.estimates[0], null, { now: NOW })).toBeNull();
+
+    // 13. Resolved single-service catalogRow must NOT double-count serviceKeys into PACKAGE_COMBO_UNSUPPORTED
+    const roachPkgEst = makeSinglePestEstimate({
+      estimate_data: {
+        result: { oneTime: { items: [{ service: 'cockroach_control', name: 'Cockroach Control' }] } },
+      },
+    });
+    expect(svc.violatesTreatTodayBookingPolicy(roachPkgEst, roachPkgEst.estimate_data, {
+      now: NOW,
+      treatAsOneTime: true,
+      catalogRow: { service_key: 'cockroach_control', name: 'Cockroach Control', default_duration_minutes: 60 },
+    })).toBeNull();
   });
 });
