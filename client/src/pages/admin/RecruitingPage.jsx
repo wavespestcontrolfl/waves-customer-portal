@@ -16,6 +16,7 @@ import { UserPlus, Phone, MessageSquare, Mail } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import OfferDialog from "../../components/admin/recruiting/OfferDialog";
 import OfferSection from "../../components/admin/recruiting/OfferSection";
+import PrehireVettingSection from "../../components/admin/recruiting/PrehireVettingSection";
 import useOfferFlow from "../../components/admin/recruiting/useOfferFlow";
 import { stageMoveOfferNote } from "../../components/admin/recruiting/offerLogic";
 import {
@@ -1143,6 +1144,7 @@ function ApplicationDetailContent({
   onOpenStageDialog,
   onOpenApplication,
   onSaveContact,
+  onSavePrehireCheck,
   onRescreen,
   onClose,
 }) {
@@ -1238,17 +1240,12 @@ function ApplicationDetailContent({
         </div>
 
         <InterviewSchedulingBlock detail={detail} onOpenStageDialog={onOpenStageDialog} disabled={Boolean(refreshError)} />
+        <PrehireVettingSection detail={detail} onUpdated={onSavePrehireCheck} disabled={Boolean(refreshError)} />
         <OfferSection detail={detail} offerFlow={offerFlow} onChanged={onOfferChanged} detailStale={Boolean(refreshError)} />
         <StatusHistoryList history={detail.status_history} />
         <MessagesList history={detail.comms_history} replyMedia={replyMedia} />
       </DialogBody>
-      <StageActionFooter
-        status={detail.status}
-        refreshError={refreshError}
-        offerPending={offerPending}
-        onStageButton={onStageButton}
-        onClose={onClose}
-      />
+      <StageActionFooter status={detail.status} refreshError={refreshError} offerPending={offerPending} onStageButton={onStageButton} onClose={onClose} />
     </>
   );
 }
@@ -1563,6 +1560,8 @@ export default function RecruitingPage() {
     load(tabRef.current);
   }, [applyStageAnswer, load]);
 
+  const savePrehireCheck = useCallback((id, updatedApp) => { if (detailIdRef.current === id) applyStageAnswer(updatedApp); load(tabRef.current); }, [applyStageAnswer, load]);
+
   const rescreenApplication = useCallback(async (id) => {
     const seq = detailSeq.current;
     const data = await adminFetch(`/admin/careers/${id}/rescreen`, {
@@ -1655,16 +1654,7 @@ export default function RecruitingPage() {
           {error}
         </ActionFeedback>
       )}
-      <ApplicationListSection
-        loading={loading}
-        loadedStatus={loadedStatus}
-        tab={tab}
-        applications={applications}
-        counts={counts}
-        loadingMore={loadingMore}
-        onOpen={openDetail}
-        onLoadMore={() => load(tab, { offset: applications.length, append: true })}
-      />
+      <ApplicationListSection loading={loading} loadedStatus={loadedStatus} tab={tab} applications={applications} counts={counts} loadingMore={loadingMore} onOpen={openDetail} onLoadMore={() => load(tab, { offset: applications.length, append: true })} />
 
       <Dialog open={Boolean(detail)} onClose={closeDetail}>
         {detail && (
@@ -1680,6 +1670,7 @@ export default function RecruitingPage() {
             onOpenStageDialog={stageWorkflow.openStageDialog}
             onOpenApplication={openDetail}
             onSaveContact={saveContact}
+            onSavePrehireCheck={savePrehireCheck}
             onRescreen={rescreenApplication}
             onClose={closeDetail}
           />

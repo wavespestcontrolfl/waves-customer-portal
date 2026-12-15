@@ -35,6 +35,7 @@ const { ROLES, STATUSES, lastTenDigits, CONTACT_PHONE_LAST_TEN_SQL } = require('
 const { isEnabled } = require('../config/feature-gates');
 const RecruitingComms = require('../services/recruiting-comms');
 const JobOffers = require('../services/job-offers');
+const { normalizePrehireChecks, applyPrehireCheckPatch } = require('../services/prehire-checks');
 const { computeTriageSignals } = require('../services/job-application-screen');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 
@@ -132,6 +133,7 @@ function presentApplication(row, req) {
   return withHistoryActors({
     ...cleaned,
     triage_flags: computeTriageSignals(row).flags,
+    prehire_checks: normalizePrehireChecks(row.prehire_checks),
   });
 }
 
@@ -787,6 +789,35 @@ router.patch('/:id/contact', async (req, res) => {
   } catch (err) {
     logger.error(`[admin-careers] contact update failed: ${RecruitingComms.errorSummary(err)}`);
     return res.status(500).json({ error: 'Failed to update contact details' });
+  }
+});
+
+router.patch('/:id/prehire-checks', async (req, res) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Not found' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const updated = await db.transaction(async (trx) => {
+      const row = await trx('job_applications').where({ id: req.params.id }).forUpdate().first();
+      if (!row) return null;
+      const patch = applyPrehireCheckPatch(row.prehire_checks, body, { technicianId: req.technicianId });
+      if (!patch.changed) return row;
+      const history = Array.isArray(row.status_history) ? [...row.status_history] : [];
+      if (patch.statusChanged) {
+        history.push({ from: row.status, to: row.status, note: `Pre-hire check ${patch.entry.done ? 'completed' : 'unchecked'}: ${patch.label}`, by: req.technicianId, at: new Date().toISOString() });
+      }
+      const [saved] = await trx('job_applications').where({ id: req.params.id }).update({
+        prehire_checks: JSON.stringify(patch.next),
+        ...(patch.statusChanged ? { status_history: JSON.stringify(history) } : {}),
+        updated_at: new Date(),
+      }).returning('*');
+      return saved;
+    });
+    if (!updated) return res.status(404).json({ error: 'Not found' });
+    return res.json({ application: await presentApplication(updated, req) });
+  } catch (err) {
+    if (err && err.status === 400) return res.status(400).json({ error: err.message });
+    logger.error(`[admin-careers] prehire-checks update failed: ${RecruitingComms.errorSummary(err)}`);
+    return res.status(500).json({ error: 'Failed to update pre-hire check' });
   }
 });
 

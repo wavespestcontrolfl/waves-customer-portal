@@ -21836,6 +21836,46 @@
       }
     },
     {
+      "id": "a6ab0ead28fbae7e4a257025",
+      "module": "recruiting",
+      "ui": {
+        "file": "client/src/components/admin/recruiting/PrehireVettingSection.jsx",
+        "line": 9,
+        "handler": "patchPrehireCheck"
+      },
+      "operation": {
+        "method": "PATCH",
+        "endpoint": "/admin/careers/:param/prehire-checks",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "1AiA9JPDiOSkDdUksK8DkUqx7pGcjzVDN_Cxlt9UV5Q",
+      "exception": {
+        "review": "Recruiting pre-hire verification checklist (PrehireVettingSection.jsx patchPrehireCheck -> PATCH /admin/careers/:id/prehire-checks, adminAuthenticate + requireAdmin): updates the 5 F.S. 768.096 / driver-approval status checkboxes on a technician application and appends a status_history audit note; sends no messages or bells. Covered by prehire-checks.test.js, admin-careers-stage-notify.test.js, and RecruitingPage.test.jsx.",
+        "reason": "HR pre-hire compliance checklist kept on the Recruiting screen; the Intelligence Bar does not mutate hiring verification records. Parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "b09f2089e28bbcfc4a921736",
+      "module": "recruiting",
+      "ui": {
+        "file": "client/src/components/admin/recruiting/PrehireVettingSection.jsx",
+        "line": 78,
+        "handler": "openPart2PrintWindow"
+      },
+      "operation": {
+        "method": "LOCAL_EXPORT",
+        "endpoint": null,
+        "resolution": "local_export"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "0m9kDLlqQTnkqn50tD8c42JXc76EkyHvyVun0_H2xQI",
+      "exception": {
+        "review": "Printable Job Application Part 2 + Written MVR Consent form (PrehireVettingSection.jsx openPart2PrintWindow -> browser Blob print tab): client-only HTML print sheet with escaped applicant name and F.S. 768.096(1)(c)-(d) / DPPA authorization language; zero server writes and zero external sends. Covered by RecruitingPage.test.jsx.",
+        "reason": "Client-side print export for paper/PDF finalist signing kept on the Recruiting screen; no Intelligence Bar backend equivalent needed. Parity remains unsupported and unverified."
+      }
+    },
+    {
       "id": "82142324dcc3a31298ce214b",
       "module": "pipeline",
       "ui": {
