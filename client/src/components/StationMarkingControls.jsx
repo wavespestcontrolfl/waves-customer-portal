@@ -120,7 +120,7 @@ export function StationZoomStack({ zoomLevel, canPan, disabled, onZoom, onReset 
           disabled={disabled}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); onReset(); }}
-          style={btnStyle(false, 32, 12)}
+          style={btnStyle(false, 34, 14)}
         >
           1×
         </button>
@@ -149,7 +149,7 @@ export function StationSelectedControls({
   };
   return (
     <>
-      <span style={{ fontSize: 11, color: mutedInk }}>Station {selected.number}:</span>
+      <span style={{ fontSize: 14, color: mutedInk }}>Station {selected.number}:</span>
       {showStatuses && statusEntries.map(([status, meta]) => (
         <button
           key={status}
@@ -189,7 +189,7 @@ export function StationSelectedControls({
         type="button"
         disabled={disabled}
         onClick={onRemove}
-        style={{ padding: '4px 12px', borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: disabled ? 'default' : 'pointer', background: 'transparent', color: dark ? '#f87171' : '#b91c1c', border: `1px solid ${dark ? '#7f1d1d' : '#fecaca'}`, opacity: disabled ? 0.5 : 1 }}
+        style={{ padding: '4px 12px', borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: disabled ? 'default' : 'pointer', background: 'transparent', color: dark ? '#f87171' : '#b91c1c', border: `1px solid ${dark ? '#7f1d1d' : '#fecaca'}`, opacity: disabled ? 0.5 : 1 }}
       >
         {selected.id ? 'Retire station' : 'Remove pin'}
       </button>
