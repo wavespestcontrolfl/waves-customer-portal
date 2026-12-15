@@ -9,6 +9,7 @@ const featureGates = require('../config/feature-gates');
 const { wrapEmail, plainText } = require('./email-template');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { etDateString } = require('../utils/datetime-et');
+const { validDateOnly, dateOnlyAtNoonUtc } = require('../utils/date-only');
 const { withCustomerCommsLock, lockCustomerEmail } = require('../utils/customer-comms-lock');
 const { recordAuditEvent } = require('./audit-log');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
@@ -93,13 +94,9 @@ function assertCompliantDocumentCopy(documentType, title, description = null) {
 function parseDocumentDateIso(rawDate) {
   const trimmed = String(rawDate || '').trim();
   if (!trimmed) return new Date().toISOString();
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
-  if (!match) throw docError('Enter the document date as YYYY-MM-DD.');
-  const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) throw docError('Enter a valid document date.');
+  if (!validDateOnly(trimmed)) throw docError('Enter a valid document date (YYYY-MM-DD).');
   if (trimmed < '2000-01-01' || trimmed > etDateString()) throw docError('The document date cannot be in the future.');
-  return dt.toISOString();
+  return dateOnlyAtNoonUtc(trimmed).toISOString();
 }
 
 const isManualUploadRow = (row) => Boolean(row && typeof row.s3_key === 'string' && row.s3_key.startsWith(UPLOAD_KEY_PREFIX));
