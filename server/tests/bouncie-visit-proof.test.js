@@ -84,6 +84,35 @@ describe('bouncie-visit-proof', () => {
     expect(res).toEqual({ status: 'mismatch', matches: false });
   });
 
+  test('prefers stop satisfying both arrival and departure tolerances and matches completion-only against stop departure', () => {
+    const baseVisit = {
+      id: 'v-multi',
+      scheduled_date: '2026-12-10',
+      service_type: 'General Pest Control',
+      status: 'completed',
+      tech_name: 'Synthetic Tech',
+      arrived_at: '2026-12-10T15:00:00.000Z',
+      completed_at: '2026-12-10T15:30:00.000Z',
+      customer_lat: 27.3364,
+      customer_lng: -82.5307,
+    };
+    const stops = [
+      { lat: 27.3364, lng: -82.5307, startMs: Date.parse('2026-12-10T15:00:00.000Z'), endMs: Date.parse('2026-12-10T15:06:00.000Z'), minutes: 6 },
+      { lat: 27.3364, lng: -82.5307, startMs: Date.parse('2026-12-10T15:12:00.000Z'), endMs: Date.parse('2026-12-10T15:32:00.000Z'), minutes: 20 },
+    ];
+    const matched = summarizeVisitProof(baseVisit, stops, 0);
+    expect(matched.gps_status).toBe('matched');
+    expect(matched.gps_matches_visit_record).toBe(true);
+    expect(matched.gps_arrived_at).toBe('2026-12-10T15:12:00.000Z');
+    expect(matched.gps_departed_at).toBe('2026-12-10T15:32:00.000Z');
+
+    // Completion-only visit compares completed_at against stop departure (endMs), not arrival (startMs)
+    const completionOnly = summarizeVisitProof({ ...baseVisit, arrived_at: null }, stops, 0);
+    expect(completionOnly.gps_status).toBe('matched');
+    expect(completionOnly.gps_matches_visit_record).toBe(true);
+    expect(completionOnly.gps_departed_at).toBe('2026-12-10T15:32:00.000Z');
+  });
+
   test('uses exact ET midnight bounds, loads worked-day stops, and rejects visits predating tracker remap', async () => {
     expect(visitEvidenceDays({
       scheduled_date: '2026-12-12',

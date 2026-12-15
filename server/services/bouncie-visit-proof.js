@@ -84,16 +84,29 @@ function dedupeStops(stopLists) {
   return out;
 }
 
-function pickBestMatchingStop(stops, pin, targetMs) {
+function stopTimeDeltaMs(stop, arrivedMs, completedMs) {
+  let delta = 0;
+  if (arrivedMs !== null) delta += Math.abs(stop.startMs - arrivedMs);
+  if (completedMs !== null) delta += Math.abs(stop.endMs - completedMs);
+  return delta;
+}
+
+function isBetterStopCandidate(cand, best) {
+  if (!best) return true;
+  if (cand.matches !== best.matches) return cand.matches;
+  if (cand.timeDelta !== best.timeDelta) return cand.timeDelta < best.timeDelta;
+  return cand.dist < best.dist;
+}
+
+function pickBestMatchingStop(stops, pin, arrivedMs, completedMs = null) {
   if (!pin || !Array.isArray(stops) || !stops.length) return null;
   let best = null;
   for (const stop of stops) {
     const dist = distanceMeters(pin.lat, pin.lng, stop.lat, stop.lng);
     if (dist === null || dist > MATCH_RADIUS_METERS) continue;
-    const timeDelta = targetMs !== null ? Math.abs(stop.startMs - targetMs) : 0;
-    if (!best || timeDelta < best.timeDelta || (timeDelta === best.timeDelta && dist < best.dist)) {
-      best = { stop, dist, timeDelta };
-    }
+    const matches = compareGpsToVisit(stop, arrivedMs, completedMs).matches === true;
+    const cand = { stop, dist, matches, timeDelta: stopTimeDeltaMs(stop, arrivedMs, completedMs) };
+    if (isBetterStopCandidate(cand, best)) best = cand;
   }
   return best ? best.stop : null;
 }
@@ -115,7 +128,7 @@ function summarizeVisitProof(visit, stops, rescheduleCount, { trackerRemapped = 
   const pin = resolveVisitPin(visit);
   const arrivedMs = visitStartMs(visit);
   const completedMs = visitEndMs(visit);
-  const stop = trackerRemapped ? null : pickBestMatchingStop(stops, pin, arrivedMs ?? completedMs);
+  const stop = trackerRemapped ? null : pickBestMatchingStop(stops, pin, arrivedMs, completedMs);
   const comparison = compareGpsToVisit(stop, arrivedMs, completedMs);
   const gpsStatus = !pin ? 'no_property_pin' : (trackerRemapped ? 'tracker_remapped' : comparison.status);
   const gpsMatches = !pin || trackerRemapped ? null : comparison.matches;
