@@ -713,6 +713,11 @@ async function autoSendReadiness(params, gratitudeLane) {
     : { customerId: callerCustomerId };
   if (caller.reason) return caller;
 
+  // (2.5) Open card dispute AI kill-switch: never auto-send AI SMS while any
+  //       disputed payment, collection dispute hold, or prepay dispute suspension is open.
+  const disputeState = await require('./open-dispute-guard').hasOpenCustomerDispute(caller.customerId);
+  if (disputeState.open) return { reason: 'open_dispute_hold' };
+
   // (3) Intent must actually be flipped to auto_send.
   if (await suggest.getIntentMode(intent) !== AUTOSEND_MODE) return { reason: 'mode_not_autosend' };
 
