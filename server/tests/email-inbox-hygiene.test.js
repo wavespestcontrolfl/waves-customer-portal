@@ -839,7 +839,13 @@ describe('draftReplyForEmail signature and grounded facts', () => {
     setupDb();
     buildEmailDraftFacts.mockImplementation(async () => 'Visits:\n- Quarterly Pest Control Service | Tuesday, November 3');
     await draftReplyForEmail({ ...FACTS_EMAIL }, { customer: CUSTOMER });
-    expect(buildEmailDraftFacts).toHaveBeenCalledWith({ customer: CUSTOMER, receivedAt: FACTS_EMAIL.received_at });
+    expect(buildEmailDraftFacts).toHaveBeenCalledWith(expect.objectContaining({
+      customer: CUSTOMER,
+      receivedAt: FACTS_EMAIL.received_at,
+      spfDkimPass: true,
+      senderMatchesPayer: true,
+      customerAskedWhy: false,
+    }));
     const call = dispatchWithFallback.mock.calls[0][1];
     expect(call.system.startsWith(SYSTEM_BASELINE + '\n')).toBe(true);
     expect(call.system).toMatch(/FACTS FROM WAVES RECORDS \(current as of [A-Z][a-z]+, [A-Z][a-z]+ \d+, \d+:\d{2} [AP]M ET\):\nVisits:\n- Quarterly Pest Control Service \| Tuesday, November 3/);

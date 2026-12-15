@@ -226,4 +226,73 @@ describe('searchCustomerSafeKnowledge ($0 embeddings, strict audience boundary)'
     const kbQueries = db._queries.filter((q) => q.table === 'knowledge_embeddings' && q.op === 'where' && q.args[0]?.source === 'kb');
     expect(kbQueries).toHaveLength(0);
   });
+
+  test('sanitizeVettedScienceFact enforces fact-register provenance, status/active/expiry, strips editorial notes, and rejects edited/flagged/foreign/brand rows', () => {
+    const { FACTS, SOURCE } = require('../services/email-division/fact-register-data');
+    const { _internals: { factFingerprint } } = require('../services/email-division/fact-register');
+    const sampleFact = FACTS.find((f) => f.slug === 'fact-fire-ant-mating-flights');
+    expect(sampleFact).toBeTruthy();
+
+    const makeRegisterRow = (overrides = {}) => ({
+      id: 'kb-reg-1',
+      slug: sampleFact.slug,
+      source: SOURCE,
+      status: 'active',
+      active: true,
+      title: sampleFact.title,
+      summary: sampleFact.quote,
+      content: sampleFact.content,
+      tags: sampleFact.tags,
+      metadata: {
+        source_url: sampleFact.sourceUrls[0],
+        source_urls: sampleFact.sourceUrls,
+        register_hash: factFingerprint(sampleFact),
+        derived: false,
+        expires_on: null,
+      },
+      ...overrides,
+    });
+
+    const clean = bridge.sanitizeVettedScienceFact(makeRegisterRow(), '2026-12-15');
+    expect(clean).toMatchObject({ source: 'science_fact', sourceId: sampleFact.slug });
+    expect(clean.text).toContain('mating flights');
+    expect(clean.text).not.toMatch(/copy must not/i);
+
+    // Flagged, archived, inactive, expired, edited, derived, or foreign rows MUST be rejected
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ status: 'flagged' }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ status: 'archived' }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ active: false }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ source: 'manual-admin-note' }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({ content: `${sampleFact.content} Unvetted edit.` }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({
+      metadata: { ...makeRegisterRow().metadata, expires_on: '2026-12-01' },
+    }), '2026-12-15')).toBeNull();
+    expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({
+      metadata: { ...makeRegisterRow().metadata, derived: true },
+    }), '2026-12-15')).toBeNull();
+
+    // Local county fertilizer ordinance rows in the fact register MUST stay out of science_fact
+    // so matchJurisdictionRow remains the sole approved jurisdiction guard.
+    const ordinanceFact = FACTS.find((f) => /sarasota|manatee/i.test(`${f.title} ${f.content}`) && /fertiliz|ordinance|blackout/i.test(`${f.title} ${f.content}`));
+    if (ordinanceFact) {
+      expect(bridge.sanitizeVettedScienceFact({
+        id: 'kb-ord-1',
+        slug: ordinanceFact.slug,
+        source: SOURCE,
+        status: 'active',
+        active: true,
+        title: ordinanceFact.title,
+        summary: ordinanceFact.quote,
+        content: ordinanceFact.content,
+        tags: ordinanceFact.tags,
+        metadata: {
+          source_url: ordinanceFact.sourceUrls[0],
+          source_urls: ordinanceFact.sourceUrls,
+          register_hash: factFingerprint(ordinanceFact),
+          derived: false,
+          expires_on: null,
+        },
+      }, '2026-12-15')).toBeNull();
+    }
+  });
 });
