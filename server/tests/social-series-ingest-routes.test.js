@@ -452,6 +452,16 @@ describe('POST /posts storage', () => {
         hasRefreshToken: true,
         refreshTokenExpiresAt: '2026-11-02T11:00:00Z',
       },
+      // Valid at ingest time (NOW = 2026-11-02T12:00Z), but expires BEFORE scheduleDate (2026-11-03T14:00Z) with no refresh token.
+      { connected: true, companyId: '123456', orgVerified: true, tokenExpiresAt: '2026-11-03T00:00:00Z', hasRefreshToken: false },
+      {
+        connected: true,
+        companyId: '123456',
+        orgVerified: true,
+        tokenExpiresAt: '2026-11-03T00:00:00Z',
+        hasRefreshToken: true,
+        refreshTokenExpiresAt: '2026-11-03T10:00:00Z',
+      },
     ]) {
       mockLinkedin.getStatus.mockResolvedValueOnce(badStatus);
       const res = await post(good({ platforms: ['linkedin'], gbpLocation: undefined }));

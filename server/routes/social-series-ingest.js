@@ -135,24 +135,26 @@ router.post('/media', darkUnlessConfigured, ingestAuth, async (req, res) => {
 // Channel -> its own SOCIAL_FLAGS switch (social-media.js).
 const CHANNEL_FLAGS = { facebook: 'facebookEnabled', instagram: 'instagramEnabled', gbp: 'gbpEnabled', linkedin: 'linkedinEnabled' };
 
-function hasUsableLinkedinToken(status, nowMs = Date.now()) {
+function hasUsableLinkedinToken(status, checkAtMs = Date.now()) {
   if (!status || !status.connected) return false;
   const accessExp = status.tokenExpiresAt ? Date.parse(status.tokenExpiresAt) : NaN;
-  if (!Number.isFinite(accessExp) || accessExp > nowMs) return true;
+  if (!Number.isFinite(accessExp) || accessExp > checkAtMs) return true;
   if (!status.hasRefreshToken) return false;
   const refreshExp = status.refreshTokenExpiresAt ? Date.parse(status.refreshTokenExpiresAt) : NaN;
-  return !Number.isFinite(refreshExp) || refreshExp > nowMs;
+  return !Number.isFinite(refreshExp) || refreshExp > checkAtMs;
 }
 
 // Mirrors publishToAll's LinkedIn readiness check (services/social-media.js)
-// and rejects known expired, unrefreshable OAuth tokens so /posts fails closed
-// instead of storing a row the scheduler would skip or fail to publish.
-async function linkedinPublishReady() {
+// and rejects known expired, unrefreshable OAuth tokens (at now or scheduled_for)
+// so /posts fails closed instead of storing a row the scheduler would fail to publish.
+async function linkedinPublishReady(scheduledFor) {
   try {
     const linkedinSvc = require('../services/linkedin');
     if (!linkedinSvc.configured) return false;
     const status = await linkedinSvc.getStatus();
-    return !!(hasUsableLinkedinToken(status) && status.companyId && status.orgVerified !== false);
+    const scheduledMs = scheduledFor ? Date.parse(scheduledFor) : NaN;
+    const checkAtMs = Number.isFinite(scheduledMs) ? Math.max(Date.now(), scheduledMs) : Date.now();
+    return !!(hasUsableLinkedinToken(status, checkAtMs) && status.companyId && status.orgVerified !== false);
   } catch {
     return false;
   }
@@ -162,12 +164,12 @@ async function linkedinPublishReady() {
 // would sit 'scheduled' and look handled). Read at call time. A temporary
 // admin pause (isPausedByAdmin) is deliberately NOT checked: the scheduler
 // waits a pause out and posts the row afterwards.
-async function disabledRefusal(channels) {
+async function disabledRefusal(channels, scheduledFor) {
   const { SOCIAL_FLAGS } = require('../services/social-media');
   if (!SOCIAL_FLAGS.automationEnabled || !SOCIAL_FLAGS.scheduledPosts) return { reason: 'scheduled_posts_disabled' };
   const off = channels.find((channel) => !SOCIAL_FLAGS[CHANNEL_FLAGS[channel]]);
   if (off) return { reason: 'platform_disabled', detail: off };
-  if (channels.includes('linkedin') && !(await linkedinPublishReady())) {
+  if (channels.includes('linkedin') && !(await linkedinPublishReady(scheduledFor))) {
     return { reason: 'platform_disabled', detail: 'linkedin' };
   }
   return null;
@@ -193,7 +195,7 @@ router.post('/posts', darkUnlessConfigured, ingestAuth, async (req, res) => {
   if (existing) return res.status(200).json({ ok: true, ...existing, deduped: true });
   const { error, value } = validateSeriesPost(req.body);
   if (error) return res.status(400).json({ ok: false, reason: error.reason, detail: error.detail });
-  const disabled = await disabledRefusal(value.row.platforms_posted);
+  const disabled = await disabledRefusal(value.row.platforms_posted, value.row.scheduled_for);
   if (disabled) return res.status(409).json({ ok: false, ...disabled });
   const itemId = value.row.source_guid;
   if (value.dryRun) {
