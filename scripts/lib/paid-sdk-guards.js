@@ -30,7 +30,6 @@ const PAID_SDK_PACKAGES = new Set([
   '@google/generative-ai',
 ]);
 const RAW_PROVIDER_URL_RX = /\b(?:https?|wss?):\/\/(?:api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis\.com)(?:[/:?#]|$)/i;
-const PAID_SDK_PRECHECK_RX = /(?:@anthropic-ai|openai|@google\/gen|anthropic\.com|openai\.com|googleapis\.com)/i;
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'leadingComments', 'trailingComments', 'innerComments', 'tokens', 'comments']);
 const SCOPE_TYPES = new Set([
   'Program', 'BlockStatement', 'FunctionDeclaration', 'FunctionExpression',
@@ -145,7 +144,7 @@ const MODULE_DECL_TYPES = new Set(['ImportDeclaration', 'ExportNamedDeclaration'
 function checkStringForProviderUrl(node, scopes, emit) {
   const text = resolveConstString(node, scopes);
   if (!text || !RAW_PROVIDER_URL_RX.test(text)) return undefined;
-  emit('raw-provider-url', node.loc?.start?.line, 'Raw paid AI provider URL outside server/services/llm/ bypasses the shared LLM router & spend guard.');
+  emit('raw-provider-url', node, 'Raw paid AI provider URL outside server/services/llm/ bypasses the shared LLM router & spend guard.');
   return false;
 }
 
@@ -153,16 +152,16 @@ const isStringExpr = (node) => node.type === 'StringLiteral' || node.type === 'T
 
 function checkNode(node, scopes, emit) {
   if (MODULE_DECL_TYPES.has(node.type)) {
-    const spec = node.source?.value;
-    if (spec && isPaidSdkPackage(spec)) {
-      emit('paid-sdk-import', node.loc?.start?.line, `Import of '${spec}' outside server/services/llm/ bypasses the shared LLM router & spend guard.`);
+    if (!node.source?.value) return undefined;
+    if (isPaidSdkPackage(node.source.value)) {
+      emit('paid-sdk-import', node, `Import of '${node.source.value}' outside server/services/llm/ bypasses the shared LLM router & spend guard.`);
     }
     return false;
   }
   if (node.type === 'CallExpression' && isRequireLikeCallee(node.callee)) {
     const spec = resolveConstString(node.arguments?.[0], scopes);
     if (isPaidSdkPackage(spec)) {
-      emit('paid-sdk-import', node.loc?.start?.line, `Require/import of '${spec}' outside server/services/llm/ bypasses the shared LLM router & spend guard.`);
+      emit('paid-sdk-import', node, `Require/import of '${spec}' outside server/services/llm/ bypasses the shared LLM router & spend guard.`);
     }
     return undefined;
   }
@@ -170,17 +169,18 @@ function checkNode(node, scopes, emit) {
 }
 
 function checkPaidSdkInSource(relPath, src) {
-  if (isExemptPath(relPath) || !PAID_SDK_PRECHECK_RX.test(src)) return [];
+  if (isExemptPath(relPath)) return [];
   const lines = src.split('\n');
   const ast = parseCodeAst(src);
   if (!ast) return [{ kind: 'parse-error', line: 1, excerpt: excerptAt(lines, 1), message: 'Failed to parse file; fix syntax so paid-SDK checks can verify it.', parseError: true }];
   const hits = [];
-  const seenLines = new Set();
-  const emit = (kind, line, message) => {
-    const ln = line || 1;
-    const key = `${kind}:${ln}`;
-    if (seenLines.has(key)) return;
-    seenLines.add(key);
+  const seenSites = new Set();
+  const emit = (kind, node, message) => {
+    const ln = node?.loc?.start?.line || 1;
+    const pos = node?.start ?? `${ln}:${node?.loc?.start?.column ?? 0}`;
+    const key = `${kind}:${pos}`;
+    if (seenSites.has(key)) return;
+    seenSites.add(key);
     hits.push({ kind, line: ln, excerpt: excerptAt(lines, ln), message });
   };
   walkScoped(ast, (n, scopes) => checkNode(n, scopes, emit), []);
