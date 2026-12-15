@@ -22,6 +22,7 @@ const {
   isReusedTreatmentZoneRow,
   hasConfirmedExteriorEvidence,
   findReusablePropertyOutline,
+  findReusablePropertyOutlineSummary,
   freezeReusableOutlineForVisit,
   applyCompletionOutlineReuse,
 } = require('../services/outline-reuse');
@@ -60,7 +61,9 @@ function applyFilters(rows, state) {
     }
     if (state.whereIn) {
       const [col, vals] = state.whereIn;
-      if (!vals.includes(row[col])) return false;
+      const bare = col.includes('.') ? col.split('.')[1] : col;
+      const actual = row[col] !== undefined ? row[col] : row[bare];
+      if (!vals.includes(actual)) return false;
     }
     return true;
   });
@@ -276,6 +279,48 @@ describe('outline-reuse fail-closed classification, provenance, and evidence rul
       completionAreas: ['Fence line / yard edge'],
       products: [{ productId: 'p1', applicationMethod: 'fog_ulv', applicationArea: 'Fence line / yard edge' }],
       notes: 'Treated fence line.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Inside', 'Garage'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray' }],
+      notes: 'Treated inside and garage.',
+    })).toEqual({ ok: false, reason: 'interior_only_areas' });
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Baseboards', 'Wall voids'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray' }],
+      notes: 'Treated baseboards.',
+    })).toEqual({ ok: false, reason: 'interior_only_areas' });
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Patio'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray' }],
+      notes: 'Treated patio.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'pest',
+      completionAreas: ['Inside', 'Outside'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray' }],
+      notes: 'Treated inside and outside.',
+    }).ok).toBe(true);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'mosquito',
+      completionAreas: ['Yard'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Yard' }],
+      notes: 'Perimeter spray.',
+    }).ok).toBe(false);
+
+    expect(hasConfirmedExteriorEvidence({
+      family: 'mosquito',
+      completionAreas: ['Property perimeter'],
+      products: [{ productId: 'p1', applicationMethod: 'fog_ulv', applicationArea: 'Property perimeter' }],
+      notes: 'Fogged perimeter.',
     }).ok).toBe(false);
 
     expect(hasConfirmedExteriorEvidence({
@@ -622,6 +667,141 @@ describe('canonical address matching, locking, and completion freeze (GATE_OUTLI
       capture_mode: 'perimeter',
       linear_ft: 245,
     });
+  });
+
+  test('enforces offer binding (with pg Date round-trip), multi-source locked-gate notes, propertyAreaSqft, and perimeter linear feet', async () => {
+    process.env.GATE_OUTLINE_REUSE = 'true';
+    const updatedDate = new Date('2026-10-01T14:22:33.000Z');
+    const priorPest = {
+      id: 'tz-pest-1',
+      scheduled_service_id: 'svc-prior',
+      customer_id: 'cust-1',
+      created_by_technician_id: 'tech-original',
+      property_id: 'prop-1',
+      status: 'completed',
+      service_type: 'Quarterly Pest Control',
+      scheduled_date: '2026-10-01',
+      updated_at: updatedDate,
+      address: '123 Palm Ave, Sarasota, FL 34232',
+      capture_mode: 'perimeter',
+      snapshot_s3_key: 'service-photos/treatment-zones/svc-prior/map.png',
+      mask_s3_key: null,
+      path_points: VALID_POINTS,
+      closed_loop: true,
+      linear_ft: 245,
+    };
+    const priorLawn = {
+      ...priorPest,
+      id: 'tz-lawn-1',
+      scheduled_service_id: 'svc-lawn-prior',
+      service_type: '6-Week Lawn Care',
+      capture_mode: 'lawn',
+      snapshot_s3_key: 'service-photos/treatment-zones/svc-lawn-prior/map.png',
+    };
+    const propRow = { id: 'prop-1', customer_id: 'cust-1', active: true, address_line1: '123 Palm Ave', city: 'Sarasota', state: 'FL', zip: '34232' };
+    const pestSvc = { id: 'svc-today', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-15' };
+    const lawnSvc = { id: 'svc-lawn-today', customer_id: 'cust-1', property_id: 'prop-1', service_type: '6-Week Lawn Care', scheduled_date: '2026-12-15' };
+
+    // Summary exposes ISO sourceUpdatedAt and sourceId from pg Date
+    const summary = await findReusablePropertyOutlineSummary({
+      knex: makeFakeKnex({ treatment_zone_maps: [priorPest], customer_properties: [propRow] }),
+      scheduledService: pestSvc,
+    });
+    expect(summary).toMatchObject({
+      available: true,
+      family: 'pest',
+      sourceId: 'tz-pest-1',
+      sourceUpdatedAt: '2026-10-01T14:22:33.000Z',
+    });
+
+    // Matching offer binding (ISO string vs pg Date) succeeds
+    const matchedBind = await applyCompletionOutlineReuse({
+      trx: makeFakeKnex({ treatment_zone_maps: [priorPest], customer_properties: [propRow] }),
+      svc: pestSvc,
+      visitOutcome: 'completed',
+      body: { allowOutlineReuse: true, reusableOutlineSourceId: summary.sourceId, reusableOutlineUpdatedAt: summary.sourceUpdatedAt },
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', areaValue: 220, areaUnit: 'linear_ft', applicationArea: 'Exterior Perimeter' }],
+      technicianNotes: 'Completed full exterior perimeter.',
+      structuredNotes: { traceJudged: { seen: null } },
+    });
+    expect(matchedBind.reused).toBe(true);
+
+    // Stale sourceUpdatedAt or mismatched sourceId fails closed with source_changed
+    const staleBind = await applyCompletionOutlineReuse({
+      trx: makeFakeKnex({ treatment_zone_maps: [priorPest], customer_properties: [propRow] }),
+      svc: pestSvc,
+      visitOutcome: 'completed',
+      body: { allowOutlineReuse: true, reusableOutlineSourceId: 'tz-pest-1', reusableOutlineUpdatedAt: '2026-09-01T00:00:00.000Z' },
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
+      technicianNotes: 'Completed exterior perimeter.',
+      structuredNotes: { traceJudged: { seen: null } },
+    });
+    expect(staleBind).toEqual({ reused: false, reason: 'source_changed' });
+
+    const wrongIdBind = await applyCompletionOutlineReuse({
+      trx: makeFakeKnex({ treatment_zone_maps: [priorPest], customer_properties: [propRow] }),
+      svc: pestSvc,
+      visitOutcome: 'completed',
+      body: { allowOutlineReuse: true, reusableOutlineSourceId: 'tz-other', reusableOutlineUpdatedAt: summary.sourceUpdatedAt },
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
+      technicianNotes: 'Completed exterior perimeter.',
+      structuredNotes: { traceJudged: { seen: null } },
+    });
+    expect(wrongIdBind).toEqual({ reused: false, reason: 'source_changed' });
+
+    // Locked-gate note stored on scheduled visit row still blocks even when technicianNotes is clean
+    const visitNoteBlocked = await applyCompletionOutlineReuse({
+      trx: makeFakeKnex({ treatment_zone_maps: [priorPest], customer_properties: [propRow] }),
+      svc: { ...pestSvc, notes: 'Gate was locked, skipped backyard.' },
+      visitOutcome: 'completed',
+      body: { allowOutlineReuse: true },
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', applicationArea: 'Exterior Perimeter' }],
+      technicianNotes: 'Completed service.',
+      structuredNotes: { traceJudged: { seen: null } },
+    });
+    expect(visitNoteBlocked).toEqual({ reused: false, reason: 'locked_or_interior_note' });
+
+    // Explicit short perimeter linear feet (< 50% of 245 ft source) fails closed
+    const shortFeetBlocked = await applyCompletionOutlineReuse({
+      trx: makeFakeKnex({ treatment_zone_maps: [priorPest], customer_properties: [propRow] }),
+      svc: pestSvc,
+      visitOutcome: 'completed',
+      body: { allowOutlineReuse: true },
+      completionAreas: ['Exterior Perimeter'],
+      products: [{ productId: 'p1', applicationMethod: 'perimeter_spray', areaValue: 20, areaUnit: 'linear_ft', applicationArea: 'Exterior Perimeter' }],
+      technicianNotes: 'Sprayed garage entry.',
+      structuredNotes: { traceJudged: { seen: null } },
+    });
+    expect(shortFeetBlocked).toEqual({ reused: false, reason: 'partial_perimeter_feet' });
+
+    // Lawn partial treatment detected from structuredNotes.propertyServiceArea.propertyAreaSqft
+    const partialLawnSnapshot = await applyCompletionOutlineReuse({
+      trx: makeFakeKnex({ treatment_zone_maps: [priorLawn], customer_properties: [propRow] }),
+      svc: lawnSvc,
+      visitOutcome: 'completed',
+      body: { allowOutlineReuse: true },
+      completionAreas: ['Front yard', 'Back yard'],
+      products: [{ productId: 'p1', applicationMethod: 'granular_broadcast', areaValue: 2500, areaUnit: 'sqft', applicationArea: 'Front yard, Back yard' }],
+      technicianNotes: 'Treated section.',
+      structuredNotes: { propertyServiceArea: { kind: 'lawn', treatedSqft: 2500, propertyAreaSqft: 5000 }, traceJudged: { seen: null } },
+    });
+    expect(partialLawnSnapshot).toEqual({ reused: false, reason: 'no_applied_work' });
+
+    const fullLawnSnapshot = await applyCompletionOutlineReuse({
+      trx: makeFakeKnex({ treatment_zone_maps: [priorLawn], customer_properties: [propRow] }),
+      svc: lawnSvc,
+      visitOutcome: 'completed',
+      body: { allowOutlineReuse: true },
+      completionAreas: ['Front yard', 'Back yard'],
+      products: [{ productId: 'p1', applicationMethod: 'granular_broadcast', areaValue: 5000, areaUnit: 'sqft', applicationArea: 'Front yard, Back yard' }],
+      technicianNotes: 'Treated full lawn.',
+      structuredNotes: { propertyServiceArea: { kind: 'lawn', treatedSqft: 5000, propertyAreaSqft: 5000 }, traceJudged: { seen: null } },
+    });
+    expect(fullLawnSnapshot.reused).toBe(true);
   });
 });
 

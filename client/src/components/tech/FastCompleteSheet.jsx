@@ -2231,7 +2231,7 @@ function ReportFlowForm({
   // The inline tracer sits inside each step, so while it is open the report, the send and every way to another step
   // wait (a step change would remount it and drop its points, or a save in flight), and so do the header's Full form
   // and Close.
-  const [tracerOpen, setTracerOpen] = useState(false); const outlineReuse = useOutlineReuseSkip(trace, traceAvailable);
+  const [tracerOpen, setTracerOpen] = useState(false); const outlineReuse = useOutlineReuseSkip(trace, traceAvailable, service);
   const traceHold = tracerOpen ? 'Finish the trace first.' : '';
   useEffect(() => { onTracing?.(tracerOpen); }, [tracerOpen, onTracing]);
   useEffect(() => () => onTracing?.(false), [onTracing]);
