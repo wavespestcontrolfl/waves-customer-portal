@@ -26,7 +26,7 @@ let nextId = 1;
 function installDb(overrides = {}) {
   nextId = 1;
   tables = {
-    emails: [], customers: [], leads: [], notifications: [], system_settings: [], sms_log: [], call_log: [],
+    emails: [], customers: [], leads: [], notifications: [], system_settings: [], blocked_email_senders: [], sms_log: [], call_log: [],
     ...overrides,
   };
   let trxLock = Promise.resolve();
@@ -173,6 +173,7 @@ function installDb(overrides = {}) {
       ignore() { conflictAction = 'ignore'; return chain; },
       merge(patch) { conflictAction = 'merge'; conflictPatch = patch; return chain; },
       update(data) { operation = 'update'; value = data; return chain; },
+      increment() { return chain; },
       returning() { returnMode = true; return chain; },
       then(resolve, reject) { return Promise.resolve().then(execute).then(resolve, reject); },
       catch(reject) { return Promise.resolve().then(execute).catch(reject); },
@@ -345,6 +346,26 @@ describe('Bug 3: serialized 3/sender and 5/total 24h stranger complaint cap', ()
     expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(0);
     expect(JSON.parse(tables.system_settings[0].value)).toHaveLength(1);
     expect(tables.emails[0].customer_bell_settled_at).toBeInstanceOf(Date);
+
+    // Durable bellWritten=true with a push error MUST settle and retain complaint capacity
+    installDb({
+      emails: [baseEmail({ id: 'e-pusherr', gmail_id: 'g-pe', from_address: 'pusherr@example.invalid', classification: 'complaint' })],
+    });
+    triggerNotification.mockResolvedValueOnce({ bellWritten: true, push: null, error: 'webpush timeout' });
+    expect((await unlinkedBell.maybeRingUnlinkedCustomerBell(tables.emails[0], { category: 'complaint' }, { now: NOW })).rang).toBe(true);
+    expect(tables.emails[0].customer_bell_settled_at).toBeInstanceOf(Date);
+    expect(JSON.parse(tables.system_settings[0].value)).toHaveLength(1);
+  });
+
+  test('sweep does not prematurely settle a fresh lead_inquiry row before handleLeadInquiry finishes', async () => {
+    installDb({
+      emails: [baseEmail({
+        id: 'e-fresh-lead', gmail_id: 'g-fl', classification: 'lead_inquiry', auto_action: null,
+        updated_at: new Date(NOW.getTime() - 15 * 1000),
+      })],
+    });
+    expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(0);
+    expect(tables.emails[0].customer_bell_settled_at).toBeNull();
   });
 });
 
@@ -395,6 +416,23 @@ describe('Bug 1: spam-rescued customer email — unique attribution, durable cla
     expect(await unlinkedBell.sweepUnclaimedUnlinkedEmailBells(NOW)).toBe(1);
     expect(tables.emails[0].customer_bell_settled_at).toBeInstanceOf(Date);
     expect(triggerNotification).toHaveBeenCalledTimes(2);
+  });
+
+  test('explicitly blocked sender cannot be staged, inserted, or rung by spam rescue', async () => {
+    installDb({
+      emails: [],
+      customers: [{ id: 'cust-1', email: 'blocked@example.invalid', deleted_at: null }],
+      blocked_email_senders: [{ id: 'b-1', email_address: 'blocked@example.invalid', reason: 'manual_block' }],
+    });
+    const full = {
+      gmail_id: 'g-blk', gmail_thread_id: 't-blk', from_address: 'blocked@example.invalid', from_name: 'Blocked Sender',
+      subject: 'Hello', label_ids: ['SPAM'], received_at: new Date(NOW.getTime() - 2 * HOUR_MS),
+      authentication_results: ALIGNED,
+    };
+    expect((await unlinkedBell.stageSpamRescuedCustomerEmail(full, { now: NOW })).staged).toBe(false);
+    expect((await unlinkedBell.ringSpamRescuedCustomerEmail(full, null, { now: NOW })).rang).toBe(false);
+    expect(tables.emails).toHaveLength(0);
+    expect(triggerNotification).not.toHaveBeenCalled();
   });
 });
 

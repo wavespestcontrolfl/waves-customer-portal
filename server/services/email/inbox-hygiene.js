@@ -598,6 +598,26 @@ function hasStrictDmarcPass(authResults, fromDomain) {
  * Rescue REQUIRES aligned SPF/DKIM evidence; a known-looking sender without
  * it gets a review notification instead of a move (spoof containment).
  */
+async function applyVerifiedSpamRescue(m, full, verdict, counts, now) {
+  const { isBlocked } = require('./spam-blocker');
+  const blocked = await isBlocked(full?.from_address, {
+    gmailId: m.id, gmailThreadId: full?.gmail_thread_id || null,
+    authResults: full?.authentication_results || null, receivedAt: full?.received_at || null,
+  });
+  if (blocked) return;
+  const enriched = { ...full, gmail_id: full?.gmail_id || m.id };
+  const { stageSpamRescuedCustomerEmail, ringSpamRescuedCustomerEmail } = require('./unlinked-email-bell');
+  if (verdict.kind === 'customer') await stageSpamRescuedCustomerEmail(enriched, { now });
+  await gmailClient.modifyLabels(m.id, ['INBOX', 'IMPORTANT'], ['SPAM']);
+  counts.rescued += 1;
+  if (verdict.kind === 'customer') {
+    counts.customers += 1;
+    await ringSpamRescuedCustomerEmail(enriched, verdict, { now })
+      .catch((err) => logger.warn(`[inbox-hygiene] spam rescue bell failed for ${m.id}: ${err.message}`));
+  }
+  logger.info(`[inbox-hygiene] rescued ${verdict.kind} email from spam (${m.id})`);
+}
+
 async function rescueSpamFolder(now = new Date()) {
   // Scan window reaches back to the last SUCCESSFUL sweep (+1d overlap),
   // capped at Gmail's ~30d spam retention — a fixed 2d query would age
@@ -675,17 +695,7 @@ async function rescueSpamFolder(now = new Date()) {
           if (!reviewBell) throw new Error('email_rescue_review notification insert failed');
           continue;
         }
-        await gmailClient.modifyLabels(m.id, ['INBOX', 'IMPORTANT'], ['SPAM']);
-        counts.rescued += 1;
-        if (verdict.kind === 'customer') {
-          counts.customers += 1;
-          // Atomic claim + allowlisted customer_email_received bell (replaces
-          // the muted email_rescue call so rescued customers actually ring once).
-          const { ringSpamRescuedCustomerEmail } = require('./unlinked-email-bell');
-          await ringSpamRescuedCustomerEmail({ ...full, gmail_id: full?.gmail_id || m.id }, verdict, { now })
-            .catch((err) => logger.warn(`[inbox-hygiene] spam rescue bell failed for ${m.id}: ${err.message}`));
-        }
-        logger.info(`[inbox-hygiene] rescued ${verdict.kind} email from spam (${m.id})`);
+        await applyVerifiedSpamRescue(m, full, verdict, counts, now);
       } catch (e) {
         perMessageFailures += 1;
         logger.warn(`[inbox-hygiene] spam rescue failed for message ${m.id}: ${e.message}`);

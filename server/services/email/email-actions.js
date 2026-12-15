@@ -1245,6 +1245,34 @@ async function notifyNewLeadEmailBell(email, lead, classification, fullNameLabel
   }
 }
 
+async function notifyFollowUpLeadDraftBell(email, existingLead, classification, followUpDraft) {
+  const lease = new Date();
+  const { claimEmailBellLease, settleOrReleaseClaim } = require('./unlinked-email-bell');
+  let claimed = false;
+  try {
+    if (email && email.id) {
+      claimed = Boolean(await claimEmailBellLease(email.id, lease, false, lease.getTime()));
+      if (!claimed) return;
+    }
+    const bellResult = await require('../notification-service').notifyAdmin(
+      'new_lead',
+      'Email follow-up completed a quote request — draft estimate ready',
+      classification.summary || email.subject,
+      {
+        icon: '📧',
+        link: followUpDraft.estimateId ? `/admin/estimates?estimateId=${followUpDraft.estimateId}` : '/admin/estimates',
+        metadata: { emailId: email.id, leadId: existingLead.id, estimateId: followUpDraft.estimateId },
+        ...ringNewLeadEmailOpts(email.id, 'draft'),
+      },
+    );
+    if (claimed) {
+      await settleOrReleaseClaim(email.id, lease, bellResult ? { customer_bell_settled_at: new Date() } : { customer_bell_claimed_at: null });
+    }
+  } catch (e) {
+    if (claimed) await settleOrReleaseClaim(email.id, lease, { customer_bell_claimed_at: null });
+  }
+}
+
 async function handleLeadInquiry(email, classification) {
   const extracted = classification.extracted || {};
 
@@ -1394,25 +1422,7 @@ async function handleLeadInquiry(email, classification) {
         logger.warn(`[email-actions] follow-up email draft failed (link stands): ${e.message}`);
       }
       if (followUpDraft?.created) {
-        try {
-          // Through NotificationService so the admin bell policy chokepoint
-          // covers this bell (was a raw insert).
-          await require('../notification-service').notifyAdmin(
-            'new_lead',
-            `Email follow-up completed a quote request — draft estimate ready`,
-            classification.summary || email.subject,
-            {
-              icon: '📧',
-              link: followUpDraft.estimateId ? `/admin/estimates?estimateId=${followUpDraft.estimateId}` : '/admin/estimates',
-              metadata: {
-                emailId: email.id,
-                leadId: existingLead.id,
-                estimateId: followUpDraft.estimateId,
-              },
-              ...ringNewLeadEmailOpts(email.id, 'draft'),
-            },
-          );
-        } catch (e) { /* non-critical */ }
+        await notifyFollowUpLeadDraftBell(email, existingLead, classification, followUpDraft);
       }
     }
     return {
