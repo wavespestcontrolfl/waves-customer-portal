@@ -30,12 +30,7 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
-const {
-  runCallCrmAddressLink,
-  effectiveLinkedCustomerId,
-  shouldCheckFamilyCard,
-  resolvePendingCrmLinkState,
-} = require('./call-crm-address-link');
+const { runCallCrmAddressLink, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState, verifiedCustomerIdForCall } = require('./call-crm-address-link');
 const {
   callRealtorBuyerBookingActive,
   createOrLinkPromotedBuyerCustomer,
@@ -11617,7 +11612,7 @@ async function maybeAutoFlagVerbatimRobocall({ call, callSid, customerId, spamVe
   }).catch((err) => logger.warn(`[call-proc] verbatim robocall silent_voicemail upsert failed for ${maskSid(callSid)}: ${err?.code || err?.name || 'error'}`));
 }
 
-async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, transcript = null, procGeneration, spoofCallback }) {
+async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, pendingCrmAddressLink, transcript = null, procGeneration, spoofCallback }) {
   try {
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
     let spamVerdictResult = null;
@@ -11675,8 +11670,9 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
     }
     // One bad-call reason per call (call_log.invalid_reason), read from the signals above. Fail soft.
     await stampInvalidReason(db, call.id, { legacy: extracted, v2: v2ForDisposition, spamVerdict: spamVerdictResult, disposition: decidedDisposition });
-    if (customerId) {
-      await enrichFromCall({ customerId, extraction: v2ForDisposition, legacy: extracted, callCreatedAt: call.created_at, callerPhone: clarifyAskTargetPhone(call) });
+    const enrichCustomerId = verifiedCustomerIdForCall(call, customerId, pendingCrmAddressLink);
+    if (enrichCustomerId) {
+      await enrichFromCall({ customerId: enrichCustomerId, extraction: v2ForDisposition, legacy: extracted, callCreatedAt: call.created_at, callerPhone: clarifyAskTargetPhone(call) });
     }
   } catch (zeroTriageErr) {
     logger.warn(`[call-proc] zero-triage layer error for ${maskSid(callSid)}: ${zeroTriageErr.message}`);
@@ -21048,7 +21044,7 @@ const CallRecordingProcessor = {
     if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && !canCreateAppointmentFromCall) {
       appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: bookingGate.skippedReason };
       logger.info(`[call-proc] Skipping appointment auto-create for ${callSid}: ${appointmentResult.skippedReason} (direction=${call.direction || 'unknown'}, service=${appointmentResult.service || 'none'})`);
-      await fileSkippedBookingCard({ onlyIf: pendingCrmLink.shouldFileSkippedBookingCard(v2RoutingBlocked), call, procToken, customerId, extraction: v2CanonicalExtraction || undefined, skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time, serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid });
+      await fileSkippedBookingCard({ onlyIf: pendingCrmLink.shouldFileSkippedBookingCard(), call, procToken, customerId, extraction: v2CanonicalExtraction || undefined, skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time, serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid });
     }
     // Geographic hard veto inputs, resolved only when the legacy booking would
     // otherwise create a visit. The on-file customer row is read here (before
@@ -26681,7 +26677,7 @@ const CallRecordingProcessor = {
     // peer reclaimed the processing_token — this attempt's extraction is
     // stale and must not record verdicts, stamp a disposition, or enrich.
     if (finalized > 0) {
-      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult, customerId, transcript: transcription, procGeneration });
+      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult, customerId, pendingCrmAddressLink: pendingCrmLink.pending, transcript: transcription, procGeneration });
 
       // Commitments (recordCommitmentsStep): after finalization, generation-fenced, never blocking.
       await recordCommitmentsStep({ call, callSid, transcription, extracted, v2Result, procGeneration });
@@ -26697,7 +26693,7 @@ const CallRecordingProcessor = {
       // Reschedule apply (applyCallRescheduleStep): an existing customer's
       // agent-committed move of an on-the-books visit lands on the visit.
       // No customer comms. Generation-fenced, never blocking.
-      await applyCallRescheduleStep({ call, callSid, customerId, extracted, v2Result, appointmentResult, procGeneration });
+      await applyCallRescheduleStep({ call, callSid, customerId: pendingCrmLink.verifiedCustomerId, extracted, v2Result, appointmentResult, procGeneration });
       // Make-up move (at the booking transaction's insert, then callMakeupStep): the
       // disposition above was decided with no appointment created, so a
       // callback the model recommended for the same visit is no longer
@@ -26714,10 +26710,10 @@ const CallRecordingProcessor = {
       } catch (err) {
         logger.warn(`[call-proc] proposal staging failed for ${call.id}: ${err.code || err.name || 'error'}`);
       }
-      if (customerId && transcription) {
+      if (pendingCrmLink.verifiedCustomerId && transcription) {
         void require('./visit-hold-suggestions').suggestVisitHoldFromCall({
           callId: call.id,
-          customerId,
+          customerId: pendingCrmLink.verifiedCustomerId,
           transcript: transcription,
         }).catch((err) => logger.warn(`[visit-hold-suggest] call suggestion failed for ${call.id}: ${err.code || err.name || 'error'}`));
       }

@@ -37,6 +37,7 @@ const CUST_PM = '10000000-0000-4000-8000-000000000002';
 const CUST_OTHER = '10000000-0000-4000-8000-000000000003';
 const CALL_ID = '20000000-0000-4000-8000-000000000001';
 
+const DEFAULT_V2_OWNER = { call_nature: 'existing_customer_service', caller: { relationship_to_property: 'owner' } };
 const HOLDER_PHONE = '+19415550101';
 const CALLER_NEW_PHONE = '+19415550188';
 const OTHER_PHONE = '+19415550199';
@@ -506,6 +507,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
       const res = await crmAddrLink.runCallCrmAddressLink({
         conn, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
         extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+        v2CanonicalExtraction: DEFAULT_V2_OWNER,
         statedAddress: { street_line_1: '2401 Cedar Creek Ln' },
         callerAni: CALLER_NEW_PHONE,
       });
@@ -522,6 +524,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     const res = await crmAddrLink.runCallCrmAddressLink({
       conn, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
       extracted: { first_name: 'Morgan', last_name: 'Brooks', email: 'spoofed@example.test', address_line1: '2401 Cedar Creek Ln' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek Ln' },
       callerAni: CALLER_NEW_PHONE,
     });
@@ -540,6 +543,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     const fullRes = await crmAddrLink.runCallCrmAddressLink({
       conn: fullConn, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
       extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek Ln' },
       callerAni: CALLER_NEW_PHONE,
     });
@@ -554,6 +558,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
       const res = await crmAddrLink.runCallCrmAddressLink({
         conn, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
         extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+        v2CanonicalExtraction: DEFAULT_V2_OWNER,
         statedAddress: { street_line_1: '2401 Cedar Creek Ln' },
         callerAni: CALLER_NEW_PHONE,
       });
@@ -570,7 +575,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
 
     const res = await crmAddrLink.runCallCrmAddressLink({
       conn, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
-      extracted, statedAddress: { street_line_1: '2401 Cedar Creek' }, callerAni: CALLER_NEW_PHONE,
+      extracted, v2CanonicalExtraction: DEFAULT_V2_OWNER, statedAddress: { street_line_1: '2401 Cedar Creek' }, callerAni: CALLER_NEW_PHONE,
     });
     expect(res.linked).toBe(true);
     expect(JSON.stringify(extracted)).toBe(beforeSnapshot);
@@ -585,6 +590,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     expect(await crmAddrLink.runCallCrmAddressLink({
       conn: connCity, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
       extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek' }, callerAni: CALLER_NEW_PHONE,
     })).toEqual({ linked: false, mode: 'true', reason: 'ambiguous_crm_city' });
 
@@ -594,6 +600,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     expect(await crmAddrLink.runCallCrmAddressLink({
       conn: connZip, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
       extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek' }, callerAni: CALLER_NEW_PHONE,
     })).toEqual({ linked: false, mode: 'true', reason: 'ambiguous_crm_city' });
 
@@ -603,6 +610,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
       candidates: [{ ...sarasota, isLowStakesProspect: true, isLiveCustomer: true }],
       ambiguousBareStreetCities: [{ index: 1, truncated: false }],
       caller: { first_name: 'Morgan', last_name: 'Brooks' },
+      v2Extraction: DEFAULT_V2_OWNER,
       callerPhone: CALLER_NEW_PHONE,
     })).toEqual({ action: 'skip', reason: 'ambiguous_crm_city' });
     // 11d: stored CRM address with a unit requires matching stated unit (missing spoken unit fails closed)
@@ -611,6 +619,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     expect(await crmAddrLink.runCallCrmAddressLink({
       conn: connNoUnit, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
       extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek Ln', city: 'Sarasota', postal_code: '34231' },
       callerAni: CALLER_NEW_PHONE,
     })).toEqual({ linked: false, mode: 'true', reason: 'no_crm_address_match' });
@@ -620,6 +629,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     expect(await crmAddrLink.runCallCrmAddressLink({
       conn: connWithUnit, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
       extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek Ln', street_line_2: '#4B', city: 'Sarasota', postal_code: '34231' },
       callerAni: CALLER_NEW_PHONE,
     })).toMatchObject({ linked: true, customerId: CUST_PROSPECT });
@@ -631,6 +641,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     const input = (conn) => ({
       conn, call: baseCall,
       extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek Ln' },
       callerAni: CALLER_NEW_PHONE,
     });
@@ -658,6 +669,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     const args = {
       conn, call, procToken: 'tok-1',
       extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek Ln' }, callerAni: CALLER_NEW_PHONE,
     };
 
@@ -681,6 +693,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     const lostRes = await crmAddrLink.runCallCrmAddressLink({
       conn: overrideConn, call, procToken: 'tok-1',
       extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek Ln' }, callerAni: CALLER_NEW_PHONE,
     });
     expect(lostRes).toEqual({ linked: false, mode: 'true', claimLost: true, reason: 'claim_lost' });
@@ -695,6 +708,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     expect(await crmAddrLink.runCallCrmAddressLink({
       conn: humanClosedConn, call, procToken: 'tok-1',
       extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek Ln' }, callerAni: CALLER_NEW_PHONE,
     })).toEqual({ linked: false, mode: 'true', reason: 'operator_closed_card' });
     expect(humanClosedConn._state.writes).toEqual([]);
@@ -709,6 +723,7 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     expect(await crmAddrLink.runCallCrmAddressLink({
       conn: raceConn, call, procToken: 'tok-1',
       extracted: { first_name: 'Morgan', last_name: null, address_line1: '2401 Cedar Creek Ln' },
+      v2CanonicalExtraction: DEFAULT_V2_OWNER,
       statedAddress: { street_line_1: '2401 Cedar Creek Ln' }, callerAni: CALLER_NEW_PHONE,
     })).toEqual({ linked: false, mode: 'true', reason: 'first_name_only_high_stakes_target' });
     expect(raceConn._state.writes).toEqual([]);
@@ -884,5 +899,62 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
       dispute_customer_id: CUST_PROSPECT,
     });
     expect(bridgeNeedsConfirmation).toContain('auto_booking_skipped_after_approval');
+  });
+
+  test('GUARD 18: typed building/unit separation, V2-required fail-closed, spam_solicitation/robocall veto, tenant role preservation + upgrade, and pending-link enrichment/booking-card isolation', async () => {
+    // 18a: Typed building/unit separation — Bldg 1 Apt 23 !== Bldg 12 Apt 3 !== Apt 123
+    const bldgCust = makeCustomer({ address_line1: '2401 Cedar Creek Ln', address_line2: 'Bldg 1 Apt 23' });
+    for (const badUnit of ['Bldg 12 Apt 3', 'Apt 123']) {
+      const conn = makeFakeConn({ customers: [bldgCust], call_log: [{ id: CALL_ID, metadata: {} }] });
+      expect(await crmAddrLink.runCallCrmAddressLink({
+        conn, call: { id: CALL_ID, from_phone: CALLER_NEW_PHONE, metadata: {} },
+        extracted: { first_name: 'Morgan', last_name: 'Brooks', address_line1: '2401 Cedar Creek Ln' },
+        v2CanonicalExtraction: DEFAULT_V2_OWNER,
+        statedAddress: { street_line_1: '2401 Cedar Creek Ln', street_line_2: badUnit, city: 'Sarasota', postal_code: '34231' },
+        callerAni: CALLER_NEW_PHONE,
+      })).toEqual({ linked: false, mode: 'true', reason: 'no_crm_address_match' });
+    }
+
+    // 18b: Missing V2 extraction fails closed; spam_solicitation & robocall are rejected
+    const candidate = { ...makeCustomer(), isLowStakesProspect: true, isLiveCustomer: true };
+    expect(crmAddrLink.decideCrmAddressLink({
+      candidates: [candidate], caller: { first_name: 'Morgan', last_name: 'Brooks' },
+      v2Extraction: null, callerPhone: CALLER_NEW_PHONE,
+    })).toEqual({ action: 'skip', reason: 'missing_v2_extraction' });
+    for (const nature of ['spam_solicitation', 'robocall', 'silent_or_noise']) {
+      expect(crmAddrLink.decideCrmAddressLink({
+        candidates: [candidate], caller: { first_name: 'Morgan', last_name: 'Brooks' },
+        v2Extraction: { call_nature: nature, caller: { relationship_to_property: 'owner' } },
+        callerPhone: CALLER_NEW_PHONE,
+      })).toEqual({ action: 'skip', reason: 'non_customer_nature' });
+    }
+
+    // 18c: Explicit tenant role preserved on name-matched tier AND upgraded when reusing an existing pending contact
+    expect(crmAddrLink.decideCrmAddressLink({
+      candidates: [candidate], caller: { first_name: 'Morgan', last_name: 'Brooks' },
+      v2Extraction: { call_nature: 'existing_customer_service', caller: { relationship_to_property: 'tenant' } },
+      callerPhone: CALLER_NEW_PHONE,
+    })).toMatchObject({ action: 'link', tier: 'strong_full_name', slotRole: 'tenant' });
+    const upgraded = crmAddrLink._test.buildPendingCallContactPrefs(
+      { auto_linked_sms_contacts: [{ phone: CALLER_NEW_PHONE, phone_key: phoneIdentityKey(CALLER_NEW_PHONE), name: 'Morgan Brooks', role: 'other', source: crmAddrLink.AUTO_LINK_SOURCE }] },
+      { e164: CALLER_NEW_PHONE, key: phoneIdentityKey(CALLER_NEW_PHONE), extracted: { first_name: 'Morgan', last_name: 'Brooks' }, decision: { slotRole: 'tenant', tier: 'strong_full_name' }, callId: CALL_ID },
+    );
+    expect(upgraded.status).toBe('upgraded_tenant_role');
+    expect(upgraded.prefs.auto_linked_sms_contacts[0].role).toBe('tenant');
+
+    // 18d: resolvePendingCrmLinkState withholds verifiedCustomerId (blocking enrichment/reschedule/backfill) and files skipped booking card even when v2RoutingBlocked is true
+    const pendingState = crmAddrLink.resolvePendingCrmLinkState({
+      call: { metadata: { crm_address_link: { linked: true, customer_id: CUST_PROSPECT } } },
+      customerId: CUST_PROSPECT,
+      linkedThisPass: false,
+      callerPhoneUnverified: false,
+      callSecondaryContacts: [{ name: 'Alt', phone: '+19415550177' }],
+    });
+    expect(pendingState.pending).toBe(true);
+    expect(pendingState.verifiedCustomerId).toBeNull();
+    expect(pendingState.callerPhoneUnverified).toBe(true);
+    expect(pendingState.callSecondaryContacts).toEqual([]);
+    expect(pendingState.verifiedProcToken('tok-1')).toBeNull();
+    expect(pendingState.shouldFileSkippedBookingCard()).toBe(true);
   });
 });
