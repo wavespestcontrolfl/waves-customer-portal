@@ -12,9 +12,11 @@ const {
   createRunBudget,
   withRunBudget,
   withDelegatedBudget,
+  observeActiveRunBudget,
   findRecentSpendWriteBreaches,
   _test: { isTelemetryOptedOut, resetWarnCooldownForTest },
 } = require('../services/spend-write-guard');
+const agentContext = require('../services/agent-control/context');
 const MODELS = require('../config/models');
 
 beforeEach(() => {
@@ -99,6 +101,12 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
       expect(isTelemetryOptedOut('llm:editorial_review')).toBe(false);
       process.env.GATE_LLM_DISPATCH_METRICS = 'ON';
       expect(isTelemetryOptedOut('llm:editorial_review')).toBe(false);
+      agentContext.withWorkload('sealed', () => {
+        expect(isTelemetryOptedOut('llm:sealed_eval')).toBe(true);
+      });
+      agentContext.withWorkload('replay', () => {
+        expect(isTelemetryOptedOut('llm:shadow_judge')).toBe(true);
+      });
     } finally {
       if (prevLedger !== undefined) process.env.GATE_LLM_CALL_LEDGER = prevLedger; else delete process.env.GATE_LLM_CALL_LEDGER;
       if (prevMetrics !== undefined) process.env.GATE_LLM_DISPATCH_METRICS = prevMetrics; else delete process.env.GATE_LLM_DISPATCH_METRICS;
@@ -264,5 +272,21 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  test('observeActiveRunBudget increments only inside active billing run scopes (no-op outside or when refused before Stripe)', async () => {
+    const fakeConn = { raw: jest.fn().mockResolvedValue({ rows: [{ value: JSON.stringify({ day: '2026-12-15', count: 1 }) }] }) };
+    const now = new Date('2026-12-15T15:00:00Z');
+    // Outside any billing cron scope (e.g. standalone admin charge or pre-Stripe refusal never calling observe) -> false, 0 writes
+    expect(observeActiveRunBudget(['writer:monthly_billing', 'writer:payment_retry'], { conn: fakeConn, now })).toBe(false);
+    expect(fakeConn.raw).not.toHaveBeenCalled();
+
+    // Inside monthly_billing scope -> increments active run budget once per actual PaymentIntent creation
+    await withRunBudget('writer:monthly_billing', async (budget) => {
+      expect(observeActiveRunBudget(['writer:monthly_billing', 'writer:payment_retry'], { conn: fakeConn, now })).toBe(true);
+      await new Promise((r) => setImmediate(r));
+      expect(budget.currentCount()).toBe(1);
+    }, { conn: fakeConn, now });
+    expect(fakeConn.raw).toHaveBeenCalledTimes(1);
   });
 });

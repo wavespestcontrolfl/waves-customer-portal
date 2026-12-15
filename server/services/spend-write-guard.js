@@ -168,7 +168,7 @@ function isTelemetryOptedOut(budgetKey) {
     && !gateEnvValue('GATE_LLM_CALL_LEDGER')
     && !gateEnvValue('GATE_LLM_DISPATCH_METRICS')) return true;
   const workload = agentContext.current()?.workload || null;
-  return workload === 'replay' || workload === 'eval' || workload === 'sealed_eval';
+  return workload === 'replay' || workload === 'sealed';
 }
 
 function shouldSkipDbWrite(budgetKey, { conn, forceInTest }) {
@@ -250,6 +250,19 @@ function withRunBudget(budgetKey, fn, baseOpts = {}) {
   const budget = createRunBudget(budgetKey, baseOpts);
   next.set(budgetKey, budget);
   return runBudgetStore.run(next, () => fn(budget));
+}
+
+function observeActiveRunBudget(budgetKeys, opts = {}) {
+  const store = runBudgetStore.getStore();
+  if (!store) return false;
+  for (const key of budgetKeys) {
+    const budget = store.get(key);
+    if (budget) {
+      budget.observeQuiet(opts);
+      return true;
+    }
+  }
+  return false;
 }
 
 function observeEmailExpense(email, opts = {}) {
@@ -356,6 +369,7 @@ module.exports = {
   createRunBudget,
   withRunBudget,
   withDelegatedBudget,
+  observeActiveRunBudget,
   getActiveRunBudget,
   findRecentSpendWriteBreaches,
   _test: { parseCounterRow, isCounterBreached, isTelemetryOptedOut, resetWarnCooldownForTest },

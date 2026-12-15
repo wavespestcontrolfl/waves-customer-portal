@@ -23,7 +23,7 @@ const {
 } = require('./retry-collectibility');
 const { isEnabled } = require('../config/feature-gates');
 const { isCollectionHoldRefusal } = require('./collections/collection-hold');
-const { createRunBudget } = require('./spend-write-guard');
+const { withRunBudget } = require('./spend-write-guard');
 
 /**
  * Billing Cron Service
@@ -266,11 +266,7 @@ const MONTHLY_LOCK_RETRY_DELAY_MS = 3000;
 // ladder exhausted or stopped). A bare failed row (a run killed between charge()
 // inserting it and the arming write) has none, so the customer is reported
 // unresolved and the bookmark holds.
-function observeBudgetIfPresent(budget) {
-  if (budget) budget.observeQuiet();
-}
-
-function collectMonthlyDuesUnderLock(customer, period, attemptedSince = null, opts = {}) {
+function collectMonthlyDuesUnderLock(customer, period, attemptedSince = null) {
   return withCustomerBillingLock(customer.id, async () => {
     const existingCharge = await findCollectedMonthlyPayment(customer.id, period);
     if (existingCharge) return { alreadyCollected: existingCharge };
@@ -309,7 +305,6 @@ function collectMonthlyDuesUnderLock(customer, period, attemptedSince = null, op
     // whichever of the two collectors attempts a customer's obligation
     // SECOND today always advances past a FIRST attempt's key.
     const idempotencyKey = await deriveMonthlyChargeIdempotencyKey(customer.id, period.monthKey, db);
-    observeBudgetIfPresent(opts.monthlyBudget);
     let paymentResult;
     try {
       paymentResult = await service.chargeMonthly(customer.id, idempotencyKey);
@@ -605,7 +600,7 @@ const BillingCron = {
     // so no retry row is armed. A catch-up also adds a customer whose earlier attempt is a bare
     // failed row nothing armed or parked. A recorded decline is not here: its armed row is the
     // recovery. The catch-up keeps its bookmark before a date with any (billing-monthly-catchup.js).
-    const unresolvedCustomerIds = []; const monthlyBudget = createRunBudget('writer:monthly_billing', { now });
+    const unresolvedCustomerIds = [];
     for (const customer of customers) {
       try {
         // GUARD 1-2: autopay disabled or paused — skip, log
@@ -708,7 +703,7 @@ const BillingCron = {
         // matches once a month). See collectMonthlyDuesUnderLock and
         // retryOnContention.
         const attempt = await retryOnContention(
-          () => collectMonthlyDuesUnderLock(customer, { monthKey, monthStart, monthEnd }, billingDate, { monthlyBudget }),
+          () => collectMonthlyDuesUnderLock(customer, { monthKey, monthStart, monthEnd }, billingDate),
           { attempts: MONTHLY_LOCK_RETRY_ATTEMPTS, delayMs: MONTHLY_LOCK_RETRY_DELAY_MS, label: `Monthly charge for customer ${customer.id}` },
         );
         const lockOutcome = attempt.ok ? attempt.value : { claimHeldElsewhere: true };
@@ -1143,7 +1138,7 @@ const BillingCron = {
     const ctx = loadRetryContext();
     const failedPayments = await armedRetryQuery(db, { dueBy: now }).select('*');
 
-    let retried = 0; let succeeded = 0; let processing = 0; let failedAgain = 0; const retryBudget = createRunBudget('writer:payment_retry');
+    let retried = 0; let succeeded = 0; let processing = 0; let failedAgain = 0;
     for (const payment of failedPayments) {
       retried++;
       // Anchor for the concurrent-settlement guard at the final-failure
@@ -1452,7 +1447,6 @@ const BillingCron = {
             // the month the rung happens to land in — a July decline
             // recovered Aug 1 must not satisfy August's month-window dedupe
             // and skip a whole billing cycle.
-            retryBudget.observeQuiet();
             const charged = await service.charge(payment.customer_id, baseAmount, monthlyDescription, {
               type: 'monthly_autopay',
               tier: monthlyCustomer?.waveguard_tier || '',
@@ -1481,7 +1475,6 @@ const BillingCron = {
             newPayment = lockOutcome.charged;
           }
         } else {
-          retryBudget.observeQuiet();
           newPayment = await service.chargeOneTime(
             payment.customer_id,
             baseAmount,
@@ -2127,6 +2120,15 @@ const BillingCron = {
 
     return { retried, succeeded, processing, failed: failedAgain };
   },
+};
+
+const rawProcessMonthlyBilling = BillingCron.processMonthlyBilling;
+BillingCron.processMonthlyBilling = function processMonthlyBilling(...args) {
+  return withRunBudget('writer:monthly_billing', () => rawProcessMonthlyBilling.apply(this, args));
+};
+const rawProcessPaymentRetries = BillingCron.processPaymentRetries;
+BillingCron.processPaymentRetries = function processPaymentRetries(...args) {
+  return withRunBudget('writer:payment_retry', () => rawProcessPaymentRetries.apply(this, args));
 };
 
 module.exports = BillingCron;
