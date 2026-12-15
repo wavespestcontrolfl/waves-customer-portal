@@ -584,11 +584,16 @@ function isSmsQuoteBell(meta, row) {
 // Each estimator call bell (owner 2026-11-09) and live_call_next_step bell (owner 2026-12-02): did a quote reach
 // the call's customer or lead, or a live top-level visit get booked for them, AFTER THE CALL STARTED?
 // Never closes on mere "answered" (text/call/read_at).
-// A partial-delivery bell stays open against generic customer-level estimate
-// handoffs (a later email must never close an alert whose SMS failed), while
-// still closing cleanly on a booked visit or accepted/declined/archived estimate.
+// A partial-delivery bell — or one whose Approve & send tap is currently in
+// flight (buttonClaim.action === 'approve_send') — stays open against generic
+// customer-level estimate handoffs so a concurrent relevance sweep cannot close
+// the alert before partialDeliveryPending lands (and a later email never closes
+// a failed-SMS alert). Still closes on a booked visit or accepted/declined/archived.
 function partialEstimateFloor(meta, startedAt) {
-  if (meta?.partialDeliveryPending !== true) return { estimateSince: startedAt, skipEstimateHandoff: false };
+  const approvalInFlight = meta?.buttonClaim?.action === 'approve_send';
+  if (meta?.partialDeliveryPending !== true && !approvalInFlight) {
+    return { estimateSince: startedAt, skipEstimateHandoff: false };
+  }
   return { estimateSince: startedAt, skipEstimateHandoff: true };
 }
 

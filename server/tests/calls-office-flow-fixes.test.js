@@ -132,9 +132,10 @@ beforeEach(() => {
   mockCallLogs = [{
     id: CALL_LOG_ID,
     processing_token: null,
+    processing_generation: 2,
     processed_at: new Date('2026-12-14T14:00:00Z'),
     call_outcome: 'answered',
-    metadata: { commitments_recorded_at: '2026-12-14T14:00:05Z' },
+    metadata: { commitments_recorded_at: '2026-12-14T14:00:05Z', commitments_recorded_generation: 2 },
   }];
   mockNotificationUpdates.length = 0;
   mockSmsWhereCalls.length = 0;
@@ -210,12 +211,27 @@ describe('PR A: Held green call draft Approve & send button', () => {
       estimateId: EST_ID, lane: 'green', callSid: CALL_SID, includeCall: true,
     })).toEqual({});
     expect(mockEstimateSendPreviewForBar).not.toHaveBeenCalled();
+    // Reprocessed call (new processing_generation ahead of old commitments_recorded_generation) MUST refuse quick-approve.
     mockCallLogs = [{
       id: CALL_LOG_ID,
       processing_token: null,
+      processing_generation: 3,
+      processed_at: new Date('2026-12-14T14:05:00Z'),
+      call_outcome: 'answered',
+      metadata: { commitments_recorded_at: '2026-12-14T14:00:05Z', commitments_recorded_generation: 2 },
+    }];
+    expect(await draftSendBtn.buildDraftSendButtonField({
+      estimateId: EST_ID, lane: 'green', callSid: CALL_SID, includeCall: true,
+    })).toEqual({});
+    expect(mockEstimateSendPreviewForBar).not.toHaveBeenCalled();
+
+    mockCallLogs = [{
+      id: CALL_LOG_ID,
+      processing_token: null,
+      processing_generation: 2,
       processed_at: new Date('2026-12-14T14:00:00Z'),
       call_outcome: 'answered',
-      metadata: { commitments_recorded_at: '2026-12-14T14:00:05Z' },
+      metadata: { commitments_recorded_at: '2026-12-14T14:00:05Z', commitments_recorded_generation: 2 },
     }];
 
     // Yellow drafts MUST NOT get quick approval.

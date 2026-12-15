@@ -169,7 +169,11 @@ function callCommitmentsSettled(callRow) {
   const isVoicemail = callRow.call_outcome === 'voicemail' || callRow.answered_by === 'voicemail';
   if (isVoicemail) return true;
   const meta = parseEstimateData(callRow.metadata);
-  return Boolean(meta.commitments_recorded_at);
+  if (!meta.commitments_recorded_at) return false;
+  if (callRow.processing_generation != null) {
+    return Number(meta.commitments_recorded_generation) === Number(callRow.processing_generation);
+  }
+  return true;
 }
 
 async function readEstimateCommitmentsState(callLogIds) {
@@ -185,7 +189,7 @@ async function readEstimateCommitmentsState(callLogIds) {
       .select('cc.call_log_id', 'cc.channel', 'cc.due_type', 'cc.due_at'),
     db('call_log')
       .whereIn('id', ids)
-      .select('id', 'processing_token', 'processed_at', 'call_outcome', 'answered_by', 'metadata'),
+      .select('id', 'processing_token', 'processing_generation', 'processed_at', 'call_outcome', 'answered_by', 'metadata'),
   ]);
   const rowsByCall = new Map();
   for (const r of (Array.isArray(rows) ? rows : [])) {

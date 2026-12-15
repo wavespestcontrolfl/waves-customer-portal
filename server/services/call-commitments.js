@@ -1264,8 +1264,11 @@ async function recordCallCommitments({
       if (procGeneration != null) stampQ.where({ processing_generation: procGeneration });
       await stampQ.update({
         metadata: conn.raw(
-          "COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('commitments_recorded_at', ?::text)",
-          [new Date().toISOString()],
+          "COALESCE(metadata, '{}'::jsonb) || ?::jsonb",
+          [JSON.stringify({
+            commitments_recorded_at: new Date().toISOString(),
+            ...(procGeneration != null ? { commitments_recorded_generation: procGeneration } : {}),
+          })],
         ),
       }).catch((err) => {
         logger.warn(`[call-commitments] completion stamp failed for call ${call.id}: ${err.code || err.name || 'error'}`);
