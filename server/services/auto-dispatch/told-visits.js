@@ -212,19 +212,45 @@ const DELIVERED_EMAIL_STATUSES = Object.freeze([
   'sent', 'processed', 'delivered', 'complained', 'spam_report', 'unsubscribed',
 ]);
 
+const SIGNUP_APPOINTMENT_PREFIX = 'Your first visit is scheduled for ';
+
+/**
+ * Does a stored estimate-accepted `appointment_line` match the visit's slot
+ * `(scheduledDate, windowStart)`? Reuses the sender's own `appointmentLineFor`
+ * formatter so multi-service estimates only lock the visit whose slot was
+ * quoted, direct admin slot edits without reschedule_log unlock, and end-only
+ * duration edits keep the lock. Non-standard copy or unreadable dates fail
+ * closed (true).
+ */
+function signupEmailMatchesVisitSlot(appointmentLine, scheduledDate, windowStart) {
+  const line = String(appointmentLine || '').trim();
+  if (!line) return false;
+  if (!line.startsWith(SIGNUP_APPOINTMENT_PREFIX)) return true;
+  const { toDateStr } = require('./dates');
+  const dateStr = toDateStr(scheduledDate);
+  if (!dateStr) return true;
+  const expected = require('../estimate-accepted-email')._private.appointmentLineFor({
+    scheduled_date: dateStr,
+    window_start: windowStart || null,
+  });
+  return !expected || line === expected;
+}
+
 /**
  * Delivered estimate-accepted signup/onboarding emails that stated a concrete
  * first-visit appointment line (`payload_snapshot->>'appointment_line'`),
- * scoped strictly to root/one-time visits (`recurring_parent_id IS NULL`) so
- * recurring Visit 2+ rows that copied `source_estimate_id` are never locked.
- * Excludes visits moved off that slot afterwards (reschedule_log slot change
- * or date_exception_at after the email was sent). Kept strictly in told-visits
- * (auto-dispatch and day-replan only) so appointment-reminders and
- * no-show-detector are unaffected.
+ * scoped strictly to root/one-time visits (`recurring_parent_id IS NULL`) whose
+ * current `(scheduled_date, window_start)` still matches the quoted line so
+ * recurring Visit 2+ rows, unquoted multi-service siblings, and moved visits
+ * are never locked. Supersession reuses `eligibility.placementSql('rl.')` so
+ * end-only duration edits and technician reassignments do not clear the lock.
+ * Kept strictly in told-visits (auto-dispatch and day-replan only) so
+ * appointment-reminders and no-show-detector are unaffected.
  */
 async function loadSignupEmailToldRows(conn, ids, now = new Date()) {
   const wanted = [...new Set((ids || []).filter((v) => v != null).map(String))];
   if (!wanted.length) return [];
+  const { placementSql } = require('./eligibility');
   const rows = await conn('scheduled_services as sv')
     .join('email_messages as em', function joinSignupEmail() {
       this.on(conn.raw("split_part(em.idempotency_key, ':', 2) = sv.source_estimate_id::text"));
@@ -243,10 +269,20 @@ async function loadSignupEmailToldRows(conn, ids, now = new Date()) {
       WHERE rl.scheduled_service_id = sv.id
         AND rl.new_date IS NOT NULL
         AND rl.created_at > em.sent_at
-        AND (rl.original_date IS DISTINCT FROM rl.new_date OR rl.original_window IS DISTINCT FROM rl.new_window)
+        AND ${placementSql('rl.')}
     )`)
-    .select('sv.id as visit_id', 'em.sent_at');
-  return rows || [];
+    .select(
+      'sv.id as visit_id',
+      'sv.scheduled_date',
+      'sv.window_start',
+      'em.sent_at',
+      conn.raw("em.payload_snapshot->>'appointment_line' as appointment_line"),
+    );
+  return (rows || []).filter((r) => (
+    r.appointment_line == null
+      ? true
+      : signupEmailMatchesVisitSlot(r.appointment_line, r.scheduled_date, r.window_start)
+  ));
 }
 
 function latestSignupSentAtByVisit(rows) {
@@ -385,4 +421,5 @@ module.exports = {
   NIGHT_FREEZE_ANY_PROMISE,
   SIGNUP_CONFIRMATION_TEMPLATE_KEYS,
   DELIVERED_EMAIL_STATUSES,
+  signupEmailMatchesVisitSlot,
   earliestToldOnDate, loadToldVisitIds, loadSignupEmailToldVisitIds, loadSignupEmailToldRows, loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, readSnapshot };

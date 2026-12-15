@@ -395,5 +395,5 @@ async function loadNewestSlotRows(db, serviceId, { withIntent = false } = {}) {
 }
 
 module.exports = {
-  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isMultiHourDedicatedBlock, isRecurringFirstVisit, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
+  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isMultiHourDedicatedBlock, isRecurringFirstVisit, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, placementSql, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
 };

@@ -5,7 +5,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const db = require('../models/db');
 const { isEligibleForAutoDispatch, isRecurringFirstVisit } = require('../services/auto-dispatch/eligibility');
-const { revalidatePlacement } = require('../services/auto-dispatch/apply');
+const { revalidatePlacement, makeMoveGuard } = require('../services/auto-dispatch/apply');
 const { _internals: dayReplanInternals } = require('../services/day-replan');
 const { _internals: dayReplanApplyInternals } = require('../services/day-replan/apply');
 const toldVisits = require('../services/auto-dispatch/told-visits');
@@ -61,6 +61,19 @@ describe('1. Recurring first-visit lock (owner 2026-12-15)', () => {
     expect(res).toMatchObject({ ok: false, code: 'STALE_PLACEMENT' });
     expect(res.reason).toMatch(/first visit/i);
     expect(qb.first.mock.calls[0]).toEqual(expect.arrayContaining(['is_recurring', 'recurring_parent_id']));
+  });
+
+  test('makeMoveGuard refuses a row concurrently converted into a recurring Visit 1 inside the transaction', async () => {
+    const guard = makeMoveGuard({
+      service: { ...baseService, is_recurring: false, recurring_parent_id: null },
+      best: { date: '2026-12-29', start_time: '10:00', end_time: '11:00' },
+      config: {},
+    });
+    await expect(guard({
+      trx: {},
+      service: { ...baseService, is_recurring: true, recurring_parent_id: null },
+      destination: { date: '2026-12-29', windowStart: '10:00' },
+    })).rejects.toMatchObject({ statusCode: 409, code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD' });
   });
 
   test('day-replan fixedReason locks recurring Visit 1 across unifiedNightLocks, dayTold, and quick make-room context', () => {
@@ -131,13 +144,36 @@ describe('2. Signup confirmation email told-lock (auto-dispatch & day-replan onl
     const told = await toldVisits.loadToldVisitIds(conn, ['svc-root', 'svc-other'], NOW);
     expect([...told]).toEqual(['svc-root']);
 
-    // Verify SQL enforces text comparison (no UUID cast on split_part), root-only scope, non-empty appointment_line, and reschedule supersession.
+    // Verify SQL enforces text comparison (no UUID cast on split_part), root-only scope, non-empty appointment_line, and placementSql supersession.
     const rawSql = conn.sqlLog.map((entry) => JSON.stringify(entry)).join('\n');
     expect(rawSql).toContain("split_part(em.idempotency_key, ':', 2) = sv.source_estimate_id::text");
     expect(rawSql).toContain('sv.recurring_parent_id');
     expect(rawSql).toContain("em.payload_snapshot->>'appointment_line'");
     expect(rawSql).toContain('NOT EXISTS');
     expect(rawSql).toContain('reschedule_log');
+    expect(rawSql).toContain("split_part(COALESCE(rl.original_window, ''), '-', 1)");
+  });
+
+  test('signupEmailMatchesVisitSlot locks only the quoted slot and unlocks unquoted multi-service siblings or direct admin moves', async () => {
+    const quotedLine = 'Your first visit is scheduled for Saturday, December 19 with a 3:00 PM–5:00 PM arrival window.';
+    expect(toldVisits.signupEmailMatchesVisitSlot(quotedLine, '2026-12-19', '15:00:00')).toBe(true);
+    // Different date (e.g. second root service on multi-service estimate or direct admin move): not locked.
+    expect(toldVisits.signupEmailMatchesVisitSlot(quotedLine, '2026-12-21', '15:00:00')).toBe(false);
+    // Different start hour (direct admin re-time without reschedule_log): not locked.
+    expect(toldVisits.signupEmailMatchesVisitSlot(quotedLine, '2026-12-19', '10:00:00')).toBe(false);
+
+    const conn = fakeToldConn({
+      members: [
+        { id: 'svc-quoted', visit_id: null, status: 'confirmed', scheduled_date: '2026-12-19' },
+        { id: 'svc-sibling', visit_id: null, status: 'confirmed', scheduled_date: '2026-12-21' },
+      ],
+      signupRows: [
+        { visit_id: 'svc-quoted', scheduled_date: '2026-12-19', window_start: '15:00:00', sent_at: '2026-12-14T17:21:00Z', appointment_line: quotedLine },
+        { visit_id: 'svc-sibling', scheduled_date: '2026-12-21', window_start: '09:00:00', sent_at: '2026-12-14T17:21:00Z', appointment_line: quotedLine },
+      ],
+    });
+    const told = await toldVisits.loadToldVisitIds(conn, ['svc-quoted', 'svc-sibling'], NOW);
+    expect([...told]).toEqual(['svc-quoted']);
   });
 
   test('loadToldVisitIds unlocks when a newer withdrawn pick hand-off text supersedes the signup email', async () => {
@@ -327,5 +363,61 @@ describe('4. waves-lesson nightly audit check (nightly-audit-email.js)', () => {
     expect(issues[0].text).toContain('Auto-dispatch moved a protected recurring first visit');
     expect(issues[1].text).toContain('delivered signup confirmation email');
     expect(issues[2].text).toContain('Overnight route re-plan moved a protected recurring first visit');
+  });
+
+  test('detectProtectedMoves evaluates each move against its own pre_move_at cutoff', async () => {
+    const quotedLine = 'Your first visit is scheduled for Saturday, December 19 with a 3:00 PM–5:00 PM arrival window.';
+    const conn = (table) => {
+      const chain = {};
+      for (const m of ['join', 'where', 'whereIn', 'whereNull', 'whereNotNull', 'whereRaw']) chain[m] = () => chain;
+      chain.select = async () => {
+        if (table === 'scheduled_services as sv') {
+          return [
+            { visit_id: 'svc-catchup', sent_at: '2026-12-15T09:30:00Z', date_exception_at: null, appointment_line: quotedLine },
+            { visit_id: 'svc-earlier-moved', sent_at: '2026-12-14T17:00:00Z', date_exception_at: null, appointment_line: quotedLine },
+          ];
+        }
+        if (table === 'reschedule_log as rl') {
+          return [{ visit_id: 'svc-earlier-moved', created_at: '2026-12-15T09:20:00Z' }];
+        }
+        return [];
+      };
+      return chain;
+    };
+    conn.raw = (sql) => sql;
+
+    const flagged = await nightlyAuditEmail._private.detectProtectedMoves(conn, [
+      // Email sent at 09:30Z (between 09:10Z run 1 and 10:00Z catch-up run 2) protects the 10:00Z move.
+      {
+        scheduled_service_id: 'svc-catchup',
+        is_recurring: false,
+        recurring_parent_id: null,
+        source_estimate_id: 'est-2',
+        first_name: 'Morgan',
+        last_name: 'Test',
+        city: 'Parrish',
+        old_scheduled_date: '2026-12-19',
+        old_window_start: '15:00:00',
+        new_scheduled_date: '2026-12-22',
+        pre_move_at: '2026-12-15T10:00:00Z',
+      },
+      // Rescheduled at 09:20Z BEFORE the 10:00Z move -> superseded, must NOT false-alert.
+      {
+        scheduled_service_id: 'svc-earlier-moved',
+        is_recurring: false,
+        recurring_parent_id: null,
+        source_estimate_id: 'est-3',
+        first_name: 'Riley',
+        last_name: 'Test',
+        city: 'Venice',
+        old_scheduled_date: '2026-12-19',
+        old_window_start: '15:00:00',
+        new_scheduled_date: '2026-12-23',
+        pre_move_at: '2026-12-15T10:00:00Z',
+      },
+    ], 'Auto-dispatch', '2026-12-15T09:10:00Z');
+
+    expect(flagged).toHaveLength(1);
+    expect(flagged[0].customer).toContain('Morgan Test');
   });
 });

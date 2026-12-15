@@ -708,6 +708,9 @@ function makeMoveGuard({ service, best, config = {} }) {
     trx, technicianId, service: movingRow, destination,
   }) => {
     const row = movingRow || service;
+    if (require('./eligibility').isRecurringFirstVisit(row)) {
+      throw refuse(row.id, 'is the first visit of a recurring plan (locked from auto-dispatch)');
+    }
     // Recheck hard date bounds under the write lock so a concurrent change to
     // recurring_dispatch_due_date or recurring_pattern (lawn_rounds_9) cannot slip past.
     if (destination) {
@@ -1379,7 +1382,7 @@ function buildSingleMoveSpec(service, best, fresh, config) {
     window_start: fresh.window_start,
     window_end: fresh.window_end,
     technician_id: fresh.technician_id,
-    ...Object.fromEntries(['estimated_duration_minutes', 'recurring_dispatch_due_date', 'recurring_pattern', ...LOCATION_FIELDS]
+    ...Object.fromEntries(['estimated_duration_minutes', 'recurring_dispatch_due_date', 'recurring_pattern', 'is_recurring', 'recurring_parent_id', ...LOCATION_FIELDS]
       .map((field) => [field, fresh[field] ?? null])),
   };
   options.seriesPolicy = 'single';
