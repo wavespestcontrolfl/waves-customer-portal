@@ -53,6 +53,32 @@ describe('openTimesRows', () => {
     const wet = [day('2035-01-01', [hour('2035-01-01', '09:00', 1, { rainTier: 2 }), hour('2035-01-01', '15:00', 9, { rainTier: 0 })])];
     expect(openTimesRows(wet, { mode: 'best', band: 'any', techId: '', focusDate: null }).rows.map((h) => h.start)).toEqual(['15:00']);
   });
+  it('Best dates prefer a matching-family day within <= 3 min while keeping displayed drive minutes, rain priority, and > 3 min drive wins', () => {
+    const mixed = [
+      day('2035-01-01', [hour('2035-01-01', '09:00', 10, { serviceFamilyScore: -1.5 })]), // eff 11.5
+      day('2035-01-02', [hour('2035-01-02', '09:00', 12, { serviceFamilyScore: 1.5 })]),  // eff 10.5
+    ];
+    const { rows } = openTimesRows(mixed, { mode: 'best', band: 'any', techId: '', focusDate: null });
+    expect(rows.map((h) => h.date)).toEqual(['2035-01-02', '2035-01-01']);
+    // Displayed drive minutes stay raw (12 min, never distorted by tie-break).
+    expect(addsPhrase(rows[0])).toBe('adds ~12 min');
+
+    // > 3 min real drive saving still wins (detour 8, family -1.5 => eff 9.5 < 10.5).
+    const wider = [
+      day('2035-01-01', [hour('2035-01-01', '09:00', 8, { serviceFamilyScore: -1.5 })]),
+      day('2035-01-02', [hour('2035-01-02', '09:00', 12, { serviceFamilyScore: 1.5 })]),
+    ];
+    expect(openTimesRows(wider, { mode: 'best', band: 'any', techId: '', focusDate: null }).rows.map((h) => h.date))
+      .toEqual(['2035-01-01', '2035-01-02']);
+
+    // Rain tier still beats family tie-break.
+    const rainy = [
+      day('2035-01-01', [hour('2035-01-01', '09:00', 10, { rainTier: 0, serviceFamilyScore: -1.5 })]),
+      day('2035-01-02', [hour('2035-01-02', '09:00', 12, { rainTier: 1, serviceFamilyScore: 1.5 })]),
+    ];
+    expect(openTimesRows(rainy, { mode: 'best', band: 'any', techId: '', focusDate: null }).rows.map((h) => h.date))
+      .toEqual(['2035-01-01', '2035-01-02']);
+  });
   it('a last-resort day lists only when no other day has an open time', () => {
     const sunday = day('2035-01-07', [hour('2035-01-07', '10:00', 1)], { last_resort: true });
     expect(openTimesRows([...DAYS.slice(0, 2), sunday], { mode: 'best', band: 'any', techId: '', focusDate: null }).rows

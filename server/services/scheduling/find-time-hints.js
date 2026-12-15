@@ -16,13 +16,21 @@ const { loadRecentObservedRain, isObservedRainWetBefore } = require('./recent-ob
 const logger = require('../logger');
 const { loadOccupancy, conflictsForTarget } = require('../rain-out');
 const { checkArrivalPlacement } = require('./arrival-route');
-const { DAY_START_HOUR, DAY_END_HOUR, GAP_LEGS } = require('./find-time');
+const { DAY_START_HOUR, DAY_END_HOUR, GAP_LEGS, STAFF_FAMILY_TIE } = require('./find-time');
 const {
   BLOCK_METRICS, BLOCK_RANK_SCORE, BLOCK_RANK_POS, DAY_STOP_CONTEXT,
   blockMetricsFromStops, rankSlotsWithBlockSteering,
 } = require('./block-rank');
 const { ADMIN_DAY_END_MINUTES } = require('./window-rules');
+const { FAMILY_TIE_BREAK_MAX_MIN } = require('../auto-dispatch/service-category');
 const { etParts, etDateString } = require('../../utils/datetime-et');
+
+const FAMILY_TIE_SCORE = Symbol('familyTieScore');
+
+function familyTieSymbolField(slot) {
+  const raw = slot && STAFF_FAMILY_TIE in slot ? slot[STAFF_FAMILY_TIE] : slot?.service_family_score;
+  return Number.isFinite(raw) && raw !== 0 ? { [FAMILY_TIE_SCORE]: raw } : {};
+}
 
 function toMin(hhmm) {
   const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
@@ -523,6 +531,7 @@ function summarizeHintDays(slots, { from, to, rejectionsByDate, closedDates, off
       // The day's existing stops already arrive late; this hour adds no new late stop.
       ...(slot.day_already_late === true ? { day_already_late: true } : {}),
       ...(slot[BLOCK_METRICS] ? { [BLOCK_METRICS]: slot[BLOCK_METRICS] } : {}),
+      ...familyTieSymbolField(slot),
       [GAP_LEGS]: slot[GAP_LEGS],
     });
   }
@@ -557,8 +566,20 @@ function compareNum(a, b) {
   return a < b ? -1 : 1;
 }
 
+function familyTieOf(chip) {
+  const raw = Number(chip?.[FAMILY_TIE_SCORE] ?? chip?.service_family_score);
+  if (!Number.isFinite(raw)) return 0;
+  return Math.max(-FAMILY_TIE_BREAK_MAX_MIN, Math.min(FAMILY_TIE_BREAK_MAX_MIN, raw));
+}
+
+function effectiveDetourOf(chip) {
+  const detour = finiteOr(chip?.detour_minutes);
+  return Number.isFinite(detour) ? detour - familyTieOf(chip) : Infinity;
+}
+
 function byBest(a, b) {
-  return compareNum(finiteOr(a.detour_minutes), finiteOr(b.detour_minutes))
+  return compareNum(effectiveDetourOf(a), effectiveDetourOf(b))
+    || compareNum(finiteOr(a.detour_minutes), finiteOr(b.detour_minutes))
     || compareNum(finiteOr(a.drive_in_minutes), finiteOr(b.drive_in_minutes))
     || a.date.localeCompare(b.date)
     || a.start_time.localeCompare(b.start_time);
@@ -573,7 +594,7 @@ function sortBestChips(chips, { tierOf = null } = {}) {
   const tierVal = (c) => (tierOf ? tierOf(c) : 0);
   const detourOf = (c) => finiteOr(c.detour_minutes);
   const ranked = rankSlotsWithBlockSteering(chips, {
-    scoreOf: detourOf,
+    scoreOf: effectiveDetourOf,
     detourOf,
     groupKey: (c) => `${tierVal(c)}|${c.date}|${c.technician?.id ?? ''}`,
     tieBreak: byBest,
@@ -843,6 +864,15 @@ function withChipValues(days, rows, hourly) {
 // first), so the box's Best order puts an outdoor job's wet hours after its
 // dry ones, as the best-times rows do. The forecast lookup fails open: no
 // tiers, drive order only.
+function openTimeHour(h, date, tierOf) {
+  const tie = familyTieOf(h);
+  return {
+    ...h,
+    rain_tier: tierOf ? tierOf({ ...h, date }) : null,
+    ...(tie ? { service_family_score: tie } : {}),
+  };
+}
+
 async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSpan = null, deps = {} }) {
   const fit = rainFitFor(serviceTypes);
   const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(serviceTypes);
@@ -862,7 +892,7 @@ async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSp
   });
   return days.map((day) => ({
     ...day,
-    hours: day.hours.map((h) => ({ ...h, rain_tier: tierOf ? tierOf({ ...h, date: day.date }) : null })),
+    hours: day.hours.map((h) => openTimeHour(h, day.date, tierOf)),
   }));
 }
 
@@ -900,5 +930,5 @@ async function buildHintSummary(plan, everyStart, {
 module.exports = {
   validateHintParams, markUnknownDetours, guardHintStarts, scorePickedHour, scorePickedHourByTech,
   hintSearchPlan, buildHintSummary, summarizeHintDays, summaryRangeEnd, SUMMARY_MAX_DAYS, OPEN_TIMES_MAX_DAYS, loadSummaryDayFacts, openTimesBoxLive,
-  pickBestRows, buildBestRows, buildOpenTimes, rainForWindow,
+  pickBestRows, buildBestRows, buildOpenTimes, rainForWindow, FAMILY_TIE_SCORE,
 };

@@ -18,9 +18,18 @@ function toMin(hhmm) {
 }
 
 const finite = (v) => (Number.isFinite(v) ? v : Infinity);
+const FAMILY_TIE_MAX = 1.5;
+const rankDetour = (fit) => {
+  if (!Number.isFinite(fit.detourMinutes)) return Infinity;
+  const tie = Number.isFinite(fit.serviceFamilyScore)
+    ? Math.max(-FAMILY_TIE_MAX, Math.min(FAMILY_TIE_MAX, fit.serviceFamilyScore))
+    : 0;
+  return fit.detourMinutes - tie;
+};
 // The rain tier (0 sorts first) only orders an outdoor job's hours, as in the box.
 const tier = (fit) => (Number.isFinite(fit.rainTier) ? fit.rainTier : 0);
-const byBest = (a, b) => tier(a) - tier(b) || finite(a.detourMinutes) - finite(b.detourMinutes)
+const byBest = (a, b) => tier(a) - tier(b) || rankDetour(a) - rankDetour(b)
+  || finite(a.detourMinutes) - finite(b.detourMinutes)
   || a.date.localeCompare(b.date) || a.startMin - b.startMin;
 
 /** Every hour that fits, one per technician route: { date, techId, startMin, ... }. */
@@ -34,6 +43,8 @@ export function boardFits(data) {
       detourMinutes: h.detour_minutes ?? null,
       driveSource: h.drive_source ?? null,
       rainTier: h.rain_tier ?? null,
+      ...(Number.isFinite(h.service_family_score) && h.service_family_score !== 0
+        ? { serviceFamilyScore: h.service_family_score } : {}),
     }))))
     .filter((fit) => fit.startMin != null);
 }
