@@ -52,6 +52,10 @@ async function signSnapshotUrl(key) {
   }
 }
 
+const ACTIVE_VISIT_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
+// 'rescheduled' is excluded alongside 'cancelled' because admin-schedule treats it as a parked/replaced row.
+const TARGET_VISIT_STATUSES = [...ACTIVE_VISIT_STATUSES, 'completed'];
+
 function formatCustomerName(customer) {
   return [customer?.first_name, customer?.last_name].filter(Boolean).join(' ').trim();
 }
@@ -62,8 +66,22 @@ function formatPropertyAddress(prop, customer) {
 }
 
 function finiteCoord(primary, fallback) {
-  const n = Number(primary ?? fallback);
+  const raw = primary ?? fallback;
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
   return Number.isFinite(n) ? n : null;
+}
+
+function matchesDisplayedProperty(row, primaryProp, activePropCount) {
+  if (!primaryProp) return row.property_id == null;
+  if (row.property_id === primaryProp.id) return true;
+  return row.property_id == null && activePropCount <= 1;
+}
+
+function applyPropertyScope(qb, col, primaryProp, activePropCount) {
+  if (!primaryProp) return qb.whereNull(col);
+  if (activePropCount > 1) return qb.where(col, primaryProp.id);
+  return qb.where((inner) => inner.where(col, primaryProp.id).orWhereNull(col));
 }
 
 async function buildFamilyItem(family, savedRows, visits, signFn) {
@@ -98,24 +116,31 @@ async function loadCustomerPropertyOutlines(customerId, { knex = db, signS3Key =
     .where({ id: customerId })
     .first('id', 'first_name', 'last_name', 'address_line1', 'city', 'state', 'zip', 'latitude', 'longitude');
   if (!customer) return null;
-  const primaryProp = await knex('customer_properties')
+  const activeProps = await knex('customer_properties')
     .where({ customer_id: customerId, active: true })
     .orderBy('is_primary', 'desc')
     .orderBy('created_at', 'asc')
-    .first('id', 'address_line1', 'city', 'state', 'zip', 'latitude', 'longitude');
-  const savedRows = await knex('treatment_zone_maps as tzm')
+    .select('id', 'address_line1', 'city', 'state', 'zip', 'latitude', 'longitude');
+  const primaryProp = activeProps[0] || null;
+  const savedQuery = knex('treatment_zone_maps as tzm')
     .join('scheduled_services as ss', 'ss.id', 'tzm.scheduled_service_id')
-    .where('ss.customer_id', customerId)
+    .where('ss.customer_id', customerId);
+  applyPropertyScope(savedQuery, 'ss.property_id', primaryProp, activeProps.length);
+  const rawSavedRows = await savedQuery
     .orderBy('tzm.updated_at', 'desc')
     .limit(30)
     .select('tzm.*', 'ss.service_type', 'ss.scheduled_date', 'ss.property_id');
-  const visits = await knex('scheduled_services')
+  const visitsQuery = knex('scheduled_services')
     .where({ customer_id: customerId })
-    .whereIn('status', ['scheduled', 'confirmed', 'in_progress', 'completed'])
-    .orderByRaw("CASE WHEN status IN ('scheduled','confirmed','in_progress') THEN 0 ELSE 1 END ASC")
+    .whereIn('status', TARGET_VISIT_STATUSES);
+  applyPropertyScope(visitsQuery, 'property_id', primaryProp, activeProps.length);
+  const rawVisits = await visitsQuery
+    .orderByRaw("CASE WHEN status IN ('pending','confirmed','en_route','on_site') THEN 0 ELSE 1 END ASC")
     .orderBy('scheduled_date', 'desc')
     .limit(40)
     .select('id', 'property_id', 'service_type', 'status', 'scheduled_date');
+  const savedRows = rawSavedRows.filter((r) => matchesDisplayedProperty(r, primaryProp, activeProps.length));
+  const visits = rawVisits.filter((v) => matchesDisplayedProperty(v, primaryProp, activeProps.length));
   const items = [];
   for (const family of ['pest', 'lawn', 'mosquito']) {
     items.push(await buildFamilyItem(family, savedRows, visits, signS3Key));
@@ -131,6 +156,9 @@ async function loadCustomerPropertyOutlines(customerId, { knex = db, signS3Key =
 }
 
 module.exports = {
+  ACTIVE_VISIT_STATUSES,
+  TARGET_VISIT_STATUSES,
+  finiteCoord,
   familyOfServiceType,
   validOutlineForFamily,
   loadCustomerPropertyOutlines,

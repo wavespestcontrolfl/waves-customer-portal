@@ -84,12 +84,14 @@ function DefaultSectionTitle({ children, className = '' }) {
 export default function Customer360OutlinesSection({ customerId, SectionTitle }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [attempted, setAttempted] = useState(false);
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   const [activeItem, setActiveItem] = useState(null);
 
   const loadOutlines = useCallback(async () => {
     if (!customerId) return;
+    setAttempted(true);
     setLoading(true);
     setErr('');
     try {
@@ -104,14 +106,15 @@ export default function Customer360OutlinesSection({ customerId, SectionTitle })
 
   useEffect(() => {
     setOpen(false);
+    setAttempted(false);
     setData(null);
     setErr('');
     setActiveItem(null);
   }, [customerId]);
 
   useEffect(() => {
-    if (open && !data && !loading) loadOutlines();
-  }, [open, data, loading, loadOutlines]);
+    if (open && !attempted && !loading) loadOutlines();
+  }, [open, attempted, loading, loadOutlines]);
 
   const TitleTag = SectionTitle || DefaultSectionTitle;
   const target = activeItem?.targetVisit || null;

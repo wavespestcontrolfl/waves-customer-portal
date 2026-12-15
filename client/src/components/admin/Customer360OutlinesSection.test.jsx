@@ -33,7 +33,7 @@ describe('Customer360OutlinesSection', () => {
         {
           family: 'pest',
           outline: { scheduledServiceId: 's1', linearFt: 230, serviceDate: '2026-10-01', snapshotUrl: 'https://signed.example/p.png' },
-          targetVisit: { id: 's-next', propertyId: 'p1', status: 'scheduled', lawnMode: false, yardMode: false },
+          targetVisit: { id: 's-next', propertyId: 'p1', status: 'pending', lawnMode: false, yardMode: false },
         },
         {
           family: 'lawn',
@@ -64,6 +64,22 @@ describe('Customer360OutlinesSection', () => {
     expect(screen.getByText('svc:s-lawn|lawn:true|yard:false|openOnly:false')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save mock outline' }));
+    await waitFor(() => expect(mockAdminFetch).toHaveBeenCalledTimes(2));
+  });
+
+  it('does not loop requests after a failed load and retries only when Retry is clicked', async () => {
+    mockAdminFetch.mockReset();
+    mockAdminFetch.mockRejectedValueOnce(new Error('Network down'));
+    mockAdminFetch.mockResolvedValueOnce({ enabled: true, customerName: 'Jane Doe', address: '123 Palm Ave', lat: null, lng: null, items: [] });
+
+    render(<Customer360OutlinesSection customerId="cust-err" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Outline property' }));
+
+    expect(await screen.findByText('Network down')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(mockAdminFetch).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(mockAdminFetch).toHaveBeenCalledTimes(2));
   });
 });
