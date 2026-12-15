@@ -198,13 +198,17 @@ async function lockBatchPlanChoicePairs(trx, rows, lockPlanChoiceFn) {
   for (const k of [...byKey.keys()].sort()) await lockPlanChoiceFn(trx, byKey.get(k));
 }
 
-async function assertNoDuplicateCheck(conn, ctx) {
-  if (!ctx.checkNumber || ctx.allowDuplicateCheck) return;
+async function findDuplicateCheckWarning(conn, ctx) {
+  if (!ctx.checkNumber || ctx.allowDuplicateCheck) return null;
   const esc = ctx.checkNumber.toLowerCase().replace(/[\\%_]/g, '\\$&');
   const dup = await conn('check_deposits').where({ customer_id: ctx.customerId, amount_cents: ctx.amountCents, received_date: ctx.recDate }).whereIn('status', ['received', 'deposited']).whereRaw('LOWER(check_number) = LOWER(?)', [ctx.checkNumber]).first('id')
     || await conn('invoices').where({ customer_id: ctx.customerId, payment_method: 'check' }).whereIn('status', ['paid', 'prepaid']).whereRaw('LOWER(payment_reference) = LOWER(?)', [ctx.checkNumber]).first('id')
     || await conn('payments').where({ customer_id: ctx.customerId, status: 'paid' }).whereNull('processor').whereRaw("LOWER(description) LIKE ? ESCAPE '\\'", [`% — check%(${esc})%`]).first('id');
-  if (dup) throw serviceError(409, 'A check with that number is already recorded for this customer — confirm duplicate check to proceed');
+  return dup ? 'A check with that number is already recorded for this customer' : null;
+}
+async function assertNoDuplicateCheck(conn, ctx) {
+  const warn = await findDuplicateCheckWarning(conn, ctx);
+  if (warn) throw serviceError(409, `${warn} — confirm duplicate check to proceed`);
 }
 
 const OPEN_SELF_PAY_STATUSES = new Set(['sent', 'viewed', 'overdue']);
@@ -225,6 +229,12 @@ async function assertOrphanInvoicesSelfPay(conn, invoices, selfPayFn, useSavepoi
     if (!ok) throw serviceError(409, `Invoice ${inv.invoice_number} is payer-billed or no longer eligible for self-pay check matching — refresh the page`);
   }
 }
+async function assertOrphanBankResult(conn, ctx, check) {
+  if (check?.ok) return;
+  if (!check?.duplicateWarning) throw serviceError(409, check?.reason || 'This bank deposit changed or was already claimed — refresh the page');
+  const numWarn = await findDuplicateCheckWarning(conn, ctx);
+  throw serviceError(409, `${[check.duplicateWarning, numWarn].filter(Boolean).join('; ')} — confirm duplicate check to proceed`);
+}
 async function loadAndValidateOrphan(conn, rows, ctx, lock) {
   if (!UUID_RE.test(String(ctx.orphanId))) throw serviceError(400, 'orphanId must be a valid UUID');
   const oq = conn('check_deposit_orphans').where({ id: ctx.orphanId, status: 'open' });
@@ -234,7 +244,7 @@ async function loadAndValidateOrphan(conn, rows, ctx, lock) {
   const bq = orphan.bank_transaction_id ? conn('bank_transactions').where({ id: orphan.bank_transaction_id }) : null;
   const bt = bq ? await (lock ? bq.forUpdate() : bq).first() : null;
   const check = await ctx.validateOrphanBankFn(conn, orphan, bt, ctx.amountCents, { allowDuplicateCheck: ctx.allowDuplicateCheck });
-  if (!check?.ok) throw serviceError(409, check?.reason || 'This bank deposit changed or was already claimed — refresh the page');
+  await assertOrphanBankResult(conn, ctx, check);
   const depDate = check.depDate || toDateStr(orphan.txn_date);
   if (depDate && ctx.recDate > depDate) throw serviceError(400, `Date received (${ctx.recDate}) cannot be after the Capital One deposit date (${depDate})`);
   await assertOrphanInvoicesSelfPay(conn, rows, ctx.selfPayFn, lock);

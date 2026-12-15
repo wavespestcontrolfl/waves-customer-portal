@@ -195,7 +195,7 @@ export default function RecordCheckDepositModal({ open, onClose, onRecorded, ini
   const submitCents = orphanId ? expectedCents : parseDollarsToCents(checkAmount);
   const canSubmit = !saving && selectedInvoices.length > 0 && submitCents > 0 && totalCents === submitCents;
   const toggleInvoice = (id) => { setDupPrompt(false); setSelectedIds((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
-  const onPhotoPick = (e) => { const f = e.target.files?.[0] || null; e.target.value = ""; const p = validatePhoto(f); if (p) { setError(p); return; } setError(""); setPhoto(f); };
+  const onPhotoPick = (e) => { const f = e.target.files?.[0] || null; e.target.value = ""; const p = validatePhoto(f); if (p) { setPhoto(null); setError(p); return; } setError(""); setPhoto(f); };
   const submit = async () => {
     if (busyRef.current || !canSubmit) return;
     busyRef.current = true; setSaving(true); setError("");

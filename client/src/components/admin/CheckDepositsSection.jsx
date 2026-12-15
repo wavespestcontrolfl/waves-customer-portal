@@ -61,36 +61,22 @@ function OrphanCheckDepositsCard({ orphans, busyId, choice, setChoice, onStartRe
 }
 function RecentCheckDepositsCard({ checks, expanded, onToggle, onViewPhoto, isMobile }) {
   if (!checks.length) return null;
-  const awaiting = checks.filter((c) => c.status === "received").length;
-  const deposited = checks.filter((c) => c.status === "deposited").length;
+  const awaiting = checks.filter((c) => c.status === "received").length; const deposited = checks.filter((c) => c.status === "deposited").length;
   return (
     <Card data-testid="recent-check-deposits-card" className="p-4 mb-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="text-ui-field font-medium text-zinc-900">Paper checks ({checks.length})</span>
-          {awaiting > 0 && <Badge tone="warn">{awaiting} awaiting Capital One deposit</Badge>}
-          {deposited > 0 && <Badge tone="neutral">{deposited} deposited</Badge>}
-        </div>
+        <div className="flex flex-wrap items-center gap-2 min-w-0"><span className="text-ui-field font-medium text-zinc-900">Paper checks ({checks.length})</span>{awaiting > 0 && <Badge tone="warn">{awaiting} awaiting Capital One deposit</Badge>}{deposited > 0 && <Badge tone="neutral">{deposited} deposited</Badge>}</div>
         <Button type="button" variant="secondary" onClick={onToggle}>{expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}<span>{expanded ? "Hide list" : "Show list"}</span></Button>
       </div>
       {expanded && (
         <div className="mt-3 divide-y divide-zinc-200 border-t border-zinc-200">
           {checks.map((c) => {
-            const invNums = (c.invoices || []).map((i) => i.invoice_number).filter(Boolean).join(", ");
-            const badge = checkStatusBadge(c.status);
+            const invNums = (c.invoices || []).map((i) => i.invoice_number).filter(Boolean).join(", "); const badge = checkStatusBadge(c.status);
             return (
               <div key={c.id} className={`grid gap-2.5 items-center py-3 ${isMobile ? "grid-cols-1" : "grid-cols-[minmax(0,1.5fr)_minmax(0,1.2fr)_auto]"}`}>
-                <div className="min-w-0">
-                  <div className="font-medium text-zinc-900 break-words">{c.customer_name || "Paper check"}{c.check_number ? ` · #${c.check_number}` : ""} · <span className="u-nums">{fmtCents(c.amount_cents)}</span></div>
-                  <div className="text-ui-meta text-ink-secondary break-words">{invNums || "Linked invoice"} · Received {c.received_date}{c.status === "deposited" && c.deposit_txn_date ? ` · Deposited ${c.deposit_txn_date}` : ""}</div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={badge.tone}>{badge.label}</Badge>
-                  {c.notes && <span className="text-ui-meta text-ink-secondary break-words">{c.notes}</span>}
-                </div>
-                <div className="flex items-center gap-2">
-                  {c.has_photo && <Button type="button" variant="secondary" onClick={() => onViewPhoto(c)}><ImageIcon className="w-4 h-4" /><span>View photo</span></Button>}
-                </div>
+                <div className="min-w-0"><div className="font-medium text-zinc-900 break-words">{c.customer_name || "Paper check"}{c.check_number ? ` · #${c.check_number}` : ""} · <span className="u-nums">{fmtCents(c.amount_cents)}</span></div><div className="text-ui-meta text-ink-secondary break-words">{invNums || "Linked invoice"} · Received {c.received_date}{c.status === "deposited" && c.deposit_txn_date ? ` · Deposited ${c.deposit_txn_date}` : ""}</div></div>
+                <div className="flex flex-wrap items-center gap-2"><Badge tone={badge.tone}>{badge.label}</Badge>{c.notes && <span className="text-ui-meta text-ink-secondary break-words">{c.notes}</span>}</div>
+                <div className="flex items-center gap-2">{c.has_photo && <Button type="button" variant="secondary" onClick={() => onViewPhoto(c)}><ImageIcon className="w-4 h-4" /><span>View photo</span></Button>}</div>
               </div>
             );
           })}

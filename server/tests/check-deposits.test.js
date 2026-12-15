@@ -96,7 +96,12 @@ function makeDbStub(tables = {}) {
         if (s.includes('LOWER(description) LIKE')) {
           const needle = target.replace(/^%|%$/g, '').replace(/%/g, '.*');
           const re = new RegExp(needle);
-          rows = rows.filter((r) => re.test(String(r.description || '').toLowerCase()));
+          const checkMetaMethod = s.includes("payment_method");
+          rows = rows.filter((r) => {
+            if (re.test(String(r.description || '').toLowerCase())) return true;
+            if (!checkMetaMethod) return false;
+            try { return String((typeof r.metadata === 'object' ? r.metadata : JSON.parse(r.metadata || '{}'))?.payment_method || '').toLowerCase() === 'check'; } catch { return false; }
+          });
         }
         return chain;
       },
@@ -593,11 +598,15 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
     await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbPendingCheck, ...okDeps() })).rejects.toThrow(/pending paper check.*awaiting Capital One match/i);
     expectUnchanged(dbPendingCheck, 1);
 
-    // 3b) Direct legacy check payment of same amount in window -> requires explicit duplicate confirmation, succeeds once confirmed.
-    const dbDirect = makeFixture({ payments: [{ id: 'pay-dir-1', customer_id: CUST_ID, status: 'paid', processor: null, amount: '175.00', payment_date: '2026-12-12', description: 'Invoice WPC-OLD — check', metadata: '{}' }] });
-    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbDirect, ...okDeps() })).rejects.toThrow(/confirm duplicate check/i);
-    expect(dbDirect._state.check_deposits).toHaveLength(0);
-    const confirmedDirect = await recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, orphanId: ORPHAN_ID, receivedDate: '2026-12-14', allowDuplicateCheck: true, database: dbDirect, ...okDeps() });
+    // 3b) Direct legacy check OR payer-statement check payment in window -> discloses ALL conflicts (including check-number duplicate) before override.
+    const dbDirect = makeFixture({
+      payments: [{ id: 'pay-dir-1', customer_id: CUST_ID, status: 'paid', processor: null, amount: '175.00', payment_date: '2026-12-12', description: 'Payer statement S-100 settlement (check)', metadata: JSON.stringify({ payment_method: 'check' }) }],
+      check_deposits: [{ id: 'chk-old-num', customer_id: CUST_ID, status: 'deposited', amount_cents: 17500, received_date: '2026-12-14', check_number: '9988', plaid_transaction_id: 'plaid-other-99' }],
+    });
+    await expect(recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, checkNumber: '9988', orphanId: ORPHAN_ID, receivedDate: '2026-12-14', database: dbDirect, ...okDeps() }))
+      .rejects.toThrow(/recent check payment.*already recorded directly; A check with that number is already recorded.*confirm duplicate check/i);
+    expect(dbDirect._state.check_deposits).toHaveLength(1);
+    const confirmedDirect = await recordCheckDeposit({ invoiceIds: [INV_1], amountCents: 17500, checkNumber: '9988', orphanId: ORPHAN_ID, receivedDate: '2026-12-14', allowDuplicateCheck: true, database: dbDirect, ...okDeps() });
     expect(confirmedDirect.status).toBe('deposited');
 
     // 3c) Mismatched expected customerId -> refuses before touching DB.
