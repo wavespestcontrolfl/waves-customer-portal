@@ -392,6 +392,17 @@ const DETECTORS = Object.freeze([
       };
     },
   },
+  {
+    key: 'spend_write_guard_breaches',
+    moving: true,
+    label: 'Shadow spend, write, or source-age budget breaches in the last two ET days',
+    href: '/admin/agents',
+    provenance: 'owner 2026-12-15 Phase 1 Step 2 — spend-write-guard.js shadow burn-in',
+    async run({ now }) {
+      const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
+      return findRecentSpendWriteBreaches(db, { now });
+    },
+  },
   // History-wide completion ↔ report record invariants (integrity audit
   // 2026-09-02). closeout_failed_facts above reads yesterday only and skips
   // `pending` facts, so a missing record / token / tracker stamp / customer

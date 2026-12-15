@@ -113,10 +113,10 @@ describe('registry contract', () => {
 
   // A check whose query is bound to a look-back or look-ahead date can lose a finding with nothing fixed, so its failures
   // post as records, never in the standing list a clean run closes. A new detector with such a date filter joins this list.
-  test('the moving-window checks are the closeout day, the 14-day welcome audit, the ghost lanes, churned upcoming visits and the 90-day invoice tier check', () => {
+  test('the moving-window checks are the closeout day, the 14-day welcome audit, the ghost lanes, churned upcoming visits, the 90-day invoice tier check and shadow spend-write breaches', () => {
     expect(DETECTORS.filter((d) => d.moving).map((d) => d.key).sort())
       .toEqual(['churned_upcoming_visits', 'closeout_failed_facts', 'completion_lane_ghost_lanes', 'new_plan_without_welcome',
-        'tier_saving_left_off_invoice']);
+        'spend_write_guard_breaches', 'tier_saving_left_off_invoice']);
     // Only the closeout check reads a different window on each run (yesterday).
     expect(DETECTORS.filter((d) => d.freshEachRun).map((d) => d.key)).toEqual(['closeout_failed_facts']);
     for (const d of DETECTORS) if (d.freshEachRun) expect(d.moving).toBe(true);

@@ -23,6 +23,7 @@ const {
 } = require('./retry-collectibility');
 const { isEnabled } = require('../config/feature-gates');
 const { isCollectionHoldRefusal } = require('./collections/collection-hold');
+const { withRunBudget } = require('./spend-write-guard');
 
 /**
  * Billing Cron Service
@@ -593,21 +594,16 @@ const BillingCron = {
       await AnnualPrepayRenewals.getPaymentPendingCustomerIds();
 
     const todayDay = billingDay || etParts(now).day;
-    let charged = 0;
-    let processing = 0;
-    let skipped = 0;
-    let failed = 0;
+    let charged = 0; let processing = 0; let skipped = 0; let failed = 0;
     // Customers this run could not charge AND left no recovery path for: the failure came
     // before any charge attempt was recorded (a read or lock error, an unpersisted deferral),
     // so no retry row is armed. A catch-up also adds a customer whose earlier attempt is a bare
     // failed row nothing armed or parked. A recorded decline is not here: its armed row is the
     // recovery. The catch-up keeps its bookmark before a date with any (billing-monthly-catchup.js).
     const unresolvedCustomerIds = [];
-
     for (const customer of customers) {
       try {
-        // GUARD 1: autopay disabled — skip, log
-        // GUARD 2: autopay paused — skip, log
+        // GUARD 1-2: autopay disabled or paused — skip, log
         const autopaySkip = DuesEligibility.autopayGuard(customer, now);
         if (autopaySkip) {
           await logAutopay(customer.id, autopaySkip.event, autopaySkip.details ? { details: autopaySkip.details } : undefined);
@@ -1142,11 +1138,7 @@ const BillingCron = {
     const ctx = loadRetryContext();
     const failedPayments = await armedRetryQuery(db, { dueBy: now }).select('*');
 
-    let retried = 0;
-    let succeeded = 0;
-    let processing = 0;
-    let failedAgain = 0;
-
+    let retried = 0; let succeeded = 0; let processing = 0; let failedAgain = 0;
     for (const payment of failedPayments) {
       retried++;
       // Anchor for the concurrent-settlement guard at the final-failure
@@ -2128,6 +2120,15 @@ const BillingCron = {
 
     return { retried, succeeded, processing, failed: failedAgain };
   },
+};
+
+const rawProcessMonthlyBilling = BillingCron.processMonthlyBilling;
+BillingCron.processMonthlyBilling = function processMonthlyBilling(...args) {
+  return withRunBudget('writer:monthly_billing', () => rawProcessMonthlyBilling.apply(this, args));
+};
+const rawProcessPaymentRetries = BillingCron.processPaymentRetries;
+BillingCron.processPaymentRetries = function processPaymentRetries(...args) {
+  return withRunBudget('writer:payment_retry', () => rawProcessPaymentRetries.apply(this, args));
 };
 
 module.exports = BillingCron;

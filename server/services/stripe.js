@@ -2131,10 +2131,8 @@ const StripeService = {
         },
       };
       if (surchargeDetails) piParams.amount_details = surchargeDetails;
-      paymentIntent = await stripe.paymentIntents.create(piParams, {
-        idempotencyKey: effectiveIdempotencyKey,
-        ...(surchargeDetails ? { apiVersion: SURCHARGE_API_VERSION } : {}),
-      });
+      require('./spend-write-guard').observeActiveRunBudget(['writer:monthly_billing', 'writer:payment_retry']);
+      paymentIntent = await stripe.paymentIntents.create(piParams, { idempotencyKey: effectiveIdempotencyKey, ...(surchargeDetails ? { apiVersion: SURCHARGE_API_VERSION } : {}) });
     } catch (err) {
       // Stripe charge failed — record the failure
       logger.error(`[stripe] Charge failed for ${customerId}: ${err.message}`);
