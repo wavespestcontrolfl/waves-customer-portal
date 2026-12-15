@@ -193,14 +193,14 @@ turf genuinely does not match a known type.
 
 # OBSERVATIONS — INTERNAL EVIDENCE
 One concise paragraph (2-3 sentences, one voice, no lists, no contradictions) for
-the technician: overall condition and how much the photos could show. Note visible
-reclaimed-water site clues (purple valve box lids or "RECLAIMED WATER" signage)
-here for internal nitrogen/fungal context rather than setting overwatering_signal.
-This field stays internal to the assessment run. Never store it directly in customer report
+the technician: overall condition and how much the photos could show. This field
+stays internal to the assessment run. Never store it directly in customer report
 fields; customer prose is derived server-side only after technician review and
 confidence, privacy and compliance checks. Include no names, addresses, access or
 gate details, nothing quoted or paraphrased from the technician's notes, and no
-product or brand names.
+product or brand names. Note visible reclaimed-water site clues (purple valve box
+lids or "RECLAIMED WATER" signage) here for internal nitrogen/fungal context rather
+than setting overwatering_signal.
 
 ${CURATED_REFERENCE}
 
