@@ -8724,14 +8724,14 @@ function commercialAssessmentBookableFor({ extracted = {}, preAdoptionExtracted 
       const views = viewsForCallServiceCheck(extracted, preAdoptionExtracted, v2Extraction, v1Retired, { v2BookingOnlyWhenRetired: true, services });
       if (!views.length || views.some((view) => hasCallReServiceIntent(view, v2Extraction))) return false;
       const serviceNames = services.map((sv) => sv.name).filter(Boolean);
-      return views.map((view) => applyRecurringIntentDefault(view, transcription, serviceNames)).every((view) => {
+      return views.map((view) => applyRecurringIntentDefault(view, transcription, serviceNames)).every((view, idx) => {
         const coarse = resolveSchedulableCallService(view, { transcription });
         const row = resolveCallBookingCatalogService({
           extracted: view,
           transcription,
           services,
           coarseServiceLabel: coarse.ok ? coarse.service : null,
-          v2Extraction,
+          v2Extraction: (v1Retired || idx === views.length - 1) ? v2Extraction : null,
         });
         return isAssessmentServiceRow(row);
       });

@@ -850,7 +850,7 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
       extracted: slabExtracted,
       preAdoptionExtracted: { ...slabExtracted },
       services: CATALOG,
-      transcription: 'Caller: We are building a new home and need a slab pre-treat; the lot is one acre, actually the lot is a half acre, crawl space a little tight.',
+      transcription: 'Agent: How big is the lot?\nCaller: It is one acre. We are building a new home and need a slab pre-treat; the lot is one acre, actually the lot is a half acre, crawl space a little tight.',
       v2Extraction: baseV2({
         property: { property_type: 'single_family', service_address: { raw_text: '210 Pine Rd' } },
         service_request: { primary_service_category: 'termite', specific_service_name: 'Slab Pre-Treat Termite Service' },
@@ -926,9 +926,12 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2(), { transcription: 'Caller: We need a WDO for unit PH1.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We need a WDO for the left unit of the duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I need a WDO for the left unit only.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: Only the first unit needs to be inspected.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: WDO for the second unit in a duplex.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: Please inspect the unit on the right.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We need a WDO for the unit on the second floor.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Agent: Do you have a unit number?\nCaller: 2B' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Agent: What is the unit number?\nCaller: Yes, it would be 2B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Agent: What is the unit number?\nCaller: It’s 2B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Agent: Is there a unit or suite number?\nCaller: Yes, B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: Just one of the two units needs the WDO.' })).toBe(AV_UNIT_MISSING);

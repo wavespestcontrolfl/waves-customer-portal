@@ -1498,6 +1498,19 @@ describe('codex #6046 round 11', () => {
       expect(spoofCheck(makeV2({
         service_request: { primary_service_category: 'exclusion', specific_service_name: 'Waves Assessment' },
       }))).toBe(false);
+
+      // Independent V1 WDO disagreement MUST NOT be erased by a V2-only WDO refusal when V1 was NOT retired.
+      const v1WdoExtracted = { matched_service: 'WDO Inspection (Termite Letter)', specific_service_name: 'WDO Inspection (Termite Letter)' };
+      const v1DisagreeCheck = commercialAssessmentBookableFor({
+        extracted: v1WdoExtracted,
+        preAdoptionExtracted: { ...v1WdoExtracted },
+        transcription: 'Caller: Can you come look at our commercial shop Thursday at noon?',
+        services: [...CATALOG, WDO_ROW],
+      });
+      expect(v1DisagreeCheck(makeV2({
+        service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' },
+        meta: { schema_version: '1.30.0', call_summary: 'Caller explicitly declined a WDO report and wants an assessment.' },
+      }))).toBe(false);
     });
   });
 });

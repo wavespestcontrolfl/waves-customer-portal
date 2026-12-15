@@ -1252,7 +1252,7 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 // unknown / commercial-ish types never qualify: a condo WDO is a unit-level
 // inspection, and an unknown type cannot prove it is not one.
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
-const SIDE_DIRECTION_RE = '(?:left(?:[- ]hand)?|right(?:[- ]hand)?|north|south|east|west|front|back|rear|top|bottom|upper|lower|one|our|my|this|that)';
+const SIDE_DIRECTION_RE = '(?:left(?:[- ]hand)?|right(?:[- ]hand)?|north|south|east|west|front|back|rear|top|bottom|upper|lower|first|second|third|fourth|1st|2nd|3rd|4th|one|our|my|this|that)';
 const FLOOR_SCOPE_RE = '(?:(?:first|second|third|fourth|1st|2nd|3rd|4th|top|bottom|upper|lower|ground)\\s+(?:floor|level|story)|upstairs|downstairs)';
 const BUILDING_DET_RE = '(?:(?:the|a|an|this|that|our|my)\\s+)?(?:duplex|triplex|fourplex|building|house|property|structure)';
 const NUM_LABEL_RE = '(?:(?:is\\s+)?(?:number|no\\.?|num\\.?)\\s*(?:is\\s+)?#?\\s*|is\\s+#?\\s*|#\\s*)?';
@@ -1275,7 +1275,7 @@ const UNIT_LEVEL_WORDING_RE = new RegExp(
 );
 const UNIT_QA_ID_RE = `(?:\\d+[a-z]?|[a-z]{1,3}\\d+[a-z]?|${SPOKEN_NUM_RE}|[a-z](?=\\s*(?:[.,!?\\n]|$)))`;
 const UNIT_QA_ANSWER_RE = new RegExp(
-  `\\b(?:(?:unit|suite|apt|apartment|lot|space|bldg)(?:\\s+(?:or\\s+(?:unit|suite|apt|lot|space)\\s+)?(?:number|no\\.?|letter|id))?|building\\s+(?:number|no\\.?|letter|id)|which\\s+building)[^\\n]{0,40}\\?\\s*(?:(?:caller|customer)\\s*:\\s*)?(?:(?:yes|yeah|yep|sure|it(?:'s| is)|that(?:'s| is)|number)\\b[\\s,]*(?:it(?:'s| is)\\s+)?(?:#\\s*)?${UNIT_QA_ID_RE}\\b|#\\s*[a-z0-9]+\\b|${UNIT_QA_ID_RE}(?=\\s*(?:[.,!?\\n]|$)))`,
+  `\\b(?:(?:unit|suite|apt|apartment|bldg)(?:\\s+(?:or\\s+(?:unit|suite|apt|lot|space)\\s+)?(?:number|no\\.?|letter|id))?|(?:lot|space|building)\\s+(?:number|no\\.?|letter|id)|which\\s+(?:unit|suite|apt|lot|space|bldg|building))[^\\n]{0,40}\\?\\s*(?:(?:caller|customer)\\s*:\\s*)?(?:(?:yes|yeah|yep|sure|it(?:'s| is| would be|'d be)|that(?:'s| is| would be)|number)\\b[\\s,]*(?:(?:it(?:'s| is| would be|'d be)|that(?:'s| is))\\s+)?(?:#\\s*)?${UNIT_QA_ID_RE}\\b${MEASURE_UNIT_NEG_LOOKAHEAD}|#\\s*[a-z0-9]+\\b|${UNIT_QA_ID_RE}(?=\\s*(?:[.,!?\\n]|$))${MEASURE_UNIT_NEG_LOOKAHEAD})`,
   'i',
 );
 const UNIT_TEXT_PATTERNS = [UNIT_LEVEL_WORDING_RE, ADDRESS_HASH_UNIT_RE, UNIT_QA_ANSWER_RE];
