@@ -1566,14 +1566,17 @@ describe('codex #6046 round 11', () => {
         }), badTranscript, [baseSynth])).toBe(false);
       }
 
-      // Unrelated "No gate code", unrelated "too much", negated objection, cross-sentence question, same-turn reversal, and cross-turn condition MUST fail closed.
+      // Unrelated objections, positive responses, cross-sentence questions, same-turn reversals, small spoken counteroffers (<20), pre-decline conditions, and competitor free offers MUST fail closed.
       for (const badDeclineLine of [
         'Caller: No gate code, just pull up front.',
         'Caller: There is too much activity in the kitchen.',
+        'Caller: Parking here is too expensive.',
+        "Caller: That's more than fair.",
         'Caller: No gate code, $350 works for us.',
         'Caller: $350 is not too much.',
         'Caller: No gate code. Was that $350?',
         'Caller: No, $350 is too much. Actually, $350 is fine.',
+        'Caller: No, $350 is too much, can you do fifteen instead?',
       ]) {
         const badDeclineTranscript = DECLINED_TRANSCRIPT.replace(
           'Caller: No, $350 is too much right now. Can someone just take a look first?',
@@ -1582,9 +1585,29 @@ describe('codex #6046 round 11', () => {
         expect(declinedQuoteFreeAssessment(baseV2, badDeclineTranscript, [baseSynth])).toBe(false);
       }
 
-      // Cross-turn condition ("Only if you sign up for service") in a separate Agent turn MUST fail closed.
+      // Cross-turn condition AFTER or BEFORE the decline MUST fail closed.
       const crossTurnCondition = `${DECLINED_TRANSCRIPT}\nAgent: Only if you sign up for service.`;
       expect(declinedQuoteFreeAssessment(baseV2, crossTurnCondition, [baseSynth])).toBe(false);
+      const preDeclineCondition = `Agent: The assessment is free only if you sign a contract.\n${DECLINED_TRANSCRIPT}`;
+      expect(declinedQuoteFreeAssessment(baseV2, preDeclineCondition, [baseSynth])).toBe(false);
+
+      // Competitor's free assessment in a multi-sentence Agent turn MUST NOT satisfy Waves' free-visit anchor.
+      const competitorFreeTurn = 'Our competitor offers a free assessment. How does Thursday at two in the afternoon sound?';
+      const competitorFreeTranscript = DECLINED_TRANSCRIPT.replace(DECLINED_PROPOSAL, competitorFreeTurn);
+      expect(declinedQuoteFreeAssessment(declinedExtraction({}, {
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', 'How does Thursday at two in the afternoon sound?'),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+      }), competitorFreeTranscript, [baseSynth])).toBe(false);
+      expect(declinedQuoteFreeAssessment(declinedExtraction({}, {
+        evidence: [
+          quote('/scheduling/confirmed_start_at', 'agent', competitorFreeTurn),
+          quote('/scheduling/caller_accepted_slot', 'caller', DECLINED_ACCEPT),
+          quote('/scheduling/agent_committed_booking', 'agent', DECLINED_COMMIT),
+        ],
+      }), competitorFreeTranscript, [baseSynth])).toBe(false);
 
       for (const lateAcceptLine of [
         "Caller: Actually, I'll take it for $350.",

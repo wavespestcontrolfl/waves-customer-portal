@@ -8823,6 +8823,7 @@ function wholeStructureUnitWaiverForCall({ addressValidation, extracted = {}, pr
       commercial: prop.property_type === 'commercial' || prop.hoa_common_area_service === true,
       partialOccupancy: prop.whole_building_occupancy === false || prop.whole_building_occupancy_final === false,
       hasUnitLine: Boolean(String(line2).trim()),
+      addressLines: [addr.street_line_1, addr.raw_text, view.address_line1].filter(Boolean),
       text: [
         transcription,
         view.call_summary,

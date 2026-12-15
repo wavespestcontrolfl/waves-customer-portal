@@ -1252,7 +1252,7 @@ const WHOLE_STRUCTURE_SERVICE_KEYS = new Set([
 // unknown / commercial-ish types never qualify: a condo WDO is a unit-level
 // inspection, and an unknown type cannot prove it is not one.
 const WHOLE_STRUCTURE_PROPERTY_TYPES = new Set(['single_family', 'multi_family', 'townhouse', 'mobile_home']);
-const UNIT_LEVEL_WORDING_RE = /\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\.\s*#?|\s+#?)[a-z0-9]+|units?|bay\s*#?\s*\d+[a-z]?|bay\s+[a-z]\b|(?:our|my|the|this|that|each|single|one)\s+bay\b|strip\s+(?:mall|center|centre)|shopping\s+(?:center|centre)|multi-tenant|tenant\s+space|space\s*#?\s*\d+)\b|#\s*\d+/i;
+const UNIT_LEVEL_WORDING_RE = /\b(?:condo(?:minium)?s?|apartments?|apts?|suites?|ste(?:\.\s*#?|\s+#?)[a-z0-9]+|units?|bay\s*#?\s*\d+[a-z]?|bay\s+[a-z]\b|(?:our|my|the|this|that|each|single|one)\s+bay\b|strip\s+(?:mall|center|centre)|shopping\s+(?:center|centre)|multi-tenant|tenant\s+space|space\s*#?\s*\d+)\b|#\s*[a-z0-9]+\b/i;
 
 function isWholeStructureService({ serviceKey = null } = {}) {
   return !!serviceKey && WHOLE_STRUCTURE_SERVICE_KEYS.has(String(serviceKey));
@@ -1280,7 +1280,8 @@ function applyWholeStructureUnitWaiver(av, opts = {}) {
   if (!isWholeStructureService(opts)) return av;
   if (!isMissingUnitNumber(av)) return av;
   if (av.inServiceArea !== true || av.hasUnconfirmed || av.hasReplaced) return av;
-  if (opts.commercial === true || opts.partialOccupancy === true || opts.hasUnitLine === true) return av;
+  if ([opts.commercial, opts.partialOccupancy, opts.hasUnitLine].includes(true)) return av;
+  if ((opts.addressLines || []).some((l) => Boolean(splitStreetLineUnit(String(l || '')).unit))) return av;
   if (!WHOLE_STRUCTURE_PROPERTY_TYPES.has(String(opts.propertyType || ''))) return av;
   if (UNIT_LEVEL_WORDING_RE.test(String(opts.text || ''))) return av;
   return {
