@@ -892,7 +892,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     setCheckingStock(false);
   };
   // The Wrap-up: the full form's bottom section (the clock above the note, the options below the tips).
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), spotFlagEnabled: phase1, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), spotFlagEnabled: false, onChecking: onWrapChecking });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.

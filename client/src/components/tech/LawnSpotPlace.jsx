@@ -10,7 +10,7 @@
 //                          place and adds what that place takes, so the place costs no extra tap there.
 //   - KnownTroubleAreas    a compact line above the guide cards: place, type, last treated date; Clear asks once.
 // Technician surface only.
-import React, { useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '../ui';
 import { Chip } from './FastCompleteParts';
 import { knownPlacesOfType, troubleTypeOfRow } from '../../lib/lawn-trouble-places';
@@ -89,27 +89,84 @@ const dateLabel = (day) => {
   return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 };
 
-/**
- * "Known trouble areas": one line each, above the guide cards. Clear is one tap and one confirm; the server clears it
- * for the lawn (every technician sees it gone). `clear(id)` rejects when the server refuses; nothing changes then.
- */
-export function KnownTroubleAreas({ known, unavailable = false, locked, clear }) {
-  const headId = useId();
-  const [confirming, setConfirming] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  if (!known.length && !unavailable) return null;
-  const confirmClear = async (area) => {
-    setBusy(true);
-    setFailed(false);
-    try {
-      await clear(area.id);
-      setConfirming(null);
-    } catch {
-      setFailed(true);
+function usePendingAreaClears({ clear, clearDelayMs, flushRef }) {
+  const [pendingIds, setPendingIds] = useState({});
+  const [failedId, setFailedId] = useState(null);
+  const timersRef = useRef(new Map());
+  const clearRef = useRef(clear);
+  clearRef.current = clear;
+
+  const dropPending = useCallback((id) => {
+    setPendingIds((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
+  const commitClear = useCallback(async (id) => {
+    const timer = timersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      timersRef.current.delete(id);
     }
-    setBusy(false);
+    try {
+      await clearRef.current(id);
+      dropPending(id);
+    } catch {
+      dropPending(id);
+      setFailedId(id);
+    }
+  }, [dropPending]);
+
+  const flushPending = useCallback(async () => {
+    const ids = [...timersRef.current.keys()];
+    if (ids.length) await Promise.allSettled(ids.map((id) => commitClear(id)));
+  }, [commitClear]);
+
+  useEffect(() => {
+    if (flushRef) flushRef.current = flushPending;
+    return () => { if (flushRef) flushRef.current = null; };
+  }, [flushRef, flushPending]);
+
+  useEffect(() => () => {
+    for (const [id, timer] of [...timersRef.current.entries()]) {
+      clearTimeout(timer);
+      timersRef.current.delete(id);
+      Promise.resolve(clearRef.current?.(id)).catch(() => {});
+    }
+  }, []);
+
+  const startClear = (id) => {
+    if (timersRef.current.has(id)) return;
+    setFailedId((prev) => (prev === id ? null : prev));
+    setPendingIds((prev) => ({ ...prev, [id]: true }));
+    if (clearDelayMs <= 0) { void commitClear(id); return; }
+    timersRef.current.set(id, setTimeout(() => { void commitClear(id); }, clearDelayMs));
   };
+
+  const undoClear = (id) => {
+    const timer = timersRef.current.get(id);
+    if (timer) { clearTimeout(timer); timersRef.current.delete(id); }
+    dropPending(id);
+  };
+
+  return { pendingIds, failedId, startClear, undoClear };
+}
+
+/**
+ * "Known trouble areas": unified single card for the lawn's open trouble areas.
+ * 1-tap Cleared starts a brief undo window before posting to the server (flushed
+ * immediately on Complete or unmount so there is zero race); 1-tap Treat lets
+ * the tech jump straight to treating that spot.
+ */
+export function KnownTroubleAreas({ known, unavailable = false, locked, clear, onTreat = null, clearDelayMs = 3000, flushRef = null }) {
+  const headId = useId();
+  const { pendingIds, failedId, startClear, undoClear } = usePendingAreaClears({ clear, clearDelayMs, flushRef });
+
+  if (!known.length && !unavailable) return null;
+
   return (
     <div className="tech-protocol-addons" role="group" aria-labelledby={headId}>
       <div className="tech-protocol-addons-head">
@@ -119,20 +176,23 @@ export function KnownTroubleAreas({ known, unavailable = false, locked, clear })
       {known.map((area) => {
         const treated = dateLabel(area.lastTreatedOn);
         const name = `${area.placeLabel}, ${area.typeLabel.toLowerCase()}`;
+        const pending = !!pendingIds[area.id];
         return (
           <div key={area.id} className="tech-protocol-addon">
             <span className="tech-protocol-addon-text">
-              <span className="tech-protocol-addon-name">{`${area.placeLabel} · ${area.typeLabel}`}</span>
-              {treated && <span className="tech-visit-muted">{`Last treated ${treated}`}</span>}
-              {confirming === area.id && <span className="tech-visit-muted" role="status">{failed ? 'Could not clear it. Try again.' : `Clear ${name}?`}</span>}
+              <span className="tech-protocol-addon-name">{pending ? `Cleared · ${area.placeLabel} · ${area.typeLabel}` : `${area.placeLabel} · ${area.typeLabel}`}</span>
+              {!pending && treated && <span className="tech-visit-muted">{`Last treated ${treated}`}</span>}
+              {failedId === area.id && <span className="tech-visit-muted" role="status">Could not clear it. Try again.</span>}
             </span>
-            {confirming === area.id ? (
-              <span className="tech-guide-actions">
-                <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked || busy} aria-label={`Confirm clear ${name}`} onClick={() => confirmClear(area)}>Clear it</Button>
-                <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={busy} onClick={() => { setConfirming(null); setFailed(false); }}>Keep</Button>
-              </span>
+            {pending ? (
+              <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked} aria-label={`Undo clear ${name}`} onClick={() => undoClear(area.id)}>Undo</Button>
             ) : (
-              <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked} aria-label={`Clear ${name}`} onClick={() => { setConfirming(area.id); setFailed(false); }}>Clear</Button>
+              <span className="tech-guide-actions">
+                {onTreat && (
+                  <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked} aria-label={`Treat ${name}`} onClick={() => onTreat(area)}>Treat</Button>
+                )}
+                <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked} aria-label={`Clear ${name}`} onClick={() => startClear(area.id)}>Cleared</Button>
+              </span>
             )}
           </div>
         );

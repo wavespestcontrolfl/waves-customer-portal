@@ -393,20 +393,22 @@ describe('a known trouble area', () => {
     expect(pressed(where)).toEqual([]);
   });
 
-  test('the line shows place, type and the last treatment; Clear asks once, then the area is gone', async () => {
+  test('the line shows place, type and the last treatment; 1-tap Cleared offers Undo and commits cleanly', async () => {
     const request = makeRequest({ ctx: placeContext({ troubleAreas: areasBlock({ known: [KNOWN_FUNGUS_BACK] }) }) });
     await openSheet({ request, props: { catalog: CAT } });
     const line = screen.getByRole('group', { name: 'Known trouble areas' });
     expect(within(line).getByText('Back · Fungus')).toBeTruthy();
     expect(within(line).getByText('Last treated Sep 12')).toBeTruthy();
+    expect(within(line).getByRole('button', { name: 'Treat Back, fungus' })).toBeTruthy();
+    // First tap enters pending-cleared with instant Undo; Undo cancels with zero network requests.
     fireEvent.click(within(line).getByRole('button', { name: 'Clear Back, fungus' }));
-    expect(within(line).getByText('Clear Back, fungus?')).toBeTruthy();
-    // Keep puts it back without a request.
-    fireEvent.click(within(line).getByRole('button', { name: 'Keep' }));
+    expect(within(line).getByText('Cleared · Back · Fungus')).toBeTruthy();
+    fireEvent.click(within(line).getByRole('button', { name: 'Undo clear Back, fungus' }));
+    expect(within(line).getByText('Back · Fungus')).toBeTruthy();
     expect(requests.some((r) => r.path.includes('/trouble-areas/'))).toBe(false);
+    // Second 1-tap Cleared commits automatically after the undo window.
     fireEvent.click(within(line).getByRole('button', { name: 'Clear Back, fungus' }));
-    fireEvent.click(within(line).getByRole('button', { name: 'Confirm clear Back, fungus' }));
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Known trouble areas' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Known trouble areas' })).toBeNull(), { timeout: 4500 });
     expect(requests.filter((r) => r.path.includes('/trouble-areas/'))).toEqual([expect.objectContaining({ path: '/admin/dispatch/svc-lawn/lawn-fast/trouble-areas/area-1/clear', options: expect.objectContaining({ method: 'POST' }) })]);
   });
 
@@ -418,8 +420,7 @@ describe('a known trouble area', () => {
     await openSheet({ request, props: { catalog: CAT } });
     const line = screen.getByRole('group', { name: 'Known trouble areas' });
     fireEvent.click(within(line).getByRole('button', { name: 'Clear Back, fungus' }));
-    fireEvent.click(within(line).getByRole('button', { name: 'Confirm clear Back, fungus' }));
-    await within(line).findByText('Could not clear it. Try again.');
+    await within(line).findByText('Could not clear it. Try again.', {}, { timeout: 4500 });
     expect(within(line).getByText('Back · Fungus')).toBeTruthy();
   });
 
@@ -1157,12 +1158,11 @@ describe('take-all: the card offers only the mapped places, Search maps a new on
     expect(completeCalls()[0].body.lawnFast.treatmentGuide.cards).toEqual([expect.objectContaining({ kind: 'fungus', taken: true, productIds: [P_FUNG], place: 'front' })]);
   });
 
-  // The tech clears the take-all area on the sheet while its card is open: the card follows at once, with no re-read.
+  // The tech clears the take-all area on the sheet in 1 tap while its card is open: the card follows once the undo window commits.
   const clearArea = async (name) => {
     const line = screen.getByRole('group', { name: 'Known trouble areas' });
     fireEvent.click(within(line).getByRole('button', { name }));
-    fireEvent.click(within(line).getByRole('button', { name: `Confirm ${name[0].toLowerCase()}${name.slice(1)}` }));
-    await waitFor(() => expect(requests.some((r) => r.path.includes('/trouble-areas/') && r.options?.method === 'POST')).toBe(true));
+    await waitFor(() => expect(requests.some((r) => r.path.includes('/trouble-areas/') && r.options?.method === 'POST')).toBe(true), { timeout: 4500 });
   };
 
   test('clearing the only mapped area turns the card back into the check-only card, at once', async () => {

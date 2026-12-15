@@ -349,5 +349,46 @@ describe('LawnAssessmentCompletionBlock', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Visit 1 front lawn reference' })).toBeNull());
     expect(parentClose).not.toHaveBeenCalled();
   });
+
+  it('renders Visit-1 front lawn reference full-width before capture and collapses to Compare Visit 1 after adding a front photo', async () => {
+    class FixtureFileReader { readAsDataURL() { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); } }
+    class FixtureImage { set src(_v) { this.width = 800; this.height = 600; this.onload(); } }
+    vi.stubGlobal('FileReader', FixtureFileReader);
+    vi.stubGlobal('Image', FixtureImage);
+    const request = vi.fn(async () => ({
+      shotListEnabled: true,
+      assessment: null,
+      baselineFrontPhoto: { url: 'https://signed.example/visit1-front.jpg', date: '2026-08-10' },
+    }));
+    mount({ compact: true, request });
+    const thumbBtn = await screen.findByTestId('lawn-baseline-front-thumb');
+    expect(thumbBtn.textContent).toContain('Tap to zoom');
+    expect(thumbBtn.querySelector('img')?.className).toContain('h-[180px]');
+    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Front' }));
+    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' })] } });
+    await waitFor(() => expect(screen.getByTestId('lawn-baseline-front-thumb').textContent).toContain('Compare Visit 1'));
+    expect(screen.getByTestId('lawn-baseline-front-thumb').querySelector('img')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders inline spot-linking buttons inside the Problem spot slot when troubleAnchor has spots', async () => {
+    const setActiveId = vi.fn();
+    const request = vi.fn(async () => ({ shotListEnabled: true, assessment: null }));
+    mount({
+      compact: true,
+      request,
+      troubleAnchor: {
+        spots: [{ id: 'ta-1', place: 'front', placeLabel: 'Front', type: 'fungus', typeLabel: 'Fungus' }],
+        activeId: 'ta-1',
+        setActiveId,
+        zoomWarn: 'Step closer to the grass.',
+      },
+    });
+    const troubleSlot = await screen.findByTestId('lawn-shot-trouble');
+    expect(troubleSlot.textContent).toContain('Which spot is this photo of?');
+    expect(troubleSlot.textContent).toContain('Step closer to the grass.');
+    fireEvent.click(screen.getByRole('button', { name: 'New spot' }));
+    expect(setActiveId).toHaveBeenCalledWith(null);
+  });
 });
 

@@ -449,7 +449,9 @@ function useShortFormWrapUp({ ctx, service, submission, request, rows, form, onC
     omitAutoTiming: true,
     noPayLink: true,
     reviewMarker: true,
-    spotFlagEnabled: ctx.fastCompletePhase1 === true,
+    // SawSomethingButton in SheetHeader already handles office flags across all services;
+    // keep spotFlagEnabled off here to avoid a duplicate Spot & Flag button inside Wrap-up.
+    spotFlagEnabled: false,
     onChecking,
   });
   const customerText = () => {
@@ -2191,7 +2193,7 @@ function ReportFlowForm({
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: isReservice, reviewMarker: isReservice, spotFlagEnabled: phase1, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: isReservice, reviewMarker: isReservice, spotFlagEnabled: false, onChecking: onWrapChecking });
   const [step, setStep] = useState('visit');
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
