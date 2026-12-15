@@ -237,26 +237,30 @@ const whereDeferredEligible = (q, nowMs) => q.where({ is_archived: false })
   .where((c) => c.whereNull('classification').orWhere('classification', 'vendor'))
   .whereRaw('(customer_bell_claimed_at IS NULL OR customer_bell_settled_at IS NOT NULL OR customer_bell_claimed_at < ?)', [new Date(nowMs - DEFERRED_RETRY_MS)])
   .where((s) => s.where({ auto_action: CLASSIFY_CAP_DEFERRED }).orWhere((r) => r.whereIn('auto_action', RETRY_OR_LEASE_ACTIONS).where('updated_at', '<', new Date(nowMs - DEFERRED_RETRY_MS))));
+const { withRunBudget } = require('../spend-write-guard');
+
 async function sweepDeferredClassifications({ now, batchSize = 25 } = {}) {
   if (deferredSweepInFlight) return 0;
   deferredSweepInFlight = true;
   try {
-    const getNow = () => (now ? (now instanceof Date ? now : new Date(now)) : new Date());
-    const startDate = getNow();
-    if (!(await hasHourlyClassifyCapacity(startDate.getTime()))) return 0;
-    const rows = await db('emails').where((q) => whereDeferredEligible(q, startDate.getTime()))
-      .where('received_at', '>=', new Date(startDate.getTime() - STALE_EMAIL_MAX_AGE_MS)).orderBy('received_at', 'asc').limit(batchSize);
-    let processed = 0;
-    for (const row of rows) {
-      const tickNow = getNow();
-      if (!(await hasHourlyClassifyCapacity(tickNow.getTime()))) break;
-      const attempts = deferredAttemptsOf(row.auto_action);
-      const procAction = attempts ? `${CLASSIFY_CAP_PROCESSING}:${attempts}` : CLASSIFY_CAP_PROCESSING;
-      const claimed = await db('emails').where({ id: row.id }).where((q) => whereDeferredEligible(q, tickNow.getTime()))
-        .update({ auto_action: procAction, updated_at: tickNow });
-      if (claimed && await classifyEmail({ ...row, auto_action: procAction }, { now: tickNow })) processed += 1;
-    }
-    return processed;
+    return await withRunBudget('writer:email_expense', async () => {
+      const getNow = () => (now ? (now instanceof Date ? now : new Date(now)) : new Date());
+      const startDate = getNow();
+      if (!(await hasHourlyClassifyCapacity(startDate.getTime()))) return 0;
+      const rows = await db('emails').where((q) => whereDeferredEligible(q, startDate.getTime()))
+        .where('received_at', '>=', new Date(startDate.getTime() - STALE_EMAIL_MAX_AGE_MS)).orderBy('received_at', 'asc').limit(batchSize);
+      let processed = 0;
+      for (const row of rows) {
+        const tickNow = getNow();
+        if (!(await hasHourlyClassifyCapacity(tickNow.getTime()))) break;
+        const attempts = deferredAttemptsOf(row.auto_action);
+        const procAction = attempts ? `${CLASSIFY_CAP_PROCESSING}:${attempts}` : CLASSIFY_CAP_PROCESSING;
+        const claimed = await db('emails').where({ id: row.id }).where((q) => whereDeferredEligible(q, tickNow.getTime()))
+          .update({ auto_action: procAction, updated_at: tickNow });
+        if (claimed && await classifyEmail({ ...row, auto_action: procAction }, { now: tickNow })) processed += 1;
+      }
+      return processed;
+    });
   } finally { deferredSweepInFlight = false; }
 }
 function validateClassificationResult(result, emailId) {

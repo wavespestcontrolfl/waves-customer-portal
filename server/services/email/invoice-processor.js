@@ -483,6 +483,11 @@ function classifierAmount(value) {
   return inColumnRange(Number(m[1].replace(/,/g, '') + (m[2] || '')));
 }
 
+function finishBookExpense(outcome, email) {
+  if (outcome?.created) observeEmailExpense(email);
+  logger[outcome.level](outcome.msg);
+}
+
 // Booking phase: the AI category suggestion (outside any transaction), then
 // the duplicate check and the insert under one advisory lock. Logs carry ids
 // only: the vendor name can be a person's display name.
@@ -568,10 +573,10 @@ async function bookExpense(email, { vendorName, vendorSource, expenseCategory, p
         notes: `Auto-imported from email. Subject: "${email.subject}". Pending review.${aiSuggestionNote}`,
       }).returning('*');
       await trx('emails').where({ id: email.id }).update({ expense_id: created.id, auto_action: `expense_created:${amount}`, updated_at: new Date() });
-      return { level: 'info', msg: `[invoice-processor] Expense ${created.id} created from email ${email.id}` };
+      return { created: true, level: 'info', msg: `[invoice-processor] Expense ${created.id} created from email ${email.id}` };
     });
 
-    logger[outcome.level](outcome.msg);
+    finishBookExpense(outcome, email);
   } catch (err) {
     logger.error(`[invoice-processor] Expense creation failed: ${err.message}`);
     await db('emails').where({ id: email.id }).whereRaw(REVIEW_HOLD_LIST_SQL).update({
@@ -602,7 +607,6 @@ const INVOICE_PDF_PROMPT = `Extract invoice details from this PDF. Respond ONLY 
 }`;
 
 async function processVendorInvoice(email, classification) {
-  observeEmailExpense(email);
   // GATE_EMAIL_AUTH_STRICT: a From header is typed by the sender, and the
   // vendor mapping below (vendor name, tax category, deduction policy) trusts
   // it. Book automatically only when Gmail's own Authentication-Results shows

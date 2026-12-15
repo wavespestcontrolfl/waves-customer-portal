@@ -148,9 +148,11 @@ async function alertSkippedMessage(gmailId) {
   }
 }
 
+const { withRunBudget } = require('../spend-write-guard');
+
 async function syncEmails() {
   if (SYNC_IN_FLIGHT) return SYNC_IN_FLIGHT;
-  SYNC_IN_FLIGHT = (async () => {
+  SYNC_IN_FLIGHT = withRunBudget('writer:email_expense', async () => {
     const connected = await gmailClient.isConnected();
     if (!connected) return { newEmails: 0, error: 'Gmail not connected' };
 
@@ -180,7 +182,7 @@ async function syncEmails() {
     const { sweepDeferredClassifications } = require('./email-classifier');
     setImmediate(() => sweepDeferredClassifications({ batchSize: 10 }).catch((err) => logger.warn(`[email-sync] deferred classify sweep failed: ${err.message}`)));
     return result;
-  })().finally(() => { SYNC_IN_FLIGHT = null; });
+  }).finally(() => { SYNC_IN_FLIGHT = null; });
   return SYNC_IN_FLIGHT;
 }
 

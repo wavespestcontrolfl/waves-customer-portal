@@ -18,6 +18,7 @@
  *   - `email_classify` is delegated to its dedicated 150/hr atomic cap in
  *     `email-classifier.js` (PR #9461) so one rule is stated once.
  */
+const { AsyncLocalStorage } = require('async_hooks');
 const rootDb = require('../models/db');
 const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -26,6 +27,7 @@ const { diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
 const SETTING_PREFIX = 'spend_write_guard:';
 const WARN_COOLDOWN_MS = 60 * 1000;
 const DELEGATED_LLM_LANES = new Set(['email_classify']);
+const runBudgetStore = new AsyncLocalStorage();
 
 // Calibrated from 60-day live production count peaks (read 2026-12-15) and
 // Fable 5.2 review: tight enough to flag runaways, shadowed 7 days first.
@@ -83,7 +85,7 @@ function parseCounterRow(rawValue) {
   }
 }
 
-function buildUpsertArgs(budgetKey, spec, { todayEt, runExceeded, ageExceeded, nowIso }) {
+function buildUpsertArgs(budgetKey, spec, { todayEt, yesterdayEt, runExceeded, ageExceeded, nowIso }) {
   const settingKey = `${SETTING_PREFIX}${budgetKey}`;
   const runDelta = runExceeded ? 1 : 0;
   const ageDelta = ageExceeded ? 1 : 0;
@@ -97,6 +99,7 @@ function buildUpsertArgs(budgetKey, spec, { todayEt, runExceeded, ageExceeded, n
     runExceeded: runDelta,
     ageExceeded: ageDelta,
     lastBreachAt: initialBreach,
+    prev: null,
   });
   return {
     sql: `
@@ -122,8 +125,19 @@ function buildUpsertArgs(budgetKey, spec, { todayEt, runExceeded, ageExceeded, n
                   OR ?::int > 0 OR ?::int > 0
                 THEN ?::text
                 ELSE system_settings.value::jsonb ->> 'lastBreachAt'
+              END,
+              'prev', CASE
+                WHEN jsonb_typeof(system_settings.value::jsonb -> 'prev') = 'object'
+                  AND (system_settings.value::jsonb -> 'prev' ->> 'day') = ?::text
+                THEN system_settings.value::jsonb -> 'prev'
+                ELSE NULL
               END
             )::text
+            WHEN system_settings.value IS NOT NULL
+              AND pg_input_is_valid(system_settings.value, 'jsonb')
+              AND jsonb_typeof(system_settings.value::jsonb) = 'object'
+              AND (system_settings.value::jsonb ->> 'day') = ?::text
+            THEN (EXCLUDED.value::jsonb || jsonb_build_object('prev', system_settings.value::jsonb - 'prev'))::text
             ELSE EXCLUDED.value
           END
         ),
@@ -136,6 +150,7 @@ function buildUpsertArgs(budgetKey, spec, { todayEt, runExceeded, ageExceeded, n
       spec.maxPerDay, spec.maxPerRun, spec.maxSourceAgeDays,
       runDelta, ageDelta,
       spec.maxPerDay, runDelta, ageDelta, nowIso,
+      yesterdayEt, yesterdayEt,
     ],
   };
 }
@@ -161,8 +176,8 @@ function logShadowBreach(budgetKey, todayEt, count, spec, runCount, ageDays) {
   );
 }
 
-async function persistShadowCounter(targetConn, budgetKey, spec, { todayEt, runCount, ageDays, runExceeded, ageExceeded, now }) {
-  const { sql, bindings } = buildUpsertArgs(budgetKey, spec, { todayEt, runExceeded, ageExceeded, nowIso: now.toISOString() });
+async function persistShadowCounter(targetConn, budgetKey, spec, { todayEt, yesterdayEt, runCount, ageDays, runExceeded, ageExceeded, now }) {
+  const { sql, bindings } = buildUpsertArgs(budgetKey, spec, { todayEt, yesterdayEt, runExceeded, ageExceeded, nowIso: now.toISOString() });
   const res = await targetConn.raw(sql, bindings);
   const parsed = parseCounterRow(res?.rows?.[0]?.value) || { day: todayEt, count: 1 };
   const dayExceeded = parsed.count > spec.maxPerDay;
@@ -176,13 +191,14 @@ async function recordShadowUsage(budgetKey, opts = {}) {
   if (!spec) return { allowed: true, shadowed: true, skipped: 'unknown_budget' };
   const now = opts.now || new Date();
   const todayEt = etDateString(now);
+  const yesterdayEt = etDateString(addETDays(now, -1));
   const { runExceeded, ageDays, ageExceeded } = evalLocalBreaches(spec, { runCount: opts.runCount ?? null, sourceDate: opts.sourceDate ?? null, todayEt });
   const targetConn = opts.conn || rootDb;
   const base = { allowed: true, shadowed: true, day: todayEt, count: null, cap: spec.maxPerDay, runExceeded, ageExceeded, ageDays };
 
   if (shouldSkipDbWrite(targetConn, opts)) return { ...base, breached: runExceeded || ageExceeded };
   try {
-    const persisted = await persistShadowCounter(targetConn, budgetKey, spec, { todayEt, runCount: opts.runCount ?? null, ageDays, runExceeded, ageExceeded, now });
+    const persisted = await persistShadowCounter(targetConn, budgetKey, spec, { todayEt, yesterdayEt, runCount: opts.runCount ?? null, ageDays, runExceeded, ageExceeded, now });
     return { ...base, ...persisted };
   } catch (err) {
     warnRateLimited(budgetKey, err, now.getTime());
@@ -201,9 +217,27 @@ function observeLlmDispatch(route, payload, opts = {}) {
   void recordShadowUsage(budgetKey, opts).catch(() => {});
 }
 
+function getActiveRunBudget(budgetKey) {
+  return runBudgetStore.getStore()?.get(budgetKey) || null;
+}
+
+function withRunBudget(budgetKey, fn, baseOpts = {}) {
+  const existing = runBudgetStore.getStore();
+  if (existing?.has(budgetKey)) return fn(existing.get(budgetKey));
+  const next = new Map(existing || []);
+  const budget = createRunBudget(budgetKey, baseOpts);
+  next.set(budgetKey, budget);
+  return runBudgetStore.run(next, () => fn(budget));
+}
+
 function observeEmailExpense(email, opts = {}) {
   const sourceDate = email?.received_at || email?.created_at || null;
-  void recordShadowUsage('writer:email_expense', { ...opts, sourceDate }).catch(() => {});
+  const active = opts.runBudget || getActiveRunBudget('writer:email_expense');
+  if (active) {
+    active.observeQuiet({ ...opts, sourceDate });
+    return;
+  }
+  void recordShadowUsage('writer:email_expense', { ...opts, runCount: opts.runCount ?? 1, sourceDate }).catch(() => {});
 }
 
 function createRunBudget(budgetKey, baseOpts = {}) {
@@ -237,6 +271,26 @@ function formatBreachId(budgetKey, parsed) {
   return `${parsed.day}:${budgetKey} (${reasons.join(', ')})`;
 }
 
+function collectRowBreaches(budgetKey, parsed, validDays, out) {
+  const seenDays = new Set();
+  for (const entry of [parsed, parsed?.prev]) {
+    if (!entry || typeof entry !== 'object' || typeof entry.day !== 'string') continue;
+    if (seenDays.has(entry.day) || !validDays.has(entry.day) || !isCounterBreached(entry)) continue;
+    seenDays.add(entry.day);
+    const itemKey = `${entry.day}:${budgetKey}`;
+    out.ids.push(formatBreachId(budgetKey, entry));
+    out.itemKeys.push(itemKey);
+    out.byBudget[itemKey] = {
+      budget: budgetKey,
+      day: entry.day,
+      count: entry.count,
+      cap: entry.cap,
+      runExceeded: entry.runExceeded || 0,
+      ageExceeded: entry.ageExceeded || 0,
+    };
+  }
+}
+
 async function findRecentSpendWriteBreaches(conn = rootDb, { now = new Date() } = {}) {
   const todayEt = etDateString(now);
   const yesterdayEt = etDateString(addETDays(now, -1));
@@ -245,18 +299,13 @@ async function findRecentSpendWriteBreaches(conn = rootDb, { now = new Date() } 
     .where('key', 'like', `${SETTING_PREFIX}%`)
     .select('key', 'value');
 
-  const ids = [];
-  const itemKeys = [];
-  const byBudget = {};
+  const out = { ids: [], itemKeys: [], byBudget: {} };
   for (const row of rows || []) {
     const budgetKey = String(row.key || '').slice(SETTING_PREFIX.length);
     const parsed = parseCounterRow(row.value);
-    if (!parsed || !validDays.has(parsed.day) || !isCounterBreached(parsed)) continue;
-    ids.push(formatBreachId(budgetKey, parsed));
-    itemKeys.push(`${parsed.day}:${budgetKey}`);
-    byBudget[budgetKey] = { day: parsed.day, count: parsed.count, cap: parsed.cap, runExceeded: parsed.runExceeded || 0, ageExceeded: parsed.ageExceeded || 0 };
+    if (parsed) collectRowBreaches(budgetKey, parsed, validDays, out);
   }
-  return { count: ids.length, ids, itemKeys, detail: { window: [yesterdayEt, todayEt], budgets: byBudget } };
+  return { count: out.ids.length, ids: out.ids, itemKeys: out.itemKeys, detail: { window: [yesterdayEt, todayEt], budgets: out.byBudget } };
 }
 
 function resetWarnCooldownForTest() {
@@ -273,6 +322,8 @@ module.exports = {
   observeLlmDispatch,
   observeEmailExpense,
   createRunBudget,
+  withRunBudget,
+  getActiveRunBudget,
   findRecentSpendWriteBreaches,
   _test: { parseCounterRow, isCounterBreached, resetWarnCooldownForTest },
 };

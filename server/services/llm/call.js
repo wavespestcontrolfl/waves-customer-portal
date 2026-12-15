@@ -437,6 +437,7 @@ async function callOpenAI({ model, system, text, images = [], documents = [], js
   if (!process.env.OPENAI_API_KEY) return { ok: false, reason: 'no_key' };
   const base = { provider: 'openai', requestedModel: model, laneId, promptVersion, policyLabel };
   const t0 = nowMs();
+  spendWriteGuard.observeLlmDispatch({ provider: 'openai', model, policy: policyLabel }, { laneId });
   try {
     const resp = await fetch(OPENAI_RESPONSES_API, {
       method: 'POST',
@@ -488,6 +489,7 @@ async function callTypeSafe({ model, state, questions, timeoutMs = 15000, laneId
   if (!process.env.TYPESAFE_API_KEY) return failedLeg(base, { latencyMs: 0 }, 'no_key');
   if (!TYPESAFE_PINNED_MODEL_RE.test(String(model || ''))) return failedLeg(base, { latencyMs: 0 }, 'typesafe_unpinned_model');
   const t0 = nowMs();
+  spendWriteGuard.observeLlmDispatch({ provider: 'typesafe', model, policy: policyLabel }, { laneId });
   try {
     const resp = await fetch(TYPESAFE_SYSTEMONE_API, {
       method: 'POST',
@@ -585,6 +587,7 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
   const refusal = clefImagesRefusal(plan, bodyText, images);
   if (refusal) return failedLeg(base, { latencyMs: 0 }, refusal);
   const t0 = nowMs();
+  spendWriteGuard.observeLlmDispatch({ provider: 'cloudflare', model, policy: policyLabel }, { laneId });
   try {
     const resp = await fetch(`${WORKERS_AI_ACCOUNTS_API}/${encodeURIComponent(account)}/ai/run/@cf/cloudflare/${model}`, {
       method: 'POST',
@@ -694,6 +697,7 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
   if (!key) return { ok: false, reason: 'no_key' };
   const base = { provider: 'gemini', requestedModel: model, laneId, promptVersion, policyLabel };
   const t0 = nowMs();
+  spendWriteGuard.observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });
   try {
     const resp = await fetch(geminiUrl(model), {
       method: 'POST',
@@ -830,6 +834,7 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
     const req = anthropicRequest({
       model, system, text, images, documents, tools, jsonMode, jsonSchema, maxTokens, effort, cacheTtl,
     });
+    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId });
     // maxRetries:0 whenever a budget is supplied — the SDK's per-request
     // timeout applies to EACH attempt, so its default retry policy (2 retries)
     // could hold a caller for ~3x its ceiling. Callers with a timeoutMs budget
@@ -880,6 +885,7 @@ async function callDeepAnthropic({ model, system, text, jsonMode = false, maxTok
   if (!anthropicClient && (!Anthropic || !process.env.ANTHROPIC_API_KEY)) return { ok: false, reason: 'no_key' };
   try {
     const client = anthropicClient || new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: DEFAULT_TIMEOUT_MS });
+    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId });
     const resp = (await require('./deep').createDeepMessage(
       client,
       { laneId, effort, cacheTtl, model, max_tokens: maxTokens, ...(system ? { system } : {}), messages: [{ role: 'user', content: text }] },
@@ -920,7 +926,6 @@ async function dispatch(route, payload = {}) {
   // `audio` is a Gemini-only field. Every other adapter would drop it and
   // answer from the prompt alone, as if it had heard the clip.
   if (args.audio && route.provider !== PROVIDER.GEMINI) return { ok: false, reason: 'unsupported_audio_provider' };
-  spendWriteGuard.observeLlmDispatch(route, payload);
   switch (route.provider) {
     case PROVIDER.OPENAI: return callOpenAI(args);
     case PROVIDER.GEMINI:

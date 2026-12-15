@@ -8,7 +8,9 @@ const {
   sourceAgeDaysFrom,
   recordShadowUsage,
   observeLlmDispatch,
+  observeEmailExpense,
   createRunBudget,
+  withRunBudget,
   findRecentSpendWriteBreaches,
   _test: { resetWarnCooldownForTest },
 } = require('../services/spend-write-guard');
@@ -113,5 +115,69 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
     expect(out.ids[0]).toContain('day=45/40');
     expect(out.ids[0]).toContain('run_over=2');
     expect(out.ids[0]).toContain('age_over=1');
+  });
+
+  test('findRecentSpendWriteBreaches preserves yesterday breach stored in prev after midnight rollover', async () => {
+    const rows = [
+      {
+        key: 'spend_write_guard:llm:sms-operational-actions',
+        value: JSON.stringify({
+          day: '2026-12-15',
+          count: 3,
+          cap: 750,
+          runExceeded: 0,
+          ageExceeded: 0,
+          prev: { day: '2026-12-14', count: 801, cap: 750, runExceeded: 0, ageExceeded: 0 },
+        }),
+      },
+    ];
+    const chain = { where: jest.fn(() => chain), select: jest.fn().mockResolvedValue(rows) };
+    const fakeDb = jest.fn(() => chain);
+
+    const out = await findRecentSpendWriteBreaches(fakeDb, { now: new Date('2026-12-15T11:55:00Z') });
+    expect(out.count).toBe(1);
+    expect(out.itemKeys).toEqual(['2026-12-14:llm:sms-operational-actions']);
+    expect(out.ids[0]).toContain('day=801/750');
+  });
+
+  test('withRunBudget scopes writer:email_expense per batch and triggers runExceeded past 25 writes', async () => {
+    const seenBindings = [];
+    const fakeConn = {
+      raw: jest.fn((_sql, bindings) => {
+        seenBindings.push(bindings);
+        return Promise.resolve({ rows: [{ value: JSON.stringify({ day: '2026-12-15', count: seenBindings.length }) }] });
+      }),
+    };
+    const now = new Date('2026-12-15T15:00:00Z');
+    await withRunBudget('writer:email_expense', async (budget) => {
+      for (let i = 0; i < 26; i += 1) {
+        observeEmailExpense({ received_at: '2026-12-15T14:00:00Z' }, { conn: fakeConn, now });
+      }
+      await new Promise((r) => setImmediate(r));
+      expect(budget.currentCount()).toBe(26);
+    }, { conn: fakeConn, now });
+
+    expect(seenBindings).toHaveLength(26);
+    // Binding index 7 is runDelta (0 for writes 1..25, 1 for write 26)
+    expect(seenBindings[24][7]).toBe(0);
+    expect(seenBindings[25][7]).toBe(1);
+  });
+
+  test('llm/call dispatch does not record spend when rejected locally before provider request', async () => {
+    const llmCall = require('../services/llm/call');
+    const guard = require('../services/spend-write-guard');
+    const spy = jest.spyOn(guard, 'observeLlmDispatch');
+    const prevKey = process.env.OPENAI_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    try {
+      const noKey = await llmCall.dispatch({ provider: 'openai', model: 'gpt-5-mini' }, { text: 'hi', laneId: 'test_lane' });
+      const badPdf = await llmCall.dispatch({ provider: 'gemini', model: 'gemini-2.5-flash' }, { text: 'hi', documents: [{ data: 'x' }], laneId: 'test_lane' });
+      expect(noKey).toMatchObject({ ok: false, reason: 'no_key' });
+      expect(badPdf).toMatchObject({ ok: false, reason: 'unsupported_pdf_provider' });
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      if (prevKey !== undefined) process.env.OPENAI_API_KEY = prevKey;
+      spy.mockRestore();
+    }
   });
 });

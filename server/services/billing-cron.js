@@ -266,7 +266,11 @@ const MONTHLY_LOCK_RETRY_DELAY_MS = 3000;
 // ladder exhausted or stopped). A bare failed row (a run killed between charge()
 // inserting it and the arming write) has none, so the customer is reported
 // unresolved and the bookmark holds.
-function collectMonthlyDuesUnderLock(customer, period, attemptedSince = null) {
+function observeBudgetIfPresent(budget) {
+  if (budget) budget.observeQuiet();
+}
+
+function collectMonthlyDuesUnderLock(customer, period, attemptedSince = null, opts = {}) {
   return withCustomerBillingLock(customer.id, async () => {
     const existingCharge = await findCollectedMonthlyPayment(customer.id, period);
     if (existingCharge) return { alreadyCollected: existingCharge };
@@ -305,6 +309,7 @@ function collectMonthlyDuesUnderLock(customer, period, attemptedSince = null) {
     // whichever of the two collectors attempts a customer's obligation
     // SECOND today always advances past a FIRST attempt's key.
     const idempotencyKey = await deriveMonthlyChargeIdempotencyKey(customer.id, period.monthKey, db);
+    observeBudgetIfPresent(opts.monthlyBudget);
     let paymentResult;
     try {
       paymentResult = await service.chargeMonthly(customer.id, idempotencyKey);
@@ -610,7 +615,6 @@ const BillingCron = {
           skipped++;
           continue;
         }
-        monthlyBudget.observeQuiet();
 
         // GUARD 3: wrong billing day — skip silently (no log; not an anomaly).
         // The cron now runs daily (scheduler.js), so this guard is what
@@ -704,7 +708,7 @@ const BillingCron = {
         // matches once a month). See collectMonthlyDuesUnderLock and
         // retryOnContention.
         const attempt = await retryOnContention(
-          () => collectMonthlyDuesUnderLock(customer, { monthKey, monthStart, monthEnd }, billingDate),
+          () => collectMonthlyDuesUnderLock(customer, { monthKey, monthStart, monthEnd }, billingDate, { monthlyBudget }),
           { attempts: MONTHLY_LOCK_RETRY_ATTEMPTS, delayMs: MONTHLY_LOCK_RETRY_DELAY_MS, label: `Monthly charge for customer ${customer.id}` },
         );
         const lockOutcome = attempt.ok ? attempt.value : { claimHeldElsewhere: true };
@@ -1139,10 +1143,8 @@ const BillingCron = {
     const ctx = loadRetryContext();
     const failedPayments = await armedRetryQuery(db, { dueBy: now }).select('*');
 
-    let retried = 0; let succeeded = 0; let processing = 0; let failedAgain = 0;
-    const retryBudget = createRunBudget('writer:payment_retry');
+    let retried = 0; let succeeded = 0; let processing = 0; let failedAgain = 0; const retryBudget = createRunBudget('writer:payment_retry');
     for (const payment of failedPayments) {
-      retryBudget.observeQuiet();
       retried++;
       // Anchor for the concurrent-settlement guard at the final-failure
       // pause write below: a payment that settles while this attempt is in
@@ -1450,6 +1452,7 @@ const BillingCron = {
             // the month the rung happens to land in — a July decline
             // recovered Aug 1 must not satisfy August's month-window dedupe
             // and skip a whole billing cycle.
+            retryBudget.observeQuiet();
             const charged = await service.charge(payment.customer_id, baseAmount, monthlyDescription, {
               type: 'monthly_autopay',
               tier: monthlyCustomer?.waveguard_tier || '',
@@ -1478,6 +1481,7 @@ const BillingCron = {
             newPayment = lockOutcome.charged;
           }
         } else {
+          retryBudget.observeQuiet();
           newPayment = await service.chargeOneTime(
             payment.customer_id,
             baseAmount,

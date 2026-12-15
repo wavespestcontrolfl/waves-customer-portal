@@ -57,14 +57,32 @@ function parseSafeLocalTestDb(urlStr) {
     const recovered = await recordShadowUsage(laneKey, { now: day2, conn: db });
     expect(recovered).toMatchObject({ day: '2026-12-16', count: 1 });
 
-    // Simulate daily cap breach and confirm findRecentSpendWriteBreaches surfaces it
+    // Simulate daily cap breach on day2, then roll over to day3 BEFORE morning sweep
     await db('system_settings').where({ key: settingKey }).update({
-      value: JSON.stringify({ day: '2026-12-16', count: 500, cap: 500, runExceeded: 0, ageExceeded: 0 }),
+      value: JSON.stringify({ day: '2026-12-16', count: 500, cap: 500, runExceeded: 0, ageExceeded: 0, prev: null }),
     });
     const breached = await recordShadowUsage(laneKey, { now: day2, conn: db });
     expect(breached).toMatchObject({ day: '2026-12-16', count: 501, dayExceeded: true, breached: true });
 
-    const found = await findRecentSpendWriteBreaches(db, { now: day2 });
-    expect(found.itemKeys).toContain(`2026-12-16:${laneKey}`);
+    const foundDay2 = await findRecentSpendWriteBreaches(db, { now: day2 });
+    expect(foundDay2.itemKeys).toContain(`2026-12-16:${laneKey}`);
+
+    // First and second calls on day3 (00:05 ET & 00:10 ET) must preserve day2's breach for the 6:55 AM sweep
+    const day3Early = new Date('2026-12-17T05:05:00Z');
+    const day3Second = new Date('2026-12-17T05:10:00Z');
+    const r3a = await recordShadowUsage(laneKey, { now: day3Early, conn: db });
+    const r3b = await recordShadowUsage(laneKey, { now: day3Second, conn: db });
+    expect(r3a).toMatchObject({ day: '2026-12-17', count: 1, breached: false });
+    expect(r3b).toMatchObject({ day: '2026-12-17', count: 2, breached: false });
+
+    const foundDay3Morning = await findRecentSpendWriteBreaches(db, { now: new Date('2026-12-17T11:55:00Z') });
+    expect(foundDay3Morning.itemKeys).toContain(`2026-12-16:${laneKey}`);
+    expect(foundDay3Morning.itemKeys).not.toContain(`2026-12-17:${laneKey}`);
+
+    // By day4, day2 ages out cleanly when day4 rolls over
+    const day4 = new Date('2026-12-18T15:00:00Z');
+    await recordShadowUsage(laneKey, { now: day4, conn: db });
+    const foundDay4 = await findRecentSpendWriteBreaches(db, { now: day4 });
+    expect(foundDay4.itemKeys).not.toContain(`2026-12-16:${laneKey}`);
   });
 });
