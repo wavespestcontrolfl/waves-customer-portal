@@ -28,7 +28,7 @@ const { zoneRouteDaysLive, schedulingPlanMinutesOnly } = require('../../config/f
 const { readZoneRouteDays } = require('./zone-route-days');
 const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
 const {
-  STAFF_FAMILY_TIE, staffFamilyServiceTypeFor, arrivalSlotFamilyTie, capacityStaffTieField, gapFamilyTie,
+  STAFF_FAMILY_TIE, staffFamilyServiceTypeFor, arrivalSlotFamilyTie, capacitySlotFamilyFields, gapFamilyTie,
   requestedServiceEntries, optsWithStoredAddons, optsWithCapacityFamily, resolveStaffFamilyTarget,
 } = require('./family-tie-break');
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
@@ -647,7 +647,7 @@ async function findCapacitySlots(opts) {
       // The drive into this stop as the simulation drove it, so a picker can
       // show "N min here". from_name stays null: route rows carry no name.
       drive_in_minutes: legs.driveIn, from_home_base: legs.fromHome, from_name: null,
-      score: fit.detourMinutes + daysOut * 0.5 - familyScore, service_family_score: familyScore,
+      ...capacitySlotFamilyFields({ fit, daysOut, context, techId: tech.id, capacityFamilyOpts, familyScore }),
       occupied_minutes: fit.occupiedMinutes, waiting_minutes: fit.waitingMinutes,
       estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
       ...(Number.isFinite(fit.arrivalMarginMinutes) ? { arrival_margin_minutes: fit.arrivalMarginMinutes } : {}),
@@ -660,7 +660,7 @@ async function findCapacitySlots(opts) {
       return_time: minutesToTime(Math.ceil(fit.finishMinute)),
       route_mode: 'arrival_windows', travel_source: fit.travelSource, travel_reasons: fit.travelReasons,
       stops_that_day: fit.arrivals.length - 1, latest_start_min: start,
-      ...withRampField(context.rampExtraMinutes), ...capacityStaffTieField(context, tech.id, fit, capacityFamilyOpts),
+      ...withRampField(context.rampExtraMinutes),
       ...arrivalBlockFields(fit, day, context, floor),
       // Route neighbours of this placement (packed-ends filter below) — BY
       // TIME, including unassigned fixed blockers (Codex r3 P1; see

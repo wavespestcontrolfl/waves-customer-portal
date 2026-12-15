@@ -76,12 +76,21 @@ function arrivalTargetType(context, opts) {
   return combineServiceTypes(items);
 }
 
-function arrivalNeighbors(rows, fit, targetId) {
+function arrivalNeighbors(rows, fit, targetId, excludeIds = []) {
   const order = Array.isArray(fit?.routeOrder) ? fit.routeOrder : [];
   const index = order.indexOf(targetId);
   if (index < 0) return { before: null, after: null };
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  return { before: index > 0 ? byId.get(order[index - 1]) : null, after: byId.get(order[index + 1]) || null };
+  const skip = new Set([targetId, ...(excludeIds || [])].filter((id) => id != null).map(String));
+  const byId = new Map(rows.map((row) => [String(row.id), row]));
+  let before = null;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (!skip.has(String(order[i]))) { before = byId.get(String(order[i])) || null; break; }
+  }
+  let after = null;
+  for (let i = index + 1; i < order.length; i += 1) {
+    if (!skip.has(String(order[i]))) { after = byId.get(String(order[i])) || null; break; }
+  }
+  return { before, after };
 }
 
 function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
@@ -92,7 +101,7 @@ function arrivalSlotFamilyTie(context, techId, fit, opts = null) {
   return serviceFamilyTieBreak(
     context.rows.filter((row) => row.technician_id === techId),
     targetType,
-    { ...arrivalNeighbors(context.rows, fit, target?.id), excludeIds },
+    { ...arrivalNeighbors(context.rows, fit, target?.id, excludeIds), excludeIds },
   );
 }
 
@@ -104,7 +113,9 @@ async function loadStoredAddonsForIds(db, ids) {
   const unique = [...new Set(Array.from(ids || []).filter((id) => id != null).map(String))];
   if (!unique.length || typeof db !== 'function') return [];
   try {
-    const rows = await db('scheduled_service_addons').whereIn('scheduled_service_id', unique).select('service_name as service_type', 'service_id');
+    const rows = await db('scheduled_service_addons')
+      .whereIn('scheduled_service_id', unique)
+      .select('service_name as service_type', 'service_id', 'service_key_snapshot');
     return Array.isArray(rows) ? rows : [];
   } catch { return []; }
 }
@@ -153,41 +164,55 @@ async function resolveCatalogFamilyLabel(db, items) {
   return families.has('lawn') ? 'Lawn Care' : 'Pest Control';
 }
 
-async function arrivalUnitItems(db, opts, target) {
+function isProspectiveContext(context, opts) {
+  return Boolean(context?.prospective || opts?.arrivalWindow?.prospective || String(context?.target?.id || '') === '__prospective__');
+}
+
+function storedUnitAddonIds(opts, target) {
+  const sid = opts.arrivalWindow?.serviceId;
+  if (opts.arrivalWindow?.alone === true) return [sid];
+  return [sid, ...(Array.isArray(target?.memberIds) ? target.memberIds : [])];
+}
+
+async function arrivalUnitItems(db, opts, target, prospective = false) {
   const addons = Array.isArray(opts.serviceAddons) ? opts.serviceAddons.filter(Boolean) : null;
-  const stored = storedTargetServices(target);
+  const stored = prospective ? [] : storedTargetServices(target);
   if (!stored.length) return [...requestedServiceEntries(opts), ...(addons || [])];
-  const pending = pendingServiceTypes(opts).length ? requestedServiceEntries(opts) : [];
-  if (pending.length) {
-    const siblingAddons = addons ?? (await loadStoredAddonsForIds(db, nonSelfMemberIds(target, opts.arrivalWindow?.serviceId)));
-    return [...nonSelfMemberServices(target), ...pending, ...siblingAddons];
+  if (pendingServiceTypes(opts).length) {
+    const sibIds = nonSelfMemberIds(target, opts.arrivalWindow?.serviceId);
+    const sibAddons = addons ?? (await loadStoredAddonsForIds(db, sibIds));
+    return [...nonSelfMemberServices(target), ...requestedServiceEntries(opts), ...sibAddons];
   }
-  const allIds = opts.arrivalWindow?.alone === true
-    ? [opts.arrivalWindow.serviceId]
-    : [opts.arrivalWindow?.serviceId, ...(Array.isArray(target?.memberIds) ? target.memberIds : [])];
-  return [...stored, ...(addons ?? (await loadStoredAddonsForIds(db, allIds)))];
+  const unitAddons = addons ?? (await loadStoredAddonsForIds(db, storedUnitAddonIds(opts, target)));
+  return [...stored, ...unitAddons];
 }
 
 async function optsWithStoredAddons(db, opts, routes) {
   if (!opts || isCustomerOpts(opts)) return opts;
-  const firstTarget = Array.isArray(routes) ? routes[0]?.context?.target : null;
-  return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, await arrivalUnitItems(db, opts, firstTarget)) };
+  const firstCtx = Array.isArray(routes) ? routes[0]?.context : null;
+  const items = await arrivalUnitItems(db, opts, firstCtx?.target, isProspectiveContext(firstCtx, opts));
+  return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, items) };
 }
 
 async function optsWithCapacityFamily(db, opts, candidates, requestedServices = null) {
   if (!opts || isCustomerOpts(opts)) return opts;
-  const firstTarget = Array.isArray(candidates) ? candidates[0]?.context?.target : null;
-  if (firstTarget && storedTargetServices(firstTarget).length) {
-    return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, await arrivalUnitItems(db, opts, firstTarget)) };
+  const firstCtx = Array.isArray(candidates) ? candidates[0]?.context : null;
+  if (firstCtx && !isProspectiveContext(firstCtx, opts) && storedTargetServices(firstCtx.target).length) {
+    const items = await arrivalUnitItems(db, opts, firstCtx.target, false);
+    return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, items) };
   }
   const items = pendingServiceTypes(opts).length
     ? [...requestedServiceEntries(opts), ...(Array.isArray(opts.serviceAddons) ? opts.serviceAddons.filter(Boolean) : [])]
-    : (Array.isArray(requestedServices) ? requestedServices : requestedServiceEntries(opts));
+    : (Array.isArray(requestedServices) && requestedServices.length ? requestedServices : requestedServiceEntries(opts));
   return { ...opts, [RESOLVED_FAMILY_TARGET]: await resolveCatalogFamilyLabel(db, items) };
 }
 
-function capacityStaffTieField(context, techId, fit, opts) {
-  return { [STAFF_FAMILY_TIE]: isCustomerOpts(opts) ? 0 : arrivalSlotFamilyTie(context, techId, fit, opts) };
+function capacitySlotFamilyFields({ fit, daysOut, context, techId, capacityFamilyOpts, familyScore }) {
+  if (isCustomerOpts(capacityFamilyOpts)) {
+    return { score: fit.detourMinutes + daysOut * 0.5 - familyScore, service_family_score: familyScore, [STAFF_FAMILY_TIE]: 0 };
+  }
+  const staffTie = arrivalSlotFamilyTie(context, techId, fit, capacityFamilyOpts);
+  return { score: fit.detourMinutes + daysOut * 0.5 - staffTie, service_family_score: familyScore, [STAFF_FAMILY_TIE]: staffTie };
 }
 
 async function loadStoredGapUnitRows(db, ids, alone) {
@@ -235,6 +260,6 @@ async function resolveStaffFamilyTarget(db, opts, wantsPackedEnds) {
 
 module.exports = {
   STAFF_FAMILY_TIE, RESOLVED_FAMILY_TARGET, staffFamilyServiceTypeFor, arrivalSlotFamilyTie,
-  capacityStaffTieField, gapFamilyTie, requestedServiceEntries, loadStoredAddonsForIds,
+  capacitySlotFamilyFields, gapFamilyTie, requestedServiceEntries, loadStoredAddonsForIds,
   resolveCatalogFamilyLabel, optsWithStoredAddons, optsWithCapacityFamily, resolveStaffFamilyTarget,
 };

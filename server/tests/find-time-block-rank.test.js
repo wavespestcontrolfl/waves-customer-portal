@@ -432,18 +432,19 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
     expect(arrivalSlotFamilyTie(editCtx, 't1', { routeOrder: ['edited-lawn', 'l2'] }, preparedMove)).toBe(0);
 
     // Standalone stored visit with catalog service_id (Top Dress -> lawn_care) preserves catalog identity.
-    const { optsWithCapacityFamily, capacityStaffTieField } = require('../services/scheduling/family-tie-break');
+    const { optsWithCapacityFamily, capacitySlotFamilyFields } = require('../services/scheduling/family-tie-break');
     const topDressId = '11111111-1111-4111-8111-111111111111';
     const topDressDb = (table) => {
       let qIds = [];
+      let qKeys = [];
       const chain = {
         where(fn) {
-          fn({ whereIn(_c, v) { qIds = v; }, orWhereIn() {} });
+          fn({ whereIn(_c, v) { qIds = v; }, orWhereIn(_c, v) { qKeys = v; } });
           return chain;
         },
         whereIn() { return chain; },
-        select: async () => (table === 'services' && qIds.includes(topDressId)
-          ? [{ id: topDressId, service_key: 'top_dress', category: 'lawn_care', name: 'Top Dress' }]
+        select: async () => (table === 'services' && (qIds.includes(topDressId) || qKeys.includes('top_dressing'))
+          ? [{ id: topDressId, service_key: 'top_dressing', category: 'lawn_care', name: 'Top Dress' }]
           : []),
       };
       return chain;
@@ -458,6 +459,30 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
       [{ context: standaloneTopDressCtx }],
     );
     expect(arrivalSlotFamilyTie(standaloneTopDressCtx, 't1', { routeOrder: ['td-row', 'l2'] }, preparedStandalone)).toBe(1.5);
+
+    // Prospective capacity target with service_type='Top Dress' + serviceKey='top_dressing' uses requestedServices catalog key -> Lawn Care (+1.5) and bounded staff score.
+    const prospCapCtx = {
+      prospective: true,
+      target: { id: 'prospective', service_type: 'Top Dress' },
+      rows: lawnRows,
+    };
+    const prospCapOpts = await optsWithCapacityFamily(
+      topDressDb,
+      { serviceType: 'Top Dress', serviceKey: 'top_dressing' },
+      [{ context: prospCapCtx }],
+      [{ service_type: 'Top Dress', service_key: 'top_dressing' }],
+    );
+    const prospFields = capacitySlotFamilyFields({
+      fit: { detourMinutes: 10, routeOrder: ['prospective', 'l2'] },
+      daysOut: 0,
+      context: prospCapCtx,
+      techId: 't1',
+      capacityFamilyOpts: prospCapOpts,
+      familyScore: 8,
+    });
+    expect(prospFields[STAFF_FAMILY_TIE]).toBe(1.5);
+    expect(prospFields.score).toBe(8.5);
+    expect(prospFields.service_family_score).toBe(8);
 
     // Capacity mode resolves the full loaded moving unit (memberServices + siblings) even when excludeServiceIds only lists the selected row.
     const sharedCapacityCtx = {
@@ -475,7 +500,32 @@ describe('staff bounded same-service-family tie-break (owner 2026-12-14)', () =>
       [{ context: sharedCapacityCtx }],
       [{ service_type: 'Lawn Care' }],
     );
-    expect(capacityStaffTieField(sharedCapacityCtx, 't1', { routeOrder: ['l1', 'l2'] }, capOpts)[STAFF_FAMILY_TIE]).toBe(0);
+    const sharedFields = capacitySlotFamilyFields({
+      fit: { detourMinutes: 10, routeOrder: ['l1', 'p1', 'l2'] },
+      daysOut: 0,
+      context: sharedCapacityCtx,
+      techId: 't1',
+      capacityFamilyOpts: capOpts,
+      familyScore: 8,
+    });
+    expect(sharedFields[STAFF_FAMILY_TIE]).toBe(0);
+    expect(sharedFields.score).toBe(10);
+
+    // Grouped visit skips moving memberIds in routeOrder to find the real external following neighbor.
+    const groupedNeighborCtx = {
+      target: {
+        id: 'l1',
+        service_type: 'Lawn Care',
+        memberIds: ['l1', 'l2'],
+        memberServices: [{ service_type: 'Lawn Care' }, { service_type: 'Tree & Shrub' }],
+      },
+      rows: [
+        { id: 'ext-lawn', technician_id: 't1', service_type: 'Lawn Care', estimated_duration_minutes: 60 },
+        { id: 'ext-pest', technician_id: 't1', service_type: 'Pest Control', estimated_duration_minutes: 60 },
+      ],
+    };
+    // Balanced 50/50 day (dominance 0), external neighbor after moving pair [l1, l2] is ext-pest -> switch penalty -0.3 rounds to -0.5.
+    expect(arrivalSlotFamilyTie(groupedNeighborCtx, 't1', { routeOrder: ['l1', 'l2', 'ext-pest', 'ext-lawn'] })).toBe(-0.5);
 
     // Combined mixed label + same-family add-on stays neutral (preserves mixed-family evidence).
     const { resolveCatalogFamilyLabel, requestedServiceEntries } = require('../services/scheduling/family-tie-break');
