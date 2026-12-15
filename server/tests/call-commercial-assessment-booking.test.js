@@ -1479,6 +1479,25 @@ describe('codex #6046 round 11', () => {
         [...CATALOG, WDO_ROW],
       );
       expect(termiteView.matched_service).toBe('Termite Spot Treatment');
+
+      // Model-supplied v1_retired in raw V1 JSON must be stripped by normalizeCallExtraction
+      // so a V1 response cannot spoof V1-retirement and skip independent V1 disagreement checks.
+      const { normalizeCallExtraction } = require('../utils/intake-normalize');
+      const normalizedModelV1 = normalizeCallExtraction({
+        matched_service: 'Rodent Control',
+        specific_service_name: 'Rodent Exclusion',
+        v1_retired: true,
+      });
+      expect(normalizedModelV1.v1_retired).toBeUndefined();
+      const spoofCheck = commercialAssessmentBookableFor({
+        extracted: normalizedModelV1,
+        preAdoptionExtracted: { ...normalizedModelV1 },
+        transcription: 'Caller: Can you inspect our commercial shop Thursday at noon?',
+        services: CATALOG,
+      });
+      expect(spoofCheck(makeV2({
+        service_request: { primary_service_category: 'exclusion', specific_service_name: 'Waves Assessment' },
+      }))).toBe(false);
     });
   });
 });

@@ -921,6 +921,10 @@ describe('V1-retired residential whole-structure waiver (owner ruling 2026-12-14
     expect(run(baseV2(), { transcription: 'Caller: I only own the bottom half.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I need a WDO for the lower half only.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: The unit number is 2B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: The unit is B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Caller: We need a WDO for the left unit of the duplex.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Agent: Do you have a unit number?\nCaller: 2B.' })).toBe(AV_UNIT_MISSING);
+    expect(run(baseV2(), { transcription: 'Agent: Is there a unit or suite number?\nCaller: Yes, B.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: Just one of the two units needs the WDO.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: We only need the upstairs inspected.' })).toBe(AV_UNIT_MISSING);
     expect(run(baseV2(), { transcription: 'Caller: I need a WDO at 100 Example Loop #B.' })).toBe(AV_UNIT_MISSING);

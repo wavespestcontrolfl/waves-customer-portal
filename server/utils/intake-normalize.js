@@ -376,8 +376,9 @@ function normalizeCallExtraction(extracted = {}, { callerPhone = null } = {}) {
   // demote to email_raw with the rest of the rejects.
   const usableEmail = validEmail && !looksGarbledTranscriptEmail(validEmail) ? validEmail : null;
 
+  const { v1_retired: _ignoredV1Retired, ...safeSource } = source;
   return {
-    ...source,
+    ...safeSource,
     first_name: cleanNullableText(source.first_name),
     last_name: cleanNullableText(source.last_name),
     email: usableEmail,
