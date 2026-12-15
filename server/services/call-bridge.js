@@ -29,6 +29,19 @@ const logger = require('./logger');
 // pick up first. `reservedCallLogId` is a row the caller already inserted
 // (and committed) with the same columns, so a caller can claim the call under
 // its own short lock without holding a connection across the Twilio request.
+function isStandaloneBridgeMetadata(metadata) {
+  return Boolean(metadata && (metadata.onsiteContact === true || metadata.standaloneContact === true));
+}
+
+function buildPromptParams({ to, from, callLogId, leadName, eventLabel, standalone }) {
+  const params = new URLSearchParams({ customerNumber: to, callerIdNumber: from });
+  if (callLogId) params.set('callLogId', callLogId);
+  if (leadName) params.set('leadName', leadName);
+  if (eventLabel) params.set('eventLabel', eventLabel);
+  if (standalone) params.set('noVoicemailSms', '1');
+  return params;
+}
+
 async function placeBridgeCall({ to, bridgePhone, from, bridgeFrom = from, customer = null, source, adminUserId = null, metadata = null, leadName = '', eventLabel = '', ringTimeoutSeconds = null, reservedCallLogId = null }) {
   const twilio = require('twilio');
   const config = require('../config');
@@ -45,13 +58,8 @@ async function placeBridgeCall({ to, bridgePhone, from, bridgeFrom = from, custo
   // after calls.create() returns, but racing the insert is cheap to avoid.
   const callLogId = reservedCallLogId || (await insertBridgeRow({ to, from, customer, source, metadata }));
 
-  const promptParams = new URLSearchParams({
-    customerNumber: to,
-    callerIdNumber: from,
-  });
-  if (callLogId) promptParams.set('callLogId', callLogId);
-  if (leadName) promptParams.set('leadName', leadName);
-  if (eventLabel) promptParams.set('eventLabel', eventLabel);
+  const standalone = isStandaloneBridgeMetadata(metadata);
+  const promptParams = buildPromptParams({ to, from, callLogId, leadName, eventLabel, standalone });
 
   // Step 1: ring the staff phone. On press-1 the customer is dialed. A
   // rejected create never produces a status callback, so the row is closed
@@ -105,6 +113,7 @@ async function placeBridgeCall({ to, bridgePhone, from, bridgeFrom = from, custo
     adminUserId,
     twilioSid: call.sid,
     deliveryStatus: 'initiated',
+    ...(standalone ? { standaloneContact: true, metadata: { standalone_contact: true, onsite_contact: true } } : {}),
   }).catch(() => {});
 
   return { callSid: call.sid, callLogId };

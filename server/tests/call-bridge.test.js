@@ -74,6 +74,23 @@ test('an unlinked number keeps the contact phone on the touchpoint', async () =>
   expect(recordTouchpoint).toHaveBeenCalledWith(expect.objectContaining({ customerId: null, contactPhone: '+19415550100' }));
 });
 
+test('standalone on-site bridge calls pass noVoicemailSms=1 and mark the initial voice touchpoint standalone', async () => {
+  primeDb();
+  await placeBridgeCall({
+    to: '+19415550199', bridgePhone: '+19415550101', from: '+19412975749',
+    customer: null, source: 'admin-onsite', metadata: { onsiteContact: true, onSiteVisitId: 'v-1' },
+  });
+  const args = mockCallsCreate.mock.calls[0][0];
+  expect(args.url).toContain('noVoicemailSms=1');
+  expect(recordTouchpoint).toHaveBeenCalledWith(expect.objectContaining({
+    customerId: null,
+    channel: 'voice',
+    contactPhone: '+19415550199',
+    standaloneContact: true,
+    metadata: { standalone_contact: true, onsite_contact: true },
+  }));
+});
+
 test('a rejected Twilio create closes the pre-inserted row as failed and rethrows', async () => {
   const { updates } = primeDb();
   mockCallsCreate.mockRejectedValueOnce(new Error('Unable to create record'));

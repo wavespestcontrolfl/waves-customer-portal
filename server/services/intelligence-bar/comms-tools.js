@@ -973,6 +973,7 @@ async function getConversationThread(input) {
   const offset = Math.max(0, Math.trunc(input.offset || 0));
 
   let phone;
+  let resolvedCustomerId = input.customer_id;
   if (input.phone) {
     phone = input.phone;
   } else {
@@ -980,6 +981,7 @@ async function getConversationThread(input) {
     if (!customer) return { error: 'Customer not found' };
     if (customer.error) return customer;
     phone = customer.phone;
+    resolvedCustomerId = customer.id;
   }
 
   if (!phone) return { error: 'No phone number found' };
@@ -992,8 +994,8 @@ async function getConversationThread(input) {
     })
     .leftJoin('customers', 'sms_log.customer_id', 'customers.id')
     .modify(qb => {
-      if (input.customer_id) {
-        qb.where(scope => scope.where('sms_log.customer_id', input.customer_id)
+      if (resolvedCustomerId) {
+        qb.where(scope => scope.where('sms_log.customer_id', resolvedCustomerId)
           .orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').whereRaw(NOT_STANDALONE_SMS_LOG_SQL)));
       }
     })

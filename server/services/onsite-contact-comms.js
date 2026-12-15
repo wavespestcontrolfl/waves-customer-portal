@@ -72,6 +72,16 @@ const bearerCheckHasCustomerBoundLink = (b) => Boolean(
     || b.preps || b.moves || b.consultationLeadId || b.estimateLeadId),
 );
 
+async function hasDisallowedOnSitePortalLink(ccl, cleanBody, conn) {
+  if (ccl.linkTextUnstable(cleanBody) || ccl.nestedOwnedLinkRuns(cleanBody).length > 0 || ccl.ownedPortalLinkSpans(cleanBody).length > 0) {
+    return true;
+  }
+  const presence = await ccl.composerOnlyLinkPresence(cleanBody, { includeVerifyOnly: true }, conn);
+  if (presence.present) return true;
+  const { owners, unresolved } = await ccl.linkOwnersInBody(cleanBody, conn);
+  return owners.length > 0 || unresolved.length > 0;
+}
+
 async function checkOnSiteSmsBodyPolicy(cleanBody, targetPhone, conn = db) {
   if (require('./review-ask-history').looksLikeReviewAsk(cleanBody)) {
     return { status: 409, error: 'Review requests cannot be sent to a visit on-site contact.' };
@@ -81,17 +91,13 @@ async function checkOnSiteSmsBodyPolicy(cleanBody, targetPhone, conn = db) {
   try {
     const autopay = await ccl.autopayLinkSendCheck(cleanBody, toLast10, { trustedCustomerId: null });
     if (autopay.present) return { status: 409, error: 'Auto Pay links cannot be sent to a visit on-site contact.' };
-    if (ccl.ownedPortalLinkSpans(cleanBody).length > 0) {
+    if (await hasDisallowedOnSitePortalLink(ccl, cleanBody, conn)) {
       return { status: 409, error: 'Customer or portal links cannot be sent to a visit on-site contact.' };
     }
     const bearer = await ccl.bearerLinkSendCheck(cleanBody, toLast10, { trustedCustomerId: null, usDestination: true });
     if (!bearer.ok) return { status: 409, error: bearer.error };
     if (bearerCheckHasCustomerBoundLink(bearer)) {
       return { status: 409, error: 'Customer-bound links cannot be sent to a visit on-site contact.' };
-    }
-    const { owners, unresolved } = await ccl.linkOwnersInBody(cleanBody, conn);
-    if (owners.length > 0 || unresolved.length > 0) {
-      return { status: 409, error: 'Customer or portal links cannot be sent to a visit on-site contact.' };
     }
   } catch {
     return { status: 503, error: 'Could not verify links in this message — try again in a moment.' };
@@ -161,8 +167,8 @@ function validateOnSiteCallEnvelope(req) {
   if (req.techRole !== 'admin') return { status: 403, error: 'Admin access required' };
   if (b.customerId) return { status: 400, error: 'Cannot specify customerId for a standalone on-site contact call' };
   if (b.relatedCommitmentId || b.relatedCallId) return { status: 400, error: 'Cannot link callback context to a standalone on-site contact call' };
-  const source = typeof b.source === 'string' && b.source.trim() ? b.source.trim().slice(0, 60) : 'admin-onsite';
-  return { source };
+  const uiSource = typeof b.source === 'string' && b.source.trim() ? b.source.trim().slice(0, 60) : undefined;
+  return { uiSource };
 }
 
 async function handleOnSiteBridgeCall(req, res, next) {
@@ -178,9 +184,10 @@ async function handleOnSiteBridgeCall(req, res, next) {
       bridgePhone: process.env.ADAM_PHONE || `+1${ADMIN_PHONE_FALLBACK}`,
       from: require('./home-line').homeLineCallerId(null),
       bridgeFrom: TWILIO_NUMBERS.mainLine.number,
-      customer: null, source: env.source, adminUserId: req.technicianId, leadName: target.name,
+      customer: null, source: 'admin-onsite', adminUserId: req.technicianId, leadName: target.name,
       metadata: {
         onSiteVisitId: target.visit.id, onsiteContact: true,
+        ...(env.uiSource ? { ui_source: env.uiSource } : {}),
         customer_link_override: { customer_id: null, reason: 'visit_onsite_contact' },
         placed_by: req.technicianId, placed_by_role: req.techRole,
       },

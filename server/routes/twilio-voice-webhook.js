@@ -4215,6 +4215,15 @@ router.post('/transcription', async (req, res) => {
 // call_log.id is a uuid; the prompt URL carries it as a string.
 const CALL_LOG_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function buildOutboundConnectParams({ callLogId, customerNumber, callerIdNumber, noVoicemailSms } = {}) {
+  const params = new URLSearchParams();
+  if (callLogId) params.set('callLogId', callLogId);
+  params.set('customerNumber', customerNumber);
+  if (callerIdNumber) params.set('callerIdNumber', callerIdNumber);
+  if (String(noVoicemailSms) === '1') params.set('noVoicemailSms', '1');
+  return params;
+}
+
 router.post('/outbound-admin-prompt', async (req, res) => {
   try {
     const { callLogId, customerNumber, callerIdNumber, leadName: rawName = '' } = req.query;
@@ -4237,10 +4246,7 @@ router.post('/outbound-admin-prompt', async (req, res) => {
       .slice(0, 80);
     const firstName = rawName.trim().split(/\s+/)[0] || 'a customer';
 
-    const params = new URLSearchParams();
-    if (callLogId) params.set('callLogId', callLogId);
-    params.set('customerNumber', customerNumber);
-    if (callerIdNumber) params.set('callerIdNumber', callerIdNumber);
+    const params = buildOutboundConnectParams(req.query);
 
     const twiml = new VoiceResponse();
     const gather = twiml.gather({
@@ -4305,9 +4311,6 @@ router.post('/outbound-connect', async (req, res) => {
     // 2026-06-12 at Adam's direction). FL §934.03 note: the customer leg
     // has never received a recording disclosure on outbound calls.
     const twiml = new VoiceResponse();
-    const voicemailText = outboundVoicemailTextDialOptions({
-      callLogId: rawCallLogId, customerNumber, callerIdNumber,
-    });
     // The completion action rides only an actual callback attempt — a
     // bridge linked to a commitment or stamped with the card policy — read
     // from the persisted row whatever the gate says, so ordinary admin
@@ -4315,7 +4318,11 @@ router.post('/outbound-connect', async (req, res) => {
     // after rollback. On a read failure, keep dialing with the harmless
     // completion action.
     const callbackRow = CALL_LOG_ID_SHAPE.test(String(rawCallLogId || ''))
-      ? await db('call_log').where({ id: rawCallLogId }).first('metadata').catch(() => null) : undefined;
+      ? await db('call_log').where({ id: rawCallLogId }).first('source', 'metadata').catch(() => null) : undefined;
+    const voicemailText = outboundVoicemailTextDialOptions({
+      callLogId: rawCallLogId, customerNumber, callerIdNumber,
+      noVoicemailSms: isStandaloneOutboundCall(callbackRow, req.query.noVoicemailSms, req.body.noVoicemailSms),
+    });
     const persistedAttempt = foldVoiceMetadata(callbackRow?.metadata, {});
     const callbackCompletion = callbackRow === null || !!persistedAttempt.relatedCommitmentId || persistedAttempt.callback_policy === 'card';
     const dial = twiml.dial({
@@ -4364,10 +4371,17 @@ router.post('/outbound-connect', async (req, res) => {
 // =========================================================================
 const AMD_MACHINE_DETECTED_KEY = 'voicemail_detected_at';
 
-function outboundVoicemailTextDialOptions({ callLogId, customerNumber, callerIdNumber } = {}) {
+function isStandaloneOutboundCall(row, ...flags) {
+  if (flags.some((f) => f === true || String(f) === '1')) return true;
+  if (row?.source === 'admin-onsite') return true;
+  const meta = foldVoiceMetadata(row?.metadata, {});
+  return meta.onsiteContact === true || meta.standaloneContact === true;
+}
+
+function outboundVoicemailTextDialOptions({ callLogId, customerNumber, callerIdNumber, noVoicemailSms = false } = {}) {
   const { isEnabled } = require('../config/feature-gates');
-  // Technician-line calls use this same bridge but exclude automated texts.
-  if (!isEnabled(OUTBOUND_VOICEMAIL_SMS_GATE) || TWILIO_NUMBERS.isTechLine(callerIdNumber)) return { dial: {}, number: {} };
+  // Technician-line and standalone on-site calls use this same bridge but exclude automated texts.
+  if (!isEnabled(OUTBOUND_VOICEMAIL_SMS_GATE) || TWILIO_NUMBERS.isTechLine(callerIdNumber) || isStandaloneOutboundCall(null, noVoicemailSms)) return { dial: {}, number: {} };
   const params = new URLSearchParams();
   if (callLogId && callLogId !== 'undefined') params.set('callLogId', callLogId);
   if (customerNumber) params.set('customerNumber', customerNumber);
@@ -4442,16 +4456,22 @@ function voicemailTextStamp(result, why) {
 // Machine verdict: text first, hang up only on a real send.
 async function handleVoicemailDetected({ callLogId, customerNumber, callerIdNumber, childCallSid }) {
   const { row, customer } = await loadOutboundCallContext(callLogId);
-  const relatedCallId = foldVoiceMetadata(row?.metadata, {}).relatedCallId || null;
+  if (isStandaloneOutboundCall(row)) {
+    await patchCallLogMetadata(callLogId, voicemailTextStamp({ sent: false, skipped: 'onsite_contact' }, { reason: 'onsite_contact' }));
+    return;
+  }
+  const safeRow = row || {};
+  const safeCustomer = customer || {};
+  const relatedCallId = foldVoiceMetadata(safeRow.metadata, {}).relatedCallId || null;
   // The customer number always comes from the TwiML query (the originator
   // set it) — never from call_log.to_phone, which on the auto-bridge rows
   // is the admin cell.
-  const why = await resolveOutboundCallReason({ call: row || {}, phone: customerNumber });
+  const why = await resolveOutboundCallReason({ call: safeRow, phone: customerNumber });
   const result = await sendOutboundVoicemailText({
     phone: customerNumber,
-    customerId: customer?.id || row?.customer_id || null,
-    firstName: customer?.first_name || '',
-    callLogId: row?.id || null,
+    customerId: safeCustomer.id || safeRow.customer_id || null,
+    firstName: safeCustomer.first_name || '',
+    callLogId: safeRow.id || null,
     callSid: childCallSid || null,
     callerId: callerIdNumber,
     reason: why.reason,

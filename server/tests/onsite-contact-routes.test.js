@@ -24,6 +24,7 @@ const mockParkThreadSuggestions = jest.fn(async () => []);
 const mockSweepStaleSuggestions = jest.fn(async () => {});
 let mockRecruitingMessageRow = null;
 let mockIsRecruitingMessageType = false;
+let mockShortCodes = {};
 
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
@@ -109,9 +110,10 @@ jest.mock('../services/twilio', () => ({
 jest.mock('../models/db', () => {
   const fn = jest.fn((table) => {
     if (table === 'customers') mockCustomersLookup();
+    let lastWhere = null;
     const chain = {
       leftJoin: () => chain,
-      where: () => chain,
+      where: (arg) => { lastWhere = arg; return chain; },
       whereIn: () => chain,
       whereNull: () => chain,
       whereNotNull: () => chain,
@@ -119,7 +121,11 @@ jest.mock('../models/db', () => {
       orderBy: () => chain,
       limit: () => chain,
       forUpdate: () => chain,
-      first: () => Promise.resolve(table === 'messages' ? mockRecruitingMessageRow : null),
+      first: () => {
+        if (table === 'messages') return Promise.resolve(mockRecruitingMessageRow);
+        if (table === 'short_codes' && lastWhere?.code) return Promise.resolve(mockShortCodes[lastWhere.code] || null);
+        return Promise.resolve(null);
+      },
       select: () => Promise.resolve([]),
       update: () => Promise.resolve(0),
       insert: () => ({ returning: () => Promise.resolve([]) }),
@@ -173,6 +179,7 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     mockRole = 'admin';
     mockRecruitingMessageRow = null;
     mockIsRecruitingMessageType = false;
+    mockShortCodes = {};
     mockIsOnSiteSmsBlocked.mockResolvedValue(false);
     mockResolveVisitContact.mockResolvedValue({
       target: 'onsite',
@@ -273,9 +280,13 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 
-  test('POST /sms uses real ownedPortalLinkSpans and linkOwnersInBody to block ALL owned portal links including /visit and /price-change', async () => {
+  test('POST /sms blocks ALL owned portal links including /visit, /price-change, populated /l/ short links, and nested portal URLs', async () => {
     const { ownedPortalHosts } = require('../services/composer-customer-links');
     const host = ownedPortalHosts()[0];
+    mockShortCodes = {
+      visitshort1: { code: 'visitshort1', kind: 'other', target_url: `https://${host}/visit/tok_visit_1234567890abcdef` },
+      priceshort1: { code: 'priceshort1', kind: 'other', target_url: `https://${host}/price-change/tok_price_1234567890abcdef` },
+    };
     const portalLinks = [
       `Visit summary: https://${host}/visit/tok_visit_1234567890abcdef`,
       `Rate update: https://${host}/price-change/tok_price_1234567890abcdef`,
@@ -283,7 +294,10 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
       `Track tech: https://${host}/track/tok_track_1234567890abcdef`,
       `Pay invoice: https://${host}/pay/tok_pay_1234567890abcdef12`,
       `View estimate: https://${host}/estimate/tok_est_1234567890abcdef`,
-      `Short link: https://${host}/l/abc12345`,
+      `Unresolved short link: https://${host}/l/abc12345`,
+      `Shortened visit link: https://${host}/l/visitshort1`,
+      `Shortened price-change link: https://${host}/l/priceshort1`,
+      `Wrapped portal link: https://evil.example/?next=https://${host}/l/visitshort1`,
     ];
     for (const body of portalLinks) {
       const res = await postJson('/api/admin/communications/sms', {
@@ -390,9 +404,9 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     expect(mockResolveVisitContact.mock.calls[1][1]).toMatchObject({ target: 'onsite', lockRow: true });
   });
 
-  test('POST /call with onSiteVisitId dials on-site contact with customer=null and skips findSingleCustomerForPhone', async () => {
+  test('POST /call with onSiteVisitId dials on-site contact with customer=null, server-owned source, and skips findSingleCustomerForPhone', async () => {
     const res = await postJson('/api/admin/communications/call', {
-      to: ONSITE_PHONE, onSiteVisitId: VISIT_ID,
+      to: ONSITE_PHONE, onSiteVisitId: VISIT_ID, source: 'voice_relay_sandbox',
     });
 
     expect(res.status).toBe(200);
@@ -400,10 +414,12 @@ describe('admin-communications standalone on-site contact Call & Text guards', (
     const callArg = mockPlaceBridgeCall.mock.calls[0][0];
     expect(callArg.to).toBe(ONSITE_PHONE);
     expect(callArg.customer).toBeNull();
+    expect(callArg.source).toBe('admin-onsite');
     expect(callArg.leadName).toBe('Chris Carter');
     expect(callArg.metadata).toMatchObject({
       onSiteVisitId: VISIT_ID,
       onsiteContact: true,
+      ui_source: 'voice_relay_sandbox',
       customer_link_override: { customer_id: null, reason: 'visit_onsite_contact' },
     });
     expect(mockCustomersLookup).not.toHaveBeenCalled();
