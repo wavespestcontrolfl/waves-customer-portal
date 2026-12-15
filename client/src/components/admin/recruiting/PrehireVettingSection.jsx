@@ -1,5 +1,5 @@
 /** Pre-hire verification toolkit on technician Recruiting detail (owner ruling 2026-12-15). */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, Printer } from "lucide-react";
 import { ActionFeedback, Button, Checkbox, Input } from "../../ui";
 
@@ -76,9 +76,8 @@ export function buildPart2ConsentHtml(applicantName, dateStr) {
 function openPart2PrintWindow(applicantName) {
   const html = buildPart2ConsentHtml(applicantName, formatShortDate(new Date().toISOString()));
   const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
-  const popup = window.open(url, "_blank", "noopener,noreferrer");
+  window.open(url, "_blank", "noopener,noreferrer");
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return Boolean(popup);
 }
 
 function PublicLookupStrip() {
@@ -102,7 +101,10 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
   useEffect(() => { setInitials(entry.initials || ""); setNote(entry.note || ""); }, [entry.initials, entry.note]);
 
   const toggle = (event) => onSave({ key: meta.key, done: event.target.checked, initials, note });
-  const saveMeta = async (e) => { e.preventDefault(); await onSave({ key: meta.key, done: entry.done, initials, note }); setEditing(false); };
+  const saveMeta = async (e) => {
+    e.preventDefault();
+    if (await onSave({ key: meta.key, done: entry.done, initials, note })) setEditing(false);
+  };
 
   return (
     <li className="border-hairline border border-zinc-200 rounded p-2.5 flex flex-col gap-1.5">
@@ -136,14 +138,22 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
 
 export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
   const [copied, setCopied] = useState(false);
-  const [busyKey, setBusyKey] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const inFlightRef = useRef(false);
+  const saveSeqRef = useRef(0);
 
   const checks = detail?.prehire_checks || {};
   const doneCount = PREHIRE_CHECKLIST_META.filter((m) => checks[m.key]?.done).length;
   const applicantName = detail?.contact_snapshot?.name || "";
 
-  useEffect(() => { setError(null); setBusyKey(null); setCopied(false); }, [detail?.id]);
+  useEffect(() => {
+    saveSeqRef.current += 1;
+    inFlightRef.current = false;
+    setError(null);
+    setSaving(false);
+    setCopied(false);
+  }, [detail?.id]);
 
   if (detail?.role !== "technician") return null;
 
@@ -154,20 +164,29 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
   };
 
   const openPrintForm = () => {
-    if (!openPart2PrintWindow(applicantName)) setError("Allow pop-ups to print Job Application, Part 2.");
+    setError(null);
+    openPart2PrintWindow(applicantName);
   };
 
   const handleSave = async (payload) => {
+    if (inFlightRef.current) return false;
     const targetId = detail.id;
-    setBusyKey(payload.key);
+    const seq = ++saveSeqRef.current;
+    inFlightRef.current = true;
+    setSaving(true);
     setError(null);
     try {
       const data = await patchPrehireCheck(targetId, payload);
-      onUpdated?.(targetId, data.application);
+      if (seq === saveSeqRef.current) onUpdated?.(targetId, data.application);
+      return true;
     } catch (err) {
-      setError(err.message || "Failed to save pre-hire check.");
+      if (seq === saveSeqRef.current) setError(err.message || "Failed to save pre-hire check.");
+      return false;
     } finally {
-      setBusyKey(null);
+      if (seq === saveSeqRef.current) {
+        inFlightRef.current = false;
+        setSaving(false);
+      }
     }
   };
 
@@ -192,7 +211,7 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
       {error && <ActionFeedback error className="mb-2">{error}</ActionFeedback>}
       <ul className="flex flex-col gap-2">
         {PREHIRE_CHECKLIST_META.map((meta) => (
-          <PrehireCheckRow key={meta.key} meta={meta} entry={checks[meta.key] || { done: false, checked_at: null, initials: null, note: null }} saving={disabled || busyKey === meta.key} onSave={handleSave} />
+          <PrehireCheckRow key={meta.key} meta={meta} entry={checks[meta.key] || { done: false, checked_at: null, initials: null, note: null }} saving={disabled || saving} onSave={handleSave} />
         ))}
       </ul>
       <div className="text-14 text-zinc-500 mt-2">
