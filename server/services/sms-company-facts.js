@@ -91,7 +91,7 @@ const COMPANY_FACTS = Object.freeze([
   'Rodent trapping includes the setup visit and at least one trap check. For more trap checks, the office confirms what the job includes.',
   'Residential pest and lawn plans have no long-term contract, and those customers can cancel any time. Termite plans and commercial accounts follow their signed agreement.',
   'A customer who prepays a year of pest or lawn service and cancels within 90 days gets a refund for the visits not yet done.',
-  'We serve Manatee and Sarasota counties and Charlotte County except Punta Gorda, plus Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. Existing customers in North Port and Rotonda West keep their visits, reschedules and re-service on our Friday southern route. For new leads in Rotonda West (33947), Placida (33946), Cape Haze, Gulf Cove and far North Port, the office will confirm Friday route availability for their address. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
+  'We serve Manatee and Sarasota counties and Charlotte County except Punta Gorda, plus Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. Existing customers in North Port and Rotonda West keep their visits, reschedules and re-service on our Friday southern route. For new addresses in Rotonda West (33947), Placida (33946), Cape Haze, Gulf Cove and far North Port, Friday route availability requires office confirmation. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
   'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day as the inspection. The office can check on a late report.',
   'We do not tent for termites. For drywood termites in wood we can reach, we treat the infested wood directly with spot treatment, a borate wood treatment or injected foam. When the activity is widespread or in wood we cannot reach, we refer the customer to a fumigation company.',
   'Product labels: the office can tell a customer which products were applied at a visit and can email a product label or Safety Data Sheet on request.',
@@ -118,8 +118,9 @@ const COMPANY_FACTS = Object.freeze([
   'For a wasp nest, we can explain how the nest is removed, and we suggest turning the outdoor lights off.',
   'We never tell a customer that ants may stay. The ant products we use are non-repellents: ants carry them back to the colony, so results build over time.',
   // Owner ruling 2026-12-15 ("fix both", Company Brain audit + Fable 5.2 review): remote estimates from property details and
-  // satellite imagery are free; real-estate WDO termite inspections remain paid.
-  'Estimates built from your property details and satellite imagery are free, while real-estate WDO termite inspections are a paid service.',
+  // satellite imagery are free; real-estate WDO termite inspections have a fee (split into two sentences and phrased without
+  // "paid" so verbatim replies stay clear of the payment-status and free-re-service guards).
+  'Estimates built from your property details and satellite imagery are free. Real-estate WDO termite inspections have a fee.',
 ]);
 
 // The fixed money policy lines (paying, prepay refund): the payment-status contract treats a verbatim copy of one of their

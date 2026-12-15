@@ -152,7 +152,7 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
     'Rodent trapping includes the setup visit and at least one trap check. For more trap checks, the office confirms what the job includes.',
     'Residential pest and lawn plans have no long-term contract, and those customers can cancel any time. Termite plans and commercial accounts follow their signed agreement.',
     'A customer who prepays a year of pest or lawn service and cancels within 90 days gets a refund for the visits not yet done.',
-    'We serve Manatee and Sarasota counties and Charlotte County except Punta Gorda, plus Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. Existing customers in North Port and Rotonda West keep their visits, reschedules and re-service on our Friday southern route. For new leads in Rotonda West (33947), Placida (33946), Cape Haze, Gulf Cove and far North Port, the office will confirm Friday route availability for their address. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
+    'We serve Manatee and Sarasota counties and Charlotte County except Punta Gorda, plus Ruskin, Apollo Beach, Sun City Center, Wimauma, Gibsonton and Riverview. Existing customers in North Port and Rotonda West keep their visits, reschedules and re-service on our Friday southern route. For new addresses in Rotonda West (33947), Placida (33946), Cape Haze, Gulf Cove and far North Port, Friday route availability requires office confirmation. We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.',
     'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day as the inspection. The office can check on a late report.',
     'We do not tent for termites. For drywood termites in wood we can reach, we treat the infested wood directly with spot treatment, a borate wood treatment or injected foam. When the activity is widespread or in wood we cannot reach, we refer the customer to a fumigation company.',
     'Product labels: the office can tell a customer which products were applied at a visit and can email a product label or Safety Data Sheet on request.',
@@ -242,20 +242,58 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
     expect(closed('2026-12-24', '2026-12-24')).toEqual([]);
     expect(closed('2026-12-31', '2026-12-31')).toEqual([]);
   });
-  test('the service-area line keeps existing south-route customers and directs new far-south leads to a Friday route check (owner 2026-12-15)', () => {
+  test('the service-area line keeps existing south-route customers and passes all office-promise guards (owner 2026-12-15)', () => {
+    const { validateNoFollowupPromise, validateB1Promises } = require('../services/sms-shadow-drafter');
+    const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
     const line = COMPANY_FACTS[22];
-    for (const place of ['Manatee', 'Sarasota', 'Charlotte County except Punta Gorda', 'Ruskin', 'Riverview', 'Rotonda West (33947)', 'Placida (33946)', 'Cape Haze', 'Gulf Cove', 'far North Port', 'Friday southern route']) {
+    for (const place of ['Manatee', 'Sarasota', 'Charlotte County except Punta Gorda', 'Ruskin', 'Riverview', 'Rotonda West (33947)', 'Placida (33946)', 'Cape Haze', 'Gulf Cove', 'far North Port', 'Friday southern route', 'Friday route availability requires office confirmation']) {
       expect(line).toContain(place);
     }
     expect(line).toContain('We do not serve Punta Gorda, DeSoto County, Tampa, St. Petersburg or Lee County.');
     expect(line).not.toMatch(/not taking new customers|second technician|hiring/i);
     expect(section()).not.toContain('not taking new customers');
     expect(hasBannedCustomerCopy(line)).toBeFalsy();
+    const prevReal = process.env[GATE];
+    const prevB1 = process.env.GATE_SMS_PROMPT_B1;
+    process.env[GATE] = 'true';
+    process.env.GATE_SMS_PROMPT_B1 = 'true';
+    try {
+      const factsBlock = buildFactsBlock(context, { now: NOW });
+      expect(validateNoFollowupPromise({ reply: line }).ok).toBe(true);
+      expect(validateB1Promises({ reply: line, context }).ok).toBe(true);
+      expect(validateGroundedSmsDraft({ reply: line, factsBlock, inboundMessage: 'Do you service Rotonda West?' }).ok).toBe(true);
+    } finally {
+      if (prevReal === undefined) delete process.env[GATE]; else process.env[GATE] = prevReal;
+      if (prevB1 === undefined) delete process.env.GATE_SMS_PROMPT_B1; else process.env.GATE_SMS_PROMPT_B1 = prevB1;
+    }
   });
-  test('the free-estimate line covers free remote estimates and paid WDO inspections without promising free inspections (owner 2026-12-15)', () => {
+  test('the free-estimate line covers free remote estimates and WDO inspection fees while passing payment and re-service guards (owner 2026-12-15)', () => {
+    const paymentStatus = require('../services/payment-status-contract');
+    const { isReserviceOfferPromise, validateReserviceOffer, validateNoFollowupPromise, validateB1Promises } = require('../services/sms-shadow-drafter');
+    const { validateGroundedSmsDraft } = require('../services/sms-grounded-facts-guard');
     const line = COMPANY_FACTS[36];
-    expect(line).toBe('Estimates built from your property details and satellite imagery are free, while real-estate WDO termite inspections are a paid service.');
+    expect(line).toBe('Estimates built from your property details and satellite imagery are free. Real-estate WDO termite inspections have a fee.');
     expect(hasBannedCustomerCopy(line)).toBeFalsy();
+    expect(isReserviceOfferPromise(line)).toBe(false);
+    expect(paymentStatus.checkPaymentStatusReply({ reply: line, sentences: [], inboundText: 'Do you offer free estimates?' }).ok).toBe(true);
+    expect(paymentStatus.checkPaymentStatusReply({ reply: line, sentences: [], inboundText: 'Do you charge for a termite inspection or estimate?' }).ok).toBe(true);
+    expect(paymentStatus.autoSendScopeBlock({ reply: line, inboundText: 'Do you offer free estimates?', snapshot: null })).toBeNull();
+    const prevReal = process.env[GATE];
+    const prevB1 = process.env.GATE_SMS_PROMPT_B1;
+    process.env[GATE] = 'true';
+    process.env.GATE_SMS_PROMPT_B1 = 'true';
+    try {
+      const factsPlan = buildFactsBlock(context, { now: NOW });
+      const factsNoPlan = `${factsPlan}\nFREE RE-SERVICE: not eligible (no active pest or lawn plan)\n`;
+      expect(validateReserviceOffer({ reply: line, factsBlock: factsPlan, inboundMessage: 'Do you offer free estimates?' }).ok).toBe(true);
+      expect(validateReserviceOffer({ reply: line, factsBlock: factsNoPlan, inboundMessage: 'Do you offer free estimates?' }).ok).toBe(true);
+      expect(validateNoFollowupPromise({ reply: line }).ok).toBe(true);
+      expect(validateB1Promises({ reply: line, context }).ok).toBe(true);
+      expect(validateGroundedSmsDraft({ reply: line, factsBlock: factsPlan, inboundMessage: 'Do you offer free estimates?' }).ok).toBe(true);
+    } finally {
+      if (prevReal === undefined) delete process.env[GATE]; else process.env[GATE] = prevReal;
+      if (prevB1 === undefined) delete process.env.GATE_SMS_PROMPT_B1; else process.env.GATE_SMS_PROMPT_B1 = prevB1;
+    }
   });
   test('no price, product brand, EPA claim, or rain return-visit promise is in the section', () => {
     expect(COMPANY_FACTS.join('\n')).not.toMatch(/\$\d|\bEPA\b|\bsafe\b|Alpine|Termidor|Talstar|Taurus|Fusilade/i);
