@@ -68,6 +68,12 @@ describe('staff SMS surfaces use the interlocked wrapper', () => {
     'current_customer_quote_text', // the CALL / TEXT offer to a customer who sent the quote form
     'tech_line_text', // owns reserveHumanReply itself
   ]);
+  // Dedicated middleware for routes/admin-communications.js standalone single-visit on-site sends:
+  // intentionally bypasses customer sms-suggest-mode reserveHumanReply so texting a realtor/PM on
+  // another customer's visit never parks or sweeps their own customer account's AI suggestions.
+  const STANDALONE_STAFF_CONVERSATIONAL = new Set([
+    'services/onsite-contact-comms.js:admin_communications_manual_sms',
+  ]);
   test('no direct conversational send outside the automated list, anywhere in server/', () => {
     const serverDir = path.join(__dirname, '..');
     const files = [];
@@ -86,7 +92,8 @@ describe('staff SMS surfaces use the interlocked wrapper', () => {
         const call = src.slice(m.index, m.index + 1500);
         if (!/purpose: 'conversational'/.test(call)) continue;
         const ep = call.match(/entryPoint: '([a-z_]+)'/)?.[1] || 'unknown';
-        if (!AUTOMATED_CONVERSATIONAL.has(ep)) offenders.push(`${path.relative(serverDir, f)}:${ep}`);
+        const key = `${path.relative(serverDir, f)}:${ep}`;
+        if (!AUTOMATED_CONVERSATIONAL.has(ep) && !STANDALONE_STAFF_CONVERSATIONAL.has(key)) offenders.push(key);
       }
     }
     expect(files.length).toBeGreaterThan(200);

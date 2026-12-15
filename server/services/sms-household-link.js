@@ -7,6 +7,7 @@
 // street-address + account-holder-name auto-link, voice-isolated, no-login, unconsented.
 
 const { KNOWN_CALLER_PHONE_COLS, customerPhoneLookupKey } = require('../utils/known-caller-phone');
+const { isStandaloneMessageRow, notStandaloneSmsSql } = require('../utils/call-link-override');
 const { phoneIdentityKey, phoneMatchDigits, toE164 } = require('../utils/phone');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
@@ -270,7 +271,7 @@ function resolveRecipientCustomerId(m, contactKey, hh, fallbackCustomer) {
 
 function resolveMessageHouseholdIdentity(m, fallbackCustomers, customerDisplayName) {
   const initialContact = m.effective_contact_phone || m.contact_phone || m.customer_phone;
-  const fallbackEntry = initialContact ? fallbackCustomers.get(phoneIdentityKey(initialContact)) : null;
+  const fallbackEntry = !isStandaloneMessageRow(m) && initialContact ? fallbackCustomers.get(phoneIdentityKey(initialContact)) : null;
   const fallbackCustomer = m.customer_id ? null : fallbackEntry;
   const hh = matchedHouseholdForMessage(m, fallbackEntry);
   const contact = initialContact || fallbackCustomer?.phone;
@@ -612,6 +613,7 @@ async function loadRecentThreadBodies(conn, e164, toPhone, smsSid = null, { days
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   let q = excludeRecruitingSmsLog(conn('sms_log'), 'message_type').where({ direction: 'inbound' }).where('created_at', '>=', since)
     .whereRaw("NOT (COALESCE(metadata->'spam_verdict'->>'enforced', 'false') = 'true')")
+    .whereRaw(notStandaloneSmsSql())
     .whereRaw("regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [phoneMatchDigits(e164)]);
   if (toVariants.length) q = q.whereRaw("regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [toVariants]);
   if (smsSid) q = q.where((qb) => qb.whereNull('twilio_sid').orWhereNot('twilio_sid', smsSid));

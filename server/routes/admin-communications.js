@@ -339,11 +339,13 @@ function customerDisplayName(customer) {
 }
 
 const { resolveMessageHouseholdIdentity } = require('../services/sms-household-link');
+const { isStandaloneMessageRow, notStandaloneSmsSql } = require('../utils/call-link-override');
 
 function collectFallbackPhoneBuckets(rows) {
   const unlinkedPhones = new Map();
   const linkedOtherPhones = new Map();
   for (const row of rows || []) {
+    if (isStandaloneMessageRow(row)) continue;
     const contactPhone = row.effective_contact_phone || row.contact_phone || row.customer_phone;
     // phoneIdentityKey (utils/phone.js) — NOT normalizePhoneLast10 — so an
     // international contact never buckets under the same key as a US customer.
@@ -1920,7 +1922,8 @@ async function sendSmsHandler(req, res, next) {
     next(err);
   }
 }
-router.post('/sms', sendSmsHandler);
+const { onSiteSmsMiddleware, onSiteCallMiddleware } = require('../services/onsite-contact-comms');
+router.post('/sms', onSiteSmsMiddleware, sendSmsHandler);
 
 // POST /api/admin/communications/name-check — the composer's note when a greeting uses another
 // listed spelling of the customer's first name ("Hi Gina," to a record that says Gena). Read-only:
@@ -2402,7 +2405,7 @@ async function callHandler(req, res, next) {
     next(err);
   }
 }
-router.post('/call', requireAdmin, callHandler);
+router.post('/call', requireAdmin, onSiteCallMiddleware, callHandler);
 
 // GET /api/admin/communications/log — SMS history (reads unified messages
 // table since PR 2; sms_log still gets dual-written for legacy consumers).
@@ -3081,7 +3084,8 @@ router.post('/ai-draft', async (req, res, next) => {
         this.where('from_phone', 'like', `%${cleanPhone}`).orWhere('to_phone', 'like', `%${cleanPhone}`);
       }),
     )
-      .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'job\\_%'");
+      .whereRaw("COALESCE(sms_log.message_type, '') NOT LIKE 'job\\_%'")
+      .whereRaw(notStandaloneSmsSql('sms_log'));
     // A technician's draft reads texts of its own customers only, even when the
     // number is shared with another record.
     if (isTechnicianRequest(req)) historyQuery = historyQuery.whereIn('sms_log.customer_id', technicianCustomerIdsSubquery(req, db));

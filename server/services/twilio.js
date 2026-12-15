@@ -11,6 +11,24 @@ const { formatTechnicianForCustomer } = require("../utils/technician-name");
 const { publicPortalUrl } = require("../utils/portal-url");
 const { lockSmsPhone } = require("../utils/customer-comms-lock");
 
+function standaloneMetadataPatch(options) {
+  if (!options?.standaloneContact && !options?.onsiteContact) return {};
+  return {
+    standalone_contact: true,
+    ...(options.onsiteContact ? { onsite_contact: true } : {}),
+    ...(options.onSiteVisitId ? { scheduled_service_id: options.onSiteVisitId } : {}),
+  };
+}
+
+function touchpointMetadataPatch(options, sentToKnownOwnerPhone) {
+  const standalone = Boolean(options?.standaloneContact || options?.onsiteContact);
+  const meta = { ...(sentToKnownOwnerPhone ? { to_owner_phone_at_send: true } : {}), ...standaloneMetadataPatch(options) };
+  return {
+    ...(standalone ? { standaloneContact: true } : {}),
+    ...(Object.keys(meta).length ? { metadata: meta } : {}),
+  };
+}
+
 // Owner/admin SMS controls.
 //
 // 25+ places in the codebase send SMS to the operator's personal phone
@@ -1174,7 +1192,7 @@ const fallbackProvenanceStamp = (opts) => ({
           // Text leg, never a legacy send or another producer's own reuse
           // of the same-shaped key.
           ...(options.billingDeliveryLeg ? { billingDeliveryLeg: options.billingDeliveryLeg } : {}),
-          ...(options.humanAuthored === true ? { human_authored: true } : {}),
+          ...(options.humanAuthored === true ? { human_authored: true } : {}), ...standaloneMetadataPatch(options),
         ...fallbackProvenanceStamp(options),
           ...(sentToKnownOwnerPhone ? { to_owner_phone_at_send: true } : {}),
           ...(options.media ? { media: options.media } : (options.humanAuthored === true && !sendIsMms ? { media: [] } : {})),
@@ -1795,7 +1813,7 @@ const fallbackProvenanceStamp = (opts) => ({
           media: options.media || explicitMedia,
           messageType: options.messageType || "manual",
           deliveryStatus: "sent",
-          ...(sentToKnownOwnerPhone ? { metadata: { to_owner_phone_at_send: true } } : {}),
+          ...touchpointMetadataPatch(options, sentToKnownOwnerPhone),
         })
         .then((recorded) => {
           if (!recorded?.message) return null;

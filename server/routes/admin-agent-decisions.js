@@ -6,6 +6,7 @@ const { upsertReplyExampleFromAgentReview, NON_HUMAN_REPLY_MESSAGE_TYPES } = req
 const { readCorrectionReason } = require('../services/correction-reasons');
 const { SUGGEST_WORKFLOW } = require('../services/sms-suggest-mode');
 const { excludeUnresolvedSendReservations } = require('../services/messaging/review-ask-reservation');
+const { notStandaloneSmsSql, notStandaloneCallSql } = require('../utils/call-link-override');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -163,19 +164,20 @@ async function resolveContextIdentity({ customerId, phone }) {
 
 // `alsoId` is the decision's own trigger row: matched by id, never by phone, so
 // it is the subject under review and not another customer's history.
-function applyPhoneOrCustomerFilter(q, { customerId, last10, includeUnlinked }, alsoId = null) {
+function applyPhoneOrCustomerFilter(q, { customerId, last10, includeUnlinked }, alsoId = null, excludeStandaloneSql = null) {
   const onPhone = function matchPhone() {
     this.whereRaw(PHONE_LAST10_SQL.replace('%s', 'from_phone'), [last10])
       .orWhereRaw(PHONE_LAST10_SQL.replace('%s', 'to_phone'), [last10]);
   };
+  const withStandaloneFilter = (qb) => (excludeStandaloneSql ? qb.whereRaw(excludeStandaloneSql) : qb);
   q.where(function filterByIdentity() {
     if (!customerId) {
-      if (last10) this.where(onPhone);
+      if (last10) this.where(onPhone).modify(withStandaloneFilter);
     } else {
       this.where('customer_id', customerId);
       if (last10 && includeUnlinked) {
         this.orWhere(function unlinkedOnPhone() {
-          this.whereNull('customer_id').where(onPhone);
+          this.whereNull('customer_id').where(onPhone).modify(withStandaloneFilter);
         });
       }
     }
@@ -232,7 +234,7 @@ async function loadDecisionContext(decision) {
         .select('id', 'direction', 'from_phone', 'to_phone', 'message_body', 'message_type', 'status', 'admin_user_id', 'created_at')
         .orderBy('created_at', 'desc')
         .limit(18);
-      applyPhoneOrCustomerFilter(q, identity, decision.smsLogId);
+      applyPhoneOrCustomerFilter(q, identity, decision.smsLogId, notStandaloneSmsSql());
       const rows = await q;
       return rows.reverse();
     })(),
@@ -243,7 +245,7 @@ async function loadDecisionContext(decision) {
         .modify((qb) => require('../services/voice-agent/relay-protocol').whereNotSandboxCall(qb))
         .orderBy('created_at', 'desc')
         .limit(6);
-      applyPhoneOrCustomerFilter(q, identity);
+      applyPhoneOrCustomerFilter(q, identity, null, notStandaloneCallSql());
       return q;
     })(),
     customerId ? db('service_records')
@@ -648,4 +650,5 @@ router.post('/:id/review', async (req, res, next) => {
   }
 });
 
+router._test = { loadDecisionContext };
 module.exports = router;

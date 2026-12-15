@@ -965,12 +965,16 @@ function hasPriorSendAttempt(metadata) {
     || Object.keys(meta).some((k) => PRIOR_ATTEMPT_KEY_RE.test(k));
 }
 
+const { notStandaloneSmsSql } = require('../../utils/call-link-override');
+const NOT_STANDALONE_SMS_LOG_SQL = notStandaloneSmsSql('sms_log');
+
 async function getConversationThread(input) {
   const { limit: rawLimit } = input;
   const limit = Math.max(1, Math.min(Math.trunc(rawLimit || 20), 50));
   const offset = Math.max(0, Math.trunc(input.offset || 0));
 
   let phone;
+  let resolvedCustomerId = input.customer_id;
   if (input.phone) {
     phone = input.phone;
   } else {
@@ -978,25 +982,28 @@ async function getConversationThread(input) {
     if (!customer) return { error: 'Customer not found' };
     if (customer.error) return customer;
     phone = customer.phone;
+    resolvedCustomerId = customer.id;
   }
 
   if (!phone) return { error: 'No phone number found' };
   const digits = phone.replace(/\D/g, '').slice(-10);
 
-  const fetched = await db('sms_log')
+  // Unresolved review-ask reservations excluded BEFORE the limit (Codex
+  // #4331 P2): the in-flight placeholder must not displace a real message
+  // out of this bounded conversation window — a resolved row still shows.
+  // A cancelled-and-kept text stays visible here on purpose, labelled below.
+  const fetched = await excludeUnresolvedSendReservations(db('sms_log'), 'sms_log', { keepNeverSent: true })
     .where(function () {
       this.whereRaw("RIGHT(REPLACE(from_phone, '+', ''), 10) = ?", [digits])
         .orWhereRaw("RIGHT(REPLACE(to_phone, '+', ''), 10) = ?", [digits]);
     })
     .leftJoin('customers', 'sms_log.customer_id', 'customers.id')
     .modify(qb => {
-      if (input.customer_id) qb.where(scope => scope.where('sms_log.customer_id', input.customer_id).orWhereNull('sms_log.customer_id'));
+      if (resolvedCustomerId) {
+        qb.where(scope => scope.where('sms_log.customer_id', resolvedCustomerId)
+          .orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').whereRaw(NOT_STANDALONE_SMS_LOG_SQL)));
+      }
     })
-    // Unresolved review-ask reservations excluded BEFORE the limit (Codex
-    // #4331 P2): the in-flight placeholder must not displace a real message
-    // out of this bounded conversation window — a resolved row still shows.
-    // A cancelled-and-kept text stays visible here on purpose, labelled below.
-    .modify((qb) => excludeUnresolvedSendReservations(qb, 'sms_log', { keepNeverSent: true }))
     // Recruiting rows stay out of the Intelligence Bar (Codex #4623 r29 P1).
     .modify((qb) => excludeRecruitingSmsLog(qb))
     .select(
@@ -1098,7 +1105,7 @@ function applySmsSearchFilters(query, { customerId, digits, atPhone, direction, 
     scope.where('sms_log.customer_id', customerId);
     // Linked history stays with its account after a number change. Only
     // unlinked history needs the current saved phone as ownership evidence.
-    if (digits.length === 10) scope.orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').where(atPhone));
+    if (digits.length === 10) scope.orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').whereRaw(NOT_STANDALONE_SMS_LOG_SQL).where(atPhone));
   });
   if (direction) q = q.where('sms_log.direction', direction);
   if (messageType) q = q.where('sms_log.message_type', messageType);
@@ -1841,7 +1848,8 @@ async function draftSmsReply(input) {
     // never an applicant's hiring reply on a shared phone (PR #4623 r31)
     .modify((qb) => excludeRecruitingSmsLog(qb))
     .where('direction', 'inbound')
-    .where(scope => scope.where('customer_id', customer.id).orWhereNull('customer_id'))
+    .where(scope => scope.where('customer_id', customer.id)
+      .orWhere(unlinked => unlinked.whereNull('customer_id').whereRaw(NOT_STANDALONE_SMS_LOG_SQL)))
     .where(function () {
       this.whereRaw("RIGHT(REPLACE(from_phone, '+', ''), 10) = ?", [digits]);
     })
