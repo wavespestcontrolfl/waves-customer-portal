@@ -23,7 +23,7 @@ const { parseRawAddress } = require('../utils/address-normalizer');
 const CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
 const DEFAULT_TIMEOUT_MS = 3000;
 const RETRY_DELAYS_MS = [15_000, 60_000];
-const ACCESS_NOTE_SPLIT_RE = /\s*(?:\[redacted\]|[;|—–]|\s--\s|\b(?:gate|code|pin|combo|combination|garage|lock\s?box|alarm|keypad|buzzer|passcode|password|call|text|ask\s+for|ring)\b)/i;
+const ACCESS_NOTE_SPLIT_RE = /\s*(?:\[redacted\]|[;|—–]|\s--\s|\bgate\s*(?:code|pin|combo|#|is|:|\d)|\b(?:code|pin|combo|combination|garage|lock\s?box|alarm|keypad|buzzer|passcode|password|call|text|ask\s+for|ring)\b)/i;
 const STREET_NUMBER_RE = /^\d+[A-Za-z]?\s+\S/;
 const CITY_WORDS_RE = /^[A-Za-z][A-Za-z.\s'-]{1,40}$/;
 
@@ -34,9 +34,22 @@ function trimToZipBoundary(text, zip) {
   return text.slice(0, idx + zip.length).trim();
 }
 
+function maskLeadingHouseNumber(text) {
+  return String(text || '').replace(/^(\s*)\d+[A-Za-z]?(\s+)/, '$1NUM$2');
+}
+
+function redactPreservingHouseAndZip(bounded) {
+  const lead = bounded.match(/^(\s*\d+[A-Za-z]?\s+)/);
+  const tail = bounded.match(/(\b(?:FL|Florida)\.?,?\s+\d{5}(?:-\d{4})?\s*)$/i);
+  const start = lead ? lead[1].length : 0;
+  const end = tail ? bounded.length - tail[1].length : bounded.length;
+  if (end <= start) return bounded;
+  return bounded.slice(0, start) + redactAccessCodes(bounded.slice(start, end)) + bounded.slice(end);
+}
+
 function hasPrivateAccessCode(text) {
   const s = String(text || '');
-  return redactAccessCodes(s) !== s || containsReportAccessCode(s);
+  return redactPreservingHouseAndZip(s) !== s || containsReportAccessCode(maskLeadingHouseNumber(s));
 }
 
 function formatStructuredAddress(line1, parsed, zip) {
@@ -63,10 +76,11 @@ function cleanReminderAddressForGeocode(raw) {
   if (!raw || typeof raw !== 'string') return null;
   // Slice at an explicit FL+ZIP boundary first so a real ZIP is not mistaken
   // for a reverse-order code before trailing notes, then redact any remaining
-  // access codes BEFORE splitting so "48219 gate code" can never become a ZIP.
+  // access codes (preserving leading house numbers for streets like "Golden
+  // Gate Point") BEFORE splitting so "48219 gate code" can never become a ZIP.
   const noParens = raw.replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ');
   const bounded = trimToStateZipOrFull(noParens);
-  const redacted = redactAccessCodes(bounded);
+  const redacted = redactPreservingHouseAndZip(bounded);
   const beforeNote = redacted.split(ACCESS_NOTE_SPLIT_RE)[0] || '';
   const compact = beforeNote
     .replace(/\s+/g, ' ')

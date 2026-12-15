@@ -305,9 +305,9 @@ describe('calendar-reminders service', () => {
     ).rejects.toMatchObject({ status: 403 });
 
     await expect(
-      service.updateReminderStatus({
+      service.updateReminder({
         reminderId: REM_1,
-        status: 'completed',
+        patch: { status: 'completed' },
         actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
       })
     ).rejects.toMatchObject({ status: 403 });
@@ -325,9 +325,9 @@ describe('calendar-reminders service', () => {
       created_at: new Date(),
     });
 
-    const withdrawn = await service.updateReminderStatus({
+    const withdrawn = await service.updateReminder({
       reminderId: REM_1,
-      status: 'dismissed',
+      patch: { status: 'dismissed' },
       actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
     });
 
@@ -383,9 +383,9 @@ describe('calendar-reminders service', () => {
     });
 
     await expect(
-      service.updateReminderStatus({
+      service.updateReminder({
         reminderId: REM_1,
-        status: 'dismissed',
+        patch: { status: 'dismissed' },
         actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
       })
     ).rejects.toMatchObject({ status: 409, code: 'CONCURRENT_UPDATE' });
@@ -420,9 +420,9 @@ describe('calendar-reminders service', () => {
     });
 
     await expect(
-      service.updateReminderStatus({
+      service.updateReminder({
         reminderId: REM_1,
-        status: 'active',
+        patch: { status: 'active' },
         actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
       })
     ).rejects.toMatchObject({ status: 403 });
@@ -455,9 +455,9 @@ describe('calendar-reminders service', () => {
     });
 
     await expect(
-      service.updateReminderStatus({
+      service.updateReminder({
         reminderId: REM_1,
-        status: 'active',
+        patch: { status: 'active' },
         actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
       })
     ).rejects.toMatchObject({ status: 409, code: 'USE_APPROVE_ENDPOINT' });

@@ -460,10 +460,6 @@ async function updateReminder({ reminderId, patch = {}, actor }) {
   return result;
 }
 
-async function updateReminderStatus({ reminderId, status, actor }) {
-  return updateReminder({ reminderId, patch: { status }, actor });
-}
-
 async function loadSerializedById(id, isAdmin, conn = db) {
   const row = await conn('calendar_reminders as cr')
     .leftJoin('technicians as assignee', 'assignee.id', 'cr.assigned_to_id')
@@ -483,5 +479,4 @@ module.exports = {
   createReminder,
   approveReminder,
   updateReminder,
-  updateReminderStatus,
 };

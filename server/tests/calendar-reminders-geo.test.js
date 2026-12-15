@@ -218,6 +218,14 @@ describe('calendar-reminders-geo ($0 free pin resolution + CAS guard)', () => {
       line1: '12345 Main St',
       zip: '34202',
     });
+
+    // Street names containing words like "Gate" (e.g. Golden Gate Point, Sarasota) must be preserved
+    const goldenGate = cleanReminderAddressForGeocode('123 Golden Gate Point, Sarasota, FL 34236');
+    expect(goldenGate).toEqual({
+      full: '123 Golden Gate Pt, Sarasota, FL 34236',
+      line1: '123 Golden Gate Pt',
+      zip: '34236',
+    });
   });
 
   test('scheduleReminderGeocode retries transient failures with address-equality CAS guard', async () => {
