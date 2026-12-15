@@ -245,7 +245,7 @@ async function notifyClassCDeclineAlert({
     const code = normCode(declineCode) || null;
     const dedupeId = paymentId ? String(paymentId) : `cust:${customerId}:${code || 'restricted'}`;
     const link = customerId
-      ? `/admin/customers?customerId=${encodeURIComponent(String(customerId))}&tab=billing`
+      ? `/admin/customers?customerId=${encodeURIComponent(String(customerId))}`
       : '/admin/invoices';
     await emit(
       'payment',
