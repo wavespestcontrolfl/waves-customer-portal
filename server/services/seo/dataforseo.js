@@ -168,9 +168,18 @@ class DataForSEO {
     return 'Basic ' + Buffer.from(`${this.login}:${this.password}`).toString('base64');
   }
 
-  async _parseResponse(res, endpoint) {
+  _notifyPaymentRequired(onPaymentRequired) {
+    if (typeof onPaymentRequired === 'function') onPaymentRequired();
+  }
+
+  _shouldStopRetry(signal) {
+    return Boolean((signal && signal.aborted) || this.isPaymentRequired());
+  }
+
+  async _parseResponse(res, endpoint, onPaymentRequired) {
     if (res.status === 402) {
       this.markPaymentRequired();
+      this._notifyPaymentRequired(onPaymentRequired);
       return null;
     }
     if (!res.ok) {
@@ -180,6 +189,7 @@ class DataForSEO {
     const data = await res.json();
     if (data?.status_code === 40200 || data?.tasks?.[0]?.status_code === 40200) {
       this.markPaymentRequired();
+      this._notifyPaymentRequired(onPaymentRequired);
       return null;
     }
     const cost = data?.tasks?.[0]?.result ? (data.tasks[0].cost || 0) : 0;
@@ -189,7 +199,11 @@ class DataForSEO {
 
   // `signal` (optional): a caller's abort, combined with the per-request
   // timeout; an aborted call returns null at once and is never retried.
-  async request(endpoint, body, retries = 3, { signal = null } = {}) {
+  // `onPaymentRequired` (optional): called only when THIS call was skipped
+  // during 402 cooldown or rejected with 402/40200 (never on a network drop
+  // that may still have been billed).
+  async request(endpoint, body, retries = 3, opts = {}) {
+    const { signal, onPaymentRequired } = opts;
     const { isEnabled } = require('../../config/feature-gates');
     if (!isEnabled('seoIntelligence')) {
       logger.info(`[GATE BLOCKED] DataForSEO: ${endpoint}`);
@@ -197,6 +211,10 @@ class DataForSEO {
     }
     if (!this.configured) {
       logger.warn('[dataforseo] DATAFORSEO_LOGIN/PASSWORD not set');
+      return null;
+    }
+    if (this.isPaymentRequired()) {
+      this._notifyPaymentRequired(onPaymentRequired);
       return null;
     }
 
@@ -209,7 +227,6 @@ class DataForSEO {
       body: JSON.stringify(body),
     };
     for (let attempt = 1; attempt <= retries; attempt++) {
-      if (this.isPaymentRequired()) return null;
       try {
         const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
         const res = await fetch(`${BASE_URL}${endpoint}`, {
@@ -221,16 +238,21 @@ class DataForSEO {
           const wait = Math.min(1000 * Math.pow(2, attempt), 10000);
           logger.warn(`[dataforseo] Rate limited, retrying in ${wait}ms`);
           await new Promise(r => setTimeout(r, wait));
+          if (this.isPaymentRequired()) {
+            this._notifyPaymentRequired(onPaymentRequired);
+            return null;
+          }
           continue;
         }
-        return await this._parseResponse(res, endpoint);
+        return await this._parseResponse(res, endpoint, onPaymentRequired);
       } catch (err) {
-        if (signal?.aborted || this.isPaymentRequired()) return null;
+        if (this._shouldStopRetry(signal)) return null;
         if (attempt === retries) {
           logger.error(`[dataforseo] Failed after ${retries} attempts: ${err.message}`);
           return null;
         }
         await new Promise(r => setTimeout(r, 1000 * attempt));
+        if (this._shouldStopRetry(signal)) return null;
       }
     }
     return null;

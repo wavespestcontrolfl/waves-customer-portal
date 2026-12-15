@@ -19,6 +19,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/seo/dataforseo', () => ({
   request: jest.fn(),
+  isPaymentRequired: jest.fn(() => false),
   serpLocation: jest.requireActual('../services/seo/dataforseo').serpLocation,
 }));
 
@@ -31,6 +32,7 @@ const organic = Array.from({ length: 12 }, (_, i) => ({ type: 'organic', rank_ab
 
 beforeEach(() => {
   jest.clearAllMocks();
+  dataforseo.isPaymentRequired.mockReturnValue(false);
   mockInserts.length = 0;
   mockWhereArgs.length = 0;
   mockQueries = [];
@@ -238,4 +240,26 @@ test('with more pins than one pass takes, the am and pm passes start at differen
 test('an unknown pass is refused before any query', async () => {
   await expect(runPinnedCaptures({ pass: 'noon' })).rejects.toThrow(/pass/);
   expect(dataforseo.request).not.toHaveBeenCalled();
+});
+
+test('skips the pass with zero inserts when DataForSEO 402 cooldown is already active', async () => {
+  mockQueries = [q({ id: 'q1' }), q({ id: 'q2', query: 'second query' })];
+  dataforseo.isPaymentRequired.mockReturnValue(true);
+  const summary = await runPinnedCaptures({ pass: 'am' });
+  expect(dataforseo.request).not.toHaveBeenCalled();
+  expect(mockInserts).toHaveLength(0);
+  expect(summary).toMatchObject({ pinned: 2, attempted: 0, errors: 0, costUsd: 0 });
+});
+
+test('stops immediately with zero request_error inserts when a call hits 402', async () => {
+  mockQueries = [q({ id: 'q1' }), q({ id: 'q2', query: 'second query' })];
+  dataforseo.request.mockImplementation(async (_path, _body, _retries, opts = {}) => {
+    dataforseo.isPaymentRequired.mockReturnValue(true);
+    if (opts.onPaymentRequired) opts.onPaymentRequired();
+    return null;
+  });
+  const summary = await runPinnedCaptures({ pass: 'am' });
+  expect(dataforseo.request).toHaveBeenCalledTimes(1);
+  expect(mockInserts).toHaveLength(0);
+  expect(summary).toMatchObject({ pinned: 2, attempted: 0, errors: 0, costUsd: 0 });
 });

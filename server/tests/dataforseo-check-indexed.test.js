@@ -248,4 +248,38 @@ describe('DataForSEO 402 Payment Required cooldown circuit breaker', () => {
       jest.useRealTimers();
     }
   });
+
+  test('fires onPaymentRequired for 402/cooldown skips, but NOT for a network drop when another request hits 402', async () => {
+    let resolveDrop;
+    let callCount = 0;
+    const fetchMock = jest.fn().mockImplementation(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise((_res, rej) => { resolveDrop = () => rej(new Error('socket hang up')); });
+      }
+      return Promise.resolve({ ok: false, status: 402, statusText: 'Payment Required' });
+    });
+    global.fetch = fetchMock;
+
+    const client = new DataForSEO();
+    client.login = 'test-login';
+    client.password = 'test-pass';
+
+    const onDropPr = jest.fn();
+    const on402Pr = jest.fn();
+    const onCooldownPr = jest.fn();
+
+    const droppedReq = client.request('/serp/google/organic/live/advanced', [{ keyword: 'drop' }], 1, { onPaymentRequired: onDropPr });
+    const failed402Req = client.request('/serp/google/organic/live/advanced', [{ keyword: '402' }], 1, { onPaymentRequired: on402Pr });
+    await expect(failed402Req).resolves.toBeNull();
+    expect(on402Pr).toHaveBeenCalledTimes(1);
+
+    resolveDrop();
+    await expect(droppedReq).resolves.toBeNull();
+    expect(onDropPr).not.toHaveBeenCalled();
+
+    await expect(client.request('/serp/google/organic/live/advanced', [{ keyword: 'skip' }], 1, { onPaymentRequired: onCooldownPr })).resolves.toBeNull();
+    expect(onCooldownPr).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
