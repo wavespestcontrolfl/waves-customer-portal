@@ -210,7 +210,8 @@ function recoveryMarkerPayload(db, passStamp) {
     : db.raw('(coalesce(payload, \'{}\'::jsonb) - \'extraction_model\' - \'extraction_prompt_version\') || ?::jsonb',
       [JSON.stringify({ recovery_superseded_at: new Date().toISOString() })]);
 }
-const { detectContactDictationSignals, spellingCollapseSignals, decodeDictatedContacts, applyEmailDictationPolicy, nameSpellingCardDecision, spouseCallerIsNotAccountHolder, unsettledNameDifferences, nameSpellingCardPayload, CONTACT_DICTATION_TRANSCRIPTION_PROMPT } = require('./contact-dictation');
+const { detectContactDictationSignals, spellingCollapseSignals, decodeDictatedContacts, nameSpellingCardDecision, spouseCallerIsNotAccountHolder, unsettledNameDifferences, nameSpellingCardPayload, CONTACT_DICTATION_TRANSCRIPTION_PROMPT } = require('./contact-dictation');
+const { applyQuarantineArbiterVerdict, scrubSecondaryEmailFromCaller, buildDeferredStreetClarify, resolveDictationSecondaryGuard: runDictationSecondaryGuard, resolveStreetClarifyOwed: runStreetClarifyOwed } = require('./call-contact-clarify-guards');
 const { arbitrateQuarantinedEmail } = require('./contact-quarantine-arbiter');
 const { screenCallEmail, deadDomainQuestion } = require('./call-email-checks');
 const { computeAppointmentIdempotencyKey, computeAddressHash, checkTcpaConsent, buildRouteDecision, upsertRouteDecision, updateUnreviewedRouteDecisions, buildTriageItem, routeDecisionFamilyVersions, V2_DECISION_VERSION, SUPERSEDE_KEPT_CARD_SQL } = require('./call-routing-gates');
@@ -4084,6 +4085,13 @@ function resolveCallQuoteSignals(extracted = {}, v2Extraction = null) {
 // the estimator engine's entry backstop reads, so the two gates can never
 // disagree and every log line and bell renders the full agreed terms —
 // range, billing unit, and every accepted component.
+const resolveDictationSecondaryGuard = (opts) => runDictationSecondaryGuard({
+  ...opts, resolveCallSecondaryContacts, withoutAnsweringStaffName, maskSid,
+});
+const resolveStreetClarifyOwed = (opts) => runStreetClarifyOwed({
+  ...opts, db, estimatorEngineOn, voicemailAddressDraftOn, shouldTriggerEstimatorForCall, maskSid,
+});
+
 const { resolveCallAgreedPrice, formatAgreedPriceLabel, shouldSuppressDraftForAgreedPrice } = require('../utils/call-agreed-price');
 // The agreed-one-time-job reading (GATE_CALL_AGREED_ONE_TIME_JOB). A line of its own:
 // call-agreed-price-gate.test.js pins the line above as written.
@@ -14520,6 +14528,7 @@ const CallRecordingProcessor = {
     let contactDictation = null;
     let dictationEmailPayload = null;
     let callEmailCheck = null;
+    const callerEmailPreDictation = extracted.email || null;
     // The late contact pass (paid) is persisted OUTSIDE the fail-open try below: a lost claim abandons
     // the pass like the transcript write above, and a THROWN fence write escapes to the outer
     // processing-failure path instead of marking the call processed with the late transcript
@@ -14537,7 +14546,7 @@ const CallRecordingProcessor = {
         contactDictation = await decodeDictatedContacts({ transcript: transcription, contactPassTranscript });
       }
       if (contactDictation) {
-        const emailDecision = applyEmailDictationPolicy({ extracted, dictation: contactDictation });
+        const { v2CallerEmail: v2CallerEmailForDictation, secondaryEmails: dictationSecondaryEmails, callerEntry: callerDictationEntry, emailDecision } = resolveDictationSecondaryGuard({ extracted, v2Result, call, contactDictation, callSid });
         dictationEmailPayload = emailDecision.payload;
         if (emailDecision.adopt) {
           // Same ownership gate as the domain-typo adoption in the bridge: a
@@ -14576,12 +14585,12 @@ const CallRecordingProcessor = {
         // deterministically (candidate membership, deliverable domain,
         // ownership) before returning an adoptable verdict — and fails open
         // to the existing quarantine on any error.
-        if (dictationEmailPayload?.email_candidates?.length && !extracted.email) {
+        if (callerDictationEntry && dictationEmailPayload?.email_candidates?.length && !extracted.email) {
           const ownCustomerId = call.customer_id
             || (await findCustomerForCallContact(contactPhone, extracted).catch(() => null))?.id
             || null;
           const arbiter = await arbitrateQuarantinedEmail({
-            entry: contactDictation.emails?.[0] || null,
+            entry: callerDictationEntry,
             demotedEmail: extracted.email_raw || null,
             transcripts: { primary: transcription, contactPass: contactPassTranscript },
             callerContext: {
@@ -14593,7 +14602,7 @@ const CallRecordingProcessor = {
               // caller email. Only a VALIDATED payload counts as evidence —
               // and it's exactly the tiebreaker the arbiter lacked when it
               // stored charlesw.robb@ over V2's (correct) charleswrobb@.
-              v2_email: (v2Result?.status === 'valid' && v2Result?.extraction?.caller?.email) || null,
+              v2_email: v2CallerEmailForDictation,
             },
             ownCustomerId,
           });
@@ -14621,12 +14630,7 @@ const CallRecordingProcessor = {
             // and the read-back card stays open for the human confirm. The
             // gates (candidate membership, deliverable domain, cross-customer
             // ownership) are enforced deterministically inside the module.
-            if (arbiter.chosenValue && (arbiter.verdict === 'adopt' || arbiter.verdict === 'adopt_with_confirmation')) {
-              extracted.email = arbiter.chosenValue;
-              logger.info(`[quarantine-arbiter] ${arbiter.verdict} email for ${maskSid(callSid)} (confidence ${arbiter.confidence})`);
-            } else {
-              logger.info(`[quarantine-arbiter] review verdict for ${maskSid(callSid)} — quarantine stands`);
-            }
+            applyQuarantineArbiterVerdict({ arbiter, dictationEmailPayload, extracted, v2CallerEmail: v2CallerEmailForDictation, secondaryEmails: dictationSecondaryEmails, callSid, maskSid });
           }
         }
       }
@@ -16008,7 +16012,7 @@ const CallRecordingProcessor = {
     // it — payer linking (resolveCallBillingPayer) uses it to reject a billing
     // party that is really the caller duplicated into a slot (self-pay "I'll
     // pay"). After the scrub extracted.email can be null, defeating that guard.
-    const callerEmailPreScrub = extracted.email || null;
+    const callerEmailPreScrub = extracted.email || callerEmailPreDictation || null;
 
     // Deterministic backstop for the exact chimera this feature exists to
     // prevent: when the model leaves the SECOND person's email/phone in the
@@ -16028,12 +16032,8 @@ const CallRecordingProcessor = {
     if (process.env.GATE_CALL_SECONDARY_CONTACT === 'true' && callSecondaryContacts.length) {
       const scrubLast10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
       const aniLast10 = scrubLast10(call.from_phone);
+      scrubSecondaryEmailFromCaller({ extracted, callSecondaryContacts, v2CanonicalExtraction, callSid, maskSid });
       for (const secondary of callSecondaryContacts) {
-        if (extracted.email && secondary.email
-            && String(extracted.email).toLowerCase() === String(secondary.email).toLowerCase()) {
-          extracted.email = null;
-          logger.info(`[call-proc] Scrubbed secondary contact's email off the caller fields for ${maskSid(callSid)}`);
-        }
         if (extracted.phone && secondary.phone
             && scrubLast10(extracted.phone) === scrubLast10(secondary.phone)
             && aniLast10 && scrubLast10(extracted.phone) !== aniLast10) {
@@ -18282,6 +18282,7 @@ const CallRecordingProcessor = {
     // because Step 3 already created the customer — attribution would find the customer
     // and skip lead creation (race condition).
     let leadId = null;
+    let deferredStreetClarifyPhone = null;
     // The composed service_interest the enrichment pass actually wrote (null
     // when it wrote nothing) — the V2 recurring-default backfill's ownership
     // predicate must match THIS persisted value, not a label recomputed after
@@ -20182,11 +20183,9 @@ const CallRecordingProcessor = {
               unitCard = row ? { answered: !!payload?.customer_reply_unit, building: payload?.unit_ask_building || null } : null;
             }
             const unitOwed = !!unitCard && !unitCard.answered;
-            // The street ask is a NEW-prospect ask (same posture as the
-            // dropped-call text): an existing customer's saved address
-            // would retire it at approval, and the second-property case
-            // belongs to the office callback.
-            const streetOwed = !clarifyUnitOwed && !hasStreet && (!customerId || createdCustomerFromCall === true);
+            const streetCheck = await resolveStreetClarifyOwed({ clarifyUnitOwed, hasStreet, customerId, createdCustomerFromCall, leadId, callSid, callQuotePromised, callQuoteRequested, callAgreedPrice, extracted, v2CanonicalExtraction, voicemailLeadPath, v2DoNotContact });
+            const streetOwed = streetCheck.owed;
+            deferredStreetClarifyPhone = buildDeferredStreetClarify({ unitOwed, streetCheck, clarifyAni, leadId, customerId, extracted });
             const clarifyMissing = unitOwed ? ['unit_number'] : (streetOwed ? ['street_address'] : []);
             if (clarifyUnitOwed && !unitOwed) {
               logger.info(`[call-proc] clarify unit ask skipped for ${maskSid(callSid)}: ${unitCard ? 'customer already replied on the card' : 'no active card'}`);
@@ -20422,6 +20421,7 @@ const CallRecordingProcessor = {
         // claimed the call since (same generation).
         ownerProcToken: procToken,
         ownerProcGeneration: procGeneration,
+        deferredStreetClarifyPhone,
       })
         .then((engineOutcome) => {
           logger.info(`[call-proc] estimator engine lane=${engineOutcome.lane} created=${engineOutcome.created} for ${callSid}`);
@@ -27778,6 +27778,8 @@ CallRecordingProcessor._test = {
   resolveCallAdditionalProperties,
   resolveCallQuoteSignals,
   shouldTriggerEstimatorForCall,
+  resolveDictationSecondaryGuard,
+  resolveStreetClarifyOwed,
   bookingPreDraftAssessmentDrafted,
   pushCallToRetryLaneAfterQuarantineFailure,
   retirePriceAgreedEstimatorBell,

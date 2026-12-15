@@ -1076,3 +1076,166 @@ describe('withoutAnsweringStaffName', () => {
     expect(withoutAnsweringStaffName([spouse()], call)[0].first_name).toBeNull();
   });
 });
+
+describe('call-recording-processor secondary-email and street-clarify guards', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { resolveDictationSecondaryGuard, resolveStreetClarifyOwed } = _test;
+  const procSrc = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
+
+  test('resolveDictationSecondaryGuard blocks secondary spelling-variant email when V2 heard no caller email', () => {
+    const out = resolveDictationSecondaryGuard({
+      extracted: {
+        email: null,
+        secondary_contact: { first_name: 'Elena', last_name: 'Reed', email: 'ellena.reed@acme.biz', role: 'family_member' },
+      },
+      v2Result: {
+        status: 'valid',
+        extraction: {
+          caller: { email: null },
+          secondary_contact: { first_name: 'Elena', last_name: 'Reed', email: 'ellena.reed@acme.biz', role: 'family_member' },
+        },
+      },
+      call: { direction: 'inbound', metadata: {} },
+      contactDictation: {
+        emails: [{ raw_spoken: 'E-L-E-N-A dot reed at acme dot biz', candidates: [{ value: 'elena.reed@acme.biz', confidence: 0.92, basis: [], risks: [] }] }],
+      },
+      callSid: 'CA-synthetic-guard-1',
+    });
+    expect(out.callerEntry).toBeNull();
+    expect(out.emailDecision).toEqual({ adopt: null, hold: false, payload: null });
+  });
+
+  test('resolveStreetClarifyOwed defers to estimator engine on promised quotes and skips when CRM lead/estimate has house number', async () => {
+    const makeChain = (row) => {
+      const c = {
+        where: () => c,
+        whereNull: () => c,
+        whereNotNull: () => c,
+        whereNotIn: () => c,
+        whereRaw: () => c,
+        orWhereRaw: () => c,
+        orWhere: () => c,
+        orderBy: () => c,
+        limit: () => c,
+        select: async () => (row ? [row] : []),
+        first: async () => row,
+      };
+      return c;
+    };
+    const prevGate = process.env.GATE_ESTIMATOR_ENGINE;
+    process.env.GATE_ESTIMATOR_ENGINE = 'true';
+    try {
+      db.mockImplementation(() => makeChain(null));
+      const deferred = await resolveStreetClarifyOwed({
+        clarifyUnitOwed: false,
+        hasStreet: false,
+        customerId: null,
+        createdCustomerFromCall: false,
+        leadId: 'lead-1',
+        callSid: 'CA-synthetic-guard-2',
+        callQuotePromised: true,
+        callQuoteRequested: true,
+        callAgreedPrice: null,
+        extracted: { service_interest: 'pest', quote_promised: true },
+        v2CanonicalExtraction: null,
+        voicemailLeadPath: false,
+        v2DoNotContact: false,
+      });
+      expect(deferred).toEqual({ owed: false, deferredToEstimator: true });
+
+      // ZIP-only lead + directly linked leads.estimate_id with real street skips street clarify even on promised quote
+      const estWhereCalls = [];
+      db.mockImplementation((table) => {
+        const c = {
+          where: (arg) => {
+            if (table === 'estimates' && typeof arg === 'function') arg.call(c);
+            else if (table === 'estimates') estWhereCalls.push(arg);
+            return c;
+          },
+          whereNull: () => c,
+          whereNotIn: () => c,
+          whereRaw: () => c,
+          orWhereRaw: () => c,
+          orWhere: (arg) => {
+            if (table === 'estimates') estWhereCalls.push(arg);
+            return c;
+          },
+          orderBy: () => c,
+          first: async () => (table === 'leads'
+            ? { address: '34219 Parrish FL', estimate_id: 'est-linked-1' }
+            : { address: '12345 Florida Ave, Bradenton FL' }),
+        };
+        return c;
+      });
+      const skippedViaLeadEstimateFk = await resolveStreetClarifyOwed({
+        clarifyUnitOwed: false,
+        hasStreet: false,
+        customerId: null,
+        createdCustomerFromCall: false,
+        leadId: 'lead-fk',
+        callSid: 'CA-synthetic-guard-3b',
+        callQuotePromised: true,
+        callQuoteRequested: true,
+        callAgreedPrice: null,
+        extracted: { service_interest: 'pest', quote_promised: true },
+        v2CanonicalExtraction: null,
+        voicemailLeadPath: false,
+        v2DoNotContact: false,
+      });
+      expect(skippedViaLeadEstimateFk).toEqual({ owed: false, deferredToEstimator: false });
+      expect(estWhereCalls).toContainEqual({ id: 'est-linked-1' });
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_ESTIMATOR_ENGINE;
+      else process.env.GATE_ESTIMATOR_ENGINE = prevGate;
+    }
+
+    // When estimator does not own the ask, existing CRM lead house number suppresses street clarify
+    db.mockImplementation((table) => makeChain(table === 'leads' ? { address: '1420 118th Terrace E Parrish FL 34219' } : null));
+    const skippedLead = await resolveStreetClarifyOwed({
+      clarifyUnitOwed: false,
+      hasStreet: false,
+      customerId: null,
+      createdCustomerFromCall: false,
+      leadId: 'lead-2',
+      callSid: 'CA-synthetic-guard-3',
+      callQuotePromised: false,
+      callQuoteRequested: false,
+      callAgreedPrice: null,
+      extracted: {},
+      v2CanonicalExtraction: null,
+      voicemailLeadPath: false,
+      v2DoNotContact: false,
+    });
+    expect(skippedLead).toEqual({ owed: false, deferredToEstimator: false });
+
+    // Locality-only lead + no estimate address still owes street clarify
+    db.mockImplementation((table) => makeChain(table === 'leads' ? { address: '34219 Parrish FL', estimate_id: null } : null));
+    const owedZipOnly = await resolveStreetClarifyOwed({
+      clarifyUnitOwed: false,
+      hasStreet: false,
+      customerId: null,
+      createdCustomerFromCall: false,
+      leadId: 'lead-3',
+      callSid: 'CA-synthetic-guard-4',
+      callQuotePromised: false,
+      callQuoteRequested: false,
+      callAgreedPrice: null,
+      extracted: {},
+      v2CanonicalExtraction: null,
+      voicemailLeadPath: false,
+      v2DoNotContact: false,
+    });
+    expect(owedZipOnly).toEqual({ owed: true, deferredToEstimator: false });
+  });
+
+  test('processRecording wires dictation guard, arbiter guard, pre-save scrub, and street clarify helper', () => {
+    expect(procSrc).toContain('resolveDictationSecondaryGuard({ extracted, v2Result, call, contactDictation, callSid })');
+    expect(procSrc).toContain('if (callerDictationEntry && dictationEmailPayload?.email_candidates?.length && !extracted.email)');
+    expect(procSrc).toContain('applyQuarantineArbiterVerdict({ arbiter, dictationEmailPayload, extracted,');
+    expect(procSrc).toContain('scrubSecondaryEmailFromCaller({ extracted, callSecondaryContacts, v2CanonicalExtraction, callSid, maskSid })');
+    expect(procSrc).toContain('const callerEmailPreDictation = extracted.email || null;');
+    expect(procSrc).toContain('const callerEmailPreScrub = extracted.email || callerEmailPreDictation || null;');
+    expect(procSrc).toContain('const streetCheck = await resolveStreetClarifyOwed({');
+  });
+});

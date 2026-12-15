@@ -2102,6 +2102,7 @@ async function maybeDraftEstimateForCall({
   // evidence lives there, not in the SMS thread) with the customer's
   // answer applied; the stale draft is retired atomically on insert.
   supersedeEstimateId = null, supersedeReason = null, supersedeAttempt = null, bedroomCountOverride = null,
+  deferredStreetClarifyPhone = null,
 }) {
   const result = { callLogId, dryRun, lane: null, created: false };
   // Downstream notify/draft branches keep the historical default (true)…
@@ -2306,6 +2307,7 @@ async function maybeDraftEstimateForCall({
           // draft link and the operator never sees the conflict.
           forceUpdate: ['email_matches_existing_customer', 'email_identity_conflict'].includes(context.error),
         });
+        await parkContextErrorFallback({ db, dryRun, quotePromised, origin: CALL_ORIGIN, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration });
       }
       // FAIL CLOSED on a quarantine that did not persist (codex P0, PR
       // #3304 GH r8c): continuing would report the pass as handled while
@@ -2450,20 +2452,11 @@ async function maybeDraftEstimateForCall({
     if (err.quarantineFailed) throw err;
     result.lane = LANES.RED;
     result.reasons = [`engine error: ${err.message}`];
-    if (!dryRun && context?.call && quotePromised) {
-      await notify({
-        call: context.call,
-        context,
-        lane: LANES.RED,
-        quotePromised,
-        title: CALL_ORIGIN.strings.redTitle,
-        body: CALL_ORIGIN.strings.errorBody,
-      });
-    }
+    await notifyAndFallbackOnCallError({ db, notify, LANES, origin: CALL_ORIGIN, dryRun, quotePromised, context, deferredStreetClarifyPhone, callLogId, ownerProcGeneration });
     return result;
   }
   const pipelineResult = await runDraftPipeline({
-    context, origin: CALL_ORIGIN, result, dryRun, refreshLookup, quotePromised,
+    context, origin: CALL_ORIGIN, result, dryRun, refreshLookup, quotePromised, deferredStreetClarifyPhone, ownerProcGeneration,
   });
   // codex #4815 r5 P1 (scoped r6): a ROW-SCOPED (agreed-price) verdict —
   // estimator_draft_block and a queued estimator_quarantine_pending alike —
@@ -2492,7 +2485,8 @@ async function maybeDraftEstimateForCall({
  * origin's strings are byte-identical to the pre-refactor call pipeline.
  * Non-throwing: same red-lane degradation contract as the entries above it.
  */
-async function runDraftPipeline({ context, origin, result, dryRun = false, refreshLookup = false, quotePromised = true }) {
+const { retirePendingStreetClarifyAfterDraft, parkEstimatorRedClarifyAsk, parkContextErrorFallback, notifyAndFallbackOnCallError, parkStreetClarifyFallbackOnEstimatorFailure } = require('../call-contact-clarify-guards');
+async function runDraftPipeline({ context, origin, result, dryRun = false, refreshLookup = false, quotePromised = true, deferredStreetClarifyPhone = null, ownerProcGeneration = null }) {
   const S = origin.strings;
   const threadKey = origin.threadKey || null;
   try {
@@ -2529,6 +2523,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
           title: S.redTitle,
           body: S.composerFailBody(callerLabel(null, context)),
         });
+        await parkStreetClarifyFallbackOnEstimatorFailure({ db, dryRun, quotePromised, origin, context, gatheredAddress: address, deferredStreetClarifyPhone, ownerProcGeneration });
       }
       return result;
     }
@@ -3372,19 +3367,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
               && intent.decision === 'skip'
               && (['out_of_scope', 'not_a_quote', 'existing_job'].includes(intent.skip_category)
                 || !intent.skip_category);
-            if (missing.length && context.phone && !unclarifiableSkip) {
-              const { parkClarifyAsk } = require('../estimate-clarify-asks');
-              await parkClarifyAsk({
-                missing,
-                phone: context.phone,
-                firstName: context.lead?.first_name || context.customer?.first_name || null,
-                customerId: (!context.customerPhoneAmbiguous && context.customer?.id) || null,
-                leadId: (context.leadIsForThisCall && context.lead?.id) || null,
-                source: origin.channel === 'sms_thread' ? 'estimator_engine_sms_red' : 'estimator_engine_red',
-                // They texted or called Waves from this number themselves.
-                channelProvenance: origin.channel === 'sms_thread' ? 'sms' : 'voice',
-              });
-            }
+            if (missing.length && !unclarifiableSkip) await parkEstimatorRedClarifyAsk({ db, context, origin, missing, deferredStreetClarifyPhone, ownerProcGeneration });
           } catch (askErr) {
             logger.warn(`[estimator-engine] clarify ask failed: ${askErr.message}`);
           }
@@ -3479,6 +3462,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
 
     result.created = true;
     result.estimateId = draft.estimate.id;
+    await retirePendingStreetClarifyAfterDraft({ dryRun, context, addressRegathered, intentAddress: intent.address, sameStreetAddress });
     // One-question bedroom ask (ruling: the clarify mechanic asks for the
     // unit size the call didn't state). The draft already landed yellow
     // with the gap named; the clarify service parks the SMS for owner
@@ -3544,6 +3528,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
         title: S.redTitle,
         body: S.errorBody,
       });
+      await parkStreetClarifyFallbackOnEstimatorFailure({ db, dryRun, quotePromised, origin, context, gatheredAddress: result.addressUsed, deferredStreetClarifyPhone, ownerProcGeneration });
     }
     return result;
   }
