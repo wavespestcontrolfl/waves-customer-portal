@@ -990,5 +990,12 @@ describe('beyond-14d horizon parity & shared-hour commit stability', () => {
     const built = buildRawDestWithA(alignedDest, stopA, { technician_id: 'tech-1', date: JAN_06, start_time: '10:00', end_time: '10:45', route_order_ids: null }, { beyondHorizon: true });
     expect(built.find((r) => r.id === 'exist-10').route_order).toBeNull();
     expect(built.find((r) => r.id === 'unassigned-08').route_order).toBe(1);
+    // A single grouped visit whose siblings had different rank vs created_at order stays the same physical visit (visit_id).
+    const groupedDest = [
+      { id: 'grp-m2', visit_id: 'grp-1', technician_id: 'tech-1', status: 'pending', scheduled_date: JAN_06, window_start: '10:00', startMin: 600, minutes: 30, geo: MID, route_order: 1, created_at: '2026-10-02T10:00:00Z' },
+      { id: 'grp-m1', visit_id: 'grp-1', technician_id: 'tech-1', status: 'pending', scheduled_date: JAN_06, window_start: '10:00', startMin: 600, minutes: 30, geo: MID, route_order: 2, created_at: '2026-10-01T10:00:00Z' },
+    ];
+    const groupedBuilt = buildRawDestWithA(groupedDest, stopA, { technician_id: 'tech-1', date: JAN_06, start_time: '10:00', end_time: '10:45', route_order_ids: null }, { beyondHorizon: true });
+    expect(groupedBuilt).not.toBeNull();
   });
 });

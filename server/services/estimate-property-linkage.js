@@ -99,6 +99,14 @@ function matchesStructuredAddressFlat(rawLine, structured) {
   return raw.unit === cand.unit;
 }
 
+function flatKeyWithLocality(baseKey, city, zip) {
+  const street = String(baseKey || '').split('|')[0];
+  if (!street) return '';
+  const { normalizeZip } = require('./customer-property-address-keys');
+  const cityKey = String(city || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return `${street}|${cityKey}|${normalizeZip(zip)}`;
+}
+
 function isFlatScopeMatch(parts, estimateRaw, line1, line2, city, zip) {
   return Boolean(parts?.partial && matchesStructuredAddressFlat(estimateRaw, {
     address_line1: line1, address_line2: line2, city, zip,
@@ -909,7 +917,7 @@ function makeEstimateScopeKeys(estimateRaw) {
     ? estimateKey
     : unitStrippedKey(parts.address_line1, parts.address_line2, parts.city, parts.zip);
   const blindKey = (line1, line2, city, zip) => (isFlatScopeMatch(parts, estimateRaw, line1, line2, city, zip)
-    ? blindEstimateKey
+    ? flatKeyWithLocality(blindEstimateKey, city, zip)
     : (estimateHasUnit
       ? normalizedStampedStreet(line1, line2, city, zip)
       : unitStrippedKey(line1, line2, city, zip)));
@@ -921,13 +929,13 @@ function makeEstimateScopeKeys(estimateRaw) {
   // (estimateQuotesCustomerAddress semantics) applies ONLY to the
   // customer's known primary via primaryKey below.
   const candidateKey = (line1, line2, city, zip) => (isFlatScopeMatch(parts, estimateRaw, line1, line2, city, zip)
-    ? estimateKey
+    ? flatKeyWithLocality(estimateKey, city, zip)
     : normalizedStampedStreet(line1, line2, city, zip));
   // Primary compat: a unitless estimate still quotes the customer's
   // "100 Main St / Apt 4" primary (codex #3431 r2) — the unit
   // discriminates only when the ESTIMATE supplies one.
   const primaryKey = (line1, line2, city, zip) => (isFlatScopeMatch(parts, estimateRaw, line1, line2, city, zip)
-    ? estimateKey
+    ? flatKeyWithLocality(estimateKey, city, zip)
     : (estimateHasUnit
       ? normalizedStampedStreet(line1, line2, city, zip)
       : blindKey(line1, line2, city, zip)));

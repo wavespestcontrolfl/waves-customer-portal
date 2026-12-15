@@ -217,9 +217,10 @@ function sharesStartHour(rows, startTime, techId = null) {
 }
 
 function samePhysicalOrder(rowsA, rowsB) {
-  const idsA = currentOrder(physicalStops(rowsA)).map((s) => String(s.id));
-  const idsB = currentOrder(physicalStops(rowsB)).map((s) => String(s.id));
-  return idsA.length === idsB.length && idsA.every((id, idx) => id === idsB[idx]);
+  const keyOf = (s) => (s.visit_id != null ? `v:${s.visit_id}` : `s:${s.id}`);
+  const keysA = currentOrder(physicalStops(rowsA)).map(keyOf);
+  const keysB = currentOrder(physicalStops(rowsB)).map(keyOf);
+  return keysA.length === keysB.length && keysA.every((k, idx) => k === keysB[idx]);
 }
 
 function clearTechRouteOrders(rows, destTechId) {

@@ -367,12 +367,16 @@ describe('comma-less full-address primary matching', () => {
     })).toBe(false);
   });
 
-  test('makeEstimateScopeKeys, estimateQuotesCustomerAddress, and completion-pricing stay aligned on comma-less primary', () => {
-    const { makeEstimateScopeKeys, sameScopeKey } = require('../services/estimate-property-linkage');
+  test('makeEstimateScopeKeys preserves verified locality on flat matches and aligns with estimateQuotesCustomerAddress', () => {
+    const { makeEstimateScopeKeys, sameScopeKey, scopeKeyLacksLocality, scopeKeysShareLocality } = require('../services/estimate-property-linkage');
     const flatAddr = '100 126th Terrace E Parrish FL 34219';
     const keys = makeEstimateScopeKeys(flatAddr);
-    expect(sameScopeKey(keys.estimateKey, keys.primaryKey(primary.address_line1, primary.address_line2, primary.city, primary.zip))).toBe(true);
-    expect(sameScopeKey(keys.estimateKey, keys.candidateKey(primary.address_line1, primary.address_line2, primary.city, primary.zip))).toBe(true);
+    const primKey = keys.primaryKey(primary.address_line1, primary.address_line2, primary.city, primary.zip);
+    const candKey = keys.candidateKey(primary.address_line1, primary.address_line2, primary.city, primary.zip);
+    expect(sameScopeKey(keys.estimateKey, primKey)).toBe(true);
+    expect(sameScopeKey(keys.estimateKey, candKey)).toBe(true);
+    expect(scopeKeyLacksLocality(primKey)).toBe(false);
+    expect(scopeKeysShareLocality(primKey, candKey)).toBe(true);
     expect(sameScopeKey(keys.estimateKey, keys.primaryKey('101 126th Terrace E', null, 'Parrish', '34219'))).toBe(false);
     expect(estimateQuotesCustomerAddress(flatAddr, primary)).toBe(true);
     expect(estimateQuotesCustomerAddress('101 126th Terrace E Parrish FL 34219', primary)).toBe(false);
