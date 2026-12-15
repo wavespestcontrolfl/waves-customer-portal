@@ -385,12 +385,14 @@ function curateSlots(candidates, today, count = 4) {
     if (picks.length === count) break;
   }
 
+  const isWet = (s) => (s.rain_tier ?? 0) >= 2;
   const replaceWorstWith = (replacement) => {
     if (!replacement || picks.length === 0) return;
     let worstIndex = 0;
     for (let i = 1; i < picks.length; i++) {
       if (compareRankedSlots(picks[worstIndex], picks[i]) < 0) worstIndex = i;
     }
+    if (isWet(replacement) && !isWet(picks[worstIndex])) return;
     const remainingDates = new Set(picks.map((s, i) => (i === worstIndex ? null : s.date)).filter(Boolean));
     if (remainingDates.has(replacement.date)) return;
     picks[worstIndex] = replacement;
@@ -401,9 +403,11 @@ function curateSlots(candidates, today, count = 4) {
     const allPm = picks.every(s => timeToMin(s.start_time) >= 13 * 60);
     if (allAm || allPm) {
       // Business wants a choice across the day, even if route score alone clusters the top picks.
-      const missingHalf = allAm
-        ? sorted.find(s => timeToMin(s.start_time) >= 13 * 60)
-        : sorted.find(s => timeToMin(s.start_time) < 12 * 60);
+      // Prefer a non-wet opposite-half slot whenever one exists so wet hours never displace dry cards.
+      const matchHalf = allAm
+        ? (s) => timeToMin(s.start_time) >= 13 * 60
+        : (s) => timeToMin(s.start_time) < 12 * 60;
+      const missingHalf = sorted.find(s => !isWet(s) && matchHalf(s)) || sorted.find(matchHalf);
       replaceWorstWith(missingHalf);
     }
   }
@@ -628,7 +632,8 @@ function curateReserviceStrip(candidates, { latencyCutoffDate, nearbyFn }) {
         if (compareReserviceCandidates(picks[worstIndex], picks[i]) < 0) worstIndex = i;
       }
       const remainingDates = new Set(picks.map((c, i) => (i === worstIndex ? null : c.date)).filter(Boolean));
-      if (!remainingDates.has(bestInHorizon.date)) picks[worstIndex] = bestInHorizon;
+      const wetWouldDisplaceDry = (bestInHorizon.rain_tier ?? 0) >= 2 && (picks[worstIndex].rain_tier ?? 0) < 2;
+      if (!wetWouldDisplaceDry && !remainingDates.has(bestInHorizon.date)) picks[worstIndex] = bestInHorizon;
     }
   }
 
@@ -2437,7 +2442,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // Today's order with `paidLookups: false`, or on any failure.
   const serviceLabels = normalizeBookingServiceKeys(serviceKey).map(key => BOOKING_FUNNEL_SERVICE_LABELS[key]);
   const rainRank = startCustomerRainRank({
-    serviceIdentity, serviceLabels, lat, lng, today, skip: paidLookups === false, db,
+    serviceIdentity, serviceLabels, lat, lng, today, rangeFrom, rangeTo, surface, noCustomerReads, deferHide: true, skip: paidLookups === false, db,
   });
 
   const candidateExpectedMinutes = await bookingExpectedMinutes(
@@ -2818,7 +2823,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     candidateMap: mrMap, offerFunnel, funnelSeedDate, zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes,
     config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
   });
-  const candidates = [...mrMap.values()];
+  const candidates = await rainRank.applyMakeRoom([...mrMap.values()]);
   const totalFeasible = result.total_feasible || 0;
   const { slots: curatedSlots, bestFitByDate, rankProfileFields } = applyReserviceProfile({
     rankProfile, candidates, today, totalFeasible, bestSlotCount,

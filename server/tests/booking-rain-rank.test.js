@@ -553,15 +553,28 @@ describe('best rows rank by rain fit', () => {
     // 09:00-10:00 ends at 10:00 -> 4 hours later is 14:00 (not included since loop checks < 14:00): dry.
     expect(isWetWindow(hourly, { date: TODAY, start_time: '09:00', end_time: '10:00' }, TODAY, 4)).toBe(false);
 
-    const dayWith10 = [{ date: TODAY, status: 'open', hours: [h(TODAY, '10:00', 2), h(TODAY, '08:00', 25)] }];
-    const runWith = (serviceTypes) => buildBestRows(dayWith10, {
-      pickedDate: TODAY, today: TODAY, lat: 1, lng: 2, serviceTypes,
-      deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: async () => hourly },
+    // Admin buildBestRows: pest keeps 2h tail (10:00 beats 08:00 on TODAY);
+    // lawn uses 24h before/after so clear Day 3 beats wet TODAY and Day 2.
+    const dryOn3 = [
+      ...hourly,
+      ...Array.from({ length: 24 }, (_, hr) => ({
+        startTime: `2026-10-09T${String(hr).padStart(2, '0')}:00:00-04:00`, rainChance: 5,
+      })),
+    ];
+    const multiDay = [
+      { date: TODAY, status: 'open', hours: [h(TODAY, '10:00', 2), h(TODAY, '08:00', 25)] },
+      { date: '2026-10-08', status: 'open', hours: [h('2026-10-08', '09:00', 4)] },
+      { date: '2026-10-09', status: 'open', hours: [h('2026-10-09', '09:00', 30)] },
+    ];
+    const runWith = (serviceTypes) => buildBestRows(multiDay, {
+      pickedDate: TODAY, today: TODAY, lat: 27.34, lng: -82.53, serviceTypes,
+      deps: { priceChipsOnRoads: async (chips) => chips, hourlyRain: async () => dryOn3, recentObservedRain: async () => null },
     });
     // Pest (2 h tail): 10:00 (drive 2) stays dry and wins ahead of 08:00 (drive 25).
     expect((await runWith(['General Pest Control'])).rows.day.map((c) => c.start_time)).toEqual(['10:00', '08:00']);
-    // Lawn (4 h tail): 10:00 hits the 14:00 storm (3 h after end) so dry 08:00 wins first.
-    expect((await runWith(['Lawn Care'])).rows.day.map((c) => c.start_time)).toEqual(['08:00', '10:00']);
+    // Lawn (24 h before/after): TODAY and 2026-10-08 09:00 are within 24 h of TODAY's 14:00-16:00 storm,
+    // so dry 2026-10-09 leads week rows ahead of 2026-10-08.
+    expect((await runWith(['Lawn Care'])).rows.week.map((c) => c.date)[0]).toBe('2026-10-09');
   });
 
   test('isLawn24hService, rainBookingWindowFor, and 24h midnight-crossing / prior-24h isWetWindow policy', () => {

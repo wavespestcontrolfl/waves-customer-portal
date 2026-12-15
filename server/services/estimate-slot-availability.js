@@ -57,7 +57,8 @@ const {
 const { selfServeNoticeMinutes } = require('./scheduling/self-serve-notice');
 const featureGates = require('../config/feature-gates');
 const { isEnabled } = featureGates;
-const { slotRainTierOf, demoteByRainTier, withDisplayTier } = require('./scheduling/customer-rain-rank');
+const { slotRainPlan, demoteByRainTier, withDisplayTier } = require('./scheduling/customer-rain-rank');
+const { filterObservedWetSlots } = require('./scheduling/recent-observed-rain');
 const { getDailyRainOutlookBounded } = require('./weather-forecast');
 const {
   pricingBundleMatchesEstimateTotals,
@@ -2700,6 +2701,36 @@ function canStoreInWrapperCache({ funnelDays, skipResultCache, bypassCache, rout
 
 // ---------- main ----------
 
+// Apply the 24-hour lawn observed-rain filter on multi-day estimate pickers
+// (dateFrom !== dateTo) while guaranteeing the picker never empties: observed
+// wet slots are removed from funneledBookable, countedBookable, and makeRoomSlot
+// only when at least one non-hidden bookable slot survives. Single-day views
+// keep all slots (demote only via rainTierOf).
+async function resolveEstimateRainPlan({
+  funneledBookable, countedBookable, makeRoomSlot, serviceProfile, coords, dateFrom, dateTo, dbh,
+}) {
+  const plan = await slotRainPlan([...funneledBookable, makeRoomSlot], {
+    profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db: dbh,
+  });
+  const allowHide = Boolean(dateFrom && dateTo && dateFrom !== dateTo);
+  if (!allowHide || typeof plan.isObservedWet !== 'function') {
+    return { rainTierOf: plan.rainTierOf, funneledBookable, countedBookable, makeRoomSlot };
+  }
+  const hasNonWetFree = funneledBookable.some((slot) => !plan.isObservedWet(slot));
+  if (!hasNonWetFree) {
+    return { rainTierOf: plan.rainTierOf, funneledBookable, countedBookable, makeRoomSlot };
+  }
+  const keptFunneled = filterObservedWetSlots(funneledBookable, plan.isObservedWet, { allowHide });
+  const keptCounted = filterObservedWetSlots(countedBookable, plan.isObservedWet, { allowHide });
+  const keptMakeRoom = makeRoomSlot && plan.isObservedWet(makeRoomSlot) ? null : makeRoomSlot;
+  return {
+    rainTierOf: plan.rainTierOf,
+    funneledBookable: keptFunneled,
+    countedBookable: keptCounted,
+    makeRoomSlot: keptMakeRoom,
+  };
+}
+
 async function getAvailableSlots(estimateId, userOpts = {}) {
   const cacheGenerationAtStart = wrapperCacheGeneration;
   // Self-serve notice window (owner ruling 2026-09-23) is the live default
@@ -3176,21 +3207,18 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   if (lineRanking) countedBookable = collapseStarts(countedBookable);
   // Route-first ordering only on the coords path — the no-coords fallback
   // above has no detour data, so its ordering is unchanged either way.
-  // Rain fit: null — today's order — when no slot sits inside the next 3
-  // dates or on any failure.
-  const rainTierOf = await slotRainTierOf([...funneledBookable, makeRoomSlot], {
-    profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db,
-  });
-  const selected = selectCustomerFacingSlots(funneledBookable, TARGET_TOTAL, {
+  // Rain fit + 24h observed-rain hide (never empties; forecast demotes only).
+  const { rainTierOf, funneledBookable: rainBookable, countedBookable: rainCounted, makeRoomSlot: rainMakeRoom } = await resolveEstimateRainPlan({ funneledBookable, countedBookable, makeRoomSlot, serviceProfile, coords, dateFrom, dateTo, dbh: db });
+  const selected = selectCustomerFacingSlots(rainBookable, TARGET_TOTAL, {
     routeFirst: isEnabled('geoSlotRanking'),
     rainTierOf,
   });
   // The make-room hour on a day before every free slot is the soonest card: first, ahead of the free list's own pinned
   // and spread order (unless confirmed forecast-wet while dry slots exist). The free list is selected, counted and badged
   // as without it; the last card makes room. A make-room hour on a later day (GATE_MAKE_ROOM_LATER_DAYS) is placed by withMakeRoomSlot.
-  const shown = makeRoomSlot ? withMakeRoomSlot(selected, makeRoomSlot, { pool: routeChecked, total: TARGET_TOTAL, rainTierOf }) : selected;
+  const shown = rainMakeRoom ? withMakeRoomSlot(selected, rainMakeRoom, { pool: rainBookable, total: TARGET_TOTAL, rainTierOf }) : selected;
   const { primary, expander } = splitSlotResults(shown, opts.maxResults, opts.expanderMaxResults);
-  const calendarPool = buildCalendarSlots(funneledBookable, makeRoomSlot);
+  const calendarPool = buildCalendarSlots(rainBookable, rainMakeRoom);
 
   // Stamp rain BEFORE signing/caching (see stampSlotRainChances) so the
   // wrapper cache serves the decorated slots for its whole 5-min TTL.
@@ -3212,7 +3240,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
       // Admin diagnostics use getSlotDebug, which carries coords itself.
       // Funnel active → count the (time-filtered) days the customer can
       // see; inactive → the full bookable pool, exactly as before.
-      firstDayAvailability: firstDayAvailabilityForLead(funnel ? funneledBookable : countedBookable, rainTierOf),
+      firstDayAvailability: firstDayAvailabilityForLead(funnel ? rainBookable : rainCounted, rainTierOf),
       dateFrom,
       dateTo,
       windowDays: opts.windowDays,

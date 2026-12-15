@@ -241,6 +241,38 @@ describe('slotRainTierOf', () => {
     expect(await slotRainTierOf([slot(D1, '14:00')], { services: ['Pest Control'], deps: { hourlyRain } })).toBeNull();
     expect(hourlyRain).not.toHaveBeenCalled();
   });
+
+  test('slotRainPlan detects observed 24h rain for one-time lawn weed estimates and keeps forecast demote-only', async () => {
+    const { slotRainPlan } = require('../services/scheduling/customer-rain-rank');
+    const { filterObservedWetSlots } = require('../services/scheduling/recent-observed-rain');
+    const now = new Date('2026-12-14T22:00:00Z');
+    const obsSnapshot = {
+      updatedAt: now.toISOString(),
+      days: { '2026-12-14': { SRQ: { 15: 0.35 } } },
+    };
+    const dryHourly = [];
+    for (const d of ['2026-12-14', '2026-12-15', '2026-12-16']) {
+      for (let h = 0; h < 24; h += 1) dryHourly.push({ startTime: `${d}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance: 5 });
+    }
+    const estSlots = [
+      { date: '2026-12-15', windowStart: '09:00', windowEnd: '10:00' },
+      { date: '2026-12-16', windowStart: '09:00', windowEnd: '10:00' },
+    ];
+    const plan = await slotRainPlan(estSlots, {
+      services: [{ label: 'One-Time Lawn Weed Treatment', service: 'lawn_care' }],
+      point: { lat: 27.3364, lng: -82.5307 },
+      today: now,
+      deps: { hourlyRain: async () => dryHourly, recentObservedRain: async () => obsSnapshot },
+    });
+    expect(plan.isLawn24h).toBe(true);
+    expect(plan.isObservedWet(estSlots[0])).toBe(true);
+    expect(plan.isObservedWet(estSlots[1])).toBe(false);
+    expect(filterObservedWetSlots(estSlots, plan.isObservedWet, { allowHide: true }).map((s) => s.date)).toEqual(['2026-12-16']);
+    // If all slots are observed wet, never empty the estimate picker.
+    expect(filterObservedWetSlots([estSlots[0]], plan.isObservedWet, { allowHide: true })).toHaveLength(1);
+    expect(plan.rainTierOf(estSlots[0])).toBe(2);
+    expect(plan.rainTierOf(estSlots[1])).toBe(0);
+  });
 });
 
 describe('estimateServiceIdentities (the fill list reads it strict)', () => {

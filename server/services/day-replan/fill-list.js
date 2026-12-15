@@ -74,7 +74,8 @@ const { dayDepartureMinutes } = require('../scheduling/departure-time');
 const { shiftDateStr } = require('../auto-dispatch/dates');
 const { isUnplacedDueDate } = require('../auto-dispatch/move-rules');
 const mowingDays = require('../auto-dispatch/mowing-days');
-const { RAIN_OK_KEYS, RAIN_AFTER_HOURS, rainFitFor, rainAfterHoursFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
+const { RAIN_OK_KEYS, RAIN_AFTER_HOURS, rainFitFor, rainAfterHoursFor, rainBookingWindowFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
+const { loadRecentObservedRain, isObservedRainWetBefore } = require('../scheduling/recent-observed-rain');
 const { ZONE_COORDS } = require('../scheduling/forecast-zones');
 const { loadReminderOffIds } = require('../auto-dispatch/reminder-off');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
@@ -391,8 +392,16 @@ const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String
  * job; null otherwise (dry, unknown, or no rule). The hours are the booked row's, as the booking ranking reads a slot
  * (customer-rain-rank.js slotRainTierOf: its window), to the modeled departure when the work runs past the row's end.
  */
-function rainVerdict(rule, day, fit, today) {
+function rainVerdict(rule, day, fit, today, now = null) {
   if (!rule) return null;
+  if (rule.isLawn24h && rule.observedRain && rule.point && rule.fit !== 'prefer') {
+    const obsWet = isObservedRainWetBefore(rule.observedRain, rule.point, { date: day, start_time: fit.windowStart }, {
+      beforeHours: rule.beforeHours || 24,
+      now: now || new Date(),
+    });
+    if (obsWet) return 'out';
+  }
+  if (!Array.isArray(rule.hours)) return null;
   const end = Math.max(toMin(fit.windowStart) + fit.length, fit.endMin);
   const afterHours = rule.fit === 'prefer' ? RAIN_AFTER_HOURS : (rule.afterHours ?? RAIN_AFTER_HOURS);
   const wet = isWetWindow(rule.hours, { date: day, start_time: fit.windowStart, end_time: hhmm(end) }, today, afterHours);
@@ -400,29 +409,50 @@ function rainVerdict(rule, day, fit, today) {
   return rule.fit === 'prefer' ? 'in' : 'out';
 }
 
-/**
- * Each job's rain rule (`{ hours, fit }`), for a job whose area's NWS hours hold rain (RAIN_PCT or more in some hour):
- * those hours and its services' rain class, read once as the screens that book or move it read one (rain-fit.js
- * withCatalogKeys; the rule has no gate of its own, so it always reads). A job in a dry area, or with no forecast, has
- * none. A class that cannot be read (its services, or one catalog identity: never its name alone) is null: that job
- * stays out of rain hours, and the others go on.
- */
-async function rainRules(conn, candidates, outlooks) {
+function candidatePoint(candidate) {
+  const svc = candidate?.service || {};
+  const rawLat = svc.lat ?? svc.latitude ?? candidate?.lat;
+  const rawLng = svc.lng ?? svc.longitude ?? candidate?.lng;
+  if (rawLat != null && rawLat !== '' && rawLng != null && rawLng !== '') {
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    const { isInServiceAreaCoarseBox } = require('../service-area');
+    if (isInServiceAreaCoarseBox(lat, lng)) return { lat, lng };
+  }
+  return ZONE_COORDS[rainArea(svc)] || null;
+}
+
+async function rainRules(conn, candidates, outlooks, observedRain = null) {
   const rules = new Map();
-  if (!outlooks) return rules;
+  if (!outlooks && !observedRain) return rules;
   for (const { kind, id, candidate } of candidates) {
-    const hours = outlooks[rainArea(candidate.service)];
-    if (!Array.isArray(hours) || !hours.some((h) => Number(h?.rainChance) >= RAIN_PCT)) continue;
+    const hours = outlooks ? outlooks[rainArea(candidate.service)] : null;
+    const hasForecastRain = Array.isArray(hours) && hours.some((h) => Number(h?.rainChance) >= RAIN_PCT);
+    if (!hasForecastRain && !observedRain) continue;
     let fit = null;
     let afterHours = RAIN_AFTER_HOURS;
+    let isLawn24h = false;
+    let beforeHours = 0;
     try {
       const services = await withCatalogKeys(await candidate.rainServices(), conn, { gate: null, strict: true });
       fit = rainFitFor(services);
       afterHours = rainAfterHoursFor(services);
+      const win = rainBookingWindowFor(services);
+      isLawn24h = win.isLawn24h;
+      beforeHours = win.beforeHours;
     } catch (err) {
       logger.warn(`[fill-list] ${kind} ${id}: rain class unread (${err.message}); kept out of rain hours`);
     }
-    rules.set(candidate, { hours, fit, afterHours });
+    if (!hasForecastRain && !isLawn24h) continue;
+    rules.set(candidate, {
+      hours: hasForecastRain ? hours : null,
+      fit,
+      afterHours,
+      isLawn24h,
+      beforeHours,
+      observedRain: isLawn24h ? observedRain : null,
+      point: isLawn24h ? candidatePoint(candidate) : null,
+    });
   }
   return rules;
 }
@@ -557,7 +587,8 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
     techDays.set(key, [...(techDays.get(key) || []), i]);
   });
   const fitted = { estimate: new Set(), lead: new Set(), visit: new Set() };
-  const rainOf = await rainRules(conn, candidates, outlooks);
+  const observedRain = await loadRecentObservedRain(conn, { now }).catch(() => null);
+  const rainOf = await rainRules(conn, candidates, outlooks, observedRain);
   const rainLeftOut = new Set();
   for (const indexes of techDays.values()) {
     const { day, techId } = blocks[indexes[0]];
@@ -579,7 +610,7 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
         // The best fit the rain rule keeps: an outdoor job whose best fit runs in rain takes the next one in the block;
         // when every fit in the block runs in rain, the job is left out of it and counted.
         let rain = null;
-        const fit = fitInside(blocks[i], routeFits, (inside) => (rain = rainVerdict(rule, day, inside, today)) !== 'out');
+        const fit = fitInside(blocks[i], routeFits, (inside) => (rain = rainVerdict(rule, day, inside, today, now)) !== 'out');
         if (!fit && rain === 'out') rainLeftOut.add(`${kind}:${id}`);
         if (!fit) continue;
         fitted[kind].add(id);

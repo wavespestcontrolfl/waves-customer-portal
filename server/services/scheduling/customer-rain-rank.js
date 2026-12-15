@@ -15,8 +15,14 @@
  * at tier 0, the order it has today.
  */
 const logger = require('../logger');
-const { rainFitFor, rainAfterHoursFor, rainTierOf, withCatalogKeys, boundedHourlyRain, inRainHorizon } = require('./rain-fit');
-const { etDateString } = require('../../utils/datetime-et');
+const {
+  rainFitFor, rainBookingWindowFor, rainTierOf, withCatalogKeys, boundedHourlyRain,
+  inRainCheckHorizon, LAWN_BOOKING_RAIN_HOURS,
+} = require('./rain-fit');
+const {
+  loadRecentObservedRain, isObservedRainWetBefore, filterObservedWetSlots,
+} = require('./recent-observed-rain');
+const { etDateString, validCalendarDate } = require('../../utils/datetime-et');
 
 // What is being booked: an existing visit's own catalog identity when the
 // caller has one (inspection link, reschedule), else the funnel's labels.
@@ -27,28 +33,81 @@ function servicesToClassify({ serviceIdentity, serviceLabels }) {
   return (Array.isArray(serviceLabels) ? serviceLabels : []).filter((item) => (item && item.name) || typeof item === 'string');
 }
 
+function inArea(lat, lng) {
+  const { isInServiceAreaCoarseBox } = require('../service-area');
+  return isInServiceAreaCoarseBox(Number(lat), Number(lng));
+}
+
+function asNowDate(today) {
+  if (today instanceof Date && !Number.isNaN(today.getTime())) return today;
+  const calDate = typeof today === 'string' ? validCalendarDate(today) : null;
+  if (calDate) return new Date(`${calDate}T12:00:00Z`);
+  return today ? new Date(today) : new Date();
+}
+
+function hasForecastCandidate(candidates, todayYmd, beforeHours) {
+  if (!Array.isArray(candidates)) return true;
+  return candidates.some((c) => inRainCheckHorizon(c?.date, todayYmd, beforeHours));
+}
+
 /**
- * The tier function for one availability build, or null (today's order).
- * Never throws. `skip` = the caller runs another ranking profile that owns
- * the order (public re-service: soonest callback first).
+ * Resolve the customer picker's rain policy ({ tierOf, isObservedWet, isLawn24h }),
+ * or null when skipped, neutral, or outside the service area. Never throws.
+ *
+ * Split by fact vs forecast (owner 2026-12-14):
+ *   - Observed rain >= 0.10" within the prior 24 h (cached in system_settings,
+ *     <2ms, zero outbound HTTP) is returned in `isObservedWet` so multi-day
+ *     lawn pickers can hide those slots when drier slots exist (never empty).
+ *   - Forecast rain (NWS hourly >= 60%, 24 h before/after for lawn within the
+ *     trusted 3-day horizon; existing 2–3 h tail for other outdoor work) is
+ *     demote-only via `tierOf`.
  */
-async function customerRainTierOf({
-  serviceIdentity = null, serviceLabels = [], lat, lng, today, skip = false, db, deps = {},
+async function resolveObservedWetCheck({ isLawn24h, beforeHours, lat, lng, now, db, deps }) {
+  if (!isLawn24h) return null;
+  const load = deps.recentObservedRain || loadRecentObservedRain;
+  const snapshot = await Promise.resolve(load(db, { now })).catch(() => null);
+  if (!snapshot) return null;
+  const point = { lat: Number(lat), lng: Number(lng) };
+  return (slot) => isObservedRainWetBefore(snapshot, point, slot, { beforeHours, now });
+}
+
+async function resolveForecastHourly({ candidates, todayYmd, beforeHours, lat, lng, deps }) {
+  if (!hasForecastCandidate(candidates, todayYmd, beforeHours) || !takeForecastBudget()) return null;
+  return (deps.hourlyRain || boundedHourlyRain)(lat, lng, true);
+}
+
+async function customerRainPolicy({
+  serviceIdentity = null, serviceLabels = [], lat, lng, today, skip = false, candidates = null, db, deps = {},
 } = {}) {
   try {
     if (skip) return null;
     const services = await withCatalogKeys(servicesToClassify({ serviceIdentity, serviceLabels }), db);
     const fit = rainFitFor(services);
-    if (fit === 'neutral') return null;
-    // Checked last, just before the read: only a build that would really
-    // start a forecast lookup spends the budget (Codex #6126 r3).
-    if (!forecastAllowed(lat, lng)) return null;
-    const hourly = await (deps.hourlyRain || boundedHourlyRain)(lat, lng, true);
-    return rainTierOf(fit, hourly, etDateString(today || new Date()), null, rainAfterHoursFor(services));
+    if (fit === 'neutral' || !inArea(lat, lng)) return null;
+    const now = asNowDate(today);
+    const todayYmd = etDateString(now);
+    const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(services);
+    const isObservedWet = await resolveObservedWetCheck({ isLawn24h, beforeHours, lat, lng, now, db, deps });
+    const hourly = await resolveForecastHourly({ candidates, todayYmd, beforeHours, lat, lng, deps });
+    const tierOf = rainTierOf(fit, hourly, todayYmd, null, afterHours, {
+      beforeHours,
+      nowMs: now.getTime(),
+      observedWet: isObservedWet,
+    });
+    return tierOf || isObservedWet ? { tierOf, isObservedWet, isLawn24h } : null;
   } catch (err) {
     logger.warn(`[customer-rain-rank] skipped (today's order kept): ${err.message}`);
     return null;
   }
+}
+
+/**
+ * The tier function for one availability build, or null (today's order).
+ * Never throws.
+ */
+async function customerRainTierOf(opts = {}) {
+  const policy = await customerRainPolicy(opts);
+  return policy?.tierOf || null;
 }
 
 // Public availability routes are unauthenticated, and each cold coordinate
@@ -68,46 +127,106 @@ function takeForecastBudget(now = Date.now()) {
   return true;
 }
 
-function forecastAllowed(lat, lng) {
-  const { isInServiceAreaCoarseBox } = require('../service-area');
-  return isInServiceAreaCoarseBox(Number(lat), Number(lng)) && takeForecastBudget();
+/**
+ * One availability build's rain ranking and observed-rain filter. Nothing is
+ * read until `stamp` sees a candidate inside the check horizon: a browse of
+ * later dates, or a build with no candidate, makes no identity lookup and no
+ * forecast request and waits for none (Codex #6126 r1 + r2). Multi-day views
+ * (`rangeFrom !== rangeTo`) hide observed-wet lawn slots whenever >= 1 slot
+ * survives; single-day views / commit re-validations demote only.
+ */
+function startCustomerRainRank({
+  today, lat, lng, rangeFrom = null, rangeTo = null, surface, noCustomerReads, deferHide = false, ...rest
+} = {}) {
+  const now = asNowDate(today);
+  const todayYmd = etDateString(now);
+  const allowSurfaceHide = (surface === undefined && noCustomerReads === undefined)
+    ? true
+    : Boolean(surface && !noCustomerReads);
+  const allowHide = allowSurfaceHide && Boolean(rangeFrom && rangeTo && rangeFrom !== rangeTo);
+  let policy = null;
+  let policyResolved = false;
+  const ensurePolicy = async (list) => {
+    if (policyResolved) return policy;
+    if (!list.some((c) => inRainCheckHorizon(c?.date, todayYmd, LAWN_BOOKING_RAIN_HOURS))) return null;
+    policyResolved = true;
+    policy = await customerRainPolicy({ today: now, lat, lng, candidates: list, ...rest });
+    return policy;
+  };
+  return {
+    async stamp(candidates) {
+      const list = Array.isArray(candidates) ? candidates : [];
+      if (!list.length) return list;
+      const active = await ensurePolicy(list);
+      const kept = deferHide ? list : filterObservedWetSlots(list, active?.isObservedWet, { allowHide });
+      return stampRainTiers(kept, active?.tierOf || null);
+    },
+    async applyMakeRoom(candidates) {
+      const list = Array.isArray(candidates) ? candidates : [];
+      if (!list.length) return list;
+      const active = await ensurePolicy(list);
+      if (!active) return list;
+      const kept = filterObservedWetSlots(list, active.isObservedWet, { allowHide });
+      for (const candidate of kept) {
+        if (candidate.rain_tier == null) candidate.rain_tier = active.tierOf ? active.tierOf(candidate) : 0;
+      }
+      return kept;
+    },
+  };
+}
+
+function toBookingSlotShape(slot) {
+  return slot ? { date: slot.date, start_time: slot.windowStart, end_time: slot.windowEnd } : null;
 }
 
 /**
- * One availability build's rain ranking. Nothing is read until `stamp` sees
- * a candidate inside the rain horizon: a browse of later dates, or a build
- * with no candidate, makes no identity lookup and no forecast request and
- * waits for none (every tier would be the same; Codex #6126 r1 + r2). The
- * read is then one bounded lookup; a point outside the service area or a
- * spent budget keeps today's order.
+ * Full estimate rain plan ({ rainTierOf, isObservedWet, isLawn24h }): uses the
+ * same 24h lawn booking policy, cached observed-rain snapshot, service-area
+ * check and forecast budget as /book. Never throws.
  */
-function startCustomerRainRank({ today, lat, lng, ...rest } = {}) {
-  const todayYmd = etDateString(today || new Date());
+function wrapBookingSlotFn(fn) {
+  return typeof fn === 'function' ? (slot) => fn(toBookingSlotShape(slot)) : null;
+}
+
+const EMPTY_SLOT_RAIN_PLAN = Object.freeze({ rainTierOf: null, isObservedWet: null, isLawn24h: false });
+
+function estimateRowsForRain(services, profile) {
+  if (Array.isArray(services) && services.length) return services;
+  return Array.isArray(profile?.services) ? profile.services : [];
+}
+
+async function slotRainPlan(slots, opts = {}) {
+  const now = asNowDate(opts.today);
+  const todayYmd = etDateString(now);
+  const list = (Array.isArray(slots) ? slots : []).filter(Boolean);
+  if (!list.some((slot) => inRainCheckHorizon(slot?.date, todayYmd, LAWN_BOOKING_RAIN_HOURS))) {
+    return { ...EMPTY_SLOT_RAIN_PLAN };
+  }
+  const { profile = null, point = null, db, deps = {} } = opts;
+  const serviceLabels = await estimateServiceIdentities(estimateRowsForRain(opts.services, profile), { profile, db, deps });
+  const policy = await customerRainPolicy({
+    serviceLabels,
+    lat: point?.lat,
+    lng: point?.lng,
+    today: now,
+    candidates: list.map(toBookingSlotShape),
+    db,
+    deps,
+  });
   return {
-    async stamp(candidates) {
-      const needed = candidates.some((c) => inRainHorizon(c.date, todayYmd));
-      return stampRainTiers(candidates, needed ? await customerRainTierOf({ today, lat, lng, ...rest }) : null);
-    },
+    rainTierOf: wrapBookingSlotFn(policy?.tierOf),
+    isObservedWet: wrapBookingSlotFn(policy?.isObservedWet),
+    isLawn24h: Boolean(policy?.isLawn24h),
   };
 }
 
 /**
  * The tier function for estimate slots ({ date, windowStart, windowEnd }),
- * or null (today's order). Same gate, rules, service-area check and budget
- * as the booking builder; nothing is read unless a slot is inside the rain
- * horizon. `services` = the estimate's service profile rows or labels;
- * `point` = its coordinates ({ lat, lng }), null when it has none.
+ * or null (today's order). Preserved for existing callers and tests.
  */
-async function slotRainTierOf(slots, { services = [], profile = null, point = null, today, db, deps = {} } = {}) {
-  const todayYmd = etDateString(today || new Date());
-  const list = Array.isArray(slots) ? slots : [];
-  if (!list.some((slot) => inRainHorizon(slot?.date, todayYmd))) return null;
-  // `services` = the rows this appointment performs (the caller narrows a
-  // recurring estimate to its primary service); the whole profile otherwise.
-  const rows = Array.isArray(services) && services.length ? services : (profile && profile.services) || [];
-  const serviceLabels = await estimateServiceIdentities(rows, { profile, db, deps });
-  const tierOf = await customerRainTierOf({ serviceLabels, lat: point?.lat, lng: point?.lng, today, db, deps });
-  return tierOf ? (slot) => tierOf({ date: slot.date, start_time: slot.windowStart, end_time: slot.windowEnd }) : null;
+async function slotRainTierOf(slots, opts = {}) {
+  const plan = await slotRainPlan(slots, opts);
+  return plan.rainTierOf;
 }
 
 // An estimate's services as { name, serviceKey } for the classifier. A row's
@@ -184,6 +303,6 @@ function stampRainTiers(candidates, tierOf) {
 // Tier difference for a comparator's first key; 0 for unstamped rows.
 const rainTierDiff = (a, b) => (a.rain_tier ?? 0) - (b.rain_tier ?? 0);
 
-module.exports = { slotRainTierOf, demoteByRainTier, _test: { _forecastStarts, FORECAST_BUDGET }, startCustomerRainRank, customerRainTierOf, stampRainTiers, withDisplayTier, rainTierDiff,
+module.exports = { slotRainTierOf, slotRainPlan, demoteByRainTier, _test: { _forecastStarts, FORECAST_BUDGET }, startCustomerRainRank, customerRainPolicy, customerRainTierOf, stampRainTiers, withDisplayTier, rainTierDiff,
   // The fill list's rain rule names an estimate's services as this page does (day-replan/fill-list.js).
   estimateServiceIdentities };

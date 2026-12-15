@@ -1146,4 +1146,32 @@ describe('audit fixes', () => {
     });
     expect(partialTsOut.proposals[0]).toMatchObject({ decision: 'day_move', to_date: THU, storm_hazard: 'Tropical Storm Warning' });
   });
+
+  test('keeps 4h day-of decision on lawn visits while recording shadow lawn_24h_wet telemetry for July review', async () => {
+    n = 0;
+    const lawnStop = stop({
+      service_type: 'Every 6 Weeks Lawn Care Service',
+      service_key_snapshot: 'lawn_care_6week',
+      services: [{ name: 'Every 6 Weeks Lawn Care Service', serviceKey: 'lawn_care_6week' }],
+      window_start: '09:00:00',
+      window_end: '10:00:00',
+    });
+    // Storm at 20:00 on WED (10h after 09:00-10:00 ends): dry under 4h day-of rule, wet under 24h lawn rule.
+    const lateWedStorm = hoursFor({ [WED]: [20] });
+    const out = await run({
+      now: TUE_CUTOFF,
+      conn: fakeConn(),
+      deps: deps([lawnStop], {
+        withCatalogKeys: jest.fn(async (items) => items.map((i) => ({ name: i.name || i, serviceKey: 'lawn_care_6week', findingsType: null }))),
+        recentObservedRain: async () => null,
+      }),
+      read: jest.fn(async () => lateWedStorm),
+    });
+    expect(out.proposals[0]).toMatchObject({
+      decision: 'none',
+      reason: 'forecast_dry',
+      after_hours: 4,
+      lawn_24h_wet: true,
+    });
+  });
 });
