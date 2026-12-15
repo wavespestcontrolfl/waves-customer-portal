@@ -16,6 +16,8 @@
  *      concurrent call-recording claim refusal.
  */
 
+const { etDateString } = require('../utils/datetime-et');
+
 function makeThenable(resultFn, extras = {}) {
   const b = {};
   for (const m of [
@@ -345,6 +347,7 @@ describe('Dirty-start fault injection (3 faults x top 5 jobs)', () => {
       const sendChargeFailed = jest.fn();
       const sendCustomerMessage = jest.fn();
 
+      const todayEt = etDateString(new Date());
       const customer = {
         id: 'cust-bill-1',
         first_name: 'Dirty',
@@ -352,7 +355,7 @@ describe('Dirty-start fault injection (3 faults x top 5 jobs)', () => {
         phone: '+15550001234',
         monthly_rate: 89,
         waveguard_tier: 'Silver',
-        billing_day: 15,
+        billing_day: Number(todayEt.slice(8, 10)),
         autopay_enabled: true,
         billing_mode: 'monthly_dues',
         stripe_customer_id: 'cus_test_1',
@@ -382,7 +385,7 @@ describe('Dirty-start fault injection (3 faults x top 5 jobs)', () => {
           return makeThenable(() => []);
         });
         dbMock.schema = { hasTable: jest.fn().mockResolvedValue(true) };
-        dbMock.fn = { now: () => new Date('2026-12-15T13:00:00Z') };
+        dbMock.fn = { now: () => new Date() };
 
         jest.doMock('../models/db', () => dbMock);
         jest.doMock('../services/health-alert-insert', () => ({
@@ -453,7 +456,7 @@ describe('Dirty-start fault injection (3 faults x top 5 jobs)', () => {
           return null;
         },
         healthAlerts,
-        billingDate: '2026-12-15',
+        billingDate: etDateString(new Date()),
       });
 
       expect(out.chargeMonthly).not.toHaveBeenCalled();
