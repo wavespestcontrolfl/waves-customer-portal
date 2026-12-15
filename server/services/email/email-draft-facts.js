@@ -231,9 +231,13 @@ async function findOwnDiagnosableFailedPayment(conn, customerId) {
     .limit(5)
     .select('id', 'amount', 'payment_date', 'metadata', 'payer_id', 'stripe_payment_intent_id', 'stripe_charge_id', 'description');
   const { isReceiptRow } = require('../payment-status-contract');
-  return (Array.isArray(rows) ? rows : []).find((r) => (
-    !linkage.isPayerLinked(r) && isReceiptRow(r) && Boolean(parsePaymentMetaObject(r.metadata).stripe_decline)
-  )) || null;
+  // Inspect ONLY the single newest own receipt failure so an un-diagnosed newer failure
+  // can never accidentally surface an older attempt's decline reason (including low funds).
+  const newestOwnFailure = (Array.isArray(rows) ? rows : []).find((r) => (
+    !linkage.isPayerLinked(r) && isReceiptRow(r)
+  ));
+  if (!newestOwnFailure) return null;
+  return parsePaymentMetaObject(newestOwnFailure.metadata).stripe_decline ? newestOwnFailure : null;
 }
 
 async function failedPaymentDiagnosisLines(conn, customer, { spfDkimPass = false, senderMatchesPayer = false, customerAskedWhy = false } = {}) {
@@ -297,4 +301,4 @@ async function buildEmailDraftFacts({
   }
 }
 
-module.exports = { buildEmailDraftFacts };
+module.exports = { buildEmailDraftFacts, failedPaymentDiagnosisLines };

@@ -50,6 +50,7 @@ const JURISDICTION_INTENT_RE = /\b(?:fertiliz\w*|blackout|summer\s+ban|nitrogen|
 const UNRESOLVED_SWFL_PLACE_RE = /\b(?:lakewood\s+ranch|longboat\s+key|englewood|university\s+park|city\s+of\s+[a-z][a-z\s]{1,24}|[a-z]+\s+county)\b/i;
 const SORTED_CITY_ENTRIES = Object.entries(CITY_COUNTY).sort((a, b) => b[0].length - a[0].length);
 const TIP_SOURCE_TITLE_RE = /^Service-report tip source:/i;
+const SCIENCE_ORDINANCE_BLOCK_RE = /\b(?:ordinance|blackout\s+period|fertilizer\s+(?:ban|blackout|ordinance|rule|restriction)|summer\s+ban|restricted\s+period|sarasota\s+county|manatee\s+county|charlotte\s+county|city\s+of\s+(?:sarasota|bradenton|venice|north\s+port|palmetto))\b/i;
 const SCIENCE_FACT_BLOCK_RE = /\b(?:quoted above|relies on,\s*quoted|nothing beyond the quoted|epa reg\.?\s*no\.?|waves applies|visit records that name it|oz\/gal|fl\s*oz|ml\/gal|mix\s+rate|dilution|fdacs\s+license|jb\d+|jf\d+|lesco|crosscheck|taurus\s+sc|talak|gentrol|talstar|termidor|alpine\s+wsg|demand\s+cs|phantom|onslaught|suspend|barricade|celsius|blindside|certainty|sedgehammer|tenacity|dismiss|prodiamine|bifenthrin|fipronil|lambda-cyhalothrin|hydroprene|dinotefuran|chlorfenapyr|deltamethrin|imidacloprid)\b/i;
 const EDITORIAL_META_SENTENCE_RE = /\b(?:copy\s+(?:must|may)\b|must not attribute|does not state|does not describe|this entry does not|this source states no|the article does not state|the source does not give|no claim about)\b/i;
 
@@ -232,6 +233,7 @@ function sanitizeVettedScienceFact(row, today = null) {
   const rawTitle = typeof row.title === 'string' ? row.title.trim() : '';
   const rawBody = typeof row.content === 'string' ? row.content.trim() : '';
   if (!rawTitle || !rawBody || TIP_SOURCE_TITLE_RE.test(rawTitle)) return null;
+  if (SCIENCE_ORDINANCE_BLOCK_RE.test(`${rawTitle}\n${rawBody}`)) return null;
   if (SCIENCE_FACT_BLOCK_RE.test(`${rawTitle}\n${rawBody}`)) return null;
   // Strip trailing editorial copywriting guard sentences ("copy must not...", "the source does not give...")
   const keptSentences = rawBody

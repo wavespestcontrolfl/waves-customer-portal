@@ -270,5 +270,29 @@ describe('searchCustomerSafeKnowledge ($0 embeddings, strict audience boundary)'
     expect(bridge.sanitizeVettedScienceFact(makeRegisterRow({
       metadata: { ...makeRegisterRow().metadata, derived: true },
     }), '2026-12-15')).toBeNull();
+
+    // Local county fertilizer ordinance rows in the fact register MUST stay out of science_fact
+    // so matchJurisdictionRow remains the sole approved jurisdiction guard.
+    const ordinanceFact = FACTS.find((f) => /sarasota|manatee/i.test(`${f.title} ${f.content}`) && /fertiliz|ordinance|blackout/i.test(`${f.title} ${f.content}`));
+    if (ordinanceFact) {
+      expect(bridge.sanitizeVettedScienceFact({
+        id: 'kb-ord-1',
+        slug: ordinanceFact.slug,
+        source: SOURCE,
+        status: 'active',
+        active: true,
+        title: ordinanceFact.title,
+        summary: ordinanceFact.quote,
+        content: ordinanceFact.content,
+        tags: ordinanceFact.tags,
+        metadata: {
+          source_url: ordinanceFact.sourceUrls[0],
+          source_urls: ordinanceFact.sourceUrls,
+          register_hash: factFingerprint(ordinanceFact),
+          derived: false,
+          expires_on: null,
+        },
+      }, '2026-12-15')).toBeNull();
+    }
   });
 });

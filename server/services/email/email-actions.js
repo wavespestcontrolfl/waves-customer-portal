@@ -1653,14 +1653,40 @@ function companyFactsSystemEntry() {
   return `${renderCompanyFactsSection().replace(/\n$/, '')}${bank ? `\n${bank}` : ''}\nUse only the lines that answer what the customer asked. They promise no visit, date, price, or contact; the rules above still apply.`;
 }
 
-// Only treat an email as asking WHY a payment failed when it mentions a decline/failure/problem
-// AND asks why / what happened / says there must be an error (never routine "please charge my card").
-const DECLINE_PROBLEM_RE = /\b(declin\w*|fail(?:ed|ing)?|didn'?t go through|did not go through|not go through|went through|rejected|bounced|error|wrong with|problem with|issue with)\b/i;
-const DECLINE_WHY_RE = /\b(why|what happened|how come|reason|explain|must be something wrong|enough in the account|money in the account)\b|\?/i;
+// Strip quoted email thread history so an older quoted decline question cannot
+// trigger an insufficient-funds disclosure on a newer routine reply.
+function stripQuotedEmailReply(text) {
+  const raw = String(text || '');
+  const cutMarkers = [
+    /\r?\nOn\s[^\n]{4,180}wrote:\s*(?:\r?\n|$)/i,
+    /\r?\n-{2,}\s*Original Message\s*-{2,}/i,
+    /\r?\nFrom:\s+\S+/i,
+  ];
+  let cut = raw;
+  for (const re of cutMarkers) {
+    const m = cut.match(re);
+    if (m && m.index != null) cut = cut.slice(0, m.index);
+  }
+  return cut
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith('>'))
+    .join('\n');
+}
+
+// Only treat an email as asking WHY a payment failed when the newest non-quoted
+// text mentions a payment/card/billing term AND either asks why a decline/failure
+// happened or disputes that there are sufficient funds in the account.
+const DECLINE_PAYMENT_TERM_RE = /\b(?:payment|card|debit|credit|charge|autopay|auto-pay|billing|bill|bank)\b/i;
+const DECLINE_EVENT_RE = /\b(?:declin\w*|fail(?:ed|ing|ure)?|didn'?t go through|did not go through|not go through|won'?t go through|reject\w*|bounc\w*|not accepted|couldn'?t process|could not process)\b/i;
+const DECLINE_WHY_RE = /\b(?:why|what happened|how come|reason|explain)\b/i;
+const DECLINE_BALANCE_DISPUTE_RE = /\b(?:must be something wrong|enough (?:money )?in (?:the|my) account|plenty (?:of money )?in (?:the|my) account|money in (?:the|my) account)\b/i;
 
 function emailAsksWhyPaymentFailed(email) {
-  const emailText = `${email?.subject || ''} ${email?.body_text || email?.snippet || ''}`;
-  return DECLINE_PROBLEM_RE.test(emailText) && DECLINE_WHY_RE.test(emailText);
+  const freshBody = stripQuotedEmailReply(email?.body_text || email?.snippet || '');
+  const freshText = `${email?.subject || ''} ${freshBody}`;
+  if (!DECLINE_PAYMENT_TERM_RE.test(freshText)) return false;
+  return (DECLINE_EVENT_RE.test(freshText) && DECLINE_WHY_RE.test(freshText))
+    || DECLINE_BALANCE_DISPUTE_RE.test(freshText);
 }
 
 async function draftFactsSystemEntries(email, customer) {
@@ -1954,11 +1980,23 @@ async function loadMatchedEmailParity(email, assembled, customer) {
     const matchedCustomer = customer && String(customer.id) === String(assembled.customer.id)
       ? customer
       : assembled.customer;
-    return await require('./email-draft-parity').loadEmailDraftParity({
+    const parity = await require('./email-draft-parity').loadEmailDraftParity({
       email,
       customer: matchedCustomer,
       threadMessages: assembled.untrusted?.emailThread?.messages || [],
     });
+    if (senderOwnsCustomerFacts(email, matchedCustomer)) {
+      const diagLines = await require('./email-draft-facts').failedPaymentDiagnosisLines(db, matchedCustomer, {
+        spfDkimPass: true,
+        senderMatchesPayer: true,
+        customerAskedWhy: emailAsksWhyPaymentFailed(email),
+      });
+      if (diagLines.length) {
+        const diagBlock = `PAYMENT DECLINE FACTS (verified payer):\n${diagLines.join('\n')}`;
+        return { ...parity, block: parity?.block ? `${parity.block}\n\n${diagBlock}` : diagBlock };
+      }
+    }
+    return parity;
   } catch (err) {
     logger.warn(`[email-actions] draft parity context skipped (email ${email.id}): ${err.message}`);
     return { block: '', labelFactsSection: '' };
