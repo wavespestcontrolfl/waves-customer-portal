@@ -31,7 +31,7 @@ import {
   seriesMoveSummary,
 } from './seriesMove';
 import { useBulkSlotConflicts } from './useSlotConflicts';
-import { openHoursForDay, formatOpenHour, hourToHHMM, useHourClock } from './openHours';
+import { openHoursForTech, formatOpenHour, hourToHHMM, useHourClock } from './openHours';
 import { useBoardOpenTimes, LitHours } from './BoardOpenTimes';
 import { getAdminUser } from '../../lib/adminAuth';
 import { buildTimedGridReminders } from './inlineReminders';
@@ -982,11 +982,12 @@ function SlotDroppable({ techId, slotIdx, onCreateStart, takesNew = true }) {
 }
 
 function renderColumnReminderBlocks({ timedReminders, lanes, reminderBusyId, onReminderStatusChange }) {
-  return timedReminders.map(({ reminder, dispStart }) => {
+  return timedReminders.map(({ reminder, dispStart, durationMin }) => {
     const lane = lanes.get(`rem:${reminder.id}`) || { laneIdx: 0, laneCount: 1 };
+    const height = Math.max(SLOT_HEIGHT, ((durationMin || SLOT_MIN) / SLOT_MIN) * SLOT_HEIGHT);
     return (
       <TimeGridReminderBlock
-        key={`rem:${reminder.id}`} reminder={reminder} top={minutesToTopPx(dispStart)} height={SLOT_HEIGHT}
+        key={`rem:${reminder.id}`} reminder={reminder} top={minutesToTopPx(dispStart)} height={height}
         laneIdx={lane.laneIdx} laneCount={lane.laneCount} busy={reminderBusyId === reminder.id} onStatusChange={onReminderStatusChange}
       />
     );
@@ -1584,7 +1585,7 @@ export default function TimeGridDay({
   // Bulk move/unassign/separate actions are admin-only (P1-10).
   allowBulkActions = true,
   // The server's enforced booking hours (day feed `bookingHours`), if any.
-  bookingHours = null, reminders, onReminderStatusChange, reminderBusyId,
+  bookingHours = null, reminders, scheduleBlocks, onReminderStatusChange, reminderBusyId,
 }) {
   const todayIso = todayETIso();
   const hourClock = useHourClock();
@@ -2089,7 +2090,7 @@ export default function TimeGridDay({
                     // deactivated tech's leftover visits).
                     // While lit hours show, they replace the Open blocks.
                     openHours={onCreateSlot && showOpenHours && takesNewWork(tech) && !dragFits
-                      ? openHoursForDay(date, [...(byTech[tech.id] || []), ...unassignedInRail], { now: hourClock, bookingHours })
+                      ? openHoursForTech(date, [...(byTech[tech.id] || []), ...unassignedInRail], tech.id, { now: hourClock, bookingHours, reminders, scheduleBlocks })
                       : []}
                     routeStale={Boolean(optimistic)}
                     fits={dragFits && dragFits.filter((fit) => String(fit.techId) === String(tech.id))}
