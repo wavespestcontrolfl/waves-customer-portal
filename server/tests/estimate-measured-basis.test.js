@@ -320,6 +320,7 @@ describe('attachMeasuredBasis', () => {
     expect(cleared.services[0].intelligence.measuredBasis).toBeUndefined();
 
     const snapshotOnlyBundle = {
+      snapshotHit: true,
       services: [{
         key: 'tree_shrub',
         frequencies: [{ key: 'bi_monthly', perServiceTreatments: [{ service: 'tree_shrub', perTreatment: 85, palmCount: 4 }] }],
@@ -404,15 +405,19 @@ describe('attachMeasuredBasis', () => {
     clearAllEstimatePricingCache();
   });
 
-  test('residential Tree & Shrub anchor never emits commercial_lawn key (protects residential termite classification)', async () => {
+  test('residential lawn + Tree & Shrub + termite anchor never emits commercial_lawn key', async () => {
     clearAllEstimatePricingCache();
     const resEstimate = {
-      id: 'est-res-ts-termite',
+      id: 'est-res-lawn-ts-termite',
       updated_at: '2026-12-15T05:05:00.000Z',
       estimate_data: JSON.stringify({
         engineInputs: {
-          property: { sqft: 2200, lotSize: 7500, bedArea: 600 },
+          sqft: 2200,
+          lotSize: 10000,
+          measuredTurfSf: 4500,
+          bedArea: 600,
           services: {
+            lawn: { enabled: true, tier: 'standard' },
             treeShrub: { enabled: true, tier: 'standard', palmCount: 4 },
             termiteBait: { enabled: true, linearFeet: 200 },
           },
@@ -420,10 +425,64 @@ describe('attachMeasuredBasis', () => {
       }),
     };
     const bundle = await buildPricingBundle(resEstimate);
-    if (bundle.measuredBasisAnchor) {
-      expect(Object.prototype.hasOwnProperty.call(bundle.measuredBasisAnchor, 'commercial_lawn')).toBe(false);
-    }
-    expect(JSON.stringify(bundle.measuredBasisAnchor || {})).not.toContain('commercial_');
+    expect(bundle.measuredBasisAnchor).toBeTruthy();
+    expect(bundle.measuredBasisAnchor.lawn_care).toBeTruthy();
+    expect(bundle.measuredBasisAnchor.tree_shrub).toBeTruthy();
+    expect(Object.prototype.hasOwnProperty.call(bundle.measuredBasisAnchor, 'commercial_lawn')).toBe(false);
+    expect(JSON.stringify(bundle.measuredBasisAnchor)).not.toContain('commercial_');
+    clearAllEstimatePricingCache();
+  });
+
+  test('quote-required Tree & Shrub line never receives a synthesized measuredBasis through buildPricingBundle', async () => {
+    clearAllEstimatePricingCache();
+    const qrEstimate = {
+      id: 'est-qr-ts-1',
+      updated_at: '2026-12-15T05:10:00.000Z',
+      monthly_total: 45,
+      annual_total: 540,
+      estimate_data: JSON.stringify({
+        result: {
+          recurring: {
+            services: [{
+              service: 'tree_shrub',
+              name: 'Tree & Shrub Care',
+              bedArea: 0,
+              palmCount: 6,
+              palmCountSource: 'service_line',
+              quoteRequired: true,
+              pa: 90,
+              mo: 45,
+              ann: 540,
+              v: 6,
+            }],
+          },
+          lineItems: [{
+            service: 'tree_shrub',
+            bedArea: 0,
+            palmCount: 6,
+            palmCountSource: 'service_line',
+            quoteRequired: true,
+          }],
+        },
+      }),
+    };
+    const bundle = await buildPricingBundle(qrEstimate);
+    const tsSection = (bundle.services || []).find((s) => s.key === 'tree_shrub');
+    expect(tsSection).toBeTruthy();
+    expect(tsSection.intelligence.measuredBasis).toBeUndefined();
+
+    // Direct stampTreeShrubPalmCount also respects an explicit null anchor or quoteRequired row.
+    const stampedNullAnchor = stampTreeShrubPalmCount({
+      snapshotHit: true,
+      measuredBasisAnchor: { tree_shrub: null },
+      services: [{
+        key: 'tree_shrub',
+        quoteRequired: false,
+        frequencies: [{ key: 'standard', perServiceTreatments: [{ service: 'tree_shrub', perTreatment: 85 }] }],
+        intelligence: { metrics: [], chips: [] },
+      }],
+    }, 6);
+    expect(stampedNullAnchor.services[0].intelligence.measuredBasis).toBeUndefined();
     clearAllEstimatePricingCache();
   });
 

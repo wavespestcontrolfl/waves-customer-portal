@@ -65,16 +65,12 @@ function normalizeScope(raw) {
 // "" / null / undefined / invalid strings return null (absent), while 0 / "0" return 0.
 function normalizeReportedPalmCount(raw, scope = 'tree_shrub') {
   if (scope !== 'tree_shrub') return null;
-  if (typeof raw === 'number') {
-    return Number.isInteger(raw) && raw >= 0 && raw <= MAX_REPORTED_PALM_COUNT ? raw : null;
-  }
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (!/^\d{1,3}$/.test(trimmed)) return null;
-    const parsed = Number(trimmed);
-    return Number.isInteger(parsed) && parsed >= 0 && parsed <= MAX_REPORTED_PALM_COUNT ? parsed : null;
-  }
-  return null;
+  if (typeof raw === 'number') return Number.isInteger(raw) && raw >= 0 && raw <= MAX_REPORTED_PALM_COUNT ? raw : null;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!/^\d{1,3}$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= MAX_REPORTED_PALM_COUNT ? parsed : null;
 }
 
 function normalizeReasons(reasons, scope = 'lawn') {
@@ -480,15 +476,7 @@ function buildTreeShrubReviewRecord({ estimate, estimateNumber, reasonKeys, clea
       cleanNote ? `Customer note: ${cleanNote}` : null,
       'Re-check and send a revised estimate; the sent estimate stays as-is until then but still expires on its normal date.',
     ].filter(Boolean).join(' '),
-    pricingRevision: {
-      type: TREE_SHRUB_REVIEW_SERVICE_KEY,
-      reasons: reasonKeys,
-      note: cleanNote || null,
-      shownBedAreaSqFt,
-      shownPalmCount,
-      reportedPalmCount,
-      shownSource,
-    },
+    pricingRevision: { type: TREE_SHRUB_REVIEW_SERVICE_KEY, reasons: reasonKeys, note: cleanNote || null, shownBedAreaSqFt, shownPalmCount, reportedPalmCount, shownSource },
   };
 }
 

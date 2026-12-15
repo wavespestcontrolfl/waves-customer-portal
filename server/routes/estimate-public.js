@@ -28324,47 +28324,25 @@ function roundDisplayBedSqFt(rawSqFt) {
 }
 
 function findTreeShrubLineItem(estResult) {
-  const services = estResult.recurring && Array.isArray(estResult.recurring.services)
-    ? estResult.recurring.services
-    : [];
-  const mapped = services.find((l) => l && l.service === 'tree_shrub'
-    && (l.palmCountSource !== undefined || l.palmReserveActive !== undefined || l.pricingKnobs !== undefined));
+  const services = Array.isArray(estResult.recurring?.services) ? estResult.recurring.services : [];
+  const mapped = services.find((l) => l && l.service === 'tree_shrub' && (l.palmCountSource !== undefined || l.palmReserveActive !== undefined || l.pricingKnobs !== undefined));
   if (mapped) return mapped;
   const lines = Array.isArray(estResult.lineItems) ? estResult.lineItems : [];
-  return lines.find((l) => l && l.service === 'tree_shrub')
-    || services.find((l) => l && l.service === 'tree_shrub')
-    || null;
+  return lines.find((l) => l && l.service === 'tree_shrub') || services.find((l) => l && l.service === 'tree_shrub') || null;
 }
 
 function palmsOnlyTreeShrubBasis(palmCount) {
-  return {
-    scope: 'tree_shrub',
-    label: 'Palms',
-    value: `${palmCount} ${palmCount === 1 ? 'palm' : 'palms'}`,
-    source: TREE_SHRUB_DISPLAY_SOURCE,
-    bedAreaSqFt: null,
-    palmCount,
-  };
+  return { scope: 'tree_shrub', label: 'Palms', value: `${palmCount} ${palmCount === 1 ? 'palm' : 'palms'}`, source: TREE_SHRUB_DISPLAY_SOURCE, bedAreaSqFt: null, palmCount };
 }
 
-// Pure Tree & Shrub basis from the resolved estResult (zero DB/API/AI calls).
-// Shows plant beds on the basis line (rounded to nearest 50 with "about") so
-// the palm count stays once in the ruled inclusion bullet instead of printing
-// twice; falls back to "Palms" only on a palms-only quote with no bed area.
+// Pure Tree & Shrub basis from resolved estResult (zero DB/API/AI calls).
 function treeShrubMeasuredBasis(estResult = {}) {
-  const results = estResult.results || {};
-  const tsMeta = results.tsMeta || estResult.tsMeta;
+  const tsMeta = estResult.results?.tsMeta || estResult.tsMeta;
   const tsLine = findTreeShrubLineItem(estResult);
   if (tsLine && tsLine.quoteRequired === true) return null;
-
-  const rawBed = tsMeta
-    ? firstPositiveNumber(tsMeta.eb, tsMeta.bedArea)
-    : firstPositiveNumber(tsLine?.bedArea);
+  const rawBed = tsMeta ? firstPositiveNumber(tsMeta.eb, tsMeta.bedArea) : firstPositiveNumber(tsLine?.bedArea);
   const bedAreaSqFt = rawBed != null ? Math.round(rawBed) : null;
-  // Same exclusivity rule as treeShrubPalmCountForEstData (Codex r3 P0 on #4789):
-  // when mapped tsMeta exists it is authoritative over any stale raw line item.
   const palmCount = pricedTreeShrubPalmCount(tsMeta || tsLine);
-
   if (bedAreaSqFt != null) {
     return { scope: 'tree_shrub', label: 'Plant beds', value: `about ${roundDisplayBedSqFt(bedAreaSqFt).toLocaleString()} sq ft`, source: TREE_SHRUB_DISPLAY_SOURCE, bedAreaSqFt, palmCount };
   }
@@ -28377,34 +28355,31 @@ function treeShrubMeasuredBasis(estResult = {}) {
 // basis had been read from stored estData while a view-time reprice rebuilt
 // pricing from a recomputed result. Binding both reads to one object makes
 // that disagreement impossible by construction.
+function lawnBasisInputs(sectionKey, estResult) {
+  const lines = Array.isArray(estResult.lineItems) ? estResult.lineItems : [];
+  const line = lines.find((l) => l && l.service === sectionKey) || null;
+  const skipMeta = sectionKey === 'commercial_lawn' && lines.some((l) => l && l.service === 'lawn_care');
+  const meta = skipMeta ? null : (estResult.results?.lawnMeta || estResult.lawnMeta || null);
+  return { meta, line };
+}
+
 function measuredBasisForSection(sectionKey, estResult = {}) {
   if (!MEASURED_BASIS_SECTION_KEYS.has(sectionKey)) return null;
   if (sectionKey === 'tree_shrub') return treeShrubMeasuredBasis(estResult);
-  // v1 saves carry the selected-lawn provenance at results.lawnMeta (some
-  // legacy rows flatten it to lawnMeta).
-  const meta = (estResult.results && estResult.results.lawnMeta) || estResult.lawnMeta || null;
-  const lines = Array.isArray(estResult.lineItems) ? estResult.lineItems : [];
-  const line = lines.find((l) => l && (l.service === 'lawn_care' || l.service === 'commercial_lawn')) || null;
+  const { meta, line } = lawnBasisInputs(sectionKey, estResult);
   const sqft = firstPositiveNumber(meta?.lsf, line?.lawnSqFt, line?.turfSf);
   if (sqft == null) return null;
   const basis = String((meta?.lsf > 0 ? meta.turfBasis : line?.turfBasis) || '').trim();
   const source = basis === 'estimatedTurfSf' && turfCapFlagged(estResult)
     ? TURF_ESTIMATED_DISPLAY_SOURCE
     : (TURF_BASIS_DISPLAY_SOURCE[basis] || TURF_ESTIMATED_DISPLAY_SOURCE);
-  return {
-    label: 'Treatable lawn',
-    value: `${Math.round(sqft).toLocaleString()} sq ft`,
-    source,
-  };
+  return { label: 'Treatable lawn', value: `${Math.round(sqft).toLocaleString()} sq ft`, source };
 }
 
 function buildMeasuredBasisAnchor(anchorEngineResult) {
   const anchorBasis = {};
   for (const key of MEASURED_BASIS_SECTION_KEYS) {
     const basis = measuredBasisForSection(key, anchorEngineResult);
-    // Omit absent lawn/commercial_lawn keys so residential snapshots never carry
-    // a "commercial_lawn" key (which commercial-service scanners inspect);
-    // keep explicit tree_shrub: null so post-deploy anchors outrank stale estData.
     if (basis || key === 'tree_shrub') anchorBasis[key] = basis || null;
   }
   return Object.values(anchorBasis).some(Boolean) ? anchorBasis : null;
@@ -30716,17 +30691,22 @@ function anchoredTreeShrubPalmCount(bundle, estData) {
   return treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(bundle);
 }
 
-function syncTreeShrubMeasuredBasis(section, validCount) {
-  const intelligence = section && section.intelligence;
-  if (!intelligence || section.key === 'bundle' || section.quoteRequired === true) return intelligence;
+function treeShrubSectionQuoteBlocked(section, bundle) {
+  if (section.quoteRequired === true) return true;
+  if (bundle?.measuredBasisAnchor && bundle.measuredBasisAnchor.tree_shrub === null) return true;
+  const freqs = Array.isArray(section.frequencies) ? section.frequencies : [];
+  return freqs.some((f) => f && (f.quoteRequired === true
+    || (Array.isArray(f.perServiceTreatments) && f.perServiceTreatments.some((r) => r && r.quoteRequired === true))));
+}
+
+function syncTreeShrubMeasuredBasis(section, validCount, bundle) {
+  const intelligence = section.intelligence;
+  if (!intelligence || section.key === 'bundle' || treeShrubSectionQuoteBlocked(section, bundle)) return intelligence;
   const basis = intelligence.measuredBasis;
-  if (!basis) {
-    return validCount == null ? intelligence : { ...intelligence, measuredBasis: palmsOnlyTreeShrubBasis(validCount) };
-  }
+  if (!basis) return bundle.snapshotHit === true && validCount != null ? { ...intelligence, measuredBasis: palmsOnlyTreeShrubBasis(validCount) } : intelligence;
   if (basis.scope !== 'tree_shrub') return intelligence;
   if (firstPositiveNumber(basis.bedAreaSqFt) != null) {
-    const currentPalms = basis.palmCount > 0 ? basis.palmCount : null;
-    return currentPalms === validCount ? intelligence : { ...intelligence, measuredBasis: { ...basis, palmCount: validCount } };
+    return (basis.palmCount > 0 ? basis.palmCount : null) === validCount ? intelligence : { ...intelligence, measuredBasis: { ...basis, palmCount: validCount } };
   }
   if (validCount == null) {
     const nextIntel = { ...intelligence };
@@ -30734,8 +30714,7 @@ function syncTreeShrubMeasuredBasis(section, validCount) {
     return nextIntel;
   }
   const nextBasis = palmsOnlyTreeShrubBasis(validCount);
-  if (basis.palmCount === validCount && basis.value === nextBasis.value) return intelligence;
-  return { ...intelligence, measuredBasis: nextBasis };
+  return basis.value === nextBasis.value ? intelligence : { ...intelligence, measuredBasis: nextBasis };
 }
 
 function stampTreeShrubPalmCount(bundle, count) {
@@ -30795,7 +30774,7 @@ function stampTreeShrubPalmCount(bundle, count) {
           if (next !== f) { sectionTouched = true; touched = true; }
           return next;
         });
-        const nextIntel = isTsSection ? syncTreeShrubMeasuredBasis(s, validCount) : s.intelligence;
+        const nextIntel = isTsSection ? syncTreeShrubMeasuredBasis(s, validCount, bundle) : s.intelligence;
         if (nextIntel !== s.intelligence) { sectionTouched = true; touched = true; }
         if (!sectionTouched) return s;
         return { ...s, frequencies: nextFreqs, ...(nextIntel !== s.intelligence ? { intelligence: nextIntel } : {}) };
