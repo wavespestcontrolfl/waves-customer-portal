@@ -486,14 +486,15 @@ async function callTypeSafe({ model, state, questions, timeoutMs = 15000, laneId
   if (!process.env.TYPESAFE_API_KEY) return failedLeg(base, { latencyMs: 0 }, 'no_key');
   if (!TYPESAFE_PINNED_MODEL_RE.test(String(model || ''))) return failedLeg(base, { latencyMs: 0 }, 'typesafe_unpinned_model');
   const t0 = nowMs();
-  spendWriteGuard.observeLlmDispatch({ provider: 'typesafe', model, policy: policyLabel }, { laneId });
   try {
-    const resp = await fetch(TYPESAFE_SYSTEMONE_API, {
+    const reqOpts = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.TYPESAFE_API_KEY}` },
       body: JSON.stringify({ model, state, questions }),
       ...abortAfter(timeoutMs),
-    });
+    };
+    spendWriteGuard.observeLlmDispatch({ provider: 'typesafe', model, policy: policyLabel }, { laneId });
+    const resp = await fetch(TYPESAFE_SYSTEMONE_API, reqOpts);
     if (!resp.ok) {
       logger.warn(`[llm] TypeSafe ${resp.status}`);
       return failedLeg(base, { latencyMs: elapsedMs(t0) }, `typesafe_${resp.status}`);
