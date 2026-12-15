@@ -121,6 +121,42 @@ describe('ci-pg-schema-cache-key and runtime dependency manifest', () => {
     }
   });
 
+  test('Knex actual FsMigrations loader writes manifest and records package.json probes as absent', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-deps-knex-'));
+    try {
+      const manifest = path.join(tmpDir, 'deps-sha256.txt');
+      const absentPath = path.join(tmpDir, 'absent-files.txt');
+      execFileSync(
+        process.execPath,
+        [
+          '-r', path.join(REPO_ROOT, 'scripts/ci-pg-record-migration-deps.js'),
+          '-e',
+          `require('./server/knexfile');
+           const { FsMigrations } = require('knex/lib/migrations/migrate/sources/fs-migrations');
+           (async () => {
+             const src = new FsMigrations(['server/models/migrations'], false);
+             const list = await src.getMigrations();
+             await src.getMigration(list[0]);
+             await src.getMigration(list[list.length - 1]);
+           })().catch((e) => { console.error(e); process.exit(1); });`,
+        ],
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, PG_DEPS_MANIFEST: manifest, PG_DEPS_REPO_ROOT: REPO_ROOT },
+          stdio: 'pipe',
+        },
+      );
+      expect(fs.existsSync(manifest)).toBe(true);
+      expect(fs.readFileSync(manifest, 'utf8')).toMatch(/  server\/knexfile\.js$/m);
+      expect(fs.readFileSync(manifest, 'utf8')).toMatch(/  server\/package\.json$/m);
+      const absent = fs.readFileSync(absentPath, 'utf8').trim().split('\n').filter(Boolean);
+      expect(absent).toContain('server/models/migrations/package.json');
+      expect(absent).toContain('server/models/package.json');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test('tests.yml keeps server on unconditional from-empty migration and matches pg-image', () => {
     const workflow = yaml.load(fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/tests.yml'), 'utf8'));
     const action = yaml.load(fs.readFileSync(path.join(REPO_ROOT, '.github/actions/pg-migrate-cached/action.yml'), 'utf8'));

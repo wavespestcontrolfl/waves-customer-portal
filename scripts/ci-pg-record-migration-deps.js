@@ -2,9 +2,9 @@
 
 // Preloaded via `node -r ./scripts/ci-pg-record-migration-deps.js` when running
 // `knex migrate:latest` in CI. Records every repo-local file loaded via require
-// or read via fs into a sha256sum manifest ($PG_DEPS_MANIFEST). If a migration
-// encounters an unresolved local require or fs read (optional fallback module),
-// omits the manifest so CI disables caching rather than caching fallback rows.
+// or fs into $PG_DEPS_MANIFEST (sha256sum format) and every ENOENT fs probe
+// (such as Knex's upward package.json discovery) into sibling absent-files.txt.
+// Unresolved local require() calls omit the manifest so fallback rows are never cached.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -14,10 +14,9 @@ const { fileURLToPath } = require('node:url');
 
 const REPO_ROOT = path.resolve(process.env.PG_DEPS_REPO_ROOT || path.resolve(__dirname, '..'));
 const MANIFEST_PATH = process.env.PG_DEPS_MANIFEST || '';
+const IGNORED_REL_RE = /^(?:\.env(?:\.|$)|\.git(?:\/|$)|node_modules\/)|\/node_modules\//;
 
 const toPosix = (p) => String(p || '').replace(/\\/g, '/');
-
-const IGNORED_REL_RE = /^(?:\.env(?:\.|$)|\.git(?:\/|$)|node_modules\/)|\/node_modules\//;
 
 function coercePathString(target) {
   if (typeof target === 'string') return target;
@@ -46,7 +45,14 @@ function isLocalModuleRequest(request, parent) {
   return toRepoRelative(request) !== null;
 }
 
-function writeManifest(recordedPaths, manifestPath, repoRoot = REPO_ROOT) {
+function writeAtomic(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp.${process.pid}`;
+  fs.writeFileSync(tmpPath, content, 'utf8');
+  fs.renameSync(tmpPath, filePath);
+}
+
+function writeManifests(recordedPaths, absentPaths, manifestPath, repoRoot = REPO_ROOT) {
   const realFiles = [];
   for (const rel of [...recordedPaths].sort()) {
     const abs = path.join(repoRoot, rel);
@@ -58,21 +64,25 @@ function writeManifest(recordedPaths, manifestPath, repoRoot = REPO_ROOT) {
       return -1;
     }
   }
-  fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-  const tmpPath = `${manifestPath}.tmp.${process.pid}`;
-  fs.writeFileSync(tmpPath, `${realFiles.join('\n')}\n`, 'utf8');
-  fs.renameSync(tmpPath, manifestPath);
+  const absentLines = [...absentPaths].filter((rel) => !recordedPaths.has(rel)).sort();
+  const absentPath = path.join(path.dirname(manifestPath), 'absent-files.txt');
+  writeAtomic(absentPath, absentLines.length ? `${absentLines.join('\n')}\n` : '');
+  writeAtomic(manifestPath, `${realFiles.join('\n')}\n`);
   return realFiles.length;
+}
+
+function recordFsError(err, rel, absent, missingLocal) {
+  if (!rel) return;
+  if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) absent.add(rel);
+  else missingLocal.push(rel);
 }
 
 function installRecorder(manifestPath = MANIFEST_PATH) {
   if (!manifestPath) return null;
   const recorded = new Set();
+  const absent = new Set();
   const missingLocal = [];
-  const track = (target) => {
-    const rel = toRepoRelative(target);
-    if (rel) recorded.add(rel);
-  };
+  const track = (target) => { const rel = toRepoRelative(target); if (rel) recorded.add(rel); };
 
   const origResolveFilename = Module._resolveFilename;
   Module._resolveFilename = function patchedResolveFilename(request, parent, isMain, options) {
@@ -94,7 +104,7 @@ function installRecorder(manifestPath = MANIFEST_PATH) {
       if (rel) recorded.add(rel);
       return data;
     } catch (err) {
-      if (rel) missingLocal.push(rel);
+      recordFsError(err, rel, absent, missingLocal);
       throw err;
     }
   };
@@ -106,7 +116,7 @@ function installRecorder(manifestPath = MANIFEST_PATH) {
     if (rel && typeof rest[cbIdx] === 'function') {
       const origCb = rest[cbIdx];
       rest[cbIdx] = function wrappedCb(err, data) {
-        if (err) missingLocal.push(rel);
+        if (err) recordFsError(err, rel, absent, missingLocal);
         else recorded.add(rel);
         return origCb.call(this, err, data);
       };
@@ -124,7 +134,7 @@ function installRecorder(manifestPath = MANIFEST_PATH) {
       if (rel) recorded.add(rel);
       return data;
     } catch (err) {
-      if (rel) missingLocal.push(rel);
+      recordFsError(err, rel, absent, missingLocal);
       throw err;
     }
   };
@@ -138,7 +148,7 @@ function installRecorder(manifestPath = MANIFEST_PATH) {
     }
     for (const cachedPath of Object.keys(require.cache)) track(cachedPath);
     try {
-      writeManifest(recorded, manifestPath, REPO_ROOT);
+      writeManifests(recorded, absent, manifestPath, REPO_ROOT);
     } catch (err) {
       process.stderr.write(`pg-record-migration-deps: failed to write manifest: ${err.message}\n`);
     }
@@ -148,5 +158,4 @@ function installRecorder(manifestPath = MANIFEST_PATH) {
 }
 
 if (MANIFEST_PATH) installRecorder(MANIFEST_PATH);
-
-module.exports = { toRepoRelative, isLocalModuleRequest, writeManifest, installRecorder };
+module.exports = { toRepoRelative, isLocalModuleRequest, writeManifests, installRecorder };
