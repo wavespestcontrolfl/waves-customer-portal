@@ -94,7 +94,6 @@ async function findOverdueStallThreads({
   const calls = await conn('call_log')
     .whereIn('customer_id', customerIds)
     .where('created_at', '>=', since)
-    .modify((q) => whereNotSandboxCall(q))
     .whereRaw(`(
       (
         metadata->'customer_leg'->>'status' = 'completed'
@@ -108,6 +107,7 @@ async function findOverdueStallThreads({
         AND (${personCallBackSql('call_log')} OR (call_log.source IN (${STAFF_CALL_SOURCES.map((s) => `'${s}'`).join(', ')}) AND ${connectedOutboundCallSql('call_log')}))
       )
     )`)
+    .modify((q) => whereNotSandboxCall(q))
     .select('id', 'customer_id', 'created_at');
 
   const overdue = [];

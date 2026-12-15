@@ -8,8 +8,8 @@
  * canonical dispute sources:
  *   1. Open `payments.status = 'disputed'` rows (excluding closed lost
  *      disputes stamped `metadata->>'dispute_final' IS NOT NULL`)
- *   2. Active dispute `collection_hold` flag in `collections_flags`
- *      (via canonical `customerHasActiveCollectionHold`)
+ *   2. Active `collection_hold` flag in `collections_flags`
+ *      (via canonical `messagingHeldByCollectionHold`)
  *   3. `annual_prepay_terms.dispute_suspended_at IS NOT NULL`
  *   4. Unresolved partial combined-payment disputes in `stripe_orphan_charges`
  *      (`resolved = false` and `stripe_payment_intent_id LIKE '%:partial-dispute:%'`)
@@ -20,7 +20,7 @@
  */
 
 const db = require('../models/db');
-const { customerHasActiveCollectionHold } = require('./collections/collection-hold');
+const { messagingHeldByCollectionHold } = require('./collections/collection-hold');
 
 const RAW_OPEN_DISPUTE_SQL = `
   SELECT (
@@ -47,7 +47,6 @@ const RAW_OPEN_DISPUTE_SQL = `
       SELECT 1 FROM collections_flags
       WHERE customer_id = ? AND flag = 'collection_hold'
         AND released_at IS NULL
-        AND LOWER(COALESCE(reason, '')) LIKE 'dispute%'
     )
     OR EXISTS (
       SELECT 1 FROM annual_prepay_terms apt
@@ -116,7 +115,7 @@ async function hasOpenCustomerDispute(customerId, conn = db) {
           [customerId, cidText, customerId],
         )
         .first('id'),
-      customerHasActiveCollectionHold(customerId, conn),
+      messagingHeldByCollectionHold(customerId, conn),
       conn('annual_prepay_terms')
         .where({ customer_id: customerId, status: 'payment_pending' })
         .whereNotNull('dispute_suspended_at')
@@ -134,7 +133,9 @@ async function hasOpenCustomerDispute(customerId, conn = db) {
 
     const reasons = [];
     if (disputedPayment) reasons.push('disputed_payment');
-    if (collectionHold) reasons.push('collection_dispute_hold');
+    if (collectionHold && collectionHold.held) {
+      reasons.push(collectionHold.reason === 'lookup_failed' ? 'lookup_failed' : 'collection_dispute_hold');
+    }
     if (prepaySuspended) reasons.push('annual_prepay_dispute_suspended');
     if (partialDispute) reasons.push('partial_combined_dispute');
     return { open: reasons.length > 0, reasons };
