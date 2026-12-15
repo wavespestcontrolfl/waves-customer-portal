@@ -6419,11 +6419,10 @@ async function loadProjectCompletionContextByServiceId(services) {
       logger.warn(`[schedule] report-after-pay hold lookup failed: ${e.message}`);
       return new Set();
     });
-  // Active 60s Undo Send / one-tap staged closeouts so TechHomePage hydrates quiet
-  // "Sending in Xs · Undo" pills across page reloads and iOS app switches.
-  const activeStagedHolds = await require('../services/staged-service-completion')
-    .loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id))
-    .catch(() => new Map());
+  const [activeStagedHolds, onsiteTreatTodayOffers] = await Promise.all([
+    require('../services/staged-service-completion').loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id)).catch(() => new Map()),
+    require('../services/onsite-assessment-treat-today').loadOnsiteTreatTodayOffersForSchedule(db, rows).catch(() => new Map()),
+  ]);
   const entries = await Promise.all(rows.map(async (service) => {
     let completionProfileLookupFailed = false;
     const completionProfile = await resolveCompletionProfileForScheduledService(service)
@@ -6527,6 +6526,7 @@ async function loadProjectCompletionContextByServiceId(services) {
       // same hold, so a tab that has not reloaded keeps its badge. No current client reads it: it goes when the gate is removed.
       reportAfterPayEnabled: heldForReport.has(String(service.id)),
       activeStagedHold: activeStagedHolds.get(String(service.id)) || null,
+      onsiteTreatTodayOffer: onsiteTreatTodayOffers.get(String(service.id)) || null,
       // An OUTAGE is not "no profile" (codex P2 r27): the trace verdict
       // fails open on this flag — the write path catches the same
       // failure and fails open, so the feed must not hide the mapper.
@@ -7956,7 +7956,7 @@ router.get('/', async (req, res, next) => {
         // GATE_FAST_COMPLETE_RECAP — see loadProjectCompletionContextByServiceId.
         fastCompleteRecapEnabled: projectCompletionContext.fastCompleteRecapEnabled === true,
         // GATE_FAST_COMPLETE_REPORT — see loadProjectCompletionContextByServiceId.
-        fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}),
+        fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}), ...(projectCompletionContext.onsiteTreatTodayOffer ? { onsiteTreatTodayOffer: projectCompletionContext.onsiteTreatTodayOffer } : {}),
         noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
         laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
         typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
@@ -8661,7 +8661,7 @@ router.get('/week', async (req, res, next) => {
           reportAfterPayEnabled: projectCompletionContext.reportAfterPayEnabled === true,
           reportAfterPayHeld: projectCompletionContext.reportAfterPayHeld === true,
           fastCompleteRecapEnabled: projectCompletionContext.fastCompleteRecapEnabled === true,
-          fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}),
+          fastCompleteReportEnabled: projectCompletionContext.fastCompleteReportEnabled === true, ...(projectCompletionContext.activeStagedHold ? { activeStagedHold: projectCompletionContext.activeStagedHold } : {}), ...(projectCompletionContext.onsiteTreatTodayOffer ? { onsiteTreatTodayOffer: projectCompletionContext.onsiteTreatTodayOffer } : {}),
           noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
           laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
           typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
@@ -26042,6 +26042,41 @@ router.post('/:id/access-flags/:questionId', async (req, res, next) => {
     if (result.notFound) return res.status(404).json({ error: 'Scheduled service not found' });
     if (result.conflict) return res.status(409).json({ error: 'flag_changed', code: 'flag_changed' });
     res.json(result.saved ? { status: result.status, saved: true } : { status: result.status });
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/schedule/:id/onsite-treat-today   body { estimateId, enabled }
+// Technician-authorized 1-tap toggle for the active On Site Waves Assessment
+// job card (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT, owner 2026-12-14).
+// Uses technicianCurrentVisitFilter so a technician can ONLY arm/disarm on
+// their own currently assigned stop; admin-estimates stays requireAdmin.
+router.post('/:id/onsite-treat-today', async (req, res, next) => {
+  try {
+    const estimateId = typeof req.body?.estimateId === 'string' ? req.body.estimateId.trim() : '';
+    if (!estimateId) return res.status(400).json({ error: 'estimateId is required' });
+    const out = await db.transaction(async (trx) => {
+      // Match PUT /:token/accept lock order (estimates -> scheduled_services)
+      // so a concurrent toggle and customer accept can never ABBA-deadlock.
+      const estimate = await trx('estimates').where({ id: estimateId }).forUpdate().first();
+      const svc = await trx('scheduled_services')
+        .where({ 'scheduled_services.id': req.params.id })
+        .modify((q) => technicianCurrentVisitFilter(req, q))
+        .forUpdate('scheduled_services')
+        .first('scheduled_services.id', 'scheduled_services.customer_id');
+      if (!svc) return { status: 404, body: { error: 'Scheduled service not found' } };
+      if (!estimate || String(estimate.customer_id || '') !== String(svc.customer_id || '')) {
+        return { status: 404, body: { error: 'Estimate not found' } };
+      }
+      const result = await require('../services/onsite-assessment-treat-today').setOnsiteAssessmentOffer(trx, {
+        estimate,
+        enabled: req.body?.enabled === true,
+        armedBy: req.technicianId || req.admin?.id || null,
+        expectedVisitId: svc.id,
+      });
+      if (!result.ok) return { status: result.status || 400, body: { error: result.error, code: result.code } };
+      return { status: 200, body: { success: true, ...result } };
+    });
+    res.status(out.status).json(out.body);
   } catch (err) { next(err); }
 });
 

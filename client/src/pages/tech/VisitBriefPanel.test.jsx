@@ -802,3 +802,40 @@ describe('VisitBriefPanel balance due, door payment, and completed access-code s
     }
   });
 });
+
+describe('VisitBriefPanel on-site Waves Assessment Treat-Today toggle', () => {
+  it('shows the default-OFF toggle only on an active on_site assessment with an eligible quote and toggles via POST', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ active: true }),
+    });
+    try {
+      const enRouteSvc = {
+        ...BASE_SERVICE,
+        status: 'en_route',
+        onsiteTreatTodayOffer: { estimateId: 'est-tt-1', active: false },
+      };
+      const { rerender } = render(
+        <VisitBriefPanel stop={stopOf(enRouteSvc)} detail={detailFor({})} onProject={vi.fn()} />,
+      );
+      expect(screen.queryByRole('button', { name: /treat today/i })).toBeNull();
+
+      const onSiteSvc = {
+        ...enRouteSvc,
+        status: 'on_site',
+      };
+      rerender(<VisitBriefPanel stop={stopOf(onSiteSvc)} detail={detailFor({})} onProject={vi.fn()} />);
+      const btn = screen.getByRole('button', { name: 'Offer treat today' });
+      expect(btn).toHaveAttribute('aria-pressed', 'false');
+
+      await act(async () => { fireEvent.click(btn); });
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/admin/schedule/svc-1/onsite-treat-today'),
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ estimateId: 'est-tt-1', enabled: true }) }),
+      );
+      expect(screen.getByRole('button', { name: 'Treat today: ON' })).toHaveAttribute('aria-pressed', 'true');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+});

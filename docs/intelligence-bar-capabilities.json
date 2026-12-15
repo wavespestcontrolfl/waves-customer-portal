@@ -6979,8 +6979,54 @@
         "reason": "Field-only ephemeral closeout hold cancellation bound to a single technician-owned stageId inside the 60-second Undo Send window (never an office Intelligence Bar workflow); no customer communication or billing occurs. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
-    {"id":"62c2d003669beda75cfe644c","module":"shared admin","ui":{"file":"client/src/pages/tech/sameDrivewayFlow.js","line":152,"handler":"useBackgroundStagedHolds"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/stage-complete/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E","evidence":["client/src/pages/tech/sameDrivewayFlow.test.jsx","client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"],"exception":{"review":"PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only check of existing GET /admin/dispatch/:id/stage-complete/status when a schedule row turns completed so the local IndexedDB draft is only cleared once the specific stage is confirmed committed.","reason":"Read-only stage status confirmation on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."}},
-    {"id":"7eff908efb6a2db98ffa7324","module":"shared admin","ui":{"file":"client/src/pages/tech/sameDrivewayFlow.js","line":242,"handler":"ensureDurableDraftBeforeCancel"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/stage-complete/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E","evidence":["client/src/pages/tech/sameDrivewayFlow.test.jsx","client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"],"exception":{"review":"PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only fetch of existing GET /admin/dispatch/:id/stage-complete/status before cross-device Undo cancel so submittedBody is persisted durably in IndexedDB before calling /cancel.","reason":"Read-only pre-cancel draft read on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."}},
+    {
+      "id": "62c2d003669beda75cfe644c",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/sameDrivewayFlow.js",
+        "line": 152,
+        "handler": "useBackgroundStagedHolds"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/dispatch/:param/stage-complete/status",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E",
+      "evidence": [
+        "client/src/pages/tech/sameDrivewayFlow.test.jsx",
+        "client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"
+      ],
+      "exception": {
+        "review": "PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only check of existing GET /admin/dispatch/:id/stage-complete/status when a schedule row turns completed so the local IndexedDB draft is only cleared once the specific stage is confirmed committed.",
+        "reason": "Read-only stage status confirmation on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."
+      }
+    },
+    {
+      "id": "7eff908efb6a2db98ffa7324",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/sameDrivewayFlow.js",
+        "line": 242,
+        "handler": "ensureDurableDraftBeforeCancel"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/dispatch/:param/stage-complete/status",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E",
+      "evidence": [
+        "client/src/pages/tech/sameDrivewayFlow.test.jsx",
+        "client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"
+      ],
+      "exception": {
+        "review": "PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only fetch of existing GET /admin/dispatch/:id/stage-complete/status before cross-device Undo cancel so submittedBody is persisted durably in IndexedDB before calling /cancel.",
+        "reason": "Read-only pre-cancel draft read on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."
+      }
+    },
     {
       "id": "8abb39a38cf2eeccbef7c2f4",
       "module": "shared admin",
@@ -43965,6 +44011,31 @@
       "exception": {
         "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
         "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "479476b93976e7f5c8d861ba",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/VisitBriefPanel.jsx",
+        "line": 1137,
+        "handler": "toggle"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/schedule/:param/onsite-treat-today",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "xXf3pItMNI5wAaCmiyinFRg6LYhSN4i-elKNhp0pML0",
+      "evidence": [
+        "server/tests/onsite-assessment-treat-today.test.js",
+        "client/src/pages/tech/VisitBriefPanel.test.jsx",
+        "client/src/components/admin/EstimateSendDialog.test.jsx"
+      ],
+      "exception": {
+        "review": "On-site Waves Assessment Treat-Today Switch (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT, owner 2026-12-14): POST /api/admin/schedule/:id/onsite-treat-today lets the assigned field tech toggle the 30-min same-day Visit 1 offer directly on an active On Site Waves Assessment job card; sends nothing to customers.",
+        "reason": "Field-technician live visit-card toggle for an active On Site assessment; tech portal IB is read-only by rule and no office IB write tool is needed."
       }
     }
   ],
