@@ -89,7 +89,7 @@ describe('loadReminderFreeze with { lock24h: true, toldLock: true }', () => {
     const without = reminderDb({ rows: [row()] });
     await loadReminderFreeze(without, ['s1'], NOW, undefined, { lock24h: true });
     expect(withTold.log.selects[0]).toEqual(without.log.selects[0]);
-    expect(without.log.selects[0]).toEqual(['scheduled_service_id', 'customer_id', 'appointment_time', 'reminder_24h_sent', 'suppressed_by_sibling']);
+    expect(without.log.selects[0]).toEqual(['scheduled_service_id', 'customer_id', 'appointment_time', 'reminder_24h_sent', 'suppressed_by_sibling', 'windows_preclosed']);
   });
 
   test('a told visit with no reminder row at all is frozen (the promise read does not need one)', async () => {
@@ -108,7 +108,7 @@ describe('loadReminderFreeze with { lock24h: true, toldLock: true }', () => {
 
   test('sibling placeholder still defers to the slot owner\'s 24-hour reminder (today\'s rule), and its own promise freezes it', async () => {
     const placeholder = row({ scheduled_service_id: 's2', suppressed_by_sibling: true });
-    const ownerAt = { customer_id: 'c1', appointment_time: placeholder.appointment_time };
+    const ownerAt = { customer_id: 'c1', appointment_time: placeholder.appointment_time, reminder_24h_sent: true };
     const rows = [placeholder];
     expect((await loadReminderFreeze(reminderDb({ rows, owners: [ownerAt] }), ['s2'], NOW, undefined, told)).frozen.has('s2')).toBe(true);
     expect((await loadReminderFreeze(reminderDb({ rows, owners: [] }), ['s2'], NOW, undefined, told)).frozen.has('s2')).toBe(false);
