@@ -11,6 +11,10 @@ inputs:
     description: Postgres Docker image matching the job services
     required: false
     default: pgvector/pgvector:pg18
+  from-empty:
+    description: Always migrate the primary server from an empty DB (never restore from cache)
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -28,6 +32,7 @@ runs:
       with:
         path: ${{ runner.temp }}/pg18-schema-cache
         key: ${{ steps.key.outputs.cache_key }}
+        lookup-only: ${{ inputs.from-empty == 'true' }}
 
     - name: Migrate or restore Postgres 18 test databases
       id: migrate
@@ -35,6 +40,7 @@ runs:
       env:
         PG_PORTS: ${{ inputs.ports }}
         PG_IMAGE: ${{ inputs.pg-image }}
+        FROM_EMPTY: ${{ inputs.from-empty }}
         CACHE_DIR: ${{ runner.temp }}/pg18-schema-cache
         CACHE_ALLOWED: ${{ steps.key.outputs.cacheable }}
         CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}

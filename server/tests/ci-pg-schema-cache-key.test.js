@@ -29,6 +29,7 @@ describe('ci-pg-schema-cache-key', () => {
     expect(res.cacheable).toBe(true);
     expect(res.cacheKey).toMatch(/^pg-schema-v1-pgvector_pgvector_pg18-[0-9a-f]{24}$/);
     expect(res.files).toContain('server/knexfile.js');
+    expect(res.files).toContain('package-lock.json');
     expect(res.files).toContain('server/config/twilio-numbers.js');
     expect(res.files).toContain('server/config/protocols.json');
     expect(res.files).toContain('scripts/ci-pg-schema-cache.sh');
@@ -87,7 +88,7 @@ describe('ci-pg-schema-cache-key', () => {
     }
   });
 
-  test('tests.yml Postgres service image matches pg-migrate-cached action default', () => {
+  test('tests.yml keeps server on unconditional from-empty migration and matches pg-image', () => {
     const workflow = yaml.load(fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/tests.yml'), 'utf8'));
     const action = yaml.load(fs.readFileSync(path.join(REPO_ROOT, '.github/actions/pg-migrate-cached/action.yml'), 'utf8'));
     const actionDefault = action.inputs['pg-image'].default;
@@ -100,9 +101,16 @@ describe('ci-pg-schema-cache-key', () => {
       }
     }
     expect([...images]).toEqual([actionDefault]);
+
+    const serverMigrateStep = workflow.jobs.server.steps.find((s) => s.uses === './.github/actions/pg-migrate-cached');
+    expect(serverMigrateStep?.with?.['from-empty']).toBe('true');
   });
 
-  test('ci-pg-schema-cache.sh passes bash syntax check', () => {
-    execFileSync('bash', ['-n', path.join(REPO_ROOT, 'scripts', 'ci-pg-schema-cache.sh')], { stdio: 'pipe' });
+  test('ci-pg-schema-cache.sh passes bash syntax check and refuses non-CI execution', () => {
+    const scriptPath = path.join(REPO_ROOT, 'scripts', 'ci-pg-schema-cache.sh');
+    execFileSync('bash', ['-n', scriptPath], { stdio: 'pipe' });
+    const env = { ...process.env, PG_PORTS: '5432', CACHE_DIR: '/tmp/unused' };
+    delete env.GITHUB_ACTIONS;
+    expect(() => execFileSync('bash', [scriptPath], { env, stdio: 'pipe' })).toThrow();
   });
 });

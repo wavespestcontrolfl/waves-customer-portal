@@ -18,6 +18,7 @@ const DEFAULT_PG_IMAGE = 'pgvector/pgvector:pg18';
 const RESOLVE_EXTS = ['', '.js', '.cjs', '.mjs', '.json', '/index.js', '/index.cjs', '/index.mjs'];
 const MODULE_DECL_TYPES = new Set(['ImportDeclaration', 'ExportAllDeclaration', 'ExportNamedDeclaration']);
 const PLUMBING_FILES = [
+  'package-lock.json',
   '.github/actions/pg-migrate-cached/action.yml',
   'scripts/ci-pg-schema-cache-key.js',
   'scripts/ci-pg-schema-cache.sh',
@@ -154,7 +155,9 @@ function collectSeedFiles(repoRoot, includePlumbing) {
   const migrationFiles = walkFiles(path.join(repoRoot, 'server', 'models', 'migrations'))
     .map((abs) => toPosix(path.relative(repoRoot, abs)));
   if (migrationFiles.length === 0) return { error: 'no migration files found', unresolved: ['server/models/migrations'] };
+  const lockfile = resolveRepoFile(repoRoot, 'package-lock.json');
   const plumbing = includePlumbing ? PLUMBING_FILES.filter((pf) => fs.existsSync(path.join(repoRoot, pf))) : [];
+  if (lockfile && !plumbing.includes(lockfile)) plumbing.push(lockfile);
   return { depth0: new Set([knexfile, ...migrationFiles]), plumbing };
 }
 

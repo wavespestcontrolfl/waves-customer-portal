@@ -8,11 +8,17 @@
 # with zero apt download time.
 set -euo pipefail
 
+if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
+  echo "::error::scripts/ci-pg-schema-cache.sh only runs inside GitHub Actions (GITHUB_ACTIONS=true)." >&2
+  exit 1
+fi
+
 PG_PORTS="${PG_PORTS:?PG_PORTS must be set (e.g. '5432 5433 5434')}"
 PG_IMAGE="${PG_IMAGE:-pgvector/pgvector:pg18}"
 CACHE_DIR="${CACHE_DIR:?CACHE_DIR must be set}"
 CACHE_ALLOWED="${CACHE_ALLOWED:-false}"
 CACHE_HIT="${CACHE_HIT:-false}"
+FROM_EMPTY="${FROM_EMPTY:-false}"
 
 read -r -a PORTS <<< "$PG_PORTS"
 if [ "${#PORTS[@]}" -eq 0 ]; then
@@ -53,6 +59,8 @@ migrate_ports_parallel() {
 }
 
 reset_databases() {
+  # Only resets the CI test database and the single migration-created NOLOGIN
+  # role (`aichart_readonly`). Never touches any other role on the cluster.
   node -e '
     const { Client } = require("pg");
     const ports = process.argv.slice(1);
@@ -62,13 +70,7 @@ reset_databases() {
         await c.connect();
         try {
           await c.query("DROP DATABASE IF EXISTS waves_test WITH (FORCE)");
-          const roles = await c.query(
-            "SELECT rolname FROM pg_roles WHERE rolname NOT LIKE '\''pg_%'\'' AND rolname NOT IN ('\''postgres'\'', '\''waves'\'')"
-          );
-          for (const row of roles.rows) {
-            const ident = `"${String(row.rolname).replace(/"/g, "\"\"")}"`;
-            await c.query(`DROP ROLE IF EXISTS ${ident}`);
-          }
+          await c.query("DROP ROLE IF EXISTS aichart_readonly");
           await c.query("CREATE DATABASE waves_test OWNER waves");
         } finally {
           await c.end();
@@ -162,7 +164,7 @@ restore_ports() {
     ' _ "$@"
 }
 
-if [ "$CACHE_ALLOWED" = "true" ] && [ "$CACHE_HIT" = "true" ]; then
+if [ "$FROM_EMPTY" != "true" ] && [ "$CACHE_ALLOWED" = "true" ] && [ "$CACHE_HIT" = "true" ]; then
   if verify_cache_files && restore_ports "${PORTS[@]}" && migrate_ports_parallel "${PORTS[@]}"; then
     elapsed=$((SECONDS - START_SEC))
     echo "pg-schema-cache: mode=cache-hit ports=${PG_PORTS} elapsed=${elapsed}s"
@@ -180,22 +182,31 @@ if [ "$CACHE_ALLOWED" = "true" ] && [ "$CACHE_HIT" = "true" ]; then
   exit 0
 fi
 
-# Cache miss or uncacheable key: migrate primary from empty database first.
+# Unconditional from-empty gate, cache miss, or uncacheable key: migrate primary from empty DB first.
 migrate_ports_parallel "$PRIMARY_PORT"
 
-if [ "$CACHE_ALLOWED" = "true" ] && dump_primary; then
+SHOULD_SAVE="false"
+if [ "$CACHE_ALLOWED" = "true" ] && [ "$CACHE_HIT" != "true" ]; then
+  SHOULD_SAVE="true"
+fi
+
+if dump_primary; then
+  mode="cache-miss-dumped"
+  if [ "$FROM_EMPTY" = "true" ]; then
+    mode="from-empty-dumped"
+  fi
   if [ "${#SIBLING_PORTS[@]}" -eq 0 ]; then
     elapsed=$((SECONDS - START_SEC))
-    echo "pg-schema-cache: mode=cache-miss-dumped ports=${PG_PORTS} elapsed=${elapsed}s"
-    write_output "mode" "cache-miss-dumped"
-    write_output "should_save" "true"
+    echo "pg-schema-cache: mode=${mode} ports=${PG_PORTS} elapsed=${elapsed}s"
+    write_output "mode" "$mode"
+    write_output "should_save" "$SHOULD_SAVE"
     exit 0
   fi
   if restore_ports "${SIBLING_PORTS[@]}" && migrate_ports_parallel "${SIBLING_PORTS[@]}"; then
     elapsed=$((SECONDS - START_SEC))
-    echo "pg-schema-cache: mode=cache-miss-dumped ports=${PG_PORTS} elapsed=${elapsed}s"
-    write_output "mode" "cache-miss-dumped"
-    write_output "should_save" "true"
+    echo "pg-schema-cache: mode=${mode} ports=${PG_PORTS} elapsed=${elapsed}s"
+    write_output "mode" "$mode"
+    write_output "should_save" "$SHOULD_SAVE"
     exit 0
   fi
   echo "::warning::Sibling restore from fresh dump failed; resetting sibling databases and migrating directly."

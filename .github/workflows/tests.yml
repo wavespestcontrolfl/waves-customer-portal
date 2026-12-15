@@ -152,6 +152,7 @@ jobs:
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433 5434'
+          from-empty: 'true'
       - name: Snapshot clean migrated database on the first server
         run: |
           node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5432/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_test_clean TEMPLATE waves_test')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
