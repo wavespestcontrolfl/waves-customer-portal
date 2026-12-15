@@ -107,6 +107,10 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
       agentContext.withWorkload('replay', () => {
         expect(isTelemetryOptedOut('llm:shadow_judge')).toBe(true);
       });
+      agentContext.withWorkload('max_runner', () => {
+        expect(isTelemetryOptedOut('llm:shadow_judge')).toBe(true);
+        expect(isTelemetryOptedOut('writer:monthly_billing')).toBe(false);
+      });
     } finally {
       if (prevLedger !== undefined) process.env.GATE_LLM_CALL_LEDGER = prevLedger; else delete process.env.GATE_LLM_CALL_LEDGER;
       if (prevMetrics !== undefined) process.env.GATE_LLM_DISPATCH_METRICS = prevMetrics; else delete process.env.GATE_LLM_DISPATCH_METRICS;
@@ -150,7 +154,8 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
     const fakeDb = jest.fn(() => chain);
 
     const out = await findRecentSpendWriteBreaches(fakeDb, { now: new Date('2026-12-15T15:00:00Z') });
-    expect(out.count).toBe(2);
+    expect(out.count).toBe(4);
+    expect(out.ids).toHaveLength(4);
     expect(out.itemKeys).toEqual([
       '2026-12-15:writer:email_expense:day',
       '2026-12-15:writer:email_expense:run',
@@ -158,8 +163,8 @@ describe('spend-write-guard (shadow-only budget tracker)', () => {
       '2026-12-14:llm:shadow_judge:day',
     ]);
     expect(out.ids[0]).toContain('day=45/40');
-    expect(out.ids[0]).toContain('run_over=2');
-    expect(out.ids[0]).toContain('age_over=1');
+    expect(out.ids[1]).toContain('run_over=2');
+    expect(out.ids[2]).toContain('age_over=1');
   });
 
   test('findRecentSpendWriteBreaches preserves yesterday breach stored in prev after midnight rollover', async () => {

@@ -164,11 +164,10 @@ function evalLocalBreaches(spec, { runCount = null, sourceDate = null, todayEt }
 
 function isTelemetryOptedOut(budgetKey) {
   if (process.env.SPEND_WRITE_GUARD_DISABLE === 'true') return true;
-  if (String(budgetKey || '').startsWith('llm:')
-    && !gateEnvValue('GATE_LLM_CALL_LEDGER')
-    && !gateEnvValue('GATE_LLM_DISPATCH_METRICS')) return true;
+  const isLlm = String(budgetKey || '').startsWith('llm:');
+  if (isLlm && !gateEnvValue('GATE_LLM_CALL_LEDGER') && !gateEnvValue('GATE_LLM_DISPATCH_METRICS')) return true;
   const workload = agentContext.current()?.workload || null;
-  return workload === 'replay' || workload === 'sealed';
+  return workload === 'replay' || workload === 'sealed' || (isLlm && workload === 'max_runner');
 }
 
 function shouldSkipDbWrite(budgetKey, { conn, forceInTest }) {
@@ -245,7 +244,7 @@ function getActiveRunBudget(budgetKey) {
 
 function withRunBudget(budgetKey, fn, baseOpts = {}) {
   const existing = runBudgetStore.getStore();
-  if (existing?.has(budgetKey)) return fn(existing.get(budgetKey));
+  if (!baseOpts.fresh && existing?.has(budgetKey)) return fn(existing.get(budgetKey));
   const next = new Map(existing || []);
   const budget = createRunBudget(budgetKey, baseOpts);
   next.set(budgetKey, budget);
@@ -298,20 +297,18 @@ function isCounterBreached(parsed) {
   return (cap > 0 && count > cap) || (Number(parsed.runExceeded) || 0) > 0 || (Number(parsed.ageExceeded) || 0) > 0;
 }
 
-function formatBreachId(budgetKey, parsed) {
-  const reasons = [];
-  if (Number(parsed.cap) > 0 && Number(parsed.count) > Number(parsed.cap)) reasons.push(`day=${parsed.count}/${parsed.cap}`);
-  if ((Number(parsed.runExceeded) || 0) > 0) reasons.push(`run_over=${parsed.runExceeded}`);
-  if ((Number(parsed.ageExceeded) || 0) > 0) reasons.push(`age_over=${parsed.ageExceeded}`);
-  return `${parsed.day}:${budgetKey} (${reasons.join(', ')})`;
-}
-
 function breachTypesOf(parsed) {
   const types = [];
   if (Number(parsed.cap) > 0 && Number(parsed.count) > Number(parsed.cap)) types.push('day');
   if ((Number(parsed.runExceeded) || 0) > 0) types.push('run');
   if ((Number(parsed.ageExceeded) || 0) > 0) types.push('age');
   return types;
+}
+
+function breachReasonFor(kind, parsed) {
+  if (kind === 'day') return `day=${parsed.count}/${parsed.cap}`;
+  if (kind === 'run') return `run_over=${parsed.runExceeded}`;
+  return `age_over=${parsed.ageExceeded}`;
 }
 
 function collectRowBreaches(budgetKey, parsed, validDays, out) {
@@ -321,16 +318,14 @@ function collectRowBreaches(budgetKey, parsed, validDays, out) {
     const types = breachTypesOf(entry);
     if (seenDays.has(entry.day) || !validDays.has(entry.day) || !types.length) continue;
     seenDays.add(entry.day);
-    out.ids.push(formatBreachId(budgetKey, entry));
-    for (const kind of types) out.itemKeys.push(`${entry.day}:${budgetKey}:${kind}`);
+    for (const kind of types) {
+      const itemKey = `${entry.day}:${budgetKey}:${kind}`;
+      out.ids.push(`${entry.day}:${budgetKey} (${breachReasonFor(kind, entry)})`);
+      out.itemKeys.push(itemKey);
+    }
     out.byBudget[`${entry.day}:${budgetKey}`] = {
-      budget: budgetKey,
-      day: entry.day,
-      count: entry.count,
-      cap: entry.cap,
-      runExceeded: entry.runExceeded || 0,
-      ageExceeded: entry.ageExceeded || 0,
-      types,
+      budget: budgetKey, day: entry.day, count: entry.count, cap: entry.cap,
+      runExceeded: entry.runExceeded || 0, ageExceeded: entry.ageExceeded || 0, types,
     };
   }
 }

@@ -260,7 +260,7 @@ async function sweepDeferredClassifications({ now, batchSize = 25 } = {}) {
         if (claimed && await classifyEmail({ ...row, auto_action: procAction }, { now: tickNow })) processed += 1;
       }
       return processed;
-    });
+    }, { fresh: true });
   } finally { deferredSweepInFlight = false; }
 }
 function validateClassificationResult(result, emailId) {

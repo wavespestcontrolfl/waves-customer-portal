@@ -437,14 +437,11 @@ async function callOpenAI({ model, system, text, images = [], documents = [], js
   if (!process.env.OPENAI_API_KEY) return { ok: false, reason: 'no_key' };
   const base = { provider: 'openai', requestedModel: model, laneId, promptVersion, policyLabel };
   const t0 = nowMs();
-  spendWriteGuard.observeLlmDispatch({ provider: 'openai', model, policy: policyLabel }, { laneId });
   try {
-    const resp = await fetch(OPENAI_RESPONSES_API, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-      body: JSON.stringify(openAIRequest({ model, system, text, images, documents, jsonMode, jsonSchema, maxTokens, reasoningEffort })),
-      ...abortAfter(timeoutMs, signal),
-    });
+    const body = JSON.stringify(openAIRequest({ model, system, text, images, documents, jsonMode, jsonSchema, maxTokens, reasoningEffort }));
+    const fetchOpts = { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, body, ...abortAfter(timeoutMs, signal) };
+    spendWriteGuard.observeLlmDispatch({ provider: 'openai', model, policy: policyLabel }, { laneId });
+    const resp = await fetch(OPENAI_RESPONSES_API, fetchOpts);
     if (!resp.ok) {
       logger.warn(`[llm] OpenAI ${resp.status}`);
       return failedLeg(base, { latencyMs: elapsedMs(t0) }, `openai_${resp.status}`);
@@ -697,14 +694,11 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
   if (!key) return { ok: false, reason: 'no_key' };
   const base = { provider: 'gemini', requestedModel: model, laneId, promptVersion, policyLabel };
   const t0 = nowMs();
-  spendWriteGuard.observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });
   try {
-    const resp = await fetch(geminiUrl(model), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel })),
-      ...abortAfter(timeoutMs, signal),
-    });
+    const body = JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel }));
+    const fetchOpts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body, ...abortAfter(timeoutMs, signal) };
+    spendWriteGuard.observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });
+    const resp = await fetch(geminiUrl(model), fetchOpts);
     if (!resp.ok) {
       logger.warn(`[llm] Gemini ${resp.status}`);
       return failedLeg(base, { latencyMs: elapsedMs(t0) }, `gemini_${resp.status}`);
