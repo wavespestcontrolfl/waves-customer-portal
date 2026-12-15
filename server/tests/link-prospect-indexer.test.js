@@ -284,3 +284,36 @@ describe('link indexer — two-clean-no demotion and streak handling', () => {
     expect(patch.last_index_check).toBeInstanceOf(Date);
   });
 });
+
+describe('link indexer — DataForSEO 402 Payment Required early stop', () => {
+  test('stops immediately on first paymentRequired without retrying or stamping last_index_check', async () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+      id: `pay${i}`, status: 'live', live_url: `https://site${i}.example.com/page`, last_index_check: null,
+    }));
+    wireDb(rows);
+    dataforseo.checkIndexedDetailed.mockResolvedValue({ verdict: 'unknown', cost: 0, paymentRequired: true });
+
+    const res = await run();
+
+    expect(dataforseo.checkIndexedDetailed).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ pages: 0, answered: 0, indexed: 0, notIndexed: 0, unknown: 0, checked: 0, attempts: 1, spentUsd: 0 });
+    expect(updates.size).toBe(0);
+  });
+
+  test('stops immediately when the immediate free-failure retry returns paymentRequired', async () => {
+    const rows = [
+      { id: 'r1', status: 'live', live_url: 'https://a.example.com/page', last_index_check: null },
+      { id: 'r2', status: 'live', live_url: 'https://b.example.com/page', last_index_check: null },
+    ];
+    wireDb(rows);
+    dataforseo.checkIndexedDetailed
+      .mockResolvedValueOnce({ verdict: 'unknown', cost: 0 })
+      .mockResolvedValueOnce({ verdict: 'unknown', cost: 0, paymentRequired: true });
+
+    const res = await run();
+
+    expect(dataforseo.checkIndexedDetailed).toHaveBeenCalledTimes(2);
+    expect(res).toMatchObject({ pages: 0, checked: 0, attempts: 2, spentUsd: 0 });
+    expect(updates.size).toBe(0);
+  });
+});

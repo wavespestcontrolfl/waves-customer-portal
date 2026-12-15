@@ -10,6 +10,7 @@ const logger = require('../logger');
 
 const BASE_URL = 'https://api.dataforseo.com/v3';
 const REQUEST_TIMEOUT_MS = Number(process.env.DATAFORSEO_TIMEOUT_MS) || 60000;
+const PAYMENT_REQUIRED_COOLDOWN_MS = 60 * 60 * 1000;
 
 function normalizeIndexedUrl(value) {
   return String(value || '')
@@ -139,6 +140,24 @@ class DataForSEO {
   constructor() {
     this.login = process.env.DATAFORSEO_LOGIN;
     this.password = process.env.DATAFORSEO_PASSWORD;
+    this._paymentRequiredUntil = 0;
+  }
+
+  isPaymentRequired(now = Date.now()) {
+    return now < this._paymentRequiredUntil;
+  }
+
+  markPaymentRequired(now = Date.now(), cooldownMs = PAYMENT_REQUIRED_COOLDOWN_MS) {
+    const alreadyPaused = this.isPaymentRequired(now);
+    this._paymentRequiredUntil = Math.max(this._paymentRequiredUntil, now + cooldownMs);
+    if (!alreadyPaused) {
+      const mins = Math.max(1, Math.round(cooldownMs / 60000));
+      logger.warn(`[dataforseo] 402: Payment Required — pausing DataForSEO requests for ${mins}m`);
+    }
+  }
+
+  clearPaymentRequired() {
+    this._paymentRequiredUntil = 0;
   }
 
   get configured() {
@@ -149,60 +168,91 @@ class DataForSEO {
     return 'Basic ' + Buffer.from(`${this.login}:${this.password}`).toString('base64');
   }
 
+  _notifyPaymentRequired(onPaymentRequired) {
+    if (typeof onPaymentRequired === 'function') onPaymentRequired();
+  }
+
+  _shouldStopRetry(signal) {
+    return Boolean((signal && signal.aborted) || this.isPaymentRequired());
+  }
+
+  async _parseResponse(res, endpoint, onPaymentRequired) {
+    if (res.status === 402) {
+      this.markPaymentRequired();
+      this._notifyPaymentRequired(onPaymentRequired);
+      return null;
+    }
+    if (!res.ok) {
+      logger.error(`[dataforseo] ${res.status}: ${res.statusText}`);
+      return null;
+    }
+    const data = await res.json();
+    if (data?.status_code === 40200 || data?.tasks?.[0]?.status_code === 40200) {
+      this.markPaymentRequired();
+      this._notifyPaymentRequired(onPaymentRequired);
+      return null;
+    }
+    const cost = data?.tasks?.[0]?.result ? (data.tasks[0].cost || 0) : 0;
+    if (cost > 0) logger.info(`[dataforseo] ${endpoint} cost: $${cost}`);
+    return data;
+  }
+
   // `signal` (optional): a caller's abort, combined with the per-request
   // timeout; an aborted call returns null at once and is never retried.
-  async request(endpoint, body, retries = 3, { signal = null } = {}) {
+  // `onPaymentRequired` (optional): called only when THIS call was skipped
+  // during 402 cooldown or rejected with 402/40200 (never on a network drop
+  // that may still have been billed).
+  async request(endpoint, body, retries = 3, opts = {}) {
+    const { signal, onPaymentRequired } = opts;
     const { isEnabled } = require('../../config/feature-gates');
     if (!isEnabled('seoIntelligence')) {
       logger.info(`[GATE BLOCKED] DataForSEO: ${endpoint}`);
       return null;
     }
-
     if (!this.configured) {
       logger.warn('[dataforseo] DATAFORSEO_LOGIN/PASSWORD not set');
       return null;
     }
+    if (this.isPaymentRequired()) {
+      this._notifyPaymentRequired(onPaymentRequired);
+      return null;
+    }
 
+    const reqInit = {
+      method: 'POST',
+      headers: {
+        'Authorization': this.authHeader,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    };
     for (let attempt = 1; attempt <= retries; attempt++) {
       try {
+        const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
         const res = await fetch(`${BASE_URL}${endpoint}`, {
-          method: 'POST',
-          headers: {
-            'Authorization': this.authHeader,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(body),
+          ...reqInit,
           // a stalled call must never hold a caller's lease/connection open
-          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         });
-
         if (res.status === 429) {
           const wait = Math.min(1000 * Math.pow(2, attempt), 10000);
           logger.warn(`[dataforseo] Rate limited, retrying in ${wait}ms`);
           await new Promise(r => setTimeout(r, wait));
+          if (this.isPaymentRequired()) {
+            this._notifyPaymentRequired(onPaymentRequired);
+            return null;
+          }
           continue;
         }
-
-        if (!res.ok) {
-          logger.error(`[dataforseo] ${res.status}: ${res.statusText}`);
-          return null;
-        }
-
-        const data = await res.json();
-
-        if (data.tasks?.[0]?.result) {
-          const cost = data.tasks[0].cost || 0;
-          if (cost > 0) logger.info(`[dataforseo] ${endpoint} cost: $${cost}`);
-        }
-
-        return data;
+        return await this._parseResponse(res, endpoint, onPaymentRequired);
       } catch (err) {
-        if (signal?.aborted) return null;
+        if (this._shouldStopRetry(signal)) return null;
         if (attempt === retries) {
           logger.error(`[dataforseo] Failed after ${retries} attempts: ${err.message}`);
           return null;
         }
         await new Promise(r => setTimeout(r, 1000 * attempt));
+        if (this._shouldStopRetry(signal)) return null;
       }
     }
     return null;
@@ -361,6 +411,7 @@ class DataForSEO {
     try {
       const clean = normalizeIndexedUrl(url);
       if (!clean) return { verdict: 'unknown', cost: 0 };
+      if (this.isPaymentRequired()) return { verdict: 'unknown', cost: 0, paymentRequired: true };
       const data = await this.request('/serp/google/organic/live/advanced', [{
         keyword: `site:${clean}`,
         location_name: 'Bradenton,Florida,United States',
@@ -368,6 +419,9 @@ class DataForSEO {
         device: 'desktop',
         os: 'macos',
       }]);
+      if (!data && this.isPaymentRequired()) {
+        return { verdict: 'unknown', cost: 0, paymentRequired: true };
+      }
       const task = data?.tasks?.[0];
       const cost = Number(task?.cost) || 0;
       const verdict = siteSearchVerdict(task?.result?.[0], clean);
@@ -382,4 +436,5 @@ module.exports = new DataForSEO();
 module.exports.DataForSEO = DataForSEO;
 module.exports.serpLocation = serpLocation;
 module.exports.normalizeIndexedUrl = normalizeIndexedUrl;
+module.exports.PAYMENT_REQUIRED_COOLDOWN_MS = PAYMENT_REQUIRED_COOLDOWN_MS;
 module.exports._test = { hasUrlBoundary, normalizeIndexedUrl, normalizeGotoOrganic, siteSearchVerdict };
