@@ -725,5 +725,30 @@ describe('auto-dispatch rain pass', () => {
       const tomorrowWithNullHourly = _test.spanStorm(null, '2026-12-02', 8 * 60, 9 * 60, expiredWarning);
       expect(tomorrowWithNullHourly.wetByStorm).toBe(false);
     });
+
+    test('rain-pass keeps explicit 4h day-of spray window for lawn stops (never triggers 24h booking window alert spam)', async () => {
+      const lawnStop = stop({
+        id: 'lawn-day-of',
+        service_type: 'Every 6 Weeks Lawn Care Service',
+        service_key_snapshot: 'lawn_care_6week',
+        window_start: '09:00:00',
+        window_end: '10:00:00',
+      });
+      // Storm at 20:00 (10h after 09:00-10:00 ends): outside 4h day-of spray window, inside 24h booking window.
+      const eveningStorm = Array.from({ length: 24 }, (_, h) => ({
+        startTime: `${D1}T${String(h).padStart(2, '0')}:00:00-04:00`,
+        rainChance: h === 20 ? 85 : 10,
+      }));
+      const [row] = await planRainPass({
+        now: NOW,
+        db: {},
+        deps: deps([lawnStop], {
+          withCatalogKeys: jest.fn(async () => [{ name: 'Every 6 Weeks Lawn Care Service', serviceKey: 'lawn_care_6week', findingsType: null }]),
+          hourlyRain: jest.fn(async () => eveningStorm),
+          activeAlerts: jest.fn(async () => []),
+        }),
+      });
+      expect(row).toMatchObject({ wet: false, reason: 'not_wet', afterHours: 4 });
+    });
   });
 });
