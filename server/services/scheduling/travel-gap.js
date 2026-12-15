@@ -71,6 +71,25 @@ const { capacityEnabled } = require('./policy');
 
 const DEFAULT_TRAVEL_BUFFER_MINUTES = 15;
 const MAX_ARRIVAL_GRACE_MINUTES = 120;
+// Non-wire metadata symbol tagging slots that failed strict (grace=0) travel-gap
+// and only survived via arrival-window grace. Copied by object spread `{ ...slot }`
+// and invisible to JSON.stringify / Object.keys so public wire shapes stay byte-identical.
+const NEEDS_ARRIVAL_GRACE = Symbol('waves.needsArrivalGrace');
+
+function markNeedsArrivalGrace(slot) {
+  if (slot && typeof slot === 'object') slot[NEEDS_ARRIVAL_GRACE] = true;
+  return slot;
+}
+
+function slotNeedsArrivalGrace(slot) {
+  return Boolean(slot && slot[NEEDS_ARRIVAL_GRACE] === true);
+}
+
+/** Single predicate shared by offer-side route certification (customer-route-check.js)
+ * and commit-side grace waiver (occupancy.js) so graced slots cannot offer then 409. */
+function placementAllowsGrace(result) {
+  return result?.feasible === true;
+}
 
 function travelGapEnabled() {
   return gateEnvValue('GATE_SLOT_TRAVEL_GAP');
@@ -285,6 +304,20 @@ function violatesTravelGap(candidate, stops, opts = null) {
   return travelGapConflicts(candidate, stops, opts || { arrivalGraceMinutes: 0 }).length > 0;
 }
 
+/** Offer-side admission verdict telling strict-valid slots apart from slots that
+ * required arrival-window grace (which must pass whole-route placementAllowsGrace). */
+function travelGapAdmission(candidate, stops, opts = null) {
+  if (!travelGapEnabled()) return { allowed: true, usedGrace: false };
+  if (travelGapConflicts(candidate, stops, { arrivalGraceMinutes: 0 }).length === 0) {
+    return { allowed: true, usedGrace: false };
+  }
+  const grace = Number(opts?.arrivalGraceMinutes);
+  if (!(Number.isFinite(grace) && grace > 0)) return { allowed: false, usedGrace: false };
+  return travelGapConflicts(candidate, stops, opts).length === 0
+    ? { allowed: true, usedGrace: true }
+    : { allowed: false, usedGrace: false };
+}
+
 /**
  * One divergence-guarded read of a scheduled_services row's own pin for
  * commit gates that only hold the raw row (rebooker): the stamped
@@ -337,8 +370,50 @@ async function resolveStopCoords(db, scheduledServiceId) {
   }
 }
 
+const CANDIDATE_LINE_RANK = Symbol('candidateLineRank');
+
+function dropUngraced(slots) {
+  return Array.isArray(slots) && slots.some(slotNeedsArrivalGrace)
+    ? slots.filter((s) => !slotNeedsArrivalGrace(s))
+    : slots;
+}
+
+function tagGracedCandidate(candidate, usedGrace, lineRank = 0) {
+  candidate[CANDIDATE_LINE_RANK] = lineRank;
+  return usedGrace ? markNeedsArrivalGrace(candidate) : candidate;
+}
+
+function candidateSlotKey(slot, startTime, usedGrace) {
+  return usedGrace ? `${slot.date}|${startTime}|g:${slot.technician?.id || ''}` : `${slot.date}|${startTime}`;
+}
+
+function outranksSameStartCandidate(incoming, existing) {
+  const inRank = incoming[CANDIDATE_LINE_RANK] ?? 0;
+  const exRank = existing[CANDIDATE_LINE_RANK] ?? 0;
+  if (inRank !== exRank) return inRank < exRank;
+  return slotNeedsArrivalGrace(existing) && !slotNeedsArrivalGrace(incoming);
+}
+
+function dedupeBestByStart(candidates) {
+  const map = new Map();
+  for (const c of candidates) {
+    const k = `${c.date}|${c.start_time}`;
+    const existing = map.get(k);
+    if (!existing || outranksSameStartCandidate(c, existing)) map.set(k, c);
+  }
+  return map;
+}
+
 module.exports = {
   DEFAULT_TRAVEL_BUFFER_MINUTES,
+  NEEDS_ARRIVAL_GRACE,
+  markNeedsArrivalGrace,
+  slotNeedsArrivalGrace,
+  placementAllowsGrace,
+  dropUngraced,
+  tagGracedCandidate,
+  candidateSlotKey,
+  dedupeBestByStart,
   travelGapEnabled,
   travelBufferMinutes,
   customerFacingBufferMinutes,
@@ -348,6 +423,7 @@ module.exports = {
   travelGapConflicts,
   isHoldStop,
   violatesTravelGap,
+  travelGapAdmission,
   resolveStopCoords,
   // Exported for find-time.js's earliest/latest gap geometry, so its
   // packed-ends math shares this exact padding/effective-end formula

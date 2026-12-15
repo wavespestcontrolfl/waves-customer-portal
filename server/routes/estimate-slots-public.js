@@ -42,7 +42,7 @@ const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const StripeService = require('../services/stripe');
-const { getAvailableSlots, findEstimateSlots, MAX_SLOT_HORIZON_DAYS } = require('../services/estimate-slot-availability');
+const { getAvailableSlots, findEstimateSlots, invalidateEstimate, MAX_SLOT_HORIZON_DAYS } = require('../services/estimate-slot-availability');
 const { addETDays, etDateString } = require('../utils/datetime-et');
 const slotReservation = require('../services/slot-reservation');
 // Office alert when a customer gets stuck booking, plus the search and hold records (fire-and-forget, never throws).
@@ -840,6 +840,45 @@ router.post('/:token/ask', askLimiter, (req, res, next) => {
   return handleEstimateAsk(req, res, next);
 });
 
+// Anti-loop defense on 409 SLOT_UNAVAILABLE: strip the exact refused (date, windowStart, techId)
+// tuple from the refreshed slot lists so a customer can never loop on the same unbookable time.
+function parseRefusedSlot(refusedSlotId) {
+  const parse = slotReservation._internals?.parseSlotId;
+  const parsed = typeof parse === 'function' ? parse(refusedSlotId) : null;
+  return parsed ? { date: parsed.date, windowStart: String(parsed.windowStart || '').slice(0, 5), techId: parsed.techId || null } : null;
+}
+function slotMatchesRefused(slot, refusedSlotId, parsed) {
+  if (!slot) return false;
+  if (slot.slotId === refusedSlotId) return true;
+  return Boolean(parsed && slot.date === parsed.date && String(slot.windowStart || '').slice(0, 5) === parsed.windowStart && (slot.techId || null) === parsed.techId);
+}
+function stripRefusedSlotFromRefresh(fresh, refusedSlotId, estimateId) {
+  if (!fresh || !refusedSlotId) return fresh;
+  const parsed = parseRefusedSlot(refusedSlotId);
+  let stripped = 0;
+  const drop = (list) => (Array.isArray(list) ? list.filter((s) => (!slotMatchesRefused(s, refusedSlotId, parsed) ? true : ((stripped += 1), false))) : list);
+  let primary = drop(fresh.primary);
+  let expander = drop(fresh.expander);
+  const calendarSlots = drop(fresh.calendarSlots);
+  if (stripped > 0) {
+    if (Array.isArray(primary) && !primary.length && Array.isArray(expander) && expander.length) [primary, expander] = [[expander[0]], expander.slice(1)];
+    logger.warn('[estimate-slots-public] stripped refused slot from 409 refresh', { estimateId, date: parsed?.date || null, windowStart: parsed?.windowStart || null, techId: parsed?.techId || null, stripped });
+  }
+  return { ...fresh, primary, expander, calendarSlots };
+}
+
+async function refreshSlotsAfterConflict(estimate, slotOpts, refusedSlotId) {
+  if (typeof invalidateEstimate === 'function') invalidateEstimate(estimate.id);
+  let fresh = null;
+  try {
+    fresh = await getAvailableSlots(estimate.id, slotOpts);
+    fresh = stripRefusedSlotFromRefresh(fresh, refusedSlotId, estimate.id);
+  } catch (freshErr) {
+    logger.warn(`[estimate-slots-public] fresh slots lookup failed: ${freshErr.message}`);
+  }
+  return { fresh, nextBest: fresh?.primary?.[0] || fresh?.expander?.[0] || null };
+}
+
 // POST /:token/reserve — create a 15-min hold on a slot
 router.post('/:token/reserve', reserveLimiter, async (req, res) => {
   const token = req.params.token;
@@ -954,18 +993,11 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
         return respondNoBookingRefusal(res, estimate, svcErr.response);
       }
       if (svcErr.code === 'SLOT_UNAVAILABLE') {
-        // Refresh slot availability for the estimate so the caller can
-        // re-render without another round trip.
-        let fresh = null;
-        try {
-          fresh = await getAvailableSlots(estimate.id, slotOpts);
-        } catch (freshErr) {
-          logger.warn(`[estimate-slots-public] fresh slots lookup failed: ${freshErr.message}`);
-        }
+        const { fresh, nextBest } = await refreshSlotsAfterConflict(estimate, slotOpts, svcErr.slotId || slotId);
         return res.status(409).json({
           error: 'slot no longer available',
           slotId: svcErr.slotId,
-          nextBest: fresh?.primary?.[0] || null,
+          nextBest,
           availableSlots: fresh,
         });
       }
@@ -1677,4 +1709,4 @@ async function offerableEstimateSlots(estimateId, customerId, { fresh = false } 
 }
 
 module.exports = router;
-module.exports._internals = { SLOT_ESTIMATE_COLUMNS, SETTLED_SLOT_CODES, slotBrowseRefusal, pageSlotPicker, offerableEstimateSlots, pageDefaultSlotSelection, lockedContactReviewRefusal, lockedAreaAddOnLimitRefusal, lockedAreaAddOnRuleRefusal, slotBlockingRefusal, postMintRefusal };
+module.exports._internals = { SLOT_ESTIMATE_COLUMNS, SETTLED_SLOT_CODES, slotBrowseRefusal, pageSlotPicker, offerableEstimateSlots, pageDefaultSlotSelection, lockedContactReviewRefusal, lockedAreaAddOnLimitRefusal, lockedAreaAddOnRuleRefusal, slotBlockingRefusal, postMintRefusal, stripRefusedSlotFromRefresh };

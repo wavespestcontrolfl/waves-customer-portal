@@ -6808,6 +6808,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // the configure page, not bounce straight back into review.
   const autoAdvancedSlotRef = useRef(null);
   const [slotsRefreshSignal, setSlotsRefreshSignal] = useState(0);
+  const [excludedSlotKeys, setExcludedSlotKeys] = useState([]);
   const [addServiceRequestState, setAddServiceRequestState] = useState({ status: 'idle', message: '' });
 
   // null = no clock yet (no hold, or the first tick has not run). Starting at
@@ -7086,6 +7087,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     }
     return Object.keys(out).length ? out : null;
   }, [serviceCadenceCombos, services, selected]);
+  useEffect(() => { setExcludedSlotKeys([]); }, [serviceMode, selectedFrequency, serviceCadences, firstVisitService]);
   const currentFrequency = useMemo(() => {
     const pestSection = services.find((section) => section.key === 'pest_control');
     const primarySection = pestSection || services.find((section) => section.isRecurring) || services[0];
@@ -8435,9 +8437,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         setSelectedSlotMeta(null);
         if (/slot no longer available/i.test(message)) {
           // A taken slot: the default copy, never a reason an earlier accept
-          // refusal left behind.
+          // refusal left behind. Server already invalidated the estimate's cache;
+          // record the refused slot key so it can never reappear on refresh.
           setDeadHoldNote(null);
           setCtaPhase('slot_conflict');
+          const refusedKey = String(body.slotId || selectedSlotId || '').split('.')[0];
+          if (refusedKey) setExcludedSlotKeys((prev) => (prev.includes(refusedKey) ? prev : [...prev, refusedKey]));
           setSlotsRefreshSignal((v) => v + 1);
         } else if (/estimate is no longer active/i.test(message)) {
           setCtaPhase('configure');
@@ -11336,6 +11341,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   selectedSlotFallbackMeta={selectedSlotMeta}
                   licenseNumber={estimate.licenseNumber}
                   refreshSignal={slotsRefreshSignal}
+                  excludedSlotKeys={excludedSlotKeys}
                   serviceMode={serviceMode}
                   selectedFrequency={selectedFrequency}
                   serviceCadences={serviceCadences}
