@@ -29,6 +29,7 @@ const { gsmSafeName, normalizeGsmPunctuation } = require('./messaging/gsm-normal
 const { countSegments } = require('./messaging/segment-counter');
 const { isRealProviderSend } = require('./sms-auto-send');
 const { withSmsConsentLock } = require('../utils/customer-comms-lock');
+const { isForwardNumberPaused } = require('./staff-call-ring');
 
 const SOURCE = 'lead-call-reply-ring';
 const DEFAULT_ADAM_CELL = '+19415993489';
@@ -99,9 +100,9 @@ function inVirginiaHours(now = new Date()) {
   return dayOfWeek >= 1 && dayOfWeek <= 5 && hour >= VIRGINIA_START_HOUR && hour < VIRGINIA_END_HOUR;
 }
 
-function pickInitialStaffTarget(now = new Date(), env = process.env, { allowVirginiaFallback = false } = {}) {
+function pickInitialStaffTarget(now = new Date(), env = process.env, { allowVirginiaFallback = false, virginiaPaused = false } = {}) {
   const adamPhone = resolveAdamPhone(env);
-  if (allowVirginiaFallback && isLeadCallFallbackLive() && inVirginiaHours(now)) {
+  if (allowVirginiaFallback && !virginiaPaused && isLeadCallFallbackLive() && inVirginiaHours(now)) {
     const virginiaPhone = resolveVirginiaPhone(env);
     if (virginiaPhone) {
       return {
@@ -491,6 +492,14 @@ function scheduleOrSettleFailedBridge(callLogId, err) {
   return null;
 }
 
+async function resolveInitialStaffTarget(now, allowVirginiaFallback) {
+  const virginiaPhone = allowVirginiaFallback && isLeadCallFallbackLive() && inVirginiaHours(now)
+    ? resolveVirginiaPhone(process.env)
+    : null;
+  const virginiaPaused = virginiaPhone ? await isForwardNumberPaused(virginiaPhone, db) : false;
+  return pickInitialStaffTarget(now, process.env, { allowVirginiaFallback, virginiaPaused });
+}
+
 async function placeRing({ customer, fromPhone, smsLogId = null, now = new Date(), blocker, allowVirginiaFallback = false }) {
   const digits = phoneDigits(fromPhone);
   const TWILIO_NUMBERS = require('../config/twilio-numbers');
@@ -499,7 +508,7 @@ async function placeRing({ customer, fromPhone, smsLogId = null, now = new Date(
   const firstName = String(customer.first_name || '').trim() || 'The lead';
   const name = displayName(customer);
   const from = homeLineCallerId(customer);
-  const target = pickInitialStaffTarget(now, process.env, { allowVirginiaFallback });
+  const target = await resolveInitialStaffTarget(now, allowVirginiaFallback);
   const fallbackMeta = allowVirginiaFallback && isLeadCallFallbackLive()
     ? {
       fallbackEligible: true,

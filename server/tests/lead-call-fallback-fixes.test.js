@@ -21,6 +21,7 @@ const mockState = {
   updates: [],
   inserts: [],
   lockCalls: [],
+  staffCallRingRow: null,
 };
 
 function resetState() {
@@ -45,6 +46,7 @@ function resetState() {
     updates: [],
     inserts: [],
     lockCalls: [],
+    staffCallRingRow: null,
   });
 }
 
@@ -98,6 +100,7 @@ function mockMakeQuery(table) {
         return Promise.resolve(mockState.competingCall);
       }
       if (table === 'leads') return Promise.resolve({ id: 'lead-1' });
+      if (table === 'system_settings') return Promise.resolve(mockState.staffCallRingRow);
       return Promise.resolve(null);
     },
   };
@@ -172,9 +175,12 @@ const WEEKDAY_6PM_ET = new Date('2026-12-15T23:00:00Z');
 const SATURDAY_10AM_ET = new Date('2026-12-19T15:00:00Z');
 const NIGHT_9PM_ET = new Date('2026-12-16T02:00:00Z');
 
+const staffCallRing = require('../services/staff-call-ring');
+
 beforeEach(() => {
   jest.clearAllMocks();
   resetState();
+  staffCallRing._test.resetCache();
   delete process.env.GATE_LEAD_CALL_FALLBACK;
   delete process.env.WAVES_CSR_NUMBER_MAP;
   delete process.env.VIRGINIA_PHONE;
@@ -466,5 +472,21 @@ describe('PR B2: Virginia-first CALL routing and missed-CALL fallback SMS (GATE_
     const path = require('path');
     const src = fs.readFileSync(path.join(__dirname, '../services/messaging/send-customer-message.js'), 'utf8');
     expect(src).toMatch(/input\.purpose === 'missed_call_followup' && input\.entryPoint === 'lead_call_missed_fallback'/);
+  });
+
+  test('gate ON during weekday 8-5 ET skips Virginia straight to Adam when Virginia is paused in staff_call_ring', async () => {
+    process.env.GATE_LEAD_CALL_FALLBACK = 'true';
+    process.env.WAVES_CSR_NUMBER_MAP = '+19415550150:Adam,+17205550199:Virginia';
+    process.env.ADAM_PHONE = '+19415550150';
+    mockState.staffCallRingRow = { value: JSON.stringify({ pausedNumbers: ['+17205550199'] }) };
+
+    const out = await ringForCallReply({ customer: LEAD_CUSTOMER, body: 'CALL', fromPhone: PHONE, now: WEEKDAY_10AM_ET });
+    expect(out.rang).toBe(true);
+    expect(mockBridge).toHaveBeenCalledTimes(1);
+    expect(mockBridge.mock.calls[0][0].bridgePhone).toBe('+19415550150');
+    expect(mockBridge.mock.calls[0][0].ringTimeoutSeconds).toBe(20);
+    expect(mockBridge.mock.calls[0][0].metadata.ringStage).toBe('adam');
+    expect(mockBridge.mock.calls[0][0].metadata.fallbackPhone).toBeNull();
+    expect(mockBridge.mock.calls[0][0].metadata.fallbackEligible).toBe(true);
   });
 });

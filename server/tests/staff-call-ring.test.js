@@ -1,0 +1,417 @@
+'use strict';
+
+/**
+ * Staff Call Ring toggle (separate `staff_call_ring` system_settings key).
+ * Covers:
+ * - Default-on behavior when `staff_call_ring` is absent (= exact env list)
+ * - Pausing a staff phone filters it out of all 4 voice webhook ring paths AND
+ *   weekday CALL text-reply rings (lead-call-reply-ring.js)
+ * - Staff identity / CSR attribution stays on the full env list so a paused
+ *   staff member calling in is never treated as a customer/lead
+ * - Floor guard: cannot pause the last active phone (HTTP 400 + runtime fail-open)
+ * - Resilience: 30s cache serves last known paused set on transient DB failure;
+ *   cold-start DB failure defaults to full env list
+ * - Admin routes: GET/PUT /api/admin/settings/call-routing/staff-ring + audit_log
+ *   and isolation from PUT/POST /api/admin/settings/call-routing(/reset)
+ */
+
+const http = require('http');
+const express = require('express');
+
+const ADAM = '+19415550101';
+const VIRGINIA = '+19415550102';
+const CALLER = '+19415550199';
+const MAIN_LINE = '+19412975749';
+
+const store = new Map();
+const auditEvents = [];
+const lockCalls = [];
+let dbFailNext = false;
+
+function makeQuery(table) {
+  const filters = {};
+  const q = {
+    where(arg) {
+      if (arg && typeof arg === 'object') Object.assign(filters, arg);
+      return q;
+    },
+    whereNull() { return q; },
+    whereRaw() { return q; },
+    orderBy() { return q; },
+    limit() { return q; },
+    select() { return q; },
+    first() {
+      if (table === 'system_settings') {
+        if (dbFailNext) {
+          dbFailNext = false;
+          return Promise.reject(Object.assign(new Error('pg down'), { code: 'ECONNREFUSED' }));
+        }
+        return Promise.resolve(store.get(filters.key) || null);
+      }
+      return Promise.resolve(null);
+    },
+    insert(row) {
+      return {
+        onConflict() {
+          return {
+            merge(patch) {
+              if (table === 'system_settings') {
+                store.set(row.key, { ...row, ...patch });
+              }
+              return Promise.resolve(1);
+            },
+            ignore() { return Promise.resolve([]); },
+          };
+        },
+      };
+    },
+    update() { return Promise.resolve(1); },
+  };
+  return q;
+}
+
+const mockDb = jest.fn((table) => makeQuery(table));
+mockDb.raw = jest.fn((sql, bindings) => {
+  if (String(sql).includes('pg_advisory_xact_lock')) lockCalls.push(bindings);
+  return { __raw: sql, bindings };
+});
+mockDb.transaction = jest.fn(async (fn) => {
+  const trx = (table) => makeQuery(table);
+  trx.raw = mockDb.raw;
+  return fn(trx);
+});
+
+jest.mock('../models/db', () => mockDb);
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+  debug: jest.fn(),
+}));
+jest.mock('../middleware/admin-auth', () => ({
+  adminAuthenticate: (req, _res, next) => {
+    req.technicianId = 'tech-admin-1';
+    req.techRole = 'admin';
+    next();
+  },
+  requireAdmin: (_req, _res, next) => next(),
+  requireTechOrAdmin: (_req, _res, next) => next(),
+}));
+jest.mock('../services/audit-log', () => ({
+  recordAuditEvent: jest.fn(async (evt) => { auditEvents.push(evt); }),
+}));
+jest.mock('../services/messaging/inbound-dedupe', () => ({
+  tryClaimInboundWebhook: jest.fn(async () => ({ firstDelivery: true, owned: true })),
+  releaseInboundWebhook: jest.fn(async () => {}),
+}));
+jest.mock('../services/conversations', () => ({
+  recordTouchpoint: jest.fn(async () => {}),
+  syncVoiceMessageForCall: jest.fn(async () => {}),
+}));
+jest.mock('../services/twilio-failure-alerts', () => ({
+  alertTwilioFailure: jest.fn(async () => {}),
+  isFailureStatus: jest.fn(() => false),
+}));
+jest.mock('../services/twilio-call-status-alerts', () => ({
+  maybeNotifyCallStatusFailure: jest.fn(async () => {}),
+}));
+jest.mock('../services/call-screen-pop', () => ({
+  notifyInboundCallScreenPop: jest.fn(async () => {}),
+}));
+jest.mock('../services/call-conference-path', () => ({
+  admitsConferencePath: jest.fn(() => false),
+  stashCallToken: jest.fn(),
+  takeCallToken: jest.fn(() => null),
+  claimStart: jest.fn(async () => ({ claim: 'claimed', state: {} })),
+  placeStaffLegs: jest.fn(async () => ['CA111']),
+  scheduleNoAnswerBackstop: jest.fn(),
+  roomFor: jest.fn((sid) => `waves-${sid}`),
+  errorCode: jest.fn((e) => e?.code || 'err'),
+  conferenceDialOutcome: jest.fn(async () => ({ status: 'no-answer', duration: 0, accepted: false })),
+  updateState: jest.fn(async () => 1),
+}));
+
+const staffCallRing = require('../services/staff-call-ring');
+const TWILIO_NUMBERS = require('../config/twilio-numbers');
+const adminSettingsRouter = require('../routes/admin-settings');
+const voiceRouter = require('../routes/twilio-voice-webhook');
+const conferencePath = require('../services/call-conference-path');
+const leadCallReplyRing = require('../services/lead-call-reply-ring');
+const { pickInitialStaffTarget } = leadCallReplyRing._test;
+
+const app = express();
+app.use(express.json());
+app.use(express.urlencoded({ extended: false }));
+app.use('/api/admin/settings', adminSettingsRouter);
+app.use('/api/webhooks/twilio', voiceRouter);
+
+let server;
+let baseUrl;
+
+async function httpJson(method, path, body) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function httpForm(path, formObj) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(formObj).toString(),
+  });
+  return { status: res.status, text: await res.text() };
+}
+
+beforeAll(async () => {
+  server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+afterAll(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+const SAVED_ENV = {};
+const ENV_KEYS = [
+  'WAVES_FALLBACK_FORWARD_NUMBERS',
+  'WAVES_CSR_NUMBER_MAP',
+  'ADAM_PHONE',
+  'VIRGINIA_PHONE',
+  'GATE_TWILIO_VOICE',
+  'GATE_LEAD_CALL_FALLBACK',
+  'GATE_CALL_PRECONNECT_SCREEN',
+  'GATE_VOICE_AI_AGENT',
+  'GATE_STAFF_FORWARD_INTERNAL_CALLER_ID',
+];
+
+beforeEach(() => {
+  for (const k of ENV_KEYS) SAVED_ENV[k] = process.env[k];
+  process.env.WAVES_FALLBACK_FORWARD_NUMBERS = `${ADAM},${VIRGINIA}`;
+  process.env.WAVES_CSR_NUMBER_MAP = `${ADAM}:Adam,${VIRGINIA}:Virginia`;
+  process.env.ADAM_PHONE = ADAM;
+  delete process.env.VIRGINIA_PHONE;
+  process.env.GATE_TWILIO_VOICE = 'true';
+  process.env.GATE_LEAD_CALL_FALLBACK = 'true';
+  process.env.GATE_CALL_PRECONNECT_SCREEN = 'false';
+  process.env.GATE_VOICE_AI_AGENT = 'false';
+  delete process.env.GATE_STAFF_FORWARD_INTERNAL_CALLER_ID;
+
+  store.clear();
+  auditEvents.length = 0;
+  lockCalls.length = 0;
+  dbFailNext = false;
+  staffCallRing._test.resetCache();
+  jest.clearAllMocks();
+});
+
+afterEach(() => {
+  for (const k of ENV_KEYS) {
+    if (SAVED_ENV[k] === undefined) delete process.env[k];
+    else process.env[k] = SAVED_ENV[k];
+  }
+  staffCallRing._test.resetCache();
+});
+
+describe('staff-call-ring service', () => {
+  test('default ON when staff_call_ring key is absent returns exact env ring list', async () => {
+    const active = await staffCallRing.getActiveForwardNumbers(mockDb);
+    expect(active).toEqual([ADAM, VIRGINIA]);
+  });
+
+  test('pausing Virginia filters her out while keeping staff identity and CSR map intact', async () => {
+    await staffCallRing.updateStaffRingToggle({ phone: VIRGINIA, enabled: false, conn: mockDb });
+
+    expect(await staffCallRing.getActiveForwardNumbers(mockDb)).toEqual([ADAM]);
+    expect(await staffCallRing.isForwardNumberPaused(VIRGINIA, mockDb)).toBe(true);
+    expect(await staffCallRing.isForwardNumberPaused(ADAM, mockDb)).toBe(false);
+
+    // Staff identity MUST keep paused numbers so a paused Virginia calling in is never treated as a customer/lead.
+    expect(TWILIO_NUMBERS.isStaffForwardE164(VIRGINIA)).toBe(true);
+    expect(staffCallRing.getConfiguredForwardNumbers()).toEqual([ADAM, VIRGINIA]);
+    expect(staffCallRing.getCsrNumberMap().get(VIRGINIA)).toBe('Virginia');
+  });
+
+  test('warm cache serves last known paused set on transient DB error (never re-adds phone on a plane)', async () => {
+    await staffCallRing.updateStaffRingToggle({ phone: VIRGINIA, enabled: false, conn: mockDb });
+
+    // Expire cache TTL so next read hits DB, then inject DB failure.
+    staffCallRing._test.setCachedPausedNumbers([VIRGINIA], mockDb, Date.now() - staffCallRing.CACHE_TTL_MS - 1000);
+    dbFailNext = true;
+
+    const active = await staffCallRing.getActiveForwardNumbers(mockDb);
+    expect(active).toEqual([ADAM]);
+  });
+
+  test('cold-start DB error falls back to full env ring list so incoming calls still ring', async () => {
+    dbFailNext = true;
+    const active = await staffCallRing.getActiveForwardNumbers(mockDb);
+    expect(active).toEqual([ADAM, VIRGINIA]);
+  });
+
+  test('runtime floor guard fails open if stored row pauses every configured number', () => {
+    const active = staffCallRing.filterActiveForwardNumbers([ADAM, VIRGINIA], [ADAM, VIRGINIA]);
+    expect(active).toEqual([ADAM, VIRGINIA]);
+  });
+
+  test('lead-call-reply-ring skips paused Virginia during weekday 8-5 ET and rings Adam directly', () => {
+    const tuesdayNoonET = new Date('2026-12-15T17:00:00Z');
+    const activeTarget = pickInitialStaffTarget(tuesdayNoonET, process.env, {
+      allowVirginiaFallback: true,
+      virginiaPaused: false,
+    });
+    expect(activeTarget.ringStage).toBe('virginia');
+    expect(activeTarget.bridgePhone).toBe(VIRGINIA);
+
+    const pausedTarget = pickInitialStaffTarget(tuesdayNoonET, process.env, {
+      allowVirginiaFallback: true,
+      virginiaPaused: true,
+    });
+    expect(pausedTarget.ringStage).toBe('adam');
+    expect(pausedTarget.bridgePhone).toBe(ADAM);
+    expect(pausedTarget.fallbackPhone).toBeNull();
+  });
+});
+
+describe('Admin API /api/admin/settings/call-routing/staff-ring', () => {
+  test('GET returns configured staff with server-computed enabled and canToggleOff flags', async () => {
+    const res = await httpJson('GET', '/api/admin/settings/call-routing/staff-ring');
+    expect(res.status).toBe(200);
+    expect(res.body.activeCount).toBe(2);
+    expect(res.body.pausedCount).toBe(0);
+    expect(res.body.staff).toEqual([
+      { phone: ADAM, label: 'Adam', phoneLast4: '0101', enabled: true, canToggleOff: true },
+      { phone: VIRGINIA, label: 'Virginia', phoneLast4: '0102', enabled: true, canToggleOff: true },
+    ]);
+  });
+
+  test('PUT pauses Virginia under advisory lock, logs masked audit event, and locks Adam as last active phone', async () => {
+    const res = await httpJson('PUT', '/api/admin/settings/call-routing/staff-ring', {
+      phone: VIRGINIA,
+      enabled: false,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.activeCount).toBe(1);
+    expect(res.body.pausedCount).toBe(1);
+    expect(res.body.staff).toEqual([
+      { phone: ADAM, label: 'Adam', phoneLast4: '0101', enabled: true, canToggleOff: false },
+      { phone: VIRGINIA, label: 'Virginia', phoneLast4: '0102', enabled: false, canToggleOff: false },
+    ]);
+    expect(lockCalls).toContainEqual([staffCallRing.STAFF_CALL_RING_KEY]);
+    expect(auditEvents).toHaveLength(1);
+    expect(auditEvents[0].action).toBe('communications.staff_call_ring.update');
+    expect(auditEvents[0].action.length).toBeLessThanOrEqual(96);
+    expect(auditEvents[0].metadata.targetPhone).toBe('***0102');
+
+    // Refuses pausing the last remaining active phone.
+    const refuseLast = await httpJson('PUT', '/api/admin/settings/call-routing/staff-ring', {
+      phone: ADAM,
+      enabled: false,
+    });
+    expect(refuseLast.status).toBe(400);
+    expect(refuseLast.body.error).toMatch(/at least one phone/i);
+  });
+
+  test('PUT rejects unconfigured numbers and non-boolean enabled', async () => {
+    const badPhone = await httpJson('PUT', '/api/admin/settings/call-routing/staff-ring', {
+      phone: '+19415559999',
+      enabled: false,
+    });
+    expect(badPhone.status).toBe(400);
+
+    const badBool = await httpJson('PUT', '/api/admin/settings/call-routing/staff-ring', {
+      phone: VIRGINIA,
+      enabled: 'false',
+    });
+    expect(badBool.status).toBe(400);
+  });
+
+  test('saving or resetting call_routing AI config never clobbers staff_call_ring', async () => {
+    expect((await httpJson('PUT', '/api/admin/settings/call-routing/staff-ring', { phone: VIRGINIA, enabled: false })).status).toBe(200);
+    expect((await httpJson('PUT', '/api/admin/settings/call-routing', { config: { ringTimeoutSec: 25 } })).status).toBe(200);
+    expect((await httpJson('POST', '/api/admin/settings/call-routing/reset')).status).toBe(200);
+
+    const after = await httpJson('GET', '/api/admin/settings/call-routing/staff-ring');
+    expect(after.status).toBe(200);
+    expect(after.body.pausedCount).toBe(1);
+    expect(after.body.staff.find((m) => m.phone === VIRGINIA).enabled).toBe(false);
+  });
+});
+
+describe('Voice webhook ring paths honor staff_call_ring pauses', () => {
+  test('POST /voice dials both Adam and Virginia when unpaused, and only Adam when Virginia is paused', async () => {
+    const before = await httpForm('/api/webhooks/twilio/voice', {
+      CallSid: 'CA000000000000000000000000000001',
+      From: CALLER,
+      To: MAIN_LINE,
+      CallStatus: 'ringing',
+      Direction: 'inbound',
+    });
+    expect(before.status).toBe(200);
+    expect(before.text).toContain(ADAM);
+    expect(before.text).toContain(VIRGINIA);
+
+    expect((await httpJson('PUT', '/api/admin/settings/call-routing/staff-ring', { phone: VIRGINIA, enabled: false })).status).toBe(200);
+
+    const after = await httpForm('/api/webhooks/twilio/voice', {
+      CallSid: 'CA000000000000000000000000000002',
+      From: CALLER,
+      To: MAIN_LINE,
+      CallStatus: 'ringing',
+      Direction: 'inbound',
+    });
+    expect(after.status).toBe(200);
+    expect(after.text).toContain(ADAM);
+    expect(after.text).not.toContain(VIRGINIA);
+  });
+
+  test('POST /conference-enter passes only active numbers to placeStaffLegs', async () => {
+    conferencePath.admitsConferencePath.mockReturnValue(true);
+    await staffCallRing.updateStaffRingToggle({ phone: VIRGINIA, enabled: false, conn: mockDb });
+
+    const res = await httpForm('/api/webhooks/twilio/conference-enter?ring=25', {
+      CallSid: 'CA000000000000000000000000000003',
+      From: CALLER,
+      To: MAIN_LINE,
+    });
+
+    expect(res.status).toBe(200);
+    expect(conferencePath.placeStaffLegs).toHaveBeenCalledWith(expect.objectContaining({
+      numbers: [ADAM],
+    }));
+  });
+
+  test('POST /call-complete?stage=tech_line rings only active office numbers on overflow', async () => {
+    await staffCallRing.updateStaffRingToggle({ phone: VIRGINIA, enabled: false, conn: mockDb });
+
+    const res = await httpForm('/api/webhooks/twilio/call-complete?stage=tech_line', {
+      CallSid: 'CA000000000000000000000000000004',
+      CallStatus: 'in-progress',
+      DialCallStatus: 'no-answer',
+      DialCallDuration: '0',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.text).toContain(ADAM);
+    expect(res.text).not.toContain(VIRGINIA);
+  });
+
+  test('POST /relay-complete transfer dials only active numbers', async () => {
+    await staffCallRing.updateStaffRingToggle({ phone: VIRGINIA, enabled: false, conn: mockDb });
+
+    const res = await httpForm('/api/webhooks/twilio/relay-complete', {
+      CallSid: 'CA000000000000000000000000000005',
+      HandoffData: JSON.stringify({ reason: 'transfer' }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.text).toContain(ADAM);
+    expect(res.text).not.toContain(VIRGINIA);
+  });
+});
