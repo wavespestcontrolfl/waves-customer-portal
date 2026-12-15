@@ -99,8 +99,10 @@ function matchesStructuredAddressFlat(rawLine, structured) {
   return raw.unit === cand.unit;
 }
 
-function flatPrimaryMatch(parts, rawAddress, cust) {
-  return Boolean(parts?.partial && matchesStructuredAddressFlat(rawAddress, cust));
+function isFlatScopeMatch(parts, estimateRaw, line1, line2, city, zip) {
+  return Boolean(parts?.partial && matchesStructuredAddressFlat(estimateRaw, {
+    address_line1: line1, address_line2: line2, city, zip,
+  }));
 }
 
 function findPartialPropertyMatch(rows, parts) {
@@ -142,7 +144,6 @@ async function shouldStampPartialUngrouped(database, customerId, estimate, parts
       stampUngrouped = !!(keys?.estimateKey && primaryKey
         && !(sameScopeKey(keys.estimateKey, primaryKey)
           && (scopeKeyLacksLocality(keys.estimateKey) || scopeKeysShareLocality(keys.estimateKey, primaryKey))));
-      if (stampUngrouped && flatPrimaryMatch(parts, estimate.address, cust)) stampUngrouped = false;
     } catch { /* keep the legacy no-stamp default */ }
   }
   return stampUngrouped;
@@ -583,7 +584,7 @@ async function linkAcceptedEstimateProperty({
         // street itself.
         const estimateMatchesPrimary = sameScopeKey(estKey, primaryKey)
           && (scopeKeyLacksLocality(estKey) || scopeKeysShareLocality(estKey, primaryKey));
-        if (estimateMatchesPrimary || flatPrimaryMatch(gparts, grouped?.address, cust)) return null;
+        if (estimateMatchesPrimary) return null;
       }
       await database('scheduled_services')
         .where({ source_estimate_id: estimateId }).modify(scopeToActivation)
@@ -903,9 +904,15 @@ function makeEstimateScopeKeys(estimateRaw) {
     const cityKey = String(city || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
     return `${street}|${cityKey}|${normalizeZip(zip)}`;
   };
-  const blindKey = (line1, line2, city, zip) => (estimateHasUnit
-    ? normalizedStampedStreet(line1, line2, city, zip)
-    : unitStrippedKey(line1, line2, city, zip));
+  const estimateKey = normalizedStampedStreet(parts.address_line1, parts.address_line2, parts.city, parts.zip);
+  const blindEstimateKey = estimateHasUnit
+    ? estimateKey
+    : unitStrippedKey(parts.address_line1, parts.address_line2, parts.city, parts.zip);
+  const blindKey = (line1, line2, city, zip) => (isFlatScopeMatch(parts, estimateRaw, line1, line2, city, zip)
+    ? blindEstimateKey
+    : (estimateHasUnit
+      ? normalizedStampedStreet(line1, line2, city, zip)
+      : unitStrippedKey(line1, line2, city, zip)));
   // Candidate keys RETAIN unit identity unconditionally (codex #3431 r9
   // P1): a unitless estimate must not blanket-match every unit at a
   // multi-unit street — an independently stamped "Apt 4" candidate keeps
@@ -913,13 +920,17 @@ function makeEstimateScopeKeys(estimateRaw) {
   // candidate) matches. The unitless-compatibility behavior
   // (estimateQuotesCustomerAddress semantics) applies ONLY to the
   // customer's known primary via primaryKey below.
-  const candidateKey = (line1, line2, city, zip) => normalizedStampedStreet(line1, line2, city, zip);
+  const candidateKey = (line1, line2, city, zip) => (isFlatScopeMatch(parts, estimateRaw, line1, line2, city, zip)
+    ? estimateKey
+    : normalizedStampedStreet(line1, line2, city, zip));
   // Primary compat: a unitless estimate still quotes the customer's
   // "100 Main St / Apt 4" primary (codex #3431 r2) — the unit
   // discriminates only when the ESTIMATE supplies one.
-  const primaryKey = (line1, line2, city, zip) => (estimateHasUnit
-    ? normalizedStampedStreet(line1, line2, city, zip)
-    : blindKey(line1, line2, city, zip));
+  const primaryKey = (line1, line2, city, zip) => (isFlatScopeMatch(parts, estimateRaw, line1, line2, city, zip)
+    ? estimateKey
+    : (estimateHasUnit
+      ? normalizedStampedStreet(line1, line2, city, zip)
+      : blindKey(line1, line2, city, zip)));
   const candidateKeyFromRaw = (raw) => {
     const p = parseEstimateAddress(raw);
     if (!p || !partialPartsHaveAddressEvidence(p)) return '';
@@ -932,8 +943,8 @@ function makeEstimateScopeKeys(estimateRaw) {
   };
   return {
     estimateHasUnit,
-    estimateKey: candidateKey(parts.address_line1, parts.address_line2, parts.city, parts.zip),
-    blindEstimateKey: blindKey(parts.address_line1, parts.address_line2, parts.city, parts.zip),
+    estimateKey,
+    blindEstimateKey,
     candidateKey,
     candidateKeyFromRaw,
     blindKey,
@@ -982,6 +993,7 @@ function estimateLocalityMatchesCustomer(parts, customerRow) {
 function estimateQuotesCustomerAddress(estimateAddressRaw, customerRow = {}) {
   const parts = parseEstimateAddress(estimateAddressRaw);
   if (!parts) return true; // no quoted address at all — nothing contradicts the customer record
+  if (parts.partial && matchesStructuredAddressFlat(estimateAddressRaw, customerRow)) return true;
   // A unitless estimate ("100 Main St", common on legacy/partial rows) still
   // quotes the customer's own property when the primary is "100 Main St" +
   // "Apt 4" (codex #3248 r3): the unit discriminates only when the ESTIMATE

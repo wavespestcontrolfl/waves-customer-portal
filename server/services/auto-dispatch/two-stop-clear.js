@@ -222,14 +222,22 @@ function samePhysicalOrder(rowsA, rowsB) {
   return idsA.length === idsB.length && idsA.every((id, idx) => id === idsB[idx]);
 }
 
+function clearTechRouteOrders(rows, destTechId) {
+  return (rows || []).map((r) => (
+    r && r.route_order != null && (destTechId == null || String(r.technician_id || '') === String(destTechId))
+      ? { ...r, route_order: null }
+      : r
+  ));
+}
+
 // Build the destination day's raw stop rows AFTER A lands (preserving every
 // grouped member row so physicalStops/routeCost/routeOrderCovers keep full
 // sibling durations and member IDs without double-collapsing). If A carries
 // a certified insertion order that no longer covers destStops, reject (null).
 // Beyond the route-order horizon, mirror apply.js:1348 + rebooker.js:430 —
-// writeOrderNumbers clears existing ranks whenever Leg A carries route_order_ids
-// OR shares a start hour with an existing destination stop, and clearing must
-// not reorder existing physical stops (protecting the road-savings baseline).
+// writeOrderNumbers clears existing ranks on the destination technician's rows
+// whenever Leg A carries route_order_ids OR shares a start hour with an
+// existing destination stop, and clearing must not reorder existing physical stops.
 function buildRawDestWithA(destStops, aStop, aCand, { beyondHorizon = false } = {}) {
   const placedA = {
     ...aStop,
@@ -240,8 +248,9 @@ function buildRawDestWithA(destStops, aStop, aCand, { beyondHorizon = false } = 
   };
   if (Array.isArray(aCand.route_order_ids) && !routeOrderCovers(destStops, aCand.route_order_ids)) return null;
   const hasRouteOrder = Array.isArray(aCand.route_order_ids) && aCand.route_order_ids.length > 0;
-  if (beyondHorizon && (hasRouteOrder || sharesStartHour(destStops, aCand.start_time, aCand.technician_id))) {
-    const clearedDest = destStops.map((s) => (s && s.route_order != null ? { ...s, route_order: null } : s));
+  const destTechId = aCand.technician_id ?? null;
+  if (beyondHorizon && (hasRouteOrder || sharesStartHour(destStops, aCand.start_time, destTechId))) {
+    const clearedDest = clearTechRouteOrders(destStops, destTechId);
     if (!samePhysicalOrder(destStops, clearedDest)) return null;
     return [...clearedDest, placedA];
   }
@@ -405,11 +414,7 @@ function stampRouteOrderWithA(rows, syntheticA, aRouteOrderIds, { beyondHorizon 
   // technician's rows) whenever Leg A carries certified route_order_ids OR
   // shares a start hour with an existing eligible stop on that technician.
   if (beyondHorizon && (hasRouteOrder || sharesStartHour(rows, syntheticA?.window_start, destTechId))) {
-    return withA.map((r) => (
-      r && r.route_order != null && (destTechId == null || String(r.technician_id || '') === String(destTechId))
-        ? { ...r, route_order: null }
-        : r
-    ));
+    return clearTechRouteOrders(withA, destTechId);
   }
   if (!hasRouteOrder) return withA;
   const completedCount = rows.filter((r) => r && r.status === 'completed').length;

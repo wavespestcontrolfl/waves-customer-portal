@@ -367,9 +367,16 @@ describe('comma-less full-address primary matching', () => {
     })).toBe(false);
   });
 
-  test('estimateQuotesCustomerAddress stays unchanged on non-flat comma addresses', () => {
-    expect(estimateQuotesCustomerAddress('100 126th Terrace E, Parrish, FL 34219', primary)).toBe(true);
-    expect(estimateQuotesCustomerAddress('101 126th Terrace E, Parrish, FL 34219', primary)).toBe(false);
+  test('makeEstimateScopeKeys, estimateQuotesCustomerAddress, and completion-pricing stay aligned on comma-less primary', () => {
+    const { makeEstimateScopeKeys, sameScopeKey } = require('../services/estimate-property-linkage');
+    const flatAddr = '100 126th Terrace E Parrish FL 34219';
+    const keys = makeEstimateScopeKeys(flatAddr);
+    expect(sameScopeKey(keys.estimateKey, keys.primaryKey(primary.address_line1, primary.address_line2, primary.city, primary.zip))).toBe(true);
+    expect(sameScopeKey(keys.estimateKey, keys.candidateKey(primary.address_line1, primary.address_line2, primary.city, primary.zip))).toBe(true);
+    expect(sameScopeKey(keys.estimateKey, keys.primaryKey('101 126th Terrace E', null, 'Parrish', '34219'))).toBe(false);
+    expect(estimateQuotesCustomerAddress(flatAddr, primary)).toBe(true);
+    expect(estimateQuotesCustomerAddress('101 126th Terrace E Parrish FL 34219', primary)).toBe(false);
+    expect(estimateQuotesCustomerAddress(flatAddr, { ...primary, address_line2: 'Apt 4' })).toBe(false);
   });
 
   test('linkAcceptedEstimateProperty (gate off) leaves comma-less primary unstamped instead of clearing coordinates', async () => {

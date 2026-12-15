@@ -980,5 +980,15 @@ describe('beyond-14d horizon parity & shared-hour commit stability', () => {
     expect(sharedHourUncertified.find((r) => r.id === 'exist-late').route_order).toBeNull();
     expect(sharedHourUncertified.find((r) => r.id === 'exist-early').route_order).toBeNull();
     expect(sharedHourUncertified.find((r) => r.id === 'other-tech-09').route_order).toBe(1);
+    // buildRawDestWithA preserves unassigned (technician_id=null) ranks just like stampRouteOrderWithA.
+    const { buildRawDestWithA } = require('../services/auto-dispatch/two-stop-clear')._internals;
+    const unassignedRow = { id: 'unassigned-08', technician_id: null, status: 'pending', scheduled_date: JAN_06, window_start: '08:00', startMin: 480, minutes: 45, geo: NORTH_EXIST, route_order: 1 };
+    const alignedDest = [
+      { id: 'exist-10', technician_id: 'tech-1', status: 'pending', scheduled_date: JAN_06, window_start: '10:00', startMin: 600, minutes: 45, geo: MID, route_order: 2 },
+      unassignedRow,
+    ];
+    const built = buildRawDestWithA(alignedDest, stopA, { technician_id: 'tech-1', date: JAN_06, start_time: '10:00', end_time: '10:45', route_order_ids: null }, { beyondHorizon: true });
+    expect(built.find((r) => r.id === 'exist-10').route_order).toBeNull();
+    expect(built.find((r) => r.id === 'unassigned-08').route_order).toBe(1);
   });
 });
