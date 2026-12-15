@@ -1887,6 +1887,7 @@ router.get('/:date?', async (req, res, next) => {
       return row;
     }));
 
+    await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, enriched, req);
     const droppedIds = await recheckTechFeedAccessRows(db, req, techRecheckCandidates, (candidate, { lostWindow }) => {
       const knownCodes = collectStoredAccessCodes(candidate.prefs, candidate.visit);
       const safeNotes = lostWindow ? redactFreeTextAccessCodes(candidate.visit.notes || '', knownCodes) : candidate.visit.notes;
@@ -1901,7 +1902,6 @@ router.get('/:date?', async (req, res, next) => {
       }
     });
     const visibleEnriched = droppedIds.size ? enriched.filter((r) => !droppedIds.has(r.id)) : enriched;
-
     // Tech summary
     const techs = {};
     visibleEnriched.forEach(s => {
@@ -1909,8 +1909,7 @@ router.get('/:date?', async (req, res, next) => {
       if (!techs[s.technicianId]) {
         techs[s.technicianId] = {
           technicianId: s.technicianId, technicianName: s.technicianName,
-          initials: s.technicianName?.split(' ').map(n => n[0]).join('') || '?',
-          serviceCount: 0, completedCount: 0,
+          initials: s.technicianName?.split(' ').map(n => n[0]).join('') || '?', serviceCount: 0, completedCount: 0,
         };
       }
       techs[s.technicianId].serviceCount++;
@@ -7847,6 +7846,7 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
       customer_last_name: row.cust_last_name,   // full last name OK on admin GET
       customer_phone: row.cust_phone || null,
       customer_email: row.cust_email || null,
+      on_site_contact: await require('../services/onsite-contact').loadSingleOnSiteContactForRequest(db, { id: row.job_id, customer_id: row.customer_id }, req),
       address,
       lat,
       lng,

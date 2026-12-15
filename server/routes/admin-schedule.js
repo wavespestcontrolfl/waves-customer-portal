@@ -1964,6 +1964,11 @@ async function attachOfficeToldFields(req, rows) {
   }
 }
 
+async function attachScheduleFeedExtras(req, rows) {
+  await attachOfficeToldFields(req, rows);
+  await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
+}
+
 // GATE_DAY_ONLY_PROMISE part E: { office } for ONE visit (the same fields attachOfficeToldFields stamps on a feed row), or {} for a
 // technician, or when the visit is gone. Never throws: a failed read leaves the reply as it was.
 async function officeFieldsForVisit(id) {
@@ -8182,7 +8187,7 @@ router.get('/', async (req, res, next) => {
       attachStopRain(enriched, date, hourlyByZone, forecastZoneOf);
     } catch { /* rain outlook is optional */ }
 
-    await attachOfficeToldFields(req, enriched);
+    await attachScheduleFeedExtras(req, enriched);
     stripTechOwnerOnlyMoney(req, enriched);
     // Final authorization + access-code recheck runs AFTER all enrichment,
     // closeout, roster, weather, and office-told awaits so reassigned visits
@@ -8737,7 +8742,7 @@ router.get('/week', async (req, res, next) => {
       logger.warn(`[admin-schedule] week gate waypoint lookup failed (${err.code || err.name || 'error'})`);
     }
 
-    await attachOfficeToldFields(req, days.flatMap((day) => day.services));
+    await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
     stripTechOwnerOnlyMoney(req, days.flatMap((day) => day.services));
     // Coworker absences are the office's view; the caller's own stays.
     if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
@@ -9584,8 +9589,9 @@ async function planCreateSeriesDates(conn, {
 // that line moves that visit up instead of booking. null = no fold (gate off, a recurring booking, not a re-service, not a
 // free one without add-on lines, no plan visit in range); otherwise services/reservice-fold.js moveFoldTarget's { moved, answer | warning }.
 async function officeReserviceFold({ req, customerId, serviceKey, isRecurring, isCallback, scheduledDate, windowStart, free,
-  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes }) {
+  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact }) {
   if (require('../config/feature-gates').reserviceFoldLive?.() !== true) return null;
+  if (parsedOnSiteContact?.action === 'set') return null;
   const fold = require('../services/reservice-fold');
   const lane = fold.foldLaneForServiceKey(serviceKey);
   if (isRecurring || !isCallback || !free || !lane || !customerId) return null;
@@ -9712,6 +9718,7 @@ async function scheduleCreateHandler(req, res, next) {
 
     const customer = await db('customers').where({ id: customerId }).first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    const parsedOnSiteContact = require('../services/onsite-contact').parseOrThrowOnSiteContact(req.body.onSiteContact, { customerPhone: customer.phone });
 
     // Lawn 9x rounds: decided ONCE, before the prepay
     // preflight, the date plan and every insert, so the parent and all of its
@@ -10408,7 +10415,7 @@ async function scheduleCreateHandler(req, res, next) {
       // or found = undefined (the plan visit keeps its own).
       bookingProperty, technicianId: assignmentMode === 'unassigned' ? null : (resolvedTechId || undefined),
       notifyCustomer: sendConfirmationSms === undefined ? true : !!sendConfirmationSms,
-      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null,
+      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact,
     });
     if (reserviceFold?.moved) return res.status(200).json(reserviceFold.answer);
     if (reserviceFold?.warning) bookingWarnings.push(reserviceFold.warning);
@@ -10937,9 +10944,7 @@ async function scheduleCreateHandler(req, res, next) {
       multiServiceSplit = applySplitBookingPrimaryIfActive(insertData, multiServiceSplit, cols, pricing, {
         stampPricingRegimeMarker, discountStackingEnabled: discountStackingLive(),
       });
-      const adminCreateInsert = await completeScheduledServiceInsert(insertData, {
-        trx, cols, source: { sourceAction: 'admin_manual' },
-      });
+      const adminCreateInsert = await completeScheduledServiceInsert(insertData, { trx, cols, source: { sourceAction: 'admin_manual' } });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
       approvalRows.push(svc);
       if (separateProgram) {
@@ -10959,6 +10964,7 @@ async function scheduleCreateHandler(req, res, next) {
         stampPricingRegimeMarker, stampTermiteBaitPctExclusion,
         discountStackingEnabled: discountStackingLive(),
       });
+      await require('../services/onsite-contact').saveCreatedVisitOnSiteContacts(trx, { primaryVisitId: svc.id, splitVisits: splitAppointments, parsed: parsedOnSiteContact, updatedBy: req.technicianId });
       // The sold area (scope) of the linked estimate's area add-ons, rebuilt from the estimate on the server (never from the
       // posted lines) and written by the same writer the customer's accept uses: without it the job card withholds the rate.
       await require('../services/area-addon-visit-rows').writeStaffBookedAreaAddOnScopes(trx, {
@@ -15488,6 +15494,31 @@ async function sendMakeRecurringWelcome({ customerId, spawned, serviceId, recurr
   }
 }
 
+async function parseEditOnSiteContact(conn, serviceId, raw) {
+  if (raw === undefined) return { action: 'omit' };
+  const visit = await conn('scheduled_services as s')
+    .leftJoin('customers as c', 'c.id', 's.customer_id')
+    .where('s.id', serviceId)
+    .first('s.id', 'c.phone as customer_phone');
+  if (!visit) throw httpError(404, 'Service not found');
+  const parsed = require('../services/onsite-contact').parseOnSiteContactInput(raw, {
+    customerPhone: visit.customer_phone,
+  });
+  if (parsed.action === 'error') {
+    throw Object.assign(httpError(parsed.status, parsed.error), { code: parsed.code });
+  }
+  return parsed;
+}
+
+async function maybeBroadcastOnSiteContactOnly({ changed, alreadyBroadcast, jobId, actorId }) {
+  if (!changed || alreadyBroadcast) return;
+  try {
+    await emitDispatchJobUpdate({ jobId, actorId, qualityDates: new Set(), verifiedAdminsOnly: true });
+  } catch (e) {
+    logger.error(`[schedule/update-details] dispatch board broadcast failed: ${e.message}`);
+  }
+}
+
 router.put('/:id/update-details', requireAdmin, scheduleUpdateDetailsHandler);
 async function scheduleUpdateDetailsHandler(req, res, next) {
   try {
@@ -16185,6 +16216,9 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
     }
     const addonsReplaced = Array.isArray(replaceAddons);
     const detailsChanged = Object.keys(updates).length > 0;
+    const parsedEditOnSiteContact = await parseEditOnSiteContact(db, req.params.id, req.body.onSiteContact);
+    let onSiteContactChanged = false;
+    let dispatchBoardBroadcastDone = false;
     // Set by the series-scope propagation block below when a 'following'
     // save actually rewrote sibling visits — reported back so the modal can
     // say what moved.
@@ -18951,8 +18985,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // (the assignment's scope, the cadence rewrite, the hours it copies, the visits it adds). The office is
       // told about the plan's OTHER visits from the rows the save leaves: the day-off line, or the shift line,
       // of each one it added or left on another day, technician or block. The edited visit was told above.
-      editWarnings.push(...(await require('../services/scheduling/plan-office-lines').planOfficeLines(trx, req.params.id, planBefore))
-        .filter((line) => !editWarnings.includes(line)));
+      editWarnings.push(...(await require('../services/scheduling/plan-office-lines').planOfficeLines(trx, req.params.id, planBefore)).filter((line) => !editWarnings.includes(line)));
       // Staff route insertion:
       // an edit that moved this visit (another day, start or technician)
       // numbers its technician's day in the order the save check certified,
@@ -18963,6 +18996,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       if (useArrivalWindows && (scheduleMoveForNotice || assignmentNeedsChange) && !routeNumberTyped) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
+      onSiteContactChanged = (await require('../services/onsite-contact').saveOnSiteContactInTx(trx, { scheduledServiceId: req.params.id, parsed: parsedEditOnSiteContact, updatedBy: req.technicianId })).changed;
       // Every refusal in this handler has passed: only now do the Stripe cancels of the planned session
       // release run (they are external and cannot roll back with a rejected edit).
       if (applySessionRelease) await applySessionRelease();
@@ -19173,11 +19207,11 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
     // details, add-ons or addresses, and those dates need the refresh too
     // (codex #4295 r3 P2).
     if (assignmentChanged || detailsChanged || addonsReplaced || addressUpdatedIds.length || recurringUpdatedJobIds.length) {
+      dispatchBoardBroadcastDone = true;
       // One refresh for the whole edit: a cadence resize broadcasts every
       // updated child and booster, and refreshing per broadcast would run
       // that many near-duplicate route passes concurrently (codex #4295 r1 P2).
-      const qualityDates = new Set((editFollowUpReport.shifted || [])
-        .flatMap((row) => [row.previousDate, row.date]).filter(Boolean));
+      const qualityDates = new Set((editFollowUpReport.shifted || []).flatMap((row) => [row.previousDate, row.date]).filter(Boolean));
       try {
         qualityPreviousDates.set(req.params.id, callFollowUpShiftFrom);
         const broadcastJobIds = new Set((detailsChanged || addonsReplaced) ? [req.params.id] : []);
@@ -19189,21 +19223,12 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         // Set, so every broadcast must have added its dates before it runs —
         // an early rejection must not let a slower survivor add a date to an
         // already-flushed Set (codex #4295 r5 P2).
-        const settled = await Promise.allSettled([...broadcastJobIds].map((jobId) =>
-          emitDispatchJobUpdate({ jobId, actorId: req.technicianId, previousDate: qualityPreviousDates.get(jobId), qualityDates })
-        ));
-        for (const outcome of settled) {
-          if (outcome.status === 'rejected') logger.error(`[schedule/update-details] dispatch board broadcast failed: ${outcome.reason?.message || outcome.reason}`);
-        }
-      } catch (e) {
-        logger.error(`[schedule/update-details] dispatch board broadcast failed: ${e.message}`);
-      }
-      try {
-        await flushDispatchQualityDates(qualityDates);
-      } catch (e) {
-        logger.error(`[schedule/update-details] route quality refresh failed: ${e.message}`);
-      }
+        const settled = await Promise.allSettled([...broadcastJobIds].map((jobId) => emitDispatchJobUpdate({ jobId, actorId: req.technicianId, previousDate: qualityPreviousDates.get(jobId), qualityDates })));
+        for (const outcome of settled) if (outcome.status === 'rejected') logger.error(`[schedule/update-details] dispatch board broadcast failed: ${outcome.reason?.message || outcome.reason}`);
+      } catch (e) { logger.error(`[schedule/update-details] dispatch board broadcast failed: ${e.message}`); }
+      try { await flushDispatchQualityDates(qualityDates); } catch (e) { logger.error(`[schedule/update-details] route quality refresh failed: ${e.message}`); }
     }
+    await maybeBroadcastOnSiteContactOnly({ changed: onSiteContactChanged, alreadyBroadcast: dispatchBoardBroadcastDone, jobId: req.params.id, actorId: req.technicianId });
 
     if (detailsChanged || addonsReplaced || recurringCreated > 0) {
       const touched = await db('scheduled_services').where({ id: req.params.id }).first('customer_id');
