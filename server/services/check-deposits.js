@@ -23,7 +23,6 @@ const CHECK_PHOTO_PREFIX = 'check-photos/';
 const MAX_CHECK_PHOTO_BYTES = 10 * 1024 * 1024;
 const CHECK_PHOTO_URL_TTL_SECONDS = 60;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPEG_SIG = Buffer.from([0xff, 0xd8, 0xff]);
 
@@ -112,7 +111,7 @@ function validateCheckRecordInput({ invoiceIds, amountCents, receivedDate }) {
   const todayEt = etDateString();
   let recDate = todayEt;
   if (receivedDate != null && receivedDate !== '') {
-    if (typeof receivedDate !== 'string' || !ISO_DATE_RE.test(receivedDate) || !validDateOnly(receivedDate)) throw serviceError(400, 'receivedDate must be YYYY-MM-DD');
+    if (typeof receivedDate !== 'string' || !validDateOnly(receivedDate)) throw serviceError(400, 'receivedDate must be YYYY-MM-DD');
     recDate = receivedDate;
   }
   if (recDate > todayEt) throw serviceError(400, 'Check received date cannot be in the future');

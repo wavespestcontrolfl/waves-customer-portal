@@ -1,7 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const db = require('../models/db');
-const { requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const CheckDeposits = require('../services/check-deposits');
 
 const router = express.Router();
@@ -47,7 +47,7 @@ function handlePhotoUpload(req, res, next) {
   });
 }
 
-router.use(requireAdmin);
+router.use(adminAuthenticate, requireAdmin);
 
 router.get('/', async (req, res, next) => {
   try { res.json(await CheckDeposits.listCheckDeposits({ limit: req.query.limit })); } catch (err) { next(err); }
