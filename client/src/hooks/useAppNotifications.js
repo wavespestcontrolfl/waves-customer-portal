@@ -5,6 +5,7 @@ import { isNativeApp, nativePushConnectionState, requestNativePushPermission } f
 const STATUS_CACHE_TTL_MS = 15 * 1000;
 const inflightByKey = new Map();
 const cacheByKey = new Map();
+let activeSubscribers = 0;
 
 export function clearAppNotificationCache() {
   inflightByKey.clear();
@@ -63,6 +64,15 @@ export default function useAppNotifications(available, customerId) {
     setAttempt((n) => n + 1);
   }, []);
   const refresh = useCallback(() => scheduleRead(true), [scheduleRead]);
+
+  useEffect(() => {
+    if (!available) return undefined;
+    activeSubscribers += 1;
+    return () => {
+      activeSubscribers = Math.max(0, activeSubscribers - 1);
+      if (activeSubscribers === 0) clearAppNotificationCache();
+    };
+  }, [available]);
 
   useEffect(() => {
     if (!available) return undefined;

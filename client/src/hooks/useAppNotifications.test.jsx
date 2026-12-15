@@ -116,4 +116,19 @@ describe('useAppNotifications deduplication & TTL cache', () => {
     expect(second?.deviceState).toBe('granted');
     expect(second?.ready).toBe(true);
   });
+
+  it('clears cached status once the last subscriber unmounts so a later mount reads fresh state', async () => {
+    let first;
+    const view = render(<Consumer customerId="cust-1" onValue={(v) => { first = v; }} />);
+    await waitFor(() => expect(first?.ready).toBe(true));
+    expect(mocks.getCustomerPushStatus).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    mocks.getCustomerPushStatus.mockResolvedValueOnce({ available: true, enabled: true, fresh: false });
+    let next;
+    render(<Consumer customerId="cust-1" onValue={(v) => { next = v; }} />);
+    await waitFor(() => expect(mocks.getCustomerPushStatus).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(next?.status?.fresh).toBe(false));
+    expect(next?.ready).toBe(false);
+  });
 });
