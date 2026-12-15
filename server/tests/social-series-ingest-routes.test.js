@@ -99,7 +99,12 @@ beforeEach(() => {
   mockUploadVideo.mockReset();
   mockLinkedin.configured = true;
   mockLinkedin.getStatus.mockReset();
-  mockLinkedin.getStatus.mockResolvedValue({ connected: true, companyId: '123456', orgVerified: true });
+  mockLinkedin.getStatus.mockResolvedValue({
+    connected: true,
+    companyId: '123456',
+    orgVerified: true,
+    scope: 'w_organization_social r_organization_social',
+  });
   Object.assign(mockFlags, {
     automationEnabled: true,
     scheduledPosts: true,
@@ -438,26 +443,32 @@ describe('POST /posts storage', () => {
     mockLinkedin.configured = false;
     expect((await post(good({ platforms: ['linkedin'], gbpLocation: undefined }))).json).toEqual({ ok: false, reason: 'platform_disabled', detail: 'linkedin' });
     mockLinkedin.configured = true;
+    const liScope = 'w_organization_social r_organization_social';
     for (const badStatus of [
-      { connected: false, companyId: '123456', orgVerified: true },
-      { connected: true, companyId: null, orgVerified: true },
-      { connected: true, companyId: '123456', orgVerified: false },
+      { connected: false, companyId: '123456', orgVerified: true, scope: liScope },
+      { connected: true, companyId: null, orgVerified: true, scope: liScope },
+      { connected: true, companyId: '123456', orgVerified: false, scope: liScope },
+      // Connected grant missing publishing permission (read-only scope).
+      { connected: true, companyId: '123456', orgVerified: true, scope: 'r_organization_social' },
       // Expired access token with no refresh token, or with an expired refresh token.
-      { connected: true, companyId: '123456', orgVerified: true, tokenExpiresAt: '2026-11-01T00:00:00Z', hasRefreshToken: false },
+      { connected: true, companyId: '123456', orgVerified: true, scope: liScope, tokenExpiresAt: '2026-11-01T00:00:00Z', hasRefreshToken: false },
       {
         connected: true,
         companyId: '123456',
         orgVerified: true,
+        scope: liScope,
         tokenExpiresAt: '2026-11-01T00:00:00Z',
         hasRefreshToken: true,
         refreshTokenExpiresAt: '2026-11-02T11:00:00Z',
       },
-      // Valid at ingest time (NOW = 2026-11-02T12:00Z), but expires BEFORE scheduleDate (2026-11-03T14:00Z) with no refresh token.
-      { connected: true, companyId: '123456', orgVerified: true, tokenExpiresAt: '2026-11-03T00:00:00Z', hasRefreshToken: false },
+      // Valid at ingest time (NOW = 2026-11-02T12:00Z), but expires BEFORE scheduleDate (2026-11-03T14:00Z) or within the 20m scheduler tick buffer.
+      { connected: true, companyId: '123456', orgVerified: true, scope: liScope, tokenExpiresAt: '2026-11-03T00:00:00Z', hasRefreshToken: false },
+      { connected: true, companyId: '123456', orgVerified: true, scope: liScope, tokenExpiresAt: '2026-11-03T14:10:00Z', hasRefreshToken: false },
       {
         connected: true,
         companyId: '123456',
         orgVerified: true,
+        scope: liScope,
         tokenExpiresAt: '2026-11-03T00:00:00Z',
         hasRefreshToken: true,
         refreshTokenExpiresAt: '2026-11-03T10:00:00Z',
@@ -475,6 +486,7 @@ describe('POST /posts storage', () => {
       connected: true,
       companyId: '123456',
       orgVerified: true,
+      scope: liScope,
       tokenExpiresAt: '2026-11-01T00:00:00Z',
       hasRefreshToken: true,
       refreshTokenExpiresAt: '2026-12-01T00:00:00Z',
@@ -483,7 +495,7 @@ describe('POST /posts storage', () => {
     mockInserts.length = 0;
 
     // orgVerified: null (soft-verify skipped) does not block publishing.
-    mockLinkedin.getStatus.mockResolvedValueOnce({ connected: true, companyId: '123456', orgVerified: null });
+    mockLinkedin.getStatus.mockResolvedValueOnce({ connected: true, companyId: '123456', orgVerified: null, scope: liScope });
     expect((await post(good({ id: 'li-soft-verify', platforms: ['linkedin'], gbpLocation: undefined }))).status).toBe(201);
     mockInserts.length = 0;
 

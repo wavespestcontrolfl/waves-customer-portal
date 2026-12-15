@@ -135,8 +135,14 @@ router.post('/media', darkUnlessConfigured, ingestAuth, async (req, res) => {
 // Channel -> its own SOCIAL_FLAGS switch (social-media.js).
 const CHANNEL_FLAGS = { facebook: 'facebookEnabled', instagram: 'instagramEnabled', gbp: 'gbpEnabled', linkedin: 'linkedinEnabled' };
 
+// Content scheduler runs every 15 min (+ 5 min LinkedIn refresh skew): require
+// token validity through the next eligible publish tick.
+const LINKEDIN_PUBLISH_TICK_BUFFER_MS = 20 * 60 * 1000;
+const LINKEDIN_PUBLISH_SCOPE = 'w_organization_social';
+
 function hasUsableLinkedinToken(status, checkAtMs = Date.now()) {
   if (!status || !status.connected) return false;
+  if (!String(status.scope || '').split(/[\s,]+/).includes(LINKEDIN_PUBLISH_SCOPE)) return false;
   const accessExp = status.tokenExpiresAt ? Date.parse(status.tokenExpiresAt) : NaN;
   if (!Number.isFinite(accessExp) || accessExp > checkAtMs) return true;
   if (!status.hasRefreshToken) return false;
@@ -145,16 +151,17 @@ function hasUsableLinkedinToken(status, checkAtMs = Date.now()) {
 }
 
 // Mirrors publishToAll's LinkedIn readiness check (services/social-media.js)
-// and rejects known expired, unrefreshable OAuth tokens (at now or scheduled_for)
-// so /posts fails closed instead of storing a row the scheduler would fail to publish.
+// and rejects grants without w_organization_social or expired, unrefreshable
+// OAuth tokens (at max(now, scheduled_for) + 20m tick buffer) so /posts fails
+// closed instead of storing a row the scheduler would fail to publish.
 async function linkedinPublishReady(scheduledFor) {
   try {
     const linkedinSvc = require('../services/linkedin');
     if (!linkedinSvc.configured) return false;
     const status = await linkedinSvc.getStatus();
     const scheduledMs = scheduledFor ? Date.parse(scheduledFor) : NaN;
-    const checkAtMs = Number.isFinite(scheduledMs) ? Math.max(Date.now(), scheduledMs) : Date.now();
-    return !!(hasUsableLinkedinToken(status, checkAtMs) && status.companyId && status.orgVerified !== false);
+    const targetMs = Number.isFinite(scheduledMs) ? Math.max(Date.now(), scheduledMs) : Date.now();
+    return !!(hasUsableLinkedinToken(status, targetMs + LINKEDIN_PUBLISH_TICK_BUFFER_MS) && status.companyId && status.orgVerified !== false);
   } catch {
     return false;
   }
