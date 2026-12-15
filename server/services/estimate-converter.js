@@ -4254,6 +4254,7 @@ const {
   pestCadenceCatalogKeys: PEST_CADENCE_CATALOG_KEYS,
   lawnCadenceCatalogKeys: LAWN_CADENCE_CATALOG_KEYS,
   treeShrubCadenceCatalogKeys: TREE_SHRUB_CADENCE_CATALOG_KEYS,
+  retiredCombinedCatalogKeys: RETIRED_COMBINED_CATALOG_KEYS,
   comboRouteFamiliesFromCatalogKey,
   seedingFamilyKey,
   scheduledDateOnly,
@@ -7507,17 +7508,15 @@ const EstimateConverter = {
         if (reservedStart && reservedRows.length === 1
           && comboRewritePairs.length === (reservedRewrite ? 1 : 0)
           && Number(reservedStart.estimated_price) > 0 && promotedUnits.length) {
+          const { reservedKeyForSeed: splitKey, reservedIdentityFamily: splitFamily } = resolveReservedRowIdentity({
+            reservedStart, reservedServiceKeyById, separateReservedPrograms,
+          });
           const reservedLinesForSplit = reservedRewrite
             ? (reservedRewrite.combo.combinedFrom || [])
-            : [recurringServiceForScheduledRow(
-              recurringServicesForConversion,
+            : [guardCrossProgramSeedBinding(
+              recurringServiceForScheduledRow(recurringServicesForConversion, reservedStart, splitFamily),
               reservedStart,
-              separateReservedPrograms
-                ? seedFamilyForReservedIdentity(
-                  reservedServiceKeyById.get(reservedStart.service_id)
-                    || String(reservedStart.service_key_snapshot || '') || null,
-                )
-                : null,
+              splitKey,
             )].filter(Boolean);
           // The units that will insert below — the same verdict the loop
           // takes, so a promotion the reserved row already covers never

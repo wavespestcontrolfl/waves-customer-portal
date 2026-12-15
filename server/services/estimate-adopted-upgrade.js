@@ -30,24 +30,10 @@ const CANONICAL_GUARD_LABEL_BY_FAMILY = {
 };
 
 const STANDARD_ONETIME_LABELS_BY_FAMILY = {
-  pest_control: new Set([
-    'one-time pest control service', 'one-time pest control',
-    'one-time pest treatment', 'one-time pest treatment service',
-    'one-time general pest control', 'one-time general pest control service',
-  ]),
-  lawn_care: new Set([
-    'one-time lawn care service', 'one-time lawn care',
-    'one-time lawn treatment', 'one-time lawn treatment service',
-  ]),
-  mosquito: new Set([
-    'one-time mosquito control service', 'one-time mosquito control',
-    'one-time mosquito treatment', 'one-time mosquito treatment service',
-  ]),
-  rodent_bait: new Set([
-    'rodent pest control', 'rodent pest control service',
-    'one-time rodent pest control', 'one-time rodent pest control service',
-    'one-time rodent control', 'one-time rodent control service',
-  ]),
+  pest_control: new Set(['one-time pest control service', 'one-time pest control', 'one-time pest treatment', 'one-time pest treatment service', 'one-time general pest control', 'one-time general pest control service']),
+  lawn_care: new Set(['one-time lawn care service', 'one-time lawn care', 'one-time lawn treatment', 'one-time lawn treatment service']),
+  mosquito: new Set(['one-time mosquito control service', 'one-time mosquito control', 'one-time mosquito treatment', 'one-time mosquito treatment service']),
+  rodent_bait: new Set(['rodent pest control', 'rodent pest control service', 'one-time rodent pest control', 'one-time rodent pest control service', 'one-time rodent control', 'one-time rodent control service']),
 };
 
 const normalizeStandardServiceLabel = (label) => String(label || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -186,14 +172,20 @@ function shouldRenameRelinkedRow(deps, catalogRow, reservedStart, { priorCatalog
     && shouldRenameStandardOneTimeVisit(deps, reservedStart, { priorCatalogKey, targetFamily });
 }
 
+const isRetiredCombinedKey = (deps, key) => !!(key && deps.retiredCombinedCatalogKeys?.has(key));
+
+function shouldSkipReservedRelink(deps, { reservedCatalogKey, reservedKeyForSeed, reservedStart, reservedFam }) {
+  return !reservedCatalogKey
+    || isRetiredCombinedKey(deps, reservedKeyForSeed)
+    || isCrossProgramOneTimeRelinkMismatch(reservedStart, { priorCatalogKey: reservedKeyForSeed, targetFamily: reservedFam });
+}
+
 async function relinkReservedParentCatalog(deps, trx, {
   reservedStart, seedSvc, reservedSeedingPattern, reservedKeyForSeed, capacitySnapshot,
 }) {
   const reservedFam = deps.seedingFamilyKey(seedSvc || {}, reservedStart);
   const reservedCatalogKey = resolveReservedCatalogKeyForFamily(deps, reservedFam, reservedSeedingPattern, seedSvc, reservedStart);
-  if (!reservedCatalogKey || isCrossProgramOneTimeRelinkMismatch(reservedStart, { priorCatalogKey: reservedKeyForSeed, targetFamily: reservedFam })) {
-    return;
-  }
+  if (shouldSkipReservedRelink(deps, { reservedCatalogKey, reservedKeyForSeed, reservedStart, reservedFam })) return;
   const protectV2Parent = reservedStart.reservation_policy_version === 2 && capacitySnapshot?.version !== 1;
   try {
     const catalogQuery = trx('services').where({ service_key: reservedCatalogKey });
@@ -250,7 +242,8 @@ function resolveReservedRowLockTarget(deps, { row, keyById, recurringServices, i
   const guardLabel = canonicalGuardServiceTypeForReservedRow(deps, { seedSvc: null, reservedRow: row, resolvedFamily: resolvedFam });
   const matchedSvc = resolvedFam ? recurringServices.find((svc) => deps.seedingFamilyKey(svc, {}) === resolvedFam) : null;
   const pattern = matchedSvc ? deps.converterFollowUpSeedingPattern(matchedSvc, row, inferredFrequencyKey, acceptedPlanFrequency) : null;
-  const targetCatalogKey = (resolvedFam && pattern) ? resolveReservedCatalogKeyForFamily(deps, resolvedFam, pattern, matchedSvc, row) : null;
+  const keepRetired = isRetiredCombinedKey(deps, rowKey);
+  const targetCatalogKey = (!keepRetired && resolvedFam && pattern) ? resolveReservedCatalogKeyForFamily(deps, resolvedFam, pattern, matchedSvc, row) : null;
   return { serviceType: guardLabel || row.service_type, catalogServiceKey: targetCatalogKey, knownServiceId: targetCatalogKey ? null : (row.service_id || null) };
 }
 
@@ -275,12 +268,9 @@ function assertInSeasonReservedDate(deps, row, pattern) {
   if (pattern !== RecurringAppointmentSeeder.SEASONAL_FEB_OCT) return;
   const month = Number(String(deps.scheduledDateOnly(row?.scheduled_date) || '').slice(5, 7));
   if (month < 2 || month > 10) {
-    const err = new Error('This seasonal program runs February through October — pick an in-season visit date to finish accepting.');
-    err.code = 'SEASONAL_RESERVATION_OFF_SEASON';
-    err.isOperational = true;
-    err.status = 409;
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error('This seasonal program runs February through October — pick an in-season visit date to finish accepting.'), {
+      code: 'SEASONAL_RESERVATION_OFF_SEASON', isOperational: true, status: 409, statusCode: 409,
+    });
   }
 }
 
