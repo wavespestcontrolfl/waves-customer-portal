@@ -541,7 +541,7 @@ async function quoteAnswered(conn, { meta, customerId, bellAt }) {
 async function loadLeadHandoffs(rows, data, conn) {
   for (const row of rows) {
     const cls = classify(row);
-    if (cls?.key !== 'lead_contacted') continue;
+    if (cls?.key !== 'lead_contacted' && cls?.key !== 'quote_wizard_new_lead') continue;
     const lead = data.leads.get(refsFromRow(row).leadId);
     const customerId = lead?.customer_id ? uuidOrNull(String(lead.customer_id)) : null;
     const bellAt = bellEventAt(row);
@@ -674,7 +674,7 @@ function whereEstimateForUniqueCustomer(query, customerId, phoneKey) {
 
 async function loadLeadPhoneQuotes(rows, data, conn) {
   const bellTimes = rows
-    .filter((row) => classify(row)?.key === 'new_lead' && row.created_at)
+    .filter((row) => ['new_lead', 'quote_wizard_new_lead'].includes(classify(row)?.key) && row.created_at)
     .map((row) => new Date(row.created_at))
     .filter((d) => !Number.isNaN(d.getTime()));
   if (!bellTimes.length) return;
@@ -1088,6 +1088,31 @@ function newLeadMovedOn(s) {
   // reopened since is not 'handled', so it reads relevant again.
   if (lead.status === 'handled') return 'Request was handled';
   if (after(s.estimate?.sent_at) || after(s.leadQuotedAt) || after(s.leadPhoneQuotedAt)) return 'Estimate was sent';
+  if (after(s.leadBookedAt)) return 'A visit was booked';
+  return null;
+}
+
+// A brand-new calculator lead bell (public-quote.js direct notifyAdmin('new_lead')
+// with createdLead: true and no duplicateOfLeadId): unlike trigger-based new_lead
+// bells, publishWebsiteQuote stamps sent_at 200ms after the bell without any human
+// handoff or customer acceptance, so bare sent_at never closes it — only a real
+// quote handoff / customer acceptance (handedOffWithin), a live booking, a person's
+// contact (leadContacted), handled status, or deletion closes it.
+function isQuoteWizardNewLeadBell(meta, row) {
+  return row.category === 'new_lead'
+    && !meta.triggerKey
+    && meta.createdLead === true
+    && !meta.duplicateOfLeadId
+    && !!refsFromRow(row).leadId;
+}
+
+function quoteWizardNewLeadMovedOn(s) {
+  const lead = s.lead;
+  if (!lead || !s.bellAt) return null;
+  const after = (at) => !!at && new Date(at).getTime() > s.bellAt.getTime();
+  if (after(lead.deleted_at)) return 'Lead was deleted';
+  if (lead.status === 'handled') return 'Request was handled';
+  if (s.quoteHandedOff || after(s.leadPhoneQuotedAt)) return 'Estimate was sent';
   if (after(s.leadBookedAt)) return 'A visit was booked';
   return null;
 }
@@ -1548,6 +1573,18 @@ const CLASSES = [
     key: 'new_lead', categories: ['new_lead'], match: (meta, row) => meta.triggerKey === 'new_lead' && !!refsFromRow(row).leadId, rule: newLeadMovedOn,
     // Also "Lead was contacted" (a person's text or call back after the bell).
     contact: 'lead', contactRule: leadContacted,
+  },
+  { // public-quote.js quote_wizard — one intake bell per newly created calculator
+    // lead (createdLead: true, never a repeat duplicate or email follow-up draft).
+    // Closes on real quote handoff / customer acceptance, live booking, or human contact.
+    key: 'quote_wizard_new_lead', categories: ['new_lead'],
+    match: isQuoteWizardNewLeadBell,
+    rule: quoteWizardNewLeadMovedOn,
+    contact: 'lead', contactRule: leadContacted,
+    narrow: (cq) => cq
+      .whereRaw("metadata->>'triggerKey' IS NULL")
+      .whereRaw("metadata->>'createdLead' = 'true'")
+      .whereRaw("metadata->>'duplicateOfLeadId' IS NULL"),
   },
   { // visit-promises.js alertUnsavedVisitPromiseMarks — one bell per visit,
     // raised again (same key) only while a mark is still unsaved.
@@ -2102,7 +2139,7 @@ async function scopedNewLeadCandidateQuery(leadId) {
     .where({ recipient_type: 'admin', category: 'new_lead' })
     .whereNull('done_at')
     .whereRaw("metadata->'retired' IS NULL")
-    .whereRaw("metadata->>'triggerKey' = 'new_lead'")
+    .whereRaw("(metadata->>'triggerKey' = 'new_lead' OR (metadata->>'triggerKey' IS NULL AND metadata->>'createdLead' = 'true' AND metadata->>'duplicateOfLeadId' IS NULL))")
     .where((q) => {
       q.whereRaw("metadata->'payload'->>'leadId' = ?", [id])
         .orWhereRaw("metadata->>'leadId' = ?", [id])
@@ -2127,7 +2164,7 @@ async function reconcileLeadAlertsNow({ leadId, now = new Date() } = {}) {
   for (const row of rows) {
     try {
       const cls = classify(row);
-      if (cls?.key === 'new_lead') {
+      if (cls?.key === 'new_lead' || cls?.key === 'quote_wizard_new_lead') {
         await sweepRow(row, cls, subjectFor(row, data, todayET), { now, todayET, byClass });
       }
     } catch (err) {

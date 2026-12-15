@@ -38,6 +38,12 @@ const STAFF_ACTION_WINDOW_HOURS = 24;
 //     call (services/booking/new-caller-visit.js); the customer is linked to
 //     it later, so only a visit already linked to this customer counts.
 const STAFF_VISIT_SOURCE_ACTIONS = Object.freeze(['admin_manual', 'admin_ib', 'admin_new_caller']);
+// Self-booked free Waves Assessments via the lead consultation link
+// (routes/inspection-public.js) also resolve a prior lead-intake text thread
+// within 24 hours: the prospect booked the assessment the intake flow asked for.
+// Other self-booked sources stay excluded so existing-customer text questions
+// are never hidden by an unrelated portal booking.
+const SELF_BOOKED_ASSESSMENT_SOURCES = Object.freeze(['inspection_link']);
 
 // invoices.payment_recorded_by values written by a SYSTEM recorder, not a
 // person. The Zelle notice reconciler (services/zelle-notice-reconciler.js
@@ -65,7 +71,9 @@ const literal = (list) => list.map((value) => `'${String(value).replace(/'/g, "'
 function visitFilter(query) {
   return query
     .whereNull('ss.recurring_parent_id')
-    .whereIn('ss.source_action', STAFF_VISIT_SOURCE_ACTIONS)
+    .where((w) => w
+      .whereIn('ss.source_action', STAFF_VISIT_SOURCE_ACTIONS)
+      .orWhereIn('ss.source', SELF_BOOKED_ASSESSMENT_SOURCES))
     .where((w) => w.whereNull('ss.status').orWhereNotIn('ss.status', VISIT_NEVER_RAN_STATUSES));
 }
 
@@ -86,7 +94,7 @@ function staffActionExistsSql(customerSql, afterSql) {
       WHERE staff_visit.customer_id = ${customerSql}
         AND ${within('staff_visit.created_at')}
         AND staff_visit.recurring_parent_id IS NULL
-        AND staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)})
+        AND (staff_visit.source_action IN (${literal(STAFF_VISIT_SOURCE_ACTIONS)}) OR staff_visit.source IN (${literal(SELF_BOOKED_ASSESSMENT_SOURCES)}))
         AND (staff_visit.status IS NULL OR staff_visit.status NOT IN (${literal(VISIT_NEVER_RAN_STATUSES)}))
     ) OR EXISTS (
       SELECT 1 FROM invoices staff_payment
@@ -100,6 +108,7 @@ function staffActionExistsSql(customerSql, afterSql) {
 module.exports = {
   STAFF_ACTION_WINDOW_HOURS,
   STAFF_VISIT_SOURCE_ACTIONS,
+  SELF_BOOKED_ASSESSMENT_SOURCES,
   SYSTEM_PAYMENT_RECORDERS,
   KIND_VISIT,
   KIND_PAYMENT,

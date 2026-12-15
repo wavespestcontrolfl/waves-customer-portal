@@ -555,11 +555,79 @@ async function updateAutoSendMetadata(database, estimate, patch, status = estima
   return updated;
 }
 
+function formatAddressParts(line1, line2, city, state, zip) {
+  const street = [line1, line2].map((v) => String(v || '').trim()).filter(Boolean).join(' ');
+  const stateZip = [state, zip].map((v) => String(v || '').trim()).filter(Boolean).join(' ');
+  return [street, String(city || '').trim(), stateZip].filter(Boolean).join(', ');
+}
+
+function visitDisplayAddress(visit) {
+  if (!visit) return '';
+  const serviceAddr = formatAddressParts(
+    visit.service_address_line1,
+    visit.service_address_line2,
+    visit.service_address_city,
+    visit.service_address_state,
+    visit.service_address_zip,
+  );
+  if (serviceAddr) return serviceAddr;
+  const propAddr = formatAddressParts(
+    visit.cp_address_line1,
+    visit.cp_address_line2,
+    visit.cp_city,
+    visit.cp_state,
+    visit.cp_zip,
+  );
+  if (propAddr) return propAddr;
+  return String(visit.address || '').trim();
+}
+
+async function attachVisitPropertyAddresses(database, visits) {
+  const list = Array.isArray(visits) ? visits : [];
+  const propIds = [...new Set(
+    list.filter((v) => v?.property_id && !visitDisplayAddress(v)).map((v) => String(v.property_id)),
+  )];
+  if (!propIds.length) return list;
+  const propQuery = typeof database === 'function' ? database('customer_properties') : null;
+  if (!propQuery || typeof propQuery.whereIn !== 'function' || typeof propQuery.select !== 'function') return list;
+  const propRows = await propQuery
+    .whereIn('id', propIds)
+    .select('id', 'address_line1', 'address_line2', 'city', 'state', 'zip');
+  const byId = new Map((Array.isArray(propRows) ? propRows : []).map((p) => [String(p.id), p]));
+  if (!byId.size) return list;
+  return list.map((v) => {
+    const prop = v?.property_id && !visitDisplayAddress(v) ? byId.get(String(v.property_id)) : null;
+    if (!prop) return v;
+    return {
+      ...v,
+      cp_address_line1: prop.address_line1,
+      cp_address_line2: prop.address_line2,
+      cp_city: prop.city,
+      cp_state: prop.state,
+      cp_zip: prop.zip,
+    };
+  });
+}
+
+function bookingMatchesSameAddress(visit, estimate, estAddr) {
+  const visitAddr = visitDisplayAddress(visit);
+  if (!estAddr || !visitAddr) return false;
+  const { sameProperty } = require('./estimate-draft-retire');
+  return sameProperty({
+    draft_property_id: estimate.property_id || null,
+    draft_address: estAddr,
+    sent_property_id: visit?.property_id || null,
+    sent_address: visitAddr,
+  });
+}
+
 function bookingMatchesDraft(visit, estimate) {
   const srcEstId = visit?.source_estimate_id ?? visit?.estimate_id;
   if (srcEstId && String(srcEstId) === String(estimate.id)) return true;
   if (estimate.property_id && visit?.property_id) return String(visit.property_id) === String(estimate.property_id);
-  return !estimate.property_id && !String(estimate.address || '').trim();
+  const estAddr = String(estimate.address || '').trim();
+  if (estAddr) return bookingMatchesSameAddress(visit, estimate, estAddr);
+  return !estimate.property_id;
 }
 
 // Guard against auto-sending a stale ghost draft when the customer already booked a live visit
@@ -569,9 +637,13 @@ async function findAutoSendCustomerConflict(database, estimate) {
   const createdAt = new Date(estimate.created_at);
   if (Number.isNaN(createdAt.getTime())) return null;
   const { whereLiveBooking } = require('./admin-alert-relevance');
-  const laterVisits = await whereLiveBooking(database('scheduled_services').where({ customer_id: estimate.customer_id }).where('created_at', '>', createdAt))
-    .select('id', 'property_id', 'source_estimate_id', 'created_at');
-  if ((laterVisits || []).some((v) => bookingMatchesDraft(v, estimate))) return 'customer_already_booked';
+  const rawLaterVisits = await whereLiveBooking(database('scheduled_services').where({ customer_id: estimate.customer_id }).where('created_at', '>', createdAt))
+    .select(
+      'id', 'property_id', 'source_estimate_id', 'created_at',
+      'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_state', 'service_address_zip',
+    );
+  const laterVisits = await attachVisitPropertyAddresses(database, rawLaterVisits);
+  if (laterVisits.some((v) => bookingMatchesDraft(v, estimate))) return 'customer_already_booked';
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
   const { sameProperty } = require('./estimate-draft-retire');
   const laterSent = await whereEstimateCustomerOwnership(
@@ -787,6 +859,8 @@ module.exports = {
   DEFAULT_DELAY_MINUTES,
   DEFAULT_STALE_CLAIM_MINUTES,
   bookingMatchesDraft,
+  visitDisplayAddress,
+  attachVisitPropertyAddresses,
   claimLeadEstimateAutoSend,
   isStaleAutoSendClaim,
   staleAutoSendRecoveryDecision,
