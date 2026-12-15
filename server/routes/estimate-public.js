@@ -20322,6 +20322,24 @@ const measurementReviewLimiter = rateLimit({
   message: { error: 'Too many requests. Please call our office and we’ll get you sorted.' },
 });
 
+async function resolveMeasurementReviewBasis(row, scope) {
+  if (!row) return null;
+  const bundle = getEstimatePricingCache(row) || await buildPricingBundle(row).catch(() => null);
+  const services = bundle && Array.isArray(bundle.services) ? bundle.services : null;
+  if (!services) return null;
+  const isTreeShrub = scope === 'tree_shrub';
+  const sectionKeys = isTreeShrub ? ['tree_shrub'] : ['lawn_care', 'commercial_lawn'];
+  const match = services.find((s) => s && sectionKeys.includes(s.key) && s.intelligence && s.intelligence.measuredBasis);
+  const basis = match ? match.intelligence.measuredBasis : null;
+  if (!basis) return null;
+  if (isTreeShrub) {
+    const rawBed = Number(basis.bedAreaSqFt);
+    const rawPalms = Number(basis.palmCount);
+    return { scope: 'tree_shrub', bedAreaSqFt: Number.isFinite(rawBed) && rawBed > 0 ? Math.round(rawBed) : null, palmCount: Number.isInteger(rawPalms) && rawPalms > 0 ? rawPalms : null, source: basis.source };
+  }
+  return { scope: 'lawn', sqft: Number(String(basis.value).replace(/[^0-9]/g, '')) || null, source: basis.source };
+}
+
 // POST /api/estimates/:token/measurement-review — "Does the lawn size look
 // off?" (owner GO 2026-08-12). Parks a lawn_area_review service_requests row
 // + admin notification; NEVER touches the estimate or messages the customer.
@@ -20339,47 +20357,21 @@ router.post('/:token/measurement-review', measurementReviewLimiter, async (req, 
     const estimateRow = await db('estimates').where({ token: req.params.token }).first();
     // Durable call-side block: same fail-closed check every bearer-token
     // surface applies (codex P0, PR #3304 GH r9b).
-    if (estimateRow && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimateRow), { estimateStatus: estimateRow?.status })) {
+    if (estimateRow && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimateRow), { estimateStatus: estimateRow.status })) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
     const { createEstimateMeasurementReview } = require('../services/estimate-measurement-review');
-    // basisFor derives the priced lawn basis from WHATEVER row the service
-    // hands it — the service calls it pre-lock (fast 404 for pest-only
-    // estimates) and again on the LOCKED row, so a concurrent revision can't
-    // leave stale metadata on the request (local audit P1s). Never trusts
-    // the request body (a token holder could forge what "the estimate
-    // showed").
-    const basisFor = async (row) => {
-      if (!row) return null;
-      // What the customer SAW is authoritative (codex #3376): the pricing
-      // bundle's own stamped sections. Cache hit reuses the displayed
-      // bundle; cache miss (>10 min, other process) REBUILDS it — the same
-      // pure-JS engine replay the view itself would run — instead of
-      // reverting to stored data the page may never have shown.
-      let bundle = getEstimatePricingCache(row);
-      if (!bundle) {
-        bundle = await buildPricingBundle(row).catch(() => null);
-      }
-      const stamped = (bundle?.services || []).find(
-        (s) => s && s.key !== 'bundle' && s.intelligence?.measuredBasis
-      )?.intelligence.measuredBasis;
-      const basis = stamped
-        || (() => {
-          const estResult = resolvePricingEstResult(parseEstimateDataSafe(row));
-          return measuredBasisForSection('lawn_care', estResult)
-            || measuredBasisForSection('commercial_lawn', estResult);
-        })();
-      if (!basis) return null;
-      return {
-        sqft: Number(String(basis.value).replace(/[^0-9]/g, '')) || null,
-        source: basis.source,
-      };
-    };
+    const body = req.body || {};
     const result = await createEstimateMeasurementReview({
       estimateToken: req.params.token,
-      reasons: req.body?.reasons,
-      note: req.body?.note,
-      basisFor,
+      scope: body.scope,
+      reasons: body.reasons,
+      note: body.note,
+      reportedPalmCount: body.reportedPalmCount,
+      // Derives the priced basis pre-lock and again on the LOCKED row so a
+      // concurrent revision can't leave stale metadata (local audit P1s).
+      // Never trusts request-body basis figures.
+      basisFor: (row, scope) => resolveMeasurementReviewBasis(row, scope),
       // The route's pre-check above is the fast path; inside the service's
       // transaction this callback re-verifies the call linkage on the LOCKED
       // row using the accept path's exact sequence (codex #3376 final-head
@@ -28321,9 +28313,41 @@ function turfCapFlagged(estResult = {}) {
   return flags.includes('TURF_CAPPED_TO_PARCEL');
 }
 
-// The lawn sections this line attaches to. commercial_lawn auto-prices from
-// measured turf the same way (codex #3376 r1) — same explanation, same line.
-const MEASURED_BASIS_SECTION_KEYS = new Set(['lawn_care', 'commercial_lawn']);
+// Sections carrying an inline measured-basis line + "Does this look off?"
+// office-review relief valve (owner 2026-08-12 lawn, 2026-12-15 Tree & Shrub).
+const MEASURED_BASIS_SECTION_KEYS = new Set(['lawn_care', 'commercial_lawn', 'tree_shrub']);
+const TREE_SHRUB_DISPLAY_SOURCE = 'Our estimate for your property';
+
+function roundDisplayBedSqFt(rawSqFt) {
+  const rounded = Math.round(rawSqFt);
+  return rounded < 50 ? rounded : Math.round(rounded / 50) * 50;
+}
+
+function findTreeShrubLineItem(estResult) {
+  const services = Array.isArray(estResult.recurring?.services) ? estResult.recurring.services : [];
+  const mapped = services.find((l) => l && l.service === 'tree_shrub' && (l.palmCountSource !== undefined || l.palmReserveActive !== undefined || l.pricingKnobs !== undefined));
+  if (mapped) return mapped;
+  const lines = Array.isArray(estResult.lineItems) ? estResult.lineItems : [];
+  return lines.find((l) => l && l.service === 'tree_shrub') || services.find((l) => l && l.service === 'tree_shrub') || null;
+}
+
+function palmsOnlyTreeShrubBasis(palmCount) {
+  return { scope: 'tree_shrub', label: 'Palms', value: `${palmCount} ${palmCount === 1 ? 'palm' : 'palms'}`, source: TREE_SHRUB_DISPLAY_SOURCE, bedAreaSqFt: null, palmCount };
+}
+
+// Pure Tree & Shrub basis from resolved estResult (zero DB/API/AI calls).
+function treeShrubMeasuredBasis(estResult = {}) {
+  const tsMeta = estResult.results?.tsMeta || estResult.tsMeta;
+  const tsLine = findTreeShrubLineItem(estResult);
+  if (tsLine && tsLine.quoteRequired === true) return null;
+  const rawBed = tsMeta ? firstPositiveNumber(tsMeta.eb, tsMeta.bedArea) : firstPositiveNumber(tsLine?.bedArea);
+  const bedAreaSqFt = rawBed != null ? Math.round(rawBed) : null;
+  const palmCount = pricedTreeShrubPalmCount(tsMeta || tsLine);
+  if (bedAreaSqFt != null) {
+    return { scope: 'tree_shrub', label: 'Plant beds', value: `about ${roundDisplayBedSqFt(bedAreaSqFt).toLocaleString()} sq ft`, source: TREE_SHRUB_DISPLAY_SOURCE, bedAreaSqFt, palmCount };
+  }
+  return palmCount == null ? null : palmsOnlyTreeShrubBasis(palmCount);
+}
 
 // IMPORTANT: takes the RESOLVED estResult — the very object the caller built
 // the price ladder from — never raw estData. ui-verify 2026-08-12 caught the
@@ -28331,43 +28355,45 @@ const MEASURED_BASIS_SECTION_KEYS = new Set(['lawn_care', 'commercial_lawn']);
 // basis had been read from stored estData while a view-time reprice rebuilt
 // pricing from a recomputed result. Binding both reads to one object makes
 // that disagreement impossible by construction.
+function lawnBasisInputs(sectionKey, estResult) {
+  const lines = Array.isArray(estResult.lineItems) ? estResult.lineItems : [];
+  const line = lines.find((l) => l && (l.service === sectionKey || (sectionKey === 'lawn_care' && l.service === 'commercial_lawn'))) || null;
+  const skipMeta = sectionKey === 'commercial_lawn' && lines.some((l) => l && l.service === 'lawn_care');
+  const meta = skipMeta ? null : (estResult.results?.lawnMeta || estResult.lawnMeta || null);
+  return { meta, line };
+}
+
 function measuredBasisForSection(sectionKey, estResult = {}) {
   if (!MEASURED_BASIS_SECTION_KEYS.has(sectionKey)) return null;
-  // v1 saves carry the selected-lawn provenance at results.lawnMeta (some
-  // legacy rows flatten it to lawnMeta).
-  const meta = estResult?.results?.lawnMeta || estResult?.lawnMeta || null;
-  let sqft = Number(meta?.lsf);
-  let basis = String(meta?.turfBasis || '').trim();
-  if (!(Number.isFinite(sqft) && sqft > 0)) {
-    // Engine-backed shape ({engineInputs, engineResult}): the priced area
-    // lives on the lawn line item (codex #3376 r1). Residential lines carry
-    // lawnSqFt; priceCommercialLawn stores turfSf (codex r2) — read both.
-    // Wizard drafts persisted before the mirror carried these fields fall
-    // through to null.
-    const line = (Array.isArray(estResult?.lineItems) ? estResult.lineItems : [])
-      .find((l) => l && (l.service === 'lawn_care' || l.service === 'commercial_lawn'));
-    sqft = Number(line?.lawnSqFt ?? line?.turfSf);
-    basis = String(line?.turfBasis || '').trim();
-  }
-  if (!(Number.isFinite(sqft) && sqft > 0)) return null;
+  if (sectionKey === 'tree_shrub') return treeShrubMeasuredBasis(estResult);
+  const { meta, line } = lawnBasisInputs(sectionKey, estResult);
+  const sqft = firstPositiveNumber(meta?.lsf, line?.lawnSqFt, line?.turfSf);
+  if (sqft == null) return null;
+  const basis = String((meta?.lsf > 0 ? meta.turfBasis : line?.turfBasis) || '').trim();
   const source = basis === 'estimatedTurfSf' && turfCapFlagged(estResult)
     ? TURF_ESTIMATED_DISPLAY_SOURCE
     : (TURF_BASIS_DISPLAY_SOURCE[basis] || TURF_ESTIMATED_DISPLAY_SOURCE);
-  return {
-    label: 'Treatable lawn',
-    value: `${Math.round(sqft).toLocaleString()} sq ft`,
-    source,
-  };
+  return { label: 'Treatable lawn', value: `${Math.round(sqft).toLocaleString()} sq ft`, source };
+}
+
+function buildMeasuredBasisAnchor(anchorEngineResult) {
+  const commLawn = measuredBasisForSection('commercial_lawn', anchorEngineResult);
+  return { lawn_care: measuredBasisForSection('lawn_care', anchorEngineResult) || null, tree_shrub: measuredBasisForSection('tree_shrub', anchorEngineResult) || null, ...(commLawn ? { commercial_lawn: commLawn } : {}) };
 }
 
 // Mutates in place, mirroring attachTermiteBondSelector. Never touches the
 // synthetic 'bundle' section: it carries a combined total, so one member
 // service's area hung off it would read as the basis for the whole plan.
-// Takes the resolved estResult (see measuredBasisForSection).
-function attachMeasuredBasis(services = [], estResult = {}) {
+// Takes the resolved estResult and optional anchor map from finalizePricingBundle.
+function attachMeasuredBasis(services = [], estResult = {}, measuredBasisAnchor = null) {
   for (const section of (Array.isArray(services) ? services : [])) {
     if (!section || !section.intelligence || section.key === 'bundle') continue;
-    const basis = measuredBasisForSection(section.key, estResult);
+    if (section.key === 'tree_shrub' && treeShrubSectionQuoteBlocked(section, { measuredBasisAnchor })) continue;
+    const hasAnchor = !!measuredBasisAnchor
+      && Object.prototype.hasOwnProperty.call(measuredBasisAnchor, section.key);
+    const basis = hasAnchor
+      ? measuredBasisAnchor[section.key]
+      : measuredBasisForSection(section.key, estResult);
     if (basis) section.intelligence.measuredBasis = basis;
   }
 }
@@ -29409,19 +29435,8 @@ function attachPublicPricingContract(payload = {}, estimate = {}, estData = {}) 
   attachMistingSystem(services, estData);
   // Same resolver as buildPricingServices — basis and price ladder must come
   // from ONE result object (ui-verify caught them diverging; see helper).
-  // Engine-invocation bundles carry measuredBasisAnchor: the basis computed
-  // from the SAME regenerated engine result their frequencies were priced
-  // from (codex #3376 final head P2) — it outranks the stored-estData
-  // derivation, including on pricing-cache replays.
-  if (payload.measuredBasisAnchor) {
-    for (const section of services) {
-      if (!section || !section.intelligence || section.key === 'bundle') continue;
-      const anchor = payload.measuredBasisAnchor[section.key];
-      if (anchor) section.intelligence.measuredBasis = anchor;
-    }
-  } else {
-    attachMeasuredBasis(services, resolvePricingEstResult(estData));
-  }
+  // Engine-invocation bundles carry measuredBasisAnchor which outranks stored estData.
+  attachMeasuredBasis(services, resolvePricingEstResult(estData), payload.measuredBasisAnchor || null);
   const combinedRecurring = withCombinedLowConfidenceRange(
     buildCombinedRecurring(contractPayload, estimate, estData, services),
     lowConfidenceRange,
@@ -29849,12 +29864,7 @@ function finalizePricingBundle(payload = {}, estimate = {}, estData = {}, opts =
   // computed from the new one. Stamped onto the payload as plain JSON so
   // pricing-cache replays keep the anchor-derived basis too.
   if (opts.anchorEngineResult) {
-    const anchorBasis = {};
-    for (const key of ['lawn_care', 'commercial_lawn']) {
-      const basis = measuredBasisForSection(key, opts.anchorEngineResult);
-      if (basis) anchorBasis[key] = basis;
-    }
-    payload.measuredBasisAnchor = Object.keys(anchorBasis).length ? anchorBasis : null;
+    payload.measuredBasisAnchor = buildMeasuredBasisAnchor(opts.anchorEngineResult);
   }
   const alignedPayload = alignOneTimeChoiceBreakdown(stripStaleWaveGuardSetupFromBundle(payload, estData), estimate, estData);
   let withQuoteState = attachQuoteRequirement(alignedPayload, estData);
@@ -30670,7 +30680,56 @@ function stampedTreeShrubPalmCountInBundle(bundle) {
 // it is nested under a services[] section whose key/category resolves to
 // tree_shrub via recurringServiceKey — and gets frequency.palmCount
 // set/deleted directly instead.
-function stampTreeShrubPalmCount(bundle, count) {
+function estDataHasTreeShrubPalmEvidence(estData = {}) {
+  const estResult = resolvePricingEstResult(estData);
+  if (estResult.results?.tsMeta || estResult.tsMeta) return true;
+  const engLines = Array.isArray(estData?.engineResult?.lineItems) ? estData.engineResult.lineItems : [];
+  const candidates = [findTreeShrubLineItem(estResult), engLines.find((l) => l && l.service === 'tree_shrub')];
+  return candidates.some((r) => !!r && (r.palmCountSource !== undefined || r.palmReserveActive !== undefined || r.pricingKnobs !== undefined));
+}
+
+function estDataBlocksTreeShrubSnapshotBasis(estData = {}) {
+  const estResult = resolvePricingEstResult(estData);
+  return !!(estResult.results?.tsMeta || estResult.tsMeta || findTreeShrubLineItem(estResult)?.quoteRequired === true);
+}
+
+function anchoredTreeShrubPalmCount(bundle, estData) {
+  if (bundle?.measuredBasisAnchor && Object.prototype.hasOwnProperty.call(bundle.measuredBasisAnchor, 'tree_shrub')) {
+    return bundle.measuredBasisAnchor.tree_shrub?.palmCount ?? null;
+  }
+  const fromEst = treeShrubPalmCountForEstData(estData);
+  if (fromEst != null) return fromEst;
+  return estDataHasTreeShrubPalmEvidence(estData) ? null : stampedTreeShrubPalmCountInBundle(bundle);
+}
+
+function treeShrubSectionQuoteBlocked(section, bundle) {
+  if (section.quoteRequired === true || bundle?.measuredBasisAnchor?.tree_shrub === null) return true;
+  const freqs = Array.isArray(section.frequencies) ? section.frequencies : [];
+  return freqs.some((f) => f && (f.quoteRequired === true || (Array.isArray(f.perServiceTreatments) && f.perServiceTreatments.some((r) => r && r.quoteRequired === true))));
+}
+
+function stripMeasuredBasis(intelligence) {
+  if (!intelligence.measuredBasis) return intelligence;
+  const { measuredBasis: _drop, ...rest } = intelligence;
+  return rest;
+}
+
+function syncTreeShrubMeasuredBasis(section, validCount, bundle, synthesizePalmsBasis) {
+  const intelligence = section.intelligence;
+  if (!intelligence || section.key === 'bundle') return intelligence;
+  if (treeShrubSectionQuoteBlocked(section, bundle)) return stripMeasuredBasis(intelligence);
+  const basis = intelligence.measuredBasis;
+  if (!basis) return synthesizePalmsBasis && validCount != null ? { ...intelligence, measuredBasis: palmsOnlyTreeShrubBasis(validCount) } : intelligence;
+  if (basis.scope !== 'tree_shrub') return intelligence;
+  if (firstPositiveNumber(basis.bedAreaSqFt) != null) {
+    return (basis.palmCount > 0 ? basis.palmCount : null) === validCount ? intelligence : { ...intelligence, measuredBasis: { ...basis, palmCount: validCount } };
+  }
+  if (validCount == null) return stripMeasuredBasis(intelligence);
+  const nextBasis = palmsOnlyTreeShrubBasis(validCount);
+  return basis.value === nextBasis.value ? intelligence : { ...intelligence, measuredBasis: nextBasis };
+}
+
+function stampTreeShrubPalmCount(bundle, count, { synthesizePalmsBasis = false } = {}) {
   if (!bundle || typeof bundle !== 'object') return bundle;
   const validCount = Number.isInteger(count) && count > 0 ? count : null;
   const stampRow = (row) => {
@@ -30727,7 +30786,10 @@ function stampTreeShrubPalmCount(bundle, count) {
           if (next !== f) { sectionTouched = true; touched = true; }
           return next;
         });
-        return sectionTouched ? { ...s, frequencies: nextFreqs } : s;
+        const nextIntel = isTsSection ? syncTreeShrubMeasuredBasis(s, validCount, bundle, synthesizePalmsBasis) : s.intelligence;
+        if (nextIntel !== s.intelligence) { sectionTouched = true; touched = true; }
+        if (!sectionTouched) return s;
+        return { ...s, frequencies: nextFreqs, ...(nextIntel !== s.intelligence ? { intelligence: nextIntel } : {}) };
       })
     : bundle.services;
   const serviceCadenceCombos = Array.isArray(bundle.serviceCadenceCombos)
@@ -31327,7 +31389,7 @@ async function buildPricingBundleInner(estimate) {
       source: snapshotBundle.source || 'send_snapshot',
       ...palmLabTestFeeField,
       snapshotHit: true,
-    })), estimate, estData), treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(snapshotBundle));
+    })), estimate, estData), anchoredTreeShrubPalmCount(snapshotBundle, estData), { synthesizePalmsBasis: !estDataBlocksTreeShrubSnapshotBasis(estData) });
   }
 
   // A sent snapshot above is a frozen customer promise. Recomputed engine
@@ -31354,7 +31416,7 @@ async function buildPricingBundleInner(estimate) {
     // cache entry written before this deploy must never serve a stale count.
     return stampTreeShrubPalmCount(
       finalizePricingBundle(withChoiceOneTimePrice(withManualDiscount({ ...cached, cacheHit: true })), estimate, estData),
-      treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(cached),
+      anchoredTreeShrubPalmCount(cached, estData),
     );
   }
 

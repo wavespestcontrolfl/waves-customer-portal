@@ -3633,23 +3633,107 @@ const MEASUREMENT_REVIEW_CHIPS = [
   { key: 'bigger', label: "It's bigger than that" },
 ];
 
-function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
+export const TREE_SHRUB_REVIEW_CHIPS = [
+  { key: 'different_palm_count', label: 'Palm count looks off' },
+  { key: 'leave_palms_out', label: 'Leave palms out' },
+  { key: 'smaller_beds', label: 'Plant beds look smaller' },
+  { key: 'larger_beds', label: 'Plant beds look larger' },
+];
+
+export function treeShrubBasisSummary(measuredBasis) {
+  const palms = Number(measuredBasis?.palmCount);
+  const hasPalms = Number.isInteger(palms) && palms > 0;
+  const bedVal = measuredBasis?.label === 'Plant beds' && measuredBasis?.value ? measuredBasis.value : null;
+  const palmText = hasPalms ? `${palms} ${palms === 1 ? 'palm' : 'palms'}` : null;
+  if (bedVal && palmText) return `We priced ${palmText} and ${bedVal} of plant beds.`;
+  if (bedVal) return `We priced ${bedVal} of plant beds.`;
+  if (palmText) return `We priced ${palmText}.`;
+  return null;
+}
+
+export function parseOptionalPalmCountInput(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return { value: null, invalid: false };
+  if (!/^\d{1,3}$/.test(trimmed)) return { value: null, invalid: true };
+  const n = Number(trimmed);
+  if (!Number.isInteger(n) || n < 0 || n > 200) return { value: null, invalid: true };
+  return { value: n, invalid: false };
+}
+
+const DEDUPED_REVIEW_COPY = {
+  doneHeading: 'We already have your re-check request',
+  doneBody: 'Your earlier request is already with our office and was not overwritten. Call or text us if you want to add another detail while we re-check (your current estimate stays as-is through its normal expiration date).',
+};
+
+const MEASUREMENT_REVIEW_COPY = {
+  lawn: {
+    heading: 'Does the lawn size look off?',
+    intro: 'Tell us what we got wrong. We’ll re-measure and send an updated estimate — usually same day.',
+    submitLabel: 'Request re-measure',
+    doneHeading: 'Got it — we’ll re-check the lawn size',
+    doneBody: 'We’ll re-measure and send an updated estimate — usually same day. Your current estimate stays as-is in the meantime (through its normal expiration date).',
+    chips: MEASUREMENT_REVIEW_CHIPS,
+  },
+  tree_shrub: {
+    heading: 'Do the palms or plant beds look off?',
+    intro: 'Tell us what looks off. We’ll re-check and send an updated estimate — usually same day.',
+    submitLabel: 'Request re-check',
+    doneHeading: 'Got it — we’ll re-check your palms and plant beds',
+    doneBody: 'We’ll re-check and send an updated estimate — usually same day. Your current estimate stays as-is in the meantime (through its normal expiration date).',
+    chips: TREE_SHRUB_REVIEW_CHIPS,
+  },
+};
+
+function ReviewPalmCountField({ inputRef, value, invalid, onChange }) {
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <label htmlFor="measurement-review-palm-count" style={{ display: 'block', fontSize: 14, fontWeight: 600, color: COLORS.glassNavy, marginBottom: 6 }}>
+        How many palms do you have? (optional)
+      </label>
+      <input id="measurement-review-palm-count" ref={inputRef} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={3} value={value} onChange={(e) => onChange(e.target.value)} placeholder="e.g. 6 (enter 0 for none)" style={{ width: '100%', boxSizing: 'border-box', borderRadius: 10, border: `1.5px solid ${invalid ? W.red : ESTIMATE_BORDER}`, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit', color: COLORS.glassNavy }} />
+      {invalid ? <div role="alert" style={{ color: W.red, fontSize: 14, marginTop: 4 }}>Enter a whole number from 0 to 200.</div> : null}
+    </div>
+  );
+}
+
+function ReviewChipGroup({ chips, selected, onToggle }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+      {chips.map(({ key, label }) => {
+        const on = selected.has(key);
+        return <button key={key} type="button" data-glass-pill="" onClick={() => onToggle(key)} aria-pressed={on} style={{ padding: '8px 14px', borderRadius: 999, border: `1.5px solid ${on ? COLORS.glassNavy : ESTIMATE_BORDER}`, background: on ? COLORS.glassNavy : COLORS.white, color: on ? COLORS.white : COLORS.glassNavy, fontSize: 14, cursor: 'pointer' }}>{label}</button>;
+      })}
+    </div>
+  );
+}
+
+export function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
+  const isTreeShrub = measuredBasis?.scope === 'tree_shrub';
+  const scope = isTreeShrub ? 'tree_shrub' : 'lawn';
+  const copy = MEASUREMENT_REVIEW_COPY[scope];
   const [selected, setSelected] = useState(() => new Set());
+  const [palmCountInput, setPalmCountInput] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState(false);
+  const [doneCopy, setDoneCopy] = useState(null);
   const [error, setError] = useState('');
+  const palmInputRef = useRef(null);
   const dialogRef = useModalFocus(true, () => { if (!submitting) onClose(); });
   useLockBodyScroll(true);
 
+  const parsedPalm = isTreeShrub ? parseOptionalPalmCountInput(palmCountInput) : { value: null, invalid: false };
+  const tsSummary = isTreeShrub ? treeShrubBasisSummary(measuredBasis) : null;
+
   const toggle = (key) => setSelected((prev) => {
     const next = new Set(prev);
-    if (next.has(key)) next.delete(key); else next.add(key);
+    const turningOn = !next.has(key);
+    if (turningOn) next.add(key); else next.delete(key);
+    if (turningOn && key === 'different_palm_count') setTimeout(() => palmInputRef.current?.focus(), 0);
     return next;
   });
 
   const submit = async () => {
-    if (submitting) return;
+    if (submitting || parsedPalm.invalid) return;
     setSubmitting(true);
     setError('');
     try {
@@ -3660,36 +3744,39 @@ function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          scope,
           reasons: Array.from(selected),
+          ...(parsedPalm.value !== null ? { reportedPalmCount: parsedPalm.value } : {}),
           note: note.trim() || undefined,
         }),
       });
       const body = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(body?.error || 'Request could not be sent. Try again.');
-      setDone(true);
+      if (!r.ok) throw new Error(body.error || 'Request could not be sent. Try again.');
+      setDoneCopy(body.deduped === true ? DEDUPED_REVIEW_COPY : copy);
     } catch (err) {
-      setError(err?.message || 'Request could not be sent. Try again.');
+      setError(err.message || 'Request could not be sent. Try again.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const canSubmit = !submitting && (selected.size > 0 || note.trim().length > 0);
+  const canSubmit = !submitting && !parsedPalm.invalid
+    && (selected.size > 0 || note.trim().length > 0 || parsedPalm.value !== null);
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Does the lawn size look off?"
+      aria-label={copy.heading}
       data-glass-scrim=""
       style={{ position: 'fixed', inset: 0, background: 'rgba(4,57,94,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}
     >
       <div ref={dialogRef} data-glass="modal" style={{ background: COLORS.white, borderRadius: 16, maxWidth: 440, width: '100%', padding: 24, boxShadow: '0 18px 50px rgba(0,0,0,0.25)', maxHeight: '90vh', overflow: 'auto' }}>
-        {done ? (
+        {doneCopy ? (
           <>
-            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>Got it — we&rsquo;ll re-check the lawn size</div>
+            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>{doneCopy.doneHeading}</div>
             <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, margin: '8px 0 16px' }}>
-              We&rsquo;ll re-measure and send an updated estimate — usually same day. Your current estimate stays as-is in the meantime (through its normal expiration date).
+              {doneCopy.doneBody}
             </div>
             {/* data-glass-accent: the gold glass CTA (owner 2026-08-12 —
                 primary sheet actions match the estimate's gold CTAs); the
@@ -3700,35 +3787,13 @@ function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
           </>
         ) : (
           <>
-            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>Does the lawn size look off?</div>
+            <div style={{ fontSize: 18, fontWeight: 600, color: COLORS.glassNavy }}>{copy.heading}</div>
             <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, margin: '8px 0 14px' }}>
-              Tell us what we got wrong. We&rsquo;ll re-measure and send an updated estimate — usually same day.
+              {tsSummary ? <><strong style={{ color: COLORS.glassNavy }}>{tsSummary}</strong>{' '}</> : null}
+              {copy.intro}
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-              {MEASUREMENT_REVIEW_CHIPS.map(({ key, label }) => {
-                const on = selected.has(key);
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    data-glass-pill=""
-                    onClick={() => toggle(key)}
-                    aria-pressed={on}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: 999,
-                      border: `1.5px solid ${on ? COLORS.glassNavy : ESTIMATE_BORDER}`,
-                      background: on ? COLORS.glassNavy : COLORS.white,
-                      color: on ? COLORS.white : COLORS.glassNavy,
-                      fontSize: 14,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+            <ReviewChipGroup chips={copy.chips} selected={selected} onToggle={toggle} />
+            {isTreeShrub ? <ReviewPalmCountField inputRef={palmInputRef} value={palmCountInput} invalid={parsedPalm.invalid} onChange={setPalmCountInput} /> : null}
             <textarea
               value={note}
               onChange={(e) => setNote(e.target.value)}
@@ -3750,9 +3815,9 @@ function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
                 data-glass-accent=""
                 onClick={submit}
                 disabled={!canSubmit}
-                style={{ padding: '12px 16px', borderRadius: 12, border: 'none', background: COLORS.yellow, color: COLORS.glassNavy, fontSize: 16, fontWeight: 700, cursor: canSubmit ? 'pointer' : 'default', opacity: canSubmit ? 1 : 0.55 }}
+                style={{ padding: '12px 16px', borderRadius: 12, border: 'none', background: COLORS.yellow, color: COLORS.glassNavy, fontSize: 16, fontWeight: 700, ...(canSubmit ? { cursor: 'pointer', opacity: 1 } : { cursor: 'default', opacity: 0.55 }) }}
               >
-                {submitting ? 'Sending…' : 'Request re-measure'}
+                {submitting ? 'Sending…' : copy.submitLabel}
               </button>
               <button type="button" onClick={onClose} disabled={submitting} style={{ padding: '10px 16px', borderRadius: 10, border: 'none', background: 'none', color: ESTIMATE_BODY, fontSize: 14, cursor: 'pointer' }}>
                 Cancel
