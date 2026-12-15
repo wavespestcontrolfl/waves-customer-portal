@@ -54,6 +54,7 @@ import { approveSlotLabel, firstVisitDayAndWindow } from '../lib/estimate-glass-
 import AddOnsBlock from '../components/estimate/AddOnsBlock';
 import OfferTierPicker from '../components/estimate/OfferTierPicker';
 import SlotPicker from '../components/estimate/SlotPicker';
+import OnsiteTreatTodayCard from '../components/estimate/OnsiteTreatTodayCard';
 import FirstVisitRequest from '../components/estimate/FirstVisitRequest';
 import WebsiteCallbackButton from '../components/estimate/WebsiteCallbackButton';
 import WebsiteEstimateFlow, { WebsiteEstimateFrame } from '../components/estimate/WebsiteEstimateFlow';
@@ -6595,6 +6596,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Slot metadata for the glass slot-aware CTAs/tech chip ("Approve — Tue
   // 9:00 AM") — SlotPicker reports it alongside the id; cleared with it.
   const [selectedSlotMeta, setSelectedSlotMeta] = useState(null);
+  const [treatTodaySelectedId, setTreatTodaySelectedId] = useState(null);
+  const [treatTodayHidden, setTreatTodayHidden] = useState(false);
   // An approve tap with no visit time picked can't open the payment step: it
   // scrolls to the times and the booking section shows the pick_time banner.
   // A counter, so each tap remounts the banner and it is announced again.
@@ -7594,6 +7597,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     setReservation(null);
     setSelectedSlotId(null);
     setSelectedSlotMeta(null);
+    setTreatTodaySelectedId(null);
     setPaymentPreference(null);
     // The review state is committed HERE, from the 409 body, before any network call: `data.cta` otherwise still
     // carries the old bookable payload until the /data refetch lands, and a refetch that fails would send the customer
@@ -7668,6 +7672,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     setReservation(null);
     setSelectedSlotId(null);
     setSelectedSlotMeta(null);
+    setTreatTodaySelectedId(null);
     setPaymentPreference(null);
     setSlotsRefreshSignal((v) => v + 1);
     // Release, THEN read server truth — the refresh must not race the delete.
@@ -8220,6 +8225,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // Reset selection state that doesn't apply in the other mode
     setSelectedSlotId(null);
     setSelectedSlotMeta(null);
+    setTreatTodaySelectedId(null);
     setPaymentPreference(null);
     setReservation(null);
     setAcceptResult(null);
@@ -8384,6 +8390,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       setError(null);
       return;
     }
+    if (treatTodaySelectedId) {
+      setPaymentPreference(pref);
+      setReservation({ treatTodayAssessmentId: treatTodaySelectedId });
+      setCtaPhase('review');
+      setError(null);
+      return;
+    }
     if (!selectedSlotId) return;
     const attemptId = reserveAttemptRef.current + 1;
     reserveAttemptRef.current = attemptId;
@@ -8461,7 +8474,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       setError(err.message);
       setCtaPhase('configure');
     }
-  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, existingAppointment, invoiceOnlyAccept, commercialManualScheduleAccept, multiHourManualScheduleAccept, loadEstimate, releaseHeldReservation, selectedSlotId, serviceMode, selectedFrequency, serviceCadences, token]);
+  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, existingAppointment, invoiceOnlyAccept, commercialManualScheduleAccept, multiHourManualScheduleAccept, loadEstimate, releaseHeldReservation, selectedSlotId, treatTodaySelectedId, serviceMode, selectedFrequency, serviceCadences, token]);
 
   const handleFrequencyChange = useCallback((sectionKey, nextFrequency) => {
     // With per-service combos: combo-axis sections (pest + lawn/tree) are
@@ -8497,6 +8510,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     }));
     setSelectedSlotId(null);
     setSelectedSlotMeta(null);
+    setTreatTodaySelectedId(null);
     setPaymentPreference(null);
     setReservation(null);
     setAcceptResult(null);
@@ -8656,8 +8670,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          slotId: existingAppointment ? undefined : selectedSlotId,
+          slotId: (existingAppointment || treatTodaySelectedId) ? undefined : selectedSlotId,
           existingAppointmentId: existingAppointment?.id,
+          ...(treatTodaySelectedId ? { treatTodayAssessmentId: treatTodaySelectedId } : {}),
           ...(serviceMode !== 'one_time' && firstVisitService ? { firstVisitService } : {}),
           paymentMethodPreference: paymentPreference,
           // Attests which card-hold fee-policy copy THIS TAB RENDERED —
@@ -8954,6 +8969,16 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             await loadEstimate();
             return;
           }
+          if (body.code === 'ONSITE_ASSESSMENT_UNAVAILABLE') {
+            setTreatTodaySelectedId(null);
+            setTreatTodayHidden(true);
+            setCtaPhase('configure');
+            setReservation(null);
+            setPaymentPreference(null);
+            setError(body.error || 'Your tech has left — please pick a day below.');
+            await loadEstimate();
+            return;
+          }
           if (/existing appointment is no longer available/i.test(body.error || '')) {
             // Not a slot conflict: the customer's already-scheduled visit
             // changed underneath them — there's no slot picker to "pick
@@ -9025,7 +9050,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     } finally {
       acceptInFlightRef.current = false;
     }
-  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, data, existingAppointment, loadEstimate, token, selectedSlotId, paymentPreference, serviceMode, selectedFrequency, serviceCadences, extendHoldAndSettle, recoverFromDeadHold, contactPhoneGap, contactFirstNameGap, contactFirstNameMissing, contactFirstName, contactLastNameGap, contactEmailGap, contactLastName, contactEmail, contactEmailInvalid]);
+  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, data, existingAppointment, loadEstimate, token, selectedSlotId, treatTodaySelectedId, paymentPreference, serviceMode, selectedFrequency, serviceCadences, extendHoldAndSettle, recoverFromDeadHold, contactPhoneGap, contactFirstNameGap, contactFirstNameMissing, contactFirstName, contactLastNameGap, contactEmailGap, contactLastName, contactEmail, contactEmailInvalid]);
 
   // Deposit-gated confirm (flat $49/$99, PR #1660). When the resolved policy
   // requires a deposit and none is collected yet, mint the intent and open
@@ -11300,9 +11325,33 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             {/* Florida consumer notice: right above the accept controls; absent when the server does not ask for it. */}
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
-            {canShowFirstVisitSlotPicker && pickTimePrompt > 0 && !selectedSlotId
+            {canShowFirstVisitSlotPicker && pickTimePrompt > 0 && !selectedSlotId && !treatTodaySelectedId
               ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
-            {canShowFirstVisitSlotPicker ? (
+            {canShowFirstVisitSlotPicker && !treatTodayHidden && !existingAppointment && !readOnlyPreview && data?.onsiteAssessmentOffer?.visitId ? (
+              <OnsiteTreatTodayCard
+                offer={data.onsiteAssessmentOffer}
+                selected={Boolean(treatTodaySelectedId)}
+                disabled={ctaPhase === 'submitting'}
+                onSelectToday={(visitId) => {
+                  if (SLOT_SELECTION_LOCKED_PHASES.has(ctaPhaseRef.current)) return;
+                  if (reservationRef.current?.scheduledServiceId) releaseHeldReservation(reservationRef.current.scheduledServiceId);
+                  setReservation(null);
+                  setSelectedSlotId(null);
+                  setSelectedSlotMeta({
+                    date: data.onsiteAssessmentOffer.scheduledDate,
+                    time: 'Today while your tech is on site',
+                  });
+                  setTreatTodaySelectedId(visitId);
+                }}
+                onPickOtherDay={() => {
+                  if (SLOT_SELECTION_LOCKED_PHASES.has(ctaPhaseRef.current)) return;
+                  setTreatTodaySelectedId(null);
+                  setSelectedSlotMeta(null);
+                  setPaymentPreference(null);
+                }}
+              />
+            ) : null}
+            {canShowFirstVisitSlotPicker && !treatTodaySelectedId ? (
               // SlotPicker takes no disabled prop, so freeze it from out here
               // while a reserve/accept is in flight (ctaPhase 'submitting'
               // renders this configure layout): pointer-events blocks taps,
@@ -11367,7 +11416,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     ? <SoftExitLink onOpen={() => setSoftExitOpen(true)} /> : null;
 
   const paymentContent = (
-    (existingAppointment || invoiceOnlyAccept || (canShowSlotPicker && selectedSlotId) || multiHourManualScheduleAccept || (commercialManualScheduleAccept && serviceMode !== 'one_time')) ? (
+    (existingAppointment || invoiceOnlyAccept || (canShowSlotPicker && (selectedSlotId || treatTodaySelectedId)) || multiHourManualScheduleAccept || (commercialManualScheduleAccept && serviceMode !== 'one_time')) ? (
             <div id={PAYMENT_SECTION_ID} style={{ scrollMarginTop: 76 }}>
               <ConsumerNoticeHint blocked={consumerNoticeBlocked} />
               <PaymentPreferenceButtons

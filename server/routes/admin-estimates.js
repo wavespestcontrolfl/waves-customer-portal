@@ -2202,11 +2202,28 @@ async function sendPreviewHandler(req, res, next) {
     // The priced count lets it refuse a different number before an attempt.
     const satellitePalmCount = satellitePalmCountAwaitingSend(estimate);
     if (satellitePalmCount != null) preview.satellitePalmCount = satellitePalmCount;
+    const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
+    if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
     res.set('Cache-Control', 'private, no-store').json(preview);
   } catch (err) { next(err); }
 }
 
 router.post('/:id/send', sendEstimateHandler);
+router.post('/:id/onsite-assessment-offer', async (req, res, next) => {
+  try {
+    const onsiteSvc = require('../services/onsite-assessment-treat-today');
+    if (!onsiteSvc.isGateLive()) return res.status(404).json({ enabled: false });
+    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
+    const outcome = await onsiteSvc.setOnsiteAssessmentOffer(db, {
+      estimate,
+      enabled: req.body?.enabled === true,
+      armedBy: req.technicianId || req.user?.id || 'admin',
+    });
+    if (!outcome.ok) return res.status(outcome.status || 409).json({ error: outcome.error, code: outcome.code });
+    res.json(outcome);
+  } catch (err) { next(err); }
+});
 async function sendEstimateHandler(req, res, next) {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
@@ -2222,9 +2239,23 @@ async function sendEstimateHandler(req, res, next) {
     const attachPdf = req.body?.attachPdf === true && sendMethod !== 'sms';
     const rawGuideKey = req.body?.attachServiceGuideKey;
     const attachServiceGuideKey = typeof rawGuideKey === 'string' ? rawGuideKey.trim() : '';
+    const offerTreatToday = req.body?.offerTreatToday === true;
 
     if (!['sms', 'email', 'both'].includes(sendMethod)) {
       return res.status(400).json({ error: 'Invalid sendMethod' });
+    }
+    if (offerTreatToday) {
+      const onsiteSvc = require('../services/onsite-assessment-treat-today');
+      if (!onsiteSvc.isGateLive()) {
+        return res.status(403).json({ error: 'On-site assessment conversion is turned off.', code: 'ONSITE_ASSESSMENT_DISABLED' });
+      }
+      if (scheduledAt) {
+        return res.status(400).json({ error: 'Cannot offer same-day treatment on a scheduled future send.', code: 'ONSITE_ASSESSMENT_SCHEDULED_SEND' });
+      }
+      const eligibleAssessment = await onsiteSvc.findEligibleOnsiteAssessment(db, estimate);
+      if (!eligibleAssessment || onsiteSvc.violatesTreatTodayBookingPolicy(estimate, parseEstimateData(estimate.estimate_data))) {
+        return res.status(409).json({ error: 'No eligible active On Site Waves Assessment at this property today for a single-service quote.', code: 'ONSITE_ASSESSMENT_NOT_ELIGIBLE' });
+      }
     }
     if (attachPdf && attachServiceGuideKey) {
       return res.status(400).json({
@@ -2247,7 +2278,7 @@ async function sendEstimateHandler(req, res, next) {
     }
     const bindingDocs = parsedDocsBinding.items;
     const { customSmsText, customSmsField, binding: customSmsBinding } = assertValidCustomEstimateSms(req.body, sendMethod, estimate);
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...customSmsBinding, ...ccBinding]);
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...(offerTreatToday ? [{ offerTreatToday: true }] : []), ...customSmsBinding, ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2582,7 +2613,20 @@ async function sendEstimateHandler(req, res, next) {
         channels: result.channels,
       });
     }
-    res.json({ success: true, ...result });
+    let onsiteOfferResult = null;
+    if (offerTreatToday) {
+      onsiteOfferResult = await require('../services/onsite-assessment-treat-today').setOnsiteAssessmentOffer(db, {
+        estimate,
+        enabled: true,
+        armedBy: req.technicianId || req.user?.id || 'admin',
+      });
+    }
+    res.json({
+      success: true,
+      ...result,
+      ...(onsiteOfferResult?.ok ? { onsiteAssessmentOffer: onsiteOfferResult } : {}),
+      ...(onsiteOfferResult && !onsiteOfferResult.ok ? { onsiteAssessmentOfferWarning: onsiteOfferResult.error || 'Estimate sent, but could not arm Treat today offer.' } : {}),
+    });
   } catch (err) {
     // err.code rides along so the client can distinguish the engine-review
     // gate (ENGINE_REVIEW_REQUIRED → confirm-and-retry) from other 4xx.

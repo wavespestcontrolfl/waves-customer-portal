@@ -226,7 +226,7 @@ function EstimateSendOutcome({ outcome, preview }) {
   );
 }
 
-function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount, ccEmails, customSmsText, acknowledged, attachPdf, attachServiceGuideKey, productDocs }) {
+function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount, ccEmails, customSmsText, acknowledged, attachPdf, attachServiceGuideKey, productDocs, offerTreatToday }) {
   const canSendEmail = method === "email" || method === "both";
   const canSendSms = method === "sms" || method === "both";
   return {
@@ -241,6 +241,7 @@ function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount,
     ...(attachPdf && canSendEmail && preview.canAttachPdf ? { attachPdf: true } : {}),
     ...(attachServiceGuideKey && !attachPdf && canSendEmail ? { attachServiceGuideKey } : {}),
     ...(canSendEmail && productDocs?.length ? { productDocs } : {}),
+    ...(offerTreatToday && !scheduledAt && preview?.onsiteAssessmentOffer?.eligible ? { offerTreatToday: true } : {}),
     ...(confirmedPalmCount != null ? { confirmedPalmCount } : {}),
     ...(ccEmails?.length ? { ccEmails } : {}),
     ...(canSendSms && customSmsText ? { customSmsText } : {}),
@@ -258,6 +259,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   const [selectedProductDocs, setSelectedProductDocs] = useState([]);
   const effectiveAttachPdf = attachPdf && method !== "sms";
   const [scheduledAt, setScheduledAt] = useState("");
+  const [offerTreatToday, setOfferTreatToday] = useState(false);
   const [ccInput, setCcInput] = useState("");
   const [smsDraft, setSmsDraft] = useState("");
   const [smsEdited, setSmsEdited] = useState(false);
@@ -333,6 +335,7 @@ export default function EstimateSendDialog({ request, onClose }) {
       attachPdf,
       attachServiceGuideKey,
       productDocs: selectedProductDocs,
+      offerTreatToday,
     });
     try {
       const response = await fetch(`${API_BASE}/admin/estimates/${request.id}/send`, {
@@ -422,7 +425,13 @@ export default function EstimateSendDialog({ request, onClose }) {
             {method !== "sms" && <div><p className="text-14 font-medium mb-1">{preview.messages?.email?.subject || "Email template unavailable"}</p><p className="whitespace-pre-wrap break-words rounded-sm bg-zinc-50 p-3 text-14">{preview.messages?.email?.text || "Sending this channel will fail."}</p></div>}
             <p className="text-14 text-ink-secondary">Delivery replaces the full estimate URL with a tracked secure link to the same offer.</p>
           </div>}
-          <Field label="Send later (Eastern time, optional)"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} /></Field>
+          <Field label="Send later (Eastern time, optional)"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => { setScheduledAt(e.target.value); if (e.target.value) setOfferTreatToday(false); }} /></Field>
+          {preview.onsiteAssessmentOffer?.eligible && !scheduledAt && (
+            <label className="ui-choice-label flex items-start gap-3 text-14">
+              <Checkbox className="mt-1 shrink-0" disabled={locked} checked={offerTreatToday} onChange={(e) => { setOfferTreatToday(e.target.checked); setError(""); }} />
+              <span>Offer to treat today as Visit 1 ({preview.onsiteAssessmentOffer.serviceLabel} — live for {preview.onsiteAssessmentOffer.ttlMinutes || 30} min while you are On Site; ends if you tap En Route to your next stop)</span>
+            </label>
+          )}
           {ccOffered && preview.canAttachPdf && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={attachPdf} onChange={(e) => { setAttachPdf(e.target.checked); if (e.target.checked) setAttachServiceGuideKey(""); setError(""); }} /><span>Attach estimate PDF copy (shows pricing in the email)</span></label>}
           {ccOffered && !preview.proposalMode && Array.isArray(preview.availableServiceGuides) && preview.availableServiceGuides.length > 0 && (
             <div className="space-y-2">

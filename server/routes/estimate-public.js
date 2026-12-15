@@ -7905,6 +7905,7 @@ ${shellTopBar()}
         <div class="existing-appt-sub">${escapeHtml(existingAppointment.serviceType || pageCopy.aggregateDayLabel || 'Service visit')}</div>
       </div>
     ` : `
+      ${require('../services/onsite-assessment-treat-today').renderPublicTreatTodayHtml(est.onsiteAssessmentOffer)}
       <p class="card-sub">${escapeHtml(pageCopy.bookingSubhead)}</p>
       <div id="payment-setup-summary" class="payment-setup-summary" style="display:none">
         <div class="payment-setup-summary-main">
@@ -8325,6 +8326,8 @@ ${shellQuestionsBar()}
   // sub-section. Reservation auto-expires server-side after 15 min; the
   // client countdown is cosmetic but matches the backend hold.
   const EXISTING_APPOINTMENT_ID = ${safeJsonForScript(existingAppointment?.id || null)};
+  const ONSITE_TREAT_TODAY_ID = ${safeJsonForScript(est.onsiteAssessmentOffer?.visitId || null)};
+  let selectedTreatTodayId = null;
   const bookingState = {
     selectedSlotId: null,
     selectedSlotLabel: null,
@@ -9040,6 +9043,7 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
   }
 
   function cancelReservation() {
+    if (typeof exitTreatTodayMode === 'function' && selectedTreatTodayId) exitTreatTodayMode(false);
     if (bookingState.countdownTimer) { clearInterval(bookingState.countdownTimer); bookingState.countdownTimer = null; }
     bookingState.reserveAttemptId += 1;
     bookingState.isReserving = false;
@@ -9171,6 +9175,9 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
       if (EXISTING_APPOINTMENT_ID) {
         payload.existingAppointmentId = EXISTING_APPOINTMENT_ID;
         delete payload.slotId;
+      } else if (selectedTreatTodayId) {
+        payload.treatTodayAssessmentId = selectedTreatTodayId;
+        delete payload.slotId;
       }
       if (bookingState.serviceMode === 'recurring' && DEFAULT_RECURRING_FREQUENCY) {
         payload.selectedFrequency = DEFAULT_RECURRING_FREQUENCY;
@@ -9210,6 +9217,13 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
         setTimeout(() => location.replace(next.toString()), 1200);
         return;
       }
+      if (r.status === 409 && data.code === 'ONSITE_ASSESSMENT_UNAVAILABLE') {
+        toast(data.error || 'Your tech has left — please pick a day below.');
+        exitTreatTodayMode(true);
+        if (btn) btn.disabled = false;
+        setBookingChoiceControlsDisabled(false);
+        return;
+      }
       if (r.status === 409) {
         toast(/expired|no active reservation/i.test(data.error || '')
           ? 'Reservation expired — pick another time.'
@@ -9240,10 +9254,11 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
   // is emitted inline so the nodes already exist).
       document.querySelectorAll('[data-pay-pref]').forEach((b) => {
         b.addEventListener('click', () => {
-          if (EXISTING_APPOINTMENT_ID) pickExistingAppointmentPref(b.dataset.payPref);
+          if (EXISTING_APPOINTMENT_ID || selectedTreatTodayId) pickExistingAppointmentPref(b.dataset.payPref);
           else pickPaymentPref(b.dataset.payPref);
         });
       });
+  ${require('../services/onsite-assessment-treat-today').renderPublicTreatTodayScript()}
   document.querySelectorAll('[data-payment-setup]').forEach((b) => {
     b.addEventListener('click', () => choosePaymentSetup(b.dataset.paymentSetup));
   });
@@ -10297,6 +10312,9 @@ async function handleEstimateView(req, res, next) {
     }
 
     let rateReviewTermsRendered = false;
+    const onsiteOfferForView = (!linkedAppointment && featureGates.estimateConvertOnsiteAssessmentLive())
+      ? await require('../services/onsite-assessment-treat-today').resolveLiveOnsiteAssessmentOffer(db, estimate, estData).catch(() => null)
+      : null;
     const legacyGreetingFirstName = await resolveEstimateGreetingFirstName(estimate, contact);
     const renderLegacyPage = (renderOpts = {}) => renderEstimatePageHtml(req.params.token, {
       id: estimate.id,
@@ -10331,6 +10349,7 @@ async function handleEstimateView(req, res, next) {
         ? stripInternalMarginFieldsDeep(pricingBundleForView.frequencies)
         : [],
       existingAppointment: shapeLinkedAppointment(linkedAppointment),
+      ...(onsiteOfferForView?.live ? { onsiteAssessmentOffer: onsiteOfferForView.publicOffer } : {}),
       depositPolicy: depositPolicyForView.enforced ? {
         enforced: true,
         required: depositPolicyForView.required,
@@ -10855,8 +10874,12 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // a transaction if the payload is malformed.
     const slotId = req.body && typeof req.body.slotId === 'string' ? req.body.slotId.trim() : '';
     const existingAppointmentId = req.body && typeof req.body.existingAppointmentId === 'string' ? req.body.existingAppointmentId.trim() : '';
-    if (slotId && existingAppointmentId) {
-      return res.status(400).json({ error: 'Choose either a new slot or the existing appointment, not both' });
+    const treatTodayAssessmentId = req.body && typeof req.body.treatTodayAssessmentId === 'string' ? req.body.treatTodayAssessmentId.trim() : '';
+    if ([slotId, existingAppointmentId, treatTodayAssessmentId].filter(Boolean).length > 1) {
+      return res.status(400).json({ error: 'Choose only one scheduling option (new slot, existing appointment, or treat today)' });
+    }
+    if (treatTodayAssessmentId && !featureGates.estimateConvertOnsiteAssessmentLive()) {
+      return res.status(409).json({ error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
     }
     const paymentMethodPreference = normalizeAcceptPaymentMethodPreference(req.body?.paymentMethodPreference);
     // Billing term is a separate concept from payment method. "prepay_annual"
@@ -10900,10 +10923,15 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // resolveEstimateInvoiceMode): no visit to book, so accept creates the
     // invoice directly with no slot, no card hold, no booking SMS.
     const billByInvoice = resolveEstimateInvoiceMode(estimate);
+    const treatTodayCheck = require('../services/onsite-assessment-treat-today').validateTreatTodayAcceptRequest({
+      treatTodayAssessmentId, slotId, existingAppointmentId, estimate,
+      estData: parseEstimateDataSafe(estimate), billByInvoice, isCommercialAccept, paymentMethodPreference,
+    });
+    if (treatTodayCheck.refuse) return res.status(treatTodayCheck.status).json(treatTodayCheck.body);
     if (annualPrepaySelected && billByInvoice) {
       return res.status(400).json({ error: 'annual prepay is not available for invoice-mode estimates' });
     }
-    if (annualPrepaySelected && !slotId && !existingAppointmentId && !isCommercialAccept) {
+    if (annualPrepaySelected && !slotId && !existingAppointmentId && !treatTodayAssessmentId && !isCommercialAccept) {
       const allowSlotlessTermiteSignBeforePay = require('../services/estimate-converter')
         .isTermiteAnnualSignBeforePayAccept(estimate, parseEstimateDataSafe(estimate), 'prepay_annual')
         && require('../services/pricing-engine/service-duration')
@@ -10918,7 +10946,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // (standard_slot_pick); this refuses a slotless request and leaves the quote open. Both ids
     // are verified below as on every accept.
     if (estimate.source === 'plan_start' && !slotId && !existingAppointmentId) {
-      const planStartMultiHour = require('../services/pricing-engine/service-duration')
+      const planStartMultiHour = Boolean(treatTodayAssessmentId) || require('../services/pricing-engine/service-duration')
         .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode }).multiHourOfficeSchedule;
       if (!planStartMultiHour) {
         return res.status(400).json({ error: 'Pick a visit time to start your plan.', code: 'plan_start_slot_required' });
@@ -11016,7 +11044,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           ? { firstVisitService: req.body.firstVisitService.trim().toLowerCase() } : {}),
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
-    if (slotId && preflightMultiHour.multiHourOfficeSchedule) {
+    if ((slotId || treatTodayAssessmentId) && preflightMultiHour.multiHourOfficeSchedule) {
+      if (treatTodayAssessmentId) {
+        return res.status(409).json({ error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
+      }
       return res.status(409).json({
         error: 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.',
         multiHourManualScheduling: true,
@@ -11284,6 +11315,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
     const multiHourOfficeSchedule = multiHourAcceptCheck.multiHourOfficeSchedule === true;
+    if (treatTodayAssessmentId && multiHourOfficeSchedule) {
+      return res.status(409).json({ error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
+    }
     const multiHourMinutes = multiHourAcceptCheck.slotMinutes || multiHourAcceptCheck.onSiteMinutes || null;
     const multiHourMultiDay = multiHourAcceptCheck.multiDay === true;
 
@@ -11330,11 +11364,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // bill-by-invoice create, and the post-accept refund sweep so all three agree.
     const acceptLinkedSsId = (existingAppointmentId && existingAppointmentRow?.id)
       ? String(existingAppointmentRow.id)
-      : (slotId ? null : await linkedScheduledServiceId(estimate));
+      : ((slotId || treatTodayAssessmentId) ? null : await linkedScheduledServiceId(estimate));
     // A sold area add-on needs a visit to ride on: the /book fallback link creates none of its add-on rows.
     // A visit only linked to the estimate (the fallback above) is financial scope, not an adopted visit: it gets no add-on rows,
     // so it does not count. The page sends existingAppointmentId for a visit it shows.
-    assertAreaAddOnsHaveAppointment(estimate, Boolean(slotId || existingAppointmentId));
+    assertAreaAddOnsHaveAppointment(estimate, Boolean(slotId || existingAppointmentId || treatTodayAssessmentId));
     // resolveDepositPolicyForEstimate adds the LIVE plan-customer fallback
     // (legacy customer-linked estimates have no membershipSnapshot) and
     // oneTimeUninvoiced forces a booking on one-time pay-at-visit accepts —
@@ -11410,7 +11444,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // no per-job payer); existing-appointment accepts use the validated id.
     let recurringCardScopeUncertain = false;
     let recurringCardScopeSsId = acceptLinkedSsId;
-    if (!slotId && !existingAppointmentId && !acceptLinkedSsId) {
+    if (!slotId && !existingAppointmentId && !treatTodayAssessmentId && !acceptLinkedSsId) {
       try {
         recurringCardScopeSsId = await linkedScheduledServiceId(estimate, null, { strict: true });
       } catch (err) {
@@ -11567,7 +11601,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // client. Enforced for EVERY one-time accept while the flag is on (card is
     // how you book), regardless of which payment preference the client sent.
     if (cardHoldPolicy.required) {
-      if (!slotId && !existingAppointmentId) {
+      if (!slotId && !existingAppointmentId && !treatTodayAssessmentId) {
         return res.status(400).json({
           error: 'Please pick your appointment so we can hold it with a card',
           code: 'APPOINTMENT_REQUIRED',
@@ -11629,7 +11663,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     }
     const paymentPreferenceError = validateRecurringSlotPaymentPreference({
       slotId,
-      existingAppointmentId,
+      existingAppointmentId: existingAppointmentId || treatTodayAssessmentId,
       treatAsOneTime,
       billByInvoice,
       paymentMethodPreference,
@@ -12459,6 +12493,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         if (existingAppointmentRow?.id && existingAppointmentRow.id !== acceptHoldRow?.id) {
           const { acquireScheduledInvoiceMintLock } = require('../services/scheduled-invoice-mint');
           await acquireScheduledInvoiceMintLock(trx, existingAppointmentRow.id);
+        }
+        if (treatTodayAssessmentId) {
+          const { acquireScheduledInvoiceMintLock } = require('../services/scheduled-invoice-mint');
+          await acquireScheduledInvoiceMintLock(trx, treatTodayAssessmentId);
         }
       }
       // Rung 6 (scheduling/occupancy.js ORDERING CONTRACT — r21/r22): an
@@ -13789,6 +13827,24 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           });
         }
       }
+      let onsiteTreatTodayAssessment = null;
+      let onsiteTreatTodayVisit = null;
+      if (treatTodayAssessmentId && customerId && !isTermiteAnnualSignBeforePay) {
+        const onsiteCreated = await require('../services/onsite-assessment-treat-today').acceptOnsiteAssessmentVisit1(trx, {
+          treatTodayAssessmentId,
+          estimate: acceptedEstimateForScheduling,
+          estData: acceptedEstDataForPricing,
+          customerId,
+          selectedFrequency: acceptedSchedulingFrequencyKey,
+          treatAsOneTime,
+          paymentMethodPreference,
+          visitEstimatedPrice,
+          mintLockPreAcquired: true,
+        });
+        onsiteTreatTodayAssessment = onsiteCreated.assessment;
+        onsiteTreatTodayVisit = onsiteCreated.freshVisit1;
+        reservationCommitted = true;
+      }
 
       // Record the one-time card hold atomically with the booking. The pm id
       // is frozen onto the hold row here (inside the accept transaction) so the
@@ -13801,7 +13857,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         // the accept back) rather than commit a holdless one-time booking — e.g.
         // an email-only lead where customerId never resolved and the slot commit
         // was skipped.
-        const heldAppointmentId = acceptedAppointmentsToRegister[0]?.id || null;
+        const heldAppointmentId = acceptedAppointmentsToRegister[0]?.id || onsiteTreatTodayVisit?.id || null;
         if (!customerId || !reservationCommitted || !heldAppointmentId) {
           throw estimateAcceptError('Could not hold your appointment — please pick a time and try again');
         }
@@ -14018,7 +14074,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         await require('../services/estimate-manual-acceptance').assertNoExistingPlanForPrepay(
           trx,
           {
-            bookedAppointmentIds: rowIds(capacityHold, existingAppointmentRow),
+            bookedAppointmentIds: rowIds(capacityHold, existingAppointmentRow, onsiteTreatTodayVisit),
             createdCustomerId: customerCreatedThisAccept ? customerId : null,
           },
           { ...estimate, customer_id: customerId, estimate_data: estData },
@@ -15174,6 +15230,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         customerId,
         reservationCommitted,
         acceptedAppointmentsToRegister,
+        onsiteTreatTodayAssessment,
+        onsiteTreatTodayVisit,
         invoiceMode: invoiceModeResult,
         invoiceId: invoiceIdResult,
         invoiceAmount: invoiceAmountResult,
@@ -15209,7 +15267,15 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       throw txErr;
     });
 
-    const { customerId, reservationCommitted } = txResult;
+    const { customerId, reservationCommitted, onsiteTreatTodayAssessment, onsiteTreatTodayVisit } = txResult;
+    if (onsiteTreatTodayVisit && onsiteTreatTodayAssessment) {
+      await require('../services/onsite-assessment-treat-today').finalizeOnsiteAssessmentAfterAccept({
+        assessment: onsiteTreatTodayAssessment,
+        freshVisit1: onsiteTreatTodayVisit,
+        estimate,
+        customerId,
+      });
+    }
     // Post-commit, same as the call-capture backfill: the customer now has
     // an email, so open customer_email_missing review cards are settled.
     // Best-effort — a miss leaves them for the nightly auto-resolve sweep.
@@ -16616,7 +16682,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // reaches the email. A customer-less accept has no prefs/email row to
     // resolve, so it still needs a phone to enter. (The annual-prepay
     // acceptance text lives AFTER the invoice delivery below.)
-    if (shouldSendOneTimeAcceptSms({ billByInvoice, treatAsOneTime, catalogDisabled: oneTimeCatalogDisabled, acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })) {
+    if (!onsiteTreatTodayVisit && shouldSendOneTimeAcceptSms({ billByInvoice, treatAsOneTime, catalogDisabled: oneTimeCatalogDisabled, acceptSmsPhone, customerId, bookingUrl, multiHourOfficeSchedule, confirmedAppointmentRow })) {
       try {
           const primarySvc = oneTimeBookingService || bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '', recoveredCatalogKey(estData, oneTimeList[0]));
           const confirmedServiceLabel = confirmationServiceLabel(oneTimeList, estimate, acceptedOneTimeServiceLabel || primarySvc.label);
@@ -33710,6 +33776,9 @@ async function composeEstimateDataPayload(estimate, {
       // suppression the page answers "remove lawn" with "Add Lawn Care and save
       // more" in three places.
       ...(offerTiersBlock ? { offerTiers: offerTiersBlock } : {}),
+      ...(await require('../services/onsite-assessment-treat-today').dataPayloadBlock(db, estimate, estimateDataForIntelligence, {
+        eligible: !adminDraftPreview && !isPdfRenderPass && acceptance?.mode === 'standard_slot_pick' && isEstimateAcceptActive(estimate),
+      })),
       ...((() => {
         if (!serviceOptOutGateOn()) return {};
         const {
