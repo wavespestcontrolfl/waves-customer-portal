@@ -22,6 +22,8 @@ const { closeAdminAlertKeys } = require('./admin-alert-episodes');
 const CHECK_PHOTO_PREFIX = 'check-photos/';
 const MAX_CHECK_PHOTO_BYTES = 10 * 1024 * 1024;
 const CHECK_PHOTO_URL_TTL_SECONDS = 60;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPEG_SIG = Buffer.from([0xff, 0xd8, 0xff]);
 
@@ -108,10 +110,16 @@ async function signedCheckPhotoUrl(checkDeposit) {
 function validateCheckRecordInput({ invoiceIds, amountCents, receivedDate }) {
   const uniqueIds = [...new Set((Array.isArray(invoiceIds) ? invoiceIds : []).map((x) => String(x || '').trim()).filter(Boolean))];
   if (!uniqueIds.length) throw serviceError(400, 'Select at least one open invoice for this check');
+  if (uniqueIds.some((id) => !UUID_RE.test(id))) throw serviceError(400, 'Every invoiceId must be a valid UUID');
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw serviceError(400, 'Check amount must be greater than $0.00');
   const todayEt = etDateString();
-  const recDate = receivedDate ? toDateStr(receivedDate) : todayEt;
-  if (!recDate) throw serviceError(400, 'receivedDate must be YYYY-MM-DD');
+  let recDate = todayEt;
+  if (receivedDate != null && receivedDate !== '') {
+    if (typeof receivedDate !== 'string' || !ISO_DATE_RE.test(receivedDate) || !validDateOnly(receivedDate)) {
+      throw serviceError(400, 'receivedDate must be YYYY-MM-DD');
+    }
+    recDate = receivedDate;
+  }
   if (recDate > todayEt) throw serviceError(400, 'Check received date cannot be in the future');
   return { uniqueIds: uniqueIds.sort(), recDate };
 }
@@ -243,12 +251,17 @@ async function lockBatchPlanChoicePairs(trx, rows, lockPlanChoiceFn) {
 async function assertNoDuplicateCheck(conn, ctx) {
   if (!ctx.checkNumber || ctx.allowDuplicateCheck) return;
   const dup = await conn('check_deposits').where({ customer_id: ctx.customerId, amount_cents: ctx.amountCents, received_date: ctx.recDate }).whereIn('status', ['received', 'deposited']).whereRaw('LOWER(check_number) = LOWER(?)', [ctx.checkNumber]).first('id');
-  if (dup) throw serviceError(409, 'A check with that number, amount, and date is already recorded for this customer — confirm duplicate check to proceed');
+  const paidRef = dup || await conn('invoices').where({ customer_id: ctx.customerId, status: 'paid', payment_method: 'check' }).whereRaw('LOWER(payment_reference) = LOWER(?)', [ctx.checkNumber]).first('id');
+  if (paidRef) throw serviceError(409, 'A check with that number is already recorded for this customer — confirm duplicate check to proceed');
 }
 
 async function preflightBatchRefusals(database, rows, ctx) {
   await assertNoDuplicateCheck(database, ctx);
   for (const inv of rows) {
+    try { await ctx.stripeSvc.assertNoInvoiceChargeReconciliationPending(inv.id, database, { readOnly: true }); } catch (err) {
+      if (['STRIPE_CHARGE_IN_PROGRESS', 'STRIPE_AMBIGUOUS_OUTCOME', 'STRIPE_CHARGED_DB_FAILED'].includes(err.code)) throw serviceError(409, `${err.message} — resolve it before recording this check`);
+      throw err;
+    }
     const neverRan = await visitRefusesSettlement(database, inv.scheduled_service_id);
     if (neverRan) throw serviceError(409, `Invoice ${inv.invoice_number}'s visit is ${neverRan.replace('_', '-')} — nothing was recorded`);
     await ctx.depositReadyFn(database, inv, { lock: false });

@@ -1,15 +1,19 @@
 'use strict';
 // Real PostgreSQL verification for check_deposits atomic multi-invoice
 // settlement, schema constraints, private notes, and orphan dismissal.
+const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('crypto');
 const knexFactory = require('knex');
-const { recordCheckDeposit, listCheckDeposits, dismissOrphanDeposit } = require('../services/check-deposits');
-const { manualPaymentUndoRefusal } = require('../services/invoice-manual-payment-undo');
-const { MANUAL_PAYMENT_EFFECTS_DONE_ACTION } = require('../services/invoice-manual-payment');
-const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 
-const SKIP = !process.env.DATABASE_URL;
 jest.setTimeout(60000);
+
+function assertSafeTestDatabaseUrl(connection) {
+  const url = new URL(connection);
+  const localCI = ['localhost', '127.0.0.1'].includes(url.hostname);
+  const ownedQA = process.env.WAVES_LOCAL_DEV === '1'
+    && url.pathname === `/waves_qa_${String(process.env.WAVES_WORKTREE_ID || '').replaceAll('-', '')}`;
+  if (!localCI && !ownedQA) throw new Error('Use disposable CI or this worktree\'s private QA database');
+}
 
 const CLONE_TABLES = [
   'customers',
@@ -32,6 +36,7 @@ const CLONE_TABLES = [
 ];
 
 async function createIsolatedSchema() {
+  assertSafeTestDatabaseUrl(process.env.DATABASE_URL);
   const schema = `check_dep_${randomUUID().replace(/-/g, '')}`;
   const knex = knexFactory({
     client: 'pg',
@@ -61,6 +66,20 @@ async function createIsolatedSchema() {
 
 (SKIP ? describe.skip : describe)('check-deposits Postgres schema & atomic persistence', () => {
   let env;
+  let recordCheckDeposit;
+  let listCheckDeposits;
+  let dismissOrphanDeposit;
+  let manualPaymentUndoRefusal;
+  let MANUAL_PAYMENT_EFFECTS_DONE_ACTION;
+  let etDateString;
+  let dateOnlyString;
+
+  beforeAll(() => {
+    ({ recordCheckDeposit, listCheckDeposits, dismissOrphanDeposit } = require('../services/check-deposits'));
+    ({ manualPaymentUndoRefusal } = require('../services/invoice-manual-payment-undo'));
+    ({ MANUAL_PAYMENT_EFFECTS_DONE_ACTION } = require('../services/invoice-manual-payment'));
+    ({ etDateString, dateOnlyString } = require('../utils/datetime-et'));
+  });
 
   beforeEach(async () => { env = await createIsolatedSchema(); });
   afterEach(async () => { if (env) await env.dispose(); });
