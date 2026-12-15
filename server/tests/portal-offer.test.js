@@ -225,21 +225,44 @@ describe('buildPortalOffer', () => {
     expect(demotedOffer?.mode).toBe('quote_cta');
     expect(demotedOffer?.option).toBeNull();
 
-    // 2. Moved customer with NO unverified customer-level measurements prices cleanly from
-    // current-address propertyLookup for the active home.
+    // 2. Moved customer with retained customer.lawn_type (even with null *_sqft & no turf profile)
+    // must also demote to quote_cta so old-home grass track cannot price the new lawn.
     const currentHomeLookup = async () => ({
       enriched: { homeSqFt: 2400, lotSqFt: 8000, stories: 1 },
       propertyRecord: {},
     });
+    const withRetainedLawnType = dbFor({
+      serviceTypes: ['Quarterly Pest Control'],
+      customer: CUSTOMER({ lot_sqft: null, property_sqft: null, bed_sqft: null, palm_count: null, lawn_type: 'St. Augustine' }),
+      turfProfile: null,
+      tables: movedTables,
+    });
+    const lawnTypeOffer = await buildPortalOffer('cust-1', withRetainedLawnType, { propertyLookup: currentHomeLookup });
+    expect(lawnTypeOffer?.mode).toBe('quote_cta');
+    const lawnTypeBasis = await buildPortalPurchaseBasis('cust-1', withRetainedLawnType, { targetKey: 'mosquito', propertyLookup: currentHomeLookup });
+    expect(lawnTypeBasis).toBeNull();
+
+    // 3. Moved customer with NO unverified customer-level measurements prices cleanly from
+    // current-address propertyLookup for the active home.
     const cleanMoved = dbFor({
       serviceTypes: ['Quarterly Pest Control'],
-      customer: CUSTOMER({ lot_sqft: null, property_sqft: null, bed_sqft: null, palm_count: null }),
+      customer: CUSTOMER({ lot_sqft: null, property_sqft: null, bed_sqft: null, palm_count: null, lawn_type: null }),
       turfProfile: null,
       tables: movedTables,
     });
     const pricedBasis = await buildPortalPurchaseBasis('cust-1', cleanMoved, { targetKey: 'mosquito', propertyLookup: currentHomeLookup });
     expect(pricedBasis?.payload?.serviceKey).toBe('mosquito');
     expect(pricedBasis?.payload?.mode).toBe('priced');
+
+    // 4. Dispatch-time throwOnError rethrows transient turf-profile failures instead of demoting.
+    const failingTurfDb = (table) => {
+      if (table === 'customer_turf_profiles') throw new Error('turf lookup down');
+      return cleanMoved(table);
+    };
+    failingTurfDb.schema = cleanMoved.schema;
+    await expect(
+      buildOfferForFamily('cust-1', failingTurfDb, 'lawn_care', { propertyLookup: currentHomeLookup, throwOnError: true }),
+    ).rejects.toThrow('turf lookup down');
   });
 
   test('moved customer STILL blocked when a second active property OR a live upcoming visit at another address exists', async () => {

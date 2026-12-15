@@ -1324,15 +1324,17 @@ async function resolvePortalOfferPremises(database, customerId, { unresolvedFail
 // customer.*_sqft) from their old house because those columns are not
 // property-scoped. Fail closed to quote_cta whenever any unverified
 // customer-level measurement is present or unreadable.
-async function checkUnverifiedMovedMeasurements(database, customerId, customer, movedFromPriorPremises, sharedContext, priorUnverified) {
+const MOVED_CUSTOMER_NUMERIC_KEYS = ['lot_sqft', 'property_sqft', 'bed_sqft', 'palm_count'];
+
+async function checkUnverifiedMovedMeasurements(database, customerId, customer, movedFromPriorPremises, sharedContext, priorUnverified, throwOnError) {
   if (priorUnverified) return true;
   if (!movedFromPriorPremises) return false;
   if (
-    customer?.lot_sqft != null
-    || customer?.property_sqft != null
-    || customer?.bed_sqft != null
-    || customer?.palm_count != null
-    || (customer?.property_type && customer.property_type !== 'single_family')
+    customer && (
+      MOVED_CUSTOMER_NUMERIC_KEYS.some((key) => customer[key] != null)
+      || Boolean(customer.lawn_type)
+      || (customer.property_type && customer.property_type !== 'single_family')
+    )
   ) {
     return true;
   }
@@ -1342,6 +1344,7 @@ async function checkUnverifiedMovedMeasurements(database, customerId, customer, 
     ));
     return Boolean(turf);
   } catch (err) {
+    if (throwOnError) throw err;
     logger.warn(`[portal-offer] moved-home turf profile check failed, demoting to CTA (${err.message})`);
     return true;
   }
@@ -1494,7 +1497,7 @@ async function resolvePortalOfferPricingResult({ database, customerId, customer,
   if (isCommercialProperty({ propertyType: result.property?.propertyType })) return null;
 
   const demoteForUnverified = await checkUnverifiedMovedMeasurements(
-    database, customerId, customer, movedFromPriorPremises, sharedContext, correctionsUnapplied,
+    database, customerId, customer, movedFromPriorPremises, sharedContext, correctionsUnapplied, throwOnError,
   );
   return { result, propertySeed, correctionsUnapplied: demoteForUnverified };
 }
