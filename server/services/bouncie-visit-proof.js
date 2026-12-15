@@ -7,17 +7,22 @@
  * derived from `bouncie_webhook_log` (`bouncie-truck-stops.js`) and compares
  * GPS arrival/departure timestamps against recorded visit timestamps.
  *
+ * Reuses `visit-gps-context.js` (`etDayBounds`, `dayBeforeMapping`, `usablePin`)
+ * and `stamped-address.js` (`stampedAddressDiverges`) so day bounds, tracker
+ * remaps, worked-day lookups, and secondary-property pin guards match the rest
+ * of the codebase.
+ *
  * Privacy / output contract:
  * - Never exposes raw GPS coordinates (lat/lng), live truck location, or other
  *   customers' stops.
- * - Returns only per-visit timestamps, on-site minutes, reschedule count, and
- *   whether truck GPS agrees with the visit record (`true | false | null`).
  */
 
 const defaultDb = require('../models/db');
 const { loadTruckStops } = require('./bouncie-truck-stops');
 const { distanceMeters } = require('./gps-arrival-detector');
-const { etCalendarDayOf, etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { usablePin, etDayBounds, dayBeforeMapping } = require('./visit-gps-context');
+const { stampedAddressDiverges } = require('./stamped-address');
+const { etCalendarDayOf, etDateString, addETDays } = require('../utils/datetime-et');
 
 const DEFAULT_DAYS = 14;
 const MAX_DAYS = 30;
@@ -26,24 +31,15 @@ const MATCH_RADIUS_METERS = 175;
 const AGREEMENT_TOLERANCE_MINUTES = 15;
 const STOP_MAX_GAP_METERS = 150;
 
-function validCoord(value, limit) {
-  if (value === null || value === undefined || value === '') return null;
-  const n = Number(value);
-  return Number.isFinite(n) && Math.abs(n) <= limit ? n : null;
-}
-
 function resolveVisitPin(visit) {
-  const candidates = [
-    [visit.visit_lat, visit.visit_lng],
-    [visit.property_lat, visit.property_lng],
-    [visit.customer_lat, visit.customer_lng],
-  ];
-  for (const [lat, lng] of candidates) {
-    const validLat = validCoord(lat, 90);
-    const validLng = validCoord(lng, 180);
-    if (validLat !== null && validLng !== null) return { lat: validLat, lng: validLng };
-  }
-  return null;
+  const visitPin = usablePin(visit.visit_lat, visit.visit_lng);
+  if (visitPin) return visitPin;
+  const propertyPin = usablePin(visit.property_lat, visit.property_lng);
+  if (propertyPin) return propertyPin;
+  // Never fall back to the customer's primary pin for a secondary property or divergent service address.
+  if (visit.property_id != null && visit.property_is_primary === false) return null;
+  if (stampedAddressDiverges(visit)) return null;
+  return usablePin(visit.customer_lat, visit.customer_lng);
 }
 
 function toMs(value) {
@@ -62,6 +58,30 @@ function visitStartMs(visit) {
 
 function visitEndMs(visit) {
   return toMs(visit.completed_at || visit.actual_end_time || visit.check_out_time);
+}
+
+function visitEvidenceDays(visit) {
+  const days = new Set();
+  const schedDay = etCalendarDayOf(visit.scheduled_date);
+  if (schedDay) days.add(schedDay);
+  for (const ms of [visitStartMs(visit), visitEndMs(visit)]) {
+    if (ms !== null) days.add(etDateString(new Date(ms)));
+  }
+  return [...days].sort();
+}
+
+function dedupeStops(stopLists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of stopLists) {
+    for (const stop of list) {
+      const key = `${stop.startMs}:${stop.endMs}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(stop);
+    }
+  }
+  return out;
 }
 
 function pickBestMatchingStop(stops, pin, targetMs) {
@@ -90,19 +110,15 @@ function compareGpsToVisit(stop, arrivedMs, completedMs) {
   return { status: 'mismatch', matches: false };
 }
 
-function etDayBoundsMs(dayStr) {
-  const start = parseETDateTime(`${dayStr}T00:00`);
-  const end = addETDays(start, 1);
-  return { fromMs: start.getTime(), toMs: end.getTime() };
-}
-
-function summarizeVisitProof(visit, stops, rescheduleCount) {
+function summarizeVisitProof(visit, stops, rescheduleCount, { trackerRemapped = false } = {}) {
   const dayStr = etCalendarDayOf(visit.scheduled_date);
   const pin = resolveVisitPin(visit);
   const arrivedMs = visitStartMs(visit);
   const completedMs = visitEndMs(visit);
-  const stop = pickBestMatchingStop(stops, pin, arrivedMs ?? completedMs);
+  const stop = trackerRemapped ? null : pickBestMatchingStop(stops, pin, arrivedMs ?? completedMs);
   const comparison = compareGpsToVisit(stop, arrivedMs, completedMs);
+  const gpsStatus = !pin ? 'no_property_pin' : (trackerRemapped ? 'tracker_remapped' : comparison.status);
+  const gpsMatches = !pin || trackerRemapped ? null : comparison.matches;
   return {
     visit_id: visit.id,
     scheduled_date: dayStr,
@@ -114,8 +130,8 @@ function summarizeVisitProof(visit, stops, rescheduleCount) {
     gps_arrived_at: stop ? toIso(stop.startMs) : null,
     gps_departed_at: stop ? toIso(stop.endMs) : null,
     gps_duration_minutes: stop ? Math.round(stop.minutes) : null,
-    gps_status: pin ? comparison.status : 'no_property_pin',
-    gps_matches_visit_record: pin ? comparison.matches : null,
+    gps_status: gpsStatus,
+    gps_matches_visit_record: gpsMatches,
     reschedule_count: rescheduleCount,
   };
 }
@@ -136,6 +152,26 @@ async function loadRescheduleCounts(conn, visitIds) {
   return counts;
 }
 
+async function loadStopsForVisit(conn, visit, stopCache, nowMs) {
+  const imei = String(visit.bouncie_imei || '').trim();
+  const days = visitEvidenceDays(visit);
+  if (!imei || !days.length) return { stops: [], trackerRemapped: false };
+  const eligibleDays = days.filter((day) => !dayBeforeMapping(day, visit.bouncie_imei_changed_at));
+  if (!eligibleDays.length) return { stops: [], trackerRemapped: true };
+  const lists = [];
+  for (const day of eligibleDays) {
+    const cacheKey = `${imei}:${day}`;
+    if (!stopCache.has(cacheKey)) {
+      const { startMs: fromMs, endMs: toMs } = etDayBounds(day);
+      stopCache.set(cacheKey, await loadTruckStops(conn, imei, {
+        fromMs, toMs, maxGapMeters: STOP_MAX_GAP_METERS, now: nowMs,
+      }));
+    }
+    lists.push(stopCache.get(cacheKey));
+  }
+  return { stops: dedupeStops(lists), trackerRemapped: false };
+}
+
 async function getCustomerVisitGpsProof({ customerId, days = DEFAULT_DAYS, conn = defaultDb, now = new Date() } = {}) {
   const clampedDays = Math.min(Math.max(Math.round(Number(days) || DEFAULT_DAYS), 1), MAX_DAYS);
   const toDate = etDateString(now);
@@ -150,13 +186,15 @@ async function getCustomerVisitGpsProof({ customerId, days = DEFAULT_DAYS, conn 
     .orderBy('ss.scheduled_date', 'desc')
     .limit(MAX_VISITS)
     .select(
-      'ss.id', 'ss.scheduled_date', 'ss.service_type', 'ss.status',
+      'ss.id', 'ss.scheduled_date', 'ss.service_type', 'ss.status', 'ss.property_id',
       'ss.arrived_at', 'ss.completed_at', 'ss.actual_start_time', 'ss.actual_end_time',
       'ss.check_in_time', 'ss.check_out_time',
       'ss.lat as visit_lat', 'ss.lng as visit_lng',
-      't.name as tech_name', 't.bouncie_imei',
-      'cp.latitude as property_lat', 'cp.longitude as property_lng',
+      'ss.service_address_line1', 'ss.service_address_city', 'ss.service_address_zip',
+      't.name as tech_name', 't.bouncie_imei', 't.bouncie_imei_changed_at',
+      'cp.latitude as property_lat', 'cp.longitude as property_lng', 'cp.is_primary as property_is_primary',
       'c.latitude as customer_lat', 'c.longitude as customer_lng',
+      'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
     );
 
   if (!visits.length) {
@@ -173,19 +211,8 @@ async function getCustomerVisitGpsProof({ customerId, days = DEFAULT_DAYS, conn 
   const nowMs = now.getTime();
   const summaries = [];
   for (const visit of visits) {
-    const dayStr = etCalendarDayOf(visit.scheduled_date);
-    const cacheKey = visit.bouncie_imei && dayStr ? `${visit.bouncie_imei}:${dayStr}` : null;
-    let stops = [];
-    if (cacheKey) {
-      if (!stopCache.has(cacheKey)) {
-        const { fromMs, toMs } = etDayBoundsMs(dayStr);
-        stopCache.set(cacheKey, await loadTruckStops(conn, visit.bouncie_imei, {
-          fromMs, toMs, maxGapMeters: STOP_MAX_GAP_METERS, now: nowMs,
-        }));
-      }
-      stops = stopCache.get(cacheKey);
-    }
-    summaries.push(summarizeVisitProof(visit, stops, reschedules.get(String(visit.id)) || 0));
+    const { stops, trackerRemapped } = await loadStopsForVisit(conn, visit, stopCache, nowMs);
+    summaries.push(summarizeVisitProof(visit, stops, reschedules.get(String(visit.id)) || 0, { trackerRemapped }));
   }
 
   return {
@@ -202,6 +229,8 @@ module.exports = {
   compareGpsToVisit,
   pickBestMatchingStop,
   summarizeVisitProof,
+  resolveVisitPin,
+  visitEvidenceDays,
   AGREEMENT_TOLERANCE_MINUTES,
   MATCH_RADIUS_METERS,
 };
