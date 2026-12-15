@@ -896,7 +896,7 @@ function rescheduleMakeRoomAllowed(svc, rangeFrom, rangeTo, singleMove, allowMak
   return !svc.visit_id && !pickerMayReanchor(svc, rangeFrom, rangeTo, singleMove);
 }
 
-function rescheduleEligibleDateFor(svc) {
+function rescheduleBaseEligibleDateFor(svc) {
   if (svc.recurring_pattern === 'seasonal_feb_oct') {
     return (d) => { const m = Number(String(d || '').slice(5, 7)); return m >= 2 && m <= 10; };
   }
@@ -907,7 +907,18 @@ function rescheduleEligibleDateFor(svc) {
   return null;
 }
 
-async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart }) {
+// Survival predicate for observed-rain hiding: accounts for round/seasonal
+// pruning AND any active late-move deadline (limitLastDate) so post-filtering
+// never empties the picker while still hiding observed-wet lawn slots when a
+// dry eligible day exists inside the deadline.
+function rescheduleRainSurvivalDateFor(baseEligible, moveLimit) {
+  const limitLastDate = moveLimit?.lastDate || null;
+  if (!limitLastDate) return baseEligible;
+  const ok = baseEligible || (() => true);
+  return (d, list) => ok(d) && (!Array.isArray(list) || !list.some((x) => ok(x.date) && x.date <= limitLastDate) || d <= limitLastDate);
+}
+
+async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, customerBrowse, moveLimit, singleMove, allowMakeRoom, makeRoomTargetStart }) {
   const booking = require('./booking');
   const { resolveBookingCoords, buildBookingAvailability, normalizeBookingServiceKey, bookInsertionOffersLive } = booking._internals;
 
@@ -937,7 +948,8 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
   const serviceKey = normalizeBookingServiceKey(svc.service_type);
   const serviceIdentity = { catalogServiceKey: svc.service_key_snapshot || null, serviceType: svc.service_type || null };
   const allowMakeRoomOffer = rescheduleMakeRoomAllowed(svc, rangeFrom, rangeTo, singleMove, allowMakeRoom);
-  const eligibleDate = rescheduleEligibleDateFor(svc);
+  const eligibleDate = rescheduleBaseEligibleDateFor(svc);
+  const rainEligibleDate = rescheduleRainSurvivalDateFor(eligibleDate, moveLimit);
   const availability = await buildBookingAvailability({
     lat,
     lng,
@@ -987,7 +999,8 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     ...pickSlotCount(svc),
     // The visit's own technician, else the line and territory ranking.
     ...(await offerTechnicianScope(svc)),
-    ...(eligibleDate ? { eligibleDate } : {}),
+    ...(rainEligibleDate ? { eligibleDate: rainEligibleDate } : {}),
+    allowRainHide: Boolean(offer || customerBrowse),
     mintSignedOffers: false,
   });
   // Seasonal (Feb–Oct) and lawn_rounds_9 visits only offer dates the commit path accepts
@@ -1069,7 +1082,7 @@ router.get('/:token', async (req, res, next) => {
       return {};
     });
     try {
-      availability = await buildAvailabilityForService(svc, { ...range, config, offer: !limit?.lastDate });
+      availability = await buildAvailabilityForService(svc, { ...range, config, offer: !limit?.lastDate, customerBrowse: true, moveLimit: limit });
     } catch (err) {
       logger.error(`[reschedule-public] availability failed for ${svc.id}: ${err.message}`);
     }
@@ -1138,6 +1151,8 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res, next) => {
         config,
         timeOfDay: when.timeOfDay,
         offer: !limit?.lastDate,
+        customerBrowse: true,
+        moveLimit: limit,
       });
     } catch (err) {
       logger.error(`[reschedule-public] find-slots availability failed for ${svc.id}: ${err.message}`);

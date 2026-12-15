@@ -406,7 +406,19 @@ describe('customer-rain-rank helpers', () => {
       { date: '2026-12-15', start_time: '14:00', end_time: '15:00', isMakeRoom: true },
     ]);
     expect(pestHourlyFn).toHaveBeenCalledTimes(1);
+    expect(pestHourlyFn).toHaveBeenCalledWith(27.3364, -82.5307, true, { nwsOnly: true });
     expect(pestAfterMr.find((c) => c.date === '2026-12-15').rain_tier).toBe(2);
+
+    // Reschedule customer browse with moveLimit omits surface (route-check off) yet still hides observed-wet lawn slots when a dry date survives within the deadline.
+    const limitedLawn = startCustomerRainRank({
+      serviceIdentity: { catalogServiceKey: 'lawn_care_6week', serviceType: 'Lawn Care' },
+      lat: 27.3364, lng: -82.5307, today: now, rangeFrom: '2026-12-15', rangeTo: '2026-12-28',
+      surface: undefined, noCustomerReads: false, allowRainHide: true, deferHide: true,
+      eligibleDate: (d, list) => !list.some((x) => x.date <= '2026-12-16') || d <= '2026-12-16',
+      deps: baseDeps,
+    });
+    const limitedKept = await limitedLawn.applyMakeRoom(await limitedLawn.stamp(candidates()));
+    expect(limitedKept.map((c) => c.date)).toEqual(['2026-12-16']);
 
     // Pest booking is untouched by observed lawn rain.
     const multiPest = startCustomerRainRank({

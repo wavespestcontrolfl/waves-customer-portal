@@ -71,16 +71,16 @@ async function resolveObservedWetCheck({ isLawn24h, beforeHours, lat, lng, now, 
   return (slot) => isObservedRainWetBefore(snapshot, point, slot, { beforeHours, now });
 }
 
-async function resolveForecastHourly({ candidates, todayYmd, beforeHours, lat, lng, deps }) {
+async function resolveForecastHourly({ candidates, todayYmd, beforeHours, lat, lng, nwsOnly = false, deps }) {
   if (!hasForecastCandidate(candidates, todayYmd, beforeHours) || !takeForecastBudget()) return null;
   const inCoreHorizon = !Array.isArray(candidates) || candidates.some((c) => inRainHorizon(c?.date, todayYmd));
   const read = deps.hourlyRain || boundedHourlyRain;
-  // Day-4-only lawn checks (beforeHours=24 carrying Day-3 storms) use free NWS only — never widen paid Open-Meteo fallback.
-  return inCoreHorizon ? read(lat, lng, true) : read(lat, lng, true, { nwsOnly: true });
+  // Day-4-only lawn checks and Make Room-only lookups use free NWS only — never widen paid Open-Meteo fallback.
+  return (inCoreHorizon && !nwsOnly) ? read(lat, lng, true) : read(lat, lng, true, { nwsOnly: true });
 }
 
 async function customerRainPolicy({
-  serviceIdentity = null, serviceLabels = [], lat, lng, today, skip = false, candidates = null, db, deps = {},
+  serviceIdentity = null, serviceLabels = [], lat, lng, today, skip = false, candidates = null, nwsOnly = false, db, deps = {},
 } = {}) {
   try {
     if (skip) return null;
@@ -91,7 +91,7 @@ async function customerRainPolicy({
     const todayYmd = etDateString(now);
     const { beforeHours, afterHours, isLawn24h } = rainBookingWindowFor(services);
     const isObservedWet = await resolveObservedWetCheck({ isLawn24h, beforeHours, lat, lng, now, db, deps });
-    const hourly = await resolveForecastHourly({ candidates, todayYmd, beforeHours, lat, lng, deps });
+    const hourly = await resolveForecastHourly({ candidates, todayYmd, beforeHours, lat, lng, nwsOnly, deps });
     const tierOf = rainTierOf(fit, hourly, todayYmd, null, afterHours, {
       beforeHours,
       nowMs: now.getTime(),
@@ -139,31 +139,31 @@ function takeForecastBudget(now = Date.now()) {
  * survives; single-day views / commit re-validations demote only.
  */
 function startCustomerRainRank({
-  today, lat, lng, rangeFrom = null, rangeTo = null, surface, noCustomerReads, deferHide = false, eligibleDate = null, ...rest
+  today, lat, lng, rangeFrom = null, rangeTo = null, surface, noCustomerReads, allowRainHide, deferHide = false, eligibleDate = null, ...rest
 } = {}) {
   const now = asNowDate(today);
   const todayYmd = etDateString(now);
-  const allowSurfaceHide = (surface === undefined && noCustomerReads === undefined)
-    ? true
-    : Boolean(surface && !noCustomerReads);
+  const allowSurfaceHide = allowRainHide !== undefined
+    ? Boolean(allowRainHide && !noCustomerReads)
+    : ((surface === undefined && noCustomerReads === undefined) ? true : Boolean(surface && !noCustomerReads));
   const allowHide = allowSurfaceHide && Boolean(rangeFrom && rangeTo && rangeFrom !== rangeTo);
   let policy = null;
   let policyResolved = false;
   let checkedCoreHorizon = false;
-  const ensurePolicy = async (list) => {
+  const ensurePolicy = async (list, { forceNwsOnly = false } = {}) => {
     const hasCore = list.some((c) => inRainHorizon(c?.date, todayYmd));
     const hasExtended = hasCore || list.some((c) => inRainCheckHorizon(c?.date, todayYmd, LAWN_BOOKING_RAIN_HOURS));
     if (!hasExtended) return policy;
-    // Re-evaluate if stamp only saw Day 4 and Make Room later introduces a core Day 1-3 slot.
+    // Re-evaluate if stamp only saw Day 4+ and Make Room later introduces a core Day 1-3 slot (free NWS only).
     if (policyResolved && !(hasCore && !checkedCoreHorizon)) return policy;
     policyResolved = true;
     checkedCoreHorizon = checkedCoreHorizon || hasCore;
-    policy = await customerRainPolicy({ today: now, lat, lng, candidates: list, ...rest });
+    policy = await customerRainPolicy({ today: now, lat, lng, candidates: list, nwsOnly: forceNwsOnly, ...rest });
     return policy;
   };
   const hideAllowedFor = (list, isObservedWet) => allowHide
     && typeof isObservedWet === 'function'
-    && (!eligibleDate || list.some((c) => !isObservedWet(c) && eligibleDate(c.date)));
+    && (!eligibleDate || list.some((c) => !isObservedWet(c) && eligibleDate(c.date, list)));
   return {
     async stamp(candidates) {
       const list = Array.isArray(candidates) ? candidates : [];
@@ -177,7 +177,7 @@ function startCustomerRainRank({
     async applyMakeRoom(candidates) {
       const list = Array.isArray(candidates) ? candidates : [];
       if (!list.length) return list;
-      const active = await ensurePolicy(list);
+      const active = await ensurePolicy(list, { forceNwsOnly: true });
       if (!active) return list;
       const kept = filterObservedWetSlots(list, active.isObservedWet, { allowHide: hideAllowedFor(list, active.isObservedWet) });
       for (const candidate of kept) {

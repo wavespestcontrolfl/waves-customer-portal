@@ -2378,7 +2378,7 @@ function routeCheckSurfaceFor(surface, noCustomerReads) {
   return noCustomerReads ? null : surface;
 }
 
-async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, makeRoomTargetStart, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue, eligibleDate }) {
+async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, makeRoomTargetStart, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue, eligibleDate, allowRainHide }) {
   config = applySchedulingPolicy(config);
   // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): null (no query) unless the
   // caller names `serviceLines`, the gate is live and a line has a technician set.
@@ -2442,7 +2442,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // Today's order with `paidLookups: false`, or on any failure.
   const serviceLabels = normalizeBookingServiceKeys(serviceKey).map(key => BOOKING_FUNNEL_SERVICE_LABELS[key]);
   const rainRank = startCustomerRainRank({
-    serviceIdentity, serviceLabels, lat, lng, today, rangeFrom, rangeTo, surface, noCustomerReads, deferHide: true, eligibleDate, skip: paidLookups === false, db,
+    serviceIdentity, serviceLabels, lat, lng, today, rangeFrom, rangeTo, surface, noCustomerReads, allowRainHide, deferHide: true, eligibleDate, skip: paidLookups === false, db,
   });
 
   const candidateExpectedMinutes = await bookingExpectedMinutes(
