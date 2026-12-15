@@ -760,4 +760,29 @@ describe('two-way swap hard date bounds and same-house partner guards', () => {
     expect(twoWaySwap._internals.rescoreCertifiedSwap(swap, ['pair-1', 'pair-2', '__candidate__'], null)).not.toBeNull();
     expect(twoWaySwap._internals.rescoreCertifiedSwap(swap, ['pair-1', '__candidate__', 'pair-2'], null)).toBeNull();
   });
+
+  test('buildSwapLegEval populates routeMetrics.pair_saving_minutes and routeMetrics.road from road check', () => {
+    const entryA = makeEntry({ id: 'svc-a', customerId: 'cust-a', date: DAY_1, start: '13:00', end: '14:00', geo: SOUTH_1 });
+    const partner = { id: 'svc-b' };
+    const targetSlot = { date: DAY_2, start_time: '11:00', technician_id: 'tech-1', detour_minutes: 0, stops_that_day: 3, capability_level: 'qualified' };
+    const swap = { netSaving: 19 };
+    const road = { netSaving: 16, roadSaving: 16, deltaD1: -10, deltaD2: -6, roadSource: 'google' };
+    const run = { config: { minScoreImprovement: 15, removeStabilityFloor: 20 }, lockBoundary: '2026-12-04' };
+    const helpers = {
+      buildPlacementAudit: () => ({
+        improvement: 5,
+        newPlacement: { date: DAY_2, window_start: '11:00' },
+        scores: {},
+        routeMetrics: { model: 'shared_v1', drive_saving_minutes: 0 },
+        constraints: {},
+      }),
+    };
+
+    const res = twoWaySwap._internals.buildSwapLegEval({
+      entry: entryA, measuredCurrent: null, targetSlot, partner, fromDate: DAY_1, toDate: DAY_2, swap, road, run, helpers,
+    });
+    expect(res.audit.routeMetrics.pair_saving_minutes).toBe(16);
+    expect(res.audit.routeMetrics.road).toEqual({ source: 'google', saving_minutes: 16, pair_combined: true });
+    expect(res.audit.constraints.two_way_swap.road_saving_minutes).toBe(16);
+  });
 });

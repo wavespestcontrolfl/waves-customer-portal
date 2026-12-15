@@ -180,10 +180,11 @@ function hasRodentBaitRefill(values) {
 const NO_PESTICIDE_ELIGIBLE_KEYS = new Set([
   "bed_bug_treatment",
   "bee_wasp_removal",
+  "honey_bee_removal",
   "rodent_bait_quarterly",
   "rodent_bait_setup",
 ]);
-const NO_PESTICIDE_ELIGIBLE_NAME_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i;
+const NO_PESTICIDE_ELIGIBLE_NAME_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|honey[\s_-]?bee|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i;
 
 export function rodentBaitMonitoringHold(typedSchema, values, active) {
   if (typedSchema?.type !== "rodent_bait_station" || (Array.isArray(active) && active.length > 0)) return "";

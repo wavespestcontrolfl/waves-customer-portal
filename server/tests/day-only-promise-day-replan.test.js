@@ -129,6 +129,8 @@ describe('fixedReason with the day-told context', () => {
     expect(_internals.fixedReason(stop({ status: 'dispatched' }), base({ dayTold: day }))).toBe('status');
     expect(_internals.fixedReason(stop(), base({ dayTold: day, sent24: day }))).toBe('reminder_24h_sent');
     expect(_internals.fixedReason(stop({ auto_dispatch_locked: true }), base({ dayTold: day }))).toBe('staff_lock');
+    expect(_internals.fixedReason(stop({ estimated_duration_minutes: 150 }), base({ dayTold: day }))).toBe('multi_hour_block');
+    expect(_internals.fixedReason(stop({ estimated_duration_minutes: 120 }), base({ dayTold: day }))).toBeNull();
   });
 
   test('the PR\'s one behavior change: with askRecorded, set_time fixes a stop FIRST, also one told only the day, and before every other told-lock reason', () => {

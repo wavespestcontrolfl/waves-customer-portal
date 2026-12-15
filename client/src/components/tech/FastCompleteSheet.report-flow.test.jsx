@@ -137,9 +137,8 @@ describe('a report-flow sheet routed from a stale schedule row', () => {
   });
 });
 
-async function generate({ note = NOTE, rating = '3, moderate' } = {}) {
+async function generate({ note = NOTE } = {}) {
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: note } });
-  if (rating) fireEvent.click(screen.getByRole('button', { name: rating }));
   // Generate holds (disabled, its reason in the footer) while the visit's
   // photos and promises load, and a click before then does nothing: wait for
   // it to be live (the CI flake of 2026-10-03, reproduced with a slow photos
@@ -189,9 +188,7 @@ describe('the visit step', () => {
     expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: 'Not home — full access' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('false');
-    const tracker = screen.getByRole('group', { name: 'Pest activity' });
-    expect(within(tracker).getAllByRole('button').map((button) => button.textContent)).toEqual(['1', '2', '3', '4', '5']);
-    expect(screen.getByText('1 = very low · 2 = low · 3 = moderate · 4 = elevated · 5 = high')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Activity found' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
     // The products as one line, opened on Edit.
@@ -210,73 +207,46 @@ describe('the visit step', () => {
     expect(screen.queryByText(/LESCO Crosscheck/)).toBeNull();
   });
 
-  test('the tracker holds the report until a rating is picked (Phase 1 off by default)', async () => {
-    await openSheet(makeRequest());
-    expect(screen.getByText('Pick the pest activity, 1 to 5.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '2, low' }));
-    expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false);
-  });
-
-  test('a first visit opens the tracker at 5 and sends it as the untouched prefill (Phase 1 off by default)', async () => {
-    const request = makeRequest({ rating: { allowed: true, firstVisit: true, scaleLabels: null } });
+  test('routine closeout removes Activity found, starter chips, and collapsed Tip/Blog while keeping searchable Tips & Blog visible (owner 2026-12-08)', async () => {
+    const tip = (id, label) => ({ id, label, keywords: [], copy: `${label} copy.` });
+    const request = makeRequest({
+      context: { fastCompletePhase1: true },
+      tips: { available: true, groups: [{ id: 'g1', label: 'General', tips: [tip('t1', 'Check porch lights')] }], more: [] },
+      blog: { available: true, posts: [{ id: 'b1', slug: 'ants', title: 'Ant guide' }] },
+    });
     await openSheet(request);
-    expect(screen.getByRole('button', { name: '5, high' }).getAttribute('aria-pressed')).toBe('true');
-    await generate({ rating: null });
-    // The untouched 5 is a scoring default, never an observed finding for the
-    // report writer (codex local r28 on #5538).
+    expect(screen.queryByRole('group', { name: 'Activity found' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit Tip & blog post' })).toBeNull();
+    expect(await screen.findByLabelText('Search tips')).toBeTruthy();
+    expect(await screen.findByLabelText('Search the Waves blog')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
+    await generate();
+    expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     expect(request.bodies('/generate-report')[0].pestActivityRating).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
-    expect(body.clientPestRating).toBe(5);
-    expect(body.clientPestRatingPrefilled).toBe(true);
+    expect(body).not.toHaveProperty('clientPestRating');
+    expect(body).not.toHaveProperty('clientPestRatingPrefilled');
   });
 
-  test('choosing the first visit\'s 5 itself reaches the report writer (codex local r28 on #5538)', async () => {
-    const request = makeRequest({ rating: { allowed: true, firstVisit: true, scaleLabels: null } });
-    await openSheet(request);
-    await generate({ rating: '5, high' });
-    expect(request.bodies('/generate-report')[0].pestActivityRating).toBe(5);
-  });
-
-  test('Phase 1 on (fastCompletePhase1: true): replaces 1-5 rating with Activity found No/Yes + chips and sends clientPestRating: 0 on All clear', async () => {
-    const firstVisitReq = makeRequest({
-      context: { fastCompletePhase1: true },
-      rating: { allowed: true, firstVisit: true, scaleLabels: null },
+  test('physical treatment add-on blocks on Step 1 where the note box lives, while non-treatment WaveGuard setup does not block', async () => {
+    const request = makeRequest({
+      context: {
+        fastCompletePhase1: true,
+        treatmentAddons: [{ id: 'a1', serviceKey: 'termite_installation_setup', serviceName: 'Termite Installation Setup' }],
+      },
     });
-    await openSheet(firstVisitReq);
-    expect(screen.queryByRole('button', { name: '5, high' })).toBeNull();
-    const tracker = screen.getByRole('group', { name: 'Activity found' });
-    expect(within(tracker).getAllByRole('button').map((button) => button.textContent)).toEqual(['No (All clear)', 'Yes (Activity found)']);
-    expect(screen.getByText('Pick whether pest activity was found.')).toBeTruthy();
-    await generate({ rating: 'No (All clear)' });
-    expect(firstVisitReq.bodies('/generate-report')[0].pestActivityRating).toBeNull();
-    expect(firstVisitReq.bodies('/generate-report')[0].observations).toEqual(['No visible pest activity observed (all clear).']);
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
-    await screen.findByTestId('fast-complete-sent');
-    const [clearBody] = firstVisitReq.bodies('/complete');
-    expect(clearBody.clientPestRating).toBe(0);
-    expect(clearBody).not.toHaveProperty('clientPestRatingPrefilled');
-    expect(clearBody).not.toHaveProperty('observations');
-
-    cleanup();
-    const request = makeRequest({ context: { fastCompletePhase1: true } });
     await openSheet(request);
-    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: 'Yes (Activity found)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Foundation' }));
-    expect(screen.getByLabelText('Tell me about the visit').value).toContain('Activity noted: Ants at foundation.');
+    expect(screen.getByText(/Confirm Termite Installation Setup/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.getByText(/Add a short treatment note for Termite Installation Setup/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Treatment note for Termite Installation Setup'), { target: { value: 'Installed 14 stations' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see');
-    expect(request.bodies('/generate-report')[0].observations).toEqual(['Activity noted: Ants at foundation.']);
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
-    await screen.findByTestId('fast-complete-sent');
-    expect(request.bodies('/complete')[0].observations).toEqual(['Activity noted: Ants at foundation.']);
-    expect(request.bodies('/complete')[0].clientPestRatingCleared).toBe(true);
-    expect(request.bodies('/complete')[0]).not.toHaveProperty('clientPestRating');
   });
 
   test('a stock at zero holds the report, and Check stock on the visit step re-reads it', async () => {
@@ -284,7 +254,6 @@ describe('the visit step', () => {
     const products = () => CATALOG.map((p) => (p.id === 'taurus' ? { ...p, inventory_unit: 'fl_oz', inventory_on_hand: stock } : p));
     await openSheet(makeRequest({ products }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     expect(screen.getByText('Taurus SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
     const generateButton = screen.getByRole('button', { name: 'Generate AI report' });
     expect(generateButton.disabled).toBe(true);
@@ -311,11 +280,6 @@ describe('the visit step', () => {
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')).toHaveLength(1);
   });
-
-  test('the tracker reads the server\'s scale labels', async () => {
-    await openSheet(makeRequest({ rating: { allowed: true, scaleLabels: ['None', 'Barely', 'Some', 'Moderate', 'A lot', 'Severe'] } }));
-    expect(screen.getByRole('button', { name: '5, severe' })).toBeTruthy();
-  });
 });
 
 describe('generate and read', () => {
@@ -341,7 +305,7 @@ describe('generate and read', () => {
       scheduledServiceId: 'svc-1',
       serviceNotes: NOTE,
       customerInteraction: 'Customer not home — partial access',
-      pestActivityRating: 3,
+      pestActivityRating: null,
       includeCustomerComms: true,
       technicianName: 'Adam',
       serviceDate: 'October 1, 2026',
@@ -359,7 +323,7 @@ describe('generate and read', () => {
       expect(screen.getByRole('heading', { name: title })).toBeTruthy();
     }
     expect(screen.getByText('We placed bait along the counter edge and treated around the outside of the house.')).toBeTruthy();
-    expect(screen.getByTestId('fast-complete-heard').textContent).toBe('Heard from you: treated inside and outside · for ghost ants');
+    expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
   });
 
   test('the report step offers no tip of its own; the tip the tech searched for on the visit step is the one sent (owner 2026-10-12)', async () => {
@@ -399,7 +363,6 @@ describe('generate and read', () => {
   test('a failed write says so and offers to try again', async () => {
     await openSheet(makeRequest({ report: Object.assign(new Error('Writer is busy.'), { status: 503 }) }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     expect(await screen.findByText('Writer is busy. Try again.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
@@ -420,7 +383,6 @@ describe('generate and read', () => {
     await screen.findByText(/Taurus SC 1.6 fl oz/);
     expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('Writer is busy. Try again.');
     // The form tells the header one render later.
@@ -441,15 +403,15 @@ describe('generate and read', () => {
   });
 
   test.each([
-    ['never says where', { areas: [], pests: ['ants'] }, 'Heard from you: where you treated: not heard · for ants'],
-    ['denies a place heard', { areas: ['Outside'], unclearAreas: ['Inside'], pests: [] }, 'Heard from you: treated outside · not clear: inside'],
-    ['treats for a pest not heard', { areas: ['Outside'], unclearAreas: [], pests: ['ants'], unclearPests: ['roaches'], spray: 'spot', unclearSpray: false }, 'Heard from you: treated outside · spot spraying · for ants · not clear: whether for roaches'],
-    ['leaves how it sprayed unclear', { areas: ['Outside'], unclearAreas: [], pests: ['ants'], spray: null, unclearSpray: true }, 'Heard from you: treated outside · not clear: how you sprayed · for ants'],
-    ['says no spraying while a spray is on the visit', { areas: ['Inside'], unclearAreas: [], pests: ['ants'], spray: null, noSpray: true }, 'Heard from you: treated inside · no spraying · for ants'],
-  ])('a note that %s shows what was heard and never holds the send (owner 2026-10-10: no rewriting the note)', async (_label, facts, heard) => {
+    ['never says where', { areas: [], pests: ['ants'] }],
+    ['denies a place heard', { areas: ['Outside'], unclearAreas: ['Inside'], pests: [] }],
+    ['treats for a pest not heard', { areas: ['Outside'], unclearAreas: [], pests: ['ants'], unclearPests: ['roaches'], spray: 'spot', unclearSpray: false }],
+    ['leaves how it sprayed unclear', { areas: ['Outside'], unclearAreas: [], pests: ['ants'], spray: null, unclearSpray: true }],
+    ['says no spraying while a spray is on the visit', { areas: ['Inside'], unclearAreas: [], pests: ['ants'], spray: null, noSpray: true }],
+  ])('a note that %s never shows Heard from you and never holds the send', async (_label, facts) => {
     await openSheet(makeRequest({ facts: { available: true, status: 'read', ...facts } }));
     await generate();
-    expect(screen.getByTestId('fast-complete-heard').textContent).toBe(heard);
+    expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     expect(screen.queryByText(/write it again/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
   });
@@ -458,7 +420,6 @@ describe('generate and read', () => {
     const request = makeRequest({ promises: () => new Promise(() => {}) });
     await openSheet(request);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     expect(screen.getByText('Loading promises…')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
   });
@@ -502,10 +463,10 @@ describe('generate and read', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    fireEvent.click(screen.getByRole('button', { name: '4, elevated' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
     fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
-    expect(request.bodies('/generate-report')[1]).toMatchObject({ pestActivityRating: 4, fresh: true });
+    expect(request.bodies('/generate-report')[1]).toMatchObject({ customerInteraction: 'Customer not home — full access', fresh: true });
     expect(await screen.findByRole('button', { name: 'Complete & send' })).toBeTruthy();
   });
 
@@ -556,7 +517,6 @@ describe('generate and read', () => {
     const request = makeRequest({ photos: () => (reads++ === 0 ? firstRead.then(() => ({ photos: list })) : { photos: list }) });
     await openSheet(request);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     expect(screen.getByText('Loading photos…')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     releasePhotos();
@@ -711,13 +671,13 @@ describe('complete and send', () => {
       reportDraftBase: REPORT,
       areasServiced: ['Inside', 'Outside'],
       customerInteraction: 'not_home_partial_access',
-      clientPestRating: 3,
       sendCompletionSms: true,
       includePayLink: true,
       requestReview: true,
       techTips: null,
     });
     expect(body).not.toHaveProperty('observations');
+    expect(body).not.toHaveProperty('clientPestRating');
     expect(body).not.toHaveProperty('clientPestRatingPrefilled');
     expect(body).not.toHaveProperty('customerRecapMode');
     expect(body.expectedVisit).toBeTruthy();
@@ -879,7 +839,7 @@ describe('complete and send', () => {
     await openSheet(request);
     await generate();
     expect(request.bodies('/generate-report')[0].products[0].applicationMethod).toBe('perimeter_spray');
-    expect(screen.getByTestId('fast-complete-heard').textContent).toBe('Heard from you: treated inside and outside · perimeter spray · for ghost ants');
+    expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     // owner 2026-10-22: no trace is required for any service, so nothing holds the send.
     expect(screen.queryByText('Trace where you sprayed: Taurus SC is a perimeter spray.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
@@ -1385,7 +1345,6 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     await openSheet(makeRequest({ photos: staged.photos, photoChange: staged.photoChange }), NOTE_BOX);
     await screen.findByText('Counter edge');
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     fireEvent.click(screen.getByRole('button', { name: 'Describe photo 1' }));
     expect(await screen.findByText('Save or cancel the photo description first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
@@ -1458,7 +1417,6 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     // The box shows the changes the server took, but an unread visit holds
     // the report until a read lands (codex local r2 on #5624).
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     expect(await screen.findByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     online = true;
@@ -1525,7 +1483,6 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     await openSheet(request, NOTE_BOX);
     expect(await screen.findByText('Couldn’t read the visit’s photos. Check the connection.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     expect(screen.getByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     online = true;
@@ -1554,7 +1511,6 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     expect(screen.getByText('Counter edge')).toBeTruthy();
     expect(screen.getByText('Ants along the slider track')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     expect(screen.getByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
   });

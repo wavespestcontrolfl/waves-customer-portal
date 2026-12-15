@@ -251,7 +251,7 @@ describe('attachPlannedBlocks', () => {
     expect(after[0].plannedStopKey).not.toBe(after[1].plannedStopKey);
   });
 
-  it('carries followupIncluded and notes through attachPlannedBlocks so German roach 2nd stop plans 20m', () => {
+  it('carries followupIncluded and notes through attachPlannedBlocks so German roach 2nd stop plans 30m', () => {
     process.env.GATE_SCHEDULING_CAPACITY = 'plan';
     const initial = [row('gr1', '08:00', A, { serviceTypeRaw: 'German Roach Cleanout Service' })];
     const followUpFlag = [row('gr2', '08:00', A, { serviceTypeRaw: 'German Roach Cleanout Service', followupIncluded: true })];
@@ -260,8 +260,8 @@ describe('attachPlannedBlocks', () => {
     attachPlannedBlocks(followUpFlag, EARLY);
     attachPlannedBlocks(followUpNotes, EARLY);
     expect(initial[0].plannedMinutes).toBe(45);
-    expect(followUpFlag[0].plannedMinutes).toBe(20);
-    expect(followUpNotes[0].plannedMinutes).toBe(20);
+    expect(followUpFlag[0].plannedMinutes).toBe(30);
+    expect(followUpNotes[0].plannedMinutes).toBe(30);
   });
 
   it('stamps nulls on every row of an empty or unplaceable day', () => {

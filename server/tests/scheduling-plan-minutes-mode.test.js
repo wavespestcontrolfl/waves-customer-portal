@@ -57,7 +57,7 @@ describe('the planning table under plan-only mode', () => {
     ['Pest Control Re-Service', 15],
     ['Waves Assessment', 25],
     ['Rodent Trapping Service', 45],
-    ['Cockroach Treatment Service', 35],
+    ['Cockroach Treatment Service', 45],
     ['Bee / Wasp Nest Removal Service', 30],
     ['Monthly Mosquito Control Service', 30],
   ])('%s plans %i minutes', (name, minutes) => {

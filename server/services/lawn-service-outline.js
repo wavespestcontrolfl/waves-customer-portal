@@ -19,7 +19,7 @@ const { NORTH_PORT_FERTILIZER_SETBACKS } = require('./lawn-fertilizer-safety');
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const TEMPLATE_VERSION = 'mvp-1';
 const CONTENT_LIBRARY_VERSION = 'seed-v1';
-const V13_VISUAL_CONTENT_LIBRARY_VERSION = 'lawn-v13-visual-4';
+const V13_VISUAL_CONTENT_LIBRARY_VERSION = 'lawn-v13-visual-5';
 const PRODUCT_REGISTRY_VERSION = 'public-facts-v1';
 const PROTOCOL_VERSION = 'lawn-v4';
 const V13_PROTOCOL_VERSION = 'lawn-v13';
@@ -328,7 +328,7 @@ const V13_FULL_OUTLINE_CATEGORIES = [
   [/stonewall|dimension/i, 'Pre-emergent weed control', ['barrier']],
   [/nutra-tech/i, 'Micronutrients', ['micros']],
   [/(?:^|[^\d.])\d{1,2}-\d{1,2}-\d{1,2}(?!\d)/, 'Fertilizer and nutrition', ['feeding']],
-  [/tetrino|arena|talak|crosscheck|acelepryn|dylox|advion|topchoice/i, 'Insect control', ['insects']],
+  [/tetrino|arena|talak|crosscheck|acelepryn|dylox|advion|topchoice|suprado/i, 'Insect control', ['insects']],
   [/artavia|velista|gravex|headway/i, 'Disease control', ['disease']],
   [/celsius|certainty|blindside|dismiss/i, 'Weed spot treatment', ['weeds']],
   [/dispatch|surfactant/i, 'Wetting agent', ['dry_spots']],
@@ -402,7 +402,7 @@ function protocolVisitForMonth(turfType, month) {
 }
 
 function northPortApril(rule, month) {
-  return rule?.jurisdiction_id === 'north_port_fl' && Number(month) === 4 && isRestrictedSeason(rule, month);
+  return rule?.jurisdiction_id === 'north_port_fl' && (Number(month) === 4 || Number(month) === 5) && isRestrictedSeason(rule, month);
 }
 
 function monthlyOutlineVisit(visit, rule) {
@@ -1110,8 +1110,9 @@ async function loadV13ProductList(db, trackKey, rule) {
     .map((product) => {
       const row = byName.get(product.name);
       const ingredient = activeIngredientText(row);
-      // A name's own trailing bracket ("Artavia 2 SC (Azoxy)") gives way to the ingredient's.
-      const name = row?.display_name || product.name;
+      // A name's own trailing bracket ("Artavia 2 SC (Azoxy)") gives way to the ingredient's, and
+      // catalog container pack sizes ("Dismiss 64 oz") stay off the customer-facing product list.
+      const name = (row?.display_name || product.name).replace(/\s+\d+(?:\.\d+)?\s*(?:fl\s*oz|oz|lb|gal|qt|pt)$/i, '');
       const label = ingredient ? name.replace(/\s*\([^)]*\)$/, '') : name;
       return { step: product.step, text: ingredient ? `${label} (${ingredient})` : label };
     });

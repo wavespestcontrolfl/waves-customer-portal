@@ -44,7 +44,7 @@ const { notFoundBody } = require('../middleware/errors');
 const { noStore } = require('../middleware/no-store');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const {
-  inAppEnabled, resolveOpsDigest, readCleanWatermark, CATEGORY, truncateAtWord, alertClassFor,
+  inAppEnabled, resolveOpsDigest, readCleanWatermark, CATEGORY, truncateAtWord, resolveDigestBellBody, alertClassFor,
   decideRingForNewRow, ringOnRefreshFrom, normalizeItemKeys, itemSetHashFor, itemKeysMetaFor, isActivityOnlyDigest,
 } = require('../services/ops-digest');
 const { ACTIVITY_LINK, routeFor } = require('../config/ops-alert-routes');
@@ -362,6 +362,7 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
   const itemSetHash = itemSetHashFor(itemIds);
   const itemKeysMeta = itemKeysMetaFor(itemIds, itemKeys, itemSetHash);
   const forceActivityOnly = isActivityOnlyDigest({ summary: bellBody, detail: text, newCount: resolvedNewCount });
+  const effectiveBody = resolveDigestBellBody({ summary: bellBody, detail: text, audience: resolvedAudience, activityOnly: forceActivityOnly });
   const { ringOpt: ringOnRefreshOpt, countMeta, ownerQuietMeta } = ingestRingOptions({
     resolvedAudience, count: resolvedCount, newCount: resolvedNewCount, itemKeys, itemSetHash, forceActivityOnly,
   });
@@ -396,7 +397,7 @@ router.post('/', darkUnlessConfigured, ingestAuth, async (req, res) => {
           alertClass, source: SOURCE, key: null, opsKey: key, count: resolvedCount, newCount: resolvedNewCount, itemKeys, itemSetHash,
         })))
         : false;
-      const row = await NotificationService.notifyAdmin(CATEGORY, title, bellBody, {
+      const row = await NotificationService.notifyAdmin(CATEGORY, title, effectiveBody, {
         link: resolvedLink,
         bell: true,
         detail: text,

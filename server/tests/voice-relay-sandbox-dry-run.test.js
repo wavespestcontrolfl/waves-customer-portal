@@ -208,6 +208,7 @@ describe('every call_log query site is either sandbox-excluding or audited as sa
     'services/call-processing-stall-watchdog.js': 'requires a recording (recording-less rows are filtered before the page)',
     'services/promised-estimate-watcher.js': 'requires an enriched quote_promised extraction',
     'services/unworked-comms-watcher.js': 'requires disposition = callback_task_created, which only extraction sets',
+    'services/voicemail-callback-reminder.js': 'outbound callback uses personCallBackSql (outbound only); inbound repeat query applies whereNotSandboxCall',
     'scripts/backfill-resolution-artifacts.js': 'requires ai_extraction_enriched, which the relay never writes',
     'scripts/backfill-call-route-decisions.js': 'requires a processing_status only the recording processor sets',
     'scripts/speaker-label-eval.js': 'requires transcript_structured, which only the recording processor writes',

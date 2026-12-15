@@ -107,8 +107,8 @@ async function officeLedgerCost(db, startDate, endDate) {
  * A grouped visit (scheduled_services.visit_id, one parent service_visits row per physical stop) counts once
  * however many of its services were done; a record with no group counts on its own.
  */
-async function paidStopsForWindow(db, startDate, endDate) {
-  const row = await db('service_records as sr')
+async function paidStopsForWindow(db, startDate, endDate, opts = {}) {
+  const query = db('service_records as sr')
     .leftJoin('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
     .whereBetween('sr.service_date', [startDate, endDate])
     .where('sr.status', 'completed')
@@ -121,7 +121,11 @@ async function paidStopsForWindow(db, startDate, endDate) {
     })
     .where(function visitNotIncludedFollowup() {
       this.whereNull('ss.followup_included').orWhere('ss.followup_included', false);
-    })
+    });
+  if (opts && opts.technicianId) {
+    query.whereRaw('COALESCE(sr.technician_id, ss.technician_id) = ?', [opts.technicianId]);
+  }
+  const row = await query
     .select(db.raw('COUNT(DISTINCT COALESCE(ss.visit_id::text, sr.id::text)) as n'))
     .first();
   return Number(row && row.n) || 0;

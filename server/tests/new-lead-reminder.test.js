@@ -552,7 +552,12 @@ describe('the 15-minute push (no gate)', () => {
 
   test('both reminders\' stamps are left out of the bell version, so a stamp never refuses an admin\'s Done', () => {
     const { REMINDER_STAMP_KEYS } = jest.requireActual('../services/notification-service')._private;
-    expect([...REMINDER_STAMP_KEYS].sort()).toEqual([PUSH_STAMP, LEAD_STAMPS, require('../services/lead-call-reminder').__private.STAMP].sort());
+    expect([...REMINDER_STAMP_KEYS].sort()).toEqual([
+      PUSH_STAMP,
+      LEAD_STAMPS,
+      require('../services/lead-call-reminder').__private.STAMP,
+      require('../services/voicemail-callback-reminder').__private.STAMP,
+    ].sort());
   });
 
   test('a bell with a dedupe key is stamped under notifyAdmin\'s lock for that key, then the lead\'s; one without takes only the lead\'s', async () => {

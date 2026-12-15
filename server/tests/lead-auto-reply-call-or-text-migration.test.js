@@ -49,13 +49,15 @@ describe('renderLeadAutoReply keeps the lead text to one GSM-7 segment', () => {
     ({ renderLeadAutoReply } = require('../services/lead-auto-reply'));
   });
 
+  const DAYTIME = new Date('2026-12-07T15:30:00Z');
+
   test.each([
     ['Sarah', 'Hello Sarah,'],
     ['Zoë', 'Hello Zoe,'],
     ['Bartholomew-Alexander', 'Hello there,'],
     ['', 'Hello there,'],
   ])('%p renders as %p in one GSM-7 segment', async (name, opener) => {
-    const body = await renderLeadAutoReply(name, 'c-1');
+    const body = await renderLeadAutoReply(name, 'c-1', { now: DAYTIME });
     expect(body.startsWith(opener)).toBe(true);
     expect(countSegments(body)).toMatchObject({ encoding: 'GSM_7', segmentCount: 1 });
   });
@@ -63,7 +65,7 @@ describe('renderLeadAutoReply keeps the lead text to one GSM-7 segment', () => {
   test('every render pins the base row, so the fallback cannot re-roll a variant', async () => {
     const { renderSmsTemplate } = require('../services/sms-template-renderer');
     renderSmsTemplate.mockClear();
-    await renderLeadAutoReply('Bartholomew-Alexander', 'c-1');
+    await renderLeadAutoReply('Bartholomew-Alexander', 'c-1', { now: DAYTIME });
     expect(renderSmsTemplate).toHaveBeenCalledTimes(2);
     for (const call of renderSmsTemplate.mock.calls) expect(call[3]).toEqual({ noVariants: true });
   });

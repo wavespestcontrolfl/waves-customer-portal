@@ -1166,7 +1166,48 @@ async function reviewAskDeliveryEvidenceFor(requests) {
 // (delete this request's reservation once nothing usable stands behind it)
 // is likewise the seam's releaseUnsent, called by requestId below.
 
+function parseFutureClampedDate(raw) {
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Date(Math.max(parsed.getTime(), Date.now()));
+}
+
+function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType }) {
+  const overrideAt = parseFutureClampedDate(firstTouchAtOverride);
+  if (overrideAt) return { firstTouchAt: overrideAt, timingReason: "operator_timing" };
+  const explicitDelay = Number(delayMinutes);
+  if (delayMinutes !== undefined && delayMinutes !== null && Number.isFinite(explicitDelay)) {
+    return { firstTouchAt: new Date(Date.now() + Math.max(0, explicitDelay) * 60000), timingReason: "operator_timing" };
+  }
+  const reportDueAt = afterReportDueAt(reportTextAnchor);
+  if (reportDueAt !== null) return { firstTouchAt: reportDueAt, timingReason: "after_report" };
+  if (customReviewDelayDays === 0) return { firstTouchAt: new Date(), timingReason: "smart_window" };
+  const baseAt = completedAt ? new Date(completedAt) : new Date();
+  return { firstTouchAt: calculateReviewSendPlan(baseAt, svcType).at, timingReason: "smart_window" };
+}
+
 // ══════════════════════════════════════════════════════════════
+// Owner ruling 2026-12-07 ("do ll 4"): defer an unsent post-service review ask
+// while the customer has an unpaid failed-payment invoice, WITHOUT advancing
+// the sequence step so it sends automatically once payment settles.
+const PAYMENT_FAILED_DEFER_WINDOW_MS = 72 * 3600000;
+const PAYMENT_FAILED_RECHECK_MS = 15 * 60000;
+async function paymentFailedDeferUntil(seq) {
+  if (!seq?.customer_id || seq.started_by !== "post_service" || Number(seq.touches_sent || 0) !== 0 || seq.customer_requested) return null;
+  if (Date.now() - new Date(seq.started_at || 0).getTime() > PAYMENT_FAILED_DEFER_WINDOW_MS) return null;
+  const cutoff = new Date(Date.now() - PAYMENT_FAILED_DEFER_WINDOW_MS);
+  const hit = await require("./review-ask-drafter").recentUnpaidPaymentFailureFriction(seq.customer_id, cutoff);
+  return hit ? new Date(Date.now() + PAYMENT_FAILED_RECHECK_MS) : null;
+}
+
+function isHeldReportCandidate(seq) {
+  return Boolean(seq.service_record_id) && seq.started_by === "post_service"
+    && Number(seq.current_step || 0) === 0 && Number(seq.touches_sent || 0) === 0
+    && !seq.customer_requested && parseDecision(seq.decision)?.reason === "smart_window"
+    && Date.now() - new Date(seq.started_at || 0).getTime() <= 24 * 3600000;
+}
+
 const ReviewService = {
   completionReviewDelay(notes = {}) {
     // The completion panel's explicit timing selection (Now / Tomorrow 8 AM
@@ -1775,13 +1816,11 @@ const ReviewService = {
         const isFollowUpChild = !visitDeclaredInitial && !!(svc.parent_service_id || svc.followup_source_service_id);
 
         if (liveChild) {
-          // Another treatment in this series is still on the books. An
-          // unlinked earlier line visit already carried the first ask
-          // (codex #3243 r3 P1) — a linked child alone doesn't make this
-          // the series opener.
+          // Owner ruling 2026-12-04: multi-treatment / two-visit jobs wait
+          // until after the final treatment (no Visit-1 review ask).
           return isFollowUpChild || trapPrior
             ? { skip: "multi_treatment_middle" }
-            : { plan: OUTREACH.MULTI_TREATMENT_FIRST_PLAN };
+            : { skip: "multi_treatment_wait_final" };
         }
         if (anyChild) {
           // Only COMPLETED children remain: the series moved past this visit
@@ -1893,7 +1932,7 @@ const ReviewService = {
           }
           return trapPrior
             ? { plan: OUTREACH.DEFAULT_SEQUENCE_PLAN, seriesFinal: true }
-            : { plan: OUTREACH.MULTI_TREATMENT_FIRST_PLAN };
+            : { skip: "multi_treatment_wait_final" };
         }
         if (TWO_TREATMENT_PACKAGE_KEYS.has(svc.service_key)) {
           // Named two-treatment package with no child linkage — position in
@@ -1920,7 +1959,7 @@ const ReviewService = {
             .first();
           return prior
             ? { plan: OUTREACH.DEFAULT_SEQUENCE_PLAN, seriesFinal: true }
-            : { plan: OUTREACH.MULTI_TREATMENT_FIRST_PLAN };
+            : { skip: "multi_treatment_wait_final" };
         }
         if (svc.is_recurring === true) {
           return { plan: OUTREACH.RECURRING_SEQUENCE_PLAN };
@@ -2001,6 +2040,7 @@ const ReviewService = {
     customerRequested = null,
     // What happened to the report text ({ status: 'sent'|'paid', at }).
     reportTextAnchor = null,
+    askContext, firstTouchAtOverride, customReviewDelayDays,
   }) {
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
@@ -2077,26 +2117,9 @@ const ReviewService = {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=${resolved.skip})`);
         return { started: false, reason: resolved.skip };
       }
-      // An explicit timing choice (completion panel "Now"/"Tomorrow 8 AM"/
-      // custom, invoice scheduled minutes) wins over the smart send window —
-      // the operator's selection must not be silently ignored in cadence
-      // mode (Codex P2, r2). 0 = "Now" → first cron tick.
-      const explicitDelay = Number(delayMinutes);
-      const explicitTiming = delayMinutes !== undefined && delayMinutes !== null && Number.isFinite(explicitDelay);
-      // Automatic = 10 minutes after the report text for every service line
-      // (afterReportDueAt): sent -> after its send, paid -> after payment. Any
-      // other report (held for the morning, the App, failed, blocked, unknown)
-      // keeps the smart window. Explicit timing above still wins.
-      const reportDueAt = !explicitTiming ? afterReportDueAt(reportTextAnchor) : null;
-      const afterReport = reportDueAt !== null;
-      const firstTouchAt = explicitTiming
-        ? new Date(Date.now() + Math.max(0, explicitDelay) * 60000)
-        : afterReport
-          ? reportDueAt
-          : calculateReviewSendPlan(
-            completedAt ? new Date(completedAt) : new Date(),
-            svcType,
-          ).at;
+      const { firstTouchAt, timingReason } = resolvePostServiceFirstTouch({
+        delayMinutes, firstTouchAtOverride, customReviewDelayDays, reportTextAnchor, completedAt, svcType,
+      });
       const result = await this.startReviewSequence({
         customerId,
         serviceRecordId,
@@ -2108,8 +2131,9 @@ const ReviewService = {
         plan: resolved.plan,
         seriesFinal: resolved.seriesFinal === true,
         customerRequested: customerRequested || null,
+        askContext,
         decision: sequenceDecision({
-          reason: customerRequested ? "customer_requested" : explicitTiming ? "operator_timing" : afterReport ? "after_report" : "smart_window",
+          reason: customerRequested ? "customer_requested" : timingReason,
           plannedAt: firstTouchAt,
           nextEvalAt: firstTouchAt,
         }),
@@ -2166,8 +2190,9 @@ const ReviewService = {
   // pullAskAfterHeldReport. Null otherwise. Bounded at 24 hours from
   // enrollment; a failed read never holds (the ask keeps today's behavior).
   async _heldReportQueuedRetryAt(seq) {
-    if (!seq.service_record_id || seq.started_by !== "post_service" || Number(seq.current_step || 0) !== 0 || Number(seq.touches_sent || 0) !== 0) return null;
-    if (seq.customer_requested || parseDecision(seq.decision)?.reason !== "smart_window" || Date.now() - new Date(seq.started_at || 0).getTime() > 24 * 3600000) return null;
+    const payFailUntil = await paymentFailedDeferUntil(seq);
+    if (payFailUntil) return payFailUntil;
+    if (!isHeldReportCandidate(seq)) return null;
     try {
       const row = await db("service_records").where({ id: seq.service_record_id }).first("structured_notes");
       const notes = structuredNotesObject(row?.structured_notes);
@@ -2307,6 +2332,7 @@ const ReviewService = {
         customerRequested: notes.customerRequestedReview && typeof notes.customerRequestedReview === "object"
           ? notes.customerRequestedReview
           : null,
+        ...require('./post-visit-followup').reviewEnrollOverrides(notes),
       });
       // Honest outcome (codex #3235 r11 P1): the paid webhook is one-shot,
       // so a swallowed plan_resolution_failed here would silently lose the
@@ -4903,7 +4929,7 @@ const ReviewService = {
     // Quick Links manual composer send (owner 10-01 ruling "send anytime"):
     // skips click guard and 72h spacing while preserving consent/opt-out,
     // already-reviewed, and duplicate/unresolved send locks.
-    staffComposer,
+    staffComposer, askContext,
   }) {
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
@@ -5200,11 +5226,8 @@ const ReviewService = {
       : day0Template
         ? OUTREACH.DAY0_ASK_TEMPLATE_KEY
         : templateId || (customBody && customBody.trim() ? null : "friendly_ask");
-    let recordedTemplateKey = actualChannel === "email"
-      ? "review_request_email"
-      // Canonical asks record a NULL template_key (ASK_TOUCH_SQL's canonical
-      // shape, matching create()-minted rows) — never 'custom'.
-      : canonicalTemplate ? null : smsTemplateId || "custom";
+    // Canonical asks record a NULL template_key (ASK_TOUCH_SQL's canonical shape, matching create()-minted rows) — never 'custom'.
+    let recordedTemplateKey = actualChannel === "email" ? "review_request_email" : (canonicalTemplate ? null : smsTemplateId || "custom");
 
     // Personalized ask body (GATE_REVIEW_ASK_PERSONALIZED): CADENCE SMS ask
     // touches only (sequenceId required — a CSR's one-off send keeps exactly
@@ -5219,6 +5242,8 @@ const ReviewService = {
     // follow-up, yearly_ask, or retry) so a cancel text never gets a review
     // link (owner 2026-12-04). Manual sends (sequenceId == null) stay exempt.
     const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
+
+    persistedBody = await require("./post-visit-followup").resolveCustomReviewBodyForSend({ channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact, voiceVisit, voiceTechName, techName });
 
     if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled && templateId !== "yearly_ask") {
       // Identity guard (Codex P1, r1): the SMS goes to the RESOLVED service
@@ -6852,7 +6877,7 @@ const ReviewService = {
 
 
   async startReviewSequence(options, captureRetries = 1) {
-    const { customerId, plan, startedBy, locationId, serviceType, techName, serviceRecordId, scheduledServiceId = null, firstTouchAt = null, seriesFinal = false, customerRequested = null, decision = null } = options;
+    const { customerId, plan, startedBy, locationId, serviceType, techName, serviceRecordId, scheduledServiceId = null, firstTouchAt = null, seriesFinal = false, customerRequested = null, askContext, decision = null } = options;
     const retryEnrollment = () => {
       // Re-run caps and visit dedupe too: the settled winner may have sent.
       // Persistent contention must fail visibly, never claim a lost capture.
@@ -7101,9 +7126,9 @@ const ReviewService = {
           scheduled_service_id: scheduledServiceId || null,
           tech_name: tName,
           service_type: svcType,
-          started_by: startedBy || null,
-          started_at: new Date(),
+          started_by: startedBy || null, started_at: new Date(),
           customer_requested: customerRequested ? JSON.stringify(customerRequested) : null,
+          ...require("./post-visit-followup").askContextInsertColumn(askContext),
           decision: decision || sequenceDecision({
             reason: customerRequested ? "customer_requested" : firstTouchAt ? "operator_timing" : "immediate",
             plannedAt: firstTouchAt || new Date(),
@@ -7627,7 +7652,7 @@ const ReviewService = {
         sequenceStep: seq.current_step,
         triggeredBy: "sequence",
         manageRetryVia: "sequence",
-        smsOnly: seq.started_by === "yearly",
+        smsOnly: seq.started_by === "yearly", askContext: seq.ask_context,
       });
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:

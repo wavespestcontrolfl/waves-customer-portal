@@ -491,6 +491,10 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
     expect(safeDay0Topic({ serviceType: 'Quarterly Pest Control Service', observations: ['Fire ants · Front entry'] })).toBe('for the fire ants');
     expect(safeDay0Topic({ serviceType: 'Quarterly Pest Control Service', observations: ['No live pest activity was visible.', 'No ants found'] })).toBeNull();
     expect(safeDay0Topic({ serviceType: 'Quarterly Pest Control Service', observations: ['Ants', 'Spiders'] })).toBeNull();
+    // Single combined Phase 1 observation string listing multiple pests must NOT guess the first hardcoded pest ("for the ants").
+    expect(safeDay0Topic({ serviceType: 'Quarterly Pest Control Service', observations: ['Activity noted: Spiders, Ants, Wasps, Roaches at lanai / patio.'] })).toBeNull();
+    expect(safeDay0Topic({ serviceType: 'Quarterly Pest Control Service', observations: ['Fire ants and spiders near lanai'] })).toBeNull();
+    expect(safeDay0Topic({ serviceType: 'Quarterly Pest Control Service', observations: ['Activity noted: Spiders at lanai / patio.'] })).toBe('for the spiders');
 
     // Every closing x long-name combo stays strictly 1 GSM-7 segment (<=160 chars with 43-char link).
     for (const closing of DAY0_CLOSINGS) {

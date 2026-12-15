@@ -20,6 +20,14 @@
     },
     {
       "productMatch": "LESCO 24-0-11",
+      "lbPer1000": 2.1,
+      "setting": 8,
+      "bagSetting": 15,
+      "basis": "math_estimate",
+      "source": "LESCO 24-0-11 SGN 230 bag prints #15 at 4.17 lb; #8 is a reduced-rate math estimate for 2.1 lb/1k (0.5 lb N, stepped ~1.5 notches below #9½ at 3.1 lb/1k; weigh test at first use)."
+    },
+    {
+      "productMatch": "LESCO 24-0-11",
       "lbPer1000": 3.1,
       "setting": 9.5,
       "bagSetting": 15,

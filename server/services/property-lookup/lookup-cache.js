@@ -339,6 +339,58 @@ function verifiedOverridesOfRow(row) {
   return Object.keys(overrides).length ? overrides : null;
 }
 
+const MULTI_UNIT_TYPE_RE = /condo|hoa|multi|apartment|townhome_assoc/i;
+
+function isMultiUnitOrCommercialLookup(snap, record) {
+  const unitCount = Number(record?.unitCount || snap?.unitCount || 0);
+  if (unitCount > 1) return true;
+  if (snap?.isMultiUnit === true || snap?.aggregateParcel === true) return true;
+  const propType = String(snap?.propertyType || record?.propertyType || '').trim();
+  return Boolean(propType && MULTI_UNIT_TYPE_RE.test(propType));
+}
+
+function positiveDim(...vals) {
+  for (const val of vals) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+function isCountySnapshotSafe(snap, record) {
+  if (!snap || typeof snap !== 'object' || !record || typeof record !== 'object') return false;
+  if (snap.unassessedVacantParcel || hasUnconfirmedCountyEvidence(record)) return false;
+  if (isPreMarkerParkRecord(record) || !hasCountyEvidence(record)) return false;
+  return !isMultiUnitOrCommercialLookup(snap, record);
+}
+
+function extractStoredDimensions(row) {
+  if (!row) return null;
+  const overrides = row.verified_overrides || {};
+  const allowSnapshot = !isCacheDisabled() && isCountySnapshotSafe(row.enriched_snapshot, row.property_record);
+  const safe = allowSnapshot ? row.enriched_snapshot : {};
+  const homeSqFt = positiveDim(overrides.squareFootage?.value, safe.homeSqFt, safe.livingAreaSqFt);
+  const lotSqFt = positiveDim(overrides.lotSize?.value, safe.lotSqFt, safe.lotSizeSqFt);
+  const footprintSqFt = positiveDim(safe.footprintSqFt, safe.footprint);
+  return (homeSqFt || lotSqFt || footprintSqFt) ? { homeSqFt, lotSqFt, footprintSqFt } : null;
+}
+
+// Read-only $0 fallback for closeout dosage sizing when the 180-day Estimator
+// vision TTL expired (or a newer tech override invalidated vision cache).
+async function getStoredPropertyDimensions(address) {
+  if (!address) return null;
+  try {
+    const { hash } = addressKey(address);
+    const row = await db('property_lookups')
+      .where({ address_hash: hash })
+      .first('enriched_snapshot', 'property_record', 'verified_overrides');
+    return extractStoredDimensions(row);
+  } catch (err) {
+    logger.warn('[lookup-cache] stored dimensions read failed', { code: err?.code || 'none' });
+    return null;
+  }
+}
+
 // Backfill patch for rows cached BEFORE the FEMA NFHL provider shipped:
 // their stored property_record has no _floodZone key and the default TTL
 // keeps them for 180 days. Attaches the evidence to the stored JSON via an
@@ -361,6 +413,9 @@ const EVIDENCE_BACKFILL_KEYS = {
   // enforced by the reader (commercialSuiteSizeStampIsFresh), and the
   // newest sourced resolution is always the one to keep.
   _commercialSuiteSize: 'TRUE',
+  // Shadow-only Manatee 2025 RGB+NIR pixel-turf measurement (PR 1, never changes price).
+  // Allows a later successful retry to replace a transient fallback while preserving an existing 'ok'.
+  _pixelTurfShadow: "(NOT (property_record \\? '_pixelTurfShadow') OR COALESCE(property_record->'_pixelTurfShadow'->>'status', '') <> 'ok')",
 };
 
 // The profile as it may be stored. Google's Places policies allow storing a
@@ -386,22 +441,23 @@ function enrichedSnapshotForStorage(enriched) {
   return rest;
 }
 
-async function attachEvidenceToCachedLookup(address, key, value) {
+async function attachEvidenceToCachedLookup(address, key, value, { attemptId } = {}) {
   if (isCacheDisabled() || !value) return;
   const guard = EVIDENCE_BACKFILL_KEYS[key];
   if (!guard) return;
   try {
     const { hash } = addressKey(address);
-    await db('property_lookups')
+    const query = db('property_lookups')
       .where({ address_hash: hash })
       .whereNotNull('property_record')
-      .whereRaw(guard)
-      .update({
-        property_record: db.raw('property_record || ?::jsonb', [
-          JSON.stringify({ [key]: value }),
-        ]),
-        updated_at: db.fn.now(),
-      });
+      .whereRaw(guard);
+    if (attemptId) query.where({ payload_attempt_id: attemptId });
+    await query.update({
+      property_record: db.raw('property_record || ?::jsonb', [
+        JSON.stringify({ [key]: value }),
+      ]),
+      updated_at: db.fn.now(),
+    });
   } catch (err) {
     logger.warn('[lookup-cache] evidence backfill failed', { key, code: err?.code || 'none' });
   }
@@ -425,6 +481,10 @@ async function attachAddressAuditToCachedLookup(address, addressAudit) {
 
 async function attachCommercialSuiteSizeToCachedLookup(address, stamp) {
   return attachEvidenceToCachedLookup(address, '_commercialSuiteSize', stamp);
+}
+
+async function attachPixelTurfShadowToCachedLookup(address, shadow, attemptId) {
+  return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow, { attemptId });
 }
 
 // ── Attempt lifecycle (owner ruling 2026-08-11) ─────────────────
@@ -616,6 +676,14 @@ async function saveLookup(address, result, attemptId) {
     // Upsert preserves verified_overrides — they are deliberately absent
     // from the merge payload.
     await db('property_lookups').insert(payload).onConflict('address_hash').merge(payload);
+    // Shadow-only Manatee pixel-turf measurement runs ONLY after a fresh upsert succeeds
+    // with the exact payload_attempt_id written above (0 ms added lookup latency; dark by default).
+    require('./manatee-pixel-turf').maybeScheduleManateePixelTurfShadow(
+      address,
+      result,
+      attachPixelTurfShadowToCachedLookup,
+      payload.payload_attempt_id,
+    );
     logger.info('[lookup-cache] saved lookup', {
       county: payload.county,
       hasParcel: Boolean(record._parcel),
@@ -729,6 +797,7 @@ module.exports = {
   addressKey,
   applyVerifiedOverrides,
   getCachedLookup,
+  getStoredPropertyDimensions,
   hasVerifiedOverrides,
   getVerifiedOverrides,
   verifiedOverridesOfRow,
@@ -738,6 +807,7 @@ module.exports = {
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
+  attachPixelTurfShadowToCachedLookup,
   saveLookup,
   enrichedSnapshotForStorage,
   markLookupAttempt,

@@ -6907,6 +6907,33 @@
       }
     },
     {
+      "id": "6f2525a987671ccb5ddfb518",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/sameDrivewayFlow.js",
+        "line": 197,
+        "handler": "cancelStagedHoldRequest"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/dispatch/:param/stage-complete/cancel",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Uay5WdlNRbgXrlb8T6UU1-q7ij4I5oTeJUKJg6ZF16Q",
+      "evidence": [
+        "client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx",
+        "client/src/pages/tech/sameDrivewayFlow.test.jsx",
+        "server/tests/staged-auto-report.test.js"
+      ],
+      "exception": {
+        "review": "PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): direct 1-tap Undo button on the tech mobile route pill calls existing POST /admin/dispatch/:id/stage-complete/cancel to cancel a technician-owned 60s held closeout before any AI report, SMS, or Stripe charge runs, then reopens the closeout sheet for edits; covered by FastCompleteSheet.one-tap-send.test.jsx, sameDrivewayFlow.test.jsx, and staged-auto-report.test.js.",
+        "reason": "Field-only ephemeral closeout hold cancellation bound to a single technician-owned stageId inside the 60-second Undo Send window (never an office Intelligence Bar workflow); no customer communication or billing occurs. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
+    },
+    {"id":"62c2d003669beda75cfe644c","module":"shared admin","ui":{"file":"client/src/pages/tech/sameDrivewayFlow.js","line":152,"handler":"useBackgroundStagedHolds"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/stage-complete/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E","evidence":["client/src/pages/tech/sameDrivewayFlow.test.jsx","client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"],"exception":{"review":"PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only check of existing GET /admin/dispatch/:id/stage-complete/status when a schedule row turns completed so the local IndexedDB draft is only cleared once the specific stage is confirmed committed.","reason":"Read-only stage status confirmation on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."}},
+    {"id":"7eff908efb6a2db98ffa7324","module":"shared admin","ui":{"file":"client/src/pages/tech/sameDrivewayFlow.js","line":242,"handler":"ensureDurableDraftBeforeCancel"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/stage-complete/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E","evidence":["client/src/pages/tech/sameDrivewayFlow.test.jsx","client/src/components/tech/FastCompleteSheet.one-tap-send.test.jsx"],"exception":{"review":"PR 2A (GATE_FAST_COMPLETE_ONE_TAP_SEND, dark): read-only fetch of existing GET /admin/dispatch/:id/stage-complete/status before cross-device Undo cancel so submittedBody is persisted durably in IndexedDB before calling /cancel.","reason":"Read-only pre-cancel draft read on the tech mobile Today screen; no mutation, no customer send, no IB action capability claimed."}},
+    {
       "id": "8abb39a38cf2eeccbef7c2f4",
       "module": "shared admin",
       "ui": {
@@ -15458,7 +15485,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1895,
+        "line": 3010,
         "handler": "handleInsertCustomerLink"
       },
       "operation": {
@@ -15470,7 +15497,7 @@
       "status": "partially_verified",
       "previousBaselineFingerprint": "BV6pKwsUYXbTO9mkNL8nVgoFCmQJ2B-yCGwgujy1qSU",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "Inb58StJf7Yd__SQTbkKLxpCiVPYSQ5kXHrK_mXmDgE",
+      "reviewedFingerprint": "lzAoDzleTL_pHJ_30w6lv_8-0OkuZTYil0f-deMv2Iw",
       "tools": [
         "create_customer_link"
       ],
@@ -15517,6 +15544,10 @@
         {
           "scope": "contract",
           "reason": "A prepared contract link activates only through the composer's own Insert Link state (contractId on the /sms send), which a link handed to the IB cannot carry."
+        },
+        {
+          "scope": "estimate_pinned_lead",
+          "reason": "Composer action-chip optional estimateId/leadId pinning serves unconverted lead threads without a customer UUID; Intelligence Bar create_customer_link stays customer-UUID scoped."
         }
       ]
     },
@@ -24665,7 +24696,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1431,
+        "line": 1336,
         "handler": "handleAiDraft"
       },
       "operation": {
@@ -24674,14 +24705,19 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "7BnEVKiB1qbPaTY1QGRR3Qf7epa0Jaf0rlj5wdCd6zs",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "M5DpYPyvhRE_tPMhLBBE1lCgdAhpGVYq5ucRAwzHZBA",
+      "exception": {
+        "review": "Interactive SMS composer-only AI draft preview; never sends an SMS or mutates DB state.",
+        "reason": "Composer-only draft helper (admin-only rich mode behind dark GATE_SMS_RICH_AI_DRAFT) populates the Messages textarea and renders staff-only context/chips; Intelligence Bar uses its own draft/review tools."
+      }
     },
     {
       "id": "9398b834fa602ade1263cfe0",
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1933,
+        "line": 2303,
         "handler": "handleSend"
       },
       "operation": {
@@ -24690,7 +24726,7 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "e4kbXuteGZnR3yRQMuFnf6Va81tcpsvkfnbq4_2RWYg",
+      "reviewedFingerprint": "wDQkgpBnNRAt2gxknWURJGbL6I2OxwzupFfqe-Kqh0g",
       "tools": [
         "approve_agent_review_draft",
         "revise_agent_review_draft"
@@ -43721,6 +43757,166 @@
       "exception": {
         "review": "PR #9297 (2026-12-04): admin-only ScheduleBlockModal GET/POST/DELETE /api/admin/schedule/blocks for mid-day staff time blocks and phone push/bell reminders.",
         "reason": "Dedicated Admin -> Schedule modal for staff personal time blocks and phone push alerts; Intelligence Bar write-tool exposure is intentionally out of scope for this PR."
+      }
+    },
+    {
+      "id": "a182703b9707bff8dd5bb40d",
+      "module": "SmsInboxTriageControls.jsx",
+      "ui": {
+        "file": "client/src/components/admin/SmsInboxTriageControls.jsx",
+        "line": 130,
+        "handler": "useSmsInboxTriage"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/communications/conversations/triage",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "5bBZndfqRh9AGxEcetFrM7oqOyw2JlVCCKzR94MUv9g",
+      "exception": {
+        "review": "SMS Inbox Needs-Reply & auto-clear on reply (owner 2026-12-07); sms-inbox-triage.test.js + sms-inbox-order.test.js",
+        "reason": "Inbox 1-tap Done and Keep on top buttons (POST /admin/communications/conversations/triage): updates staff inbox triage state and read markers only; no customer contact. No Intelligence Bar parity is claimed."
+      }
+    },
+    {
+      "id": "895fc4dfef59aa5e5afddd77",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/TechIrrigationCaptureCard.jsx",
+        "line": 56,
+        "handler": "handleSave"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/lawn-assessment/irrigation-capture",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "_XL03jyJ60vs2uAuITPY701V3gFi5T3o4UuoYabkehg",
+      "exception": {
+        "review": "PR #9350 (2026-12-08): optional 10-second tech sprinkler-settings capture card inside FastCompleteLawnSheet (POST /api/admin/lawn-assessment/irrigation-capture); tech-irrigation-capture.test.js + FastCompleteLawnSheet.test.jsx",
+        "reason": "Field technician mobile visit-completion card for recording minutes/zone and head type at the customer primary home; Intelligence Bar parity is intentionally out of scope."
+      }
+    },
+    {
+      "id": "1ac0e0fc80655e1d4d1b13db",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 162,
+        "handler": "FieldAiScoreboardTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/field-ai/unconfirmed-grass-lawns",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "gDTnIQCeOxTGiYOLRRZfvPXOwhWYRuoQsEDuseWjGNE",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "7df70c9a32f66f193113a9eb",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/SawSomethingButton.jsx",
+        "line": 72,
+        "handler": "submit"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/field-ai/saw-something",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Ae0Gmvt1F9Xx3nOWNEnZZcgnokOkKY07Cg4Ij7s8fpg",
+      "evidence": [
+        "client/src/components/tech/SawSomethingButton.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "85c93558c9416409cd2c474e",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 184,
+        "handler": "confirmGrass"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/field-ai/confirm-grass/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "G6hqc58WYhRElu4whHiqYUUBH6Qja74n06Siuq1vNMw",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "959562a461aa31a910147cd0",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 175,
+        "handler": "FieldAiScoreboardTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/field-ai/flag-photo/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "qnfu4cbX-yOK7ZuESPl1F4X-rPR7ml_rBt2SpcmkTL8",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
+      }
+    },
+    {
+      "id": "cc86764615cd0ce385a08101",
+      "module": "FieldAiScoreboardTab.jsx",
+      "ui": {
+        "file": "client/src/components/admin/FieldAiScoreboardTab.jsx",
+        "line": 161,
+        "handler": "FieldAiScoreboardTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/field-ai/scoreboard",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "IubPWy9Y0OaZ0wr5JbpomqCfNLMUyko8w4SPGFrc40M",
+      "evidence": [
+        "client/src/components/admin/FieldAiScoreboardTab.test.jsx",
+        "server/tests/field-ai-wave1.test.js"
+      ],
+      "exception": {
+        "review": "Wave 1 Field AI PR (owner 2026-12-08): dedicated Field AI scoreboard, 1-tap owner grass confirmation, and mobile tech Saw something photo flag UI.",
+        "reason": "Dedicated Compliance Field AI tab and mobile tech closeout camera modal; Intelligence Bar parity is intentionally out of scope for Wave 1."
       }
     }
   ],

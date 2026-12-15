@@ -23,6 +23,7 @@ const { countSegments } = require('./messaging/segment-counter');
 const { withSmsConsentLock } = require('../utils/customer-comms-lock');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
 const { isValidNanpNumber } = require('../utils/phone');
+const { etParts } = require('../utils/datetime-et');
 
 /**
  * The lead auto-reply (lead_auto_reply_biz) is sent AT MOST ONCE per
@@ -268,7 +269,18 @@ async function delayedLeadReplyStillEligible(customerId, phoneDigits, conn = db,
 // variant re-rolled for the fallback could be a different, longer creative
 // (Codex #6336 P2). The current-customer quote text renders its own row the
 // same way (CURRENT_CUSTOMER_QUOTE_TEXT).
-async function renderLeadAutoReply(firstName, customerId, { templateKey = 'lead_auto_reply_biz', workflow = 'lead_webhook_auto_reply' } = {}) {
+// Owner ruling 2026-12-07 ("do ll 4"): outside 8 AM-8 PM ET, do not promise
+// "we'll call you shortly"; keep "Reply CALL" intact for downstream reply
+// matching (lead-call-reply-ring.js / lead-call-text-followup.js) and never
+// say "closed". Shorter than the daytime phrase so it stays inside 1 GSM segment.
+function adaptLeadAutoReplyForHours(body, now = new Date()) {
+  if (!body) return body;
+  const { hour } = etParts(now);
+  if (hour >= 8 && hour < 20) return body;
+  return String(body).replace(/Reply CALL and we'll call you shortly/i, 'Reply CALL to pick a call time');
+}
+
+async function renderLeadAutoReply(firstName, customerId, { templateKey = 'lead_auto_reply_biz', workflow = 'lead_webhook_auto_reply', now = new Date() } = {}) {
   const render = async (name) => {
     const body = await renderSmsTemplate(
       templateKey,
@@ -277,7 +289,7 @@ async function renderLeadAutoReply(firstName, customerId, { templateKey = 'lead_
       { noVariants: true }
     );
     if (!body) throw new Error(`SMS template ${templateKey} is missing, inactive, or invalid`);
-    return body;
+    return adaptLeadAutoReplyForHours(body, now);
   };
   const body = await render(gsmSafeName(firstName));
   if (countSegments(body).segmentCount <= 1) return body;
@@ -520,6 +532,7 @@ module.exports = {
   resolveLeadAutoReplyClaim,
   sendLeadAutoReplyOnce,
   renderLeadAutoReply,
+  adaptLeadAutoReplyForHours,
   claimLeadFirstTouch,
   isDeliveredSms,
   sendCurrentCustomerQuoteText,

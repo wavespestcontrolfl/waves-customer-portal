@@ -47,6 +47,7 @@ import {
   useEstimateSend,
 } from "../../components/admin/EstimateSendDialog";
 import CustomerEstimatesPanel from "./CustomerEstimatesPanel";
+import AcceptedUnscheduledBanner from "../../components/admin/AcceptedUnscheduledBanner";
 import ServiceOutlineComposerModal from "../../components/admin/ServiceOutlineComposerModal";
 import WinLossSlicesCard from "./WinLossSlicesCard";
 import SourcePerformanceCard from "./SourcePerformanceCard";
@@ -272,18 +273,23 @@ const V3_CHIPS = [
     label: "Archived",
   },
 ];
-// The two call-list filters, added to whichever chip set is showing (V3_CHIPS
+// The call-list & scheduling filters, added to whichever chip set is showing (V3_CHIPS
 // when estimates_v2_status_pills is on, PIPELINE_AND_RISK_FILTERS otherwise).
 const CALL_LIST_CHIPS = [
   { key: "call_today", label: "Call today" },
+  { key: "needs_scheduling", label: "Needs visit" },
   { key: "pick_reason", label: "Pick reason" },
 ];
 const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
+  needs_scheduling: (e) => !e.archivedAt && e.status === "accepted" && e.needsScheduling === true,
   pick_reason: (e) => isPickReasonEstimate(e),
 };
 function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("view") === "call_today") return "call_today";
+  if (searchParams.get("view") === "needs_scheduling" || searchParams.get("filter") === "needs_scheduling") {
+    return "needs_scheduling";
+  }
   if (searchParams.get("filter") === "drafts") return "drafts";
   return null;
 }
@@ -649,6 +655,7 @@ function estimateFilterLabel(filter) {
   if (filter === "follow_up_overdue") return "Follow-up overdue";
   if (filter === "going_cold") return "Going cold";
   if (filter === "call_today") return "Call today";
+  if (filter === "needs_scheduling") return "Needs visit";
   if (filter === "pick_reason") return "Pick reason";
   if (filter === "pricing_warning") return "Pricing warnings";
   return PIPELINE_AND_RISK_FILTERS.find((f) => f.key === filter)?.label;
@@ -2877,6 +2884,7 @@ function EstimatePipelineViewV2({
             className="mb-2"
           />
           {/* Estimates list */}
+          <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
           <DraftsTriageBanner filter={filter} rows={filtered} />
           {filtered.length === 0 ? (
             <div className="p-10 text-center text-ui-body text-ink-secondary">
@@ -5049,6 +5057,7 @@ function EstimatesMobileListView({
         message={callOutcomesUnreadNote(estimates, filter)}
         className="mb-3"
       />
+      <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
       <DraftsTriageBanner filter={filter} rows={flat} />
       {/* List */}
       {loading ? (

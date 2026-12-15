@@ -172,6 +172,13 @@ const callButtonAlert = (ids) => {
   const buttons = require('./alert-call-button').callButtons(ids);
   return buttons ? { alert: { buttons } } : {};
 };
+const voicemailCallButtons = (p) => callButtonAlert({
+  callLogId: p.callLogId,
+  close: 'called_back',
+  junk: p.customerId === null && !p.savePhoneCustomerId && p.reason !== 'sandy_provider_failure',
+  savePhoneCustomerId: p.savePhoneCustomerId || (p.unlistedCustomerPhone && p.customerId ? p.customerId : null),
+  savePhoneCustomerName: p.savePhoneCustomerName || (p.customerId ? p.name : null),
+});
 // A US number the way the office writes it, "(941) 544-1363" (owner 2026-10-21 for the promise chaser,
 // 2026-11-04 for a voicemail's callback number); anything else as it came. Still the whole real number.
 function shownPhone(phone) {
@@ -516,7 +523,11 @@ const TRIGGER_REGISTRY = {
     techVisible: true,
     group: 'Communication',
     rule: { area: 'Comms', severity: 'needs-you', who: 'person', doneWhen: 'text_answered', closedBy: 'server/services/admin-alert-relevance.js', contact: true },
-    build: (p) => ({
+    build: (p) => {
+      const redacted = redactSensitiveText(p.message || '');
+      const singleLine = redacted.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+      const needsDetail = redacted.length > 140 || /[\r\n]/.test(redacted);
+      return {
       // One bell row per conversation: a known sender's later texts rewrite the
       // row while it is still open, so a count leads the title ("3 texts from
       // Name") and the body is always the latest text.
@@ -527,10 +538,11 @@ const TRIGGER_REGISTRY = {
       title: (p.leadPreference === 'call' || p.leadPreference === 'text')
         ? `${p.leadPreference === 'call' ? 'Wants a call:' : 'Prefers text:'} ${p.fromName || (p.fromPhone ? maskPhone(p.fromPhone) : 'unknown')}${Number(p.textCount) > 1 ? ` (${Math.floor(Number(p.textCount))} texts)` : ''}`
         : `${Number(p.textCount) > 1 ? `${Math.floor(Number(p.textCount))} texts from` : 'SMS from'} ${p.fromName || (p.fromPhone ? maskPhone(p.fromPhone) : 'unknown')}`,
-      body: redactSensitiveText(p.message || '').slice(0, 140),
+      body: singleLine.slice(0, 140),
       // The whole text, for the bell's "Show full text": the 140-character
-      // body above (also the push text) used to be all the bell ever kept.
-      ...(String(p.message || '').length > 140 ? { detail: redactSensitiveText(p.message).slice(0, 1600) } : {}),
+      // body above (also the push text) collapses line breaks so multi-line
+      // texts never cut at line 1; detail preserves the full original text.
+      ...(needsDetail ? { detail: redacted.slice(0, 1600) } : {}),
       // threadId is the customer id (see twilio-webhook). CommunicationsPageV2
       // reads ?thread=<customerId> and opens that customer's SMS conversation.
       // The MessageSid (never the phone number, which this feed masks) names
@@ -554,7 +566,8 @@ const TRIGGER_REGISTRY = {
             : { customerId: p.threadId, close: 'handled' },
         ),
       },
-    }),
+      };
+    },
   },
   // Written directly by messenger-inbox.js ringBell (raiseAdminAlert with a per-thread dedupeKey and bell: true):
   // one standing bell per Facebook thread. Registered so the row carries a known trigger key and the phone banner
@@ -657,7 +670,7 @@ const TRIGGER_REGISTRY = {
     adminRoleOnly: true,
     build: (p) => ({
       title: p.alertTitle || 'Leads — call a lead back',
-      body: ['Reminder: nobody has reached this lead yet.', p.alertBody].filter(Boolean).join(' '),
+      body: [p.reminderPrefix || 'Reminder: nobody has reached this lead yet.', p.alertBody].filter(Boolean).join(' '),
       link: p.alertLink || '/admin/leads',
     }),
   },
@@ -741,19 +754,25 @@ const TRIGGER_REGISTRY = {
       // The callback number the way the office writes it (owner 2026-11-04), still the whole number.
       const phone = shownPhone(p.phone);
       const who = p.name || phone || 'Unknown caller';
+      const repeats = Number.isFinite(Number(p.repeatCount)) ? Math.floor(Number(p.repeatCount)) : 0;
+      const isRepeat = repeats >= 2 && p.reason !== 'sandy_provider_failure';
       const bodyParts = [who];
+      if (isRepeat) bodyParts.push(`Called ${repeats} times in 7 days`);
       if (p.service) bodyParts.push(`Asked about ${p.service}`);
       if (phone) bodyParts.push(`Callback: ${phone}`);
+      const titlePrefix = p.reason === 'sandy_provider_failure'
+        ? 'AI call callback'
+        : (isRepeat ? `Repeat voicemail (${repeats}x)` : 'Voicemail');
       return {
         // Banner-first: the WHO leads so a truncated phone banner still
         // identifies the caller (owner ruling 2026-07-30).
-        title: `${p.reason === 'sandy_provider_failure' ? 'AI call callback' : 'Voicemail'} — ${who}`,
+        title: `${titlePrefix} — ${who}`,
         body: bodyParts.join(' - '),
         // Voicemail recordings render under the Calls tab (hash-routed);
         // ?thread= would open the SMS view instead.
         link: callLink(p),
-        // Call: the Call Log's own "Call back" for this call (alert-call-button.js, GATE_ALERT_CALL_BUTTON).
-        ...callButtonAlert({ callLogId: p.callLogId }),
+        // Call + one-tap Called back + optional Save phone (unlisted customer phone) or Junk (unknown caller).
+        ...voicemailCallButtons(p),
       };
     },
   },
@@ -795,8 +814,9 @@ const TRIGGER_REGISTRY = {
       // SMS conversation instead (same destination as the voicemail bell).
       link: callLink(p),
       // Call: the Call Log's own "Call back" for this call (alert-call-button.js, GATE_ALERT_CALL_BUTTON). Called back:
-      // the bell's own Done with that note (admin-alert-buttons.js); it places no call.
-      alert: { buttons: require('./alert-call-button').callButtons({ callLogId: p.callLogId, close: 'called_back' }) },
+      // the bell's own Done with that note (admin-alert-buttons.js); it places no call. Junk: 90-day no-ring voicemail
+      // for unknown callers only (never attached to known customer rows).
+      alert: { buttons: require('./alert-call-button').callButtons({ callLogId: p.callLogId, close: 'called_back', junk: p.customerId === null }) },
     }),
   },
   // A lead calls back while a Waves promise from an earlier unbooked call

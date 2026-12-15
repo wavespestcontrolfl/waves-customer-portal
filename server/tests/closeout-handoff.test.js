@@ -361,13 +361,17 @@ describe('treatmentAddonsContextField, evaluateAddOnBillingReview, buildAddOnBil
     ensureSkippedAddonFollowupAlert,
   } = require('../services/closeout-handoff');
 
-  test('filters out billing-only items (Termite Bond, WaveGuard Membership) and area_addon_* while keeping treatments', () => {
+  test('filters out billing-only items (Termite Bond, WaveGuard Membership, WaveGuard Initial Setup) and area_addon_* while keeping physical treatment installs', () => {
     expect(isTreatmentAddon({ service_key_snapshot: 'termite_bait_station', service_name: 'Termite Bait Station' })).toBe(true);
     expect(isTreatmentAddon({ service_key_snapshot: 'rodent_bait_station', service_name: 'Rodent Bait Station' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'termite_installation_setup', service_name: 'Termite Installation Setup' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'rodent_bait_setup', service_name: 'Rodent Bait Setup' })).toBe(true);
     expect(isTreatmentAddon({ service_key_snapshot: 'mosquito_treatment', service_name: 'Mosquito Treatment' })).toBe(true);
     expect(isTreatmentAddon({ service_key_snapshot: 'mosquito_treatment', service_name: 'WaveGuard Mosquito Treatment' })).toBe(true);
     expect(isTreatmentAddon({ service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' })).toBe(false);
     expect(isTreatmentAddon({ service_key_snapshot: 'waveguard_membership', service_name: 'WaveGuard Membership' })).toBe(false);
+    expect(isTreatmentAddon({ service_key_snapshot: 'waveguard_initial_setup', service_name: 'WaveGuard Initial Setup Service' })).toBe(false);
+    expect(isTreatmentAddon({ service_key_snapshot: null, service_name: 'WaveGuard Initial Setup Service' })).toBe(false);
     expect(isTreatmentAddon({ service_key_snapshot: 'area_addon_fire_ant', service_name: 'Fire Ant Spot Treatment' })).toBe(false);
   });
 

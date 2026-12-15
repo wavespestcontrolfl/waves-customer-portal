@@ -159,7 +159,44 @@ async function dispatchReserved(input, {
  * reserveHumanReply serializes against the shared autonomous claim under the
  * thread lock and persists recovery linkage before provider entry.
  */
+const DRAFT_AND_BAR_CLEAR_SOURCES = new Set([
+  'admin_draft_approve',
+  'admin_draft_revise',
+  'intelligence_bar_comms_send_sms',
+]);
+
+function isAcceptedForInboxClear(result) {
+  if (typeof classifyDeliveryCertainty === 'function') return deliveryState(result) === 'accepted';
+  return Boolean(result && result.sent && !result.blocked);
+}
+
+function shouldClearInboxForManualSend(input, result) {
+  const ep = String(input?.entryPoint || '');
+  const meta = input?.metadata || {};
+  if (input?.purpose !== 'conversational' || !DRAFT_AND_BAR_CLEAR_SOURCES.has(ep)) return false;
+  if (ep.startsWith('admin_draft_') && !meta.replyToCreatedAt) return false;
+  return (meta.role || 'admin') !== 'technician' && isAcceptedForInboxClear(result);
+}
+
+async function maybeClearInboxAfterManualSend(input, result, sendStartedAt) {
+  if (!shouldClearInboxForManualSend(input, result)) return result;
+  const meta = input.metadata || {};
+  await require('../sms-inbox-triage').maybeClearAfterHumanSend({
+    realProviderSend: true,
+    source: String(input.entryPoint),
+    phone: input.to || null,
+    replyToCreatedAt: meta.replyToCreatedAt || null,
+    sendStartedAt,
+    adminUserId: meta.adminUserId || null,
+    role: meta.role || 'admin',
+    isTechnician: false,
+    logger,
+  });
+  return result;
+}
+
 async function sendManualCustomerSms(input) {
+  const sendStartedAt = new Date();
   const gratitudeLifecycle = isEnabled('smsGratitudeReplies')
     || require('../sms-gratitude-context').gratitudeClaimsPossible();
   // The unanswered-text lane interlocks staff REPLIES only. A campaign or
@@ -169,7 +206,10 @@ async function sendManualCustomerSms(input) {
   // sends still take the provider-handoff reservation the claim respects.
   const unansweredReplyLifecycle = input?.purpose === 'conversational'
     && require('../sms-unanswered-reply').unansweredClaimsPossible();
-  if (!gratitudeLifecycle && !unansweredReplyLifecycle) return sendCustomerMessage(input);
+  if (!gratitudeLifecycle && !unansweredReplyLifecycle) {
+    const res = await sendCustomerMessage(input);
+    return maybeClearInboxAfterManualSend(input, res, sendStartedAt);
+  }
 
   const reviewedBy = input.metadata?.adminUserId || null;
   // Canonical send metadata historically also carries symbolic provenance
@@ -206,9 +246,10 @@ async function sendManualCustomerSms(input) {
       'Could not reserve this conversation for delivery. Try again in a moment.',
     );
   }
-  return dispatchReserved(input, {
+  const res = await dispatchReserved(input, {
     fromNumber, reply, reviewedBy, providerHandoffReservation,
   });
+  return maybeClearInboxAfterManualSend(input, res, sendStartedAt);
 }
 
 module.exports = {

@@ -105,18 +105,20 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
+import LawnTroubleAnchorStrip, { useLawnTroubleAnchor } from './LawnTroubleAnchorStrip';
+import TechIrrigationCaptureCard from './TechIrrigationCaptureCard';
 import { LAWN_FINDINGS_TYPE } from '../../lib/lawn-fast-complete';
 import { detectServiceCategory } from '../../lib/service-colors';
 import { LAWN_DEFAULT_AREAS, recordedLawnArea } from '../../lib/lawn-completion';
@@ -144,6 +146,7 @@ import CallBridgeLink from '../admin/CallBridgeLink';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import { directionsHref } from '../../lib/directionsHref';
 import { Button, ActionFeedback, Input } from '../ui';
+import SawSomethingButton from './SawSomethingButton';
 import '../../styles/tech-workflow.css';
 
 // Mowing height the server accepts (turf_height_invalid outside it).
@@ -472,6 +475,13 @@ function freshWeedMix(data) {
 // their per-place limits too (a Search-added product outside the month's recipe is not in the opening seed). Nothing is added to any
 // other request, so a sheet that was never refused sends exactly what it always did.
 const searchedIdsQuery = (refreshKey, idsRef, lead) => (refreshKey && idsRef?.current?.length ? `${lead}productIds=${idsRef.current.join(',')}` : '');
+const chinchNymphsQuery = (confirmed) => (confirmed ? '&confirmedChinchNymphs=1' : '');
+const ChinchNymphsContext = createContext({ confirmed: false, setConfirmed: null, month: null });
+function ChinchNymphsProvider({ month, children }) {
+  const [confirmed, setConfirmed] = useState(false);
+  const value = useMemo(() => ({ confirmed, setConfirmed, month }), [confirmed, month]);
+  return <ChinchNymphsContext.Provider value={value}>{children}</ChinchNymphsContext.Provider>;
+}
 
 // GATE_LAWN_TROUBLE_AREAS: what the guide's read found closed at each place, `{ [productId]: { [place]: message } }` (an empty entry =
 // open everywhere), or undefined when the answer carries none (then the context's map stands).
@@ -510,29 +520,31 @@ const GUIDE_KINDS = ['weeds', 'fungus', 'chinch', 'caterpillars', 'dry_spots'];
 const cardPlaceEntries = (card) => (card.byPlace && typeof card.byPlace === 'object' ? Object.entries(card.byPlace).filter(([, entry]) => Array.isArray(entry?.items) && entry.items.length) : []);
 const cardAllIds = (card) => [...card.productIds, ...cardPlaceEntries(card).flatMap(([, entry]) => entry.items.map((item) => item.productId))];
 const guideCardOk = (card) => !!card && GUIDE_KINDS.includes(card.kind) && typeof card.title === 'string' && Array.isArray(card.productIds) && Array.isArray(card.items);
+const guideMatches = (state, assessmentId, planKey, nymphs) => state.for === assessmentId && state.plan === planKey && state.nymphs === nymphs;
 // `planKey` counts the plan re-reads the sheet rebuilt from (the rooted tick): an answer read for an earlier plan is never kept.
 function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 0, planKey = 0, idsRef = null }) {
-  const [state, setState] = useState({ for: null, status: 'idle', guide: null });
+  const { confirmed: confirmedChinchNymphs } = useContext(ChinchNymphsContext);
+  const [state, setState] = useState({ for: null, status: 'idle', guide: null, nymphs: false });
   useEffect(() => {
     // No confirmed assessment (a retake, or the guide is off): an answer held for an earlier one is dropped, so it can never come back.
-    if (!enabled || !assessmentId) { setState((prev) => (prev.for === null ? prev : { for: null, status: 'idle', guide: null })); return undefined; }
+    if (!enabled || !assessmentId) { setState((prev) => (prev.for === null ? prev : { for: null, status: 'idle', guide: null, nymphs: false })); return undefined; }
     let active = true;
-    // A failed read keeps the answer the sheet has ONLY while that answer belongs to this same confirmed assessment; for a new one
-    // it is a failed read like any other (the sheet then follows the context's opening values).
-    const failed = () => setState((prev) => (refreshKey && prev.for === assessmentId && prev.status === 'answered' && prev.plan === planKey ? prev : { for: assessmentId, status: 'failed', guide: null, plan: planKey }));
-    request(`${base}/lawn-fast/treatment-guide?assessmentId=${encodeURIComponent(assessmentId)}${searchedIdsQuery(refreshKey, idsRef, '&')}`)
+    // A failed read keeps the answer the sheet has ONLY while that answer belongs to this same confirmed assessment, plan, and nymph confirmation;
+    // for a new one it is a failed read like any other (the sheet then follows the context's opening values).
+    const failed = () => setState((prev) => (refreshKey && prev.status === 'answered' && guideMatches(prev, assessmentId, planKey, confirmedChinchNymphs) ? prev : { for: assessmentId, status: 'failed', guide: null, plan: planKey, nymphs: confirmedChinchNymphs }));
+    request(`${base}/lawn-fast/treatment-guide?assessmentId=${encodeURIComponent(assessmentId)}${searchedIdsQuery(refreshKey, idsRef, '&')}${chinchNymphsQuery(confirmedChinchNymphs)}`)
       .then((data) => {
         if (!active) return;
         if (data?.v === 1 && Array.isArray(data.cards)) {
-          setState({ for: assessmentId, status: 'answered', plan: planKey, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
+          setState({ for: assessmentId, status: 'answered', plan: planKey, nymphs: confirmedChinchNymphs, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
         } else failed();
       })
       .catch(() => { if (active) failed(); });
     return () => { active = false; };
-  }, [base, request, enabled, assessmentId, refreshKey, planKey]);
+  }, [base, request, enabled, assessmentId, refreshKey, planKey, confirmedChinchNymphs]);
   if (!enabled || !assessmentId) return { guide: null, status: 'idle' };
-  // An answer for an earlier plan is not shown while the new read is on its way: the guide is pending until it settles.
-  return state.for === assessmentId && state.plan === planKey ? { guide: state.guide, status: state.status } : { guide: null, status: 'pending' };
+  // An answer for an earlier plan or nymph confirmation is not shown while the new read is on its way: the guide is pending until it settles.
+  return guideMatches(state, assessmentId, planKey, confirmedChinchNymphs) ? { guide: state.guide, status: state.status } : { guide: null, status: 'pending' };
 }
 
 // GATE_LAWN_REC_PREPARE (the context's `recPrepare`; report speed plan step 4, owner 2026-11-19): once the sheet can be
@@ -1525,6 +1537,7 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
   const titleId = useId();
   const base = `/admin/dispatch/${service?.id}`;
   const ctx = useLawnFastContext({ base, request, service });
+  const troubleAnchor = useLawnTroubleAnchor(ctx, request);
   // The visit's own property areas (read by PropertyServiceAreas, in the form) and
   // their hold: see usePropertyAreaLifecycle. A refused completion starts a refresh.
   const propertyAreas = usePropertyAreaLifecycle();
@@ -1584,7 +1597,9 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
   return (
     <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} dialogClassName="tech-lawn-sheet" onDismiss={close} hiddenProps={overlay ? INERT : undefined} overlay={overlay} suspended={sheetSuspended} {...frameProps}>
       <LawnSheetHeader titleId={titleId} title={done ? 'Service complete' : 'Complete service'} showDetails={!done && !!onViewDetails} detailsDisabled={submitting || wrapChecking || dictationPending} onDetails={() => onViewDetails?.()} backDisabled={submitting || wrapChecking} onBack={close} />
-      <SheetBody service={service} request={request} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
+      <ChinchNymphsProvider month={ctx.addOnsMonth}>
+        <SheetBody service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
+      </ChinchNymphsProvider>
     </FastCompleteFrame>
   );
 }
@@ -1653,7 +1668,7 @@ function waitingView(ctx, catalog, catalogError) {
   return null;
 }
 
-function SheetBody({ service, request, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
+function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
   if (submission.done) {
     return (
       <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
@@ -1682,9 +1697,12 @@ function SheetBody({ service, request, catalog, catalogError, ctx, propertyAreas
   }
   if (waiting) return waiting.framed ? <div className="tech-visit-body">{waiting.content}</div> : waiting.content;
   return (
-    <StagedSheetBody submission={submission} driveway={service?.driveway}>
+    <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <DrivewayProgressStrip driveway={service?.driveway} />
+      <div className="mb-2 flex justify-end"><SawSomethingButton service={service} disabled={locked} /></div>
+      <LawnTroubleAnchorStrip anchor={troubleAnchor} />
       <LawnFastForm service={service} request={request} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
+      <TechIrrigationCaptureCard service={service} request={request} locked={locked} />
     </StagedSheetBody>
   );
 }
@@ -1759,9 +1777,15 @@ function pruneAmountRefusals(refused, doses) {
 // (the sheet is never reset): its troubleAreas, weed mix and chinch decision replace the opening ones where it carries them, and
 // `tick` makes the treatment guide read again. A read that fails changes nothing. `slot` is the ref the submit's error handler calls.
 // `planKey` counts the plan re-reads the sheet rebuilt from (the rooted tick): what a refresh read for an earlier plan is not laid over a newer one.
+const freshValuesFor = (fresh, planKey, nymphs) => {
+  if (fresh?.planKey !== planKey || !fresh.values) return {};
+  return Object.fromEntries(Object.entries(fresh.values).filter(([key, value]) => value && (key !== 'chinch' || fresh.nymphs === nymphs)));
+};
+
 function usePlaceRefresh({ base, request, ctx, planKey = 0, slot, idsRef, dosesRef }) {
   const [tick, setTick] = useState(0);
   const [fresh, setFresh] = useState(null);
+  const { confirmed: confirmedChinchNymphs } = useContext(ChinchNymphsContext);
   // What /complete refused, `{ [productId]: { [place]: { message, dose } } }`: authoritative, merged into the blocked map at once and kept.
   // A refusal of the yearly AMOUNT depends on the dose the tech entered (`dose`: that row's amount, unit, area and rate then); a count or an
   // interval refusal does not (`dose` null), so only the amount kind is dropped when the dose changes (pruneRefused).
@@ -1770,6 +1794,23 @@ function usePlaceRefresh({ base, request, ctx, planKey = 0, slot, idsRef, dosesR
   // the guide's answer) was judged at the program dose, so it stops closing a chip once that row's dose has moved (see problemAt).
   const [moved, setMoved] = useState([]);
   const lastDoses = useRef(null);
+  const prevNymphs = useRef(false);
+  const readSeq = useRef(0);
+  const readContext = useCallback((nymphsFlag) => {
+    const seq = ++readSeq.current;
+    const ids = searchedIdsQuery(1, idsRef, '?');
+    return request(`${base}/lawn-fast/context${ids}${ids ? '&' : '?'}${SOD_AWARE}${chinchNymphsQuery(nymphsFlag)}`)
+      .then((data) => {
+        if (seq !== readSeq.current) return;
+        setFresh({ planKey, nymphs: nymphsFlag, values: { troubleAreas: troubleAreasOf(data), weedMix: weedMixOf(data), chinch: chinchOf(data) } });
+      })
+      .catch(() => {});
+  }, [base, request, planKey, idsRef]);
+  useEffect(() => {
+    if (prevNymphs.current === confirmedChinchNymphs) return;
+    prevNymphs.current = confirmedChinchNymphs;
+    readContext(confirmedChinchNymphs);
+  }, [confirmedChinchNymphs, readContext]);
   const refresh = useCallback((err) => {
     const { productId, place, error, limitType } = err?.details || {};
     const id = String(productId || '').toLowerCase();
@@ -1777,14 +1818,11 @@ function usePlaceRefresh({ base, request, ctx, planKey = 0, slot, idsRef, dosesR
     const entry = { message: error || err?.message, dose: limitType === 'annual_max_rate' ? (dosesRef?.current?.[id] ?? '') : null, cardOnly: err?.code === 'lawn_place_not_mapped' };
     if (productId && place) setRefused((prev) => ({ ...prev, [id]: { ...prev[id], [place]: entry } }));
     setTick((n) => n + 1);
-    const ids = searchedIdsQuery(1, idsRef, '?');
     // Sod-aware, as the sheet's own read: the weed mix and the chinch decision come back with the same holds.
-    request(`${base}/lawn-fast/context${ids}${ids ? '&' : '?'}${SOD_AWARE}`)
-      .then((data) => setFresh({ planKey, values: { troubleAreas: troubleAreasOf(data), weedMix: weedMixOf(data), chinch: chinchOf(data) } }))
-      .catch(() => {});
-  }, [base, request, planKey]);
+    readContext(confirmedChinchNymphs);
+  }, [confirmedChinchNymphs, readContext]);
   slot.current = refresh;
-  const placeCtx = useMemo(() => ({ ...ctx, ...Object.fromEntries(Object.entries((fresh?.planKey === planKey && fresh.values) || {}).filter(([, value]) => value)) }), [ctx, fresh, planKey]);
+  const placeCtx = useMemo(() => ({ ...ctx, ...freshValuesFor(fresh, planKey, confirmedChinchNymphs) }), [ctx, fresh, planKey, confirmedChinchNymphs]);
   // Drops the amount refusals whose row's dose is not the dose it was refused at; never touches a count or interval refusal.
   const pruneRefused = useCallback((doses) => {
     const before = lastDoses.current;
@@ -2155,7 +2193,6 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
           <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
           <HotspotMemoryStrip enabled={phase1} hotspots={ctx.hotspotMemory} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
-          <NoteStarterChips enabled={phase1} chips={LAWN_STARTER_NOTES} note={form.note} locked={locked} onChange={(value) => setField('note', value)} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <section className="tech-visit-choice-section">
             <div className="tech-visit-section-head">
@@ -2209,34 +2246,32 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
           )}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CollapsibleExtras enabled={phase1} title="Tip, blog & zone map" summary="Optional tip, blog & zone map" activeValues={[form.tipId, form.customTip, form.blogPost, traced]} locked={locked} busy={dictationPending}>
-            {tipsAvailable && (
-              <TipSection
-                quiet
-                library={tips}
-                tipId={form.tipId}
-                customTip={form.customTip}
-                locked={locked}
-                onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-                onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
-                mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
-              />
-            )}
-            {blog.available && (
-              <BlogPostSection quiet search={blog.search} value={form.blogPost} locked={locked} onChange={(post) => setField('blogPost', post)} />
-            )}
-            {service.traceEligible !== false && (
-              <section className="tech-visit-choice-section" aria-label="Treatment zone map">
-                <div className="tech-visit-section-head">
-                  <h3 className="tech-visit-section-title">Treatment zone map</h3>
-                  {traced && <span className="tech-visit-muted">Saved</span>}
-                </div>
-                <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked || dictationPending} onClick={openTracer}>
-                  {traced ? 'Change the treated lawn outline' : 'Outline the treated lawn'}
-                </Button>
-              </section>
-            )}
-          </CollapsibleExtras>
+          {tipsAvailable && (
+            <TipSection
+              quiet
+              library={tips}
+              tipId={form.tipId}
+              customTip={form.customTip}
+              locked={locked}
+              onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
+              onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
+              mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
+            />
+          )}
+          {blog.available && (
+            <BlogPostSection quiet search={blog.search} value={form.blogPost} locked={locked} onChange={(post) => setField('blogPost', post)} />
+          )}
+          {service.traceEligible !== false && (
+            <section className="tech-visit-choice-section" aria-label="Treatment zone map">
+              <div className="tech-visit-section-head">
+                <h3 className="tech-visit-section-title">Treatment zone map</h3>
+                {traced && <span className="tech-visit-muted">Saved</span>}
+              </div>
+              <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked || dictationPending} onClick={openTracer}>
+                {traced ? 'Change the treated lawn outline' : 'Outline the treated lawn'}
+              </Button>
+            </section>
+          )}
           <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -2599,6 +2634,7 @@ function TreatmentGuide({ newSod = null, guide, checks, onCheck, rows, catalog, 
             {card.detail && <p className="tech-visit-muted">{card.detail}</p>}
             {gateNotesOf(card.items).map((gateNote) => <p key={gateNote} className="tech-visit-muted">{gateNote}</p>)}
             {card.note && <p className="tech-visit-muted" role="status">{card.note}</p>}
+            <ChinchNymphConfirmCheckbox kind={card.kind} locked={locked} />
             {/* What the new-sod holds say about a product this card names, before its action. */}
             {!onSheet && sodCardWords(card, newSod).map((words) => <p key={words} className="tech-visit-status--warn" role="status">{words}</p>)}
             {placeSets(card, areas).map((line) => <p key={line} className="tech-visit-muted">{line}</p>)}
@@ -2644,6 +2680,17 @@ const CHINCH_BUTTON = {
   done: { aria: 'Chinch bug treatment is on the sheet', text: '✓', disabled: true },
 };
 
+function ChinchNymphConfirmCheckbox({ kind = 'chinch', waiting = false, locked }) {
+  const { confirmed, setConfirmed, month } = useContext(ChinchNymphsContext);
+  if (kind !== 'chinch' || waiting || !(month >= 4 && month <= 10) || typeof setConfirmed !== 'function') return null;
+  return (
+    <label className="ui-choice-label tech-visit-choice" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, marginTop: 4 }}>
+      <input type="checkbox" checked={confirmed === true} disabled={locked} onChange={(e) => setConfirmed(e.target.checked)} style={{ width: 18, height: 18 }} />
+      <span>Live chinch bug nymphs confirmed</span>
+    </label>
+  );
+}
+
 function ChinchFoundEntry({ newSod, chinch, catalog, places, labels, on, locked, waiting, onAdd, markChinch }) {
   const { item, note } = chinch;
   // What a tap can add: with places (GATE_LAWN_TROUBLE_AREAS) one product per place, each tap naming its place; else the one product.
@@ -2671,6 +2718,7 @@ function ChinchFoundEntry({ newSod, chinch, catalog, places, labels, on, locked,
       <span className="tech-protocol-addon-text">
         <span className="tech-protocol-addon-name">Chinch bugs found at the edge of damage</span>
         <span className="tech-visit-muted">{waiting ? CONFIRM_FIRST : onSheet ? 'On the sheet' : line.filter(Boolean).join(' · ')}</span>
+        <ChinchNymphConfirmCheckbox waiting={waiting} locked={locked} />
       </span>
       {options.length > 0 && !waiting && (places && !onSheet
         ? <PlaceAddButtons choices={places} locked={locked} ariaPrefix="Add chinch bug treatment" onPick={(placeId) => add(places.find((choice) => choice.id === placeId))} />

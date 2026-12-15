@@ -9,7 +9,7 @@
 const { _test } = require('../services/call-recording-processor');
 const { TRIGGER_REGISTRY } = require('../services/notification-triggers');
 
-const { voicemailCallbackAlertPlan, voicemailCallbackAsked } = _test;
+const { voicemailCallbackAlertPlan, voicemailCallerSpokenContent, voicemailCallbackAsked, countRecentUnansweredVoicemails } = _test;
 
 // Synthetic caller only — no real customer data in fixtures (AGENTS.md).
 const TEST_PHONE = '+15005550006';
@@ -132,6 +132,83 @@ describe('voicemailCallbackAlertPlan', () => {
     expect(voicemailCallbackAsked(v2(asked))).toBe(false);
   });
 
+  test('non-spam voicemails with customer call_nature ring from unlinked phones unless closed', () => {
+    const v2 = (extraction, status = 'valid') => ({ status, extraction });
+    const primary = { v2Primary: true };
+    for (const nature of ['existing_customer_scheduling', 'existing_customer_service', 'billing_question', 'new_lead']) {
+      for (const dispo of ['existing_customer_routed', 'voicemail_processed', 'lead_response_flow_triggered', null]) {
+        expect(voicemailCallbackAsked(v2({
+          call_nature: nature,
+          recommended_disposition: dispo,
+          spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+        }), primary)).toBe(true);
+      }
+      for (const closed of ['no_action_needed', 'spam_discarded', 'wrong_number_closed']) {
+        expect(voicemailCallbackAsked(v2({
+          call_nature: nature,
+          recommended_disposition: closed,
+          spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+        }), primary)).toBe(false);
+      }
+      expect(voicemailCallbackAsked(v2({
+        call_nature: nature,
+        recommended_disposition: 'existing_customer_routed',
+        spam_verdict: { spam_kind: 'solicitation', is_spam_content: true },
+      }), primary)).toBe(false);
+      expect(voicemailCallbackAsked(v2({
+        call_nature: nature,
+        recommended_disposition: 'existing_customer_routed',
+        spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+        consent: { do_not_contact_request: true },
+      }), primary)).toBe(false);
+      expect(voicemailCallbackAsked(v2({
+        call_nature: nature,
+        recommended_disposition: 'existing_customer_routed',
+        spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+      }), { v2Primary: false })).toBe(false);
+    }
+
+    for (const nonCustomer of ['vendor_or_partner', 'job_applicant', 'silent_or_noise', 'other']) {
+      expect(voicemailCallbackAsked(v2({
+        call_nature: nonCustomer,
+        recommended_disposition: 'voicemail_processed',
+        spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+      }), primary)).toBe(false);
+    }
+
+    // Preserve existing alert behavior for voicemail_message regardless of recommended_disposition.
+    expect(voicemailCallbackAsked(v2({
+      call_nature: 'voicemail_message',
+      recommended_disposition: 'no_action_needed',
+      spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+    }), primary)).toBe(true);
+
+    const schedVm = v2({
+      call_nature: 'existing_customer_scheduling',
+      recommended_disposition: 'existing_customer_routed',
+      spam_verdict: { spam_kind: 'not_spam', is_spam_content: false },
+    });
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: false,
+      callbackAsked: voicemailCallbackAsked(schedVm, primary),
+      transcript: 'hi, calling about my upcoming Friday visit, please call me back',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: false,
+      callbackAsked: voicemailCallbackAsked(schedVm, primary),
+      transcript: '[VOICEMAIL]',
+    })).toBeNull();
+  });
+
   test('KNOWN customer without service intent rings the bell (owner ruling 2026-07-30)', () => {
     const plan = voicemailCallbackAlertPlan({
       extracted: wdoVoicemail({ matched_service: null, requested_service: null }),
@@ -153,6 +230,136 @@ describe('voicemailCallbackAlertPlan', () => {
       knownCustomer: true,
       transcript: '[VOICEMAIL] [NO SPEECH]',
     })).toBeNull();
+  });
+
+  test('voicemailCallerSpokenContent keeps only caller speech and ignores agent-only greetings', () => {
+    expect(voicemailCallerSpokenContent('Agent: Waves Pest Control, this is Sam.')).toBe('');
+    expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nThis is Sam.')).toBe('');
+    expect(voicemailCallerSpokenContent('Agent: Hello?\nCaller: [NO SPEECH]')).toBe('');
+    expect(voicemailCallerSpokenContent('Speaker 1: [NO SPEECH]')).toBe('');
+    expect(voicemailCallerSpokenContent('Speaker 1: [VOICEMAIL]\nSpeaker 2: [NO SPEECH]')).toBe('');
+    expect(voicemailCallerSpokenContent('Caller: ')).toBe('');
+    expect(voicemailCallerSpokenContent('[VOICEMAIL] [NO SPEECH]')).toBe('');
+    expect(voicemailCallerSpokenContent(null)).toBe('');
+    expect(voicemailCallerSpokenContent('')).toBe('');
+    expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nCaller: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Agent: Waves Pest Control.\nCustomer: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Agent: Hello. Customer: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Agent: Hello. Caller: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Caller: Hi. Agent: Thanks, bye.')).toBe('Hi.');
+    expect(voicemailCallerSpokenContent('Speaker 1: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Agent: Hello. Speaker 2: Please call me back.')).toBe('Please call me back.');
+    expect(voicemailCallerSpokenContent('Caller: Hi, call me back')).toBe('Hi, call me back');
+    expect(voicemailCallerSpokenContent('hey Sam, call me back')).toBe('hey Sam, call me back');
+  });
+
+  test('known customer agent-only greeting never rings, while caller speech after greeting still rings', () => {
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Waves Pest Control, this is Sam.',
+    })).toBeNull();
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Hello?\nCaller: [NO SPEECH]',
+    })).toBeNull();
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Speaker 1: [NO SPEECH]',
+    })).toBeNull();
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail(),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Waves Pest Control, this is Sam.',
+    })).toBeNull();
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Waves Pest Control, this is Sam.\nCaller: Please call me back.',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Hello. Caller: Please call me back.',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
+
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      transcript: 'Agent: Waves Pest Control.\nCustomer: Please call me back.',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
+
+    // Numbered Speaker N: fallback without callback/service evidence stays silent.
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      callbackAsked: false,
+      transcript: 'Speaker 1: Waves Pest Control, this is Sam.',
+    })).toBeNull();
+
+    // Mixed Speaker N: + empty/marker-only Caller: without callback evidence stays silent.
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      callbackAsked: false,
+      transcript: 'Speaker 1: Waves Pest Control.\nCaller: [NO SPEECH]',
+    })).toBeNull();
+
+    // Numbered Speaker N: fallback after an agent greeting with callback evidence rings.
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      callbackAsked: true,
+      transcript: 'Agent: Hello. Speaker 2: Please call me back.',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
+
+    // Numbered Speaker N: fallback with callback evidence still rings.
+    expect(voicemailCallbackAlertPlan({
+      extracted: wdoVoicemail({ matched_service: null, requested_service: null, first_name: null, last_name: null }),
+      voicemailChannel: true,
+      voicemailLeadPath: false,
+      vmPhone: TEST_PHONE,
+      knownCustomer: true,
+      callbackAsked: true,
+      transcript: 'Speaker 1: Please call me back.',
+    })).toEqual({ name: null, service: null, phone: TEST_PHONE });
   });
 
   test('no alert for an outbound call that reached the customer voicemail', () => {
@@ -223,6 +430,71 @@ describe('customer_voicemail_callback trigger registry entry', () => {
     const anon = entry.build({ phone: TEST_PHONE });
     expect(anon.title).toBe('Voicemail — (500) 555-0006');
     expect(anon.link).toBe('/admin/communications#tab=calls');
+  });
+
+  test('build includes both Call and one-tap Called back buttons and escalates repeat voicemails', () => {
+    const callLogId = '00000000-0000-4000-8000-0000000000a1';
+    const single = entry.build({
+      name: 'Sam Example',
+      service: 'Lawn Care',
+      phone: TEST_PHONE,
+      callLogId,
+    });
+    expect(single.alert.buttons).toEqual({
+      kind: 'call_back',
+      items: [
+        expect.objectContaining({ id: 'call', label: 'Call' }),
+        { id: 'called_back', label: 'Called back' },
+      ],
+    });
+
+    const repeat = entry.build({
+      name: 'Sam Example',
+      service: 'Lawn Care',
+      phone: TEST_PHONE,
+      callLogId,
+      repeatCount: 3,
+    });
+    expect(repeat.title).toBe('Repeat voicemail (3x) — Sam Example');
+    expect(repeat.body).toBe('Sam Example - Called 3 times in 7 days - Asked about Lawn Care - Callback: (500) 555-0006');
+  });
+
+  test('countRecentUnansweredVoicemails returns 1 without caller identifiers and counts repeats since last outreach', async () => {
+    expect(await countRecentUnansweredVoicemails({ phone: null, customerId: null })).toBe(1);
+
+    const makeBuilder = (result) => {
+      const b = {
+        where: jest.fn((fn) => { if (typeof fn === 'function') fn(b); return b; }),
+        whereNot: jest.fn(() => b),
+        whereNull: jest.fn(() => b),
+        whereRaw: jest.fn(() => b),
+        whereNotNull: jest.fn(() => b),
+        orWhere: jest.fn((fn) => { if (typeof fn === 'function') fn(b); return b; }),
+        orWhereRaw: jest.fn(() => b),
+        modify: jest.fn((fn) => { fn(b); return b; }),
+        max: jest.fn(() => b),
+        count: jest.fn(() => b),
+        first: jest.fn(async () => result),
+      };
+      return b;
+    };
+
+    const calls = [
+      makeBuilder({ last_at: null }),
+      makeBuilder({ last_at: null }),
+      makeBuilder({ last_at: null }),
+      makeBuilder({ cnt: '1' }),
+    ];
+    let idx = 0;
+    const fakeConn = jest.fn(() => calls[idx++]);
+    const count = await countRecentUnansweredVoicemails({
+      phone: TEST_PHONE,
+      customerId: '00000000-0000-4000-8000-0000000000c1',
+      callId: '00000000-0000-4000-8000-0000000000a2',
+      callCreatedAt: new Date('2026-12-08T15:00:00Z'),
+    }, fakeConn);
+    expect(count).toBe(2);
+    expect(calls[3].whereNot).toHaveBeenCalledWith('id', '00000000-0000-4000-8000-0000000000a2');
   });
 
   test('push tag is unique per call so one caller cannot hide another', () => {

@@ -29,7 +29,7 @@ const { isSentinelPhone } = require('./external-phone');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
-const { smsContactSelects, callContactSelects, operatorReply, personCallBack, smsDelivered } = require('./staff-contact');
+const { smsContactSelects, callContactSelects, connectedCallSelects, operatorReply, personCallBack, connectedOutboundCall, smsDelivered } = require('./staff-contact');
 const { callStartedAtSql } = require('./sms-pending-conversations');
 
 // Model calls per Eastern day for promises on calls with no customer, across the watchdog pass and the
@@ -93,7 +93,7 @@ async function loadPhoneEvidence(conn, commitment, message, now) {
       .where('created_at', '>', after)
       .whereRaw(`${started} > ?`, [after]).whereRaw(`${started} <= ?`, [now])
       .orderBy('created_at', 'desc').limit(LIMIT + 1)
-      .select('id', 'direction', 'status', 'duration_seconds', 'transcription', 'answered_by', 'created_at', ...callContactSelects(conn),
+      .select('id', 'direction', 'status', 'duration_seconds', 'transcription', 'answered_by', 'created_at', ...callContactSelects(conn), ...connectedCallSelects(conn),
         conn.raw(`${started} as started_at`)),
   };
   const entries = Object.entries(sources);
@@ -119,9 +119,17 @@ async function loadPhoneEvidence(conn, commitment, message, now) {
       const text = String(row.message_body || row.transcription || '');
       if (text.length > TEXT_LIMIT) failures.push(`${type}_body_truncated`);
       // A call's time is its start; every reader of a record's created_at (the witness test, the match time) then
-      // reads the call's start, never a fallback column.
+      // reads the call's start, never a fallback column. Only short (< 60 s) human-answered outbound callbacks carry
+      // recording_duration_seconds / amd_answered_by so existing >= 60 s call fingerprints stay unchanged.
       const time = type === 'call' ? { created_at: row.started_at } : {};
-      records.push({ ...row, ...time, ref: `${type}:${row.id}`, type, text: text.slice(0, TEXT_LIMIT) });
+      const cleaned = type === 'call'
+        ? (() => {
+          const { recording_duration_seconds: recDur, amd_answered_by: amdBy, is_card_callback: _card, ...rest } = row;
+          return isOutboundCall(row) && !(Number(row.duration_seconds) >= 60) && connectedOutboundCall(row)
+            ? { ...rest, recording_duration_seconds: recDur, amd_answered_by: amdBy } : rest;
+        })()
+        : row;
+      records.push({ ...cleaned, ...time, ref: `${type}:${row.id}`, type, text: text.slice(0, TEXT_LIMIT) });
     }
   });
   return { records, failures };
@@ -140,8 +148,10 @@ function phoneWitness(record, commitment) {
   if (!(new Date(record.created_at) > after)) return false;
   if (record.type === 'sms') return record.direction === 'outbound' && smsDelivered(record) && operatorReply(record);
   if (record.type === 'call') {
-    if (record.status !== 'completed' || !(Number(record.duration_seconds) >= 60)) return false;
-    return isOutboundCall(record) ? personCallBack(record) : record.answered_by === 'human';
+    if (record.status !== 'completed') return false;
+    return isOutboundCall(record)
+      ? connectedOutboundCall(record) && personCallBack(record)
+      : Number(record.duration_seconds) >= 60 && record.answered_by === 'human';
   }
   return false;
 }

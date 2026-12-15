@@ -46,7 +46,10 @@ const CHINCH_RUNGS = Object.freeze([
   Object.freeze(['chinch_20_to_25_per_sqft']),
   Object.freeze(['chinch_second_product_caterpillars_or_mole_cricket_nymphs', 'chinch_second_product_or_caterpillars']),
 ]);
-const CHINCH_TRIGGERS = Object.freeze(CHINCH_RUNGS.flat());
+const CHINCH_NYMPH_RUNG = Object.freeze(['chinch_nymph_hot_spot']);
+const CHINCH_TRIGGERS = Object.freeze([...CHINCH_RUNGS.flat(), ...CHINCH_NYMPH_RUNG]);
+const SUPRADO_FIRST_MONTH = 4;
+const SUPRADO_LAST_MONTH = 10;
 // application-limits' type for the yearly application count (checkLimits).
 const YEARLY_CAP = 'annual_max_apps';
 // The label's own prohibition (oxadiazon on a home lawn): a block with this type, not a product_limits row. Stays a block.
@@ -397,7 +400,34 @@ function weedOffer(weedMix, items) {
  * `rungIds` are all the rungs' products (governed by the guide whether offered or not); `blockedIds` the ones
  * a limit that was read kept out; `unreadableIds` all of them when the limit read failed.
  */
-async function resolveChinch({ svc, structured, knex, places = null }) {
+function scheduledMonthOf(scheduledDate) {
+  if (!scheduledDate) return null;
+  try {
+    const { etCalendarDayOf } = require('../utils/datetime-et');
+    const { dateOnlyString } = require('../utils/date-only');
+    const day = dateOnlyString(etCalendarDayOf(scheduledDate));
+    return day ? Number(day.slice(5, 7)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function allowChinchNymphRung({ svc, month, confirmedChinchNymphs }) {
+  if (confirmedChinchNymphs !== true) return false;
+  const m = Number.isInteger(month) ? month : scheduledMonthOf(svc?.scheduled_date);
+  return m != null && m >= SUPRADO_FIRST_MONTH && m <= SUPRADO_LAST_MONTH;
+}
+
+function selectChinchProducts(stagedRows, opts) {
+  const allProducts = chinchProducts(stagedRows, { includeNymphHotSpot: true });
+  const products = allowChinchNymphRung(opts)
+    ? allProducts
+    : allProducts.filter((p) => p.rung < CHINCH_RUNGS.length);
+  return { allProducts, products };
+}
+
+async function resolveChinch(opts) {
+  const { svc, structured, knex, places = null } = opts;
   const engine = require('./waveguard-plan-engine');
   const rows = engine.v13ProtocolRows(structured);
   if (!rows || !rows.size || !structured?.id) return null;
@@ -405,11 +435,11 @@ async function resolveChinch({ svc, structured, knex, places = null }) {
   // offer" (null); (2) the lookup THREW: the error propagates (the guide request fails, and the
   // context drops the guide for the visit), because an empty answer here would claim a clean "no
   // rungs" the sheet cannot tell from case 1; (3) rows found but the LIMIT read failed: unreadable.
-  const products = chinchProducts(await stagedChinchRows({ structured, knex }));
-  if (!products.length) return null;
+  const { allProducts, products } = selectChinchProducts(await stagedChinchRows({ structured, knex }), opts);
+  if (!allProducts.length) return null;
   const lines = products.map((p) => ({ id: p.productId, name: p.name }));
   const capped = await readCaps({ products: lines, rows, svc, knex });
-  const wide = withRungs(capped ? chooseChinch(products, capped) : unreadableChinch(), products);
+  const wide = withRungs(capped ? chooseChinch(products, capped) : unreadableChinch(), products, allProducts);
   if (!places || !places.length) return wide;
   // GATE_LAWN_TROUBLE_AREAS: which rungs are chinch-only (the sheet types a row of one as chinch without being told). See chinchOnlyIds.
   const chinchOnlyIds = await chinchOnlyIdsOf({ products, structured, knex });
@@ -422,7 +452,7 @@ async function resolveChinch({ svc, structured, knex, places = null }) {
   for (const place of places) {
     if (capped && !capped.size) { byPlace[place] = wide; continue; }
     const here = await readCaps({ products: lines, rows, svc, knex, place });
-    byPlace[place] = withRungs(here ? chooseChinch(products, here) : unreadableChinch(), products);
+    byPlace[place] = withRungs(here ? chooseChinch(products, here) : unreadableChinch(), products, allProducts);
     // `amountBlocked`: a yearly AMOUNT limit shaped this place's answer (judged at the program dose; the sheet drops it when the row's dose changes).
     if (here && [...here.values()].some((blocks) => blocks.some((block) => block.type === 'annual_max_rate'))) byPlace[place] = { ...byPlace[place], amountBlocked: true };
   }
@@ -455,7 +485,7 @@ async function chinchOnlyIdsOf({ products, structured, knex }) {
 /** Every chinch rung's product id for a protocol (the staged-row rule resolveChinch uses), with no limit read: what the completion confirms a `chinch` hint against. */
 async function chinchLadderIds({ structured, knex }) {
   if (!structured?.id) return [];
-  return chinchProducts(await stagedChinchRows({ structured, knex })).map((product) => product.productId);
+  return chinchProducts(await stagedChinchRows({ structured, knex }), { includeNymphHotSpot: true }).map((product) => product.productId);
 }
 
 /**
@@ -464,16 +494,16 @@ async function chinchLadderIds({ structured, knex }) {
  */
 async function chinchLadderSets({ structured, knex }) {
   if (!structured?.id) return { ladder: [], only: [] };
-  const products = chinchProducts(await stagedChinchRows({ structured, knex }));
+  const products = chinchProducts(await stagedChinchRows({ structured, knex }), { includeNymphHotSpot: true });
   return { ladder: products.map((product) => product.productId), only: products.length ? await chinchOnlyIdsOf({ products, structured, knex }) : [] };
 }
 
 // Every rung's product id (all of them are governed by the guide, offered or not). The rungs a READ limit
 // blocked and the rungs whose own read failed come per rung from chooseChinch; only a read that failed
 // as a whole (the limits call itself threw) makes every rung unreadable.
-function withRungs(result, products) {
-  const rungIds = products.map((product) => product.productId);
-  if (result.unreadable) return { ...result, rungIds, blockedIds: [], unreadableIds: rungIds };
+function withRungs(result, products, governedProducts = products) {
+  const rungIds = governedProducts.map((product) => product.productId);
+  if (result.unreadable) return { ...result, rungIds, blockedIds: [], unreadableIds: products.map((product) => product.productId) };
   return { ...result, rungIds };
 }
 
@@ -495,10 +525,11 @@ async function stagedChinchRows({ structured, knex }) {
 
 // One product per rung, in the program's order, the earliest window's row first; a product the
 // catalog no longer has or has retired cannot be recorded, so it is not offered.
-function chinchProducts(staged) {
+function chinchProducts(staged, { includeNymphHotSpot = false } = {}) {
   const usable = (Array.isArray(staged) ? staged : []).filter((row) => row.catalog_id && row.catalog_active !== false);
+  const rungs = includeNymphHotSpot ? [...CHINCH_RUNGS, CHINCH_NYMPH_RUNG] : CHINCH_RUNGS;
   const products = [];
-  for (const [rungIndex, rung] of CHINCH_RUNGS.entries()) {
+  for (const [rungIndex, rung] of rungs.entries()) {
     const row = usable
       .filter((candidate) => rung.includes((parseJson(candidate.gates) || {}).trigger))
       .sort((a, b) => (Number(a.month) - Number(b.month)) || (Number(a.sort_order) - Number(b.sort_order)))[0];

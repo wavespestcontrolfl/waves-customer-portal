@@ -47,9 +47,9 @@ describe('waterSavedForDecision — the gallons block', () => {
     for (const restriction of [TWO_DAY, { ...ONE_DAY, maxDaysPerWeek: 3 }, null, undefined, { ...ONE_DAY, maxDaysPerWeek: 0 }, { label: 'no limit' }]) {
       expect(waterSavedForDecision({ lawnSqft: 5000, rates: OWNER_HEAD_RATE_IN_PER_HR, restriction })).toMatchObject({ runsPerWeek: 2, gallonsPerWeek: 3100 });
     }
-    // Two days on file are what the customer runs, order or not.
+    // Owner 2026-12-07: active watering order caps saved schedule runs too (and flags the mismatch).
     expect(waterSavedForDecision({ lawnSqft: 5000, runMinutes: 20, wateringDays: ['Mon', 'Thu'], systemType: ['spray'], rates: HEAD_PRECIP_RATE_IN_PER_HR, restriction: ONE_DAY }))
-      .toMatchObject({ basis: 'schedule', runsPerWeek: 2, gallonsPerWeek: 3100 });
+      .toMatchObject({ basis: 'schedule', runsPerWeek: 1, gallonsPerWeek: 1550, savedDaysExceedOrder: { savedDays: 2, maxDays: 1 } });
   });
 
   test('a schedule on file outranks the default: zone minutes × the decision\'s head rate table, per run', () => {

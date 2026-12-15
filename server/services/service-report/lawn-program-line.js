@@ -37,9 +37,11 @@
 const featureGates = require('../../config/feature-gates');
 const { LAWN_V13_VERSION } = require('../lawn-program');
 
-// Months in which the program applies no nitrogen. A visit that did apply some
-// does not match the line, so the line steps aside.
-const NO_NITROGEN_MONTHS = new Set([6, 7, 8, 9]);
+// Months/rounds in which the program applies no nitrogen. A visit that did apply some
+// does not match the nitrogen-free copy, so the line (and its detail) steps aside.
+const SUMMER_NO_NITROGEN_MONTHS = new Set([6, 7, 8, 9]);
+const NO_NITROGEN_MONTHS = new Set([6, 7, 8, 9, 11, 12]);
+const NO_NITROGEN_ROUNDS = new Set([5, 6, 7, 9]);
 
 // Wording that marks a step as conditional. A claim whose v13 recipe step is
 // conditional (not a plain primary line, or worded if / only / hold / skip / no)
@@ -72,44 +74,34 @@ const FALL_FEED = 'the fall feeding';
 const SPOT_DISEASE = 'spot treatment for disease and weeds where needed';
 const V13_BARRIER = 'a pre-emergent weed-barrier application where it fits the property';
 const V13_FALL_BARRIER = 'a pre-emergent weed barrier where it fits the property';
-// June, August and September micronutrient passes are skipped where a city bars all turf fertilizing
-// (North Port, until the city confirms), so the claim carries the same qualifier as the barrier.
-const V13_SUMMER_MICROS = 'a micronutrient feeding where it fits the property';
-const V13_JUNE_MICROS_BARRIER = 'a micronutrient feeding and a pre-emergent weed-barrier application where it fits the property';
+const V13_SUMMER_MICROS = 'a micronutrient feeding';
 const PROGRAM_LINES_V13 = {
-  1: L(`In January the program focuses on ${V13_BARRIER} and a micronutrient feeding, plus ${SPOT_DISEASE}.`, { pre_emergent: V13_BARRIER, micros: 'a micronutrient feeding', fungicide: SPOT_DISEASE, broadleaf: SPOT_DISEASE }),
-  2: L('In February the program focuses on a feeding as the lawn greens up, plus spot weed control where needed.', { feed: 'a feeding as the lawn greens up', broadleaf: 'spot weed control where needed' }),
+  1: L(`In January the program focuses on a micronutrient feeding, plus ${SPOT_DISEASE}.`, { micros: 'a micronutrient feeding', fungicide: SPOT_DISEASE, broadleaf: SPOT_DISEASE }),
+  2: L('In February the program focuses on a light feeding as the lawn greens up, plus spot weed control where needed.', { feed: 'a light feeding as the lawn greens up', broadleaf: 'spot weed control where needed' }),
   3: L(`In March the program focuses on ${V13_BARRIER} and a micronutrient feeding, plus spot treatment for root disease and weeds where needed.`, { pre_emergent: V13_BARRIER, micros: 'a micronutrient feeding', fungicide: 'spot treatment for root disease and weeds where needed', broadleaf: 'spot treatment for root disease and weeds where needed' }),
   4: L('In April the program focuses on a slow-release feeding, plus spot treatment for root disease and chinch bugs where needed.', { feed: 'a slow-release feeding', fungicide: 'spot treatment for root disease and chinch bugs where needed', insect_spot: 'spot treatment for root disease and chinch bugs where needed' }),
-  5: L('In May the program focuses on an insect treatment where it fits the property, plus spot treatment for chinch bugs, weeds and dry spots where needed.', { insect_treatment: 'an insect treatment where it fits the property', insect_spot: 'spot treatment for chinch bugs, weeds and dry spots where needed', broadleaf: 'spot treatment for chinch bugs, weeds and dry spots where needed', dry_spots: 'spot treatment for chinch bugs, weeds and dry spots where needed' }),
-  6: L(`In June the program focuses on ${V13_JUNE_MICROS_BARRIER}, plus spot treatment for disease and chinch bugs where needed.`, { micros: V13_JUNE_MICROS_BARRIER, pre_emergent: V13_JUNE_MICROS_BARRIER, fungicide: 'spot treatment for disease and chinch bugs where needed', insect_spot: 'spot treatment for disease and chinch bugs where needed' }),
+  5: L('In May the program focuses on a slow-release feeding where it fits the property, plus spot treatment for chinch bugs, weeds and dry spots where needed.', { feed: 'a slow-release feeding where it fits the property', insect_spot: 'spot treatment for chinch bugs, weeds and dry spots where needed', broadleaf: 'spot treatment for chinch bugs, weeds and dry spots where needed', dry_spots: 'spot treatment for chinch bugs, weeds and dry spots where needed' }),
+  6: L(`In June the program focuses on ${V13_SUMMER_MICROS}, plus spot treatment for disease and chinch bugs where needed.`, { micros: V13_SUMMER_MICROS, fungicide: 'spot treatment for disease and chinch bugs where needed', insect_spot: 'spot treatment for disease and chinch bugs where needed' }),
   7: L('In July the program focuses on an inspection of the whole lawn, plus spot treatment for caterpillars, leaf spot disease and chinch bugs where needed.', { scouting_visit: 'an inspection of the whole lawn', insect_spot: 'spot treatment for caterpillars, leaf spot disease and chinch bugs where needed', fungicide: 'spot treatment for caterpillars, leaf spot disease and chinch bugs where needed' }),
   8: L(`In August the program focuses on ${V13_SUMMER_MICROS}, plus spot treatment for leaf spot disease and caterpillars where needed.`, { micros: V13_SUMMER_MICROS, fungicide: 'spot treatment for leaf spot disease and caterpillars where needed', insect_spot: 'spot treatment for leaf spot disease and caterpillars where needed' }),
   9: L(`In September the program focuses on ${V13_SUMMER_MICROS}, plus spot treatment for root disease and caterpillars where needed.`, { micros: V13_SUMMER_MICROS, fungicide: 'spot treatment for root disease and caterpillars where needed', insect_spot: 'spot treatment for root disease and caterpillars where needed' }),
   10: L(`In October the program focuses on ${FALL_FEED} with ${V13_FALL_BARRIER}, plus spot treatment for large patch, grubs and weeds where needed.`, { feed: FALL_FEED, pre_emergent: V13_FALL_BARRIER, fungicide: 'spot treatment for large patch, grubs and weeds where needed', insect_spot: 'spot treatment for large patch, grubs and weeds where needed', broadleaf: 'spot treatment for large patch, grubs and weeds where needed' }),
-  11: L('In November the program focuses on a feeding, plus spot treatment for large patch where needed.', { feed: 'a feeding', fungicide: 'spot treatment for large patch where needed' }),
-  12: L('In December the program focuses on a light feeding, plus spot treatment for large patch and weeds where needed.', { feed: 'a light feeding', fungicide: 'spot treatment for large patch and weeds where needed', broadleaf: 'spot treatment for large patch and weeds where needed' }),
+  11: L('In November the program focuses on a micronutrient feeding, plus spot treatment for large patch and weeds where needed.', { micros: 'a micronutrient feeding', fungicide: 'spot treatment for large patch and weeds where needed', broadleaf: 'spot treatment for large patch and weeds where needed' }),
+  12: L('In December the program focuses on a micronutrient feeding, plus spot treatment for large patch and weeds where needed.', { micros: 'a micronutrient feeding', fungicide: 'spot treatment for large patch and weeds where needed', broadleaf: 'spot treatment for large patch and weeds where needed' }),
 };
 
-// Rounds customers (recurring_pattern 'lawn_rounds_9'): the sentence follows the visit's ROUND
-// (lawn-rounds.js roundStepForVisit), not the calendar month, because a round visit takes its round's step on any date
-// inside the round window (round 3 is a feeding all the way from Mar 15 to Apr 23). Words are the owner-approved report
-// sentences of the 9-round scope (2026-10-31). Same rules as the month lines, plus one: no ordinal word, so none says
-// "round". Each claim is proven by lawn-v13-copy.test.js against the ROUND's step lines (lawn-rounds.js ROUND_STEPS month
-// and variant) and the spot rows of the real months the window covers.
 const V13_FEED_BARRIER = 'a feeding with a pre-emergent weed barrier where it fits the property';
 const V13_FALL_FEED_BARRIER = `${FALL_FEED} with ${V13_FALL_BARRIER}`;
-const V13_MICROS_POTASSIUM = 'a micronutrient and potassium feeding where it fits the property';
 const ROUND_PROGRAM_LINES_V13 = {
-  1: L(`In the coolest weeks the program focuses on ${V13_BARRIER} and a micronutrient feeding, plus ${SPOT_DISEASE}.`, { pre_emergent: V13_BARRIER, micros: 'a micronutrient feeding', fungicide: SPOT_DISEASE, broadleaf: SPOT_DISEASE }),
+  1: L(`In the coolest weeks the program focuses on a micronutrient feeding, plus ${SPOT_DISEASE}.`, { micros: 'a micronutrient feeding', fungicide: SPOT_DISEASE, broadleaf: SPOT_DISEASE }),
   2: L(`As the lawn greens up the program focuses on ${V13_FEED_BARRIER}, plus light spot weed control where needed.`, { feed: V13_FEED_BARRIER, pre_emergent: V13_FEED_BARRIER, broadleaf: 'light spot weed control where needed' }),
   3: L('In spring the program focuses on a slow-release feeding, plus spot treatment for root disease, weeds and chinch bugs where needed.', { feed: 'a slow-release feeding', fungicide: 'spot treatment for root disease, weeds and chinch bugs where needed', broadleaf: 'spot treatment for root disease, weeds and chinch bugs where needed', insect_spot: 'spot treatment for root disease, weeds and chinch bugs where needed' }),
-  4: L('In late spring the program focuses on an insect treatment where it fits the property, plus spot treatment for chinch bugs, weeds and dry spots where needed.', { insect_treatment: 'an insect treatment where it fits the property', insect_spot: 'spot treatment for chinch bugs, weeds and dry spots where needed', broadleaf: 'spot treatment for chinch bugs, weeds and dry spots where needed', dry_spots: 'spot treatment for chinch bugs, weeds and dry spots where needed' }),
-  5: L(`In early summer the program focuses on ${V13_JUNE_MICROS_BARRIER}, plus spot treatment for disease and chinch bugs where needed.`, { micros: V13_JUNE_MICROS_BARRIER, pre_emergent: V13_JUNE_MICROS_BARRIER, fungicide: 'spot treatment for disease and chinch bugs where needed', insect_spot: 'spot treatment for disease and chinch bugs where needed' }),
-  6: L(`In midsummer the program focuses on ${V13_MICROS_POTASSIUM}, plus spot treatment for leaf spot disease and caterpillars where needed.`, { micros: V13_MICROS_POTASSIUM, potassium: V13_MICROS_POTASSIUM, fungicide: 'spot treatment for leaf spot disease and caterpillars where needed', insect_spot: 'spot treatment for leaf spot disease and caterpillars where needed' }),
-  7: L(`In late summer the program focuses on ${V13_MICROS_POTASSIUM}, plus spot treatment for root disease and caterpillars where needed.`, { micros: V13_MICROS_POTASSIUM, potassium: V13_MICROS_POTASSIUM, fungicide: 'spot treatment for root disease and caterpillars where needed', insect_spot: 'spot treatment for root disease and caterpillars where needed' }),
+  4: L('In late spring the program focuses on a slow-release feeding where it fits the property, plus spot treatment for chinch bugs, weeds and dry spots where needed.', { feed: 'a slow-release feeding where it fits the property', insect_spot: 'spot treatment for chinch bugs, weeds and dry spots where needed', broadleaf: 'spot treatment for chinch bugs, weeds and dry spots where needed', dry_spots: 'spot treatment for chinch bugs, weeds and dry spots where needed' }),
+  5: L(`In early summer the program focuses on ${V13_SUMMER_MICROS}, plus spot treatment for disease and chinch bugs where needed.`, { micros: V13_SUMMER_MICROS, fungicide: 'spot treatment for disease and chinch bugs where needed', insect_spot: 'spot treatment for disease and chinch bugs where needed' }),
+  6: L(`In midsummer the program focuses on ${V13_SUMMER_MICROS}, plus spot treatment for leaf spot disease and caterpillars where needed.`, { micros: V13_SUMMER_MICROS, fungicide: 'spot treatment for leaf spot disease and caterpillars where needed', insect_spot: 'spot treatment for leaf spot disease and caterpillars where needed' }),
+  7: L(`In late summer the program focuses on ${V13_SUMMER_MICROS}, plus spot treatment for root disease and caterpillars where needed.`, { micros: V13_SUMMER_MICROS, fungicide: 'spot treatment for root disease and caterpillars where needed', insect_spot: 'spot treatment for root disease and caterpillars where needed' }),
   8: L(`In fall the program focuses on ${V13_FALL_FEED_BARRIER}, plus spot treatment for large patch, grubs and weeds where needed.`, { feed: V13_FALL_FEED_BARRIER, pre_emergent: V13_FALL_FEED_BARRIER, fungicide: 'spot treatment for large patch, grubs and weeds where needed', insect_spot: 'spot treatment for large patch, grubs and weeds where needed', broadleaf: 'spot treatment for large patch, grubs and weeds where needed' }),
-  9: L('In the cool season the program focuses on a light feeding, plus spot treatment for large patch and weeds where needed.', { feed: 'a light feeding', fungicide: 'spot treatment for large patch and weeds where needed', broadleaf: 'spot treatment for large patch and weeds where needed' }),
+  9: L('In the cool season the program focuses on a micronutrient feeding, plus spot treatment for large patch and weeds where needed.', { micros: 'a micronutrient feeding', fungicide: 'spot treatment for large patch and weeds where needed', broadleaf: 'spot treatment for large patch and weeds where needed' }),
 };
 
 // Any applied product with nitrogen (analysis_n > 0). Reads the catalog value on
@@ -233,17 +225,20 @@ async function resolveProgramVisit({ serviceData = null, scheduledService = null
  *   (not a plan visit, not a v13 visit, no valid month, or a Jun-Sep visit that
  *   applied nitrogen); the caller then keeps the season note.
  */
-function buildProgramLine({ month = null, round = null, applications = [], nitrogenApplied = null, programVisit = false, protocolVersion = null } = {}) {
-  if (programVisit !== true) return null;
-  // v13 copy only for a visit whose plan resolved the staged v13 version (the
-  // closeout's ledger row, or the scheduled visit's pin, carries it). A visit with
-  // no recorded version is historical or unattributed, and one pinned to an older
-  // version ran a retired grass-track program: neither gets a line.
-  if (!featureGates.lawnV13Live?.() || protocolVersion !== LAWN_V13_VERSION) return null;
-  const m = Number(month);
+function isNoNitrogenStep(month, round, hasRound) {
+  if (!hasRound) return NO_NITROGEN_MONTHS.has(month);
+  return SUMMER_NO_NITROGEN_MONTHS.has(month) || NO_NITROGEN_ROUNDS.has(round);
+}
+
+function buildProgramLine(input) {
+  const opts = input || {};
+  if (opts.programVisit !== true || !featureGates.lawnV13Live?.() || opts.protocolVersion !== LAWN_V13_VERSION) return null;
+  const m = Number(opts.month);
   if (!Number.isInteger(m) || m < 1 || m > 12) return null;
-  if (NO_NITROGEN_MONTHS.has(m) && (nitrogenApplied === null ? appliedNitrogen(applications) : nitrogenApplied === true)) return null;
-  return ((Number.isInteger(round) && ROUND_PROGRAM_LINES_V13[round]) || PROGRAM_LINES_V13[m]).line;
+  const roundEntry = Number.isInteger(opts.round) ? ROUND_PROGRAM_LINES_V13[opts.round] : null;
+  const usedN = opts.nitrogenApplied == null ? appliedNitrogen(opts.applications) : opts.nitrogenApplied === true;
+  if (isNoNitrogenStep(m, opts.round, Boolean(roundEntry)) && usedN) return null;
+  return (roundEntry || PROGRAM_LINES_V13[m]).line;
 }
 
 
@@ -255,22 +250,22 @@ function buildProgramLine({ month = null, round = null, applications = [], nitro
 // rainy season Jun-Sep, summer nitrogen limits Jun-Sep.
 const PROGRAM_DETAIL_V13 = Object.freeze({
   1: Object.freeze({
-    whyNow: 'January brings the coolest weather. Winter weeds are sprouting while the grass grows slowly, so a weed barrier goes down where it fits the property and a micronutrient feeding supports color without pushing growth the grass cannot use in the cold. Cool, damp spells can bring large patch, so we treat any active spots.',
+    whyNow: 'January brings the coolest weather while the grass grows slowly. A micronutrient feeding supports color without pushing growth the grass cannot use in the cold. Cool, damp spells can bring large patch, so we treat any active spots.',
   }),
   2: Object.freeze({
-    whyNow: 'In February the lawn starts to green up as daylight increases. A feeding supports that green-up, and we spot treat weeds while they are small.',
+    whyNow: 'In February the lawn starts to green up as daylight increases. A light slow-release feeding supports winter and spring color, and we spot treat weeds while they are small.',
   }),
   3: Object.freeze({
-    whyNow: 'In March the soil warms and summer weeds such as crabgrass start to sprout. The spring weed barrier goes down now where it fits the property, ahead of them, with a feeding. Spring is also when the root disease take-all can show, so mapped trouble areas get a treatment.',
+    whyNow: 'In March the soil warms and summer weeds such as crabgrass start to sprout. The spring weed barrier goes down now where it fits the property, ahead of them, with micronutrients. Spring is also when the root disease take-all can show, so mapped trouble areas get a treatment.',
   }),
   4: Object.freeze({
     whyNow: 'April warms quickly and the grass is growing hard, so it gets a slow-release feeding where local fertilizer rules allow. Chinch bugs start to wake up in hot, sunny spots, and we check for them and treat where we find them.',
   }),
   5: Object.freeze({
-    whyNow: 'May, before the rains, is peak season for chinch bugs and other lawn insects in hot, sunny turf. The sunny turf gets an insect treatment where it fits the property, and we spot treat chinch bugs, weeds and dry spots elsewhere.',
+    whyNow: 'May is peak warm growth ahead of the rainy season and summer fertilizer limits. A slow-release feeding carries nutrition into summer where local fertilizer rules allow, while we scout for chinch bugs and apply insect control where it fits the property plus weed and dry-spot treatments.',
   }),
   6: Object.freeze({
-    whyNow: 'The rainy season starts in June, and local summer fertilizer rules limit nitrogen through September. The lawn gets iron and micronutrients for color instead, plus a weed barrier for summer weeds where it fits the property. Heat and rain bring gray leaf spot and chinch bugs, which we spot treat.',
+    whyNow: 'The rainy season starts in June, and local summer fertilizer rules limit nitrogen through September. The lawn gets iron and micronutrients for color instead. Heat and rain bring gray leaf spot and chinch bugs, which we spot treat.',
   }),
   7: Object.freeze({
     whyNow: 'July is a scouting visit with no whole-lawn pass. We inspect the whole lawn and treat problem spots only, such as caterpillars, leaf spot, mole cricket tunnels or chinch bugs.',
@@ -285,42 +280,34 @@ const PROGRAM_DETAIL_V13 = Object.freeze({
     whyNow: 'As the soil cools in October, winter weeds like annual bluegrass and chickweed start to sprout. The fall feeding goes down now, with a weed barrier where it fits the property, so the barrier is in place before they come up. Cooler, damp nights also bring large patch, a fungus that shows as tan or orange rings, so mapped areas get a preventive treatment and we treat any active spots.',
   }),
   11: Object.freeze({
-    whyNow: 'November is cool and dry. The lawn gets a feeding to carry it into winter, and mapped large patch areas are treated.',
+    whyNow: 'November is cool and dry, which is peak large patch season. Skipping nitrogen avoids feeding the fungus while micronutrients keep color steady and mapped large patch and weed spots are treated.',
   }),
   12: Object.freeze({
-    whyNow: 'December brings cooler spells. The December feeding carries extra potassium for the cool, dry season, and we treat any large patch and weed spots.',
+    whyNow: 'December brings cooler spells during large patch season. Skipping nitrogen protects turf health while micronutrients keep color steady and active large patch and weed spots are treated.',
   }),
 });
 
-// A rounds visit's "Why now" line, held to every guard lawn-program-line.test.js applies to PROGRAM_DETAIL_V13 (no outcome
-// timing, no watering advice, no product or grass name, no word that assumes an earlier visit such as "first" or "another").
-// Rounds 3, 4, 5, 6 and 9 are the 9-round outline's own text for that round (2026-10-31 scope). Rounds 1 and 2 are the month
-// details of their steps without the month name (the outline's text says "first" or leans on round 1's barrier), because the
-// calendar month contradicts the round line there: a round 1 visit dated Dec 28 would read December's potassium feeding.
-// Rounds 7 and 8 keep the month's detail (the outline's text says "first" or gives a watering direction); their window
-// months say the same thing as the round line. These texts never contradict the round line, which is why a round 3 visit
-// dated Mar 20 stops reading March's "the barrier goes down now".
 const ROUND_DETAIL_V13 = Object.freeze({
   1: Object.freeze({
-    whyNow: 'Midwinter brings the coolest weather. Winter weeds are sprouting while the grass grows slowly, so a weed barrier goes down where it fits the property and a micronutrient feeding supports color without pushing growth the grass cannot use in the cold. Cool, damp spells can bring large patch, so we treat any active spots.',
+    whyNow: 'Midwinter brings the coolest weather while the grass grows slowly. A micronutrient feeding supports color without pushing growth the grass cannot use in the cold. Cool, damp spells can bring large patch, so we treat any active spots.',
   }),
   2: Object.freeze({
-    whyNow: 'As daylight increases, the lawn starts to green up. A feeding supports that green-up, with a weed barrier where it fits the property ahead of crabgrass and other summer weeds, and we spot treat weeds lightly while they are small.',
+    whyNow: 'As daylight increases, the lawn starts to green up. A light slow-release feeding supports that green-up, with a spring weed barrier where it fits the property ahead of crabgrass and other summer weeds, and we spot treat weeds lightly while they are small.',
   }),
   3: Object.freeze({
-    whyNow: 'The soil has warmed and the grass is growing hard, so this round carries the main spring feeding, a slow-release granular, where local fertilizer rules allow. Spring is when take-all root rot shows, so mapped take-all areas get a treatment. We spot treat what we find: weeds in March, chinch bugs in April.',
+    whyNow: 'The soil has warmed and the grass is growing hard, so this visit carries a slow-release spring feeding where local fertilizer rules allow. Spring is when take-all root rot shows, so mapped take-all areas get a treatment. We spot treat what we find: weeds in March, chinch bugs in April.',
   }),
   4: Object.freeze({
-    whyNow: 'Before the rains, chinch bugs and other lawn insects peak in hot, sunny turf. The sunny turf gets the program\'s one whole-lawn insect treatment where it fits the property, and we spot treat chinch bugs, weeds and dry spots elsewhere.',
+    whyNow: 'Before the rainy season and summer fertilizer limits begin, a slow-release feeding carries nutrition into summer where local fertilizer rules allow. We also scout hot, sunny turf for chinch bugs and apply insect control where it fits the property plus weed and dry-spot treatments.',
   }),
   5: Object.freeze({
-    whyNow: 'The rainy season starts, and local summer fertilizer rules limit nitrogen through September. The lawn gets iron and micronutrients for color instead, plus a weed barrier for summer weeds where it fits the property. In early summer we also bait mole cricket tunnels.',
+    whyNow: 'The rainy season starts, and local summer fertilizer rules limit nitrogen through September. The lawn gets iron and micronutrients for color instead. In early summer we also bait mole cricket tunnels and spot treat disease or chinch bugs.',
   }),
   6: Object.freeze({
-    whyNow: 'Peak heat and rain. A liquid feeding of iron, micronutrients and potassium keeps the color up through the summer limits, with no nitrogen. We treat caterpillars, leaf spot and chinch bugs where we find them.',
+    whyNow: 'Peak heat and rain. A liquid feeding of iron and micronutrients keeps the color up through the summer limits, with no nitrogen. We treat caterpillars, leaf spot and chinch bugs where we find them.',
   }),
   9: Object.freeze({
-    whyNow: 'Cool, dry weather. This round\'s feeding is a light one with extra potassium for the cool, dry season, and we treat any large patch and weed spots.',
+    whyNow: 'Cool, dry weather is large patch season. Skipping nitrogen protects turf health while micronutrients keep color steady and we treat any large patch and weed spots.',
   }),
 });
 

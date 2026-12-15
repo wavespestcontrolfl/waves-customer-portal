@@ -116,13 +116,13 @@ const AS_NEEDED = [
   ['disease', 'dry_spots', 'insects', 'weeds'], ['disease', 'dry_spots', 'insects', 'weeds'], ['disease', 'dry_spots', 'insects', 'weeds'],
   ['disease', 'dry_spots', 'insects', 'weeds'], ['disease', 'insects', 'weeds'],
 ];
-const DERIVED_MAIN = [['barrier', 'micros'], ['feeding', 'barrier'], ['feeding'], ['inspection'], ['micros', 'barrier'], ['micros'], ['micros'], ['feeding', 'barrier'], ['feeding']];
+const DERIVED_MAIN = [['micros'], ['feeding', 'barrier'], ['feeding'], ['feeding'], ['micros'], ['micros'], ['micros'], ['feeding', 'barrier'], ['micros']];
 
 describe('the stamp', () => {
   test('the detailed outline stamps the layout\'s version; the old outline (GATE_LAWN_V13 off) draws no year bar or plan line', async () => {
     await withGates(DETAIL, async () => {
-      expect((await build({ line: ROUNDS_LINE })).meta.contentLibraryVersion).toBe('lawn-v13-visual-4');
-      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-4');
+      expect((await build({ line: ROUNDS_LINE })).meta.contentLibraryVersion).toBe('lawn-v13-visual-5');
+      expect(outline.contentLibraryVersion()).toBe('lawn-v13-visual-5');
     });
     await withGates({}, async () => {
       const old = await build({ line: ROUNDS_LINE });
@@ -161,7 +161,7 @@ describe('a 9-visit rounds estimate', () => {
       expect(bar.blocks[0]).toMatchObject({ from: '12-25', to: '02-02', now: 'You are here: round 1 (Dec 25 – Feb 2).', aside: 'Round 1 · Dec 25 – Feb 2' });
       expect(bar.blocks[7]).toMatchObject({ from: '10-01', to: '11-09', now: 'You are here: round 8 (Oct 1 – Nov 9).', aside: 'Round 8 · Oct 1 – Nov 9' });
       expect(bar.blocks.map((b) => b.from)).toEqual(['12-25', '02-03', '03-15', '04-24', '06-03', '07-13', '08-22', '10-01', '11-10']);
-      expect(bar.blocks[3]).toMatchObject({ main: ['inspection'], short: 'Insect scouting' });
+      expect(bar.blocks[3]).toMatchObject({ main: ['feeding'], short: 'Pre-summer feed' });
       expect(bar.blocks.some((b) => 'current' in b)).toBe(false);
       expect('nowLabel' in bar).toBe(false);
       expect(bar.anchors).toEqual(['Dec 25', 'Jul', 'Dec 24']);
@@ -214,11 +214,12 @@ describe('a 9-visit rounds estimate', () => {
     });
   });
 
-  test('North Port April holds nutrient products in the monthly bar, cards, plain outline and stored HTML', async () => {
+  test('North Port April and May hold nutrient products in the monthly bar, cards, plain outline and stored HTML', async () => {
     const input = { line: MONTHLY_LINE, jurisdictionId: 'north_port_fl', month: 4 };
     await withGates(DETAIL, async () => {
       const result = await build(input);
       expect(section(result, 'year_bar').visual.blocks[3]).toMatchObject({ short: 'Inspection', main: ['inspection'] });
+      expect(section(result, 'year_bar').visual.blocks[4]).toMatchObject({ short: 'Inspection', main: ['inspection'] });
       const april = section(result, 'program_year').visual.months[3];
       expect(april).toMatchObject({ main: ['inspection'], visit: expect.stringContaining('hold fertilizer') });
       expect(april.asNeeded).toEqual(expect.arrayContaining(['insects', 'disease', 'dry_spots']));
@@ -226,20 +227,23 @@ describe('a 9-visit rounds estimate', () => {
       expect(result.contentHtml).toContain('April: Inspection');
       expect(result.contentHtml).not.toContain('44-0-0');
       const sarasota = await build({ ...input, jurisdictionId: 'sarasota_county_fl' });
-      expect(section(sarasota, 'year_bar').visual.blocks[3]).toMatchObject({ short: 'Feed', main: ['feeding'] });
+      expect(section(sarasota, 'year_bar').visual.blocks[3]).toMatchObject({ short: 'Spring feed', main: ['feeding'] });
+      expect(section(sarasota, 'year_bar').visual.blocks[4]).toMatchObject({ short: 'Pre-summer feed', main: ['feeding'] });
       expect(sarasota.contentHtml).toContain('44-0-0');
     });
   });
 
-  test('the North Port nine-visit spring round distinguishes the March feeding window from April inspections', async () => {
+  test('the North Port nine-visit spring rounds hold nitrogen from April 1 (Round 3 March only, Round 4 inspection)', async () => {
     await withGates(DETAIL, async () => {
       const result = await build({ line: ROUNDS_LINE, jurisdictionId: 'north_port_fl' });
       const bar = section(result, 'year_bar');
       expect(bar.visual.blocks[1].main).toContain('feeding');
       expect(bar.visual.blocks[2]).toMatchObject({ short: 'Feed in March only', main: ['inspection'] });
+      expect(bar.visual.blocks[3]).toMatchObject({ short: 'Inspection', main: ['inspection'] });
       expect(bar.bullets[2]).toContain('Feed in March only');
       expect(section(result, 'rounds').visual.rounds[2].why).toMatch(/March visit can include.*From April 1 we hold/);
       expect(result.contentHtml).toContain('March feeding and April inspection');
+      expect(result.contentHtml).not.toContain('44-0-0');
     });
   });
 
@@ -252,14 +256,14 @@ describe('a 9-visit rounds estimate', () => {
       expect(rounds.map((r) => r.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
       expect(rounds.map((r) => r.main)).toEqual(DERIVED_MAIN);
       expect(rounds.some((r) => 'open' in r || 'current' in r)).toBe(false);
-      expect(rounds[0].title).toBe('Winter weed barrier');
+      expect(rounds[0].title).toBe('Winter color and inspection');
       expect(rounds[0].window).toBe('Dec 25 – Feb 2');
-      expect(rounds[0].atHome).toBe('Run your normal watering day: that waters in the weed barrier.');
+      expect(rounds[0].atHome).toBe('Water only in your early-morning window; keep turf blades dry overnight.');
       expect(rounds[2].extra).toMatch(/^Starting your plan in this round\?/);
       expect(rounds[0].extra).toBeUndefined();
-      expect(rounds[3]).toMatchObject({ title: 'Insect scouting', main: ['inspection'] });
+      expect(rounds[3]).toMatchObject({ title: 'Pre-summer slow-release bridge and insect scouting', main: ['feeding'] });
       expect(rounds[3].asNeeded).toContain('insects');
-      expect(rounds[3].why).toContain('Insect treatment is only as needed after current evidence is found; a scouting-only visit is valid.');
+      expect(rounds[3].why).toContain('polymer-coated slow-release feeding bridges nutrition into summer where local rules allow');
       expect(rounds[3].why).not.toMatch(/whole-lawn insect treatment/i);
       const insectFaq = section(result, 'faq').visual.items[6].a;
       expect(insectFaq).toContain('In round 4, we scout and record the target and current observations.');
@@ -290,10 +294,10 @@ describe('a 9-visit rounds estimate', () => {
     });
   });
 
-  test('products: no LESCO 44-0-0 on a rounds plan, and the label sentence', async () => {
+  test('products: includes LESCO 44-0-0 on rounds plans outside North Port (Round 4 bridge), and keeps the label sentence', async () => {
     await withGates(DETAIL, async () => {
       const products = section(await build({ line: ROUNDS_LINE }), 'products');
-      expect(JSON.stringify(products)).not.toContain('44-0-0');
+      expect(JSON.stringify(products)).toContain('44-0-0');
       expect(products.visual.items.length).toBeGreaterThan(0);
       expect(products.body).toBe('Each visit uses only what the lawn needs, and every pesticide is applied according to its label. Your service report names every product applied, with its EPA number.');
     });
@@ -356,7 +360,7 @@ describe('a 12-visit estimate', () => {
       expect('nowLabel' in bar).toBe(false);
       expect(bar.limit).toEqual({ offset: 151, days: 122, label: 'No nitrogen or phosphorus (local summer rule)' });
       expect(bar.blocks[3].main).toEqual(['feeding']);
-      expect(bar.blocks[4]).toMatchObject({ main: ['inspection'], short: 'Insect scouting' });
+      expect(bar.blocks[4]).toMatchObject({ main: ['feeding'], short: 'Pre-summer feed' });
       expect(section(result, 'program_year').visual.type).toBe('months');
       expect(result.content.property.planLabel).toBe('12 visits a year, one a month');
       expect(result.content.intro).toContain('The program follows the time of year.');

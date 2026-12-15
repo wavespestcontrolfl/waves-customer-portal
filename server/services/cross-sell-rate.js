@@ -29,6 +29,7 @@
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 const { INTERNAL_TEST_CUSTOMERS, INTERNAL_TEST_CUSTOMER_IDS } = require('./internal-test-customers');
+const { ONE_TIME_ADDON_SERVICE_KEY_LIST } = require('./recurring-template-overrides');
 
 const WINDOW_DAYS = 95;
 // Annual and twice-a-year services: one visit a year (or half-year) plus the same ~5-day slack.
@@ -97,8 +98,8 @@ function familiesSql(alias, typeColumn = 'service_type') {
     ELSE ARRAY[${familySql(alias, typeColumn)}] END`;
 }
 
-// Add-on keys the scheduler puts only on the visit they were sold on (admin-schedule.js isOneTimeOnlyAddonKey).
-const ONE_TIME_ADDON_KEY_SQL = `(a.service_key_snapshot = 'waveguard_membership' OR a.service_key_snapshot = 'mosquito_misting_refill'
+// Add-on keys the scheduler puts only on the visit they were sold on (shared ONE_TIME_ADDON_SERVICE_KEY_LIST + refill + area_addon_*).
+const ONE_TIME_ADDON_KEY_SQL = `(a.service_key_snapshot IN (${[...ONE_TIME_ADDON_SERVICE_KEY_LIST, 'mosquito_misting_refill'].map(sqlLiteral).join(', ')})
       OR starts_with(a.service_key_snapshot, 'area_addon_'))`;
 
 // The owner's test accounts never count (the same list the MRR figures leave out, plus the demo ids and Shakedown Test names).

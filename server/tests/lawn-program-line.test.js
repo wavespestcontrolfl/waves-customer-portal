@@ -129,9 +129,10 @@ describe('Jun-Sep with nitrogen applied is a deliberate null', () => {
     });
   });
 
-  test('other months do not care about nitrogen', () => {
+  test('other months do not care about nitrogen, while zero-N Nov/Dec suppress when nitrogen was applied', () => {
     withV13(() => {
-      for (const month of [1, 2, 3, 4, 5, 10, 11, 12]) expect(buildProgramLine(v13Visit({ month, applications: [nApp] }))).toBe(PROGRAM_LINES_V13[month].line);
+      for (const month of [1, 2, 3, 4, 5, 10]) expect(buildProgramLine(v13Visit({ month, applications: [nApp] }))).toBe(PROGRAM_LINES_V13[month].line);
+      for (const month of [11, 12]) expect(buildProgramLine(v13Visit({ month, applications: [nApp] }))).toBeNull();
     });
   });
 
@@ -343,9 +344,9 @@ describe('resolveProgramVisit: only recurring lawn plan visits get the line', ()
 describe('GATE_LAWN_PROGRAM_DETAIL (owner 2026-10-06)', () => {
   const { lawnResultTimingViolation } = require('../services/service-report/report-writer-rules');
 
-  test('regional variants stay true: March names no micronutrient step, April feeding is qualified (codex #6091 r6)', () => {
-    expect(PROGRAM_DETAIL_V13[3].whyNow).not.toMatch(/micronutrient/i);
+  test('regional variants stay true: April and May feeding are qualified for local fertilizer rules', () => {
     expect(PROGRAM_DETAIL_V13[4].whyNow).toMatch(/where local fertilizer rules allow/);
+    expect(PROGRAM_DETAIL_V13[5].whyNow).toMatch(/where local fertilizer rules allow/);
   });
 
   const { PROGRAM_DETAIL_V13, buildProgramDetail } = require('../services/service-report/lawn-program-line');
@@ -360,9 +361,9 @@ describe('GATE_LAWN_PROGRAM_DETAIL (owner 2026-10-06)', () => {
     }
   });
 
-  test('November and December carry the owner-approved wording (2026-10-08, December revised 2026-10-26): no sedge in November, a potassium feeding in December', () => {
-    expect(PROGRAM_DETAIL_V13[11].whyNow).toBe('November is cool and dry. The lawn gets a feeding to carry it into winter, and mapped large patch areas are treated.');
-    expect(PROGRAM_DETAIL_V13[12].whyNow).toBe('December brings cooler spells. The December feeding carries extra potassium for the cool, dry season, and we treat any large patch and weed spots.');
+  test('November and December carry zero-nitrogen micronutrient wording (owner 2026-12-07)', () => {
+    expect(PROGRAM_DETAIL_V13[11].whyNow).toBe('November is cool and dry, which is peak large patch season. Skipping nitrogen avoids feeding the fungus while micronutrients keep color steady and mapped large patch and weed spots are treated.');
+    expect(PROGRAM_DETAIL_V13[12].whyNow).toBe('December brings cooler spells during large patch season. Skipping nitrogen protects turf health while micronutrients keep color steady and active large patch and weed spots are treated.');
     expect(PROGRAM_DETAIL_V13[11].whyNow).not.toMatch(/sedge/i);
   });
 
@@ -389,8 +390,8 @@ describe('GATE_LAWN_PROGRAM_DETAIL (owner 2026-10-06)', () => {
     for (const loose of ['1', 'on', 'TRUE']) withBoth(loose, () => expect(buildProgramDetail({ month: 10, programLine: 'x' })).toBeUndefined());
   });
 
-  test('barrier months and the May insect step keep the program line qualifier (codex #6091 r1, r2)', () => {
-    for (const m of [1, 3, 5, 6, 10]) expect(PROGRAM_DETAIL_V13[m].whyNow).toMatch(/where it fits the property/);
+  test('barrier months (Mar, Oct) and the May insect step keep the program line qualifier', () => {
+    for (const m of [3, 5, 10]) expect(PROGRAM_DETAIL_V13[m].whyNow).toMatch(/where it fits the property/);
   });
 
   test('gate off: no seasonalDetail value and the serialized payload is unchanged', () => {
@@ -494,9 +495,9 @@ describe('GATE_LAWN_PROGRAM_DETAIL with a rounds visit', () => {
       expect(detail.whyNow).not.toMatch(/\b(?:renew\w*|first|second|again|already|another round|next round|re-?apply\w*)\b/i);
       expect(detail.whyNow).not.toMatch(/water/i);
     }
-    // The qualifier rule: the barrier rounds and the insect round keep "where it fits the property"; the spring feeding keeps the fertilizer-rule one.
-    for (const round of [1, 2, 4, 5]) expect(ROUND_DETAIL_V13[round].whyNow).toMatch(/where it fits the property/);
-    expect(ROUND_DETAIL_V13[3].whyNow).toMatch(/where local fertilizer rules allow/);
+    // The qualifier rule: the barrier round (2) and insect round (4) keep "where it fits the property"; spring/pre-summer feeding rounds (3, 4) keep the fertilizer-rule one.
+    for (const round of [2, 4]) expect(ROUND_DETAIL_V13[round].whyNow).toMatch(/where it fits the property/);
+    for (const round of [3, 4]) expect(ROUND_DETAIL_V13[round].whyNow).toMatch(/where local fertilizer rules allow/);
   });
 
   test('the gate and the program line still decide: no line or gate off gives no detail, round or not', () => {

@@ -710,7 +710,7 @@ function lookupDimsChanged(lookupProfile, dims) {
 function lookupTurfIsStale(lookupProfile, dims) {
   const changed = lookupDimsChanged(lookupProfile, dims);
   if (lookupProfile?.turfSource === "county_prior") return changed.lot || changed.building;
-  if (lookupProfile?.turfCappedToParcel === true) return changed.lot;
+  if (lookupProfile?.turfCappedToParcel === true || lookupProfile?.turfMethod === "manatee_aerial_pixel") return changed.lot;
   return false;
 }
 

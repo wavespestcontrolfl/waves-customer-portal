@@ -324,7 +324,7 @@ async function applyAccountCreditToInvoice({ invoiceId, createdBy = 'system', fu
         const lockedSvc = await t('scheduled_services')
           .where({ id: requireSelfPayScheduledServiceId })
           .forUpdate()
-          .first('id', 'customer_id', 'is_recurring', 'estimated_price', 'is_callback', 'prepaid_method', 'prepaid_amount', 'status', 'service_type');
+          .first('id', 'customer_id', 'is_recurring', 'estimated_price', 'is_callback', 'prepaid_method', 'prepaid_amount', 'status', 'service_type', 'source_call_log_id');
         if (!lockedSvc) return { applied: 0, skipped: 'service_missing' };
         if (String(lockedSvc.customer_id) !== String(invoice.customer_id)) {
           return { applied: 0, skipped: 'customer_mismatch' };
@@ -378,12 +378,10 @@ async function applyAccountCreditToInvoice({ invoiceId, createdBy = 'system', fu
           }
         }
         const resolved = await require('./payer').resolveForInvoice({
-          database: t,
-          customerId: String(lockedSvc.customer_id),
-          scheduledServiceId: String(lockedSvc.id),
-          throwOnError: true,
+          database: t, customerId: String(lockedSvc.customer_id), scheduledServiceId: String(lockedSvc.id), throwOnError: true,
         });
         if (resolved?.payerId) return { applied: 0, skipped: 'payer_billed' };
+        await require('./call-billing-payer-guard').assertSelfPayVisitNotBillingHeld(t, lockedSvc, false, logger);
       } catch (payerErr) {
         logger.warn(`[customer-credit] live payer re-check failed for invoice ${invoiceId} — credit not applied: ${payerErr.message}`);
         return { applied: 0, skipped: 'payer_check_failed' };
@@ -404,8 +402,8 @@ async function applyAccountCreditToInvoice({ invoiceId, createdBy = 'system', fu
     // Homeowner credit must never touch a third-party (payer-billed) invoice.
     if (invoice.payer_id) return { applied: 0, skipped: 'payer_billed' };
     try {
-       
       require('./invoice-helpers').assertInvoiceCollectible(invoice);
+      await require('./call-billing-payer-guard').assertInvoiceVisitNotBillingHeld(t, invoice, requireSelfPayScheduledServiceId, logger);
     } catch {
       return { applied: 0, skipped: 'uncollectible' };
     }

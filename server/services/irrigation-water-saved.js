@@ -110,35 +110,43 @@ function roundGallons(gallons) {
  * @returns {{ v: 1, basis: 'plan'|'schedule'|'default', lawnSqft: number, depthInches: number, runsPerWeek: number,
  *             gallonsPerRun: number, gallonsPerWeek: number } | null}
  */
+function capRunsToOrder(rawRuns, orderDays) {
+  const runs = Math.min(rawRuns, ...orderDays);
+  const exceeded = orderDays.length && rawRuns > orderDays[0]
+    ? { savedDays: rawRuns, maxDays: orderDays[0] }
+    : null;
+  return { runs, exceeded };
+}
+
+function resolveDepthAndRuns({ explicit, days, derived, planDepth, planEvents, orderDays }) {
+  if (Number.isFinite(planDepth) && planDepth > 0) {
+    const runs = Number.isFinite(Number(planEvents)) && Number(planEvents) > 0 ? Number(planEvents) : 1;
+    return { depth: planDepth, runs, basis: 'plan', exceeded: null };
+  }
+  if (Number.isFinite(explicit) && explicit > 0 && days.length > 0) {
+    return { depth: explicit / days.length, ...capRunsToOrder(days.length, orderDays), basis: 'schedule' };
+  }
+  if (derived.inchesPerWeek != null && derived.runsPerWeek > 0) {
+    return { depth: (derived.runMinutes / 60) * derived.rateInPerHr, ...capRunsToOrder(derived.runsPerWeek, orderDays), basis: 'schedule' };
+  }
+  return { depth: DEFAULT_DEPTH_PER_RUN_INCHES, runs: Math.min(DEFAULT_RUNS_PER_WEEK, ...orderDays), basis: 'default', exceeded: null };
+}
+
 function waterSavedForDecision({ lawnSqft, runMinutes = null, wateringDays = null, systemType = null, explicitInchesPerWeek = null, rates, planDepthInches = null, planEvents = null, ignoreDrip = true, waterSource = null, county = null, restriction } = {}) {
   const sqft = positiveLawnSqft(lawnSqft);
   if (!sqft) return null;
 
-  let depth = DEFAULT_DEPTH_PER_RUN_INCHES;
-  // The default's runs never exceed the days the order allows; no order (or no positive day count) leaves two.
   const orderDays = [Object(restriction).maxDaysPerWeek].filter((n) => Number.isInteger(n) && n > 0);
-  let runs = Math.min(DEFAULT_RUNS_PER_WEEK, ...orderDays);
-  let basis = 'default';
-  const explicit = Number(explicitInchesPerWeek);
   const days = normalizeRuntimeInputs({ runMinutes, wateringDays, systemType }).wateringDays;
   const derived = deriveIrrigationInchesPerWeek({ runMinutes, wateringDays, systemType }, { rates, ignoreDrip });
-  const planDepth = Number(planDepthInches);
-  if (Number.isFinite(planDepth) && planDepth > 0) {
-    // The run the plan prescribes IS the run the sentence sits beside (codex #6498 r7).
-    depth = planDepth;
-    runs = Number.isFinite(Number(planEvents)) && Number(planEvents) > 0 ? Number(planEvents) : 1;
-    basis = 'plan';
-  } else if (Number.isFinite(explicit) && explicit > 0 && days.length > 0) {
-    // A typed weekly figure outranks any table (the engine's own precedence), spread over the customer's days.
-    depth = explicit / days.length;
-    runs = days.length;
-    basis = 'schedule';
-  } else if (derived.inchesPerWeek != null && derived.runsPerWeek > 0) {
-    // Per run from the minutes and rate themselves (the weekly figure is already rounded to hundredths).
-    depth = (derived.runMinutes / 60) * derived.rateInPerHr;
-    runs = derived.runsPerWeek;
-    basis = 'schedule';
-  }
+  const { depth, runs, basis, exceeded } = resolveDepthAndRuns({
+    explicit: Number(explicitInchesPerWeek),
+    days,
+    derived,
+    planDepth: Number(planDepthInches),
+    planEvents,
+    orderDays,
+  });
 
   const perRun = roundGallons((depth * sqft / 1000) * GALLONS_PER_INCH_PER_1000_SQFT);
   if (perRun < ROUND_GALLONS_TO) return null;
@@ -151,6 +159,7 @@ function waterSavedForDecision({ lawnSqft, runMinutes = null, wateringDays = nul
     gallonsPerRun: perRun,
     // From the DISPLAYED per-run figure, so the two printed numbers always add up (codex #6498 r1 P2).
     gallonsPerWeek: perRun * runs,
+    ...(exceeded ? { savedDaysExceedOrder: exceeded } : {}),
   };
   // Phase 2: the dollar range, frozen with the block (key absent unless county water + a county rate).
   const money = waterDollarsForBlock(block, { waterSource, county });
@@ -179,25 +188,28 @@ function dollarClause(block, { whole } = {}) {
  * The customer sentence for a plan, or null when the plan has nothing to skip (no block, an unavailable plan,
  * or a hold because irrigation is not permitted at all).
  */
+function orderMismatchNote(block) {
+  const m = block && block.savedDaysExceedOrder;
+  if (!m) return '';
+  return ` Note: your portal lists ${m.savedDays} watering days, while the current water order allows ${m.maxDays} ${m.maxDays === 1 ? 'day' : 'days'} a week.`;
+}
+
 function waterSavedSentence(block, plan) {
   if (!block || !plan || plan.action === 'unavailable') return null;
   if (plan.action === 'hold' && Array.isArray(plan.reasons) && plan.reasons.includes('restriction_prohibits')) return null;
   const perRun = fmtGallons(block.gallonsPerRun);
-  // Only a hold skips the whole week; a run or conditional plan may still run, so it gets the per-run figure alone.
-  // The dollar clause (phase 2) follows the same split: the week's money on a whole-week hold, a run's money otherwise.
-  // A cool-season cadence hold is itself conditional (a customer who did not run last week runs one cycle this week),
-  // so it gets the per-run figure alone too (codex #6498 r5 P2).
   const cadenceHold = Array.isArray(plan.reasons) && plan.reasons.includes('cool_season_cadence');
   const wholeWeek = plan.action === 'hold' && !cadenceHold && block.runsPerWeek >= 2;
   const weekClause = wholeWeek
     ? `, so skipping ${block.runsPerWeek === 2 ? 'both' : `all ${block.runsPerWeek}`} of this week's runs saves about ${fmtGallons(block.gallonsPerWeek)} gallons`
     : '';
   const money = dollarClause(block, { whole: wholeWeek });
+  const orderMismatch = orderMismatchNote(block);
   if (block.basis === 'plan') {
-    return `Each run you skip is about ${perRun} gallons on your lawn, from this week's plan and your lawn's size on file${weekClause}.${money}`;
+    return `Each run you skip is about ${perRun} gallons on your lawn, from this week's plan and your lawn's size on file${weekClause}.${money}${orderMismatch}`;
   }
   if (block.basis === 'schedule') {
-    return `Each run you skip is about ${perRun} gallons on your lawn, from the sprinkler schedule in your portal and your lawn's size on file${weekClause}.${money}`;
+    return `Each run you skip is about ${perRun} gallons on your lawn, from the sprinkler schedule in your portal and your lawn's size on file${weekClause}.${money}${orderMismatch}`;
   }
   return `Each ${DEFAULT_RUN_MINUTES}-minute run you skip is about ${perRun} gallons on your lawn${weekClause}.${money} That assumes a typical half-inch run over your lawn's size on file; enter your zone minutes and watering days under Irrigation in your portal and we'll use those instead.`;
 }

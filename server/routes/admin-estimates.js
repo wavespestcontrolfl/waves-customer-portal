@@ -5175,6 +5175,9 @@ router.get('/', async (req, res, next) => {
       }
     }
 
+    // Standing record-based flag for accepted estimates with zero live/completed non-assessment visits (owner 2026-12-07).
+    const unscheduledAcceptedIds = await require('../services/accepted-unscheduled-estimates').safeFindAcceptedUnscheduledIds(db, estimates, logger);
+
     const pricingRiskById = new Map();
     if (includePricingRisk && estimates.length) {
       try {
@@ -5341,6 +5344,7 @@ router.get('/', async (req, res, next) => {
           extendEligible: isExtendEligibleRow(e),
           repricePending: siblingRepricePending(e),
           confirmedAppointment,
+          needsScheduling: unscheduledAcceptedIds.has(String(e.id)),
           automation: leadEstimateAutomationSummary(estData),
           // Estimator-engine drafts keep their operator review material in
           // estimate_data (the notes COLUMN is customer-visible via the

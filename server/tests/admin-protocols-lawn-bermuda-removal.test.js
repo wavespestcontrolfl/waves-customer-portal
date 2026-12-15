@@ -32,8 +32,8 @@ const CATALOG = [
   { id: 'rec', name: REC, aliases: [], default_rate_per_1000: 0.03, rate_unit: 'oz', cost_per_unit: 1, cost_unit: 'oz' },
   { id: 'fus', name: FUS, aliases: [], default_rate_per_1000: 0.55, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
   { id: 'nis', name: NIS, aliases: [], default_rate_per_1000: 0.25, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
-  // April on the 12x plan is the LESCO 44-0-0 polymer bag (20261022195000), unpriced until SiteOne quotes it.
-  { id: 'f44', name: 'LESCO 44-0-0 100% PolyPlus OPTI120 Turfgrass Granular Fertilizer', aliases: [], analysis_n: 44, analysis_p: 0, analysis_k: 0, default_rate_per_1000: 2.27, rate_unit: 'lb', needs_pricing: true },
+  // April on the 12x plan is LESCO 24-0-11 (0.75 lb N; 44-0-0 moved to May by 20261208120000).
+  { id: 'f44', name: 'LESCO 24-0-11 with PolyPlus OPTI', aliases: [], analysis_n: 24, analysis_p: 0, analysis_k: 11, default_rate_per_1000: 3.13, rate_unit: 'lb', cost_per_unit: 1, cost_unit: 'lb' },
 ];
 const GATES = { bermudaRemoval: true, activelyGrowingOnly: true, noRainOrIrrigationHours: 3, noMowDaysBeforeAfter: 2, skipCelsiusInBermudaArea: true };
 const ROWS = {
@@ -178,7 +178,7 @@ describe('an error reading the account is an explicit unavailable state, never a
     const sheet = await lawnMix({ scheduledServiceId: SERVICE_ID });
     expect(sheet.items.filter((item) => item.bermudaStep)).toEqual([]);
     expect(sheet.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'lawn_bermuda_eligibility_unavailable', message: MESSAGE })]));
-    expect(sheet.items.some((item) => item.product?.name === 'LESCO 44-0-0 100% PolyPlus OPTI120 Turfgrass Granular Fertilizer')).toBe(true);
+    expect(sheet.items.some((item) => item.product?.name === 'LESCO 24-0-11 with PolyPlus OPTI')).toBe(true);
     const actions = await actionsFor();
     expect(actions.actions.filter((a) => a.group)).toEqual([]);
     expect(actions.warnings).toEqual([expect.objectContaining({ code: 'lawn_bermuda_eligibility_unavailable' })]);
@@ -257,7 +257,7 @@ test.each([['fus'], ['rec'], ['nis']])('selecting only %s selects all three line
 
 describe('a step that cannot be applied', () => {
   const warningCodes = (body) => body.warnings.map((w) => w.code);
-  const f44 = (body) => itemFor(body, 'LESCO 44-0-0 100% PolyPlus OPTI120 Turfgrass Granular Fertilizer');
+  const f44 = (body) => itemFor(body, 'LESCO 24-0-11 with PolyPlus OPTI');
 
   test.each([['rec'], ['fus'], ['nis']])('%s has no staged row, nothing selected: the three lines leave with a warning; base quantities and mixing order stay', async (missing) => {
     stage(Object.entries(ROWS).filter(([key]) => key !== missing).map(([, row]) => row));

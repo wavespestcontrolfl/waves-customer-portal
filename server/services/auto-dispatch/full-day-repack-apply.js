@@ -26,6 +26,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const SmartRebooker = require('../rebooker');
 const visitHold = require('../visit-hold');
+const rainTerm = require('./rain-term');
 const { toDateStr } = require('./dates');
 const flexTier = require('./flex-tier');
 const { getCustomerSchedulingPreferences } = require('./preferences');
@@ -183,7 +184,7 @@ async function tidyOriginRouteOrder(trx, deps, { origDate, techId, runNow }) {
   }
 }
 
-async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNow }) {
+async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNow, rainTermState = null }) {
   const techId = entry.service.technician_id;
   const origDate = toDateStr(entry.service.scheduled_date);
   const destDate = toDateStr(best.date);
@@ -195,6 +196,11 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
     if (origLocked.has(entry.service.id)) {
       throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: manual_sms_time_promise'), { why: 'manual_sms_time_promise' });
     }
+  }
+
+  if (rainTermState
+    && await rainTerm.isForecastWetDestination(rainTermState, entry.service, destDate, runNow, trx)) {
+    throw coded('WET_DESTINATION', `Destination ${destDate} is forecast-wet for outdoor visit ${entry.service.id}`);
   }
 
   const neighborMoves = plan.neighborMoves || [];
@@ -263,7 +269,7 @@ async function runRepackTransactionWithRetry(conn, payload) {
 }
 
 async function applyAutoDispatchFullDayRepack({
-  entry, best, plan, config, runId, runNow = new Date(), env = null, deps = null, conn = db,
+  entry, best, plan, config, runId, runNow = new Date(), env = null, deps = null, conn = db, rainTermState = null,
 }) {
   const live = await autoDispatchApply.revalidatePlacement(entry.service);
   if (!live.ok) throw coded(live.code, live.reason);
@@ -275,7 +281,7 @@ async function applyAutoDispatchFullDayRepack({
 
   const activeDeps = deps || dayReplan._internals.applyDeps();
   const { moveResult, writtenNeighbors } = await runRepackTransactionWithRetry(conn, {
-    entry, best, spec, plan, deps: activeDeps, env, runNow,
+    entry, best, spec, plan, deps: activeDeps, env, runNow, rainTermState,
   });
 
   if (typeof moveResult.postCommit === 'function') {

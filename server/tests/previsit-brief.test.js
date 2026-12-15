@@ -887,8 +887,8 @@ describe('lawn bounded product section', () => {
       expect(targetOf(guidance)).toBe('1.0 lb N/1000');
     });
 
-    test('a database without the stored rounds target states the recipe\'s own rounds variant (1.0 lb N)', async () => {
-      expect(targetOf(await briefFor({}, febWindow({ ...STORED })))).toBe('1.0 lb N/1000');
+    test('a database without the stored rounds target states the recipe\'s own rounds variant (0.75 lb N)', async () => {
+      expect(targetOf(await briefFor({}, febWindow({ ...STORED })))).toBe('0.75 lb N/1000');
     });
 
     test('round 2 asks for April\'s window and no rounds target is stated', async () => {
@@ -1731,13 +1731,14 @@ describe('the December large patch bag on the lawn brief', () => {
   const entryOf = (guidance, name) => [...guidance.products, ...guidance.conditional_products].find((p) => p.name === name);
   const NORMAL = { targetN: '0.45 lb N/1000', targetK2O: '0.99 lb K2O/1000', blackoutSensitive: true };
 
-  test('active large patch: the 10-0-22 entry says the 0-0-24 replaces it; the 0-0-24 keeps its trigger; the stored rows are not edited', async () => {
+  test('December swap is retired (owner 2026-12-07: Dec is 0.0 lb N): active large patch triggers no swap and no trouble-area read', async () => {
     december();
     const summary = mockSummarize();
     const guidance = await guidanceFor();
-    expect(entryOf(guidance, TEN).gates).toEqual({ ...NORMAL, swappedForActiveLargePatch: `use ${BLACK_OUT} instead while a large patch is mapped (0 lb N)` });
+    expect(entryOf(guidance, TEN).gates).toEqual(NORMAL);
     expect(entryOf(guidance, BLACK_OUT).gates).toEqual({ targetK: '0.99 lb K2O/1000', trigger: 'active_large_patch_mapped' });
     expect(summary.products[0].gates).toEqual(NORMAL);
+    expect(loadActive).not.toHaveBeenCalled();
   });
 
   test('no change, and no trouble-area read, when the gate is off, the program is not v13 or the month is not December; no change for take-all', async () => {
@@ -1755,7 +1756,7 @@ describe('the December large patch bag on the lawn brief', () => {
     expect(entryOf(await guidanceFor(), TEN).gates).toEqual(NORMAL);
   });
 
-  test('gate off (or a gate it needs off): the new 0-0-24 row is not in the brief at all, and the brief equals the one built without the row', async () => {
+  test('gate off (or a gate it needs off): the historical 0-0-24 row is still hidden from the brief by swapOnlyRule', async () => {
     const withoutRow = () => {
       december();
       const summary = mockSummarize();
@@ -1775,22 +1776,12 @@ describe('the December large patch bag on the lawn brief', () => {
       expect(guidance).toEqual(baseline);
       expect(loadActive).not.toHaveBeenCalled();
     }
-    // The swap gate on but the trouble-area gate off is off too (lawnDecLargePatchKLive needs it).
     for (const g of GATES) process.env[g] = 'true';
     delete process.env.GATE_LAWN_TROUBLE_AREAS;
     december();
     expect(entryOf(await guidanceFor(), BLACK_OUT)).toBeUndefined();
-    // All gates on: the row is listed, as a conditional product with its trigger.
     for (const g of GATES) process.env[g] = 'true';
     december();
     expect(entryOf(await guidanceFor(), BLACK_OUT)).toMatchObject({ conditional: true, trigger: 'active_large_patch_mapped' });
-  });
-
-  test('a failed trouble-area read aborts the generation (strict, like the November target): nothing is stored', async () => {
-    december();
-    loadActive.mockRejectedValue(Object.assign(new Error('db down'), { code: 'ECONNRESET' }));
-    const state = useDb(baseResponses({ scheduled_services: [{ ...SVC, service_type: 'Lawn Care Service', scheduled_date: '2026-12-10', property_id: '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' }] }));
-    await expect(PrevisitBrief.generateVisitBrief('svc-1')).rejects.toThrow('db down');
-    expect(state.updates.scheduled_services || []).toEqual([]);
   });
 });

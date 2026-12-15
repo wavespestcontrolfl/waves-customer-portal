@@ -62,7 +62,7 @@ postgres('SMS spam guard and digest SQL', () => {
       CREATE TEMP TABLE invoices (id uuid PRIMARY KEY, customer_id uuid, payment_recorded_at timestamptz, payment_recorded_by text);
       CREATE TEMP TABLE customers (id uuid PRIMARY KEY, phone text, first_name text, last_name text, deleted_at timestamptz);
       CREATE TEMP TABLE leads (id uuid PRIMARY KEY, phone text, first_name text, last_name text, status text, converted_at timestamptz, deleted_at timestamptz);
-      CREATE TEMP TABLE blocked_numbers (number text PRIMARY KEY, block_type text, blocked_by uuid, reason text, auto_blocked boolean);
+      CREATE TEMP TABLE blocked_numbers (number text PRIMARY KEY, block_type text, blocked_by uuid, reason text, auto_blocked boolean, blocked_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
       CREATE TEMP TABLE conversations (id uuid PRIMARY KEY, customer_id uuid, channel text,
         contact_phone text, our_endpoint_id text);
       CREATE TEMP TABLE messages (id uuid PRIMARY KEY, conversation_id uuid, channel text, direction text,

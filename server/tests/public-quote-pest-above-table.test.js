@@ -214,7 +214,7 @@ describe('POST /api/public/quote/calculate: pest above the 5,500 sq ft table (ne
       expect(json.per_application).toBeUndefined();
       expect(storedEngineInput().lotSqFt).toBe(96000);
       const bodies = notifyAdmin.mock.calls.map((call) => String(call[2]));
-      expect(bodies.some((body) => /needs property confirmation \(home_size_above_public_limit\)/.test(body))).toBe(true);
+      expect(bodies.some((body) => /needs property confirmation \(home size above calculator limit\)/.test(body))).toBe(true);
       expect(bodies.some((body) => /commercial/i.test(body))).toBe(false);
     }
     // With no lot-size hold on pest, lawn's own manual-review reason wins (same rule as top dressing above; never commercial).
@@ -332,7 +332,7 @@ describe('POST /api/public/quote/calculate: pest above the 5,500 sq ft table (ne
         expectHeld(held);
         expect(storedEngineInput().lotSqFt).toBe(size * 4);
         const bodies = notifyAdmin.mock.calls.map((call) => String(call[2]));
-        expect(bodies.some((body) => /needs property confirmation \(stories_estimated\)/.test(body))).toBe(true);
+        expect(bodies.some((body) => /needs property confirmation \(story count needs check\)/.test(body))).toBe(true);
         expect(bodies.some((body) => /commercial/i.test(body))).toBe(false);
       }
       // Lot size no longer pushes very_large_lot into manualReviewReasons; stories_estimated holds cleanly.
@@ -374,7 +374,7 @@ describe('POST /api/public/quote/calculate: pest above the 5,500 sq ft table (ne
       notifyAdmin.mockClear();
       await calculate(12000, 1);
       const bodies = notifyAdmin.mock.calls.map((call) => String(call[2]));
-      expect(bodies.some((body) => /needs property confirmation \(stories_estimated\)/.test(body))).toBe(true);
+      expect(bodies.some((body) => /needs property confirmation \(story count needs check\)/.test(body))).toBe(true);
       expect(bodies.some((body) => /commercial/i.test(body))).toBe(false);
     });
   });

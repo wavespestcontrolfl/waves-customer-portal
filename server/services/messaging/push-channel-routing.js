@@ -123,7 +123,7 @@ const PAYMENT_ISSUE_TYPES = new Set([
   'ach_card_fallback', 'ach_suspended', 'bank_verification_incomplete', 'bank_verification_failed',
 ]);
 const APPOINTMENT_UPDATE_TYPES = [
-  'appointment_confirmation', 'appointment_rescheduled', 'reschedule_series_confirmation',
+  'appointment_confirmation', 'estimate_accepted_multihour_hold', 'appointment_rescheduled', 'reschedule_series_confirmation',
   'appointment_cancelled', 'appointment_series_cancelled', 'appointment_no_show',
 ];
 const PRESENTATION = {

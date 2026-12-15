@@ -59,7 +59,7 @@ async function lawnMix(query) {
   return JSON.parse(JSON.stringify(res.json.mock.calls[0][0]));
 }
 
-const sheet = (extra = {}) => lawnMix({ month: '11', scheduledServiceId: VISIT, ...extra });
+const sheet = (extra = {}) => lawnMix({ month: '4', visitsPerYear: '12', scheduledServiceId: VISIT, ...extra });
 const bag = (body) => body.items.find((item) => item.product?.name === F24);
 // The rate the limit reader was asked to judge for the bag.
 const limitRate = () => mockCheckLimits.mock.calls.find((call) => call[1] === 'f24')?.[4]?.proposed?.ratePer1000;
@@ -67,7 +67,7 @@ let visit;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  visit = { id: VISIT, customer_id: 'cust-1', property_id: PROPERTY, scheduled_date: '2026-11-10', service_id: null, service_type: 'Lawn Care', recurring_pattern: null, recurring_interval_days: null };
+  visit = { id: VISIT, customer_id: 'cust-1', property_id: PROPERTY, scheduled_date: '2026-04-10', service_id: null, service_type: 'Lawn Care', recurring_pattern: 'monthly', recurring_interval_days: null };
   mockCheckLimits.mockReset().mockResolvedValue({ allowed: true, blocks: [], warnings: [] });
   mockLoadActive.mockReset().mockResolvedValue([{ id: 'a1', place: 'front', type: 'fungus' }]);
   for (const name of GATES) process.env[name] = 'true';
@@ -96,8 +96,8 @@ const PROGRAM = ['GATE_LAWN_V13', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TREATMENT_G
 const only = (...on) => { for (const name of GATES) { if (PROGRAM.includes(name) || on.includes(name)) process.env[name] = 'true'; else delete process.env[name]; } };
 const rate = async () => bag(await sheet()).jobMix.ratePer1000;
 
-describe('each nitrogen rule alone activates its own adjustment on the tank sheet', () => {
-  test('reclaimed lawn alone (large patch and trouble areas OFF): half nitrogen, 1.5625 lb per 1,000, with the note, and the limit read agrees', async () => {
+describe('reclaimed-water half nitrogen activates on an N visit on the tank sheet (April 12x 24-0-11: 0.75 -> 0.375 lb N)', () => {
+  test('reclaimed lawn: half nitrogen, 1.5625 lb per 1,000, with the note, and the limit read agrees', async () => {
     only();
     const body = await sheet();
     expect(bag(body).jobMix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.375 });
@@ -108,37 +108,7 @@ describe('each nitrogen rule alone activates its own adjustment on the tank shee
     expect(mockLoadActive).not.toHaveBeenCalled();
   });
 
-  test('large patch cut alone (trouble areas and spot target on, lawn not reclaimed): 0.5 lb N with the fungus note', async () => {
-    only('GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_SPOT_TARGET');
-    reclaimed.mockResolvedValue(false);
-    const body = await sheet();
-    expect(bag(body).jobMix.ratePer1000).toBeCloseTo(2.0833, 3);
-    expect(bag(body).gateNotes).toContainEqual({ key: 'activeFungusNitrogen', severity: 'note', text: FUNGUS_NOTE });
-  });
-
-  test('both apply, a reclaimed lawn with fungus: the smaller target (0.375), only the reclaimed note', async () => {
-    only('GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_SPOT_TARGET');
-    const body = await sheet();
-    expect(bag(body).jobMix.ratePer1000).toBeCloseTo(1.5625, 4);
-    // Both notes: the half-nitrogen note and the fungus spreader instruction (without the fungus rule's own, larger, figures).
-    expect(bag(body).gateNotes).toEqual(expect.arrayContaining([
-      { key: 'reclaimedNitrogen', severity: 'note', text: HALF_NOTE },
-      { key: 'activeFungusNitrogen', severity: 'note', text: 'Active large patch mapped. Close the spreader over the patch and 6 ft around it.' },
-    ]));
-    expect(JSON.stringify(bag(body).gateNotes)).not.toContain('reduced to 0.5');
-    expect(bag(body).raw).toContain('reclaimed water, half; active patch mapped');
-  });
-
-  test('large patch on but the lawn is not reclaimed: the fungus cut alone; large patch without trouble areas on a reclaimed lawn: the half alone', async () => {
-    only('GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_SPOT_TARGET');
-    reclaimed.mockResolvedValue(false);
-    expect(await rate()).toBeCloseTo(2.0833, 3);
-    reclaimed.mockResolvedValue(true);
-    only('GATE_LAWN_SPOT_TARGET'); // large patch needs trouble areas: it is off by itself, the half is not
-    expect(await rate()).toBeCloseTo(1.5625, 4);
-  });
-
-  test('a lawn that is not reclaimed, large patch off: the visit\'s 0.75 lb N, the old sheet, and no area is read', async () => {
+  test('a lawn that is not reclaimed: the visit\'s 0.75 lb N, the normal sheet, and no area is read', async () => {
     only();
     reclaimed.mockResolvedValue(false);
     const body = await sheet();
@@ -152,18 +122,18 @@ describe('each nitrogen rule alone activates its own adjustment on the tank shee
     only();
     reclaimed.mockResolvedValue(false);
     expect(await rate()).toBeCloseTo(3.125, 3);
-    reclaimed.mockRejectedValue(new Error('strict only')); // a lenient reader never rejects: the real one logs the code and answers false
+    reclaimed.mockRejectedValue(new Error('strict only'));
     reclaimed.mockResolvedValue(false);
     expect(await rate()).toBeCloseTo(3.125, 3);
   });
 });
 
 describe('v13 eligibility is the planner\'s, for the reclaimed rule too', () => {
-  const pin = (version) => ({ lawn_protocol_key: 'fixture_v13', lawn_protocol_version: version, lawn_protocol_window_key: 'nov_v13_spreader_feeding' });
+  const pin = (version) => ({ lawn_protocol_key: 'fixture_v13', lawn_protocol_version: version, lawn_protocol_window_key: 'apr_v13_spreader_feeding' });
   beforeEach(() => {
     only();
     operatingLayer.getProtocolWindowContext.mockImplementation(async (knex, args) => (args.protocolKey
-      ? { protocol: { version: args.protocolVersion }, windowMonth: 11 } : { protocol: { version: LAWN_V13_VERSION } }));
+      ? { protocol: { version: args.protocolVersion }, windowMonth: 4 } : { protocol: { version: LAWN_V13_VERSION } }));
     operatingLayer.summarizeProtocolContext.mockImplementation((context) => (context?.protocol
       ? (context.protocol.version === LAWN_V13_VERSION ? { ...V13_SUMMARY, window: { month: context.windowMonth } } : { version: context.protocol.version, products: [], window: { month: context.windowMonth } })
       : null));
@@ -188,6 +158,6 @@ describe('v13 eligibility is the planner\'s, for the reclaimed rule too', () => 
   });
 
   test('no visit (the reference tab): the normal target', async () => {
-    expect(bag(await lawnMix({ month: '11' })).jobMix.ratePer1000).toBeCloseTo(3.125, 3);
+    expect(bag(await lawnMix({ month: '4', visitsPerYear: '12' })).jobMix.ratePer1000).toBeCloseTo(3.125, 3);
   });
 });

@@ -46,7 +46,7 @@ jest.mock('../services/stripe', () => ({
 }));
 
 const mockIsEnabled = jest.fn(() => false);
-jest.mock('../config/feature-gates', () => ({ isEnabled: (...a) => mockIsEnabled(...a), gates: {} }));
+jest.mock('../config/feature-gates', () => ({ isEnabled: (...a) => mockIsEnabled(...a), walletCardSaveLive: () => false, gates: {} }));
 
 const mockRecordConsent = jest.fn(async () => ({ id: 'consent-1' }));
 const mockHasConsentFor = jest.fn(async () => false);

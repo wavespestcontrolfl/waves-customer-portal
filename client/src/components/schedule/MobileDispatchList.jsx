@@ -23,6 +23,8 @@ import { formatTimeWindow } from './timeWindow';
 import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 import { paidReportNotSent } from './visitInvoice';
 import { directionsHref } from '../../lib/directionsHref';
+import { interleaveMobileRows } from './inlineReminders';
+import { RouteReminderRow } from './InlineReminderCard';
 import { customerMessageHref } from './customerMessageHref';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -615,7 +617,40 @@ function withOpenHours(sorted, openHours) {
   return rows;
 }
 
-function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function MobileDayEntry({ entry, dateStr, statusById, reminderBusyId, onReminderStatusChange, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
+  if (entry.type === 'reminder') {
+    return (
+      <RouteReminderRow
+        reminder={entry.reminder}
+        mobile
+        busy={reminderBusyId === entry.reminder.id}
+        onStatusChange={onReminderStatusChange}
+      />
+    );
+  }
+  const { svc, hour } = entry.item;
+  if (!svc) {
+    return (
+      <OpenHourRow
+        hour={hour}
+        free={freeFor(hour)}
+        onBook={() => onCreateSlot({ date: dateStr, windowStart: hourToHHMM(hour), windowEnd: hourToHHMM(hour + 1), techId: soleFreeTech(hour) })}
+      />
+    );
+  }
+  return (
+    <Fragment>
+      <DriveLine service={svc} statusById={statusById} />
+      <AppointmentRow
+        service={svc} onEdit={onEdit} onEnRoute={onEnRoute} onProtocol={onProtocol}
+        onViewAudit={onViewAudit} onMessage={onMessage} owesCompletion={owesCompletion}
+        technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
+      />
+    </Fragment>
+  );
+}
+
+function DaySegment({ dateStr, services, reminders, onReminderStatusChange, reminderBusyId, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   const sorted = useMemo(() => sortByWindow(services || []), [services]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
@@ -645,6 +680,10 @@ function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute,
     // workingKey stands in for the filtered roster array.
   }, [onCreateSlot, allOut, dateStr, services, now, bookingHours, workingKey]);
   const rows = useMemo(() => withOpenHours(sorted, openHours), [sorted, openHours]);
+  const displayRows = useMemo(
+    () => interleaveMobileRows({ rows, sorted, reminders, dateStr, parseTime: parseHHMM }),
+    [rows, sorted, reminders, dateStr],
+  );
   // The one tech free in that hour, if only one is.
   const soleFreeTech = (hour) => {
     const ids = freeTechs.get(hour);
@@ -685,7 +724,7 @@ function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute,
           {driveLabel && ` · ${driveLabel} driving`}
         </span>
       </header>
-      {rows.length === 0 ? (
+      {displayRows.length === 0 ? (
         <div
           className="text-ink-tertiary italic"
           style={{ padding: '14px', fontSize: 14 }}
@@ -693,42 +732,23 @@ function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute,
           No appointments
         </div>
       ) : (
-        rows.map(({ svc, hour }) => (svc ? (
-          <Fragment key={svc.id}>
-          <DriveLine service={svc} statusById={statusById} />
-          <AppointmentRow
-            service={svc}
-            onEdit={onEdit}
-            onEnRoute={onEnRoute}
-            onProtocol={onProtocol}
-            onViewAudit={onViewAudit}
-            onMessage={onMessage}
-            owesCompletion={owesCompletion}
-            technicians={technicians}
-            canAssign={canAssign}
-            onOpenStopMenu={onOpenStopMenu}
-            onRefresh={onRefresh}
+        displayRows.map((entry) => (
+          <MobileDayEntry
+            key={entry.type === 'reminder' ? `rem-${entry.reminder.id}` : (entry.item.svc ? entry.item.svc.id : `open-${entry.item.hour}`)}
+            entry={entry} dateStr={dateStr} statusById={statusById}
+            reminderBusyId={reminderBusyId} onReminderStatusChange={onReminderStatusChange}
+            onEdit={onEdit} onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit}
+            onMessage={onMessage} owesCompletion={owesCompletion} technicians={technicians}
+            canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
+            onCreateSlot={onCreateSlot} freeFor={freeFor} soleFreeTech={soleFreeTech}
           />
-          </Fragment>
-        ) : (
-          <OpenHourRow
-            key={`open-${hour}`}
-            hour={hour}
-            free={freeFor(hour)}
-            onBook={() => onCreateSlot({
-              date: dateStr,
-              windowStart: hourToHHMM(hour),
-              windowEnd: hourToHHMM(hour + 1),
-              techId: soleFreeTech(hour),
-            })}
-          />
-        )))
+        ))
       )}
     </section>
   );
 }
 
-export default function MobileDispatchList({ mode, date, services, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
+export default function MobileDispatchList({ mode, date, services, reminders, onReminderStatusChange, reminderBusyId, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
   const [weekData, setWeekData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -782,8 +802,8 @@ export default function MobileDispatchList({ mode, date, services, refreshKey, o
     return (
       <div className="bg-white [&_button]:appearance-none">
         <DaySegment
-          dateStr={date}
-          services={services || []}
+          dateStr={date} services={services || []}
+          reminders={reminders} onReminderStatusChange={onReminderStatusChange} reminderBusyId={reminderBusyId}
           onEdit={onEdit}
           onEnRoute={onEnRoute ? handleEnRoute : undefined}
           onProtocol={onProtocol}

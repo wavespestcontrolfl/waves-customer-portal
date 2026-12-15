@@ -565,8 +565,13 @@ async function suggestionAnchorIsStale({ decisionId, dbi = db, excludeSmsLogId }
   const row = await dbi('agent_decisions as ad')
     .leftJoin('sms_log as s', 'ad.sms_log_id', 's.id')
     .where('ad.id', decisionId)
-    .first('ad.sms_log_id', 's.created_at as inbound_at', 's.from_phone');
-  if (!row?.inbound_at) return false;
+    .first('ad.sms_log_id', 'ad.workflow', 'ad.input_snapshot', 's.created_at as inbound_at', 's.from_phone', 's.to_phone');
+  if (!row) return false;
+  if (row.workflow === 'sms_rich_lead_draft') {
+    const unusable = await require('./sms-rich-lead-drafter').isRichLeadDecisionUnusableAtFire({ row, queuedSmsLogId: excludeSmsLogId, dbi });
+    if (unusable) return true;
+  }
+  if (!row.inbound_at) return false;
   const last10 = String(row.from_phone || '').replace(/\D/g, '').slice(-10);
   if (!last10) return false;
   const newer = await dbi('sms_log')
@@ -936,10 +941,12 @@ async function markSuggestionScheduled({ decisionId, scheduledFor }, dbh = db) {
 // from_phone is the customer and to_phone is the Waves line — matching
 // to_phone would park every suggestion that arrived on that line.
 function pendingThreadSuggestionsQuery(phoneLast10, dbh = db) {
-  return dbh('agent_decisions as ad')
+  const q = dbh('agent_decisions as ad')
     .leftJoin('sms_log as s', 'ad.sms_log_id', 's.id')
-    .where({ 'ad.workflow': SUGGEST_WORKFLOW, 'ad.status': 'pending_review' })
+    .whereIn('ad.workflow', [SUGGEST_WORKFLOW, 'sms_rich_lead_draft'])
+    .where('ad.status', 'pending_review')
     .whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(s.from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [phoneLast10]);
+  return require('./sms-rich-lead-drafter').excludeGatedRichLeadDrafts(q, 'ad');
 }
 
 // Read-only: is a suggested reply waiting on this phone's thread? The Intelligence Bar's schedule_sms refuses
@@ -1212,7 +1219,8 @@ async function sweepStaleSuggestionsAfterReply({ phoneLast10, sendStartedAt, exc
       // suggestion that arrived on that line.
       const staleQuery = trx('agent_decisions as ad')
         .leftJoin('sms_log as s', 'ad.sms_log_id', 's.id')
-        .where({ 'ad.workflow': SUGGEST_WORKFLOW, 'ad.status': 'pending_review' })
+        .whereIn('ad.workflow', [SUGGEST_WORKFLOW, 'sms_rich_lead_draft'])
+        .where('ad.status', 'pending_review')
         .where('s.created_at', '<', sendStartedAt)
         .whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(s.from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [phoneLast10]);
       if (excludeDecisionId) staleQuery.whereNot('ad.id', excludeDecisionId);
@@ -1232,8 +1240,8 @@ async function sweepStaleSuggestionsAfterReply({ phoneLast10, sendStartedAt, exc
           reviewed_at: new Date(),
           updated_at: new Date(),
         })
-        .returning(['id', 'entity_id']);
-      await revertDraftsToShadow(trx, ignored.map((r) => r.entity_id));
+        .returning(['id', 'entity_id', 'workflow']);
+      await revertDraftsToShadow(trx, ignored.filter((r) => !r.workflow || r.workflow === SUGGEST_WORKFLOW).map((r) => r.entity_id));
     });
   };
   try {
@@ -1290,8 +1298,8 @@ async function ignoreParkedSuggestions({ decisionIds, reviewedBy }) {
           reviewed_at: new Date(),
           updated_at: new Date(),
         })
-        .returning(['id', 'entity_id']);
-      await revertDraftsToShadow(trx, ignored.map((r) => r.entity_id));
+        .returning(['id', 'entity_id', 'workflow']);
+      await revertDraftsToShadow(trx, ignored.filter((r) => !r.workflow || r.workflow === SUGGEST_WORKFLOW).map((r) => r.entity_id));
       return ignored.length;
     });
   } catch (err) {

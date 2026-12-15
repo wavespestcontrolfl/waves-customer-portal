@@ -122,7 +122,8 @@ async function runSeriesTxWithOwnerRetry(db, txBody, { maxRetries = 2, onOwnerCh
 // label. bora_care is the one funnel key with its OWN exact catalog
 // service_key ('bora_care', 20260808080000_estimate_gap_catalog_rows.js) —
 // an exact key match wins over the coarser category average.
-const BOOKING_FUNNEL_SERVICE_CATALOG_KEYS = { bora_care: 'bora_care' };
+const SERVICE_BOOKING_POLICY = require('../services/scheduling/service-booking-policy');
+const BOOKING_FUNNEL_SERVICE_CATALOG_KEYS = { bora_care: 'bora_care', ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_CATALOG_KEYS };
 const BOOKING_FUNNEL_SERVICE_CATEGORIES = {
   pest_control: 'pest_control',
   lawn_care: 'lawn_care',
@@ -131,6 +132,7 @@ const BOOKING_FUNNEL_SERVICE_CATEGORIES = {
   termite: 'termite',
   rodent: 'rodent',
   bora_care: 'termite', // catalog service_key 'bora_care' carries category 'termite'
+  ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_CATEGORIES,
 };
 // The service line of a funnel key whose catalog category cannot say it. The /book rodent option
 // saves a general "Rodent Control" visit: the first look at a rodent problem (the booking-link text
@@ -138,7 +140,7 @@ const BOOKING_FUNNEL_SERVICE_CATEGORIES = {
 // with the rodent inspection (owner 2026-11-21: the owner does the first visit and the inspection,
 // the second technician traps), the same line its saved name reads
 // (auto-dispatch/service-category.js), so the offer and the saved visit agree.
-const BOOKING_FUNNEL_SERVICE_LINES = Object.freeze({ rodent: 'exclusion' });
+const BOOKING_FUNNEL_SERVICE_LINES = Object.freeze({ rodent: 'exclusion', rodent_inspection: 'exclusion', rodent_dead_animal_removal: 'exclusion', wdo_inspection: 'termite' });
 
 // The booking's own expected-minutes credit (owner ruling 2026-09-23) for
 // a funnel serviceKey ('pest_control', 'pest_control+lawn_care', …): every
@@ -1519,7 +1521,8 @@ const BOOKING_FUNNEL_SERVICE_DURATIONS = {
   tree_shrub: 60,
   termite: 90,
   rodent: 60,
-  bora_care: 90,
+  bora_care: 120,
+  ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_DURATIONS,
 };
 // Display-label aliases (the funnel's /confirm sends the label as
 // service_type) — defensive only; the funnel also posts the raw service_id.
@@ -1533,6 +1536,7 @@ const BOOKING_FUNNEL_SERVICE_ALIASES = {
   // Both name generations: pre- and post-2026-08-25 catalog rename.
   'bora-care wood treatment': 'bora_care',
   'bora-care wood treatment service': 'bora_care',
+  ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_ALIASES,
 };
 // Canonical display label per funnel key — the ONLY label shape that ever
 // persists or renders from a client-supplied service value. The raw string
@@ -1547,6 +1551,7 @@ const BOOKING_FUNNEL_SERVICE_LABELS = {
   termite: 'Termite Inspection',
   rodent: 'Rodent Control',
   bora_care: 'Bora-Care Wood Treatment Service',
+  ...SERVICE_BOOKING_POLICY.UNLOCKED_FUNNEL_LABELS,
 };
 // Normalized funnel service key ('' when the value names no funnel service).
 // Own-property checks only: plain-object lookup would let "__proto__" /
@@ -1961,9 +1966,28 @@ function resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates) {
   return funneledCandidates.some((c) => offerFunnel.days.has(c.date)) ? null : funneledCandidates[0].date;
 }
 
+function slotBlockedByServicePolicy({ serviceKey, serviceLabels = [], date, startTime, now }) {
+  const keys = normalizeBookingServiceKeys(serviceKey);
+  return (keys.length || serviceLabels.length)
+    ? !SERVICE_BOOKING_POLICY.evaluateBookingSlotPolicy({ serviceKeys: keys, serviceLabels, date, startTime, enforceFunnelCombo: true, now }).ok
+    : false;
+}
+
+function slotOutsideCustomerPolicy({ startMin, endMin, serviceKey, serviceLabels = [], date, startTime, now }) {
+  return !customerWindowAdmits({ startMin, endMin }) || slotBlockedByServicePolicy({ serviceKey, serviceLabels, date, startTime, now });
+}
+
+function slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels = [], date, startTime, now }) {
+  return Boolean(selfServeNotice && (violatesSelfServeNotice({ date, startTime }, now) || slotBlockedByServicePolicy({ serviceKey, serviceLabels, date, startTime, now })));
+}
+
+function slotOutsideShiftBounds(day, startMin, endMin) {
+  return startMin < day.openMin || endMin > day.closeMin;
+}
+
 function bookingMakeRoomAdmit({
   today, duration, config, shiftOf, selfServeNotice, timeOfDay = 'any', technicianId = null,
-  offerFunnel = null, funnelSeedDate = null, outdoorHolds = [],
+  offerFunnel = null, funnelSeedDate = null, outdoorHolds = [], serviceKey = '', serviceLabels = [],
 }) {
   const { dayStartMin, dayEndMin } = bookingSlotWindow(config || {});
   const { slotBlockedByOutdoorHold } = require('../services/scheduling/rain-outdoor-hold');
@@ -1977,7 +2001,7 @@ function bookingMakeRoomAdmit({
     const day = shiftBounds(shiftOf(slot.techId, slot.date), dayStartMin, dayEndMin);
     if (startMin < day.openMin || endMin > day.closeMin) return false;
     if (selfServeNotice && !customerWindowAdmits({ startMin, endMin })) return false;
-    if (selfServeNotice && violatesSelfServeNotice({ date: slot.date, startTime: fmtMin(startMin) }, today)) return false;
+    if (slotBlockedBySelfServeRules({ selfServeNotice, serviceKey, serviceLabels, date: slot.date, startTime: fmtMin(startMin), now: today })) return false;
     if (!inTimeOfDay(fmtMin(startMin), timeOfDay)) return false;
     if (!makeRoomFunnelAllows(slot, offerFunnel, funnelSeedDate)) return false;
     if (outdoorHolds.length && slotBlockedByOutdoorHold(outdoorHolds, { date: slot.date, technicianId: slot.techId, startMin, endMin })) return false;
@@ -2198,6 +2222,7 @@ async function maybeAddBookingMakeRoomSlot(opts) {
           today: opts.today, duration: opts.duration, config: opts.config, shiftOf: opts.shiftOf,
           selfServeNotice: opts.selfServeNotice, timeOfDay: opts.timeOfDay, technicianId: opts.technicianId,
           offerFunnel: opts.offerFunnel, funnelSeedDate: opts.funnelSeedDate || null, outdoorHolds,
+          serviceKey: opts.serviceKey, serviceLabels: opts.serviceLabels,
         }),
         placement: bookingMakeRoomPlacement({
           lat: opts.lat, lng: opts.lng, duration: opts.duration,
@@ -2597,8 +2622,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const addCandidate = (slot, startMin) => {
     const endMin = startMin + duration;
     if (!isWholeHour(startMin)) return;
-    const day = shiftBounds(shiftOf(slot.technician.id, slot.date), dayStartMin, dayEndMin);
-    if (startMin < day.openMin || endMin > day.closeMin) return;
+    if (slotOutsideShiftBounds(shiftBounds(shiftOf(slot.technician.id, slot.date), dayStartMin, dayEndMin), startMin, endMin)) return;
     // The documented public grid (09:00-17:00) is narrower than dayStartMin
     // (08:00, this file's own day-start default — matched to the voice
     // agent's 8am-6pm business-hours bound, call-recording-processor.js) —
@@ -2608,12 +2632,8 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     // clears dayStartMin. Voice-agent callers keep the full shift (Codex r4
     // P0 on #4663 — capacity mode's own generator already applies this via
     // customerFacing; this closes the identical gate-off leak).
-    if (selfServeNotice && !customerWindowAdmits({ startMin, endMin })) return;
-    // Self-serve notice window (owner ruling 2026-09-23) — self-serve
-    // callers only (selfServeNotice opt-in; the voice agent never sets it).
-    // Offer/commit parity: createSelfBooking's commit gate runs the same
-    // check on this exact (date, startTime) tuple.
     if (selfServeNotice && violatesSelfServeNotice({ date: slot.date, startTime: fmt(startMin) }, today)) return;
+    if (selfServeNotice && slotOutsideCustomerPolicy({ startMin, endMin, serviceKey, serviceLabels, date: slot.date, startTime: fmt(startMin), now: today })) return;
     // Commit-gate occupancy mirror (see the fetch above). Overlap semantics
     // match the gate's SQL predicate (half-open: back-to-back windows touch
     // without clashing). Also covers cleanBookingStart snaps that would land
@@ -2899,10 +2919,12 @@ function funnelServiceLines(serviceKey) {
 // inside buildBookingAvailability. The minted offer carries a signed policy
 // tag either way, so a gate flip between this mint and /confirm can't be
 // redeemed under the wrong policy.
-function buildFunnelAvailability(args) {
+async function buildFunnelAvailability(args) {
   // Service-line map LIVE: the funnel service's lines, so /availability, /find-slots, the
   // capture-intent revalidation and both pin readers offer (and re-check) one technician set.
   // Gate off or shadow: nothing named, no query.
+  const catalogOk = await SERVICE_BOOKING_POLICY.isSelfBookingCatalogBookable(db, { serviceKey: args.serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS });
+  if (!catalogOk) return { slots: [], days: [], nearby: false, total_feasible: 0 };
   const serviceLines = funnelServiceLines(args.serviceKey);
   const allowMakeRoom = !args.verifiedOnly && !args.noCustomerReads ? true : null;
   return buildBookingAvailability({ ...args, selfServeNotice: true, allowMakeRoom, capacityPlacement: bookInsertionOffersLive(), ...(serviceLines ? { serviceLines } : {}) });
@@ -3379,6 +3401,9 @@ async function assertNotSelfBookingOutdoorHeld({ slotDateStr, slotStart, slotEnd
     });
   }
 }
+
+const SELF_BOOKING_RETRYABLE_TX_CODES = new Set(['SLOT_TAKEN', 'ALREADY_BOOKED', 'SLOT_UNAVAILABLE', 'SELF_SERVE_NOTICE', 'LOCATION_CHANGED_RETRY', 'CUSTOMER_CHANGED_RETRY', 'ADDRESS_UNVERIFIED', 'ESTABLISHED_CUSTOMER_SIGN_IN', 'ESTIMATE_CHANGED', 'COMMIT_GUARD_REFUSED']);
+const isSelfBookingRetryableTxError = (code) => SELF_BOOKING_RETRYABLE_TX_CODES.has(code) || SERVICE_BOOKING_POLICY.POLICY_REFUSAL_CODES.has(code);
 
 async function createSelfBooking(payload = {}) {
     const {
@@ -5070,13 +5095,8 @@ async function createSelfBooking(payload = {}) {
       // above, under the locks: a booking that landed just outside the
       // boundary whose response was lost still replays as success when the
       // retry crosses it, and the clock is read inside the transaction.
-      if (violatesSelfServeNotice({ date: slotDateStr, startTime: slot_start })) {
-        throw Object.assign(new Error('That time is too soon to book online — call (941) 297-5749 and our team can get you on the schedule.'), {
-          statusCode: 409,
-          isOperational: true,
-          code: 'SELF_SERVE_NOTICE',
-        });
-      }
+      if (violatesSelfServeNotice({ date: slotDateStr, startTime: slot_start })) throw Object.assign(new Error('That time is too soon to book online — call (941) 297-5749 and our team can get you on the schedule.'), { statusCode: 409, isOperational: true, code: 'SELF_SERVE_NOTICE' });
+      SERVICE_BOOKING_POLICY.assertSelfBookingPolicy({ callbackVisit, keys: normalizeBookingServiceKeys(serviceKey), resolvedServiceType, date: slotDateStr, startTime: slot_start, duration });
 
       // Last customer start 16:00 (GATE_CUSTOMER_LAST_START_16, owner ruling
       // 2026-10-09): a signed 17:00 offer from before the gate flipped is
@@ -5390,7 +5410,9 @@ async function createSelfBooking(payload = {}) {
       const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
         customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
       });
+      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS, customerId: custId, propertyId: selfBookingPropertyAnchor, sourceEstimateId, address: bookingLocationStamp?.service_address_line1 || new_customer?.address_line1 || '', addressStamp: bookingLocationStamp, phone: new_customer?.phone || '', date: slotDateStr });
       const [scheduledRow] = await trx('scheduled_services').insert({
+        ...selfBookingCatalogLink,
         // A geocoded fallback has no customer pin to inherit. Persist the
         // exact checked pair and its address on THIS visit, not the profile.
         ...(bookingLocationStamp || {}),
@@ -5589,7 +5611,7 @@ async function createSelfBooking(payload = {}) {
       // customer's CURRENT address" outcome the consultation page's
       // sendBookingFailure answers the same way it answers a slot race
       // (409, refreshed availability), never the global error handler.
-      if (txErr.code === 'SLOT_TAKEN' || txErr.code === 'ALREADY_BOOKED' || txErr.code === 'SLOT_UNAVAILABLE' || txErr.code === 'SELF_SERVE_NOTICE' || txErr.code === 'LOCATION_CHANGED_RETRY' || txErr.code === 'CUSTOMER_CHANGED_RETRY' || txErr.code === 'ADDRESS_UNVERIFIED' || txErr.code === 'ESTABLISHED_CUSTOMER_SIGN_IN' || txErr.code === 'ESTIMATE_CHANGED' || txErr.code === 'COMMIT_GUARD_REFUSED') {
+      if (txErr.code === 'SLOT_TAKEN' || txErr.code === 'ALREADY_BOOKED' || txErr.code === 'SLOT_UNAVAILABLE' || txErr.code === 'LOCATION_CHANGED_RETRY' || txErr.code === 'CUSTOMER_CHANGED_RETRY' || isSelfBookingRetryableTxError(txErr.code)) {
         if (txErr.code === 'ESTABLISHED_CUSTOMER_SIGN_IN') {
           // No message may follow this refusal: retire the recovery intent the
           // wizard's capture-intent staged for this contact.

@@ -8,7 +8,6 @@
 // keptLive); its up() puts a neutralized row back.
 const { createLawnHistoryDb, fixture } = require('./helpers/lawn-history-db');
 const engine = require('../services/waveguard-plan-engine');
-const v13Recipe = require('../config/lawn-protocol-v13.json');
 const frozen = require('../models/migrations/20261008130000_lawn_v13_december_potash');
 const followup = require('../models/migrations/20261008131000_lawn_v13_december_potash_followup');
 const guard = require('../models/migrations/20261008132000_lawn_v13_december_potash_rollback_guard');
@@ -85,9 +84,8 @@ describeDb('v13 December rollback guard through PostgreSQL', () => {
   const unpin = (visit) => knex('scheduled_services').where({ id: visit.id }).update({ lawn_protocol_key: null, lawn_protocol_version: null });
   const derive = async () => {
     const product = await newRow();
-    const notes = v13Recipe.st_augustine.visits.find((v) => v.month === 'Dec').notes;
     return engine.calculateProductAmount({
-      product, lawnSqft: 1000, areaFactor: 1, ...engine.parseVisitNutrientTargets(notes), ...engine.v13RateOptions({ ratePer1000: null, rateUnit: 'lb_n' }),
+      product, lawnSqft: 1000, areaFactor: 1, targetNPer1000: 0.45, targetKPer1000: 0.99, ...engine.v13RateOptions({ ratePer1000: null, rateUnit: 'lb_n' }),
     });
   };
 

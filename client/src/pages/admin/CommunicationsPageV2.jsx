@@ -52,6 +52,12 @@
 //   missing signature verification or path that creates customers
 //   from arbitrary inbound numbers without rate-limiting.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import AiDraftMetaPanel, {
+  AgentDraftRichExtras,
+  buildCustomerLinkRequestBody,
+  dispatchSuggestedAction,
+  useRichAiDraft,
+} from "./AiDraftMetaPanel";
 import {
   describeMatchedRecipient,
   fetchRecipientMatches,
@@ -71,6 +77,19 @@ import {
 } from "../../components/admin/SmsThreadAssistPanels";
 import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
 import { isAcceptedSms, unansweredSmsReply } from "../../utils/sms-delivery";
+import {
+  applyMessageTriageFields,
+  orderVisibleSmsThreads,
+  reconcileIncomingTriageFields,
+  resolveReplyToCreatedAt,
+} from "../../lib/sms-inbox-order";
+import {
+  SmsTriageActionButton,
+  SmsThreadSectionHeader,
+  SmsThreadRowTriageButton,
+  SmsWaitBadge,
+  useSmsInboxTriage,
+} from "../../components/admin/SmsInboxTriageControls";
 import React, {
   Suspense,
   useState,
@@ -468,8 +487,9 @@ export function mergeRefreshedLogPages(pages, loadedPageCount) {
 }
 
 function mergeSmsMessages(existing, incoming) {
-  return [...new Map([...existing, ...incoming].map((message) => [message.id, message])).values()]
+  const merged = [...new Map([...existing, ...incoming].map((message) => [message.id, message])).values()]
     .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+  return reconcileIncomingTriageFields(merged, incoming);
 }
 
 function smsMessageThreadKey(message) {
@@ -545,18 +565,20 @@ function TypeBadgeV2({ type }) {
 // The newest inbound row of a thread, as the reply context a thread-level
 // "Text back" carries.
 function latestInboundContext(messages) {
+  const list = Array.isArray(messages) ? messages : [];
   const unansweredReply = unansweredSmsReply(messages);
   if (unansweredReply) {
+    const matched = list.find((m) => m && m.id === unansweredReply.messageId);
     return {
       messageId: unansweredReply.messageId,
       messageType: unansweredReply.messageType,
+      createdAt: matched?.createdAt || null,
     };
   }
-  const list = Array.isArray(messages) ? messages : [];
   const inbound = list.filter((m) => m && m.direction === "inbound");
   if (!inbound.length) return null;
   const latest = inbound.reduce((a, b) => (new Date(b.createdAt || 0) > new Date(a.createdAt || 0) ? b : a));
-  return { messageId: latest.id, messageType: latest.messageType };
+  return { messageId: latest.id, messageType: latest.messageType, createdAt: latest.createdAt || null };
 }
 
 function SmsLogItemV2({ msg: m, onReply }) {
@@ -649,7 +671,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
               variant="primary"
               onClick={(e) => {
                 e.stopPropagation();
-                onReply(contactPhone, ourNumber, m.customerId, { messageId: m.id, messageType: m.messageType });
+                onReply(contactPhone, ourNumber, m.customerId, { messageId: m.id, messageType: m.messageType, createdAt: m.createdAt || null });
               }}
             >
               <MessageSquare size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
@@ -708,7 +730,7 @@ function ConversationViewV2({
   onOpenProfile,
   onMarkSpam,
   onNotSpam,
-  onLiked,
+  onLiked, onTriageThread, triageDisabled, triageBusy,
 }) {
   // "Call back" rides the owner-only call bridge: a technician gets no button.
   const canCall = useCanAccessCalls();
@@ -728,9 +750,7 @@ function ConversationViewV2({
   const likeView = smsLikeThread(messages);
   return (
     <div className="flex flex-col h-full">
-      {" "}
       <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
-        {" "}
         <div className="flex items-center gap-2 min-w-0 md:flex-1">
           <Button size="sm" variant="secondary" onClick={onBack}>
             Back
@@ -755,7 +775,8 @@ function ConversationViewV2({
             </div>{" "}
           </div>{" "}
         </div>{" "}
-        <div className="flex items-center gap-2 md:gap-3 shrink-0">
+        <div className="flex items-center gap-2 md:gap-3 shrink-0 flex-wrap">
+          <SmsTriageActionButton thread={thread} spamTagged={spamTagged} disabled={triageDisabled} onTriageThread={onTriageThread} triageBusy={triageBusy} />
           {canNotSpam ? (
             <Button
               size="sm"
@@ -1278,6 +1299,8 @@ export function SmsTab({
   // Carries the recipient (normalized phone) and customerId it was minted
   // for; a divergence between them and the live compose target invalidates
   // it (Codex #4623 P1) rather than riding along onto a different send.
+  const smsDraftOwnerId = smsOutletContext?.user?.id;
+  const smsDraftRecipientKey = customer ? JSON.stringify([customer.id, smsThreadKey(toNumber)]) : toNumber.trim() ? smsThreadKey(toNumber) : "";
   const {
     selectedCustomerId, setSelectedCustomerId, fromNumber, setFromNumber, threadLock, setThreadLock,
     msgBody, setMsgBody, attachments, setAttachments,
@@ -1287,10 +1310,10 @@ export function SmsTab({
     replyContext, setReplyContext, sendTiming, setSendTiming, sendCustomAt, setSendCustomAt,
     clearDraft, setDraftForRecipient, recoveryWarning, draftRevision,
   } = useSmsDraft({
-    ownerId: smsOutletContext?.user?.id,
+    ownerId: smsDraftOwnerId,
     // A fixed customer-profile composer cannot inherit another record's
     // identity from the phone-only inbox (contacts can share a phone).
-    recipientKey: customer ? JSON.stringify([customer.id, smsThreadKey(toNumber)]) : toNumber.trim() ? smsThreadKey(toNumber) : "",
+    recipientKey: smsDraftRecipientKey,
     initialDraft: customer ? { selectedCustomerId: customer.id } : previousSenderRef.current ? { fromNumber: previousSenderRef.current } : undefined,
   });
   previousSenderRef.current = fromNumber;
@@ -1305,7 +1328,12 @@ export function SmsTab({
   // delivered-marking and suppress an ask the customer actually received.
   const sendInFlightRef = useRef(false);
   const [sendResult, setSendResult] = useState(null);
-  const [aiDrafting, setAiDrafting] = useState(false);
+  const { aiDrafting, aiDraftMeta, runAiDraft } = useRichAiDraft({
+    ownerId: smsDraftOwnerId, draftRecipientKey: smsDraftRecipientKey, customer, customerMessages, messages,
+    toNumber, fromNumber, selectedCustomerId, replyContext, isTechnician: smsIsTechnicianRole,
+    msgBody, setMsgBody, setDraftForRecipient, phoneKey, smsThreadKey,
+  });
+  const handleAiDraft = () => runAiDraft((payload) => adminFetch("/admin/communications/ai-draft", { method: "POST", body: JSON.stringify(payload) }));
   const [insertingResched, setInsertingResched] = useState(false);
   // The last inserted reschedule link and the recipient it was minted for:
   // { url, recipientKey, customerId }. The bearer link must not outlive its
@@ -1662,7 +1690,7 @@ export function SmsTab({
         }
         const blockedData = blockedResult.status === "fulfilled" ? blockedResult.value : null;
         if (blockedData && Array.isArray(blockedData.numbers)) {
-          setBlocked(blockedFromNumbers(blockedData.numbers.map((b) => b.number)));
+          setBlocked(blockedFromNumbers(blockedData.numbers.filter((b) => b.blockType !== "silent_voicemail").map((b) => b.number)));
         }
       }
       setLoading(false);
@@ -2294,7 +2322,7 @@ export function SmsTab({
             leadId: consultationLeadId || undefined,
             // The inbox row this answers: a recruiting row keeps the reply on the
             // recruiting rail even when the shared phone is a linked customer's.
-            replyToMessageId: carriedReplyToMessageId,
+            replyToMessageId: carriedReplyToMessageId, replyToCreatedAt: resolveReplyToCreatedAt(replyContext, activeThread),
             messageType: "manual",
             fromNumber,
             mediaUrls:
@@ -2462,42 +2490,6 @@ export function SmsTab({
       if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
       return next;
     });
-  };
-
-  const handleAiDraft = async () => {
-    if (!toNumber.trim()) {
-      alert("Enter a To number first");
-      return;
-    }
-    const requestBody = msgBody;
-    const requestContext = { ...rewriteContextRef.current };
-    setAiDrafting(true);
-    try {
-      const lastMsg = customer ? customerMessages.find((message) => message.channel === "sms" && message.direction === "inbound" && phoneKey(message.contactPhone) === phoneKey(customer.phone)) : messages.find(
-        (m) =>
-          m.direction === "inbound" &&
-          (m.from === toNumber.trim() ||
-            m.from?.includes(toNumber.trim().replace(/\D/g, "").slice(-10))),
-      );
-      const d = await adminFetch("/admin/communications/ai-draft", {
-        method: "POST",
-        body: JSON.stringify({
-          customerPhone: toNumber.trim(),
-          lastMessage: lastMsg?.body || "",
-        }),
-      });
-      if (d.draft) setMsgBody((current) => {
-        const latest = rewriteContextRef.current;
-        const sameRecipient = phoneKey(latest.toNumber) === phoneKey(requestContext.toNumber)
-          && latest.selectedCustomerId === requestContext.selectedCustomerId
-          && latest.fromNumber === requestContext.fromNumber;
-        return sameRecipient && current === requestBody ? d.draft.slice(0, 160) : current;
-      });
-    } catch (e) {
-      alert("AI draft failed: " + e.message);
-    } finally {
-      setAiDrafting(false);
-    }
   };
 
   // Insert the recipient's self-serve reschedule link (their next upcoming
@@ -2992,7 +2984,7 @@ export function SmsTab({
     setSendResult({ ok: true, text: (CUSTOMER_LINK_NOTES[kind] || (() => "Link added."))({ ...d, channel }) });
   };
 
-  const handleInsertCustomerLink = async (kind, channel = null) => {
+  const handleInsertCustomerLink = async (kind, channel = null, extra = null) => {
     const requestRecipient = toNumber.trim();
     if (!requestRecipient || insertingCustomerLink) return;
     const requestRecipientKey = smsThreadKey(requestRecipient);
@@ -3017,12 +3009,13 @@ export function SmsTab({
       // as the reschedule/re-service lookups.
       const d = await adminFetch("/admin/communications/customer-link", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(buildCustomerLinkRequestBody({
           phone: requestRecipient,
-          customerId: requestCustomerId || undefined,
+          customerId: requestCustomerId,
           kind,
-          channel: channel || undefined,
-        }),
+          channel,
+          extra,
+        })),
       });
       if (contextChanged()) {
         // The mint landed after the operator moved on — just drop it. The
@@ -3235,7 +3228,7 @@ export function SmsTab({
           lastMessage: null,
           lastTimestamp: null,
           lastDirection: null,
-          unread: false,
+          unread: false, inboxHandledAt: null, inboxHandledBy: null, inboxPinnedAt: null,
         };
       }
       const thread = threadMap[key];
@@ -3243,6 +3236,7 @@ export function SmsTab({
       if (m.customerName) thread.customerName = m.customerName;
       if (m.customerId) thread.customerId = m.customerId;
       if (m.linkedCustomerId) thread.linkedCustomerId = m.linkedCustomerId;
+      applyMessageTriageFields(thread, m);
       if (ourNumber && allNums.has(ourNumber)) thread.ourNumber = ourNumber;
       thread.lastMessage =
         m.body ||
@@ -3266,10 +3260,10 @@ export function SmsTab({
     threadList.sort(
       (a, b) => new Date(b.lastTimestamp) - new Date(a.lastTimestamp),
     );
-    return blocked.size
-      ? threadList.filter((t) => !blocked.has(smsThreadKey(t.contactPhone)))
-      : threadList;
+    return orderVisibleSmsThreads(threadList, blocked, smsThreadKey);
   }, [messages, blocked, hiddenReads]);
+
+  const { triageBusyKey, handleTriageThread } = useSmsInboxTriage({ adminFetch, smsThreadKey, newestCreatedAt, setMessages, setListReadError, notifyUnreadChanged });
 
   useEffect(() => {
     if (!activeThread) return;
@@ -3532,6 +3526,13 @@ export function SmsTab({
       </div>
     );
   }
+
+  const linkBusy = sending || insertingResched || insertingReservice || !!insertingCustomerLink;
+  const runSuggestedAction = (action) => dispatchSuggestedAction(action, {
+    insertCustomerLink: handleInsertCustomerLink,
+    insertRescheduleLink: handleInsertRescheduleLink,
+    insertReserviceLink: handleInsertReserviceLink,
+  });
 
   return (
     <div>
@@ -3918,6 +3919,11 @@ export function SmsTab({
                 </span>
               </div>
             )}
+            <AgentDraftRichExtras
+              draft={agentDraft}
+              busy={linkBusy}
+              onRunAction={runSuggestedAction}
+            />
             {agentDraft?.inboundMessage && (
               <div className="mt-2 pt-2 border-t border-hairline border-zinc-200 text-ui-label md:text-ui-caption text-ink-tertiary line-clamp-2">
                 Trigger: {agentDraft.inboundMessage}
@@ -3925,6 +3931,12 @@ export function SmsTab({
             )}
           </div>
         )}
+        <AiDraftMetaPanel
+          meta={aiDraftMeta}
+          msgBody={msgBody}
+          busy={linkBusy}
+          onRunAction={runSuggestedAction}
+        />
         <div>
           <Field label="Message">
           <Textarea
@@ -3991,12 +4003,7 @@ export function SmsTab({
                 event.currentTarget.focus({ preventScroll: true });
                 openLinkSheet();
               }}
-              disabled={
-                insertingResched ||
-                insertingReservice ||
-                insertingMoving ||
-                !!insertingCustomerLink || sending
-              }
+              disabled={linkBusy || insertingMoving}
               title="Quick Links — insert a link or send a prep guide"
               aria-label="Quick Links"
               className="sms-writing-tool ui-icon-action"
@@ -4358,6 +4365,9 @@ export function SmsTab({
             onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined}
             onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
             onLiked={handleLiked}
+            onTriageThread={handleTriageThread}
+            triageDisabled={smsIsTechnicianRole}
+            triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
           />{" "}
           {renderLoadMore("Load older SMS history")}
         </Card>
@@ -4437,104 +4447,56 @@ export function SmsTab({
                 const displayName = t.customerName || t.contactPhone;
                 const initials = getInitials(t.customerName || t.contactPhone);
                 return (
-                  <div
-                    key={i}
-                    onClick={() => {
-                      if (sending || uploading || hearing) return;
-                      const openedThread = { ...t };
-                      setActiveThread(openedThread);
-                      setSmsView("conversation");
-                      selectSmsRecipient(t.contactPhone, t.ourNumber, t.customerId);
-                      // Opening reads the thread now, so a waiting list read of it can no longer be undone: send it.
-                      if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
-                      markMessagesRead(openedThread);
-                    }}
-                    className={cn(
-                      "w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
-                      "hover:bg-zinc-50 transition-colors",
-                      hasUnseen && "bg-zinc-50",
-                    )}
-                  >
-                    {" "}
+                  <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
+                    <SmsThreadSectionHeader statusFilter={statusFilter} threads={filteredThreads} index={i} />
                     <div
-                      className="flex-shrink-0 flex items-center justify-center h-10 w-10 rounded-sm bg-zinc-100 text-zinc-900 text-14 font-bold u-nums"
-                      aria-hidden
-                    >
-                      {initials}
-                    </div>{" "}
-                    <div className="flex-1 min-w-0">
-                      {" "}
-                      <div className="flex items-center justify-between gap-2 mb-0.5">
-                        {" "}
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {t.customerName && t.customerId ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelected360Id(t.customerId);
-                              }}
-                              className={cn(
-                                "text-16 md:text-14 truncate hover:underline text-left text-zinc-900",
-                                hasUnseen ? "font-medium" : "font-normal",
-                              )}
-                              title="Open customer profile"
-                            >
-                              {t.customerName}
-                            </button>
-                          ) : (
-                            <span
-                              className={cn(
-                                "text-16 md:text-14 truncate text-zinc-900",
-                                hasUnseen ? "font-medium" : "font-normal",
-                              )}
-                            >
-                              {displayName}
-                            </span>
-                          )}
-                        </div>{" "}
-                        <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">
-                          {timeAgo(t.lastTimestamp)}
-                        </span>{" "}
-                      </div>{" "}
-                      <div className="flex items-center gap-2">
-                        <div
-                          className={cn(
-                            "flex-1 min-w-0 text-16 md:text-12 truncate leading-snug",
-                            hasUnseen ? "text-zinc-900" : "text-ink-secondary",
-                          )}
-                        >
-                          {preview || (
-                            <span className="text-ink-tertiary italic">
-                              No messages
-                            </span>
-                          )}
-                        </div>
-                        {/* Mark read sits on the text line so a phone keeps the name and time whole. */}
-                        {hasUnseen && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              markThreadReadFromList(t);
-                            }}
-                            aria-label={`Mark ${displayName} read`}
-                            className="flex-shrink-0 u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-100"
-                          >
-                            Mark read
-                          </button>
-                        )}
-                      </div>{" "}
-                    </div>{" "}
-                    <div className="w-2 flex-shrink-0 flex justify-center">
-                      {hasUnseen && (
-                        <span
-                          className="block w-2 h-2 rounded-full bg-zinc-900"
-                          aria-label="Unread"
-                        />
+                      onClick={() => {
+                        if (sending || uploading || hearing) return;
+                        const openedThread = { ...t };
+                        setActiveThread(openedThread);
+                        setSmsView("conversation");
+                        selectSmsRecipient(t.contactPhone, t.ourNumber, t.customerId);
+                        if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
+                        markMessagesRead(openedThread);
+                      }}
+                      className={cn(
+                        "w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
+                        "hover:bg-zinc-50 transition-colors",
+                        hasUnseen && "bg-zinc-50",
                       )}
-                    </div>{" "}
-                  </div>
+                    >
+                      <div className="flex-shrink-0 flex items-center justify-center h-10 w-10 rounded-sm bg-zinc-100 text-zinc-900 text-14 font-bold u-nums" aria-hidden>{initials}</div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 mb-0.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {t.customerName && t.customerId ? (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setSelected360Id(t.customerId); }}
+                                className={cn("text-16 md:text-14 truncate hover:underline text-left text-zinc-900", hasUnseen ? "font-semibold" : "font-normal")}
+                                title="Open customer profile"
+                              >
+                                {t.customerName}
+                              </button>
+                            ) : (
+                              <span className={cn("text-16 md:text-14 truncate text-zinc-900", hasUnseen ? "font-semibold" : "font-normal")}>{displayName}</span>
+                            )}
+                            <SmsWaitBadge waitLabel={t.waitLabel} />
+                          </div>
+                          <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <div className={cn("flex-1 min-w-0 text-16 md:text-12 truncate leading-snug", hasUnseen ? "text-zinc-900" : "text-ink-secondary")}>
+                            {preview || <span className="text-ink-tertiary italic">No messages</span>}
+                          </div>
+                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} />
+                        </div>
+                      </div>
+                      <div className="w-2 flex-shrink-0 flex justify-center">
+                        {hasUnseen && <span className="block w-2 h-2 rounded-full bg-zinc-900" aria-label="Unread" />}
+                      </div>
+                    </div>
+                  </React.Fragment>
                 );
               })
             )}

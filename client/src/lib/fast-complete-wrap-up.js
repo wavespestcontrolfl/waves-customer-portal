@@ -14,6 +14,7 @@ import {
 } from './completion-review-timing';
 import { completionInvoicePrediction } from './completion-invoice-prediction';
 import { nextVisitNoteFields } from './completion-next-visit-note';
+import { composerHasCustomReviewDays, visitComposerBodyFields, visitComposerProblem } from './visit-followup-composer';
 
 export const REENTRY_MAX = 1440;
 export const SPOT_FLAG_NOTE_MAX = 300;
@@ -96,7 +97,7 @@ export function spotFlagFields(spotFlag) {
 // The body fragment. Untouched it is the four customer-text flags the sheets always posted; every
 // other key appears only when the tech changed it (the next-visit note: lib/completion-next-visit-note.js). `adjusted` is the admin's typed minutes ('' for
 // anyone else): blank sends nothing (the server measures check-in to Complete), a number overrides.
-export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag }) {
+export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag, composerMeta, reviewCustomNote, reviewDelayDays, followups }) {
   const timing = { willReview, reviewTiming, reviewCustomAt };
   return {
     sendCompletionSms: sendSms,
@@ -109,6 +110,7 @@ export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview,
     ...reentryFields({ ext, int, seeds }),
     ...nextVisitNoteFields({ nextVisitNote, nextVisit }),
     ...spotFlagFields(spotFlag),
+    ...visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly: false, reviewCustomNote, reviewDelayDays, followups }),
   };
 }
 
@@ -128,10 +130,16 @@ export function customTimeProblem({ willReview, reviewTiming, reviewCustomAt }) 
   return willReview && reviewTiming === 'custom' ? customReviewTimeProblem(reviewCustomAt) : null;
 }
 
+export function wrapUpEarlyProblem(state) {
+  return adjustedTimeProblem(state) || visitComposerProblem(state) || reviewTimeMissingProblem(state);
+}
+
 // "Automatic" is a server decision bucketed by time of day, so it is read again at submit. Every
 // other timing is read again only while the scheduler's state is unknown, so a submit never
 // silently accepts an ask that may never send.
-export const previewRecheckWanted = ({ willReview, reviewTiming, schedulerStateKnown }) => willReview && (reviewTiming === REVIEW_TIMING_DEFAULT || !schedulerStateKnown);
+export const previewRecheckWanted = ({ willReview, reviewTiming, schedulerStateKnown, composerMeta, reviewDelayDays }) => (
+  willReview && !composerHasCustomReviewDays(composerMeta, reviewDelayDays) && (reviewTiming === REVIEW_TIMING_DEFAULT || !schedulerStateKnown)
+);
 
 const visitTrappingLabel = (s) => [
   s.serviceKey, s.service_key, s.completionProfile?.serviceKey, s.completionProfile?.findingsType,

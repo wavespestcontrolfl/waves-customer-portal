@@ -6,14 +6,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { adoptSeed, reentrySeedsFrom, stepReentry } from '../lib/fast-complete-wrap-up';
 import { alreadyReviewedFrom, firstAskReasonsFrom, firstReviewAskFrom, reviewPreviewSubmitVerdict, reviewSendPreviewPath } from '../lib/completion-review-timing';
+import { composerMetaFrom } from '../lib/visit-followup-composer';
 
 const PREVIEW_POLL_MS = 60 * 1000;
 
 // What a hands-off completion would persist, per side. A failed read hides the steppers and posts nothing.
-export function useReentrySteppers({ enabled, serviceId, base, requestRef, applicationsRecorded }) {
+export function useReentrySteppers({ enabled, serviceId, base, requestRef, applicationsRecorded, initialExt = null, initialInt = null }) {
   const [seeds, setSeeds] = useState(null);
-  const [ext, setExt] = useState(null);
-  const [int, setInt] = useState(null);
+  const [ext, setExt] = useState(initialExt);
+  const [int, setInt] = useState(initialInt);
   const seedsRef = useRef(null);
   useEffect(() => {
     if (!enabled || !serviceId) return undefined;
@@ -29,14 +30,14 @@ export function useReentrySteppers({ enabled, serviceId, base, requestRef, appli
     const clear = () => {
       seedsRef.current = null;
       setSeeds(null);
-      setExt(null);
-      setInt(null);
+      setExt((cur) => (initialExt != null ? cur : null));
+      setInt((cur) => (initialInt != null ? cur : null));
     };
     requestRef.current(`${base}/reentry-defaults?applicationsRecorded=${applicationsRecorded ? 1 : 0}`)
       .then((data) => { if (live) adopt(data); })
       .catch(() => { if (live) clear(); });
     return () => { live = false; };
-  }, [enabled, serviceId, base, applicationsRecorded, requestRef]);
+  }, [enabled, serviceId, base, applicationsRecorded, requestRef, initialExt, initialInt]);
   return { seeds, ext, int, stepExt: (delta) => setExt(stepReentry(delta)), stepInt: (delta) => setInt(stepReentry(delta)) };
 }
 
@@ -60,7 +61,7 @@ export function useNextVisit({ enabled, customerId, requestRef }) {
 // `firstAskOpen`: the box is a choice (no suppression), so a first-ask verdict can matter while it is off.
 // `alreadyReviewed` (GATE_REVIEW_ALREADY_REVIEWED): the server's read that the customer is marked as already
 // reviewed ({ reviewedOn } or null). Once it says so, no review goes out, so the poll stops as for a box off.
-export function useReviewPreview({ enabled, willReview, firstAskOpen = true, serviceId, serviceType, requestRef }) {
+export function useReviewPreview({ enabled, isAdmin = false, willReview, firstAskOpen = true, serviceId, serviceType, requestRef }) {
   const [preview, setPreview] = useState(null);
   // First review ask: the server's read that this customer was never asked. Kept when the
   // preview is cleared (box off), since the box still needs its label and its reason then.
@@ -68,12 +69,14 @@ export function useReviewPreview({ enabled, willReview, firstAskOpen = true, ser
   // GATE_REVIEW_ALREADY_REVIEWED: the marked-reviewed read and the off reasons a first ask may carry, kept the same way.
   const [alreadyReviewed, setAlreadyReviewed] = useState(null);
   const [optOutReasons, setOptOutReasons] = useState(() => firstAskReasonsFrom(null));
+  const [composerMeta, setComposerMeta] = useState(null);
   const marked = !!alreadyReviewed;
   // An answer (not a failed read) carries both; gate off, they read as not marked and the one reason.
   const applyFacts = (data) => {
     if (!data) return;
     setAlreadyReviewed(alreadyReviewedFrom(data));
     setOptOutReasons(firstAskReasonsFrom(data));
+    setComposerMeta(composerMetaFrom(data));
   };
   const previewRef = useRef(null);
   previewRef.current = preview;
@@ -119,5 +122,5 @@ export function useReviewPreview({ enabled, willReview, firstAskOpen = true, ser
     if (verdict?.dropShown) setPreview(null);
     return verdict;
   };
-  return { preview, previewRef, recheck, firstAsk, alreadyReviewed, optOutReasons };
+  return { preview, previewRef, recheck, firstAsk, alreadyReviewed, optOutReasons, composerMeta: isAdmin ? composerMeta : null };
 }

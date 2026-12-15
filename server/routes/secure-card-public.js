@@ -104,6 +104,10 @@ function attestedConsentVersion(req, res, raw) {
   return null;
 }
 
+function walletCardSaveFlag() {
+  return require('../config/feature-gates').walletCardSaveLive() ? { walletCardSave: true } : {};
+}
+
 router.get('/:token', async (req, res) => {
   const token = String(req.params.token || '');
   if (!TOKEN_RE.test(token)) return res.status(404).json({ error: 'Not found' });
@@ -119,6 +123,7 @@ router.get('/:token', async (req, res) => {
       // prepay_selected also carries a live SetupIntent (the "save a card
       // instead" fallback), so it needs the key too.
       data.publishableKey = require('../config/stripe-config').publishableKey;
+      Object.assign(data, walletCardSaveFlag());
     }
     // Book at the Table (GATE_IN_PERSON_CARD): a request marked for the estimate terms
     // adds `terms` (and `consumerNotice` for a termite estimate) on every device, until
@@ -212,8 +217,8 @@ router.post('/:token/replace-intent', async (req, res) => {
     return res.json({
       success: true,
       replaced: !!result.retired,
-      clientSecret: result.intent.clientSecret,
-      setupIntentId: result.intent.setupIntentId,
+      ...result.intent,
+      ...walletCardSaveFlag(),
       paymentMethodTypes: result.intent.paymentMethodTypes || ['card'],
       capturedMethodType: result.intent.capturedMethodType || null,
       publishableKey: require('../config/stripe-config').publishableKey,

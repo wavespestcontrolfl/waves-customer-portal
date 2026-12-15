@@ -28,7 +28,7 @@ const adminProtocolsRouter = require('../routes/admin-protocols');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 
 const NUTRA = 'LESCO Nutra-TECH T&O Micronutrient Package';
-const STONEWALL = 'LESCO Stonewall 4FL Prodiamine 40.7% Pre-Emergent Liquid Herbicide';
+const DIM_2EW = 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide';
 const F24 = 'LESCO 24-0-11 with PolyPlus OPTI';
 const F44 = 'LESCO 44-0-0 100% PolyPlus OPTI120 Turfgrass Granular Fertilizer';
 const TETRINO = 'Tetrino Insecticide';
@@ -40,7 +40,7 @@ const TETRINO_SELECTION = Object.freeze({ ...TETRINO_EVIDENCE, selectedCondition
 const DIMENSION = 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer';
 const CATALOG = [
   { id: 'nt', name: NUTRA, aliases: [], default_rate_per_1000: 12, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
-  { id: 'stw', name: STONEWALL, aliases: [], default_rate_per_1000: null, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
+  { id: 'dim2', name: DIM_2EW, aliases: [], default_rate_per_1000: null, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
   { id: 'tet', name: TETRINO, aliases: [], default_rate_per_1000: 0.367, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
   { id: 'are', name: 'Arena 50 WDG', aliases: [], default_rate_per_1000: 0.29, rate_unit: 'oz', cost_per_unit: 1, cost_unit: 'oz' },
   { id: 'cel', name: 'Celsius WG', aliases: [], default_rate_per_1000: 0.085, rate_unit: 'oz', cost_per_unit: 1, cost_unit: 'oz' },
@@ -54,7 +54,7 @@ const V13_SUMMARY = {
   version: LAWN_V13_VERSION,
   products: [
     { productId: 'nt', ratePer1000: 6, rateUnit: 'fl oz', gates: {} },
-    { productId: 'stw', ratePer1000: 0.5, rateUnit: 'fl oz', gates: {} },
+    { productId: 'dim2', ratePer1000: 0.5, rateUnit: 'fl oz', gates: {} },
     { productId: 'f24', ratePer1000: null, rateUnit: 'lb_n', gates: {} },
     { productId: 'f44', ratePer1000: null, rateUnit: 'lb_n', gates: {} },
     { productId: 'dim', ratePer1000: null, rateUnit: 'lb_n', gates: {} },
@@ -115,30 +115,30 @@ beforeEach(() => {
 
 afterEach(() => { delete process.env.GATE_LAWN_V13; });
 
-test('January tank sheet: Nutra-TECH is the v13 6 fl oz per 1,000, not the catalog 12; Stonewall 4FL gets its stated rate', async () => {
-  const body = await lawnMix({ month: '1' });
+test('March tank sheet: Nutra-TECH is the v13 6 fl oz per 1,000, not the catalog 12; Dimension 2EW gets its stated rate', async () => {
+  const body = await lawnMix({ month: '3' });
   expect(operatingLayer.getProtocolWindowContext).toHaveBeenCalledWith(db, expect.objectContaining({ grassTrack: 'bermuda' }));
   const nutra = itemFor(body, NUTRA);
   expect(nutra.jobMix).toMatchObject({ ratePer1000: 6, rateSource: 'protocol_rate', amount: 60, amountUnit: 'fl oz' });
-  const stonewall = itemFor(body, STONEWALL);
-  expect(stonewall.jobMix).toMatchObject({ ratePer1000: 0.5, rateSource: 'protocol_rate', amount: 5 });
+  const dim2 = itemFor(body, DIM_2EW);
+  expect(dim2.jobMix).toMatchObject({ ratePer1000: 0.5, rateSource: 'protocol_rate', amount: 5 });
 });
 
-test('a lb_n month derives from the N target: February 24-0-11 is 3.125 lb per 1,000, not the 4.2 lb catalog default', async () => {
+test('a lb_n month derives from the N target: February 24-0-11 is 2.083 lb per 1,000 (0.5 lb N), not the 4.2 lb catalog default', async () => {
   const body = await lawnMix({ month: '2' });
   expect(itemFor(body, F24).jobMix).toMatchObject({ rateSource: 'target_n_analysis', amountUnit: 'lb' });
-  expect(itemFor(body, F24).jobMix.ratePer1000).toBeCloseTo(3.125, 3);
+  expect(itemFor(body, F24).jobMix.ratePer1000).toBeCloseTo(2.0833, 3);
 });
 
-test('April 12x: the LESCO 44-0-0 polymer bag derives 2.273 lb per 1,000 from the 1.0 lb N target and shows no cost while unpriced', async () => {
-  const body = await lawnMix({ month: '4' });
+test('May: the LESCO 44-0-0 polymer bag derives 2.273 lb per 1,000 from the 1.0 lb N target and shows no cost while unpriced', async () => {
+  const body = await lawnMix({ month: '5' });
   expect(itemFor(body, F44).jobMix).toMatchObject({ rateSource: 'target_n_analysis', amountUnit: 'lb', targetNPer1000: 1, materialCost: null });
   expect(itemFor(body, F44).jobMix.ratePer1000).toBeCloseTo(2.2727, 3);
   expect(itemFor(body, F44).jobMix.amount).toBeCloseTo(22.727, 2);
   expect(body.materialCostSummary).toMatchObject({ pricedLineCount: 0 });
 });
 
-test('April on a 9x plan (?visitsPerYear=9): Dimension 18-0-10 at 2.778 lb per 1,000 (0.5 lb N), no 44-0-0, no cadence warning', async () => {
+test('April on a 9x plan (?visitsPerYear=9): Dimension 18-0-10 at 2.778 lb per 1,000 (0.5 lb N), no 24-0-11, no cadence warning', async () => {
   const body = await lawnMix({ month: '4', visitsPerYear: '9' });
   expect(body.selectedItems.map((item) => item.product.name)).toEqual([DIMENSION]);
   expect(itemFor(body, DIMENSION).jobMix).toMatchObject({ rateSource: 'target_n_analysis', amountUnit: 'lb' });
@@ -148,12 +148,12 @@ test('April on a 9x plan (?visitsPerYear=9): Dimension 18-0-10 at 2.778 lb per 1
   expect(body.warnings.map((w) => w.code)).not.toContain('lawn_v13_plan_cadence_unknown');
 });
 
-test('April on a 12x plan takes the 44-0-0 polymer bag; with no plan given it keeps it too given it keeps it too and warns, naming the 9x product', async () => {
+test('April on a 12x plan takes the 24-0-11 bag (0.75 lb N); with no plan given it keeps it too and warns, naming the 9x product', async () => {
   const twelve = await lawnMix({ month: '4', visitsPerYear: '12' });
-  expect(twelve.selectedItems.map((item) => item.product.name)).toEqual([F44]);
+  expect(twelve.selectedItems.map((item) => item.product.name)).toEqual([F24]);
   expect(twelve.warnings.map((w) => w.code)).not.toContain('lawn_v13_plan_cadence_unknown');
   const unknown = await lawnMix({ month: '4' });
-  expect(unknown.selectedItems.map((item) => item.product.name)).toEqual([F44]);
+  expect(unknown.selectedItems.map((item) => item.product.name)).toEqual([F24]);
   expect(unknown.warnings.find((w) => w.code === 'lawn_v13_plan_cadence_unknown').message).toContain(DIMENSION);
   // Months with one step never ask.
   expect((await lawnMix({ month: '1' })).warnings.map((w) => w.code)).not.toContain('lawn_v13_plan_cadence_unknown');
@@ -161,21 +161,21 @@ test('April on a 12x plan takes the 44-0-0 polymer bag; with no plan given it ke
 
 describe('the sheet opened from a visit applies the plan\'s application limits (v13Limits)', () => {
   const VISIT = '3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
-  const visit = { id: VISIT, customer_id: 'cust-1', property_id: 'prop-A', scheduled_date: '2026-01-12', service_id: null, service_type: 'Lawn Care', recurring_pattern: null, recurring_interval_days: null };
-  const capBlock = { type: 'annual_max_rate', matchType: 'active_ingredient', message: `${STONEWALL}: prodiamine across all products this year is 96.4% of the yearly label cap; this application brings it to 141.8% — THIS APPLICATION WOULD EXCEED IT.` };
+  const visit = { id: VISIT, customer_id: 'cust-1', property_id: 'prop-A', scheduled_date: '2026-03-12', service_id: null, service_type: 'Lawn Care', recurring_pattern: null, recurring_interval_days: null };
+  const capBlock = { type: 'annual_max_rate', matchType: 'active_ingredient', message: `${DIM_2EW}: dithiopyr across all products this year is 96.4% of the yearly label cap; this application brings it to 141.8% — THIS APPLICATION WOULD EXCEED IT.` };
 
-  test('a visit whose customer is at the prodiamine cap: the Stonewall line has no amount, says why, and the sheet carries the limit message; the rest of the mix stays', async () => {
+  test('a visit whose customer is at the dithiopyr cap: the Dimension 2EW line has no amount, says why, and the sheet carries the limit message; the rest of the mix stays', async () => {
     visitRows = [visit];
-    mockCheckLimits.mockImplementation(async (customerId, productId) => (productId === 'stw' ? { allowed: false, blocks: [capBlock], warnings: [] } : { allowed: true, blocks: [], warnings: [] }));
-    const body = await lawnMix({ month: '1', scheduledServiceId: VISIT });
-    const stonewall = itemFor(body, STONEWALL);
-    expect(stonewall.jobMix).toBeNull();
-    expect(stonewall.unavailable.reason).toMatch(/application limit is reached/);
-    expect(body.blocks).toEqual([expect.objectContaining({ code: 'lawn_v13_annual_limit', productName: STONEWALL, message: capBlock.message })]);
+    mockCheckLimits.mockImplementation(async (customerId, productId) => (productId === 'dim2' ? { allowed: false, blocks: [capBlock], warnings: [] } : { allowed: true, blocks: [], warnings: [] }));
+    const body = await lawnMix({ month: '3', scheduledServiceId: VISIT });
+    const dim2 = itemFor(body, DIM_2EW);
+    expect(dim2.jobMix).toBeNull();
+    expect(dim2.unavailable.reason).toMatch(/application limit is reached/);
+    expect(body.blocks).toEqual([expect.objectContaining({ code: 'lawn_v13_annual_limit', productName: DIM_2EW, message: capBlock.message })]);
     // Nutra-TECH (a different line) still computes.
     expect(itemFor(body, NUTRA).jobMix).toMatchObject({ amount: 60 });
     // The same call the plan makes: the visit's customer, product, date, the line's staged rate, the visit's property.
-    expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'stw', expect.any(Date), db, {
+    expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'dim2', expect.any(Date), db, {
       proposal: true,
       proposed: { ratePer1000: 0.5, unit: 'fl oz' },
       excludeScheduledServiceId: VISIT,
@@ -186,30 +186,30 @@ describe('the sheet opened from a visit applies the plan\'s application limits (
 
   test('a capped product has no step in the mixing order; the rest of the mix keeps its steps', async () => {
     visitRows = [visit];
-    mockCheckLimits.mockImplementation(async (customerId, productId) => (productId === 'stw' ? { allowed: false, blocks: [capBlock], warnings: [] } : { allowed: true, blocks: [], warnings: [] }));
-    const capped = await lawnMix({ month: '1', scheduledServiceId: VISIT });
+    mockCheckLimits.mockImplementation(async (customerId, productId) => (productId === 'dim2' ? { allowed: false, blocks: [capBlock], warnings: [] } : { allowed: true, blocks: [], warnings: [] }));
+    const capped = await lawnMix({ month: '3', scheduledServiceId: VISIT });
     expect(capped.mixingOrder.map((step) => step.productName)).toEqual([NUTRA]);
     mockCheckLimits.mockResolvedValue({ allowed: true, blocks: [], warnings: [] });
-    const clear = await lawnMix({ month: '1', scheduledServiceId: VISIT });
-    expect(clear.mixingOrder.map((step) => step.productName).sort()).toEqual([NUTRA, STONEWALL].sort());
+    const clear = await lawnMix({ month: '3', scheduledServiceId: VISIT });
+    expect(clear.mixingOrder.map((step) => step.productName).sort()).toEqual([NUTRA, DIM_2EW].sort());
   });
 
   test('a warning-level limit is a sheet warning and leaves the dose', async () => {
     visitRows = [visit];
-    mockCheckLimits.mockImplementation(async (customerId, productId) => (productId === 'stw'
-      ? { allowed: true, blocks: [], warnings: [{ type: 'annual_max_rate', message: 'Stonewall: 95.7% of the yearly label cap.' }] } : { allowed: true, blocks: [], warnings: [] }));
-    const body = await lawnMix({ month: '1', scheduledServiceId: VISIT });
-    expect(body.warnings).toContainEqual(expect.objectContaining({ code: 'lawn_v13_limit_warning', message: 'Stonewall: 95.7% of the yearly label cap.' }));
-    expect(itemFor(body, STONEWALL).jobMix).toMatchObject({ amount: 5 });
+    mockCheckLimits.mockImplementation(async (customerId, productId) => (productId === 'dim2'
+      ? { allowed: true, blocks: [], warnings: [{ type: 'annual_max_rate', message: 'Dimension 2EW: 95.7% of the yearly label cap.' }] } : { allowed: true, blocks: [], warnings: [] }));
+    const body = await lawnMix({ month: '3', scheduledServiceId: VISIT });
+    expect(body.warnings).toContainEqual(expect.objectContaining({ code: 'lawn_v13_limit_warning', message: 'Dimension 2EW: 95.7% of the yearly label cap.' }));
+    expect(itemFor(body, DIM_2EW).jobMix).toMatchObject({ amount: 5 });
     expect(body.blocks).toEqual([]);
   });
 
   test('no visit, an unknown visit and a malformed id check no limits (no customer to check)', async () => {
     mockCheckLimits.mockResolvedValue({ allowed: false, blocks: [capBlock], warnings: [] });
-    for (const query of [{ month: '1' }, { month: '1', scheduledServiceId: 'not-a-uuid' }, { month: '1', scheduledServiceId: VISIT }]) {
+    for (const query of [{ month: '3' }, { month: '3', scheduledServiceId: 'not-a-uuid' }, { month: '3', scheduledServiceId: VISIT }]) {
       visitRows = [];
       const body = await lawnMix(query);
-      expect(itemFor(body, STONEWALL).jobMix).toMatchObject({ amount: 5 });
+      expect(itemFor(body, DIM_2EW).jobMix).toMatchObject({ amount: 5 });
       expect(body.blocks).toEqual([]);
     }
     expect(mockCheckLimits).not.toHaveBeenCalled();
@@ -218,7 +218,7 @@ describe('the sheet opened from a visit applies the plan\'s application limits (
   test('gate off: no limit check at all', async () => {
     delete process.env.GATE_LAWN_V13;
     visitRows = [visit];
-    await lawnMix({ month: '1', track: 'st_augustine', scheduledServiceId: VISIT });
+    await lawnMix({ month: '3', track: 'st_augustine', scheduledServiceId: VISIT });
     expect(mockCheckLimits).not.toHaveBeenCalled();
   });
 });
@@ -234,9 +234,9 @@ describe('the April step follows the visit the sheet is opened from (?scheduledS
     expect(body.warnings.map((w) => w.code)).not.toContain('lawn_v13_plan_cadence_unknown');
   });
 
-  test('a monthly visit keeps the 44-0-0 bag; an explicit ?visitsPerYear outranks the visit', async () => {
+  test('a monthly visit keeps the 24-0-11 bag; an explicit ?visitsPerYear outranks the visit', async () => {
     visitRows = [{ service_id: null, service_type: 'Lawn Care', recurring_pattern: 'monthly', recurring_interval_days: null }];
-    expect(selected(await lawnMix({ month: '4', scheduledServiceId: VISIT }))).toEqual([F44]);
+    expect(selected(await lawnMix({ month: '4', scheduledServiceId: VISIT }))).toEqual([F24]);
     expect(selected(await lawnMix({ month: '4', scheduledServiceId: VISIT, visitsPerYear: '9' }))).toEqual([DIMENSION]);
   });
 
@@ -253,7 +253,7 @@ describe('the April step follows the visit the sheet is opened from (?scheduledS
       return q;
     });
     const other = await lawnMix({ month: '4', scheduledServiceId: VISIT }, { techRole: 'technician', technicianId: 'tech-B' });
-    expect(selected(other)).toEqual([F44]);
+    expect(selected(other)).toEqual([F24]);
     expect(other.warnings.map((w) => w.code)).toContain('lawn_v13_plan_cadence_unknown');
     const own = await lawnMix({ month: '4', scheduledServiceId: VISIT }, { techRole: 'technician', technicianId: 'tech-A' });
     expect(selected(own)).toEqual([DIMENSION]);
@@ -261,11 +261,11 @@ describe('the April step follows the visit the sheet is opened from (?scheduledS
     expect(selected(staff)).toEqual([DIMENSION]);
   });
 
-  test('a visit that states no plan, an unknown id and a malformed id all keep the 44-0-0 bag and warn', async () => {
+  test('a visit that states no plan, an unknown id and a malformed id all keep the 24-0-11 bag and warn', async () => {
     visitRows = [{ service_id: null, service_type: 'Lawn Care', recurring_pattern: null, recurring_interval_days: null }];
     for (const scheduledServiceId of [VISIT, 'not-a-uuid']) {
       const body = await lawnMix({ month: '4', scheduledServiceId });
-      expect(selected(body)).toEqual([F44]);
+      expect(selected(body)).toEqual([F24]);
       expect(body.warnings.map((w) => w.code)).toContain('lawn_v13_plan_cadence_unknown');
     }
     visitRows = [];
@@ -293,8 +293,8 @@ test('gate on with no staged v13 protocol: 409, never a sheet priced at catalog 
 
 test.each([
   ['May Tetrino awaiting scouting evidence', TETRINO, { month: '5', selectedConditionalProductNames: TETRINO }],
-  ['January herbicide on mixed turf', STONEWALL, { month: '1', grassType: 'mixed' }],
-  ['January herbicide on unknown turf', STONEWALL, { month: '1', grassType: 'unknown' }],
+  ['March herbicide on mixed turf', DIM_2EW, { month: '3', grassType: 'mixed' }],
+  ['March herbicide on unknown turf', DIM_2EW, { month: '3', grassType: 'unknown' }],
 ])('%s has no job or full-tank quantity, even as a preview', async (_case, name, query) => {
   const sheet = await lawnMix(query);
   expect(itemFor(sheet, name)).toMatchObject({
@@ -312,19 +312,19 @@ test('May Tetrino with current evidence is sunny-turf-only: 10,000 sq ft with no
   expect(itemFor(await lawnMix({ month: '1' }), NUTRA).jobMix.amount).toBe(60);
 });
 
-test('May Tetrino alone: its gate notes ride the item, the water-distance warning shows, no block, a mixing order stands', async () => {
+test('May Tetrino with dry granular 44-0-0: its gate notes ride the item, the water-distance warning shows, no apply-alone block, mixing order stands', async () => {
   const body = await lawnMix({ month: '5', ...TETRINO_SELECTION });
   const item = itemFor(body, TETRINO);
   expect(item.gates).toEqual({ sunnyTurfOnly: true, minDistanceFromWaterFt: 25, applyAlone: true });
   expect(item.gateNotes.map((n) => `${n.severity}:${n.key}`)).toEqual(['required:minDistanceFromWaterFt', 'note:applyAlone', 'note:sunnyTurfOnly']);
   expect(body.warnings.find((w) => w.code === 'lawn_v13_product_gate')).toMatchObject({ gate: 'minDistanceFromWaterFt', message: 'Tetrino Insecticide: Keep 25 ft from ponds, lakes and canals; skip that strip.' });
   expect(body.blocks).toEqual([]);
-  expect(body.mixingOrder).toHaveLength(1);
+  expect(body.mixingOrder.map((s) => s.productName)).toContain(TETRINO);
 });
 
 test('May Tetrino with Arena selected beside it: the plan engine\'s apply-alone rule, a block and no combined mixing order', async () => {
   const body = await lawnMix({ month: '5', ...TETRINO_EVIDENCE, selectedConditionalProductNames: `${TETRINO}, Arena 50 WDG` });
-  expect(body.selectedItems.map((i) => i.product?.name).filter(Boolean).sort()).toEqual(['Arena 50 WDG', TETRINO]);
+  expect(body.selectedItems.map((i) => i.product?.name).filter(Boolean).sort()).toEqual(['Arena 50 WDG', F44, TETRINO]);
   expect(body.blocks).toHaveLength(1);
   expect(body.blocks[0]).toMatchObject({ code: 'lawn_v13_apply_alone', productName: TETRINO });
   expect(body.mixingOrder).toEqual([]);
@@ -394,11 +394,11 @@ test('a blocked sheet withholds every quantity of the selected products, spot or
   expect(body.mixingOrder).toEqual([]);
 });
 
-test('whole-lawn rows keep their amounts beside the spot rows (a window with no apply-alone product): January Nutra-TECH and Stonewall 4FL', async () => {
-  const body = await lawnMix({ month: '1', selectedConditionalProductNames: 'Celsius WG' });
+test('whole-lawn rows keep their amounts beside the spot rows (a window with no apply-alone product): March Nutra-TECH and Dimension 2EW', async () => {
+  const body = await lawnMix({ month: '3', selectedConditionalProductNames: 'Celsius WG' });
   expect(body.blocks).toEqual([]);
   expect(itemFor(body, NUTRA).jobMix.amount).toBe(60);
-  expect(itemFor(body, STONEWALL).jobMix.amount).toBe(5);
+  expect(itemFor(body, DIM_2EW).jobMix.amount).toBe(5);
   expect(itemFor(body, 'Celsius WG').jobMix).toBeNull();
 });
 
@@ -477,14 +477,14 @@ describe('a 9x rounds visit takes the step of its round on the tank sheet', () =
   const secondary = (body) => String(body.visit.secondary || '');
   const lastWindowCall = () => operatingLayer.getProtocolWindowContext.mock.calls.map((call) => call[1]).filter((options) => options.roundStep).pop();
 
-  test('round 3 (Mar 20, client month 3): February\'s 24-0-11 at 4.17 lb per 1,000 (1.0 lb N); March\'s weed mix', async () => {
+  test('round 3 (Mar 20, client month 3): February\'s 24-0-11 at 3.125 lb per 1,000 (0.75 lb N); March\'s weed mix', async () => {
     visitRows = [visit('2027-03-20')];
     const body = await lawnMix({ month: '3', track: 'st_augustine', scheduledServiceId: VISIT });
     expect(body.month).toBe('Feb');
     expect(body.selectedItems.map((item) => item.product.name)).toEqual([F24]);
-    expect(itemFor(body, F24).jobMix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 1, amountUnit: 'lb' });
-    expect(itemFor(body, F24).jobMix.ratePer1000).toBeCloseTo(4.1667, 3);
-    expect(body.visit.objective.startsWith('N rate: 1.0 lb N.')).toBe(true);
+    expect(itemFor(body, F24).jobMix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.75, amountUnit: 'lb' });
+    expect(itemFor(body, F24).jobMix.ratePer1000).toBeCloseTo(3.125, 3);
+    expect(body.visit.objective.startsWith('N rate: 0.75 lb N.')).toBe(true);
     expect(lastWindowCall().roundStep).toMatchObject({ month: 2, spotMonth: 3 });
     expect(secondary(body)).toContain('Certainty Turf Herbicide');
     expect(secondary(body)).toContain('Blindside Herbicide');
@@ -511,13 +511,13 @@ describe('a 9x rounds visit takes the step of its round on the tank sheet', () =
     expect(secondary(body)).toContain('Certainty Turf Herbicide');
   });
 
-  test('a 12x and a legacy 9x visit keep the calendar month: February 24-0-11 at 3.125 lb (0.75 lb N), no roundStep', async () => {
+  test('a 12x and a legacy 9x visit keep the calendar month: February 24-0-11 at 2.083 lb (0.5 lb N), no roundStep', async () => {
     for (const pattern of ['monthly', 'every_6_weeks', 'custom', null]) {
       operatingLayer.getProtocolWindowContext.mockClear();
       visitRows = [visit('2027-02-10', { recurring_pattern: pattern, recurring_interval_days: pattern === 'custom' ? 42 : null })];
       const body = await lawnMix({ month: '2', track: 'st_augustine', scheduledServiceId: VISIT });
       expect(body.month).toBe('Feb');
-      expect(itemFor(body, F24).jobMix.ratePer1000).toBeCloseTo(3.125, 3);
+      expect(itemFor(body, F24).jobMix.ratePer1000).toBeCloseTo(2.0833, 3);
       expect(operatingLayer.getProtocolWindowContext.mock.calls.every((call) => !call[1].roundStep)).toBe(true);
     }
   });
@@ -535,7 +535,7 @@ describe('a 9x rounds visit takes the step of its round on the tank sheet', () =
     visitRows = [visit('2027-03-25', { service_address_city: 'North Port' })];
     const before = await lawnMix({ month: '3', track: 'st_augustine', scheduledServiceId: VISIT });
     expect(itemFor(before, F24)).toMatchObject({ selected: true });
-    expect(itemFor(before, F24).jobMix.ratePer1000).toBeCloseTo(4.1667, 3);
+    expect(itemFor(before, F24).jobMix.ratePer1000).toBeCloseTo(3.125, 3);
     expect(codes(before)).not.toContain('lawn_rounds_north_port_nitrogen');
   });
 
@@ -570,15 +570,21 @@ describe('the spring pre-emergent catch-up on the tank sheet', () => {
 
   let earlierVisit = null;
   let ledger = [];
+  let savedDim2;
   let added;
   beforeEach(() => {
     earlierVisit = null;
     ledger = [];
+    const idx = CATALOG.findIndex((p) => p.id === 'dim2');
+    savedDim2 = CATALOG[idx];
     added = { id: 'd2ew', name: DIM_2EW, aliases: [], active_ingredient: 'dithiopyr', default_rate_per_1000: 0.5, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' };
-    CATALOG.push(added);
+    CATALOG[idx] = added;
     operatingLayer.summarizeProtocolContext.mockReturnValue({
       ...V13_SUMMARY,
-      products: [...V13_SUMMARY.products, { productId: 'd2ew', role: 'pre_emergent', applicationMode: 'broadcast', ratePer1000: 0.5, rateUnit: 'fl oz', carrierGalPer1000: 1, defaultInPlan: true, gates: { annualCounter: 'prodiamine_oz_per_1000' } }],
+      products: [
+        ...V13_SUMMARY.products.filter((r) => r.productId !== 'dim2'),
+        { productId: 'd2ew', role: 'pre_emergent', applicationMode: 'broadcast', ratePer1000: 0.5, rateUnit: 'fl oz', carrierGalPer1000: 1, defaultInPlan: true, gates: { annualCounter: 'prodiamine_oz_per_1000' } },
+      ],
     });
     const baseImplementation = db.getMockImplementation();
     db.mockImplementation((table) => {
@@ -598,18 +604,18 @@ describe('the spring pre-emergent catch-up on the tank sheet', () => {
       return baseImplementation(table);
     });
   });
-  afterEach(() => { CATALOG.splice(CATALOG.indexOf(added), 1); });
+  afterEach(() => { CATALOG[CATALOG.indexOf(added)] = savedDim2; });
 
   const sheet = (date = '2027-03-20', extra = {}) => { visitRows = [visit(date, extra)]; return lawnMix({ month: '3', track: 'st_augustine', scheduledServiceId: VISIT }); };
 
-  test('first visit, no pre-emergent this year: the bag and Dimension 2EW at 0.5 fl oz, hose, 1 gal, labelled; round 3 stays 1.0 lb N', async () => {
+  test('first visit, no pre-emergent this year: the bag and Dimension 2EW at 0.5 fl oz, hose, 1 gal, labelled; round 3 stays 0.75 lb N', async () => {
     const body = await sheet();
     expect(body.selectedItems.map((item) => item.product.name)).toEqual([F24, DIM_2EW]);
     const line = itemFor(body, DIM_2EW);
     expect(line).toMatchObject({ selected: true, roundsCatchUp: true, roundsCatchUpLabel: LABEL });
     expect(line.jobMix).toMatchObject({ ratePer1000: 0.5, rateUnit: 'fl oz', amount: 5, carrierGallons: 10 });
     expect(line.gateNotes.find((note) => note.key === 'roundsCatchUp').text).toMatch(new RegExp(`^${LABEL}\\.`));
-    expect(itemFor(body, F24).jobMix).toMatchObject({ targetNPer1000: 1 });
+    expect(itemFor(body, F24).jobMix).toMatchObject({ targetNPer1000: 0.75 });
     expect(lastWindowCall().roundStep).toMatchObject({ month: 2, spotMonth: 3, catchUp: true });
     expect(body.blocks).toEqual([]);
     expect(codes(body)).not.toContain('lawn_rounds_catchup_unavailable');
@@ -793,7 +799,7 @@ describe('the tank sheet fill amounts on the v13 program', () => {
   });
 
   test('a granular bag is a spreader line: its rate, no tank amount', async () => {
-    const body = await lawnMix({ month: '2' });
+    const body = await lawnMix({ month: '4', visitsPerYear: '12' });
     const bag = itemFor(body, F24).tankAmounts;
     expect(bag).toMatchObject({ application: 'spreader', rateUnit: 'lb', per100Gal: null, fullTank: null, backpack4Gal: null });
     expect(bag.ratePer1000).toBeCloseTo(3.125, 3);

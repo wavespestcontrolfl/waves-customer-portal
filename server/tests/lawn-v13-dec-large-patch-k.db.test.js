@@ -60,9 +60,9 @@ describe('December 0-0-24: the catalog spec (no database)', () => {
     expect(PRODUCT_CLASS_ENTRIES.find(([name]) => name === BO)[1]).toBe(FAMILY.POTASSIUM);
   });
 
-  test('the recipe file is untouched by this change: the December line is the 10-0-22 and the gate-off visit text is the old one', () => {
-    expect(decVisit().primary).toBe(`${TEN} — 4.5 lb per 1,000 sq ft (0.45 lb N, 0.99 lb K2O), spreader`);
-    expect(engine.parseVisitNutrientTargets(decVisit().notes)).toEqual({ targetNPer1000: 0.45, targetKPer1000: 0.99 });
+  test('the current recipe moves December to 0 lb N Nutra-TECH (no nitrogen bag to swap)', () => {
+    expect(decVisit().primary).toBe('LESCO Nutra-TECH T&O Micronutrient Package — 6 fl oz per 1,000 sq ft, hose');
+    expect(engine.parseVisitNutrientTargets(decVisit().notes)).toEqual({ targetNPer1000: 0, targetKPer1000: null });
   });
 });
 

@@ -60,6 +60,7 @@ import WebsiteEstimateFlow, { WebsiteEstimateFrame } from '../components/estimat
 import WhatYouPayBox, { whatYouPayForSelection } from '../components/estimate/WhatYouPayBox';
 import PaymentPreferenceButtons, { CARD_SURCHARGE_DISCLOSURE, confirmStepFirstVisitAmount, firstVisitTotalPreview, setupFeeBilledWithFirstVisit, standardInvoiceShape } from '../components/estimate/PaymentPreferenceButtons';
 import InlineAutoPayCapture from '../components/estimate/InlineAutoPayCapture';
+import { EXPRESS_WALLET_OPTIONS, runDepositExpressConfirm } from '../lib/expressCheckout';
 import { FUNNEL_EVENTS, track } from '../lib/analytics/events';
 import {
   ACH_CONSENT_TEXT, AFTER_VISIT_CARD_CONSENT_TEXT, AFTER_VISIT_CONSENT_VERSION, AFTER_VISIT_PREPAY_ACH_CONSENT_TEXT, AFTER_VISIT_PREPAY_CARD_CONSENT_TEXT, CARD_CONSENT_TEXT, CONSENT_VERSION, CONSENT_VERSION_STALE_CODE, CONSENT_VERSION_STALE_MESSAGE, PREPAY_ACH_CONSENT_TEXT, PREPAY_CARD_CONSENT_TEXT, clearLatchedConsentVersion, consentAttestation, latchConsentVersion, latchedConsentVersionIsCurrent,
@@ -3034,58 +3035,33 @@ function DepositModal({ intent, token, onSuccess, onCancel, creditTarget = 'your
         buttonTheme: { applePay: 'black', googlePay: 'black' },
         buttonType: { applePay: 'buy', googlePay: 'buy' },
         buttonHeight: 48,
-        paymentMethodOrder: ['applePay', 'googlePay', 'link'],
-        paymentMethods: { googlePay: 'auto' },
+        ...EXPRESS_WALLET_OPTIONS,
       });
       express.on('ready', (ev) => {
         if (!cancelled && ev?.availablePaymentMethods) setExpressAvailable(true);
       });
-      express.on('confirm', async () => {
+      let expressConfirming = false;
+      express.on('confirm', async (event) => {
+        if (cancelled || expressConfirming) {
+          event?.paymentFailed?.({ reason: 'fail' });
+          return;
+        }
+        expressConfirming = true;
         setError(null);
         setSubmitting(true);
-        try {
-          // Wallet PREFLIGHT (Codex #2705 r4) — obey the verdict: it
-          // re-checks the live deposit gates AND verifies the PI is at
-          // face value (a failed manual-card finalize can leave it at the
-          // surcharged total; wallets pay face). ok !== true means DO NOT
-          // confirm.
-          const pre = await fetch(`${API_BASE}/public/estimates/${token}/deposit-reset`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paymentIntentId: intent.paymentIntentId }),
-          });
-          const preData = await pre.json().catch(() => ({}));
-          if (pre.status === 409 && preData.exemptReason) {
-            // Gate flipped off / already accepted mid-modal — nothing owed.
-            onSuccessRef.current(null);
-            return;
-          }
-          if (!pre.ok || preData.ok !== true) {
-            setError(preData.error || 'A card verification is still pending on this deposit — finish it, or wait a moment and try again.');
-            setSubmitting(false);
-            return;
-          }
-          const result = await stripe.confirmPayment({
-            elements,
-            confirmParams: { return_url: window.location.href },
-            redirect: 'if_required',
-          });
-          if (result.error) {
-            setError(result.error.message || 'Payment did not go through. Try another card.');
-            setSubmitting(false);
-            return;
-          }
-          const pi = result.paymentIntent;
-          if (pi && pi.status === 'succeeded') {
-            onSuccessRef.current(pi.id);
-            return;
-          }
-          setError(pi && pi.status === 'processing' ? PROCESSING_MSG : 'Payment is still pending. Try again in a moment.');
-          setSubmitting(false);
-        } catch {
-          setError('Payment did not go through. Try again.');
-          setSubmitting(false);
-        }
+        await runDepositExpressConfirm({
+          event,
+          apiBase: API_BASE,
+          token,
+          paymentIntentId: intent.paymentIntentId,
+          stripe,
+          elements,
+          onSuccessRef,
+          setError,
+          setSubmitting,
+          resetLock: () => { expressConfirming = false; },
+          processingMsg: PROCESSING_MSG,
+        });
       });
       if (expressMountRef.current) express.mount(expressMountRef.current);
 
@@ -5153,6 +5129,24 @@ function AcceptanceModeCard({ acceptance }) {
         {acceptance.ctaLabel || 'Call Waves'}
       </a>
     </div>
+  );
+}
+
+function AcceptanceFallbackSection({ acceptance, token, firstVisitRequestOffered, existingAppointment, pendingFirstVisitRequest, readOnlyPreview, ctaPhase, onSent }) {
+  const showMultiHourRequest = acceptance.mode === 'multi_hour_office_schedule' && firstVisitRequestOffered && !existingAppointment;
+  return (
+    <>
+      <AcceptanceModeCard acceptance={acceptance} />
+      {showMultiHourRequest ? (
+        <FirstVisitRequest
+          token={token}
+          multiHour
+          pending={pendingFirstVisitRequest}
+          disabled={readOnlyPreview || ctaPhase === 'submitting'}
+          onSent={onSent}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -11186,7 +11180,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 bodyColor={websiteMode ? '#1b2c5b' : undefined}
                 borderColor={websiteMode ? '#e2e8f0' : undefined}
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
-                onStateChange={handleInlineCardState}
+                onStateChange={handleInlineCardState} onWalletBusyChange={(active) => { inlineConfirmBusyRef.current = active; setInlineConfirmBusy(active); }}
                 onReplace={handleReplacePaymentMethod}
                 prepay={paymentPreference === 'prepay_annual'}
                 prepayAfterVisit={prepayAfterVisit}
@@ -11361,16 +11355,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)}
                 />
                 {firstVisitRequestOffered && serviceMode !== 'one_time' && !selectedSlotId && !existingAppointment ? (
-                  <FirstVisitRequest
-                    token={token}
-                    pending={pendingFirstVisitRequest}
-                    disabled={readOnlyPreview || ctaPhase === 'submitting'}
-                    onSent={setSentFirstVisitRequest}
-                  />
+                  <FirstVisitRequest token={token} pending={pendingFirstVisitRequest} disabled={readOnlyPreview || ctaPhase === 'submitting'} onSent={setSentFirstVisitRequest} />
                 ) : null}
               </div>
             ) : (
-              <AcceptanceModeCard acceptance={acceptance} />
+              <AcceptanceFallbackSection acceptance={acceptance} token={token} firstVisitRequestOffered={firstVisitRequestOffered} existingAppointment={existingAppointment} pendingFirstVisitRequest={pendingFirstVisitRequest} readOnlyPreview={readOnlyPreview} ctaPhase={ctaPhase} onSent={setSentFirstVisitRequest} />
             )}
           </div>
   );

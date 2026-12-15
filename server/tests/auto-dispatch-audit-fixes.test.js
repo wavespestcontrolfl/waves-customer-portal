@@ -726,4 +726,343 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(quiet.subject).not.toMatch(/^FIX:/);
     expect(alerts).toHaveLength(0);
   });
+
+  test('exports top-level isApprovedSharedOverlap matching _private helper', () => {
+    expect(typeof nightlyAuditEmail.isApprovedSharedOverlap).toBe('function');
+    expect(nightlyAuditEmail.isApprovedSharedOverlap).toBe(nightlyAuditEmail._private.isApprovedSharedOverlap);
+  });
+
+  test('surfaces blocked rain moves by defect/capacity/benign groups with proper severity and dedupe', () => {
+    const refusedLead4 = {
+      scheduled_service_id: 'svc-r1',
+      first_name: 'Sample',
+      last_name: 'RainOne',
+      city: 'ZoneEast',
+      action: 'no_change',
+      reason_code: 'ROUTE_ORDER_CHANGED',
+      old_scheduled_date: '2026-12-15',
+      new_scheduled_date: '2026-12-16',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'refused', wet_date: '2026-12-15' } },
+    };
+    const refusedLead4Second = {
+      ...refusedLead4,
+      scheduled_service_id: 'svc-r2',
+      last_name: 'RainTwo',
+    };
+    const refusedLead3 = {
+      ...refusedLead4,
+      scheduled_service_id: 'svc-r3',
+      last_name: 'RainLastNight',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 3, apply_status: 'refused', wet_date: '2026-12-15' } },
+    };
+    const lastNightNoDryNullCode = {
+      scheduled_service_id: 'svc-nodry',
+      first_name: 'Sample',
+      last_name: 'NoDryDay',
+      city: 'ZoneNorth',
+      action: 'no_change',
+      reason_code: null,
+      old_scheduled_date: '2026-12-15',
+      new_scheduled_date: null,
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 3, reason: 'no_drier_date', current: { date: '2026-12-15' } } },
+    };
+    const shadowRow = {
+      ...refusedLead3,
+      scheduled_service_id: 'svc-shadow',
+      constraints_checked: { rain_term: { mode: 'shadow', lead_days: 3, apply_status: 'refused' } },
+    };
+    const benignRow = {
+      scheduled_service_id: 'svc-benign',
+      first_name: 'Sample',
+      last_name: 'Benign',
+      action: 'no_change',
+      reason_code: 'SUPERSEDED_DURING_RUN',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'superseded' } },
+    };
+    const prefChangedRow = {
+      scheduled_service_id: 'svc-pref-changed',
+      first_name: 'Sample',
+      last_name: 'PrefChanged',
+      action: 'no_change',
+      reason_code: 'SUPERSEDED_DURING_RUN',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'preferences_changed' } },
+    };
+
+    // 1. Deduplication + shadow exclusion + already-moved exclusion + NULL reason_code preservation
+    const movedRow = { scheduled_service_id: 'svc-moved', action: 'changed' };
+    const stalePass1ForMoved = {
+      scheduled_service_id: 'svc-moved',
+      action: 'no_change',
+      reason_code: null,
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 3, reason: 'no_drier_date' } },
+    };
+    const extracted = nightlyAuditEmail._private.extractRainBlocks(
+      [stalePass1ForMoved, lastNightNoDryNullCode, refusedLead4, shadowRow, benignRow, prefChangedRow],
+      [movedRow],
+      [],
+      [],
+    );
+    expect(extracted.map((r) => r.scheduled_service_id)).toEqual(['svc-nodry', 'svc-r1', 'svc-benign', 'svc-pref-changed']);
+
+    // 2. Single lead-4 defect refusal = MEDIUM (no FIX: escalation); benign + preferences_changed stay out of Bugs & Issues
+    const singleDefect = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-10',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 5, total_failed: 0 },
+      moves: [],
+      failures: [],
+      proofreaderHolds: [],
+      rainBlocks: [refusedLead4, lastNightNoDryNullCode, benignRow, prefChangedRow],
+      unexpectedSms: [],
+      overlaps: [],
+      splitVisits: [],
+    });
+    expect(singleDefect.issueCount).toBe(2);
+    expect(singleDefect.highCount).toBe(0);
+    expect(singleDefect.subject).not.toMatch(/^FIX:/);
+    expect(singleDefect.text).toContain('[MEDIUM] Rain move blocked for Sample RainOne');
+    expect(singleDefect.text).toContain('[MEDIUM] Wet outdoor stop stayed on 2026-12-15 (final automatic rain check)');
+    expect(singleDefect.text).toContain('Rain moves skipped (schedule changed / grouped / guard): 2.');
+
+    // 3. Two defect refusals in one run -> HIGH (FIX: subject)
+    const multiDefect = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-10',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 5, total_failed: 0 },
+      moves: [],
+      failures: [],
+      proofreaderHolds: [],
+      rainBlocks: [refusedLead4, refusedLead4Second],
+      unexpectedSms: [],
+      overlaps: [],
+      splitVisits: [],
+    });
+    expect(multiDefect.highCount).toBe(2);
+    expect(multiDefect.subject).toMatch(/^FIX:/);
+
+    // 4. Single defect refusal on lead_days === 3 (last night before 72h lock) -> HIGH
+    const lastNightDefect = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-12',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 5, total_failed: 0 },
+      moves: [],
+      failures: [],
+      proofreaderHolds: [],
+      rainBlocks: [refusedLead3],
+      unexpectedSms: [],
+      overlaps: [],
+      splitVisits: [],
+    });
+    expect(lastNightDefect.highCount).toBe(1);
+    expect(lastNightDefect.subject).toMatch(/^FIX:/);
+
+    // 5. Five cap_held rows stay MEDIUM and NEVER escalate to HIGH
+    const fiveCapHeld = Array.from({ length: 5 }, (_, i) => ({
+      scheduled_service_id: `svc-cap-${i}`,
+      first_name: 'Sample',
+      last_name: `Cap${i}`,
+      action: 'recommended',
+      reason_code: 'MAX_CHANGES_REACHED',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 3, apply_status: 'cap_held', wet_date: '2026-12-15' } },
+    }));
+    const capReport = nightlyAuditEmail._private.composeNightlyAuditEmail({
+      todayEt: '2026-12-12',
+      run: { status: 'completed', total_evaluated: 50, total_skipped: 5, total_failed: 0 },
+      moves: [],
+      failures: [],
+      proofreaderHolds: [],
+      rainBlocks: fiveCapHeld,
+      unexpectedSms: [],
+      overlaps: [],
+      splitVisits: [],
+    });
+    expect(capReport.issueCount).toBe(5);
+    expect(capReport.highCount).toBe(0);
+    expect(capReport.subject).not.toMatch(/^FIX:/);
+  });
+
+  test('loadNightAuditData queries live rain_term blocks for apply runs only and excludes dry_run rows', async () => {
+    const rawClauses = [];
+    const sampleAuditRows = [
+      {
+        auto_dispatch_run_id: 'run-1',
+        scheduled_service_id: 'svc-live-refused',
+        action: 'no_change',
+        reason_code: 'ROUTE_ORDER_CHANGED',
+        old_scheduled_date: '2026-12-15',
+        new_scheduled_date: '2026-12-16',
+        first_name: 'Sample',
+        last_name: 'LoaderOne',
+        city: 'ZoneEast',
+        constraints_checked: { rain_term: { mode: 'true', lead_days: 3, apply_status: 'refused', wet_date: '2026-12-15' } },
+      },
+      {
+        auto_dispatch_run_id: 'run-1',
+        scheduled_service_id: 'svc-live-null',
+        action: 'no_change',
+        reason_code: null,
+        old_scheduled_date: '2026-12-15',
+        new_scheduled_date: null,
+        first_name: 'Sample',
+        last_name: 'LoaderTwo',
+        city: 'ZoneNorth',
+        constraints_checked: { rain_term: { mode: 'true', lead_days: 3, reason: 'no_drier_date', current: { date: '2026-12-15' } } },
+      },
+      {
+        auto_dispatch_run_id: 'run-dry',
+        scheduled_service_id: 'svc-dry-only',
+        action: 'no_change',
+        reason_code: null,
+        old_scheduled_date: '2026-12-15',
+        new_scheduled_date: null,
+        first_name: 'Sample',
+        last_name: 'DryRunStop',
+        city: 'ZoneSouth',
+        constraints_checked: { rain_term: { mode: 'true', lead_days: 3, reason: 'no_drier_date', current: { date: '2026-12-15' } } },
+      },
+    ];
+    const makeConn = (runsList) => {
+      const makeTable = (name) => {
+        const chain = {
+          leftJoin: () => chain,
+          whereIn: () => chain,
+          whereNotNull: () => chain,
+          where(arg) {
+            if (typeof arg === 'function') arg.call(chain);
+            return chain;
+          },
+          orWhere(arg) {
+            if (typeof arg === 'function') arg.call(chain);
+            return chain;
+          },
+          orWhereIn: () => chain,
+          whereRaw(sql) {
+            rawClauses.push(sql);
+            return chain;
+          },
+          orderBy() {
+            if (name === 'auto_dispatch_runs') return Promise.resolve(runsList);
+            if (name === 'auto_dispatch_audit_logs as l') return Promise.resolve(sampleAuditRows);
+            return chain;
+          },
+          select() {
+            if (name === 'reschedule_log as rl') return Promise.resolve([]);
+            return chain;
+          },
+        };
+        return chain;
+      };
+      return Object.assign((tbl) => makeTable(tbl), {
+        raw: jest.fn(async () => ({ rows: [] })),
+      });
+    };
+
+    const data = await nightlyAuditEmail._private.loadNightAuditData(
+      makeConn([
+        { id: 'run-1', mode: 'apply', status: 'completed', started_at: '2026-12-12T09:10:00Z' },
+        { id: 'run-dry', mode: 'dry_run', status: 'completed', started_at: '2026-12-12T09:05:00Z' },
+      ]),
+      new Date('2026-12-12T09:25:00Z'),
+    );
+    expect(rawClauses.some((s) => s.includes("rain_term'->>'mode' = 'true'") && s.includes('apply_status'))).toBe(true);
+    expect(data.rainBlocks.map((r) => r.scheduled_service_id)).toEqual(['svc-live-refused', 'svc-live-null']);
+
+    rawClauses.length = 0;
+    const dryOnly = await nightlyAuditEmail._private.loadNightAuditData(
+      makeConn([{ id: 'run-dry', mode: 'dry_run', status: 'completed', started_at: '2026-12-12T09:05:00Z' }]),
+      new Date('2026-12-12T09:25:00Z'),
+    );
+    expect(rawClauses).toHaveLength(0);
+    expect(dryOnly.rainBlocks).toEqual([]);
+  });
+
+  test('handles Pass-1 search_budget, PROOFREADER_NOT_ASKED, per-run defect counts, and catch-up refusals cleanly', () => {
+    const pass1Budget = {
+      auto_dispatch_run_id: 'run-1',
+      scheduled_service_id: 'svc-p1-budget',
+      first_name: 'Sample',
+      last_name: 'BudgetPass1',
+      action: 'no_change',
+      reason_code: 'NO_SCORE_IMPROVEMENT',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, reason: 'search_budget' } },
+    };
+    const proofNotAsked = {
+      auto_dispatch_run_id: 'run-1',
+      scheduled_service_id: 'svc-not-asked',
+      first_name: 'Sample',
+      last_name: 'NotAsked',
+      action: 'no_change',
+      reason_code: 'PROOFREADER_NOT_ASKED',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'proofreader_blocked', wet_date: '2026-12-15' } },
+    };
+    const earlierRunFail = { auto_dispatch_run_id: 'run-1', scheduled_service_id: 'svc-catchup', action: 'failed' };
+    const laterCatchupRefusal = {
+      auto_dispatch_run_id: 'run-2',
+      scheduled_service_id: 'svc-catchup',
+      first_name: 'Sample',
+      last_name: 'CatchupRefused',
+      action: 'no_change',
+      reason_code: 'ROUTE_ORDER_CHANGED',
+      old_scheduled_date: '2026-12-15',
+      new_scheduled_date: '2026-12-16',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 4, apply_status: 'refused', wet_date: '2026-12-15' } },
+    };
+    const run1SingleRefusal = {
+      ...laterCatchupRefusal,
+      auto_dispatch_run_id: 'run-1',
+      scheduled_service_id: 'svc-run1-only',
+      last_name: 'RunOneRefused',
+    };
+
+    const extracted = nightlyAuditEmail._private.extractRainBlocks(
+      [pass1Budget, proofNotAsked, earlierRunFail, run1SingleRefusal, laterCatchupRefusal],
+      [],
+      [earlierRunFail],
+      [],
+      new Set(['run-1', 'run-2']),
+    );
+    expect(extracted.map((r) => r.scheduled_service_id)).toEqual([
+      'svc-p1-budget', 'svc-not-asked', 'svc-run1-only', 'svc-catchup',
+    ]);
+
+    // 1 lead-4 refusal in run-1 + 1 lead-4 refusal in run-2 do NOT combine across runs into a 2-defect HIGH alert.
+    const issues = nightlyAuditEmail._private.buildRainIssues(extracted);
+    expect(issues).toHaveLength(4);
+    expect(issues.every((i) => i.severity === 'medium')).toBe(true);
+    expect(issues.some((i) => i.text.includes('nightly rain search budget reached'))).toBe(true);
+    expect(issues.some((i) => i.text.includes('move check ran out of time or calls'))).toBe(true);
+
+    // Commit-time SLOT_TAKEN (apply_status: 'refused') classifies as capacity (medium), not defect (high).
+    const commitSlotTaken = {
+      auto_dispatch_run_id: 'run-1',
+      scheduled_service_id: 'svc-st',
+      first_name: 'Sample',
+      last_name: 'SlotTaken',
+      action: 'no_change',
+      reason_code: 'SLOT_TAKEN',
+      old_scheduled_date: '2026-12-15',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 3, apply_status: 'refused', wet_date: '2026-12-15' } },
+    };
+    expect(nightlyAuditEmail._private.classifyRainBlock(commitSlotTaken)).toBe('capacity');
+    expect(nightlyAuditEmail._private.buildRainIssues([commitSlotTaken])[0].severity).toBe('medium');
+
+    // Operator edit during proofreading (SUPERSEDED_DURING_RUN with apply_status: 'refused') is benign, not a defect.
+    const supersededRefusal = {
+      ...commitSlotTaken,
+      scheduled_service_id: 'svc-sup',
+      reason_code: 'SUPERSEDED_DURING_RUN',
+      constraints_checked: { rain_term: { mode: 'true', lead_days: 3, apply_status: 'refused', wet_date: '2026-12-15' } },
+    };
+    expect(nightlyAuditEmail._private.classifyRainBlock(supersededRefusal)).toBe('benign');
+    expect(nightlyAuditEmail._private.buildRainIssues([supersededRefusal])).toEqual([]);
+
+    // A later catch-up block after an earlier move is preserved (only a same-run or later move clears it).
+    const earlierMove = { auto_dispatch_run_id: 'run-1', scheduled_service_id: 'svc-reblocked', action: 'changed' };
+    const laterBlock = { ...laterCatchupRefusal, auto_dispatch_run_id: 'run-2', scheduled_service_id: 'svc-reblocked' };
+    expect(
+      nightlyAuditEmail._private.extractRainBlocks([earlierMove, laterBlock], [earlierMove], [], [], new Set(['run-1', 'run-2'])).map((r) => r.scheduled_service_id),
+    ).toEqual(['svc-reblocked']);
+  });
 });

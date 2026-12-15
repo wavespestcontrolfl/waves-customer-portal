@@ -137,9 +137,9 @@ test('gate on: the 9x April product (Dimension 18-0-10, named only in the April 
   expect(dimension.product?.name).toBe(dimension.needle);
 });
 
-// The December large patch potassium bag (GATE_LAWN_DEC_LARGE_PATCH_K) lives in the visit's swaps block, not in primary or secondary:
-// readiness must still list it while the block is served, and must not list it otherwise (so the gate off is the old list exactly).
-test('swap gate on: the December 0-0-24 is in readiness, referenced by December of every track; gate off: no row for it', async () => {
+// December no longer applies 10-0-22 or Black Out 0-0-24 (owner 2026-12-07: Dec is 0.0 lb N micronutrients):
+// readiness never lists Black Out 0-0-24 even when GATE_LAWN_DEC_LARGE_PATCH_K is on.
+test('swap gate on or off: retired December 0-0-24 is not in readiness', async () => {
   const BLACK_OUT = 'LESCO Black Out 0-0-24 AM Spar-TECH';
   CATALOG.push({ id: 'p-black-out', name: BLACK_OUT, category: 'fertilizer' });
   try {
@@ -148,14 +148,7 @@ test('swap gate on: the December 0-0-24 is in readiness, referenced by December 
     expect(before.facts.map((row) => row.needle)).not.toContain(BLACK_OUT);
     for (const name of SWAP_GATES) process.env[name] = 'true';
     const body = await getFacts();
-    const row = body.facts.find((fact) => fact.needle === BLACK_OUT);
-    expect(row).toBeDefined();
-    expect(row.referenceCount).toBe(Object.keys(v13).length);
-    expect(row.product?.name).toBe(BLACK_OUT);
-    // Everything else is the list it was.
-    expect(body.facts.filter((fact) => fact.needle !== BLACK_OUT).map((fact) => fact.needle).sort()).toEqual(before.facts.map((fact) => fact.needle).sort());
-    // One of the gates it needs off: back to the old list.
-    delete process.env.GATE_LAWN_TROUBLE_AREAS;
-    expect((await getFacts()).facts.map((fact) => fact.needle)).not.toContain(BLACK_OUT);
+    expect(body.facts.map((row) => row.needle)).not.toContain(BLACK_OUT);
+    expect(body.facts.map((fact) => fact.needle).sort()).toEqual(before.facts.map((fact) => fact.needle).sort());
   } finally { CATALOG.pop(); }
 });
