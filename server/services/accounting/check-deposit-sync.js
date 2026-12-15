@@ -67,7 +67,7 @@ async function processCheckDepositRow(conn, row, { ctx, plaidGlLookup, bankCaps,
   const depositDate = dateCellText(row.deposit_txn_date); const amountCents = Math.trunc(Number(row.amount_cents) || 0);
   if (helpers.isTestCustomerRow(row) || !depositDate || amountCents <= 0) return;
   const bankAcct = helpers.resolveBankTxnGlAccount(row, plaidGlLookup, SYSTEM_CODES.CHECKING_PRIMARY);
-  const bankGlId = bankAcct.accountId || ctx.caches?.accountByCode?.get(bankAcct.accountCode)?.id;
+  const bankGlId = bankAcct.accountId || ctx.caches?.accountsByCode?.get(bankAcct.accountCode)?.id;
   const cutover = bankGlId ? cutovers.get(String(bankGlId).toLowerCase()) : null;
   if (cutover && depositDate <= cutover) { ctx.stats.check_deposits.skipped += 1; ctx.stats.check_deposits.needs_review.push({ check_deposit_id: row.id, reason: 'before_bank_reconciliation_cutover', cutover }); return; }
   if (!checkDepositBankEvidenceValid(row, depositDate, amountCents, row.id) || !(await checkDepositUndepositedBacked(conn, row.id, amountCents, previewMap))) {
