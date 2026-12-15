@@ -86,6 +86,7 @@ import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import Customer360Sections, { CUSTOMER_360_SECTIONS, CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
+import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
@@ -12342,13 +12343,10 @@ export default function Customer360ProfileV2({
       />
     ),
     contracts: (
-      <ElectronicAuthorizationContractV2
-        customer={c}
-        consents={paymentMethodConsents}
-        cards={cards}
-        contracts={contracts}
-        onRefresh={reloadCustomer}
-      />
+      <>
+        <CustomerDocumentsSection customer={c} adminOnly={isAdmin} />
+        <ElectronicAuthorizationContractV2 customer={c} consents={paymentMethodConsents} cards={cards} contracts={contracts} onRefresh={reloadCustomer} />
+      </>
     ),
     activity: (
       <Customer360Activity
