@@ -603,6 +603,11 @@ async function maybeAutoSend(params = {}) {
     const ready = await autoSendReadiness(params, gratitudeLane);
     if (ready.reason) return { sent: false, reason: ready.reason };
 
+    // Open card dispute AI kill-switch: never claim or auto-send AI SMS while any
+    // disputed payment, collection dispute hold, or prepay dispute suspension is open.
+    const disputeState = await require('./open-dispute-guard').hasOpenCustomerDispute(ready.customerId);
+    if (disputeState.open) return { sent: false, reason: 'open_dispute_hold' };
+
     // (5)+(6) Claim under the lock + guard-gauntlet. The ordinary lane parks
     // sibling cards; gratitude refuses them and leaves them untouched.
     // promptVersion threads the caller's own copy of the row's stamped
@@ -931,6 +936,9 @@ function autoSendMessage({ claim, gratitudeLane, reply, customerId, checkHandoff
         // unanswered-text lane, the final STATE read before the provider (only the single billing fingerprint query follows it):
         // the customer texted again, someone called, a visit moved, the phone changed hands
         claim.unanswered ? checkHandoff : undefined,
+        // Open card dispute kill-switch recheck at provider boundary so disputes opened
+        // between claim and Twilio handoff still block autonomous SMS.
+        require('./open-dispute-guard').openDisputeProviderPreSendCheck({ customerId }),
         // Codex round-60 P1: the lane predicate above reads the DB too (the booked re-service reference), so the billing fingerprint is
         // read ONCE MORE after it - the last read before the provider request is a billing one (a single query on the handoff connection)
         // Codex round-63 P1: the saved Zelle facts ride this final repeat too (recipient + eligibility re-read after the lane await)

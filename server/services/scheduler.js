@@ -3674,9 +3674,8 @@ function initScheduledJobs() {
         await recordJobEnd('followup-sla-watcher', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`Follow-up pager tick skipped: ${result.reason || 'no_connection'}`);
       }
-    } catch (err) {
-      logger.error(`[followup-sla] tick failed: ${err.message}`);
-    }
+    } catch (err) { logger.error(`[followup-sla] tick failed: ${err.message}`); }
+    await require('./sms-stall-tracker').runSmsStallTrackerTick();
   }, { timezone: 'America/New_York' });
 
   // 15-min Speed-to-Lead bell + unsent-draft settle + Mon-Sat 8:35 AM untouched-leads bell ($0, no comms).
