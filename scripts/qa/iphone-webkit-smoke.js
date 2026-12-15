@@ -208,9 +208,16 @@ async function runEstimateFunnel(browser, baseUrl) {
     await page.screenshot({ path: path.join(artifactDir, 'estimate-cta.png') });
     await primaryCta.tap();
     await pickTimeBanner.waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForFunction(() => {
+      const banner = document.querySelector('[role="status"]');
+      if (!banner) return false;
+      const r = banner.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= window.innerHeight + 1;
+    }, null, { timeout: 5000 });
     const slotChoice = page.getByRole('button', { name: /9:00 AM/i }).first();
     const slotCheck = await assertCtaTappableAndClear(page, slotChoice, 'estimate-slot-choice');
     await slotChoice.tap();
+    await pickTimeBanner.waitFor({ state: 'hidden', timeout: 10000 });
     const postTapOverflow = await assertNoHorizontalOverflow(page, 'estimate-after-cta-tap');
     await page.screenshot({ path: path.join(artifactDir, 'estimate-slots.png') });
     steps.push({ step: 'initial', overflow, cta: ctaCheck });
