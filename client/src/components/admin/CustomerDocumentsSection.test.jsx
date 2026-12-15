@@ -66,10 +66,14 @@ describe("CustomerDocumentsSection", () => {
     expect(mockAdminFetch).not.toHaveBeenCalled();
   });
 
-  test("loads documents, hides Email button when dark gate is off, and opens signed URL on View", async () => {
+  test("loads documents, hides Email button when dark gate is off, and opens tab synchronously before awaiting signed URL", async () => {
+    const fakeTab = { opener: window, location: { assign: vi.fn() }, close: vi.fn() };
+    openSpy.mockReturnValue(fakeTab);
+    let resolveDownload;
     mockAdminFetch
       .mockResolvedValueOnce(okJson({ documents: [SAMPLE_DOC], emailEnabled: false }))
-      .mockResolvedValueOnce(okJson({ url: "https://s3.example/signed-bond.pdf", expiresInSeconds: 300 }));
+      .mockImplementationOnce(() => new Promise((r) => { resolveDownload = r; }))
+      .mockResolvedValueOnce(okJson({ error: "Link expired" }, 500));
 
     render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly />);
 
@@ -79,12 +83,18 @@ describe("CustomerDocumentsSection", () => {
     expect(screen.getByRole("button", { name: /Remove/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /View/i }));
+    // Blank tab opens synchronously during click before fetch settles, with opener detached.
+    expect(openSpy).toHaveBeenCalledWith("", "_blank");
+    expect(fakeTab.opener).toBeNull();
+    resolveDownload(okJson({ url: "https://s3.example/signed-bond.pdf", expiresInSeconds: 300 }));
     await waitFor(() => {
-      expect(mockAdminFetch).toHaveBeenCalledWith(
-        `/admin/customers/${CUSTOMER_A.id}/documents/${SAMPLE_DOC.id}/download-url`,
-      );
-      expect(openSpy).toHaveBeenCalledWith("https://s3.example/signed-bond.pdf", "_blank", "noopener,noreferrer");
+      expect(fakeTab.location.assign).toHaveBeenCalledWith("https://s3.example/signed-bond.pdf");
     });
+
+    // Failed download URL fetch closes the pre-opened blank tab cleanly.
+    fireEvent.click(screen.getByRole("button", { name: /View/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Link expired");
+    expect(fakeTab.close).toHaveBeenCalledTimes(1);
   });
 
   test("uploads silently via FormData, excludes WDO category, and blocks >7 MB files client-side", async () => {
@@ -165,15 +175,22 @@ describe("CustomerDocumentsSection", () => {
     expect(screen.queryByRole("button", { name: /Remove/i })).not.toBeInTheDocument();
   });
 
-  test("removes un-emailed document behind explicit modal confirmation", async () => {
+  test("removes un-emailed document behind explicit modal confirmation and displays deletion errors inside modal", async () => {
     mockAdminFetch
       .mockResolvedValueOnce(okJson({ documents: [SAMPLE_DOC], emailEnabled: false }))
+      .mockResolvedValueOnce(okJson({ error: "Documents that have been emailed cannot be deleted." }, 409))
       .mockResolvedValueOnce(okJson({ ok: true, deletedId: SAMPLE_DOC.id }))
       .mockResolvedValueOnce(okJson({ documents: [], emailEnabled: false }));
 
     render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly />);
     fireEvent.click(await screen.findByRole("button", { name: /Remove/i }));
-    expect(screen.getByText(/Remove document\?/i)).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(/Remove document\?/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Remove document/i }));
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent("Documents that have been emailed cannot be deleted.");
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /Remove document/i }));
     await waitFor(() => {

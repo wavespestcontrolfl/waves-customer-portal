@@ -187,11 +187,12 @@ function EmailDocumentConfirmDialog({ doc, customer, onClose, onSent }) {
   );
 }
 
-function DeleteDocumentConfirmDialog({ doc, busy, onClose, onConfirm }) {
+function DeleteDocumentConfirmDialog({ doc, busy, error, onClose, onConfirm }) {
   return (
     <Dialog open={Boolean(doc)} onClose={busy ? () => {} : onClose} size="sm" layer={1100}>
       <DialogHeader onClose={busy ? undefined : onClose}><DialogTitle>Remove document?</DialogTitle></DialogHeader>
       <DialogBody className="space-y-2 text-14 text-ink-secondary">
+        <AlertBanner message={error} />
         <p className="break-words">Remove <span className="font-medium text-ink-primary">{doc?.title}</span> from this customer&apos;s portal?</p>
         <p>This deletes the uploaded file permanently. Already-emailed documents cannot be removed.</p>
       </DialogBody>
@@ -314,40 +315,47 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
   const [uploadOpen, setUploadOpen] = useState(false);
   const [emailTarget, setEmailTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
   const [busyId, setBusyId] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
-    setUploadOpen(false); setEmailTarget(null); setDeleteTarget(null);
+    setUploadOpen(false); setEmailTarget(null); setDeleteTarget(null); setDeleteError("");
     setBusyId(""); setNotice(""); setError("");
   }, [customerId]);
   if (!adminOnly || !customerId) return null;
   const handleView = async (doc) => {
     if (busyId) return;
     const activeId = customerId;
+    const tab = window.open("", "_blank");
+    if (tab) tab.opener = null;
     setBusyId(doc.id); setError("");
     try {
       const res = await adminFetch(`/admin/customers/${activeId}/documents/${doc.id}/download-url`);
       const data = await readJsonOrThrow(res, "Could not open document.");
-      if (customerIdRef.current !== activeId) return;
+      if (customerIdRef.current !== activeId) { tab?.close(); return; }
       if (!data.url) throw new Error("Download link was not returned.");
-      window.open(data.url, "_blank", "noopener,noreferrer");
-    } catch (err) { if (customerIdRef.current === activeId) setError(err.message || "Could not open document."); }
-    finally { if (customerIdRef.current === activeId) setBusyId(""); }
+      if (tab) tab.location.assign(data.url); else window.open(data.url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      tab?.close();
+      if (customerIdRef.current === activeId) setError(err.message || "Could not open document.");
+    } finally { if (customerIdRef.current === activeId) setBusyId(""); }
   };
   const handleDeleteConfirm = async (doc) => {
     if (!doc?.id || busyId) return;
     const activeId = customerId;
-    setBusyId(doc.id); setError(""); setNotice("");
+    setBusyId(doc.id); setDeleteError(""); setNotice("");
     try {
       const res = await adminFetch(`/admin/customers/${activeId}/documents/${doc.id}`, { method: "DELETE" });
       await readJsonOrThrow(res, "Could not remove document.");
       if (customerIdRef.current !== activeId) return;
-      setDeleteTarget(null); setNotice(`Removed "${doc.title}".`);
+      setDeleteTarget(null); setDeleteError(""); setNotice(`Removed "${doc.title}".`);
       await loadDocuments(activeId);
-    } catch (err) { if (customerIdRef.current === activeId) setError(err.message || "Could not remove document."); }
+    } catch (err) { if (customerIdRef.current === activeId) setDeleteError(err.message || "Could not remove document."); }
     finally { if (customerIdRef.current === activeId) setBusyId(""); }
   };
+  const openDeleteDialog = (doc) => { setDeleteError(""); setDeleteTarget(doc); };
+  const closeDeleteDialog = () => { setDeleteError(""); setDeleteTarget(null); };
   const finishMutation = async (targetId, msg) => {
     if (customerIdRef.current !== targetId) return;
     setError(""); setNotice(msg); await loadDocuments(targetId);
@@ -369,11 +377,11 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
         documents={documents} loading={loading} loadError={loadError}
         customerEmail={String(customer.email || "").trim()} emailEnabled={emailEnabled}
         busyId={busyId} onRetry={() => loadDocuments(customerId)}
-        onView={handleView} onEmailClick={setEmailTarget} onDeleteClick={setDeleteTarget}
+        onView={handleView} onEmailClick={setEmailTarget} onDeleteClick={openDeleteDialog}
       />
       <UploadDocumentDialog open={uploadOpen} onClose={() => setUploadOpen(false)} customerId={customerId} onUploaded={(id, d) => finishMutation(id, d?.title ? `Uploaded "${d.title}" silently.` : "Document uploaded silently.")} />
       <EmailDocumentConfirmDialog doc={emailTarget} customer={customer} onClose={() => setEmailTarget(null)} onSent={(id, d, to) => finishMutation(id, `Emailed "${d?.title || "document"}" to ${to}.`)} />
-      <DeleteDocumentConfirmDialog doc={deleteTarget} busy={Boolean(deleteTarget && busyId === deleteTarget.id)} onClose={() => setDeleteTarget(null)} onConfirm={handleDeleteConfirm} />
+      <DeleteDocumentConfirmDialog doc={deleteTarget} busy={Boolean(deleteTarget && busyId === deleteTarget.id)} error={deleteError} onClose={closeDeleteDialog} onConfirm={handleDeleteConfirm} />
     </section>
   );
 }
