@@ -18,6 +18,7 @@ const logger = require('../logger');
 const { fetchHourlyObs, stationsNear, STATIONS } = require('./work-hour-rain');
 const { isInServiceAreaCoarseBox } = require('../service-area');
 const { etDateString, addETDays, etParts, parseETDateTime, validCalendarDate } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 
 const SETTINGS_KEY = 'weather.asos_observed_recent';
 const OBSERVED_LAWN_RAIN_INCHES = 0.10;
@@ -201,7 +202,7 @@ async function loadRecentObservedRain(db, { now = new Date(), bypassCache = fals
 }
 
 function slotStartEpochMs(slot) {
-  const date = String(slot?.date || '').slice(0, 10);
+  const date = dateOnlyString(slot?.date);
   const start = String(slot?.start_time || slot?.windowStart || '').slice(0, 5);
   if (!validCalendarDate(date) || !/^\d{2}:\d{2}$/.test(start)) return null;
   const dt = parseETDateTime(`${date}T${start}`);
