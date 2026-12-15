@@ -931,7 +931,7 @@ async function collectWeeklyGovDigestSummary(now = new Date(), { limit = 8, forc
   if (!force && !isMondayEastern(now)) return { total: 0, items: [] };
   const sevenDaysAgo = addETDaysAtWallClock(now, -7);
   const items = await db('emails')
-    .where('auto_action', 'regulatory_digest_only')
+    .where({ classification: 'regulatory', auto_action: 'regulatory_digest_only' })
     .whereRaw(
       "COALESCE(NULLIF(extracted_data->>'regulatory_digest_routed_at', '')::timestamptz, received_at) >= ?",
       [sevenDaysAgo],

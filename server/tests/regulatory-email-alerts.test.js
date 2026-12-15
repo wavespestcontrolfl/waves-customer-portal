@@ -167,7 +167,7 @@ describe('Regulatory agency allowlist vs weekly gov broadcast digest', () => {
     const dhsBulletin = {
       id: 'em-dhs-tps',
       from_address: 'E-Verify.USCIS@messages.dhs.gov',
-      subject: 'Secretary of Homeland Security Announces Termination of Temporary Protected Status for Country X',
+      subject: 'Secretary of Homeland Security Announces Termination of Temporary Protected Status for Country X, EADs Expire Feb. 12, 2027',
       body_text: 'After reviewing country conditions, DHS announced TPS updates for EAD holders.',
       received_at: '2026-12-14T20:52:00Z',
       list_unsubscribe: '<https://messages.dhs.gov/unsub>',
@@ -233,6 +233,13 @@ describe('Regulatory agency allowlist vs weekly gov broadcast digest', () => {
         from_address: 'alerts@public.govdelivery.com',
         subject: 'Registration due December 15',
         body_text: 'Complete your state registration.',
+        list_unsubscribe: '<https://public.govdelivery.com/unsub>',
+      },
+      {
+        id: 'em-govdel-expires',
+        from_address: 'alerts@public.govdelivery.com',
+        subject: 'Your registration expires tomorrow',
+        body_text: 'Respond by Friday to keep your registration active.',
         list_unsubscribe: '<https://public.govdelivery.com/unsub>',
       },
       {
