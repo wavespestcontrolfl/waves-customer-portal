@@ -187,54 +187,22 @@ describe('GATE_CAGE_TWO_SIZES supersedes the Medium start', () => {
   });
 });
 
-describe('customerCageHold (automatic customer prices keep today\'s manual-quote hold)', () => {
+describe('customerCageHold (owner 2026-12-15: confirmed measured cages no longer force manual-quote hold)', () => {
   const legacy = (size) => ({ poolCageSize: 'MEDIUM', poolCageLegacySize: size });
 
-  test('on: held for a four-size answer of Large or Oversized, in any letter case', () => {
-    process.env[TWO_SIZES] = 'true';
-    for (const size of ['LARGE', 'OVERSIZED', 'large', 'Oversized']) {
-      expect(customerCageHold(legacy(size))).toBe(true);
+  test('returns false for confirmed two-size lookups in both gate states', () => {
+    for (const gate of [undefined, 'false', 'true']) {
+      if (gate === undefined) delete process.env[TWO_SIZES]; else process.env[TWO_SIZES] = gate;
+      for (const profile of [
+        legacy('LARGE'), legacy('OVERSIZED'), legacy('MEDIUM'), legacy('SMALL'),
+        { poolCageSqft: 750, poolCageSize: 'MEDIUM' },
+        { poolCageSqft: 1200, poolCageSize: 'LARGE', poolCageLegacySize: 'OVERSIZED' },
+        { poolCageSize: 'LARGE' },
+        {}, null, undefined,
+      ]) {
+        expect(customerCageHold(profile)).toBe(false);
+      }
     }
-  });
-
-  test('on: not held for Medium or Small, an absent field, or no profile', () => {
-    process.env[TWO_SIZES] = 'true';
-    for (const profile of [legacy('MEDIUM'), legacy('SMALL'), legacy('NONE'), { poolCageSize: 'MEDIUM' }, {}, null, undefined]) {
-      expect(customerCageHold(profile)).toBe(false);
-    }
-  });
-
-  test('off, unset or a stray value: never held, whatever the profile says', () => {
-    for (const value of [undefined, 'false', '1']) {
-      if (value === undefined) delete process.env[TWO_SIZES]; else process.env[TWO_SIZES] = value;
-      expect(customerCageHold(legacy('LARGE'))).toBe(false);
-      expect(customerCageHold(legacy('OVERSIZED'))).toBe(false);
-    }
-  });
-
-  test('on: the county area comes first, then the four-size answer, then a four-size profile\'s own size', () => {
-    process.env[TWO_SIZES] = 'true';
-    // 750 sq ft is Large in four sizes, whatever the size words say.
-    expect(customerCageHold({ poolCageSqft: 750, poolCageSize: 'MEDIUM' })).toBe(true);
-    expect(customerCageHold({ poolCageSqft: 750, poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM' })).toBe(true);
-    expect(customerCageHold({ poolCageSqft: 500, poolCageSize: 'MEDIUM', poolCageLegacySize: 'LARGE' })).toBe(false);
-    // A profile with no legacy key is a four-size profile: its Large is held; a two-size profile's Large is not a four-size word.
-    expect(customerCageHold({ poolCageSize: 'LARGE' })).toBe(true);
-    expect(customerCageHold({ poolCageSize: 'LARGE', poolCageLegacySize: 'MEDIUM' })).toBe(false);
-  });
-
-  test('two sizes alone holds', () => {
-    process.env[TWO_SIZES] = 'true';
-    expect(customerCageHold(legacy('LARGE'))).toBe(true);
-  });
-
-  test('a whole-module feature-gates mock without the reader reads as off', () => {
-    process.env[TWO_SIZES] = 'true';
-    jest.isolateModules(() => {
-      jest.doMock('../config/feature-gates', () => ({ isEnabled: () => false }));
-      expect(require('../services/property-lookup/office-cage-start').customerCageHold(legacy('LARGE'))).toBe(false);
-    });
-    jest.dontMock('../config/feature-gates');
   });
 });
 
@@ -244,39 +212,46 @@ describe('seededCageFeatures (an accepted estimate\'s saved cage replayed on a l
   describe('gate on', () => {
     beforeEach(() => { process.env[TWO_SIZES] = 'true'; });
 
-    test('a stored area of 750 sq ft is held, and the size stays Medium', () => {
-      expect(seededCageFeatures(seed(), { poolCageSqft: 750 })).toMatchObject({ poolCageSize: 'medium', poolCageReview: true });
+    test('confirmed matching areas (500/750 sf Medium, 1,200 sf Large) price cleanly without poolCageReview', () => {
+      const med500 = seededCageFeatures(seed(), { poolCageSqft: 500 });
+      expect(med500.poolCageSize).toBe('medium');
+      expect(med500.poolCageReview).toBeUndefined();
+
+      const med750 = seededCageFeatures(seed(), { poolCageSqft: 750 });
+      expect(med750.poolCageSize).toBe('medium');
+      expect(med750.poolCageReview).toBeUndefined();
+
+      const large1200 = seededCageFeatures(seed('large'), { poolCageSqft: 1200 });
+      expect(large1200.poolCageSize).toBe('large');
+      expect(large1200.poolCageReview).toBeUndefined();
+
+      const legacyLarge = seededCageFeatures(seed(), { poolCageLegacySize: 'LARGE' });
+      expect(legacyLarge.poolCageSize).toBe('medium');
+      expect(legacyLarge.poolCageReview).toBeUndefined();
     });
 
-    test('a stored area of 500 sq ft is not held', () => {
-      const out = seededCageFeatures(seed(), { poolCageSqft: 500 });
-      expect(out.poolCageSize).toBe('medium');
-      expect(out.poolCageReview).toBeUndefined();
-    });
-
-    test('a stored area of 1,200 sq ft reads Large and is held', () => {
+    test('saved Oversized stays held even with stored area evidence', () => {
       expect(seededCageFeatures(seed('oversized'), { poolCageSqft: 1200 })).toMatchObject({ poolCageSize: 'large', poolCageReview: true });
+      expect(seededCageFeatures(seed('oversized'), { poolCageSqft: 500 })).toMatchObject({ poolCageSize: 'medium', poolCageReview: true });
     });
 
-    test('no evidence is held, with the seed\'s size kept (a two-size Medium may be 601 to 1,000 sq ft)', () => {
+    test('no evidence is held, with the seed\'s size kept (unmeasured seed must not auto-price)', () => {
       expect(seededCageFeatures(seed(), null)).toMatchObject({ poolCageSize: 'medium', poolCageReview: true });
       expect(seededCageFeatures(seed('small'), undefined)).toMatchObject({ poolCageSize: 'small', poolCageReview: true });
       expect(seededCageFeatures(seed(), {})).toMatchObject({ poolCageSize: 'medium', poolCageReview: true });
     });
 
-    test('a legacy-only Large is held; a legacy-only Medium is not', () => {
-      expect(seededCageFeatures(seed(), { poolCageLegacySize: 'LARGE' })).toMatchObject({ poolCageSize: 'medium', poolCageReview: true });
-      const out = seededCageFeatures(seed('medium'), { poolCageLegacySize: 'MEDIUM' });
-      expect(out.poolCageSize).toBe('medium');
-      expect(out.poolCageReview).toBeUndefined();
-    });
-
     // Stored evidence can be older than the saved size (a website quote stores the visitor's profile,
-    // while its saved size came from the server re-read): it never releases a saved Large or Oversized.
-    test('a saved Large or Oversized stays held when the stored evidence says Medium', () => {
+    // while its saved size came from the server re-read): conflicts in EITHER direction stay held.
+    test('conflicting evidence in either direction (saved Large vs Medium, or saved Medium/Small vs 1,200 sf Large) stays held', () => {
       expect(seededCageFeatures(seed('large'), { poolCageLegacySize: 'MEDIUM' })).toMatchObject({ poolCageSize: 'medium', poolCageReview: true });
       expect(seededCageFeatures(seed('oversized'), { poolCageSqft: 500 })).toMatchObject({ poolCageSize: 'medium', poolCageReview: true });
       expect(seededCageFeatures(seed('LARGE'), { poolCageSqft: 500, poolCageLegacySize: 'MEDIUM' }).poolCageReview).toBe(true);
+      expect(seededCageFeatures(seed('medium'), { poolCageSqft: 1200 })).toMatchObject({ poolCageSize: 'large', poolCageReview: true });
+      expect(seededCageFeatures(seed('medium'), { poolCageLegacySize: 'OVERSIZED' })).toMatchObject({ poolCageSize: 'large', poolCageReview: true });
+      expect(seededCageFeatures(seed('small'), { poolCageSqft: 1200 })).toMatchObject({ poolCageSize: 'large', poolCageReview: true });
+      // Inferred lookup evidence with no county area also stays held.
+      expect(seededCageFeatures(seed('medium'), { poolCageSize: 'MEDIUM', poolCageSizeInferred: true })).toMatchObject({ poolCageReview: true });
     });
 
     test('a legacy key with no usable value is not evidence, so a person quotes', () => {
@@ -297,15 +272,22 @@ describe('seededCageFeatures (an accepted estimate\'s saved cage replayed on a l
   });
 
   describe('gate off (rollback)', () => {
-    test('a seed written under two sizes prices its four-size answer, so the engine holds it', () => {
+    test('a seed written under two sizes prices its four-size answer, and saved Large with 1,200 sf Oversized evidence reconstructs to oversized', () => {
       const out = seededCageFeatures(seed(), { poolCageSqft: 750, poolCageLegacySize: 'LARGE' });
       expect(out.poolCageSize).toBe('large');
       expect(out.poolCageReview).toBeUndefined();
+
+      const savedLargeWithOversized = seededCageFeatures(seed('large'), { poolCageSqft: 1200, poolCageLegacySize: 'OVERSIZED' });
+      expect(savedLargeWithOversized.poolCageSize).toBe('oversized');
+      const savedLargeAreaOnly = seededCageFeatures(seed('large'), { poolCageSqft: 1200 });
+      expect(savedLargeAreaOnly.poolCageSize).toBe('oversized');
     });
 
-    test('a saved Large or Oversized prices as saved (the engine holds it), even when two-size evidence says Medium', () => {
+    test('a saved Large with conflicting/missing evidence stays held via poolCageReview; confirmed 750 sf Large and saved Oversized preserve their rules', () => {
       const large = seed('large');
-      expect(seededCageFeatures(large, { poolCageLegacySize: 'MEDIUM' })).toBe(large);
+      expect(seededCageFeatures(large, { poolCageLegacySize: 'MEDIUM' })).toMatchObject({ poolCageSize: 'large', poolCageReview: true });
+      expect(seededCageFeatures(large, null)).toMatchObject({ poolCageSize: 'large', poolCageReview: true });
+      expect(seededCageFeatures(large, { poolCageSqft: 750 })).toBe(large);
       const oversized = seed('oversized');
       expect(seededCageFeatures(oversized, { poolCageSqft: 500, poolCageLegacySize: 'MEDIUM' })).toBe(oversized);
     });
@@ -350,10 +332,10 @@ describe('pricing', () => {
   const CAGE_REASONS = ['large_pool_cage', 'oversized_pool_cage', 'pest_large_or_oversized_pool_cage'];
   const cageReasons = (line) => (line.manualReviewReasons || []).filter((r) => CAGE_REASONS.includes(r));
 
-  test('the draft prices the cage at Medium, with no large-cage review reason', () => {
+  test('the draft prices the cage at Medium, below the Large rate, with no large-cage review reason', () => {
     const rawLookup = pestLine(cagedHome(812, 'LARGE'));
     expect(rawLookup.poolCageSize).toBe('large');
-    expect(cageReasons(rawLookup)).toEqual(['large_pool_cage', 'pest_large_or_oversized_pool_cage']);
+    expect(cageReasons(rawLookup)).toEqual([]);
 
     const after = pestLine(agentDraftCageProfile(cagedHome(812, 'LARGE')));
     const handSetMedium = pestLine(cagedHome(812, 'MEDIUM'));

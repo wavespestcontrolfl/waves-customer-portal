@@ -5381,12 +5381,14 @@ case-insensitive; unknown values are ignored) alongside `propertyType` /
 `property_type`. Precedence (mirrors `/api/public/quote/calculate`): explicit
 `poolCage`/`pool_cage` decides cage presence (explicit `"no"`/`false` clears a
 county-detected cage); when a cage is present and the county record carries a
-measured `poolCageSqft`, the county's assessed size and large-cage review hold
-win over `poolCageSize` (so a form `"medium"` selection can never clear a
-measured large-cage hold). Otherwise `poolCageSize` supplies the cage size:
-under `GATE_CAGE_TWO_SIZES`, `"large"` and `"oversized"` set `poolCageReview:
-true` (parking the draft for staff review) while `"small"` and `"medium"` price
-at the standard cage tier; with the gate off, all four sizes pass through),
+measured `poolCageSqft`, the county's assessed size wins over `poolCageSize`
+(so a form `"medium"` selection can never downgrade a measured Large cage).
+Under `GATE_CAGE_TWO_SIZES` (owner 2026-12-15), confirmed measured `"medium"`
+(`<= 1,000 sq ft`) and `"large"` (`> 1,000 sq ft`) cages price automatically
+without setting `poolCageReview`; `"oversized"` still sets `poolCageReview:
+true` (parking the draft for staff review), and an unmeasured/inferred cage
+(`poolCage: true` with no size) still holds via `pool_cage_size_inferred`.
+With the gate off, all four sizes pass through (legacy `"oversized"` stays held),
 `server/services/lead-quiz.js`: a named problem, `property` `house` |
 `townhome` | `condo`, `timeline` `this_week` | `this_month` | `browsing`),
 and the submission must name no service key (any nonblank `serviceKey` or
@@ -6419,22 +6421,25 @@ a staff correction) and its prompt are never overwritten. Unknown values are
 silently dropped, the question is never required, and the response is
 unchanged; the pair is staff-only, never part of `extracted_data`, the
 quote text, or any customer-facing copy.
-Pool cage hold (`GATE_CAGE_TWO_SIZES`, owner 2026-11-19, "hold"; dark by default):
-the lookup's `enriched.poolCageLegacySize` (the four-size answer, see the
-property-lookup entry), and the server's own cache-only re-read of the same
-address, decide the cage under the gate state of THIS request, the re-read first
-and the county area first (`server/services/property-lookup/cage-sizes.js`). Gate
-on: the priced size is the two-size answer (Medium up to 1,000 sq ft, Large above),
-and a cage that today's four sizes call Large or Oversized is held
-(`quote_required`, the existing manual-quote answer). A visitor who answers no
-cage (`NO` in any case, or `false`) is not held and not charged; a client with no
-decided cage answer (omitted, `POSSIBLE`, `UNKNOWN` or any other value) takes the
+Pool cage sizing & hold (`GATE_CAGE_TWO_SIZES`, owner 2026-11-19 "cage 1000" &
+2026-12-15 measured-large clearance): the lookup's `enriched.poolCageLegacySize`
+(the four-size answer, see the property-lookup entry), and the server's own
+cache-only re-read of the same address, decide the cage under the gate state of
+THIS request, the re-read first and the county area first
+(`server/services/property-lookup/cage-sizes.js`). Gate on: the priced size is
+the two-size answer (Medium up to 1,000 sq ft, Large above), and confirmed
+measured Medium and Large cages price automatically without triggering
+`quote_required`; an unmeasured/inferred cage (`poolCage: "YES"` with no size)
+still holds (`quote_required: true`). A visitor who answers no cage (`NO` in
+any case, or `false`) is not held and not charged; a client with no decided
+cage answer (omitted, `POSSIBLE`, `UNKNOWN` or any other value) takes the
 re-read's decided answer, so it prices like an explicit answer and a partial or
-undecided `enriched` cannot drop a hold. Gate off: a profile that carries
-`poolCageLegacySize` (one from before a rollback) prices the four-size answer, the
-re-read first, with the same rule for an undecided answer; any other profile
-prices its own `poolCageSize`, exactly as before the gate. Either way a Large or
-Oversized cage is held as before. The response
+undecided `enriched` cannot downgrade a Large cage or drop a cage. Gate off: a
+profile that carries `poolCageLegacySize` (one from before a rollback) prices
+the four-size answer, the re-read first, with the same rule for an undecided
+answer; any other profile prices its own `poolCageSize`. With the gate off,
+`OVERSIZED` (and unmeasured cages) stay held (`quote_required: true`) while
+measured Medium and Large cages price cleanly. The response
 shape does not change; `quote_required` was already a possible answer.
 No-pool screened porch guard (owner 2026-12-01, "fix all"): an unconfirmed lookup
 echo carrying `enrichedProfile.pool` explicitly `"NO"` or `false` alongside

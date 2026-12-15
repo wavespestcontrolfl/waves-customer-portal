@@ -49,7 +49,7 @@ const {
   poolCageIsRecordBacked,
   waterIsRecordBacked,
 } = require('./lookup-confidence');
-const { fourSizeOf, twoSizeOf, isHeldFourSize } = require('./property-lookup/cage-sizes');
+const { fourSizeOf, twoSizeOf } = require('./property-lookup/cage-sizes');
 const { unitAnywhereOnLine } = require('../utils/address-normalizer');
 
 const MEASUREMENTS_SOURCE = 'county_assessed';
@@ -145,7 +145,6 @@ function trustedCountyPoolCageFeatures(enriched, featuresTrusted) {
     const two = twoSizeOf(enriched);
     const size = twoSizesOn ? two : four;
     if (size) out.poolCageSize = size.toLowerCase();
-    if (twoSizesOn && isHeldFourSize(four)) out.poolCageReview = true;
     if (cageRecordBacked) out.poolCageSqft = Math.round(Number(enriched.poolCageSqft));
   }
   return out;

@@ -1398,13 +1398,12 @@ function calculatePestProductionDiagnostics(property) {
   if (!homeSqFt || !footprint) lowConfidenceReasons.push('missing_home_sqft');
   if (storiesSource === 'default' || storiesSource === 'estimated') manualReviewReasons.push('stories_estimated');
   if (poolCageSizeInferred) manualReviewReasons.push('pool_cage_size_inferred');
-  // Owner ruling 2026-11-27: lot size and estimated service minutes (45+/60+ min) are
-  // informational production diagnostics only — never force manualReview or lowConfidence.
+  // Owner rulings 2026-11-27 & 2026-12-15: lot size, estimated service minutes (45+/60+ min),
+  // and confirmed measured large pool cages (+$12 under the two-size rule) are informational
+  // production diagnostics only — never force manualReview or lowConfidence. Legacy oversized
+  // cages, unmeasured/inferred cages (pool_cage_size_inferred above), and conflicting/missing
+  // saved seed evidence (poolCageReview) still stay held.
   if (poolCageSize === 'oversized') lowConfidenceReasons.push('oversized_pool_cage');
-  else if (poolCageSize === 'large') manualReviewReasons.push('large_pool_cage');
-  // GATE_CAGE_TWO_SIZES website hold: the public quote sets f.poolCageReview
-  // when today's four sizes call the cage Large or Oversized but the lookup now
-  // says Medium. The engine reads no gate; nothing else sets this flag.
   else if (f.poolCage && f.poolCageReview === true) manualReviewReasons.push('large_pool_cage');
   // Tree density is excluded from pest entirely (owner directive 2026-07-30,
   // extending the 2026-07-16 price retirement to production diagnostics) —

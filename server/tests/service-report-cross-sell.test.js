@@ -233,9 +233,10 @@ describe('buildReportCrossSell', () => {
     expect(result.currentServices).toBeUndefined();
   });
 
-  // GATE_CAGE_TWO_SIZES (owner 2026-11-19, "hold"): a cage the old four sizes call
-  // Large still shows the quote CTA, not a price, although the lookup now says Medium.
-  describe('GATE_CAGE_TWO_SIZES keeps the quote CTA for a Large-by-four-sizes cage', () => {
+  // GATE_CAGE_TWO_SIZES (owner 2026-12-15 ruling): confirmed measured Medium (<= 1,000 sf)
+  // and Large (> 1,000 sf) cages price cleanly; missing/conflicting seeds and legacy Oversized
+  // (gate off) still show the unpriced quote CTA.
+  describe('GATE_CAGE_TWO_SIZES pool cage pricing and conflicting/missing seed holds', () => {
     const TWO_SIZES = 'GATE_CAGE_TWO_SIZES';
     let prior;
     beforeAll(() => { prior = process.env[TWO_SIZES]; });
@@ -259,15 +260,15 @@ describe('buildReportCrossSell', () => {
       { propertyLookup: cageLookup(legacy) },
     );
 
-    test('gate on: the pest offer is the unpriced CTA for Large, and priced for Medium', async () => {
+    test('gate on: confirmed 750 sf and 500 sf cages both price cleanly', async () => {
       process.env[TWO_SIZES] = 'true';
-      const held = await offer('LARGE');
-      expect(held.serviceKey).toBe('pest_control');
-      expect(held.mode).toBe('quote_cta');
-      expect(held.option).toBeNull();
+      const med750 = await offer('LARGE');
+      expect(med750.serviceKey).toBe('pest_control');
+      expect(med750.mode).toBe('priced');
+      expect(med750.option.perVisit).toBeGreaterThan(0);
       const medium = await offer('MEDIUM');
       expect(medium.mode).toBe('priced');
-      expect(medium.option.perVisit).toBeGreaterThan(0);
+      expect(medium.option.perVisit).toBe(med750.option.perVisit);
     });
 
     test('gate off: the same lookup prices as before', async () => {
@@ -276,8 +277,8 @@ describe('buildReportCrossSell', () => {
       expect(result.mode).toBe('priced');
     });
 
-    // A lawn-only accepted estimate never priced the cage (it only moves pest). On a lookup miss the
-    // seed's cage size is held on the seed's OWN cage evidence.
+    // A lawn-only accepted estimate never priced the cage (it only moves pest). On a lookup miss,
+    // confirmed matching seed evidence prices cleanly while missing or conflicting evidence stays quote_cta.
     describe('a seeded cage on a lookup miss', () => {
       const seededOffer = (profile, size = 'medium') => buildReportCrossSell(
         SERVICE(),
@@ -295,19 +296,15 @@ describe('buildReportCrossSell', () => {
         { propertyLookup: missLookup },
       );
 
-      test('gate on: a seeded Medium whose stored area is 750 sq ft shows the quote CTA', async () => {
+      test('gate on: confirmed 750 sq ft and 500 sq ft Medium seeds price cleanly', async () => {
         process.env[TWO_SIZES] = 'true';
-        const held = await seededOffer({ poolCageSqft: 750 });
-        expect(held.serviceKey).toBe('pest_control');
-        expect(held.mode).toBe('quote_cta');
-        expect(held.option).toBeNull();
-      });
-
-      test('gate on: a stored area of 500 sq ft prices', async () => {
-        process.env[TWO_SIZES] = 'true';
+        const med750 = await seededOffer({ poolCageSqft: 750 });
+        expect(med750.serviceKey).toBe('pest_control');
+        expect(med750.mode).toBe('priced');
+        expect(med750.option.perVisit).toBeGreaterThan(0);
         const priced = await seededOffer({ poolCageSqft: 500 });
         expect(priced.mode).toBe('priced');
-        expect(priced.option.perVisit).toBeGreaterThan(0);
+        expect(priced.option.perVisit).toBe(med750.option.perVisit);
       });
 
       test('gate off: the same 750 sq ft seed prices as before', async () => {
@@ -340,7 +337,7 @@ describe('buildReportCrossSell', () => {
       });
 
       // A website quote stores the visitor's profile as `enriched`, while its saved size came from the
-      // server's re-read. That older profile never releases the hold of a saved Large.
+      // server's re-read. That older profile never releases the hold of a saved Large or Oversized.
       test('a website seed saved Large with a stale Medium profile is the quote CTA with the gate off and on', async () => {
         const websiteOffer = () => buildReportCrossSell(
           SERVICE(),
@@ -368,8 +365,18 @@ describe('buildReportCrossSell', () => {
         expect(on.option).toBeNull();
       });
 
-      test('gate off (rollback): a seed written under two sizes (area 750, legacy Large, saved Medium) is the quote CTA', async () => {
-        const held = await seededOffer({ poolCageSqft: 750, poolCageLegacySize: 'LARGE' });
+      test('gate on: a saved inferred lookup cage (poolCageSizeInferred: true with default MEDIUM legacy size) stays the quote CTA', async () => {
+        process.env[TWO_SIZES] = 'true';
+        const held = await seededOffer({
+          poolCage: 'YES', poolCageSize: 'MEDIUM', poolCageLegacySize: 'MEDIUM', poolCageSizeInferred: true, poolCageSqft: null,
+        });
+        expect(held.serviceKey).toBe('pest_control');
+        expect(held.mode).toBe('quote_cta');
+        expect(held.option).toBeNull();
+      });
+
+      test('gate off (rollback): a seed written under two sizes with legacy Oversized (1,200 sf) stays the quote CTA', async () => {
+        const held = await seededOffer({ poolCageSqft: 1200, poolCageLegacySize: 'OVERSIZED' });
         expect(held.mode).toBe('quote_cta');
         expect(held.option).toBeNull();
       });

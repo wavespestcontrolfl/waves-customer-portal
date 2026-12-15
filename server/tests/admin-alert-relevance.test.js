@@ -2629,6 +2629,64 @@ describe('customer-contact classes', () => {
           expect.any(Object),
         );
       });
+
+      test('held lead_webhook draft on new_lead bell is not retired by suppressed sends or other-property quotes, only by a real same-property handoff', async () => {
+        const heldEstId = uid(610);
+        const leadId = uid(611);
+        const propA = uid(612);
+        const propB = uid(613);
+        const bell = note({
+          id: uid(614),
+          category: 'new_lead',
+          created_at: T0,
+          metadata: { triggerKey: 'new_lead', payload: { leadId, customerId: CUST, draftEstimateId: heldEstId } },
+        });
+        mockTables.leads = [{ id: leadId, deleted_at: null, customer_id: CUST, estimate_id: null, status: 'new', converted_at: null, phone: null }];
+        const heldDraft = {
+          id: heldEstId,
+          source: 'lead_webhook',
+          status: 'draft',
+          sent_at: null,
+          archived_at: null,
+          accepted_at: null,
+          declined_at: null,
+          customer_id: CUST,
+          property_id: propA,
+          address: '100 Main St, Parrish, FL 34219',
+          created_at: T0,
+          estimate_data: { automation: { draftEstimateAutomation: { status: 'manual_review_required', quoteRequired: true } } },
+        };
+
+        // 1. Suppressed send (sent_at stamped, no delivery witness) -> bell stays open so draft-review-reminder can fire.
+        mockTables.estimates = [
+          heldDraft,
+          {
+            id: uid(615), customer_id: CUST, owner_customer_id: CUST, property_id: propA,
+            address: '100 Main St, Parrish, FL 34219', sent_at: at(10), handed_off_at: null, archived_at: null,
+          },
+        ];
+        expect(await reasonFor(bell)).toEqual({ cls: 'new_lead', reason: null });
+
+        // 2. Delivered estimate for a DIFFERENT property -> bell stays open.
+        mockTables.estimates = [
+          heldDraft,
+          {
+            id: uid(616), customer_id: CUST, owner_customer_id: CUST, property_id: propB,
+            address: '999 Other Rd, Sarasota, FL 34236', sent_at: at(10), handed_off_at: at(10), archived_at: null,
+          },
+        ];
+        expect(await reasonFor(bell)).toEqual({ cls: 'new_lead', reason: null });
+
+        // 3. Genuine delivered estimate for the SAME property after draft creation -> retires as Estimate was sent.
+        mockTables.estimates = [
+          heldDraft,
+          {
+            id: uid(617), customer_id: CUST, owner_customer_id: CUST, property_id: propA,
+            address: '100 Main St, Parrish, FL 34219', sent_at: at(10), handed_off_at: at(10), archived_at: null,
+          },
+        ];
+        expect(await reasonFor(bell)).toEqual({ cls: 'new_lead', reason: 'Estimate was sent' });
+      });
     });
   });
 });
