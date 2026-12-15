@@ -28,10 +28,10 @@ function isDoubleOptinEnabled() {
   return isEnabled('recipientDoubleOptin');
 }
 
-// The on-site follow-up (caller demotion + confirmation replay) runs whenever
-// the recipient double opt-in rail is enabled (GATE_ONSITE_CALLER_DEMOTE retired).
+// The on-site follow-up (caller demotion + confirmation replay) runs only with
+// the opt-in gate on AND its own gate (GATE_ONSITE_CALLER_DEMOTE, dark by default).
 function isOnSiteFollowUpLive() {
-  return isDoubleOptinEnabled();
+  return isDoubleOptinEnabled() && require('../config/feature-gates').onSiteCallerDemoteLive?.() === true;
 }
 
 // True only when the opt-in rail can actually ASK a recipient: the double

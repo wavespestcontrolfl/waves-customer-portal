@@ -14,6 +14,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn(() => true),
+  onSiteCallerDemoteLive: jest.fn(() => true),
 }));
 
 const db = require('../models/db');
